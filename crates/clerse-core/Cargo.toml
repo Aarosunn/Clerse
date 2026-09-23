@@ -1,0 +1,9 @@
+[package]
+name = "clerse-core"
+version.workspace = true
+edition.workspace = true
+
+# Must never depend on tauri or any UI crate (PRD D9).
+[dependencies]
+serde.workspace = true
+ts-rs.workspace = true

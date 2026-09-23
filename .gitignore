@@ -1,0 +1,8 @@
+node_modules
+dist
+target
+crates/clerse-desktop/gen/schemas
+*.local
+*.log
+.DS_Store
+.idea

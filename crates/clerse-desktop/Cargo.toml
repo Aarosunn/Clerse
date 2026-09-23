@@ -1,0 +1,12 @@
+[package]
+name = "clerse"
+version.workspace = true
+edition.workspace = true
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+# Thin transport shell: forwards UI calls to clerse-core, no logic here.
+[dependencies]
+clerse-core = { path = "../clerse-core" }
+tauri = { version = "2", features = [] }
