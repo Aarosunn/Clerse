@@ -1,6 +1,6 @@
 # Clerse — agent rules
 
-Clerse is a desktop control surface for coding agents (Claude Code, Codex). Rust core + React/TS frontend in a thin Tauri 2 shell. Spec and reasoning live in `PRD.md`: read only the section a task needs, before planning it.
+Clerse is a desktop control surface for coding agents (Claude Code, Codex). Rust core + React/TS frontend in a thin Tauri 2 shell. Spec and reasoning live in `docs/PRD.md`: read only the section a task needs, before planning it.
 
 ## How to work with me
 I'm building this to get productive with AI while understanding everything we build (goals: PRD §1). No blind accepting: I need to be able to debug it. So:
@@ -14,13 +14,13 @@ I'm building this to get productive with AI while understanding everything we bu
 - When I ask for review practice, don't reveal your findings until I've given mine.
 
 ## Commands (set up in Week 1; until then they don't exist)
-- Dev: `bun run tauri dev`
+- Dev (in `ui/`): `bun run tauri dev`
 - Rust checks (repo root): `cargo test --workspace` · `cargo clippy --workspace -- -D warnings` · `cargo fmt --check`
-- Frontend checks: `bun run lint` · `bun run typecheck` · `bun run test` (not `bun test`, which skips the package script)
-- Regenerate TS types + JSON Schema from Rust: `bun run gen:types`
+- Frontend checks (in `ui/`): `bun run lint` · `bun run typecheck` · `bun run test` (not `bun test`, which skips the package script)
+- Regenerate TS types + JSON Schema from Rust (in `ui/`): `bun run gen:types`
 
 ## Architecture guardrails (reasoning: PRD §7 D9–D13)
-- `crates/clerse-core` must never depend on `tauri` or any UI crate. All logic lives there; `src-tauri` is a thin transport shell.
+- `crates/clerse-core` must never depend on `tauri` or any UI crate. All logic lives there; `crates/clerse-desktop` (Tauri) is a thin transport shell.
 - The frontend reaches the core only through the Client API (commands + event stream). No other path, no in-process shortcuts.
 - Every Client API message must be serde-serializable and transport-agnostic.
 - Schemas are defined in Rust only. Never hand-edit generated TS types or files in `schema/`.

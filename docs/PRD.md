@@ -211,7 +211,6 @@ enum EventKind {
 
 ```
 clerse/
-├─ PRD.md
 ├─ CLAUDE.md                  # lean agent rules (links here)
 ├─ AGENTS.md                  # same rules for Codex (generated region later)
 ├─ Cargo.toml                 # Rust workspace
@@ -228,16 +227,17 @@ clerse/
 │  │     ├─ git/              # worktrees, checkpoints
 │  │     ├─ watch/            # file watcher
 │  │     └─ store/            # SQLite
+│  ├─ clerse-desktop/         # Tauri shell: window, Tauri IPC transport → clerse-core
 │  ├─ clerse-schema/          # generates TS + JSON Schema into /schema
 │  ├─ clerse-mcp/             # MCP server: thin bridge to core over local socket
 │  └─ clersed/                # (later) daemon: core + WebSocket transport
-├─ src-tauri/                 # thin shell: window, Tauri IPC transport → clerse-core
 ├─ schema/                    # generated JSON Schema (committed)
-├─ src/                       # React frontend
-│  ├─ canvas/  panels/  transcript/  diff/  palette/  bindings/ (generated)
+├─ ui/                        # React frontend (package.json, Vite/TS config live here)
+│  └─ src/  canvas/  panels/  transcript/  diff/  palette/  bindings/ (generated)
 ├─ apps/                      # skill apps: skill + manifest + panel (e.g. trellis/)
 ├─ fixtures/                  # recorded harness streams for replay + contract tests
 └─ docs/
+   ├─ PRD.md                 # this file
    ├─ decisions/              # ADRs (one per decision change)
    └─ notes/                  # e.g. t3code-adapters.md
 ```
@@ -248,7 +248,7 @@ End every week with a 30-minute harness retro: any mistake an agent made twice b
 
 Week 1 · Sep 22–28
 - [ ] Spec: this PRD, lean CLAUDE.md/AGENTS.md, `docs/notes/t3code-adapters.md` (how T3 Code drives Claude/Codex)
-- [ ] Core: Cargo workspace (`clerse-core` with no Tauri dep, thin `src-tauri` shell); Client API + transport trait with Tauri IPC impl
+- [ ] Core: Cargo workspace (`clerse-core` with no Tauri dep, thin `clerse-desktop` Tauri shell); Client API + transport trait with Tauri IPC impl
 - [ ] Core: event, settings, command registries; generated TS types + JSON Schema
 - [ ] Harness: replay adapter + fixture format; raw + normalized event log (UUIDv7, UTC)
 - [ ] Harness: Codex app-server adapter, prompt streams into transcript
