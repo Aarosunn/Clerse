@@ -152,6 +152,11 @@ pub enum Call {
     /// Progress arrives as events on `events.subscribe`. One turn at a time (v0).
     #[serde(rename = "turn.send")]
     TurnSend { node_id: NodeId, prompt: String },
+    /// → `null`. Stops the running turn, if any (kills the `claude` process group);
+    /// its assistant node ends as Error "cancelled". Needed because a hung tool would
+    /// otherwise hold the one-turn slot until the daemon restarts.
+    #[serde(rename = "turn.cancel")]
+    TurnCancel {},
     /// → `PermissionRequest[]` still pending. Afterwards this connection receives the
     /// project's events. Replaces any earlier subscription on the same connection.
     #[serde(rename = "events.subscribe")]
