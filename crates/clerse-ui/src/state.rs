@@ -1,0 +1,1435 @@
+//! Everything the window shows, as plain data, plus the rules that change it.
+//!
+//! No gpui in here on purpose: keys, daemon events and daemon responses all go
+//! through `Model` methods that return the protocol calls to send, so the whole
+//! UI behaviour is unit-testable without a window or a socket.
+//!
+//! Key names (what `Model::key` receives): a printable character is itself
+//! (`"j"`, `"G"`, `"+"`, `" "`); named keys are `"enter"`, `"escape"`,
+//! `"backspace"`, `"delete"`, `"left"`, `"right"`, `"up"`, `"down"`, `"home"`,
+//! `"end"`; control chords are `"ctrl-n"` etc.
+
+use clerse_protocol::{
+    Call, Decision, Event, Node, NodeId, NodeStatus, PermissionRequest, Project, ProjectId, Role,
+    RpcError, ToolCall, TurnStarted, preorder,
+};
+use serde_json::{Map, Value};
+
+/// Canvas grid: a card's slot is `COL_W` wide and `ROW_H` tall (SPEC §7.6).
+pub const COL_W: f32 = 240.0;
+pub const ROW_H: f32 = 160.0;
+/// The card inside its slot; the rest is gutter for edges.
+pub const CARD_W: f32 = 200.0;
+pub const CARD_H: f32 = 112.0;
+/// One h/l/arrow press, in screen pixels.
+const PAN_STEP: f32 = 120.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    Normal,
+    Insert,
+    /// A permission request is on screen; only its keys work.
+    Modal,
+    /// The one-line "add project path" input (ctrl-n).
+    AddProject,
+}
+
+/// A one-line text field: the text and a cursor (a byte offset on a char boundary).
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Input {
+    pub text: String,
+    pub cursor: usize,
+}
+
+impl Input {
+    pub fn set(&mut self, text: &str) {
+        self.text = text.to_string();
+        self.cursor = self.text.len();
+    }
+
+    pub fn take(&mut self) -> String {
+        self.cursor = 0;
+        std::mem::take(&mut self.text)
+    }
+
+    pub fn insert(&mut self, s: &str) {
+        // ponytail: one-line field; pasted newlines become spaces. Multi-line prompts
+        // need a real editor element.
+        let s = s.replace(['\n', '\r'], " ");
+        self.text.insert_str(self.cursor, &s);
+        self.cursor += s.len();
+    }
+
+    fn prev_boundary(&self) -> usize {
+        self.text[..self.cursor]
+            .char_indices()
+            .last()
+            .map_or(0, |(i, _)| i)
+    }
+
+    fn next_boundary(&self) -> usize {
+        self.text[self.cursor..]
+            .chars()
+            .next()
+            .map_or(self.cursor, |c| self.cursor + c.len_utf8())
+    }
+
+    /// Handles an editing key; returns false if the key is not an editing key.
+    fn edit(&mut self, key: &str) -> bool {
+        match key {
+            "backspace" => {
+                let at = self.prev_boundary();
+                self.text.replace_range(at..self.cursor, "");
+                self.cursor = at;
+            }
+            "delete" => {
+                let end = self.next_boundary();
+                self.text.replace_range(self.cursor..end, "");
+            }
+            "left" => self.cursor = self.prev_boundary(),
+            "right" => self.cursor = self.next_boundary(),
+            "home" | "ctrl-a" => self.cursor = 0,
+            "end" | "ctrl-e" => self.cursor = self.text.len(),
+            "ctrl-u" => {
+                self.text.replace_range(..self.cursor, "");
+                self.cursor = 0;
+            }
+            k if k.chars().count() == 1 => self.insert(k),
+            _ => return false,
+        }
+        true
+    }
+}
+
+/// One question of an `AskUserQuestion` request, pulled out of its JSON input.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Question {
+    pub question: String,
+    pub header: String,
+    /// `(label, description)`
+    pub options: Vec<(String, String)>,
+}
+
+pub fn questions(req: &PermissionRequest) -> Vec<Question> {
+    let Some(list) = req.input.get("questions").and_then(Value::as_array) else {
+        return vec![];
+    };
+    let text = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    list.iter()
+        .map(|q| Question {
+            question: text(q, "question"),
+            header: text(q, "header"),
+            options: q
+                .get("options")
+                .and_then(Value::as_array)
+                .map(|opts| {
+                    opts.iter()
+                        .map(|o| (text(o, "label"), text(o, "description")))
+                        .collect()
+                })
+                .unwrap_or_default(),
+        })
+        .collect()
+}
+
+pub fn is_question(req: &PermissionRequest) -> bool {
+    req.tool_name == "AskUserQuestion"
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Rect {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+}
+
+/// Where each card sits, in canvas units, indexed like `Model::nodes`.
+///
+/// Column = depth. A node's first child stays on its parent's row; every later
+/// child (and every root after the first) opens a new row below everything so
+/// far. Because preorder finishes a whole subtree before the next sibling,
+/// "below everything so far" never collides with that subtree.
+pub fn layout(nodes: &[Node], depth: &[usize]) -> Vec<Rect> {
+    let mut rows: Vec<usize> = Vec::with_capacity(nodes.len());
+    let mut next_row = 0;
+    for (i, node) in nodes.iter().enumerate() {
+        // Parent index, if the parent is in the list (orphans are roots).
+        let parent = node
+            .parent_id
+            .and_then(|p| nodes[..i].iter().position(|n| n.id == p));
+        let first_child = match parent {
+            // In preorder, the first child comes right after its parent.
+            Some(p) => p + 1 == i,
+            None => false,
+        };
+        let row = match parent {
+            Some(p) if first_child => rows[p],
+            _ => next_row,
+        };
+        next_row = next_row.max(row + 1);
+        rows.push(row);
+    }
+    rows.iter()
+        .zip(depth)
+        .map(|(&row, &d)| Rect {
+            x: d as f32 * COL_W,
+            y: row as f32 * ROW_H,
+            w: CARD_W,
+            h: CARD_H,
+        })
+        .collect()
+}
+
+/// Sidebar indent per node: a first child stays at its parent's level, every
+/// later child (a fork) goes one level deeper. Indexed like `nodes` (preorder).
+pub fn fork_indent(nodes: &[Node]) -> Vec<usize> {
+    let mut out: Vec<usize> = Vec::with_capacity(nodes.len());
+    for (i, node) in nodes.iter().enumerate() {
+        let parent = node
+            .parent_id
+            .and_then(|p| nodes[..i].iter().position(|n| n.id == p));
+        out.push(match parent {
+            Some(p) if p + 1 == i => out[p],
+            Some(p) => out[p] + 1,
+            None => 0,
+        });
+    }
+    out
+}
+
+/// Smallest camera move that brings `card` (screen units, camera at 0) fully
+/// into a `vw`×`vh` viewport with `margin` around it. Camera = the canvas
+/// point drawn at the viewport's top-left.
+pub fn follow(camera: (f32, f32), card: Rect, vw: f32, vh: f32, margin: f32) -> (f32, f32) {
+    let axis = |cam: f32, start: f32, len: f32, view: f32| {
+        // Too big to fit, or off the near edge: align its start with the margin.
+        if len + 2.0 * margin > view || start - margin < cam {
+            start - margin
+        } else if start + len + margin > cam + view {
+            start + len + margin - view
+        } else {
+            cam
+        }
+    };
+    (
+        axis(camera.0, card.x, card.w, vw),
+        axis(camera.1, card.y, card.h, vh),
+    )
+}
+
+pub struct Model {
+    pub projects: Vec<Project>,
+    pub project: Option<ProjectId>,
+    /// Current project's nodes in tree preorder; `depth[i]` belongs to `nodes[i]`.
+    pub nodes: Vec<Node>,
+    pub depth: Vec<usize>,
+    pub selected: Option<NodeId>,
+    pub mode: Mode,
+    /// Where Esc/answering a modal returns to.
+    prev_mode: Mode,
+    pub prompt: Input,
+    pub path_input: Input,
+    /// Pending permission requests, oldest first; the front one is on screen.
+    pub permissions: Vec<PermissionRequest>,
+    /// AskUserQuestion: highlighted option, and answers so far (question → label).
+    pub option_cursor: usize,
+    answers: Map<String, Value>,
+    pub status: String,
+    /// The configured model (`settings.get global/model`), if any.
+    pub model_name: Option<String>,
+    /// Canvas camera, screen pixels; set by panning and by `follow`.
+    pub camera: (f32, f32),
+    pub zoom: f32,
+    /// Set when selection changes; the view scrolls the card into view and clears it.
+    pub follow_pending: bool,
+    pub help: bool,
+    pub connected: bool,
+    /// First `g` of `g g` seen.
+    pending_g: bool,
+    /// Prompt typed in an empty project: sent once `branch.create` answers.
+    queued_prompt: Option<String>,
+    cwd: String,
+}
+
+impl Model {
+    pub fn new(cwd: &str) -> Self {
+        Model {
+            projects: vec![],
+            project: None,
+            nodes: vec![],
+            depth: vec![],
+            selected: None,
+            mode: Mode::Normal,
+            prev_mode: Mode::Normal,
+            prompt: Input::default(),
+            path_input: Input::default(),
+            permissions: vec![],
+            option_cursor: 0,
+            answers: Map::new(),
+            status: "connecting to daemon…".into(),
+            model_name: None,
+            camera: (-40.0, -40.0),
+            zoom: 1.0,
+            follow_pending: false,
+            help: false,
+            connected: false,
+            pending_g: false,
+            queued_prompt: None,
+            cwd: cwd.to_string(),
+        }
+    }
+
+    // ---------- reading ----------
+
+    pub fn index_of(&self, id: NodeId) -> Option<usize> {
+        self.nodes.iter().position(|n| n.id == id)
+    }
+
+    pub fn selected_index(&self) -> Option<usize> {
+        self.selected.and_then(|id| self.index_of(id))
+    }
+
+    pub fn has_children(&self, id: NodeId) -> bool {
+        self.nodes.iter().any(|n| n.parent_id == Some(id))
+    }
+
+    pub fn current_project(&self) -> Option<&Project> {
+        self.projects.iter().find(|p| Some(p.id) == self.project)
+    }
+
+    /// Model label for the status line: the setting, else the latest one claude reported.
+    pub fn model_label(&self) -> Option<String> {
+        self.model_name.clone().or_else(|| {
+            self.nodes
+                .iter()
+                .rev()
+                .find_map(|n| n.content.model.clone())
+        })
+    }
+
+    /// "main" while the selection is on the first-child chain from its root,
+    /// else "fork of #N" for the nearest ancestor where a later child was taken.
+    pub fn branch_label(&self) -> String {
+        let mut at = self.selected_index();
+        while let Some(i) = at {
+            let Some(parent) = self.nodes[i].parent_id.and_then(|p| self.index_of(p)) else {
+                break;
+            };
+            if parent + 1 != i {
+                return format!("fork of #{}", self.nodes[parent].id);
+            }
+            at = Some(parent);
+        }
+        "main".into()
+    }
+
+    // ---------- connection ----------
+
+    /// Called after (re)connecting: start from the project list.
+    pub fn on_connected(&mut self) -> Vec<Call> {
+        self.connected = true;
+        self.status = "connected".into();
+        vec![
+            Call::ProjectList {},
+            Call::SettingsGet {
+                scope: "global".into(),
+                key: "model".into(),
+            },
+        ]
+    }
+
+    pub fn on_disconnected(&mut self, why: &str) {
+        self.connected = false;
+        self.status = format!("daemon disconnected ({why}); reconnecting…");
+        // Requests in flight died with the socket; the daemon re-sends pending
+        // permissions on the next events.subscribe.
+        self.permissions.clear();
+        self.leave_modal();
+    }
+
+    /// Subscribe to and load project `id`.
+    fn open_project(&mut self, id: ProjectId) -> Vec<Call> {
+        if self.project != Some(id) {
+            self.nodes.clear();
+            self.depth.clear();
+            self.selected = None;
+            self.camera = (-40.0, -40.0);
+        }
+        self.project = Some(id);
+        vec![
+            Call::EventsSubscribe { project_id: id },
+            Call::NodeList { project_id: id },
+        ]
+    }
+
+    // ---------- daemon responses ----------
+
+    /// The daemon answered `call`. Returns follow-up calls.
+    pub fn on_response(&mut self, call: &Call, result: Result<Value, RpcError>) -> Vec<Call> {
+        let value = match result {
+            Ok(v) => v,
+            Err(e) => {
+                self.status = format!("{}: {}", method_name(call), e.message);
+                // Don't lose a prompt the daemon refused (e.g. `busy`).
+                if let Call::TurnSend { prompt, .. } = call {
+                    self.prompt.set(prompt);
+                }
+                if let (Call::BranchCreate { .. }, Some(p)) = (call, self.queued_prompt.take()) {
+                    self.prompt.set(&p);
+                }
+                return vec![];
+            }
+        };
+        match call {
+            Call::ProjectList {} => {
+                self.projects = parse(value).unwrap_or_default();
+                let keep = self
+                    .project
+                    .filter(|id| self.projects.iter().any(|p| p.id == *id));
+                match keep.or(self.projects.first().map(|p| p.id)) {
+                    Some(id) => {
+                        self.status = "ready — ? for keys".into();
+                        self.open_project(id)
+                    }
+                    None => {
+                        self.status = "no projects yet — ctrl-n to add one".into();
+                        vec![]
+                    }
+                }
+            }
+            Call::ProjectAdd { .. } => {
+                let Some(project) = parse::<Project>(value) else {
+                    return vec![];
+                };
+                self.status = format!("project {} — Enter to write a prompt", project.name);
+                let id = project.id;
+                if !self.projects.iter().any(|p| p.id == id) {
+                    self.projects.push(project);
+                }
+                self.open_project(id)
+            }
+            Call::NodeList { project_id } if Some(*project_id) == self.project => {
+                self.nodes = parse(value).unwrap_or_default();
+                self.reorder();
+                if self.selected_index().is_none() {
+                    // Land on the newest node: that is where work continues.
+                    let newest = self.nodes.iter().max_by_key(|n| n.id).map(|n| n.id);
+                    self.select(newest);
+                }
+                vec![]
+            }
+            Call::EventsSubscribe { .. } => {
+                for req in parse::<Vec<PermissionRequest>>(value).unwrap_or_default() {
+                    self.push_permission(req);
+                }
+                vec![]
+            }
+            Call::BranchCreate { .. } => {
+                let Some(node) = parse::<Node>(value) else {
+                    return vec![];
+                };
+                let id = node.id;
+                self.upsert(node);
+                self.select(Some(id));
+                if let Some(prompt) = self.queued_prompt.take() {
+                    return vec![Call::TurnSend {
+                        node_id: id,
+                        prompt,
+                    }];
+                }
+                self.set_mode(Mode::Insert);
+                self.status = format!("new branch #{id} — type a prompt, Enter sends");
+                vec![]
+            }
+            Call::TurnSend { .. } => {
+                if let Some(t) = parse::<TurnStarted>(value) {
+                    let id = t.assistant_node.id;
+                    self.upsert(t.user_node);
+                    self.upsert(t.assistant_node);
+                    self.select(Some(id));
+                    self.status = "streaming…".into();
+                }
+                vec![]
+            }
+            Call::SettingsGet { key, .. } if key == "model" => {
+                self.model_name = value.as_str().map(str::to_string);
+                vec![]
+            }
+            _ => vec![],
+        }
+    }
+
+    // ---------- daemon events ----------
+
+    pub fn apply(&mut self, event: Event) {
+        match event {
+            Event::NodeCreated { node } | Event::NodeUpdated { node } => {
+                if Some(node.project_id) == self.project {
+                    self.upsert(node);
+                }
+            }
+            Event::AssistantDelta { node_id, text } => {
+                if let Some(n) = self.node_mut(node_id) {
+                    n.content.text.push_str(&text);
+                    n.status = NodeStatus::Streaming;
+                }
+            }
+            Event::ToolUse {
+                node_id,
+                id,
+                name,
+                input,
+            } => {
+                if let Some(n) = self.node_mut(node_id) {
+                    n.content.tools.push(ToolCall {
+                        id,
+                        name,
+                        input,
+                        result: None,
+                        is_error: false,
+                    });
+                }
+            }
+            Event::ToolResult {
+                node_id,
+                tool_use_id,
+                content,
+                is_error,
+            } => {
+                let tool = self
+                    .node_mut(node_id)
+                    .and_then(|n| n.content.tools.iter_mut().find(|t| t.id == tool_use_id));
+                if let Some(t) = tool {
+                    t.result = Some(content);
+                    t.is_error = is_error;
+                }
+            }
+            Event::ControlRequest(req) => {
+                if Some(req.project_id) == self.project {
+                    self.push_permission(req);
+                }
+            }
+            Event::PermissionResolved {
+                request_id,
+                allowed,
+                reason,
+            } => {
+                let Some(i) = self
+                    .permissions
+                    .iter()
+                    .position(|p| p.request_id == request_id)
+                else {
+                    return;
+                };
+                let req = self.permissions.remove(i);
+                let verdict = if allowed { "allowed" } else { "denied" };
+                self.status = if reason.is_empty() {
+                    format!("{} {verdict}", req.tool_name)
+                } else {
+                    format!("{} {verdict}: {reason}", req.tool_name)
+                };
+                if i == 0 {
+                    self.reset_question();
+                }
+                if self.permissions.is_empty() {
+                    self.leave_modal();
+                }
+            }
+            Event::Result {
+                node_id,
+                text,
+                cost_usd,
+                is_error,
+                ..
+            } => {
+                if let Some(n) = self.node_mut(node_id) {
+                    if n.content.text.is_empty() {
+                        n.content.text = text;
+                    }
+                    n.content.cost_usd = cost_usd.or(n.content.cost_usd);
+                    n.status = if is_error {
+                        NodeStatus::Error
+                    } else {
+                        NodeStatus::Done
+                    };
+                }
+                self.status = match cost_usd {
+                    Some(c) => format!("turn done · ${c:.4}"),
+                    None => "turn done".into(),
+                };
+            }
+            Event::Error { node_id, message } => {
+                if let Some(n) = node_id.and_then(|id| self.node_mut(id)) {
+                    n.status = NodeStatus::Error;
+                    n.content.error = Some(message.clone());
+                }
+                self.status = format!("error: {message}");
+            }
+        }
+    }
+
+    // ---------- keys ----------
+
+    /// Handle one key press; returns the calls to send to the daemon.
+    pub fn key(&mut self, key: &str) -> Vec<Call> {
+        if self.help {
+            self.help = false; // any key closes help
+            return vec![];
+        }
+        match self.mode {
+            Mode::Normal => self.key_normal(key),
+            Mode::Insert => self.key_insert(key),
+            Mode::Modal => self.key_modal(key),
+            Mode::AddProject => self.key_add_project(key),
+        }
+    }
+
+    fn key_normal(&mut self, key: &str) -> Vec<Call> {
+        // `g g`: remember the first g; any other key cancels it.
+        let was_g = std::mem::take(&mut self.pending_g);
+        match key {
+            "j" => self.step(1),
+            "k" => self.step(-1),
+            "g" if was_g => self.select(self.nodes.first().map(|n| n.id)),
+            "g" => self.pending_g = true,
+            "G" => self.select(self.nodes.last().map(|n| n.id)),
+            "h" | "left" => self.camera.0 -= PAN_STEP,
+            "l" | "right" => self.camera.0 += PAN_STEP,
+            "up" => self.camera.1 -= PAN_STEP,
+            "down" => self.camera.1 += PAN_STEP,
+            "+" | "=" | "-" | "0" => {
+                self.zoom = match key {
+                    "-" => (self.zoom / 1.25).max(0.4),
+                    "0" => 1.0,
+                    _ => (self.zoom * 1.25).min(2.5),
+                };
+                self.follow_pending = true; // keep the selection on screen
+            }
+            "f" => return self.fork(),
+            "enter" | "i" => {
+                if self.project.is_none() {
+                    self.status = "add a project first: ctrl-n".into();
+                } else {
+                    self.set_mode(Mode::Insert);
+                }
+            }
+            "ctrl-n" => {
+                self.path_input.set(&self.cwd.clone());
+                self.set_mode(Mode::AddProject);
+            }
+            "[" => return self.switch_project(-1),
+            "]" => return self.switch_project(1),
+            ":" => self.status = "command palette: not in v0".into(),
+            "ctrl-c" => {
+                if self.nodes.iter().any(|n| n.status == NodeStatus::Streaming) {
+                    self.status = "cancelling turn…".into();
+                    return vec![Call::TurnCancel {}];
+                }
+                self.status = "no turn running".into();
+            }
+            "?" => self.help = true,
+            _ => {}
+        }
+        vec![]
+    }
+
+    fn key_insert(&mut self, key: &str) -> Vec<Call> {
+        match key {
+            "escape" => self.set_mode(Mode::Normal),
+            "enter" => return self.send(),
+            k => {
+                self.prompt.edit(k);
+            }
+        }
+        vec![]
+    }
+
+    fn key_add_project(&mut self, key: &str) -> Vec<Call> {
+        match key {
+            "escape" => self.set_mode(Mode::Normal),
+            "enter" => {
+                let path = self.path_input.text.trim().to_string();
+                if path.is_empty() {
+                    self.status = "path is empty".into();
+                    return vec![];
+                }
+                self.path_input.take();
+                self.set_mode(Mode::Normal);
+                return vec![Call::ProjectAdd { path }];
+            }
+            k => {
+                self.path_input.edit(k);
+            }
+        }
+        vec![]
+    }
+
+    fn key_modal(&mut self, key: &str) -> Vec<Call> {
+        let Some(req) = self.permissions.first().cloned() else {
+            self.leave_modal();
+            return vec![];
+        };
+        if is_question(&req) {
+            return self.key_question(&req, key);
+        }
+        let decision = match key {
+            "y" => Decision::Allow,
+            "n" => Decision::Deny,
+            "a" => Decision::AllowAlways,
+            "d" => Decision::Defer,
+            _ => return vec![],
+        };
+        let message = match decision {
+            Decision::Deny => Some("denied by user".to_string()),
+            Decision::Defer => Some("deferred by user (v0: treated as deny)".to_string()),
+            _ => None,
+        };
+        // The request leaves the queue on `permission_resolved`, which every
+        // client receives — so two windows stay in sync.
+        self.status = format!("{} → {:?}…", req.tool_name, decision);
+        vec![Call::PermissionRespond {
+            request_id: req.request_id,
+            decision,
+            updated_input: None,
+            message,
+        }]
+    }
+
+    fn key_question(&mut self, req: &PermissionRequest, key: &str) -> Vec<Call> {
+        let qs = questions(req);
+        let Some(q) = qs.get(self.answers.len()) else {
+            return vec![];
+        };
+        let count = q.options.len();
+        let pick = match key {
+            "j" | "down" => {
+                self.option_cursor = (self.option_cursor + 1).min(count.saturating_sub(1));
+                None
+            }
+            "k" | "up" => {
+                self.option_cursor = self.option_cursor.saturating_sub(1);
+                None
+            }
+            "enter" => Some(self.option_cursor),
+            "n" | "escape" => {
+                self.status = "question declined".into();
+                return vec![Call::PermissionRespond {
+                    request_id: req.request_id.clone(),
+                    decision: Decision::Deny,
+                    updated_input: None,
+                    message: Some("user declined to answer".into()),
+                }];
+            }
+            k => k
+                .parse::<usize>()
+                .ok()
+                .filter(|n| (1..=count).contains(n))
+                .map(|n| n - 1),
+        };
+        let Some(i) = pick.filter(|&i| i < count) else {
+            return vec![];
+        };
+        // ponytail: multiSelect questions take one option; add toggling if claude
+        // starts asking multi-select ones in practice.
+        self.answers
+            .insert(q.question.clone(), Value::String(q.options[i].0.clone()));
+        self.option_cursor = 0;
+        if self.answers.len() < qs.len() {
+            return vec![]; // next question
+        }
+        let mut input = req.input.clone();
+        if let Some(obj) = input.as_object_mut() {
+            obj.insert("answers".into(), Value::Object(self.answers.clone()));
+        }
+        self.status = "answer sent".into();
+        vec![Call::PermissionRespond {
+            request_id: req.request_id.clone(),
+            decision: Decision::Allow,
+            updated_input: Some(input),
+            message: None,
+        }]
+    }
+
+    /// Index of the question the modal is showing (AskUserQuestion only).
+    pub fn question_index(&self) -> usize {
+        self.answers.len()
+    }
+
+    /// Text typed while not in a text mode is ignored; in Insert/AddProject it
+    /// lands at the cursor (clipboard paste).
+    pub fn paste(&mut self, text: &str) {
+        match self.mode {
+            Mode::Insert => self.prompt.insert(text),
+            Mode::AddProject => self.path_input.insert(text),
+            _ => {}
+        }
+    }
+
+    // ---------- actions ----------
+
+    fn send(&mut self) -> Vec<Call> {
+        if self.prompt.text.trim().is_empty() {
+            self.status = "empty prompt — type something, or Esc".into();
+            return vec![];
+        }
+        // The daemon only continues from an assistant node or fills a draft.
+        let target = self.selected.map(|id| self.send_target(id));
+        if let Some(None) = target {
+            self.status = "this prompt has no reply yet — select its reply, or f to fork".into();
+            return vec![];
+        }
+        let prompt = self.prompt.take();
+        self.set_mode(Mode::Normal);
+        match target.flatten() {
+            Some(node_id) => vec![Call::TurnSend { node_id, prompt }],
+            None => {
+                // Empty project: make a root first, send when it exists.
+                let Some(project_id) = self.project else {
+                    self.prompt.set(&prompt);
+                    self.status = "add a project first: ctrl-n".into();
+                    return vec![];
+                };
+                self.queued_prompt = Some(prompt);
+                vec![Call::BranchCreate {
+                    project_id,
+                    parent_id: None,
+                }]
+            }
+        }
+    }
+
+    /// Where a prompt typed on `id` goes: drafts and assistant nodes take it
+    /// directly; an answered user node continues from its newest reply, if any.
+    fn send_target(&self, id: NodeId) -> Option<NodeId> {
+        let node = self.nodes.iter().find(|n| n.id == id)?;
+        if node.role == Role::Assistant || node.status == NodeStatus::Draft {
+            return Some(id);
+        }
+        self.nodes
+            .iter()
+            .filter(|n| n.parent_id == Some(id) && n.role == Role::Assistant)
+            .map(|n| n.id)
+            .max()
+    }
+
+    fn fork(&mut self) -> Vec<Call> {
+        let Some(project_id) = self.project else {
+            self.status = "add a project first: ctrl-n".into();
+            return vec![];
+        };
+        vec![Call::BranchCreate {
+            project_id,
+            parent_id: self.selected,
+        }]
+    }
+
+    fn switch_project(&mut self, delta: i64) -> Vec<Call> {
+        let n = self.projects.len() as i64;
+        if n == 0 {
+            return vec![];
+        }
+        let at = self
+            .projects
+            .iter()
+            .position(|p| Some(p.id) == self.project)
+            .unwrap_or(0) as i64;
+        let next = self.projects[(at + delta).rem_euclid(n) as usize].clone();
+        self.status = format!("project {}", next.name);
+        self.open_project(next.id)
+    }
+
+    fn step(&mut self, delta: i64) {
+        if self.nodes.is_empty() {
+            return;
+        }
+        let at = self.selected_index().map_or(-1, |i| i as i64);
+        let next = (at + delta).clamp(0, self.nodes.len() as i64 - 1) as usize;
+        self.select(Some(self.nodes[next].id));
+    }
+
+    // ---------- helpers ----------
+
+    fn select(&mut self, id: Option<NodeId>) {
+        if id.is_some() {
+            self.selected = id;
+            self.follow_pending = true;
+        }
+    }
+
+    fn set_mode(&mut self, mode: Mode) {
+        self.mode = mode;
+    }
+
+    fn push_permission(&mut self, req: PermissionRequest) {
+        if self
+            .permissions
+            .iter()
+            .any(|p| p.request_id == req.request_id)
+        {
+            return;
+        }
+        self.permissions.push(req);
+        if self.mode != Mode::Modal {
+            self.prev_mode = self.mode;
+            self.mode = Mode::Modal;
+            self.reset_question();
+        }
+    }
+
+    fn leave_modal(&mut self) {
+        if self.mode == Mode::Modal {
+            self.mode = self.prev_mode;
+        }
+    }
+
+    fn reset_question(&mut self) {
+        self.option_cursor = 0;
+        self.answers.clear();
+    }
+
+    fn node_mut(&mut self, id: NodeId) -> Option<&mut Node> {
+        self.nodes.iter_mut().find(|n| n.id == id)
+    }
+
+    /// Insert or replace a node, then restore preorder.
+    fn upsert(&mut self, node: Node) {
+        match self.index_of(node.id) {
+            Some(i) => self.nodes[i] = node,
+            None => self.nodes.push(node),
+        }
+        self.reorder();
+    }
+
+    fn reorder(&mut self) {
+        let order = preorder(&self.nodes);
+        let mut old: Vec<Option<Node>> = std::mem::take(&mut self.nodes)
+            .into_iter()
+            .map(Some)
+            .collect();
+        self.depth = order.iter().map(|&(_, d)| d).collect();
+        self.nodes = order.iter().filter_map(|&(i, _)| old[i].take()).collect();
+    }
+}
+
+fn parse<T: serde::de::DeserializeOwned>(v: Value) -> Option<T> {
+    serde_json::from_value(v).ok()
+}
+
+fn method_name(call: &Call) -> String {
+    // The serialized `method` tag is the name users see in docs (e.g. "turn.send").
+    serde_json::to_value(call)
+        .ok()
+        .and_then(|v| v.get("method").and_then(Value::as_str).map(str::to_string))
+        .unwrap_or_else(|| "request".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clerse_protocol::NodeContent;
+    use serde_json::json;
+
+    fn node(id: NodeId, parent: Option<NodeId>, role: Role) -> Node {
+        Node {
+            id,
+            project_id: 1,
+            parent_id: parent,
+            role,
+            status: NodeStatus::Done,
+            content: NodeContent::default(),
+            claude_session_id: None,
+            x: 0.0,
+            y: 0.0,
+            created_at: 0,
+        }
+    }
+
+    fn project(id: ProjectId, name: &str) -> Project {
+        Project {
+            id,
+            path: format!("/tmp/{name}"),
+            name: name.into(),
+            created_at: 0,
+        }
+    }
+
+    /// Model with project 1 open and the SPEC §7.2 tree: 1 → 2 → {3, 4}, given
+    /// in scrambled order like a daemon replay might.
+    fn model() -> Model {
+        let mut m = Model::new("/home/me");
+        m.on_connected();
+        let calls = m.on_response(&Call::ProjectList {}, Ok(json!([project(1, "a")])));
+        assert_eq!(
+            calls,
+            vec![
+                Call::EventsSubscribe { project_id: 1 },
+                Call::NodeList { project_id: 1 }
+            ]
+        );
+        let nodes = vec![
+            node(4, Some(2), Role::User),
+            node(1, None, Role::User),
+            node(3, Some(2), Role::User),
+            node(2, Some(1), Role::Assistant),
+        ];
+        m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
+        m
+    }
+
+    fn ids(m: &Model) -> Vec<NodeId> {
+        m.nodes.iter().map(|n| n.id).collect()
+    }
+
+    fn press(m: &mut Model, keys: &[&str]) -> Vec<Call> {
+        keys.iter().flat_map(|k| m.key(k)).collect()
+    }
+
+    fn permission(id: &str, tool: &str, input: Value) -> PermissionRequest {
+        PermissionRequest {
+            request_id: id.into(),
+            project_id: 1,
+            node_id: 2,
+            tool_name: tool.into(),
+            input,
+            description: None,
+            decision_reason: None,
+            deadline_ms: 0,
+        }
+    }
+
+    #[test]
+    fn node_list_is_kept_in_preorder_and_newest_is_selected() {
+        let m = model();
+        assert_eq!(ids(&m), vec![1, 2, 3, 4]);
+        assert_eq!(m.depth, vec![0, 1, 2, 2]);
+        assert_eq!(m.selected, Some(4));
+    }
+
+    #[test]
+    fn j_k_walk_tree_order_and_stop_at_ends() {
+        let mut m = model();
+        press(&mut m, &["g", "g"]);
+        assert_eq!(m.selected, Some(1));
+        press(&mut m, &["j", "j"]);
+        assert_eq!(m.selected, Some(3));
+        press(&mut m, &["j", "j", "j"]);
+        assert_eq!(m.selected, Some(4));
+        press(&mut m, &["k"]);
+        assert_eq!(m.selected, Some(3));
+        press(&mut m, &["k", "k", "k", "k"]);
+        assert_eq!(m.selected, Some(1));
+    }
+
+    #[test]
+    fn gg_needs_two_gs_and_capital_g_jumps_to_last() {
+        let mut m = model();
+        press(&mut m, &["g", "g"]);
+        assert_eq!(m.selected, Some(1));
+        press(&mut m, &["G"]);
+        assert_eq!(m.selected, Some(4));
+        // A key between the two g's cancels the chord.
+        press(&mut m, &["g", "k", "g"]);
+        assert_eq!(m.selected, Some(3));
+    }
+
+    #[test]
+    fn f_forks_the_selected_node_and_enters_insert() {
+        let mut m = model();
+        press(&mut m, &["k"]); // select 3
+        let calls = press(&mut m, &["f"]);
+        assert_eq!(
+            calls,
+            vec![Call::BranchCreate {
+                project_id: 1,
+                parent_id: Some(3)
+            }]
+        );
+        let mut draft = node(9, Some(3), Role::User);
+        draft.status = NodeStatus::Draft;
+        m.on_response(&calls[0], Ok(json!(draft)));
+        assert_eq!(m.selected, Some(9));
+        assert_eq!(m.mode, Mode::Insert);
+        assert_eq!(ids(&m), vec![1, 2, 3, 9, 4]);
+    }
+
+    #[test]
+    fn enter_inserts_esc_returns_to_normal() {
+        let mut m = model();
+        press(&mut m, &["enter"]);
+        assert_eq!(m.mode, Mode::Insert);
+        // In insert mode, j is text, not navigation.
+        press(&mut m, &["j"]);
+        assert_eq!(m.prompt.text, "j");
+        assert_eq!(m.selected, Some(4));
+        press(&mut m, &["escape"]);
+        assert_eq!(m.mode, Mode::Normal);
+        assert_eq!(m.prompt.text, "j", "draft survives Esc");
+    }
+
+    #[test]
+    fn insert_enter_sends_prompt_to_selected_node() {
+        let mut m = model();
+        press(&mut m, &["k", "k"]); // 2: an assistant node
+        let calls = press(&mut m, &["enter", "h", "i", "!", "backspace", "enter"]);
+        assert_eq!(
+            calls,
+            vec![Call::TurnSend {
+                node_id: 2,
+                prompt: "hi".into()
+            }]
+        );
+        assert_eq!(m.mode, Mode::Normal);
+        assert!(m.prompt.text.is_empty());
+    }
+
+    #[test]
+    fn answered_user_node_sends_from_its_reply_or_refuses() {
+        let mut m = model();
+        press(&mut m, &["g", "g"]); // 1: user node whose reply is 2
+        let calls = press(&mut m, &["enter", "x", "enter"]);
+        assert_eq!(
+            calls,
+            vec![Call::TurnSend {
+                node_id: 2,
+                prompt: "x".into()
+            }]
+        );
+        press(&mut m, &["G"]); // 4: user node without a reply
+        let calls = press(&mut m, &["enter", "y", "enter"]);
+        assert!(calls.is_empty());
+        assert_eq!(m.mode, Mode::Insert);
+        assert_eq!(m.prompt.text, "y", "prompt kept");
+    }
+
+    #[test]
+    fn ctrl_c_cancels_only_a_running_turn() {
+        let mut m = model();
+        assert!(m.key("ctrl-c").is_empty());
+        m.apply(Event::AssistantDelta {
+            node_id: 2,
+            text: "…".into(),
+        });
+        assert_eq!(m.key("ctrl-c"), vec![Call::TurnCancel {}]);
+    }
+
+    #[test]
+    fn whitespace_prompt_is_rejected_with_a_message() {
+        let mut m = model();
+        let calls = press(&mut m, &["enter", " ", " ", "enter"]);
+        assert!(calls.is_empty());
+        assert_eq!(m.mode, Mode::Insert);
+        assert!(m.status.contains("empty prompt"));
+    }
+
+    #[test]
+    fn busy_turn_send_gives_the_prompt_back() {
+        let mut m = model();
+        let calls = press(&mut m, &["k", "k", "enter", "x", "enter"]);
+        m.on_response(
+            &calls[0],
+            Err(RpcError {
+                code: "busy".into(),
+                message: "a turn is running".into(),
+            }),
+        );
+        assert_eq!(m.prompt.text, "x");
+        assert!(m.status.contains("turn.send"));
+    }
+
+    #[test]
+    fn prompt_in_empty_project_creates_a_root_then_sends() {
+        let mut m = Model::new("/");
+        m.on_response(&Call::ProjectList {}, Ok(json!([project(1, "a")])));
+        m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!([])));
+        let calls = press(&mut m, &["enter", "h", "i", "enter"]);
+        assert_eq!(
+            calls,
+            vec![Call::BranchCreate {
+                project_id: 1,
+                parent_id: None
+            }]
+        );
+        let next = m.on_response(&calls[0], Ok(json!(node(1, None, Role::User))));
+        assert_eq!(
+            next,
+            vec![Call::TurnSend {
+                node_id: 1,
+                prompt: "hi".into()
+            }]
+        );
+    }
+
+    #[test]
+    fn turn_started_selects_the_assistant_node() {
+        let mut m = model();
+        let calls = press(&mut m, &["k", "k", "enter", "x", "enter"]);
+        let mut a = node(6, Some(5), Role::Assistant);
+        a.status = NodeStatus::Streaming;
+        let started = json!({"user_node": node(5, Some(2), Role::User), "assistant_node": a});
+        m.on_response(&calls[0], Ok(started));
+        assert_eq!(m.selected, Some(6));
+        assert_eq!(ids(&m), vec![1, 2, 3, 4, 5, 6]);
+    }
+
+    #[test]
+    fn permission_keys_map_to_decisions() {
+        for (key, decision) in [
+            ("y", Decision::Allow),
+            ("n", Decision::Deny),
+            ("a", Decision::AllowAlways),
+            ("d", Decision::Defer),
+        ] {
+            let mut m = model();
+            m.apply(Event::ControlRequest(permission(
+                "r1",
+                "Write",
+                json!({"file_path": "x"}),
+            )));
+            assert_eq!(m.mode, Mode::Modal);
+            // Navigation keys do nothing while a modal is up.
+            assert!(m.key("j").is_empty());
+            let calls = m.key(key);
+            assert!(
+                matches!(&calls[..], [Call::PermissionRespond { request_id, decision: d, .. }]
+                    if request_id == "r1" && *d == decision),
+                "{key}: {calls:?}"
+            );
+            m.apply(Event::PermissionResolved {
+                request_id: "r1".into(),
+                allowed: decision == Decision::Allow,
+                reason: String::new(),
+            });
+            assert_eq!(m.mode, Mode::Normal);
+            assert!(m.permissions.is_empty());
+        }
+    }
+
+    #[test]
+    fn modal_returns_to_insert_and_keeps_the_draft() {
+        let mut m = model();
+        press(&mut m, &["enter", "a", "b"]);
+        m.apply(Event::ControlRequest(permission("r1", "Bash", json!({}))));
+        assert_eq!(m.mode, Mode::Modal);
+        // A duplicate (e.g. re-sent on subscribe) is not queued twice.
+        m.apply(Event::ControlRequest(permission("r1", "Bash", json!({}))));
+        assert_eq!(m.permissions.len(), 1);
+        m.apply(Event::PermissionResolved {
+            request_id: "r1".into(),
+            allowed: false,
+            reason: "timed out".into(),
+        });
+        assert_eq!(m.mode, Mode::Insert);
+        assert_eq!(m.prompt.text, "ab");
+        assert!(m.status.contains("timed out"));
+    }
+
+    #[test]
+    fn ask_user_question_answers_with_the_picked_label() {
+        let input = json!({"questions": [{
+            "question": "Do you prefer red or blue?", "header": "Color", "multiSelect": false,
+            "options": [{"label": "Red", "description": "r"}, {"label": "Blue", "description": "b"}]
+        }]});
+        let mut m = model();
+        m.apply(Event::ControlRequest(permission(
+            "q1",
+            "AskUserQuestion",
+            input.clone(),
+        )));
+        // y is not an answer here; j moves to Blue, Enter picks it.
+        assert!(m.key("y").is_empty());
+        let calls = press(&mut m, &["j", "j", "enter"]);
+        let mut expected = input.clone();
+        expected["answers"] = json!({"Do you prefer red or blue?": "Blue"});
+        assert_eq!(
+            calls,
+            vec![Call::PermissionRespond {
+                request_id: "q1".into(),
+                decision: Decision::Allow,
+                updated_input: Some(expected),
+                message: None
+            }]
+        );
+        // Digits pick directly too.
+        let mut m = model();
+        m.apply(Event::ControlRequest(permission(
+            "q2",
+            "AskUserQuestion",
+            input,
+        )));
+        let calls = m.key("1");
+        assert!(
+            matches!(&calls[..], [Call::PermissionRespond { updated_input: Some(v), .. }]
+            if v["answers"]["Do you prefer red or blue?"] == "Red")
+        );
+    }
+
+    #[test]
+    fn assistant_delta_appends_to_its_node_only() {
+        let mut m = model();
+        m.apply(Event::AssistantDelta {
+            node_id: 2,
+            text: "Hel".into(),
+        });
+        m.apply(Event::AssistantDelta {
+            node_id: 2,
+            text: "lo".into(),
+        });
+        assert_eq!(m.nodes[1].content.text, "Hello");
+        assert_eq!(m.nodes[1].status, NodeStatus::Streaming);
+        assert!(
+            m.nodes
+                .iter()
+                .filter(|n| n.id != 2)
+                .all(|n| n.content.text.is_empty())
+        );
+        // Unknown node: ignored, no panic.
+        m.apply(Event::AssistantDelta {
+            node_id: 99,
+            text: "x".into(),
+        });
+    }
+
+    #[test]
+    fn node_created_inserts_in_preorder_and_ignores_other_projects() {
+        let mut m = model();
+        m.apply(Event::NodeCreated {
+            node: node(5, Some(3), Role::Assistant),
+        });
+        assert_eq!(ids(&m), vec![1, 2, 3, 5, 4]);
+        assert_eq!(m.depth, vec![0, 1, 2, 3, 2]);
+        let mut other = node(6, None, Role::User);
+        other.project_id = 2;
+        m.apply(Event::NodeCreated { node: other });
+        assert_eq!(m.nodes.len(), 5);
+    }
+
+    #[test]
+    fn tool_events_attach_to_the_node() {
+        let mut m = model();
+        m.apply(Event::ToolUse {
+            node_id: 2,
+            id: "t1".into(),
+            name: "Write".into(),
+            input: json!({}),
+        });
+        m.apply(Event::ToolResult {
+            node_id: 2,
+            tool_use_id: "t1".into(),
+            content: "ok".into(),
+            is_error: false,
+        });
+        assert_eq!(m.nodes[1].content.tools[0].result.as_deref(), Some("ok"));
+    }
+
+    #[test]
+    fn layout_matches_spec_picture() {
+        // n1 → n2 → n3 in one row; n4 (second child of n2) one row below at n3's column.
+        let m = model();
+        let r = layout(&m.nodes, &m.depth);
+        let at = |i: usize| (r[i].x, r[i].y);
+        assert_eq!(at(0), (0.0, 0.0)); // 1
+        assert_eq!(at(1), (COL_W, 0.0)); // 2
+        assert_eq!(at(2), (2.0 * COL_W, 0.0)); // 3, first child of 2
+        assert_eq!(at(3), (2.0 * COL_W, ROW_H)); // 4, second child of 2
+    }
+
+    #[test]
+    fn layout_puts_later_subtrees_below_earlier_ones() {
+        // 1 → {2 → {3, 4}, 5}; root 6.  Rows: 1,2,3 = 0; 4 = 1; 5 = 2; 6 = 3.
+        let nodes = vec![
+            node(1, None, Role::User),
+            node(2, Some(1), Role::User),
+            node(3, Some(2), Role::User),
+            node(4, Some(2), Role::User),
+            node(5, Some(1), Role::User),
+            node(6, None, Role::User),
+        ];
+        let depth: Vec<usize> = preorder(&nodes).into_iter().map(|(_, d)| d).collect();
+        let rows: Vec<f32> = layout(&nodes, &depth).iter().map(|r| r.y / ROW_H).collect();
+        assert_eq!(rows, vec![0.0, 0.0, 0.0, 1.0, 2.0, 3.0]);
+    }
+
+    #[test]
+    fn sidebar_indents_only_at_forks() {
+        // 1 → 2 → {3, 4}: 3 continues the line, 4 is a fork.
+        let m = model();
+        assert_eq!(fork_indent(&m.nodes), vec![0, 0, 0, 1]);
+    }
+
+    #[test]
+    fn follow_moves_the_camera_only_as_needed() {
+        let card = Rect {
+            x: 500.0,
+            y: 100.0,
+            w: 200.0,
+            h: 100.0,
+        };
+        // Already visible: unchanged.
+        assert_eq!(follow((0.0, 0.0), card, 800.0, 600.0, 20.0), (0.0, 0.0));
+        // Off the right edge: scroll just enough (500+200+20-600).
+        assert_eq!(follow((0.0, 0.0), card, 600.0, 600.0, 20.0), (120.0, 0.0));
+        // Left of the view: align its left edge with the margin.
+        assert_eq!(follow((600.0, 0.0), card, 800.0, 600.0, 20.0), (480.0, 0.0));
+    }
+
+    #[test]
+    fn branch_label_names_the_fork_point() {
+        let mut m = model();
+        press(&mut m, &["g", "g", "j", "j"]); // 3: first child of 2
+        assert_eq!(m.branch_label(), "main");
+        press(&mut m, &["j"]); // 4: second child of 2
+        assert_eq!(m.branch_label(), "fork of #2");
+    }
+
+    #[test]
+    fn add_project_flow_prefills_cwd_and_opens_it() {
+        let mut m = Model::new("/home/me/code");
+        m.on_response(&Call::ProjectList {}, Ok(json!([])));
+        press(&mut m, &["ctrl-n"]);
+        assert_eq!(m.mode, Mode::AddProject);
+        assert_eq!(m.path_input.text, "/home/me/code");
+        let calls = press(&mut m, &["/", "x", "enter"]);
+        assert_eq!(
+            calls,
+            vec![Call::ProjectAdd {
+                path: "/home/me/code/x".into()
+            }]
+        );
+        let next = m.on_response(&calls[0], Ok(json!(project(3, "x"))));
+        assert_eq!(m.project, Some(3));
+        assert_eq!(next[0], Call::EventsSubscribe { project_id: 3 });
+    }
+
+    #[test]
+    fn brackets_cycle_projects() {
+        let mut m = Model::new("/");
+        m.on_response(
+            &Call::ProjectList {},
+            Ok(json!([project(1, "a"), project(2, "b")])),
+        );
+        assert_eq!(m.project, Some(1));
+        let calls = m.key("]");
+        assert_eq!(m.project, Some(2));
+        assert_eq!(calls[1], Call::NodeList { project_id: 2 });
+        m.key("]");
+        assert_eq!(m.project, Some(1));
+        m.key("[");
+        assert_eq!(m.project, Some(2));
+    }
+
+    #[test]
+    fn input_edits_respect_utf8_boundaries() {
+        let mut i = Input::default();
+        for k in ["h", "é", "y"] {
+            i.edit(k);
+        }
+        i.edit("left");
+        i.edit("backspace");
+        assert_eq!(i.text, "hy");
+        assert_eq!(i.cursor, 1);
+        i.edit("home");
+        i.edit("delete");
+        assert_eq!(i.text, "y");
+    }
+}
