@@ -94,7 +94,9 @@ impl Input {
                 self.text.replace_range(..self.cursor, "");
                 self.cursor = 0;
             }
-            k if k.chars().count() == 1 => self.insert(k),
+            // A single char, or a multi-codepoint cluster (emoji, combining marks):
+            // every key name is ASCII, so non-ASCII text can't be one.
+            k if k.chars().count() == 1 || !k.is_ascii() => self.insert(k),
             _ => return false,
         }
         true
@@ -132,8 +134,50 @@ pub fn questions(req: &PermissionRequest) -> Vec<Question> {
         .collect()
 }
 
+/// An AskUserQuestion with at least one question; anything else (including a
+/// malformed one) gets the plain allow/deny modal.
 pub fn is_question(req: &PermissionRequest) -> bool {
-    req.tool_name == "AskUserQuestion"
+    req.tool_name == "AskUserQuestion" && !questions(req).is_empty()
+}
+
+/// `~` / `~/x` → home directory; anything else unchanged.
+pub fn expand_tilde(path: &str, home: Option<&str>) -> String {
+    match (home, path.strip_prefix('~')) {
+        (Some(h), Some("")) => h.to_string(),
+        (Some(h), Some(rest)) if rest.starts_with('/') => {
+            format!("{}{rest}", h.trim_end_matches('/'))
+        }
+        _ => path.to_string(),
+    }
+}
+
+/// Sidebar scroll offset: just enough to show the selected row `(top, bottom)`,
+/// never past the end of the list.
+pub fn list_offset(sel: (f32, f32), total: f32, avail: f32) -> f32 {
+    (sel.1 + 8.0 - avail).max(0.0).min((total - avail).max(0.0))
+}
+
+/// Ignores keys right after a permission modal's front request changes, so a
+/// keystroke aimed at something else can't answer it. Clock is injected.
+pub const MODAL_GRACE_MS: u64 = 600;
+
+#[derive(Debug, Default)]
+pub struct ModalGuard {
+    front: Option<String>,
+    since_ms: u64,
+}
+
+impl ModalGuard {
+    pub fn sync(&mut self, front: Option<&str>, now_ms: u64) {
+        if self.front.as_deref() != front {
+            self.front = front.map(str::to_string);
+            self.since_ms = now_ms;
+        }
+    }
+
+    pub fn blocks(&self, now_ms: u64) -> bool {
+        self.front.is_some() && now_ms.saturating_sub(self.since_ms) < MODAL_GRACE_MS
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -250,6 +294,10 @@ pub struct Model {
     /// Prompt typed in an empty project: sent once `branch.create` answers.
     queued_prompt: Option<String>,
     cwd: String,
+    /// For expanding `~` in the add-project path.
+    pub home: Option<String>,
+    /// The status text that is an error, if the current status is one.
+    error_status: Option<String>,
 }
 
 impl Model {
@@ -277,7 +325,23 @@ impl Model {
             pending_g: false,
             queued_prompt: None,
             cwd: cwd.to_string(),
+            home: directories::BaseDirs::new().map(|d| d.home_dir().display().to_string()),
+            error_status: None,
         }
+    }
+
+    pub fn set_error(&mut self, msg: String) {
+        self.status = msg.clone();
+        self.error_status = Some(msg);
+    }
+
+    pub fn status_is_error(&self) -> bool {
+        self.error_status.as_deref() == Some(self.status.as_str())
+    }
+
+    /// Request id of the permission on screen.
+    pub fn front_request(&self) -> Option<&str> {
+        self.permissions.first().map(|p| p.request_id.as_str())
     }
 
     // ---------- reading ----------
@@ -346,6 +410,31 @@ impl Model {
         // permissions on the next events.subscribe.
         self.permissions.clear();
         self.leave_modal();
+        // A prompt waiting for its root node must not auto-send after reconnect.
+        if let Some(p) = self.queued_prompt.take() {
+            self.restore_prompt(&p);
+        }
+    }
+
+    /// A call never reached the daemon (write failed, or the socket closed with
+    /// the call in flight): give a prompt back.
+    pub fn on_send_failed(&mut self, call: &Call) {
+        match call {
+            Call::TurnSend { prompt, .. } => self.restore_prompt(prompt),
+            Call::BranchCreate { .. } => {
+                if let Some(p) = self.queued_prompt.take() {
+                    self.restore_prompt(&p);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Put a refused prompt back, unless the user already typed a newer draft.
+    fn restore_prompt(&mut self, prompt: &str) {
+        if self.prompt.text.is_empty() {
+            self.prompt.set(prompt);
+        }
     }
 
     /// Subscribe to and load project `id`.
@@ -370,13 +459,19 @@ impl Model {
         let value = match result {
             Ok(v) => v,
             Err(e) => {
-                self.status = format!("{}: {}", method_name(call), e.message);
+                self.set_error(format!("{}: {}", method_name(call), e.message));
                 // Don't lose a prompt the daemon refused (e.g. `busy`).
-                if let Call::TurnSend { prompt, .. } = call {
-                    self.prompt.set(prompt);
-                }
-                if let (Call::BranchCreate { .. }, Some(p)) = (call, self.queued_prompt.take()) {
-                    self.prompt.set(&p);
+                self.on_send_failed(call);
+                match call {
+                    // Gone already (timed out, another window answered): same as resolved.
+                    Call::PermissionRespond { request_id, .. } if e.code == "not_found" => {
+                        self.drop_permission(request_id);
+                    }
+                    Call::ProjectAdd { path } => {
+                        self.path_input.set(path);
+                        self.enter_mode(Mode::AddProject);
+                    }
+                    _ => {}
                 }
                 return vec![];
             }
@@ -425,6 +520,10 @@ impl Model {
                 }
                 vec![]
             }
+            Call::PermissionRespond { request_id, .. } => {
+                self.drop_permission(request_id);
+                vec![]
+            }
             Call::BranchCreate { .. } => {
                 let Some(node) = parse::<Node>(value) else {
                     return vec![];
@@ -438,7 +537,7 @@ impl Model {
                         prompt,
                     }];
                 }
-                self.set_mode(Mode::Insert);
+                self.enter_mode(Mode::Insert);
                 self.status = format!("new branch #{id} — type a prompt, Enter sends");
                 vec![]
             }
@@ -506,35 +605,23 @@ impl Model {
                 }
             }
             Event::ControlRequest(req) => {
-                if Some(req.project_id) == self.project {
-                    self.push_permission(req);
-                }
+                // Any project: the daemon routes these to every connection.
+                self.push_permission(req);
             }
             Event::PermissionResolved {
                 request_id,
                 allowed,
                 reason,
             } => {
-                let Some(i) = self
-                    .permissions
-                    .iter()
-                    .position(|p| p.request_id == request_id)
-                else {
+                let Some(req) = self.drop_permission(&request_id) else {
                     return;
                 };
-                let req = self.permissions.remove(i);
                 let verdict = if allowed { "allowed" } else { "denied" };
                 self.status = if reason.is_empty() {
                     format!("{} {verdict}", req.tool_name)
                 } else {
                     format!("{} {verdict}: {reason}", req.tool_name)
                 };
-                if i == 0 {
-                    self.reset_question();
-                }
-                if self.permissions.is_empty() {
-                    self.leave_modal();
-                }
             }
             Event::Result {
                 node_id,
@@ -543,6 +630,7 @@ impl Model {
                 is_error,
                 ..
             } => {
+                let text_for_status = text.clone();
                 if let Some(n) = self.node_mut(node_id) {
                     if n.content.text.is_empty() {
                         n.content.text = text;
@@ -554,17 +642,30 @@ impl Model {
                         NodeStatus::Done
                     };
                 }
-                self.status = match cost_usd {
-                    Some(c) => format!("turn done · ${c:.4}"),
-                    None => "turn done".into(),
-                };
+                if is_error {
+                    let why = first_line_of(&text_for_status);
+                    self.set_error(if why.is_empty() {
+                        "turn failed".into()
+                    } else {
+                        format!("turn failed: {why}")
+                    });
+                } else {
+                    self.status = match cost_usd {
+                        Some(c) => format!("turn done · ${c:.4}"),
+                        None => "turn done".into(),
+                    };
+                }
             }
             Event::Error { node_id, message } => {
                 if let Some(n) = node_id.and_then(|id| self.node_mut(id)) {
                     n.status = NodeStatus::Error;
                     n.content.error = Some(message.clone());
                 }
-                self.status = format!("error: {message}");
+                if message == "cancelled" {
+                    self.status = "turn cancelled".into();
+                } else {
+                    self.set_error(format!("error: {message}"));
+                }
             }
         }
     }
@@ -622,11 +723,10 @@ impl Model {
             "]" => return self.switch_project(1),
             ":" => self.status = "command palette: not in v0".into(),
             "ctrl-c" => {
-                if self.nodes.iter().any(|n| n.status == NodeStatus::Streaming) {
-                    self.status = "cancelling turn…".into();
-                    return vec![Call::TurnCancel {}];
-                }
-                self.status = "no turn running".into();
+                // The daemon's cancel is idempotent, and the turn may belong to
+                // another project or be one this window hasn't seen stream yet.
+                self.status = "cancelling turn…".into();
+                return vec![Call::TurnCancel {}];
             }
             "?" => self.help = true,
             _ => {}
@@ -649,7 +749,7 @@ impl Model {
         match key {
             "escape" => self.set_mode(Mode::Normal),
             "enter" => {
-                let path = self.path_input.text.trim().to_string();
+                let path = expand_tilde(self.path_input.text.trim(), self.home.as_deref());
                 if path.is_empty() {
                     self.status = "path is empty".into();
                     return vec![];
@@ -697,6 +797,16 @@ impl Model {
     }
 
     fn key_question(&mut self, req: &PermissionRequest, key: &str) -> Vec<Call> {
+        // Declining must work whatever the question data looks like.
+        if matches!(key, "n" | "escape") {
+            self.status = "question declined".into();
+            return vec![Call::PermissionRespond {
+                request_id: req.request_id.clone(),
+                decision: Decision::Deny,
+                updated_input: None,
+                message: Some("user declined to answer".into()),
+            }];
+        }
         let qs = questions(req);
         let Some(q) = qs.get(self.answers.len()) else {
             return vec![];
@@ -712,15 +822,6 @@ impl Model {
                 None
             }
             "enter" => Some(self.option_cursor),
-            "n" | "escape" => {
-                self.status = "question declined".into();
-                return vec![Call::PermissionRespond {
-                    request_id: req.request_id.clone(),
-                    decision: Decision::Deny,
-                    updated_input: None,
-                    message: Some("user declined to answer".into()),
-                }];
-            }
             k => k
                 .parse::<usize>()
                 .ok()
@@ -769,6 +870,10 @@ impl Model {
     // ---------- actions ----------
 
     fn send(&mut self) -> Vec<Call> {
+        if !self.connected {
+            self.status = "not connected — prompt kept".into();
+            return vec![];
+        }
         if self.prompt.text.trim().is_empty() {
             self.status = "empty prompt — type something, or Esc".into();
             return vec![];
@@ -818,6 +923,18 @@ impl Model {
             self.status = "add a project first: ctrl-n".into();
             return vec![];
         };
+        // Reuse an empty draft (the node itself, or a child of it) instead of piling up more.
+        let draft = self.selected.and_then(|sel| {
+            self.nodes.iter().find(|n| {
+                n.status == NodeStatus::Draft
+                    && (n.id == sel || (n.parent_id == Some(sel) && n.content.text.is_empty()))
+            })
+        });
+        if let Some(id) = draft.map(|n| n.id) {
+            self.select(Some(id));
+            self.set_mode(Mode::Insert);
+            return vec![];
+        }
         vec![Call::BranchCreate {
             project_id,
             parent_id: self.selected,
@@ -859,6 +976,31 @@ impl Model {
 
     fn set_mode(&mut self, mode: Mode) {
         self.mode = mode;
+    }
+
+    /// Like `set_mode`, but while a modal is up the mode takes effect when it closes.
+    fn enter_mode(&mut self, mode: Mode) {
+        if self.mode == Mode::Modal {
+            self.prev_mode = mode;
+        } else {
+            self.mode = mode;
+        }
+    }
+
+    /// Remove a request from the queue (resolved event or our own reply).
+    fn drop_permission(&mut self, request_id: &str) -> Option<PermissionRequest> {
+        let i = self
+            .permissions
+            .iter()
+            .position(|p| p.request_id == request_id)?;
+        let req = self.permissions.remove(i);
+        if i == 0 {
+            self.reset_question();
+        }
+        if self.permissions.is_empty() {
+            self.leave_modal();
+        }
+        Some(req)
     }
 
     fn push_permission(&mut self, req: PermissionRequest) {
@@ -914,6 +1056,10 @@ impl Model {
 
 fn parse<T: serde::de::DeserializeOwned>(v: Value) -> Option<T> {
     serde_json::from_value(v).ok()
+}
+
+fn first_line_of(text: &str) -> &str {
+    text.trim().lines().next().unwrap_or("")
 }
 
 fn method_name(call: &Call) -> String {
@@ -1103,9 +1249,10 @@ mod tests {
     }
 
     #[test]
-    fn ctrl_c_cancels_only_a_running_turn() {
+    fn ctrl_c_always_sends_cancel() {
         let mut m = model();
-        assert!(m.key("ctrl-c").is_empty());
+        // The turn may be in another project or not streamed here yet.
+        assert_eq!(m.key("ctrl-c"), vec![Call::TurnCancel {}]);
         m.apply(Event::AssistantDelta {
             node_id: 2,
             text: "…".into(),
@@ -1140,6 +1287,7 @@ mod tests {
     #[test]
     fn prompt_in_empty_project_creates_a_root_then_sends() {
         let mut m = Model::new("/");
+        m.on_connected();
         m.on_response(&Call::ProjectList {}, Ok(json!([project(1, "a")])));
         m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!([])));
         let calls = press(&mut m, &["enter", "h", "i", "enter"]);
@@ -1431,5 +1579,256 @@ mod tests {
         i.edit("home");
         i.edit("delete");
         assert_eq!(i.text, "y");
+    }
+
+    fn rpc(code: &str) -> RpcError {
+        RpcError {
+            code: code.into(),
+            message: "boom".into(),
+        }
+    }
+
+    fn respond_call(id: &str) -> Call {
+        Call::PermissionRespond {
+            request_id: id.into(),
+            decision: Decision::Allow,
+            updated_input: None,
+            message: None,
+        }
+    }
+
+    #[test]
+    fn modal_guard_blocks_only_briefly_after_the_front_changes() {
+        let mut g = ModalGuard::default();
+        g.sync(None, 0);
+        assert!(!g.blocks(10));
+        g.sync(Some("a"), 1000);
+        assert!(g.blocks(1100));
+        assert!(!g.blocks(1000 + MODAL_GRACE_MS));
+        g.sync(Some("a"), 5000); // same front: clock not restarted
+        assert!(!g.blocks(5000));
+        g.sync(Some("b"), 6000); // queue advanced
+        assert!(g.blocks(6100));
+        g.sync(None, 7000);
+        assert!(!g.blocks(7001));
+    }
+
+    #[test]
+    fn send_when_disconnected_keeps_the_prompt() {
+        let mut m = model();
+        press(&mut m, &["enter", "x"]);
+        m.on_disconnected("gone");
+        let calls = press(&mut m, &["enter"]);
+        assert!(calls.is_empty());
+        assert_eq!(m.prompt.text, "x");
+        assert!(m.status.contains("not connected — prompt kept"));
+    }
+
+    #[test]
+    fn failed_send_restores_prompt_only_into_an_empty_input() {
+        let mut m = model();
+        let call = Call::TurnSend {
+            node_id: 2,
+            prompt: "old".into(),
+        };
+        m.on_send_failed(&call);
+        assert_eq!(m.prompt.text, "old");
+        m.prompt.set("newer");
+        m.on_send_failed(&call);
+        assert_eq!(m.prompt.text, "newer");
+        // A late busy reply doesn't clobber a newer draft either.
+        m.on_response(&call, Err(rpc("busy")));
+        assert_eq!(m.prompt.text, "newer");
+        assert!(m.status_is_error());
+    }
+
+    #[test]
+    fn disconnect_returns_queued_prompt_and_it_never_auto_sends() {
+        let mut m = Model::new("/");
+        m.on_connected();
+        m.on_response(&Call::ProjectList {}, Ok(json!([project(1, "a")])));
+        m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!([])));
+        press(&mut m, &["enter", "h", "i", "enter"]);
+        assert!(m.prompt.text.is_empty());
+        m.on_disconnected("gone");
+        assert_eq!(m.prompt.text, "hi");
+        m.on_connected();
+        let calls = m.key("f");
+        let next = m.on_response(&calls[0], Ok(json!(node(1, None, Role::User))));
+        assert!(next.is_empty(), "stale prompt must not send: {next:?}");
+        assert_eq!(m.prompt.text, "hi");
+    }
+
+    #[test]
+    fn branch_reply_during_modal_waits_for_the_modal_to_close() {
+        let mut m = model();
+        let calls = press(&mut m, &["f"]);
+        m.apply(Event::ControlRequest(permission("r1", "Bash", json!({}))));
+        let mut draft = node(9, Some(4), Role::User);
+        draft.status = NodeStatus::Draft;
+        m.on_response(&calls[0], Ok(json!(draft)));
+        assert_eq!(m.mode, Mode::Modal);
+        m.apply(Event::PermissionResolved {
+            request_id: "r1".into(),
+            allowed: true,
+            reason: String::new(),
+        });
+        assert_eq!(m.mode, Mode::Insert);
+    }
+
+    #[test]
+    fn permissions_from_other_projects_are_queued() {
+        let mut m = model();
+        let mut req = permission("r1", "Bash", json!({}));
+        req.project_id = 7;
+        m.apply(Event::ControlRequest(req));
+        assert_eq!(m.mode, Mode::Modal);
+        assert_eq!(m.permissions.len(), 1);
+    }
+
+    #[test]
+    fn malformed_question_falls_back_to_yes_no_and_decline_works() {
+        for input in [json!({}), json!({"questions": []})] {
+            let mut m = model();
+            m.apply(Event::ControlRequest(permission(
+                "q",
+                "AskUserQuestion",
+                input.clone(),
+            )));
+            assert!(!is_question(&m.permissions[0]));
+            assert!(matches!(
+                &m.key("y")[..],
+                [Call::PermissionRespond {
+                    decision: Decision::Allow,
+                    ..
+                }]
+            ));
+        }
+        // With real questions, n and Esc decline (even with zero options).
+        let input = json!({"questions": [{"question": "q?", "options": []}]});
+        for key in ["n", "escape"] {
+            let mut m = model();
+            m.apply(Event::ControlRequest(permission(
+                "q",
+                "AskUserQuestion",
+                input.clone(),
+            )));
+            assert!(matches!(
+                &m.key(key)[..],
+                [Call::PermissionRespond {
+                    decision: Decision::Deny,
+                    ..
+                }]
+            ));
+        }
+    }
+
+    #[test]
+    fn permission_respond_reply_removes_the_request() {
+        for result in [Ok(json!(null)), Err(rpc("not_found"))] {
+            let mut m = model();
+            m.apply(Event::ControlRequest(permission("r1", "Bash", json!({}))));
+            m.apply(Event::ControlRequest(permission("r2", "Bash", json!({}))));
+            m.on_response(&respond_call("r1"), result);
+            assert_eq!(m.front_request(), Some("r2"));
+            assert_eq!(m.mode, Mode::Modal);
+            m.on_response(&respond_call("r2"), Ok(json!(null)));
+            assert_eq!(m.mode, Mode::Normal);
+        }
+        // Other errors keep the modal answerable.
+        let mut m = model();
+        m.apply(Event::ControlRequest(permission("r1", "Bash", json!({}))));
+        m.on_response(&respond_call("r1"), Err(rpc("internal")));
+        assert_eq!(m.mode, Mode::Modal);
+        assert_eq!(m.permissions.len(), 1);
+        assert!(m.status_is_error());
+        assert_eq!(m.key("y").len(), 1);
+    }
+
+    #[test]
+    fn project_add_error_reopens_the_input_with_the_path() {
+        let mut m = Model::new("/c");
+        m.on_connected();
+        m.home = Some("/home/me".into());
+        press(&mut m, &["ctrl-n", "ctrl-u", "~", "/", "x", "enter"]);
+        let call = Call::ProjectAdd {
+            path: "/home/me/x".into(),
+        };
+        m.on_response(&call, Err(rpc("bad_request")));
+        assert_eq!(m.mode, Mode::AddProject);
+        assert_eq!(m.path_input.text, "/home/me/x");
+    }
+
+    #[test]
+    fn tilde_expands_only_at_the_start() {
+        assert_eq!(expand_tilde("~", Some("/h")), "/h");
+        assert_eq!(expand_tilde("~/a/b", Some("/h")), "/h/a/b");
+        assert_eq!(expand_tilde("~bob/a", Some("/h")), "~bob/a");
+        assert_eq!(expand_tilde("/a/~", Some("/h")), "/a/~");
+        assert_eq!(expand_tilde("~/a", None), "~/a");
+    }
+
+    #[test]
+    fn f_on_a_draft_or_its_parent_reuses_the_empty_draft() {
+        let mut m = model();
+        let mut draft = node(9, Some(3), Role::User);
+        draft.status = NodeStatus::Draft;
+        m.apply(Event::NodeCreated { node: draft });
+        // On the draft itself.
+        m.select(Some(9));
+        assert!(m.key("f").is_empty());
+        assert_eq!((m.selected, m.mode), (Some(9), Mode::Insert));
+        // On its parent.
+        m.key("escape");
+        m.select(Some(3));
+        assert!(m.key("f").is_empty());
+        assert_eq!((m.selected, m.mode), (Some(9), Mode::Insert));
+        // Elsewhere still forks.
+        m.key("escape");
+        m.select(Some(4));
+        assert_eq!(m.key("f").len(), 1);
+    }
+
+    #[test]
+    fn multi_codepoint_text_is_inserted() {
+        let mut i = Input::default();
+        i.edit("e\u{301}");
+        i.edit("👍🏽");
+        assert_eq!(i.text, "e\u{301}👍🏽");
+        i.edit("tab"); // a key name, not text
+        assert_eq!(i.text, "e\u{301}👍🏽");
+    }
+
+    #[test]
+    fn status_error_flag_and_turn_outcomes() {
+        let mut m = model();
+        m.on_response(&Call::ProjectList {}, Err(rpc("internal")));
+        assert!(m.status_is_error());
+        m.status = "ok".into();
+        assert!(!m.status_is_error());
+        m.apply(Event::Result {
+            node_id: 2,
+            text: "it broke\nmore".into(),
+            cost_usd: None,
+            is_error: true,
+            session_id: None,
+            usage: Value::Null,
+        });
+        assert_eq!(m.status, "turn failed: it broke");
+        assert!(m.status_is_error());
+        m.apply(Event::Error {
+            node_id: Some(2),
+            message: "cancelled".into(),
+        });
+        assert_eq!(m.status, "turn cancelled");
+        assert!(!m.status_is_error());
+    }
+
+    #[test]
+    fn list_offset_keeps_selection_visible_within_bounds() {
+        assert_eq!(list_offset((0.0, 20.0), 500.0, 300.0), 0.0);
+        assert_eq!(list_offset((400.0, 420.0), 500.0, 300.0), 128.0);
+        assert_eq!(list_offset((490.0, 500.0), 500.0, 300.0), 200.0); // clamped to end
+        assert_eq!(list_offset((10.0, 20.0), 100.0, 300.0), 0.0); // fits
     }
 }

@@ -43,6 +43,11 @@ impl Conn {
         Ok(())
     }
 
+    /// Calls that never got an answer (the socket closed under them).
+    pub fn drain(&mut self) -> Vec<Call> {
+        self.pending.drain().map(|(_, c)| c).collect()
+    }
+
     /// The call a response answers, so the model knows what the result means.
     pub fn take(&mut self, id: u64) -> Option<Call> {
         self.pending.remove(&id)

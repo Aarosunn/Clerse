@@ -17,7 +17,7 @@ use gpui::{
     Window, WindowBounds, WindowOptions, canvas, div, point, prelude::*, px, rgb, size,
 };
 use state::{CARD_H, CARD_W, Mode, Model, Rect};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 // Dark theme. One place so the palette stays consistent.
 const BG: u32 = 0x0d1014;
@@ -44,6 +44,8 @@ struct Clerse {
     font: SharedString,
     /// Set when we could not connect at all; drawn over the canvas.
     fatal: Option<String>,
+    guard: state::ModalGuard,
+    started: Instant,
     _tasks: Vec<Task<()>>,
 }
 
@@ -63,23 +65,44 @@ impl Clerse {
             focus,
             font: pick_mono_font(cx),
             fatal: None,
+            guard: state::ModalGuard::default(),
+            started: Instant::now(),
             _tasks: tasks,
         }
     }
 
     fn send_all(&mut self, calls: Vec<clerse_protocol::Call>) {
         for call in calls {
-            let Some(conn) = self.conn.as_mut() else {
-                self.model.status = "not connected".into();
-                return;
+            let res = match self.conn.as_mut() {
+                Some(conn) => conn
+                    .send(call.clone())
+                    .map_err(|e| format!("send failed: {e}")),
+                None => Err("not connected".to_string()),
             };
-            if let Err(e) = conn.send(call) {
-                self.model.status = format!("send failed: {e}");
+            if let Err(msg) = res {
+                self.model.on_send_failed(&call); // prompts come back
+                self.model.set_error(msg);
             }
         }
     }
 
+    fn now_ms(&self) -> u64 {
+        self.started.elapsed().as_millis() as u64
+    }
+
+    /// Tell the modal guard what is in front, so its grace period starts when
+    /// the request appears, not at the first keypress.
+    fn sync_guard(&mut self) {
+        let now = self.now_ms();
+        self.guard.sync(self.model.front_request(), now);
+    }
+
     fn on_incoming(&mut self, msg: Incoming) {
+        self.handle_incoming(msg);
+        self.sync_guard();
+    }
+
+    fn handle_incoming(&mut self, msg: Incoming) {
         match msg {
             Incoming::Msg(ServerMsg::Event(ev)) => self.model.apply(ev),
             Incoming::Msg(ServerMsg::Response(r)) => {
@@ -94,7 +117,11 @@ impl Clerse {
                 self.send_all(next);
             }
             Incoming::Closed(why) => {
-                self.conn = None;
+                if let Some(mut conn) = self.conn.take() {
+                    for call in conn.drain() {
+                        self.model.on_send_failed(&call);
+                    }
+                }
                 self.model.on_disconnected(&why);
             }
         }
@@ -104,9 +131,17 @@ impl Clerse {
         let Some(key) = key_name(&ev.keystroke) else {
             return;
         };
+        self.sync_guard();
+        if key == "ctrl-q" || key == "cmd-q" {
+            return cx.quit();
+        }
+        // A permission modal must not take a keystroke meant for something else:
+        // ignore keys just after it appears/advances, and held keys.
+        if self.model.mode == Mode::Modal && (ev.is_held || self.guard.blocks(self.now_ms())) {
+            return;
+        }
         match key.as_str() {
-            "ctrl-q" => return cx.quit(),
-            "ctrl-v" => {
+            "ctrl-v" | "cmd-v" => {
                 if let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) {
                     self.model.paste(&text);
                 }
@@ -116,6 +151,7 @@ impl Clerse {
                 self.send_all(calls);
             }
         }
+        self.sync_guard();
         cx.notify();
     }
 }
@@ -167,7 +203,7 @@ fn run_connection(cx: &mut Context<Clerse>) -> Task<()> {
                 Err(e) => {
                     let ok = this.update(cx, |v, cx| {
                         if v.fatal.is_none() {
-                            v.model.status = e.clone();
+                            v.model.set_error(e.clone());
                         }
                         v.fatal = Some(e);
                         cx.notify();
@@ -202,6 +238,14 @@ fn run_ticker(cx: &mut Context<Clerse>) -> Task<()> {
 /// gpui keystroke → the key names `Model::key` understands (see state.rs docs).
 fn key_name(ks: &Keystroke) -> Option<String> {
     let m = &ks.modifiers;
+    // Option-typed characters (macOS): alt alone with a produced char is text.
+    if m.alt
+        && !m.control
+        && !m.platform
+        && let Some(ch) = ks.key_char.as_ref().filter(|c| !c.is_empty())
+    {
+        return Some(ch.clone());
+    }
     if m.control || m.alt || m.platform {
         let prefix = if m.control {
             "ctrl-"
@@ -267,6 +311,27 @@ fn preview(text: &str, max_chars: usize, tail: bool) -> String {
     }
 }
 
+/// At most `max` chars of `text` around byte offset `cursor` (the tail before
+/// it, a little after), with `…` where cut. Returns the text before and after the
+/// cursor. Not `preview`: that trims, which would eat a just-typed space.
+fn window_around(text: &str, cursor: usize, max: usize) -> (String, String) {
+    let (before, after) = text.split_at(cursor.min(text.len()));
+    let tail_room = max.min(8);
+    let b: Vec<char> = before.chars().collect();
+    let a: Vec<char> = after.chars().collect();
+    let keep_b = b.len().min(max - tail_room.min(a.len()));
+    let mut left: String = b[b.len() - keep_b..].iter().collect();
+    if keep_b < b.len() {
+        left.insert(0, '…');
+    }
+    let keep_a = a.len().min(max.saturating_sub(keep_b));
+    let mut right: String = a[..keep_a].iter().collect();
+    if keep_a < a.len() {
+        right.push('…');
+    }
+    (left, right)
+}
+
 fn first_line(text: &str) -> &str {
     text.trim().lines().next().unwrap_or("")
 }
@@ -316,10 +381,10 @@ impl Render for Clerse {
                     .flex_row()
                     .flex_1()
                     .min_h_0()
-                    .child(self.render_sidebar())
+                    .child(self.render_sidebar(canvas_h - 42.0))
                     .child(self.render_canvas(&rects, cx)),
             )
-            .child(self.render_bottom())
+            .child(self.render_bottom(f32::from(viewport.width)))
             .when(!self.model.permissions.is_empty(), |d| {
                 d.child(self.render_modal())
             })
@@ -331,10 +396,16 @@ impl Render for Clerse {
 }
 
 impl Clerse {
-    fn render_sidebar(&self) -> impl IntoElement {
+    fn render_sidebar(&self, avail: f32) -> impl IntoElement {
         let m = &self.model;
-        let mut list = div().flex().flex_col().gap(px(1.0));
+        let mut list = div().flex().flex_col().flex_shrink_0().gap(px(1.0));
+        // Estimated row heights, to scroll the selected node into view.
+        const PROJECT_ROW: f32 = 31.0;
+        const NODE_ROW: f32 = 23.0;
+        let mut y = 0.0_f32;
+        let mut sel_rows = (0.0_f32, 0.0_f32);
         for p in &m.projects {
+            y += PROJECT_ROW;
             let current = Some(p.id) == m.project;
             list = list.child(
                 div()
@@ -356,6 +427,7 @@ impl Clerse {
                 continue;
             }
             if m.nodes.is_empty() {
+                y += NODE_ROW;
                 list = list.child(
                     div()
                         .pl(px(28.0))
@@ -363,12 +435,16 @@ impl Clerse {
                         .child("empty — Enter to start"),
                 );
             }
-            // ponytail: no sidebar scrolling; a few hundred nodes overflow the
-            // bottom. Add a uniform_list when trees get that long.
+            // ponytail: row heights are estimates (follows the selection only); a
+            // uniform_list would be exact.
             // Indent by forks, not raw depth, so a long linear chat stays readable.
             let indents = state::fork_indent(&m.nodes);
             for (n, &depth) in m.nodes.iter().zip(&indents) {
                 let selected = Some(n.id) == m.selected;
+                if selected {
+                    sel_rows = (y, y + NODE_ROW);
+                }
+                y += NODE_ROW;
                 let (glyph, color) = match n.role {
                     Role::User => ("›", USER),
                     Role::Assistant => ("◆", ASSISTANT),
@@ -408,6 +484,8 @@ impl Clerse {
                 );
             }
         }
+        let offset = state::list_offset(sel_rows, y, avail);
+        let mut list = list.mt(px(-offset));
         if m.projects.is_empty() {
             list = list.child(
                 div()
@@ -450,7 +528,7 @@ impl Clerse {
                             .child("[ ] switch"),
                     ),
             )
-            .child(list)
+            .child(div().flex_1().min_h_0().overflow_hidden().child(list))
     }
 
     fn render_canvas(&self, rects: &[Rect], cx: &mut Context<Self>) -> impl IntoElement {
@@ -558,7 +636,7 @@ impl Clerse {
                     .justify_center()
                     .child(
                         div()
-                            .max_w(px(520.0))
+                            .w(px(520.0))
                             .p(px(16.0))
                             .bg(c(PANEL))
                             .border_1()
@@ -736,8 +814,10 @@ impl Clerse {
             .w(px(CARD_W * z))
     }
 
-    fn render_bottom(&self) -> impl IntoElement {
+    fn render_bottom(&self, width: f32) -> impl IntoElement {
         let m = &self.model;
+        // ~7.8px per monospace char at 13px, minus padding and the mode badge.
+        let width_chars = ((width - 150.0) / 7.8).max(20.0) as usize;
         let (mode, mode_color) = match m.mode {
             Mode::Normal => ("NORMAL", ACCENT),
             Mode::Insert => ("INSERT", USER),
@@ -745,7 +825,7 @@ impl Clerse {
             Mode::AddProject => ("ADD", WARN),
         };
         let input_line = if m.mode == Mode::Insert {
-            text_with_cursor(&m.prompt.text, m.prompt.cursor, TEXT)
+            text_with_cursor(&m.prompt.text, m.prompt.cursor, TEXT, width_chars)
         } else if m.prompt.text.is_empty() {
             div().text_color(c(FAINT)).child(match m.selected {
                 Some(id) => format!("Enter to reply under #{id} · f to fork"),
@@ -774,7 +854,7 @@ impl Clerse {
             "model: {}",
             m.model_label().unwrap_or_else(|| "default".into())
         ));
-        let status_color = if m.status.starts_with("error") || !m.connected {
+        let status_color = if m.status_is_error() || !m.connected {
             ERROR
         } else {
             DIM
@@ -875,6 +955,21 @@ impl Clerse {
                     )
                 }),
         );
+        if Some(req.project_id) != m.project {
+            let name = m
+                .projects
+                .iter()
+                .find(|p| p.id == req.project_id)
+                .map_or_else(
+                    || format!("project #{}", req.project_id),
+                    |p| p.name.clone(),
+                );
+            panel = panel.child(
+                div()
+                    .text_color(c(ACCENT))
+                    .child(format!("from project: {name}")),
+            );
+        }
         if let Some(desc) = &req.description {
             panel = panel.child(div().text_color(c(TEXT)).child(desc.clone()));
         }
@@ -935,10 +1030,12 @@ impl Clerse {
             ];
         } else {
             let pretty = serde_json::to_string_pretty(&req.input).unwrap_or_default();
-            let mut lines: Vec<&str> = pretty.lines().take(14).collect();
-            let cut = pretty.lines().count() > lines.len();
-            if cut {
-                lines.push("…");
+            // Long values wrap (never cut): the user must read what they approve.
+            const MAX_LINES: usize = 24;
+            let total = pretty.lines().count();
+            let mut lines: Vec<String> = pretty.lines().take(MAX_LINES).map(String::from).collect();
+            if total > MAX_LINES {
+                lines.push(format!("… {} more lines", total - MAX_LINES));
             }
             panel = panel.child(
                 div()
@@ -950,10 +1047,7 @@ impl Clerse {
                     .overflow_hidden()
                     .flex()
                     .flex_col()
-                    .children(lines.into_iter().map(|l| {
-                        // Keep each JSON line on one row; long values are cut.
-                        div().truncate().child(l.to_string())
-                    })),
+                    .children(lines.into_iter().map(|l| div().w_full().child(l))),
             );
             hints = vec![
                 ("y", "allow"),
@@ -1007,7 +1101,7 @@ impl Clerse {
                             .py(px(6.0))
                             .bg(c(BG))
                             .rounded(px(4.0))
-                            .child(text_with_cursor(&input.text, input.cursor, TEXT)),
+                            .child(text_with_cursor(&input.text, input.cursor, TEXT, 64)),
                     )
                     .child(
                         div()
@@ -1091,8 +1185,8 @@ fn key_hint(key: &str, what: &str) -> impl IntoElement {
 }
 
 /// One line of text with a thin bar cursor at byte offset `cursor`.
-fn text_with_cursor(text: &str, cursor: usize, color: u32) -> gpui::Div {
-    let (before, after) = text.split_at(cursor.min(text.len()));
+fn text_with_cursor(text: &str, cursor: usize, color: u32, max_chars: usize) -> gpui::Div {
+    let (before, after) = window_around(text, cursor, max_chars);
     div()
         .flex()
         .flex_row()
@@ -1101,9 +1195,9 @@ fn text_with_cursor(text: &str, cursor: usize, color: u32) -> gpui::Div {
         .overflow_hidden()
         .text_color(c(color))
         .whitespace_nowrap()
-        .when(!before.is_empty(), |d| d.child(before.to_string()))
+        .when(!before.is_empty(), |d| d.child(before))
         .child(div().w(px(2.0)).h(px(15.0)).bg(c(USER)))
-        .when(!after.is_empty(), |d| d.child(after.to_string()))
+        .when(!after.is_empty(), |d| d.child(after))
 }
 
 fn main() {
