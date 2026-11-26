@@ -44,6 +44,14 @@ Open questions: see docs/HUMAN.md.
 - Idle processes: cap N live (LRU), kill after idle timeout; cancel/shutdown kill the process group as today.
 - Tests: fake-claude learns multi-turn stdin; assert no respawn on continue, respawn+flags on fork.
 - Measure: per-turn overhead before (~1.7 s) vs after.
+Spike 2026-11-26 (3 haiku calls, $0.019; fixtures `multiturn.ndjson`, `fork_at.ndjson`): PASS.
+- Live process takes a 2nd user message after `result`: same session id, `system:init` re-emitted each turn.
+- `--resume SID --resume-session-at <uuid of turn's last assistant msg> --fork-session` → new session id,
+  history cut at that message (answered APPLE, not the later BANANA).
+- Timing: cold turn 4.68 s wall / 1.07 s API; warm 2nd turn 1.89 s wall / 1.82 s API (~0.07 s overhead).
+- `total_cost_usd` is cumulative per session and a resume inherits the whole source session's total (even
+  past the fork point). v0 bug: resumed nodes show cumulative cost. Fix: per-turn = total − last total seen
+  for that source session.
 **P2** map `system:task_started` / `task_notification` → "tool running Ns" on cards.
 **P3** UI: split `main.rs` into sidebar/canvas/modal/status, then restyle (owner will send design context).
 **Option** Clerse-only Claude profile: daemon passes env through, so `CLAUDE_CONFIG_DIR=~/.claude-clerse`
