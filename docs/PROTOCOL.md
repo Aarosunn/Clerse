@@ -1,0 +1,114 @@
+# Clerse client protocol
+
+The contract between the daemon and any client (GPUI, Quickshell/C++, web, `socat`).
+Source of truth: `crates/clerse-protocol/src/lib.rs`. **If this doc and the Rust types disagree, the Rust types win.**
+
+## Transport
+
+- Unix domain socket, newline-delimited JSON (NDJSON): one message per line, UTF-8, `\n` terminated. Newlines inside strings are escaped, so split on `\n` safely.
+- Socket path: `$CLERSE_SOCKET` if set; else `clerse.sock` in the per-user runtime dir (`$XDG_RUNTIME_DIR/clerse/` style, via the `directories` crate, app `dev.clerse.clerse`); else in the local data dir. Data dir (SQLite): `$CLERSE_DATA_DIR`, else the OS data dir.
+- One connection carries both directions: send requests any time; events arrive interleaved with responses. Match responses by `id`.
+- Linux and macOS only in v0.
+
+## Envelopes
+
+Request (client to daemon). `id` is a client-chosen u64; `params` is always an object (`{}` if none):
+
+    {"id": 1, "method": "project.list", "params": {}}
+
+Response (daemon to client), echoing `id`. Exactly one of `result` or `error`:
+
+    {"id": 1, "result": [...]}
+    {"id": 2, "error": {"code": "not_found", "message": "..."}}
+
+Event (daemon to client), tagged by `"event"`, flat fields, never has `id`:
+
+    {"event": "assistant_delta", "node_id": 4, "text": "hi"}
+
+To tell them apart: has `event` = event; else has `id` = response (then `error` present = failure, else `result`). A `result` of `null` is a valid success.
+
+Error codes (`error.code`): `bad_request`, `not_found`, `busy`, `internal`. `busy` = a turn is already running (one at a time in v0). Unknown methods or malformed params are a `bad_request` (clients must not rely on message text).
+
+## Methods
+
+IDs are integers (`ProjectId`, `NodeId` = i64). Timestamps are unix milliseconds, UTC.
+
+| Method | Params | Result |
+|---|---|---|
+| `project.list` | `{}` | `Project[]` |
+| `project.add` | `{path}` | `Project` (existing path returns the existing project) |
+| `node.list` | `{project_id}` | `Node[]` in tree preorder (siblings by id) |
+| `branch.create` | `{project_id, parent_id?}` | `Node`: new empty `draft` user node under `parent_id`, or a new root |
+| `turn.send` | `{node_id, prompt}` | `TurnStarted` `{user_node, assistant_node}`; fills `node_id` if it is a draft, else adds a user child to it. Progress arrives as events. `busy` if a turn is running |
+| `events.subscribe` | `{project_id}` | `PermissionRequest[]` still pending. Then this connection receives that project's events. Replaces any earlier subscription on the connection |
+| `permission.respond` | `{request_id, decision, updated_input?, message?}` | `null` |
+| `settings.get` | `{scope, key}` | stored JSON value or `null` |
+| `settings.set` | `{scope, key, value}` | `null` |
+
+`decision` is one of `allow`, `deny`, `allow_always` (allow, and auto-allow this tool in this project until the daemon restarts), `defer` (Phase 2; v0 treats it as deny with a message).
+
+## Events
+
+Delivered only to connections subscribed to the node's project.
+
+| `event` | Fields | Fires when |
+|---|---|---|
+| `node_created` | `node` | a node is created (e.g. the assistant node at turn start) |
+| `node_updated` | `node` | status or content changed: draft filled, turn finished or failed |
+| `assistant_delta` | `node_id, text` | a chunk of assistant text streams in (append to `content.text`) |
+| `tool_use` | `node_id, id, name, input` | the assistant calls a tool |
+| `tool_result` | `node_id, tool_use_id, content, is_error` | a tool call finishes (content truncated) |
+| `control_request` | the `PermissionRequest` fields, flat | a tool needs approval (includes `AskUserQuestion`) |
+| `permission_resolved` | `request_id, allowed, reason` | a request was answered by any client, or timed out |
+| `result` | `node_id, text, cost_usd?, session_id?, usage, is_error` | the turn's final result |
+| `error` | `node_id?, message` | a turn-level failure |
+
+## Records
+
+- **Project**: `id, path, name, created_at`.
+- **Node**: `id, project_id, parent_id (null = root), role ("user"|"assistant"), status ("draft"|"streaming"|"done"|"error"), content (NodeContent), claude_session_id (null until known), x, y (reserved, ignore), created_at`. A turn is a user node plus its assistant child.
+- **NodeContent**: `text` (default `""`); optional, omitted when empty: `tools` (ToolCall[]), `cost_usd`, `model`, `error` (set when status is `error`).
+- **ToolCall**: `id, name, input (any JSON), result` (omitted while running), `is_error` (default false).
+- **PermissionRequest**: `request_id, project_id, node_id, tool_name, input, description?, decision_reason?, deadline_ms`.
+- **Decision**: see above.
+
+After a daemon crash mid-turn, `streaming` nodes become `error` on restart.
+
+## Turn lifecycle
+
+1. Connect, `project.list` (or `project.add`), pick a `project_id`.
+2. `events.subscribe {project_id}`; handle the returned pending `PermissionRequest[]` (a client reconnecting mid-turn sees these).
+3. `node.list` to load the tree. Keep order after events with the same preorder rule (siblings and roots sorted by id; a node with a missing parent is a root).
+4. `branch.create {project_id, parent_id}` returns a draft node (skip to step 5 to add a child to an answered node).
+5. `turn.send {node_id, prompt}` returns `TurnStarted`; `node_updated`/`node_created` events follow for the same nodes.
+6. `assistant_delta` events stream text; `tool_use` / `tool_result` events report tool calls.
+7. If a tool needs approval: a `control_request` event arrives and the turn pauses.
+8. Any client answers with `permission.respond`.
+9. Every subscribed client gets `permission_resolved`; the turn continues.
+10. `result` arrives with final text, cost, `session_id`.
+11. `node_updated` carries the finished assistant node (`status` `done`, or `error`). Treat that node as authoritative over locally accumulated deltas.
+
+## AskUserQuestion
+
+Arrives as a `control_request` with `tool_name: "AskUserQuestion"` and `input.questions` listing the questions and options. Answer with `allow` and `updated_input` = the original `input` plus an `answers` map from question text to chosen option label:
+
+    {"id": 9, "method": "permission.respond", "params": {"request_id": "r1", "decision": "allow",
+      "updated_input": {"questions": [...], "answers": {"Which DB?": "SQLite"}}}}
+
+## Timeouts and deny
+
+`deadline_ms` (unix ms) is when the daemon auto-denies an unanswered request; it then emits `permission_resolved` with `allowed: false` and a reason. A late `permission.respond` for a resolved request is an error (do not assume which code). `deny` takes an optional `message` passed back to the agent as the reason.
+
+## Example session
+
+    socat - UNIX-CONNECT:"${CLERSE_SOCKET:-$XDG_RUNTIME_DIR/clerse/clerse.sock}"
+
+Type one line at a time; replies and events print as lines:
+
+    {"id":1,"method":"project.add","params":{"path":"/home/me/code/demo"}}
+    {"id":2,"method":"events.subscribe","params":{"project_id":1}}
+    {"id":3,"method":"branch.create","params":{"project_id":1}}
+    {"id":4,"method":"turn.send","params":{"node_id":1,"prompt":"say hi"}}
+    {"id":5,"method":"permission.respond","params":{"request_id":"<from control_request>","decision":"allow"}}
+
+Expect `{"id":4,"result":{"user_node":...,"assistant_node":...}}`, then `assistant_delta` lines, then `result` and `node_updated`.
