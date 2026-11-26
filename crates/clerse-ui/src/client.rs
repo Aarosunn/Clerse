@@ -134,7 +134,15 @@ fn spawn_daemon() -> Result<(), String> {
             // Reap it when it exits so it doesn't linger as a zombie while we run.
             std::thread::spawn(move || child.wait());
         })
-        .map_err(|e| format!("can't start {}: {e}", program.display()))
+        .map_err(|e| match e.kind() {
+            // `cargo run -p clerse-ui` builds only this binary, not the daemon beside it.
+            std::io::ErrorKind::NotFound => {
+                "clerse-daemon not found next to clerse or on PATH — run `cargo build` \
+                 (builds every binary), then restart"
+                    .to_string()
+            }
+            _ => format!("can't start {}: {e}", program.display()),
+        })
 }
 
 #[cfg(test)]

@@ -23,16 +23,18 @@ v0 feature-complete against `docs/SPEC.md` §6.1, pending three real sessions of
 
 ## Quick start
 
-    cargo run -p clerse-ui
+    cargo build && target/debug/clerse
 
-This auto-starts the daemon.
+`cargo build` builds every binary; the UI starts `clerse-daemon` from beside itself if none is
+running. (`cargo run -p clerse-ui` alone does not build the daemon.)
 
 Dev mode without spending quota, using the fake `claude`:
 
     cargo build
-    CLERSE_CLAUDE_BIN=target/debug/clerse-fake-claude FAKE_CLAUDE_DELAY_MS=20 cargo run -p clerse-ui
+    CLERSE_CLAUDE_BIN=$PWD/target/debug/clerse-fake-claude FAKE_CLAUDE_DELAY_MS=20 target/debug/clerse
 
-`FAKE_CLAUDE_DELAY_MS` slows output so streaming is visible.
+`FAKE_CLAUDE_DELAY_MS` slows output so streaming is visible. The env only reaches a daemon the UI
+starts: `pkill clerse-daemon` first when switching between fake and real.
 
 Run against real Claude: have `claude` installed, logged in, and on `PATH`. No extra setup.
 

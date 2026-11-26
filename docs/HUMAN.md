@@ -14,7 +14,7 @@ Things the overnight agent could not do or decide alone. Nothing needed sudo.
       `tool_result`, `permission_resolved`; `branch.create` takes `project_id` (+ optional `parent_id`).
 
 ## To do yourself
-- [ ] **Use it for three real sessions** (SPEC §8 ship rule): `cargo run --release -p clerse-ui` from any dir.
+- [ ] **Use it for three real sessions** (SPEC §8 ship rule): `cargo build --release && target/release/clerse`.
 - [ ] Real quota spent overnight: ~$0.05 total (4 haiku turns to record `fixtures/claude/`, 3 for the
       real-claude smoke test in `docs/PROGRESS.md`). Tests use `clerse-fake-claude` only.
 - [ ] Review practice suggestion (CLAUDE.md): start with `crates/clerse-daemon/README.md`, then
