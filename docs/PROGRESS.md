@@ -34,4 +34,19 @@ What changed: full pivot (ADR 0001); 3 crates; ~7k lines Rust incl. tests; 83 te
 How verified: tests on replay fixtures; real-claude socket smoke; live-window e2e with screenshots.
 Open questions: see docs/HUMAN.md.
 
-ALL DONE
+## Next (v0.1) — planned 2026-11-26, not started
+**P1 Persistent stream-json sessions** (daemon only, protocol unchanged; hands-on per CLAUDE.md):
+- Spike first (1 haiku turn each): confirm hidden flag `--resume-session-at <message-uuid>` works with
+  `-p --resume <sid> --fork-session`; confirm a live stream-json process accepts a 2nd user message after `result`.
+- Store per assistant node `(claude_session_id, last_message_uuid)` (migration 0002).
+- Keep one live `claude` per branch tip: `turn.send` from the node a live process last produced → write the
+  next user message to its stdin (no spawn). Otherwise spawn `--resume sid --resume-session-at uuid --fork-session`.
+- Idle processes: cap N live (LRU), kill after idle timeout; cancel/shutdown kill the process group as today.
+- Tests: fake-claude learns multi-turn stdin; assert no respawn on continue, respawn+flags on fork.
+- Measure: per-turn overhead before (~1.7 s) vs after.
+**P2** map `system:task_started` / `task_notification` → "tool running Ns" on cards.
+**P3** UI: split `main.rs` into sidebar/canvas/modal/status, then restyle (owner will send design context).
+**Option** Clerse-only Claude profile: daemon passes env through, so `CLAUDE_CONFIG_DIR=~/.claude-clerse`
+works today; maybe add setting `global/claude_config_dir`.
+
+ALL DONE (v0)
