@@ -1,0 +1,466 @@
+//! The Clerse client API — the one contract between the daemon and any UI client.
+//!
+//! Transport: a Unix socket carrying newline-delimited JSON (one message per line).
+//!
+//! - Client → daemon: [`Request`] `{"id": 1, "method": "project.list", "params": {}}`
+//! - Daemon → client: [`Response`] `{"id": 1, "result": ...}` or `{"id": 1, "error": {...}}`,
+//!   or an [`Event`] `{"event": "assistant_delta", ...}` (events never carry `id`).
+//!
+//! A future client (C++/Quickshell, web) speaks exactly this; see `docs/PROTOCOL.md`.
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::path::PathBuf;
+
+pub type ProjectId = i64;
+pub type NodeId = i64;
+
+// ---------- records ----------
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct Project {
+    pub id: ProjectId,
+    /// Absolute path of the working directory `claude` runs in.
+    pub path: String,
+    pub name: String,
+    /// Unix milliseconds, UTC.
+    pub created_at: i64,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Role {
+    User,
+    Assistant,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum NodeStatus {
+    /// Empty user node from `branch.create`, waiting for a prompt.
+    Draft,
+    /// Assistant node whose turn is running.
+    Streaming,
+    Done,
+    /// Turn failed, or the daemon died mid-turn. See `content.error`.
+    Error,
+}
+
+/// One message in the conversation DAG. A turn is a user node plus its assistant child.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct Node {
+    pub id: NodeId,
+    pub project_id: ProjectId,
+    pub parent_id: Option<NodeId>,
+    pub role: Role,
+    pub status: NodeStatus,
+    pub content: NodeContent,
+    /// Session id `claude` reported for this assistant turn; children resume from it.
+    pub claude_session_id: Option<String>,
+    /// Reserved for manual positioning; v0 clients auto-layout and ignore these.
+    pub x: f64,
+    pub y: f64,
+    /// Unix milliseconds, UTC.
+    pub created_at: i64,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+pub struct NodeContent {
+    /// Prompt (user node) or all assistant text of the turn (assistant node).
+    #[serde(default)]
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tools: Vec<ToolCall>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost_usd: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct ToolCall {
+    pub id: String,
+    pub name: String,
+    pub input: Value,
+    /// Tool output, truncated by the daemon. `None` while running.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<String>,
+    #[serde(default)]
+    pub is_error: bool,
+}
+
+/// A pending tool approval. `AskUserQuestion` arrives here too: `input.questions`
+/// holds the questions; answer with `allow` + `updated_input` carrying `answers`.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct PermissionRequest {
+    pub request_id: String,
+    pub project_id: ProjectId,
+    pub node_id: NodeId,
+    pub tool_name: String,
+    pub input: Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision_reason: Option<String>,
+    /// Unix milliseconds; the daemon denies automatically after this.
+    pub deadline_ms: i64,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Decision {
+    Allow,
+    Deny,
+    /// Allow, and auto-allow this tool for this project until the daemon restarts.
+    AllowAlways,
+    /// Phase 2. v0 treats it as deny with a message.
+    Defer,
+}
+
+// ---------- requests ----------
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct Request {
+    pub id: u64,
+    #[serde(flatten)]
+    pub call: Call,
+}
+
+/// Every method. Each doc line says what `result` holds.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(tag = "method", content = "params")]
+pub enum Call {
+    /// → `Project[]`
+    #[serde(rename = "project.list")]
+    ProjectList {},
+    /// → `Project`. Adding an existing path returns the existing project.
+    #[serde(rename = "project.add")]
+    ProjectAdd { path: String },
+    /// → `Node[]` in tree preorder (see [`preorder`]).
+    #[serde(rename = "node.list")]
+    NodeList { project_id: ProjectId },
+    /// → `Node`: a new empty draft user node under `parent_id` (or a new root).
+    #[serde(rename = "branch.create")]
+    BranchCreate {
+        project_id: ProjectId,
+        #[serde(default)]
+        parent_id: Option<NodeId>,
+    },
+    /// → [`TurnStarted`]. Fills `node_id` if it is a draft, else adds a user child to it.
+    /// Progress arrives as events on `events.subscribe`. One turn at a time (v0).
+    #[serde(rename = "turn.send")]
+    TurnSend { node_id: NodeId, prompt: String },
+    /// → `PermissionRequest[]` still pending. Afterwards this connection receives the
+    /// project's events. Replaces any earlier subscription on the same connection.
+    #[serde(rename = "events.subscribe")]
+    EventsSubscribe { project_id: ProjectId },
+    /// → `null`
+    #[serde(rename = "permission.respond")]
+    PermissionRespond {
+        request_id: String,
+        decision: Decision,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        updated_input: Option<Value>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        message: Option<String>,
+    },
+    /// → the stored JSON value, or `null`
+    #[serde(rename = "settings.get")]
+    SettingsGet { scope: String, key: String },
+    /// → `null`
+    #[serde(rename = "settings.set")]
+    SettingsSet {
+        scope: String,
+        key: String,
+        value: Value,
+    },
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct TurnStarted {
+    pub user_node: Node,
+    pub assistant_node: Node,
+}
+
+// ---------- responses & events ----------
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct Response {
+    pub id: u64,
+    #[serde(flatten)]
+    pub outcome: Outcome,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum Outcome {
+    Result(Value),
+    Error(RpcError),
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct RpcError {
+    /// One of: `bad_request`, `not_found`, `busy`, `internal`.
+    pub code: String,
+    pub message: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(tag = "event", rename_all = "snake_case")]
+pub enum Event {
+    NodeCreated {
+        node: Node,
+    },
+    /// Status or content changed (turn finished, failed, draft filled).
+    NodeUpdated {
+        node: Node,
+    },
+    AssistantDelta {
+        node_id: NodeId,
+        text: String,
+    },
+    ToolUse {
+        node_id: NodeId,
+        id: String,
+        name: String,
+        input: Value,
+    },
+    ToolResult {
+        node_id: NodeId,
+        tool_use_id: String,
+        content: String,
+        is_error: bool,
+    },
+    ControlRequest(PermissionRequest),
+    /// A pending request was answered (by any client) or timed out.
+    PermissionResolved {
+        request_id: String,
+        allowed: bool,
+        reason: String,
+    },
+    Result {
+        node_id: NodeId,
+        text: String,
+        cost_usd: Option<f64>,
+        session_id: Option<String>,
+        #[serde(default)]
+        usage: Value,
+        is_error: bool,
+    },
+    Error {
+        node_id: Option<NodeId>,
+        message: String,
+    },
+}
+
+/// Anything the daemon writes to a client.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(untagged)]
+pub enum ServerMsg {
+    Response(Response),
+    Event(Event),
+}
+
+/// Serialize one message as a single NDJSON line (trailing `\n` included).
+pub fn encode<T: Serialize>(msg: &T) -> String {
+    // serde_json escapes newlines inside strings, so one message is always one line.
+    let mut s = serde_json::to_string(msg).expect("protocol types always serialize");
+    s.push('\n');
+    s
+}
+
+// ---------- shared helpers ----------
+
+/// Tree preorder of `nodes`: `(index into nodes, depth)`. Siblings and roots sort by id
+/// (creation order). A node whose parent is missing is treated as a root.
+/// Daemon uses it to order `node.list`; clients use it to keep order after events.
+pub fn preorder(nodes: &[Node]) -> Vec<(usize, usize)> {
+    use std::collections::{HashMap, HashSet};
+    let ids: HashSet<NodeId> = nodes.iter().map(|n| n.id).collect();
+    let mut children: HashMap<Option<NodeId>, Vec<usize>> = HashMap::new();
+    for (i, n) in nodes.iter().enumerate() {
+        let parent = n.parent_id.filter(|p| ids.contains(p));
+        children.entry(parent).or_default().push(i);
+    }
+    for list in children.values_mut() {
+        list.sort_by_key(|&i| nodes[i].id);
+    }
+    let mut out = Vec::with_capacity(nodes.len());
+    let mut stack: Vec<(usize, usize)> = children
+        .get(&None)
+        .into_iter()
+        .flatten()
+        .rev()
+        .map(|&i| (i, 0))
+        .collect();
+    while let Some((i, depth)) = stack.pop() {
+        out.push((i, depth));
+        if let Some(kids) = children.get(&Some(nodes[i].id)) {
+            stack.extend(kids.iter().rev().map(|&k| (k, depth + 1)));
+        }
+    }
+    out
+}
+
+/// Socket path: `$CLERSE_SOCKET`, else the per-user runtime dir, else the data dir.
+pub fn socket_path() -> PathBuf {
+    if let Some(p) = std::env::var_os("CLERSE_SOCKET") {
+        return p.into();
+    }
+    let dirs = project_dirs();
+    dirs.runtime_dir()
+        .unwrap_or_else(|| dirs.data_local_dir())
+        .join("clerse.sock")
+}
+
+/// Data dir (SQLite lives here): `$CLERSE_DATA_DIR`, else the OS data dir.
+pub fn data_dir() -> PathBuf {
+    if let Some(p) = std::env::var_os("CLERSE_DATA_DIR") {
+        return p.into();
+    }
+    project_dirs().data_dir().to_path_buf()
+}
+
+fn project_dirs() -> directories::ProjectDirs {
+    directories::ProjectDirs::from("dev", "clerse", "clerse")
+        .expect("no home directory; set CLERSE_DATA_DIR and CLERSE_SOCKET")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn parse(v: Value) -> Request {
+        serde_json::from_value(v).unwrap()
+    }
+
+    #[test]
+    fn requests_parse_from_hand_written_json() {
+        // What a human types into socat must work, with or without empty params.
+        let r = parse(json!({"id": 1, "method": "project.list", "params": {}}));
+        assert_eq!(r.call, Call::ProjectList {});
+        let r = parse(json!({"id": 2, "method": "branch.create", "params": {"project_id": 1}}));
+        assert_eq!(
+            r.call,
+            Call::BranchCreate {
+                project_id: 1,
+                parent_id: None
+            }
+        );
+        let r = parse(json!({"id": 3, "method": "permission.respond",
+            "params": {"request_id": "r", "decision": "allow_always"}}));
+        assert!(matches!(
+            r.call,
+            Call::PermissionRespond {
+                decision: Decision::AllowAlways,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn unknown_method_is_an_error() {
+        let r: Result<Request, _> = serde_json::from_value(json!({"id": 1, "method": "nope"}));
+        assert!(r.is_err());
+    }
+
+    #[test]
+    fn request_round_trips() {
+        let r = Request {
+            id: 7,
+            call: Call::TurnSend {
+                node_id: 3,
+                prompt: "hi".into(),
+            },
+        };
+        let line = encode(&r);
+        assert!(line.ends_with('\n') && line.matches('\n').count() == 1);
+        assert_eq!(serde_json::from_str::<Request>(&line).unwrap(), r);
+        assert!(line.contains(r#""method":"turn.send""#));
+    }
+
+    #[test]
+    fn server_messages_are_told_apart() {
+        let ok: ServerMsg = serde_json::from_str(r#"{"id":1,"result":[]}"#).unwrap();
+        assert!(matches!(
+            ok,
+            ServerMsg::Response(Response {
+                id: 1,
+                outcome: Outcome::Result(_)
+            })
+        ));
+        let err: ServerMsg =
+            serde_json::from_str(r#"{"id":2,"error":{"code":"busy","message":"x"}}"#).unwrap();
+        assert!(matches!(
+            err,
+            ServerMsg::Response(Response {
+                outcome: Outcome::Error(_),
+                ..
+            })
+        ));
+        let ev: ServerMsg =
+            serde_json::from_str(r#"{"event":"assistant_delta","node_id":4,"text":"hi"}"#).unwrap();
+        assert_eq!(
+            ev,
+            ServerMsg::Event(Event::AssistantDelta {
+                node_id: 4,
+                text: "hi".into()
+            })
+        );
+    }
+
+    #[test]
+    fn control_request_event_is_flat() {
+        let ev = Event::ControlRequest(PermissionRequest {
+            request_id: "r1".into(),
+            project_id: 1,
+            node_id: 2,
+            tool_name: "Write".into(),
+            input: json!({"file_path": "a"}),
+            description: None,
+            decision_reason: None,
+            deadline_ms: 5,
+        });
+        let v: Value = serde_json::from_str(&encode(&ev)).unwrap();
+        assert_eq!(v["event"], "control_request");
+        assert_eq!(v["tool_name"], "Write");
+        assert_eq!(serde_json::from_value::<Event>(v).unwrap(), ev);
+    }
+
+    fn node(id: NodeId, parent: Option<NodeId>) -> Node {
+        Node {
+            id,
+            project_id: 1,
+            parent_id: parent,
+            role: Role::User,
+            status: NodeStatus::Done,
+            content: NodeContent::default(),
+            claude_session_id: None,
+            x: 0.0,
+            y: 0.0,
+            created_at: 0,
+        }
+    }
+
+    #[test]
+    fn preorder_walks_branches_depth_first() {
+        // 1 ─ 2 ─ 4
+        //       └ 3      5 (root)   9 (orphan → root)
+        let nodes = vec![
+            node(4, Some(2)),
+            node(1, None),
+            node(3, Some(2)),
+            node(2, Some(1)),
+            node(5, None),
+            node(9, Some(77)),
+        ];
+        let order: Vec<(NodeId, usize)> = preorder(&nodes)
+            .into_iter()
+            .map(|(i, d)| (nodes[i].id, d))
+            .collect();
+        assert_eq!(order, vec![(1, 0), (2, 1), (3, 2), (4, 2), (5, 0), (9, 0)]);
+    }
+}
