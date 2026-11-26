@@ -30,7 +30,7 @@ Acceptance criteria: `docs/SPEC.md` §6.1. Orchestrator updates this file; `ALL 
 - [x] GPUI window: sidebar, canvas, input, modal overlay · [x] keyboard-only j/k f Enter Esc y/n/a/d
 
 ## Run record
-What changed: full pivot (ADR 0001); 3 crates; ~6k lines Rust; 83 tests.
+What changed: full pivot (ADR 0001); 3 crates; ~7k lines Rust incl. tests; 83 tests.
 How verified: tests on replay fixtures; real-claude socket smoke; live-window e2e with screenshots.
 Open questions: see docs/HUMAN.md.
 
