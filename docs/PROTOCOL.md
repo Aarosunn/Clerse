@@ -27,7 +27,7 @@ Event (daemon to client), tagged by `"event"`, flat fields, never has `id`:
 
 To tell them apart: has `event` = event; else has `id` = response (then `error` present = failure, else `result`). A `result` of `null` is a valid success.
 
-Error codes (`error.code`): `bad_request`, `not_found`, `busy`, `internal`. `busy` = a turn is already running (one at a time in v0). Unknown methods or malformed params are a `bad_request` (clients must not rely on message text).
+Error codes (`error.code`): `bad_request`, `not_found`, `busy`, `internal`. `busy` = a turn is already running (one at a time in v0). Unknown methods or malformed params are a `bad_request` (clients must not rely on message text). A line that is not valid JSON, or has no readable `id`, is answered with `id: 0`.
 
 ## Methods
 
@@ -39,7 +39,8 @@ IDs are integers (`ProjectId`, `NodeId` = i64). Timestamps are unix milliseconds
 | `project.add` | `{path}` | `Project` (existing path returns the existing project) |
 | `node.list` | `{project_id}` | `Node[]` in tree preorder (siblings by id) |
 | `branch.create` | `{project_id, parent_id?}` | `Node`: new empty `draft` user node under `parent_id`, or a new root |
-| `turn.send` | `{node_id, prompt}` | `TurnStarted` `{user_node, assistant_node}`; fills `node_id` if it is a draft, else adds a user child to it. Progress arrives as events. `busy` if a turn is running |
+| `turn.send` | `{node_id, prompt}` | `TurnStarted` `{user_node, assistant_node}`; fills `node_id` if it is a draft, else adds a user child to it (an assistant node). A user node that is not a draft is `bad_request` ("send from the assistant reply or a draft"). Progress arrives as events. `busy` if a turn is running |
+| `turn.cancel` | `{}` | `null`. Kills the running turn (its whole process tree); no-op if none runs. The assistant node ends `error` with `content.error = "cancelled"` (`node_updated` + `error` events); its pending permissions resolve (`permission_resolved`, reason "turn cancelled"). The turn slot is free again by the time the `error` event is sent |
 | `events.subscribe` | `{project_id}` | `PermissionRequest[]` still pending. Then this connection receives that project's events. Replaces any earlier subscription on the connection |
 | `permission.respond` | `{request_id, decision, updated_input?, message?}` | `null` |
 | `settings.get` | `{scope, key}` | stored JSON value or `null` |
@@ -59,7 +60,7 @@ Delivered only to connections subscribed to the node's project.
 | `tool_use` | `node_id, id, name, input` | the assistant calls a tool |
 | `tool_result` | `node_id, tool_use_id, content, is_error` | a tool call finishes (content truncated) |
 | `control_request` | the `PermissionRequest` fields, flat | a tool needs approval (includes `AskUserQuestion`) |
-| `permission_resolved` | `request_id, allowed, reason` | a request was answered by any client, or timed out |
+| `permission_resolved` | `request_id, allowed, reason` | a request was answered by any client, or timed out; also with reason "turn ended" / "turn cancelled" when its turn ends first; also for requests auto-allowed by `allow_always` (reason "... is always allowed for this project"), which were never announced by a `control_request`. Clients must ignore unknown `request_id`s |
 | `result` | `node_id, text, cost_usd?, session_id?, usage, is_error` | the turn's final result |
 | `error` | `node_id?, message` | a turn-level failure |
 
@@ -97,7 +98,7 @@ Arrives as a `control_request` with `tool_name: "AskUserQuestion"` and `input.qu
 
 ## Timeouts and deny
 
-`deadline_ms` (unix ms) is when the daemon auto-denies an unanswered request; it then emits `permission_resolved` with `allowed: false` and a reason. A late `permission.respond` for a resolved request is an error (do not assume which code). `deny` takes an optional `message` passed back to the agent as the reason.
+`deadline_ms` (unix ms) is when the daemon auto-denies an unanswered request; it then emits `permission_resolved` with `allowed: false` and a reason. A late `permission.respond` for a resolved request is a `not_found` error. `allow_always` is never remembered for `AskUserQuestion` or any request the CLI flags as needing user interaction: those prompt every time. `deny` takes an optional `message` passed back to the agent as the reason.
 
 ## Example session
 

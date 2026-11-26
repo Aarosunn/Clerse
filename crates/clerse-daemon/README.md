@@ -7,33 +7,40 @@ prompts, and serves the `clerse-protocol` API as NDJSON on a Unix socket.
 | file | owns |
 |---|---|
 | `lib.rs` | `Config`, `start`/`run`/`Handle::shutdown`, shared `App` state, `emit` (persist + broadcast) |
-| `ipc.rs` | socket bind (stale-socket check), one task per connection, request → handler dispatch |
+| `ipc.rs` | socket bind (`<socket>.lock` flock, stale-socket check), one task per connection, request → handler dispatch |
 | `claude.rs` | command builder + env scrub, `parse_line` (stdout → `CliEvent`), `start_turn`, `Turn` runner |
 | `permissions.rs` | pending approvals, deadline timer, allow-always memory, control_response lines |
 | `store.rs` | rusqlite: migrations (`migrations/*.sql`, `PRAGMA user_version`), nodes, events, settings |
 | `bin/clerse-fake-claude.rs` | replays `fixtures/claude/*.ndjson` in place of `claude`; tests + dev |
 
 ## Turn data flow
-1. `turn.send` → `claude::start_turn`: validate prompt, take the global `busy` flag, fill the draft
-   user node (or add a user child), insert the assistant node (`streaming`), return `TurnStarted`.
+1. `turn.send` → `claude::start_turn`: validate prompt, take the global `busy` flag, reject a
+   non-draft user node, run `plan_resume` (before any DB write), fill the draft user node (or add a
+   user child), insert the assistant node (`streaming`), return `TurnStarted`.
 2. `plan_resume`: parent assistant `done` with a session id → `--resume SID --fork-session`;
    no assistant ancestor → fresh; otherwise fresh with the ancestor chain replayed as text.
-3. `Turn::run` (background task): spawn, write the prompt line, keep stdin open via an mpsc channel.
+3. `Turn::run` (background task, supervised so a panic marks the node `error`): spawn `claude` in its
+   own process group (`KillGroup` SIGKILLs the whole group on turn end/cancel/shutdown/panic), write the prompt line, keep stdin open via an mpsc channel.
    Each stdout line → `parse_line` → `Turn::handle` → `App::emit` (row in `events` + broadcast).
 4. `can_use_tool` → `permissions::on_request`: remembered allow-always → answer at once; else park it,
    emit `control_request`, arm a timer. `permission.respond` / the timer → `resolve` writes the
    control_response to that turn's stdin and emits `permission_resolved`.
+   Text is saved to the DB at each text-block end, tool event and result.
 5. `result` → node `done`/`error` with text, cost, model, session id; `busy` released; stdin closed;
    child reaped (killed after 10 s).
-6. Each connection loop forwards broadcast events for the project it subscribed to.
+6. `turn.cancel` → `App::cancel_turn` notifies the turn's reader: kill the group, pending permissions
+   resolve ("turn cancelled"), node `error` "cancelled", `busy` released before the events go out.
+7. Each connection loop forwards broadcast events for the project it subscribed to.
 
 ## Failure modes (and where to look)
 - **`claude` won't start** (bad path, `global/claude_bin` setting): node `error`, `error` event with
   "failed to start ..." — `Turn::run`.
+- **Second daemon**: binds the socket (flock on `<socket>.lock`) before touching the DB, so it
+  exits without "recovering" a running daemon's `streaming` nodes.
 - **`claude` exits without `result`**: node `error` with exit status + last 2 KB of stderr.
 - **Daemon killed mid-turn**: child dies with us (`kill_on_drop`); on next start every `streaming`
   node becomes `error` "daemon restarted mid-turn" — `Store::fail_streaming_nodes`.
-- **Nobody answers a permission**: denied after `global/permission_timeout_secs` (default 60).
+- **Nobody answers a permission**: denied after `global/permission_timeout_secs` (default 60, clamped to 1..86400 s).
 - **`busy`**: one turn at a time across all projects (ADR 0001 #5). Released at `result`.
 - **"another clerse daemon is already listening"**: something answers on the socket. A dead
   socket file is removed automatically. "path must be shorter than SUN_LEN": socket path > 108 bytes.

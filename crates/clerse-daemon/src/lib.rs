@@ -14,7 +14,7 @@ use std::io;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
-use tokio::sync::broadcast;
+use tokio::sync::{Notify, broadcast};
 use tokio::task::JoinSet;
 
 pub struct Config {
@@ -32,6 +32,8 @@ pub(crate) struct App {
     pub events: broadcast::Sender<(ProjectId, Event)>,
     /// v0 runs one turn at a time across all projects (ADR 0001 #5).
     pub busy: AtomicBool,
+    /// Wakes the running turn's reader on `turn.cancel`; set while `busy`.
+    cancel: Mutex<Option<Arc<Notify>>>,
     pub claude_bin: PathBuf,
     /// Connections, turns and timers, so shutdown can stop them all (and kill `claude`).
     tasks: Mutex<JoinSet<()>>,
@@ -54,6 +56,24 @@ impl App {
         let _ = self.events.send((project_id, event));
     }
 
+    pub(crate) fn install_cancel(&self) -> Arc<Notify> {
+        let n = Arc::new(Notify::new());
+        *self.cancel.lock().unwrap_or_else(|e| e.into_inner()) = Some(n.clone());
+        n
+    }
+
+    pub(crate) fn clear_cancel(&self) {
+        *self.cancel.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+
+    /// Kill the running turn, if any. Always succeeds; the turn task does the cleanup.
+    pub(crate) fn cancel_turn(&self) {
+        let n = self.cancel.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some(n) = n {
+            n.notify_one(); // stores a permit, so it works even if the reader isn't waiting yet
+        }
+    }
+
     pub fn spawn(&self, fut: impl Future<Output = ()> + Send + 'static) {
         let mut tasks = self.tasks.lock().unwrap_or_else(|e| e.into_inner());
         // Reap finished tasks so a long-lived daemon doesn't accumulate them.
@@ -67,6 +87,8 @@ pub struct Handle {
     app: Arc<App>,
     accept: tokio::task::JoinHandle<()>,
     socket: PathBuf,
+    /// Exclusive lock on `<socket>.lock`, held for the daemon's lifetime (released on drop).
+    _lock: std::fs::File,
 }
 
 impl Handle {
@@ -81,31 +103,86 @@ impl Handle {
     }
 }
 
-/// Open the DB, recover from a crash, bind the socket, and start serving in the background.
+/// Bind the socket, open the DB, recover from a crash, and start serving in the background.
 pub async fn start(config: Config) -> io::Result<Handle> {
+    // Socket first: a second daemon must fail here, before it can touch (and "recover") the DB
+    // of a running one.
+    let (listener, lock) = ipc::bind(&config.socket).await?;
+    match open_store(&config) {
+        Ok(store) => {
+            let app = Arc::new(App {
+                store,
+                perms: permissions::Permissions::default(),
+                events: broadcast::channel(4096).0,
+                busy: AtomicBool::new(false),
+                cancel: Mutex::new(None),
+                claude_bin: config.claude_bin,
+                tasks: Mutex::new(JoinSet::new()),
+            });
+            let accept = tokio::spawn(ipc::accept_loop(app.clone(), listener));
+            Ok(Handle {
+                app,
+                accept,
+                socket: config.socket,
+                _lock: lock,
+            })
+        }
+        Err(e) => {
+            let _ = std::fs::remove_file(&config.socket);
+            Err(e)
+        }
+    }
+}
+
+fn open_store(config: &Config) -> io::Result<store::Store> {
     if let Some(dir) = config.db_path.parent() {
-        std::fs::create_dir_all(dir)?;
+        create_private_dir(dir, 0o700)?;
+    }
+    // Create the file ourselves so it is never world-readable, even briefly.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .mode(0o600)
+            .open(&config.db_path)?;
     }
     let store = store::Store::open(&config.db_path).map_err(io::Error::other)?;
+    for suffix in ["", "-wal", "-shm"] {
+        let mut p = config.db_path.clone().into_os_string();
+        p.push(suffix);
+        let p = PathBuf::from(p);
+        if p.exists() {
+            private(&p, 0o600)?;
+        }
+    }
     let failed = store.fail_streaming_nodes().map_err(io::Error::other)?;
     if failed > 0 {
         eprintln!("clerse-daemon: marked {failed} interrupted turn(s) as error");
     }
-    let listener = ipc::bind(&config.socket).await?;
-    let app = Arc::new(App {
-        store,
-        perms: permissions::Permissions::default(),
-        events: broadcast::channel(4096).0,
-        busy: AtomicBool::new(false),
-        claude_bin: config.claude_bin,
-        tasks: Mutex::new(JoinSet::new()),
-    });
-    let accept = tokio::spawn(ipc::accept_loop(app.clone(), listener));
-    Ok(Handle {
-        app,
-        accept,
-        socket: config.socket,
-    })
+    Ok(store)
+}
+
+/// Create `dir` (and parents) if missing; restrict it to `mode` only if *we* created it.
+/// A pre-existing dir may be a user's own (e.g. `CLERSE_SOCKET=$HOME/c.sock`): never chmod those.
+pub(crate) fn create_private_dir(dir: &std::path::Path, mode: u32) -> io::Result<()> {
+    if dir.exists() {
+        return Ok(());
+    }
+    std::fs::create_dir_all(dir)?;
+    private(dir, mode)
+}
+
+/// chmod. No-op off unix.
+pub(crate) fn private(path: &std::path::Path, mode: u32) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))?;
+    }
+    let _ = (path, mode);
+    Ok(())
 }
 
 /// Run until SIGINT/SIGTERM.

@@ -7,40 +7,66 @@ use clerse_protocol::{
     encode, preorder,
 };
 use serde_json::{Value, json};
+use std::fs::{File, TryLockError};
 use std::io;
-use std::os::unix::fs::DirBuilderExt;
+use std::os::unix::fs::{FileTypeExt, OpenOptionsExt};
 use std::path::Path;
 use std::sync::Arc;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::broadcast;
 
-/// Bind the socket, refusing to steal it from a live daemon.
-pub async fn bind(path: &Path) -> io::Result<UnixListener> {
-    if let Some(dir) = path.parent()
-        && !dir.exists()
-    {
-        // The socket is the whole API; only this user may reach it.
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(dir)?;
+/// Bind the socket, refusing to steal it from a live daemon. Returns the listener and the
+/// lock file, which the caller must keep for the daemon's lifetime: the exclusive lock on
+/// `<socket>.lock` is what makes two daemons racing here resolve to exactly one winner.
+pub async fn bind(path: &Path) -> io::Result<(UnixListener, File)> {
+    if let Some(dir) = path.parent() {
+        // The socket is the whole API; only this user may reach it (the socket itself is 0600).
+        crate::create_private_dir(dir, 0o700)?;
     }
-    if path.exists() {
-        if UnixStream::connect(path).await.is_ok() {
+    let in_use = || {
+        io::Error::new(
+            io::ErrorKind::AddrInUse,
+            format!(
+                "another clerse daemon is already listening on {}",
+                path.display()
+            ),
+        )
+    };
+    let mut lock_path = path.as_os_str().to_owned();
+    lock_path.push(".lock");
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .mode(0o600)
+        .open(&lock_path)?;
+    // Never removed: unlinking a lock file lets two daemons lock different inodes.
+    match lock.try_lock() {
+        Ok(()) => {}
+        Err(TryLockError::WouldBlock) => return Err(in_use()),
+        Err(TryLockError::Error(e)) => return Err(e),
+    }
+    // We are the only daemon starting now. Anything at `path` is stale or someone else's.
+    if let Ok(meta) = std::fs::symlink_metadata(path) {
+        if !meta.file_type().is_socket() {
             return Err(io::Error::new(
-                io::ErrorKind::AddrInUse,
+                io::ErrorKind::AlreadyExists,
                 format!(
-                    "another clerse daemon is already listening on {}",
+                    "{} exists and is not a socket; not removing it",
                     path.display()
                 ),
             ));
         }
+        if UnixStream::connect(path).await.is_ok() {
+            return Err(in_use());
+        }
         // Nobody answers: a stale file from a daemon that crashed.
         std::fs::remove_file(path)?;
     }
-    UnixListener::bind(path)
-        .map_err(|e| io::Error::new(e.kind(), format!("cannot bind {}: {e}", path.display())))
+    let listener = UnixListener::bind(path)
+        .map_err(|e| io::Error::new(e.kind(), format!("cannot bind {}: {e}", path.display())))?;
+    crate::private(path, 0o600)?;
+    Ok((listener, lock))
 }
 
 pub async fn accept_loop(app: Arc<App>, listener: UnixListener) {
@@ -207,6 +233,10 @@ fn dispatch(
             to_value(node)
         }
         Call::TurnSend { node_id, prompt } => to_value(claude::start_turn(app, node_id, prompt)?),
+        Call::TurnCancel {} => {
+            app.cancel_turn();
+            Ok(Value::Null)
+        }
         Call::EventsSubscribe { project_id } => {
             project_exists(project_id)?;
             // Subscribe before snapshotting, so a request raised in between is not lost.

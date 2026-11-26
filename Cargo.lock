@@ -846,6 +846,7 @@ name = "clerse-daemon"
 version = "0.1.0"
 dependencies = [
  "clerse-protocol",
+ "libc",
  "rusqlite",
  "serde",
  "serde_json",

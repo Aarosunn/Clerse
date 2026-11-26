@@ -29,6 +29,8 @@ struct Inner {
 struct Pending {
     req: PermissionRequest,
     stdin: UnboundedSender<String>,
+    /// Questions and other must-ask requests: "allow always" is never remembered for them.
+    interactive: bool,
 }
 
 impl Permissions {
@@ -56,6 +58,22 @@ pub struct Ask {
     pub input: Value,
     pub description: Option<String>,
     pub decision_reason: Option<String>,
+    /// The CLI's `requires_user_interaction` flag on the raw request.
+    pub requires_user_interaction: bool,
+}
+
+/// An answer here is the user's input, not a policy: it must be asked every time.
+fn is_interactive(ask: &Ask) -> bool {
+    ask.requires_user_interaction || ask.tool_name == "AskUserQuestion"
+}
+
+const MAX_TIMEOUT_SECS: f64 = 86_400.0;
+
+/// The `permission_timeout_secs` setting clamped to [1, 86400]; missing or non-numeric → default.
+fn timeout_secs(setting: Option<Value>) -> f64 {
+    setting
+        .and_then(|v| v.as_f64())
+        .map_or(DEFAULT_TIMEOUT_SECS, |s| s.clamp(1.0, MAX_TIMEOUT_SECS))
 }
 
 /// Auto-allow if remembered, else park the request, tell clients, and arm the deadline.
@@ -66,11 +84,13 @@ pub fn on_request(
     stdin: UnboundedSender<String>,
     ask: Ask,
 ) {
-    let remembered = app
-        .perms
-        .lock()
-        .always
-        .contains(&(project_id, ask.tool_name.clone()));
+    let interactive = is_interactive(&ask);
+    let remembered = !interactive
+        && app
+            .perms
+            .lock()
+            .always
+            .contains(&(project_id, ask.tool_name.clone()));
     if remembered {
         let _ = stdin.send(allow_line(&ask.request_id, ask.input));
         app.emit(
@@ -84,14 +104,12 @@ pub fn on_request(
         return;
     }
 
-    let secs = app
-        .store
-        .get_setting("global", "permission_timeout_secs")
-        .ok()
-        .flatten()
-        .and_then(|v| v.as_f64())
-        .filter(|s| *s > 0.0)
-        .unwrap_or(DEFAULT_TIMEOUT_SECS);
+    let secs = timeout_secs(
+        app.store
+            .get_setting("global", "permission_timeout_secs")
+            .ok()
+            .flatten(),
+    );
     let req = PermissionRequest {
         request_id: ask.request_id.clone(),
         project_id,
@@ -107,6 +125,7 @@ pub fn on_request(
         Pending {
             req: req.clone(),
             stdin,
+            interactive,
         },
     );
     app.emit(project_id, Event::ControlRequest(req));
@@ -166,7 +185,7 @@ fn resolve(
     let allowed = matches!(decision, Decision::Allow | Decision::AllowAlways);
     let line = match decision {
         Decision::Allow | Decision::AllowAlways => {
-            if decision == Decision::AllowAlways {
+            if decision == Decision::AllowAlways && !p.interactive {
                 app.perms
                     .lock()
                     .always
@@ -193,8 +212,8 @@ fn resolve(
     true
 }
 
-/// Turn over: drop its pending requests (their stdin is closing) and tell clients.
-pub fn cancel_node(app: &Arc<App>, node_id: NodeId) {
+/// Turn over or cancelled: drop its pending requests (their stdin is closing) and tell clients.
+pub fn cancel_node(app: &Arc<App>, node_id: NodeId, reason: &str) {
     let dropped: Vec<Pending> = {
         let mut inner = app.perms.lock();
         let ids: Vec<String> = inner
@@ -213,7 +232,7 @@ pub fn cancel_node(app: &Arc<App>, node_id: NodeId) {
             Event::PermissionResolved {
                 request_id: p.req.request_id,
                 allowed: false,
-                reason: "turn ended".into(),
+                reason: reason.into(),
             },
         );
     }
@@ -248,4 +267,19 @@ fn control_response(response: Value) -> String {
     let mut s = json!({"type": "control_response", "response": response}).to_string();
     s.push('\n');
     s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn timeout_is_clamped_and_defaults() {
+        assert_eq!(timeout_secs(None), 60.0);
+        assert_eq!(timeout_secs(Some(json!("soon"))), 60.0);
+        assert_eq!(timeout_secs(Some(json!(0))), 1.0);
+        assert_eq!(timeout_secs(Some(json!(-5))), 1.0);
+        assert_eq!(timeout_secs(Some(json!(30))), 30.0);
+        assert_eq!(timeout_secs(Some(json!(1e12))), 86_400.0);
+    }
 }

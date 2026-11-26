@@ -2,8 +2,8 @@
 //!
 //! Wire format verified against claude 2.1.332; see `fixtures/claude/` and ADR 0001.
 
+use crate::App;
 use crate::permissions::{self, Ask};
-use crate::{App, store::DbResult};
 use clerse_protocol::{
     Event, Node, NodeContent, NodeId, NodeStatus, ProjectId, Role, RpcError, ToolCall, TurnStarted,
 };
@@ -15,7 +15,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
-use tokio::sync::mpsc;
+use tokio::sync::{Notify, mpsc};
+use tokio::task::JoinHandle;
 
 const MAX_PROMPT_CHARS: usize = 1_000_000;
 const MAX_TOOL_RESULT_BYTES: usize = 4096;
@@ -27,7 +28,8 @@ const SCRUBBED_ENV: &[&str] = &[
     "ANTHROPIC_AUTH_TOKEN",
     "CLAUDE_CODE_OAUTH_TOKEN",
 ];
-const SCRUBBED_ENV_PREFIX: &str = "CLAUDE_CODE_USE_";
+/// Also dropped by prefix. `CLERSE_*` keeps the agent (and its Bash) from finding our socket.
+const SCRUBBED_ENV_PREFIXES: &[&str] = &["CLAUDE_CODE_USE_", "CLERSE_"];
 
 // ---------- command ----------
 
@@ -51,14 +53,10 @@ pub fn command(bin: &Path, cwd: &Path, model: Option<&str>, resume: Option<&str>
         // Always fork: two branches resuming one session would share a transcript (ADR 0001 #2).
         cmd.args(["--resume", sid, "--fork-session"]);
     }
-    for k in SCRUBBED_ENV {
-        cmd.env_remove(k);
-    }
-    for (k, _) in std::env::vars_os() {
-        if k.to_string_lossy().starts_with(SCRUBBED_ENV_PREFIX) {
-            cmd.env_remove(k);
-        }
-    }
+    scrub_env(&mut cmd, std::env::vars_os().map(|(k, _)| k));
+    // Own process group, so a turn's whole process tree can be killed at once (`KillGroup`).
+    #[cfg(unix)]
+    cmd.process_group(0);
     cmd.current_dir(cwd)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -66,6 +64,47 @@ pub fn command(bin: &Path, cwd: &Path, model: Option<&str>, resume: Option<&str>
         // If the turn task is dropped (daemon shutdown), the child must not outlive it.
         .kill_on_drop(true);
     cmd
+}
+
+fn scrub_env(cmd: &mut Command, inherited: impl Iterator<Item = std::ffi::OsString>) {
+    for k in SCRUBBED_ENV {
+        cmd.env_remove(k);
+    }
+    for k in inherited {
+        let name = k.to_string_lossy();
+        if SCRUBBED_ENV_PREFIXES.iter().any(|p| name.starts_with(p)) {
+            cmd.env_remove(&k);
+        }
+    }
+}
+
+/// SIGKILLs the child's whole process group when dropped (turn end, cancel, panic, shutdown), so
+/// grandchildren (tool subprocesses) never outlive their turn. The child is its own group leader
+/// (`process_group(0)`), so pgid == pid.
+// ponytail: after the child is reaped its pid could in theory be reused by an unrelated group
+// before this drop; the window is microseconds. Upgrade path: pidfd, or kill before reaping.
+struct KillGroup(Option<u32>);
+impl KillGroup {
+    fn kill(&self) {
+        #[cfg(unix)]
+        if let Some(pid) = self.0 {
+            // SAFETY: plain syscall; a stale/missing group just returns ESRCH.
+            unsafe { libc::kill(-(pid as i32), libc::SIGKILL) };
+        }
+    }
+}
+impl Drop for KillGroup {
+    fn drop(&mut self) {
+        self.kill();
+    }
+}
+
+/// Aborts the task when dropped, so nothing we spawn outlives the turn that owns it.
+struct AbortOnDrop(JoinHandle<()>);
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
 }
 
 // ---------- stdout parser ----------
@@ -112,6 +151,7 @@ pub struct AskLine {
     pub input: Value,
     pub description: Option<String>,
     pub decision_reason: Option<String>,
+    pub requires_user_interaction: bool,
 }
 
 /// One stdout line → the events we care about. Unknown types/fields are ignored, never fatal.
@@ -121,7 +161,12 @@ pub fn parse_line(line: &str) -> Vec<CliEvent> {
     };
     let s = |v: &Value| v.as_str().map(str::to_owned);
     let mut out = Vec::new();
-    match v["type"].as_str().unwrap_or("") {
+    let ty = v["type"].as_str().unwrap_or("");
+    // Subagent internals (Task tool) carry the parent's tool_use id; they are not this turn's text.
+    if matches!(ty, "assistant" | "user" | "stream_event") && !v["parent_tool_use_id"].is_null() {
+        return out;
+    }
+    match ty {
         "system" if v["subtype"] == "init" => {
             if let Some(session_id) = s(&v["session_id"]) {
                 out.push(CliEvent::Init {
@@ -182,6 +227,9 @@ pub fn parse_line(line: &str) -> Vec<CliEvent> {
                     input: r["input"].clone(),
                     description: s(&r["description"]),
                     decision_reason: s(&r["decision_reason"]),
+                    requires_user_interaction: r["requires_user_interaction"]
+                        .as_bool()
+                        .unwrap_or(false),
                 }));
             } else {
                 out.push(CliEvent::OtherControl { request_id });
@@ -249,6 +297,8 @@ pub fn internal(e: impl std::fmt::Display) -> RpcError {
 struct Busy(Arc<App>);
 impl Drop for Busy {
     fn drop(&mut self) {
+        // Clear the cancel slot first: once `busy` is false a new turn may install its own.
+        self.0.clear_cancel();
         self.0.busy.store(false, Ordering::SeqCst);
     }
 }
@@ -278,6 +328,7 @@ pub fn start_turn(
         });
     }
     let busy = Busy(app.clone()); // from here, any early return releases the flag
+    let cancel = app.install_cancel();
     let target = app
         .store
         .get_node(node_id)
@@ -292,7 +343,18 @@ pub fn start_turn(
         .map_err(internal)?
         .ok_or_else(|| internal("node's project is missing"))?;
 
-    let user = if target.role == Role::User && target.status == NodeStatus::Draft {
+    if target.role == Role::User && target.status != NodeStatus::Draft {
+        return Err(bad_request("send from the assistant reply or a draft"));
+    }
+    // Plan before touching the DB, so a failure here can't leave a node stuck `streaming`.
+    let mut chain = app.store.ancestors(target.id).map_err(internal)?;
+    let is_draft = target.role == Role::User; // (non-draft users were rejected above)
+    if !is_draft {
+        chain.push(target.clone());
+    }
+    let (resume, prompt_to_send) = plan_resume(&chain, &prompt);
+
+    let user = if is_draft {
         let mut n = target;
         n.content.text = prompt.clone();
         n.status = NodeStatus::Done;
@@ -334,7 +396,6 @@ pub fn start_turn(
         },
     );
 
-    let (resume, prompt) = plan_resume(app, &user, prompt).map_err(internal)?;
     let model = setting_str(app, "model");
     let bin = setting_str(app, "claude_bin")
         .map(PathBuf::from)
@@ -352,12 +413,42 @@ pub fn start_turn(
         node: assistant.clone(),
         streamed: String::new(),
         busy: Some(busy),
+        cancel,
     };
-    app.spawn(turn.run(cmd, bin, prompt));
+    let run = AbortOnDrop(tokio::spawn(turn.run(cmd, bin, prompt_to_send)));
+    app.spawn(supervise(app.clone(), project.id, assistant.id, run));
     Ok(TurnStarted {
         user_node: user,
         assistant_node: assistant,
     })
+}
+
+/// Waits for the turn task. If it panicked, the node must not stay `streaming` forever
+/// (`Turn`'s drop already released `busy` and killed the process group while unwinding).
+async fn supervise(app: Arc<App>, project_id: ProjectId, node_id: NodeId, mut run: AbortOnDrop) {
+    let Err(e) = (&mut run.0).await else { return };
+    eprintln!("clerse-daemon: turn task for node {node_id} died: {e}");
+    permissions::cancel_node(&app, node_id, "turn ended");
+    let Ok(Some(mut n)) = app.store.get_node(node_id) else {
+        return;
+    };
+    if n.status != NodeStatus::Streaming {
+        return;
+    }
+    let msg = format!("turn task failed: {e}");
+    n.status = NodeStatus::Error;
+    n.content.error = Some(msg.clone());
+    if let Err(e) = app.store.save_node(&n) {
+        eprintln!("clerse-daemon: could not save node {node_id}: {e}");
+    }
+    app.emit(
+        project_id,
+        Event::Error {
+            node_id: Some(node_id),
+            message: msg,
+        },
+    );
+    app.emit(project_id, Event::NodeUpdated { node: n });
 }
 
 fn setting_str(app: &App, key: &str) -> Option<String> {
@@ -367,24 +458,25 @@ fn setting_str(app: &App, key: &str) -> Option<String> {
 
 /// Resume the parent assistant's session if we can; otherwise start fresh, replaying the
 /// ancestor chain as plain text when there is history the new process would not know about.
-fn plan_resume(app: &App, user: &Node, prompt: String) -> DbResult<(Option<String>, String)> {
-    let chain = app.store.ancestors(user.id)?;
+/// `chain` = the new user node's ancestors, root first.
+fn plan_resume(chain: &[Node], prompt: &str) -> (Option<String>, String) {
+    let prompt = prompt.to_owned();
     if let Some(parent) = chain.last()
         && parent.role == Role::Assistant
         && parent.status == NodeStatus::Done
         && let Some(sid) = &parent.claude_session_id
     {
-        return Ok((Some(sid.clone()), prompt));
+        return (Some(sid.clone()), prompt);
     }
     if !chain.iter().any(|n| n.role == Role::Assistant) {
-        return Ok((None, prompt));
+        return (None, prompt);
     }
     // ponytail: replays the whole chain uncompressed; a long history can blow the context
     // window. Upgrade path: summarise or trim old turns (SPEC §4.2 "prompt assembly").
     let mut text = String::from(
         "[Earlier conversation, replayed by Clerse because the original session could not be resumed]\n\n",
     );
-    for n in &chain {
+    for n in chain {
         if n.content.text.trim().is_empty() {
             continue;
         }
@@ -397,7 +489,7 @@ fn plan_resume(app: &App, user: &Node, prompt: String) -> DbResult<(Option<Strin
     }
     text.push_str("[End of earlier conversation]\n\n");
     text.push_str(&prompt);
-    Ok((None, text))
+    (None, text)
 }
 
 // ---------- turn runner ----------
@@ -411,6 +503,8 @@ struct Turn {
     streamed: String,
     /// Dropped at `result` (not process exit) so a client reacting to `Result` isn't told `busy`.
     busy: Option<Busy>,
+    /// Notified by `turn.cancel`.
+    cancel: Arc<Notify>,
 }
 
 impl Turn {
@@ -424,6 +518,7 @@ impl Turn {
             self.node.id,
             child.id()
         );
+        let group = KillGroup(child.id());
         let mut stdin = child.stdin.take().expect("piped");
         let stdout = child.stdout.take().expect("piped");
         let mut stderr = child.stderr.take().expect("piped");
@@ -431,7 +526,7 @@ impl Turn {
         // Keep the last few KB of stderr for the error message if the turn dies.
         let tail = Arc::new(Mutex::new(Vec::<u8>::new()));
         let tail_w = tail.clone();
-        self.app.spawn(async move {
+        let mut stderr_task = AbortOnDrop(tokio::spawn(async move {
             let mut buf = [0u8; 1024];
             while let Ok(n) = stderr.read(&mut buf).await {
                 if n == 0 {
@@ -442,7 +537,7 @@ impl Turn {
                 let excess = t.len().saturating_sub(STDERR_TAIL_BYTES);
                 t.drain(..excess);
             }
-        });
+        }));
 
         // stdin stays open for control responses; it closes once every sender is gone
         // (ours at turn end, plus pending permission entries, which the turn end cancels).
@@ -457,31 +552,53 @@ impl Turn {
         let first = json!({"type": "user", "message": {"role": "user", "content": prompt}});
         let _ = tx.send(format!("{first}\n"));
 
+        let cancel = self.cancel.clone();
         let reader = async {
             let mut lines = BufReader::new(stdout).lines();
-            let mut finished = false;
-            while let Ok(Some(line)) = lines.next_line().await {
-                for ev in parse_line(&line) {
-                    finished |= self.handle(ev, &tx);
-                }
-                if finished {
-                    break; // don't wait for stdout EOF; a lingering grandchild could hold it
+            let (mut finished, mut cancelled) = (false, false);
+            loop {
+                tokio::select! {
+                    biased;
+                    _ = cancel.notified() => {
+                        cancelled = true;
+                        group.kill(); // the whole tree, so a hung tool can't linger
+                        break;
+                    }
+                    line = lines.next_line() => {
+                        let Ok(Some(line)) = line else { break };
+                        for ev in parse_line(&line) {
+                            finished |= self.handle(ev, &tx);
+                        }
+                        if finished {
+                            break; // don't wait for stdout EOF; a lingering grandchild could hold it
+                        }
+                    }
                 }
             }
             drop(tx);
-            permissions::cancel_node(&self.app, self.node.id);
-            finished
+            let why = if cancelled {
+                "turn cancelled"
+            } else {
+                "turn ended"
+            };
+            permissions::cancel_node(&self.app, self.node.id, why);
+            (finished, cancelled)
         };
-        let ((), finished) = tokio::join!(writer, reader);
+        let ((), (finished, cancelled)) = tokio::join!(writer, reader);
 
         let status = match tokio::time::timeout(Duration::from_secs(10), child.wait()).await {
             Ok(s) => s.map(|s| s.to_string()).unwrap_or_else(|e| e.to_string()),
             Err(_) => {
-                let _ = child.kill().await;
+                group.kill();
+                let _ = child.wait().await;
                 "killed after not exiting within 10s".into()
             }
         };
-        if !finished {
+        if cancelled {
+            self.fail("cancelled".into());
+        } else if !finished {
+            // The process is gone, so stderr hits EOF; give the reader task a moment to drain it.
+            let _ = tokio::time::timeout(Duration::from_secs(1), &mut stderr_task.0).await;
             let t = tail.lock().unwrap_or_else(|e| e.into_inner());
             let tail = String::from_utf8_lossy(&t);
             self.fail(format!(
@@ -509,16 +626,20 @@ impl Turn {
                 self.streamed.push_str(&t);
                 self.push_text(t);
             }
-            CliEvent::AssistantText(t) => match self.streamed.find(&t) {
-                // Already streamed as deltas: consume it from the buffer.
-                Some(pos) => drop(self.streamed.drain(..pos + t.len())),
-                None => {
-                    if !self.node.content.text.is_empty() {
-                        self.push_text("\n\n".into());
+            CliEvent::AssistantText(t) => {
+                match self.streamed.find(&t) {
+                    // Already streamed as deltas: consume it from the buffer.
+                    Some(pos) => drop(self.streamed.drain(..pos + t.len())),
+                    None => {
+                        if !self.node.content.text.is_empty() {
+                            self.push_text("\n\n".into());
+                        }
+                        self.push_text(t);
                     }
-                    self.push_text(t);
                 }
-            },
+                // A text block just ended: persist what we have, so node.list mid-turn shows it.
+                self.save();
+            }
             CliEvent::ToolUse {
                 id: tid,
                 name,
@@ -569,6 +690,7 @@ impl Turn {
                     input: a.input,
                     description: a.description,
                     decision_reason: a.decision_reason,
+                    requires_user_interaction: a.requires_user_interaction,
                 };
                 permissions::on_request(&self.app, self.project_id, id, stdin.clone(), ask);
             }
@@ -637,6 +759,8 @@ impl Turn {
         self.node.status = NodeStatus::Error;
         self.node.content.error = Some(msg.clone());
         self.save();
+        // Before the events: a client reacting to `error` must not be told `busy`.
+        self.busy = None;
         self.emit(Event::Error {
             node_id: Some(self.node.id),
             message: msg,
@@ -803,5 +927,70 @@ mod tests {
         for k in SCRUBBED_ENV {
             assert!(removed.contains(&k.to_string()), "{k} not scrubbed");
         }
+
+        // Prefix rules, checked on synthetic names (mutating our own env would race other tests).
+        let mut cmd = Command::new("claude");
+        let names = [
+            "CLAUDE_CODE_USE_BEDROCK",
+            "CLERSE_SOCKET",
+            "CLERSE_DATA_DIR",
+            "PATH",
+        ];
+        scrub_env(&mut cmd, names.iter().map(Into::into));
+        let removed: Vec<_> = cmd
+            .as_std()
+            .get_envs()
+            .filter(|(_, v)| v.is_none())
+            .map(|(k, _)| k.to_string_lossy().into_owned())
+            .collect();
+        for k in &names[..3] {
+            assert!(removed.contains(&k.to_string()), "{k} not scrubbed");
+        }
+        assert!(!removed.contains(&"PATH".to_string()));
+    }
+
+    #[test]
+    fn subagent_lines_are_ignored() {
+        let sub = |t: &str, body: &str| {
+            format!(r#"{{"type":"{t}","parent_tool_use_id":"toolu_1",{body}}}"#)
+        };
+        let lines = [
+            sub(
+                "assistant",
+                r#""message":{"content":[{"type":"text","text":"inner"}]}"#,
+            ),
+            sub(
+                "stream_event",
+                r#""event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"inner"}}"#,
+            ),
+            sub(
+                "user",
+                r#""message":{"content":[{"type":"tool_result","tool_use_id":"t","content":"x"}]}"#,
+            ),
+        ];
+        for l in &lines {
+            assert_eq!(parse_line(l), vec![], "{l}");
+        }
+        // The same line with a null parent is the main agent's and is kept.
+        let main = lines[0].replace(r#""toolu_1""#, "null");
+        assert_eq!(
+            parse_line(&main),
+            vec![CliEvent::AssistantText("inner".into())]
+        );
+    }
+
+    #[test]
+    fn can_use_tool_carries_requires_user_interaction() {
+        let l = |flag: &str| {
+            format!(
+                r#"{{"type":"control_request","request_id":"r","request":{{"subtype":"can_use_tool","tool_name":"X","input":{{}}{flag}}}}}"#
+            )
+        };
+        let flag = |l: String| match parse_line(&l).pop() {
+            Some(CliEvent::CanUseTool(a)) => a.requires_user_interaction,
+            other => panic!("{other:?}"),
+        };
+        assert!(flag(l(r#","requires_user_interaction":true"#)));
+        assert!(!flag(l("")));
     }
 }

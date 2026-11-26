@@ -27,10 +27,22 @@ impl Env {
     /// Env for the fake goes in the script, not our process env, so parallel tests don't race.
     async fn new(fixture: &str) -> Env {
         let dir = tempfile::tempdir().unwrap();
-        let fixture = format!(
+        let path = format!(
             "{}/../../fixtures/claude/{fixture}.ndjson",
             env!("CARGO_MANIFEST_DIR")
         );
+        Env::build(dir, &path).await
+    }
+
+    /// Same, replaying NDJSON lines written for this test (see `text_line` & co).
+    async fn synthetic(lines: &[String]) -> Env {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("fixture.ndjson");
+        std::fs::write(&path, lines.join("\n")).unwrap();
+        Env::build(dir, path.to_str().unwrap()).await
+    }
+
+    async fn build(dir: tempfile::TempDir, fixture: &str) -> Env {
         let script = dir.path().join("claude.sh");
         std::fs::write(
             &script,
@@ -50,12 +62,23 @@ impl Env {
 
     async fn start(&mut self) {
         let d = self.dir.path();
-        let config = Config {
-            socket: d.join("run/clerse.sock"),
-            db_path: d.join("data/clerse.db"),
-            claude_bin: d.join("claude.sh"),
-        };
-        self.daemon = Some(start(config).await.expect("daemon starts"));
+        // After a restart the lock can look held for a few ms: another test's fork() briefly
+        // duplicates the lock fd into its child until exec. Real daemons don't restart in-process.
+        for _ in 0..200 {
+            let config = Config {
+                socket: d.join("run/clerse.sock"),
+                db_path: d.join("data/clerse.db"),
+                claude_bin: d.join("claude.sh"),
+            };
+            match start(config).await {
+                Ok(h) => return self.daemon = Some(h),
+                Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
+                    tokio::time::sleep(Duration::from_millis(10)).await
+                }
+                Err(e) => panic!("daemon starts: {e}"),
+            }
+        }
+        panic!("daemon never got the socket lock");
     }
 
     async fn restart(&mut self) {
@@ -194,6 +217,50 @@ impl Client {
             _ => unreachable!(),
         }
     }
+}
+
+fn init_line() -> String {
+    json!({"type":"system","subtype":"init","session_id":"s","model":"m"}).to_string()
+}
+
+fn text_start_line() -> String {
+    json!({"type":"stream_event","parent_tool_use_id":null,
+        "event":{"type":"content_block_start","content_block":{"type":"text"}}})
+    .to_string()
+}
+
+fn delta_line(t: &str) -> String {
+    json!({"type":"stream_event","parent_tool_use_id":null,
+        "event":{"type":"content_block_delta","delta":{"type":"text_delta","text":t}}})
+    .to_string()
+}
+
+fn assistant_text_line(t: &str) -> String {
+    json!({"type":"assistant","parent_tool_use_id":null,
+        "message":{"content":[{"type":"text","text":t}]}})
+    .to_string()
+}
+
+fn tool_use_line(id: &str) -> String {
+    json!({"type":"assistant","parent_tool_use_id":null,
+        "message":{"content":[{"type":"tool_use","id":id,"name":"Bash","input":{}}]}})
+    .to_string()
+}
+
+fn tool_result_line(id: &str) -> String {
+    json!({"type":"user","parent_tool_use_id":null,
+        "message":{"content":[{"type":"tool_result","tool_use_id":id,"content":"ok"}]}})
+    .to_string()
+}
+
+fn ask_line(id: &str) -> String {
+    json!({"type":"control_request","request_id":id,"request":{"subtype":"can_use_tool",
+        "tool_name":"Bash","input":{"command":"ls"}}})
+    .to_string()
+}
+
+fn result_line(t: &str) -> String {
+    json!({"type":"result","is_error":false,"result":t,"session_id":"s"}).to_string()
 }
 
 fn sid_of(nodes: &[Node], id: i64) -> String {
@@ -645,4 +712,263 @@ async fn spawn_failure_errors_node_and_next_turn_replays_history() {
     ] {
         assert!(prompt.contains(part), "missing {part:?} in {prompt}");
     }
+}
+
+// ---------- review fixes ----------
+
+#[tokio::test]
+async fn allow_always_is_never_remembered_for_questions() {
+    let env = Env::new("ask").await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    let mut parent = root;
+    for _ in 0..2 {
+        c.call("turn.send", json!({"node_id": parent, "prompt": "ask me"}))
+            .await;
+        // Both turns must prompt: the first answer said allow_always, which must not stick.
+        let req = c.control_request().await;
+        let mut input = req.input.clone();
+        input["answers"] = json!({"Do you prefer red or blue?": "Blue"});
+        c.call(
+            "permission.respond",
+            json!({"request_id": req.request_id, "decision": "allow_always", "updated_input": input}),
+        )
+        .await;
+        let Event::Result { node_id, .. } =
+            c.wait_event(|e| matches!(e, Event::Result { .. })).await
+        else {
+            unreachable!()
+        };
+        parent = node_id;
+    }
+}
+
+#[tokio::test]
+async fn second_daemon_on_same_db_leaves_live_turn_streaming() {
+    let env = Env::new("deny").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    c.call("turn.send", json!({"node_id": root, "prompt": "write"}))
+        .await;
+    c.control_request().await;
+
+    let d = env.dir.path();
+    let config = Config {
+        socket: d.join("run/clerse.sock"),
+        db_path: d.join("data/clerse.db"),
+        claude_bin: "x".into(),
+    };
+    let err = start(config).await.err().expect("must refuse");
+    assert!(err.to_string().contains("already listening"), "{err}");
+    assert_eq!(c.nodes(pid).await[1].status, NodeStatus::Streaming);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn racing_daemons_on_the_same_paths_elect_exactly_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = || Config {
+        socket: dir.path().join("run/clerse.sock"),
+        db_path: dir.path().join("data/clerse.db"),
+        claude_bin: "x".into(),
+    };
+    let tasks: Vec<_> = (0..4).map(|_| tokio::spawn(start(cfg()))).collect();
+    let mut winners = Vec::new();
+    for t in tasks {
+        if let Ok(h) = t.await.unwrap() {
+            winners.push(h);
+        }
+    }
+    assert_eq!(winners.len(), 1);
+    // The survivor serves.
+    UnixStream::connect(dir.path().join("run/clerse.sock"))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn non_socket_at_socket_path_is_not_removed() {
+    let dir = tempfile::tempdir().unwrap();
+    let sock = dir.path().join("clerse.sock");
+    std::fs::write(&sock, "precious").unwrap();
+    let config = Config {
+        socket: sock.clone(),
+        db_path: dir.path().join("clerse.db"),
+        claude_bin: "x".into(),
+    };
+    assert!(start(config).await.is_err());
+    assert_eq!(std::fs::read_to_string(&sock).unwrap(), "precious");
+}
+
+#[tokio::test]
+async fn files_and_dirs_are_private() {
+    let env = Env::new("allow").await;
+    let d = env.dir.path();
+    let mode = |p: PathBuf| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(d.join("run")), 0o700);
+    assert_eq!(mode(d.join("run/clerse.sock")), 0o600);
+    assert_eq!(mode(d.join("data")), 0o700);
+    assert_eq!(mode(d.join("data/clerse.db")), 0o600);
+}
+
+#[tokio::test]
+async fn send_from_a_non_draft_user_node_is_rejected() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    c.turn(root, "hi").await; // root is now a done user node
+    let err = c
+        .try_call("turn.send", json!({"node_id": root, "prompt": "again"}))
+        .await
+        .unwrap_err();
+    assert_eq!(err.0, "bad_request");
+    assert!(err.1.contains("assistant reply or a draft"), "{err:?}");
+    assert_eq!(c.nodes(pid).await.len(), 2); // nothing was created
+}
+
+#[tokio::test]
+async fn text_is_saved_at_block_end_while_a_permission_is_pending() {
+    let env = Env::synthetic(&[
+        init_line(),
+        text_start_line(),
+        delta_line("Hel"),
+        delta_line("lo"),
+        assistant_text_line("Hello"),
+        ask_line("r1"),
+        result_line("Hello"),
+    ])
+    .await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    c.call("turn.send", json!({"node_id": root, "prompt": "go"}))
+        .await;
+    c.control_request().await;
+    let a = c.nodes(pid).await.pop().unwrap();
+    assert_eq!(a.status, NodeStatus::Streaming);
+    assert_eq!(a.content.text, "Hello");
+}
+
+#[tokio::test]
+async fn text_tool_text_is_joined_with_a_blank_line() {
+    let env = Env::synthetic(&[
+        init_line(),
+        text_start_line(),
+        delta_line("Hello"),
+        assistant_text_line("Hello"),
+        tool_use_line("t1"),
+        tool_result_line("t1"),
+        text_start_line(),
+        delta_line("Wor"),
+        delta_line("ld"),
+        assistant_text_line("World"),
+        result_line("World"),
+    ])
+    .await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let aid = c.turn(root, "go").await;
+    // `turn` discarded the events; replay from the stored node instead, and compare to the
+    // delta stream of a second turn.
+    let stored = c.nodes(pid).await.pop().unwrap().content.text;
+    assert_eq!(stored, "Hello\n\nWorld");
+
+    let deltas = std::cell::RefCell::new(String::new());
+    let started = c
+        .call("turn.send", json!({"node_id": aid, "prompt": "again"}))
+        .await;
+    let a2 = started["assistant_node"]["id"].as_i64().unwrap();
+    c.wait_event(|e| {
+        if let Event::AssistantDelta { text, .. } = e {
+            deltas.borrow_mut().push_str(text);
+        }
+        matches!(e, Event::Result { node_id, .. } if *node_id == a2)
+    })
+    .await;
+    assert_eq!(deltas.into_inner(), "Hello\n\nWorld");
+}
+
+#[tokio::test]
+async fn crash_without_result_errors_the_node_with_stderr_tail() {
+    let env = Env::synthetic(&[init_line(), text_start_line(), delta_line("partial")]).await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let started = c
+        .call("turn.send", json!({"node_id": root, "prompt": "go"}))
+        .await;
+    let aid = started["assistant_node"]["id"].as_i64().unwrap();
+    let ev = c.wait_event(|e| matches!(e, Event::Error { .. })).await;
+    let Event::Error { node_id, message } = ev else {
+        unreachable!()
+    };
+    assert_eq!(node_id, Some(aid));
+    assert!(
+        message.contains("exited without a result") && message.contains("fixture ended"),
+        "{message}"
+    );
+    let a = c.nodes(pid).await.pop().unwrap();
+    assert_eq!(a.status, NodeStatus::Error);
+    assert_eq!(a.content.error.as_deref(), Some(message.as_str()));
+    assert_eq!(a.content.text, "partial");
+}
+
+#[tokio::test]
+async fn cancel_during_pending_permission_then_new_turn_works() {
+    let env = Env::new("deny").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    // Nothing running: no-op.
+    assert_eq!(c.call("turn.cancel", json!({})).await, Value::Null);
+
+    let started = c
+        .call("turn.send", json!({"node_id": root, "prompt": "write"}))
+        .await;
+    let aid = started["assistant_node"]["id"].as_i64().unwrap();
+    c.control_request().await;
+    assert_eq!(c.call("turn.cancel", json!({})).await, Value::Null);
+
+    let (allowed, reason) = c.resolved().await;
+    assert!(!allowed && reason == "turn cancelled", "{reason}");
+    let ev = c.wait_event(|e| matches!(e, Event::Error { .. })).await;
+    assert!(
+        matches!(&ev, Event::Error { node_id: Some(n), message } if *n == aid && message == "cancelled")
+    );
+    let a = c
+        .nodes(pid)
+        .await
+        .into_iter()
+        .find(|n| n.id == aid)
+        .unwrap();
+    assert_eq!(a.status, NodeStatus::Error);
+    assert_eq!(a.content.error.as_deref(), Some("cancelled"));
+    assert_eq!(c.call("turn.cancel", json!({})).await, Value::Null);
+
+    // Busy was released before the error event, so a new turn starts at once.
+    c.call("turn.send", json!({"node_id": aid, "prompt": "again"}))
+        .await;
+    let req = c.control_request().await;
+    c.call(
+        "permission.respond",
+        json!({"request_id": req.request_id, "decision": "deny"}),
+    )
+    .await;
+    c.wait_event(|e| matches!(e, Event::Result { .. })).await;
+}
+
+#[tokio::test]
+async fn pre_existing_dirs_are_not_chmodded() {
+    // CLERSE_SOCKET may point into a user's own dir (even $HOME); never tighten those.
+    let dir = tempfile::tempdir().unwrap();
+    let mine = dir.path().join("mine");
+    std::fs::create_dir(&mine).unwrap();
+    std::fs::set_permissions(&mine, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let config = Config {
+        socket: mine.join("clerse.sock"),
+        db_path: mine.join("clerse.db"),
+        claude_bin: "x".into(),
+    };
+    let handle = start(config).await.unwrap();
+    assert_eq!(
+        std::fs::metadata(&mine).unwrap().permissions().mode() & 0o777,
+        0o755
+    );
+    handle.shutdown().await;
 }
