@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/clerse-protocol"]
+members = ["crates/clerse-protocol", "crates/clerse-daemon", "crates/clerse-ui"]
 resolver = "3"
 
 [workspace.package]
