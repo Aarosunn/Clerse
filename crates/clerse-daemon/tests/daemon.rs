@@ -972,3 +972,51 @@ async fn pre_existing_dirs_are_not_chmodded() {
     );
     handle.shutdown().await;
 }
+
+#[tokio::test]
+async fn permission_events_cross_projects_and_node_list_is_live() {
+    let env = Env::synthetic(&[
+        init_line(),
+        text_start_line(),
+        delta_line("Hel"),
+        delta_line("lo"),
+        ask_line("r1"),
+    ])
+    .await;
+    let mut a = env.client().await;
+    let (pid_a, root) = a.setup(&env.proj()).await;
+    // Second client views another project.
+    let other = env.dir.path().join("other");
+    std::fs::create_dir(&other).unwrap();
+    let mut b = env.client().await;
+    let pid_b = b.call("project.add", json!({"path": other})).await["id"]
+        .as_i64()
+        .unwrap();
+    assert_ne!(pid_a, pid_b);
+    b.call("events.subscribe", json!({"project_id": pid_b}))
+        .await;
+
+    a.call("turn.send", json!({"node_id": root, "prompt": "hi"}))
+        .await;
+    let req = b.control_request().await;
+    assert_eq!(req.request_id, "r1");
+
+    // Mid-turn, mid-block: node.list text is the deltas so far.
+    let nodes = a.nodes(pid_a).await;
+    assert_eq!(nodes.last().unwrap().content.text, "Hello");
+
+    // subscribe returns pending from other projects.
+    let pending = b
+        .call("events.subscribe", json!({"project_id": pid_b}))
+        .await;
+    assert_eq!(pending[0]["request_id"], json!("r1"));
+
+    // B answers A's request; both see it resolved.
+    b.call(
+        "permission.respond",
+        json!({"request_id": "r1", "decision": "deny"}),
+    )
+    .await;
+    assert!(!b.resolved().await.0);
+    assert!(!a.resolved().await.0);
+}

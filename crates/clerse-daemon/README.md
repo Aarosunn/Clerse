@@ -25,12 +25,12 @@ prompts, and serves the `clerse-protocol` API as NDJSON on a Unix socket.
 4. `can_use_tool` → `permissions::on_request`: remembered allow-always → answer at once; else park it,
    emit `control_request`, arm a timer. `permission.respond` / the timer → `resolve` writes the
    control_response to that turn's stdin and emits `permission_resolved`.
-   Text is saved to the DB at each text-block end, tool event and result.
+   The node is saved to the DB on every delta, tool event and result, so `node.list` is live.
 5. `result` → node `done`/`error` with text, cost, model, session id; `busy` released; stdin closed;
    child reaped (killed after 10 s).
 6. `turn.cancel` → `App::cancel_turn` notifies the turn's reader: kill the group, pending permissions
    resolve ("turn cancelled"), node `error` "cancelled", `busy` released before the events go out.
-7. Each connection loop forwards broadcast events for the project it subscribed to.
+7. Each connection loop forwards broadcast events for the project it subscribed to, plus all `control_request`/`permission_resolved` events (any project).
 
 ## Failure modes (and where to look)
 - **`claude` won't start** (bad path, `global/claude_bin` setting): node `error`, `error` event with

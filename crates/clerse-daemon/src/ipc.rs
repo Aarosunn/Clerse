@@ -116,7 +116,17 @@ async fn next_event(
     };
     loop {
         match rx.recv().await {
-            Ok((pid, ev)) if pid == *want => return Some(ev),
+            // Permission events go to every client: a user viewing project B must be able to approve
+            // a tool for a turn running in A.
+            Ok((pid, ev))
+                if pid == *want
+                    || matches!(
+                        ev,
+                        Event::ControlRequest(_) | Event::PermissionResolved { .. }
+                    ) =>
+            {
+                return Some(ev);
+            }
             Ok(_) => continue,
             // ponytail: a client this far behind silently misses events. Upgrade path: send it a
             // "resync" error event so it re-runs node.list.
@@ -241,7 +251,7 @@ fn dispatch(
             project_exists(project_id)?;
             // Subscribe before snapshotting, so a request raised in between is not lost.
             *sub = Some((project_id, app.events.subscribe()));
-            to_value(app.perms.pending_for(project_id))
+            to_value(app.perms.pending())
         }
         Call::PermissionRespond {
             request_id,

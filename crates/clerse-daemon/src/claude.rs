@@ -637,7 +637,7 @@ impl Turn {
                         self.push_text(t);
                     }
                 }
-                // A text block just ended: persist what we have, so node.list mid-turn shows it.
+                // Block end: save (deltas already saved as they arrived).
                 self.save();
             }
             CliEvent::ToolUse {
@@ -749,6 +749,9 @@ impl Turn {
             node_id: self.node.id,
             text: t,
         });
+        // ponytail: one SQLite write per delta (emit already inserts an event row per delta), so
+        // node.list mid-turn is always current. Upgrade: overlay the live node on reads.
+        self.save();
     }
 
     fn fail(&mut self, msg: String) {

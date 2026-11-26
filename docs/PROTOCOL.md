@@ -41,7 +41,7 @@ IDs are integers (`ProjectId`, `NodeId` = i64). Timestamps are unix milliseconds
 | `branch.create` | `{project_id, parent_id?}` | `Node`: new empty `draft` user node under `parent_id`, or a new root |
 | `turn.send` | `{node_id, prompt}` | `TurnStarted` `{user_node, assistant_node}`; fills `node_id` if it is a draft, else adds a user child to it (an assistant node). A user node that is not a draft is `bad_request` ("send from the assistant reply or a draft"). Progress arrives as events. `busy` if a turn is running |
 | `turn.cancel` | `{}` | `null`. Kills the running turn (its whole process tree); no-op if none runs. The assistant node ends `error` with `content.error = "cancelled"` (`node_updated` + `error` events); its pending permissions resolve (`permission_resolved`, reason "turn cancelled"). The turn slot is free again by the time the `error` event is sent |
-| `events.subscribe` | `{project_id}` | `PermissionRequest[]` still pending. Then this connection receives that project's events. Replaces any earlier subscription on the connection |
+| `events.subscribe` | `{project_id}` | `PermissionRequest[]` still pending, across all projects. Then this connection receives that project's events, plus every project's `control_request` / `permission_resolved`. Replaces any earlier subscription on the connection |
 | `permission.respond` | `{request_id, decision, updated_input?, message?}` | `null` |
 | `settings.get` | `{scope, key}` | stored JSON value or `null` |
 | `settings.set` | `{scope, key, value}` | `null` |
@@ -50,7 +50,7 @@ IDs are integers (`ProjectId`, `NodeId` = i64). Timestamps are unix milliseconds
 
 ## Events
 
-Delivered only to connections subscribed to the node's project.
+Delivered only to connections subscribed to the node's project, except `control_request` and `permission_resolved`, which go to every subscribed connection whatever its project (so a user viewing B can approve a tool for a turn in A). `node.list` mid-turn reflects the streaming node's text so far (saved per delta).
 
 | `event` | Fields | Fires when |
 |---|---|---|

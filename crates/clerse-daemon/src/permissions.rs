@@ -38,12 +38,12 @@ impl Permissions {
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    pub fn pending_for(&self, project_id: ProjectId) -> Vec<PermissionRequest> {
+    /// All pending requests, any project (permission events are not project-filtered).
+    pub fn pending(&self) -> Vec<PermissionRequest> {
         let mut out: Vec<_> = self
             .lock()
             .pending
             .values()
-            .filter(|p| p.req.project_id == project_id)
             .map(|p| p.req.clone())
             .collect();
         out.sort_by_key(|r| r.deadline_ms);
