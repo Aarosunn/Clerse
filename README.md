@@ -4,7 +4,7 @@ Clerse is a keyboard-driven, canvas-native control plane for Claude Code. It rep
 
 ## Status
 
-v0, in progress. Scope is in `docs/SPEC.md`.
+v0 feature-complete against `docs/SPEC.md` §6.1, pending three real sessions of daily use. Progress and verification: `docs/PROGRESS.md`.
 
 ## Layout
 
@@ -52,8 +52,16 @@ Run against real Claude: have `claude` installed, logged in, and on `PATH`. No e
 | y / n | modal | allow / deny tool |
 | a | modal | allow always (until daemon restart) |
 | d | modal | defer (v0: deny with message) |
+| j / k, 1-9, Enter | modal | pick an AskUserQuestion answer |
+| [ / ] | normal | previous / next project |
+| + / - / 0 | normal | zoom in / out / reset |
+| i | normal | focus prompt input |
+| ctrl-c | normal | cancel the running turn |
+| ctrl-v | insert | paste |
+| ? | normal | help overlay |
+| ctrl-q | any | quit |
 
-The UI may add project-switch keys. See `?` in the app for the current list.
+The daemon keeps running after the UI quits; stop it with Ctrl-C or `kill`.
 
 ## Known limitations
 

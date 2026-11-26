@@ -6,8 +6,8 @@ Acceptance criteria: `docs/SPEC.md` §6.1. Orchestrator updates this file; `ALL 
 - [x] P0 restructure repo, spec → `docs/SPEC.md`, ADR 0001, fixtures recorded, `clerse-protocol` crate
 - [x] D  daemon: store, ipc, claude driver, permission bridge, fake-claude, 21 tests (commit "feat(daemon)")
 - [x] U  GPUI client (commit "feat(ui)"), verified visually with fake-claude, screenshots in /tmp/claude-1000/clerse-ui-test/
-- [~] I  integration: real-claude socket smoke PASS; final UI e2e after UI review fixes
-- [ ] R  independent review (fable) → fixes
+- [x] I  integration: real-claude socket smoke PASS; live-window e2e with fake-claude PASS (screens: /tmp/claude-1000/final/*.png)
+- [x] R  fable reviews of daemon (13) and UI (15) → all fixed
 - [x] W  docs: PROTOCOL.md, README (re-check against daemon behaviour in R)
 
 ## Run log
@@ -18,3 +18,20 @@ Acceptance criteria: `docs/SPEC.md` §6.1. Orchestrator updates this file; `ALL 
 - 2026-11-26 03:05 — UI done (27 tests). Next: fable review of UI in parallel with daemon fix pass; then I (end-to-end) on default target.
 - 2026-11-26 03:25 — daemon fix pass committed (35 tests). Orchestrator fix: only chmod dirs the daemon creates (was: unconditional chmod 700 of the socket's parent, e.g. $HOME).
 - 2026-11-26 03:30 — **Real-claude smoke (haiku, ~$0.02) via socket: PASS.** Write → control_request → allow → file created; branch from that reply resumed with context ("hello.txt"); sibling branch Bash rm → deny → graceful end; every assistant node has its own session id; restart → 6 nodes intact. Daemon criteria §6.1 #1–#6 verified against the real CLI.
+- 2026-11-26 03:45 — fable UI review: 15 findings (4 must-fix: modal key-steal → mis-approval, prompt loss offline, stale queued prompt, branch reply during modal). UI fixer + daemon fixer (global permission events, live node.list) dispatched (sonnet).
+- 2026-11-26 04:10 — UI + daemon fix passes committed. Workspace: 83 tests, clippy -D warnings, fmt all green.
+  Live window e2e (fake-claude, Hyprland): ctrl-n add project → prompt streams → Write modal → y →
+  f from a reply → n → daemon killed + restarted → UI reconnects, tree intact → sibling fork from #2 → d.
+
+## SPEC §6.1 acceptance
+- [x] daemon answers project.list [] · [x] project.add · [x] turn.send streams + persists (real claude)
+- [x] branch.create → independent branch (real claude: distinct session ids, resume keeps context)
+- [x] restart keeps tree · [x] control_request → modal → y continues / n ends gracefully (real claude)
+- [x] GPUI window: sidebar, canvas, input, modal overlay · [x] keyboard-only j/k f Enter Esc y/n/a/d
+
+## Run record
+What changed: full pivot (ADR 0001); 3 crates; ~6k lines Rust; 83 tests.
+How verified: tests on replay fixtures; real-claude socket smoke; live-window e2e with screenshots.
+Open questions: see docs/HUMAN.md.
+
+ALL DONE

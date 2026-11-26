@@ -1,9 +1,27 @@
 # Needs a human
 
-Things the overnight agent could not do or decide alone. Newest last.
+Things the overnight agent could not do or decide alone. Nothing needed sudo.
 
-- [ ] **Review ADR 0001** (`docs/decisions/0001-v0-pivot-daemon-gpui.md`): pivot + 8 deviations from SPEC.
-- [ ] **Real-quota smoke test.** Tests use the replay binary (`clerse-fake-claude`). Four tiny
-      haiku turns (~$0.03) were spent to record `fixtures/claude/*.ndjson`. Run one real session
-      yourself: see README "Run against real Claude".
-- [ ] **Use it for three real sessions** (SPEC §8 ship rule).
+## Decisions to review (each is an ADR; all marked "pending owner review")
+- [ ] **ADR 0001** — pivot to daemon + GPUI, and 8 deviations from SPEC (AskUserQuestion via
+      `can_use_tool` not a hook; resume always `--fork-session`; node `status` column; reject-when-busy
+      instead of a queue; Linux/macOS only; allow-always held in daemon memory).
+- [ ] **ADR 0002** — plain upstream `gpui 0.2.2` instead of `bezel-canvas` (it is a full editor with its
+      own keymap and GPUI fork). `Cargo.lock` pins `libc 0.2.189` / `mio 1.2.0` for gpui 0.2.2.
+- [ ] **ADR 0003** — socket trust model: any same-user process (incl. the agent's own Bash) could answer
+      permission prompts over the socket. Accepted for v0; `CLERSE_*` is scrubbed from the child env.
+- [ ] **Protocol additions** beyond SPEC §5.2: `turn.cancel`, events `node_created`, `node_updated`,
+      `tool_result`, `permission_resolved`; `branch.create` takes `project_id` (+ optional `parent_id`).
+
+## To do yourself
+- [ ] **Use it for three real sessions** (SPEC §8 ship rule): `cargo run --release -p clerse-ui` from any dir.
+- [ ] Real quota spent overnight: ~$0.05 total (4 haiku turns to record `fixtures/claude/`, 3 for the
+      real-claude smoke test in `docs/PROGRESS.md`). Tests use `clerse-fake-claude` only.
+- [ ] Review practice suggestion (CLAUDE.md): start with `crates/clerse-daemon/README.md`, then
+      `claude.rs::Turn` (stream parsing + resume planning) and `permissions.rs` (timeout race).
+
+## Known gaps (v0.5 candidates, not bugs)
+- No IME composition; multi-select AskUserQuestion takes one answer.
+- No canvas culling (every card drawn each frame); camera doesn't refit on resize.
+- Fork shares the working directory (SPEC §4.3); one turn at a time globally.
+- The fake-claude replays a Write-deny fixture regardless of the decision; it proves wiring, not semantics.
