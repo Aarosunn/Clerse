@@ -1,0 +1,807 @@
+//! Driving `claude -p`: building the command, parsing its stream-json stdout, running one turn.
+//!
+//! Wire format verified against claude 2.1.332; see `fixtures/claude/` and ADR 0001.
+
+use crate::permissions::{self, Ask};
+use crate::{App, store::DbResult};
+use clerse_protocol::{
+    Event, Node, NodeContent, NodeId, NodeStatus, ProjectId, Role, RpcError, ToolCall, TurnStarted,
+};
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::process::Command;
+use tokio::sync::mpsc;
+
+const MAX_PROMPT_CHARS: usize = 1_000_000;
+const MAX_TOOL_RESULT_BYTES: usize = 4096;
+const STDERR_TAIL_BYTES: usize = 2048;
+
+/// Credentials `claude` must find on its own (keychain / its config), never inherited from us.
+const SCRUBBED_ENV: &[&str] = &[
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+];
+const SCRUBBED_ENV_PREFIX: &str = "CLAUDE_CODE_USE_";
+
+// ---------- command ----------
+
+pub fn command(bin: &Path, cwd: &Path, model: Option<&str>, resume: Option<&str>) -> Command {
+    let mut cmd = Command::new(bin);
+    cmd.args([
+        "-p",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--include-partial-messages",
+        "--permission-prompt-tool",
+        "stdio",
+    ]);
+    if let Some(m) = model {
+        cmd.args(["--model", m]);
+    }
+    if let Some(sid) = resume {
+        // Always fork: two branches resuming one session would share a transcript (ADR 0001 #2).
+        cmd.args(["--resume", sid, "--fork-session"]);
+    }
+    for k in SCRUBBED_ENV {
+        cmd.env_remove(k);
+    }
+    for (k, _) in std::env::vars_os() {
+        if k.to_string_lossy().starts_with(SCRUBBED_ENV_PREFIX) {
+            cmd.env_remove(k);
+        }
+    }
+    cmd.current_dir(cwd)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        // If the turn task is dropped (daemon shutdown), the child must not outlive it.
+        .kill_on_drop(true);
+    cmd
+}
+
+// ---------- stdout parser ----------
+
+#[derive(Debug, PartialEq)]
+pub enum CliEvent {
+    Init {
+        session_id: String,
+        model: Option<String>,
+    },
+    /// A new text content block starts (used to separate text blocks).
+    TextStart,
+    TextDelta(String),
+    /// Full text block from an `assistant` message; usually already seen as deltas.
+    AssistantText(String),
+    ToolUse {
+        id: String,
+        name: String,
+        input: Value,
+    },
+    ToolResult {
+        tool_use_id: String,
+        content: String,
+        is_error: bool,
+    },
+    CanUseTool(AskLine),
+    /// Any other control request subtype; must still be answered or claude waits forever.
+    OtherControl {
+        request_id: String,
+    },
+    Result {
+        text: String,
+        is_error: bool,
+        session_id: Option<String>,
+        cost_usd: Option<f64>,
+        usage: Value,
+    },
+}
+
+#[derive(Debug, PartialEq)]
+pub struct AskLine {
+    pub request_id: String,
+    pub tool_name: String,
+    pub input: Value,
+    pub description: Option<String>,
+    pub decision_reason: Option<String>,
+}
+
+/// One stdout line → the events we care about. Unknown types/fields are ignored, never fatal.
+pub fn parse_line(line: &str) -> Vec<CliEvent> {
+    let Ok(v) = serde_json::from_str::<Value>(line) else {
+        return vec![];
+    };
+    let s = |v: &Value| v.as_str().map(str::to_owned);
+    let mut out = Vec::new();
+    match v["type"].as_str().unwrap_or("") {
+        "system" if v["subtype"] == "init" => {
+            if let Some(session_id) = s(&v["session_id"]) {
+                out.push(CliEvent::Init {
+                    session_id,
+                    model: s(&v["model"]),
+                });
+            }
+        }
+        "stream_event" => {
+            let ev = &v["event"];
+            match ev["type"].as_str() {
+                Some("content_block_start") if ev["content_block"]["type"] == "text" => {
+                    out.push(CliEvent::TextStart)
+                }
+                Some("content_block_delta") if ev["delta"]["type"] == "text_delta" => {
+                    if let Some(t) = s(&ev["delta"]["text"]) {
+                        out.push(CliEvent::TextDelta(t));
+                    }
+                }
+                _ => {}
+            }
+        }
+        "assistant" => {
+            for block in v["message"]["content"].as_array().into_iter().flatten() {
+                match block["type"].as_str() {
+                    Some("text") => {
+                        if let Some(t) = s(&block["text"]) {
+                            out.push(CliEvent::AssistantText(t));
+                        }
+                    }
+                    Some("tool_use") => out.push(CliEvent::ToolUse {
+                        id: s(&block["id"]).unwrap_or_default(),
+                        name: s(&block["name"]).unwrap_or_default(),
+                        input: block["input"].clone(),
+                    }),
+                    _ => {}
+                }
+            }
+        }
+        "user" => {
+            for block in v["message"]["content"].as_array().into_iter().flatten() {
+                if block["type"] == "tool_result" {
+                    out.push(CliEvent::ToolResult {
+                        tool_use_id: s(&block["tool_use_id"]).unwrap_or_default(),
+                        content: tool_result_text(&block["content"]),
+                        is_error: block["is_error"].as_bool().unwrap_or(false),
+                    });
+                }
+            }
+        }
+        "control_request" => {
+            let request_id = s(&v["request_id"]).unwrap_or_default();
+            let r = &v["request"];
+            if r["subtype"] == "can_use_tool" {
+                out.push(CliEvent::CanUseTool(AskLine {
+                    request_id,
+                    tool_name: s(&r["tool_name"]).unwrap_or_default(),
+                    input: r["input"].clone(),
+                    description: s(&r["description"]),
+                    decision_reason: s(&r["decision_reason"]),
+                }));
+            } else {
+                out.push(CliEvent::OtherControl { request_id });
+            }
+        }
+        "result" => out.push(CliEvent::Result {
+            text: s(&v["result"]).unwrap_or_default(),
+            is_error: v["is_error"].as_bool().unwrap_or(false),
+            session_id: s(&v["session_id"]),
+            cost_usd: v["total_cost_usd"].as_f64(),
+            usage: v["usage"].clone(),
+        }),
+        _ => {}
+    }
+    out
+}
+
+/// `tool_result.content` is a string or an array of blocks; keep the text, note anything else.
+fn tool_result_text(content: &Value) -> String {
+    let full = match content {
+        Value::String(s) => s.clone(),
+        Value::Array(blocks) => blocks
+            .iter()
+            .map(|b| match b["text"].as_str() {
+                Some(t) => t.to_owned(),
+                None => format!("[{}]", b["type"].as_str().unwrap_or("block")),
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+        Value::Null => String::new(),
+        other => other.to_string(),
+    };
+    truncate(full, MAX_TOOL_RESULT_BYTES)
+}
+
+fn truncate(mut s: String, max: usize) -> String {
+    if s.len() > max {
+        let mut cut = max;
+        while !s.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        s.truncate(cut);
+        s.push_str("\n[truncated by clerse]");
+    }
+    s
+}
+
+// ---------- turn.send ----------
+
+fn bad_request(msg: impl Into<String>) -> RpcError {
+    RpcError {
+        code: "bad_request".into(),
+        message: msg.into(),
+    }
+}
+
+pub fn internal(e: impl std::fmt::Display) -> RpcError {
+    RpcError {
+        code: "internal".into(),
+        message: e.to_string(),
+    }
+}
+
+/// Releases the global one-turn-at-a-time flag when dropped (turn finished, failed, or aborted).
+struct Busy(Arc<App>);
+impl Drop for Busy {
+    fn drop(&mut self) {
+        self.0.busy.store(false, Ordering::SeqCst);
+    }
+}
+
+/// Validate, create the user + assistant nodes, and start the turn in the background.
+pub fn start_turn(
+    app: &Arc<App>,
+    node_id: NodeId,
+    prompt: String,
+) -> Result<TurnStarted, RpcError> {
+    if prompt.trim().is_empty() {
+        return Err(bad_request("prompt is empty or whitespace-only"));
+    }
+    if prompt.chars().count() > MAX_PROMPT_CHARS {
+        return Err(bad_request(format!(
+            "prompt exceeds {MAX_PROMPT_CHARS} characters; reference large files with @path instead"
+        )));
+    }
+    if app
+        .busy
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return Err(RpcError {
+            code: "busy".into(),
+            message: "a turn is already running (v0 runs one at a time)".into(),
+        });
+    }
+    let busy = Busy(app.clone()); // from here, any early return releases the flag
+    let target = app
+        .store
+        .get_node(node_id)
+        .map_err(internal)?
+        .ok_or_else(|| RpcError {
+            code: "not_found".into(),
+            message: format!("no node {node_id}"),
+        })?;
+    let project = app
+        .store
+        .get_project(target.project_id)
+        .map_err(internal)?
+        .ok_or_else(|| internal("node's project is missing"))?;
+
+    let user = if target.role == Role::User && target.status == NodeStatus::Draft {
+        let mut n = target;
+        n.content.text = prompt.clone();
+        n.status = NodeStatus::Done;
+        app.store.save_node(&n).map_err(internal)?;
+        app.emit(project.id, Event::NodeUpdated { node: n.clone() });
+        n
+    } else {
+        let content = NodeContent {
+            text: prompt.clone(),
+            ..Default::default()
+        };
+        let n = app
+            .store
+            .insert_node(
+                project.id,
+                Some(target.id),
+                Role::User,
+                NodeStatus::Done,
+                content,
+            )
+            .map_err(internal)?;
+        app.emit(project.id, Event::NodeCreated { node: n.clone() });
+        n
+    };
+    let assistant = app
+        .store
+        .insert_node(
+            project.id,
+            Some(user.id),
+            Role::Assistant,
+            NodeStatus::Streaming,
+            NodeContent::default(),
+        )
+        .map_err(internal)?;
+    app.emit(
+        project.id,
+        Event::NodeCreated {
+            node: assistant.clone(),
+        },
+    );
+
+    let (resume, prompt) = plan_resume(app, &user, prompt).map_err(internal)?;
+    let model = setting_str(app, "model");
+    let bin = setting_str(app, "claude_bin")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| app.claude_bin.clone());
+    let cmd = command(
+        &bin,
+        Path::new(&project.path),
+        model.as_deref(),
+        resume.as_deref(),
+    );
+
+    let turn = Turn {
+        app: app.clone(),
+        project_id: project.id,
+        node: assistant.clone(),
+        streamed: String::new(),
+        busy: Some(busy),
+    };
+    app.spawn(turn.run(cmd, bin, prompt));
+    Ok(TurnStarted {
+        user_node: user,
+        assistant_node: assistant,
+    })
+}
+
+fn setting_str(app: &App, key: &str) -> Option<String> {
+    let v = app.store.get_setting("global", key).ok().flatten()?;
+    v.as_str().filter(|s| !s.is_empty()).map(str::to_owned)
+}
+
+/// Resume the parent assistant's session if we can; otherwise start fresh, replaying the
+/// ancestor chain as plain text when there is history the new process would not know about.
+fn plan_resume(app: &App, user: &Node, prompt: String) -> DbResult<(Option<String>, String)> {
+    let chain = app.store.ancestors(user.id)?;
+    if let Some(parent) = chain.last()
+        && parent.role == Role::Assistant
+        && parent.status == NodeStatus::Done
+        && let Some(sid) = &parent.claude_session_id
+    {
+        return Ok((Some(sid.clone()), prompt));
+    }
+    if !chain.iter().any(|n| n.role == Role::Assistant) {
+        return Ok((None, prompt));
+    }
+    // ponytail: replays the whole chain uncompressed; a long history can blow the context
+    // window. Upgrade path: summarise or trim old turns (SPEC §4.2 "prompt assembly").
+    let mut text = String::from(
+        "[Earlier conversation, replayed by Clerse because the original session could not be resumed]\n\n",
+    );
+    for n in &chain {
+        if n.content.text.trim().is_empty() {
+            continue;
+        }
+        let who = if n.role == Role::User {
+            "User"
+        } else {
+            "Assistant"
+        };
+        text.push_str(&format!("{who}: {}\n\n", n.content.text));
+    }
+    text.push_str("[End of earlier conversation]\n\n");
+    text.push_str(&prompt);
+    Ok((None, text))
+}
+
+// ---------- turn runner ----------
+
+struct Turn {
+    app: Arc<App>,
+    project_id: ProjectId,
+    /// The assistant node being filled.
+    node: Node,
+    /// Text received as deltas and not yet matched by a full `assistant` text block.
+    streamed: String,
+    /// Dropped at `result` (not process exit) so a client reacting to `Result` isn't told `busy`.
+    busy: Option<Busy>,
+}
+
+impl Turn {
+    async fn run(mut self, mut cmd: Command, bin: PathBuf, prompt: String) {
+        let mut child = match cmd.spawn() {
+            Ok(c) => c,
+            Err(e) => return self.fail(format!("failed to start {}: {e}", bin.display())),
+        };
+        eprintln!(
+            "clerse-daemon: turn for node {} started (pid {:?})",
+            self.node.id,
+            child.id()
+        );
+        let mut stdin = child.stdin.take().expect("piped");
+        let stdout = child.stdout.take().expect("piped");
+        let mut stderr = child.stderr.take().expect("piped");
+
+        // Keep the last few KB of stderr for the error message if the turn dies.
+        let tail = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let tail_w = tail.clone();
+        self.app.spawn(async move {
+            let mut buf = [0u8; 1024];
+            while let Ok(n) = stderr.read(&mut buf).await {
+                if n == 0 {
+                    break;
+                }
+                let mut t = tail_w.lock().unwrap_or_else(|e| e.into_inner());
+                t.extend_from_slice(&buf[..n]);
+                let excess = t.len().saturating_sub(STDERR_TAIL_BYTES);
+                t.drain(..excess);
+            }
+        });
+
+        // stdin stays open for control responses; it closes once every sender is gone
+        // (ours at turn end, plus pending permission entries, which the turn end cancels).
+        let (tx, mut rx) = mpsc::unbounded_channel::<String>();
+        let writer = async move {
+            while let Some(line) = rx.recv().await {
+                if stdin.write_all(line.as_bytes()).await.is_err() {
+                    break;
+                }
+            }
+        };
+        let first = json!({"type": "user", "message": {"role": "user", "content": prompt}});
+        let _ = tx.send(format!("{first}\n"));
+
+        let reader = async {
+            let mut lines = BufReader::new(stdout).lines();
+            let mut finished = false;
+            while let Ok(Some(line)) = lines.next_line().await {
+                for ev in parse_line(&line) {
+                    finished |= self.handle(ev, &tx);
+                }
+                if finished {
+                    break; // don't wait for stdout EOF; a lingering grandchild could hold it
+                }
+            }
+            drop(tx);
+            permissions::cancel_node(&self.app, self.node.id);
+            finished
+        };
+        let ((), finished) = tokio::join!(writer, reader);
+
+        let status = match tokio::time::timeout(Duration::from_secs(10), child.wait()).await {
+            Ok(s) => s.map(|s| s.to_string()).unwrap_or_else(|e| e.to_string()),
+            Err(_) => {
+                let _ = child.kill().await;
+                "killed after not exiting within 10s".into()
+            }
+        };
+        if !finished {
+            let t = tail.lock().unwrap_or_else(|e| e.into_inner());
+            let tail = String::from_utf8_lossy(&t);
+            self.fail(format!(
+                "claude exited without a result ({status}). stderr: {}",
+                tail.trim()
+            ));
+        }
+    }
+
+    /// Returns true when the turn's `result` arrived.
+    fn handle(&mut self, ev: CliEvent, stdin: &mpsc::UnboundedSender<String>) -> bool {
+        let id = self.node.id;
+        match ev {
+            CliEvent::Init { session_id, model } => {
+                self.node.claude_session_id = Some(session_id);
+                self.node.content.model = model;
+            }
+            CliEvent::TextStart => {
+                // Separate text blocks (e.g. before and after a tool call), in the stream too.
+                if !self.node.content.text.is_empty() {
+                    self.push_text("\n\n".into());
+                }
+            }
+            CliEvent::TextDelta(t) => {
+                self.streamed.push_str(&t);
+                self.push_text(t);
+            }
+            CliEvent::AssistantText(t) => match self.streamed.find(&t) {
+                // Already streamed as deltas: consume it from the buffer.
+                Some(pos) => drop(self.streamed.drain(..pos + t.len())),
+                None => {
+                    if !self.node.content.text.is_empty() {
+                        self.push_text("\n\n".into());
+                    }
+                    self.push_text(t);
+                }
+            },
+            CliEvent::ToolUse {
+                id: tid,
+                name,
+                input,
+            } => {
+                self.node.content.tools.push(ToolCall {
+                    id: tid.clone(),
+                    name: name.clone(),
+                    input: input.clone(),
+                    result: None,
+                    is_error: false,
+                });
+                self.save();
+                self.emit(Event::ToolUse {
+                    node_id: id,
+                    id: tid,
+                    name,
+                    input,
+                });
+            }
+            CliEvent::ToolResult {
+                tool_use_id,
+                content,
+                is_error,
+            } => {
+                if let Some(t) = self
+                    .node
+                    .content
+                    .tools
+                    .iter_mut()
+                    .find(|t| t.id == tool_use_id)
+                {
+                    t.result = Some(content.clone());
+                    t.is_error = is_error;
+                }
+                self.save();
+                self.emit(Event::ToolResult {
+                    node_id: id,
+                    tool_use_id,
+                    content,
+                    is_error,
+                });
+            }
+            CliEvent::CanUseTool(a) => {
+                let ask = Ask {
+                    request_id: a.request_id,
+                    tool_name: a.tool_name,
+                    input: a.input,
+                    description: a.description,
+                    decision_reason: a.decision_reason,
+                };
+                permissions::on_request(&self.app, self.project_id, id, stdin.clone(), ask);
+            }
+            CliEvent::OtherControl { request_id } => {
+                let _ = stdin.send(permissions::unsupported_line(&request_id));
+            }
+            CliEvent::Result {
+                text,
+                is_error,
+                session_id,
+                cost_usd,
+                usage,
+            } => {
+                let c = &mut self.node.content;
+                if c.text.is_empty() {
+                    c.text = text.clone();
+                }
+                c.cost_usd = cost_usd;
+                if is_error {
+                    c.error = Some(if text.is_empty() {
+                        "claude reported an error".into()
+                    } else {
+                        text.clone()
+                    });
+                }
+                if session_id.is_some() {
+                    self.node.claude_session_id = session_id.clone();
+                }
+                self.node.status = if is_error {
+                    NodeStatus::Error
+                } else {
+                    NodeStatus::Done
+                };
+                self.save();
+                self.busy = None;
+                self.emit(Event::Result {
+                    node_id: id,
+                    text,
+                    cost_usd,
+                    session_id,
+                    usage,
+                    is_error,
+                });
+                self.emit(Event::NodeUpdated {
+                    node: self.node.clone(),
+                });
+                return true;
+            }
+        }
+        false
+    }
+
+    fn push_text(&mut self, t: String) {
+        self.node.content.text.push_str(&t);
+        self.emit(Event::AssistantDelta {
+            node_id: self.node.id,
+            text: t,
+        });
+    }
+
+    fn fail(&mut self, msg: String) {
+        eprintln!(
+            "clerse-daemon: turn for node {} failed: {msg}",
+            self.node.id
+        );
+        self.node.status = NodeStatus::Error;
+        self.node.content.error = Some(msg.clone());
+        self.save();
+        self.emit(Event::Error {
+            node_id: Some(self.node.id),
+            message: msg,
+        });
+        self.emit(Event::NodeUpdated {
+            node: self.node.clone(),
+        });
+    }
+
+    fn save(&self) {
+        if let Err(e) = self.app.store.save_node(&self.node) {
+            eprintln!("clerse-daemon: could not save node {}: {e}", self.node.id);
+        }
+    }
+
+    fn emit(&self, ev: Event) {
+        self.app.emit(self.project_id, ev);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixture(name: &str) -> Vec<CliEvent> {
+        let path = format!(
+            "{}/../../fixtures/claude/{name}.ndjson",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        std::fs::read_to_string(path)
+            .unwrap()
+            .lines()
+            .flat_map(parse_line)
+            .collect()
+    }
+
+    fn deltas(evs: &[CliEvent]) -> String {
+        evs.iter()
+            .filter_map(|e| match e {
+                CliEvent::TextDelta(t) => Some(t.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn result_text(evs: &[CliEvent]) -> &str {
+        match evs.last() {
+            Some(CliEvent::Result {
+                text,
+                is_error: false,
+                session_id: Some(_),
+                ..
+            }) => text,
+            other => panic!("last event should be a successful result, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn allow_fixture_streams_a_bash_call_and_its_output() {
+        let evs = fixture("allow");
+        assert!(
+            matches!(&evs[0], CliEvent::Init { model: Some(m), .. } if m == "claude-haiku-5-5")
+        );
+        assert!(
+            evs.iter()
+                .any(|e| matches!(e, CliEvent::ToolUse { name, .. } if name == "Bash"))
+        );
+        assert!(evs.iter().any(|e| matches!(e,
+            CliEvent::ToolResult { content, is_error: false, .. } if content == "clerse-ok")));
+        assert!(!evs.iter().any(|e| matches!(e, CliEvent::CanUseTool(_))));
+        assert_eq!(deltas(&evs), "clerse-ok");
+        assert_eq!(result_text(&evs), "clerse-ok");
+    }
+
+    #[test]
+    fn deny_fixture_asks_for_write() {
+        let evs = fixture("deny");
+        let ask = evs.iter().find_map(|e| match e {
+            CliEvent::CanUseTool(a) => Some(a),
+            _ => None,
+        });
+        let ask = ask.expect("control request");
+        assert_eq!(ask.tool_name, "Write");
+        assert_eq!(ask.input["content"], "hello");
+        assert_eq!(ask.description.as_deref(), Some("note.txt"));
+        assert!(
+            evs.iter()
+                .any(|e| matches!(e, CliEvent::ToolResult { is_error: true, .. }))
+        );
+        assert_eq!(result_text(&evs), "denied");
+    }
+
+    #[test]
+    fn ask_fixture_is_an_ordinary_can_use_tool() {
+        let evs = fixture("ask");
+        let ask = evs.iter().find_map(|e| match e {
+            CliEvent::CanUseTool(a) => Some(a),
+            _ => None,
+        });
+        let ask = ask.expect("control request");
+        assert_eq!(ask.tool_name, "AskUserQuestion");
+        assert!(ask.input["questions"].is_array());
+        assert_eq!(result_text(&evs), "Blue");
+    }
+
+    #[test]
+    fn resume_fixture_is_plain_text() {
+        let evs = fixture("resume");
+        assert_eq!(deltas(&evs), "note.txt");
+        assert_eq!(result_text(&evs), "note.txt");
+    }
+
+    #[test]
+    fn junk_and_unknown_lines_are_ignored() {
+        assert_eq!(parse_line("not json"), vec![]);
+        assert_eq!(parse_line(r#"{"type":"brand_new","x":1}"#), vec![]);
+        assert_eq!(parse_line(r#"{"type":"system","subtype":"hook"}"#), vec![]);
+        let other = parse_line(
+            r#"{"type":"control_request","request_id":"r","request":{"subtype":"mcp"}}"#,
+        );
+        assert_eq!(
+            other,
+            vec![CliEvent::OtherControl {
+                request_id: "r".into()
+            }]
+        );
+    }
+
+    #[test]
+    fn tool_result_blocks_are_flattened_and_truncated() {
+        let v = json!([{"type":"text","text":"a"},{"type":"image"}]);
+        assert_eq!(tool_result_text(&v), "a\n[image]");
+        let long = tool_result_text(&json!("é".repeat(5000)));
+        assert!(long.len() < MAX_TOOL_RESULT_BYTES + 40 && long.ends_with("[truncated by clerse]"));
+    }
+
+    #[test]
+    fn command_scrubs_credentials_and_forks_on_resume() {
+        let cmd = command(
+            Path::new("claude"),
+            Path::new("/"),
+            Some("haiku"),
+            Some("S"),
+        );
+        let cmd = cmd.as_std();
+        let args: Vec<_> = cmd
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert!(
+            args.windows(3)
+                .any(|w| w == ["--resume", "S", "--fork-session"])
+        );
+        assert!(
+            args.windows(2)
+                .any(|w| w == ["--permission-prompt-tool", "stdio"])
+        );
+        assert!(args.windows(2).any(|w| w == ["--model", "haiku"]));
+        let removed: Vec<_> = cmd
+            .get_envs()
+            .filter(|(_, v)| v.is_none())
+            .map(|(k, _)| k.to_string_lossy().into_owned())
+            .collect();
+        for k in SCRUBBED_ENV {
+            assert!(removed.contains(&k.to_string()), "{k} not scrubbed");
+        }
+    }
+}

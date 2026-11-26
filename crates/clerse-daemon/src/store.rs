@@ -1,0 +1,290 @@
+//! SQLite persistence: projects, the node DAG, the event log, settings.
+
+use clerse_protocol::{Node, NodeContent, NodeId, NodeStatus, Project, ProjectId, Role};
+use rusqlite::{Connection, OptionalExtension, Row, params};
+use serde_json::Value;
+use std::path::Path;
+use std::sync::{Mutex, MutexGuard};
+
+/// Applied in order; `PRAGMA user_version` records how many have run. Append only.
+const MIGRATIONS: &[&str] = &[include_str!("../migrations/0001_init.sql")];
+
+pub type DbResult<T> = rusqlite::Result<T>;
+
+// ponytail: one connection behind a std Mutex, called straight from async code. Every query is
+// tiny and local, so contention is not a concern for one user. Ceiling: a slow query (huge event
+// log scan) would stall the tokio worker; upgrade to a pool + spawn_blocking if that ever shows up.
+pub struct Store {
+    conn: Mutex<Connection>,
+}
+
+pub fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+impl Store {
+    pub fn open(path: &Path) -> DbResult<Store> {
+        let conn = Connection::open(path)?;
+        // WAL lets a second reader (sqlite3 CLI while debugging) look while the daemon writes.
+        conn.pragma_update(None, "journal_mode", "WAL")?;
+        conn.pragma_update(None, "foreign_keys", "ON")?;
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        for (i, sql) in MIGRATIONS.iter().enumerate().skip(version as usize) {
+            let tx = conn.unchecked_transaction()?;
+            tx.execute_batch(sql)?;
+            tx.pragma_update(None, "user_version", i as i64 + 1)?;
+            tx.commit()?;
+        }
+        Ok(Store {
+            conn: Mutex::new(conn),
+        })
+    }
+
+    fn db(&self) -> MutexGuard<'_, Connection> {
+        // A panic while holding the lock leaves SQLite itself consistent; keep going.
+        self.conn.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    // ---------- projects ----------
+
+    pub fn list_projects(&self) -> DbResult<Vec<Project>> {
+        let db = self.db();
+        let mut stmt = db.prepare("SELECT id, path, name, created_at FROM projects ORDER BY id")?;
+        stmt.query_map([], project_from_row)?.collect()
+    }
+
+    pub fn get_project(&self, id: ProjectId) -> DbResult<Option<Project>> {
+        self.db()
+            .query_row(
+                "SELECT id, path, name, created_at FROM projects WHERE id = ?1",
+                [id],
+                project_from_row,
+            )
+            .optional()
+    }
+
+    /// Idempotent: an existing path returns the existing row.
+    pub fn add_project(&self, path: &str, name: &str) -> DbResult<Project> {
+        let db = self.db();
+        db.execute(
+            "INSERT OR IGNORE INTO projects (path, name, created_at) VALUES (?1, ?2, ?3)",
+            params![path, name, now_ms()],
+        )?;
+        db.query_row(
+            "SELECT id, path, name, created_at FROM projects WHERE path = ?1",
+            [path],
+            project_from_row,
+        )
+    }
+
+    // ---------- nodes ----------
+
+    pub fn insert_node(
+        &self,
+        project_id: ProjectId,
+        parent_id: Option<NodeId>,
+        role: Role,
+        status: NodeStatus,
+        content: NodeContent,
+    ) -> DbResult<Node> {
+        let now = now_ms();
+        let db = self.db();
+        db.execute(
+            "INSERT INTO nodes (project_id, parent_id, role, status, content_json, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)",
+            params![project_id, parent_id, enum_str(&role), enum_str(&status), to_json(&content), now],
+        )?;
+        Ok(Node {
+            id: db.last_insert_rowid(),
+            project_id,
+            parent_id,
+            role,
+            status,
+            content,
+            claude_session_id: None,
+            x: 0.0,
+            y: 0.0,
+            created_at: now,
+        })
+    }
+
+    /// Writes the mutable fields (status, content, session id) of `node`.
+    pub fn save_node(&self, node: &Node) -> DbResult<()> {
+        self.db().execute(
+            "UPDATE nodes SET status = ?2, content_json = ?3, claude_session_id = ?4, updated_at = ?5
+             WHERE id = ?1",
+            params![
+                node.id,
+                enum_str(&node.status),
+                to_json(&node.content),
+                node.claude_session_id,
+                now_ms()
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_node(&self, id: NodeId) -> DbResult<Option<Node>> {
+        self.db()
+            .query_row(&format!("{NODE_SELECT} WHERE id = ?1"), [id], node_from_row)
+            .optional()
+    }
+
+    /// Unordered; callers order with `clerse_protocol::preorder`.
+    pub fn list_nodes(&self, project_id: ProjectId) -> DbResult<Vec<Node>> {
+        let db = self.db();
+        let mut stmt = db.prepare(&format!("{NODE_SELECT} WHERE project_id = ?1"))?;
+        stmt.query_map([project_id], node_from_row)?.collect()
+    }
+
+    /// Ancestors of `id`, root first, excluding `id` itself.
+    pub fn ancestors(&self, id: NodeId) -> DbResult<Vec<Node>> {
+        let mut chain = Vec::new();
+        let mut cur = self.get_node(id)?.and_then(|n| n.parent_id);
+        while let Some(pid) = cur {
+            let Some(n) = self.get_node(pid)? else { break };
+            cur = n.parent_id;
+            chain.push(n);
+        }
+        chain.reverse();
+        Ok(chain)
+    }
+
+    /// Startup recovery: a node still `streaming` belongs to a turn whose process died with us.
+    pub fn fail_streaming_nodes(&self) -> DbResult<usize> {
+        let stuck: Vec<Node> = {
+            let db = self.db();
+            let mut stmt = db.prepare(&format!("{NODE_SELECT} WHERE status = 'streaming'"))?;
+            stmt.query_map([], node_from_row)?
+                .collect::<DbResult<_>>()?
+        };
+        for mut n in stuck.iter().cloned() {
+            n.status = NodeStatus::Error;
+            n.content.error = Some("daemon restarted mid-turn".into());
+            self.save_node(&n)?;
+        }
+        Ok(stuck.len())
+    }
+
+    // ---------- events & settings ----------
+
+    pub fn insert_event(&self, node_id: Option<NodeId>, kind: &str, payload: &str) -> DbResult<()> {
+        self.db().execute(
+            "INSERT INTO events (node_id, kind, payload_json, created_at) VALUES (?1, ?2, ?3, ?4)",
+            params![node_id, kind, payload, now_ms()],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_setting(&self, scope: &str, key: &str) -> DbResult<Option<Value>> {
+        let raw: Option<String> = self
+            .db()
+            .query_row(
+                "SELECT value_json FROM settings WHERE scope = ?1 AND key = ?2",
+                [scope, key],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(raw.and_then(|s| serde_json::from_str(&s).ok()))
+    }
+
+    pub fn set_setting(&self, scope: &str, key: &str, value: &Value) -> DbResult<()> {
+        self.db().execute(
+            "INSERT INTO settings (scope, key, value_json) VALUES (?1, ?2, ?3)
+             ON CONFLICT (scope, key) DO UPDATE SET value_json = excluded.value_json",
+            params![scope, key, value.to_string()],
+        )?;
+        Ok(())
+    }
+}
+
+const NODE_SELECT: &str = "SELECT id, project_id, parent_id, role, status, content_json,
+    claude_session_id, x, y, created_at FROM nodes";
+
+fn project_from_row(r: &Row) -> DbResult<Project> {
+    Ok(Project {
+        id: r.get(0)?,
+        path: r.get(1)?,
+        name: r.get(2)?,
+        created_at: r.get(3)?,
+    })
+}
+
+fn node_from_row(r: &Row) -> DbResult<Node> {
+    let bad = |i: usize, e: serde_json::Error| {
+        rusqlite::Error::FromSqlConversionFailure(i, rusqlite::types::Type::Text, Box::new(e))
+    };
+    let role: String = r.get(3)?;
+    let status: String = r.get(4)?;
+    let content: String = r.get(5)?;
+    Ok(Node {
+        id: r.get(0)?,
+        project_id: r.get(1)?,
+        parent_id: r.get(2)?,
+        role: serde_json::from_value(Value::String(role)).map_err(|e| bad(3, e))?,
+        status: serde_json::from_value(Value::String(status)).map_err(|e| bad(4, e))?,
+        content: serde_json::from_str(&content).map_err(|e| bad(5, e))?,
+        claude_session_id: r.get(6)?,
+        x: r.get(7)?,
+        y: r.get(8)?,
+        created_at: r.get(9)?,
+    })
+}
+
+/// The snake_case wire name of a unit enum (`Role`, `NodeStatus`), so DB text == protocol text.
+fn enum_str<T: serde::Serialize>(v: &T) -> String {
+    match serde_json::to_value(v) {
+        Ok(Value::String(s)) => s,
+        _ => unreachable!("unit enums serialize to strings"),
+    }
+}
+
+fn to_json<T: serde::Serialize>(v: &T) -> String {
+    serde_json::to_string(v).expect("protocol types always serialize")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn migrations_run_once_and_nodes_round_trip() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.db");
+        let s = Store::open(&path).unwrap();
+        let p = s.add_project("/x", "x").unwrap();
+        assert_eq!(s.add_project("/x", "x").unwrap(), p);
+        let root = s
+            .insert_node(
+                p.id,
+                None,
+                Role::User,
+                NodeStatus::Done,
+                NodeContent::default(),
+            )
+            .unwrap();
+        let mut a = s
+            .insert_node(
+                p.id,
+                Some(root.id),
+                Role::Assistant,
+                NodeStatus::Streaming,
+                NodeContent::default(),
+            )
+            .unwrap();
+        a.content.text = "hi".into();
+        s.save_node(&a).unwrap();
+        drop(s);
+
+        let s = Store::open(&path).unwrap(); // re-open: migrations must not re-run
+        assert_eq!(s.fail_streaming_nodes().unwrap(), 1);
+        let a2 = s.get_node(a.id).unwrap().unwrap();
+        assert_eq!(a2.status, NodeStatus::Error);
+        assert_eq!(a2.content.text, "hi");
+        assert_eq!(s.ancestors(a.id).unwrap(), vec![root]);
+    }
+}

@@ -1,1 +1,18 @@
-fn main() {}
+use clerse_daemon::{Config, run};
+use std::path::PathBuf;
+
+#[tokio::main]
+async fn main() {
+    let config = Config {
+        socket: clerse_protocol::socket_path(),
+        db_path: clerse_protocol::data_dir().join("clerse.db"),
+        // A bare name is looked up on PATH when spawned.
+        claude_bin: std::env::var_os("CLERSE_CLAUDE_BIN")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| "claude".into()),
+    };
+    if let Err(e) = run(config).await {
+        eprintln!("clerse-daemon: {e}");
+        std::process::exit(1);
+    }
+}

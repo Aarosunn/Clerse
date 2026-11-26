@@ -1,0 +1,51 @@
+# clerse-daemon
+
+Owns the conversation tree (SQLite), runs `claude -p` one turn at a time, bridges permission
+prompts, and serves the `clerse-protocol` API as NDJSON on a Unix socket.
+
+## Module map (`src/`)
+| file | owns |
+|---|---|
+| `lib.rs` | `Config`, `start`/`run`/`Handle::shutdown`, shared `App` state, `emit` (persist + broadcast) |
+| `ipc.rs` | socket bind (stale-socket check), one task per connection, request → handler dispatch |
+| `claude.rs` | command builder + env scrub, `parse_line` (stdout → `CliEvent`), `start_turn`, `Turn` runner |
+| `permissions.rs` | pending approvals, deadline timer, allow-always memory, control_response lines |
+| `store.rs` | rusqlite: migrations (`migrations/*.sql`, `PRAGMA user_version`), nodes, events, settings |
+| `bin/clerse-fake-claude.rs` | replays `fixtures/claude/*.ndjson` in place of `claude`; tests + dev |
+
+## Turn data flow
+1. `turn.send` → `claude::start_turn`: validate prompt, take the global `busy` flag, fill the draft
+   user node (or add a user child), insert the assistant node (`streaming`), return `TurnStarted`.
+2. `plan_resume`: parent assistant `done` with a session id → `--resume SID --fork-session`;
+   no assistant ancestor → fresh; otherwise fresh with the ancestor chain replayed as text.
+3. `Turn::run` (background task): spawn, write the prompt line, keep stdin open via an mpsc channel.
+   Each stdout line → `parse_line` → `Turn::handle` → `App::emit` (row in `events` + broadcast).
+4. `can_use_tool` → `permissions::on_request`: remembered allow-always → answer at once; else park it,
+   emit `control_request`, arm a timer. `permission.respond` / the timer → `resolve` writes the
+   control_response to that turn's stdin and emits `permission_resolved`.
+5. `result` → node `done`/`error` with text, cost, model, session id; `busy` released; stdin closed;
+   child reaped (killed after 10 s).
+6. Each connection loop forwards broadcast events for the project it subscribed to.
+
+## Failure modes (and where to look)
+- **`claude` won't start** (bad path, `global/claude_bin` setting): node `error`, `error` event with
+  "failed to start ..." — `Turn::run`.
+- **`claude` exits without `result`**: node `error` with exit status + last 2 KB of stderr.
+- **Daemon killed mid-turn**: child dies with us (`kill_on_drop`); on next start every `streaming`
+  node becomes `error` "daemon restarted mid-turn" — `Store::fail_streaming_nodes`.
+- **Nobody answers a permission**: denied after `global/permission_timeout_secs` (default 60).
+- **`busy`**: one turn at a time across all projects (ADR 0001 #5). Released at `result`.
+- **"another clerse daemon is already listening"**: something answers on the socket. A dead
+  socket file is removed automatically. "path must be shorter than SUN_LEN": socket path > 108 bytes.
+- **Slow client**: falls >4096 events behind and silently skips some (stderr logs "slow client").
+- Unknown CLI line types are ignored; a CLI wire change shows up as missing events, not crashes.
+  Compare raw output to `parse_line` tests in `claude.rs`.
+
+## Debugging
+- Daemon logs go to stderr. The DB is plain SQLite: `sqlite3 <data_dir>/clerse.db 'select kind,
+  payload_json from events order by id desc limit 20'`.
+- Drive it by hand: `CLERSE_SOCKET=/tmp/c.sock CLERSE_DATA_DIR=/tmp/cd
+  CLERSE_CLAUDE_BIN=target/debug/clerse-fake-claude cargo run -p clerse-daemon`, then
+  `socat - UNIX-CONNECT:/tmp/c.sock` and type `{"id":1,"method":"project.list","params":{}}`.
+- Fake CLI env: `FAKE_CLAUDE_FIXTURE`, `FAKE_CLAUDE_DELAY_MS`, `FAKE_CLAUDE_LOG` (argv + stdin).
+- Tests: `cargo test -p clerse-daemon` (never spawns real `claude`).
