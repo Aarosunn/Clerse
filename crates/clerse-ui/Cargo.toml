@@ -14,5 +14,5 @@ clerse-tape.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 directories.workspace = true
-gpui = "0.2.2"
+gpui.workspace = true
 futures = "0.3"
