@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# Headless screenshot of the Clerse window: scripts/shot.sh <fixture> <out.png>
+#
+# Xvfb is not installed here and needs root to add, so this runs a private headless
+# sway (wlroots headless backend) and captures with grim. Nothing touches the real desktop.
+# Env: SHOT_SCALE (1; 2 matches the 2x mockups), SHOT_WAIT seconds before capture (3),
+#      SHOT_BIN (target/debug/clerse), SHOT_ARGS (replaces "--fixture <fixture>"),
+#      SHOT_KEYS (text typed with wtype after the window is up, before capture).
+set -euo pipefail
+fixture=${1:?usage: shot.sh <fixture> <out.png>}
+out=${2:?usage: shot.sh <fixture> <out.png>}
+root=$(cd "$(dirname "$0")/.." && pwd)
+bin=${SHOT_BIN:-$root/target/debug/clerse}
+scale=${SHOT_SCALE:-1}
+wait_s=${SHOT_WAIT:-3}
+args=${SHOT_ARGS:---fixture $fixture}
+[ -x "$bin" ] || { echo "shot.sh: $bin not built (cargo build)" >&2; exit 1; }
+
+work=$(mktemp -d)
+cat > "$work/sway.conf" <<CONF
+xwayland disable
+output HEADLESS-1 resolution $((1600 * scale))x$((1000 * scale)) scale $scale
+default_border none
+default_floating_border none
+CONF
+
+WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WAYLAND_DISPLAY= DISPLAY= \
+  sway -c "$work/sway.conf" >"$work/sway.log" 2>&1 &
+sway_pid=$!
+cleanup() {
+  kill "$sway_pid" 2>/dev/null || true
+  wait "$sway_pid" 2>/dev/null || true
+  # The UI starts a detached daemon when none answers; stop the one bound to our private socket.
+  for pid in $(pgrep -u "$(id -u)" -x clerse-daemon || true); do
+    if { tr '\0' '\n' <"/proc/$pid/environ"; } 2>/dev/null | grep -qx "CLERSE_SOCKET=$work/clerse.sock"; then
+      kill "$pid" 2>/dev/null || true
+    fi
+  done
+  rm -rf "$work"
+}
+trap cleanup EXIT
+
+export SWAYSOCK="$XDG_RUNTIME_DIR/sway-ipc.$(id -u).$sway_pid.sock"
+for _ in $(seq 50); do [ -S "$SWAYSOCK" ] && break; sleep 0.1; done
+[ -S "$SWAYSOCK" ] || { echo "shot.sh: sway did not start" >&2; cat "$work/sway.log" >&2; exit 1; }
+
+# Private socket and data dir so a shot never talks to (or starts) the user's daemon.
+swaymsg -q exec "env CLERSE_SOCKET=$work/clerse.sock CLERSE_DATA_DIR=$work/data $bin $args >$work/ui.log 2>&1"
+for _ in $(seq 100); do
+  swaymsg -t get_tree | grep -q '"app_id": "clerse"' && break
+  sleep 0.1
+done
+swaymsg -t get_tree | grep -q '"app_id": "clerse"' || { echo "shot.sh: no clerse window" >&2; cat "$work/ui.log" >&2; exit 1; }
+sleep "$wait_s"
+if [ -n "${SHOT_KEYS:-}" ]; then
+  swaymsg -q exec "wtype -d 30 '$SHOT_KEYS'"
+  sleep 1
+fi
+mkdir -p "$(dirname "$out")"
+swaymsg -q exec "grim $(realpath -m "$out")"
+for _ in $(seq 50); do [ -s "$out" ] && break; sleep 0.1; done
+[ -s "$out" ] || { echo "shot.sh: grim wrote nothing" >&2; exit 1; }
+echo "$out"
