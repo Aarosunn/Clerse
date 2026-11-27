@@ -21,13 +21,31 @@ pub fn gallery_page(name: &str) -> Option<usize> {
 }
 
 pub fn load(name: &str) -> Option<Scene> {
-    match name {
-        "canvas-1" => Some(canvas_1()),
-        "canvas-2" => Some(canvas_2()),
-        "canvas-3" => Some(canvas_3()),
-        "canvas-4" => Some(canvas_4()),
-        "canvas-5" => Some(canvas_5()),
-        _ => None,
+    let mut scene = match name {
+        "canvas-1" => canvas_1(),
+        "canvas-2" => canvas_2(),
+        "canvas-3" => canvas_3(),
+        "canvas-4" => canvas_4(),
+        "canvas-5" => canvas_5(),
+        _ => return None,
+    };
+    name_branches(&mut scene.windows);
+    Some(scene)
+}
+
+/// Each thread's branch name, from what its composer shows in the mockups: the full composer's
+/// branch tab ("main"), or the compact box's "Reply on <branch>".
+fn name_branches(windows: &mut [Win]) {
+    for w in windows {
+        let Body::Thread { composer, .. } = &w.body else {
+            continue;
+        };
+        w.branch = match composer {
+            Composer::Full { branch, .. } => Some(branch.clone()),
+            Composer::Compact { placeholder } => {
+                placeholder.strip_prefix("Reply on ").map(str::to_owned)
+            }
+        };
     }
 }
 
@@ -94,6 +112,9 @@ fn folded(
         folded: true,
         stack: None,
         dimmed: false,
+        scroll_end: false,
+        scale: 1.0,
+        branch: None,
         rect,
         body: Body::Empty,
     }
@@ -113,6 +134,8 @@ fn canvas_1() -> Scene {
         label: label.into(),
         count,
         detail: None,
+        dot: Dot::None,
+        label_inset: 0.0,
         rect,
     };
     let crumb = |text: &str, mono, current| Crumb {
@@ -167,6 +190,9 @@ fn canvas_1() -> Scene {
         folded: false,
         stack: None,
         dimmed: false,
+        scroll_end: false,
+        scale: 1.0,
+        branch: None,
         rect: r(382.0, 124.0, 511.0, 773.0),
         body: Body::Thread {
             items: main_items,
@@ -184,6 +210,9 @@ fn canvas_1() -> Scene {
         folded: false,
         stack: None,
         dimmed: false,
+        scroll_end: false,
+        scale: 1.0,
+        branch: None,
         rect: r(960.0, 121.0, 588.0, 186.0),
         body: Body::Thread {
             items: vec![
@@ -209,6 +238,9 @@ fn canvas_1() -> Scene {
         folded: false,
         stack: None,
         dimmed: false,
+        scroll_end: false,
+        scale: 1.0,
+        branch: None,
         rect: r(960.0, 338.0, 588.0, 187.0),
         body: Body::Thread {
             items: vec![
@@ -250,6 +282,9 @@ fn canvas_1() -> Scene {
         folded: false,
         stack: None,
         dimmed: false,
+        scroll_end: false,
+        scale: 1.0,
+        branch: None,
         rect: r(960.0, 624.0, 583.0, 171.0),
         body: Body::Diff {
             before: vec![
@@ -352,8 +387,9 @@ fn canvas_1() -> Scene {
         windows,
         links: vec![
             // Lines leave the main window level with the top of these messages.
+            // Order matters to the router: links that could take any lane keep this order, nearest the
+            // source first. The mockup runs the attachment line between the two branch lines.
             branch(1, 2),
-            branch(3, 3),
             Link {
                 kind: LinkKind::Attachment,
                 from_win: 1,
@@ -361,6 +397,7 @@ fn canvas_1() -> Scene {
                 from_attachment: Some(0),
                 to_win: 7,
             },
+            branch(3, 3),
         ],
         selected: Some(1),
         zoom_percent: 72,
@@ -472,6 +509,9 @@ fn win(
         folded: false,
         stack: None,
         dimmed: false,
+        scroll_end: false,
+        scale: 1.0,
+        branch: None,
         rect,
         body,
     }
@@ -551,6 +591,8 @@ fn sec(id: SectionId, label: &str, count: Option<u32>, rect: Rect) -> Section {
         label: label.into(),
         count,
         detail: None,
+        dot: Dot::None,
+        label_inset: 0.0,
         rect,
     }
 }
@@ -683,7 +725,7 @@ fn canvas_2() -> Scene {
         WinKind::Thread,
         "Tidy tree",
         None,
-        Dot::Idle,
+        Dot::Running,
         r(686.0, 232.0, 466.0, 304.0),
         thread(
             vec![
@@ -906,8 +948,10 @@ fn canvas_3() -> Scene {
             crumb("by state", true, false),
         ],
         vec![
-            // "Waiting on you" has a small orange dot before its label in the mockup.
-            sec(1, "Waiting on you", Some(1), r(96.0, 104.0, 504.0, 828.0)),
+            Section {
+                dot: Dot::Waiting,
+                ..sec(1, "Waiting on you", Some(1), r(96.0, 104.0, 504.0, 828.0))
+            },
             sec(2, "Running", Some(2), r(624.0, 104.0, 308.0, 828.0)),
             sec(3, "Exploring", Some(3), r(956.0, 104.0, 308.0, 828.0)),
             sec(4, "Done", Some(4), r(1288.0, 104.0, 272.0, 688.0)),
@@ -944,6 +988,11 @@ fn canvas_4() -> Scene {
             main_composer(),
         ),
     );
+    // The mockup shows this thread scrolled to its last messages, with a scrollbar thumb.
+    let main = Win {
+        scroll_end: true,
+        ..main
+    };
     let ipc = win(
         2,
         1,
@@ -962,7 +1011,7 @@ fn canvas_4() -> Scene {
             vec![
                 dl(110, "match ev {", Context),
                 dl(111, "    ControlRequest(r) => {", Context),
-                dl(112, "        emit(&tx, &r).await", Added),
+                dl(112, "        emit(&tx, &r).await;", Added),
                 dl(113, "        let rx = open(r);", Added),
                 dl(114, "        spawn(decide(rx));", Added),
                 dl(115, "    }", Context),
@@ -993,6 +1042,11 @@ fn canvas_4() -> Scene {
         r(150.0, 636.0, 531.0, 146.0),
         thread(per_tool_items(false), compact("Reply on per-tool")),
     );
+    // The mockup draws this lane's window about 10% smaller than a normal side window.
+    let per_tool = Win {
+        scale: 0.9,
+        ..per_tool
+    };
     let settings = win(
         5,
         2,
@@ -1024,6 +1078,8 @@ fn canvas_4() -> Scene {
     );
     let lane = |id, label: &str, detail: Option<&str>, rect| Section {
         detail: detail.map(Into::into),
+        // Lane labels start at x 142 in the mockup, clear of the gutter lines at 112 and 126.
+        label_inset: 40.0,
         ..sec(id, label, None, rect)
     };
     scene(
@@ -1079,6 +1135,8 @@ fn canvas_5() -> Scene {
         r(1250.0, 128.0, 294.0, 224.0),
         thread(survive_items(true), compact("Reply on restart")),
     )));
+    // Mockup: the dimmed branch windows keep their frame size but their content is ~0.62 scale.
+    windows[1].scale = 0.62;
     windows.push(dim(win(
         3,
         4,
@@ -1089,6 +1147,7 @@ fn canvas_5() -> Scene {
         r(1250.0, 392.0, 294.0, 224.0),
         thread(per_tool_items(true), compact("Reply on per-tool")),
     )));
+    windows[2].scale = 0.62;
     windows.extend(
         folded_col(
             1,

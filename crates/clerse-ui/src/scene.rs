@@ -50,6 +50,10 @@ pub struct Section {
     pub count: Option<u32>,
     /// Secondary part of the label, drawn dimmer: lanes show "from turn 2".
     pub detail: Option<String>,
+    /// Status dot before the label (the board's "Waiting on you" column).
+    pub dot: Dot,
+    /// Extra x offset of the label from the section's left edge (lanes leave room for the gutter lines).
+    pub label_inset: f32,
     pub rect: Rect,
 }
 
@@ -79,6 +83,12 @@ pub struct Win {
     pub stack: Option<StackId>,
     /// Drawn faded (focus stage: everything except the centred window).
     pub dimmed: bool,
+    /// The body starts scrolled to its end (a thread shown mid-conversation).
+    pub scroll_end: bool,
+    /// Content scale of this window relative to the canvas (1.0 normal; small side windows are drawn reduced).
+    pub scale: f32,
+    /// Branch name shown on this thread's composer tab when it is selected ("main", "per-tool").
+    pub branch: Option<String>,
     pub rect: Rect,
     pub body: Body,
 }
