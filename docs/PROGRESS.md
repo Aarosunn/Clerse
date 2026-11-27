@@ -80,3 +80,16 @@ Plan: `docs/PLAN.md`. Ratings: 5 = ship as the spec, 4 = one or two real flaws, 
   `docs/PLAN.md` (fork-head rule for thread windows, request keys scoped to a visible card, allow-always label,
   input ownership, line fallbacks, streaming-cost milestone, full key-conflict table, measured gate checks).
 - **P0 gate: passed.**
+
+## P1. Theme and components
+- 2026-11-27 — **P1.1 tokens + fonts: done.** `crates/clerse-theme`: every handoff token by name, metrics, type
+  scale measured from the mockups (crumb 16, title 15, body 14, label 13, meta 12, mono 12, menu title 24),
+  Geist + Geist Mono v1.9.2 embedded with OFL text. Two tokens sampled beyond the table (window hairline,
+  diff added row). Headless specimen confirms both families render.
+- 2026-11-27 — **P1.2 shape painters: done.** Folder tab (curved slant; 42 / 31 / 58 px heights), clay frame with
+  notched popouts and fillets, boxy rounded lines, dot grid, scroll fade (gpui `linear_gradient` works).
+  Geometry is pure, 9 tests. Edges within 1–2 px of the mockups at 2×. Open: the mockup's attachment line
+  fades in at its start; ours is flat.
+- `scripts/measure.sh` added for the measured gate checks (pixel colour, colour regions, run length).
+  Calibrated on canvas-1: rail 72 px, one `#8A4A3B` region.
+- P1.3 components + gallery: in progress (Sonnet).
