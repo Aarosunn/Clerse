@@ -116,4 +116,26 @@ Plan: `docs/PLAN.md`. Ratings: 5 = ship as the spec, 4 = one or two real flaws, 
   gpui tests (full composer only on the selected window; typing does not trigger canvas keys; wheel scrolls the
   window, not the canvas). Measured checks pass on all five canvases (one accent region; rail 72; frame colour).
   `scripts/shot.sh` now sends a warm-up key (the first wtype key was being dropped).
-- Review round 1 of 2: five fresh Fable reviewers, one per canvas, running.
+- 2026-11-27 — **Review round 1** (five fresh Fable reviewers): canvas-1 4/5, canvases 2–5 3/5. One consolidated
+  fix pass (Opus): message column follows window width, per-window content scale, focus bar, lane rule from the
+  mockups (14 px band), per-window drafts, pure `select.rs`, cached routing, two panics removed. 124 tests.
+- 2026-11-27 — **Review round 2 (final, cap = 2 rounds):**
+
+  | Screen | Rating | Screenshot | Target |
+  |---|---|---|---|
+  | canvas-1 workbench | 4/5 | `scratchpad/p2f/canvas-1@2x.png` | `design/canvas/canvas-1-workbench.png` |
+  | canvas-2 folder canvas | 4/5 | `scratchpad/p2f/canvas-2@2x.png` | `design/canvas/canvas-2-folder-canvas.png` |
+  | canvas-3 sections board | 4/5 | `scratchpad/p2f/canvas-3@2x.png` | `design/canvas/canvas-3-sections-board.png` |
+  | canvas-4 lanes | 4/5 | `scratchpad/p2f/canvas-4@2x.png` | `design/canvas/canvas-4-lanes.png` |
+  | canvas-5 focus stage | **3/5** | `scratchpad/p2f/canvas-5@2x.png` | `design/canvas/canvas-5-focus-stage.png` |
+
+  Measured checks pass on all five (one `#8A4A3B` region, rail 72 px, frame colour). No avoid-list items anywhere;
+  the two line types read apart; only the selected window has the full composer; text matches the mockups.
+  **What blocks canvas-5 at 4:** the three-icon margin stack stretches its message row (42 px dead gap), body top
+  padding 11 px short, focus section darker than the dimmed sections, dimmed windows too contrasty.
+  **What blocks a 5 elsewhere:** the same row stretch (permission card 4–6 px above the composer tab), attachment
+  lines starting at the icon instead of the window edge, a few text tiers and glyphs, zoom cluster offset.
+  Code review (canvas-1 reviewer): six items to fix before wiring to the live daemon (IME preedit panic, drafts
+  not surviving scene changes, composer state moved as a template, per-delta deep clone, follow-tail, no
+  virtualisation). All carried into P3.2 as `scratchpad/cards/p2-carry.md`; no third review round (owner's cap).
+- **P2 gate: passed with one exception** (canvas-5 at 3/5 after two rounds, logged above per the 2-round rule).

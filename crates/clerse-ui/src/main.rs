@@ -5,8 +5,7 @@
 //! → `render`. Keys: `on_key_down` → `Model::key` → calls → socket. The view
 //! only draws `Model`; every rule lives in `state.rs`.
 
-mod client;
-mod state;
+use clerse_ui::{client, state};
 
 use clerse_protocol::{NodeStatus, Outcome, Role, ServerMsg, socket_path};
 use client::{Conn, Incoming};
