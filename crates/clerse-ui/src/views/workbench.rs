@@ -350,25 +350,40 @@ impl Workbench {
     }
 
     /// The composer moved to `to` (or left): stash the input's text under the window it was
-    /// typed in and bring back `to`'s own draft (or nothing).
+    /// typed in and bring back `to`'s own draft (or nothing). The scene is re-derived lazily (at
+    /// render), so keys can land in the input before the move is seen: text typed while there was
+    /// no composer window, or in a window that no longer exists (the "New thread" stand-in became
+    /// the real thread), stays in the input instead of being dropped.
     fn move_draft(&mut self, to: Option<WinId>, cx: &mut Context<Self>) {
         if to == self.composer_win {
             return;
         }
         let text = self.input.read(cx).content.to_string();
-        if let Some(from) = self.composer_win {
-            if text.is_empty() {
-                self.drafts.remove(&from);
-            } else {
-                self.drafts.insert(from, text);
+        let from = self
+            .composer_win
+            .filter(|w| self.scene.windows.iter().any(|x| x.id == *w));
+        self.composer_win = to;
+        let Some(from) = from else {
+            if text.is_empty()
+                && let Some(d) = to.and_then(|w| self.drafts.remove(&w))
+            {
+                self.input.update(cx, |i, cx| {
+                    i.set_text(d);
+                    cx.notify();
+                });
             }
+            return;
+        };
+        if text.is_empty() {
+            self.drafts.remove(&from);
+        } else {
+            self.drafts.insert(from, text);
         }
         let restored = to.and_then(|w| self.drafts.remove(&w)).unwrap_or_default();
         self.input.update(cx, |i, cx| {
             i.set_text(restored);
             cx.notify();
         });
-        self.composer_win = to;
     }
 
     // ---------------------------------------------------------------- selection
@@ -1186,5 +1201,38 @@ mod tests {
         play_tape(&wb, cx, "stream-allow.ndjson");
         assert_eq!(wb.read_with(cx, |t, _| t.scene.selected), Some(1));
         assert_eq!(full_windows(&wb, cx), vec![1]);
+    }
+
+    #[gpui::test]
+    fn text_typed_before_the_composer_window_appears_is_kept(cx: &mut TestAppContext) {
+        // A connected model with no project yet: no window, no composer.
+        let mut m = Model::new("/w");
+        m.on_connected();
+        m.on_response(&Call::ProjectList {}, Ok(json!([])));
+        cx.update(crate::views::bind_keys);
+        let (wb, cx) = cx.add_window_view(|w, cx| Workbench::with_model(m, w, cx));
+        cx.run_until_parked();
+        assert_eq!(wb.read_with(cx, |t, _| t.composer_win), None);
+        // The project opens and the user types before the next frame re-derives the scene.
+        wb.update_in(cx, |t, w, cx| {
+            t.with_live(w, cx, |l| {
+                let p = Project {
+                    id: 1,
+                    path: "/w".into(),
+                    name: "w".into(),
+                    created_at: 0,
+                };
+                l.model
+                    .on_response(&Call::ProjectAdd { path: "/w".into() }, Ok(json!(p)));
+                l.model
+                    .on_response(&Call::NodeList { project_id: 1 }, Ok(json!([])));
+            });
+            t.input.update(cx, |i, _| i.set_text("hello".into()));
+        });
+        cx.run_until_parked();
+        wb.read_with(cx, |t, cx| {
+            assert_eq!(t.composer_win, Some(crate::derive::EMPTY_WIN));
+            assert_eq!(t.input.read(cx).content.to_string(), "hello");
+        });
     }
 }

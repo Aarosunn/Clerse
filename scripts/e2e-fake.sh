@@ -3,7 +3,9 @@
 #   add project -> prompt -> permission card -> y -> f -> second prompt in a new window
 #   -> kill and restart the daemon -> the tree comes back.
 # Everything runs headless in a private sway with a private socket and data dir (the user's
-# daemon on the default socket is never touched). Prints the screenshot paths.
+# daemon on the default socket is never touched). Each step is verified against the daemon
+# (node.list / events.subscribe over the socket) and the fake claude's stdin log; any failed
+# check exits 1 with a message. Prints the screenshot paths.
 # Usage: scripts/e2e-fake.sh [out-dir]   (needs `cargo build` first)
 # Env: E2E_SCALE (1), FAKE_CLAUDE_DELAY_MS (40).
 set -euo pipefail
@@ -20,6 +22,7 @@ mkdir -p "$work/project" "$work/data"
 export CLERSE_SOCKET=$work/clerse.sock CLERSE_DATA_DIR=$work/data
 export CLERSE_CLAUDE_BIN=$root/target/debug/clerse-fake-claude
 export FAKE_CLAUDE_DELAY_MS=${FAKE_CLAUDE_DELAY_MS:-40}
+export FAKE_CLAUDE_LOG=$work/fake.log
 
 daemon_pid=
 start_daemon() {
@@ -57,10 +60,12 @@ for _ in $(seq 100); do swaymsg -t get_tree | grep -q '"app_id": "clerse"' && br
 swaymsg -t get_tree | grep -q '"app_id": "clerse"' || { echo "e2e-fake.sh: no clerse window" >&2; cat "$work/ui.log" >&2; exit 1; }
 sleep 2
 
-# keys <wtype args>: type into the UI (a bare Shift first: wtype's first key is lost to the keymap swap).
+# keys <wtype args>: type into the UI. Each wtype run brings a new virtual keyboard and keymap,
+# and the first key or two after it are dropped while the client switches keymaps (seen in the
+# UI log: the Shift and the next key never arrive), so two bare Shifts go first.
 keys() {
   rm -f "$work/keys.done"
-  swaymsg -q exec "wtype -d 30 -k Shift_L -s 300 $* && touch $work/keys.done"
+  swaymsg -q exec "wtype -d 30 -k Shift_L -s 300 -k Shift_L -s 300 $* && touch $work/keys.done"
   for _ in $(seq 200); do [ -e "$work/keys.done" ] && break; sleep 0.1; done
 }
 n=0
@@ -74,22 +79,62 @@ shot() {
   echo "$f"
 }
 
+# q <method> <params-json>: one request on a fresh connection; prints its result.
+q() {
+  printf '{"id":1,"method":"%s","params":%s}\n' "$1" "$2" |
+    socat -t2 - "UNIX-CONNECT:$CLERSE_SOCKET" | jq -c 'select(.id == 1) | .result' | head -1
+}
+fail() { echo "e2e-fake.sh: FAIL: $*" >&2; shot failed >&2; exit 1; }
+# nodes_ok <jq filter over node.list of project 1 that must yield true>
+nodes_ok() { q node.list '{"project_id":1}' | jq -e "$1" >/dev/null; }
+nodes() { q node.list '{"project_id":1}' | jq -c '[.[] | {id, parent_id, role, text: .content.text[0:30]}]'; }
+# Checks are functions so until_ok re-runs the query each try.
+pending_is() { [ "$(q events.subscribe '{"project_id":1}' | jq 'length')" = "$1" ]; }
+projects_are() { [ "$(q project.list '{}' | jq length)" = "$1" ]; }
+node_count_is() { [ "$(q node.list '{"project_id":1}' | jq length)" = "$1" ]; }
+allows() { grep -c '"behavior":"allow"' "$FAKE_CLAUDE_LOG" 2>/dev/null || true; }
+# until_ok <seconds> <command...>: retry a check until it passes or time runs out.
+until_ok() {
+  local t=$1; shift
+  for _ in $(seq $((t * 2))); do "$@" 2>/dev/null && return 0; sleep 0.5; done
+  "$@"
+}
+
 keys -M ctrl n -m ctrl -s 600 -k Return          # add the project (field prefilled with the cwd)
-sleep 1
+until_ok 5 projects_are 1 || fail "project was not added"
 keys -k Return -s 400 hello -k Return             # first prompt in the "New thread" window
-sleep 6
+until_ok 10 nodes_ok 'any(.[]; .role == "user" and .content.text == "hello") and any(.[]; .role == "assistant")' ||
+  fail "first prompt: no user node \"hello\" with a reply; nodes: $(nodes)"
+until_ok 15 pending_is 1 || fail "no pending permission request after the first prompt"
+sleep 1
 shot card                                         # the Write request waits on the permission card
 keys y                                            # allow once
-sleep 3
+until_ok 10 pending_is 0 || fail "request still pending after y"
+[ "$(allows)" = 1 ] || fail "claude did not receive an allow (allows: $(allows))"
+sleep 2
 shot allowed
 keys f -s 600 second -k Return                    # fork from the reply, prompt in the new window
-sleep 6
+until_ok 10 nodes_ok '. as $n | any($n[]; .role == "user" and .content.text == "second" and
+     (.parent_id as $p | any($n[]; .id == $p and .role == "assistant")))' ||
+  fail "fork: no user node \"second\" under the assistant reply; nodes: $(nodes)"
+nodes_ok '[.[] | select(.role == "user")] | length == 2' ||
+  fail "expected exactly two prompts (command keys typed as text?); nodes: $(nodes)"
+until_ok 15 pending_is 1 || fail "no permission request for the second prompt"
+sleep 1
 keys y
-sleep 3
+until_ok 10 pending_is 0 || fail "second request still pending after y"
+[ "$(allows)" = 2 ] || fail "claude did not receive the second allow (allows: $(allows))"
+sleep 2
 shot forked                                       # two windows joined by the branch line
+before=$(q node.list '{"project_id":1}' | jq length)
 kill "$daemon_pid"; wait "$daemon_pid" 2>/dev/null || true
 sleep 1
 shot offline                                      # rail shows the daemon offline
 start_daemon
+until_ok 5 node_count_is "$before" ||
+  fail "tree not recovered after restart"
+q settings.get '{"scope":"project:1","key":"ui.fork_heads"}' | jq -e 'length == 1' >/dev/null ||
+  fail "fork head not persisted"
 sleep 4
 shot recovered                                    # reconnected: the tree reloads from SQLite
+echo "e2e-fake.sh: all checks passed" >&2
