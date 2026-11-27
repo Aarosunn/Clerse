@@ -1,0 +1,10 @@
+[package]
+name = "clerse-tape"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+clerse-protocol.workspace = true
+serde.workspace = true
+serde_json.workspace = true

@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/clerse-protocol", "crates/clerse-daemon", "crates/clerse-ui"]
+members = ["crates/clerse-protocol", "crates/clerse-daemon", "crates/clerse-ui", "crates/clerse-tape"]
 resolver = "3"
 
 [workspace.package]
@@ -9,6 +9,7 @@ license = "MIT"
 
 [workspace.dependencies]
 clerse-protocol = { path = "crates/clerse-protocol" }
+clerse-tape = { path = "crates/clerse-tape" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 directories = "6"

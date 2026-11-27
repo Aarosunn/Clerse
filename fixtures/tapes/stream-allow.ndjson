@@ -1,0 +1,25 @@
+{"t":0,"dir":"c2d","msg":{"id":1,"method":"project.add","params":{"path":"/home/user/code/demo"}}}
+{"t":2,"dir":"d2c","msg":{"id":1,"result":{"created_at":1795797004664,"id":1,"name":"demo","path":"/home/user/code/demo"}}}
+{"t":2,"dir":"c2d","msg":{"id":2,"method":"events.subscribe","params":{"project_id":1}}}
+{"t":4,"dir":"d2c","msg":{"id":2,"result":[]}}
+{"t":4,"dir":"c2d","msg":{"id":3,"method":"node.list","params":{"project_id":1}}}
+{"t":6,"dir":"d2c","msg":{"id":3,"result":[]}}
+{"t":7,"dir":"c2d","msg":{"id":4,"method":"branch.create","params":{"project_id":1}}}
+{"t":8,"dir":"d2c","msg":{"id":4,"result":{"claude_session_id":null,"content":{"text":""},"created_at":1795797004671,"id":1,"parent_id":null,"project_id":1,"role":"user","status":"draft","x":0.0,"y":0.0}}}
+{"t":8,"dir":"d2c","msg":{"event":"node_created","node":{"claude_session_id":null,"content":{"text":""},"created_at":1795797004671,"id":1,"parent_id":null,"project_id":1,"role":"user","status":"draft","x":0.0,"y":0.0}}}
+{"t":8,"dir":"c2d","msg":{"id":5,"method":"turn.send","params":{"node_id":1,"prompt":"say hi"}}}
+{"t":17,"dir":"d2c","msg":{"id":5,"result":{"assistant_node":{"claude_session_id":null,"content":{"text":""},"created_at":1795797004677,"id":2,"parent_id":1,"project_id":1,"role":"assistant","status":"streaming","x":0.0,"y":0.0},"user_node":{"claude_session_id":null,"content":{"text":"say hi"},"created_at":1795797004671,"id":1,"parent_id":null,"project_id":1,"role":"user","status":"done","x":0.0,"y":0.0}}}}
+{"t":18,"dir":"d2c","msg":{"event":"node_updated","node":{"claude_session_id":null,"content":{"text":"say hi"},"created_at":1795797004671,"id":1,"parent_id":null,"project_id":1,"role":"user","status":"done","x":0.0,"y":0.0}}}
+{"t":18,"dir":"d2c","msg":{"event":"node_created","node":{"claude_session_id":null,"content":{"text":""},"created_at":1795797004677,"id":2,"parent_id":1,"project_id":1,"role":"assistant","status":"streaming","x":0.0,"y":0.0}}}
+{"t":1256,"dir":"d2c","msg":{"event":"tool_use","id":"toolu_01U9joUfriMJSydyA8kiM971","input":{"content":"hello","file_path":"/home/user/code/demo/note.txt"},"name":"Write","node_id":2}}
+{"t":1420,"dir":"d2c","msg":{"deadline_ms":1795797066082,"description":"note.txt","event":"control_request","input":{"content":"hello","file_path":"/home/user/code/demo/note.txt"},"node_id":2,"project_id":1,"request_id":"96600d99-295b-4337-b6d9-ecbcb22c3268","tool_name":"Write"}}
+{"t":1420,"dir":"c2d","msg":{"id":6,"method":"permission.respond","params":{"decision":"allow","request_id":"96600d99-295b-4337-b6d9-ecbcb22c3268"}}}
+{"t":1422,"dir":"d2c","msg":{"id":6,"result":null}}
+{"t":1422,"dir":"d2c","msg":{"allowed":true,"event":"permission_resolved","reason":"allowed","request_id":"96600d99-295b-4337-b6d9-ecbcb22c3268"}}
+{"t":1465,"dir":"d2c","msg":{"content":"User denied in Clerse","event":"tool_result","is_error":true,"node_id":2,"tool_use_id":"toolu_01U9joUfriMJSydyA8kiM971"}}
+{"t":1588,"dir":"d2c","msg":{"event":"assistant_delta","node_id":2,"text":"den"}}
+{"t":1631,"dir":"d2c","msg":{"event":"assistant_delta","node_id":2,"text":"ied"}}
+{"t":1842,"dir":"d2c","msg":{"cost_usd":0.005989600000000001,"event":"result","is_error":false,"node_id":2,"session_id":"fake-1583798-1795797004685582667","text":"denied","usage":{"cache_creation":{"ephemeral_1h_input_tokens":26318,"ephemeral_5m_input_tokens":0},"cache_creation_input_tokens":26318,"cache_read_input_tokens":55010,"fallback_credit":null,"inference_geo":"global","input_tokens":4,"iterations":[{"cache_creation":{"ephemeral_1h_input_tokens":3506,"ephemeral_5m_input_tokens":0},"cache_creation_input_tokens":3506,"cache_read_input_tokens":38911,"input_tokens":2,"output_tokens":4,"type":"message"}],"output_tokens":351,"output_tokens_details":{"thinking_tokens":203},"server_tool_use":{"web_fetch_requests":0,"web_search_requests":0},"service_tier":"standard","speed":"standard"}}}
+{"t":1843,"dir":"d2c","msg":{"event":"node_updated","node":{"claude_session_id":"fake-1583798-1795797004685582667","content":{"cost_usd":0.005989600000000001,"model":"claude-haiku-5-5","text":"denied","tools":[{"id":"toolu_01U9joUfriMJSydyA8kiM971","input":{"content":"hello","file_path":"/home/user/code/demo/note.txt"},"is_error":true,"name":"Write","result":"User denied in Clerse"}]},"created_at":1795797004677,"id":2,"parent_id":1,"project_id":1,"role":"assistant","status":"done","x":0.0,"y":0.0}}}
+{"t":1843,"dir":"c2d","msg":{"id":7,"method":"node.list","params":{"project_id":1}}}
+{"t":1847,"dir":"d2c","msg":{"id":7,"result":[{"claude_session_id":null,"content":{"text":"say hi"},"created_at":1795797004671,"id":1,"parent_id":null,"project_id":1,"role":"user","status":"done","x":0.0,"y":0.0},{"claude_session_id":"fake-1583798-1795797004685582667","content":{"cost_usd":0.005989600000000001,"model":"claude-haiku-5-5","text":"denied","tools":[{"id":"toolu_01U9joUfriMJSydyA8kiM971","input":{"content":"hello","file_path":"/home/user/code/demo/note.txt"},"is_error":true,"name":"Write","result":"User denied in Clerse"}]},"created_at":1795797004677,"id":2,"parent_id":1,"project_id":1,"role":"assistant","status":"done","x":0.0,"y":0.0}]}}

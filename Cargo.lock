@@ -864,10 +864,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "clerse-tape"
+version = "0.1.0"
+dependencies = [
+ "clerse-protocol",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "clerse-ui"
 version = "0.1.0"
 dependencies = [
  "clerse-protocol",
+ "clerse-tape",
  "directories",
  "futures",
  "gpui",
