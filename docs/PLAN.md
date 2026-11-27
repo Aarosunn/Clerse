@@ -130,7 +130,8 @@ Open after the spike: frame times were measured headless (a proxy; CPU ms is the
 
 Every milestone: task cards → implementer → `cargo build`, `cargo clippy --workspace --all-targets -- -D warnings`,
 `cargo test --workspace`, `cargo fmt --check` → `scripts/shot.sh` → fresh Fable reviewer (1–5 + punch list) →
-fix, max 3 rounds → commit → `docs/PROGRESS.md`.
+fix, **max 2 review rounds** (owner, 2026-11-27; was 3) → commit → `docs/PROGRESS.md`.
+After round 2: at 4 or more, move on; at 3, log what blocks a 4 and move on; below 3, write BLOCKED.
 
 A rating is the reviewer's judgement, so every visual gate also has **measured checks** the lead runs on the
 screenshot with ImageMagick (`scripts/measure.sh`, added in P1): sampled pixel colours equal the token hex at
