@@ -13,15 +13,18 @@
 //!
 //! - [`record`]: transparent proxy between a client and the real daemon, logging a tape.
 //! - [`serve`]: fake daemon that replays a tape (see `play.rs` for the matching rules).
+//! - [`synth`]: generates a long-stream tape (see `fixtures/tapes/long-stream.ndjson`).
 //! - [`drive`]: scripted client used to record the tapes in `fixtures/tapes/`.
 
 mod drive;
 mod play;
 mod record;
+mod synth;
 
 pub use drive::drive;
 pub use play::serve;
 pub use record::record;
+pub use synth::synth;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

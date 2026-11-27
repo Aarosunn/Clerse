@@ -1,9 +1,10 @@
-use clerse_tape::{Tape, drive, record, serve};
+use clerse_tape::{Tape, drive, record, serve, synth};
 use std::{io, os::unix::net::UnixListener, path::PathBuf, process::ExitCode};
 
 const USAGE: &str = "usage:
   clerse-tape record --daemon <socket> --listen <socket> --out <tape>
   clerse-tape play <tape> --listen <socket> [--speed <f>]
+  clerse-tape synth --deltas <N> [--threads <T>] [--gap-ms <G>] --out <tape>
   clerse-tape drive <socket> <allow|deny|ask|fork> <project-path>";
 
 /// Value of `--name` in `args`.
@@ -40,6 +41,16 @@ fn run(args: &[String]) -> io::Result<()> {
             };
             let _ = std::fs::remove_file(&listen);
             serve(tape, UnixListener::bind(listen)?, speed)
+        }
+        Some("synth") => {
+            let num = |name: &str, default: usize| match flag(args, name) {
+                Some(s) => s.parse().map_err(|_| bad(&format!("bad {name}"))),
+                None => Ok(default),
+            };
+            let deltas = flag(args, "--deltas").ok_or_else(|| bad("missing --deltas"))?;
+            let deltas = deltas.parse().map_err(|_| bad("bad --deltas"))?;
+            let tape = synth(deltas, num("--threads", 10)?, num("--gap-ms", 15)? as u64);
+            std::fs::write(need(args, "--out")?, tape.to_ndjson())
         }
         Some("drive") => match args {
             [_, socket, scenario, path] => drive(socket.as_ref(), scenario, path.as_ref()),
