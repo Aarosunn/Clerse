@@ -139,3 +139,17 @@ Plan: `docs/PLAN.md`. Ratings: 5 = ship as the spec, 4 = one or two real flaws, 
   not surviving scene changes, composer state moved as a template, per-delta deep clone, follow-tail, no
   virtualisation). All carried into P3.2 as `scratchpad/cards/p2-carry.md`; no third review round (owner's cap).
 - **P2 gate: passed with one exception** (canvas-5 at 3/5 after two rounds, logged above per the 2-round rule).
+
+## P3. Wire to the real backend (in progress — paused by a usage limit, 2026-11-27)
+- **Done, committed:** `state` and `client` moved into the library; `clerse-tape synth` + `fixtures/tapes/long-stream.ndjson`
+  (10 threads, 400 deltas) for P3.3.
+- **Done, NOT committed (in the working tree):** P3.1 `derive.rs`, `layout.rs`, `tests/derive_scene.rs` (Opus):
+  Model → Scene, 17 derive + 3 layout tests incl. fork-at-leaf-then-continue. `WinId` is now `u64`. Decisions: windows
+  in thread tree order; an empty project gets one "New thread" window; Read attachments use a Terminal body; parked
+  selected thread leaves no selected window; the router's ordering guarantee cannot hold for nested forks.
+- **Mid-flight, NOT committed:** P3.2 live wiring (Opus agent `ab44dd8d616f59eda`; card
+  `scratchpad/cards/full-p3-wire.md`, carry-over list `scratchpad/cards/p2-carry.md`). The tree may not build until it
+  finishes: workspace clippy currently fails in `views/input.rs`, fmt diffs in `select.rs`/`state.rs`/views.
+- **To resume:** SendMessage the P3.2 agent to continue (or start a fresh Opus agent on the same card); run the four
+  checks; commit derive + wiring; then P3.3 (long-stream replay, frame CPU), P3.4 (§6.1 checklist: `scripts/e2e-fake.sh`
+  then one capped real-claude run), P4 Reader, P5 menu. Review cap: 2 rounds per milestone.
