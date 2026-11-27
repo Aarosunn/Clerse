@@ -92,4 +92,13 @@ Plan: `docs/PLAN.md`. Ratings: 5 = ship as the spec, 4 = one or two real flaws, 
   fades in at its start; ours is flat.
 - `scripts/measure.sh` added for the measured gate checks (pixel colour, colour regions, run length).
   Calibrated on canvas-1: rail 72 px, one `#8A4A3B` region.
-- P1.3 components + gallery: in progress (Sonnet).
+- 2026-11-27 — **P1.3 components + gallery: done.** `--fixture gallery` (canvas family) and `--fixture gallery-menu`
+  (menu family). Three review rounds by fresh Fable reviewers: 3/5 → 3/5 (canvas 4) → **4/5 both pages**.
+  Measured checks pass (one `#8A4A3B` region per page, frame and rail sizes). Lead fixed three colour items from
+  the gate review (cursor-row dot on accent, Deny label, send arrow).
+  Screenshots: `scratchpad/p1r3/gallery@2x.png`, `gallery-menu@2x.png` vs `design/canvas/canvas-1-workbench.png`,
+  `design/menu/menu-1-home.png`, `menu-4-organize.png`, `design/misc/misc-6/7`.
+  Open (blocks a 5): selection bar "Select all" overflows on narrow bars; selection-bar API takes no handlers;
+  margin attachment icons ~2 px small; tool-line stat not right-aligned; long two-line table cells clip without an
+  ellipsis (gpui gives the text no definite width there); dead `PermOption.muted` field.
+- **P1 gate: passed (4/5).**

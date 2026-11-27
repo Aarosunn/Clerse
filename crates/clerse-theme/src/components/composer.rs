@@ -57,7 +57,7 @@ fn send_button(size: f32, icon_size: f32, radius: f32) -> Div {
         .justify_center()
         .rounded(u(radius))
         .bg(color(SEGMENT_SELECTED))
-        .child(icon(Icon::ArrowUp, u(icon_size), color(TEXT_SECONDARY)))
+        .child(icon(Icon::ArrowUp, u(icon_size), color(TEXT_HINT)))
 }
 
 impl RenderOnce for Composer {

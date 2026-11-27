@@ -239,7 +239,14 @@ pub fn table_row(
                 .flex()
                 .items_center()
                 .gap(u(8.))
-                .child(div().w(u(10.)).flex().justify_center().child(dot(d)))
+                .child(div().w(u(10.)).flex().justify_center().child(dot(
+                    // On the accent fill any visible dot must be near-white to read.
+                    if cursor && d != DotState::None {
+                        DotState::OnAccent
+                    } else {
+                        d
+                    },
+                )))
                 .child(t),
             Cell::TwoLine(a, b) => div()
                 .flex()

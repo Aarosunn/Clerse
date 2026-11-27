@@ -107,7 +107,7 @@ pub struct PermOption {
     pub key: SharedString,
     pub label: SharedString,
     pub kind: ButtonKind,
-    /// Hint-grey label (the quiet "Deny").
+    /// Unused since the gate review (every option label is TEXT_SECONDARY); remove with the next API pass.
     pub muted: bool,
 }
 
@@ -161,10 +161,12 @@ pub fn permission_card(
                 .flex()
                 .items_center()
                 .gap(u(8.))
-                .children(options.into_iter().map(|o| {
-                    let b = button(o.label, o.kind).key(o.key);
-                    if o.muted { b.muted() } else { b }
-                })),
+                // Every option label reads at TEXT_SECONDARY or brighter (mockup); only the keycap is hint grey.
+                .children(
+                    options
+                        .into_iter()
+                        .map(|o| button(o.label, o.kind).key(o.key)),
+                ),
         )
 }
 
