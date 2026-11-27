@@ -17,3 +17,6 @@ serde_json.workspace = true
 directories.workspace = true
 gpui.workspace = true
 futures = "0.3"
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }

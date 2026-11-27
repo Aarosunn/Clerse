@@ -1,0 +1,67 @@
+//! gpui views: draw a `Scene` with `clerse-theme` components and turn input into camera moves
+//! and selection changes (PLAN §1 layer 3). No protocol knowledge.
+
+pub mod canvas;
+pub mod chrome;
+pub mod input;
+pub mod window;
+pub mod workbench;
+
+use gpui::{App, KeyBinding, actions};
+
+pub use workbench::Workbench;
+
+actions!(
+    canvas,
+    [
+        SelectNext,
+        SelectPrev,
+        FocusComposer,
+        FocusCanvas,
+        PanLeft,
+        PanRight,
+        PanUp,
+        PanDown,
+        ZoomIn,
+        ZoomOut,
+        ZoomReset,
+        ToggleMinimap,
+        ToggleAttachment,
+    ]
+);
+
+/// Key context of the workbench root.
+pub const CONTEXT: &str = "Canvas";
+
+/// Canvas keys (PLAN §5). Letters live in "Canvas && !TextInput", so they never fire while the
+/// composer's input has focus: typed text reaches the input through the IME path instead.
+pub fn bind_keys(cx: &mut App) {
+    let canvas = Some("Canvas && !TextInput");
+    let text = Some(input::CONTEXT);
+    cx.bind_keys([
+        KeyBinding::new("j", SelectNext, canvas),
+        KeyBinding::new("k", SelectPrev, canvas),
+        KeyBinding::new("enter", FocusComposer, canvas),
+        KeyBinding::new("i", FocusComposer, canvas),
+        KeyBinding::new("h", PanLeft, canvas),
+        KeyBinding::new("l", PanRight, canvas),
+        KeyBinding::new("left", PanLeft, canvas),
+        KeyBinding::new("right", PanRight, canvas),
+        KeyBinding::new("up", PanUp, canvas),
+        KeyBinding::new("down", PanDown, canvas),
+        KeyBinding::new("+", ZoomIn, canvas),
+        KeyBinding::new("shift-=", ZoomIn, canvas),
+        KeyBinding::new("=", ZoomIn, canvas),
+        KeyBinding::new("-", ZoomOut, canvas),
+        KeyBinding::new("0", ZoomReset, canvas),
+        KeyBinding::new("m", ToggleMinimap, canvas),
+        KeyBinding::new("o", ToggleAttachment, canvas),
+        KeyBinding::new("escape", FocusCanvas, Some(CONTEXT)),
+        KeyBinding::new("enter", input::Submit, text),
+        KeyBinding::new("backspace", input::Backspace, text),
+        KeyBinding::new("left", input::Left, text),
+        KeyBinding::new("right", input::Right, text),
+        KeyBinding::new("home", input::Home, text),
+        KeyBinding::new("end", input::End, text),
+    ]);
+}

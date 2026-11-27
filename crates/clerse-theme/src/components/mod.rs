@@ -9,6 +9,7 @@ mod controls;
 mod frame;
 mod list;
 mod menu;
+mod section_head;
 mod window;
 
 pub use basic::*;
@@ -18,6 +19,7 @@ pub use controls::*;
 pub use frame::*;
 pub use list::*;
 pub use menu::*;
+pub use section_head::*;
 pub use window::*;
 
 use crate::tokens::*;

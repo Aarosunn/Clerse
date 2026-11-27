@@ -1200,75 +1200,6 @@ fn text_with_cursor(text: &str, cursor: usize, color: u32, max_chars: usize) -> 
         .when(!after.is_empty(), |d| d.child(after))
 }
 
-/// Temporary `--fixture` view: the scene as monospace text.
-struct ScenePlaceholder(clerse_ui::scene::Scene);
-
-impl Render for ScenePlaceholder {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        use clerse_ui::scene::{Body, Item};
-        let sc = &self.0;
-        let mut out = String::new();
-        let crumb: Vec<&str> = sc.crumb.iter().map(|c| c.text.as_str()).collect();
-        out += &format!(
-            "{}   zoom {}%  inbox {}  sample_data {}\n\n",
-            crumb.join(" / "),
-            sc.zoom_percent,
-            sc.inbox,
-            sc.sample_data
-        );
-        for s in &sc.sections {
-            out += &format!("[{}] {}", s.id, s.label);
-            if let Some(n) = s.count {
-                out += &format!(" ({n})");
-            }
-            out += "\n";
-            for w in sc.windows.iter().filter(|w| w.section == Some(s.id)) {
-                let items = match &w.body {
-                    Body::Thread { items, .. } => items.len(),
-                    _ => 0,
-                };
-                let perm = match &w.body {
-                    Body::Thread { items, .. } => {
-                        items.iter().any(|i| matches!(i, Item::Permission(_)))
-                    }
-                    _ => false,
-                };
-                out += &format!(
-                    "    #{} {:?} {:?} {} {:?} items={}{}{}{}\n",
-                    w.id,
-                    w.kind,
-                    w.title,
-                    w.meta.as_deref().unwrap_or(""),
-                    w.dot,
-                    items,
-                    if perm { " +permission" } else { "" },
-                    if w.folded { " folded" } else { "" },
-                    if sc.selected == Some(w.id) {
-                        " SELECTED"
-                    } else {
-                        ""
-                    },
-                );
-            }
-        }
-        out += "\nlinks\n";
-        for l in &sc.links {
-            out += &format!(
-                "    {:?}: #{} item {} att {:?} -> #{}\n",
-                l.kind, l.from_win, l.from_item, l.from_attachment, l.to_win
-            );
-        }
-        div()
-            .size_full()
-            .bg(rgb(0x141313))
-            .text_color(rgb(0xece8e7))
-            .font_family("monospace")
-            .text_size(px(16.0))
-            .p(px(24.0))
-            .child(out)
-    }
-}
-
 /// `--replay <tape>`: serve a recorded daemon session on a private socket and point this
 /// process at it. The UI still talks NDJSON over a socket; only the peer is a tape.
 fn start_replay(tape: &str) -> std::io::Result<()> {
@@ -1315,8 +1246,8 @@ fn main() {
         .with_assets(clerse_theme::Assets)
         .run(move |cx: &mut App| {
             clerse_theme::init(cx);
-            // Gallery pages are laid out at the mockups' 1600 x 1000.
-            let (w, h) = if gallery_page.is_some() {
+            // Gallery pages and scene fixtures are laid out at the mockups' 1600 x 1000.
+            let (w, h) = if gallery_page.is_some() || fixture.is_some() {
                 (1600.0, 1000.0)
             } else {
                 (1280.0, 800.0)
@@ -1340,9 +1271,13 @@ fn main() {
                     })
                     .map(|_| ())
                 }
-                Some(scene) => cx
-                    .open_window(options, |_, cx| cx.new(|_| ScenePlaceholder(scene)))
-                    .map(|_| ()),
+                Some(scene) => {
+                    clerse_ui::views::bind_keys(cx);
+                    cx.open_window(options, |window, cx| {
+                        cx.new(|cx| clerse_ui::views::Workbench::new(scene, window, cx))
+                    })
+                    .map(|_| ())
+                }
                 None => cx
                     .open_window(options, |window, cx| cx.new(|cx| Clerse::new(window, cx)))
                     .map(|_| ()),

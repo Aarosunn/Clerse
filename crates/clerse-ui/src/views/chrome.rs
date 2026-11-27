@@ -1,0 +1,160 @@
+//! Frame chrome around the canvas: clay frame notches, rail, crumb, bottom bar, minimap and the
+//! "sample data" tag. Chrome does not zoom; geometry is design px of the window (rem 16).
+
+use std::collections::HashSet;
+
+use clerse_theme::{
+    components::{self as ui, BarAction, FrameNotch, TileState},
+    tokens::*,
+};
+use gpui::{AnyElement, App, IntoElement, Window, div, prelude::*};
+
+use super::canvas::{Camera, drawn_rects, intersects};
+use crate::scene::{Rect, Scene, WinId};
+
+/// Measured from canvas-1 (see `clerse_theme::shapes` header).
+const POPOUT_LEN: f32 = 500.;
+const CRUMB_DEPTH: f32 = 50.;
+const BAR_DEPTH: f32 = 54.;
+const MAP_W: f32 = 250.;
+const MAP_H: f32 = 148.;
+/// Minimap world-to-map scale (canvas-1: the 511 px main window is a 31 px tile).
+const MAP_SCALE: f32 = 0.06;
+
+/// The canvas rect inside the frame, in window px: rail on the left, frame elsewhere.
+pub fn canvas_rect(w: f32, h: f32) -> Rect {
+    Rect {
+        x: RAIL_WIDTH,
+        y: FRAME_THICKNESS,
+        w: w - RAIL_WIDTH - FRAME_THICKNESS,
+        h: h - 2. * FRAME_THICKNESS,
+    }
+}
+
+/// Popouts are centred on the canvas rect; `start` is from its left edge.
+fn popout_start(c: Rect) -> f32 {
+    c.w / 2. - POPOUT_LEN / 2.
+}
+
+pub fn notches(c: Rect, minimap: bool) -> Vec<FrameNotch> {
+    let s = popout_start(c);
+    let mut v = vec![
+        ui::top_popout(s, POPOUT_LEN, CRUMB_DEPTH),
+        ui::bottom_popout(s, POPOUT_LEN, BAR_DEPTH),
+    ];
+    if minimap {
+        v.push(ui::corner_popout(MAP_W, MAP_H));
+    }
+    v
+}
+
+fn crumb_text(scene: &Scene, i: usize) -> String {
+    scene
+        .crumb
+        .get(i)
+        .map(|c| c.text.clone())
+        .unwrap_or_default()
+}
+
+pub fn crumb(scene: &Scene, c: Rect) -> AnyElement {
+    ui::popout((c.x + popout_start(c), c.y, POPOUT_LEN, CRUMB_DEPTH))
+        .child(ui::crumb(
+            &crumb_text(scene, 0),
+            &crumb_text(scene, 1),
+            &crumb_text(scene, 2),
+        ))
+        .into_any_element()
+}
+
+pub fn bottom_bar(
+    zoom_percent: u32,
+    c: Rect,
+    on: impl Fn(BarAction, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    ui::popout((
+        c.x + popout_start(c),
+        c.y + c.h - BAR_DEPTH,
+        POPOUT_LEN,
+        BAR_DEPTH,
+    ))
+    .child(ui::bottom_bar(zoom_percent).on_action(on))
+    .into_any_element()
+}
+
+pub fn sample_tag() -> AnyElement {
+    div()
+        .absolute()
+        .top(u(31.))
+        .right(u(36.))
+        .child(ui::text(TYPE_TAB_META, TEXT_HINT).child("sample data"))
+        .into_any_element()
+}
+
+/// Minimap: header plus tiles drawn from the scene rects and the visible world rect.
+/// World point (canvas left, canvas top) maps to the map origin, so at pan 0 / zoom 1 the viewport
+/// outline sits where canvas-1 draws it.
+pub fn minimap(scene: &Scene, hidden: &HashSet<WinId>, camera: Camera, c: Rect) -> Vec<AnyElement> {
+    let (right, bottom) = (c.x + c.w, c.y + c.h);
+    // Clip box for the map body, below the header.
+    let clip = Rect {
+        x: right - MAP_W + 10.,
+        y: bottom - MAP_H + 34.,
+        w: MAP_W - 20.,
+        h: MAP_H - 44.,
+    };
+    let (mx0, my0) = (right - 192. - clip.x, bottom - 104. - clip.y);
+    let map = |r: Rect| {
+        (
+            mx0 + (r.x - c.x) * MAP_SCALE,
+            my0 + (r.y - c.y) * MAP_SCALE,
+            r.w * MAP_SCALE,
+            r.h * MAP_SCALE,
+        )
+    };
+    let view = camera.visible(c);
+    let mut body = div()
+        .absolute()
+        .left(u(clip.x))
+        .top(u(clip.y))
+        .w(u(clip.w))
+        .h(u(clip.h))
+        .overflow_hidden();
+    for (id, r) in drawn_rects(scene, hidden) {
+        let Some(w) = scene.windows.iter().find(|w| w.id == id) else {
+            continue;
+        };
+        if w.folded {
+            let (x, y, ww, _) = map(r);
+            body = body.child(ui::minimap_lines(x, ww, &[y]));
+            continue;
+        }
+        // Tiles start below the tab (selected tab 42, others 31).
+        let tab = if scene.selected == Some(id) { 42. } else { 31. };
+        let state = if scene.selected == Some(id) {
+            TileState::Active
+        } else if intersects(r, view) {
+            TileState::InView
+        } else {
+            TileState::Outside
+        };
+        let body_rect = Rect {
+            y: r.y + tab,
+            h: (r.h - tab).max(1.),
+            ..r
+        };
+        body = body.child(ui::minimap_tile(map(body_rect), state));
+    }
+    body = body.child(ui::minimap_viewport(map(view)));
+    vec![
+        ui::popout((right - MAP_W + 18., bottom - MAP_H + 10., MAP_W - 38., 22.))
+            .justify_between()
+            .child(ui::minimap_header().w_full())
+            .into_any_element(),
+        body.into_any_element(),
+    ]
+}
+
+/// Zoom label: the scene's percent at camera scale 1.0 (PLAN D3), scaled by the camera.
+pub fn zoom_label(scene: &Scene, camera: Camera) -> u32 {
+    (scene.zoom_percent as f32 * camera.zoom).round() as u32
+}
