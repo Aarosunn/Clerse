@@ -102,3 +102,18 @@ Plan: `docs/PLAN.md`. Ratings: 5 = ship as the spec, 4 = one or two real flaws, 
   margin attachment icons ~2 px small; tool-line stat not right-aligned; long two-line table cells clip without an
   ellipsis (gpui gives the text no definite width there); dead `PermOption.muted` field.
 - **P1 gate: passed (4/5).**
+
+## P2. Canvas workbench
+- 2026-11-27 — **P2.5a scene data for canvases 2–5: done** (Sonnet). Scene gained stacks, dimmed windows + focus,
+  lane label detail, summary cards. Lead removed invented filler text from the hidden back windows of a stack.
+- 2026-11-27 — **P2.3a routing: done** (Opus). `route.rs`, pure; lanes in the gutters between window columns;
+  property test over 500 generated layouts (no overlap, no crossing, no line through a window). Lane spacing set
+  to the measured 7 (closed gutter) / 14 (open gutter). Open: canvas-1's attachment line lands outermost, the
+  mockup has it between the two branch lines.
+- 2026-11-27 — **P2.1 / P2.2 / P2.4 canvas view: built** (Opus; interrupted once by a usage limit, resumed).
+  Thin viewport (rem-size zoom, pan, LOD < 60%, culling), one entity per window, real composer input, anchor
+  probes feeding the router, `o` toggles attachment windows, j/k move the message cursor. 119 tests incl. three
+  gpui tests (full composer only on the selected window; typing does not trigger canvas keys; wheel scrolls the
+  window, not the canvas). Measured checks pass on all five canvases (one accent region; rail 72; frame colour).
+  `scripts/shot.sh` now sends a warm-up key (the first wtype key was being dropped).
+- Review round 1 of 2: five fresh Fable reviewers, one per canvas, running.
