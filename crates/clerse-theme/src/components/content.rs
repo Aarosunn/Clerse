@@ -16,6 +16,7 @@ pub struct Prose {
     size: f32,
     color: u32,
     chip: bool,
+    caret: bool,
     parts: Vec<(SharedString, bool)>,
 }
 
@@ -24,6 +25,7 @@ pub fn prose(size: f32) -> Prose {
         size,
         color: TEXT_PROSE,
         chip: true,
+        caret: false,
         parts: vec![],
     }
 }
@@ -37,6 +39,11 @@ impl Prose {
     /// Inline code without the raised background (meta-size text: mono run only).
     pub fn plain_code(mut self) -> Self {
         self.chip = false;
+        self
+    }
+    /// Writing caret after the last character: a 2 px ACCENT_TEXT bar (still streaming).
+    pub fn caret(mut self, on: bool) -> Self {
+        self.caret = on;
         self
     }
     /// Plain text (include your own spaces).
@@ -76,19 +83,51 @@ impl RenderOnce for Prose {
                 strikethrough: None,
             });
         }
+        let end = whole.len();
+        let styled = StyledText::new(whole).with_runs(runs);
+        let layout = styled.layout().clone();
+        let size = self.size;
+        // The caret is painted after the text has been laid out, at the end of its last line.
+        let caret = self.caret.then(|| {
+            gpui::canvas(
+                |_, _, _| {},
+                move |_, _, window, _| {
+                    let Some(p) = layout.position_for_index(end) else {
+                        return;
+                    };
+                    let k = f32::from(window.rem_size()) / 16.;
+                    let lh = layout.line_height();
+                    let h = gpui::px(size * k);
+                    let at = gpui::point(p.x + gpui::px(1. * k), p.y + (lh - h) / 2.);
+                    window.paint_quad(gpui::fill(
+                        gpui::Bounds::new(at, gpui::size(gpui::px(2. * k), h)),
+                        color(ACCENT_TEXT),
+                    ));
+                },
+            )
+            .absolute()
+            .size_full()
+        });
         div()
+            .relative()
             .w_full()
             // Message text stops short of the column's right edge (canvas-1 wraps "answered").
             .pr(u(3.))
             .font_family(ui_font())
             .text_size(u(self.size))
-            .line_height(gpui::relative(1.62))
-            .child(StyledText::new(whole).with_runs(runs))
+            .line_height(gpui::relative(PROSE_LINE))
+            .child(styled)
+            .children(caret)
     }
 }
 
 /// User message: a raised rounded box. `size` is the text size.
 pub fn bubble(text_: &str, size: f32) -> Div {
+    bubble_with(SharedString::from(text_.to_string()), size)
+}
+
+/// A user bubble around any content (a [`Prose`] in TEXT keeps inline code spans).
+pub fn bubble_with(content: impl IntoElement, size: f32) -> Div {
     div()
         .w_full()
         .px(u(size))
@@ -99,7 +138,7 @@ pub fn bubble(text_: &str, size: f32) -> Div {
         .text_size(u(size))
         .line_height(gpui::relative(1.6))
         .text_color(color(TEXT))
-        .child(SharedString::from(text_.to_string()))
+        .child(content)
 }
 
 /// One decision of a permission card.
@@ -178,10 +217,10 @@ pub fn tool_line(verb: &str, target: &str, stat: &str) -> Div {
         .flex()
         .items_center()
         .gap(u(14.))
-        .child(mono(TYPE_MONO_TINY, TEXT_FAINT).child(SharedString::from(verb.to_string())))
-        .child(mono(TYPE_MONO_TINY, TEXT_SECONDARY).child(SharedString::from(target.to_string())))
+        .child(mono(TYPE_TOOL_LINE, TEXT_HINT).child(SharedString::from(verb.to_string())))
+        .child(mono(TYPE_TOOL_LINE, TEXT_SECONDARY).child(SharedString::from(target.to_string())))
         .child(div().flex_1())
-        .child(mono(TYPE_MONO_TINY, TEXT_FAINT).child(SharedString::from(stat.to_string())))
+        .child(mono(TYPE_TOOL_LINE, TEXT_FAINT).child(SharedString::from(stat.to_string())))
 }
 
 /// What an attachment button stands for.
@@ -192,21 +231,21 @@ pub enum AttachKind {
     Terminal,
 }
 
-/// 28 px chip in the message margin. `open` (its window is showing) is lighter with a bright icon.
+/// 26 px chip in the message margin. `open` (its window is showing) is lighter with a bright icon.
 pub fn attach_button(kind: AttachKind, open: bool) -> Div {
     let i = match kind {
-        AttachKind::File => Icon::FileText,
+        AttachKind::File => Icon::File,
         AttachKind::Diff => Icon::Diff,
         AttachKind::Terminal => Icon::SquareTerminal,
     };
     div()
-        .size(u(28.))
+        .size(u(ATTACH_SIZE))
         .flex_none()
         .flex()
         .items_center()
         .justify_center()
         .rounded(u(7.))
-        .bg(color(if open { CONTROL_FILL } else { WINDOW_RAISED }))
+        .bg(color(if open { ATTACH_OPEN } else { WINDOW_RAISED }))
         .child(icon(i, u(11.), color(if open { TEXT } else { TEXT_HINT })))
 }
 
@@ -263,7 +302,8 @@ fn diff_column(head: &str, lines: Vec<DiffLine>) -> Div {
         .min_w_0()
         .flex()
         .flex_col()
-        .pb(u(14.))
+        .pt(u(8.))
+        .pb(u(6.))
         .child(
             mono(TYPE_MONO_TINY, TEXT_FAINT)
                 .h(u(26.))

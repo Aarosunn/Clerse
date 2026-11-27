@@ -19,15 +19,17 @@
 
 use crate::scene::Rect;
 
-/// Distance between neighbouring lanes (and tracks) when the gutter has room; narrower gutters
-/// squeeze the lanes evenly. Measured in canvas-1 (gutter between two window columns): 7.
+/// Distance between neighbouring tracks (vertical crossings of a band) when there is room.
 pub const LANE_GAP: f32 = 7.0;
-/// Lane distance in a gutter that is open on its far side. Measured in canvas-4: 14.
-pub const OPEN_GAP: f32 = 14.0;
+/// The lanes of one gutter share a band this wide: 2 lanes are 14 apart (canvas-2/4/5), 3 lanes
+/// 7 apart (canvas-1), i.e. gap = min(BAND, BAND / (n - 1)).
+pub const LANE_BAND: f32 = 14.0;
+/// First lane's distance from the sources' window edge in a gutter between two windows (canvas-1: 23).
+pub const LANE_OFFSET: f32 = 23.0;
 /// First lane's distance from the window in a gutter with no window on its far side (canvas-4: 24).
 pub const OPEN_OFFSET: f32 = 24.0;
 /// Lines enter a target at the middle of its tab (unselected tab is 31 tall; canvas-1: +15).
-pub const TAB_MID: f32 = 15.5;
+pub const TAB_MID: f32 = clerse_theme::tokens::TAB_WINDOW / 2.;
 
 /// A canvas-space point.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -195,8 +197,10 @@ pub fn route(links: &[LinkSpec], windows: &[Rect]) -> Vec<Vec<Point>> {
     for group in ids.chunk_by(|&a, &b| hops[a].gutter == hops[b].gutter) {
         let (lo, hi) = gutter(hops[group[0]].gutter);
         let hs: Vec<&Hop> = group.iter().map(|&h| &hops[h]).collect();
+        // The band starts at the wall most lines come from.
+        let from_left = 2 * hs.iter().filter(|h| h.x_in < h.x_out).count() >= hs.len();
         for (k, &h) in order(&hs, lo, hi).iter().enumerate() {
-            lane[group[h]] = place(lo, hi, k, group.len());
+            lane[group[h]] = lane_x(lo, hi, k, group.len(), from_left);
         }
     }
 
@@ -271,12 +275,8 @@ fn order(hs: &[&Hop], lo: f32, hi: f32) -> Vec<usize> {
             }
         }
     }
-    // Tie-break: the line whose target is higher sits nearest its source.
-    let single = place(lo, hi, 0, 1);
-    let key: Vec<f32> = hs
-        .iter()
-        .map(|h| if h.x_in < single { h.y_out } else { -h.y_out })
-        .collect();
+    // Tie-break: lines free either way keep the links' input order (hs is in link order).
+    let key: Vec<f32> = (0..n).map(|i| i as f32).collect();
     let mut done = vec![false; n];
     let mut out = Vec::with_capacity(n);
     while out.len() < n {
@@ -297,8 +297,32 @@ fn order(hs: &[&Hop], lo: f32, hi: f32) -> Vec<usize> {
     out
 }
 
-/// Position `k` of `n` evenly spaced lanes (or tracks) in the channel (lo, hi), ascending.
-/// An open side starts the lanes [`OPEN_OFFSET`] from the closed one.
+/// Lane `k` of `n` (ascending x) in the gutter (lo, hi): a [`LANE_BAND`]-wide band starting
+/// [`LANE_OFFSET`] from the wall the lines come from ([`OPEN_OFFSET`] when the far side is open).
+/// A gutter too narrow for that squeezes the lanes evenly round its middle.
+fn lane_x(lo: f32, hi: f32, k: usize, n: usize, from_left: bool) -> f32 {
+    let (kf, nf) = (k as f32, n as f32);
+    let gap = if n > 1 {
+        LANE_BAND.min(LANE_BAND / (nf - 1.))
+    } else {
+        0.
+    };
+    let span = (nf - 1.) * gap;
+    match (lo.is_finite(), hi.is_finite()) {
+        (true, true) if hi - lo >= 2. * LANE_OFFSET + span => {
+            if from_left {
+                lo + LANE_OFFSET + kf * gap
+            } else {
+                hi - LANE_OFFSET - span + kf * gap
+            }
+        }
+        (false, true) => hi - OPEN_OFFSET - span + kf * gap,
+        (true, false) => lo + OPEN_OFFSET + kf * gap,
+        _ => place(lo, hi, k, n),
+    }
+}
+
+/// Position `k` of `n` evenly spaced tracks in the channel (lo, hi), ascending, centred.
 fn place(lo: f32, hi: f32, k: usize, n: usize) -> f32 {
     let (k, n) = (k as f32, n as f32);
     match (lo.is_finite(), hi.is_finite()) {
@@ -306,8 +330,8 @@ fn place(lo: f32, hi: f32, k: usize, n: usize) -> f32 {
             let gap = LANE_GAP.min((hi - lo) / (n + 1.));
             (lo + hi) / 2. + (k - (n - 1.) / 2.) * gap
         }
-        (false, true) => hi - OPEN_OFFSET - (n - 1. - k) * OPEN_GAP,
-        (true, false) => lo + OPEN_OFFSET + k * OPEN_GAP,
+        (false, true) => hi - OPEN_OFFSET - (n - 1. - k) * LANE_BAND,
+        (true, false) => lo + OPEN_OFFSET + k * LANE_BAND,
         (false, false) => k * LANE_GAP, // no windows at all; nothing to avoid
     }
 }

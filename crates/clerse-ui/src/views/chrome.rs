@@ -1,19 +1,20 @@
 //! Frame chrome around the canvas: clay frame notches, rail, crumb, bottom bar, minimap and the
 //! "sample data" tag. Chrome does not zoom; geometry is design px of the window (rem 16).
 
-use std::collections::HashSet;
-
 use clerse_theme::{
     components::{self as ui, BarAction, FrameNotch, TileState},
     tokens::*,
 };
 use gpui::{AnyElement, App, IntoElement, Window, div, prelude::*};
 
-use super::canvas::{Camera, drawn_rects, intersects};
+use super::canvas::{Camera, intersects};
 use crate::scene::{Rect, Scene, WinId};
 
 /// Measured from canvas-1 (see `clerse_theme::shapes` header).
 const POPOUT_LEN: f32 = 500.;
+/// The bottom bar narrows in the focus stage: one Focus control instead of Section and Tidy
+/// (canvas-5: 617..1037).
+const FOCUS_BAR_LEN: f32 = 420.;
 const CRUMB_DEPTH: f32 = 50.;
 const BAR_DEPTH: f32 = 54.;
 const MAP_W: f32 = 250.;
@@ -32,15 +33,19 @@ pub fn canvas_rect(w: f32, h: f32) -> Rect {
 }
 
 /// Popouts are centred on the canvas rect; `start` is from its left edge.
-fn popout_start(c: Rect) -> f32 {
-    c.w / 2. - POPOUT_LEN / 2.
+fn popout_start(c: Rect, len: f32) -> f32 {
+    c.w / 2. - len / 2.
 }
 
-pub fn notches(c: Rect, minimap: bool) -> Vec<FrameNotch> {
-    let s = popout_start(c);
+fn bar_len(focus: bool) -> f32 {
+    if focus { FOCUS_BAR_LEN } else { POPOUT_LEN }
+}
+
+pub fn notches(c: Rect, minimap: bool, focus: bool) -> Vec<FrameNotch> {
+    let (s, bl) = (popout_start(c, POPOUT_LEN), bar_len(focus));
     let mut v = vec![
         ui::top_popout(s, POPOUT_LEN, CRUMB_DEPTH),
-        ui::bottom_popout(s, POPOUT_LEN, BAR_DEPTH),
+        ui::bottom_popout(popout_start(c, bl), bl, BAR_DEPTH),
     ];
     if minimap {
         v.push(ui::corner_popout(MAP_W, MAP_H));
@@ -57,27 +62,34 @@ fn crumb_text(scene: &Scene, i: usize) -> String {
 }
 
 pub fn crumb(scene: &Scene, c: Rect) -> AnyElement {
-    ui::popout((c.x + popout_start(c), c.y, POPOUT_LEN, CRUMB_DEPTH))
-        .child(ui::crumb(
-            &crumb_text(scene, 0),
-            &crumb_text(scene, 1),
-            &crumb_text(scene, 2),
-        ))
-        .into_any_element()
+    ui::popout((
+        c.x + popout_start(c, POPOUT_LEN),
+        c.y,
+        POPOUT_LEN,
+        CRUMB_DEPTH,
+    ))
+    .child(ui::crumb(
+        &crumb_text(scene, 0),
+        &crumb_text(scene, 1),
+        &crumb_text(scene, 2),
+    ))
+    .into_any_element()
 }
 
 pub fn bottom_bar(
     zoom_percent: u32,
+    focus: bool,
     c: Rect,
     on: impl Fn(BarAction, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
+    let len = bar_len(focus);
     ui::popout((
-        c.x + popout_start(c),
+        c.x + popout_start(c, len),
         c.y + c.h - BAR_DEPTH,
-        POPOUT_LEN,
+        len,
         BAR_DEPTH,
     ))
-    .child(ui::bottom_bar(zoom_percent).on_action(on))
+    .child(ui::bottom_bar(zoom_percent).focus(focus).on_action(on))
     .into_any_element()
 }
 
@@ -86,14 +98,15 @@ pub fn sample_tag() -> AnyElement {
         .absolute()
         .top(u(31.))
         .right(u(36.))
-        .child(ui::text(TYPE_TAB_META, TEXT_HINT).child("sample data"))
+        .child(ui::text(TYPE_TAB_META, TEXT_FAINT).child("sample data"))
         .into_any_element()
 }
 
 /// Minimap: header plus tiles drawn from the scene rects and the visible world rect.
 /// World point (canvas left, canvas top) maps to the map origin, so at pan 0 / zoom 1 the viewport
 /// outline sits where canvas-1 draws it.
-pub fn minimap(scene: &Scene, hidden: &HashSet<WinId>, camera: Camera, c: Rect) -> Vec<AnyElement> {
+/// `rects`: this frame's drawn window rects (`select::drawn_rects`).
+pub fn minimap(scene: &Scene, rects: &[(WinId, Rect)], camera: Camera, c: Rect) -> Vec<AnyElement> {
     let (right, bottom) = (c.x + c.w, c.y + c.h);
     // Clip box for the map body, below the header.
     let clip = Rect {
@@ -119,8 +132,10 @@ pub fn minimap(scene: &Scene, hidden: &HashSet<WinId>, camera: Camera, c: Rect) 
         .w(u(clip.w))
         .h(u(clip.h))
         .overflow_hidden();
-    for (id, r) in drawn_rects(scene, hidden) {
-        let Some(w) = scene.windows.iter().find(|w| w.id == id) else {
+    let by_id: std::collections::HashMap<WinId, &crate::scene::Win> =
+        scene.windows.iter().map(|w| (w.id, w)).collect();
+    for &(id, r) in rects {
+        let Some(w) = by_id.get(&id) else {
             continue;
         };
         if w.folded {
@@ -128,8 +143,12 @@ pub fn minimap(scene: &Scene, hidden: &HashSet<WinId>, camera: Camera, c: Rect) 
             body = body.child(ui::minimap_lines(x, ww, &[y]));
             continue;
         }
-        // Tiles start below the tab (selected tab 42, others 31).
-        let tab = if scene.selected == Some(id) { 42. } else { 31. };
+        // Tiles start below the tab.
+        let tab = if scene.selected == Some(id) {
+            TAB_SELECTED
+        } else {
+            TAB_WINDOW
+        };
         let state = if scene.selected == Some(id) {
             TileState::Active
         } else if intersects(r, view) {

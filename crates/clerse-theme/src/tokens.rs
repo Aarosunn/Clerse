@@ -147,6 +147,17 @@ pub const RAISED_BUTTON_FILL: u32 = 0x3A3836;
 /// Raised button outline. Sampled from design/menu/menu-4-organize.png at (583,190); not in the handoff table.
 pub const RAISED_BUTTON_BORDER: u32 = 0x524F4B;
 
+/// Open attachment chip (its window is showing). Sampled from design/canvas/canvas-1-workbench.png at (1720,1142); not in the handoff table.
+pub const ATTACH_OPEN: u32 = 0x3E3C3A;
+/// Soft drop shadow under open windows (darkens the canvas to ~#0F0D0D). Sampled from design/canvas/canvas-2-folder-canvas.png below the main window; not in the handoff table.
+pub const WINDOW_SHADOW_A: u32 = 0x00000073;
+/// Focus control pill in the bottom bar (focus stage). Sampled from design/canvas/canvas-5-focus-stage.png at (1490,1910); not in the handoff table.
+pub const FOCUS_PILL: u32 = 0x453833;
+/// Opacity of windows that recede in the focus stage: lands the mockup's titles on #8A8885.
+pub const DIM_OPACITY: f32 = 0.55;
+/// Branch lines that touch a receding window: lands #86503F on ~#472E26 over the canvas.
+pub const DIM_LINE_OPACITY: f32 = 0.45;
+
 // ---- Metrics (design px) ----
 pub const FRAME_THICKNESS: f32 = 18.0;
 pub const FRAME_RADIUS: f32 = 30.0;
@@ -155,6 +166,16 @@ pub const WINDOW_RADIUS: f32 = 14.0;
 pub const DOT_GRID: f32 = 24.0;
 pub const LINE_ATTACHMENT_WIDTH: f32 = 2.5;
 pub const LINE_BRANCH_WIDTH: f32 = 1.75;
+/// Tab heights: selected window, other windows, stacked folders (their step is `STACK_STEP`).
+pub const TAB_SELECTED: f32 = 42.0;
+pub const TAB_WINDOW: f32 = 31.0;
+pub const TAB_STACK: f32 = 34.0;
+pub const STACK_STEP: f32 = 38.0;
+/// Prose line height, relative to the text size.
+pub const PROSE_LINE: f32 = 1.62;
+/// Margin attachment chip (canvas-1: 26 px, 4 px apart).
+pub const ATTACH_SIZE: f32 = 26.0;
+pub const ATTACH_GAP: f32 = 4.0;
 
 // ---- Type scale (CSS px at 1x), measured from the 2x mockups: cap height / 0.71 (Geist) ----
 /// Top crumb "Permission timeouts" in canvas-1-workbench.png: text width 144 px at 1x (re-measured; the cap-height estimate gave 16). Regular for the path, medium for the current part.
@@ -189,6 +210,8 @@ pub const TYPE_KEYCAP: f32 = 11.0;
 
 /// Tool line and diff gutter text (Geist Mono), canvas-1 "Edit src/settings.rs".
 pub const TYPE_MONO_TINY: f32 = 10.5;
+/// Tool line in a thread (Geist Mono): canvas-1 "src/settings.rs" is 83.5 px wide.
+pub const TYPE_TOOL_LINE: f32 = 9.4;
 
 /// Diff code and gutter (Geist Mono): 6.5 px per character in canvas-1 / canvas-4.
 pub const TYPE_MONO_DIFF: f32 = 11.0;

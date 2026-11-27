@@ -10,94 +10,13 @@ use gpui::{
     MouseMoveEvent, Pixels, Point, Render, ScrollWheelEvent, Window, div, point, prelude::*, px,
 };
 
-use super::canvas::{Camera, LastOffsets, World, canvas, size_f};
+use super::canvas::{Camera, LastOffsets, RouteCache, World, canvas, size_f};
 use super::chrome;
 use super::input::TextInput;
-use super::window::{Anchors, SelectWindow, ThreadWindow};
+use super::window::{Anchor, Anchors, SelectWindow, ThreadWindow};
 use super::*;
-use crate::scene::{Body, Composer, Item, LinkKind, Scene, WinId};
-
-/// Thread messages in tree order: in fixtures, window order then item order. Folded, hidden and
-/// non-thread windows have none.
-pub fn message_order(scene: &Scene, hidden: &HashSet<WinId>) -> Vec<(WinId, usize)> {
-    scene
-        .windows
-        .iter()
-        .filter(|w| !w.folded && !hidden.contains(&w.id))
-        .flat_map(|w| match &w.body {
-            Body::Thread { items, .. } => (0..items.len()).map(|i| (w.id, i)).collect(),
-            _ => vec![],
-        })
-        .collect()
-}
-
-/// Make `id` the selected window: it takes the full composer, the old one gets a compact reply
-/// box, and the crumb follows. Keeps `Scene::validate` true. Fixture-mode stand-in until P3
-/// re-derives the scene from the model.
-pub fn select_window(scene: &mut Scene, id: WinId) {
-    if scene.selected == Some(id) || !scene.windows.iter().any(|w| w.id == id) {
-        return;
-    }
-    let mut template = None;
-    if let Some(old) = scene.selected
-        && let Some(w) = scene.windows.iter_mut().find(|w| w.id == old)
-        && let Body::Thread { composer, .. } = &mut w.body
-        && let Composer::Full { branch, .. } = composer
-    {
-        let placeholder = format!("Reply on {branch}");
-        template = Some(std::mem::replace(
-            composer,
-            Composer::Compact { placeholder },
-        ));
-    }
-    scene.selected = Some(id);
-    let Some(w) = scene.windows.iter_mut().find(|w| w.id == id) else {
-        return;
-    };
-    let title = w.title.clone();
-    let Body::Thread { composer, .. } = &mut w.body else {
-        return;
-    };
-    let branch = match composer {
-        Composer::Compact { placeholder } => placeholder
-            .strip_prefix("Reply on ")
-            .unwrap_or(&title)
-            .to_string(),
-        Composer::Full { branch, .. } => branch.clone(),
-    };
-    *composer = match template {
-        Some(Composer::Full {
-            placeholder,
-            mode,
-            continue_selected,
-            context_tokens,
-            context_fill,
-            model,
-            ..
-        }) => Composer::Full {
-            branch: branch.clone(),
-            placeholder,
-            mode,
-            continue_selected,
-            context_tokens,
-            context_fill,
-            model,
-        },
-        _ => Composer::Full {
-            branch: branch.clone(),
-            placeholder: "Reply, or press / for commands".into(),
-            mode: "normal".into(),
-            continue_selected: true,
-            context_tokens: String::new(),
-            context_fill: 0.,
-            model: String::new(),
-        },
-    };
-    if scene.crumb.len() >= 3 {
-        scene.crumb[1].text = title;
-        scene.crumb[2].text = branch;
-    }
-}
+use crate::scene::{Body, Item, Scene, WinId};
+use crate::select::{drawn_rects, message_order, select_window, window_views};
 
 pub struct Workbench {
     pub scene: Scene,
@@ -107,6 +26,9 @@ pub struct Workbench {
     pub input: Entity<TextInput>,
     anchors: Anchors,
     last: LastOffsets,
+    routes: RouteCache,
+    /// Unsent composer text per window: the one input follows the selection, its text does not.
+    drafts: HashMap<WinId, String>,
     /// Attachment windows closed with `o`.
     pub hidden: HashSet<WinId>,
     /// Message cursor (window, item).
@@ -138,6 +60,8 @@ impl Workbench {
             input,
             anchors: Rc::default(),
             last: Rc::new(RefCell::new(HashMap::new())),
+            routes: Rc::default(),
+            drafts: HashMap::new(),
             hidden: HashSet::new(),
             cursor,
             cursor_shown: false,
@@ -151,73 +75,42 @@ impl Workbench {
     fn sync(&mut self, cx: &mut Context<Self>) {
         let ids: HashSet<WinId> = self.scene.windows.iter().map(|w| w.id).collect();
         self.windows.retain(|id, _| ids.contains(id));
-        for w in &self.scene.windows {
-            let mut win = w.clone();
-            // An attachment reads as open while its window is shown.
-            if let Body::Thread { items, .. } = &mut win.body {
-                for it in items {
-                    if let Item::Assistant { attachments, .. } = it {
-                        for a in attachments {
-                            if let Some(t) = a.opens {
-                                a.active = !self.hidden.contains(&t);
-                            }
-                        }
-                    }
-                }
-            }
-            let selected = self.scene.selected == Some(w.id);
+        self.hidden.retain(|id| ids.contains(id));
+        self.drafts.retain(|id, _| ids.contains(id));
+        self.last.borrow_mut().retain(|a, _| match a {
+            Anchor::Msg(w, _) | Anchor::Icon(w, _, _) | Anchor::Body(w) => ids.contains(w),
+        });
+        let placeholder = self.scene.windows.iter().find_map(|w| match &w.body {
+            Body::Thread {
+                composer: crate::scene::Composer::Full { placeholder, .. },
+                ..
+            } => Some(placeholder.clone()),
+            _ => None,
+        });
+        if let Some(p) = placeholder {
+            self.input.update(cx, |i, _| i.placeholder = p.into());
+        }
+        for v in window_views(&self.scene, &self.hidden) {
+            let id = v.win.id;
+            let selected = self.scene.selected == Some(id);
             let full = matches!(
-                &w.body,
+                &v.win.body,
                 Body::Thread {
-                    composer: Composer::Full { .. },
+                    composer: crate::scene::Composer::Full { .. },
                     ..
                 }
             );
-            if let Body::Thread {
-                composer: Composer::Full { placeholder, .. },
-                ..
-            } = &w.body
-            {
-                let p = placeholder.clone();
-                self.input.update(cx, |i, _| i.placeholder = p.into());
-            }
-            let anchored: Vec<usize> = self
-                .scene
-                .links
-                .iter()
-                .filter(|l| l.kind == LinkKind::Branch && l.from_win == w.id)
-                .map(|l| l.from_item)
-                .collect();
-            let stack_back: Vec<_> = match w.stack {
-                Some(s) => {
-                    let members: Vec<_> = self
-                        .scene
-                        .windows
-                        .iter()
-                        .filter(|o| o.stack == Some(s))
-                        .collect();
-                    if members.last().map(|m| m.id) == Some(w.id) {
-                        members[..members.len() - 1]
-                            .iter()
-                            .map(|m| (*m).clone())
-                            .collect()
-                    } else {
-                        vec![]
-                    }
-                }
-                None => vec![],
-            };
             let cursor = self
                 .cursor
-                .filter(|(cw, _)| self.cursor_shown && *cw == w.id)
+                .filter(|(cw, _)| self.cursor_shown && *cw == id)
                 .map(|(_, i)| i);
             let input = full.then(|| self.input.clone());
             let anchors = self.anchors.clone();
             let entity = self
                 .windows
-                .entry(w.id)
+                .entry(id)
                 .or_insert_with(|| {
-                    let e = cx.new(|_| ThreadWindow::new(win.clone(), anchors));
+                    let e = cx.new(|_| ThreadWindow::new(v.win.clone(), anchors));
                     cx.subscribe(&e, |t: &mut Self, _, ev: &SelectWindow, cx| {
                         t.click_window(ev.0, cx)
                     })
@@ -226,16 +119,35 @@ impl Workbench {
                 })
                 .clone();
             entity.update(cx, |t, cx| {
-                t.win = win;
-                t.selected = selected;
-                t.cursor = cursor;
+                t.apply(v, selected, cursor);
                 t.input = input;
-                t.anchored = anchored;
-                t.stack_back = stack_back;
                 cx.notify();
             });
         }
         cx.notify();
+    }
+
+    /// Select a window, moving the composer draft: the old window's text is stashed, the new
+    /// window's restored (or empty).
+    fn select(&mut self, id: WinId, cx: &mut Context<Self>) {
+        let old = self.scene.selected;
+        if old == Some(id) {
+            return;
+        }
+        let text = self.input.read(cx).content.to_string();
+        if let Some(o) = old {
+            if text.is_empty() {
+                self.drafts.remove(&o);
+            } else {
+                self.drafts.insert(o, text);
+            }
+        }
+        let restored = self.drafts.remove(&id).unwrap_or_default();
+        self.input.update(cx, |i, cx| {
+            i.set_text(restored);
+            cx.notify();
+        });
+        select_window(&mut self.scene, id);
     }
 
     fn click_window(&mut self, id: WinId, cx: &mut Context<Self>) {
@@ -245,7 +157,7 @@ impl Workbench {
         {
             self.cursor = Some(last);
         }
-        select_window(&mut self.scene, id);
+        self.select(id, cx);
         self.sync(cx);
     }
 
@@ -262,11 +174,15 @@ impl Workbench {
         let (w, i) = order[next];
         self.cursor = Some((w, i));
         self.cursor_shown = true;
-        select_window(&mut self.scene, w);
+        self.select(w, cx);
+        let zoom = self.camera.zoom;
         if let Some(e) = self.windows.get(&w) {
             e.update(cx, |t, _| {
                 t.follow_tail = false;
-                t.scroll.scroll_to_item(i);
+                // A LOD body is one element, so item indices mean nothing there.
+                if !t.lod(zoom) {
+                    t.scroll.scroll_to_item(i);
+                }
             });
         }
         self.sync(cx);
@@ -301,15 +217,11 @@ impl Workbench {
 
     /// Zoom keeping the screen point `at` fixed. Scroll offsets are px, so rescale them too.
     pub fn set_zoom(&mut self, zoom: f32, at: Point<f32>, cx: &mut Context<Self>) {
-        let zoom = zoom.clamp(0.25, 3.);
-        let ratio = zoom / self.camera.zoom;
-        let pan = self.camera.pan;
-        self.camera.pan = point(at.x - (at.x - pan.x) * ratio, at.y - (at.y - pan.y) * ratio);
+        let ratio = self.camera.zoom_about(zoom, at);
         for e in self.windows.values() {
             let s = &e.read(cx).scroll;
             s.set_offset(s.offset() * ratio);
         }
-        self.camera.zoom = zoom;
         cx.notify();
     }
 
@@ -357,13 +269,15 @@ impl Render for Workbench {
         self.anchors.borrow_mut().clear();
         let (w, h) = size_f(window.viewport_size());
         let c = chrome::canvas_rect(w, h);
+        let rects = drawn_rects(&self.scene, &self.hidden);
         let world = canvas(
             World {
                 scene: &self.scene,
-                hidden: &self.hidden,
                 windows: &self.windows,
                 anchors: &self.anchors,
                 last: &self.last,
+                routes: &self.routes,
+                rects: &rects,
                 screen: c,
             },
             self.camera,
@@ -379,20 +293,25 @@ impl Render for Workbench {
             })
             .ok();
         };
-        let mut frame = ui::frame((c.x, c.y, c.w, c.h), chrome::notches(c, self.scene.minimap))
-            .on_canvas(world)
-            .overlay(ui::rail(
-                false,
-                (self.scene.inbox > 0).then_some(self.scene.inbox),
-            ))
-            .overlay(chrome::crumb(&self.scene, c))
-            .overlay(chrome::bottom_bar(
-                chrome::zoom_label(&self.scene, self.camera),
-                c,
-                on_bar,
-            ));
+        let focus = self.scene.focus;
+        let mut frame = ui::frame(
+            (c.x, c.y, c.w, c.h),
+            chrome::notches(c, self.scene.minimap, focus),
+        )
+        .on_canvas(world)
+        .overlay(ui::rail(
+            false,
+            (self.scene.inbox > 0).then_some(self.scene.inbox),
+        ))
+        .overlay(chrome::crumb(&self.scene, c))
+        .overlay(chrome::bottom_bar(
+            chrome::zoom_label(&self.scene, self.camera),
+            focus,
+            c,
+            on_bar,
+        ));
         if self.scene.minimap {
-            for e in chrome::minimap(&self.scene, &self.hidden, self.camera, c) {
+            for e in chrome::minimap(&self.scene, &rects, self.camera, c) {
                 frame = frame.overlay(e);
             }
         }
@@ -447,7 +366,7 @@ mod tests {
     //! platform; headless sway has no pointer device).
     use super::*;
     use crate::fixtures;
-    use crate::scene::Span;
+    use crate::scene::{Composer, Span};
     use gpui::{Modifiers, ScrollDelta, TestAppContext, TouchPhase, VisualTestContext};
 
     fn open(scene: Scene, cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
@@ -575,13 +494,24 @@ mod tests {
         assert!(wb.read_with(cx, |t, _| t.camera.zoom) > 1.);
     }
 
-    #[test]
-    fn message_order_skips_folded_hidden_and_non_thread_windows() {
-        let s = fixtures::load("canvas-1").unwrap();
-        let all = message_order(&s, &HashSet::new());
-        assert_eq!(all.first(), Some(&(1, 0)));
-        assert_eq!(all.len(), 7 + 2 + 3);
-        let hidden: HashSet<WinId> = [2].into();
-        assert!(!message_order(&s, &hidden).iter().any(|(w, _)| *w == 2));
+    #[gpui::test]
+    fn each_window_keeps_its_own_draft(cx: &mut TestAppContext) {
+        let (wb, cx) = open(fixtures::load("canvas-1").unwrap(), cx);
+        let input = wb.read_with(cx, |t, _| t.input.clone());
+        let text = |cx: &mut VisualTestContext| input.read_with(cx, |i, _| i.content.to_string());
+        // Type in window 1 (A), then select window 2 (B): B starts empty.
+        cx.simulate_keystrokes("enter");
+        cx.simulate_input("draft for A");
+        cx.simulate_keystrokes("escape j");
+        assert_eq!(wb.read_with(cx, |t, _| t.scene.selected), Some(2));
+        assert_eq!(text(cx), "");
+        cx.simulate_keystrokes("enter");
+        cx.simulate_input("for B");
+        // Back to A: its text is restored; B's is kept for later.
+        cx.simulate_keystrokes("escape k");
+        assert_eq!(wb.read_with(cx, |t, _| t.scene.selected), Some(1));
+        assert_eq!(text(cx), "draft for A");
+        cx.simulate_keystrokes("j");
+        assert_eq!(text(cx), "for B");
     }
 }

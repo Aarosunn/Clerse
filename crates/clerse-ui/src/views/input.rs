@@ -97,8 +97,16 @@ impl TextInput {
         }
         self.content.len()
     }
+    /// UTF-16 range to UTF-8, ordered (an IME may send start > end).
     fn range8(&self, r: &Range<usize>) -> Range<usize> {
-        self.utf8(r.start)..self.utf8(r.end)
+        let (a, b) = (self.utf8(r.start), self.utf8(r.end));
+        a.min(b)..a.max(b)
+    }
+    /// Replace the whole text (per-window drafts), cursor at the end.
+    pub fn set_text(&mut self, text: String) {
+        self.cursor = text.len();
+        self.content = text.into();
+        self.marked = None;
     }
 }
 
@@ -205,7 +213,7 @@ impl IntoElement for TextLine {
 
 impl Element for TextLine {
     type RequestLayoutState = ();
-    type PrepaintState = (ShapedLine, Option<PaintQuad>);
+    type PrepaintState = (ShapedLine, Option<PaintQuad>, Pixels);
 
     fn id(&self) -> Option<ElementId> {
         None
@@ -260,14 +268,17 @@ impl Element for TextLine {
         } else {
             line.x_for_index(input.cursor)
         };
+        // Long text scrolls left so the cursor stays in view.
+        let k = f32::from(window.rem_size()) / 16.;
+        let shift = (x - bounds.size.width + px(2. * k)).max(px(0.));
         let cursor = fill(
             Bounds::new(
-                point(bounds.left() + x, bounds.top()),
-                size(px(1.5), bounds.size.height),
+                point(bounds.left() + x - shift, bounds.top()),
+                size(px(1.5 * k), bounds.size.height),
             ),
             color(TEXT),
         );
-        (line, Some(cursor))
+        (line, Some(cursor), shift)
     }
     fn paint(
         &mut self,
@@ -275,14 +286,16 @@ impl Element for TextLine {
         _: Option<&gpui::InspectorElementId>,
         bounds: Bounds<Pixels>,
         _: &mut (),
-        (line, cursor): &mut Self::PrepaintState,
+        (line, cursor, shift): &mut Self::PrepaintState,
         window: &mut Window,
         cx: &mut App,
     ) {
         let focus = self.0.read(cx).focus.clone();
         window.handle_input(&focus, ElementInputHandler::new(bounds, self.0.clone()), cx);
-        line.paint(bounds.origin, window.line_height(), window, cx)
-            .ok();
+        let origin = point(bounds.left() - *shift, bounds.top());
+        window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
+            line.paint(origin, window.line_height(), window, cx).ok();
+        });
         if focus.is_focused(window)
             && let Some(c) = cursor.take()
         {

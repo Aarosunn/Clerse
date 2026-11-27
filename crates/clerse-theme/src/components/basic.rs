@@ -94,17 +94,17 @@ pub enum DotState {
     OnAccent,
 }
 
-/// A status dot at its natural size: waiting 6.5, running 9.5 halo with a 5.5 core, idle and done 5.5.
+/// A status dot at its natural size: waiting, idle and done 6.5, running a 13 px ring round the
+/// core (canvas-1 Parked dots, canvas-2/3 running dots).
 pub fn dot(state: DotState) -> Div {
     let core = match state {
-        DotState::Waiting => 6.5,
         DotState::OnAccent => 8.,
-        _ => 5.5,
+        _ => 6.5,
     };
     dot_sized(state, core)
 }
 
-/// A status dot whose core is `core` design px wide (a running dot's halo is 9.5 / 5.5 of that).
+/// A status dot whose core is `core` design px wide (a running dot's ring is twice that).
 pub fn dot_sized(state: DotState, core: f32) -> Div {
     let d = div().flex_none().size(u(core)).rounded_full();
     match state {
@@ -112,15 +112,21 @@ pub fn dot_sized(state: DotState, core: f32) -> Div {
         DotState::Waiting => d.bg(color(PRIMARY_WARM)),
         DotState::Idle | DotState::Done => d.bg(color(TEXT_FAINT)),
         DotState::OnAccent => d.bg(color(TEXT)),
+        // The ring overhangs the core without taking layout width (canvas-1 title x).
         DotState::Running => div()
+            .relative()
             .flex_none()
-            .size(u(core * 9.5 / 5.5))
-            .rounded_full()
-            .bg(color(KEYCAP_BORDER))
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(d.bg(color(TEXT_SECONDARY))),
+            .size(u(core))
+            .child(
+                div()
+                    .absolute()
+                    .left(u(-core / 2.))
+                    .top(u(-core / 2.))
+                    .size(u(core * 2.))
+                    .rounded_full()
+                    .bg(color(KEYCAP_BORDER)),
+            )
+            .child(d.absolute().top_0().left_0().bg(color(TEXT_SECONDARY))),
     }
 }
 

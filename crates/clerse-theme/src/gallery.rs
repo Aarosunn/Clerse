@@ -193,8 +193,8 @@ fn canvas_page() -> impl IntoElement {
         "Context",
         2,
         col(section_fill())
-            .child(folded(lead_icon(Icon::FileText), "design-v0.pdf", "p. 4"))
-            .child(folded(lead_icon(Icon::ListTree), "Files", "3 changed")),
+            .child(folded(lead_icon(Icon::File), "design-v0.pdf", "p. 4"))
+            .child(folded(lead_icon(Icon::FolderTree), "Files", "3 changed")),
     );
     let parked = sec(
         (96., 284., 250., 294.),

@@ -214,7 +214,7 @@ pub fn crumb(workspace: &str, thread: &str, branch: &str) -> Div {
                 .child(gpui::SharedString::from(thread.to_string())),
         )
         .child(sep())
-        .child(mono(13.3, TEXT_HINT).child(gpui::SharedString::from(branch.to_string())))
+        .child(mono(13.3, TEXT_SECONDARY).child(gpui::SharedString::from(branch.to_string())))
 }
 
 /// What a bottom-bar control does.
@@ -245,17 +245,24 @@ fn bar_button(a: BarAction, on: &Option<BarHandler>, body: Div) -> AnyElement {
 #[derive(IntoElement)]
 pub struct BottomBar {
     zoom_percent: u32,
+    focus: bool,
     on_action: Option<BarHandler>,
 }
 
 pub fn bottom_bar(zoom_percent: u32) -> BottomBar {
     BottomBar {
         zoom_percent,
+        focus: false,
         on_action: None,
     }
 }
 
 impl BottomBar {
+    /// Focus stage (canvas-5): one lit "Focus z" control replaces Section and Tidy.
+    pub fn focus(mut self, on: bool) -> Self {
+        self.focus = on;
+        self
+    }
     pub fn on_action(mut self, f: impl Fn(BarAction, &mut Window, &mut App) + 'static) -> Self {
         self.on_action = Some(Rc::new(f));
         self
@@ -290,7 +297,7 @@ impl RenderOnce for BottomBar {
                 div().child(icon(Icon::Minus, u(15.), color(TEXT_SECONDARY))),
             ))
             .child(
-                text(TYPE_LABEL, TEXT)
+                mono(TYPE_LABEL, TEXT)
                     .child(gpui::SharedString::from(format!("{}%", self.zoom_percent))),
             )
             .child(bar_button(
@@ -298,6 +305,29 @@ impl RenderOnce for BottomBar {
                 &on,
                 div().child(icon(Icon::Plus, u(15.), color(TEXT_SECONDARY))),
             ));
+        if self.focus {
+            let pill = div()
+                .h(u(34.))
+                .px(u(10.))
+                .flex()
+                .items_center()
+                .gap(u(9.))
+                .rounded(u(9.))
+                .bg(color(FOCUS_PILL))
+                .child(icon(Icon::Focus, u(14.), color(TEXT)))
+                .child(text(TYPE_BODY, TEXT).child("Focus"))
+                .child(kbd("z"));
+            return div()
+                .flex()
+                .items_center()
+                .child(pill)
+                .child(
+                    div()
+                        .ml(u(19.))
+                        .child(div().w(px(1.)).h(u(18.)).bg(color(FRAME_DIVIDER))),
+                )
+                .child(div().ml(u(30.)).child(zoom));
+        }
         div()
             .flex()
             .items_center()
@@ -362,7 +392,7 @@ pub fn minimap_header() -> Div {
             div()
                 .flex()
                 .items_center()
-                .gap(u(12.))
+                .gap(u(8.))
                 .child(kbd("m"))
                 .child(icon(Icon::Minus, u(14.), color(TEXT_SECONDARY))),
         )
@@ -471,7 +501,7 @@ fn rail_button(a: RailAction, i: Icon, selected: bool, on: &Option<RailHandler>)
         .flex_none()
         .child(icon(
             i,
-            u(18.),
+            u(14.5),
             color(if selected { TEXT } else { TEXT_SECONDARY }),
         ));
     let b = if selected {

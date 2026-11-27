@@ -85,6 +85,8 @@ icons! {
     Grid2x2 => "grid-2x2",
     CornerDownLeft => "corner-down-left",
     PanelTop => "panel-top",
+    File => "file",
+    FolderTree => "folder-tree",
 }
 
 impl AssetSource for Assets {

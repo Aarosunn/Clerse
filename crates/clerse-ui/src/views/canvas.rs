@@ -11,7 +11,7 @@ use gpui::{
     Point, Size, Window, canvas as paint_canvas, div, point, prelude::*, px,
 };
 
-use super::window::{Anchor, Anchors, ThreadWindow};
+use super::window::{Anchor, Anchors, ThreadWindow, dot_state};
 use crate::route::{LinkSpec, Point as RPoint, exits_left, route};
 use crate::scene::{LinkKind, Rect, Scene, WinId};
 
@@ -23,6 +23,16 @@ pub struct Camera {
 }
 
 impl Camera {
+    /// Zoom to `zoom` (clamped) keeping the screen point `at` fixed. Returns the scale ratio,
+    /// which px-valued state (scroll offsets) must be multiplied by.
+    pub fn zoom_about(&mut self, zoom: f32, at: Point<f32>) -> f32 {
+        let zoom = zoom.clamp(0.25, 3.);
+        let ratio = zoom / self.zoom;
+        let pan = self.pan;
+        self.pan = point(at.x - (at.x - pan.x) * ratio, at.y - (at.y - pan.y) * ratio);
+        self.zoom = zoom;
+        ratio
+    }
     /// The world rect visible in `screen` (window px).
     pub fn visible(&self, screen: Rect) -> Rect {
         Rect {
@@ -38,49 +48,26 @@ pub fn intersects(a: Rect, b: Rect) -> bool {
     a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
 }
 
-fn union(a: Rect, b: Rect) -> Rect {
-    let (x, y) = (a.x.min(b.x), a.y.min(b.y));
-    Rect {
-        x,
-        y,
-        w: (a.x + a.w).max(b.x + b.w) - x,
-        h: (a.y + a.h).max(b.y + b.h) - y,
-    }
-}
-
-/// Where each drawn window sits: its rect, or the union of its stack (keyed by the front window).
-/// Back members of a stack and hidden windows are absent.
-pub fn drawn_rects(scene: &Scene, hidden: &std::collections::HashSet<WinId>) -> Vec<(WinId, Rect)> {
-    let mut out: Vec<(WinId, Rect)> = vec![];
-    for (i, w) in scene.windows.iter().enumerate() {
-        if hidden.contains(&w.id) {
-            continue;
-        }
-        if let Some(s) = w.stack {
-            let later = scene.windows[i + 1..].iter().any(|o| o.stack == Some(s));
-            if later {
-                continue;
-            }
-            let r = scene
-                .windows
-                .iter()
-                .filter(|o| o.stack == Some(s))
-                .fold(w.rect, |acc, o| union(acc, o.rect));
-            out.push((w.id, r));
-        } else {
-            out.push((w.id, w.rect));
-        }
-    }
-    out
-}
-
 // ---------------------------------------------------------------- ZoomScope
+
+/// The scale everything inside the current zoom scope is drawn at (1.0 = design px).
+pub fn scale_of(window: &Window) -> f32 {
+    f32::from(window.rem_size()) / 16.
+}
 
 /// Lays out, prepaints and paints its child with an overridden rem size (`16px * zoom`).
 /// `with_rem_size` debug-asserts it runs inside element phases, so it can't go in `render`.
-struct ZoomScope {
-    rem: Pixels,
-    child: Option<AnyElement>,
+/// Nested scopes multiply: a window's content scale sits inside the canvas zoom.
+pub struct ZoomScope {
+    /// Scale relative to the enclosing rem size.
+    pub scale: f32,
+    pub child: Option<AnyElement>,
+}
+
+impl ZoomScope {
+    fn rem(&self, window: &Window) -> Pixels {
+        window.rem_size() * self.scale
+    }
 }
 
 impl IntoElement for ZoomScope {
@@ -108,7 +95,8 @@ impl gpui::Element for ZoomScope {
         cx: &mut App,
     ) -> (LayoutId, AnyElement) {
         let mut child = self.child.take().expect("laid out once");
-        let id = window.with_rem_size(Some(self.rem), |w| child.request_layout(w, cx));
+        let rem = self.rem(window);
+        let id = window.with_rem_size(Some(rem), |w| child.request_layout(w, cx));
         (id, child)
     }
     fn prepaint(
@@ -120,7 +108,8 @@ impl gpui::Element for ZoomScope {
         window: &mut Window,
         cx: &mut App,
     ) {
-        window.with_rem_size(Some(self.rem), |w| child.prepaint(w, cx));
+        let rem = self.rem(window);
+        window.with_rem_size(Some(rem), |w| child.prepaint(w, cx));
     }
     fn paint(
         &mut self,
@@ -132,7 +121,8 @@ impl gpui::Element for ZoomScope {
         window: &mut Window,
         cx: &mut App,
     ) {
-        window.with_rem_size(Some(self.rem), |w| child.paint(w, cx));
+        let rem = self.rem(window);
+        window.with_rem_size(Some(rem), |w| child.paint(w, cx));
     }
 }
 
@@ -147,11 +137,17 @@ struct LineJob {
     from_att: Option<usize>,
     from_rect: Rect,
     to_rect: Rect,
+    /// Touches a window that recedes in the focus stage.
+    dim: bool,
 }
 
 /// Last measured anchor offset from its window's top (world units), for the culled/LOD fallback.
 pub type LastOffsets = Rc<RefCell<HashMap<Anchor, f32>>>;
 
+/// Last routing input and result: `route` only re-runs when an anchor or rect moved.
+pub type RouteCache = Rc<RefCell<Option<(Vec<LinkSpec>, Vec<Rect>, Vec<Vec<RPoint>>)>>>;
+
+#[allow(clippy::too_many_arguments)]
 fn paint_lines(
     bounds: Bounds<Pixels>,
     window: &mut Window,
@@ -159,8 +155,9 @@ fn paint_lines(
     obstacles: &[Rect],
     anchors: &Anchors,
     last: &LastOffsets,
+    cache: &RouteCache,
 ) {
-    let z = f32::from(window.rem_size()) / 16.;
+    let z = scale_of(window);
     let (ox, oy) = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
     let a = anchors.borrow();
     let mut last = last.borrow_mut();
@@ -171,19 +168,30 @@ fn paint_lines(
                 Some(k) => Anchor::Icon(j.from_win, j.from_item, k),
                 None => Anchor::Msg(j.from_win, j.from_item),
             };
+            let left = exits_left(&j.from_rect, &j.to_rect);
+            // The line leaves from the window edge facing its gutter; a margin icon or a tool
+            // icon on the right side starts it at the icon (canvas-1); tool lines leave from the edge
+            // level with their row (canvas-4).
+            let mut x = if left {
+                j.from_rect.x
+            } else {
+                j.from_rect.x + j.from_rect.w
+            };
             let y = match a.get(&key) {
                 Some(b) => {
-                    let raw = match j.kind {
-                        LinkKind::Branch => b.center().y,
-                        LinkKind::Attachment => b.center().y,
-                    };
                     // An anchor scrolled out of view sticks to the visible body's edge.
+                    // min/max, not clamp: a body shorter than the margin must not panic.
                     let raw = match a.get(&Anchor::Body(j.from_win)) {
-                        Some(body) => {
-                            raw.clamp(body.top() + px(4. * z), body.bottom() - px(4. * z))
-                        }
-                        None => raw,
+                        Some(body) => b
+                            .center()
+                            .y
+                            .min(body.bottom() - px(4. * z))
+                            .max(body.top() + px(4. * z)),
+                        None => b.center().y,
                     };
+                    if !left && j.from_att.is_some() {
+                        x = x.min((f32::from(b.right()) - ox) / z);
+                    }
                     let y = (f32::from(raw) - oy) / z;
                     last.insert(key, y - j.from_rect.y);
                     y
@@ -194,12 +202,6 @@ fn paint_lines(
                     None => j.from_rect.y + j.from_rect.h / 2.,
                 },
             };
-            // The line leaves from the window edge facing its gutter.
-            let x = if exits_left(&j.from_rect, &j.to_rect) {
-                j.from_rect.x
-            } else {
-                j.from_rect.x + j.from_rect.w
-            };
             LinkSpec {
                 from: RPoint { x, y },
                 from_win: j.from_rect,
@@ -207,7 +209,16 @@ fn paint_lines(
             }
         })
         .collect();
-    for (j, pts) in jobs.iter().zip(route(&specs, obstacles)) {
+    let mut cache = cache.borrow_mut();
+    let paths = match &*cache {
+        Some((s, o, p)) if *s == specs && o == obstacles => p.clone(),
+        _ => {
+            let p = route(&specs, obstacles);
+            *cache = Some((specs, obstacles.to_vec(), p.clone()));
+            p
+        }
+    };
+    for (j, pts) in jobs.iter().zip(paths) {
         let screen: Vec<Point<Pixels>> = pts
             .iter()
             .map(|p| point(px(ox + p.x * z), px(oy + p.y * z)))
@@ -216,7 +227,12 @@ fn paint_lines(
             LinkKind::Attachment => (LINE_ATTACHMENT_WIDTH, LINE_ATTACHMENT),
             LinkKind::Branch => (LINE_BRANCH_WIDTH, LINE_BRANCH),
         };
-        shapes::paint_boxy_line(window, &screen, px(10. * z), px(w * z), color(c));
+        let c = if j.dim {
+            color(c).opacity(DIM_LINE_OPACITY)
+        } else {
+            color(c)
+        };
+        shapes::paint_boxy_line(window, &screen, px(10. * z), px(w * z), c);
     }
 }
 
@@ -225,13 +241,20 @@ fn paint_lines(
 /// Everything the canvas draws, borrowed from the workbench for one render.
 pub struct World<'a> {
     pub scene: &'a Scene,
-    pub hidden: &'a std::collections::HashSet<WinId>,
     pub windows: &'a HashMap<WinId, Entity<ThreadWindow>>,
     pub anchors: &'a Anchors,
     pub last: &'a LastOffsets,
+    pub routes: &'a RouteCache,
+    /// Drawn window rects this frame (`select::drawn_rects`), computed once by the workbench.
+    pub rects: &'a [(WinId, Rect)],
     /// The canvas area on screen (window px), for culling.
     pub screen: Rect,
 }
+
+/// Height of a section head above its fill: 17 px label row + 9 px gap.
+const SECTION_HEAD: f32 = 26.;
+/// Dot grid phase: canvas-1 dots sit at world (71.75 + 24n, 17.75 + 24n).
+const GRID_PHASE: (f32, f32) = (71.75, 17.75);
 
 /// Absolute box at a world rect, in rems (so it zooms).
 fn at(r: Rect) -> gpui::Div {
@@ -247,26 +270,32 @@ fn at(r: Rect) -> gpui::Div {
 pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
     let World {
         scene,
-        hidden,
         windows,
         anchors,
         last,
+        routes,
+        rects,
         screen,
     } = world;
     let visible = camera.visible(screen);
-    let rects = drawn_rects(scene, hidden);
 
     let sections = scene.sections.iter().map(|s| {
         // The rect is the fill; the label sits above it (17 px head + 9 px gap).
         let r = Rect {
-            y: s.rect.y - 26.,
-            h: s.rect.h + 26.,
+            y: s.rect.y - SECTION_HEAD,
+            h: s.rect.h + SECTION_HEAD,
             ..s.rect
         };
         at(r).child(
-            ui::section_with_detail(&s.label, s.count, s.detail.as_deref())
-                .size_full()
-                .child(ui::section_fill()),
+            ui::section_with_detail(
+                &s.label,
+                s.count,
+                s.detail.as_deref(),
+                dot_state(s.dot),
+                s.label_inset,
+            )
+            .size_full()
+            .child(ui::section_fill()),
         )
     });
     let wins = rects
@@ -275,6 +304,7 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
         .filter_map(|(id, r)| windows.get(id).map(|e| at(*r).child(e.clone())));
 
     let rect_of: HashMap<WinId, Rect> = rects.iter().copied().collect();
+    let dimmed = |id: WinId| scene.windows.iter().any(|w| w.id == id && w.dimmed);
     let jobs: Vec<LineJob> = scene
         .links
         .iter()
@@ -286,14 +316,15 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
                 from_att: l.from_attachment,
                 from_rect: *rect_of.get(&l.from_win)?,
                 to_rect: *rect_of.get(&l.to_win)?,
+                dim: dimmed(l.from_win) || dimmed(l.to_win),
             })
         })
         .collect();
     let obstacles: Vec<Rect> = rects.iter().map(|(_, r)| *r).collect();
-    let (anchors, last) = (anchors.clone(), last.clone());
+    let (anchors, last, routes) = (anchors.clone(), last.clone(), routes.clone());
     let lines = paint_canvas(
         |_, _, _| {},
-        move |b, _, w, _| paint_lines(b, w, &jobs, &obstacles, &anchors, &last),
+        move |b, _, w, _| paint_lines(b, w, &jobs, &obstacles, &anchors, &last, &routes),
     )
     .absolute()
     .top_0()
@@ -312,8 +343,10 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
                 gpui::size(px(screen.w), px(screen.h)),
             );
             w.paint_quad(gpui::fill(r, color(CANVAS)));
-            // canvas-1 phase: dots at world (71.75 + 24n, 17.75 + 24n).
-            let origin = point(px(pan.x + 71.75 * zoom), px(pan.y + 17.75 * zoom));
+            let origin = point(
+                px(pan.x + GRID_PHASE.0 * zoom),
+                px(pan.y + GRID_PHASE.1 * zoom),
+            );
             shapes::paint_dot_grid(w, r, b.origin + origin, zoom, color(CANVAS_DOT));
         },
     )
@@ -329,8 +362,9 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
         .children(sections)
         .children(wins)
         .child(lines);
+    // The world is laid out at the canvas zoom; the enclosing rem is the chrome's 16 px.
     div().absolute().size_full().child(grid).child(ZoomScope {
-        rem: px(16. * camera.zoom),
+        scale: camera.zoom,
         child: Some(world.into_any_element()),
     })
 }

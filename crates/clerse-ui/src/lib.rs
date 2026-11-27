@@ -4,4 +4,5 @@
 pub mod fixtures;
 pub mod route;
 pub mod scene;
+pub mod select;
 pub mod views;

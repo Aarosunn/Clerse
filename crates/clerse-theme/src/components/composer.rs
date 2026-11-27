@@ -29,6 +29,7 @@ pub struct FullComposer {
 pub struct Composer {
     text_area: AnyElement,
     full: Option<FullComposer>,
+    large: bool,
 }
 
 impl Composer {
@@ -37,6 +38,7 @@ impl Composer {
         Composer {
             text_area: text_area.into_any_element(),
             full: Some(state),
+            large: false,
         }
     }
     /// One reply box with a send button.
@@ -44,7 +46,14 @@ impl Composer {
         Composer {
             text_area: text_area.into_any_element(),
             full: None,
+            large: false,
         }
+    }
+    /// Compact reply box at main-thread size: 50 px tall, body type, 32 px send (front window of
+    /// a stack, canvas-2).
+    pub fn large(mut self) -> Self {
+        self.large = true;
+        self
     }
 }
 
@@ -63,11 +72,16 @@ fn send_button(size: f32, icon_size: f32, radius: f32) -> Div {
 impl RenderOnce for Composer {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let Some(st) = self.full else {
+            let (h, pl, size, send) = if self.large {
+                (50., 16., TYPE_BODY, (32., 16., 8.))
+            } else {
+                (38., 13., TYPE_SMALL_WINDOW, (24., 12., 6.))
+            };
             return div()
                 .w_full()
-                .h(u(38.))
-                .pl(u(13.))
-                .pr(u(8.))
+                .h(u(h))
+                .pl(u(pl))
+                .pr(u(9.))
                 .flex()
                 .items_center()
                 .justify_between()
@@ -75,9 +89,9 @@ impl RenderOnce for Composer {
                 .bg(color(PILL))
                 .text_color(color(TEXT_HINT))
                 .font_family(ui_font())
-                .text_size(u(TYPE_SMALL_WINDOW))
+                .text_size(u(size))
                 .child(self.text_area)
-                .child(send_button(24., 12., 6.))
+                .child(send_button(send.0, send.1, send.2))
                 .into_any_element();
         };
         let tab = folder_tab(26., false)
@@ -87,49 +101,51 @@ impl RenderOnce for Composer {
             .gap(7.5)
             .child(icon(Icon::GitBranch, u(12.), color(TEXT_HINT)))
             .child(mono(TYPE_KEYCAP, TEXT).child(st.branch));
+        // One flat row: the gaps are shrinkable spacers, so a narrow window (canvas-3) tightens
+        // them instead of pushing the send button out of the composer.
+        let gap = |w: f32| div().flex_basis(u(w)).flex_shrink().min_w_0();
         let controls = div()
             .flex()
             .items_center()
-            .justify_between()
             .mr(u(-4.5))
+            .min_w_0()
             .child(
-                div()
+                mono(TYPE_KEYCAP + 0.5, TEXT_HINT)
+                    .flex_none()
+                    .h(u(19.))
+                    .px(u(7.))
                     .flex()
                     .items_center()
-                    .gap(u(10.))
-                    .child(
-                        mono(TYPE_KEYCAP + 0.5, TEXT_HINT)
-                            .h(u(19.))
-                            .px(u(7.))
-                            .flex()
-                            .items_center()
-                            .rounded(u(5.))
-                            .bg(color(TAG_FILL))
-                            .child(st.mode),
-                    )
-                    .child(icon(Icon::Plus, u(16.), color(TEXT_SECONDARY)))
-                    .child(segmented(
-                        vec![seg_text("Continue"), seg_text("Branch")],
-                        usize::from(st.branch_selected),
-                        false,
-                    )),
+                    .rounded(u(5.))
+                    .bg(color(TAG_FILL))
+                    .child(st.mode),
             )
+            .child(gap(10.))
+            .child(icon(Icon::Plus, u(16.), color(TEXT_SECONDARY)).flex_none())
+            .child(gap(10.))
+            .child(div().flex_none().child(segmented(
+                vec![seg_text("Continue"), seg_text("Branch")],
+                usize::from(st.branch_selected),
+                false,
+            )))
+            .child(div().flex_1().min_w_0())
             .child(
                 div()
+                    .flex_none()
+                    .child(context_meter(st.context_filled, &st.context_label)),
+            )
+            .child(gap(12.))
+            .child(
+                div()
+                    .flex_none()
                     .flex()
                     .items_center()
-                    .gap(u(12.))
-                    .child(context_meter(st.context_filled, &st.context_label))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(u(6.))
-                            .child(text(TYPE_LABEL, TEXT).child(st.model))
-                            .child(icon(Icon::ChevronDown, u(12.), color(TEXT))),
-                    )
-                    .child(send_button(32., 16., 8.)),
-            );
+                    .gap(u(6.))
+                    .child(text(TYPE_LABEL, TEXT).child(st.model))
+                    .child(icon(Icon::ChevronDown, u(12.), color(TEXT))),
+            )
+            .child(gap(12.))
+            .child(send_button(32., 16., 8.));
         div()
             .w_full()
             .flex()
