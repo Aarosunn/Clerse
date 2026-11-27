@@ -14,6 +14,7 @@ use clerse_protocol::{
     RpcError, ToolCall, TurnStarted, preorder,
 };
 use serde_json::{Map, Value};
+use std::collections::BTreeSet;
 
 /// Canvas grid: a card's slot is `COL_W` wide and `ROW_H` tall (SPEC §7.6).
 pub const COL_W: f32 = 240.0;
@@ -298,6 +299,9 @@ pub struct Model {
     pub home: Option<String>,
     /// The status text that is an error, if the current status is one.
     error_status: Option<String>,
+    /// Nodes made with `f` (PLAN D6): each starts its own thread window. Persisted per project
+    /// with `settings.set project:<id> ui.fork_heads`.
+    pub fork_heads: BTreeSet<NodeId>,
 }
 
 impl Model {
@@ -327,6 +331,7 @@ impl Model {
             cwd: cwd.to_string(),
             home: directories::BaseDirs::new().map(|d| d.home_dir().display().to_string()),
             error_status: None,
+            fork_heads: BTreeSet::new(),
         }
     }
 
@@ -339,9 +344,16 @@ impl Model {
         self.error_status.as_deref() == Some(self.status.as_str())
     }
 
-    /// Request id of the permission on screen.
+    /// Request id of the permission on screen: the oldest one for the current project. Requests
+    /// for other projects only count in the inbox badge (PLAN §2).
     pub fn front_request(&self) -> Option<&str> {
-        self.permissions.first().map(|p| p.request_id.as_str())
+        self.front().map(|p| p.request_id.as_str())
+    }
+
+    fn front(&self) -> Option<&PermissionRequest> {
+        self.permissions
+            .iter()
+            .find(|p| Some(p.project_id) == self.project)
     }
 
     // ---------- reading ----------
@@ -444,11 +456,22 @@ impl Model {
             self.depth.clear();
             self.selected = None;
             self.camera = (-40.0, -40.0);
+            self.fork_heads.clear();
         }
         self.project = Some(id);
+        // A request already pending for this project takes the keys now that its card shows.
+        if self.front().is_some() {
+            self.enter_modal();
+        } else {
+            self.leave_modal();
+        }
         vec![
             Call::EventsSubscribe { project_id: id },
             Call::NodeList { project_id: id },
+            Call::SettingsGet {
+                scope: format!("project:{id}"),
+                key: FORK_HEADS_KEY.into(),
+            },
         ]
     }
 
@@ -524,22 +547,36 @@ impl Model {
                 self.drop_permission(request_id);
                 vec![]
             }
-            Call::BranchCreate { .. } => {
+            Call::BranchCreate {
+                project_id,
+                parent_id,
+            } => {
                 let Some(node) = parse::<Node>(value) else {
                     return vec![];
                 };
                 let id = node.id;
                 self.upsert(node);
                 self.select(Some(id));
+                let mut calls = vec![];
+                // A fork starts its own window; remember that across restarts (PLAN D6).
+                if parent_id.is_some() && Some(*project_id) == self.project {
+                    self.fork_heads.insert(id);
+                    calls.push(Call::SettingsSet {
+                        scope: format!("project:{project_id}"),
+                        key: FORK_HEADS_KEY.into(),
+                        value: Value::from(self.fork_heads.iter().copied().collect::<Vec<_>>()),
+                    });
+                }
                 if let Some(prompt) = self.queued_prompt.take() {
-                    return vec![Call::TurnSend {
+                    calls.push(Call::TurnSend {
                         node_id: id,
                         prompt,
-                    }];
+                    });
+                } else {
+                    self.enter_mode(Mode::Insert);
+                    self.status = format!("new branch #{id} — type a prompt, Enter sends");
                 }
-                self.enter_mode(Mode::Insert);
-                self.status = format!("new branch #{id} — type a prompt, Enter sends");
-                vec![]
+                calls
             }
             Call::TurnSend { .. } => {
                 if let Some(t) = parse::<TurnStarted>(value) {
@@ -555,6 +592,15 @@ impl Model {
                 self.model_name = value.as_str().map(str::to_string);
                 vec![]
             }
+            Call::SettingsGet { scope, key }
+                if key == FORK_HEADS_KEY
+                    && self.project.map(|p| format!("project:{p}")).as_ref() == Some(scope) =>
+            {
+                // Keep forks made while the answer was in flight.
+                let stored: Vec<NodeId> = parse(value).unwrap_or_default();
+                self.fork_heads.extend(stored);
+                vec![]
+            }
             _ => vec![],
         }
     }
@@ -565,7 +611,12 @@ impl Model {
         match event {
             Event::NodeCreated { node } | Event::NodeUpdated { node } => {
                 if Some(node.project_id) == self.project {
+                    let id = node.id;
                     self.upsert(node);
+                    // Nothing selected (an empty project filled from elsewhere): land on it.
+                    if self.selected.is_none() {
+                        self.select(Some(id));
+                    }
                 }
             }
             Event::AssistantDelta { node_id, text } => {
@@ -734,15 +785,21 @@ impl Model {
         vec![]
     }
 
+    /// The composer's text input owns editing (PLAN §1): here only Esc and Enter matter.
     fn key_insert(&mut self, key: &str) -> Vec<Call> {
         match key {
             "escape" => self.set_mode(Mode::Normal),
             "enter" => return self.send(),
-            k => {
-                self.prompt.edit(k);
-            }
+            _ => {}
         }
         vec![]
+    }
+
+    /// The composer's Enter: send `text` to the selected thread (Continue), or start a root in an
+    /// empty project. A refused prompt stays in `prompt` for the view to put back.
+    pub fn submit(&mut self, text: &str) -> Vec<Call> {
+        self.prompt.set(text);
+        self.send()
     }
 
     fn key_add_project(&mut self, key: &str) -> Vec<Call> {
@@ -766,12 +823,17 @@ impl Model {
     }
 
     fn key_modal(&mut self, key: &str) -> Vec<Call> {
-        let Some(req) = self.permissions.first().cloned() else {
+        let Some(req) = self.front().cloned() else {
             self.leave_modal();
             return vec![];
         };
         if is_question(&req) {
             return self.key_question(&req, key);
+        }
+        if key == "escape" {
+            // Esc leaves the composer: once the card is answered, stay on the canvas.
+            self.prev_mode = Mode::Normal;
+            return vec![];
         }
         let decision = match key {
             "y" => Decision::Allow,
@@ -885,7 +947,7 @@ impl Model {
             return vec![];
         }
         let prompt = self.prompt.take();
-        self.set_mode(Mode::Normal);
+        self.enter_mode(Mode::Normal);
         match target.flatten() {
             Some(node_id) => vec![Call::TurnSend { node_id, prompt }],
             None => {
@@ -967,7 +1029,8 @@ impl Model {
 
     // ---------- helpers ----------
 
-    fn select(&mut self, id: Option<NodeId>) {
+    /// Move the selection (keys, clicks on a window, a request's owning thread).
+    pub fn select(&mut self, id: Option<NodeId>) {
         if id.is_some() {
             self.selected = id;
             self.follow_pending = true;
@@ -993,11 +1056,12 @@ impl Model {
             .permissions
             .iter()
             .position(|p| p.request_id == request_id)?;
+        let was_front = self.front_request() == Some(request_id);
         let req = self.permissions.remove(i);
-        if i == 0 {
+        if was_front {
             self.reset_question();
         }
-        if self.permissions.is_empty() {
+        if self.front().is_none() {
             self.leave_modal();
         }
         Some(req)
@@ -1011,7 +1075,21 @@ impl Model {
         {
             return;
         }
+        let here = Some(req.project_id) == self.project;
+        let owner = req.node_id;
         self.permissions.push(req);
+        if !here {
+            return; // another project: inbox badge only, keys stay where they are
+        }
+        // Put the card on screen: select the thread that owns it, unless the user is typing
+        // (the composer must not jump to another thread under their cursor).
+        if !matches!(self.mode, Mode::Insert | Mode::AddProject) && self.index_of(owner).is_some() {
+            self.select(Some(owner));
+        }
+        self.enter_modal();
+    }
+
+    fn enter_modal(&mut self) {
         if self.mode != Mode::Modal {
             self.prev_mode = self.mode;
             self.mode = Mode::Modal;
@@ -1053,6 +1131,9 @@ impl Model {
         self.nodes = order.iter().filter_map(|&(i, _)| old[i].take()).collect();
     }
 }
+
+/// Settings key holding a project's fork heads (scope `project:<id>`).
+pub const FORK_HEADS_KEY: &str = "ui.fork_heads";
 
 fn parse<T: serde::de::DeserializeOwned>(v: Value) -> Option<T> {
     serde_json::from_value(v).ok()
@@ -1110,7 +1191,11 @@ mod tests {
             calls,
             vec![
                 Call::EventsSubscribe { project_id: 1 },
-                Call::NodeList { project_id: 1 }
+                Call::NodeList { project_id: 1 },
+                Call::SettingsGet {
+                    scope: "project:1".into(),
+                    key: FORK_HEADS_KEY.into()
+                },
             ]
         );
         let nodes = vec![
@@ -1204,20 +1289,19 @@ mod tests {
         let mut m = model();
         press(&mut m, &["enter"]);
         assert_eq!(m.mode, Mode::Insert);
-        // In insert mode, j is text, not navigation.
+        // In insert mode, j belongs to the text input, not navigation (and not the model).
         press(&mut m, &["j"]);
-        assert_eq!(m.prompt.text, "j");
+        assert!(m.prompt.text.is_empty());
         assert_eq!(m.selected, Some(4));
         press(&mut m, &["escape"]);
         assert_eq!(m.mode, Mode::Normal);
-        assert_eq!(m.prompt.text, "j", "draft survives Esc");
     }
 
     #[test]
     fn insert_enter_sends_prompt_to_selected_node() {
         let mut m = model();
-        press(&mut m, &["k", "k"]); // 2: an assistant node
-        let calls = press(&mut m, &["enter", "h", "i", "!", "backspace", "enter"]);
+        press(&mut m, &["k", "k", "enter"]); // 2: an assistant node
+        let calls = m.submit("hi");
         assert_eq!(
             calls,
             vec![Call::TurnSend {
@@ -1232,8 +1316,8 @@ mod tests {
     #[test]
     fn answered_user_node_sends_from_its_reply_or_refuses() {
         let mut m = model();
-        press(&mut m, &["g", "g"]); // 1: user node whose reply is 2
-        let calls = press(&mut m, &["enter", "x", "enter"]);
+        press(&mut m, &["g", "g", "enter"]); // 1: user node whose reply is 2
+        let calls = m.submit("x");
         assert_eq!(
             calls,
             vec![Call::TurnSend {
@@ -1241,8 +1325,8 @@ mod tests {
                 prompt: "x".into()
             }]
         );
-        press(&mut m, &["G"]); // 4: user node without a reply
-        let calls = press(&mut m, &["enter", "y", "enter"]);
+        press(&mut m, &["G", "enter"]); // 4: user node without a reply
+        let calls = m.submit("y");
         assert!(calls.is_empty());
         assert_eq!(m.mode, Mode::Insert);
         assert_eq!(m.prompt.text, "y", "prompt kept");
@@ -1263,7 +1347,8 @@ mod tests {
     #[test]
     fn whitespace_prompt_is_rejected_with_a_message() {
         let mut m = model();
-        let calls = press(&mut m, &["enter", " ", " ", "enter"]);
+        press(&mut m, &["enter"]);
+        let calls = m.submit("  ");
         assert!(calls.is_empty());
         assert_eq!(m.mode, Mode::Insert);
         assert!(m.status.contains("empty prompt"));
@@ -1272,7 +1357,8 @@ mod tests {
     #[test]
     fn busy_turn_send_gives_the_prompt_back() {
         let mut m = model();
-        let calls = press(&mut m, &["k", "k", "enter", "x", "enter"]);
+        press(&mut m, &["k", "k", "enter"]);
+        let calls = m.submit("x");
         m.on_response(
             &calls[0],
             Err(RpcError {
@@ -1290,7 +1376,8 @@ mod tests {
         m.on_connected();
         m.on_response(&Call::ProjectList {}, Ok(json!([project(1, "a")])));
         m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!([])));
-        let calls = press(&mut m, &["enter", "h", "i", "enter"]);
+        press(&mut m, &["enter"]);
+        let calls = m.submit("hi");
         assert_eq!(
             calls,
             vec![Call::BranchCreate {
@@ -1311,7 +1398,8 @@ mod tests {
     #[test]
     fn turn_started_selects_the_assistant_node() {
         let mut m = model();
-        let calls = press(&mut m, &["k", "k", "enter", "x", "enter"]);
+        press(&mut m, &["k", "k", "enter"]);
+        let calls = m.submit("x");
         let mut a = node(6, Some(5), Role::Assistant);
         a.status = NodeStatus::Streaming;
         let started = json!({"user_node": node(5, Some(2), Role::User), "assistant_node": a});
@@ -1356,7 +1444,8 @@ mod tests {
     #[test]
     fn modal_returns_to_insert_and_keeps_the_draft() {
         let mut m = model();
-        press(&mut m, &["enter", "a", "b"]);
+        // The draft itself lives in the composer's text input (views); the model keeps the mode.
+        press(&mut m, &["enter"]);
         m.apply(Event::ControlRequest(permission("r1", "Bash", json!({}))));
         assert_eq!(m.mode, Mode::Modal);
         // A duplicate (e.g. re-sent on subscribe) is not queued twice.
@@ -1368,7 +1457,11 @@ mod tests {
             reason: "timed out".into(),
         });
         assert_eq!(m.mode, Mode::Insert);
-        assert_eq!(m.prompt.text, "ab");
+        assert_eq!(
+            m.selected,
+            Some(4),
+            "typing: the card does not move the selection"
+        );
         assert!(m.status.contains("timed out"));
     }
 
@@ -1450,6 +1543,11 @@ mod tests {
         other.project_id = 2;
         m.apply(Event::NodeCreated { node: other });
         assert_eq!(m.nodes.len(), 5);
+        m.selected = None;
+        m.apply(Event::NodeCreated {
+            node: node(7, Some(5), Role::User),
+        });
+        assert_eq!(m.selected, Some(7), "with nothing selected, a new node is");
     }
 
     #[test]
@@ -1616,9 +1714,9 @@ mod tests {
     #[test]
     fn send_when_disconnected_keeps_the_prompt() {
         let mut m = model();
-        press(&mut m, &["enter", "x"]);
+        press(&mut m, &["enter"]);
         m.on_disconnected("gone");
-        let calls = press(&mut m, &["enter"]);
+        let calls = m.submit("x");
         assert!(calls.is_empty());
         assert_eq!(m.prompt.text, "x");
         assert!(m.status.contains("not connected — prompt kept"));
@@ -1648,7 +1746,8 @@ mod tests {
         m.on_connected();
         m.on_response(&Call::ProjectList {}, Ok(json!([project(1, "a")])));
         m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!([])));
-        press(&mut m, &["enter", "h", "i", "enter"]);
+        press(&mut m, &["enter"]);
+        m.submit("hi");
         assert!(m.prompt.text.is_empty());
         m.on_disconnected("gone");
         assert_eq!(m.prompt.text, "hi");
@@ -1682,8 +1781,75 @@ mod tests {
         let mut req = permission("r1", "Bash", json!({}));
         req.project_id = 7;
         m.apply(Event::ControlRequest(req));
-        assert_eq!(m.mode, Mode::Modal);
+        // Queued for the inbox badge, but it does not take the keys here (PLAN §2).
         assert_eq!(m.permissions.len(), 1);
+        assert_eq!(m.mode, Mode::Normal);
+        assert_eq!(m.front_request(), None);
+        assert!(m.key("y").is_empty());
+        // Switching to its project puts it in front.
+        m.projects.push(project(7, "b"));
+        m.key("]");
+        assert_eq!(m.mode, Mode::Modal);
+        assert_eq!(m.key("y").len(), 1);
+    }
+
+    #[test]
+    fn a_request_selects_its_thread_unless_typing() {
+        let mut m = model();
+        m.select(Some(4));
+        m.apply(Event::ControlRequest(permission("r1", "Bash", json!({}))));
+        assert_eq!(m.selected, Some(2), "the owning node is selected");
+        assert_eq!(m.mode, Mode::Modal);
+        // Esc then resolve: back to normal, not insert.
+        let mut m = model();
+        press(&mut m, &["enter"]);
+        m.apply(Event::ControlRequest(permission("r1", "Bash", json!({}))));
+        assert_eq!(m.selected, Some(4));
+        m.key("escape");
+        m.apply(Event::PermissionResolved {
+            request_id: "r1".into(),
+            allowed: true,
+            reason: String::new(),
+        });
+        assert_eq!(m.mode, Mode::Normal);
+    }
+
+    #[test]
+    fn fork_heads_are_recorded_persisted_and_loaded() {
+        let mut m = model();
+        let calls = press(&mut m, &["f"]);
+        let mut draft = node(9, Some(4), Role::User);
+        draft.status = NodeStatus::Draft;
+        let next = m.on_response(&calls[0], Ok(json!(draft)));
+        assert!(m.fork_heads.contains(&9));
+        assert_eq!(
+            next,
+            vec![Call::SettingsSet {
+                scope: "project:1".into(),
+                key: FORK_HEADS_KEY.into(),
+                value: json!([9])
+            }]
+        );
+        // A root made for an empty project is not a fork.
+        let root = Call::BranchCreate {
+            project_id: 1,
+            parent_id: None,
+        };
+        assert!(
+            m.on_response(&root, Ok(json!(node(20, None, Role::User))))
+                .is_empty()
+        );
+        assert!(!m.fork_heads.contains(&20));
+        // Loading merges the stored set; another project's answer is ignored.
+        let get = |p: u32| Call::SettingsGet {
+            scope: format!("project:{p}"),
+            key: FORK_HEADS_KEY.into(),
+        };
+        m.on_response(&get(1), Ok(json!([3, 5])));
+        m.on_response(&get(2), Ok(json!([77])));
+        assert_eq!(m.fork_heads, BTreeSet::from([3, 5, 9]));
+        m.on_response(&get(1), Ok(json!(null)));
+        assert_eq!(m.fork_heads.len(), 3);
     }
 
     #[test]

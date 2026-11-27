@@ -1,55 +1,145 @@
 //! The canvas workbench view: owns the scene, the camera, one `ThreadWindow` entity per scene
 //! window (keyed by `WinId`), the message cursor and the composer's text input. Translates keys,
 //! wheel and drag into camera moves and selection changes.
+//!
+//! Two sources: a fixture `Scene` (mockup data; selection edits the scene) or live mode, where
+//! the scene is re-derived from the `Model` at most once per frame (`derive`) and every key that
+//! means something to the model goes through `Model::key` (PLAN §1 "Who owns input").
 
 use std::{cell::RefCell, collections::HashMap, collections::HashSet, rc::Rc};
 
-use clerse_theme::components::{self as ui, BarAction};
+use clerse_protocol::NodeId;
+use clerse_theme::{
+    Icon,
+    components::{self as ui, BarAction},
+    tokens::u,
+};
 use gpui::{
-    App, Context, Entity, FocusHandle, Focusable, IntoElement, MouseButton, MouseDownEvent,
-    MouseMoveEvent, Pixels, Point, Render, ScrollWheelEvent, Window, div, point, prelude::*, px,
+    AnyElement, App, Context, Entity, FocusHandle, Focusable, IntoElement, KeyDownEvent,
+    MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, Render, ScrollWheelEvent, Task,
+    Window, div, point, prelude::*, px,
 };
 
 use super::canvas::{Camera, LastOffsets, RouteCache, World, canvas, size_f};
 use super::chrome;
-use super::input::TextInput;
+use super::input::{Submitted, TextInput};
+use super::live::{self, Live, unix_ms};
 use super::window::{Anchor, Anchors, SelectWindow, ThreadWindow};
 use super::*;
-use crate::scene::{Body, Item, Scene, WinId};
+use crate::derive::derive;
+use crate::scene::{Body, Composer, Item, Scene, WinId};
 use crate::select::{drawn_rects, message_order, select_window, window_views};
+use crate::state::{Mode, Model};
+
+/// Where the scene comes from.
+pub enum Source {
+    /// Mockup data. `saved` keeps each window's full-composer values while another window has
+    /// the composer, so selection never moves one thread's mode or model to another.
+    Fixture { saved: HashMap<WinId, Composer> },
+    /// The daemon, through the model.
+    Live(Box<Live>),
+}
 
 pub struct Workbench {
     pub scene: Scene,
     focus: FocusHandle,
     pub camera: Camera,
     pub windows: HashMap<WinId, Entity<ThreadWindow>>,
+    /// The composer's text input (one live input; it is drawn in the full composer's window).
     pub input: Entity<TextInput>,
+    /// The add-project field (ctrl-n).
+    pub path_input: Entity<TextInput>,
     anchors: Anchors,
     last: LastOffsets,
     routes: RouteCache,
-    /// Unsent composer text per window: the one input follows the selection, its text does not.
+    /// Unsent composer text per window. The input follows the composer from window to window;
+    /// its text stays with the window it was typed in, whatever changed the scene.
     drafts: HashMap<WinId, String>,
-    /// Attachment windows closed with `o`.
+    /// The window whose draft is in the input now.
+    composer_win: Option<WinId>,
+    /// Attachment windows closed with `o` (fixture mode).
     pub hidden: HashSet<WinId>,
     /// Message cursor (window, item).
     pub cursor: Option<(WinId, usize)>,
     /// The marker shows after the first j/k, so a resting fixture matches its mockup.
     cursor_shown: bool,
     drag: Option<Point<Pixels>>,
+    pub source: Source,
+    _tasks: Vec<Task<()>>,
 }
 
 impl Workbench {
+    /// Fixture mode.
     pub fn new(scene: Scene, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let input = cx.new(|cx| TextInput::new("", cx));
-        let focus = cx.focus_handle();
-        window.focus(&focus);
-        // Cursor rests on the selected window's last message.
         let cursor = scene.selected.and_then(|s| {
             message_order(&scene, &HashSet::new())
                 .into_iter()
                 .rfind(|(w, _)| *w == s)
         });
-        let mut this = Workbench {
+        let mut this = Self::build(
+            scene,
+            Source::Fixture {
+                saved: HashMap::new(),
+            },
+            window,
+            cx,
+        );
+        this.cursor = cursor;
+        this.sync(cx);
+        this
+    }
+
+    /// Live mode against the daemon on `socket_path()` (spawned if nobody answers).
+    pub fn live(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let cwd = std::env::current_dir()
+            .map(|p| p.display().to_string())
+            .unwrap_or_default();
+        let mut this = Self::with_model(Model::new(&cwd), window, cx);
+        this._tasks = vec![
+            live::run_connection(window, cx),
+            live::run_ticker(window, cx),
+        ];
+        this
+    }
+
+    /// Live mode without a connection (tests drive the model directly).
+    pub fn with_model(model: Model, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let mut l = Live::new("");
+        l.model = model;
+        let empty = Scene {
+            crumb: vec![],
+            sections: vec![],
+            windows: vec![],
+            links: vec![],
+            selected: None,
+            zoom_percent: 100,
+            inbox: 0,
+            minimap: true,
+            sample_data: false,
+            focus: false,
+        };
+        let mut this = Self::build(empty, Source::Live(Box::new(l)), window, cx);
+        this.refresh(cx);
+        this
+    }
+
+    fn build(scene: Scene, source: Source, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let input = cx.new(|cx| TextInput::new("", cx));
+        let path_input = cx.new(|cx| TextInput::new("", cx));
+        cx.subscribe_in(&input, window, |t, _, e: &Submitted, w, cx| {
+            t.on_submit(e.0.clone(), w, cx)
+        })
+        .detach();
+        cx.subscribe_in(&path_input, window, |t, _, e: &Submitted, w, cx| {
+            if let Some(l) = t.live_mut() {
+                l.model.path_input.set(&e.0);
+            }
+            t.model_key("enter", false, w, cx);
+        })
+        .detach();
+        let focus = cx.focus_handle();
+        window.focus(&focus);
+        Workbench {
             scene,
             focus,
             camera: Camera {
@@ -58,53 +148,174 @@ impl Workbench {
             },
             windows: HashMap::new(),
             input,
+            path_input,
             anchors: Rc::default(),
             last: Rc::new(RefCell::new(HashMap::new())),
             routes: Rc::default(),
             drafts: HashMap::new(),
+            composer_win: None,
             hidden: HashSet::new(),
-            cursor,
+            cursor: None,
             cursor_shown: false,
             drag: None,
-        };
-        this.sync(cx);
-        this
+            source,
+            _tasks: vec![],
+        }
     }
 
-    /// Push scene state into the window entities (creating missing ones, dropping stale ones).
+    pub fn live_mut(&mut self) -> Option<&mut Live> {
+        match &mut self.source {
+            Source::Live(l) => Some(l),
+            Source::Fixture { .. } => None,
+        }
+    }
+
+    pub fn live_ref(&self) -> Option<&Live> {
+        match &self.source {
+            Source::Live(l) => Some(l),
+            Source::Fixture { .. } => None,
+        }
+    }
+
+    // ---------------------------------------------------------------- live plumbing
+
+    /// Run `f` on the live state, then let the view follow the model (focus, scene, prompt).
+    pub fn with_live(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        f: impl FnOnce(&mut Live),
+    ) {
+        if let Some(l) = self.live_mut() {
+            f(l);
+            self.after_model(window, cx);
+        }
+    }
+
+    /// One key for the model. While a request card has the keys, keys right after it appeared
+    /// (the `ModalGuard` grace period) and held keys are dropped.
+    fn model_key(&mut self, key: &str, held: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(l) = self.live_mut() else { return };
+        l.sync_guard();
+        if l.model.mode == Mode::Modal && (held || l.guard.blocks(l.now_ms())) {
+            return;
+        }
+        let calls = l.model.key(key);
+        l.send_all(calls);
+        l.sync_guard();
+        self.after_model(window, cx);
+    }
+
+    /// The view follows the model: focus goes where the mode says, a refused prompt goes back
+    /// into the input, and the scene is re-derived on the next frame.
+    fn after_model(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (input, path_input, canvas) = (
+            self.input.clone(),
+            self.path_input.clone(),
+            self.focus.clone(),
+        );
+        let Some(l) = self.live_mut() else { return };
+        l.dirty = true;
+        if !l.model.prompt.text.is_empty() && input.read(cx).content.is_empty() {
+            let text = l.model.prompt.take();
+            input.update(cx, |i, cx| {
+                i.set_text(text);
+                cx.notify();
+            });
+        }
+        let in_input = input.read(cx).focus.is_focused(window);
+        let in_path = path_input.read(cx).focus.is_focused(window);
+        match l.model.mode {
+            Mode::Insert if !in_input => window.focus(&input.read(cx).focus.clone()),
+            Mode::AddProject if !in_path => {
+                let text = l.model.path_input.text.clone();
+                path_input.update(cx, |i, cx| {
+                    i.set_text(text);
+                    cx.notify();
+                });
+                window.focus(&path_input.read(cx).focus.clone());
+            }
+            Mode::Normal if in_input || in_path => window.focus(&canvas),
+            _ => {}
+        }
+        cx.notify();
+    }
+
+    /// Enter in the composer.
+    fn on_submit(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.with_live(window, cx, |l| {
+            let calls = l.model.submit(&text);
+            l.send_all(calls);
+        });
+    }
+
+    /// Re-derive the scene from the model if anything changed (at most once per frame).
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        let Source::Live(l) = &mut self.source else {
+            return;
+        };
+        if !l.dirty {
+            return;
+        }
+        l.dirty = false;
+        // Fork heads live in the Model (persisted per project); UiState gets a copy per derive.
+        l.ui.fork_heads = l.model.fork_heads.clone();
+        let d = derive(&l.model, &l.ui, unix_ms());
+        let mut scene = d.scene;
+        scene.inbox = l.model.permissions.len() as u32;
+        l.node_of_item = d.node_of_item;
+        l.win_of_node = d.win_of_node;
+        let moved = d.cursor != self.cursor;
+        self.cursor = d.cursor;
+        self.cursor_shown = true;
+        self.scene = scene;
+        self.sync(cx);
+        if moved && let Some((w, i)) = self.cursor {
+            self.scroll_to(w, i, cx);
+        }
+    }
+
+    // ---------------------------------------------------------------- scene → entities
+
+    /// Push scene state into the window entities (creating missing ones, dropping stale ones);
+    /// only windows whose view changed are notified. Then move the drafts with the composer.
     fn sync(&mut self, cx: &mut Context<Self>) {
         let ids: HashSet<WinId> = self.scene.windows.iter().map(|w| w.id).collect();
         self.windows.retain(|id, _| ids.contains(id));
         self.hidden.retain(|id| ids.contains(id));
-        self.drafts.retain(|id, _| ids.contains(id));
         self.last.borrow_mut().retain(|a, _| match a {
             Anchor::Msg(w, _) | Anchor::Icon(w, _, _) | Anchor::Body(w) => ids.contains(w),
         });
-        let placeholder = self.scene.windows.iter().find_map(|w| match &w.body {
-            Body::Thread {
-                composer: crate::scene::Composer::Full { placeholder, .. },
+        let mut composer_win = None;
+        let mut placeholder = None;
+        for w in &self.scene.windows {
+            if let Body::Thread {
+                composer: Composer::Full { placeholder: p, .. },
                 ..
-            } => Some(placeholder.clone()),
-            _ => None,
-        });
+            } = &w.body
+            {
+                composer_win = Some(w.id);
+                placeholder = Some(p.clone());
+            }
+        }
         if let Some(p) = placeholder {
             self.input.update(cx, |i, _| i.placeholder = p.into());
         }
+        let status = match &self.source {
+            Source::Live(l) => Some((l.model.status.clone(), l.model.status_is_error())),
+            Source::Fixture { .. } => None,
+        };
+        let shown = self.cursor_shown;
         for v in window_views(&self.scene, &self.hidden) {
             let id = v.win.id;
             let selected = self.scene.selected == Some(id);
-            let full = matches!(
-                &v.win.body,
-                Body::Thread {
-                    composer: crate::scene::Composer::Full { .. },
-                    ..
-                }
-            );
+            let full = composer_win == Some(id);
             let cursor = self
                 .cursor
-                .filter(|(cw, _)| self.cursor_shown && *cw == id)
+                .filter(|(cw, _)| shown && *cw == id)
                 .map(|(_, i)| i);
             let input = full.then(|| self.input.clone());
+            let status = if full { status.clone() } else { None };
             let anchors = self.anchors.clone();
             let entity = self
                 .windows
@@ -119,50 +330,95 @@ impl Workbench {
                 })
                 .clone();
             entity.update(cx, |t, cx| {
-                t.apply(v, selected, cursor);
-                t.input = input;
-                cx.notify();
+                let mut changed = t.apply(v, selected, cursor);
+                if t.input.as_ref().map(Entity::entity_id) != input.as_ref().map(Entity::entity_id)
+                {
+                    t.input = input;
+                    changed = true;
+                }
+                if t.status != status {
+                    t.status = status;
+                    changed = true;
+                }
+                if changed {
+                    cx.notify();
+                }
             });
         }
+        self.move_draft(composer_win, cx);
         cx.notify();
     }
 
-    /// Select a window, moving the composer draft: the old window's text is stashed, the new
-    /// window's restored (or empty).
-    fn select(&mut self, id: WinId, cx: &mut Context<Self>) {
-        let old = self.scene.selected;
-        if old == Some(id) {
+    /// The composer moved to `to` (or left): stash the input's text under the window it was
+    /// typed in and bring back `to`'s own draft (or nothing).
+    fn move_draft(&mut self, to: Option<WinId>, cx: &mut Context<Self>) {
+        if to == self.composer_win {
             return;
         }
         let text = self.input.read(cx).content.to_string();
-        if let Some(o) = old {
+        if let Some(from) = self.composer_win {
             if text.is_empty() {
-                self.drafts.remove(&o);
+                self.drafts.remove(&from);
             } else {
-                self.drafts.insert(o, text);
+                self.drafts.insert(from, text);
             }
         }
-        let restored = self.drafts.remove(&id).unwrap_or_default();
+        let restored = to.and_then(|w| self.drafts.remove(&w)).unwrap_or_default();
         self.input.update(cx, |i, cx| {
             i.set_text(restored);
             cx.notify();
         });
-        select_window(&mut self.scene, id);
+        self.composer_win = to;
     }
 
+    // ---------------------------------------------------------------- selection
+
     fn click_window(&mut self, id: WinId, cx: &mut Context<Self>) {
-        if let Some(last) = message_order(&self.scene, &self.hidden)
-            .into_iter()
-            .rfind(|(w, _)| *w == id)
-        {
-            self.cursor = Some(last);
+        let last = match self.scene.windows.iter().find(|w| w.id == id) {
+            Some(Win {
+                body: Body::Thread { items, .. },
+                folded: false,
+                ..
+            }) if !items.is_empty() => Some((id, items.len() - 1)),
+            _ => None,
+        };
+        match &mut self.source {
+            Source::Fixture { saved } => {
+                if let Some(c) = last {
+                    self.cursor = Some(c);
+                }
+                select_window(&mut self.scene, id, saved);
+                self.sync(cx);
+            }
+            Source::Live(l) => {
+                // The model's selection moves to the window's last message; derive follows.
+                if let Some(n) = last.and_then(|c| l.node_of_item.get(&c).copied()) {
+                    l.model.select(Some(n));
+                    l.dirty = true;
+                    cx.notify();
+                }
+            }
         }
-        self.select(id, cx);
-        self.sync(cx);
+    }
+
+    /// Scroll window `w` so item `i` is visible (not in LOD, where items are one element).
+    fn scroll_to(&mut self, w: WinId, i: usize, cx: &mut Context<Self>) {
+        let zoom = self.camera.zoom;
+        if let Some(e) = self.windows.get(&w) {
+            e.update(cx, |t, _| {
+                if !t.lod(zoom) {
+                    t.follow_tail = false;
+                    t.scroll.scroll_to_item(i);
+                }
+            });
+        }
     }
 
     /// j / k: next / previous message across windows; its window becomes the selected one.
-    pub fn move_cursor(&mut self, delta: i32, cx: &mut Context<Self>) {
+    pub fn move_cursor(&mut self, delta: i32, window: &mut Window, cx: &mut Context<Self>) {
+        if self.live_ref().is_some() {
+            return self.model_key(if delta > 0 { "j" } else { "k" }, false, window, cx);
+        }
         let order = message_order(&self.scene, &self.hidden);
         if order.is_empty() {
             return;
@@ -174,23 +430,38 @@ impl Workbench {
         let (w, i) = order[next];
         self.cursor = Some((w, i));
         self.cursor_shown = true;
-        self.select(w, cx);
-        let zoom = self.camera.zoom;
-        if let Some(e) = self.windows.get(&w) {
-            e.update(cx, |t, _| {
-                t.follow_tail = false;
-                // A LOD body is one element, so item indices mean nothing there.
-                if !t.lod(zoom) {
-                    t.scroll.scroll_to_item(i);
-                }
-            });
+        if let Source::Fixture { saved } = &mut self.source {
+            select_window(&mut self.scene, w, saved);
         }
         self.sync(cx);
+        self.scroll_to(w, i, cx);
     }
 
-    /// o: show / hide the attachment windows the cursor's message opens.
+    /// o: show / hide the attachment windows of the cursor's message.
     pub fn toggle_attachment(&mut self, cx: &mut Context<Self>) {
         let Some((wid, i)) = self.cursor else { return };
+        if let Source::Live(l) = &mut self.source {
+            let Some(node) = l.node_of_item.get(&(wid, i)).copied() else {
+                return;
+            };
+            let tools = l
+                .model
+                .nodes
+                .iter()
+                .find(|n| n.id == node)
+                .map_or(0, |n| n.content.tools.len());
+            let keys: Vec<(NodeId, usize)> = (0..tools).map(|t| (node, t)).collect();
+            let open = keys.iter().any(|k| l.ui.open_attachments.contains(k));
+            for k in keys {
+                if open {
+                    l.ui.open_attachments.remove(&k);
+                } else {
+                    l.ui.open_attachments.insert(k);
+                }
+            }
+            l.dirty = true;
+            return cx.notify();
+        }
         let Some(w) = self.scene.windows.iter().find(|w| w.id == wid) else {
             return;
         };
@@ -214,6 +485,37 @@ impl Workbench {
         }
         self.sync(cx);
     }
+
+    /// m / z / p: UI-only toggles (live: `UiState`; fixture: the scene's own flags).
+    fn toggle(&mut self, what: Toggle, cx: &mut Context<Self>) {
+        let selected = self.scene.selected;
+        match &mut self.source {
+            Source::Live(l) => {
+                match what {
+                    Toggle::Minimap => l.ui.minimap = !l.ui.minimap,
+                    Toggle::Focus => l.ui.focus = !l.ui.focus,
+                    Toggle::Park => {
+                        // WinId is the thread's head node (PLAN §1 "Streaming").
+                        if let Some(head) = selected.map(|w| w as NodeId)
+                            && !l.ui.parked.remove(&head)
+                        {
+                            l.ui.parked.insert(head);
+                        }
+                    }
+                }
+                l.dirty = true;
+            }
+            Source::Fixture { .. } => match what {
+                Toggle::Minimap => self.scene.minimap = !self.scene.minimap,
+                Toggle::Focus => self.scene.focus = !self.scene.focus,
+                // ponytail: fixtures have no park state; their folded windows are data.
+                Toggle::Park => {}
+            },
+        }
+        cx.notify();
+    }
+
+    // ---------------------------------------------------------------- camera
 
     /// Zoom keeping the screen point `at` fixed. Scroll offsets are px, so rescale them too.
     pub fn set_zoom(&mut self, zoom: f32, at: Point<f32>, cx: &mut Context<Self>) {
@@ -242,9 +544,33 @@ impl Workbench {
         cx.notify();
     }
 
+    /// Enter / i on the canvas: live mode asks the model (it may answer a question card instead).
     fn focus_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.live_ref().is_some() {
+            return self.model_key("enter", false, window, cx);
+        }
         let f = self.input.read(cx).focus.clone();
         window.focus(&f);
+    }
+
+    /// Esc: back to normal mode; the canvas takes the keys.
+    fn focus_canvas(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.model_key("escape", false, window, cx);
+        window.focus(&self.focus);
+    }
+
+    /// Keys with no canvas binding (g, G, f, ctrl-n, [ ], ctrl-c, ?, :, y a n d …) go to the
+    /// model in live mode. Keys typed into an input belong to that input.
+    fn on_key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.live_ref().is_none()
+            || self.input.read(cx).focus.is_focused(window)
+            || self.path_input.read(cx).focus.is_focused(window)
+        {
+            return;
+        }
+        if let Some(key) = live::key_name(&e.keystroke) {
+            self.model_key(&key, e.is_held, window, cx);
+        }
     }
 
     fn on_wheel(&mut self, e: &ScrollWheelEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -256,6 +582,96 @@ impl Workbench {
             self.pan_by(d.x.into(), d.y.into(), cx);
         }
     }
+
+    // ---------------------------------------------------------------- overlays
+
+    /// ctrl-n: one field over the dimmed canvas (misc-5's palette input).
+    fn add_project_overlay(&self) -> AnyElement {
+        centred(
+            ui::palette_panel(620.)
+                .child(ui::palette_input_row(
+                    Icon::FolderOpen,
+                    "Add a workspace",
+                    self.path_input.clone(),
+                ))
+                .child(ui::palette_footer(&[("↵", "add"), ("esc", "cancel")])),
+            140.,
+        )
+    }
+
+    /// ?: the keys (PLAN §5) on a plain sheet.
+    fn help_overlay() -> AnyElement {
+        let rows: &[(&str, &[(&str, &str)])] = &[
+            (
+                "Thread",
+                &[
+                    ("j k", "next / previous message"),
+                    ("g g", "first message"),
+                    ("G", "last message"),
+                    ("↵ i", "write in the composer"),
+                    ("esc", "back to the canvas"),
+                    ("f", "fork from the selected message"),
+                    ("ctrl c", "cancel the running turn"),
+                ],
+            ),
+            (
+                "Request card",
+                &[
+                    ("y", "allow once"),
+                    ("a", "always allow this tool"),
+                    ("n", "deny"),
+                    ("d", "defer"),
+                ],
+            ),
+            (
+                "Canvas",
+                &[
+                    ("h l", "pan (arrows too)"),
+                    ("+ - 0", "zoom in / out / reset"),
+                    ("o", "open / close attachments"),
+                    ("p", "park the window"),
+                    ("m", "minimap"),
+                    ("z", "focus stage"),
+                ],
+            ),
+            (
+                "Workspaces",
+                &[
+                    ("ctrl n", "add a workspace"),
+                    ("[ ]", "previous / next workspace"),
+                    ("?", "this sheet (any key closes)"),
+                ],
+            ),
+        ];
+        let mut panel = ui::palette_panel(460.).pb(u(12.));
+        for (label, keys) in rows {
+            panel = panel.child(ui::sheet_label(label));
+            for (k, what) in keys.iter() {
+                panel = panel.child(ui::help_row(k, what));
+            }
+        }
+        centred(panel, 90.)
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Toggle {
+    Minimap,
+    Focus,
+    Park,
+}
+
+use crate::scene::Win;
+
+/// Scrim plus `panel` centred horizontally, `top` design px from the top.
+fn centred(panel: gpui::Div, top: f32) -> AnyElement {
+    ui::scrim()
+        .flex()
+        .flex_col()
+        .items_center()
+        .pt(u(top))
+        .child(panel)
+        .into_any_element()
 }
 
 impl Focusable for Workbench {
@@ -266,6 +682,7 @@ impl Focusable for Workbench {
 
 impl Render for Workbench {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.refresh(cx);
         self.anchors.borrow_mut().clear();
         let (w, h) = size_f(window.viewport_size());
         let c = chrome::canvas_rect(w, h);
@@ -294,15 +711,16 @@ impl Render for Workbench {
             .ok();
         };
         let focus = self.scene.focus;
+        let offline = self.live_ref().is_some_and(|l| !l.model.connected);
         let mut frame = ui::frame(
             (c.x, c.y, c.w, c.h),
             chrome::notches(c, self.scene.minimap, focus),
         )
         .on_canvas(world)
-        .overlay(ui::rail(
-            false,
-            (self.scene.inbox > 0).then_some(self.scene.inbox),
-        ))
+        .overlay(
+            ui::rail(false, (self.scene.inbox > 0).then_some(self.scene.inbox))
+                .disconnected(offline),
+        )
         .overlay(chrome::crumb(&self.scene, c))
         .overlay(chrome::bottom_bar(
             chrome::zoom_label(&self.scene, self.camera),
@@ -318,16 +736,21 @@ impl Render for Workbench {
         if self.scene.sample_data {
             frame = frame.overlay(chrome::sample_tag());
         }
+        let (adding, help) = match self.live_ref() {
+            Some(l) => (l.model.mode == Mode::AddProject, l.model.help),
+            None => (false, false),
+        };
 
         div()
             .id("workbench")
             .key_context(CONTEXT)
             .track_focus(&self.focus)
             .size_full()
-            .on_action(cx.listener(|t, _: &SelectNext, _, cx| t.move_cursor(1, cx)))
-            .on_action(cx.listener(|t, _: &SelectPrev, _, cx| t.move_cursor(-1, cx)))
+            .relative()
+            .on_action(cx.listener(|t, _: &SelectNext, w, cx| t.move_cursor(1, w, cx)))
+            .on_action(cx.listener(|t, _: &SelectPrev, w, cx| t.move_cursor(-1, w, cx)))
             .on_action(cx.listener(|t, _: &FocusComposer, w, cx| t.focus_composer(w, cx)))
-            .on_action(cx.listener(|t, _: &FocusCanvas, w, _| w.focus(&t.focus)))
+            .on_action(cx.listener(|t, _: &FocusCanvas, w, cx| t.focus_canvas(w, cx)))
             .on_action(cx.listener(|t, _: &PanLeft, _, cx| t.pan_by(80., 0., cx)))
             .on_action(cx.listener(|t, _: &PanRight, _, cx| t.pan_by(-80., 0., cx)))
             .on_action(cx.listener(|t, _: &PanUp, _, cx| t.pan_by(0., 80., cx)))
@@ -335,11 +758,11 @@ impl Render for Workbench {
             .on_action(cx.listener(|t, _: &ZoomIn, w, cx| t.zoom_step(1.2, w, cx)))
             .on_action(cx.listener(|t, _: &ZoomOut, w, cx| t.zoom_step(1. / 1.2, w, cx)))
             .on_action(cx.listener(|t, _: &ZoomReset, w, cx| t.zoom_step(0., w, cx)))
-            .on_action(cx.listener(|t, _: &ToggleMinimap, _, cx| {
-                t.scene.minimap = !t.scene.minimap;
-                cx.notify();
-            }))
+            .on_action(cx.listener(|t, _: &ToggleMinimap, _, cx| t.toggle(Toggle::Minimap, cx)))
+            .on_action(cx.listener(|t, _: &ToggleFocus, _, cx| t.toggle(Toggle::Focus, cx)))
+            .on_action(cx.listener(|t, _: &Park, _, cx| t.toggle(Toggle::Park, cx)))
             .on_action(cx.listener(|t, _: &ToggleAttachment, _, cx| t.toggle_attachment(cx)))
+            .on_key_down(cx.listener(Self::on_key))
             .on_scroll_wheel(cx.listener(Self::on_wheel))
             .on_mouse_down(
                 MouseButton::Left,
@@ -357,6 +780,8 @@ impl Render for Workbench {
                 }
             }))
             .child(frame)
+            .children(adding.then(|| self.add_project_overlay()))
+            .children(help.then(Self::help_overlay))
     }
 }
 
@@ -513,5 +938,253 @@ mod tests {
         assert_eq!(text(cx), "draft for A");
         cx.simulate_keystrokes("j");
         assert_eq!(text(cx), "for B");
+    }
+
+    // ------------------------------------------------------------ live mode
+
+    use crate::client::Incoming;
+    use crate::state::Model;
+    use clerse_protocol::{
+        Call, Decision, Event, Node, NodeContent, NodeStatus, PermissionRequest, Project, Role,
+        ServerMsg,
+    };
+    use serde_json::json;
+
+    fn node(id: i64, parent: Option<i64>, role: Role) -> Node {
+        Node {
+            id,
+            project_id: 1,
+            parent_id: parent,
+            role,
+            status: NodeStatus::Done,
+            content: NodeContent::default(),
+            claude_session_id: None,
+            x: 0.0,
+            y: 0.0,
+            created_at: 0,
+        }
+    }
+
+    /// A connected model with project 1 open: user 1 → assistant 2.
+    fn live_model() -> Model {
+        let mut m = Model::new("/w");
+        m.on_connected();
+        let p = Project {
+            id: 1,
+            path: "/w".into(),
+            name: "w".into(),
+            created_at: 0,
+        };
+        m.on_response(&Call::ProjectList {}, Ok(json!([p])));
+        let nodes = vec![node(1, None, Role::User), node(2, Some(1), Role::Assistant)];
+        m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
+        m
+    }
+
+    fn open_live(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
+        cx.update(crate::views::bind_keys);
+        let (wb, cx) = cx.add_window_view(|w, cx| Workbench::with_model(live_model(), w, cx));
+        cx.run_until_parked();
+        (wb, cx)
+    }
+
+    fn request(id: &str, project: i64) -> Incoming {
+        Incoming::Msg(ServerMsg::Event(Event::ControlRequest(PermissionRequest {
+            request_id: id.into(),
+            project_id: project,
+            node_id: 2,
+            tool_name: "Bash".into(),
+            input: json!({"command": "ls"}),
+            description: None,
+            decision_reason: None,
+            deadline_ms: 0,
+        })))
+    }
+
+    fn incoming(wb: &Entity<Workbench>, cx: &mut VisualTestContext, msg: Incoming) {
+        wb.update_in(cx, |t, w, cx| t.with_live(w, cx, |l| l.on_incoming(msg)));
+        cx.run_until_parked();
+    }
+
+    fn sent(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Call> {
+        wb.update(cx, |t, _| std::mem::take(&mut t.live_mut().unwrap().outbox))
+    }
+
+    fn responses(calls: &[Call]) -> Vec<(String, Decision)> {
+        calls
+            .iter()
+            .filter_map(|c| match c {
+                Call::PermissionRespond {
+                    request_id,
+                    decision,
+                    ..
+                } => Some((request_id.clone(), *decision)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[gpui::test]
+    fn enter_focuses_the_composer_and_its_text_reaches_submit(cx: &mut TestAppContext) {
+        let (wb, cx) = open_live(cx);
+        sent(&wb, cx);
+        cx.simulate_keystrokes("enter");
+        let input = wb.read_with(cx, |t, _| t.input.clone());
+        assert!(cx.update(|w, cx| input.read(cx).focus.is_focused(w)));
+        assert_eq!(
+            wb.read_with(cx, |t, _| t.live_ref().unwrap().model.mode),
+            Mode::Insert
+        );
+        cx.simulate_input("hello");
+        cx.simulate_keystrokes("enter");
+        assert_eq!(
+            sent(&wb, cx),
+            vec![Call::TurnSend {
+                node_id: 2,
+                prompt: "hello".into()
+            }]
+        );
+        assert_eq!(input.read_with(cx, |i, _| i.content.to_string()), "");
+        // A refused prompt (busy) comes back into the input.
+        let call = Call::TurnSend {
+            node_id: 2,
+            prompt: "hello".into(),
+        };
+        wb.update_in(cx, |t, w, cx| {
+            t.with_live(w, cx, |l| {
+                l.model.on_response(
+                    &call,
+                    Err(clerse_protocol::RpcError {
+                        code: "busy".into(),
+                        message: "a turn is running".into(),
+                    }),
+                );
+            })
+        });
+        assert_eq!(input.read_with(cx, |i, _| i.content.to_string()), "hello");
+        // Esc: normal mode, the canvas has the keys again.
+        cx.simulate_keystrokes("escape");
+        assert_eq!(
+            wb.read_with(cx, |t, _| t.live_ref().unwrap().model.mode),
+            Mode::Normal
+        );
+        assert!(!cx.update(|w, cx| input.read(cx).focus.is_focused(w)));
+    }
+
+    #[gpui::test]
+    fn request_keys_are_ignored_while_typing(cx: &mut TestAppContext) {
+        let (wb, cx) = open_live(cx);
+        cx.simulate_keystrokes("enter");
+        incoming(&wb, cx, request("r1", 1));
+        std::thread::sleep(std::time::Duration::from_millis(
+            crate::state::MODAL_GRACE_MS + 50,
+        ));
+        cx.simulate_input("y");
+        let input = wb.read_with(cx, |t, _| t.input.clone());
+        assert_eq!(input.read_with(cx, |i, _| i.content.to_string()), "y");
+        assert!(
+            responses(&sent(&wb, cx)).is_empty(),
+            "y was text, not an answer"
+        );
+        // Leave the composer: now y answers the card on screen.
+        cx.simulate_keystrokes("escape y");
+        assert_eq!(
+            responses(&sent(&wb, cx)),
+            vec![("r1".to_string(), Decision::Allow)]
+        );
+        // The card leaves with permission_resolved.
+        incoming(
+            &wb,
+            cx,
+            Incoming::Msg(ServerMsg::Event(Event::PermissionResolved {
+                request_id: "r1".into(),
+                allowed: true,
+                reason: String::new(),
+            })),
+        );
+        wb.read_with(cx, |t, _| {
+            let l = t.live_ref().unwrap();
+            assert!(l.model.permissions.is_empty());
+            assert_eq!(l.model.mode, Mode::Normal);
+        });
+    }
+
+    #[gpui::test]
+    fn request_keys_wait_for_the_grace_period(cx: &mut TestAppContext) {
+        use std::time::{Duration, Instant};
+        let (wb, cx) = open_live(cx);
+        sent(&wb, cx);
+        // Freeze the guard's clock at 0 (elapsed() of a future instant saturates to 0).
+        let set_clock = |wb: &Entity<Workbench>, cx: &mut VisualTestContext, at: Instant| {
+            wb.update(cx, |t, _| t.live_mut().unwrap().started = at)
+        };
+        set_clock(&wb, cx, Instant::now() + Duration::from_secs(3600));
+        incoming(&wb, cx, request("r1", 1));
+        cx.simulate_keystrokes("y");
+        assert!(
+            responses(&sent(&wb, cx)).is_empty(),
+            "too soon after it appeared"
+        );
+        // Ten seconds later.
+        set_clock(&wb, cx, Instant::now() - Duration::from_secs(10));
+        cx.simulate_keystrokes("y");
+        assert_eq!(
+            responses(&sent(&wb, cx)),
+            vec![("r1".to_string(), Decision::Allow)]
+        );
+    }
+
+    #[gpui::test]
+    fn a_request_for_another_project_does_not_take_the_keys(cx: &mut TestAppContext) {
+        let (wb, cx) = open_live(cx);
+        sent(&wb, cx);
+        incoming(&wb, cx, request("r9", 7));
+        std::thread::sleep(std::time::Duration::from_millis(
+            crate::state::MODAL_GRACE_MS + 50,
+        ));
+        cx.simulate_keystrokes("y n a");
+        assert!(responses(&sent(&wb, cx)).is_empty());
+        wb.read_with(cx, |t, _| {
+            assert_eq!(t.live_ref().unwrap().model.mode, Mode::Normal);
+            assert_eq!(t.scene.inbox, 1, "it only counts in the inbox badge");
+        });
+    }
+
+    /// Feeds a recorded daemon session straight into the model (no socket).
+    fn play_tape(wb: &Entity<Workbench>, cx: &mut VisualTestContext, name: &str) {
+        let path = format!("{}/../../fixtures/tapes/{name}", env!("CARGO_MANIFEST_DIR"));
+        let mut calls = HashMap::new();
+        for line in std::fs::read_to_string(path).unwrap().lines() {
+            let v: serde_json::Value = serde_json::from_str(line).unwrap();
+            if v["dir"] == "c2d" {
+                let r: clerse_protocol::Request = serde_json::from_value(v["msg"].clone()).unwrap();
+                calls.insert(r.id, r.call);
+                continue;
+            }
+            let msg: ServerMsg = serde_json::from_value(v["msg"].clone()).unwrap();
+            wb.update_in(cx, |t, w, cx| {
+                t.with_live(w, cx, |l| match msg {
+                    ServerMsg::Event(e) => l.model.apply(e),
+                    ServerMsg::Response(r) => {
+                        let res = match r.outcome {
+                            clerse_protocol::Outcome::Result(v) => Ok(v),
+                            clerse_protocol::Outcome::Error(e) => Err(e),
+                        };
+                        l.model.on_response(&calls[&r.id], res);
+                    }
+                })
+            });
+            cx.run_until_parked();
+        }
+    }
+
+    #[gpui::test]
+    fn a_replayed_turn_keeps_the_full_composer_on_its_window(cx: &mut TestAppContext) {
+        cx.update(crate::views::bind_keys);
+        let (wb, cx) = cx.add_window_view(|w, cx| Workbench::with_model(Model::new("/w"), w, cx));
+        cx.run_until_parked();
+        play_tape(&wb, cx, "stream-allow.ndjson");
+        assert_eq!(wb.read_with(cx, |t, _| t.scene.selected), Some(1));
+        assert_eq!(full_windows(&wb, cx), vec![1]);
     }
 }

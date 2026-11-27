@@ -14,9 +14,14 @@ use gpui::{
     TextRun, UTF16Selection, Window, actions, div, fill, point, prelude::*, px, relative, size,
 };
 
-use clerse_theme::tokens::{TEXT, TEXT_HINT, color};
+use clerse_theme::tokens::{TEXT, TEXT_PLACEHOLDER, color};
 
 actions!(text_input, [Backspace, Left, Right, Home, End, Submit]);
+
+/// Enter was pressed in the input; carries the text (the input is already cleared).
+pub struct Submitted(pub String);
+
+impl gpui::EventEmitter<Submitted> for TextInput {}
 
 /// Key context of the input. App-level single-letter bindings must exclude it
 /// (`"Canvas && !TextInput"`), or they would eat typed letters before the IME path sees them.
@@ -76,11 +81,13 @@ impl TextInput {
         cx.notify();
     }
 
-    /// Enter. Fixture mode has no daemon, so the text is just cleared (P3 hands it to the model).
+    /// Enter: hand the text to whoever owns this input (the workbench sends it through
+    /// `Model::submit`) and clear; a refused prompt is put back with `set_text`.
     fn submit(&mut self, _: &Submit, _: &mut Window, cx: &mut Context<Self>) {
-        self.content = SharedString::default();
+        let text = std::mem::take(&mut self.content).to_string();
         self.cursor = 0;
         self.marked = None;
+        cx.emit(Submitted(text));
         cx.notify();
     }
 
@@ -151,7 +158,7 @@ impl EntityInputHandler for TextInput {
     ) {
         let r = r
             .map(|r| self.range8(&r))
-            .or(self.marked.take())
+            .or(self.marked.take().filter(|m| m.end <= self.content.len()))
             .unwrap_or(self.cursor..self.cursor);
         self.content = format!(
             "{}{text}{}",
@@ -170,9 +177,12 @@ impl EntityInputHandler for TextInput {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // With no range the preedit replaces the current marked text, so it starts where that
+        // starts (not at the cursor, which sits after it).
         let start = r
             .as_ref()
-            .map(|r| self.utf8(r.start))
+            .map(|r| self.range8(r).start)
+            .or(self.marked.as_ref().map(|m| m.start))
             .unwrap_or(self.cursor);
         self.replace_text_in_range(r, text, w, cx);
         self.marked = (!text.is_empty()).then(|| start..start + text.len());
@@ -245,7 +255,7 @@ impl Element for TextLine {
         let input = self.0.read(cx);
         let style = window.text_style();
         let (text, text_color) = if input.content.is_empty() {
-            (input.placeholder.clone(), color(TEXT_HINT))
+            (input.placeholder.clone(), color(TEXT_PLACEHOLDER))
         } else {
             // Typed text is primary; the slot's own colour is the placeholder hint.
             (input.content.clone(), color(TEXT))
@@ -325,5 +335,32 @@ impl Render for TextInput {
 impl Focusable for TextInput {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::TestAppContext;
+
+    #[gpui::test]
+    fn ime_preedit_updates_replace_the_marked_text(cx: &mut TestAppContext) {
+        let (input, cx) = cx.add_window_view(|_, cx| TextInput::new("", cx));
+        input.update_in(cx, |i, w, cx| {
+            i.replace_text_in_range(None, "a", w, cx);
+            // Composition: each update replaces the previous preedit (no range given).
+            i.replace_and_mark_text_in_range(None, "k", None, w, cx);
+            i.replace_and_mark_text_in_range(None, "ka", None, w, cx);
+            i.replace_and_mark_text_in_range(None, "か", None, w, cx);
+            i.replace_text_in_range(None, "か", w, cx);
+            assert_eq!(i.content.as_ref(), "aか");
+            assert_eq!(i.cursor, i.content.len());
+            // A reversed range from an IME does not panic.
+            assert_eq!(
+                i.text_for_range(std::ops::Range { start: 1, end: 0 }, &mut None, w, cx)
+                    .as_deref(),
+                Some("a")
+            );
+        });
     }
 }

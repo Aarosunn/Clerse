@@ -2,7 +2,9 @@
 //! `select`; no gpui), the daemon socket client (`client`) and the gpui `views`.
 
 pub mod client;
+pub mod derive;
 pub mod fixtures;
+pub mod layout;
 pub mod route;
 pub mod scene;
 pub mod select;

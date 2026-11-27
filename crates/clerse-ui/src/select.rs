@@ -23,14 +23,15 @@ fn branch_of(w: &Win) -> String {
     w.branch.clone().unwrap_or_else(|| w.title.clone())
 }
 
-/// Make `id` the selected window: it takes the full composer, the old one gets a compact reply
-/// box, and the crumb follows. Keeps `Scene::validate` true. Fixture-mode stand-in until P3
-/// re-derives the scene from the model.
-pub fn select_window(scene: &mut Scene, id: WinId) {
-    if scene.selected == Some(id) || !scene.windows.iter().any(|w| w.id == id) {
+/// Make `id` the selected window (fixture mode; live scenes come from `derive`): it takes the
+/// full composer and the old one gets a compact reply box. Each window keeps its own composer
+/// values in `saved` (mode, model, context), so nothing leaks from one thread to the next. Only
+/// thread windows can be selected. Keeps `Scene::validate` true.
+pub fn select_window(scene: &mut Scene, id: WinId, saved: &mut HashMap<WinId, Composer>) {
+    let is_thread = |w: &Win| !w.folded && matches!(w.body, Body::Thread { .. });
+    if scene.selected == Some(id) || !scene.windows.iter().any(|w| w.id == id && is_thread(w)) {
         return;
     }
-    let mut template = None;
     if let Some(old) = scene.selected
         && let Some(w) = scene.windows.iter_mut().find(|w| w.id == old)
     {
@@ -38,10 +39,8 @@ pub fn select_window(scene: &mut Scene, id: WinId) {
         if let Body::Thread { composer, .. } = &mut w.body
             && matches!(composer, Composer::Full { .. })
         {
-            template = Some(std::mem::replace(
-                composer,
-                Composer::Compact { placeholder },
-            ));
+            let full = std::mem::replace(composer, Composer::Compact { placeholder });
+            saved.insert(old, full);
         }
     }
     scene.selected = Some(id);
@@ -52,34 +51,15 @@ pub fn select_window(scene: &mut Scene, id: WinId) {
     let Body::Thread { composer, .. } = &mut w.body else {
         return;
     };
-    *composer = match template {
-        Some(Composer::Full {
-            placeholder,
-            mode,
-            continue_selected,
-            context_tokens,
-            context_fill,
-            model,
-            ..
-        }) => Composer::Full {
-            branch: branch.clone(),
-            placeholder,
-            mode,
-            continue_selected,
-            context_tokens,
-            context_fill,
-            model,
-        },
-        _ => Composer::Full {
-            branch: branch.clone(),
-            placeholder: "Reply, or press / for commands".into(),
-            mode: "normal".into(),
-            continue_selected: true,
-            context_tokens: String::new(),
-            context_fill: 0.,
-            model: String::new(),
-        },
-    };
+    *composer = saved.remove(&id).unwrap_or_else(|| Composer::Full {
+        branch: branch.clone(),
+        placeholder: "Reply, or press / for commands".into(),
+        mode: "normal".into(),
+        continue_selected: true,
+        context_tokens: String::new(),
+        context_fill: 0.,
+        model: String::new(),
+    });
     if scene.crumb.len() >= 3 {
         scene.crumb[1].text = title;
         scene.crumb[2].text = branch;
@@ -121,20 +101,22 @@ pub fn drawn_rects(scene: &Scene, hidden: &HashSet<WinId>) -> Vec<(WinId, Rect)>
         .collect()
 }
 
-/// What one window entity is told about the scene.
+/// What one window entity is told about the scene (borrowed: the entity clones only when the
+/// window changed).
 #[derive(Debug, Clone, PartialEq)]
-pub struct WinView {
-    /// The window, with each attachment marked open while its window is shown.
-    pub win: Win,
-    /// Items a line leaves from without a margin button: branch sources and tool lines that
+pub struct WinView<'a> {
+    pub win: &'a Win,
+    /// Items a line leaves from without a margin icon: branch sources and tool lines that
     /// produced an attachment (they get a probe).
     pub anchored: Vec<usize>,
     /// Other members of this window's stack, back to front (only their tabs show).
-    pub stack_back: Vec<Win>,
+    pub stack_back: Vec<&'a Win>,
+    /// Attachment targets currently hidden (their margin icons draw closed).
+    pub closed: Vec<WinId>,
 }
 
 /// Every window's view, in scene order.
-pub fn window_views(scene: &Scene, hidden: &HashSet<WinId>) -> Vec<WinView> {
+pub fn window_views<'a>(scene: &'a Scene, hidden: &HashSet<WinId>) -> Vec<WinView<'a>> {
     let mut anchored: HashMap<WinId, Vec<usize>> = HashMap::new();
     for l in &scene.links {
         if l.kind == LinkKind::Branch || l.from_attachment.is_none() {
@@ -151,28 +133,26 @@ pub fn window_views(scene: &Scene, hidden: &HashSet<WinId>) -> Vec<WinView> {
         .windows
         .iter()
         .map(|w| {
-            let mut win = w.clone();
-            if let Body::Thread { items, .. } = &mut win.body {
-                for it in items {
-                    if let Item::Assistant { attachments, .. } = it {
-                        for a in attachments {
-                            if let Some(t) = a.opens {
-                                a.active = !hidden.contains(&t);
-                            }
-                        }
-                    }
-                }
-            }
+            let closed = match &w.body {
+                Body::Thread { items, .. } => items
+                    .iter()
+                    .flat_map(|it| match it {
+                        Item::Assistant { attachments, .. } => attachments.as_slice(),
+                        _ => &[],
+                    })
+                    .filter_map(|a| a.opens.filter(|t| hidden.contains(t)))
+                    .collect(),
+                _ => vec![],
+            };
             let stack_back = match w.stack.and_then(|s| members.get(&s)) {
-                Some(m) if m.last().map(|f| f.id) == Some(w.id) => {
-                    m[..m.len() - 1].iter().map(|b| (*b).clone()).collect()
-                }
+                Some(m) if m.last().map(|f| f.id) == Some(w.id) => m[..m.len() - 1].to_vec(),
                 _ => vec![],
             };
             WinView {
-                win,
+                win: w,
                 anchored: anchored.remove(&w.id).unwrap_or_default(),
                 stack_back,
+                closed,
             }
         })
         .collect()
@@ -215,7 +195,8 @@ mod tests {
     #[test]
     fn select_window_moves_the_full_composer_and_keeps_the_scene_valid() {
         let mut s = fixtures::load("canvas-1").unwrap();
-        select_window(&mut s, 3);
+        let mut saved = HashMap::new();
+        select_window(&mut s, 3, &mut saved);
         assert_eq!(s.validate(), Ok(()));
         assert_eq!(s.selected, Some(3));
         let full: Vec<WinId> = s
@@ -245,6 +226,30 @@ mod tests {
             panic!("window 1 should be compact");
         };
         assert_eq!(placeholder, &format!("Reply on {}", branch_of(w1)));
+        // The new thread does not inherit window 1's model / context; going back restores them.
+        let full = |s: &Scene, id| match &s.windows.iter().find(|w| w.id == id).unwrap().body {
+            Body::Thread {
+                composer: c @ Composer::Full { .. },
+                ..
+            } => c.clone(),
+            _ => panic!("window {id} has no full composer"),
+        };
+        let Composer::Full { model, .. } = full(&s, 3) else {
+            unreachable!()
+        };
+        assert_eq!(model, "");
+        let before = full(&fixtures::load("canvas-1").unwrap(), 1);
+        select_window(&mut s, 1, &mut saved);
+        assert_eq!(full(&s, 1), before);
+        // Diff and folded windows cannot take the composer.
+        let diff = s
+            .windows
+            .iter()
+            .find(|w| matches!(w.body, Body::Diff { .. }))
+            .unwrap()
+            .id;
+        select_window(&mut s, diff, &mut saved);
+        assert_eq!(s.selected, Some(1));
     }
 
     #[test]
@@ -269,21 +274,7 @@ mod tests {
         let hidden: HashSet<WinId> = [7].into();
         let v = window_views(&s, &hidden);
         let main = v.iter().find(|w| w.win.id == 1).unwrap();
-        let Body::Thread { items, .. } = &main.win.body else {
-            panic!()
-        };
-        let opened: Vec<bool> = items
-            .iter()
-            .flat_map(|i| match i {
-                Item::Assistant { attachments, .. } => attachments
-                    .iter()
-                    .filter(|a| a.opens == Some(7))
-                    .map(|a| a.active)
-                    .collect(),
-                _ => vec![],
-            })
-            .collect();
-        assert_eq!(opened, vec![false]);
+        assert_eq!(main.closed, vec![7]);
         let mut branch_items: Vec<usize> = s
             .links
             .iter()

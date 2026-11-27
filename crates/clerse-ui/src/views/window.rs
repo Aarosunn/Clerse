@@ -59,7 +59,8 @@ fn probe(anchors: &Anchors, key: Anchor) -> impl IntoElement {
 pub struct SelectWindow(pub WinId);
 
 pub struct ThreadWindow {
-    pub win: Win,
+    /// Shared, replaced only when the scene's window actually changed (no clone per frame).
+    pub win: Rc<Win>,
     pub selected: bool,
     /// Message cursor (j/k), drawn as a light grey marker. Never orange (PLAN D5).
     pub cursor: Option<usize>,
@@ -68,24 +69,63 @@ pub struct ThreadWindow {
     /// Items a line leaves from without a margin icon (they get a probe).
     pub anchored: Vec<usize>,
     /// Other members of this window's stack, back to front (only their tabs show).
-    pub stack_back: Vec<Win>,
+    pub stack_back: Vec<Rc<Win>>,
+    /// Attachment targets currently hidden: their margin icons draw closed.
+    pub closed: Vec<WinId>,
+    /// Status line on the full composer's mode row (live mode): text, is-error.
+    pub status: Option<(String, bool)>,
     pub scroll: ScrollHandle,
     anchors: Anchors,
     /// Streaming windows stick to the bottom until the user scrolls them.
     pub follow_tail: bool,
-    laid_out: bool,
+    /// Zoom of the last layout; after a zoom every item is laid out once (spacer heights are
+    /// px from the previous layout).
+    laid_out_zoom: f32,
+    measure_all: bool,
 }
 
 impl EventEmitter<SelectWindow> for ThreadWindow {}
 
 impl ThreadWindow {
-    /// Take the workbench's view of this window.
-    pub fn apply(&mut self, v: WinView, selected: bool, cursor: Option<usize>) {
-        self.win = v.win;
-        self.anchored = v.anchored;
-        self.stack_back = v.stack_back;
-        self.selected = selected;
-        self.cursor = cursor;
+    /// Take the workbench's view of this window. Returns whether anything changed (the caller
+    /// notifies only then). Clones the window only when it differs from the current one.
+    pub fn apply(&mut self, v: WinView, selected: bool, cursor: Option<usize>) -> bool {
+        let mut changed = false;
+        if *self.win != *v.win {
+            // A turn that starts in an existing window follows its tail like a new one.
+            if streaming(&v.win.body) && !streaming(&self.win.body) {
+                self.follow_tail = true;
+            }
+            self.win = Rc::new(v.win.clone());
+            changed = true;
+        }
+        let same_stack = self.stack_back.len() == v.stack_back.len()
+            && self
+                .stack_back
+                .iter()
+                .zip(&v.stack_back)
+                .all(|(a, b)| **a == **b);
+        if !same_stack {
+            self.stack_back = v
+                .stack_back
+                .into_iter()
+                .map(|w| Rc::new(w.clone()))
+                .collect();
+            changed = true;
+        }
+        if self.anchored != v.anchored {
+            self.anchored = v.anchored;
+            changed = true;
+        }
+        if self.closed != v.closed {
+            self.closed = v.closed;
+            changed = true;
+        }
+        if (self.selected, self.cursor) != (selected, cursor) {
+            (self.selected, self.cursor) = (selected, cursor);
+            changed = true;
+        }
+        changed
     }
     /// Drawn below the LOD threshold (one painted element instead of items).
     pub fn lod(&self, canvas_zoom: f32) -> bool {
@@ -97,16 +137,19 @@ impl ThreadWindow {
     pub fn new(win: Win, anchors: Anchors) -> Self {
         let follow_tail = streaming(&win.body) || win.scroll_end;
         ThreadWindow {
-            win,
+            win: Rc::new(win),
             selected: false,
             cursor: None,
             input: None,
             anchored: vec![],
             stack_back: vec![],
+            closed: vec![],
+            status: None,
             scroll: ScrollHandle::new(),
             anchors,
             follow_tail,
-            laid_out: false,
+            laid_out_zoom: 0.,
+            measure_all: true,
         }
     }
 }
@@ -234,7 +277,7 @@ fn lod_body(rows: Vec<(usize, bool)>) -> impl IntoElement {
 impl ThreadWindow {
     /// One thread item, with its probe, cursor marker and margin buttons. `big`: main-thread
     /// type; `column`: the message column width when attachments hang in a margin beside it.
-    fn item(&self, i: usize, it: &Item, big: bool, column: Option<f32>) -> AnyElement {
+    fn item(&self, i: usize, it: &Item, big: bool, column: Option<f32>, last: bool) -> AnyElement {
         let id = self.win.id;
         let size = if big { TYPE_BODY } else { TYPE_SMALL_WINDOW };
         let mut attachments: &[crate::scene::Attachment] = &[];
@@ -278,7 +321,8 @@ impl ThreadWindow {
             }
         };
         let mut main = div().relative().child(content);
-        main = match column {
+        // A request card spans the window's content width, not the text column (canvas-3).
+        main = match column.filter(|_| !matches!(it, Item::Permission(_))) {
             Some(c) => main.w(u(c)).flex_none(),
             None => main.flex_1().min_w_0(),
         };
@@ -306,7 +350,13 @@ impl ThreadWindow {
                     .bg(color(TEXT_HINT)),
             );
         }
-        let row = div().relative().w_full().flex().items_start().child(main);
+        let row = div()
+            .relative()
+            .w_full()
+            .flex_none()
+            .flex()
+            .items_start()
+            .child(main);
         if attachments.is_empty() {
             return row.into_any_element();
         }
@@ -315,18 +365,28 @@ impl ThreadWindow {
         let icons = div().flex().flex_col().gap(u(ATTACH_GAP));
         let n = attachments.len() as f32;
         let (icons, row) = match column {
-            // The margin icons hang beside the message but still count for the scroll height
-            // (canvas-4: the last message's icons reach below its text).
+            // The margin icons overhang the following rows (canvas-5); only the last message's
+            // icons count for the scroll height (canvas-4: they reach below its text).
             Some(c) => (
                 icons.absolute().top_0().left(u(c + 11.)),
-                row.min_h(u(n * ATTACH_SIZE + (n - 1.) * ATTACH_GAP)),
+                if last {
+                    row.min_h(u(n * ATTACH_SIZE + (n - 1.) * ATTACH_GAP))
+                } else {
+                    row
+                },
             ),
             None => (icons.flex_none().ml(u(11.)), row),
         };
         let buttons = attachments.iter().enumerate().map(|(k, a)| {
             div()
                 .relative()
-                .child(ui::attach_button(attach_kind(a.kind), a.active))
+                .child(ui::attach_button(
+                    attach_kind(a.kind),
+                    match a.opens {
+                        Some(t) => !self.closed.contains(&t),
+                        None => a.active,
+                    },
+                ))
                 .child(probe(&self.anchors, Anchor::Icon(id, i, k)))
         });
         row.child(icons.children(buttons)).into_any_element()
@@ -343,7 +403,7 @@ impl ThreadWindow {
             .flex()
             .flex_col();
         let list = if big {
-            list.gap(u(17.)).pl(u(20.)).pr(u(18.)).pt(u(6.)).pb(u(4.))
+            list.gap(u(17.)).pl(u(20.)).pr(u(18.)).pt(u(17.)).pb(u(4.))
         } else {
             // Small windows keep a lane free on the right (canvas-1 text stops 44 px short).
             list.gap(u(12.)).pl(u(15.)).pr(u(44.)).pt(u(12.)).pb(u(12.))
@@ -362,10 +422,22 @@ impl ThreadWindow {
         let content: Vec<AnyElement> = if lod {
             vec![lod_body(bar_rows(items, if big { 60 } else { 90 })).into_any_element()]
         } else {
+            // Far-off items (more than a viewport away) are spacers of their last laid-out
+            // height, so a 500-message thread only builds what is near the view (A6).
+            let view = self.scroll.bounds();
+            let near = |i: usize| -> Option<Pixels> {
+                let b = self.scroll.bounds_for_item(i)?;
+                let margin = view.size.height;
+                let far = b.bottom() < view.top() - margin || b.top() > view.bottom() + margin;
+                (far && !self.measure_all && view.size.height > px(0.)).then_some(b.size.height)
+            };
             items
                 .iter()
                 .enumerate()
-                .map(|(i, it)| self.item(i, it, big, column))
+                .map(|(i, it)| match near(i) {
+                    Some(h) => div().flex_none().h(h).into_any_element(),
+                    None => self.item(i, it, big, column, i + 1 == items.len()),
+                })
                 .collect()
         };
         match composer {
@@ -380,7 +452,7 @@ impl ThreadWindow {
             } => {
                 let slot: AnyElement = match &self.input {
                     Some(i) => i.clone().into_any_element(),
-                    None => ui::text(TYPE_BODY, TEXT_HINT)
+                    None => ui::text(TYPE_BODY, TEXT_PLACEHOLDER)
                         .child(SharedString::from(placeholder.clone()))
                         .into_any_element(),
                 };
@@ -391,6 +463,7 @@ impl ThreadWindow {
                     context_filled: (context_fill.clamp(0., 1.) * 10.).round() as usize,
                     context_label: context_tokens.clone().into(),
                     model: model.clone().into(),
+                    status: self.status.clone().map(|(s, e)| (s.into(), e)),
                 };
                 div()
                     .size_full()
@@ -512,16 +585,14 @@ impl Render for ThreadWindow {
         let lod = self.lod(zoom);
         let id = self.win.id;
         let k = zoom * self.win.scale;
+        self.measure_all = self.laid_out_zoom != k;
+        self.laid_out_zoom = k;
 
-        // Follow the tail: the first frame has no layout yet, so ask for one more.
+        // Follow the tail: applied during this frame's layout, so no frame lags behind.
+        if self.follow_tail {
+            self.scroll.scroll_to_bottom();
+        }
         let max = self.scroll.max_offset().height;
-        if self.follow_tail && max > px(0.) {
-            self.scroll.set_offset(point(px(0.), -max));
-        }
-        if !self.laid_out {
-            self.laid_out = true;
-            cx.on_next_frame(window, |_, _, cx| cx.notify());
-        }
 
         let outer = div()
             .id(("win", id as usize))
@@ -570,7 +641,7 @@ impl Render for ThreadWindow {
                 title: w.title.clone().into(),
                 meta: w.meta.clone().map(Into::into),
             };
-            let mut tabs: Vec<StackTab> = self.stack_back.iter().map(tab).collect();
+            let mut tabs: Vec<StackTab> = self.stack_back.iter().map(|b| tab(b)).collect();
             tabs.push(tab(w));
             // The stack's front body is absolutely placed without a bottom, so give its content
             // the height left under the tabs.

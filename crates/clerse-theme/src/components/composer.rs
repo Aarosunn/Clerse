@@ -21,6 +21,8 @@ pub struct FullComposer {
     pub context_label: SharedString,
     /// Model picker label.
     pub model: SharedString,
+    /// Status line on the mode-tag row (live data: "streaming…", errors). `true` = error.
+    pub status: Option<(SharedString, bool)>,
 }
 
 /// Composer. `text_area` is a slot: pass the placeholder text in the gallery, a live text input
@@ -110,7 +112,7 @@ impl RenderOnce for Composer {
             .mr(u(-4.5))
             .min_w_0()
             .child(
-                mono(TYPE_KEYCAP + 0.5, TEXT_HINT)
+                mono(TYPE_KEYCAP + 0.5, TEXT_SECONDARY)
                     .flex_none()
                     .h(u(19.))
                     .px(u(7.))
@@ -150,7 +152,34 @@ impl RenderOnce for Composer {
             .w_full()
             .flex()
             .flex_col()
-            .child(div().flex().child(tab))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .child(tab)
+                    .children(st.status.map(|(s, err)| {
+                        // Right of the branch tab: the controls row has no room in a 510 px window.
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .pl(u(12.))
+                            .pr(u(4.))
+                            .flex()
+                            .justify_end()
+                            .items_center()
+                            .gap(u(6.))
+                            .children(
+                                err.then(|| text(TYPE_META, DANGER).flex_none().child("error")),
+                            )
+                            .child(
+                                text(TYPE_META, TEXT_HINT)
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .text_ellipsis()
+                                    .child(s),
+                            )
+                    })),
+            )
             .child(
                 div()
                     .flex()

@@ -1,9 +1,11 @@
 //! gpui views: draw a `Scene` with `clerse-theme` components and turn input into camera moves
-//! and selection changes (PLAN §1 layer 3). No protocol knowledge.
+//! and selection changes (PLAN §1 layer 3). Protocol knowledge stays in the model; `live` only
+//! moves its calls over the socket.
 
 pub mod canvas;
 pub mod chrome;
 pub mod input;
+pub mod live;
 pub mod window;
 pub mod workbench;
 
@@ -27,6 +29,8 @@ actions!(
         ZoomReset,
         ToggleMinimap,
         ToggleAttachment,
+        ToggleFocus,
+        Park,
     ]
 );
 
@@ -56,6 +60,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("0", ZoomReset, canvas),
         KeyBinding::new("m", ToggleMinimap, canvas),
         KeyBinding::new("o", ToggleAttachment, canvas),
+        KeyBinding::new("z", ToggleFocus, canvas),
+        KeyBinding::new("p", Park, canvas),
         KeyBinding::new("escape", FocusCanvas, Some(CONTEXT)),
         KeyBinding::new("enter", input::Submit, text),
         KeyBinding::new("backspace", input::Backspace, text),

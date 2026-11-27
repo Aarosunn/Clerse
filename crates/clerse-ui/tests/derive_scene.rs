@@ -1,0 +1,539 @@
+//! `derive` on small hand-built models: threads, links, cards, selection (PLAN §2).
+
+use clerse_protocol::{
+    Call, Event, Node, NodeContent, NodeId, NodeStatus, PermissionRequest, Project, Role, ToolCall,
+};
+use clerse_ui::derive::{Derived, UiState, attachment_win, derive, relative_time, spans};
+use clerse_ui::scene::*;
+use clerse_ui::state::Model;
+use serde_json::{Value, json};
+
+const NOW: i64 = 1_764_200_000_000; // 2025-11-26 23:33 UTC
+
+fn node(id: NodeId, parent: Option<NodeId>, role: Role, text: &str) -> Node {
+    Node {
+        id,
+        project_id: 1,
+        parent_id: parent,
+        role,
+        status: NodeStatus::Done,
+        content: NodeContent {
+            text: text.into(),
+            ..Default::default()
+        },
+        claude_session_id: None,
+        x: 0.,
+        y: 0.,
+        created_at: NOW - 4 * 60_000,
+    }
+}
+
+fn u(id: NodeId, parent: Option<NodeId>) -> Node {
+    node(id, parent, Role::User, &format!("prompt {id}"))
+}
+
+fn a(id: NodeId, parent: NodeId) -> Node {
+    node(id, Some(parent), Role::Assistant, &format!("reply {id}"))
+}
+
+fn model(nodes: Vec<Node>) -> Model {
+    let mut m = Model::new("/tmp");
+    m.on_connected();
+    let p = |id, name: &str| Project {
+        id,
+        path: format!("/tmp/{name}"),
+        name: name.into(),
+        created_at: 0,
+    };
+    m.on_response(
+        &Call::ProjectList {},
+        Ok(json!([p(1, "clerse"), p(2, "other")])),
+    );
+    m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
+    m
+}
+
+fn run(m: &Model, ui: &UiState) -> Derived {
+    let d = derive(m, ui, NOW);
+    d.scene.validate().unwrap();
+    d
+}
+
+fn win(d: &Derived, id: WinId) -> &Win {
+    d.scene.windows.iter().find(|w| w.id == id).unwrap()
+}
+
+fn items(d: &Derived, id: WinId) -> &[Item] {
+    match &win(d, id).body {
+        Body::Thread { items, .. } => items,
+        b => panic!("not a thread: {b:?}"),
+    }
+}
+
+fn threads(d: &Derived) -> Vec<WinId> {
+    d.scene
+        .windows
+        .iter()
+        .filter(|w| w.kind == WinKind::Thread)
+        .map(|w| w.id)
+        .collect()
+}
+
+fn chain() -> Vec<Node> {
+    vec![u(1, None), a(2, 1), u(3, Some(2)), a(4, 3)]
+}
+
+#[test]
+fn single_chain_is_one_window() {
+    let m = model(chain());
+    let d = run(&m, &UiState::default());
+    assert_eq!(threads(&d), [1]);
+    assert_eq!(items(&d, 1).len(), 4);
+    assert_eq!(win(&d, 1).title, "prompt 1");
+    assert_eq!(win(&d, 1).branch.as_deref(), Some("main"));
+    assert_eq!(win(&d, 1).meta.as_deref(), Some("4 min ago"));
+    assert_eq!(d.node_of_item[&(1, 2)], 3);
+    let labels: Vec<_> = d.scene.sections.iter().map(|s| s.label.as_str()).collect();
+    assert_eq!(labels, ["Main thread"]);
+    assert!(d.scene.links.is_empty());
+}
+
+#[test]
+fn fork_in_the_middle_is_a_second_window_with_a_branch_link() {
+    // 1 → 2 → 3 → 4, and 5 → 6 forked from reply 2.
+    let mut nodes = chain();
+    nodes.extend([u(5, Some(2)), a(6, 5)]);
+    let m = model(nodes);
+    let d = run(&m, &UiState::default());
+    assert_eq!(threads(&d), [1, 5]);
+    assert_eq!(items(&d, 5).len(), 2);
+    assert_eq!(win(&d, 5).branch.as_deref(), Some("prompt-5"));
+    let l = &d.scene.links[0];
+    assert_eq!(
+        (l.kind, l.from_win, l.from_item, l.to_win),
+        (LinkKind::Branch, 1, 1, 5)
+    );
+    assert_eq!(d.node_of_item[&(1, 1)], 2);
+}
+
+#[test]
+fn fork_at_a_leaf_then_continue_on_the_parent() {
+    // `f` on leaf 4 made draft 5; then Continue on 4 added user 6.
+    let mut nodes = chain();
+    let mut draft = node(5, Some(4), Role::User, "");
+    draft.status = NodeStatus::Draft;
+    nodes.push(draft);
+    let mut m = model(nodes);
+    let ui = UiState {
+        fork_heads: [5].into(),
+        ..Default::default()
+    };
+    let d = run(&m, &ui);
+    assert_eq!(threads(&d), [1, 5]);
+    assert!(items(&d, 5).is_empty());
+    assert_eq!(win(&d, 5).title, "New thread");
+
+    m.apply(Event::NodeCreated {
+        node: u(6, Some(4)),
+    });
+    let d = run(&m, &ui);
+    assert_eq!(threads(&d), [1, 5]);
+    assert_eq!(d.win_of_node[&6], 1);
+    assert_eq!(d.win_of_node[&5], 5);
+    assert_eq!(items(&d, 1).len(), 5);
+    let l = &d.scene.links[0];
+    assert_eq!((l.from_win, l.from_item, l.to_win), (1, 3, 5));
+}
+
+#[test]
+fn second_root_is_another_thread() {
+    let mut nodes = chain();
+    nodes.extend([u(7, None), a(8, 7)]);
+    let d = run(&model(nodes), &UiState::default());
+    assert_eq!(threads(&d), [1, 7]);
+    assert_eq!(win(&d, 7).section, Some(clerse_ui::layout::BRANCHES));
+    assert!(d.scene.links.is_empty());
+}
+
+fn tool(name: &str, input: Value, result: Option<&str>, is_error: bool) -> ToolCall {
+    ToolCall {
+        id: format!("t-{name}"),
+        name: name.into(),
+        input,
+        result: result.map(str::to_string),
+        is_error,
+    }
+}
+
+#[test]
+fn tools_become_tool_lines_and_attachments_and_open_as_windows() {
+    let mut nodes = chain();
+    nodes[3].content.tools = vec![
+        tool(
+            "Edit",
+            json!({"file_path": "src/a.rs", "old_string": "x\ny", "new_string": "x\nz\nw"}),
+            Some("ok"),
+            false,
+        ),
+        tool("Grep", json!({"pattern": "foo"}), None, false),
+        tool("Bash", json!({"command": "cargo test"}), Some("boom"), true),
+    ];
+    let m = model(nodes);
+    let d = run(&m, &UiState::default());
+    let it = items(&d, 1);
+    assert_eq!(it.len(), 4 + 3);
+    let Item::Assistant { attachments, .. } = &it[3] else {
+        panic!()
+    };
+    let kinds: Vec<_> = attachments.iter().map(|a| a.kind).collect();
+    assert_eq!(kinds, [WinKind::Diff, WinKind::Terminal]);
+    assert_eq!(
+        it[4],
+        Item::ToolLine {
+            verb: "Edit".into(),
+            target: "src/a.rs".into(),
+            stat: Some("+3 \u{2212}2".into())
+        }
+    );
+    assert!(matches!(&it[5], Item::ToolLine { target, stat: None, .. } if target == "foo"));
+    assert!(matches!(&it[6], Item::ToolLine { stat: Some(s), .. } if s == "failed"));
+
+    // Open the Bash terminal (tool 2 = second attachment).
+    let ui = UiState {
+        open_attachments: [(4, 2)].into(),
+        ..Default::default()
+    };
+    let d = run(&m, &ui);
+    let id = attachment_win(4, 2);
+    let w = win(&d, id);
+    assert_eq!(
+        (w.kind, w.title.as_str()),
+        (WinKind::Terminal, "cargo test")
+    );
+    assert_eq!(
+        w.body,
+        Body::Terminal {
+            lines: vec!["$ cargo test".into(), "boom".into()],
+            footer: Some("failed".into())
+        }
+    );
+    let Item::Assistant { attachments, .. } = &items(&d, 1)[3] else {
+        panic!()
+    };
+    assert_eq!(
+        (attachments[1].opens, attachments[1].active),
+        (Some(id), true)
+    );
+    assert_eq!(attachments[0].opens, None);
+    let l = &d.scene.links[0];
+    assert_eq!(
+        (l.kind, l.from_win, l.from_item, l.from_attachment, l.to_win),
+        (LinkKind::Attachment, 1, 3, Some(1), id)
+    );
+
+    // The diff numbers from 1.
+    let ui = UiState {
+        open_attachments: [(4, 0)].into(),
+        ..Default::default()
+    };
+    let d = run(&m, &ui);
+    let Body::Diff { before, after } = &win(&d, attachment_win(4, 0)).body else {
+        panic!()
+    };
+    assert_eq!(before.len(), 2);
+    assert_eq!((after[2].number, after[2].kind), (3, DiffKind::Added));
+    assert_eq!(before[1].kind, DiffKind::Removed);
+}
+
+fn request(id: &str, project: i64, node: NodeId, tool: &str, input: Value) -> PermissionRequest {
+    PermissionRequest {
+        request_id: id.into(),
+        project_id: project,
+        node_id: node,
+        tool_name: tool.into(),
+        input,
+        description: None,
+        decision_reason: None,
+        deadline_ms: NOW + 41_000,
+    }
+}
+
+#[test]
+fn pending_request_is_a_card_in_its_thread() {
+    let mut nodes = chain();
+    nodes.extend([u(5, Some(2)), a(6, 5)]);
+    let mut m = model(nodes);
+    m.apply(Event::ControlRequest(request(
+        "r1",
+        1,
+        6,
+        "Bash",
+        json!({"command": "cargo clippy"}),
+    )));
+    let d = run(&m, &UiState::default());
+    let it = items(&d, 5);
+    let Item::Permission(card) = it.last().unwrap() else {
+        panic!()
+    };
+    assert_eq!(card.title, "Allow Claude to run this command?");
+    assert_eq!(card.command, "cargo clippy");
+    assert_eq!(card.seconds_left, 41);
+    let opts: Vec<_> = card
+        .options
+        .iter()
+        .map(|o| (o.key.as_str(), o.label.as_str()))
+        .collect();
+    assert_eq!(
+        opts,
+        [
+            ("y", "Allow once"),
+            ("a", "Always allow Bash"),
+            ("n", "Deny")
+        ]
+    );
+    assert_eq!(d.request_of_item[&(5, it.len() - 1)], "r1");
+    assert_eq!(win(&d, 5).dot, Dot::Waiting);
+    assert_eq!(win(&d, 1).dot, Dot::Idle);
+    assert_eq!(d.scene.inbox, 1);
+}
+
+#[test]
+fn request_of_another_project_only_counts_in_the_inbox() {
+    let mut m = model(chain());
+    // Node 4 exists here, but the request is project 2's.
+    m.apply(Event::ControlRequest(request(
+        "r2",
+        2,
+        4,
+        "Bash",
+        json!({}),
+    )));
+    let d = run(&m, &UiState::default());
+    assert!(
+        !items(&d, 1)
+            .iter()
+            .any(|i| matches!(i, Item::Permission(_)))
+    );
+    assert!(d.request_of_item.is_empty());
+    assert_eq!(d.scene.inbox, 1);
+}
+
+#[test]
+fn ask_user_question_lists_its_options_with_the_cursor() {
+    let mut m = model(chain());
+    m.apply(Event::ControlRequest(request(
+        "q1",
+        1,
+        4,
+        "AskUserQuestion",
+        json!({"questions": [{"question": "Which?", "header": "Pick",
+            "options": [{"label": "A", "description": ""}, {"label": "B", "description": ""}]}]}),
+    )));
+    m.key("j"); // the model is in request mode: j moves the option cursor
+    let d = run(&m, &UiState::default());
+    let Some(Item::Permission(card)) = items(&d, 1).last() else {
+        panic!()
+    };
+    assert_eq!(card.title, "Which?");
+    let opts: Vec<_> = card
+        .options
+        .iter()
+        .map(|o| (o.key.as_str(), o.label.as_str(), o.primary))
+        .collect();
+    assert_eq!(
+        opts,
+        [("1", "A", false), ("2", "B", true), ("n", "Decline", false)]
+    );
+}
+
+#[test]
+fn streaming_marks_the_last_reply_and_writes_writing() {
+    let mut m = model(chain());
+    m.apply(Event::AssistantDelta {
+        node_id: 4,
+        text: " more".into(),
+    });
+    let d = run(&m, &UiState::default());
+    assert!(matches!(
+        items(&d, 1)[3],
+        Item::Assistant {
+            streaming: true,
+            ..
+        }
+    ));
+    assert!(matches!(
+        items(&d, 1)[1],
+        Item::Assistant {
+            streaming: false,
+            ..
+        }
+    ));
+    assert_eq!(win(&d, 1).meta.as_deref(), Some("writing"));
+    assert_eq!(win(&d, 1).dot, Dot::Running);
+}
+
+#[test]
+fn selection_gives_exactly_one_full_composer_and_the_cursor() {
+    let mut nodes = chain();
+    nodes.extend([u(5, Some(2)), a(6, 5)]);
+    let mut m = model(nodes);
+    m.selected = Some(5);
+    let ui = UiState {
+        context_tokens: [(5, 11_800)].into(),
+        ..Default::default()
+    };
+    let d = run(&m, &ui);
+    assert_eq!(d.scene.selected, Some(5));
+    assert_eq!(d.cursor, Some((5, 0)));
+    let Body::Thread { composer, .. } = &win(&d, 5).body else {
+        panic!()
+    };
+    let Composer::Full {
+        branch,
+        mode,
+        context_tokens,
+        context_fill,
+        model,
+        ..
+    } = composer
+    else {
+        panic!("{composer:?}")
+    };
+    assert_eq!(
+        (
+            branch.as_str(),
+            mode.as_str(),
+            context_tokens.as_str(),
+            model.as_str()
+        ),
+        ("prompt-5", "normal", "11.8k", "default")
+    );
+    assert!((context_fill - 0.059).abs() < 1e-3);
+    let Body::Thread { composer, .. } = &win(&d, 1).body else {
+        panic!()
+    };
+    assert_eq!(
+        composer,
+        &Composer::Compact {
+            placeholder: "Reply on main".into()
+        }
+    );
+    let crumb: Vec<_> = d.scene.crumb.iter().map(|c| c.text.as_str()).collect();
+    assert_eq!(crumb, ["clerse", "prompt 5", "prompt-5"]);
+}
+
+#[test]
+fn no_project_and_empty_project() {
+    let m = Model::new("/tmp");
+    let d = run(&m, &UiState::default());
+    assert!(d.scene.windows.is_empty());
+    assert_eq!(d.scene.crumb[0].text, "clerse");
+
+    let d = run(&model(vec![]), &UiState::default());
+    assert_eq!(threads(&d), [clerse_ui::derive::EMPTY_WIN]);
+    assert_eq!(d.scene.selected, Some(clerse_ui::derive::EMPTY_WIN));
+}
+
+#[test]
+fn parked_threads_fold_and_drop_their_lines() {
+    let mut nodes = chain();
+    nodes.extend([u(5, Some(2)), a(6, 5)]);
+    let ui = UiState {
+        parked: [5].into(),
+        ..Default::default()
+    };
+    let d = run(&model(nodes), &ui);
+    let w = win(&d, 5);
+    assert!(w.folded && w.body == Body::Empty);
+    assert!(d.scene.links.is_empty());
+    assert!(!d.node_of_item.keys().any(|k| k.0 == 5));
+}
+
+#[test]
+fn error_node_shows_failed_line() {
+    let mut nodes = chain();
+    nodes[3].status = NodeStatus::Error;
+    nodes[3].content.error = Some("cancelled".into());
+    let d = run(&model(nodes), &UiState::default());
+    assert!(
+        matches!(items(&d, 1).last(), Some(Item::Assistant { spans, .. })
+        if spans[0].text == "failed: cancelled")
+    );
+}
+
+#[test]
+fn relative_time_words() {
+    let t = |ago_ms: i64| relative_time(NOW - ago_ms, NOW);
+    assert_eq!(t(10_000), "just now");
+    assert_eq!(t(4 * 60_000), "4 min ago");
+    assert_eq!(t(65 * 60_000), "1 h ago");
+    assert_eq!(t(30 * 3_600_000), "yesterday");
+    assert_eq!(t(3 * 86_400_000), "Nov 23");
+    assert_eq!(relative_time(0, NOW), "Jan 1");
+}
+
+#[test]
+fn inline_code_spans() {
+    let s = spans("use `a` and `b`.");
+    let got: Vec<_> = s.iter().map(|s| (s.text.as_str(), s.code)).collect();
+    assert_eq!(
+        got,
+        [
+            ("use ", false),
+            ("a", true),
+            (" and ", false),
+            ("b", true),
+            (".", false)
+        ]
+    );
+    assert_eq!(spans("odd ` tick").len(), 1);
+    assert!(spans("").is_empty());
+}
+
+#[test]
+fn window_ids_are_stable_across_a_delta() {
+    let mut nodes = chain();
+    nodes.extend([u(5, Some(2)), a(6, 5)]);
+    let mut m = model(nodes);
+    let before = threads(&run(&m, &UiState::default()));
+    m.apply(Event::NodeCreated {
+        node: u(7, Some(6)),
+    });
+    m.apply(Event::NodeCreated { node: a(8, 7) });
+    let d = run(&m, &UiState::default());
+    assert_eq!(threads(&d), before);
+    assert_eq!(d.win_of_node[&8], 5);
+}
+
+#[test]
+fn two_hundred_nodes_twenty_forks_derive_fast() {
+    // A 180-node main chain with 20 one-prompt forks off its replies.
+    let mut nodes = vec![u(1, None)];
+    for id in 2..=180 {
+        nodes.push(if id % 2 == 0 {
+            a(id, id - 1)
+        } else {
+            u(id, Some(id - 1))
+        });
+    }
+    for f in 0..20 {
+        nodes.push(u(181 + f, Some(2 + f * 8)));
+    }
+    let m = model(nodes);
+    let ui = UiState::default();
+    let start = std::time::Instant::now();
+    let d = derive(&m, &ui, NOW);
+    let took = start.elapsed();
+    d.scene.validate().unwrap();
+    assert_eq!(threads(&d).len(), 21);
+    assert!(took.as_millis() < 50, "{took:?}");
+    // Router precondition: main-thread lines reach the branch column in the same top-to-bottom
+    // order they leave the main window.
+    let targets: Vec<f32> = d
+        .scene
+        .links
+        .iter()
+        .map(|l| win(&d, l.to_win).rect.y)
+        .collect();
+    assert!(targets.windows(2).all(|p| p[0] < p[1]), "{targets:?}");
+}

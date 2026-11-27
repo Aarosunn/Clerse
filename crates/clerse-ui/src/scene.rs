@@ -2,7 +2,8 @@
 
 use std::collections::HashSet;
 
-pub type WinId = u32;
+/// Thread windows: the head `NodeId`; attachment windows: see `derive::attachment_win`.
+pub type WinId = u64;
 pub type SectionId = u32;
 /// Windows sharing a stack id are drawn as one stack of offset tabs.
 pub type StackId = u32;

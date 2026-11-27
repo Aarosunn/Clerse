@@ -1,8 +1,7 @@
 //! UI code takes every colour from `clerse_theme::tokens`; a literal here is a design-system leak.
 //!
-//! Scanned: every `.rs` file in `src/` except `main.rs` (the OLD v0 view still in there is being
-//! replaced and is full of colour literals; drop this exclusion when it goes) and, in `state.rs`,
-//! everything from `#[cfg(test)]` on. Banned: `rgb(0x`, `rgba(0x`, `hsla(` and `#RRGGBB` strings.
+//! Scanned: every `.rs` file under `src/` (views included) except, in `state.rs`, everything
+//! from `#[cfg(test)]` on. Banned: `rgb(0x`, `rgba(0x`, `hsla(` and `#RRGGBB` strings.
 
 use std::fs;
 use std::path::Path;
@@ -30,13 +29,24 @@ fn offences(text: &str) -> Vec<(usize, String)> {
 }
 
 #[test]
-fn no_colour_literals_outside_old_view_and_state_tests() {
+fn no_colour_literals_outside_state_tests() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut bad = vec![];
-    for entry in fs::read_dir(&src).unwrap() {
-        let path = entry.unwrap().path();
+    let mut dirs = vec![src];
+    let mut files = vec![];
+    while let Some(d) = dirs.pop() {
+        for entry in fs::read_dir(&d).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else {
+                files.push(path);
+            }
+        }
+    }
+    for path in files {
         let name = path.file_name().unwrap().to_string_lossy().to_string();
-        if !name.ends_with(".rs") || name == "main.rs" {
+        if !name.ends_with(".rs") {
             continue;
         }
         let mut text = fs::read_to_string(&path).unwrap();

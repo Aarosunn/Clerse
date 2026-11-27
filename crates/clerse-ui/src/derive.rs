@@ -1,0 +1,774 @@
+//! The live `Model` as a `Scene` (PLAN §2 is the spec). Pure: no gpui.
+//!
+//! A thread is a chain of nodes from a head to a leaf. Heads: every root, every fork head (made
+//! with `f`), and any child that is neither a fork head nor its parent's lowest-id non-fork child.
+//! A chain continues through the lowest-id child that is not a fork head. One window per thread,
+//! keyed by its head id, so window ids survive re-derivation.
+
+use std::collections::{BTreeSet, HashMap};
+
+use clerse_protocol::{Node, NodeId, NodeStatus, PermissionRequest, Role, ToolCall};
+use serde_json::Value;
+
+use crate::layout::{self, Counts};
+use crate::scene::*;
+use crate::state::{Mode, Model, is_question, questions};
+
+/// UI-only state that shapes the scene but is not in the daemon.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct UiState {
+    /// Nodes that start a new thread window (made with `f`).
+    pub fork_heads: BTreeSet<NodeId>,
+    /// Thread heads folded to their tab.
+    pub parked: BTreeSet<NodeId>,
+    /// (assistant node, index into `content.tools`) shown as windows.
+    pub open_attachments: BTreeSet<(NodeId, usize)>,
+    pub minimap: bool,
+    pub focus: bool,
+    pub zoom_percent: u32,
+    /// Last known usage per thread head, from live `result` events.
+    pub context_tokens: HashMap<NodeId, u64>,
+}
+
+/// A scene plus the maps the views need to turn input back into model terms.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Derived {
+    pub scene: Scene,
+    /// Which node each thread item shows.
+    pub node_of_item: HashMap<(WinId, usize), NodeId>,
+    pub win_of_node: HashMap<NodeId, WinId>,
+    /// Where `Model.selected` is.
+    pub cursor: Option<(WinId, usize)>,
+    /// Permission card item → request_id.
+    pub request_of_item: HashMap<(WinId, usize), String>,
+}
+
+/// Window of an empty project: a "New thread" whose composer sends the first prompt (the model
+/// makes the root then). No node has id 0.
+pub const EMPTY_WIN: WinId = 0;
+
+/// Window id of an open attachment: tagged so it never equals a node id. Stable per tool call.
+pub fn attachment_win(node: NodeId, tool: usize) -> WinId {
+    (1 << 62) | ((node as u64) << 16) | tool as u64
+}
+
+/// Context meter scale.
+const CONTEXT_MAX: f64 = 200_000.;
+
+pub fn derive(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
+    let mut d = Derived {
+        scene: Scene {
+            crumb: vec![crumb("clerse", false, true)],
+            sections: vec![],
+            windows: vec![],
+            links: vec![],
+            selected: None,
+            zoom_percent: ui.zoom_percent,
+            inbox: model.permissions.len() as u32,
+            minimap: ui.minimap,
+            sample_data: false,
+            focus: false,
+        },
+        node_of_item: HashMap::new(),
+        win_of_node: HashMap::new(),
+        cursor: None,
+        request_of_item: HashMap::new(),
+    };
+    let Some(project) = model.current_project() else {
+        return d;
+    };
+    d.scene.crumb = vec![crumb(&project.name, false, false)];
+
+    let threads = threads(&model.nodes, &ui.fork_heads);
+    let index: HashMap<NodeId, usize> = model
+        .nodes
+        .iter()
+        .enumerate()
+        .map(|(i, n)| (n.id, i))
+        .collect();
+    for t in &threads {
+        for &i in &t.nodes {
+            d.win_of_node.insert(model.nodes[i].id, t.head as WinId);
+        }
+    }
+
+    // Which windows go where. Main = the first root's chain.
+    let main_head = model.nodes.first().map(|n| n.id);
+    let (mut parked, mut main, mut branches) = (vec![], None, vec![]);
+    for (ti, t) in threads.iter().enumerate() {
+        if ui.parked.contains(&t.head) {
+            parked.push(ti);
+        } else if Some(t.head) == main_head {
+            main = Some(ti);
+        } else {
+            branches.push(ti);
+        }
+    }
+    // Open attachments, in tree order of their message.
+    let mut changes: Vec<(NodeId, usize)> = ui
+        .open_attachments
+        .iter()
+        .copied()
+        .filter(|(n, t)| {
+            index.get(n).is_some_and(|&i| {
+                model.nodes[i]
+                    .content
+                    .tools
+                    .get(*t)
+                    .is_some_and(|tc| attach_kind(&tc.name).is_some())
+            }) && d
+                .win_of_node
+                .get(n)
+                .is_some_and(|w| !ui.parked.contains(&(*w as NodeId)))
+        })
+        .collect();
+    changes.sort_by_key(|&(n, t)| (index[&n], t));
+
+    let empty = threads.is_empty();
+    let l = layout::workbench(Counts {
+        parked: parked.len(),
+        main: main.is_some() || empty,
+        branches: branches.len(),
+        changes: changes.len(),
+    });
+    d.scene.sections = l.sections;
+
+    let selected_win = model
+        .selected
+        .and_then(|s| d.win_of_node.get(&s).copied())
+        .filter(|w| !ui.parked.contains(&(*w as NodeId)))
+        .or(empty.then_some(EMPTY_WIN));
+    d.scene.selected = selected_win;
+    let ctx = Ctx {
+        model,
+        ui,
+        now_ms,
+        selected_win,
+    };
+
+    if empty {
+        let w = thread_win(&ctx, &mut d, None, &[], l.main.unwrap_or(ZERO));
+        d.scene.windows.push(w);
+    }
+    for (ti, rect) in parked.iter().zip(&l.parked) {
+        let t = &threads[*ti];
+        let mut w = thread_win(&ctx, &mut d, Some(t.head), &t.nodes, *rect);
+        w.folded = true;
+        w.body = Body::Empty;
+        w.section = Some(layout::PARKED);
+        d.scene.windows.push(w);
+    }
+    // Parked windows show no items.
+    d.node_of_item
+        .retain(|(w, _), _| !ui.parked.contains(&(*w as NodeId)));
+    d.request_of_item
+        .retain(|(w, _), _| !ui.parked.contains(&(*w as NodeId)));
+    if let (Some(ti), Some(rect)) = (main, l.main) {
+        let t = &threads[ti];
+        let w = thread_win(&ctx, &mut d, Some(t.head), &t.nodes, rect);
+        d.scene.windows.push(w);
+    }
+    for (ti, rect) in branches.iter().zip(&l.branches) {
+        let t = &threads[*ti];
+        let mut w = thread_win(&ctx, &mut d, Some(t.head), &t.nodes, *rect);
+        w.section = Some(layout::BRANCHES);
+        d.scene.windows.push(w);
+    }
+
+    // Attachment windows and their lines; mark the margin icons open.
+    for (&(node, tool), rect) in changes.iter().zip(&l.changes) {
+        let n = &model.nodes[index[&node]];
+        let tc = &n.content.tools[tool];
+        let id = attachment_win(node, tool);
+        let from_win = d.win_of_node[&node];
+        let from_item = d
+            .node_of_item
+            .iter()
+            .filter(|(k, v)| **v == node && k.0 == from_win)
+            .map(|(k, _)| k.1)
+            .min();
+        let slot = n.content.tools[..tool]
+            .iter()
+            .filter(|t| attach_kind(&t.name).is_some())
+            .count();
+        if let Some(from_item) = from_item
+            && let Some(src) = d.scene.windows.iter_mut().find(|w| w.id == from_win)
+            && let Body::Thread { items, .. } = &mut src.body
+            && let Some(Item::Assistant { attachments, .. }) = items.get_mut(from_item)
+            && let Some(a) = attachments.get_mut(slot)
+        {
+            a.opens = Some(id);
+            a.active = true;
+            d.scene.links.push(Link {
+                kind: LinkKind::Attachment,
+                from_win,
+                from_item,
+                from_attachment: Some(slot),
+                to_win: id,
+            });
+        }
+        d.scene.windows.push(attachment_window(id, tc, *rect));
+    }
+
+    // Branch lines: from the item showing a thread's parent to the thread's window.
+    for t in &threads {
+        let parent = model.nodes[t.nodes[0]].parent_id;
+        let Some(parent) = parent.filter(|p| index.contains_key(p)) else {
+            continue;
+        };
+        let from_win = d.win_of_node[&parent];
+        if ui.parked.contains(&t.head) || ui.parked.contains(&(from_win as NodeId)) {
+            continue;
+        }
+        let from_item = d
+            .node_of_item
+            .iter()
+            .filter(|(k, v)| **v == parent && k.0 == from_win)
+            .map(|(k, _)| k.1)
+            .min();
+        if let Some(from_item) = from_item {
+            d.scene.links.push(Link {
+                kind: LinkKind::Branch,
+                from_win,
+                from_item,
+                from_attachment: None,
+                to_win: t.head as WinId,
+            });
+        }
+    }
+    // Stable line order for the router: source window order, then item.
+    let order: HashMap<WinId, usize> = d
+        .scene
+        .windows
+        .iter()
+        .enumerate()
+        .map(|(i, w)| (w.id, i))
+        .collect();
+    d.scene
+        .links
+        .sort_by_key(|l| (order[&l.from_win], l.from_item, l.from_attachment));
+
+    if let Some(s) = model.selected {
+        d.cursor = d
+            .node_of_item
+            .iter()
+            .filter(|(_, v)| **v == s)
+            .map(|(k, _)| *k)
+            .min_by_key(|k| k.1);
+    }
+    d.scene.focus = ui.focus && selected_win.is_some();
+    if d.scene.focus {
+        for w in &mut d.scene.windows {
+            w.dimmed = Some(w.id) != selected_win;
+        }
+    }
+    if let Some(w) = d.scene.windows.iter().find(|w| Some(w.id) == selected_win) {
+        d.scene.crumb.push(crumb(&w.title, false, true));
+        d.scene
+            .crumb
+            .push(crumb(w.branch.as_deref().unwrap_or_default(), true, false));
+    } else {
+        d.scene.crumb[0].current = true;
+    }
+    d
+}
+
+struct Ctx<'a> {
+    model: &'a Model,
+    ui: &'a UiState,
+    now_ms: i64,
+    selected_win: Option<WinId>,
+}
+
+const ZERO: Rect = Rect {
+    x: 0.,
+    y: 0.,
+    w: 0.,
+    h: 0.,
+};
+
+struct Thread {
+    head: NodeId,
+    /// Indices into `Model::nodes`, head first.
+    nodes: Vec<usize>,
+}
+
+/// Threads in tree order (see below).
+fn threads(nodes: &[Node], fork_heads: &BTreeSet<NodeId>) -> Vec<Thread> {
+    let index: HashMap<NodeId, usize> = nodes.iter().enumerate().map(|(i, n)| (n.id, i)).collect();
+    // The lowest-id non-fork child of each node: its continuation.
+    let mut next: HashMap<NodeId, usize> = HashMap::new();
+    for (i, n) in nodes.iter().enumerate() {
+        let Some(p) = n.parent_id.filter(|p| index.contains_key(p)) else {
+            continue;
+        };
+        if fork_heads.contains(&n.id) {
+            continue;
+        }
+        let e = next.entry(p).or_insert(i);
+        if nodes[*e].id > n.id {
+            *e = i;
+        }
+    }
+    // Heads that hang off each node (roots under None), lowest id first: `nodes` is preorder,
+    // and preorder lists siblings by id.
+    let mut forks: HashMap<Option<NodeId>, Vec<usize>> = HashMap::new();
+    for (i, n) in nodes.iter().enumerate() {
+        let p = n.parent_id.filter(|p| index.contains_key(p));
+        if p.is_none_or(|p| next.get(&p) != Some(&i)) {
+            forks.entry(p).or_default().push(i);
+        }
+    }
+    // Thread-level preorder: a thread, then the threads forked from its chain, top to bottom.
+    // (Node preorder would list a fork off an early message after the whole rest of the chain.)
+    let mut out = vec![];
+    let mut todo: Vec<usize> = forks
+        .get(&None)
+        .into_iter()
+        .flatten()
+        .rev()
+        .copied()
+        .collect();
+    while let Some(h) = todo.pop() {
+        let mut chain = vec![h];
+        while let Some(&c) = next.get(&nodes[*chain.last().unwrap()].id) {
+            chain.push(c);
+        }
+        for &i in chain.iter().rev() {
+            todo.extend(forks.get(&Some(nodes[i].id)).into_iter().flatten().rev());
+        }
+        out.push(Thread {
+            head: nodes[h].id,
+            nodes: chain,
+        });
+    }
+    out
+}
+
+/// A thread window (or the empty project's "New thread" when `head` is None). Fills the item maps.
+fn thread_win(
+    ctx: &Ctx,
+    d: &mut Derived,
+    head: Option<NodeId>,
+    chain: &[usize],
+    rect: Rect,
+) -> Win {
+    let model = ctx.model;
+    let id = head.map_or(EMPTY_WIN, |h| h as WinId);
+    let nodes: Vec<&Node> = chain.iter().map(|&i| &model.nodes[i]).collect();
+    let mut items = vec![];
+    for n in &nodes {
+        let mut push = |items: &mut Vec<Item>, it: Item| {
+            d.node_of_item.insert((id, items.len()), n.id);
+            items.push(it);
+        };
+        match n.role {
+            Role::User => {
+                if !n.content.text.is_empty() {
+                    push(&mut items, Item::User(spans(&n.content.text)));
+                }
+            }
+            Role::Assistant => {
+                push(
+                    &mut items,
+                    Item::Assistant {
+                        spans: spans(&n.content.text),
+                        attachments: n
+                            .content
+                            .tools
+                            .iter()
+                            .filter_map(|t| attach_kind(&t.name))
+                            .map(|kind| Attachment {
+                                kind,
+                                opens: None,
+                                active: false,
+                            })
+                            .collect(),
+                        streaming: n.status == NodeStatus::Streaming,
+                    },
+                );
+                for t in &n.content.tools {
+                    push(
+                        &mut items,
+                        Item::ToolLine {
+                            verb: t.name.clone(),
+                            target: target(&t.input),
+                            stat: stat(t),
+                        },
+                    );
+                }
+            }
+        }
+        if n.status == NodeStatus::Error {
+            let why = n.content.error.as_deref().unwrap_or("turn failed");
+            push(
+                &mut items,
+                Item::Assistant {
+                    spans: vec![plain(&format!("failed: {why}"))],
+                    attachments: vec![],
+                    streaming: false,
+                },
+            );
+        }
+    }
+    // Pending requests for this thread's nodes (current project only).
+    let mut waiting = false;
+    for (qi, req) in model.permissions.iter().enumerate() {
+        if Some(req.project_id) != model.project || !nodes.iter().any(|n| n.id == req.node_id) {
+            continue;
+        }
+        waiting = true;
+        d.node_of_item.insert((id, items.len()), req.node_id);
+        d.request_of_item
+            .insert((id, items.len()), req.request_id.clone());
+        items.push(Item::Permission(card(model, req, qi == 0, ctx.now_ms)));
+    }
+
+    let streaming = nodes.iter().any(|n| n.status == NodeStatus::Streaming);
+    let title = nodes
+        .iter()
+        .find(|n| n.role == Role::User && !n.content.text.trim().is_empty())
+        .map_or_else(|| "New thread".to_string(), |n| title_of(&n.content.text));
+    let branch = if head.is_none() || head == model.nodes.first().map(|n| n.id) {
+        "main".to_string()
+    } else {
+        slug(&title)
+    };
+    let meta = match nodes.last() {
+        _ if streaming => Some("writing".into()),
+        Some(n) if n.status == NodeStatus::Error => Some("failed".into()),
+        Some(n) if n.status == NodeStatus::Draft && nodes.len() == 1 => None,
+        Some(n) => Some(relative_time(n.created_at, ctx.now_ms)),
+        None => None,
+    };
+    let composer = if ctx.selected_win == Some(id) {
+        let tokens = head.and_then(|h| ctx.ui.context_tokens.get(&h)).copied();
+        Composer::Full {
+            branch: branch.clone(),
+            placeholder: "Reply, or press / for commands".into(),
+            mode: match model.mode {
+                Mode::Normal => "normal",
+                Mode::Insert => "insert",
+                Mode::Modal => "request",
+                Mode::AddProject => "add-project",
+            }
+            .into(),
+            continue_selected: true,
+            context_tokens: tokens.map(format_tokens).unwrap_or_default(),
+            context_fill: tokens.map_or(0., |t| (t as f64 / CONTEXT_MAX).min(1.) as f32),
+            model: model.model_label().unwrap_or_else(|| "default".into()),
+        }
+    } else {
+        Composer::Compact {
+            placeholder: format!("Reply on {branch}"),
+        }
+    };
+    Win {
+        id,
+        section: Some(layout::MAIN),
+        kind: WinKind::Thread,
+        title,
+        meta,
+        dot: if waiting {
+            Dot::Waiting
+        } else if streaming {
+            Dot::Running
+        } else {
+            Dot::Idle
+        },
+        folded: false,
+        stack: None,
+        dimmed: false,
+        // Live threads grow at the bottom: show the newest part.
+        scroll_end: true,
+        scale: 1.0,
+        branch: Some(branch),
+        rect,
+        body: Body::Thread { items, composer },
+    }
+}
+
+fn card(model: &Model, req: &PermissionRequest, front: bool, now_ms: i64) -> PermissionCard {
+    let opt = |key: &str, label: &str, primary| PermOption {
+        key: key.into(),
+        label: label.into(),
+        primary,
+    };
+    let seconds_left = ((req.deadline_ms - now_ms).max(0) as u64).div_ceil(1000) as u32;
+    if is_question(req) {
+        // The model answers one question at a time; only the front request has a cursor.
+        let qs = questions(req);
+        let q = &qs[if front { model.question_index() } else { 0 }.min(qs.len() - 1)];
+        let mut options: Vec<PermOption> = q
+            .options
+            .iter()
+            .enumerate()
+            .map(|(i, (label, _))| {
+                opt(
+                    &(i + 1).to_string(),
+                    label,
+                    front && i == model.option_cursor,
+                )
+            })
+            .collect();
+        options.push(opt("n", "Decline", false));
+        return PermissionCard {
+            title: q.question.clone(),
+            command: q.header.clone(),
+            seconds_left,
+            options,
+        };
+    }
+    let (title, command) = match req.tool_name.as_str() {
+        "Bash" => (
+            "Allow Claude to run this command?".into(),
+            str_of(&req.input, "command"),
+        ),
+        "Edit" | "Write" | "MultiEdit" => (
+            "Allow Claude to edit this file?".into(),
+            str_of(&req.input, "file_path"),
+        ),
+        t => (format!("Allow Claude to use {t}?"), String::new()),
+    };
+    let command = if command.is_empty() {
+        serde_json::to_string(&req.input).unwrap_or_default()
+    } else {
+        command
+    };
+    PermissionCard {
+        title,
+        command,
+        seconds_left,
+        options: vec![
+            opt("y", "Allow once", true),
+            opt("a", &format!("Always allow {}", req.tool_name), false),
+            opt("n", "Deny", false),
+        ],
+    }
+}
+
+fn attachment_window(id: WinId, t: &ToolCall, rect: Rect) -> Win {
+    let kind = attach_kind(&t.name).unwrap_or(WinKind::File);
+    let lines = |s: &str| s.lines().map(str::to_string).collect::<Vec<_>>();
+    let (title, body) = match kind {
+        WinKind::Diff => {
+            let numbered = |s: &str, k: DiffKind| {
+                s.lines()
+                    .enumerate()
+                    .map(|(i, l)| DiffLine {
+                        number: i as u32 + 1,
+                        text: l.to_string(),
+                        kind: k,
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let (old, new) = edit_strings(t);
+            (
+                file_name(&str_of(&t.input, "file_path")),
+                Body::Diff {
+                    before: numbered(&old, DiffKind::Removed),
+                    after: numbered(&new, DiffKind::Added),
+                },
+            )
+        }
+        WinKind::Terminal => {
+            let cmd = str_of(&t.input, "command");
+            let mut out = vec![format!("$ {cmd}")];
+            out.extend(t.result.as_deref().map(lines).unwrap_or_default());
+            let footer = t
+                .result
+                .as_ref()
+                .map(|_| if t.is_error { "failed" } else { "ok" }.to_string());
+            (cmd, Body::Terminal { lines: out, footer })
+        }
+        // ponytail: a Read shows as plain lines in a terminal body; Body has no file variant.
+        _ => (
+            file_name(&str_of(&t.input, "file_path")),
+            Body::Terminal {
+                lines: t.result.as_deref().map(lines).unwrap_or_default(),
+                footer: None,
+            },
+        ),
+    };
+    Win {
+        id,
+        section: Some(layout::CHANGES),
+        kind,
+        title,
+        meta: stat(t),
+        dot: Dot::None,
+        folded: false,
+        stack: None,
+        dimmed: false,
+        scroll_end: false,
+        scale: 1.0,
+        branch: None,
+        rect,
+        body,
+    }
+}
+
+fn attach_kind(tool: &str) -> Option<WinKind> {
+    match tool {
+        "Edit" | "Write" | "MultiEdit" => Some(WinKind::Diff),
+        "Bash" => Some(WinKind::Terminal),
+        "Read" => Some(WinKind::File),
+        _ => None,
+    }
+}
+
+fn str_of(v: &Value, key: &str) -> String {
+    v.get(key).and_then(Value::as_str).unwrap_or("").to_string()
+}
+
+/// (old, new) text of an edit tool: Edit's strings, Write's content (all new), MultiEdit's edits
+/// joined.
+fn edit_strings(t: &ToolCall) -> (String, String) {
+    match t.name.as_str() {
+        "Write" => (String::new(), str_of(&t.input, "content")),
+        "MultiEdit" => {
+            let edits = t.input.get("edits").and_then(Value::as_array);
+            let join = |k: &str| {
+                edits
+                    .into_iter()
+                    .flatten()
+                    .map(|e| str_of(e, k))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            };
+            (join("old_string"), join("new_string"))
+        }
+        _ => (
+            str_of(&t.input, "old_string"),
+            str_of(&t.input, "new_string"),
+        ),
+    }
+}
+
+fn target(input: &Value) -> String {
+    ["file_path", "command", "path", "pattern", "url"]
+        .iter()
+        .map(|k| str_of(input, k))
+        .find(|s| !s.is_empty())
+        .unwrap_or_default()
+}
+
+fn stat(t: &ToolCall) -> Option<String> {
+    if t.is_error {
+        return Some("failed".into());
+    }
+    match t.name.as_str() {
+        "Edit" | "Write" | "MultiEdit" => {
+            let (old, new) = edit_strings(t);
+            let (a, r) = (new.lines().count(), old.lines().count());
+            Some(if r == 0 {
+                format!("+{a}")
+            } else {
+                format!("+{a} \u{2212}{r}")
+            })
+        }
+        _ => None,
+    }
+}
+
+fn file_name(path: &str) -> String {
+    std::path::Path::new(path)
+        .file_name()
+        .map_or_else(|| path.to_string(), |f| f.to_string_lossy().into_owned())
+}
+
+fn plain(text: &str) -> Span {
+    Span {
+        text: text.into(),
+        code: false,
+    }
+}
+
+/// Inline code on backticks. Total: text with unbalanced backticks is one plain span.
+pub fn spans(text: &str) -> Vec<Span> {
+    let parts: Vec<&str> = text.split('`').collect();
+    if parts.len().is_multiple_of(2) {
+        return vec![plain(text)];
+    }
+    parts
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| !p.is_empty())
+        .map(|(i, p)| Span {
+            text: p.to_string(),
+            code: i % 2 == 1,
+        })
+        .collect()
+}
+
+fn title_of(prompt: &str) -> String {
+    let line = prompt.trim().lines().next().unwrap_or("").trim();
+    if line.chars().count() > 40 {
+        let cut: String = line.chars().take(39).collect();
+        format!("{}…", cut.trim_end())
+    } else {
+        line.to_string()
+    }
+}
+
+/// Branch name from a title: lowercase words joined by dashes, at most three words.
+fn slug(title: &str) -> String {
+    let words: Vec<String> = title
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .take(3)
+        .map(str::to_lowercase)
+        .collect();
+    if words.is_empty() {
+        "branch".into()
+    } else {
+        words.join("-")
+    }
+}
+
+/// "11.8k" for 11 800 tokens.
+pub fn format_tokens(t: u64) -> String {
+    if t < 1000 {
+        return t.to_string();
+    }
+    let k = format!("{:.1}", t as f64 / 1000.);
+    format!("{}k", k.strip_suffix(".0").unwrap_or(&k))
+}
+
+/// "just now", "4 min ago", "1 h ago", "yesterday", "Nov 25" (UTC dates).
+pub fn relative_time(at_ms: i64, now_ms: i64) -> String {
+    let mins = (now_ms - at_ms).max(0) / 60_000;
+    match mins {
+        0 => "just now".into(),
+        1..60 => format!("{mins} min ago"),
+        60..1440 => format!("{} h ago", mins / 60),
+        1440..2880 => "yesterday".into(),
+        _ => {
+            const MONTHS: [&str; 12] = [
+                "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+            ];
+            let (m, d) = month_day(at_ms.div_euclid(86_400_000));
+            format!("{} {d}", MONTHS[m as usize - 1])
+        }
+    }
+}
+
+/// Month (1-12) and day of a day count since 1970-01-01 (Hinnant's civil_from_days).
+fn month_day(days: i64) -> (i64, i64) {
+    let z = days + 719_468;
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (m, d)
+}
+
+fn crumb(text: &str, mono: bool, current: bool) -> Crumb {
+    Crumb {
+        text: text.into(),
+        mono,
+        current,
+    }
+}

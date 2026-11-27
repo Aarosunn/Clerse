@@ -169,10 +169,10 @@ fn paint_lines(
                 None => Anchor::Msg(j.from_win, j.from_item),
             };
             let left = exits_left(&j.from_rect, &j.to_rect);
-            // The line leaves from the window edge facing its gutter; a margin icon or a tool
-            // icon on the right side starts it at the icon (canvas-1); tool lines leave from the edge
-            // level with their row (canvas-4).
-            let mut x = if left {
+            // The line leaves from the window edge facing its gutter, level with its anchor (a
+            // margin icon, a tool row or a message line); the stroke never crosses the body
+            // (canvas-1, canvas-4).
+            let x = if left {
                 j.from_rect.x
             } else {
                 j.from_rect.x + j.from_rect.w
@@ -189,9 +189,6 @@ fn paint_lines(
                             .max(body.top() + px(4. * z)),
                         None => b.center().y,
                     };
-                    if !left && j.from_att.is_some() {
-                        x = x.min((f32::from(b.right()) - ox) / z);
-                    }
                     let y = (f32::from(raw) - oy) / z;
                     last.insert(key, y - j.from_rect.y);
                     y

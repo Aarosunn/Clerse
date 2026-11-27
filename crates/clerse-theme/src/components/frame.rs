@@ -472,6 +472,7 @@ type RailHandler = Rc<dyn Fn(RailAction, &mut Window, &mut App)>;
 pub struct Rail {
     reader: bool,
     inbox: Option<u32>,
+    disconnected: bool,
     on_action: Option<RailHandler>,
 }
 
@@ -479,11 +480,17 @@ pub fn rail(reader: bool, inbox: Option<u32>) -> Rail {
     Rail {
         reader,
         inbox,
+        disconnected: false,
         on_action: None,
     }
 }
 
 impl Rail {
+    /// Daemon socket down: the daemon button dims and says "offline" under it.
+    pub fn disconnected(mut self, off: bool) -> Self {
+        self.disconnected = off;
+        self
+    }
     pub fn on_action(mut self, f: impl Fn(RailAction, &mut Window, &mut App) + 'static) -> Self {
         self.on_action = Some(Rc::new(f));
         self
@@ -491,6 +498,16 @@ impl Rail {
 }
 
 fn rail_button(a: RailAction, i: Icon, selected: bool, on: &Option<RailHandler>) -> AnyElement {
+    rail_button_in(a, i, selected, TEXT_SECONDARY, on)
+}
+
+fn rail_button_in(
+    a: RailAction,
+    i: Icon,
+    selected: bool,
+    idle: u32,
+    on: &Option<RailHandler>,
+) -> AnyElement {
     let b = div()
         .id(gpui::ElementId::Name(format!("rail-{a:?}").into()))
         .size(u(40.))
@@ -499,11 +516,7 @@ fn rail_button(a: RailAction, i: Icon, selected: bool, on: &Option<RailHandler>)
         .justify_center()
         .rounded(u(10.))
         .flex_none()
-        .child(icon(
-            i,
-            u(14.5),
-            color(if selected { TEXT } else { TEXT_SECONDARY }),
-        ));
+        .child(icon(i, u(14.5), color(if selected { TEXT } else { idle })));
     let b = if selected {
         b.bg(color(RAIL_SELECTED))
     } else {
@@ -584,8 +597,22 @@ impl RenderOnce for Rail {
             ])))
             .child(div().flex_1())
             .child(div().mb(u(11.)).child(inbox))
+            .children(
+                self.disconnected
+                    .then(|| text(TYPE_TAB_META, TEXT_FAINT).mb(u(4.)).child("offline")),
+            )
             .child(rail_group(vec![
-                rail_button(RailAction::Daemon, Icon::Server, false, &on),
+                rail_button_in(
+                    RailAction::Daemon,
+                    Icon::Server,
+                    false,
+                    if self.disconnected {
+                        TEXT_FAINT
+                    } else {
+                        TEXT_SECONDARY
+                    },
+                    &on,
+                ),
                 rail_button(RailAction::Settings, Icon::Sun, false, &on),
             ]))
     }

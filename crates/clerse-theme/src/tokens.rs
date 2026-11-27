@@ -46,6 +46,8 @@ pub const TEXT: u32 = 0xECEBE7;
 pub const TEXT_SECONDARY: u32 = 0xA9A7A2;
 /// Hint text.
 pub const TEXT_HINT: u32 = 0x78766F;
+/// Placeholder in the full composer's input (a step brighter than hint).
+pub const TEXT_PLACEHOLDER: u32 = 0x8D8A85;
 /// Faint text.
 pub const TEXT_FAINT: u32 = 0x57554F;
 
@@ -153,6 +155,8 @@ pub const ATTACH_OPEN: u32 = 0x3E3C3A;
 pub const WINDOW_SHADOW_A: u32 = 0x00000073;
 /// Focus control pill in the bottom bar (focus stage). Sampled from design/canvas/canvas-5-focus-stage.png at (1490,1910); not in the handoff table.
 pub const FOCUS_PILL: u32 = 0x453833;
+/// Scrim over the canvas behind a modal field or sheet (misc-5: canvas #1A1817 dims to #0F0E0D).
+pub const SCRIM_A: u32 = 0x00000070;
 /// Opacity of windows that recede in the focus stage: lands the mockup's titles on #8A8885.
 pub const DIM_OPACITY: f32 = 0.55;
 /// Branch lines that touch a receding window: lands #86503F on ~#472E26 over the canvas.

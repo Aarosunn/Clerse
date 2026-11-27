@@ -73,11 +73,8 @@ impl RenderOnce for Prose {
             runs.push(TextRun {
                 len: t.len(),
                 font: gpui::font(if *is_code { mono_font() } else { ui_font() }),
-                color: color(if *is_code && !self.chip {
-                    TEXT
-                } else {
-                    self.color
-                }),
+                // Plain code takes the paragraph's colour (canvas-3 summaries: #A9A7A2).
+                color: color(self.color),
                 background_color: (*is_code && self.chip).then(|| color(WINDOW_RAISED)),
                 underline: None,
                 strikethrough: None,
@@ -193,6 +190,9 @@ pub fn permission_card(
                 .bg(color(WINDOW))
                 .border_1()
                 .border_color(color(KEYCAP_BORDER))
+                .min_w_0()
+                .overflow_hidden()
+                .text_ellipsis()
                 .child(SharedString::from(command.to_string())),
         )
         .child(
@@ -220,7 +220,7 @@ pub fn tool_line(verb: &str, target: &str, stat: &str) -> Div {
         .child(mono(TYPE_TOOL_LINE, TEXT_HINT).child(SharedString::from(verb.to_string())))
         .child(mono(TYPE_TOOL_LINE, TEXT_SECONDARY).child(SharedString::from(target.to_string())))
         .child(div().flex_1())
-        .child(mono(TYPE_TOOL_LINE, TEXT_FAINT).child(SharedString::from(stat.to_string())))
+        .child(mono(TYPE_TOOL_LINE, TEXT_HINT).child(SharedString::from(stat.to_string())))
 }
 
 /// What an attachment button stands for.
