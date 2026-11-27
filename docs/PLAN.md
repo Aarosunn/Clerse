@@ -161,6 +161,8 @@ line strokes are 2.5 px `#8C8985` and 1.75 px `#86503F` (±0.5 px at 2×).
 | P5.1 | Menu home / columns / files / organize | Sonnet | menu-1…4 | real data where §2 has a source, fixtures elsewhere; no frame or folder shapes in the menu; ≥ 4 |
 | P5.2 | Palette, inbox, settings sheet | Sonnet (palette input: Opus) | misc-5…7 | palette lists only commands that exist; inbox answers real pending requests incl. deny-with-message; settings edits the two live keys; ≥ 4 |
 
+**Run scope (owner, 2026-11-27):** stop after P3.3 (streaming cost). P3.4, P4 and P5 wait for the owner.
+
 Gates: P0 → plan reviewed. P1 → gallery ≥ 4. P2 → every canvas fixture ≥ 4. P3 → checklist transcript. P5 only after P3.
 
 ### SPEC §6.1 against the new layout
