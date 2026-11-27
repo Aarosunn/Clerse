@@ -58,3 +58,25 @@ Spike 2026-11-26 (3 haiku calls, $0.019; fixtures `multiturn.ndjson`, `fork_at.n
 works today; maybe add setting `global/claude_config_dir`.
 
 ALL DONE (v0)
+
+---
+
+# UI rebuild from the design handoff (branch `ui/handoff-impl`)
+
+Plan: `docs/PLAN.md`. Ratings: 5 = ship as the spec, 4 = one or two real flaws, 3 = visibly flawed, 2 = generic or broken.
+
+## P0. Recon, harness, plan
+- 2026-11-27 — **Harness: done.** `scripts/shot.sh <fixture> <out.png>` → 1600×1000 PNG from a private headless
+  sway + grim (Xvfb is not installed and needs root). Keys can be typed with `SHOT_KEYS` (wtype).
+- 2026-11-27 — **`--fixture`: done.** `clerse --fixture canvas-1` loads the workbench sample data into the pure
+  `Scene` model and shows a placeholder view (real views land in P2). 6 scene tests.
+- 2026-11-27 — **Tapes + replay: done.** `crates/clerse-tape` (record proxy, player, driver); 4 tapes in
+  `fixtures/tapes/` recorded from the real daemon driven by `clerse-fake-claude`. `clerse --replay <tape>` ran a
+  full recorded turn through the old UI headlessly. Open: fake fixtures are short (2 deltas per turn); a richer
+  real-claude tape is recorded at P3.
+- 2026-11-27 — **Canvas spike: done.** Thin viewport on upstream gpui 0.2.2; bezel-canvas, gpui-flow and
+  gpui-node-graph each fail a pass criterion. Evidence: `docs/spikes/canvas-spike.md`.
+- 2026-11-27 — **Plan review: done.** Fresh Fable reviewer: approve with changes, 12 findings, all folded into
+  `docs/PLAN.md` (fork-head rule for thread windows, request keys scoped to a visible card, allow-always label,
+  input ownership, line fallbacks, streaming-cost milestone, full key-conflict table, measured gate checks).
+- **P0 gate: passed.**
