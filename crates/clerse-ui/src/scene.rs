@@ -4,6 +4,8 @@ use std::collections::HashSet;
 
 pub type WinId = u32;
 pub type SectionId = u32;
+/// Windows sharing a stack id are drawn as one stack of offset tabs.
+pub type StackId = u32;
 
 /// One screen: chrome state plus the canvas contents.
 #[derive(Debug, Clone, PartialEq)]
@@ -26,6 +28,8 @@ pub struct Scene {
     pub minimap: bool,
     /// Show the "sample data" tag (fixtures only).
     pub sample_data: bool,
+    /// Focus stage: the bottom bar shows "Focus z" lit; windows marked `dimmed` recede.
+    pub focus: bool,
 }
 
 /// One crumb segment.
@@ -44,6 +48,8 @@ pub struct Section {
     pub id: SectionId,
     pub label: String,
     pub count: Option<u32>,
+    /// Secondary part of the label, drawn dimmer: lanes show "from turn 2".
+    pub detail: Option<String>,
     pub rect: Rect,
 }
 
@@ -68,6 +74,11 @@ pub struct Win {
     pub dot: Dot,
     /// Only the tab shows (parked and context items).
     pub folded: bool,
+    /// Member of a stack of same-kind windows (experiment folders). Stack order is back to
+    /// front in `Scene::windows` order; the last member is the front one with a body.
+    pub stack: Option<StackId>,
+    /// Drawn faded (focus stage: everything except the centred window).
+    pub dimmed: bool,
     pub rect: Rect,
     pub body: Body,
 }
@@ -110,6 +121,20 @@ pub enum Body {
     Terminal {
         lines: Vec<String>,
         footer: Option<String>,
+    },
+    /// Board card: the latest text of a thread plus a status footer ("writing +22 −4").
+    Summary {
+        spans: Vec<Span>,
+        /// Text cursor at the end (still writing).
+        streaming: bool,
+        /// First footer part: "writing", "running 0:48", "1 h ago".
+        meta: String,
+        /// Second footer part, plain: "4 messages".
+        note: Option<String>,
+        /// "+22", drawn green.
+        added: Option<String>,
+        /// "−4", drawn red.
+        removed: Option<String>,
     },
     /// Nothing to draw (folded windows).
     Empty,
@@ -253,6 +278,19 @@ impl Scene {
             && !ids.contains(&s)
         {
             return Err(format!("selected window {s} missing"));
+        }
+        if self.focus && self.selected.is_none() {
+            return Err("focus stage needs a selected window".into());
+        }
+        for w in &self.windows {
+            if let Some(k) = w.stack
+                && self
+                    .windows
+                    .iter()
+                    .any(|o| o.stack == Some(k) && o.section != w.section)
+            {
+                return Err(format!("stack {k} spans sections"));
+            }
         }
         for w in &self.windows {
             let full = matches!(

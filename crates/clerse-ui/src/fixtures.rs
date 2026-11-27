@@ -3,7 +3,7 @@
 use crate::scene::*;
 
 pub fn names() -> &'static [&'static str] {
-    &["canvas-1"]
+    &["canvas-1", "canvas-2", "canvas-3", "canvas-4", "canvas-5"]
 }
 
 /// Every valid `--fixture` name: scenes plus the theme gallery pages.
@@ -23,6 +23,10 @@ pub fn gallery_page(name: &str) -> Option<usize> {
 pub fn load(name: &str) -> Option<Scene> {
     match name {
         "canvas-1" => Some(canvas_1()),
+        "canvas-2" => Some(canvas_2()),
+        "canvas-3" => Some(canvas_3()),
+        "canvas-4" => Some(canvas_4()),
+        "canvas-5" => Some(canvas_5()),
         _ => None,
     }
 }
@@ -88,6 +92,8 @@ fn folded(
         meta: Some(meta.into()),
         dot,
         folded: true,
+        stack: None,
+        dimmed: false,
         rect,
         body: Body::Empty,
     }
@@ -106,6 +112,7 @@ fn canvas_1() -> Scene {
         id,
         label: label.into(),
         count,
+        detail: None,
         rect,
     };
     let crumb = |text: &str, mono, current| Crumb {
@@ -147,29 +154,7 @@ fn canvas_1() -> Scene {
             ],
             vec![att(WinKind::Diff, Some(7), true)],
         ),
-        Item::Permission(PermissionCard {
-            title: "Allow Claude to run this command?".into(),
-            command: "cargo clippy -p clerse-daemon -- -D warnings".into(),
-            seconds_left: 41,
-            options: vec![
-                // The mockup shows keys 1/2/3; the product keys are y / a / n (spec wins).
-                PermOption {
-                    key: "y".into(),
-                    label: "Allow once".into(),
-                    primary: true,
-                },
-                PermOption {
-                    key: "a".into(),
-                    label: "Always allow clippy".into(),
-                    primary: false,
-                },
-                PermOption {
-                    key: "n".into(),
-                    label: "Deny".into(),
-                    primary: false,
-                },
-            ],
-        }),
+        perm_card(),
     ];
 
     let main = Win {
@@ -180,18 +165,12 @@ fn canvas_1() -> Scene {
         meta: Some("4 min ago".into()),
         dot: Dot::Waiting,
         folded: false,
+        stack: None,
+        dimmed: false,
         rect: r(382.0, 124.0, 511.0, 773.0),
         body: Body::Thread {
             items: main_items,
-            composer: Composer::Full {
-                branch: "main".into(),
-                placeholder: "Reply, or press / for commands".into(),
-                mode: "normal".into(),
-                continue_selected: true,
-                context_tokens: "11.8k".into(),
-                context_fill: 0.1,
-                model: "Opus 5.5".into(),
-            },
+            composer: main_composer(),
         },
     };
 
@@ -203,6 +182,8 @@ fn canvas_1() -> Scene {
         meta: Some("1 h ago".into()),
         dot: Dot::Idle,
         folded: false,
+        stack: None,
+        dimmed: false,
         rect: r(960.0, 121.0, 588.0, 186.0),
         body: Body::Thread {
             items: vec![
@@ -226,6 +207,8 @@ fn canvas_1() -> Scene {
         meta: Some("writing".into()),
         dot: Dot::Running,
         folded: false,
+        stack: None,
+        dimmed: false,
         rect: r(960.0, 338.0, 588.0, 187.0),
         body: Body::Thread {
             items: vec![
@@ -265,6 +248,8 @@ fn canvas_1() -> Scene {
         meta: Some("+18 −2".into()),
         dot: Dot::None,
         folded: false,
+        stack: None,
+        dimmed: false,
         rect: r(960.0, 624.0, 583.0, 171.0),
         body: Body::Diff {
             before: vec![
@@ -382,7 +367,778 @@ fn canvas_1() -> Scene {
         inbox: 1,
         minimap: true,
         sample_data: true,
+        focus: false,
     }
+}
+
+fn perm_card() -> Item {
+    let opt = |key: &str, label: &str, primary| PermOption {
+        key: key.into(),
+        label: label.into(),
+        primary,
+    };
+    Item::Permission(PermissionCard {
+        title: "Allow Claude to run this command?".into(),
+        command: "cargo clippy -p clerse-daemon -- -D warnings".into(),
+        seconds_left: 41,
+        // The mockups show keys 1/2/3; the product keys are y / a / n (spec wins).
+        options: vec![
+            opt("y", "Allow once", true),
+            opt("a", "Always allow clippy", false),
+            opt("n", "Deny", false),
+        ],
+    })
+}
+
+fn main_composer() -> Composer {
+    Composer::Full {
+        branch: "main".into(),
+        placeholder: "Reply, or press / for commands".into(),
+        mode: "normal".into(),
+        continue_selected: true,
+        context_tokens: "11.8k".into(),
+        context_fill: 0.1,
+        model: "Opus 5.5".into(),
+    }
+}
+
+/// The main thread of canvases 2–5. `turn2` = margin icons on the second reply;
+/// `tail` = the rest of the thread (settings reply and the permission card).
+fn main_items(turn2: Vec<Attachment>, tail: bool) -> Vec<Item> {
+    let mut v = vec![
+        user("Show permission requests on the canvas instead of denying them in headless mode."),
+        asst(
+            vec![
+                s(
+                    "Requests now appear as an inline card with the command, a countdown and three choices. Answers go back to Claude through ",
+                ),
+                c("permission.respond"),
+                s("."),
+            ],
+            vec![],
+        ),
+        user("Requests from Claude should time out after 60 seconds and be denied automatically."),
+        asst(
+            vec![s(
+                "Each pending request now gets a deadline. If you haven't answered when it passes, the daemon writes a deny back to Claude and the turn carries on.",
+            )],
+            turn2,
+        ),
+    ];
+    if tail {
+        v.extend([
+            user("Make the timeout configurable, up to 120 seconds."),
+            asst(
+                vec![
+                    s("Added "),
+                    c("permission.timeout"),
+                    s(" to settings, clamped to 10–120 s. I'd like to run clippy before finishing."),
+                ],
+                vec![att(WinKind::Diff, None, false)],
+            ),
+            perm_card(),
+        ]);
+    }
+    v
+}
+
+fn closed_icons() -> Vec<Attachment> {
+    vec![
+        att(WinKind::File, None, false),
+        att(WinKind::Diff, None, false),
+        att(WinKind::Terminal, None, false),
+    ]
+}
+
+/// A window with the common defaults: unfolded, not stacked, not dimmed.
+#[allow(clippy::too_many_arguments)]
+fn win(
+    id: WinId,
+    section: SectionId,
+    kind: WinKind,
+    title: &str,
+    meta: Option<&str>,
+    dot: Dot,
+    rect: Rect,
+    body: Body,
+) -> Win {
+    Win {
+        id,
+        section: Some(section),
+        kind,
+        title: title.into(),
+        meta: meta.map(Into::into),
+        dot,
+        folded: false,
+        stack: None,
+        dimmed: false,
+        rect,
+        body,
+    }
+}
+
+fn thread(items: Vec<Item>, composer: Composer) -> Body {
+    Body::Thread { items, composer }
+}
+
+fn tool(verb: &str, target: &str, stat: Option<&str>) -> Item {
+    Item::ToolLine {
+        verb: verb.into(),
+        target: target.into(),
+        stat: stat.map(Into::into),
+    }
+}
+
+fn streaming(spans: Vec<Span>) -> Item {
+    Item::Assistant {
+        spans,
+        attachments: vec![],
+        streaming: true,
+    }
+}
+
+/// The "Per-tool timeouts" branch thread. `ask` = its opening user message (scrolled out in 1/4).
+fn per_tool_items(ask: bool) -> Vec<Item> {
+    let mut v = vec![];
+    if ask {
+        v.push(user("What if Bash got 30 s and file edits got 120 s?"));
+    }
+    v.extend([
+        asst(
+            vec![s(
+                "control_request already carries the tool name, so each pending entry can look up its own deadline. I'd keep one default and let a few tools override it.",
+            )],
+            vec![],
+        ),
+        tool("Edit", "src/settings.rs", Some("+22 −4")),
+        streaming(vec![
+            s("Adding a "),
+            c("per_tool"),
+            s(" map to PermissionSettings. A tool that isn't listed falls back to the default"),
+        ]),
+    ]);
+    v
+}
+
+fn survive_items(long: bool) -> Vec<Item> {
+    let mut v = vec![];
+    if long {
+        v.extend([
+            user("Can pending requests survive a daemon restart?"),
+            asst(
+                vec![s(
+                    "Only if they're persisted. Claude's process exits with the daemon, so the turn would also have to be resumed once the daemon is back.",
+                )],
+                vec![],
+            ),
+        ]);
+    }
+    v.extend([
+        user("Is that worth doing for v0?"),
+        asst(
+            vec![s(
+                "Probably not. Restarts mid-request are rare and a denied request is easy to retry. I'd note it as a known limitation.",
+            )],
+            vec![],
+        ),
+    ]);
+    v
+}
+
+fn sec(id: SectionId, label: &str, count: Option<u32>, rect: Rect) -> Section {
+    Section {
+        id,
+        label: label.into(),
+        count,
+        detail: None,
+        rect,
+    }
+}
+
+fn crumb(text: &str, mono: bool, current: bool) -> Crumb {
+    Crumb {
+        text: text.into(),
+        mono,
+        current,
+    }
+}
+
+fn crumbs(mid: &str, last: &str) -> Vec<Crumb> {
+    vec![
+        crumb("clerse", false, false),
+        crumb(mid, false, true),
+        crumb(last, true, false),
+    ]
+}
+
+fn branch(from_win: WinId, from_item: usize, to_win: WinId) -> Link {
+    Link {
+        kind: LinkKind::Branch,
+        from_win,
+        from_item,
+        from_attachment: None,
+        to_win,
+    }
+}
+
+fn attach(
+    from_win: WinId,
+    from_item: usize,
+    from_attachment: Option<usize>,
+    to_win: WinId,
+) -> Link {
+    Link {
+        kind: LinkKind::Attachment,
+        from_win,
+        from_item,
+        from_attachment,
+        to_win,
+    }
+}
+
+/// Defaults shared by every fixture; callers override what differs.
+fn scene(crumb: Vec<Crumb>, sections: Vec<Section>, windows: Vec<Win>, links: Vec<Link>) -> Scene {
+    Scene {
+        crumb,
+        sections,
+        windows,
+        links,
+        selected: Some(1),
+        zoom_percent: 72,
+        inbox: 1,
+        minimap: true,
+        sample_data: true,
+        focus: false,
+    }
+}
+
+/// Folded windows from `(id, title, meta, dot)` rows stacked down a column.
+fn folded_col(
+    section: SectionId,
+    kind: WinKind,
+    x: f32,
+    y: f32,
+    w: f32,
+    step: f32,
+    rows: &[(WinId, &str, &str, Dot)],
+) -> Vec<Win> {
+    rows.iter()
+        .enumerate()
+        .map(|(i, &(id, title, meta, dot))| {
+            folded(
+                id,
+                section,
+                kind,
+                title,
+                meta,
+                dot,
+                r(x, y + step * i as f32, w, 45.0),
+            )
+        })
+        .collect()
+}
+
+/// Folder canvas: main thread, a stack of experiment folders, branches, Ideas, Context.
+fn canvas_2() -> Scene {
+    let main = win(
+        1,
+        1,
+        WinKind::Thread,
+        "Permission timeouts",
+        Some("4 min ago"),
+        Dot::Waiting,
+        r(114.0, 124.0, 503.0, 774.0),
+        thread(main_items(closed_icons(), true), main_composer()),
+    );
+    // Back to front. Animate and Force are covered by Tidy tree in the mockup; their bodies
+    // are plausible filler (only the tabs show), Tidy tree's text is read from the PNG.
+    let stack = |w: Win| Win {
+        stack: Some(1),
+        ..w
+    };
+    let animate = stack(win(
+        2,
+        2,
+        WinKind::Thread,
+        "Animate re-layout",
+        Some("2 h ago"),
+        Dot::Idle,
+        r(686.0, 156.0, 466.0, 380.0),
+        // Behind the front window of the stack: only its tab shows in canvas-2, so no body text.
+        Body::Empty,
+    ));
+    let force = stack(win(
+        3,
+        2,
+        WinKind::Thread,
+        "Force layout",
+        Some("3 h ago"),
+        Dot::Idle,
+        r(686.0, 196.0, 466.0, 340.0),
+        Body::Empty,
+    ));
+    let tidy = stack(win(
+        4,
+        2,
+        WinKind::Thread,
+        "Tidy tree",
+        None,
+        Dot::Idle,
+        r(686.0, 232.0, 466.0, 304.0),
+        thread(
+            vec![
+                user("Lay the tree out with Reingold–Tilford and keep the main line straight."),
+                asst(
+                    vec![
+                        s("Done in "),
+                        c("layout/tidy.rs"),
+                        s(
+                            ": one contour walk, O(n). Main-line children stay on their parent's row and branches pack below.",
+                        ),
+                    ],
+                    vec![],
+                ),
+                tool("Run", "cargo test layout", Some("9 passed")),
+            ],
+            compact("Reply on tidy-tree"),
+        ),
+    ));
+    let per_tool = win(
+        5,
+        3,
+        WinKind::Thread,
+        "Per-tool timeouts",
+        Some("writing"),
+        Dot::Running,
+        r(686.0, 616.0, 467.0, 210.0),
+        thread(per_tool_items(false), compact("Reply on per-tool")),
+    );
+    let mut windows = vec![main, animate, force, tidy, per_tool];
+    windows.push(folded(
+        6,
+        3,
+        WinKind::Thread,
+        "Survive a daemon restart",
+        "1 h ago",
+        Dot::Idle,
+        r(686.0, 846.0, 466.0, 44.0),
+    ));
+    let ideas = [
+        (7, ":set modal", "", Dot::Idle),
+        (9, "Fork storage", "", Dot::Idle),
+        (11, "Mem0", "", Dot::Idle),
+    ];
+    let ideas_r = [
+        (8, "Hot-reload", "", Dot::Idle),
+        (10, "Codex", "", Dot::Idle),
+        (12, "gix worktrees", "", Dot::Idle),
+    ];
+    for (rows, x, w) in [(&ideas, 1214.0, 162.0), (&ideas_r, 1386.0, 159.0)] {
+        windows.extend(folded_col(4, WinKind::Thread, x, 118.0, w, 56.0, rows));
+    }
+    for w in &mut windows {
+        if w.section == Some(4) {
+            w.meta = None; // Ideas show the title only
+        }
+    }
+    windows.push(folded(
+        13,
+        5,
+        WinKind::Pdf,
+        "design-v0.pdf",
+        "p. 4",
+        Dot::None,
+        r(1214.0, 382.0, 331.0, 44.0),
+    ));
+    windows.push(folded(
+        14,
+        5,
+        WinKind::File,
+        "Files",
+        "3 changed",
+        Dot::None,
+        r(1214.0, 438.0, 331.0, 44.0),
+    ));
+    scene(
+        crumbs("Permission timeouts", "main"),
+        vec![
+            sec(1, "Main thread", None, r(96.0, 104.0, 540.0, 828.0)),
+            sec(
+                2,
+                "Layout experiments",
+                Some(3),
+                r(670.0, 104.0, 498.0, 452.0),
+            ),
+            sec(3, "Branches", Some(2), r(670.0, 602.0, 498.0, 314.0)),
+            sec(4, "Ideas", Some(6), r(1200.0, 104.0, 360.0, 216.0)),
+            sec(5, "Context", Some(2), r(1200.0, 366.0, 360.0, 150.0)),
+        ],
+        windows,
+        // Lines leave the main window level with the top of these replies.
+        vec![branch(1, 1, 4), branch(1, 3, 5)],
+    )
+}
+
+/// A board card: title tab plus the latest text and a status footer.
+#[allow(clippy::too_many_arguments)]
+fn card(
+    id: WinId,
+    section: SectionId,
+    title: &str,
+    dot: Dot,
+    rect: Rect,
+    spans: Vec<Span>,
+    streaming: bool,
+    foot: (&str, Option<&str>, Option<&str>, Option<&str>),
+) -> Win {
+    win(
+        id,
+        section,
+        WinKind::Thread,
+        title,
+        None,
+        dot,
+        rect,
+        Body::Summary {
+            spans,
+            streaming,
+            meta: foot.0.into(),
+            note: foot.1.map(Into::into),
+            added: foot.2.map(Into::into),
+            removed: foot.3.map(Into::into),
+        },
+    )
+}
+
+/// Board by state: Waiting on you / Running / Exploring / Done.
+fn canvas_3() -> Scene {
+    let mut windows = vec![
+        win(
+            1,
+            1,
+            WinKind::Thread,
+            "Permission timeouts",
+            Some("4 min ago"),
+            Dot::Waiting,
+            r(110.0, 124.0, 475.0, 774.0),
+            thread(main_items(closed_icons(), true), main_composer()),
+        ),
+        card(
+            2,
+            2,
+            "Per-tool timeouts",
+            Dot::Running,
+            r(636.0, 116.0, 284.0, 144.0),
+            vec![
+                s("Adding a "),
+                c("per_tool"),
+                s(" map to PermissionSettings. A tool that isn't listed falls back to the default"),
+            ],
+            true,
+            ("writing", None, Some("+22"), Some("−4")),
+        ),
+        card(
+            3,
+            2,
+            "Tidy tree layout",
+            Dot::Running,
+            r(636.0, 306.0, 284.0, 123.0),
+            vec![
+                s("Running "),
+                c("cargo test layout"),
+                s(" after the contour walk change."),
+            ],
+            false,
+            ("running 0:48", None, Some("+188"), Some("−22")),
+        ),
+        card(
+            4,
+            3,
+            "Survive a daemon restart",
+            Dot::Idle,
+            r(968.0, 116.0, 284.0, 144.0),
+            vec![s(
+                "Probably not worth it for v0. Restarts mid-request are rare and a denied request is easy to retry.",
+            )],
+            false,
+            ("1 h ago", Some("4 messages"), None, None),
+        ),
+        card(
+            5,
+            3,
+            "Force-directed layout",
+            Dot::Idle,
+            r(968.0, 316.0, 284.0, 124.0),
+            vec![s(
+                "Barnes–Hut repulsion plus edge springs. Settles in about 40 ticks.",
+            )],
+            false,
+            ("3 h ago", None, Some("+241"), Some("−9")),
+        ),
+        folded(
+            6,
+            3,
+            WinKind::Thread,
+            "Codex adapter",
+            "yesterday",
+            Dot::Idle,
+            r(968.0, 498.0, 284.0, 46.0),
+        ),
+    ];
+    windows.extend(folded_col(
+        4,
+        WinKind::Thread,
+        1302.0,
+        118.0,
+        243.0,
+        56.0,
+        &[
+            (7, ":set modal", "merged", Dot::Done),
+            (8, "Hot-reload settings", "merged", Dot::Done),
+            (9, "Fork storage", "done", Dot::Done),
+            (10, "gpui-flow spike", "done", Dot::Done),
+        ],
+    ));
+    scene(
+        vec![
+            crumb("clerse", false, false),
+            crumb("All threads", false, true),
+            crumb("by state", true, false),
+        ],
+        vec![
+            // "Waiting on you" has a small orange dot before its label in the mockup.
+            sec(1, "Waiting on you", Some(1), r(96.0, 104.0, 504.0, 828.0)),
+            sec(2, "Running", Some(2), r(624.0, 104.0, 308.0, 828.0)),
+            sec(3, "Exploring", Some(3), r(956.0, 104.0, 308.0, 828.0)),
+            sec(4, "Done", Some(4), r(1288.0, 104.0, 272.0, 688.0)),
+        ],
+        windows,
+        vec![],
+    )
+}
+
+fn diff_body(before: Vec<DiffLine>, after: Vec<DiffLine>) -> Body {
+    Body::Diff { before, after }
+}
+
+/// Lanes: main on top, per-tool and restart lanes below; gutter lines on the left.
+fn canvas_4() -> Scene {
+    use DiffKind::*;
+    let main = win(
+        1,
+        1,
+        WinKind::Thread,
+        "Permission timeouts",
+        Some("4 min ago"),
+        Dot::Waiting,
+        r(150.0, 110.0, 599.0, 460.0),
+        thread(
+            main_items(
+                vec![
+                    att(WinKind::File, None, false),
+                    att(WinKind::Diff, Some(2), true),
+                    att(WinKind::Terminal, Some(3), true),
+                ],
+                false,
+            ),
+            main_composer(),
+        ),
+    );
+    let ipc = win(
+        2,
+        1,
+        WinKind::Diff,
+        "ipc.rs",
+        Some("+24 −3"),
+        Dot::None,
+        r(800.0, 118.0, 560.0, 192.0),
+        diff_body(
+            vec![
+                dl(110, "match ev {", Context),
+                dl(111, "    ControlRequest(r) => {", Context),
+                dl(112, "        deny(&r.id).await?;", Removed),
+                dl(113, "    }", Context),
+            ],
+            vec![
+                dl(110, "match ev {", Context),
+                dl(111, "    ControlRequest(r) => {", Context),
+                dl(112, "        emit(&tx, &r).await", Added),
+                dl(113, "        let rx = open(r);", Added),
+                dl(114, "        spawn(decide(rx));", Added),
+                dl(115, "    }", Context),
+            ],
+        ),
+    );
+    let term = Win {
+        folded: true,
+        body: Body::Empty,
+        ..win(
+            3,
+            1,
+            WinKind::Terminal,
+            "cargo test permissions",
+            Some("12 passed"),
+            Dot::None,
+            r(800.0, 340.0, 560.0, 46.0),
+            Body::Empty,
+        )
+    };
+    let per_tool = win(
+        4,
+        2,
+        WinKind::Thread,
+        "Per-tool timeouts",
+        Some("writing"),
+        Dot::Running,
+        r(150.0, 636.0, 531.0, 146.0),
+        thread(per_tool_items(false), compact("Reply on per-tool")),
+    );
+    let settings = win(
+        5,
+        2,
+        WinKind::Diff,
+        "settings.rs",
+        Some("+22 −4"),
+        Dot::None,
+        r(800.0, 632.0, 560.0, 132.0),
+        diff_body(
+            vec![
+                dl(15, "    pub timeout: u64,", Context),
+                dl(16, "}", Context),
+            ],
+            vec![
+                dl(15, "    pub timeout: u64,", Context),
+                dl(16, "    pub per_tool: HashMap<String, u64>,", Added),
+                dl(17, "}", Context),
+            ],
+        ),
+    );
+    let restart = folded(
+        6,
+        3,
+        WinKind::Thread,
+        "Survive a daemon restart",
+        "1 h ago",
+        Dot::Idle,
+        r(150.0, 852.0, 379.0, 46.0),
+    );
+    let lane = |id, label: &str, detail: Option<&str>, rect| Section {
+        detail: detail.map(Into::into),
+        ..sec(id, label, None, rect)
+    };
+    scene(
+        crumbs("Permission timeouts", "main"),
+        vec![
+            lane(1, "main", None, r(96.0, 104.0, 1464.0, 480.0)),
+            lane(
+                2,
+                "per-tool",
+                Some("from turn 2"),
+                r(96.0, 620.0, 1464.0, 184.0),
+            ),
+            lane(
+                3,
+                "restart",
+                Some("from turn 1"),
+                r(96.0, 840.0, 452.0, 98.0),
+            ),
+        ],
+        vec![main, ipc, term, per_tool, settings, restart],
+        vec![
+            // Branch lines leave the main window's left side at turns 1 and 2.
+            branch(1, 1, 6),
+            branch(1, 3, 4),
+            attach(1, 3, Some(1), 2),
+            attach(1, 3, Some(2), 3),
+            // From the Edit tool line.
+            attach(4, 1, None, 5),
+        ],
+    )
+}
+
+/// Focus stage: the main thread centred at full size, everything else dimmed.
+fn canvas_5() -> Scene {
+    let dim = |w: Win| Win { dimmed: true, ..w };
+    let mut windows = vec![win(
+        1,
+        3,
+        WinKind::Thread,
+        "Permission timeouts",
+        Some("4 min ago"),
+        Dot::Waiting,
+        r(418.0, 128.0, 751.0, 768.0),
+        thread(main_items(closed_icons(), true), main_composer()),
+    )];
+    windows.push(dim(win(
+        2,
+        4,
+        WinKind::Thread,
+        "Survive a daemon restart",
+        None,
+        Dot::Idle,
+        r(1250.0, 128.0, 294.0, 224.0),
+        thread(survive_items(true), compact("Reply on restart")),
+    )));
+    windows.push(dim(win(
+        3,
+        4,
+        WinKind::Thread,
+        "Per-tool timeouts",
+        None,
+        Dot::Running,
+        r(1250.0, 392.0, 294.0, 224.0),
+        thread(per_tool_items(true), compact("Reply on per-tool")),
+    )));
+    windows.extend(
+        folded_col(
+            1,
+            WinKind::Pdf,
+            110.0,
+            118.0,
+            226.0,
+            56.0,
+            &[(4, "design-v0.pdf", "p. 4", Dot::None)],
+        )
+        .into_iter()
+        .chain(folded_col(
+            1,
+            WinKind::File,
+            110.0,
+            174.0,
+            226.0,
+            56.0,
+            &[(5, "Files", "3 changed", Dot::None)],
+        ))
+        .chain(folded_col(
+            2,
+            WinKind::Thread,
+            110.0,
+            324.0,
+            226.0,
+            56.0,
+            &[
+                (6, ":set modal", "merged", Dot::Done),
+                (7, "Hot-reload", "merged", Dot::Done),
+                (8, "Fork storage", "done", Dot::Done),
+                (9, "Tidy tree", "idle", Dot::Idle),
+            ],
+        ))
+        .map(dim),
+    );
+    let mut sc = scene(
+        crumbs("Permission timeouts", "focus"),
+        vec![
+            sec(1, "Context", Some(2), r(96.0, 104.0, 254.0, 150.0)),
+            sec(2, "Parked", Some(4), r(96.0, 310.0, 254.0, 267.0)),
+            sec(3, "Focus", None, r(386.0, 104.0, 815.0, 812.0)),
+            sec(4, "Branches", Some(2), r(1236.0, 104.0, 324.0, 600.0)),
+        ],
+        windows,
+        vec![branch(1, 1, 2), branch(1, 3, 3)],
+    );
+    sc.zoom_percent = 100;
+    sc.focus = true;
+    sc
 }
 
 #[cfg(test)]
@@ -394,6 +1150,29 @@ mod tests {
         let s = load("canvas-1").unwrap();
         assert_eq!(s.validate(), Ok(()));
         assert_eq!(s.windows.len(), 10);
+    }
+
+    #[test]
+    fn canvases_2_to_5_have_their_windows_and_links() {
+        for (n, w, l) in [
+            ("canvas-2", 14, 2),
+            ("canvas-3", 10, 0),
+            ("canvas-4", 6, 5),
+            ("canvas-5", 9, 2),
+        ] {
+            let s = load(n).expect(n);
+            assert_eq!(s.validate(), Ok(()), "{n}");
+            assert_eq!((s.windows.len(), s.links.len()), (w, l), "{n}");
+        }
+        assert_eq!(names().len(), 5);
+    }
+
+    #[test]
+    fn stacks_and_focus_are_recorded() {
+        let s = load("canvas-2").unwrap();
+        assert_eq!(s.windows.iter().filter(|w| w.stack == Some(1)).count(), 3);
+        let f = load("canvas-5").unwrap();
+        assert!(f.focus && f.windows.iter().filter(|w| w.dimmed).count() == 8);
     }
 
     #[test]
