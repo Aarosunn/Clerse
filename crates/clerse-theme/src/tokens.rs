@@ -133,6 +133,13 @@ pub const STATUS_RULE: u32 = 0x2C2B2A;
 /// Meta text on the selected (accent) tab. Sampled from design/canvas/canvas-1-workbench.png at (1190,290); not in the handoff table.
 pub const TAB_META_ON_ACCENT: u32 = 0xD1B4AB;
 
+/// Assistant message text, slightly dimmer than TEXT. Sampled from design/canvas/canvas-1-workbench.png (message body, "Requests now appear..."); not in the handoff table.
+pub const TEXT_PROSE: u32 = 0xDAD9D5;
+/// Diff removed-row tint. Sampled from design/canvas/canvas-4-lanes.png at (2100,466); not in the handoff table.
+pub const DIFF_REMOVED_BG: u32 = 0x2F2221;
+/// Countdown bar fill and meter accent (misc-6). Sampled from design/misc/misc-6-permission-inbox.png at the bar under "Allow Claude to run this command?"; not in the handoff table.
+pub const COUNTDOWN_FILL: u32 = 0xDCA197;
+
 // ---- Metrics (design px) ----
 pub const FRAME_THICKNESS: f32 = 18.0;
 pub const FRAME_RADIUS: f32 = 30.0;
@@ -159,6 +166,22 @@ pub const TYPE_MONO_SMALL: f32 = 12.0;
 pub const TYPE_MENU_TITLE: f32 = 24.0;
 /// Workspace table row "eecs482-p4-fs" in menu-4-organize.png: text width 97.5 px at 1x (re-measured; the cap-height estimate gave 13). Regular, name column medium.
 pub const TYPE_TABLE_ROW: f32 = 14.0;
+
+/// Text inside unselected windows (bubble, paragraph, reply placeholder), canvas-1 "Survive a daemon restart" window.
+pub const TYPE_SMALL_WINDOW: f32 = 11.0;
+/// Inline code, permission command, decided-row command (Geist Mono), canvas-1 / misc-6.
+pub const TYPE_MONO_CODE: f32 = 12.5;
+/// Default control label (buttons, selection bar), menu-4 "Move to" at 32 px tall.
+pub const TYPE_CONTROL: f32 = 12.7;
+/// Large control label ("New").
+pub const TYPE_CONTROL_LARGE: f32 = 14.0;
+/// Segmented toggle label (Continue / Branch).
+pub const TYPE_SEGMENT: f32 = 12.3;
+/// Keycap label (Geist Mono).
+pub const TYPE_KEYCAP: f32 = 11.0;
+
+/// Tool line and diff gutter text (Geist Mono), canvas-1 "Edit src/settings.rs".
+pub const TYPE_MONO_TINY: f32 = 10.5;
 
 pub const WEIGHT_REGULAR: FontWeight = FontWeight::NORMAL;
 pub const WEIGHT_MEDIUM: FontWeight = FontWeight::MEDIUM;

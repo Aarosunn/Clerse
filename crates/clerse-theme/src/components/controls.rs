@@ -23,6 +23,15 @@ pub enum ButtonKind {
     Danger,
 }
 
+/// Size of a [`Button`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ButtonSize {
+    /// 32 px tall, 12.7 px label.
+    Default,
+    /// "New": 117 px wide, 44 tall, 14 px label, content from the left.
+    Large,
+}
+
 type Handler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
 #[derive(IntoElement)]
@@ -31,12 +40,11 @@ pub struct Button {
     kind: ButtonKind,
     key: Option<SharedString>,
     icon: Option<Icon>,
-    large: bool,
-    medium: bool,
+    size: ButtonSize,
     focused: bool,
     disabled: bool,
     muted: bool,
-    on_click: Option<Handler>,
+    on_click: Option<(ElementId, Handler)>,
 }
 
 pub fn button(label: impl Into<SharedString>, kind: ButtonKind) -> Button {
@@ -45,8 +53,7 @@ pub fn button(label: impl Into<SharedString>, kind: ButtonKind) -> Button {
         kind,
         key: None,
         icon: None,
-        large: false,
-        medium: false,
+        size: ButtonSize::Default,
         focused: false,
         disabled: false,
         muted: false,
@@ -64,14 +71,8 @@ impl Button {
         self.icon = Some(i);
         self
     }
-    /// 44 px tall, 14 px label ("New" in the sidebar).
-    pub fn large(mut self) -> Self {
-        self.large = true;
-        self
-    }
-    /// 34 px tall, 14 px label (the selection bar's buttons).
-    pub fn medium(mut self) -> Self {
-        self.medium = true;
+    pub fn size(mut self, s: ButtonSize) -> Self {
+        self.size = s;
         self
     }
     /// Keyboard focus: the strong accent outline.
@@ -88,8 +89,13 @@ impl Button {
         self.muted = true;
         self
     }
-    pub fn on_click(mut self, f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
-        self.on_click = Some(Rc::new(f));
+    /// Click handler. `id` must be unique among siblings; it is the element id (never the label).
+    pub fn on_click(
+        mut self,
+        id: impl Into<ElementId>,
+        f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_click = Some((id.into(), Rc::new(f)));
         self
     }
 }
@@ -99,7 +105,9 @@ impl RenderOnce for Button {
         let (fill, border, label_c) = match self.kind {
             ButtonKind::Primary => (Some(CONTROL_FILL), Some(KEYCAP_BORDER), TEXT),
             ButtonKind::Warm => (Some(PRIMARY_WARM), None, TEXT),
-            ButtonKind::Secondary if self.large => (Some(RAISED_CARD), Some(CONTROL_BORDER), TEXT),
+            ButtonKind::Secondary if self.size == ButtonSize::Large => {
+                (Some(RAISED_CARD), Some(CONTROL_BORDER), TEXT)
+            }
             ButtonKind::Secondary => (Some(CONTROL_FILL), Some(KEYCAP_BORDER), TEXT),
             ButtonKind::Ghost => (None, None, TEXT_SECONDARY),
             ButtonKind::Danger => (None, None, DANGER),
@@ -111,12 +119,11 @@ impl RenderOnce for Button {
         } else {
             label_c
         };
-        let (h, radius, size, pad, gap) = if self.large {
-            (44., 10., 14., 18., 10.)
-        } else if self.medium {
-            (34., 8., 14., 14., 9.)
+        let large = self.size == ButtonSize::Large;
+        let (h, radius, size, pad, gap) = if large {
+            (44., 10., TYPE_CONTROL_LARGE, 19., 10.)
         } else {
-            (31., 8., 13., 12., 8.)
+            (32., 8., TYPE_CONTROL, 12., 8.)
         };
         let mut key = self.key.map(kbd);
         if self.kind == ButtonKind::Warm {
@@ -125,7 +132,6 @@ impl RenderOnce for Button {
             key = key.map(Kbd::bare);
         }
         let mut b = text_w(size, label_c, WEIGHT_MEDIUM)
-            .id(ElementId::Name(self.label.clone()))
             .h(u(h))
             .px(u(pad))
             .flex()
@@ -133,6 +139,9 @@ impl RenderOnce for Button {
             .gap(u(gap))
             .rounded(u(radius))
             .flex_none();
+        if large {
+            b = b.w(u(117.)).justify_start();
+        }
         if let Some(f) = fill {
             b = b.bg(color(f));
         }
@@ -149,7 +158,8 @@ impl RenderOnce for Button {
         }
         let b = b.child(self.label);
         match self.on_click {
-            Some(h) => b
+            Some((id, h)) => b
+                .id(id)
                 .cursor_pointer()
                 .on_click(move |e, w, cx| h(e, w, cx))
                 .into_any_element(),
@@ -218,7 +228,7 @@ impl RenderOnce for Chip {
         } else {
             (TEXT_SECONDARY, CONTROL_BORDER)
         };
-        let mut b = text(13., c)
+        let mut b = text(TYPE_LABEL, c)
             .h(u(if self.tall { 36. } else { 32. }))
             .px(u(13.))
             .flex()
@@ -232,14 +242,14 @@ impl RenderOnce for Chip {
             b = b.bg(color(PILL));
         }
         if let Some(d) = self.dot {
-            b = b.child(dot(d, 10.));
+            b = b.child(dot_sized(d, 6.));
         }
         if let Some(i) = self.icon {
             b = b.child(icon(i, u(14.), color(TEXT_SECONDARY)));
         }
         b = b.child(self.label);
         if let Some(n) = self.count {
-            b = b.child(text(12., TEXT_FAINT).child(SharedString::from(n.to_string())));
+            b = b.child(mono(TYPE_META, TEXT_HINT).child(SharedString::from(n.to_string())));
         }
         if self.dropdown {
             b = b.child(icon(Icon::ChevronDown, u(13.), color(TEXT_HINT)));
@@ -258,53 +268,97 @@ pub fn seg_text(s: impl Into<SharedString>) -> SegItem {
     SegItem::Text(s.into())
 }
 
+type SelectHandler = Rc<dyn Fn(usize, &mut Window, &mut App)>;
+
 /// Segmented toggle. `bordered` is the icon view switch (outlined container, 36 x 29 segments);
-/// otherwise the filled track of Continue / Branch.
-pub fn segmented(items: Vec<SegItem>, selected: usize, bordered: bool) -> Div {
-    let seg = |i: usize, item: SegItem| -> AnyElement {
-        let on = i == selected;
-        let s = div()
+/// otherwise the filled track of Continue / Branch. Optional click handler: give an id (segments
+/// get `(id, index)` element ids) and `f(index)`.
+#[derive(IntoElement)]
+pub struct Segmented {
+    items: Vec<SegItem>,
+    selected: usize,
+    bordered: bool,
+    on_select: Option<(SharedString, SelectHandler)>,
+}
+
+pub fn segmented(items: Vec<SegItem>, selected: usize, bordered: bool) -> Segmented {
+    Segmented {
+        items,
+        selected,
+        bordered,
+        on_select: None,
+    }
+}
+
+impl Segmented {
+    pub fn on_select(
+        mut self,
+        id: impl Into<SharedString>,
+        f: impl Fn(usize, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_select = Some((id.into(), Rc::new(f)));
+        self
+    }
+}
+
+impl RenderOnce for Segmented {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let (selected, bordered, handler) = (self.selected, self.bordered, self.on_select);
+        let seg = |i: usize, item: SegItem| -> AnyElement {
+            let on = i == selected;
+            let s = div()
+                .flex()
+                .items_center()
+                .justify_center()
+                .flex_none()
+                .rounded(u(7.));
+            let s = if bordered {
+                s.w(u(36.)).h(u(29.))
+            } else {
+                s.h(u(24.)).px(u(9.25))
+            };
+            let s = if on {
+                s.bg(color(if bordered {
+                    CONTROL_FILL
+                } else {
+                    SEGMENT_SELECTED
+                }))
+            } else {
+                s
+            };
+            let s = match item {
+                SegItem::Text(t) => {
+                    s.child(text(TYPE_SEGMENT, if on { TEXT } else { TEXT_HINT }).child(t))
+                }
+                SegItem::Icon(ic) => {
+                    s.child(icon(ic, u(16.), color(if on { TEXT } else { TEXT_HINT })))
+                }
+            };
+            match &handler {
+                Some((id, f)) => {
+                    let f = f.clone();
+                    s.id(ElementId::NamedInteger(id.clone(), i as u64))
+                        .cursor_pointer()
+                        .on_click(move |_, w, cx| f(i, w, cx))
+                        .into_any_element()
+                }
+                None => s.into_any_element(),
+            }
+        };
+        let c = div()
             .flex()
             .items_center()
-            .justify_center()
             .flex_none()
-            .rounded(u(7.));
-        let s = if bordered {
-            s.w(u(36.)).h(u(29.))
+            .p(u(if bordered { 3. } else { 2. }))
+            .gap(u(if bordered { 3. } else { 0. }))
+            .rounded(u(if bordered { 10. } else { 9. }));
+        let c = if bordered {
+            c.border_1().border_color(color(CONTROL_BORDER))
         } else {
-            s.h(u(24.)).px(u(9.25))
+            c.bg(color(SEGMENT_TRACK))
         };
-        let s = if on {
-            s.bg(color(if bordered {
-                CONTROL_FILL
-            } else {
-                SEGMENT_SELECTED
-            }))
-        } else {
-            s
-        };
-        match item {
-            SegItem::Text(t) => s
-                .child(text(13., if on { TEXT } else { TEXT_HINT }).child(t))
-                .into_any_element(),
-            SegItem::Icon(ic) => s
-                .child(icon(ic, u(16.), color(if on { TEXT } else { TEXT_HINT })))
-                .into_any_element(),
-        }
-    };
-    let c = div()
-        .flex()
-        .items_center()
-        .flex_none()
-        .p(u(if bordered { 3. } else { 2. }))
-        .gap(u(if bordered { 3. } else { 0. }))
-        .rounded(u(if bordered { 10. } else { 9. }));
-    let c = if bordered {
-        c.border_1().border_color(color(CONTROL_BORDER))
-    } else {
-        c.bg(color(SEGMENT_TRACK))
-    };
-    c.children(items.into_iter().enumerate().map(|(i, it)| seg(i, it)))
+        c.children(self.items.into_iter().enumerate().map(|(i, it)| seg(i, it)))
+    }
 }
 
 /// Search field: icon, placeholder, optional keycap at the right. `width` in design px.
@@ -322,7 +376,7 @@ pub fn search_field(placeholder: &str, key: Option<&str>, width: f32) -> Div {
         .border_color(color(CONTROL_BORDER))
         .child(icon(Icon::Search, u(16.), color(TEXT_HINT)))
         .child(
-            text(14., TEXT_HINT)
+            text(TYPE_BODY, TEXT_HINT)
                 .flex_1()
                 .child(SharedString::from(placeholder.to_string())),
         );

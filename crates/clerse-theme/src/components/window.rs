@@ -3,10 +3,12 @@
 use super::*;
 use crate::icons::{Icon, icon};
 use crate::shapes::{self, FadeEdge, TabGeom, TabStyle};
+use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, App, Bounds, IntoElement, ParentElement, Pixels, RenderOnce, SharedString, Styled,
-    Window, canvas, div, point, px, size,
+    AnyElement, App, Bounds, ClickEvent, ElementId, InteractiveElement, IntoElement, ParentElement,
+    Pixels, RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, canvas, div, px,
 };
+use std::rc::Rc;
 
 /// Design px per px at the current rem size (chrome-drawn shapes work in pixels).
 fn k(window: &Window) -> f32 {
@@ -29,6 +31,7 @@ pub struct FolderTab {
     height: f32,
     selected: bool,
     plain: bool,
+    two_sided: bool,
     pad_left: f32,
     pad_right: Option<f32>,
     gap: f32,
@@ -40,6 +43,7 @@ pub fn folder_tab(height: f32, selected: bool) -> FolderTab {
         height,
         selected,
         plain: false,
+        two_sided: false,
         pad_left: 12.,
         pad_right: None,
         gap: 7.,
@@ -50,6 +54,11 @@ pub fn folder_tab(height: f32, selected: bool) -> FolderTab {
 impl FolderTab {
     pub fn plain(mut self) -> Self {
         self.plain = true;
+        self
+    }
+    /// Slant on both sides (inner tabs of a stack).
+    pub fn two_sided(mut self) -> Self {
+        self.two_sided = true;
         self
     }
     pub fn pad_left(mut self, p: f32) -> Self {
@@ -75,7 +84,8 @@ impl ParentElement for FolderTab {
 
 impl RenderOnce for FolderTab {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let (selected, plain, h) = (self.selected, self.plain, self.height);
+        let (selected, plain, two_sided, h) =
+            (self.selected, self.plain, self.two_sided, self.height);
         let slant = TabGeom::for_height(px(h)).slant_width(px(h));
         let shape = canvas(
             |_, _, _| {},
@@ -89,7 +99,8 @@ impl RenderOnce for FolderTab {
                         outline_width: px(1.),
                     };
                 }
-                let g = TabGeom::for_height(bounds.size.height);
+                let mut g = TabGeom::for_height(bounds.size.height);
+                g.two_sided = two_sided;
                 shapes::paint_tab(window, bounds, &g, &style);
             },
         );
@@ -112,17 +123,46 @@ impl RenderOnce for FolderTab {
     }
 }
 
-/// Tab label parts: dot, title, meta, in the sizes of the selected (main) or other windows.
-fn tab_label(selected: bool, state: DotState, title: &str, meta: Option<&str>) -> Vec<AnyElement> {
-    let (dsize, tsize) = if selected { (8., 15.) } else { (6.5, 13.) };
-    let state = if selected && state != DotState::None {
-        DotState::OnAccent
+/// What sits before a tab title.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TabLead {
+    /// A status dot (nothing for `DotState::None`).
+    Dot(DotState),
+    /// A kind icon: diff, terminal output, PDF.
+    Icon(Icon),
+}
+
+/// Tab label parts: lead, title, meta, in the sizes of the selected (main) or other windows.
+fn tab_label(selected: bool, lead: TabLead, title: &str, meta: Option<&str>) -> Vec<AnyElement> {
+    let tsize = if selected {
+        TYPE_WINDOW_TITLE
     } else {
-        state
+        TYPE_LABEL
     };
     let mut v: Vec<AnyElement> = vec![];
-    if state != DotState::None {
-        v.push(dot(state, dsize).into_any_element());
+    match lead {
+        TabLead::Dot(d) => {
+            let d = if selected && d != DotState::None {
+                DotState::OnAccent
+            } else {
+                d
+            };
+            if d != DotState::None {
+                v.push(dot(d).into_any_element());
+            }
+        }
+        TabLead::Icon(i) => v.push(
+            icon(
+                i,
+                u(15.),
+                color(if selected {
+                    TAB_META_ON_ACCENT
+                } else {
+                    TEXT_HINT
+                }),
+            )
+            .into_any_element(),
+        ),
     }
     v.push(
         text_w(tsize, TEXT, WEIGHT_SEMIBOLD)
@@ -132,7 +172,7 @@ fn tab_label(selected: bool, state: DotState, title: &str, meta: Option<&str>) -
     if let Some(m) = meta {
         v.push(
             text(
-                12.,
+                TYPE_META,
                 if selected {
                     TAB_META_ON_ACCENT
                 } else {
@@ -146,32 +186,96 @@ fn tab_label(selected: bool, state: DotState, title: &str, meta: Option<&str>) -
     v
 }
 
+type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
+/// Window controls (`-` and the maximise glyph) on the right of the tab row.
+fn controls(
+    height: f32,
+    id: &Option<ElementId>,
+    min: &Option<ClickHandler>,
+    max: &Option<ClickHandler>,
+) -> Div {
+    let btn = |i: Icon, name: &'static str, h: &Option<ClickHandler>| -> AnyElement {
+        let b = div().child(icon(i, u(14.), color(TEXT_HINT)));
+        match (id, h) {
+            (Some(_), Some(h)) => {
+                let h = h.clone();
+                b.id(name)
+                    .cursor_pointer()
+                    .on_click(move |e, w, cx| h(e, w, cx))
+                    .into_any_element()
+            }
+            _ => b.into_any_element(),
+        }
+    };
+    div()
+        .absolute()
+        .top_0()
+        .right(u(6.))
+        .h(u(height))
+        .flex()
+        .items_center()
+        .gap(u(14.))
+        .child(btn(Icon::Minus, "win-min", min))
+        .child(btn(Icon::Maximize2, "win-max", max))
+}
+
+/// Thin scrollbar thumb for a scrolled body: `top` and `height` are fractions of the body.
+fn scrollbar(top: f32, height: f32) -> Div {
+    div()
+        .absolute()
+        .right(u(5.))
+        .top(gpui::relative(top))
+        .h(gpui::relative(height))
+        .w(u(3.))
+        .rounded_full()
+        .bg(color(CHECKBOX_BORDER))
+}
+
 /// Window: tab on the top-left, body below with radius 0 / 14 / 14 / 14, a hairline border and
 /// scroll fades at both ends. Fill the parent; children are the body content.
 #[derive(IntoElement)]
 pub struct WindowFrame {
+    id: Option<ElementId>,
     selected: bool,
-    dot: DotState,
+    lead: TabLead,
     title: SharedString,
     meta: Option<SharedString>,
-    controls: bool,
+    show_controls: bool,
+    on_min: Option<ClickHandler>,
+    on_max: Option<ClickHandler>,
+    scroll: Option<(f32, f32)>,
     children: Vec<AnyElement>,
 }
 
 pub fn window_frame(selected: bool, title: impl Into<SharedString>) -> WindowFrame {
     WindowFrame {
+        id: None,
         selected,
-        dot: DotState::None,
+        lead: TabLead::Dot(DotState::None),
         title: title.into(),
         meta: None,
-        controls: true,
+        show_controls: true,
+        on_min: None,
+        on_max: None,
+        scroll: None,
         children: vec![],
     }
 }
 
 impl WindowFrame {
+    /// Scope for the control handlers; required for `on_minimize` / `on_maximize` to be attached.
+    pub fn id(mut self, id: impl Into<ElementId>) -> Self {
+        self.id = Some(id.into());
+        self
+    }
     pub fn dot(mut self, d: DotState) -> Self {
-        self.dot = d;
+        self.lead = TabLead::Dot(d);
+        self
+    }
+    /// Kind icon before the title (diff, terminal, PDF) instead of a dot.
+    pub fn icon(mut self, i: Icon) -> Self {
+        self.lead = TabLead::Icon(i);
         self
     }
     pub fn meta(mut self, m: impl Into<SharedString>) -> Self {
@@ -179,7 +283,20 @@ impl WindowFrame {
         self
     }
     pub fn controls(mut self, c: bool) -> Self {
-        self.controls = c;
+        self.show_controls = c;
+        self
+    }
+    pub fn on_minimize(mut self, f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_min = Some(Rc::new(f));
+        self
+    }
+    pub fn on_maximize(mut self, f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_max = Some(Rc::new(f));
+        self
+    }
+    /// Show a scrollbar thumb: `top` and `height` as fractions (0..1) of the body.
+    pub fn scrolled(mut self, top: f32, height: f32) -> Self {
+        self.scroll = Some((top, height));
         self
     }
 }
@@ -188,6 +305,23 @@ impl ParentElement for WindowFrame {
     fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
         self.children.extend(elements);
     }
+}
+
+fn window_body(selected: bool) -> Div {
+    div()
+        .relative()
+        .flex_1()
+        .bg(color(WINDOW))
+        .border_1()
+        .border_color(color(if selected {
+            SELECTED_BODY_BORDER
+        } else {
+            WINDOW_HAIRLINE
+        }))
+        .rounded_tr(u(WINDOW_RADIUS))
+        .rounded_br(u(WINDOW_RADIUS))
+        .rounded_bl(u(WINDOW_RADIUS))
+        .overflow_hidden()
 }
 
 impl RenderOnce for WindowFrame {
@@ -202,42 +336,20 @@ impl RenderOnce for WindowFrame {
             .gap(if self.selected { 9. } else { 7. })
             .children(tab_label(
                 self.selected,
-                self.dot,
+                self.lead,
                 &self.title,
                 self.meta.as_ref().map(|m| m.as_ref()),
             ));
-        let border = if self.selected {
-            SELECTED_BODY_BORDER
-        } else {
-            WINDOW_HAIRLINE
-        };
-        let body = div()
-            .relative()
-            .flex_1()
+        let body = window_body(self.selected)
             .mt(u(th))
-            .bg(color(WINDOW))
-            .border_1()
-            .border_color(color(border))
-            .rounded_tr(u(WINDOW_RADIUS))
-            .rounded_br(u(WINDOW_RADIUS))
-            .rounded_bl(u(WINDOW_RADIUS))
-            .overflow_hidden()
             .child(div().size_full().children(self.children))
             .child(shapes::scroll_fade(FadeEdge::Top, u(10.), color(WINDOW)))
-            .child(shapes::scroll_fade(FadeEdge::Bottom, u(14.), color(WINDOW)));
-        let controls = self.controls.then(|| {
-            div()
-                .absolute()
-                .top_0()
-                .right(u(6.))
-                .h(u(th))
-                .flex()
-                .items_center()
-                .gap(u(14.))
-                .child(icon(Icon::Minus, u(13.), color(TEXT_HINT)))
-                .child(icon(Icon::Maximize2, u(13.), color(TEXT_HINT)))
-        });
-        div()
+            .child(shapes::scroll_fade(FadeEdge::Bottom, u(14.), color(WINDOW)))
+            .children(self.scroll.map(|(t, h)| scrollbar(t, h)));
+        let ctl = self
+            .show_controls
+            .then(|| controls(th, &self.id, &self.on_min, &self.on_max));
+        let content = div()
             .relative()
             .size_full()
             .flex()
@@ -245,135 +357,164 @@ impl RenderOnce for WindowFrame {
             .child(body)
             // Tab last: its fill covers the body's top border under it.
             .child(div().absolute().top_0().left_0().child(tab))
-            .children(controls)
+            .children(ctl);
+        match self.id {
+            Some(id) => div().id(id).size_full().child(content).into_any_element(),
+            None => content.into_any_element(),
+        }
     }
 }
 
-/// A folded item (parked or context): tab over a thin body sliver, chevron at the right.
-/// `leading` is the dot or icon before the title.
-pub fn folded(leading: AnyElement, title: &str, meta: &str) -> Div {
+/// A folded item (parked or context): a tab that hugs its title and meta, over a thin body
+/// sliver, chevron at the right. `lead` is the dot or icon before the title.
+pub fn folded(lead: TabLead, title: &str, meta: &str) -> Div {
     let tab_h = 32.;
-    let shape = canvas(
-        |_, _, _| {},
-        move |bounds: Bounds<Pixels>, _, window, _| {
-            let k = k(window);
-            let style = TabStyle::unselected(k);
-            shapes::paint_folded(
-                window,
-                bounds,
-                bounds.size.width - px(26. * k),
-                px(tab_h * k),
-                px(6. * k),
-                &style,
-                color(WINDOW),
-                color(WINDOW_HAIRLINE),
-            );
-        },
-    );
     div()
         .relative()
         .w_full()
         .h(u(46.))
-        .child(shape.absolute().size_full())
+        .child(
+            // Body sliver, rounded 0 / 6 / 6 / 6; the tab's fill covers its top border.
+            div()
+                .absolute()
+                .top(u(tab_h))
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .bg(color(WINDOW))
+                .border_1()
+                .border_color(color(WINDOW_HAIRLINE))
+                .rounded_tr(u(6.))
+                .rounded_br(u(6.))
+                .rounded_bl(u(6.)),
+        )
+        .child(
+            div().absolute().top_0().left_0().child(
+                folder_tab(tab_h, false)
+                    .pad_left(if matches!(lead, TabLead::Icon(_)) {
+                        19.
+                    } else {
+                        17.
+                    })
+                    .gap(if matches!(lead, TabLead::Icon(_)) {
+                        7.
+                    } else {
+                        9.
+                    })
+                    .children(tab_label(false, lead, title, Some(meta))),
+            ),
+        )
         .child(
             div()
                 .absolute()
                 .top_0()
-                .left_0()
-                .right_0()
+                .right(u(12.))
                 .h(u(tab_h))
-                .pl(u(17.))
-                .pr(u(5.))
                 .flex()
                 .items_center()
-                .gap(u(10.))
-                .child(leading)
-                .child(
-                    text_w(13., TEXT, WEIGHT_SEMIBOLD).child(SharedString::from(title.to_string())),
-                )
-                .child(text(11., TEXT_HINT).child(SharedString::from(meta.to_string())))
-                .child(div().flex_1())
                 .child(icon(Icon::ChevronRight, u(14.), color(TEXT_HINT))),
         )
 }
 
-/// Stack of same-kind windows: offset folder tabs, each one step lower, front body below.
-/// `tabs` are (left offset, width, label) in design px.
-pub fn tab_stack(width: f32, tabs: &[(f32, f32, &str)], body_height: f32) -> Div {
-    let (h, step) = (34., 38.);
-    let n = tabs.len() as f32;
-    let rects: Vec<(f32, f32)> = tabs.iter().map(|t| (t.0, t.1)).collect();
-    let shape = canvas(
-        |_, _, _| {},
-        move |bounds: Bounds<Pixels>, _, window, _| {
-            let k = k(window);
-            let un = TabStyle::unselected(k);
-            let tabs: Vec<(Pixels, Pixels)> =
-                rects.iter().map(|&(x, w)| (px(x * k), px(w * k))).collect();
-            let front = (rects.len() as f32 - 1.) * step + h;
-            shapes::paint_body(
-                window,
-                Bounds::new(
-                    bounds.origin + point(px(0.), px(front * k)),
-                    size(px(width * k), px(body_height * k)),
-                ),
-                gpui::Corners {
-                    top_left: px(14. * k),
-                    top_right: px(10. * k),
-                    bottom_right: px(10. * k),
-                    bottom_left: px(10. * k),
-                },
-                color(WINDOW),
-                color(WINDOW_HAIRLINE),
-                px(1.),
-            );
-            shapes::paint_tab_stack(
-                window,
-                bounds.origin,
-                px(width * k),
-                &tabs,
-                px(h * k),
-                px(step * k),
-                px(10. * k),
-                &[un],
-                color(WINDOW),
-                color(WINDOW_HAIRLINE),
-            );
-        },
-    );
-    let labels = tabs.iter().enumerate().map(|(i, &(x, w, l))| {
-        div()
-            .absolute()
-            .left(u(x))
-            .top(u(step * i as f32))
-            .w(u(w * 0.8))
-            .h(u(h))
-            .pl(u(if i == 0 { 14. } else { 30. }))
-            .flex()
-            .items_center()
-            .child(text_w(13., TEXT, WEIGHT_SEMIBOLD).child(SharedString::from(l.to_string())))
-    });
-    div()
-        .relative()
-        .w(u(width))
-        .h(u((n - 1.) * step + h + body_height))
-        .child(shape.absolute().size_full())
-        .children(labels)
+/// One tab of a [`TabStack`].
+pub struct StackTab {
+    pub lead: TabLead,
+    pub title: SharedString,
+    pub meta: Option<SharedString>,
 }
 
-/// Section: label (and count) above a very subtle fill, no border. Fill the parent's width;
-/// children go inside the fill.
+/// Stack of same-kind windows: folder tabs offset to the right and one step lower each; the last
+/// tab is the front window, whose body (children) and controls show. Offsets come from here.
+#[derive(IntoElement)]
+pub struct TabStack {
+    tabs: Vec<StackTab>,
+    children: Vec<AnyElement>,
+}
+
+pub fn tab_stack(tabs: Vec<StackTab>) -> TabStack {
+    TabStack {
+        tabs,
+        children: vec![],
+    }
+}
+
+impl ParentElement for TabStack {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+        self.children.extend(elements);
+    }
+}
+
+impl RenderOnce for TabStack {
+    fn render(mut self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let (h, step, x_step, r) = (34., 38., 140., 10.);
+        let n = self.tabs.len();
+        let front = n.saturating_sub(1);
+        let mut root = div().relative().size_full();
+        for (i, t) in self.tabs.into_iter().enumerate() {
+            let x = x_step * i as f32;
+            let top = step * i as f32;
+            let mut tab = folder_tab(h, false)
+                .pad_left(if i == 0 { 14. } else { 26. })
+                .gap(8.);
+            if i > 0 {
+                tab = tab.two_sided();
+            }
+            let tab = tab.children(tab_label(
+                false,
+                t.lead,
+                &t.title,
+                t.meta.as_ref().map(|m| m.as_ref()),
+            ));
+            if i < front {
+                // Strip down to where the next folder's body starts.
+                root = root.child(
+                    div()
+                        .absolute()
+                        .top(u(top + h))
+                        .left_0()
+                        .right_0()
+                        .h(u(step + r))
+                        .bg(color(WINDOW))
+                        .border_1()
+                        .border_color(color(WINDOW_HAIRLINE))
+                        .rounded_tr(u(r))
+                        .when(i > 0, |d| d.rounded_tl(u(r))),
+                );
+            } else {
+                root = root.child(
+                    window_body(false)
+                        .absolute()
+                        .top(u(top + h))
+                        .left_0()
+                        .right_0()
+                        .bottom_0()
+                        .rounded_tl(u(14.))
+                        .child(
+                            div()
+                                .size_full()
+                                .children(std::mem::take(&mut self.children)),
+                        ),
+                );
+            }
+            root = root.child(div().absolute().top(u(top)).left(u(x)).child(tab));
+        }
+        root.child(controls(h, &None, &None, &None).top(u(step * front as f32)))
+    }
+}
+
+/// Section: label (and count) above a very subtle fill, no border. Fill the parent; its last
+/// child should be [`section_fill`].
 pub fn section(label: &str, count: Option<u32>) -> Div {
     let mut head = div()
         .flex()
         .items_center()
         .gap(u(8.))
         .h(u(17.))
-        .mb(u(16.))
+        .mb(u(9.))
         .px(u(6.))
-        .child(text(13., TEXT_SECONDARY).child(SharedString::from(label.to_string())));
+        .child(text(TYPE_LABEL, TEXT_SECONDARY).child(SharedString::from(label.to_string())));
     if let Some(n) = count {
-        head = head.child(text(12., TEXT_FAINT).child(SharedString::from(n.to_string())));
+        head = head.child(mono(TYPE_META, TEXT_HINT).child(SharedString::from(n.to_string())));
     }
     div().flex().flex_col().child(head)
 }

@@ -1,0 +1,270 @@
+//! Window content: prose, user bubble, permission card, tool line, attachment buttons, diff block.
+
+use super::*;
+use crate::icons::{Icon, icon};
+use gpui::{
+    App, IntoElement, ParentElement, RenderOnce, SharedString, Styled, StyledText, TextRun, Window,
+    div,
+};
+
+/// Assistant message: one flowing paragraph with inline code, built on `StyledText` runs so words
+/// wrap naturally and punctuation stays attached to code. Limit: a `TextRun` cannot change the font
+/// size, so inline code is Geist Mono at the surrounding size (not 0.9x), and its background is a
+/// square box over the line, not a rounded chip.
+#[derive(IntoElement)]
+pub struct Prose {
+    size: f32,
+    parts: Vec<(SharedString, bool)>,
+}
+
+pub fn prose(size: f32) -> Prose {
+    Prose {
+        size,
+        parts: vec![],
+    }
+}
+
+impl Prose {
+    /// Plain text (include your own spaces).
+    pub fn text(mut self, t: impl Into<SharedString>) -> Self {
+        self.parts.push((t.into(), false));
+        self
+    }
+    /// Inline code.
+    pub fn code(mut self, t: impl Into<SharedString>) -> Self {
+        self.parts.push((t.into(), true));
+        self
+    }
+}
+
+impl RenderOnce for Prose {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let mut whole = String::new();
+        let mut runs = vec![];
+        for (t, is_code) in &self.parts {
+            whole.push_str(t);
+            runs.push(TextRun {
+                len: t.len(),
+                font: gpui::font(if *is_code { mono_font() } else { ui_font() }),
+                color: color(TEXT_PROSE),
+                background_color: is_code.then(|| color(WINDOW_RAISED)),
+                underline: None,
+                strikethrough: None,
+            });
+        }
+        div()
+            .w_full()
+            // Message text stops short of the column's right edge (canvas-1 wraps "answered").
+            .pr(u(3.))
+            .font_family(ui_font())
+            .text_size(u(self.size))
+            .line_height(gpui::relative(1.62))
+            .child(StyledText::new(whole).with_runs(runs))
+    }
+}
+
+/// User message: a raised rounded box. `size` is the text size.
+pub fn bubble(text_: &str, size: f32) -> Div {
+    div()
+        .w_full()
+        .px(u(size))
+        .py(u(size * 0.6))
+        .rounded(u(10.))
+        .bg(color(WINDOW_RAISED))
+        .font_family(ui_font())
+        .text_size(u(size))
+        .line_height(gpui::relative(1.6))
+        .text_color(color(TEXT))
+        .child(SharedString::from(text_.to_string()))
+}
+
+/// One decision of a permission card.
+pub struct PermOption {
+    pub key: &'static str,
+    pub label: &'static str,
+    pub kind: ButtonKind,
+    /// Hint-grey label (the quiet "Deny").
+    pub muted: bool,
+}
+
+/// "Allow Claude to run this command?": title with the time left, the command, then the options.
+pub fn permission_card(
+    title: &str,
+    command: &str,
+    time_left: &str,
+    options: Vec<PermOption>,
+) -> Div {
+    div()
+        .w_full()
+        .px(u(16.))
+        .pt(u(12.))
+        .pb(u(15.))
+        .flex()
+        .flex_col()
+        .gap(u(12.))
+        .rounded(u(12.))
+        .bg(color(RAISED_CARD))
+        .border_1()
+        .border_color(color(KEYCAP_BORDER))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    text_w(TYPE_BODY, TEXT, WEIGHT_MEDIUM)
+                        .child(SharedString::from(title.to_string())),
+                )
+                .child(
+                    mono(TYPE_MONO_CODE, ACCENT_TEXT)
+                        .child(SharedString::from(time_left.to_string())),
+                ),
+        )
+        .child(
+            mono(TYPE_MONO_CODE, TEXT)
+                .px(u(13.))
+                .h(u(36.))
+                .flex()
+                .items_center()
+                .rounded(u(8.))
+                .bg(color(WINDOW))
+                .border_1()
+                .border_color(color(KEYCAP_BORDER))
+                .child(SharedString::from(command.to_string())),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(u(8.))
+                .children(options.into_iter().map(|o| {
+                    let b = button(o.label, o.kind).key(o.key);
+                    if o.muted { b.muted() } else { b }
+                })),
+        )
+}
+
+/// Tool line in a thread: verb, target and a right-aligned stat (`Edit  src/settings.rs  +22 -4`).
+pub fn tool_line(verb: &str, target: &str, stat: &str) -> Div {
+    div()
+        .w_full()
+        .px(u(2.))
+        .flex()
+        .items_center()
+        .gap(u(14.))
+        .child(mono(TYPE_MONO_TINY, TEXT_FAINT).child(SharedString::from(verb.to_string())))
+        .child(mono(TYPE_MONO_TINY, TEXT_SECONDARY).child(SharedString::from(target.to_string())))
+        .child(div().flex_1())
+        .child(mono(TYPE_MONO_TINY, TEXT_FAINT).child(SharedString::from(stat.to_string())))
+}
+
+/// What an attachment button stands for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AttachKind {
+    File,
+    Diff,
+    Terminal,
+}
+
+/// 28 px chip in the message margin. `open` (its window is showing) is lighter with a bright icon.
+pub fn attach_button(kind: AttachKind, open: bool) -> Div {
+    let i = match kind {
+        AttachKind::File => Icon::FileText,
+        AttachKind::Diff => Icon::Diff,
+        AttachKind::Terminal => Icon::SquareTerminal,
+    };
+    div()
+        .size(u(28.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(u(7.))
+        .bg(color(if open { CONTROL_FILL } else { WINDOW_RAISED }))
+        .child(icon(i, u(14.), color(if open { TEXT } else { TEXT_HINT })))
+}
+
+/// How a diff line changed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DiffKind {
+    Context,
+    Added,
+    Removed,
+}
+
+/// A numbered diff line.
+pub struct DiffLine {
+    pub n: u32,
+    pub text: &'static str,
+    pub kind: DiffKind,
+}
+
+pub fn diff_line(n: u32, text: &'static str, kind: DiffKind) -> DiffLine {
+    DiffLine { n, text, kind }
+}
+
+fn diff_column(head: &str, lines: Vec<DiffLine>) -> Div {
+    let rows = lines.into_iter().map(|l| {
+        let (bg, c) = match l.kind {
+            DiffKind::Context => (None, TEXT_SECONDARY),
+            DiffKind::Added => (Some(DIFF_ADDED_BG), SUCCESS),
+            DiffKind::Removed => (Some(DIFF_REMOVED_BG), DANGER),
+        };
+        let r = mono(TYPE_MONO_SMALL, c)
+            .h(u(20.))
+            .px(u(8.))
+            .flex()
+            .items_center()
+            .gap(u(10.))
+            .child(
+                mono(TYPE_MONO_SMALL, TEXT_FAINT)
+                    .w(u(18.))
+                    .child(SharedString::from(l.n.to_string())),
+            )
+            .child(SharedString::from(l.text.replace(' ', "\u{a0}")));
+        match bg {
+            Some(b) => r.bg(color(b)),
+            None => r,
+        }
+    });
+    div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .child(
+            mono(TYPE_MONO_TINY, TEXT_FAINT)
+                .h(u(26.))
+                .px(u(10.))
+                .flex()
+                .items_center()
+                .child(SharedString::from(head.to_string())),
+        )
+        .children(rows)
+}
+
+/// Before / after diff body: two columns, line numbers, added and removed row tints.
+pub fn diff_block(before: Vec<DiffLine>, after: Vec<DiffLine>) -> Div {
+    div()
+        .size_full()
+        .flex()
+        .child(diff_column("before", before))
+        .child(div().w(gpui::px(1.)).h_full().bg(color(WINDOW_HAIRLINE)))
+        .child(diff_column("after", after))
+}
+
+/// Thin countdown line under a request title: `fraction` of the time is left.
+pub fn countdown_bar(fraction: f32) -> Div {
+    div()
+        .w_full()
+        .h(u(3.))
+        .rounded_full()
+        .bg(color(PILL))
+        .child(
+            div()
+                .h_full()
+                .w(gpui::relative(fraction.clamp(0., 1.)))
+                .rounded_full()
+                .bg(color(COUNTDOWN_FILL)),
+        )
+}

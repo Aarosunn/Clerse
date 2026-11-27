@@ -44,7 +44,7 @@ impl RenderOnce for Kbd {
         } else {
             (KEYCAP_BORDER, TEXT_HINT)
         };
-        let base = mono(11., c)
+        let base = mono(TYPE_KEYCAP, c)
             .h(u(18.))
             .min_w(u(18.))
             .px(u(4.))
@@ -94,33 +94,42 @@ pub enum DotState {
     OnAccent,
 }
 
-/// A status dot `size` design px wide (the halo of `Running` is inside that size).
-pub fn dot(state: DotState, size: f32) -> Div {
-    let d = div().flex_none().size(u(size)).rounded_full();
+/// A status dot at its natural size: waiting 6.5, running 9.5 halo with a 5.5 core, idle and done 5.5.
+pub fn dot(state: DotState) -> Div {
+    let core = match state {
+        DotState::Waiting => 6.5,
+        DotState::OnAccent => 8.,
+        _ => 5.5,
+    };
+    dot_sized(state, core)
+}
+
+/// A status dot whose core is `core` design px wide (a running dot's halo is 9.5 / 5.5 of that).
+pub fn dot_sized(state: DotState, core: f32) -> Div {
+    let d = div().flex_none().size(u(core)).rounded_full();
     match state {
         DotState::None => div().w(u(0.)),
         DotState::Waiting => d.bg(color(PRIMARY_WARM)),
-        DotState::Idle => d.bg(color(TEXT_FAINT)),
-        DotState::Done => d.bg(color(TEXT_HINT)),
+        DotState::Idle | DotState::Done => d.bg(color(TEXT_FAINT)),
         DotState::OnAccent => d.bg(color(TEXT)),
-        DotState::Running => d
+        DotState::Running => div()
+            .flex_none()
+            .size(u(core * 9.5 / 5.5))
+            .rounded_full()
             .bg(color(KEYCAP_BORDER))
             .flex()
             .items_center()
             .justify_center()
-            .child(
-                div()
-                    .size(u(size * 0.5))
-                    .rounded_full()
-                    .bg(color(TEXT_SECONDARY)),
-            ),
+            .child(d.bg(color(TEXT_SECONDARY))),
     }
 }
 
-/// Count badge on the rail's inbox: warm orange disc, small number.
+/// Count badge on the rail's inbox: warm orange disc, grows for two digits.
 pub fn badge(n: u32) -> Div {
     text_w(10., TEXT, WEIGHT_SEMIBOLD)
-        .size(u(16.))
+        .h(u(16.))
+        .min_w(u(16.))
+        .px(u(if n >= 10 { 4.5 } else { 0. }))
         .flex_none()
         .rounded_full()
         .bg(color(PRIMARY_WARM))
@@ -221,7 +230,7 @@ pub fn context_meter(filled: usize, label: &str) -> Div {
         .items_center()
         .gap(u(8.))
         .child(div().flex().items_center().gap(u(2.)).children(bars))
-        .child(mono(11., TEXT_HINT).child(SharedString::from(label.to_string())))
+        .child(mono(TYPE_KEYCAP, TEXT_HINT).child(SharedString::from(label.to_string())))
 }
 
 /// Anything that can sit in a row: lets callers pass `AnyElement`s without ceremony.

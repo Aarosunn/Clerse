@@ -4,16 +4,20 @@
 
 mod basic;
 mod composer;
+mod content;
 mod controls;
 mod frame;
 mod list;
+mod menu;
 mod window;
 
 pub use basic::*;
 pub use composer::*;
+pub use content::*;
 pub use controls::*;
 pub use frame::*;
 pub use list::*;
+pub use menu::*;
 pub use window::*;
 
 use crate::tokens::*;

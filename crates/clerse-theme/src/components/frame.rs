@@ -1,7 +1,7 @@
 //! The clay frame, its popouts, and the rail.
 
 use super::*;
-use crate::icons::{Icon, WORDMARK_PATH, icon};
+use crate::icons::{Icon, LOGO_PATH, WORDMARK_PATH, icon};
 use crate::shapes::{self, Corner, Edge, Notch, Outline};
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, InteractiveElement, IntoElement, ParentElement, Pixels,
@@ -194,41 +194,138 @@ pub fn crumb(workspace: &str, thread: &str, branch: &str) -> Div {
         .child(mono(13.3, TEXT_HINT).child(gpui::SharedString::from(branch.to_string())))
 }
 
-/// A bottom-bar tool: icon plus label ("Section", "Tidy").
-pub fn tool(i: Icon, label: &str) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .gap(u(9.5))
-        .child(icon(i, u(16.), color(TEXT_HINT)))
-        .child(text(14., TEXT_SECONDARY).child(gpui::SharedString::from(label.to_string())))
+/// What a bottom-bar control does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BarAction {
+    Section,
+    Tidy,
+    ZoomOut,
+    ZoomIn,
 }
 
-/// Zoom control: `-  72%  +`.
-pub fn zoom_control(percent: u32) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .gap(u(24.))
-        .child(icon(Icon::Minus, u(15.), color(TEXT_SECONDARY)))
-        .child(text(13., TEXT).child(gpui::SharedString::from(format!("{percent}%"))))
-        .child(icon(Icon::Plus, u(15.), color(TEXT_SECONDARY)))
+type BarHandler = Rc<dyn Fn(BarAction, &mut Window, &mut App)>;
+
+fn bar_button(a: BarAction, on: &Option<BarHandler>, body: Div) -> AnyElement {
+    match on {
+        Some(h) => {
+            let h = h.clone();
+            body.id(gpui::ElementId::Name(format!("bar-{a:?}").into()))
+                .cursor_pointer()
+                .on_click(move |_: &ClickEvent, w, cx| h(a, w, cx))
+                .into_any_element()
+        }
+        None => body.into_any_element(),
+    }
 }
 
-/// Vertical divider inside the bottom bar.
-pub fn bar_divider() -> Div {
-    div().w(px(1.)).h(u(18.)).bg(color(FRAME_DIVIDER))
+/// Bottom bar content: Section, Tidy, divider, `-  72%  +`. Clicks go out through `on_action`.
+#[derive(IntoElement)]
+pub struct BottomBar {
+    zoom_percent: u32,
+    on_action: Option<BarHandler>,
 }
 
-/// Bottom bar content: Section, Tidy, divider, zoom.
-pub fn bottom_bar(zoom_percent: u32) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .child(tool(Icon::PanelTop, "Section"))
-        .child(div().ml(u(31.)).child(tool(Icon::LayoutGrid, "Tidy")))
-        .child(div().ml(u(25.)).child(bar_divider()))
-        .child(div().ml(u(30.)).child(zoom_control(zoom_percent)))
+pub fn bottom_bar(zoom_percent: u32) -> BottomBar {
+    BottomBar {
+        zoom_percent,
+        on_action: None,
+    }
+}
+
+impl BottomBar {
+    pub fn on_action(mut self, f: impl Fn(BarAction, &mut Window, &mut App) + 'static) -> Self {
+        self.on_action = Some(Rc::new(f));
+        self
+    }
+}
+
+impl RenderOnce for BottomBar {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let on = self.on_action;
+        let tool = |a: BarAction, i: Icon, label: &str| {
+            bar_button(
+                a,
+                &on,
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(u(9.5))
+                    .child(icon(i, u(16.), color(TEXT_HINT)))
+                    .child(
+                        text(TYPE_BODY, TEXT_SECONDARY)
+                            .child(gpui::SharedString::from(label.to_string())),
+                    ),
+            )
+        };
+        let zoom = div()
+            .flex()
+            .items_center()
+            .gap(u(24.))
+            .child(bar_button(
+                BarAction::ZoomOut,
+                &on,
+                div().child(icon(Icon::Minus, u(15.), color(TEXT_SECONDARY))),
+            ))
+            .child(
+                text(TYPE_LABEL, TEXT)
+                    .child(gpui::SharedString::from(format!("{}%", self.zoom_percent))),
+            )
+            .child(bar_button(
+                BarAction::ZoomIn,
+                &on,
+                div().child(icon(Icon::Plus, u(15.), color(TEXT_SECONDARY))),
+            ));
+        div()
+            .flex()
+            .items_center()
+            .child(tool(BarAction::Section, Icon::PanelTop, "Section"))
+            .child(
+                div()
+                    .ml(u(31.))
+                    .child(tool(BarAction::Tidy, Icon::LayoutGrid, "Tidy")),
+            )
+            .child(
+                div()
+                    .ml(u(25.))
+                    .child(div().w(px(1.)).h(u(18.)).bg(color(FRAME_DIVIDER))),
+            )
+            .child(div().ml(u(30.)).child(zoom))
+    }
+}
+
+/// Kind of a canvas connection line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LineKind {
+    /// Heavy grey: what a message produced (a diff, terminal output, a file).
+    Attachment,
+    /// Thin muted orange: where a thread split off.
+    Branch,
+}
+
+/// A boxy connection line. `points` are in design px relative to the parent's top-left and are
+/// scaled with the current rem size at paint time, so the line stays attached under canvas zoom.
+/// Put it as an `absolute().size_full()` child of the world container (it fills its parent).
+pub fn connector(points: &[(f32, f32)], kind: LineKind) -> impl IntoElement {
+    let pts: Vec<(f32, f32)> = points.to_vec();
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let k = f32::from(window.rem_size()) / 16.;
+            let v: Vec<_> = pts
+                .iter()
+                .map(|&(x, y)| bounds.origin + point(px(x * k), px(y * k)))
+                .collect();
+            let (w, c) = match kind {
+                LineKind::Attachment => (LINE_ATTACHMENT_WIDTH, LINE_ATTACHMENT),
+                LineKind::Branch => (LINE_BRANCH_WIDTH, LINE_BRANCH),
+            };
+            shapes::paint_boxy_line(window, &v, px(10. * k), px(w * k), color(c));
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
 }
 
 /// Minimap header: "Map", the `m` keycap and a minimise dash. Place it in the corner popout.
@@ -237,7 +334,7 @@ pub fn minimap_header() -> Div {
         .flex()
         .items_center()
         .justify_between()
-        .child(text(13., TEXT_HINT).child("Map"))
+        .child(text(TYPE_LABEL, TEXT_HINT).child("Map"))
         .child(
             div()
                 .flex()
@@ -367,7 +464,13 @@ impl RenderOnce for Rail {
             .justify_center()
             .rounded(u(10.))
             .bg(color(RAIL_BUTTON))
-            .child(icon(Icon::GitBranch, u(20.), color(ACCENT_TEXT)));
+            .child(
+                svg()
+                    .path(LOGO_PATH)
+                    .size(u(40.))
+                    .flex_none()
+                    .text_color(color(ACCENT_TEXT)),
+            );
         let label = svg()
             .path(WORDMARK_PATH)
             .w(u(14.))

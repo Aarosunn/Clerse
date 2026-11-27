@@ -57,7 +57,7 @@ impl ParentElement for ListRow {
 
 impl RenderOnce for ListRow {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let base = text(13., TEXT_SECONDARY)
+        let base = text(TYPE_LABEL, TEXT_SECONDARY)
             .w_full()
             .h(u(self.height))
             .pl(u(14. + 18. * self.indent as f32))
@@ -92,15 +92,21 @@ impl RenderOnce for ListRow {
     }
 }
 
-/// Status line: location, position, sort, then key hints (`(key, action)`) at the right.
+/// Status line: location, position, sort, then key hints at the right. Each hint is
+/// `(keys, action)`; `keys` may hold several space-separated keys ("j k", "y a n").
 pub fn status_line(location: &str, position: &str, sort: &str, hints: &[(&str, &str)]) -> Div {
     let hint = |(k, a): &(&str, &str)| {
         div()
             .flex()
             .items_center()
             .gap(u(6.))
-            .child(kbd(SharedString::from(k.to_string())))
-            .child(text(12., TEXT_HINT).child(SharedString::from(a.to_string())))
+            .child(
+                div().flex().items_center().gap(u(3.)).children(
+                    k.split_whitespace()
+                        .map(|k| kbd(SharedString::from(k.to_string()))),
+                ),
+            )
+            .child(text(TYPE_META, TEXT_HINT).child(SharedString::from(a.to_string())))
     };
     div()
         .w_full()
@@ -117,11 +123,11 @@ pub fn status_line(location: &str, position: &str, sort: &str, hints: &[(&str, &
                 .items_center()
                 .gap(u(16.))
                 .child(
-                    text_w(12., TEXT, WEIGHT_MEDIUM)
+                    text_w(TYPE_META, TEXT, WEIGHT_MEDIUM)
                         .child(SharedString::from(location.to_string())),
                 )
-                .child(text(12., TEXT_FAINT).child(SharedString::from(position.to_string())))
-                .child(text(12., TEXT_HINT).child(SharedString::from(sort.to_string()))),
+                .child(text(TYPE_META, TEXT_HINT).child(SharedString::from(position.to_string())))
+                .child(text(TYPE_META, TEXT_HINT).child(SharedString::from(sort.to_string()))),
         )
         .child(
             div()

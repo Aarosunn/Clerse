@@ -6,60 +6,45 @@ use gpui::{
     AnyElement, App, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window, div,
 };
 
+/// Everything the full composer shows besides its text area. All fields are required: no sample
+/// data lives in the component.
+pub struct FullComposer {
+    /// Branch named on the tab.
+    pub branch: SharedString,
+    /// Input mode tag ("normal", "insert").
+    pub mode: SharedString,
+    /// `true` selects "Branch" instead of "Continue".
+    pub branch_selected: bool,
+    /// Context meter: filled bars (of 10).
+    pub context_filled: usize,
+    /// Context meter text ("11.8k").
+    pub context_label: SharedString,
+    /// Model picker label.
+    pub model: SharedString,
+}
+
 /// Composer. `text_area` is a slot: pass the placeholder text in the gallery, a live text input
 /// later. Build with [`Composer::full`] or [`Composer::compact`].
 #[derive(IntoElement)]
 pub struct Composer {
-    full: bool,
     text_area: AnyElement,
-    branch: SharedString,
-    mode: SharedString,
-    branch_selected: bool,
-    meter: (usize, SharedString),
-    model: SharedString,
+    full: Option<FullComposer>,
 }
 
 impl Composer {
     /// Branch tab, text area, then mode tag, `+`, Continue/Branch, context meter, model picker, send.
-    pub fn full(text_area: impl IntoElement) -> Self {
+    pub fn full(text_area: impl IntoElement, state: FullComposer) -> Self {
         Composer {
-            full: true,
             text_area: text_area.into_any_element(),
-            branch: "main".into(),
-            mode: "normal".into(),
-            branch_selected: false,
-            meter: (1, "11.8k".into()),
-            model: "Opus 5.5".into(),
+            full: Some(state),
         }
     }
     /// One reply box with a send button.
     pub fn compact(text_area: impl IntoElement) -> Self {
         Composer {
-            full: false,
-            ..Composer::full(text_area)
+            text_area: text_area.into_any_element(),
+            full: None,
         }
-    }
-    pub fn branch(mut self, b: impl Into<SharedString>) -> Self {
-        self.branch = b.into();
-        self
-    }
-    pub fn mode(mut self, m: impl Into<SharedString>) -> Self {
-        self.mode = m.into();
-        self
-    }
-    /// `true` selects "Branch" instead of "Continue".
-    pub fn branch_selected(mut self, b: bool) -> Self {
-        self.branch_selected = b;
-        self
-    }
-    /// Context meter: filled bars (of 10) and the token label.
-    pub fn meter(mut self, filled: usize, label: impl Into<SharedString>) -> Self {
-        self.meter = (filled, label.into());
-        self
-    }
-    pub fn model(mut self, m: impl Into<SharedString>) -> Self {
-        self.model = m.into();
-        self
     }
 }
 
@@ -77,7 +62,7 @@ fn send_button(size: f32, icon_size: f32, radius: f32) -> Div {
 
 impl RenderOnce for Composer {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        if !self.full {
+        let Some(st) = self.full else {
             return div()
                 .w_full()
                 .h(u(38.))
@@ -90,41 +75,42 @@ impl RenderOnce for Composer {
                 .bg(color(PILL))
                 .text_color(color(TEXT_HINT))
                 .font_family(ui_font())
-                .text_size(u(12.))
+                .text_size(u(TYPE_SMALL_WINDOW))
                 .child(self.text_area)
                 .child(send_button(24., 12., 6.))
                 .into_any_element();
-        }
+        };
         let tab = folder_tab(26., false)
             .plain()
             .pad_left(10.)
-            .pad_right(12.)
+            .pad_right(22.)
             .gap(7.5)
             .child(icon(Icon::GitBranch, u(12.), color(TEXT_HINT)))
-            .child(mono(11., TEXT).child(self.branch));
+            .child(mono(TYPE_KEYCAP, TEXT).child(st.branch));
         let controls = div()
             .flex()
             .items_center()
             .justify_between()
+            .mr(u(-4.5))
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap(u(10.))
                     .child(
-                        mono(11.5, TEXT_HINT)
+                        mono(TYPE_KEYCAP + 0.5, TEXT_HINT)
                             .h(u(19.))
                             .px(u(7.))
                             .flex()
                             .items_center()
                             .rounded(u(5.))
                             .bg(color(TAG_FILL))
-                            .child(self.mode),
+                            .child(st.mode),
                     )
                     .child(icon(Icon::Plus, u(16.), color(TEXT_SECONDARY)))
                     .child(segmented(
                         vec![seg_text("Continue"), seg_text("Branch")],
-                        usize::from(self.branch_selected),
+                        usize::from(st.branch_selected),
                         false,
                     )),
             )
@@ -133,13 +119,13 @@ impl RenderOnce for Composer {
                     .flex()
                     .items_center()
                     .gap(u(12.))
-                    .child(context_meter(self.meter.0, &self.meter.1))
+                    .child(context_meter(st.context_filled, &st.context_label))
                     .child(
                         div()
                             .flex()
                             .items_center()
                             .gap(u(6.))
-                            .child(text(13., TEXT).child(self.model))
+                            .child(text(TYPE_LABEL, TEXT).child(st.model))
                             .child(icon(Icon::ChevronDown, u(12.), color(TEXT))),
                     )
                     .child(send_button(32., 16., 8.)),
@@ -165,7 +151,7 @@ impl RenderOnce for Composer {
                         div()
                             .h(u(20.))
                             .font_family(ui_font())
-                            .text_size(u(14.))
+                            .text_size(u(TYPE_BODY))
                             .text_color(color(TEXT_HINT))
                             .child(self.text_area),
                     )
