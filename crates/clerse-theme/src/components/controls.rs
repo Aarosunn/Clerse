@@ -11,6 +11,8 @@ use std::rc::Rc;
 /// Look of a [`Button`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ButtonKind {
+    /// Raised fill and outline: the focused action of a bar ("Move to").
+    Raised,
     /// Menu "Open": raised grey fill with an outline.
     Primary,
     /// "Allow once": the lighter warm orange. Not the selection accent.
@@ -104,6 +106,7 @@ impl RenderOnce for Button {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let (fill, border, label_c) = match self.kind {
             ButtonKind::Primary => (Some(CONTROL_FILL), Some(KEYCAP_BORDER), TEXT),
+            ButtonKind::Raised => (Some(RAISED_BUTTON_FILL), Some(RAISED_BUTTON_BORDER), TEXT),
             ButtonKind::Warm => (Some(PRIMARY_WARM), None, TEXT),
             ButtonKind::Secondary if self.size == ButtonSize::Large => {
                 (Some(RAISED_CARD), Some(CONTROL_BORDER), TEXT)
@@ -374,7 +377,7 @@ pub fn search_field(placeholder: &str, key: Option<&str>, width: f32) -> Div {
         .bg(color(PILL))
         .border_1()
         .border_color(color(CONTROL_BORDER))
-        .child(icon(Icon::Search, u(16.), color(TEXT_HINT)))
+        .child(icon(Icon::Search, u(15.), color(TEXT_HINT)))
         .child(
             text(TYPE_BODY, TEXT_HINT)
                 .flex_1()

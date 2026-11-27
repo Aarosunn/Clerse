@@ -4,7 +4,7 @@ use super::*;
 use crate::icons::{Icon, LOGO_PATH, WORDMARK_PATH, icon};
 use crate::shapes::{self, Corner, Edge, Notch, Outline};
 use gpui::{
-    AnyElement, App, Bounds, ClickEvent, InteractiveElement, IntoElement, ParentElement, Pixels,
+    AnyElement, App, Bounds, ClickEvent, InteractiveElement, IntoElement, ParentElement,
     RenderOnce, StatefulInteractiveElement, Styled, Window, canvas, div, point, px, size, svg,
 };
 use std::rc::Rc;
@@ -18,13 +18,13 @@ use std::rc::Rc;
 #[derive(IntoElement)]
 pub struct Frame {
     canvas_rect: (f32, f32, f32, f32),
-    notches: Vec<Notch>,
+    notches: Vec<FrameNotch>,
     canvas_children: Vec<AnyElement>,
     overlay: Vec<AnyElement>,
 }
 
 /// New frame around `canvas_rect` (x, y, w, h in design px) cut by `notches` (design px).
-pub fn frame(canvas_rect: (f32, f32, f32, f32), notches: Vec<Notch>) -> Frame {
+pub fn frame(canvas_rect: (f32, f32, f32, f32), notches: Vec<FrameNotch>) -> Frame {
     Frame {
         canvas_rect,
         notches,
@@ -44,10 +44,33 @@ impl Frame {
     }
 }
 
-fn scaled(n: &Notch, k: f32) -> Notch {
-    let s = |p: Pixels| p * k;
+/// A frame piece in design px (f32), scaled to pixels with the rem size at paint time.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum FrameNotch {
+    /// Popout from an edge: `start` along the canvas edge, `length`, `depth` into the canvas,
+    /// `corner` radius of its two outer corners, `fillet` radius of the two joins with the frame.
+    Edge {
+        edge: Edge,
+        start: f32,
+        length: f32,
+        depth: f32,
+        corner: f32,
+        fillet: f32,
+    },
+    /// Piece filling a canvas corner (the minimap).
+    Corner {
+        corner: Corner,
+        width: f32,
+        height: f32,
+        radius: f32,
+        fillet: f32,
+    },
+}
+
+fn scaled(n: &FrameNotch, k: f32) -> Notch {
+    let s = |v: f32| px(v * k);
     match *n {
-        Notch::Edge {
+        FrameNotch::Edge {
             edge,
             start,
             length,
@@ -62,7 +85,7 @@ fn scaled(n: &Notch, k: f32) -> Notch {
             corner: s(corner),
             fillet: s(fillet),
         },
-        Notch::Corner {
+        FrameNotch::Corner {
             corner,
             width,
             height,
@@ -131,35 +154,35 @@ impl RenderOnce for Frame {
 }
 
 /// Notch helpers in design px, measured from canvas-1 (see `shapes` header).
-pub fn top_popout(start: f32, length: f32, depth: f32) -> Notch {
-    Notch::Edge {
+pub fn top_popout(start: f32, length: f32, depth: f32) -> FrameNotch {
+    FrameNotch::Edge {
         edge: Edge::Top,
-        start: px(start),
-        length: px(length),
-        depth: px(depth),
-        corner: px(16.),
-        fillet: px(16.),
+        start,
+        length,
+        depth,
+        corner: 16.,
+        fillet: 16.,
     }
 }
 
-pub fn bottom_popout(start: f32, length: f32, depth: f32) -> Notch {
-    Notch::Edge {
+pub fn bottom_popout(start: f32, length: f32, depth: f32) -> FrameNotch {
+    FrameNotch::Edge {
         edge: Edge::Bottom,
-        start: px(start),
-        length: px(length),
-        depth: px(depth),
-        corner: px(16.),
-        fillet: px(16.),
+        start,
+        length,
+        depth,
+        corner: 16.,
+        fillet: 16.,
     }
 }
 
-pub fn corner_popout(width: f32, height: f32) -> Notch {
-    Notch::Corner {
+pub fn corner_popout(width: f32, height: f32) -> FrameNotch {
+    FrameNotch::Corner {
         corner: Corner::BottomRight,
-        width: px(width),
-        height: px(height),
-        radius: px(20.),
-        fillet: px(20.),
+        width,
+        height,
+        radius: 20.,
+        fillet: 20.,
     }
 }
 
@@ -250,7 +273,7 @@ impl RenderOnce for BottomBar {
                     .flex()
                     .items_center()
                     .gap(u(9.5))
-                    .child(icon(i, u(16.), color(TEXT_HINT)))
+                    .child(icon(i, u(14.), color(TEXT_SECONDARY)))
                     .child(
                         text(TYPE_BODY, TEXT_SECONDARY)
                             .child(gpui::SharedString::from(label.to_string())),
@@ -345,8 +368,19 @@ pub fn minimap_header() -> Div {
         )
 }
 
-/// A tile in the minimap: `active` is under the viewport.
-pub fn minimap_tile(rect: (f32, f32, f32, f32), active: bool) -> Div {
+/// Where a minimap tile sits relative to the viewport.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TileState {
+    /// Outside the viewport: dark.
+    Outside,
+    /// Inside the viewport: lighter.
+    InView,
+    /// The selected window: brightest.
+    Active,
+}
+
+/// A tile in the minimap.
+pub fn minimap_tile(rect: (f32, f32, f32, f32), state: TileState) -> Div {
     div()
         .absolute()
         .left(u(rect.0))
@@ -354,11 +388,24 @@ pub fn minimap_tile(rect: (f32, f32, f32, f32), active: bool) -> Div {
         .w(u(rect.2))
         .h(u(rect.3))
         .rounded(u(2.))
-        .bg(color(if active {
-            MINIMAP_TILE_ACTIVE
-        } else {
-            MINIMAP_TILE
+        .bg(color(match state {
+            TileState::Outside => MINIMAP_TILE,
+            TileState::InView => MINIMAP_TILE_IN_VIEW,
+            TileState::Active => MINIMAP_TILE_ACTIVE,
         }))
+}
+
+/// The thin line glyphs of a text column in the minimap: one 1 px line at each `y`, `w` wide.
+pub fn minimap_lines(x: f32, w: f32, ys: &[f32]) -> Div {
+    div().absolute().size_full().children(ys.iter().map(|&y| {
+        div()
+            .absolute()
+            .left(u(x))
+            .top(u(y))
+            .w(u(w))
+            .h(px(1.))
+            .bg(color(MINIMAP_TILE_IN_VIEW))
+    }))
 }
 
 /// The minimap viewport outline.

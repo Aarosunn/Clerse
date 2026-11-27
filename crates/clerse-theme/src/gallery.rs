@@ -50,20 +50,20 @@ fn sec(rect: R, name: &str, count: u32, fill: Div) -> Div {
 fn perm_options() -> Vec<PermOption> {
     vec![
         PermOption {
-            key: "y",
-            label: "Allow once",
+            key: "y".into(),
+            label: "Allow once".into(),
             kind: ButtonKind::Warm,
             muted: false,
         },
         PermOption {
-            key: "a",
-            label: "Always allow clippy",
+            key: "a".into(),
+            label: "Always allow clippy".into(),
             kind: ButtonKind::Secondary,
             muted: false,
         },
         PermOption {
-            key: "n",
-            label: "Deny",
+            key: "n".into(),
+            label: "Deny".into(),
             kind: ButtonKind::Ghost,
             muted: true,
         },
@@ -344,13 +344,13 @@ fn canvas_page() -> impl IntoElement {
         .into_any_element(),
     );
     let changes = sec(
-        (944., 574., 616., 238.),
+        (944., 574., 616., 262.),
         "Changes",
         2,
         section_fill()
             .px(u(16.))
             .pt(u(10.))
-            .child(div().w_full().h(u(196.)).child(stack)),
+            .child(div().w_full().h(u(214.)).child(stack)),
     );
 
     let note = |x: f32, y: f32, t: &str| {
@@ -405,16 +405,17 @@ fn canvas_page() -> impl IntoElement {
         .child(note(1090., 574., "tab stack with diff block"))
         .child(note(214., 284., "folded items"));
 
+    use TileState::{Active, InView, Outside};
     let tiles: Vec<Div> = [
-        ((1376., 875., 12., 22.), false),
-        ((1408., 887., 31., 44.), true),
-        ((1443., 887., 35., 9.), false),
-        ((1443., 900., 35., 9.), false),
-        ((1443., 917., 35., 8.), false),
-        ((1484., 887., 31., 25.), false),
-        ((1484., 917., 31., 16.), false),
-        ((1402., 940., 60., 24.), false),
-        ((1467., 940., 31., 19.), false),
+        ((1376., 875., 12., 22.), Outside),
+        ((1408., 887., 31., 44.), Active),
+        ((1443., 887., 35., 9.), InView),
+        ((1443., 900., 35., 9.), InView),
+        ((1443., 917., 35., 8.), InView),
+        ((1484., 887., 31., 25.), Outside),
+        ((1484., 917., 31., 16.), Outside),
+        ((1402., 940., 60., 24.), Outside),
+        ((1467., 940., 31., 19.), Outside),
     ]
     .iter()
     .map(|&(r, a)| minimap_tile(r, a))
@@ -443,6 +444,11 @@ fn canvas_page() -> impl IntoElement {
             .child(minimap_header().w_full()),
     )
     .overlay(div().absolute().size_full().children(tiles))
+    .overlay(minimap_lines(
+        1392.5,
+        13.,
+        &[887., 890.3, 899.2, 902.5, 905.8, 909.],
+    ))
     .overlay(minimap_viewport((1390., 878., 90., 58.)))
     .overlay(
         at((1090., 30., 300., 16.)).child(caption("canvas family: rail, popouts, windows, lines")),
@@ -454,6 +460,7 @@ fn canvas_page() -> impl IntoElement {
 /// A captioned list: items follow each other with no gap (rows are contiguous).
 fn group(title: &str, w: f32) -> Div {
     div()
+        .flex_none()
         .w(u(w))
         .flex()
         .flex_col()
@@ -463,6 +470,7 @@ fn group(title: &str, w: f32) -> Div {
 /// A captioned group of separate controls, `gap` px apart.
 fn spaced(title: &str, w: f32, gap: f32) -> Div {
     div()
+        .flex_none()
         .w(u(w))
         .flex()
         .flex_col()
@@ -563,18 +571,22 @@ fn menu_page() -> impl IntoElement {
             Some("ctrl k"),
             400.,
         ));
-    let pick = spaced("pick-up card", 420., 10.).child(pickup_card(
-        "clerse",
-        "Clerse",
-        DotState::Waiting,
-        "Permission timeouts",
-        prose(TYPE_META)
-            .text("Wants to run ")
-            .code("cargo clippy")
-            .text(" before it finishes. Settings change is done."),
-        "Waiting on you",
-        "41 s left",
-    ));
+    let pick = spaced("pick-up card", 420., 10.).child(
+        div().w(u(300.)).child(pickup_card(
+            "clerse",
+            "Clerse",
+            DotState::Waiting,
+            "Permission timeouts",
+            prose(TYPE_META)
+                .color(TEXT_SECONDARY)
+                .plain_code()
+                .text("Wants to run ")
+                .code("cargo clippy")
+                .text(" before it finishes. Settings change is done."),
+            "Waiting on you",
+            "41 s left",
+        )),
+    );
 
     let atoms = spaced(
         "checkbox, toggle, slider, dropdown, meter, badge, dots, keycaps",
@@ -595,7 +607,7 @@ fn menu_page() -> impl IntoElement {
         row()
             .gap(u(12.))
             .child(slider(0.45, 170.))
-            .child(mono(13., TEXT).child("60 s")),
+            .child(mono(TYPE_LABEL, TEXT).child("60 s")),
     )
     .child(row().child(chip("Deny and keep going").dropdown()))
     .child(context_meter(1, "11.8k"))
@@ -619,9 +631,8 @@ fn menu_page() -> impl IntoElement {
             .child(kbd_icon(Icon::CornerDownLeft)),
     );
 
-    let sidebar = group("sidebar rows: current pill, counts", 232.)
+    let sidebar = group("sidebar rows, section header, daemon footer", 232.)
         .child(side_row(Icon::House, "Home", None, false, true))
-        .child(side_row(Icon::Clock, "Recent", None, false, false))
         .child(side_row(Icon::Star, "Starred", Some(3), false, false))
         .child(side_row(Icon::CirclePlay, "Running", Some(3), false, false))
         .child(side_row(
@@ -631,8 +642,10 @@ fn menu_page() -> impl IntoElement {
             true,
             false,
         ))
-        .child(side_row(Icon::Archive, "Archive", Some(4), false, false))
-        .child(side_row(Icon::Trash2, "Trash", None, false, false));
+        .child(side_row(Icon::Trash2, "Trash", None, false, false))
+        .child(sidebar_header("Collections", true))
+        .child(side_row(Icon::Folder, "Clerse", Some(3), false, false))
+        .child(daemon_footer("Daemon running", "13 workspaces, 81 threads"));
     let details = group("underline tabs, key/value rows, countdown bar", 300.)
         .child(underline_tabs(&["Details", "Activity"], 0))
         .child(div().h(u(8.)))
@@ -647,8 +660,24 @@ fn menu_page() -> impl IntoElement {
         )
         .child(countdown_bar(0.68));
 
+    let cols = [
+        column("Name").strong(),
+        column("Collection").width(100.),
+        column("Threads").width(64.),
+        column("Last active").width(100.),
+        column("Status").width(106.),
+    ];
+    let row_cells = |name: &str, coll: &str, n: &str, when: &str, st: Cell| {
+        vec![
+            cell_text(name.to_string()),
+            cell_text(coll.to_string()),
+            cell_mono(n.to_string()),
+            cell_mono(when.to_string()),
+            st,
+        ]
+    };
     let table = group(
-        "selection bar, table header, group header, rows: plain, cursor (the one accent), marked, indented child",
+        "selection bar, table header, group header, rows: plain, cursor (the one accent), marked, status, two-line, indented child",
         700.,
     )
     .child(
@@ -664,28 +693,60 @@ fn menu_page() -> impl IntoElement {
         )
         .mb(u(12.)),
     )
-    .child(table_header(true, 4))
+    .child(table_header(&cols, true, Some(3)))
     .child(group_header("Today", 6))
     .child(table_row(
         RowKind::Cursor,
         Some(false),
-        ["clerse", "Clerse", "16", "Claude Code", "4 min ago"],
+        Some(Icon::Folder),
+        &cols,
+        row_cells(
+            "clerse",
+            "Clerse",
+            "16",
+            "4 min ago",
+            cell_status(DotState::Waiting, "waiting on you"),
+        ),
     ))
     .child(table_row(
         RowKind::Plain,
         Some(false),
-        ["quickshell-bar", "Desktop", "5", "Codex CLI", "12 min ago"],
+        Some(Icon::Folder),
+        &cols,
+        row_cells(
+            "quickshell-bar",
+            "Desktop",
+            "5",
+            "12 min ago",
+            cell_status(DotState::Running, "running"),
+        ),
     ))
     .child(table_row(
         RowKind::Marked,
         Some(true),
-        ["eecs482-p4-fs", "Unsorted", "2", "Claude Code", "today 9:12"],
+        Some(Icon::Folder),
+        &cols,
+        row_cells("eecs482-p4-fs", "Unsorted", "2", "today 9:12", Cell::Empty),
     ))
-    .child(table_row(
-        RowKind::Plain,
-        Some(false),
-        ["eecs482-p3-pager", "School", "7", "Claude Code", "20 min ago"],
-    ))
+    .child(
+        table_row(
+            RowKind::Plain,
+            Some(false),
+            Some(Icon::SquareTerminal),
+            &cols,
+            vec![
+                cell_two_line(
+                    "cargo clippy -p clerse-daemon",
+                    "clerse / Permission timeouts, Claude Code",
+                ),
+                cell_text("Command"),
+                Cell::Empty,
+                cell_mono("0:41"),
+                Cell::Empty,
+            ],
+        )
+        .height(66.),
+    )
     .child(
         list_row(RowKind::Plain)
             .indent(2)
@@ -694,51 +755,60 @@ fn menu_page() -> impl IntoElement {
             .child(any(div().flex_1()))
             .child(any(mono(TYPE_META, TEXT_HINT).child("1 h"))),
     );
-    let threads = group("detail rows: thread state, decided requests", 700.)
-        .child(thread_row(
-            DotState::Waiting,
-            "Permission timeouts",
-            "waiting",
-        ))
-        .child(thread_row(
-            DotState::Running,
-            "Per-tool timeouts",
-            "writing",
-        ))
-        .child(thread_row(DotState::Idle, "Permission bridge", "3 h"))
-        .child(decided_row(
-            true,
-            "Allowed once",
-            "cargo test -p clerse-daemon",
-            "10:21",
-        ))
-        .child(decided_row(
-            false,
-            "Timed out, denied",
-            "rm -rf target/debug",
-            "9:47",
-        ));
-    let settings = group("sheet with settings rows: focused (outline), plain", 700.).child(
-        sheet()
-            .p(u(14.))
-            .flex()
-            .flex_col()
-            .child(setting_row(
-                "Approval timeout",
-                "A pending request is denied when time runs out. 10 to 120 s.",
-                row()
-                    .gap(u(14.))
-                    .child(slider(0.45, 170.))
-                    .child(mono(13., TEXT).child("60 s"))
-                    .into_any_element(),
-                true,
-            ))
-            .child(setting_row(
-                "Ask before network access",
-                "Network tools wait for you.",
-                toggle(true).into_any_element(),
-                false,
-            )),
+    let threads = group(
+        "detail rows: thread state, decided requests; status line below",
+        700.,
+    )
+    .child(thread_row(
+        DotState::Waiting,
+        "Permission timeouts",
+        "waiting",
+    ))
+    .child(thread_row(
+        DotState::Running,
+        "Per-tool timeouts",
+        "writing",
+    ))
+    .child(decided_row(
+        true,
+        "Allowed once",
+        "cargo test -p clerse-daemon",
+        "clerse",
+        "10:21",
+    ))
+    .child(decided_row(
+        false,
+        "Timed out, denied",
+        "rm -rf target/debug",
+        "gpui-playground",
+        "9:47",
+    ));
+    let settings = group(
+        "sheet with one settings card: focused row (outline), plain row",
+        700.,
+    )
+    .child(
+        sheet().p(u(10.)).child(
+            settings_card()
+                .child(setting_row(
+                    "Approval timeout",
+                    "A pending request is denied when time runs out. 10 to 120 s.",
+                    row()
+                        .gap(u(14.))
+                        .child(slider(0.45, 202.))
+                        .child(mono(TYPE_LABEL, TEXT).child("60 s"))
+                        .into_any_element(),
+                    true,
+                    false,
+                ))
+                .child(setting_row(
+                    "Ask before network access",
+                    "Network tools wait for you.",
+                    toggle(true).into_any_element(),
+                    false,
+                    true,
+                )),
+        ),
     );
 
     let left = div()
@@ -759,7 +829,8 @@ fn menu_page() -> impl IntoElement {
     let right = div()
         .flex()
         .flex_col()
-        .gap(u(26.))
+        .gap(u(12.))
+        .child(page_title("Home"))
         .child(table)
         .child(threads)
         .child(settings);
@@ -774,19 +845,14 @@ fn menu_page() -> impl IntoElement {
             .child(
                 div()
                     .flex_1()
+                    .min_h_0()
+                    .overflow_hidden()
                     .p(u(28.))
                     .flex()
                     .gap(u(36.))
                     .child(left)
                     .child(mid)
                     .child(right),
-            )
-            .child(
-                div()
-                    .w_full()
-                    .px(u(32.))
-                    .pb(u(4.))
-                    .child(caption("status line")),
             )
             .child(status_line(
                 "Waiting on you",

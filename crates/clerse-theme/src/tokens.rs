@@ -140,6 +140,13 @@ pub const DIFF_REMOVED_BG: u32 = 0x2F2221;
 /// Countdown bar fill and meter accent (misc-6). Sampled from design/misc/misc-6-permission-inbox.png at the bar under "Allow Claude to run this command?"; not in the handoff table.
 pub const COUNTDOWN_FILL: u32 = 0xDCA197;
 
+/// Minimap tile inside the viewport. Sampled from design/canvas/canvas-1-workbench.png at (2900,1782); not in the handoff table.
+pub const MINIMAP_TILE_IN_VIEW: u32 = 0x4E4C49;
+/// Raised button fill (the selection bar's focused "Move to"). Sampled from design/menu/menu-4-organize.png at (600,190); not in the handoff table.
+pub const RAISED_BUTTON_FILL: u32 = 0x3A3836;
+/// Raised button outline. Sampled from design/menu/menu-4-organize.png at (583,190); not in the handoff table.
+pub const RAISED_BUTTON_BORDER: u32 = 0x524F4B;
+
 // ---- Metrics (design px) ----
 pub const FRAME_THICKNESS: f32 = 18.0;
 pub const FRAME_RADIUS: f32 = 30.0;
@@ -182,6 +189,13 @@ pub const TYPE_KEYCAP: f32 = 11.0;
 
 /// Tool line and diff gutter text (Geist Mono), canvas-1 "Edit src/settings.rs".
 pub const TYPE_MONO_TINY: f32 = 10.5;
+
+/// Diff code and gutter (Geist Mono): 6.5 px per character in canvas-1 / canvas-4.
+pub const TYPE_MONO_DIFF: f32 = 11.0;
+/// Meta text on unselected tabs ("1 h ago", "p. 4").
+pub const TYPE_TAB_META: f32 = 11.0;
+/// Description line of a setting row (misc-7).
+pub const TYPE_SETTING_DESC: f32 = 12.6;
 
 pub const WEIGHT_REGULAR: FontWeight = FontWeight::NORMAL;
 pub const WEIGHT_MEDIUM: FontWeight = FontWeight::MEDIUM;

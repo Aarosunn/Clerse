@@ -9,8 +9,13 @@ fn sh(s: &str) -> SharedString {
     SharedString::from(s.to_string())
 }
 
-/// Sidebar item: a 36 px row on a 38 px pitch. `current` is the grey pill; `count` is mono hint
-/// grey, or accent text when `alert` (the "Waiting on you" count).
+/// Page title ("Home"), semibold at the menu title size.
+pub fn page_title(t: &str) -> Div {
+    text_w(TYPE_MENU_TITLE, TEXT, WEIGHT_SEMIBOLD).child(sh(t))
+}
+
+/// Sidebar item: a 36 px row on a 38 px pitch. `current` is the grey pill; unselected icons are
+/// hint grey. `count` is mono hint grey, or accent text when `alert` ("Waiting on you").
 pub fn side_row(i: Icon, label: &str, count: Option<u32>, alert: bool, current: bool) -> Div {
     let c = if current { TEXT } else { TEXT_SECONDARY };
     let mut r = list_row(if current {
@@ -19,7 +24,11 @@ pub fn side_row(i: Icon, label: &str, count: Option<u32>, alert: bool, current: 
         RowKind::Bare
     })
     .height(36.)
-    .child(any(icon(i, u(16.), color(c))))
+    .child(any(icon(
+        i,
+        u(15.),
+        color(if current { TEXT } else { TEXT_HINT }),
+    )))
     .child(any(text(TYPE_BODY, c).child(sh(label))))
     .child(any(div().flex_1()));
     if let Some(n) = count {
@@ -32,42 +41,149 @@ pub fn side_row(i: Icon, label: &str, count: Option<u32>, alert: bool, current: 
     div().w_full().h(u(38.)).flex().items_center().child(r)
 }
 
-/// Column widths of the workspace table (design px).
-const COLS: [f32; 4] = [210., 126., 90., 136.];
-
-/// Table header: optional select-all checkbox, then the column names; `sorted` marks the column
-/// the table is sorted by (it reads brighter, with a chevron).
-pub fn table_header(checkbox_col: bool, sorted: usize) -> Div {
-    let names = ["Name", "Collection", "Threads", "Agent", "Last active"];
-    let mut r = div()
+/// Sidebar section header ("Collections") with an optional add button.
+pub fn sidebar_header(label: &str, add: bool) -> Div {
+    let d = div()
         .w_full()
-        .h(u(36.))
-        .pl(u(14.))
+        .h(u(34.))
+        .px(u(14.))
         .flex()
         .items_center()
-        .gap(u(12.))
-        .border_b_1()
-        .border_color(color(ROW_DIVIDER));
-    if checkbox_col {
-        r = r.child(checkbox(false));
+        .justify_between()
+        .child(text(TYPE_META, TEXT_HINT).child(sh(label)));
+    if add {
+        d.child(icon(Icon::Plus, u(14.), color(TEXT_HINT)))
+    } else {
+        d
     }
-    r = r.child(div().w(u(16.)));
-    for (i, n) in names.iter().enumerate() {
-        let on = i == sorted;
-        let mut c = text(TYPE_META, if on { TEXT } else { TEXT_HINT })
+}
+
+/// Sidebar footer: daemon state and a detail line.
+pub fn daemon_footer(status: &str, detail: &str) -> Div {
+    div()
+        .w_full()
+        .px(u(14.))
+        .py(u(10.))
+        .flex()
+        .gap(u(10.))
+        .border_t_1()
+        .border_color(color(ROW_DIVIDER))
+        .child(
+            div()
+                .pt(u(2.))
+                .child(icon(Icon::Server, u(13.), color(TEXT_HINT))),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(u(3.))
+                .child(text(TYPE_META, TEXT_SECONDARY).child(sh(status)))
+                .child(text(TYPE_META, TEXT_HINT).child(sh(detail))),
+        )
+}
+
+/// One column of a table, shared by [`table_header`] and [`table_row`] so they always line up.
+/// Fixed `width` columns are `flex_none`; a column without a width is the flexible one.
+#[derive(Clone, Debug)]
+pub struct Column {
+    pub name: SharedString,
+    pub width: Option<f32>,
+    /// Name-like column: medium weight, primary text.
+    pub strong: bool,
+    pub align_end: bool,
+}
+
+pub fn column(name: impl Into<SharedString>) -> Column {
+    Column {
+        name: name.into(),
+        width: None,
+        strong: false,
+        align_end: false,
+    }
+}
+
+impl Column {
+    pub fn width(mut self, w: f32) -> Self {
+        self.width = Some(w);
+        self
+    }
+    pub fn strong(mut self) -> Self {
+        self.strong = true;
+        self
+    }
+    pub fn end(mut self) -> Self {
+        self.align_end = true;
+        self
+    }
+}
+
+/// Content of one table cell.
+#[derive(Clone, Debug)]
+pub enum Cell {
+    Text(SharedString),
+    Mono(SharedString),
+    /// State dot and a word ("waiting on you").
+    Status(DotState, SharedString),
+    /// Mono line over a hint line (the permission inbox row).
+    TwoLine(SharedString, SharedString),
+    Empty,
+}
+
+pub fn cell_text(t: impl Into<SharedString>) -> Cell {
+    Cell::Text(t.into())
+}
+pub fn cell_mono(t: impl Into<SharedString>) -> Cell {
+    Cell::Mono(t.into())
+}
+pub fn cell_status(d: DotState, t: impl Into<SharedString>) -> Cell {
+    Cell::Status(d, t.into())
+}
+pub fn cell_two_line(a: impl Into<SharedString>, b: impl Into<SharedString>) -> Cell {
+    Cell::TwoLine(a.into(), b.into())
+}
+
+/// Apply a column's sizing to a cell box.
+fn sized(c: &Column, d: Div) -> AnyElement {
+    let d = match c.width {
+        Some(w) => d.w(u(w)).flex_none(),
+        None => d.flex_1().min_w_0(),
+    };
+    let d = if c.align_end {
+        d.flex().justify_end()
+    } else {
+        d
+    };
+    d.overflow_hidden().into_any_element()
+}
+
+/// Width of the leading icon box and of the checkbox box, shared by header and rows.
+const LEAD_W: f32 = 16.;
+
+/// Table header: optional select-all checkbox, a spacer for the row icon, then the column names;
+/// `sorted` marks the column the table is sorted by (brighter, with a chevron).
+pub fn table_header(columns: &[Column], checkbox_col: bool, sorted: Option<usize>) -> ListRow {
+    let mut r = list_row(RowKind::Plain).height(36.);
+    if checkbox_col {
+        r = r.child(any(checkbox(false)));
+    }
+    r = r.child(any(div().w(u(LEAD_W)).flex_none()));
+    for (i, c) in columns.iter().enumerate() {
+        let on = sorted == Some(i);
+        let mut d = text(TYPE_META, if on { TEXT } else { TEXT_HINT })
             .flex()
             .items_center()
             .gap(u(4.))
-            .child(sh(n));
+            .child(c.name.clone());
         if on {
-            c = c.child(icon(Icon::ChevronDown, u(12.), color(TEXT)));
+            d = d.child(icon(Icon::ChevronDown, u(12.), color(TEXT)));
         }
-        r = r.child(if i < COLS.len() { c.w(u(COLS[i])) } else { c });
+        r = r.child(sized(c, d));
     }
     r
 }
 
-/// Group header inside a table ("Today 6").
+/// Group header inside a table ("Today 6"): the count is smaller and fainter than the label.
 pub fn group_header(label: &str, count: u32) -> Div {
     div()
         .w_full()
@@ -79,38 +195,71 @@ pub fn group_header(label: &str, count: u32) -> Div {
         .border_b_1()
         .border_color(color(ROW_DIVIDER))
         .child(text(TYPE_META, TEXT_HINT).child(sh(label)))
-        .child(mono(TYPE_META, TEXT_HINT).child(sh(&count.to_string())))
+        .child(mono(TYPE_MONO_TINY, TEXT_FAINT).child(sh(&count.to_string())))
 }
 
-/// Workspace table row: folder icon, name, collection, thread count, agent, last active.
-/// `checked` adds the checkbox column (marked rows pass `Some(true)`).
-pub fn table_row(kind: RowKind, checked: Option<bool>, cells: [&str; 5]) -> ListRow {
+/// Workspace table row. `columns` is the same slice the header got; `cells` pairs with it.
+/// `checked` adds the checkbox column (marked rows pass `Some(true)`); `lead` is the icon before
+/// the first cell. Two-line cells need `.height(66.)` on the returned row.
+pub fn table_row(
+    kind: RowKind,
+    checked: Option<bool>,
+    lead: Option<Icon>,
+    columns: &[Column],
+    cells: Vec<Cell>,
+) -> ListRow {
     let cursor = kind == RowKind::Cursor;
     let mut r = list_row(kind);
     if let Some(c) = checked {
         r = r.child(any(checkbox(c)));
     }
-    let (name, dim, hint) = (
-        TEXT,
-        if cursor { TEXT } else { TEXT_SECONDARY },
-        if cursor { TEXT } else { TEXT_HINT },
-    );
-    r.child(any(icon(
-        Icon::Folder,
-        u(17.),
-        color(if cursor { TEXT } else { TEXT_HINT }),
-    )))
-    .child(any(text_w(TYPE_TABLE_ROW, name, WEIGHT_MEDIUM)
-        .w(u(COLS[0] - 28.))
-        .child(sh(cells[0]))))
-    .child(any(text(TYPE_TABLE_ROW, dim)
-        .w(u(COLS[1]))
-        .child(sh(cells[1]))))
-    .child(any(mono(TYPE_META, hint).w(u(COLS[2])).child(sh(cells[2]))))
-    .child(any(text(TYPE_TABLE_ROW, dim)
-        .w(u(COLS[3]))
-        .child(sh(cells[3]))))
-    .child(any(mono(TYPE_META, hint).child(sh(cells[4]))))
+    r = r.child(any(div()
+        .w(u(LEAD_W))
+        .flex_none()
+        .flex()
+        .justify_center()
+        .children(lead.map(|i| {
+            icon(i, u(14.), color(if cursor { TEXT } else { TEXT_HINT }))
+        }))));
+    for (c, cell) in columns.iter().zip(cells) {
+        let body = match cell {
+            Cell::Text(t) => {
+                let tx = if c.strong {
+                    text_w(TYPE_TABLE_ROW, TEXT, WEIGHT_MEDIUM)
+                } else {
+                    text(TYPE_TABLE_ROW, if cursor { TEXT } else { TEXT_SECONDARY })
+                };
+                tx.flex().items_center().child(t)
+            }
+            Cell::Mono(t) => mono(TYPE_META, if cursor { TEXT } else { TEXT_HINT })
+                .flex()
+                .items_center()
+                .child(t),
+            Cell::Status(d, t) => text(TYPE_META, if cursor { TEXT } else { TEXT_SECONDARY })
+                .flex()
+                .items_center()
+                .gap(u(8.))
+                .child(div().w(u(10.)).flex().justify_center().child(dot(d)))
+                .child(t),
+            Cell::TwoLine(a, b) => div()
+                .flex()
+                .flex_col()
+                .gap(u(3.))
+                .min_w_0()
+                .overflow_hidden()
+                // Long commands and paths end in an ellipsis instead of being cut mid-glyph.
+                .child(mono(TYPE_MONO_CODE, TEXT).w_full().truncate().child(a))
+                .child(
+                    text(TYPE_META, if cursor { TEXT } else { TEXT_HINT })
+                        .w_full()
+                        .truncate()
+                        .child(b),
+                ),
+            Cell::Empty => div(),
+        };
+        r = r.child(sized(c, body));
+    }
+    r
 }
 
 /// Thread line in a details list: dot, name, right-aligned mono meta ("waiting" reads as accent text).
@@ -132,24 +281,29 @@ pub fn thread_row(state: DotState, name: &str, meta: &str) -> ListRow {
         .child(sh(meta))))
 }
 
-/// Decided request: check or cross with its word, the command in mono, the time at the right.
-pub fn decided_row(ok: bool, word: &str, command: &str, time: &str) -> ListRow {
+/// Decided request on a 44 px pitch: check or cross with its word, the command in mono, the
+/// workspace it came from, the time at the right.
+pub fn decided_row(ok: bool, word: &str, command: &str, workspace: &str, time: &str) -> ListRow {
     let (i, c) = if ok {
         (Icon::Check, SUCCESS)
     } else {
         (Icon::X, DANGER)
     };
     list_row(RowKind::Plain)
-        .height(34.)
+        .height(44.)
         .child(any(icon(i, u(14.), color(c))))
-        .child(any(text(TYPE_META, c).w(u(112.)).child(sh(word))))
+        .child(any(text(TYPE_META, c)
+            .w(u(112.))
+            .flex_none()
+            .child(sh(word))))
         .child(any(mono(TYPE_MONO_CODE, TEXT_SECONDARY).child(sh(command))))
+        .child(any(mono(TYPE_META, TEXT_HINT).child(sh(workspace))))
         .child(any(div().flex_1()))
         .child(any(mono(TYPE_META, TEXT_HINT).child(sh(time))))
 }
 
 /// Selection bar that replaces a header while rows are marked: clear, count, actions
-/// (`(key, label, kind)`), then a trailing hint ("ctrl a", "Select all").
+/// (`(key, label, kind)`; the first is the focused, raised one), then a trailing hint.
 pub fn selection_bar(
     count: u32,
     actions: Vec<(&str, &str, ButtonKind)>,
@@ -164,20 +318,18 @@ pub fn selection_bar(
         .gap(u(12.))
         .rounded(u(10.))
         .bg(color(SELECTION_BAR))
-        .child(icon(Icon::X, u(16.), color(TEXT_HINT)))
+        .child(icon(Icon::X, u(15.), color(TEXT_HINT)))
         .child(
             text_w(TYPE_BODY, TEXT, WEIGHT_SEMIBOLD)
                 .mr(u(4.))
                 .child(sh(&format!("{count} selected"))),
         )
         .children(actions.into_iter().enumerate().map(|(i, (k, l, kind))| {
-            // The first action is the focused one: raised fill and outline.
-            let b = button(
+            button(
                 l.to_string(),
-                if i == 0 { ButtonKind::Primary } else { kind },
+                if i == 0 { ButtonKind::Raised } else { kind },
             )
-            .key(k.to_string());
-            if i == 0 { b.focused(false) } else { b }
+            .key(k.to_string())
         }))
         .child(div().flex_1())
         .child(kbd(sh(trailing.0)))
@@ -209,7 +361,7 @@ pub fn underline_tabs(items: &[&str], selected: usize) -> Div {
 }
 
 /// Pick-up card on the menu home: workspace and collection, thread title with state dot, a
-/// two-line summary (`body`), then state text and a mono time.
+/// summary (`body`, sized by its content), then state text and a mono time. The parent sizes it.
 pub fn pickup_card(
     workspace: &str,
     collection: &str,
@@ -221,7 +373,7 @@ pub fn pickup_card(
 ) -> Div {
     let waiting = state == DotState::Waiting;
     div()
-        .w(u(300.))
+        .w_full()
         .p(u(16.))
         .flex()
         .flex_col()
@@ -235,10 +387,10 @@ pub fn pickup_card(
                 .flex()
                 .items_center()
                 .gap(u(9.))
-                .child(icon(Icon::Folder, u(15.), color(TEXT_HINT)))
+                .child(icon(Icon::Folder, u(14.), color(TEXT_HINT)))
                 .child(text(TYPE_LABEL, TEXT_SECONDARY).child(sh(workspace)))
                 .child(div().flex_1())
-                .child(text(TYPE_META, TEXT_HINT).child(sh(collection))),
+                .child(text(TYPE_META, TEXT_FAINT).child(sh(collection))),
         )
         .child(
             div()
@@ -248,9 +400,10 @@ pub fn pickup_card(
                 .child(div().w(u(10.)).flex().justify_center().child(dot(state)))
                 .child(text_w(TYPE_BODY, TEXT, WEIGHT_SEMIBOLD).child(sh(title))),
         )
-        .child(div().h(u(40.)).child(body))
+        .child(body)
         .child(
             div()
+                .mt(u(6.))
                 .flex()
                 .items_center()
                 .justify_between()
@@ -258,7 +411,7 @@ pub fn pickup_card(
                     text(TYPE_META, if waiting { ACCENT_TEXT } else { TEXT_HINT })
                         .child(sh(status)),
                 )
-                .child(mono(TYPE_META, TEXT_HINT).child(sh(time))),
+                .child(mono(TYPE_META, TEXT_FAINT).child(sh(time))),
         )
 }
 
@@ -278,40 +431,72 @@ pub fn kv_row(key: &str, value: &str, mono_value: bool) -> Div {
         .child(v.child(sh(value)))
 }
 
-/// Setting row: title and description at the left, the control at the right. `focused` is the
-/// keyboard-focus outline (the strong accent outline, not a fill).
-pub fn setting_row(title: &str, description: &str, control: AnyElement, focused: bool) -> Div {
+/// Card holding setting rows: one rounded card with hairline dividers between rows.
+pub fn settings_card() -> Div {
+    div()
+        .w_full()
+        .rounded(u(12.))
+        .border_1()
+        .border_color(color(CONTROL_BORDER))
+        .flex()
+        .flex_col()
+}
+
+/// Setting row (68 px): title and description at the left, the control at the right. Rows go in a
+/// [`settings_card`]; `last` drops the divider. `focused` draws the strong accent outline over
+/// the row's edge (keyboard focus), not a fill.
+pub fn setting_row(
+    title: &str,
+    description: &str,
+    control: AnyElement,
+    focused: bool,
+    last: bool,
+) -> Div {
     let r = div()
         .w_full()
+        .min_h(u(68.))
+        .h(u(68.))
         .px(u(18.))
-        .py(u(13.))
         .flex()
         .items_center()
         .justify_between()
-        .rounded(u(10.))
-        .border_1()
         .child(
             div()
                 .flex()
                 .flex_col()
-                .gap(u(3.))
-                .child(text_w(TYPE_LABEL, TEXT, WEIGHT_MEDIUM).child(sh(title)))
-                .child(text(TYPE_META, TEXT_HINT).child(sh(description))),
+                .gap(u(4.))
+                .child(text_w(TYPE_BODY, TEXT, WEIGHT_MEDIUM).child(sh(title)))
+                .child(text(TYPE_SETTING_DESC, TEXT_HINT).child(sh(description))),
         )
         .child(control);
-    r.border_color(if focused {
-        color(ACCENT_OUTLINE)
+    if focused {
+        // The outline is an overlay over the row's full box, against the card's own edge.
+        r.relative().child(
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left_0()
+                .right_0()
+                .rounded(u(12.))
+                .border_1()
+                .border_color(color(ACCENT_OUTLINE)),
+        )
+    } else if last {
+        r
     } else {
-        color(ROW_DIVIDER)
-    })
+        r.border_b_1().border_color(color(ROW_DIVIDER))
+    }
 }
 
 /// Sheet container (settings over the menu): rounded, card fill, hairline outline.
 pub fn sheet() -> Div {
     div()
+        .flex_none()
+        .flex()
+        .flex_col()
         .rounded(u(16.))
         .bg(color(MENU_CARD))
         .border_1()
         .border_color(color(CONTROL_BORDER))
-        .overflow_hidden()
 }

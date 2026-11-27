@@ -14,17 +14,31 @@ use gpui::{
 #[derive(IntoElement)]
 pub struct Prose {
     size: f32,
+    color: u32,
+    chip: bool,
     parts: Vec<(SharedString, bool)>,
 }
 
 pub fn prose(size: f32) -> Prose {
     Prose {
         size,
+        color: TEXT_PROSE,
+        chip: true,
         parts: vec![],
     }
 }
 
 impl Prose {
+    /// Text colour (default `TEXT_PROSE`; card summaries use `TEXT_SECONDARY`).
+    pub fn color(mut self, c: u32) -> Self {
+        self.color = c;
+        self
+    }
+    /// Inline code without the raised background (meta-size text: mono run only).
+    pub fn plain_code(mut self) -> Self {
+        self.chip = false;
+        self
+    }
     /// Plain text (include your own spaces).
     pub fn text(mut self, t: impl Into<SharedString>) -> Self {
         self.parts.push((t.into(), false));
@@ -42,12 +56,22 @@ impl RenderOnce for Prose {
         let mut whole = String::new();
         let mut runs = vec![];
         for (t, is_code) in &self.parts {
-            whole.push_str(t);
+            // Chip code is padded with thin no-break spaces so the background is not flush to the glyphs.
+            let t: SharedString = if *is_code && self.chip {
+                format!("\u{202f}{t}\u{202f}").into()
+            } else {
+                t.clone()
+            };
+            whole.push_str(&t);
             runs.push(TextRun {
                 len: t.len(),
                 font: gpui::font(if *is_code { mono_font() } else { ui_font() }),
-                color: color(TEXT_PROSE),
-                background_color: is_code.then(|| color(WINDOW_RAISED)),
+                color: color(if *is_code && !self.chip {
+                    TEXT
+                } else {
+                    self.color
+                }),
+                background_color: (*is_code && self.chip).then(|| color(WINDOW_RAISED)),
                 underline: None,
                 strikethrough: None,
             });
@@ -80,8 +104,8 @@ pub fn bubble(text_: &str, size: f32) -> Div {
 
 /// One decision of a permission card.
 pub struct PermOption {
-    pub key: &'static str,
-    pub label: &'static str,
+    pub key: SharedString,
+    pub label: SharedString,
     pub kind: ButtonKind,
     /// Hint-grey label (the quiet "Deny").
     pub muted: bool,
@@ -181,7 +205,7 @@ pub fn attach_button(kind: AttachKind, open: bool) -> Div {
         .justify_center()
         .rounded(u(7.))
         .bg(color(if open { CONTROL_FILL } else { WINDOW_RAISED }))
-        .child(icon(i, u(14.), color(if open { TEXT } else { TEXT_HINT })))
+        .child(icon(i, u(11.), color(if open { TEXT } else { TEXT_HINT })))
 }
 
 /// How a diff line changed.
@@ -195,12 +219,16 @@ pub enum DiffKind {
 /// A numbered diff line.
 pub struct DiffLine {
     pub n: u32,
-    pub text: &'static str,
+    pub text: SharedString,
     pub kind: DiffKind,
 }
 
-pub fn diff_line(n: u32, text: &'static str, kind: DiffKind) -> DiffLine {
-    DiffLine { n, text, kind }
+pub fn diff_line(n: u32, text: impl Into<SharedString>, kind: DiffKind) -> DiffLine {
+    DiffLine {
+        n,
+        text: text.into(),
+        kind,
+    }
 }
 
 fn diff_column(head: &str, lines: Vec<DiffLine>) -> Div {
@@ -210,14 +238,15 @@ fn diff_column(head: &str, lines: Vec<DiffLine>) -> Div {
             DiffKind::Added => (Some(DIFF_ADDED_BG), SUCCESS),
             DiffKind::Removed => (Some(DIFF_REMOVED_BG), DANGER),
         };
-        let r = mono(TYPE_MONO_SMALL, c)
+        let r = mono(TYPE_MONO_DIFF, c)
             .h(u(20.))
+            .flex_none()
             .px(u(8.))
             .flex()
             .items_center()
             .gap(u(10.))
             .child(
-                mono(TYPE_MONO_SMALL, TEXT_FAINT)
+                mono(TYPE_MONO_DIFF, TEXT_FAINT)
                     .w(u(18.))
                     .child(SharedString::from(l.n.to_string())),
             )
@@ -232,9 +261,11 @@ fn diff_column(head: &str, lines: Vec<DiffLine>) -> Div {
         .min_w_0()
         .flex()
         .flex_col()
+        .pb(u(14.))
         .child(
             mono(TYPE_MONO_TINY, TEXT_FAINT)
                 .h(u(26.))
+                .flex_none()
                 .px(u(10.))
                 .flex()
                 .items_center()
@@ -246,10 +277,10 @@ fn diff_column(head: &str, lines: Vec<DiffLine>) -> Div {
 /// Before / after diff body: two columns, line numbers, added and removed row tints.
 pub fn diff_block(before: Vec<DiffLine>, after: Vec<DiffLine>) -> Div {
     div()
-        .size_full()
+        .w_full()
         .flex()
         .child(diff_column("before", before))
-        .child(div().w(gpui::px(1.)).h_full().bg(color(WINDOW_HAIRLINE)))
+        .child(div().w(gpui::px(1.)).bg(color(WINDOW_HAIRLINE)))
         .child(diff_column("after", after))
 }
 

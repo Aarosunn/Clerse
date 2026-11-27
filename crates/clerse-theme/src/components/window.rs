@@ -172,7 +172,7 @@ fn tab_label(selected: bool, lead: TabLead, title: &str, meta: Option<&str>) -> 
     if let Some(m) = meta {
         v.push(
             text(
-                TYPE_META,
+                if selected { TYPE_META } else { TYPE_TAB_META },
                 if selected {
                     TAB_META_ON_ACCENT
                 } else {
@@ -487,7 +487,6 @@ impl RenderOnce for TabStack {
                         .top(u(top + h))
                         .left_0()
                         .right_0()
-                        .bottom_0()
                         .rounded_tl(u(14.))
                         .child(
                             div()

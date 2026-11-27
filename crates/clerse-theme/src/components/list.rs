@@ -2,7 +2,7 @@
 
 use super::*;
 use gpui::{
-    AnyElement, App, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window, div, px,
+    AnyElement, App, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window, div,
 };
 
 /// How a [`ListRow`] looks.
@@ -79,7 +79,7 @@ impl RenderOnce for ListRow {
                 .children(self.children),
             RowKind::Marked => base
                 .bg(color(MARKED_TINT))
-                .border_l(px(2.))
+                .border_l(u(2.))
                 .border_color(color(ACCENT_OUTLINE))
                 .pl(u(12. + 18. * self.indent as f32))
                 .children(self.children),
