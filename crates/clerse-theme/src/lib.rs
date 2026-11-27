@@ -4,11 +4,16 @@
 //! workspace UI code; everything comes from `tokens`. Sizes go through `tokens::u` (rems) so the
 //! canvas can zoom by overriding the rem size.
 
+pub mod components;
 pub mod fonts;
+pub mod gallery;
+pub mod icons;
 pub mod shapes;
 pub mod tokens;
 
-/// Call once at startup, before opening a window: registers the bundled fonts.
+pub use icons::{Assets, Icon, icon};
+/// Call once at startup, before opening a window: registers the bundled fonts. The app must also be
+/// built with `Application::new().with_assets(clerse_theme::Assets)` so icons (`svg()`) resolve.
 pub fn init(cx: &mut gpui::App) {
     fonts::register(cx);
 }

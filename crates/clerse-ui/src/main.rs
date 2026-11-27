@@ -1288,15 +1288,21 @@ fn start_replay(tape: &str) -> std::io::Result<()> {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let fixture = args.iter().position(|a| a == "--fixture").map(|i| {
+    // Gallery fixtures show the theme components instead of a scene: page 0 canvas, page 1 menu.
+    let mut gallery_page = None;
+    let fixture = args.iter().position(|a| a == "--fixture").and_then(|i| {
         let name = args.get(i + 1).cloned().unwrap_or_default();
-        clerse_ui::fixtures::load(&name).unwrap_or_else(|| {
+        if let Some(p) = clerse_ui::fixtures::gallery_page(&name) {
+            gallery_page = Some(p);
+            return None;
+        }
+        Some(clerse_ui::fixtures::load(&name).unwrap_or_else(|| {
             eprintln!(
                 "clerse: unknown fixture {name:?}; valid: {}",
-                clerse_ui::fixtures::names().join(", ")
+                clerse_ui::fixtures::all_names().join(", ")
             );
             std::process::exit(2);
-        })
+        }))
     });
     if let Some(i) = args.iter().position(|a| a == "--replay") {
         let tape = args.get(i + 1).cloned().unwrap_or_default();
@@ -1305,37 +1311,53 @@ fn main() {
             std::process::exit(2);
         }
     }
-    Application::new().run(|cx: &mut App| {
-        let bounds = Bounds::centered(None, size(px(1280.0), px(800.0)), cx);
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            titlebar: Some(TitlebarOptions {
-                title: Some("Clerse".into()),
+    Application::new()
+        .with_assets(clerse_theme::Assets)
+        .run(move |cx: &mut App| {
+            clerse_theme::init(cx);
+            // Gallery pages are laid out at the mockups' 1600 x 1000.
+            let (w, h) = if gallery_page.is_some() {
+                (1600.0, 1000.0)
+            } else {
+                (1280.0, 800.0)
+            };
+            let bounds = Bounds::centered(None, size(px(w), px(h)), cx);
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                titlebar: Some(TitlebarOptions {
+                    title: Some("Clerse".into()),
+                    ..Default::default()
+                }),
+                app_id: Some("clerse".into()),
+                window_min_size: Some(size(px(640.0), px(400.0))),
                 ..Default::default()
-            }),
-            app_id: Some("clerse".into()),
-            window_min_size: Some(size(px(640.0), px(400.0))),
-            ..Default::default()
-        };
-        let opened = match fixture {
-            Some(scene) => cx
-                .open_window(options, |_, cx| cx.new(|_| ScenePlaceholder(scene)))
-                .map(|_| ()),
-            None => cx
-                .open_window(options, |window, cx| cx.new(|cx| Clerse::new(window, cx)))
-                .map(|_| ()),
-        };
-        if let Err(e) = opened {
-            eprintln!("clerse: can't open a window: {e}");
-            cx.quit();
-        }
-        // Closing the window ends the app (Linux keeps running otherwise).
-        cx.on_window_closed(|cx| {
-            if cx.windows().is_empty() {
+            };
+            let opened = match fixture {
+                _ if gallery_page.is_some() => {
+                    let page = gallery_page.unwrap_or(0);
+                    cx.open_window(options, |_, cx| {
+                        cx.new(|_| clerse_theme::gallery::Gallery::new(page))
+                    })
+                    .map(|_| ())
+                }
+                Some(scene) => cx
+                    .open_window(options, |_, cx| cx.new(|_| ScenePlaceholder(scene)))
+                    .map(|_| ()),
+                None => cx
+                    .open_window(options, |window, cx| cx.new(|cx| Clerse::new(window, cx)))
+                    .map(|_| ()),
+            };
+            if let Err(e) = opened {
+                eprintln!("clerse: can't open a window: {e}");
                 cx.quit();
             }
-        })
-        .detach();
-        cx.activate(true);
-    });
+            // Closing the window ends the app (Linux keeps running otherwise).
+            cx.on_window_closed(|cx| {
+                if cx.windows().is_empty() {
+                    cx.quit();
+                }
+            })
+            .detach();
+            cx.activate(true);
+        });
 }

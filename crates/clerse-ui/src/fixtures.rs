@@ -6,6 +6,20 @@ pub fn names() -> &'static [&'static str] {
     &["canvas-1"]
 }
 
+/// Every valid `--fixture` name: scenes plus the theme gallery pages.
+pub fn all_names() -> Vec<&'static str> {
+    let mut v = names().to_vec();
+    v.extend(GALLERY);
+    v
+}
+
+const GALLERY: [&str; 2] = ["gallery", "gallery-menu"];
+
+/// Theme gallery fixtures (drawn by `clerse_theme::gallery`, not a [`Scene`]): their page number.
+pub fn gallery_page(name: &str) -> Option<usize> {
+    GALLERY.iter().position(|g| *g == name)
+}
+
 pub fn load(name: &str) -> Option<Scene> {
     match name {
         "canvas-1" => Some(canvas_1()),
@@ -386,6 +400,16 @@ mod tests {
     fn every_name_loads_and_validates() {
         for n in names() {
             assert_eq!(load(n).expect(n).validate(), Ok(()), "{n}");
+        }
+    }
+
+    #[test]
+    fn gallery_names_are_listed_and_map_to_pages() {
+        assert_eq!(gallery_page("gallery"), Some(0));
+        assert_eq!(gallery_page("gallery-menu"), Some(1));
+        assert_eq!(gallery_page("canvas-1"), None);
+        for n in ["canvas-1", "gallery", "gallery-menu"] {
+            assert!(all_names().contains(&n), "{n}");
         }
     }
 

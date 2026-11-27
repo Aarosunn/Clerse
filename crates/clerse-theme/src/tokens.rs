@@ -77,6 +77,62 @@ pub const WINDOW_HAIRLINE: u32 = 0x393736;
 /// Diff added-row tint. Sampled from design/canvas/canvas-1-workbench.png at (2800,1498); not in the handoff table.
 pub const DIFF_ADDED_BG: u32 = 0x1F2A21;
 
+/// Selected window's body border. Sampled from design/canvas/canvas-1-workbench.png at (764,700); not in the handoff table.
+pub const SELECTED_BODY_BORDER: u32 = 0x4E4C49;
+/// Rail group background (also the logo button, one step lighter). Sampled from design/canvas/canvas-1-workbench.png at (30,300); not in the handoff table.
+pub const RAIL_GROUP: u32 = 0x3B2E29;
+/// Rail logo button fill. Sampled from design/canvas/canvas-1-workbench.png at (40,60); not in the handoff table.
+pub const RAIL_BUTTON: u32 = 0x3D302B;
+/// Rail selected switch button. Sampled from design/canvas/canvas-1-workbench.png at (40,300); not in the handoff table.
+pub const RAIL_SELECTED: u32 = 0x544640;
+/// Divider in the bottom bar. Sampled from design/canvas/canvas-1-workbench.png at (1703,931); not in the handoff table.
+pub const FRAME_DIVIDER: u32 = 0x443631;
+/// "Allow once" button fill, inbox badge, waiting dot: a lighter orange than ACCENT, never a selection.
+/// Sampled from design/canvas/canvas-1-workbench.png at (850,1460) and design/menu/menu-4-organize.png at (2102,574); not in the handoff table.
+pub const PRIMARY_WARM: u32 = 0x9C5040;
+/// Raised card (permission card, "New" button). Sampled from design/canvas/canvas-1-workbench.png at (820,1360); not in the handoff table.
+pub const RAISED_CARD: u32 = 0x272625;
+/// Composer body, compact reply box, current sidebar pill, selected chip. Sampled from design/canvas/canvas-1-workbench.png at (900,1640) and design/menu/menu-1-home.png; not in the handoff table.
+pub const PILL: u32 = 0x2A2928;
+/// Secondary button, "Open" button, selected view switch. Sampled from design/menu/menu-1-home.png at (2500+150,1850+60); not in the handoff table.
+pub const CONTROL_FILL: u32 = 0x323130;
+/// Chip, input and view-switch outline. Sampled from design/menu/menu-1-home.png at (537,262); not in the handoff table.
+pub const CONTROL_BORDER: u32 = 0x33312F;
+/// Keycap outline (also the toggle's off track). Sampled from design/menu/menu-1-home.png at (2523,1890); not in the handoff table.
+pub const KEYCAP_BORDER: u32 = 0x393736;
+/// Segmented toggle track and mode tag fill. Sampled from design/canvas/canvas-1-workbench.png at (1260,1695); not in the handoff table.
+pub const SEGMENT_TRACK: u32 = 0x222120;
+/// Segmented toggle selected segment, send button. Sampled from design/canvas/canvas-1-workbench.png at (1020,1725); not in the handoff table.
+pub const SEGMENT_SELECTED: u32 = 0x383533;
+/// Mode tag "normal" and context meter empty bars. Sampled from design/canvas/canvas-1-workbench.png at (826,1700); not in the handoff table.
+pub const TAG_FILL: u32 = 0x393735;
+/// Selection bar in the menu. Sampled from design/menu/menu-4-organize.png at (1220,190); not in the handoff table.
+pub const SELECTION_BAR: u32 = 0x242322;
+/// Marked row tint. Sampled from design/menu/menu-4-organize.png at (1400,975); not in the handoff table.
+pub const MARKED_TINT: u32 = 0x251F1D;
+/// Filled checkbox. Sampled from design/menu/menu-4-organize.png at (570,975); not in the handoff table.
+pub const CHECKBOX_FILL: u32 = 0xDEDCD7;
+/// Empty checkbox outline. Sampled from design/menu/menu-4-organize.png at (564,415); not in the handoff table.
+pub const CHECKBOX_BORDER: u32 = 0x4A4846;
+/// Toggle on track. Sampled from design/misc/misc-7-settings-sheet.png at (2548,1228); not in the handoff table.
+pub const TOGGLE_ON: u32 = 0xD9D7D2;
+/// Slider track. Sampled from design/misc/misc-7-settings-sheet.png at (2400,433); not in the handoff table.
+pub const SLIDER_TRACK: u32 = 0x33312F;
+/// Minimap inactive tile. Sampled from design/canvas/canvas-1-workbench.png at (2990,1800); not in the handoff table.
+pub const MINIMAP_TILE: u32 = 0x33312F;
+/// Minimap tile under the viewport. Sampled from design/canvas/canvas-1-workbench.png at (2830,1820); not in the handoff table.
+pub const MINIMAP_TILE_ACTIVE: u32 = 0x8E8B86;
+/// Minimap viewport outline. Sampled from design/canvas/canvas-1-workbench.png at (2780,1810); not in the handoff table.
+pub const MINIMAP_VIEWPORT: u32 = 0xA09D97;
+
+/// Table row divider. Sampled from design/menu/menu-1-home.png at (1300,1052); not in the handoff table.
+pub const ROW_DIVIDER: u32 = 0x222120;
+/// Status line top rule. Sampled from design/menu/menu-1-home.png at (1200,1896); not in the handoff table.
+pub const STATUS_RULE: u32 = 0x2C2B2A;
+
+/// Meta text on the selected (accent) tab. Sampled from design/canvas/canvas-1-workbench.png at (1190,290); not in the handoff table.
+pub const TAB_META_ON_ACCENT: u32 = 0xD1B4AB;
+
 // ---- Metrics (design px) ----
 pub const FRAME_THICKNESS: f32 = 18.0;
 pub const FRAME_RADIUS: f32 = 30.0;
@@ -87,8 +143,8 @@ pub const LINE_ATTACHMENT_WIDTH: f32 = 2.5;
 pub const LINE_BRANCH_WIDTH: f32 = 1.75;
 
 // ---- Type scale (CSS px at 1x), measured from the 2x mockups: cap height / 0.71 (Geist) ----
-/// Top crumb "Permission..." in canvas-1-workbench.png (cap height 21 px at 2x). Regular for the path, medium for the current part.
-pub const TYPE_CRUMB: f32 = 16.0;
+/// Top crumb "Permission timeouts" in canvas-1-workbench.png: text width 144 px at 1x (re-measured; the cap-height estimate gave 16). Regular for the path, medium for the current part.
+pub const TYPE_CRUMB: f32 = 15.0;
 /// Window tab title "Permission timeouts" in canvas-1-workbench.png (cap 21 px at 2x). Semibold.
 pub const TYPE_WINDOW_TITLE: f32 = 15.0;
 /// Message text "Show permission requests..." and replies in canvas-1-workbench.png (cap ~20 px at 2x). Regular.
@@ -101,8 +157,8 @@ pub const TYPE_META: f32 = 12.0;
 pub const TYPE_MONO_SMALL: f32 = 12.0;
 /// "Home" in menu-1-home.png (cap 34 px at 2x). Semibold.
 pub const TYPE_MENU_TITLE: f32 = 24.0;
-/// Workspace table row "Claude Code" in menu-1-home.png (cap ~19 px at 2x). Regular, name column medium.
-pub const TYPE_TABLE_ROW: f32 = 13.0;
+/// Workspace table row "eecs482-p4-fs" in menu-4-organize.png: text width 97.5 px at 1x (re-measured; the cap-height estimate gave 13). Regular, name column medium.
+pub const TYPE_TABLE_ROW: f32 = 14.0;
 
 pub const WEIGHT_REGULAR: FontWeight = FontWeight::NORMAL;
 pub const WEIGHT_MEDIUM: FontWeight = FontWeight::MEDIUM;

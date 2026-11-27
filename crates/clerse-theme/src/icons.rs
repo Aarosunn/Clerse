@@ -1,0 +1,135 @@
+//! Lucide icons (ISC, see `assets/icons/LICENSE`), embedded and served to gpui's `svg()` through [`Assets`].
+//!
+//! The app must be built with `Application::new().with_assets(clerse_theme::Assets)`, otherwise
+//! `svg()` finds nothing and icons render blank.
+
+use gpui::{AssetSource, Hsla, Rems, Result, SharedString, Styled, Svg, svg};
+use std::borrow::Cow;
+
+/// The vertical "clerse" label of the rail: Geist SemiBold outlines (so no text rotation is needed),
+/// 1000 x 3021 viewBox, reading top to bottom. Tint with `text_color`.
+pub const WORDMARK_PATH: &str = "brand/clerse-vertical.svg";
+const WORDMARK: &[u8] = include_bytes!("../assets/brand/clerse-vertical.svg");
+
+/// Embedded asset source for the theme's icons. Paths are `icons/<name>.svg`.
+pub struct Assets;
+
+macro_rules! icons {
+    ($($variant:ident => $name:literal),* $(,)?) => {
+        /// Every icon the design uses.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub enum Icon { $($variant),* }
+
+        impl Icon {
+            /// All icons, in declaration order.
+            pub const ALL: &'static [Icon] = &[$(Icon::$variant),*];
+
+            /// Asset path, `icons/<name>.svg`.
+            pub fn path(self) -> &'static str {
+                match self { $(Icon::$variant => concat!("icons/", $name, ".svg")),* }
+            }
+
+            fn bytes(self) -> &'static [u8] {
+                match self {
+                    $(Icon::$variant => include_bytes!(concat!("../assets/icons/", $name, ".svg"))),*
+                }
+            }
+        }
+    };
+}
+
+icons! {
+    GitBranch => "git-branch",
+    BookOpen => "book-open",
+    Plus => "plus",
+    Search => "search",
+    Inbox => "inbox",
+    Server => "server",
+    Sun => "sun",
+    Settings => "settings",
+    FileText => "file-text",
+    Diff => "diff",
+    FileDiff => "file-diff",
+    SquareTerminal => "square-terminal",
+    ChevronRight => "chevron-right",
+    ChevronDown => "chevron-down",
+    Minus => "minus",
+    Maximize2 => "maximize-2",
+    ArrowUp => "arrow-up",
+    Folder => "folder",
+    FolderOpen => "folder-open",
+    Clock => "clock",
+    Star => "star",
+    CirclePlay => "circle-play",
+    CircleAlert => "circle-alert",
+    Archive => "archive",
+    Trash2 => "trash-2",
+    House => "house",
+    List => "list",
+    LayoutGrid => "layout-grid",
+    Columns3 => "columns-3",
+    X => "x",
+    Check => "check",
+    MessageSquare => "message-square",
+    StickyNote => "sticky-note",
+    Image => "image",
+    Workflow => "workflow",
+    ListTree => "list-tree",
+    Crosshair => "crosshair",
+    Focus => "focus",
+    RefreshCw => "refresh-cw",
+    LayoutPanelTop => "layout-panel-top",
+    Grid2x2 => "grid-2x2",
+    CornerDownLeft => "corner-down-left",
+    PanelTop => "panel-top",
+}
+
+impl AssetSource for Assets {
+    fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        if path == WORDMARK_PATH {
+            return Ok(Some(Cow::Borrowed(WORDMARK)));
+        }
+        Ok(Icon::ALL
+            .iter()
+            .find(|i| i.path() == path)
+            .map(|i| Cow::Borrowed(i.bytes())))
+    }
+
+    fn list(&self, path: &str) -> Result<Vec<SharedString>> {
+        Ok(Icon::ALL
+            .iter()
+            .filter(|i| i.path().starts_with(path))
+            .map(|i| SharedString::from(i.path()))
+            .collect())
+    }
+}
+
+/// A square icon `size` wide, stroked in `color`.
+pub fn icon(icon: Icon, size: Rems, color: Hsla) -> Svg {
+    svg()
+        .path(icon.path())
+        .size(size)
+        .flex_none()
+        .text_color(color)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_icon_loads() {
+        for i in Icon::ALL {
+            let bytes = Assets
+                .load(i.path())
+                .unwrap()
+                .unwrap_or_else(|| panic!("{}", i.path()));
+            assert!(bytes.starts_with(b"<svg"), "{}", i.path());
+        }
+    }
+
+    #[test]
+    fn unknown_path_is_none() {
+        assert!(Assets.load("icons/nope.svg").unwrap().is_none());
+    }
+}

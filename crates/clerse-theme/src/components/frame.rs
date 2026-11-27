@@ -1,0 +1,412 @@
+//! The clay frame, its popouts, and the rail.
+
+use super::*;
+use crate::icons::{Icon, WORDMARK_PATH, icon};
+use crate::shapes::{self, Corner, Edge, Notch, Outline};
+use gpui::{
+    AnyElement, App, Bounds, ClickEvent, InteractiveElement, IntoElement, ParentElement, Pixels,
+    RenderOnce, StatefulInteractiveElement, Styled, Window, canvas, div, point, px, size, svg,
+};
+use std::rc::Rc;
+
+/// The workbench frame: canvas surface with dot grid, the clay frame painted over it with
+/// notches for popouts, and children in two layers. Chrome does not zoom, so geometry is in
+/// design px scaled by the current rem size / 16.
+///
+/// Layers, bottom to top: surface + dots, `canvas` children, the clay frame, `overlay` children
+/// (rail, popout content). Children position themselves with `absolute()`.
+#[derive(IntoElement)]
+pub struct Frame {
+    canvas_rect: (f32, f32, f32, f32),
+    notches: Vec<Notch>,
+    canvas_children: Vec<AnyElement>,
+    overlay: Vec<AnyElement>,
+}
+
+/// New frame around `canvas_rect` (x, y, w, h in design px) cut by `notches` (design px).
+pub fn frame(canvas_rect: (f32, f32, f32, f32), notches: Vec<Notch>) -> Frame {
+    Frame {
+        canvas_rect,
+        notches,
+        canvas_children: vec![],
+        overlay: vec![],
+    }
+}
+
+impl Frame {
+    pub fn on_canvas(mut self, e: impl IntoElement) -> Self {
+        self.canvas_children.push(e.into_any_element());
+        self
+    }
+    pub fn overlay(mut self, e: impl IntoElement) -> Self {
+        self.overlay.push(e.into_any_element());
+        self
+    }
+}
+
+fn scaled(n: &Notch, k: f32) -> Notch {
+    let s = |p: Pixels| p * k;
+    match *n {
+        Notch::Edge {
+            edge,
+            start,
+            length,
+            depth,
+            corner,
+            fillet,
+        } => Notch::Edge {
+            edge,
+            start: s(start),
+            length: s(length),
+            depth: s(depth),
+            corner: s(corner),
+            fillet: s(fillet),
+        },
+        Notch::Corner {
+            corner,
+            width,
+            height,
+            radius,
+            fillet,
+        } => Notch::Corner {
+            corner,
+            width: s(width),
+            height: s(height),
+            radius: s(radius),
+            fillet: s(fillet),
+        },
+    }
+}
+
+impl RenderOnce for Frame {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let (x, y, w, h) = self.canvas_rect;
+        let notches = self.notches;
+        let notches2 = notches.clone();
+        let surface = canvas(
+            |_, _, _| {},
+            move |bounds, _, window, _| {
+                let k = f32::from(window.rem_size()) / 16.;
+                window.paint_quad(gpui::fill(bounds, color(CANVAS)));
+                let b = Bounds::new(
+                    bounds.origin + point(px(x * k), px(y * k)),
+                    size(px(w * k), px(h * k)),
+                );
+                // Phase measured from canvas-1: dots sit (-0.25, -6.25) from the canvas rect's corner grid.
+                shapes::paint_dot_grid(
+                    window,
+                    b,
+                    b.origin + point(px(-0.25 * k), px(-6.25 * k)),
+                    k,
+                    color(CANVAS_DOT),
+                );
+            },
+        );
+        let clay = canvas(
+            |_, _, _| {},
+            move |bounds, _, window, _| {
+                let k = f32::from(window.rem_size()) / 16.;
+                let rect = Bounds::new(
+                    bounds.origin + point(px(x * k), px(y * k)),
+                    size(px(w * k), px(h * k)),
+                );
+                let ns: Vec<Notch> = notches2.iter().map(|n| scaled(n, k)).collect();
+                let outline: Option<Outline> =
+                    shapes::canvas_outline(rect, px(FRAME_RADIUS * k), &ns);
+                if let Some(o) = outline {
+                    shapes::paint_frame(window, bounds, &o, color(FRAME));
+                }
+            },
+        );
+        let _ = notches;
+        div()
+            .relative()
+            .size_full()
+            .overflow_hidden()
+            .child(surface.absolute().size_full())
+            .child(div().absolute().size_full().children(self.canvas_children))
+            .child(clay.absolute().size_full())
+            .child(div().absolute().size_full().children(self.overlay))
+    }
+}
+
+/// Notch helpers in design px, measured from canvas-1 (see `shapes` header).
+pub fn top_popout(start: f32, length: f32, depth: f32) -> Notch {
+    Notch::Edge {
+        edge: Edge::Top,
+        start: px(start),
+        length: px(length),
+        depth: px(depth),
+        corner: px(16.),
+        fillet: px(16.),
+    }
+}
+
+pub fn bottom_popout(start: f32, length: f32, depth: f32) -> Notch {
+    Notch::Edge {
+        edge: Edge::Bottom,
+        start: px(start),
+        length: px(length),
+        depth: px(depth),
+        corner: px(16.),
+        fillet: px(16.),
+    }
+}
+
+pub fn corner_popout(width: f32, height: f32) -> Notch {
+    Notch::Corner {
+        corner: Corner::BottomRight,
+        width: px(width),
+        height: px(height),
+        radius: px(20.),
+        fillet: px(20.),
+    }
+}
+
+/// Content row of a popout: an absolutely positioned box over the notch (x, y, w, h in design px)
+/// with its children centred. The clay shape itself comes from [`frame`].
+pub fn popout(rect: (f32, f32, f32, f32)) -> Div {
+    div()
+        .absolute()
+        .left(u(rect.0))
+        .top(u(rect.1))
+        .w(u(rect.2))
+        .h(u(rect.3))
+        .flex()
+        .items_center()
+        .justify_center()
+}
+
+/// Top crumb: "clerse / Permission timeouts / main".
+pub fn crumb(workspace: &str, thread: &str, branch: &str) -> Div {
+    let sep = || text(TYPE_CRUMB, TEXT_FAINT).child("/");
+    div()
+        .flex()
+        .items_center()
+        .gap(u(11.5))
+        .child(text(TYPE_CRUMB, TEXT_HINT).child(gpui::SharedString::from(workspace.to_string())))
+        .child(sep())
+        .child(
+            text_w(TYPE_CRUMB, TEXT, WEIGHT_MEDIUM)
+                .child(gpui::SharedString::from(thread.to_string())),
+        )
+        .child(sep())
+        .child(mono(13.3, TEXT_HINT).child(gpui::SharedString::from(branch.to_string())))
+}
+
+/// A bottom-bar tool: icon plus label ("Section", "Tidy").
+pub fn tool(i: Icon, label: &str) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(u(9.5))
+        .child(icon(i, u(16.), color(TEXT_HINT)))
+        .child(text(14., TEXT_SECONDARY).child(gpui::SharedString::from(label.to_string())))
+}
+
+/// Zoom control: `-  72%  +`.
+pub fn zoom_control(percent: u32) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(u(24.))
+        .child(icon(Icon::Minus, u(15.), color(TEXT_SECONDARY)))
+        .child(text(13., TEXT).child(gpui::SharedString::from(format!("{percent}%"))))
+        .child(icon(Icon::Plus, u(15.), color(TEXT_SECONDARY)))
+}
+
+/// Vertical divider inside the bottom bar.
+pub fn bar_divider() -> Div {
+    div().w(px(1.)).h(u(18.)).bg(color(FRAME_DIVIDER))
+}
+
+/// Bottom bar content: Section, Tidy, divider, zoom.
+pub fn bottom_bar(zoom_percent: u32) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .child(tool(Icon::PanelTop, "Section"))
+        .child(div().ml(u(31.)).child(tool(Icon::LayoutGrid, "Tidy")))
+        .child(div().ml(u(25.)).child(bar_divider()))
+        .child(div().ml(u(30.)).child(zoom_control(zoom_percent)))
+}
+
+/// Minimap header: "Map", the `m` keycap and a minimise dash. Place it in the corner popout.
+pub fn minimap_header() -> Div {
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .child(text(13., TEXT_HINT).child("Map"))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(u(12.))
+                .child(kbd("m"))
+                .child(icon(Icon::Minus, u(14.), color(TEXT_SECONDARY))),
+        )
+}
+
+/// A tile in the minimap: `active` is under the viewport.
+pub fn minimap_tile(rect: (f32, f32, f32, f32), active: bool) -> Div {
+    div()
+        .absolute()
+        .left(u(rect.0))
+        .top(u(rect.1))
+        .w(u(rect.2))
+        .h(u(rect.3))
+        .rounded(u(2.))
+        .bg(color(if active {
+            MINIMAP_TILE_ACTIVE
+        } else {
+            MINIMAP_TILE
+        }))
+}
+
+/// The minimap viewport outline.
+pub fn minimap_viewport(rect: (f32, f32, f32, f32)) -> Div {
+    div()
+        .absolute()
+        .left(u(rect.0))
+        .top(u(rect.1))
+        .w(u(rect.2))
+        .h(u(rect.3))
+        .rounded(u(4.))
+        .border_1()
+        .border_color(color(MINIMAP_VIEWPORT))
+}
+
+/// What a rail button does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RailAction {
+    Home,
+    Canvas,
+    Reader,
+    New,
+    Search,
+    Inbox,
+    Daemon,
+    Settings,
+}
+
+type RailHandler = Rc<dyn Fn(RailAction, &mut Window, &mut App)>;
+
+/// The 72 px left rail. Data in (`reader` = which view, `inbox` = pending count), clicks out
+/// through `on_action`.
+#[derive(IntoElement)]
+pub struct Rail {
+    reader: bool,
+    inbox: Option<u32>,
+    on_action: Option<RailHandler>,
+}
+
+pub fn rail(reader: bool, inbox: Option<u32>) -> Rail {
+    Rail {
+        reader,
+        inbox,
+        on_action: None,
+    }
+}
+
+impl Rail {
+    pub fn on_action(mut self, f: impl Fn(RailAction, &mut Window, &mut App) + 'static) -> Self {
+        self.on_action = Some(Rc::new(f));
+        self
+    }
+}
+
+fn rail_button(a: RailAction, i: Icon, selected: bool, on: &Option<RailHandler>) -> AnyElement {
+    let b = div()
+        .id(gpui::ElementId::Name(format!("rail-{a:?}").into()))
+        .size(u(40.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(u(10.))
+        .flex_none()
+        .child(icon(
+            i,
+            u(18.),
+            color(if selected { TEXT } else { TEXT_SECONDARY }),
+        ));
+    let b = if selected {
+        b.bg(color(RAIL_SELECTED))
+    } else {
+        b
+    };
+    match on {
+        Some(h) => {
+            let h = h.clone();
+            b.cursor_pointer()
+                .on_click(move |_: &ClickEvent, w, cx| h(a, w, cx))
+                .into_any_element()
+        }
+        None => b.into_any_element(),
+    }
+}
+
+fn rail_group(buttons: Vec<AnyElement>) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(u(2.))
+        .p(u(4.))
+        .rounded(u(14.))
+        .bg(color(RAIL_GROUP))
+        .children(buttons)
+}
+
+impl RenderOnce for Rail {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let on = self.on_action;
+        let logo = div()
+            .size(u(40.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(u(10.))
+            .bg(color(RAIL_BUTTON))
+            .child(icon(Icon::GitBranch, u(20.), color(ACCENT_TEXT)));
+        let label = svg()
+            .path(WORDMARK_PATH)
+            .w(u(14.))
+            .h(u(42.3))
+            .flex_none()
+            .text_color(color(TEXT_SECONDARY));
+        let inbox = div()
+            .relative()
+            .child(rail_button(RailAction::Inbox, Icon::Inbox, false, &on))
+            .children(
+                self.inbox
+                    .map(|n| badge(n).absolute().top(u(2.)).left(u(21.))),
+            );
+        div()
+            .absolute()
+            .left_0()
+            .top_0()
+            .w(u(RAIL_WIDTH))
+            .h_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .pt(u(20.))
+            .pb(u(18.))
+            .child(logo)
+            .child(div().mt(u(19.)).child(label))
+            .child(div().mt(u(16.)).child(rail_group(vec![
+                rail_button(RailAction::Canvas, Icon::Workflow, !self.reader, &on),
+                rail_button(RailAction::Reader, Icon::BookOpen, self.reader, &on),
+            ])))
+            .child(div().mt(u(12.)).child(rail_group(vec![
+                rail_button(RailAction::New, Icon::Plus, false, &on),
+                rail_button(RailAction::Search, Icon::Search, false, &on),
+            ])))
+            .child(div().flex_1())
+            .child(div().mb(u(11.)).child(inbox))
+            .child(rail_group(vec![
+                rail_button(RailAction::Daemon, Icon::Server, false, &on),
+                rail_button(RailAction::Settings, Icon::Sun, false, &on),
+            ]))
+    }
+}

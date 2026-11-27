@@ -58,7 +58,11 @@ if [ -n "${SHOT_KEYS:-}" ]; then
   sleep "${SHOT_AFTER:-1}"
 fi
 mkdir -p "$(dirname "$out")"
-swaymsg -q exec "grim $(realpath -m "$out")"
-for _ in $(seq 50); do [ -s "$out" ] && break; sleep 0.1; done
-[ -s "$out" ] || { echo "shot.sh: grim wrote nothing" >&2; exit 1; }
+abs=$(realpath -m "$out")
+rm -f "$abs"
+# grim runs inside sway (it needs that compositor's socket); the marker says it has finished writing.
+swaymsg -q exec "grim $work/shot.png && touch $work/shot.done"
+for _ in $(seq 100); do [ -e "$work/shot.done" ] && break; sleep 0.1; done
+[ -e "$work/shot.done" ] || { echo "shot.sh: grim did not finish" >&2; exit 1; }
+mv "$work/shot.png" "$abs"
 echo "$out"
