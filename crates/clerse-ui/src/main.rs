@@ -1200,22 +1200,131 @@ fn text_with_cursor(text: &str, cursor: usize, color: u32, max_chars: usize) -> 
         .when(!after.is_empty(), |d| d.child(after))
 }
 
+/// Temporary `--fixture` view: the scene as monospace text.
+struct ScenePlaceholder(clerse_ui::scene::Scene);
+
+impl Render for ScenePlaceholder {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        use clerse_ui::scene::{Body, Item};
+        let sc = &self.0;
+        let mut out = String::new();
+        let crumb: Vec<&str> = sc.crumb.iter().map(|c| c.text.as_str()).collect();
+        out += &format!(
+            "{}   zoom {}%  inbox {}  sample_data {}\n\n",
+            crumb.join(" / "),
+            sc.zoom_percent,
+            sc.inbox,
+            sc.sample_data
+        );
+        for s in &sc.sections {
+            out += &format!("[{}] {}", s.id, s.label);
+            if let Some(n) = s.count {
+                out += &format!(" ({n})");
+            }
+            out += "\n";
+            for w in sc.windows.iter().filter(|w| w.section == Some(s.id)) {
+                let items = match &w.body {
+                    Body::Thread { items, .. } => items.len(),
+                    _ => 0,
+                };
+                let perm = match &w.body {
+                    Body::Thread { items, .. } => {
+                        items.iter().any(|i| matches!(i, Item::Permission(_)))
+                    }
+                    _ => false,
+                };
+                out += &format!(
+                    "    #{} {:?} {:?} {} {:?} items={}{}{}{}\n",
+                    w.id,
+                    w.kind,
+                    w.title,
+                    w.meta.as_deref().unwrap_or(""),
+                    w.dot,
+                    items,
+                    if perm { " +permission" } else { "" },
+                    if w.folded { " folded" } else { "" },
+                    if sc.selected == Some(w.id) {
+                        " SELECTED"
+                    } else {
+                        ""
+                    },
+                );
+            }
+        }
+        out += "\nlinks\n";
+        for l in &sc.links {
+            out += &format!(
+                "    {:?}: #{} item {} att {:?} -> #{}\n",
+                l.kind, l.from_win, l.from_item, l.from_attachment, l.to_win
+            );
+        }
+        div()
+            .size_full()
+            .bg(rgb(0x141313))
+            .text_color(rgb(0xece8e7))
+            .font_family("monospace")
+            .text_size(px(16.0))
+            .p(px(24.0))
+            .child(out)
+    }
+}
+
+/// `--replay <tape>`: serve a recorded daemon session on a private socket and point this
+/// process at it. The UI still talks NDJSON over a socket; only the peer is a tape.
+fn start_replay(tape: &str) -> std::io::Result<()> {
+    let tape = clerse_tape::Tape::load(std::path::Path::new(tape))?;
+    let socket = std::env::temp_dir().join(format!("clerse-replay-{}.sock", std::process::id()));
+    let _ = std::fs::remove_file(&socket);
+    let listener = std::os::unix::net::UnixListener::bind(&socket)?;
+    // SAFETY: no other thread exists yet; `socket_path()` reads this later.
+    unsafe { std::env::set_var("CLERSE_SOCKET", &socket) };
+    std::thread::spawn(move || {
+        if let Err(e) = clerse_tape::serve(tape, listener, 1.0) {
+            eprintln!("clerse: replay ended: {e}");
+        }
+    });
+    Ok(())
+}
+
 fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    let fixture = args.iter().position(|a| a == "--fixture").map(|i| {
+        let name = args.get(i + 1).cloned().unwrap_or_default();
+        clerse_ui::fixtures::load(&name).unwrap_or_else(|| {
+            eprintln!(
+                "clerse: unknown fixture {name:?}; valid: {}",
+                clerse_ui::fixtures::names().join(", ")
+            );
+            std::process::exit(2);
+        })
+    });
+    if let Some(i) = args.iter().position(|a| a == "--replay") {
+        let tape = args.get(i + 1).cloned().unwrap_or_default();
+        if let Err(e) = start_replay(&tape) {
+            eprintln!("clerse: can't replay {tape:?}: {e}");
+            std::process::exit(2);
+        }
+    }
     Application::new().run(|cx: &mut App| {
         let bounds = Bounds::centered(None, size(px(1280.0), px(800.0)), cx);
-        let opened = cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                titlebar: Some(TitlebarOptions {
-                    title: Some("Clerse".into()),
-                    ..Default::default()
-                }),
-                app_id: Some("clerse".into()),
-                window_min_size: Some(size(px(640.0), px(400.0))),
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            titlebar: Some(TitlebarOptions {
+                title: Some("Clerse".into()),
                 ..Default::default()
-            },
-            |window, cx| cx.new(|cx| Clerse::new(window, cx)),
-        );
+            }),
+            app_id: Some("clerse".into()),
+            window_min_size: Some(size(px(640.0), px(400.0))),
+            ..Default::default()
+        };
+        let opened = match fixture {
+            Some(scene) => cx
+                .open_window(options, |_, cx| cx.new(|_| ScenePlaceholder(scene)))
+                .map(|_| ()),
+            None => cx
+                .open_window(options, |window, cx| cx.new(|cx| Clerse::new(window, cx)))
+                .map(|_| ()),
+        };
         if let Err(e) = opened {
             eprintln!("clerse: can't open a window: {e}");
             cx.quit();

@@ -1,0 +1,319 @@
+//! What a screen shows, independent of its source (fixture now, daemon later). No gpui.
+
+use std::collections::HashSet;
+
+pub type WinId = u32;
+pub type SectionId = u32;
+
+/// One screen: chrome state plus the canvas contents.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Scene {
+    /// Top crumb, e.g. clerse / Permission timeouts / main.
+    pub crumb: Vec<Crumb>,
+    /// Labelled groups of windows.
+    pub sections: Vec<Section>,
+    /// Every window on the canvas.
+    pub windows: Vec<Win>,
+    /// Connection lines between windows.
+    pub links: Vec<Link>,
+    /// The one window with the solid tab and full composer.
+    pub selected: Option<WinId>,
+    /// Canvas zoom, percent.
+    pub zoom_percent: u32,
+    /// Pending approvals badge on the rail.
+    pub inbox: u32,
+    /// Whether the minimap is shown.
+    pub minimap: bool,
+    /// Show the "sample data" tag (fixtures only).
+    pub sample_data: bool,
+}
+
+/// One crumb segment.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Crumb {
+    pub text: String,
+    /// Drawn in the mono face (branch names).
+    pub mono: bool,
+    /// The bigger, brighter segment.
+    pub current: bool,
+}
+
+/// A labelled group of windows with a faint fill.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Section {
+    pub id: SectionId,
+    pub label: String,
+    pub count: Option<u32>,
+    pub rect: Rect,
+}
+
+/// Canvas-space rectangle (fixtures: CSS px of a 1600x1000 screen).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Rect {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+}
+
+/// A folder-shaped window.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Win {
+    pub id: WinId,
+    pub section: Option<SectionId>,
+    pub kind: WinKind,
+    pub title: String,
+    /// Small word beside the title: "4 min ago", "writing", "p. 4", "+18 −2".
+    pub meta: Option<String>,
+    pub dot: Dot,
+    /// Only the tab shows (parked and context items).
+    pub folded: bool,
+    pub rect: Rect,
+    pub body: Body,
+}
+
+/// What a window holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WinKind {
+    Thread,
+    Diff,
+    Terminal,
+    File,
+    Pdf,
+    Note,
+}
+
+/// Status dot on the tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Dot {
+    None,
+    Waiting,
+    Running,
+    Idle,
+    Done,
+}
+
+/// Window contents.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Body {
+    /// Chat: items plus the reply box.
+    Thread {
+        items: Vec<Item>,
+        composer: Composer,
+    },
+    /// Side-by-side before/after.
+    Diff {
+        before: Vec<DiffLine>,
+        after: Vec<DiffLine>,
+    },
+    /// Command output.
+    Terminal {
+        lines: Vec<String>,
+        footer: Option<String>,
+    },
+    /// Nothing to draw (folded windows).
+    Empty,
+}
+
+/// One diff line.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DiffLine {
+    pub number: u32,
+    pub text: String,
+    pub kind: DiffKind,
+}
+
+/// How a diff line changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiffKind {
+    Added,
+    Removed,
+    Context,
+}
+
+/// One entry in a thread.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Item {
+    /// A message from the user.
+    User(Vec<Span>),
+    /// A reply from Claude, with margin icons for its attachments.
+    Assistant {
+        spans: Vec<Span>,
+        attachments: Vec<Attachment>,
+        /// Text cursor shown at the end (still writing).
+        streaming: bool,
+    },
+    /// A one-line tool use: Edit · src/settings.rs · +22 −4.
+    ToolLine {
+        verb: String,
+        target: String,
+        stat: Option<String>,
+    },
+    /// An inline approval card.
+    Permission(PermissionCard),
+}
+
+/// A run of text, optionally inline code.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Span {
+    pub text: String,
+    pub code: bool,
+}
+
+/// Small margin icon beside a message.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Attachment {
+    pub kind: WinKind,
+    /// Window it opens as, if open.
+    pub opens: Option<WinId>,
+    /// Marked as the open one.
+    pub active: bool,
+}
+
+/// The "Allow Claude to run this command?" card.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PermissionCard {
+    pub title: String,
+    pub command: String,
+    pub seconds_left: u32,
+    pub options: Vec<PermOption>,
+}
+
+/// One choice on a permission card.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PermOption {
+    pub key: String,
+    pub label: String,
+    /// The highlighted default.
+    pub primary: bool,
+}
+
+/// Reply box.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Composer {
+    /// Selected window: mode tag, Continue/Branch, context meter, model.
+    Full {
+        branch: String,
+        placeholder: String,
+        mode: String,
+        continue_selected: bool,
+        context_tokens: String,
+        /// 0.0..=1.0
+        context_fill: f32,
+        model: String,
+    },
+    /// Every other window: just a reply box.
+    Compact { placeholder: String },
+}
+
+/// Line type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkKind {
+    /// Heavy grey: a message produced or uses a window.
+    Attachment,
+    /// Thin orange: a thread split off a message.
+    Branch,
+}
+
+/// A connection line from a message to a window.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Link {
+    pub kind: LinkKind,
+    pub from_win: WinId,
+    /// Index into the source thread's items.
+    pub from_item: usize,
+    /// Index into that item's attachments (attachment links).
+    pub from_attachment: Option<usize>,
+    pub to_win: WinId,
+}
+
+impl Scene {
+    /// Check ids are unique and every reference points at something that exists.
+    pub fn validate(&self) -> Result<(), String> {
+        let mut ids = HashSet::new();
+        for w in &self.windows {
+            if !ids.insert(w.id) {
+                return Err(format!("duplicate window id {}", w.id));
+            }
+        }
+        let mut sids = HashSet::new();
+        for s in &self.sections {
+            if !sids.insert(s.id) {
+                return Err(format!("duplicate section id {}", s.id));
+            }
+        }
+        for w in &self.windows {
+            if let Some(s) = w.section
+                && !sids.contains(&s)
+            {
+                return Err(format!("window {} in missing section {s}", w.id));
+            }
+        }
+        if let Some(s) = self.selected
+            && !ids.contains(&s)
+        {
+            return Err(format!("selected window {s} missing"));
+        }
+        for w in &self.windows {
+            let full = matches!(
+                w.body,
+                Body::Thread {
+                    composer: Composer::Full { .. },
+                    ..
+                }
+            );
+            if full != (self.selected == Some(w.id)) {
+                return Err(format!(
+                    "window {}: Full composer must match selection",
+                    w.id
+                ));
+            }
+            if let Body::Thread { items, .. } = &w.body {
+                for it in items {
+                    if let Item::Assistant { attachments, .. } = it {
+                        for a in attachments {
+                            if let Some(t) = a.opens
+                                && !ids.contains(&t)
+                            {
+                                return Err(format!("attachment target {t} missing"));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for l in &self.links {
+            if !ids.contains(&l.to_win) {
+                return Err(format!("link to missing window {}", l.to_win));
+            }
+            let Some(from) = self.windows.iter().find(|w| w.id == l.from_win) else {
+                return Err(format!("link from missing window {}", l.from_win));
+            };
+            let Body::Thread { items, .. } = &from.body else {
+                return Err(format!("link from non-thread window {}", l.from_win));
+            };
+            let Some(item) = items.get(l.from_item) else {
+                return Err(format!("link from missing item {}", l.from_item));
+            };
+            if let Some(i) = l.from_attachment {
+                match item {
+                    Item::Assistant { attachments, .. } if i < attachments.len() => {}
+                    _ => return Err(format!("link from missing attachment {i}")),
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::fixtures;
+
+    #[test]
+    fn rejects_link_to_missing_window() {
+        let mut s = fixtures::load("canvas-1").unwrap();
+        s.links[0].to_win = 999;
+        assert!(s.validate().is_err());
+    }
+}

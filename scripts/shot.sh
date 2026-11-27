@@ -5,7 +5,8 @@
 # sway (wlroots headless backend) and captures with grim. Nothing touches the real desktop.
 # Env: SHOT_SCALE (1; 2 matches the 2x mockups), SHOT_WAIT seconds before capture (3),
 #      SHOT_BIN (target/debug/clerse), SHOT_ARGS (replaces "--fixture <fixture>"),
-#      SHOT_KEYS (text typed with wtype after the window is up, before capture).
+#      SHOT_KEYS (wtype arguments run after the window is up, e.g. "-M ctrl n -m ctrl -s 300 hello -k Return"),
+#      SHOT_AFTER seconds between the keys and the capture (1).
 set -euo pipefail
 fixture=${1:?usage: shot.sh <fixture> <out.png>}
 out=${2:?usage: shot.sh <fixture> <out.png>}
@@ -53,8 +54,8 @@ done
 swaymsg -t get_tree | grep -q '"app_id": "clerse"' || { echo "shot.sh: no clerse window" >&2; cat "$work/ui.log" >&2; exit 1; }
 sleep "$wait_s"
 if [ -n "${SHOT_KEYS:-}" ]; then
-  swaymsg -q exec "wtype -d 30 '$SHOT_KEYS'"
-  sleep 1
+  swaymsg -q exec "wtype -d 30 $SHOT_KEYS"
+  sleep "${SHOT_AFTER:-1}"
 fi
 mkdir -p "$(dirname "$out")"
 swaymsg -q exec "grim $(realpath -m "$out")"
