@@ -238,3 +238,7 @@ Plan: `docs/PLAN.md`. Ratings: 5 = ship as the spec, 4 = one or two real flaws, 
 - **Paused again (usage limit), tree clean.** The two live-wiring agents were stopped before editing anything.
   To resume: re-dispatch `scratchpad/cards/live-R.md` and `live-M.md` (Opus, in parallel), M integrates into R's
   `View::Menu` seam, one Fable review each, commit, then the final report.
+- **Added to the run by the owner (2026-11-28): one cleanup commit after the final report.** Delete `spikes/canvas/`,
+  `docs/spikes/*.png`, `docs/runs/` (numbers stay in this file); condense this file to one entry per phase plus the
+  ratings table; fold PLAN §2 / §5 / §7 / §8 into SPEC and ADRs and drop the rest of PLAN. Then `cargo clean` and
+  delete the scratchpad (not part of the commit).
