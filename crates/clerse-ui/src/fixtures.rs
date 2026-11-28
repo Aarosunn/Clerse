@@ -10,12 +10,18 @@ pub fn names() -> &'static [&'static str] {
 pub fn all_names() -> Vec<&'static str> {
     let mut v = names().to_vec();
     v.extend(READER);
+    v.extend(MENU);
     v.extend(GALLERY);
     v
 }
 
 /// Reader-view fixtures: loaded by `reader_fixtures::load`, not [`load`] (they are not a [`Scene`]).
 pub const READER: [&str; 2] = ["reading-1", "reading-2"];
+
+/// Menu and overlay fixtures: loaded by `menu_fixtures::load` (a `MenuScene`, not a [`Scene`]).
+pub const MENU: [&str; 7] = [
+    "menu-1", "menu-2", "menu-3", "menu-4", "misc-5", "misc-6", "misc-7",
+];
 
 const GALLERY: [&str; 2] = ["gallery", "gallery-menu"];
 
