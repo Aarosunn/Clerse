@@ -190,23 +190,26 @@ fn right(s: &Settings) -> Div {
                         false,
                     )
                 }))
-                .child(setting_row(
-                    &w.label,
-                    &w.description,
-                    any(chip(sh(&w.value)).dropdown()),
-                    false,
-                    true,
-                )),
+                // Empty in the bare live sheet (no misc-7 sample rows).
+                .children((!w.label.is_empty()).then(|| {
+                    setting_row(
+                        &w.label,
+                        &w.description,
+                        any(chip(sh(&w.value)).dropdown()),
+                        false,
+                        true,
+                    )
+                })),
         )
-        .child(
+        .children((!s.tool_timeouts.label.is_empty()).then(|| {
             div()
                 .mt(u(21.))
                 .flex()
                 .gap(u(18.))
                 .child(pair_list(&s.tool_timeouts))
-                .child(pair_list(&s.always_allow)),
-        )
-        .child(
+                .child(pair_list(&s.always_allow))
+        }))
+        .children((!s.toggles.is_empty()).then(|| {
             settings_card()
                 .border_color(color(SHEET_CARD_BORDER))
                 .mt(u(16.5))
@@ -224,8 +227,8 @@ fn right(s: &Settings) -> Div {
                     } else {
                         r
                     }
-                })),
-        );
+                }))
+        }));
     div()
         .flex_1()
         .min_w_0()

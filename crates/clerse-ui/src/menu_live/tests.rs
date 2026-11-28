@@ -857,3 +857,24 @@ fn fixture_scenes_are_untouched() {
     };
     assert!(s.model.is_none());
 }
+
+#[test]
+fn the_bare_sheet_shows_the_two_live_rows() {
+    // What the sheet falls back to if misc-7 does not load: valid, two rows, no sample data.
+    let st = MenuState {
+        layer: Layer::Settings,
+        row: 1,
+        ..MenuState::default()
+    };
+    let s = live_sheet(bare_settings(), &live(vec![]), &st);
+    let sc = MenuScene {
+        backdrop: Backdrop::Live,
+        screen: None,
+        overlay: Some(Overlay::Settings(Box::new(s.clone()))),
+    };
+    assert_eq!(sc.validate(), Ok(()));
+    assert_eq!(sc.cursors(), ["Model"]);
+    assert_eq!(s.timeout.value, 60);
+    assert!(s.toggles.is_empty() && s.tool_timeouts.rows.is_empty());
+    assert!(s.when_passes.label.is_empty());
+}

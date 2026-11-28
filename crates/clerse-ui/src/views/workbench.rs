@@ -68,6 +68,8 @@ pub struct Workbench {
     drag: Option<Point<Pixels>>,
     /// Live Reader view (created the first time `r` is pressed); shares `input`.
     pub reader: Option<Entity<ReaderView>>,
+    /// Live menu (created the first time `tab` is pressed); draws `menu_live::scene`.
+    pub menu_view: Option<Entity<super::menu::MenuView>>,
     pub source: Source,
     _tasks: Vec<Task<()>>,
 }
@@ -163,6 +165,7 @@ impl Workbench {
             cursor_shown: false,
             drag: None,
             reader: None,
+            menu_view: None,
             source,
             _tasks: vec![],
         }
@@ -202,11 +205,24 @@ impl Workbench {
     fn model_key(&mut self, key: &str, held: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(l) = self.live_mut() else { return };
         l.sync_guard();
-        if l.model.mode == Mode::Modal && (held || l.guard.blocks(l.now_ms())) {
+        let menu = l.model.view == View::Menu;
+        // The guard protects the card on screen; the menu has none. A held decision key in the
+        // inbox would answer one request after another: dropped.
+        let blocked = if menu {
+            held && matches!(key, "y" | "a" | "n" | "N")
+        } else {
+            l.model.mode == Mode::Modal && (held || l.guard.blocks(l.now_ms()))
+        };
+        if blocked {
             return;
         }
         let calls = l.model.key(key);
         l.send_all(calls);
+        if !menu && l.model.view == View::Menu {
+            // The menu opened: refresh projects and every project's nodes (PLAN §6).
+            let refresh = l.model.menu_refresh();
+            l.send_all(refresh);
+        }
         l.sync_guard();
         self.after_model(window, cx);
     }
@@ -823,18 +839,32 @@ impl Workbench {
 
     // ---------------------------------------------------------------- overlays
 
-    /// The menu (PLAN §5 `tab`), drawn over the canvas, which stays as it was.
-    /// Hook for agent M: replace the placeholder with the live `MenuView`, e.g.
-    /// `views::menu::MenuView::live(&model, window, cx)` kept in a field like `reader`.
-    fn menu(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> AnyElement {
-        centred(
-            ui::palette_panel(460.)
-                .pb(u(12.))
-                .child(ui::sheet_label("Menu"))
-                .child(ui::help_row("tab", "back"))
-                .child(ui::help_row("c r", "canvas / reader")),
-            140.,
-        )
+    /// The menu (PLAN §5 `tab`), drawn over the canvas, which stays as it was. The scene is
+    /// rebuilt from the model on every frame the workbench renders (keys, events, the ticker's
+    /// countdown); `set_scene` only notifies when it changed.
+    fn menu(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let Some(l) = self.live_ref() else {
+            return div().into_any_element();
+        };
+        let scene = crate::menu_live::scene(&l.model.menu_live(unix_ms()), &l.model.menu);
+        let view = match &self.menu_view {
+            Some(v) => {
+                v.update(cx, |m, cx| m.set_scene(scene, cx));
+                v.clone()
+            }
+            None => {
+                let v = cx.new(|_| super::menu::MenuView::live(scene));
+                self.menu_view = Some(v.clone());
+                v
+            }
+        };
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .child(view)
+            .into_any_element()
     }
 
     /// ctrl-n: one field over the dimmed canvas (misc-5's palette input).
@@ -952,7 +982,8 @@ impl Render for Workbench {
 
         let root = div()
             .id("workbench")
-            .key_context(CONTEXT)
+            // In the menu no canvas binding fires: every key reaches `on_key` and the model.
+            .key_context(if menu.is_some() { "Menu" } else { CONTEXT })
             .track_focus(&self.focus)
             .size_full()
             .relative()

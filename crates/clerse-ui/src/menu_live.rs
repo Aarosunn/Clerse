@@ -1733,11 +1733,15 @@ fn timeout_of(live: &Live) -> u64 {
 /// misc-7 with the two live settings. Everything else on the page stays the mockup's sample
 /// data (PLAN §2), and the subtitle says so.
 fn settings(live: &Live, st: &MenuState) -> Settings {
-    let mut sheet = match menu_fixtures::load("misc-7").and_then(|m| m.overlay) {
+    let base = match menu_fixtures::load("misc-7").and_then(|m| m.overlay) {
         Some(Overlay::Settings(sheet)) => *sheet,
-        // ponytail: misc-7 is static data with its own test; this arm is unreachable.
-        _ => unreachable!("misc-7 is the settings fixture"),
+        _ => bare_settings(),
     };
+    live_sheet(base, live, st)
+}
+
+/// `base` with the live timeout and model rows.
+fn live_sheet(mut sheet: Settings, live: &Live, st: &MenuState) -> Settings {
     let value = timeout_of(live);
     sheet.subtitle = s(
         "Approval timeout and model are saved in the daemon. The rest of this page is sample data.",
@@ -1775,6 +1779,48 @@ fn settings(live: &Live, st: &MenuState) -> Settings {
         hint("esc", "close"),
     ];
     sheet
+}
+
+/// The sheet without misc-7's sample rows: a Permissions page the two live rows fill in. The
+/// view skips the empty dropdown, lists and toggles.
+fn bare_settings() -> Settings {
+    let empty = |label: &str| PairList {
+        label: String::new(),
+        rows: vec![],
+        add: s(label),
+    };
+    Settings {
+        search_placeholder: s("Search settings"),
+        nav: vec![NavRow {
+            glyph: Glyph::Alert,
+            label: s("Permissions"),
+            count: None,
+            alert: false,
+            current: true,
+        }],
+        title: s("Permissions"),
+        subtitle: String::new(),
+        timeout: SliderSetting {
+            label: String::new(),
+            description: String::new(),
+            min: 1,
+            max: 600,
+            value: 60,
+            unit: s("s"),
+            focused: false,
+        },
+        when_passes: DropdownSetting {
+            label: String::new(),
+            description: String::new(),
+            value: String::new(),
+        },
+        model: None,
+        tool_timeouts: empty(""),
+        always_allow: empty(""),
+        toggles: vec![],
+        saved_to: String::new(),
+        hints: vec![],
+    }
 }
 
 // ---- keys -----------------------------------------------------------------------------------
