@@ -1,0 +1,392 @@
+//! Markdown blocks drawn in the message style. The data types are plain (no gpui): the parser in
+//! `clerse-ui` produces them, the gallery builds samples by hand, and [`markdown`] draws them.
+//!
+//! Limits (gpui 0.2.2): a `TextRun` cannot change the font size, so headings are their own blocks;
+//! Geist has no italic face bundled and gpui does not synthesize a slant, so italic text is drawn
+//! upright in `TEXT_SECONDARY`; links are underlined but not clickable.
+
+use super::*;
+use crate::icons::{Icon, icon};
+use gpui::{
+    AnyElement, App, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce,
+    SharedString, StatefulInteractiveElement, Styled, Window, div,
+};
+
+/// A run of text with one style. `link` is the destination, if the run is inside a link.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Inline {
+    pub text: String,
+    pub bold: bool,
+    pub italic: bool,
+    pub strike: bool,
+    pub code: bool,
+    pub link: Option<String>,
+}
+
+impl Inline {
+    pub fn plain(t: impl Into<String>) -> Self {
+        Inline {
+            text: t.into(),
+            ..Default::default()
+        }
+    }
+    pub fn bold(mut self) -> Self {
+        self.bold = true;
+        self
+    }
+    pub fn italic(mut self) -> Self {
+        self.italic = true;
+        self
+    }
+    pub fn strike(mut self) -> Self {
+        self.strike = true;
+        self
+    }
+    pub fn code(mut self) -> Self {
+        self.code = true;
+        self
+    }
+    pub fn link(mut self, url: impl Into<String>) -> Self {
+        self.link = Some(url.into());
+        self
+    }
+    /// Same style, so two neighbours can be one run.
+    pub fn same_style(&self, o: &Inline) -> bool {
+        (self.bold, self.italic, self.strike, self.code, &self.link)
+            == (o.bold, o.italic, o.strike, o.code, &o.link)
+    }
+}
+
+/// One list item: `task` is `Some(checked)` for `- [ ]` / `- [x]`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ListItem {
+    pub task: Option<bool>,
+    pub blocks: Vec<Block>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Block {
+    Paragraph(Vec<Inline>),
+    Heading {
+        level: u8,
+        inlines: Vec<Inline>,
+    },
+    List {
+        ordered: bool,
+        start: u64,
+        items: Vec<ListItem>,
+    },
+    CodeBlock {
+        lang: Option<String>,
+        text: String,
+    },
+    Quote(Vec<Block>),
+    Rule,
+    Table {
+        header: Vec<Vec<Inline>>,
+        rows: Vec<Vec<Vec<Inline>>>,
+    },
+}
+
+/// Heading sizes relative to the body size (h4 and deeper are bold body text).
+pub const MD_H1: f32 = 1.45;
+pub const MD_H2: f32 = 1.22;
+pub const MD_H3: f32 = 1.08;
+/// Gap between blocks, in body sizes (a bit under half a line).
+pub const MD_BLOCK_GAP: f32 = 0.6;
+/// Extra space above a heading that is not the first block.
+pub const MD_HEADING_TOP: f32 = 0.5;
+/// Gap between list items.
+pub const MD_ITEM_GAP: f32 = 0.2;
+/// Code text size relative to the body size.
+pub const MD_CODE: f32 = 0.9;
+
+#[derive(Clone, Copy)]
+struct Ctx {
+    size: f32,
+    color: u32,
+    line: f32,
+}
+
+/// Markdown blocks at a base text size. `.color()` / `.line()` as on [`Prose`]; `.caret(true)`
+/// puts the writing caret after the last text (the reply is still streaming); `.id()` must differ
+/// between two messages that are siblings (code blocks keep their scroll position under it).
+#[derive(IntoElement)]
+pub struct Markdown {
+    blocks: Vec<Block>,
+    cx: Ctx,
+    caret: bool,
+    id: ElementId,
+}
+
+pub fn markdown(blocks: &[Block], size: f32) -> Markdown {
+    Markdown {
+        blocks: blocks.to_vec(),
+        cx: Ctx {
+            size,
+            color: TEXT_PROSE,
+            line: PROSE_LINE,
+        },
+        caret: false,
+        id: "md".into(),
+    }
+}
+
+impl Markdown {
+    pub fn color(mut self, c: u32) -> Self {
+        self.cx.color = c;
+        self
+    }
+    pub fn line(mut self, l: f32) -> Self {
+        self.cx.line = l;
+        self
+    }
+    pub fn caret(mut self, on: bool) -> Self {
+        self.caret = on;
+        self
+    }
+    pub fn id(mut self, id: impl Into<ElementId>) -> Self {
+        self.id = id.into();
+        self
+    }
+}
+
+impl RenderOnce for Markdown {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        // Like `Prose`, the text stops short of the column's right edge.
+        div().id(self.id.clone()).w_full().pr(u(3.)).child(blocks(
+            &self.blocks,
+            self.cx,
+            self.caret,
+            &self.id.to_string(),
+        ))
+    }
+}
+
+/// A column of blocks. `caret` goes to the last block.
+fn blocks(bs: &[Block], cx: Ctx, caret: bool, path: &str) -> Div {
+    blocks_gap(bs, cx, caret, path, MD_BLOCK_GAP)
+}
+
+fn blocks_gap(bs: &[Block], cx: Ctx, caret: bool, path: &str, gap: f32) -> Div {
+    let last = bs.len().saturating_sub(1);
+    div()
+        .w_full()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap(u(cx.size * gap))
+        .children(bs.iter().enumerate().map(|(i, b)| {
+            let first = i == 0;
+            block(b, cx, caret && i == last, first, &format!("{path}.{i}"))
+        }))
+}
+
+fn prose_of(inlines: &[Inline], cx: Ctx, size: f32) -> Prose {
+    prose(size)
+        .color(cx.color)
+        .line(cx.line)
+        .flush()
+        .inlines(inlines)
+}
+
+fn block(b: &Block, cx: Ctx, caret: bool, first: bool, path: &str) -> AnyElement {
+    match b {
+        Block::Paragraph(inl) => prose_of(inl, cx, cx.size).caret(caret).into_any_element(),
+        Block::Heading { level, inlines } => {
+            let k = match level {
+                1 => MD_H1,
+                2 => MD_H2,
+                3 => MD_H3,
+                _ => 1.,
+            };
+            let top = if first { 0. } else { cx.size * MD_HEADING_TOP };
+            div()
+                .mt(u(top))
+                .child(
+                    prose_of(inlines, Ctx { color: TEXT, ..cx }, cx.size * k)
+                        .weight(WEIGHT_SEMIBOLD)
+                        .caret(caret),
+                )
+                .into_any_element()
+        }
+        Block::List {
+            ordered,
+            start,
+            items,
+        } => list(*ordered, *start, items, cx, caret, path).into_any_element(),
+        Block::CodeBlock { lang, text } => code_block(lang.as_deref(), text, cx, path),
+        Block::Quote(inner) => div()
+            .pl(u(cx.size * 0.9))
+            .border_l(u(2.))
+            .border_color(color(TEXT_FAINT))
+            .child(blocks(
+                inner,
+                Ctx {
+                    color: TEXT_SECONDARY,
+                    ..cx
+                },
+                caret,
+                path,
+            ))
+            .into_any_element(),
+        Block::Rule => div()
+            .w_full()
+            .my(u(cx.size * 0.3))
+            .h(gpui::px(1.))
+            .bg(color(WINDOW_HAIRLINE))
+            .into_any_element(),
+        Block::Table { header, rows } => table(header, rows, cx),
+    }
+}
+
+fn list(ordered: bool, start: u64, items: &[ListItem], cx: Ctx, caret: bool, path: &str) -> Div {
+    let lh = cx.size * cx.line;
+    let last = items.len().saturating_sub(1);
+    let end = start.saturating_add(items.len() as u64);
+    // Numbers are right-aligned in a box as wide as the widest one.
+    let digits = end.to_string().len() as f32;
+    let marker_w = if ordered {
+        cx.size * (0.62 * digits + 0.5)
+    } else {
+        cx.size * 0.9
+    };
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(u(cx.size * MD_ITEM_GAP))
+        .children(items.iter().enumerate().map(|(i, it)| {
+            let mark = div()
+                .flex_none()
+                .w(u(marker_w))
+                .h(u(lh))
+                .flex()
+                .items_center()
+                .justify_end();
+            let mark = match (it.task, ordered) {
+                (Some(done), _) => mark.child(task_box(done, cx.size)),
+                (None, true) => mark
+                    .text_size(u(cx.size))
+                    .text_color(color(TEXT_SECONDARY))
+                    .child(SharedString::from(format!(
+                        "{}.",
+                        start.saturating_add(i as u64)
+                    ))),
+                (None, false) => mark.justify_center().child(
+                    div()
+                        .size(u(cx.size * 0.3))
+                        .rounded_full()
+                        .bg(color(TEXT_HINT)),
+                ),
+            };
+            div()
+                .w_full()
+                .flex()
+                .gap(u(cx.size * 0.45))
+                .child(mark)
+                .child(div().flex_1().min_w_0().child(blocks(
+                    &it.blocks,
+                    cx,
+                    caret && i == last,
+                    &format!("{path}.{i}"),
+                )))
+        }))
+}
+
+/// Task-list box, a little smaller than a line: filled with a check when done, else an outline.
+fn task_box(done: bool, size: f32) -> Div {
+    let b = div()
+        .size(u(size * 0.95))
+        .flex_none()
+        .rounded(u(size * 0.28))
+        .flex()
+        .items_center()
+        .justify_center();
+    if done {
+        b.bg(color(CHECKBOX_FILL))
+            .child(icon(Icon::Check, u(size * 0.72), color(MENU_CARD)))
+    } else {
+        b.border_1().border_color(color(CHECKBOX_BORDER))
+    }
+}
+
+/// Fenced code: raised, rounded, language label on top, long lines scroll inside the block.
+fn code_block(lang: Option<&str>, text: &str, cx: Ctx, path: &str) -> AnyElement {
+    let pad = cx.size * 0.85;
+    let label = lang.filter(|l| !l.is_empty()).map(|l| {
+        mono(TYPE_MONO_TINY, TEXT_HINT)
+            .px(u(pad))
+            .pt(u(cx.size * 0.6))
+            .child(SharedString::from(l.to_string()))
+    });
+    let body = mono(cx.size * MD_CODE, TEXT_PROSE)
+        .line_height(gpui::relative(1.55))
+        .flex_none()
+        .px(u(pad))
+        .py(u(cx.size * 0.7))
+        .child(SharedString::from(text.trim_end_matches('\n').to_string()));
+    div()
+        .w_full()
+        .min_w_0()
+        .overflow_hidden()
+        .rounded(u(8.))
+        .bg(color(WINDOW_RAISED))
+        .flex()
+        .flex_col()
+        .children(label)
+        .child(
+            div()
+                .id(SharedString::from(format!("code{path}")))
+                .w_full()
+                .overflow_x_scroll()
+                .child(body),
+        )
+        .into_any_element()
+}
+
+fn table(header: &[Vec<Inline>], rows: &[Vec<Vec<Inline>>], cx: Ctx) -> AnyElement {
+    let n = header
+        .len()
+        .max(rows.iter().map(Vec::len).max().unwrap_or(0));
+    let size = cx.size * 0.93;
+    let row = |cells: &[Vec<Inline>], head: bool, last: bool| {
+        let r = div().w_full().flex().children((0..n).map(|c| {
+            let inl = cells.get(c).map(Vec::as_slice).unwrap_or(&[]);
+            let p = prose_of(inl, cx, size).truncate();
+            div()
+                .flex_1()
+                .min_w_0()
+                .overflow_hidden()
+                .text_ellipsis()
+                .px(u(size * 0.75))
+                .py(u(size * 0.45))
+                .child(if head {
+                    p.weight(WEIGHT_SEMIBOLD).color(TEXT)
+                } else {
+                    p
+                })
+        }));
+        let r = if last {
+            r
+        } else {
+            r.border_b_1().border_color(color(WINDOW_HAIRLINE))
+        };
+        if head { r.bg(color(WINDOW_RAISED)) } else { r }
+    };
+    let count = rows.len();
+    div()
+        .w_full()
+        .min_w_0()
+        .overflow_hidden()
+        .rounded(u(8.))
+        .border_1()
+        .border_color(color(WINDOW_HAIRLINE))
+        .child(row(header, true, count == 0))
+        .children(
+            rows.iter()
+                .enumerate()
+                .map(|(i, r)| row(r, false, i + 1 == count)),
+        )
+        .into_any_element()
+}

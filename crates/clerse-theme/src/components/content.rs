@@ -3,8 +3,8 @@
 use super::*;
 use crate::icons::{Icon, icon};
 use gpui::{
-    App, IntoElement, ParentElement, RenderOnce, SharedString, Styled, StyledText, TextRun, Window,
-    div,
+    App, FontWeight, IntoElement, ParentElement, RenderOnce, SharedString, Styled, StyledText,
+    TextRun, Window, div,
 };
 
 /// Assistant message: one flowing paragraph with inline code, built on `StyledText` runs so words
@@ -18,7 +18,33 @@ pub struct Prose {
     chip: bool,
     caret: bool,
     line: f32,
-    parts: Vec<(SharedString, bool)>,
+    weight: FontWeight,
+    pad_right: bool,
+    truncate: bool,
+    parts: Vec<Part>,
+}
+
+/// One styled run of a [`Prose`].
+struct Part {
+    text: SharedString,
+    code: bool,
+    bold: bool,
+    italic: bool,
+    strike: bool,
+    link: bool,
+}
+
+impl Part {
+    fn new(text: SharedString, code: bool) -> Self {
+        Part {
+            text,
+            code,
+            bold: false,
+            italic: false,
+            strike: false,
+            link: false,
+        }
+    }
 }
 
 pub fn prose(size: f32) -> Prose {
@@ -28,6 +54,9 @@ pub fn prose(size: f32) -> Prose {
         chip: true,
         caret: false,
         line: PROSE_LINE,
+        weight: WEIGHT_REGULAR,
+        pad_right: true,
+        truncate: false,
         parts: vec![],
     }
 }
@@ -55,12 +84,41 @@ impl Prose {
     }
     /// Plain text (include your own spaces).
     pub fn text(mut self, t: impl Into<SharedString>) -> Self {
-        self.parts.push((t.into(), false));
+        self.parts.push(Part::new(t.into(), false));
         self
     }
     /// Inline code.
     pub fn code(mut self, t: impl Into<SharedString>) -> Self {
-        self.parts.push((t.into(), true));
+        self.parts.push(Part::new(t.into(), true));
+        self
+    }
+    /// Markdown inline runs (bold, italic, strike, code, link); empty runs are skipped.
+    pub fn inlines(mut self, inlines: &[Inline]) -> Self {
+        for i in inlines.iter().filter(|i| !i.text.is_empty()) {
+            self.parts.push(Part {
+                text: i.text.clone().into(),
+                code: i.code,
+                bold: i.bold,
+                italic: i.italic,
+                strike: i.strike,
+                link: i.link.is_some(),
+            });
+        }
+        self
+    }
+    /// Weight of the plain text (headings; default regular).
+    pub fn weight(mut self, w: FontWeight) -> Self {
+        self.weight = w;
+        self
+    }
+    /// Drop the 3 px right inset (a parent that already has it, such as [`markdown`]).
+    pub fn flush(mut self) -> Self {
+        self.pad_right = false;
+        self
+    }
+    /// One line, cut with an ellipsis at the right edge (table cells).
+    pub fn truncate(mut self) -> Self {
+        self.truncate = true;
         self
     }
 }
@@ -69,22 +127,44 @@ impl RenderOnce for Prose {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let mut whole = String::new();
         let mut runs = vec![];
-        for (t, is_code) in &self.parts {
+        for part in &self.parts {
             // Chip code is padded with thin no-break spaces so the background is not flush to the glyphs.
-            let t: SharedString = if *is_code && self.chip {
-                format!("\u{202f}{t}\u{202f}").into()
+            let t: SharedString = if part.code && self.chip {
+                format!("\u{202f}{}\u{202f}", part.text).into()
             } else {
-                t.clone()
+                part.text.clone()
             };
             whole.push_str(&t);
+            let mut font = gpui::font(if part.code { mono_font() } else { ui_font() });
+            font.weight = match (part.code, part.bold) {
+                (true, true) => WEIGHT_MEDIUM,
+                (true, false) => WEIGHT_REGULAR,
+                (false, true) => FontWeight(self.weight.0.max(WEIGHT_SEMIBOLD.0)),
+                (false, false) => self.weight,
+            };
+            // Geist has no italic face and gpui draws none: italic is upright and one step dimmer.
+            let c = if part.link {
+                ACCENT_TEXT
+            } else if part.italic && !part.code {
+                TEXT_SECONDARY
+            } else {
+                self.color
+            };
             runs.push(TextRun {
                 len: t.len(),
-                font: gpui::font(if *is_code { mono_font() } else { ui_font() }),
+                font,
                 // Plain code takes the paragraph's colour (canvas-3 summaries: #A9A7A2).
-                color: color(self.color),
-                background_color: (*is_code && self.chip).then(|| color(WINDOW_RAISED)),
-                underline: None,
-                strikethrough: None,
+                color: color(c),
+                background_color: (part.code && self.chip).then(|| color(WINDOW_RAISED)),
+                underline: part.link.then(|| gpui::UnderlineStyle {
+                    thickness: gpui::px(1.),
+                    color: Some(color(ACCENT_TEXT)),
+                    wavy: false,
+                }),
+                strikethrough: part.strike.then(|| gpui::StrikethroughStyle {
+                    thickness: gpui::px(1.),
+                    color: Some(color(c)),
+                }),
             });
         }
         let end = whole.len();
@@ -112,16 +192,20 @@ impl RenderOnce for Prose {
             .absolute()
             .size_full()
         });
-        div()
+        let d = div()
             .relative()
             .w_full()
             // Message text stops short of the column's right edge (canvas-1 wraps "answered").
-            .pr(u(3.))
+            .pr(u(if self.pad_right { 3. } else { 0. }))
             .font_family(ui_font())
             .text_size(u(self.size))
-            .line_height(gpui::relative(self.line))
-            .child(styled)
-            .children(caret)
+            .line_height(gpui::relative(self.line));
+        let d = if self.truncate {
+            d.whitespace_nowrap().overflow_hidden().text_ellipsis()
+        } else {
+            d
+        };
+        d.child(styled).children(caret)
     }
 }
 

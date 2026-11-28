@@ -10,7 +10,7 @@ use gpui::{
     AnyElement, Context, Div, IntoElement, ParentElement, Render, SharedString, Styled, Window, div,
 };
 
-/// The gallery view: `page` 0 is the canvas family, 1 the menu family.
+/// The gallery view: `page` 0 is the canvas family, 1 the menu family, 2 the markdown samples.
 pub struct Gallery {
     pub page: usize,
 }
@@ -870,10 +870,165 @@ impl Render for Gallery {
             .size_full()
             .font_family(ui_font())
             .bg(color(CANVAS))
-            .child(if self.page == 0 {
-                canvas_page().into_any_element()
-            } else {
-                menu_page().into_any_element()
+            .child(match self.page {
+                0 => canvas_page().into_any_element(),
+                1 => menu_page().into_any_element(),
+                _ => markdown_page().into_any_element(),
             })
     }
+}
+
+/// Markdown page: a sample reply using every construct at message width (14 px) and Reader width
+/// (15.75 px), and a reply cut mid-`**bold` with the caret.
+fn markdown_page() -> impl IntoElement {
+    fn t(x: &str) -> Inline {
+        Inline::plain(x)
+    }
+    fn p(v: Vec<Inline>) -> Block {
+        Block::Paragraph(v)
+    }
+    fn item(v: Vec<Inline>) -> ListItem {
+        ListItem {
+            task: None,
+            blocks: vec![p(v)],
+        }
+    }
+    fn task(done: bool, x: &str) -> ListItem {
+        ListItem {
+            task: Some(done),
+            blocks: vec![p(vec![t(x)])],
+        }
+    }
+    let sample = vec![
+        Block::Heading {
+            level: 1,
+            inlines: vec![t("Permission timeouts")],
+        },
+        p(vec![
+            t("Each pending request now gets a "),
+            t("deadline").bold(),
+            t(". If you have not answered, the "),
+            t("daemon").italic(),
+            t(" writes "),
+            t("deny").code(),
+            t(" back and the turn carries on. See the "),
+            t("design notes").link("https://example.com"),
+            t(", or drop the "),
+            t("old poller").strike(),
+            t("."),
+        ]),
+        Block::Heading {
+            level: 2,
+            inlines: vec![t("What changed")],
+        },
+        Block::List {
+            ordered: false,
+            start: 1,
+            items: vec![
+                ListItem {
+                    task: None,
+                    blocks: vec![
+                        p(vec![t("The "), t("permission.respond").code(), t(" call")]),
+                        Block::List {
+                            ordered: false,
+                            start: 1,
+                            items: vec![
+                                item(vec![t("takes an optional "), t("reason").code()]),
+                                item(vec![t("is idempotent")]),
+                            ],
+                        },
+                    ],
+                },
+                item(vec![t("Requests expire after "), t("60 s").bold()]),
+            ],
+        },
+        Block::Heading {
+            level: 3,
+            inlines: vec![t("Next steps")],
+        },
+        Block::List {
+            ordered: true,
+            start: 1,
+            items: vec![
+                item(vec![t("Read the config")]),
+                item(vec![t("Start the countdown")]),
+                item(vec![t("Write the deny")]),
+            ],
+        },
+        Block::List {
+            ordered: false,
+            start: 1,
+            items: vec![task(true, "Daemon side"), task(false, "Reader view")],
+        },
+        Block::CodeBlock {
+            lang: Some("rust".into()),
+            text: "fn decide(req: &Request, now: u64) -> Decision {\n    if now > req.deadline { return Decision::Deny; } // a long line scrolls inside the block and never widens the message\n    Decision::Wait\n}\n".into(),
+        },
+        Block::Quote(vec![
+            p(vec![t("A request nobody answers is a "), t("denied").bold(), t(" request.")]),
+            Block::List {
+                ordered: false,
+                start: 1,
+                items: vec![item(vec![t("never an allow")])],
+            },
+        ]),
+        Block::Rule,
+        Block::Table {
+            header: vec![vec![t("Setting")], vec![t("Default")], vec![t("Notes")]],
+            rows: vec![
+                vec![
+                    vec![t("timeout").code()],
+                    vec![t("60 s")],
+                    vec![t("per request, in the settings sheet")],
+                ],
+                vec![vec![t("on expiry").code()], vec![t("deny")], vec![t("or allow once")]],
+            ],
+        },
+        Block::Heading {
+            level: 4,
+            inlines: vec![t("Fourth level reads as bold body text")],
+        },
+    ];
+    let streaming = vec![p(vec![
+        t("Each pending request now gets a "),
+        t("dead").bold(),
+    ])];
+    let panel = |x: f32, w: f32, label: &str, body: Div| {
+        at((x, 36., w, 928.)).child(caption(label)).child(
+            div()
+                .mt(u(8.))
+                .w_full()
+                .px(u(20.))
+                .py(u(18.))
+                .rounded(u(14.))
+                .bg(color(WINDOW))
+                .border_1()
+                .border_color(color(WINDOW_HAIRLINE))
+                .child(body),
+        )
+    };
+    div()
+        .size_full()
+        .child(panel(
+            36.,
+            510.,
+            "message width 470 px, 14 px text",
+            div().child(markdown(&sample, TYPE_BODY).id("m-msg")),
+        ))
+        .child(panel(
+            566.,
+            680.,
+            "Reader width 640 px, 15.75 px text",
+            div().child(
+                markdown(&sample, TYPE_READER_BODY)
+                    .line(1.65)
+                    .id("m-reader"),
+            ),
+        ))
+        .child(panel(
+            1266.,
+            300.,
+            "streaming: cut mid-**bold",
+            div().child(markdown(&streaming, TYPE_BODY).caret(true).id("m-stream")),
+        ))
 }

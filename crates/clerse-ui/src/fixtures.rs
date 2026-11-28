@@ -23,7 +23,7 @@ pub const MENU: [&str; 7] = [
     "menu-1", "menu-2", "menu-3", "menu-4", "misc-5", "misc-6", "misc-7",
 ];
 
-const GALLERY: [&str; 2] = ["gallery", "gallery-menu"];
+const GALLERY: [&str; 3] = ["gallery", "gallery-menu", "gallery-md"];
 
 /// Theme gallery fixtures (drawn by `clerse_theme::gallery`, not a [`Scene`]): their page number.
 pub fn gallery_page(name: &str) -> Option<usize> {
