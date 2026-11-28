@@ -443,6 +443,105 @@ pub fn geometry(wide: bool) -> Geometry {
     }
 }
 
+/// The Reader in a real window: which columns show and where. [`geometry`] is its value at
+/// 1600 x 1000 (the scene's coordinates); this is what the view draws.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ReaderFit {
+    /// None: hidden (too narrow); the thread's meta row names it with its count.
+    pub left: Option<Rect>,
+    pub right: Option<Rect>,
+    pub thread_x: f32,
+    pub thread_w: f32,
+    /// Thread body height (from [`THREAD_TOP`] to 18 above the canvas bottom).
+    pub thread_h: f32,
+}
+
+/// Top of the thread body and of the side columns; the columns stop 24 above the canvas bottom.
+pub const THREAD_TOP: f32 = 132.0;
+const COLUMN_BOTTOM: f32 = 24.0;
+/// The thread body stops 18 above the canvas bottom (reading-1: 964 of 982).
+const THREAD_BOTTOM: f32 = 18.0;
+/// Between the columns, and the canvas margins left and right of them (reading-1: 446 − 416,
+/// 96 − 72, 1582 − 1560).
+const COLUMN_GAP: f32 = 30.0;
+const MARGIN_L: f32 = 24.0;
+const MARGIN_R: f32 = 22.0;
+/// Narrowest left column, thread and right column; side columns grow to 1.4x their width.
+const LEFT_MIN: f32 = 220.0;
+const THREAD_MIN: f32 = 440.0;
+const RIGHT_MIN: f32 = 300.0;
+const SIDE_GROWTH: f32 = 1.4;
+
+/// The Reader in canvas `c` (window px, `views::fit::canvas_rect`). The thread keeps its mockup width as its maximum reading
+/// width. Wider windows: the side columns grow (to 1.4x), then the margins take the rest, so
+/// the three stay centred together. Narrower: the side columns shrink to their minimums first,
+/// then the thread to its minimum; then the left column hides (below ~1156 px), then the right
+/// one (below ~906 px) and the thread stands alone, centred, at most its reading width.
+pub fn fit(wide: bool, c: Rect) -> ReaderFit {
+    let d = geometry(wide);
+    let room = c.w - MARGIN_L - MARGIN_R;
+    let all = LEFT_MIN + THREAD_MIN + RIGHT_MIN + 2.0 * COLUMN_GAP;
+    let (show_l, show_r) = if room >= all {
+        (true, true)
+    } else {
+        (false, room >= THREAD_MIN + RIGHT_MIN + COLUMN_GAP)
+    };
+    let (mut l, mut t, mut r) = (d.left.w, d.thread_w, d.right.w);
+    if !show_l {
+        l = 0.0;
+    }
+    if !show_r {
+        r = 0.0;
+    }
+    let gaps = COLUMN_GAP * (usize::from(show_l) + usize::from(show_r)) as f32;
+    let mut extra = room - (l + t + r + gaps);
+    if extra >= 0.0 {
+        // Grow the side columns in proportion to their widths, up to 1.4x.
+        let grow = (l + r) * (SIDE_GROWTH - 1.0);
+        let k = if grow > 0.0 {
+            (extra / grow).min(1.0)
+        } else {
+            0.0
+        };
+        let (dl, dr) = (l * (SIDE_GROWTH - 1.0) * k, r * (SIDE_GROWTH - 1.0) * k);
+        l += dl;
+        r += dr;
+        extra -= dl + dr;
+    } else {
+        // Shrink the side columns in proportion to their slack, then the thread.
+        let short = -extra;
+        let (sl, sr) = (
+            if show_l { l - LEFT_MIN } else { 0.0 },
+            if show_r { r - RIGHT_MIN } else { 0.0 },
+        );
+        let k = if sl + sr > 0.0 {
+            (short / (sl + sr)).min(1.0)
+        } else {
+            0.0
+        };
+        l -= sl * k;
+        r -= sr * k;
+        let rest = short - (sl + sr) * k;
+        t = (t - rest).max(THREAD_MIN.min(room));
+        extra = (room - (l + t + r + gaps)).max(0.0);
+    }
+    let x0 = c.x + MARGIN_L + extra / 2.0;
+    let col = |x, w| Rect {
+        x,
+        y: THREAD_TOP,
+        w,
+        h: c.y + c.h - COLUMN_BOTTOM - THREAD_TOP,
+    };
+    let thread_x = if show_l { x0 + l + COLUMN_GAP } else { x0 };
+    ReaderFit {
+        left: show_l.then(|| col(x0, l)),
+        right: show_r.then(|| col(thread_x + t + COLUMN_GAP, r)),
+        thread_x,
+        thread_w: t,
+        thread_h: c.y + c.h - THREAD_BOTTOM - THREAD_TOP,
+    }
+}
+
 /// Side items are inset 14 px on the left and 24 on the right (room for the thumb) of the column.
 pub fn item_x_w(col: Rect) -> (f32, f32) {
     (col.x + 14.0, col.w - 38.0)
@@ -993,6 +1092,49 @@ mod tests {
             place(&[(None, 10.0), (Some(5.0), 10.0), (None, 4.0)], 16.0, 8.0),
             [16.0, 34.0, 52.0]
         );
+    }
+
+    use crate::views::fit::canvas_rect as canvas;
+
+    #[test]
+    fn fit_is_the_mockup_at_design_and_flexes_around_it() {
+        for wide in [false, true] {
+            let g = geometry(wide);
+            let f = fit(wide, canvas(1600.0, 1000.0));
+            assert_eq!(f.left, Some(g.left), "wide {wide}");
+            assert_eq!(f.right, Some(g.right));
+            assert_eq!(
+                (f.thread_x, f.thread_w, f.thread_h),
+                (g.thread_x, g.thread_w, 832.0)
+            );
+        }
+        // Large: the thread keeps its reading width, sides grow, the group stays centred.
+        let f = fit(false, canvas(2240.0, 1300.0));
+        let (l, r) = (f.left.unwrap(), f.right.unwrap());
+        assert_eq!(f.thread_w, 620.0);
+        assert!(l.w > 320.0 && l.w <= 320.0 * 1.4 + 0.01);
+        assert!(r.w > 464.0 && r.w <= 464.0 * 1.4 + 0.01);
+        let c = canvas(2240.0, 1300.0);
+        let (ml, mr) = (l.x - c.x, c.x + c.w - (r.x + r.w));
+        assert!((ml - mr - 2.0).abs() < 0.01, "{ml} {mr}");
+        assert_eq!(l.h, c.y + c.h - 24.0 - 132.0);
+        // 1280: all three, the sides at or above their minimums, nothing overlaps.
+        let f = fit(false, canvas(1280.0, 800.0));
+        let (l, r) = (f.left.unwrap(), f.right.unwrap());
+        assert!(l.w >= 220.0 && r.w >= 300.0 && f.thread_w >= 440.0);
+        assert!(l.x + l.w < f.thread_x && f.thread_x + f.thread_w < r.x);
+        assert!(r.x + r.w <= 1280.0 - 18.0);
+        // 1000: the left column hides first.
+        let f = fit(false, canvas(1000.0, 640.0));
+        assert!(f.left.is_none() && f.right.is_some());
+        assert!(f.thread_w >= 440.0);
+        assert!(f.right.unwrap().x + f.right.unwrap().w <= 1000.0 - 18.0);
+        // Narrow: the thread alone, centred, at most its reading width.
+        let f = fit(true, canvas(800.0, 520.0));
+        assert!(f.left.is_none() && f.right.is_none());
+        let c = canvas(800.0, 520.0);
+        assert!(f.thread_w <= 580.0 && f.thread_x >= c.x);
+        assert!((f.thread_x - c.x - (c.x + c.w - f.thread_x - f.thread_w) - 2.0).abs() < 0.01);
     }
 
     #[test]

@@ -1,10 +1,11 @@
 //! The frame around every menu screen: top bar, sidebar, status line.
 use crate::menu::*;
+use crate::views::fit;
 use crate::views::window::dot_state;
 use clerse_theme::components::*;
 use clerse_theme::tokens::*;
 use clerse_theme::{Icon, icon};
-use gpui::{Div, ParentElement, Styled, div, svg};
+use gpui::{Div, InteractiveElement, ParentElement, StatefulInteractiveElement, Styled, div, svg};
 
 /// Menu glyph to theme icon. `Info`, `Filter` and `Terminal`-like extras without a theme icon
 /// borrow the nearest one.
@@ -42,7 +43,8 @@ pub fn icon_of(g: Glyph) -> Icon {
     }
 }
 
-pub fn top_bar(t: &TopBar) -> Div {
+/// `icons`: the sidebar below shows icons only, so the brand block narrows to the mark.
+pub fn top_bar(t: &TopBar, icons: bool) -> Div {
     let seg = segmented(
         vec![
             SegItem::Icon(Icon::List),
@@ -64,7 +66,11 @@ pub fn top_bar(t: &TopBar) -> Div {
         .items_center()
         .child(
             div()
-                .w(u(254.))
+                .w(u(if icons {
+                    fit::SIDEBAR_ICONS_W + 14.
+                } else {
+                    254.
+                }))
                 .flex_none()
                 .pl(u(26.))
                 .flex()
@@ -80,30 +86,43 @@ pub fn top_bar(t: &TopBar) -> Div {
                             .text_color(color(TEXT_SECONDARY)),
                     ),
                 )
-                .child(text_w(16.4, TEXT_SECONDARY, WEIGHT_SEMIBOLD).child("clerse")),
+                .children(
+                    (!icons).then(|| text_w(16.4, TEXT_SECONDARY, WEIGHT_SEMIBOLD).child("clerse")),
+                ),
         )
         .child(top_search(&t.search_placeholder, Some(&t.search_key), 640.))
-        .child(div().flex_1())
+        .child(div().flex_1().min_w(u(12.)))
         // Live data has no session count (SPEC §7.7): 0 hides the chip.
         .children((t.live > 0).then(|| {
-            chip(format!("{} live", t.live))
-                .dot(DotState::Running)
-                .tall()
+            div().flex_none().child(
+                chip(format!("{} live", t.live))
+                    .dot(DotState::Running)
+                    .tall(),
+            )
         }))
-        .child(div().w(u(15.)))
-        .child(seg)
-        .child(div().w(u(43.)).flex().justify_end().pr(u(2.)).child(icon(
-            Icon::Sun,
-            u(16.),
-            color(TEXT_HINT),
-        )))
-        .child(div().w(u(25.)))
+        .child(div().w(u(15.)).flex_none())
+        .child(div().flex_none().child(seg))
+        .child(
+            div()
+                .w(u(43.))
+                .flex_none()
+                .flex()
+                .justify_end()
+                .pr(u(2.))
+                .child(icon(Icon::Sun, u(16.), color(TEXT_HINT))),
+        )
+        .child(div().w(u(25.)).flex_none())
 }
 
-pub fn sidebar(s: &Sidebar) -> Div {
+/// `icons`: a narrow window; rows show their icon only (the counts go, an alert keeps a dot).
+/// The rows scroll when the window is shorter than the list; the daemon footer stays.
+pub fn sidebar(s: &Sidebar, icons: bool) -> Div {
+    if icons {
+        return icon_sidebar(s);
+    }
     let row = |r: &NavRow| menu_side_row(icon_of(r.glyph), &r.label, r.count, r.alert, r.current);
     div()
-        .w(u(240.))
+        .w(u(fit::SIDEBAR_W))
         .h_full()
         .flex_none()
         .flex()
@@ -128,18 +147,102 @@ pub fn sidebar(s: &Sidebar) -> Div {
                     .child(s.new_label.clone()),
             ),
         )
-        .children(s.nav.iter().map(row))
-        .child(div().h(u(12.)))
-        .child(menu_sidebar_header(&s.collections_header, true))
-        .children(s.collections.iter().map(row))
-        .child(div().flex_1())
+        .child(
+            div()
+                .id("menu-sidebar-rows")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .flex()
+                .flex_col()
+                .children(s.nav.iter().map(row))
+                .child(div().h(u(12.)).flex_none())
+                .child(menu_sidebar_header(&s.collections_header, true))
+                .children(s.collections.iter().map(row)),
+        )
         .child(daemon(s))
 }
 
-pub fn status(s: &StatusLine) -> Div {
+fn icon_sidebar(s: &Sidebar) -> Div {
+    let row = |r: &NavRow| menu_side_icon(icon_of(r.glyph), r.alert, r.current);
+    div()
+        .w(u(fit::SIDEBAR_ICONS_W))
+        .h_full()
+        .flex_none()
+        .flex()
+        .flex_col()
+        .items_center()
+        .px(u(12.))
+        .pt(u(6.))
+        .child(
+            div().pb(u(14.)).child(
+                div()
+                    .size(u(44.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(u(10.))
+                    .bg(color(RAISED_CARD))
+                    .border_1()
+                    .border_color(color(CONTROL_BORDER))
+                    .child(icon(Icon::Plus, u(16.), color(TEXT))),
+            ),
+        )
+        .child(
+            div()
+                .id("menu-sidebar-icons")
+                .w_full()
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .flex()
+                .flex_col()
+                .children(s.nav.iter().map(row))
+                .child(
+                    div()
+                        .my(u(12.))
+                        .mx(u(8.))
+                        .h(gpui::px(1.))
+                        .flex_none()
+                        .bg(color(ROW_DIVIDER)),
+                )
+                .children(s.collections.iter().map(row)),
+        )
+        .child(
+            div()
+                .w_full()
+                .py(u(14.))
+                .flex()
+                .justify_center()
+                .border_t_1()
+                .border_color(color(ROW_DIVIDER))
+                .child(icon(Icon::Server, u(13.), color(TEXT_HINT))),
+        )
+}
+
+/// `w`: the line's width (the main card's). Hints that would run into the left text drop from
+/// the right.
+pub fn status(s: &StatusLine, w: f32) -> Div {
+    let left = fit::est_text(&s.location, TYPE_META)
+        + fit::est_text(&s.position, TYPE_META)
+        + fit::est_text(&s.extra, TYPE_META)
+        + 44.;
+    let widths: Vec<f32> = s
+        .hints
+        .iter()
+        .map(|h| {
+            let keys: Vec<&str> = h.keys.split_whitespace().collect();
+            keys.iter().map(|k| fit::est_kbd(k)).sum::<f32>()
+                + 6. * keys.len().saturating_sub(1) as f32
+                + 7.
+                + fit::est_text(&h.label, TYPE_META)
+        })
+        .collect();
+    let n = fit::hints_that_fit(w, left, &widths);
     let hints: Vec<(&str, &str)> = s
         .hints
         .iter()
+        .take(n)
         .map(|h| (h.keys.as_str(), h.label.as_str()))
         .collect();
     menu_status_line(&s.location, &s.position, &s.extra, &hints)

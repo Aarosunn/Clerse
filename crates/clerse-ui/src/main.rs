@@ -77,9 +77,12 @@ fn main() {
         .with_assets(clerse_theme::Assets)
         .run(move |cx: &mut App| {
             clerse_theme::init(cx);
-            // Gallery pages and scene fixtures are laid out at the mockups' 1600 x 1000.
-            // Everything is laid out at the mockups' 1600 x 1000.
-            let (w, h) = (1600.0, 1000.0);
+            // Opens at the mockups' 1600 x 1000; every screen fits any size down to the minimum
+            // (`views::fit::{MIN_W, MIN_H}`).
+            let (w, h) = (
+                clerse_ui::views::fit::DESIGN_W,
+                clerse_ui::views::fit::DESIGN_H,
+            );
             let bounds = Bounds::centered(None, size(px(w), px(h)), cx);
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -88,7 +91,10 @@ fn main() {
                     ..Default::default()
                 }),
                 app_id: Some("clerse".into()),
-                window_min_size: Some(size(px(640.0), px(400.0))),
+                window_min_size: Some(size(
+                    px(clerse_ui::views::fit::MIN_W),
+                    px(clerse_ui::views::fit::MIN_H),
+                )),
                 ..Default::default()
             };
             let opened = match fixture {

@@ -30,7 +30,8 @@ fn plain(b: &Btn) -> ButtonKind {
     }
 }
 
-pub fn main(o: &Organize) -> AnyElement {
+/// `w`: the card's inner width.
+pub fn main(o: &Organize, w: f32) -> AnyElement {
     let s = &o.selection;
     let actions = s
         .actions
@@ -62,7 +63,7 @@ pub fn main(o: &Organize) -> AnyElement {
                         .to_string())),
                 ),
         )
-        .child(ws_table(&o.table, true))
+        .child(ws_table(&o.table, true, w))
         .into_any_element()
 }
 

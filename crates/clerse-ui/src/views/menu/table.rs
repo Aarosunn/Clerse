@@ -1,11 +1,13 @@
 //! The workspace table shared by Home and Organize.
 use crate::menu::{Cell, WsTable};
+use crate::views::fit::{ColFit, table_columns};
 use crate::views::window::dot_state;
 use clerse_theme::Icon;
 use clerse_theme::components::{self as ui, RowKind};
 use gpui::{AnyElement, IntoElement, ParentElement, Styled, div};
 
-/// Name column width; the others follow the mockup's x positions (menu-1).
+/// Name column width; the others follow the mockup's x positions (menu-1). None: the flexible
+/// last column.
 const WIDTHS: [Option<f32>; 6] = [
     Some(236.),
     Some(124.),
@@ -14,6 +16,14 @@ const WIDTHS: [Option<f32>; 6] = [
     Some(115.),
     None,
 ];
+/// Narrowest each column gets before columns start to hide.
+const MIN: [f32; 6] = [140., 90., 50., 90., 84., 96.];
+/// Hide order on a narrow table: threads, agent, collection, status, last active; the name stays.
+const DROP: [usize; 5] = [2, 3, 1, 5, 4];
+/// Row padding (14 + 14) and the folder icon (16); a checkbox adds 16 + 4 + a 12 gap.
+const LEAD: f32 = 44.;
+const CHECKBOX_LEAD: f32 = 32.;
+const GAP: f32 = 12.;
 
 fn cell(c: &Cell) -> ui::Cell {
     match c {
@@ -25,28 +35,48 @@ fn cell(c: &Cell) -> ui::Cell {
     }
 }
 
-pub fn ws_table(t: &WsTable, checkbox: bool) -> AnyElement {
+/// `w`: the table's width. Columns shrink, then hide, so cells never overlap (`fit::table_columns`).
+pub fn ws_table(t: &WsTable, checkbox: bool, w: f32) -> AnyElement {
+    let n = t.columns.len();
+    let design: Vec<Option<f32>> = (0..n)
+        .map(|i| {
+            let w = WIDTHS.get(i).copied().flatten();
+            // The checkbox column pushes the name 44 px right; later columns stay put.
+            if i == 0 && checkbox {
+                w.map(|w| w - 44.)
+            } else {
+                w
+            }
+        })
+        .collect();
+    let min: Vec<f32> = (0..n).map(|i| MIN.get(i).copied().unwrap_or(90.)).collect();
+    let drop: Vec<usize> = DROP.iter().copied().filter(|&i| i < n).collect();
+    let lead = LEAD + if checkbox { CHECKBOX_LEAD } else { 0. };
+    let fits = table_columns(w, &design, &min, &drop, lead, GAP);
+    let shown = |i: usize| fits.get(i) != Some(&ColFit::Hidden);
     let cols: Vec<ui::Column> = t
         .columns
         .iter()
         .enumerate()
+        .filter(|(i, _)| shown(*i))
         .map(|(i, c)| {
             let mut col = ui::column(c.name.clone());
-            col.width = WIDTHS.get(i).copied().flatten();
-            if i == 0 && checkbox {
-                // The checkbox column pushes the name 44 px right; later columns stay put.
-                col.width = col.width.map(|w| w - 44.);
-            }
+            col.width = match fits.get(i) {
+                Some(ColFit::Fixed(w)) => Some(*w),
+                _ => None,
+            };
             if i == 0 {
                 col = col.strong();
             }
             col
         })
         .collect();
+    // The sorted column's index among the shown ones (none when it hid).
+    let sorted = shown(t.sorted).then(|| (0..t.sorted).filter(|&i| shown(i)).count());
     let mut out = div()
         .flex()
         .flex_col()
-        .child(ui::ws_table_header(&cols, checkbox, Some(t.sorted)))
+        .child(ui::ws_table_header(&cols, checkbox, sorted))
         .child(div().h(gpui::px(3.)));
     for g in &t.groups {
         if let Some((label, n)) = &g.header {
@@ -62,6 +92,12 @@ pub fn ws_table(t: &WsTable, checkbox: bool) -> AnyElement {
             };
             let mut cells = vec![ui::cell_text(r.name.clone())];
             cells.extend(r.cells().iter().map(cell));
+            let cells: Vec<ui::Cell> = cells
+                .into_iter()
+                .enumerate()
+                .filter(|(i, _)| shown(*i))
+                .map(|(_, c)| c)
+                .collect();
             out = out.child(ui::ws_table_row(
                 kind,
                 checkbox.then_some(r.marked),

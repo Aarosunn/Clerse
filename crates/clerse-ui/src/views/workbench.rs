@@ -23,6 +23,7 @@ use gpui::{
 use super::camera::Target;
 use super::canvas::{Camera, LastOffsets, RouteCache, World, canvas, size_f};
 use super::chrome;
+use super::fit;
 use super::input::{Submitted, TextInput};
 use super::live::{self, Live, unix_ms};
 use super::reader::ReaderView;
@@ -66,6 +67,11 @@ pub struct Workbench {
     /// The marker shows after the first j/k, so a resting fixture matches its mockup.
     cursor_shown: bool,
     drag: Option<Point<Pixels>>,
+    /// The canvas rect of the last frame: a resize keeps the world point at its centre.
+    last_canvas: Option<Rect>,
+    /// The camera still shows the fitted composition (`fit::initial_camera`): nobody panned or
+    /// zoomed since, so a resize fits it again instead of only keeping the centre.
+    camera_auto: bool,
     /// Live Reader view (created the first time `r` is pressed); shares `input`.
     pub reader: Option<Entity<ReaderView>>,
     /// Live menu (created the first time `tab` is pressed); draws `menu_live::scene`.
@@ -164,6 +170,8 @@ impl Workbench {
             cursor: None,
             cursor_shown: false,
             drag: None,
+            last_canvas: None,
+            camera_auto: false,
             reader: None,
             menu_view: None,
             source,
@@ -439,9 +447,11 @@ impl Workbench {
             l.follow
                 .step(t, (cam.pan.x, cam.pan.y), cam.zoom, c, minimap, focus)
         {
-            // Zoom 1 only on a fresh project, before any window was measured at another zoom.
+            // Zoom changes only when a project opens, before its windows were measured.
             cam.zoom = zoom;
             cam.pan = point(pan.0, pan.1);
+            // Fitted on opening: resizes keep fitting until the camera moves for another reason.
+            self.camera_auto = l.follow.fitted;
         }
     }
 
@@ -723,11 +733,9 @@ impl Workbench {
         if !self.on_canvas() {
             return;
         }
+        self.camera_auto = false;
         let ratio = self.camera.zoom_about(zoom, at);
-        for e in self.windows.values() {
-            let s = &e.read(cx).scroll;
-            s.set_offset(s.offset() * ratio);
-        }
+        self.rescale_scrolls(ratio, cx);
         cx.notify();
     }
 
@@ -746,6 +754,7 @@ impl Workbench {
         if !self.on_canvas() {
             return;
         }
+        self.camera_auto = false;
         self.camera.pan.x += dx;
         self.camera.pan.y += dy;
         cx.notify();
@@ -808,11 +817,49 @@ impl Workbench {
         }
     }
 
+    /// A fixture's first frame, or a resize while nobody has moved the camera since it was fitted
+    /// (a fixture, or a project `Follow` just opened): fit the composition to the canvas. Any other
+    /// resize keeps the world point at the canvas centre. Never zooms once the user has.
+    fn fit_camera(&mut self, c: Rect, cx: &mut Context<Self>) {
+        if self.last_canvas.is_none() && self.live_ref().is_none() {
+            self.camera_auto = true;
+        }
+        match self.last_canvas {
+            Some(old) if old == c => {}
+            _ if self.camera_auto => {
+                let (pan, zoom) = fit::initial_camera(c);
+                self.rescale_scrolls(zoom / self.camera.zoom, cx);
+                self.camera = Camera {
+                    pan: point(pan.0, pan.1),
+                    zoom,
+                };
+            }
+            Some(old) => {
+                let pan = fit::recentre((self.camera.pan.x, self.camera.pan.y), old, c);
+                self.camera.pan = point(pan.0, pan.1);
+            }
+            None => {}
+        }
+        self.last_canvas = Some(c);
+    }
+
+    /// Window scroll offsets are px: a zoom by `ratio` scales them too.
+    fn rescale_scrolls(&self, ratio: f32, cx: &mut Context<Self>) {
+        if ratio == 1. {
+            return;
+        }
+        for e in self.windows.values() {
+            let s = &e.read(cx).scroll;
+            s.set_offset(s.offset() * ratio);
+        }
+    }
+
     /// The canvas inside the clay frame, with its chrome.
     fn canvas_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         self.anchors.borrow_mut().clear();
         let (w, h) = size_f(window.viewport_size());
         let c = chrome::canvas_rect(w, h);
+        self.fit_camera(c, cx);
         if self.on_canvas() {
             self.follow(c);
         }
@@ -841,33 +888,32 @@ impl Workbench {
             .ok();
         };
         let focus = self.scene.focus;
+        let pop = fit::popouts(c, focus, self.scene.minimap);
         let offline = self.live_ref().is_some_and(|l| !l.model.connected);
-        let mut frame = ui::frame(
-            (c.x, c.y, c.w, c.h),
-            chrome::notches(c, self.scene.minimap, focus),
-        )
-        .own_grid()
-        .on_canvas(world)
-        .overlay({
-            let rail = ui::rail(false, (self.scene.inbox > 0).then_some(self.scene.inbox))
-                .disconnected(offline);
-            if self.live_ref().is_some() {
-                let this = cx.entity().downgrade();
-                rail.on_action(move |a, w, cx| {
-                    this.update(cx, |t, cx| t.rail(a, w, cx)).ok();
-                })
-            } else {
-                rail
-            }
-        })
-        .overlay(chrome::crumb(&self.scene, c))
-        .overlay(chrome::bottom_bar(
-            chrome::zoom_label(&self.scene, self.camera),
-            focus,
-            c,
-            on_bar,
-        ));
-        if self.scene.minimap {
+        let mut frame = ui::frame((c.x, c.y, c.w, c.h), chrome::notches(c, pop))
+            .own_grid()
+            .on_canvas(world)
+            .overlay({
+                let rail = ui::rail(false, (self.scene.inbox > 0).then_some(self.scene.inbox))
+                    .disconnected(offline);
+                if self.live_ref().is_some() {
+                    let this = cx.entity().downgrade();
+                    rail.on_action(move |a, w, cx| {
+                        this.update(cx, |t, cx| t.rail(a, w, cx)).ok();
+                    })
+                } else {
+                    rail
+                }
+            })
+            .overlay(chrome::crumb(&self.scene, c, pop.crumb_len))
+            .overlay(chrome::bottom_bar(
+                chrome::zoom_label(&self.scene, self.camera),
+                focus,
+                c,
+                pop,
+                on_bar,
+            ));
+        if pop.minimap {
             for e in chrome::minimap(&self.scene, &rects, self.camera, c) {
                 frame = frame.overlay(e);
             }
@@ -911,8 +957,9 @@ impl Workbench {
     }
 
     /// ctrl-n: one field over the dimmed canvas (misc-5's palette input).
-    fn add_project_overlay(&self) -> AnyElement {
+    fn add_project_overlay(&self, h: f32) -> AnyElement {
         centred(
+            h,
             ui::palette_panel(620.)
                 .child(ui::palette_input_row(
                     Icon::FolderOpen,
@@ -925,7 +972,7 @@ impl Workbench {
     }
 
     /// ?: the keys (SPEC §7.3) on a plain sheet.
-    fn help_overlay() -> AnyElement {
+    fn help_overlay(h: f32) -> AnyElement {
         let rows: &[(&str, &[(&str, &str)])] = &[
             (
                 "Thread",
@@ -975,7 +1022,7 @@ impl Workbench {
                 panel = panel.child(ui::help_row(k, what));
             }
         }
-        centred(panel, 90.)
+        centred(h, panel, 90.)
     }
 }
 
@@ -988,14 +1035,16 @@ enum Toggle {
 
 use crate::scene::Win;
 
-/// Scrim plus `panel` centred horizontally, `top` design px from the top.
-fn centred(panel: gpui::Div, top: f32) -> AnyElement {
+/// Scrim plus `panel` centred horizontally, `top` design px from the top of a 1000 px window
+/// (less in a shorter one); a panel taller than the rest of the window scrolls (`fit::sheet_top`).
+fn centred(h: f32, panel: gpui::Div, top: f32) -> AnyElement {
+    let (top, max_h) = fit::sheet_top(h, top);
     ui::scrim()
         .flex()
         .flex_col()
         .items_center()
         .pt(u(top))
-        .child(panel)
+        .child(panel.id("modal-sheet").max_h(u(max_h)).overflow_y_scroll())
         .into_any_element()
 }
 
@@ -1023,6 +1072,7 @@ impl Render for Workbench {
             _ => self.canvas_frame(window, cx),
         };
         let menu = (self.view() == View::Menu).then(|| self.menu(window, cx));
+        let win_h = size_f(window.viewport_size()).1;
 
         let root = div()
             .id("workbench")
@@ -1065,8 +1115,8 @@ impl Render for Workbench {
             }))
             .child(content)
             .children(menu)
-            .children(adding.then(|| self.add_project_overlay()))
-            .children(help.then(Self::help_overlay));
+            .children(adding.then(|| self.add_project_overlay(win_h)))
+            .children(help.then(|| Self::help_overlay(win_h)));
         if let (Some(t), Some(l)) = (started, self.live_mut()) {
             let derive_ms = l.derive_ms.take();
             if let Some(s) = &mut l.stats {
@@ -1116,6 +1166,53 @@ mod tests {
             v.sort();
             v
         })
+    }
+
+    #[gpui::test]
+    fn the_fixture_fits_the_window_until_the_user_moves_the_camera(cx: &mut TestAppContext) {
+        let (wb, cx) = open(fixtures::load("canvas-1").unwrap(), cx);
+        let cam = |cx: &mut VisualTestContext| wb.read_with(cx, |t, _| t.camera);
+        let resize = |cx: &mut VisualTestContext, w: f32, h: f32| {
+            cx.simulate_resize(gpui::size(px(w), px(h)));
+            cx.run_until_parked();
+        };
+        for (w, h) in [(2240., 1300.), (1000., 640.), (1280., 800.), (1600., 1000.)] {
+            resize(cx, w, h);
+            let ((x, y), z) = fit::initial_camera(chrome::canvas_rect(w, h));
+            assert_eq!(
+                cam(cx),
+                Camera {
+                    pan: point(x, y),
+                    zoom: z
+                },
+                "{w}"
+            );
+        }
+        assert_eq!(
+            cam(cx),
+            Camera {
+                pan: point(0., 0.),
+                zoom: 1.
+            },
+            "design: the mockup"
+        );
+        // The user pans: from now on a resize keeps the centre point and never zooms.
+        cx.simulate_keystrokes("h");
+        let before = cam(cx);
+        resize(cx, 1000., 640.);
+        let after = cam(cx);
+        assert_eq!(after.zoom, before.zoom);
+        let (a, b) = (
+            chrome::canvas_rect(1600., 1000.),
+            chrome::canvas_rect(1000., 640.),
+        );
+        let centre = |c: Rect, cam: Camera| {
+            (
+                (c.x + c.w / 2. - cam.pan.x) / cam.zoom,
+                (c.y + c.h / 2. - cam.pan.y) / cam.zoom,
+            )
+        };
+        assert_eq!(centre(a, before), centre(b, after));
     }
 
     #[gpui::test]

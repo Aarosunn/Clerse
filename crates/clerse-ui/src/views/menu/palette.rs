@@ -4,7 +4,10 @@ use crate::menu::*;
 use clerse_theme::components::*;
 use clerse_theme::tokens::*;
 use clerse_theme::{Icon, icon};
-use gpui::{AnyElement, Div, IntoElement, ParentElement, SharedString, Styled, div};
+use gpui::{
+    AnyElement, Div, InteractiveElement, IntoElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, div,
+};
 
 /// Panel size in design px. In misc-5 it sits at x 360, y 132 of 1600 x 1000.
 pub const SIZE: (f32, f32) = (880., 584.);
@@ -113,7 +116,9 @@ fn footer(p: &Palette) -> Div {
         .child(text(13., TEXT_HINT).child(sh(&format!("{} matches", p.matches))))
 }
 
-pub fn overlay(p: &Palette) -> AnyElement {
+/// `(w, h)`: the panel's size (`fit::overlay`: [`SIZE`] at 1600 x 1000, less in a smaller
+/// window, where the rows scroll).
+pub fn overlay(p: &Palette, (w, h): (f32, f32)) -> AnyElement {
     let caret = div().w(u(2.)).h(u(19.)).bg(color(ACCENT_TEXT));
     let typed = div()
         .flex()
@@ -123,13 +128,15 @@ pub fn overlay(p: &Palette) -> AnyElement {
         .font_family(ui_font())
         .child(sh(&p.typed))
         .child(caret);
-    palette_panel_m(SIZE.0)
-        .h(u(SIZE.1))
+    palette_panel_m(w)
+        .h(u(h))
         .child(palette_input_row_m(Icon::MessageSquare, &p.scope, typed))
         .child(
             div()
+                .id("palette-rows")
                 .flex_1()
                 .min_h_0()
+                .overflow_y_scroll()
                 .flex()
                 .flex_col()
                 .children(p.groups.iter().map(group)),

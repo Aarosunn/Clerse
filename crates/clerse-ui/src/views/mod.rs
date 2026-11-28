@@ -5,6 +5,7 @@
 pub mod camera;
 pub mod canvas;
 pub mod chrome;
+pub mod fit;
 pub mod input;
 pub mod live;
 pub mod menu;

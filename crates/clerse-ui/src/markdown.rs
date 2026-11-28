@@ -25,6 +25,9 @@ pub fn parse(text: &str, streaming: bool) -> Vec<Block> {
     b.finish()
 }
 
+/// One table row: its cells, each a run of inlines.
+type Row = Vec<Vec<Inline>>;
+
 #[derive(Default)]
 struct Builder {
     /// Open block containers, innermost last: the root, quotes, list items.
@@ -43,7 +46,7 @@ struct Builder {
     /// Open code block: (language, text so far).
     code: Option<(Option<String>, String)>,
     /// Open table: (header, rows, row being read); `in_head` says where cells go.
-    table: Option<(Vec<Vec<Inline>>, Vec<Vec<Vec<Inline>>>, Vec<Vec<Inline>>)>,
+    table: Option<(Row, Vec<Row>, Row)>,
     in_head: bool,
 }
 

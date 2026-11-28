@@ -21,6 +21,7 @@ use gpui::{
 
 use super::canvas::size_f;
 use super::chrome;
+use super::fit;
 use super::input::{Submitted, TextInput};
 use super::window::dot_state;
 use crate::reader::{self, *};
@@ -52,14 +53,10 @@ pub fn bind_keys(cx: &mut App) {
     ]);
 }
 
-/// Crumb popout, as on the canvas (`chrome`): 500 long, 50 deep, centred on the canvas rect.
-const CRUMB_LEN: f32 = 500.;
-const CRUMB_DEPTH: f32 = 50.;
 /// Title tab: top 74; 57 high plus the fill's cover over the body's top border = 58 (reading-1).
 const TAB_TOP: f32 = 74.;
 const TAB_H: f32 = 57.;
-const BODY_TOP: f32 = 132.;
-const BODY_H: f32 = 832.;
+const BODY_TOP: f32 = reader::THREAD_TOP;
 /// Message column: 21 px in from the pane, 80 narrower than it (reading-1 467..1007 in 446..1066).
 const COL_INSET: f32 = 21.;
 const COL_LESS: f32 = 80.;
@@ -391,9 +388,15 @@ impl ReaderView {
             .into_any_element()
     }
 
-    fn thread(&self, g: Geometry) -> AnyElement {
+    fn thread(&self, g: ReaderFit) -> AnyElement {
         let t = &self.scene.thread;
         let (x, w) = (g.thread_x, g.thread_w);
+        // Hidden side columns, named with their counts at the meta row's right end.
+        let hidden: Vec<String> = [(g.left, &self.scene.left), (g.right, &self.scene.right)]
+            .iter()
+            .filter(|(r, _)| r.is_none())
+            .map(|(_, c)| format!("{} {}", c.label, c.count))
+            .collect();
         let col_w = w - COL_LESS;
         let meta = &t.meta;
         let hint = |s: &str| {
@@ -403,10 +406,12 @@ impl ReaderView {
             .h(u(20.))
             .mt(u(16.))
             .pl(u(COL_INSET))
+            .pr(u(COL_INSET))
             .flex_none()
             .flex()
             .items_center()
             .gap(u(13.))
+            .overflow_hidden()
             .child(ui::mono(12., TEXT_HINT).child(SharedString::from(meta.branch.clone())))
             .child(hint(&meta.started))
             .child(hint(&meta.files_changed))
@@ -420,7 +425,14 @@ impl ReaderView {
                         ui::text(TYPE_READER_META, ACCENT_TEXT)
                             .child(SharedString::from(meta.status.clone())),
                     ),
-            );
+            )
+            .children((!hidden.is_empty()).then(|| {
+                ui::text(TYPE_READER_META, TEXT_FAINT)
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .child(SharedString::from(format!("{} hidden", hidden.join(", "))))
+            }));
         let list = div()
             .id("reader-thread")
             .flex_1()
@@ -467,7 +479,7 @@ impl ReaderView {
             .left(u(x))
             .top(u(BODY_TOP))
             .w(u(w))
-            .h(u(BODY_H))
+            .h(u(g.thread_h))
             .flex()
             .flex_col()
             .bg(color(WINDOW))
@@ -502,7 +514,10 @@ impl ReaderView {
                     .pad_left(16.5)
                     .pad_right(66.)
                     .child(
+                        // Long titles end in an ellipsis before the pane's controls.
                         ui::text_w(TYPE_READER_TITLE, TEXT, WEIGHT_SEMIBOLD)
+                            .max_w(u((w - 150.).max(80.)))
+                            .truncate()
                             .child(SharedString::from(t.title.clone())),
                     ),
             );
@@ -774,7 +789,8 @@ fn lead(it: &SideItem) -> TabLead {
 }
 
 impl ReaderView {
-    fn side_item(&self, side: Side, it: &SideItem) -> AnyElement {
+    /// `w`: the item's drawn width (the column's, not the scene's).
+    fn side_item(&self, side: Side, it: &SideItem, w: f32) -> AnyElement {
         if !self.is_open(side, it) {
             // Reader tabs reach 7 px further right than the canvas's folded items.
             return ui::folded_pad(lead(it), &it.title, it.meta.as_deref().unwrap_or(""), 7.)
@@ -788,11 +804,11 @@ impl ReaderView {
         if let Some(m) = &it.meta {
             f = f.meta(m.clone());
         }
-        f.child(body(&it.body, it.rect.w)).into_any_element()
+        f.child(body(&it.body, w)).into_any_element()
     }
 
     /// `current`: the column's first stack, drawn with the strong front outline (reading-2).
-    fn stack(&self, members: &[SideItem], current: bool) -> AnyElement {
+    fn stack(&self, members: &[SideItem], current: bool, w: f32) -> AnyElement {
         let x0 = members.first().map_or(0., |m| m.rect.x);
         let tabs = members
             .iter()
@@ -809,7 +825,7 @@ impl ReaderView {
         let front = members.iter().find(|m| m.front);
         ui::tab_stack(tabs)
             .row(xs, current)
-            .children(front.map(|f| body(&f.body, f.rect.w)))
+            .children(front.map(|f| body(&f.body, w)))
             .into_any_element()
     }
 
@@ -869,13 +885,13 @@ impl ReaderView {
                             .left(u(ix - rect.x))
                             .w(u(iw))
                             .h(u(h))
-                            .child(self.side_item(side, it))
+                            .child(self.side_item(side, it, iw))
                             .into_any_element(),
                         Entry::Stack(m) => at
                             .left(u(ix - rect.x))
                             .w(u(iw))
                             .h(u(h))
-                            .child(self.stack(m, first_stack == Some(k)))
+                            .child(self.stack(m, first_stack == Some(k), iw))
                             .into_any_element(),
                     }
                 });
@@ -980,8 +996,9 @@ impl Render for ReaderView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (w, h) = size_f(window.viewport_size());
         let c = chrome::canvas_rect(w, h);
-        let g = geometry(self.wide);
-        let start = c.w / 2. - CRUMB_LEN / 2.;
+        let g = reader::fit(self.wide, c);
+        let crumb_len = fit::popouts(c, false, false).crumb_len;
+        let start = fit::popout_start(c, crumb_len);
         let crumb = |i: usize| {
             self.scene
                 .crumb
@@ -991,10 +1008,18 @@ impl Render for ReaderView {
         };
         let mut frame = ui::frame(
             (c.x, c.y, c.w, c.h),
-            vec![ui::top_popout(start, CRUMB_LEN, CRUMB_DEPTH)],
+            vec![ui::top_popout(start, crumb_len, fit::CRUMB_DEPTH)],
         )
-        .on_canvas(self.column(Side::Left, g.left, cx))
-        .on_canvas(self.column(Side::Right, g.right, cx))
+        .on_canvas(
+            div().absolute().size_full().children(
+                [
+                    g.left.map(|r| self.column(Side::Left, r, cx)),
+                    g.right.map(|r| self.column(Side::Right, r, cx)),
+                ]
+                .into_iter()
+                .flatten(),
+            ),
+        )
         .on_canvas(self.thread(g))
         .overlay({
             let rail = ui::rail(
@@ -1008,11 +1033,8 @@ impl Render for ReaderView {
             }
         })
         .overlay(
-            ui::popout((c.x + start, c.y, CRUMB_LEN, CRUMB_DEPTH)).child(ui::crumb(
-                &crumb(0),
-                &crumb(1),
-                &crumb(2),
-            )),
+            ui::popout((c.x + start, c.y, crumb_len, fit::CRUMB_DEPTH))
+                .child(ui::crumb(&crumb(0), &crumb(1), &crumb(2)).max_w(crumb_len)),
         );
         if self.scene.sample_data {
             frame = frame.overlay(chrome::sample_tag());
@@ -1116,6 +1138,35 @@ mod tests {
             b.origin.x,
             px(386.),
             "wide right column moves the thread left"
+        );
+    }
+
+    #[gpui::test]
+    fn columns_flex_and_hide_with_the_window(cx: &mut TestAppContext) {
+        let (v, cx) = open("reading-1", cx);
+        for (w, h) in [
+            (2240., 1300.),
+            (1600., 1000.),
+            (1280., 800.),
+            (1000., 640.),
+            (760., 520.),
+        ] {
+            cx.simulate_resize(size(px(w), px(h)));
+            cx.run_until_parked();
+            let f = reader::fit(false, chrome::canvas_rect(w, h));
+            let b = cx.debug_bounds("reader-accent-tab").expect("the title tab");
+            let x = f32::from(b.origin.x);
+            assert!(
+                (x - f.thread_x).abs() < 0.5,
+                "{w}: the tab sits on the fitted thread"
+            );
+            // Every message still records a top (nothing panicked, the probes ran).
+            assert!(v.read_with(cx, |t, _| t.tops.borrow().iter().all(Option::is_some)));
+        }
+        assert!(
+            reader::fit(false, chrome::canvas_rect(1000., 640.))
+                .left
+                .is_none()
         );
     }
 

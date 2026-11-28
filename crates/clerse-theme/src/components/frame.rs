@@ -332,6 +332,7 @@ fn bar_button(a: BarAction, on: &Option<BarHandler>, body: Div) -> AnyElement {
 pub struct BottomBar {
     zoom_percent: u32,
     focus: bool,
+    icons_only: bool,
     on_action: Option<BarHandler>,
 }
 
@@ -339,6 +340,7 @@ pub fn bottom_bar(zoom_percent: u32) -> BottomBar {
     BottomBar {
         zoom_percent,
         focus: false,
+        icons_only: false,
         on_action: None,
     }
 }
@@ -347,6 +349,11 @@ impl BottomBar {
     /// Focus stage (canvas-5): one lit "Focus z" control replaces Section and Tidy.
     pub fn focus(mut self, on: bool) -> Self {
         self.focus = on;
+        self
+    }
+    /// A narrow canvas: Section and Tidy drop their labels (the bar's narrow length).
+    pub fn icons_only(mut self, on: bool) -> Self {
+        self.icons_only = on;
         self
     }
     pub fn on_action(mut self, f: impl Fn(BarAction, &mut Window, &mut App) + 'static) -> Self {
@@ -358,6 +365,7 @@ impl BottomBar {
 impl RenderOnce for BottomBar {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let on = self.on_action;
+        let icons_only = self.icons_only;
         let tool = |a: BarAction, i: Icon, label: &str| {
             bar_button(
                 a,
@@ -367,10 +375,10 @@ impl RenderOnce for BottomBar {
                     .items_center()
                     .gap(u(9.5))
                     .child(icon(i, u(14.), color(TEXT_SECONDARY)))
-                    .child(
+                    .children((!icons_only).then(|| {
                         text(TYPE_BODY, TEXT_SECONDARY)
-                            .child(gpui::SharedString::from(label.to_string())),
-                    ),
+                            .child(gpui::SharedString::from(label.to_string()))
+                    })),
             )
         };
         let zoom = div()

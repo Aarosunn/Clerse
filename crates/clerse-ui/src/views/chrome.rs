@@ -8,46 +8,20 @@ use clerse_theme::{
 use gpui::{AnyElement, App, IntoElement, Window, div, prelude::*};
 
 use super::canvas::{Camera, intersects};
+use super::fit::{self, BAR_DEPTH, CRUMB_DEPTH, MAP_H, MAP_W, Popouts, popout_start};
 use crate::scene::{Rect, Scene, WinId};
 
-/// Measured from canvas-1 (see `clerse_theme::shapes` header).
-pub(super) const POPOUT_LEN: f32 = 500.;
-/// The bottom bar narrows in the focus stage: one Focus control instead of Section and Tidy
-/// (canvas-5: 617..1037).
-const FOCUS_BAR_LEN: f32 = 420.;
-pub(super) const CRUMB_DEPTH: f32 = 50.;
-pub(super) const BAR_DEPTH: f32 = 54.;
-pub(super) const MAP_W: f32 = 250.;
-pub(super) const MAP_H: f32 = 148.;
 /// Minimap world-to-map scale (canvas-1: the 511 px main window is a 31 px tile).
 const MAP_SCALE: f32 = 0.06;
 
-/// The canvas rect inside the frame, in window px: rail on the left, frame elsewhere.
-pub fn canvas_rect(w: f32, h: f32) -> Rect {
-    Rect {
-        x: RAIL_WIDTH,
-        y: FRAME_THICKNESS,
-        w: w - RAIL_WIDTH - FRAME_THICKNESS,
-        h: h - 2. * FRAME_THICKNESS,
-    }
-}
+pub use fit::canvas_rect;
 
-/// Popouts are centred on the canvas rect; `start` is from its left edge.
-pub(super) fn popout_start(c: Rect, len: f32) -> f32 {
-    c.w / 2. - len / 2.
-}
-
-pub(super) fn bar_len(focus: bool) -> f32 {
-    if focus { FOCUS_BAR_LEN } else { POPOUT_LEN }
-}
-
-pub fn notches(c: Rect, minimap: bool, focus: bool) -> Vec<FrameNotch> {
-    let (s, bl) = (popout_start(c, POPOUT_LEN), bar_len(focus));
+pub fn notches(c: Rect, p: Popouts) -> Vec<FrameNotch> {
     let mut v = vec![
-        ui::top_popout(s, POPOUT_LEN, CRUMB_DEPTH),
-        ui::bottom_popout(popout_start(c, bl), bl, BAR_DEPTH),
+        ui::top_popout(popout_start(c, p.crumb_len), p.crumb_len, CRUMB_DEPTH),
+        ui::bottom_popout(popout_start(c, p.bar_len), p.bar_len, BAR_DEPTH),
     ];
-    if minimap {
+    if p.minimap {
         v.push(ui::corner_popout(MAP_W, MAP_H));
     }
     v
@@ -61,38 +35,39 @@ fn crumb_text(scene: &Scene, i: usize) -> String {
         .unwrap_or_default()
 }
 
-pub fn crumb(scene: &Scene, c: Rect) -> AnyElement {
-    ui::popout((
-        c.x + popout_start(c, POPOUT_LEN),
-        c.y,
-        POPOUT_LEN,
-        CRUMB_DEPTH,
-    ))
-    .child(
-        ui::crumb(
-            &crumb_text(scene, 0),
-            &crumb_text(scene, 1),
-            &crumb_text(scene, 2),
+pub fn crumb(scene: &Scene, c: Rect, len: f32) -> AnyElement {
+    ui::popout((c.x + popout_start(c, len), c.y, len, CRUMB_DEPTH))
+        .child(
+            ui::crumb(
+                &crumb_text(scene, 0),
+                &crumb_text(scene, 1),
+                &crumb_text(scene, 2),
+            )
+            .max_w(len),
         )
-        .max_w(POPOUT_LEN),
-    )
-    .into_any_element()
+        .into_any_element()
 }
 
 pub fn bottom_bar(
     zoom_percent: u32,
     focus: bool,
     c: Rect,
+    p: Popouts,
     on: impl Fn(BarAction, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
-    let len = bar_len(focus);
+    let len = p.bar_len;
     ui::popout((
         c.x + popout_start(c, len),
         c.y + c.h - BAR_DEPTH,
         len,
         BAR_DEPTH,
     ))
-    .child(ui::bottom_bar(zoom_percent).focus(focus).on_action(on))
+    .child(
+        ui::bottom_bar(zoom_percent)
+            .focus(focus)
+            .icons_only(p.bar_icons)
+            .on_action(on),
+    )
     .into_any_element()
 }
 

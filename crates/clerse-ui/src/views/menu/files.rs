@@ -20,9 +20,13 @@ fn code(s: &str) -> SharedString {
     SharedString::from(s.replace(' ', "\u{a0}"))
 }
 
-const COLS: usize = 4;
+/// Narrowest card and the gap between cards: as many columns as fit (4 in menu-3).
+const CARD_MIN: f32 = 200.;
+const CARD_GAP: f32 = 14.5;
 
-pub fn main(f: &Files) -> AnyElement {
+/// `w`: the card's inner width.
+pub fn main(f: &Files, w: f32) -> AnyElement {
+    let cols = crate::views::fit::cards_that_fit(w, usize::MAX, CARD_MIN, CARD_GAP);
     div()
         .w_full()
         .flex()
@@ -35,23 +39,24 @@ pub fn main(f: &Files) -> AnyElement {
                 .items_center()
                 .justify_between()
                 .child(crumb(&f.path))
-                .child(chip_of(&f.group)),
+                .child(div().flex_none().child(chip_of(&f.group))),
         )
         .child(
             div()
                 .mt(u(17.))
                 .flex()
+                .flex_wrap()
                 .gap(u(8.))
                 .children(f.kinds.iter().map(chip_of)),
         )
-        .children(f.groups.iter().map(group))
+        .children(f.groups.iter().map(|g| group(g, cols)))
         .into_any_element()
 }
 
-fn group(g: &FileGroup) -> Div {
+fn group(g: &FileGroup, cols: usize) -> Div {
     let mut cards: Vec<AnyElement> = g.cards.iter().map(card).collect();
-    // Empty slots keep a short last row at quarter width.
-    while !cards.len().is_multiple_of(COLS) {
+    // Empty slots keep a short last row at the full rows' card width.
+    while !cards.len().is_multiple_of(cols) {
         cards.push(div().flex_1().into_any_element());
     }
     div()
@@ -82,8 +87,8 @@ fn group(g: &FileGroup) -> Div {
                 .flex()
                 .flex_col()
                 .gap(u(14.))
-                .children(cards.chunks_mut(COLS).map(|row| {
-                    div().flex().gap(u(14.5)).children(
+                .children(cards.chunks_mut(cols).map(|row| {
+                    div().flex().gap(u(CARD_GAP)).children(
                         row.iter_mut()
                             .map(|c| std::mem::replace(c, div().into_any_element())),
                     )

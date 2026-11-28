@@ -26,7 +26,13 @@ fn sh(s: &str) -> SharedString {
 /// Breadcrumb "Clerse / clerse / Threads": the last segment is the bright one.
 pub(super) fn crumb(path: &[String]) -> Div {
     let n = path.len();
-    let mut d = div().flex().items_center().gap(u(10.));
+    // A narrow card clips the crumb's start-side rather than push the chips out.
+    let mut d = div()
+        .min_w_0()
+        .overflow_hidden()
+        .flex()
+        .items_center()
+        .gap(u(10.));
     for (i, p) in path.iter().enumerate() {
         if i > 0 {
             d = d.child(text(20.5, TEXT_FAINT).child(sh("/")));
@@ -73,7 +79,17 @@ pub(super) fn delta(a: u32, r: u32, size: f32) -> Div {
         .child(mono(size, DANGER).child(sh(&format!("\u{2212}{r}"))))
 }
 
-pub fn main(c: &Columns) -> AnyElement {
+/// Miller column widths (menu-2) and the narrowest preview worth showing.
+const MILLER_W: [f32; 3] = [230., 230., 380.];
+const PREVIEW_MIN: f32 = 280.;
+
+/// `w`: the card's width (full bleed). Too narrow for every column: the leftmost drop first
+/// (`fit::miller`), then the preview.
+pub fn main(c: &Columns, w: f32) -> AnyElement {
+    let widths: Vec<f32> = (0..c.columns.len())
+        .map(|i| MILLER_W[i.min(MILLER_W.len() - 1)])
+        .collect();
+    let (first, show_preview) = crate::views::fit::miller(w, &widths, PREVIEW_MIN);
     let header = div()
         .h(u(76.))
         .flex_none()
@@ -86,6 +102,7 @@ pub fn main(c: &Columns) -> AnyElement {
         .child(crumb(&c.path))
         .child(
             div()
+                .flex_none()
                 .flex()
                 .gap(u(12.))
                 .children(c.chips.iter().map(chip_of)),
@@ -94,15 +111,16 @@ pub fn main(c: &Columns) -> AnyElement {
         .flex_1()
         .min_h_0()
         .flex()
-        .children(c.columns.iter().enumerate().map(|(i, col)| {
-            let d = div()
+        .children(c.columns.iter().enumerate().skip(first).map(|(i, col)| {
+            div()
                 .h_full()
                 .flex_none()
                 .border_r_1()
-                .border_color(color(STATUS_RULE));
-            if i < 2 { d.w(u(230.)) } else { d.w(u(380.)) }.child(miller(col, i == 2))
+                .border_color(color(STATUS_RULE))
+                .w(u(widths[i]))
+                .child(miller(col, i == 2))
         }))
-        .child(preview(&c.preview));
+        .children(show_preview.then(|| preview(&c.preview)));
     div()
         .size_full()
         .flex()

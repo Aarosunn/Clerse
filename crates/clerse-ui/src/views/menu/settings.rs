@@ -2,10 +2,14 @@
 //! 1120 x 848 sheet; in misc-7 it sits at x 240, y 84 of 1600 x 1000.
 use super::shell::icon_of;
 use crate::menu::*;
+use crate::views::fit;
 use clerse_theme::components::*;
 use clerse_theme::tokens::*;
 use clerse_theme::{Icon, icon};
-use gpui::{AnyElement, Div, IntoElement, ParentElement, SharedString, Styled, div};
+use gpui::{
+    AnyElement, Div, InteractiveElement, IntoElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, div,
+};
 
 pub const SIZE: (f32, f32) = (1120., 848.);
 
@@ -89,6 +93,8 @@ fn pair_list(p: &PairList) -> Div {
     };
     div()
         .flex_1()
+        // A narrow sheet puts the two lists under each other (the row wraps).
+        .min_w(u(260.))
         .flex()
         .flex_col()
         .gap(u(9.))
@@ -110,7 +116,20 @@ fn pair_list(p: &PairList) -> Div {
         )
 }
 
-fn footer(s: &Settings) -> Div {
+/// `w`: the footer's width; hints that would reach "Saved to" drop from the right.
+fn footer(s: &Settings, w: f32) -> Div {
+    let left = fit::est_text("Saved to", TYPE_META) + fit::est_text(&s.saved_to, 12.) + 5.;
+    let widths: Vec<f32> = s
+        .hints
+        .iter()
+        .map(|h| {
+            h.keys.split_whitespace().map(fit::est_kbd).sum::<f32>()
+                + 12.
+                + fit::est_text(&h.label, TYPE_META)
+        })
+        .collect();
+    // `hints_that_fit` counts 40 px of padding and 22 px gaps; this footer has none and 18.
+    let n = fit::hints_that_fit(w + 40., left, &widths);
     div()
         .h(u(53.))
         .flex_none()
@@ -132,7 +151,7 @@ fn footer(s: &Settings) -> Div {
                 .flex()
                 .items_center()
                 .gap(u(18.))
-                .children(s.hints.iter().map(|h| {
+                .children(s.hints.iter().take(n).map(|h| {
                     div()
                         .flex()
                         .items_center()
@@ -148,7 +167,8 @@ fn footer(s: &Settings) -> Div {
         )
 }
 
-fn right(s: &Settings) -> Div {
+/// `w`: the pane's width.
+fn right(s: &Settings, pane_w: f32) -> Div {
     let t = &s.timeout;
     let slider_ctl = div()
         .flex()
@@ -158,9 +178,12 @@ fn right(s: &Settings) -> Div {
         .child(mono(TYPE_LABEL, TEXT).child(sh(&format!("{} {}", t.value, t.unit))))
         .into_any_element();
     let w = &s.when_passes;
+    // A short sheet scrolls its body; the footer stays.
     let body = div()
+        .id("settings-body")
         .flex_1()
         .min_h_0()
+        .overflow_y_scroll()
         .flex()
         .flex_col()
         .child(text_w(22., TEXT, WEIGHT_SEMIBOLD).child(sh(&s.title)))
@@ -205,6 +228,7 @@ fn right(s: &Settings) -> Div {
             div()
                 .mt(u(21.))
                 .flex()
+                .flex_wrap()
                 .gap(u(18.))
                 .child(pair_list(&s.tool_timeouts))
                 .child(pair_list(&s.always_allow))
@@ -238,18 +262,24 @@ fn right(s: &Settings) -> Div {
         .px(u(36.))
         .pt(u(28.))
         .child(body)
-        .child(footer(s))
+        .child(footer(s, pane_w - 72.))
 }
 
-pub fn overlay(s: &Settings) -> AnyElement {
+/// Below this sheet width the settings nav column goes (the page stays).
+const NAV_MIN_SHEET: f32 = 900.;
+
+/// `(w, h)`: the sheet's size (`fit::overlay`: [`SIZE`] at 1600 x 1000, less in a smaller
+/// window).
+pub fn overlay(s: &Settings, (w, h): (f32, f32)) -> AnyElement {
+    let nav = w >= NAV_MIN_SHEET;
     sheet()
         .border_color(color(SHEET_BORDER))
         .shadow(sheet_shadow())
-        .w(u(SIZE.0))
-        .h(u(SIZE.1))
+        .w(u(w))
+        .h(u(h))
         .flex_row()
         .overflow_hidden()
-        .child(left(s))
-        .child(right(s))
+        .children(nav.then(|| left(s)))
+        .child(right(s, if nav { w - 236. } else { w }))
         .into_any_element()
 }

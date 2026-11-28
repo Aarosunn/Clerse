@@ -2,6 +2,7 @@
 use super::shell::{btn, chip_of, icon_of};
 use super::table::ws_table;
 use crate::menu::*;
+use crate::views::fit;
 use crate::views::window::dot_state;
 use clerse_theme::components::*;
 use clerse_theme::tokens::*;
@@ -48,16 +49,24 @@ fn pickup(p: &Pickup) -> Div {
     ))
 }
 
-pub fn main(h: &Home) -> AnyElement {
+/// Narrowest pick-up card; fewer cards show rather than squash.
+const PICKUP_MIN: f32 = 240.;
+const PICKUP_GAP: f32 = 12.;
+
+/// `w`: the card's inner width.
+pub fn main(h: &Home, w: f32) -> AnyElement {
+    let cards = fit::cards_that_fit(w, h.pickups.len(), PICKUP_MIN, PICKUP_GAP);
     div()
         .w_full()
         .flex()
         .flex_col()
         .child(page_title(&h.title))
         .child(
+            // Chips wrap to a second row rather than run out of the card.
             div()
                 .mt(u(16.))
                 .flex()
+                .flex_wrap()
                 .gap(u(8.))
                 .children(h.filters.iter().map(chip_of)),
         )
@@ -70,11 +79,11 @@ pub fn main(h: &Home) -> AnyElement {
         .child(
             div()
                 .flex()
-                .gap(u(12.))
-                .children(h.pickups.iter().map(pickup)),
+                .gap(u(PICKUP_GAP))
+                .children(h.pickups.iter().take(cards).map(pickup)),
         )
         .child(div().mt(u(24.)).mb(u(5.)).child(head(&h.table_head)))
-        .child(ws_table(&h.table, h.table.checkbox))
+        .child(ws_table(&h.table, h.table.checkbox, w))
         .into_any_element()
 }
 

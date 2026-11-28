@@ -4,7 +4,7 @@
 
 use clerse_protocol::{NodeId, ProjectId};
 
-use super::chrome::{BAR_DEPTH, CRUMB_DEPTH, MAP_H, MAP_W, POPOUT_LEN, bar_len, popout_start};
+use super::fit::{BAR_DEPTH, CRUMB_DEPTH, MAP_H, MAP_W, initial_camera, popout_start, popouts};
 use crate::scene::{Rect, WinId};
 
 /// Gap kept between a revealed window and the canvas edge or a popout.
@@ -12,7 +12,8 @@ const MARGIN: f32 = 16.;
 
 /// Pan step (dx, dy) that brings world rect `r` fully into the canvas's clear part: inside the
 /// canvas `c`, below the crumb popout and above the bottom bar and the minimap where they overlap
-/// it horizontally. (0, 0) when it already is. A rect too big for that shows its top-left.
+/// it horizontally (at their fitted sizes, `fit::popouts`; `minimap` = asked for). (0, 0) when it
+/// already is. A rect too big for that shows its top-left.
 pub fn reveal(
     r: Rect,
     pan: (f32, f32),
@@ -35,16 +36,16 @@ pub fn reveal(
     let (x1, y1) = (x0 + r.w * zoom, y0 + r.h * zoom);
     let dx = fit(x0, x1, c.x + MARGIN, c.x + c.w - MARGIN);
     let under = |start: f32, len: f32| x0 + dx < c.x + start + len && c.x + start < x1 + dx;
+    let p = popouts(c, focus, minimap);
     let mut top = c.y + MARGIN;
-    if under(popout_start(c, POPOUT_LEN), POPOUT_LEN) {
+    if under(popout_start(c, p.crumb_len), p.crumb_len) {
         top = c.y + CRUMB_DEPTH + MARGIN;
     }
     let mut bottom = c.y + c.h - MARGIN;
-    let bl = bar_len(focus);
-    if under(popout_start(c, bl), bl) {
+    if under(popout_start(c, p.bar_len), p.bar_len) {
         bottom = bottom.min(c.y + c.h - BAR_DEPTH - MARGIN);
     }
-    if minimap && under(c.w - MAP_W, MAP_W) {
+    if p.minimap && under(c.w - MAP_W, MAP_W) {
         bottom = bottom.min(c.y + c.h - MAP_H - MARGIN);
     }
     (dx, fit(y0, y1, top, bottom))
@@ -69,10 +70,16 @@ pub struct Follow {
     key: Option<(Option<NodeId>, WinId, usize)>,
     rect: Option<Rect>,
     centred: Option<ProjectId>,
+    /// The project the camera last fitted (`fit::initial_camera`) on opening it.
+    opened: Option<Option<ProjectId>>,
+    /// The last step fitted a project it just opened (the view keeps fitting it on resize
+    /// until the camera moves for another reason).
+    pub fitted: bool,
 }
 
 impl Follow {
     /// The camera (pan, zoom) for this frame, or None to leave it alone.
+    /// - A project just opened: the composition fitted to the canvas (`fit::initial_camera`).
     /// - A fresh project: zoom 1, its "New thread" window centred horizontally (once).
     /// - The selection or the pending requests changed: pan just enough to show the window.
     /// - Only the window's rect changed (it grew, or one above it did): keep showing it, but
@@ -86,10 +93,19 @@ impl Follow {
         minimap: bool,
         focus: bool,
     ) -> Option<((f32, f32), f32)> {
+        let (start, start_zoom) = (pan, zoom);
         let (mut pan, mut zoom) = (pan, zoom);
         let mut moved = false;
+        self.fitted = self.opened != Some(t.project);
+        if self.fitted {
+            self.opened = Some(t.project);
+            (pan, zoom) = initial_camera(c);
+            moved = (pan, zoom) != (start, start_zoom);
+        }
         if t.fresh && self.centred != t.project {
             self.centred = t.project;
+            // Its own placement: a resize keeps it centred instead of fitting again.
+            self.fitted = false;
             zoom = 1.;
             pan.0 = c.x + c.w / 2. - (t.rect.x + t.rect.w / 2.);
             moved = true;
@@ -195,6 +211,28 @@ mod tests {
             f.step(target(6, taller2), away, 1., C, true, false)
                 .is_some()
         );
+    }
+
+    #[test]
+    fn opening_a_project_fits_it_once() {
+        let small = crate::views::fit::canvas_rect(1000., 640.);
+        let mut f = Follow::default();
+        let (pan, zoom) = f
+            .step(target(5, MAIN), (300., 300.), 1., small, true, false)
+            .unwrap();
+        assert!(f.fitted);
+        assert!(zoom < 1.);
+        assert_eq!(reveal(MAIN, pan, zoom, small, true, false), (0., 0.));
+        // Same project, the user zoomed back to 1: left alone.
+        assert_eq!(f.step(target(5, MAIN), pan, 1., small, true, false), None);
+        assert!(!f.fitted);
+        // Another project: fitted again.
+        let other = Target {
+            project: Some(2),
+            ..target(5, MAIN)
+        };
+        assert!(f.step(other, (0., 0.), 1., small, true, false).is_some());
+        assert!(f.fitted);
     }
 
     #[test]

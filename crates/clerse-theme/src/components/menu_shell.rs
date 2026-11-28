@@ -64,12 +64,12 @@ pub fn ws_table_row(
                         if cursor { CURSOR_TEXT } else { TEXT_SECONDARY },
                     )
                 };
-                tx.flex().items_center().child(t)
+                tx.flex().items_center().child(ellipsis(t))
             }
             Cell::Mono(t) => mono(TYPE_META, if cursor { CURSOR_TEXT } else { TEXT_HINT })
                 .flex()
                 .items_center()
-                .child(t),
+                .child(ellipsis(t)),
             Cell::Status(d, t) => text(
                 TYPE_META,
                 if cursor {
@@ -91,7 +91,7 @@ pub fn ws_table_row(
                     d
                 },
             )))
-            .child(t),
+            .child(ellipsis(t)),
             Cell::TwoLine(a, b) => div()
                 .flex()
                 .flex_col()
@@ -135,7 +135,7 @@ pub fn ws_table_header(columns: &[Column], checkbox_col: bool, sorted: Option<us
             .flex()
             .items_center()
             .gap(u(4.))
-            .child(c.name.clone());
+            .child(ellipsis(c.name.clone()));
         if on {
             d = d.child(icon(Icon::ChevronDown, u(12.), color(TEXT)));
         }
@@ -148,12 +148,21 @@ pub fn ws_table_header(columns: &[Column], checkbox_col: bool, sorted: Option<us
     r
 }
 
+/// A one-line text that ends in an ellipsis when its cell is narrower than it.
+fn ellipsis(t: impl Into<SharedString>) -> Div {
+    div().min_w_0().truncate().child(t.into())
+}
+
 /// Pick-up card body size (menu-1).
 pub const TYPE_PICKUP_BODY: f32 = 12.1;
 
 /// Top-bar search field: like [`search_field`] but on the `WINDOW` fill (menu-1 top bar).
 pub fn top_search(placeholder: &str, key: Option<&str>, width: f32) -> Div {
-    search_field(placeholder, key, width).bg(color(WINDOW))
+    // Narrow windows: it gives up width (clipping the placeholder) instead of pushing the bar.
+    search_field(placeholder, key, width)
+        .bg(color(WINDOW))
+        .min_w_0()
+        .overflow_hidden()
 }
 
 /// [`pickup_card`] with the menu-1 vertical rhythm: 14 px top and bottom padding, body 2 px
@@ -187,9 +196,14 @@ pub fn menu_pickup_card(
                 .items_center()
                 .gap(u(9.))
                 .child(icon(Icon::FolderClosed, u(14.), color(TEXT_HINT)))
-                .child(text(TYPE_LABEL, TEXT_SECONDARY).child(s(workspace)))
+                .child(
+                    text(TYPE_LABEL, TEXT_SECONDARY)
+                        .min_w_0()
+                        .truncate()
+                        .child(s(workspace)),
+                )
                 .child(div().flex_1())
-                .child(text(TYPE_META, TEXT_FAINT).child(s(collection))),
+                .child(text(TYPE_META, TEXT_FAINT).flex_none().child(s(collection))),
         )
         .child(
             div()
@@ -197,7 +211,12 @@ pub fn menu_pickup_card(
                 .items_center()
                 .gap(u(10.))
                 .child(div().w(u(10.)).flex().justify_center().child(dot(state)))
-                .child(text_w(14.7, TEXT, WEIGHT_SEMIBOLD).child(s(title))),
+                .child(
+                    text_w(14.7, TEXT, WEIGHT_SEMIBOLD)
+                        .min_w_0()
+                        .truncate()
+                        .child(s(title)),
+                ),
         )
         .child(div().mt(u(-2.)).child(body))
         .child(
@@ -312,7 +331,38 @@ pub fn menu_sidebar_header(label: &str, add: bool) -> Div {
     }
 }
 
+/// Sidebar item as an icon only (a narrow window): the row's pill when current, a small accent
+/// dot when it needs you.
+pub fn menu_side_icon(i: Icon, alert: bool, current: bool) -> Div {
+    let r = div()
+        .relative()
+        .size(u(44.))
+        .h(u(36.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(u(8.))
+        .child(icon(
+            i,
+            u(15.),
+            color(if current { TEXT } else { TEXT_HINT }),
+        ))
+        .children(alert.then(|| {
+            div()
+                .absolute()
+                .top(u(7.))
+                .right(u(9.))
+                .size(u(5.))
+                .rounded_full()
+                .bg(color(ACCENT_TEXT))
+        }));
+    let r = if current { r.bg(color(PILL)) } else { r };
+    div().w_full().h(u(38.)).flex().items_center().child(r)
+}
+
 /// Status line (menu mockups): wider gaps between the position, the sort and the hint groups.
+/// The caller passes only the hints that fit (`hints` drop from the right); the left texts end
+/// in an ellipsis rather than run under them.
 pub fn menu_status_line(location: &str, position: &str, sort: &str, hints: &[(&str, &str)]) -> Div {
     let sh = |s: &str| SharedString::from(s.to_string());
     let hint = |(k, a): &(&str, &str)| {
@@ -341,15 +391,27 @@ pub fn menu_status_line(location: &str, position: &str, sort: &str, hints: &[(&s
         .border_color(color(STATUS_RULE))
         .child(
             div()
+                .min_w_0()
+                .overflow_hidden()
                 .flex()
                 .items_center()
                 .gap(u(22.))
-                .child(text_w(TYPE_META, TEXT, WEIGHT_MEDIUM).child(sh(location)))
-                .child(text(TYPE_META, TEXT_HINT).child(sh(position)))
-                .child(text(TYPE_META, TEXT_HINT).child(sh(sort))),
+                .child(
+                    text_w(TYPE_META, TEXT, WEIGHT_MEDIUM)
+                        .flex_none()
+                        .child(sh(location)),
+                )
+                .child(text(TYPE_META, TEXT_HINT).flex_none().child(sh(position)))
+                .child(
+                    text(TYPE_META, TEXT_HINT)
+                        .min_w_0()
+                        .truncate()
+                        .child(sh(sort)),
+                ),
         )
         .child(
             div()
+                .flex_none()
                 .flex()
                 .items_center()
                 .gap(u(22.))
