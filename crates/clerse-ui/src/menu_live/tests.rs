@@ -1,4 +1,5 @@
 use super::*;
+use crate::menu_fixtures;
 use clerse_protocol::NodeContent;
 
 const NOW: i64 = 1_764_000_000_000;
@@ -514,6 +515,7 @@ fn inbox_keys_answer_the_cursor_request() {
         })
     };
     let mut st = MenuState::new(MenuScreen::Inbox);
+    pin(&mut st, &l);
     assert_eq!(
         key(&mut st, &l, "y"),
         Some(respond("r1", Decision::Allow, None))
@@ -524,7 +526,9 @@ fn inbox_keys_answer_the_cursor_request() {
         key(&mut st, &l, "a"),
         Some(respond("r2", Decision::AllowAlways, None))
     );
+    // Nothing pinned: the first key pins the cursor's request and answers nothing.
     st.request = None;
+    assert_eq!(key(&mut st, &l, "n"), None);
     assert_eq!(
         key(&mut st, &l, "n"),
         Some(respond("r1", Decision::Deny, None))
@@ -565,6 +569,7 @@ fn a_question_is_only_declined_in_the_inbox() {
         ..live(vec![(project(1, "p", 0), turn(1, None, "go", NOW))])
     };
     let mut st = MenuState::new(MenuScreen::Inbox);
+    pin(&mut st, &l);
     assert_eq!(keys(&mut st, &l, &["y", "a"]), []);
     let Some(Action::Send(Call::PermissionRespond { decision, .. })) = key(&mut st, &l, "n") else {
         panic!()
@@ -734,21 +739,56 @@ fn palette_filters_runs_and_shows_only_real_commands() {
 }
 
 #[test]
-fn palette_over_the_canvas() {
-    let l = live(vec![(project(1, "p", 0), vec![])]);
-    let mut st = MenuState::palette_over_canvas();
-    let sc = scene(&l, &st);
-    assert_eq!(sc.validate(), Ok(()));
-    assert!(sc.screen.is_none());
-    // A menu screen command shows the menu; c / r replay on the canvas; esc closes.
-    keys(&mut st, &l, &["w", "a", "i", "t"]);
-    assert_eq!(key(&mut st, &l, "enter"), Some(Action::Menu));
-    assert_eq!((st.screen, st.over_canvas), (MenuScreen::Inbox, false));
-    let mut st = MenuState::palette_over_canvas();
-    keys(&mut st, &l, &["r", "e", "a", "d"]);
-    assert_eq!(key(&mut st, &l, "enter"), Some(Action::Run(&["r"])));
-    let mut st = MenuState::palette_over_canvas();
-    assert_eq!(key(&mut st, &l, "escape"), Some(Action::Close));
+fn a_resolved_request_is_never_answered_by_a_key_meant_for_it() {
+    let mut l = live(vec![(project(1, "p", 0), turn(1, None, "go", NOW))]);
+    let mut second = req("r2", 1, 2, "Bash", json!({"command": "b"}));
+    second.deadline_ms += 1;
+    l.pending = vec![req("r1", 1, 2, "Bash", json!({"command": "a"})), second];
+    // The palette's "Waiting on you" pins the request under the cursor.
+    let mut st = MenuState::default();
+    keys(&mut st, &l, &[":", "w", "a", "i", "t", "enter"]);
+    assert_eq!(
+        (st.screen, st.request.as_deref()),
+        (MenuScreen::Inbox, Some("r1"))
+    );
+    // r1 times out before y lands: y answers nothing and pins r2, the one now shown.
+    l.pending.remove(0);
+    assert_eq!(key(&mut st, &l, "y"), None);
+    assert_eq!(st.request.as_deref(), Some("r2"));
+    // A reason typed for r2 is dropped if r2 resolves before Enter.
+    keys(&mut st, &l, &["N", "n", "o"]);
+    l.pending.clear();
+    l.pending
+        .push(req("r3", 1, 2, "Bash", json!({"command": "c"})));
+    assert_eq!(key(&mut st, &l, "enter"), None);
+}
+
+#[test]
+fn changes_list_only_finished_edits() {
+    let mut ns = turn(1, None, "go", NOW);
+    ns[1].content.tools = vec![
+        tool(
+            "Edit",
+            json!({"file_path": "/r/done.rs", "old_string": "a", "new_string": "b"}),
+            Some("ok"),
+        ),
+        // The Write waiting for this approval: no result yet.
+        tool(
+            "Write",
+            json!({"file_path": "/r/new.rs", "content": "x"}),
+            None,
+        ),
+    ];
+    let l = Live {
+        pending: vec![req("r", 1, 2, "Write", json!({"file_path": "/r/new.rs"}))],
+        ..live(vec![(project(1, "p", 0), ns)])
+    };
+    let s = screen_of(&l, &MenuState::new(MenuScreen::Inbox));
+    let Some(Side::Request(r)) = s.side else {
+        panic!()
+    };
+    let names: Vec<_> = r.changes.iter().map(|f| f.name.as_str()).collect();
+    assert_eq!(names, ["/r/done.rs"]);
 }
 
 // ---- settings -------------------------------------------------------------------------------
@@ -784,6 +824,10 @@ fn settings_edit_the_timeout_and_the_model_only() {
     );
     assert_eq!(s.model.as_ref().unwrap().value, "claude's default");
     assert!(!format!("{s:?}").contains("claude_bin"));
+    // No invented data: misc-7's toggles, rules, per-tool timeouts and other pages are absent.
+    assert!(s.toggles.is_empty() && s.always_allow.rows.is_empty());
+    assert!(s.tool_timeouts.rows.is_empty() && s.when_passes.label.is_empty());
+    assert_eq!(s.nav.len(), 1);
     assert_eq!(
         key(&mut st, &l, "l"),
         Some(set("permission_timeout_secs", json!(65)))

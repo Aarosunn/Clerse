@@ -233,8 +233,27 @@ impl Workbench {
             l.send_all(refresh);
         }
         l.sync_guard();
+        let replay = std::mem::take(&mut l.model.replay);
         self.after_model(window, cx);
+        // Palette commands that are view actions: run them as their keys would on the canvas.
+        for k in replay {
+            self.view_key(k, window, cx);
+        }
         true
+    }
+
+    /// The canvas keys bound to view actions (`views::bind_keys`), by key name.
+    fn view_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        match key {
+            "m" => self.toggle(Toggle::Minimap, cx),
+            "z" => self.toggle(Toggle::Focus, cx),
+            "p" => self.toggle(Toggle::Park, cx),
+            "o" => self.toggle_attachment(cx),
+            "+" => self.zoom_step(1.2, window, cx),
+            "-" => self.zoom_step(1. / 1.2, window, cx),
+            "0" => self.zoom_step(0., window, cx),
+            _ => {}
+        }
     }
 
     /// The view follows the model: focus goes where the mode says, a refused prompt goes back
@@ -885,6 +904,8 @@ impl Workbench {
             .top_0()
             .left_0()
             .size_full()
+            // Clicks and the wheel stop here, not on the canvas windows underneath.
+            .occlude()
             .child(view)
             .into_any_element()
     }
@@ -1723,5 +1744,37 @@ mod tests {
         assert_eq!(text(cx), "", "thread 1 has no draft");
         cx.simulate_keystrokes("j");
         assert_eq!(text(cx), "fork draft");
+    }
+
+    #[gpui::test]
+    fn palette_view_commands_act_on_the_canvas(cx: &mut TestAppContext) {
+        let (wb, cx) = open_live(cx);
+        let state = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
+            wb.read_with(cx, |t, _| (t.live_ref().unwrap().ui.minimap, t.camera.zoom))
+        };
+        let (minimap, zoom) = state(&wb, cx);
+        cx.simulate_keystrokes("tab ctrl-k m i n i m a p enter");
+        assert_eq!(view_of(&wb, cx), View::Canvas);
+        assert_eq!(state(&wb, cx).0, !minimap, "the minimap toggled");
+        cx.simulate_keystrokes("tab ctrl-k z o o m space i n enter");
+        assert!(state(&wb, cx).1 > zoom, "the camera zoomed in");
+    }
+
+    #[gpui::test]
+    fn a_held_decision_key_in_the_inbox_answers_nothing(cx: &mut TestAppContext) {
+        let (wb, cx) = open_live(cx);
+        incoming(&wb, cx, request("r1", 1));
+        wb.update(cx, |t, _| {
+            let m = &mut t.live_mut().unwrap().model;
+            // (tab itself would wait out the card's grace period.)
+            m.view = View::Menu;
+            m.menu.screen = crate::menu_live::MenuScreen::Inbox;
+            m.menu.request = Some("r1".into());
+        });
+        sent(&wb, cx);
+        wb.update_in(cx, |t, w, cx| t.model_key("y", true, w, cx));
+        assert!(responses(&sent(&wb, cx)).is_empty(), "held: dropped");
+        wb.update_in(cx, |t, w, cx| t.model_key("y", false, w, cx));
+        assert_eq!(responses(&sent(&wb, cx)), [("r1".into(), Decision::Allow)]);
     }
 }

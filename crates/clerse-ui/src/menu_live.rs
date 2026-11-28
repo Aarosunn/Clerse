@@ -8,9 +8,9 @@
 //! Archive, Trash → not in the sidebar; agent → "Claude Code" for every row; "N live" chip →
 //! hidden (0); decision history ("Decided today", "Earlier in this thread") → empty; allow rules
 //! → only the timeout rule, which is real; notes, PDFs, diagrams, Notes/Archive folders,
-//! CLAUDE.md rows → omitted; home filter chips → omitted (no behaviour); settings sheet → only the
-//! timeout and the model are live, the rest is misc-7's sample data and the subtitle says so;
-//! `global/claude_bin` is never shown.
+//! CLAUDE.md rows → omitted; home filter chips → omitted (no behaviour); settings sheet → the
+//! timeout and the model only (misc-7's other pages, toggles, per-tool timeouts and allow rules
+//! have no backend and are not drawn); `global/claude_bin` is never shown.
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -23,7 +23,6 @@ use crate::derive::{
     attach_kind, edit_strings, file_name, relative_time, spans, str_of, target, threads, title_of,
 };
 use crate::menu::*;
-use crate::menu_fixtures;
 use crate::reader::{TermSpan, TermStyle};
 use crate::scene::{Dot, Span, WinKind};
 use crate::state::{is_question, questions};
@@ -112,24 +111,12 @@ pub struct MenuState {
     pub filter: String,
     /// Palette, deny-reason or model text.
     pub text: String,
-    /// The palette was opened over the canvas: no menu screen behind it.
-    pub over_canvas: bool,
 }
 
 impl MenuState {
     pub fn new(screen: MenuScreen) -> Self {
         Self {
             screen,
-            ..Self::default()
-        }
-    }
-
-    /// The palette over the canvas (`:` / ctrl-k there).
-    pub fn palette_over_canvas() -> Self {
-        Self {
-            layer: Layer::Palette,
-            editing: Editing::Palette,
-            over_canvas: true,
             ..Self::default()
         }
     }
@@ -147,10 +134,9 @@ pub enum Action {
     /// Send this call: `permission.respond` or `settings.set`. After a `settings.set` succeeds
     /// the caller stores the value in [`Live`].
     Send(Call),
-    /// Leave the menu, then feed these keys to the canvas model (palette canvas commands).
+    /// Leave the menu, then run these canvas keys as if pressed there (palette canvas
+    /// commands): some are model keys, some are the view's own (camera, minimap).
     Run(&'static [&'static str]),
-    /// The palette over the canvas picked a menu screen: show the menu (`MenuState.screen`).
-    Menu,
     /// Leave the menu.
     Close,
 }
@@ -450,6 +436,13 @@ impl<'a> Ctx<'a> {
         v
     }
 
+    /// The pinned request, only if it is still pending. Decisions act on this, never on the
+    /// display fallback of [`Ctx::request`].
+    fn exact(&self) -> Option<&'a PermissionRequest> {
+        let id = self.s.request.as_ref()?;
+        self.live.pending.iter().find(|r| &r.request_id == id)
+    }
+
     fn request(&self) -> Option<&'a PermissionRequest> {
         let p = self.pending();
         p.iter()
@@ -721,7 +714,7 @@ pub fn scene(live: &Live, s: &MenuState) -> MenuScene {
         Layer::Palette => Some(Overlay::Palette(palette(&cx))),
         Layer::Settings => Some(Overlay::Settings(Box::new(settings(live, s)))),
     };
-    let screen = (!s.over_canvas).then(|| screen(&cx, overlay.is_none()));
+    let screen = Some(screen(&cx, overlay.is_none()));
     MenuScene {
         backdrop: if overlay.is_some() {
             Backdrop::Live
@@ -1410,7 +1403,8 @@ fn request_pane(cx: &Ctx, r: &PermissionRequest) -> RequestPane {
         .unwrap_or_default();
     let changes: Vec<FileRow> = th.map_or(vec![], |th| {
         th.tools()
-            .filter(|(_, t)| attach_kind(&t.name) == Some(WinKind::Diff))
+            // Finished edits only: the one awaiting this approval has not changed anything.
+            .filter(|(_, t)| attach_kind(&t.name) == Some(WinKind::Diff) && t.result.is_some())
             .map(|(_, t)| FileRow {
                 name: str_of(&t.input, "file_path"),
                 hint: None,
@@ -1712,11 +1706,7 @@ fn palette(cx: &Ctx) -> Palette {
         }
     }
     Palette {
-        scope: if st.over_canvas {
-            s("Canvas")
-        } else {
-            cx.ws().map_or_else(|| s("Menu"), |w| w.p.name.clone())
-        },
+        scope: cx.ws().map_or_else(|| s("Menu"), |w| w.p.name.clone()),
         typed: st.text.clone(),
         esc: s("esc"),
         matches: found.len() as u32,
@@ -1731,22 +1721,16 @@ fn timeout_of(live: &Live) -> u64 {
         .clamp(1, TIMEOUT_MAX)
 }
 
-/// misc-7 with the two live settings. Everything else on the page stays the mockup's sample
-/// data (PLAN §2), and the subtitle says so.
+/// The settings sheet: the two live rows only. misc-7's other rows have no backend (PLAN §2:
+/// never invented).
 fn settings(live: &Live, st: &MenuState) -> Settings {
-    let base = match menu_fixtures::load("misc-7").and_then(|m| m.overlay) {
-        Some(Overlay::Settings(sheet)) => *sheet,
-        _ => bare_settings(),
-    };
-    live_sheet(base, live, st)
+    live_sheet(bare_settings(), live, st)
 }
 
 /// `base` with the live timeout and model rows.
 fn live_sheet(mut sheet: Settings, live: &Live, st: &MenuState) -> Settings {
     let value = timeout_of(live);
-    sheet.subtitle = s(
-        "Approval timeout and model are saved in the daemon. The rest of this page is sample data.",
-    );
+    sheet.subtitle = s("How long Claude waits for you, and which model it uses.");
     sheet.timeout = SliderSetting {
         label: s("Approval timeout"),
         description: s("A pending request is denied when time runs out. 1 s to 24 h."),
@@ -1782,8 +1766,8 @@ fn live_sheet(mut sheet: Settings, live: &Live, st: &MenuState) -> Settings {
     sheet
 }
 
-/// The sheet without misc-7's sample rows: a Permissions page the two live rows fill in. The
-/// view skips the empty dropdown, lists and toggles.
+/// The sheet without misc-7's sample rows: a Permissions page the two live rows fill in
+/// ([`live_sheet`]). The view skips the empty dropdown, lists and toggles.
 fn bare_settings() -> Settings {
     let empty = |label: &str| PairList {
         label: String::new(),
@@ -1886,6 +1870,12 @@ pub fn key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
         "y" | "a" | "n" | "N" if st.screen == MenuScreen::Inbox => decide(st, live, key),
         _ => None,
     }
+}
+
+/// Pin the request the inbox cursor shows, so the next decision key answers that one.
+pub fn pin(st: &mut MenuState, live: &Live) {
+    let id = Ctx::new(live, st).request().map(|r| r.request_id.clone());
+    st.request = id;
 }
 
 fn go(st: &mut MenuState, screen: MenuScreen) {
@@ -2010,7 +2000,13 @@ fn respond(r: &PermissionRequest, decision: Decision, message: Option<String>) -
 /// answer needs an option picked on the canvas card.
 fn decide(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
     let cx = Ctx::new(live, st);
-    let r = cx.request()?;
+    let Some(r) = cx.exact() else {
+        // The pinned request is gone (resolved, timed out): pin the one now under the cursor and
+        // answer nothing, so a key meant for one request never answers another.
+        drop(cx);
+        pin(st, live);
+        return None;
+    };
     let pending = cx.pending();
     // The cursor moves to the next request, since this one is about to resolve.
     let i = pending.iter().position(|x| x.request_id == r.request_id)?;
@@ -2048,9 +2044,6 @@ fn edit_key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
                 Editing::Palette => {
                     st.layer = Layer::None;
                     st.text.clear();
-                    if st.over_canvas {
-                        return Some(Action::Close);
-                    }
                 }
                 _ => st.text.clear(),
             }
@@ -2064,7 +2057,9 @@ fn edit_key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
                 Editing::Why => {
                     let msg = std::mem::take(&mut st.text).trim().to_string();
                     let cx = Ctx::new(live, st);
-                    let r = cx.request()?;
+                    // Only the request the reason was typed for; if it resolved meanwhile, the
+                    // reason is dropped rather than sent with another request.
+                    let r = cx.exact()?;
                     Some(respond(r, Decision::Deny, (!msg.is_empty()).then_some(msg)))
                 }
                 Editing::Model => {
@@ -2118,15 +2113,13 @@ fn run(st: &mut MenuState, live: &Live) -> Option<Action> {
     st.row = 0;
     match c.cmd {
         Cmd::Canvas(keys) => Some(Action::Run(keys)),
-        Cmd::Key(keys) if st.over_canvas => Some(Action::Run(keys)),
         Cmd::Key(keys) => keys.first().and_then(|k| key(st, live, k)),
         Cmd::Screen(screen) => {
             go(st, screen);
-            if std::mem::take(&mut st.over_canvas) {
-                Some(Action::Menu)
-            } else {
-                None
+            if screen == MenuScreen::Inbox {
+                pin(st, live);
             }
+            None
         }
         Cmd::Settings | Cmd::Model => {
             st.layer = Layer::Settings;
@@ -2145,7 +2138,7 @@ fn settings_key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
         "escape" => {
             st.layer = Layer::None;
             st.row = 0;
-            st.over_canvas.then_some(Action::Close)
+            None
         }
         "j" | "down" => {
             st.row = 1;

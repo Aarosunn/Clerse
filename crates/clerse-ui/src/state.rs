@@ -325,7 +325,16 @@ pub struct Model {
     pub timeout_secs: Option<u64>,
     /// The node a menu Open asked for, selected once its project has loaded.
     select_after_load: Option<NodeId>,
+    /// `menu_refresh` sent a `project.list` whose answer should load the other projects instead
+    /// of (re)opening the current one. Cleared on disconnect: a reconnect's list must subscribe.
+    menu_list_pending: bool,
+    /// Palette commands the view runs itself (camera, minimap, park, attachments): the view
+    /// drains this after each key, as if the key had been pressed on the canvas.
+    pub replay: Vec<&'static str>,
 }
+
+/// Canvas keys that are view actions, not model keys (`views::bind_keys`).
+const VIEW_KEYS: [&str; 7] = ["m", "z", "p", "o", "+", "-", "0"];
 
 /// The two settings the menu may write (PLAN §2); `global/claude_bin` never.
 const MENU_SETTINGS: [&str; 2] = ["permission_timeout_secs", "model"];
@@ -365,6 +374,8 @@ impl Model {
             menu_forks: HashMap::new(),
             timeout_secs: None,
             select_after_load: None,
+            menu_list_pending: false,
+            replay: vec![],
         }
     }
 
@@ -455,6 +466,7 @@ impl Model {
         // permissions on the next events.subscribe.
         self.permissions.clear();
         self.leave_modal();
+        self.menu_list_pending = false;
         // A prompt waiting for its root node must not auto-send after reconnect.
         if let Some(p) = self.queued_prompt.take() {
             self.restore_prompt(&p);
@@ -497,6 +509,8 @@ impl Model {
             self.camera = (-40.0, -40.0);
             self.fork_heads.clear();
         }
+        // A pending menu Open for another project is void once a different one opens.
+        self.select_after_load = None;
         self.project = Some(id);
         // A request already pending for this project takes the keys now that its card shows.
         if self.front().is_some() {
@@ -544,7 +558,7 @@ impl Model {
                 let keep = self
                     .project
                     .filter(|id| self.projects.iter().any(|p| p.id == *id));
-                if self.view == View::Menu
+                if std::mem::take(&mut self.menu_list_pending)
                     && let Some(cur) = keep
                 {
                     // The menu opened: the current project is live already; load the others.
@@ -591,6 +605,8 @@ impl Model {
                 self.reorder();
                 if let Some(n) = self.select_after_load.take() {
                     self.select(Some(n));
+                    // If a card has the keys, it is the one on screen (y / a / n answer it).
+                    self.show_front();
                 }
                 if self.selected_index().is_none() {
                     // Land on the newest node: that is where work continues.
@@ -872,7 +888,8 @@ impl Model {
 
     /// Calls that refresh the menu's data; the view sends them when the menu opens. The
     /// `project.list` answer asks for the other projects' nodes (see `on_response`).
-    pub fn menu_refresh(&self) -> Vec<Call> {
+    pub fn menu_refresh(&mut self) -> Vec<Call> {
+        self.menu_list_pending = true;
         vec![
             Call::ProjectList {},
             Call::SettingsGet {
@@ -883,8 +900,9 @@ impl Model {
     }
 
     /// What the menu shows, as `menu_live` takes it.
-    // ponytail: clones every loaded node per call (a key, a menu frame). Borrow instead if big
-    // workspaces make the menu slow.
+    // ponytail: copies every loaded node per call (one per menu key, one per menu frame while it
+    // shows): O(all nodes) each time, fine for thousands of nodes. Ceiling: workspaces with tens
+    // of thousands of nodes. Upgrade: make `menu_live::Live` borrow (`Live<'a>` over slices).
     pub fn menu_live(&self, now_ms: i64) -> menu_live::Live {
         let mut nodes = self.menu_nodes.clone();
         let mut fork_heads = self.menu_forks.clone();
@@ -919,11 +937,12 @@ impl Model {
                 self.leave_menu(self.view_before_menu);
                 vec![]
             }
-            // Only the palette over the canvas asks for this; the menu is already up.
-            Action::Menu => vec![],
             Action::Run(keys) => {
                 self.leave_menu(self.view_before_menu);
-                keys.iter().flat_map(|k| self.key(k)).collect()
+                let (view, model): (Vec<&str>, Vec<&str>) =
+                    keys.iter().partition(|k| VIEW_KEYS.contains(k));
+                self.replay.extend(view);
+                model.iter().flat_map(|k| self.key(k)).collect()
             }
             Action::Open {
                 project,
@@ -2504,6 +2523,8 @@ mod tests {
         // y on Home does nothing; in the inbox it answers the cursor request.
         assert!(press(&mut m, &["y"]).is_empty());
         m.menu.screen = MenuScreen::Inbox;
+        // Entering the inbox pins the request under the cursor (the palette does this).
+        m.menu.request = Some("r1".into());
         assert_eq!(
             press(&mut m, &["y"]),
             vec![Call::PermissionRespond {
@@ -2514,7 +2535,9 @@ mod tests {
             }]
         );
         assert_eq!(m.view, View::Menu);
-        // Letters are text while typing a reason, not view keys.
+        // Letters are text while typing a reason, not view keys (on the next request, r2).
+        m.apply(Event::ControlRequest(permission("r2", "Bash", json!({}))));
+        m.menu.request = Some("r2".into());
         press(&mut m, &["N", "c", "r"]);
         assert_eq!((m.view, m.menu.text.as_str()), (View::Menu, "cr"));
         press(&mut m, &["escape", "tab"]);
@@ -2532,5 +2555,59 @@ mod tests {
         press(&mut m, &[":", "k", "e", "y", " ", "h", "enter"]);
         assert_eq!(m.view, View::Canvas);
         assert!(m.help, "? ran on the canvas");
+    }
+
+    #[test]
+    fn a_reconnect_while_the_menu_is_open_subscribes_again() {
+        let mut m = menu_model();
+        // The menu's own list was in flight when the socket dropped.
+        m.menu_refresh();
+        m.on_disconnected("gone");
+        let mut calls = m.on_connected();
+        calls.extend(m.on_response(
+            &Call::ProjectList {},
+            Ok(json!([project(1, "a"), project(2, "b")])),
+        ));
+        assert!(
+            calls.contains(&Call::EventsSubscribe { project_id: 1 }),
+            "{calls:?}"
+        );
+        assert_eq!(m.view, View::Menu);
+    }
+
+    #[test]
+    fn palette_view_commands_are_left_for_the_view() {
+        let mut m = menu_model();
+        press(&mut m, &[":", "m", "i", "n", "i", "m", "a", "p", "enter"]);
+        assert_eq!(m.view, View::Canvas);
+        assert_eq!(m.replay, ["m"]);
+    }
+
+    #[test]
+    fn a_menu_open_brings_the_new_projects_card_on_screen() {
+        let mut m = menu_model();
+        let mut req = permission("r2", "Bash", json!({}));
+        req.project_id = 2;
+        req.node_id = 11;
+        m.apply(Event::ControlRequest(req));
+        m.perform(Action::Open {
+            project: 2,
+            node: Some(10),
+            reader: false,
+        });
+        assert_eq!(m.mode, Mode::Modal);
+        let mut b = vec![
+            node(10, None, Role::User),
+            node(11, Some(10), Role::Assistant),
+        ];
+        for n in &mut b {
+            n.project_id = 2;
+        }
+        m.on_response(&Call::NodeList { project_id: 2 }, Ok(json!(b)));
+        assert_eq!(
+            m.selected,
+            Some(11),
+            "the card's node, so y answers what is shown"
+        );
     }
 }
