@@ -26,8 +26,8 @@ use super::input::{Submitted, TextInput};
 use super::live::{self, Live, unix_ms};
 use super::window::{Anchor, Anchors, SelectWindow, ThreadWindow};
 use super::*;
-use crate::derive::derive;
-use crate::scene::{Body, Composer, Item, Scene, WinId};
+use crate::derive::{EMPTY_WIN, derive};
+use crate::scene::{Body, Composer, Item, Rect, Scene, WinId};
 use crate::select::{drawn_rects, message_order, select_window, window_views};
 use crate::state::{Mode, Model};
 
@@ -276,6 +276,40 @@ impl Workbench {
         if moved && let Some((w, i)) = self.cursor {
             self.scroll_to(w, i, cx);
         }
+    }
+
+    /// Live: keep the selected window in view. When the selection, its window's rect or the
+    /// pending requests change (j/k, a fork, a turn starting, a request arriving, the window
+    /// growing), pan just enough to show the whole window; otherwise leave the camera alone.
+    /// A fresh project's "New thread" window is centred horizontally once.
+    fn follow(&mut self, c: Rect) {
+        let Source::Live(l) = &mut self.source else {
+            return;
+        };
+        let Some(sel) = self.scene.selected else {
+            return;
+        };
+        let Some(r) = self
+            .scene
+            .windows
+            .iter()
+            .find(|w| w.id == sel)
+            .map(|w| w.rect)
+        else {
+            return;
+        };
+        if sel == EMPTY_WIN && l.centred != l.model.project {
+            l.centred = l.model.project;
+            self.camera.pan.x = c.x + c.w / 2. - (r.x + r.w / 2.) * self.camera.zoom;
+        }
+        let key = (l.model.selected, sel, r, l.model.permissions.len());
+        if l.followed == Some(key) {
+            return;
+        }
+        l.followed = Some(key);
+        let (dx, dy) = chrome::reveal(r, self.camera, c, self.scene.minimap, self.scene.focus);
+        self.camera.pan.x += dx;
+        self.camera.pan.y += dy;
     }
 
     // ---------------------------------------------------------------- scene → entities
@@ -708,6 +742,7 @@ impl Render for Workbench {
         self.anchors.borrow_mut().clear();
         let (w, h) = size_f(window.viewport_size());
         let c = chrome::canvas_rect(w, h);
+        self.follow(c);
         let rects = drawn_rects(&self.scene, &self.hidden);
         let world = canvas(
             World {
@@ -1182,9 +1217,14 @@ mod tests {
 
     /// Feeds a recorded daemon session straight into the model (no socket).
     fn play_tape(wb: &Entity<Workbench>, cx: &mut VisualTestContext, name: &str) {
+        play_tape_to(wb, cx, name, usize::MAX);
+    }
+
+    /// The first `lines` lines of a tape.
+    fn play_tape_to(wb: &Entity<Workbench>, cx: &mut VisualTestContext, name: &str, lines: usize) {
         let path = format!("{}/../../fixtures/tapes/{name}", env!("CARGO_MANIFEST_DIR"));
         let mut calls = HashMap::new();
-        for line in std::fs::read_to_string(path).unwrap().lines() {
+        for line in std::fs::read_to_string(path).unwrap().lines().take(lines) {
             let v: serde_json::Value = serde_json::from_str(line).unwrap();
             if v["dir"] == "c2d" {
                 let r: clerse_protocol::Request = serde_json::from_value(v["msg"].clone()).unwrap();
@@ -1216,6 +1256,36 @@ mod tests {
         play_tape(&wb, cx, "stream-allow.ndjson");
         assert_eq!(wb.read_with(cx, |t, _| t.scene.selected), Some(1));
         assert_eq!(full_windows(&wb, cx), vec![1]);
+    }
+
+    #[gpui::test]
+    fn the_streaming_window_is_brought_into_view(cx: &mut TestAppContext) {
+        cx.update(crate::views::bind_keys);
+        let (wb, cx) = cx.add_window_view(|w, cx| Workbench::with_model(Model::new("/w"), w, cx));
+        cx.run_until_parked();
+        // Mid-stream: the turn runs in the last of nine branch windows, below the viewport.
+        play_tape_to(&wb, cx, "long-stream.ndjson", 200);
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+        let (w, h) = cx.update(|w, _| size_f(w.viewport_size()));
+        let c = chrome::canvas_rect(w, h);
+        wb.read_with(cx, |t, _| {
+            let sel = t.scene.selected.expect("a selected window");
+            let win = t.scene.windows.iter().find(|w| w.id == sel).unwrap();
+            assert_eq!(
+                win.dot,
+                crate::scene::Dot::Running,
+                "the streaming window is selected"
+            );
+            assert_eq!(
+                chrome::reveal(win.rect, t.camera, c, t.scene.minimap, t.scene.focus),
+                (0., 0.),
+                "fully in view: {:?} at {:?}",
+                win.rect,
+                t.camera.pan
+            );
+            assert_ne!(t.camera.pan.y, 0., "it had to pan");
+        });
     }
 
     #[gpui::test]

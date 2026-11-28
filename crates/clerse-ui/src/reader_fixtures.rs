@@ -42,7 +42,8 @@ fn items(rects: [Rect; 7], icons: [Vec<MarginIcon>; 7]) -> Vec<ReaderItem> {
 }
 
 fn pane(x: f32, w: f32, rects: [Rect; 7], icons: [Vec<MarginIcon>; 7]) -> ThreadPane {
-    let (mx, cx) = (x + w - 35.0, x + w - 5.0);
+    // Controls re-measured: glyph centres 1028.5 and 1055.5 in reading-1 (pane right 1066).
+    let (mx, cx) = (x + w - 35.0, x + w - 10.5);
     ThreadPane {
         title: "Permission timeouts".into(),
         tab: r(x, 74.0, 354.0, 59.0),
@@ -58,7 +59,7 @@ fn pane(x: f32, w: f32, rects: [Rect; 7], icons: [Vec<MarginIcon>; 7]) -> Thread
         controls: vec![
             WindowControl {
                 kind: ControlKind::Canvas,
-                x: cx - 27.0 - 1.0,
+                x: cx - 27.5,
                 y: 103.0,
             },
             WindowControl {
@@ -718,28 +719,24 @@ mod tests {
         assert_eq!(fronts, ["ipc.rs", "cargo test"]);
     }
 
+    /// `place` over each column's entries (anchors = the measured message tops) lands every
+    /// entry where the mockup draws it. reading-2's folded notes sit a little above their
+    /// messages in the mockup (it stacks them tight), hence the looser bound there.
     #[test]
-    fn place_reproduces_reading_1_columns() {
-        let a = load("reading-1").unwrap();
-        for col in [&a.left, &a.right] {
-            let items: Vec<&SideItem> = col.groups[0]
-                .items
-                .iter()
-                .filter(|i| i.anchor.is_some())
-                .collect();
-            let ask: Vec<(f32, f32)> = items
-                .iter()
-                .map(|i| (a.thread.items[i.anchor.unwrap()].rect.y, i.rect.h))
-                .collect();
-            // The right column's first item sits alone; the left's start below two context items.
-            let tops = place(&ask, SIDE_GAP);
-            for (t, i) in tops.iter().zip(&items) {
-                assert!(
-                    (t - i.rect.y).abs() <= 4.0,
-                    "{}: {t} vs {}",
-                    i.title,
-                    i.rect.y
-                );
+    fn place_reproduces_both_mockups() {
+        for (name, tol) in [("reading-1", 2.0), ("reading-2", 12.5)] {
+            let s = load(name).unwrap();
+            for col in [&s.left, &s.right] {
+                let es = entries(col);
+                let ask: Vec<(Option<f32>, f32)> = es
+                    .iter()
+                    .map(|e| (e.anchor().map(|a| s.thread.items[a].rect.y), e.height()))
+                    .collect();
+                let tops = place(&ask, col.rect.y + COLUMN_PAD, SIDE_GAP);
+                for (t, e) in tops.iter().zip(&es) {
+                    let want = e.scene_y();
+                    assert!((t - want).abs() <= tol, "{name} {e:?}: {t} vs {want}");
+                }
             }
         }
     }

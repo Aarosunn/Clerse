@@ -30,10 +30,22 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     // Gallery fixtures show the theme components instead of a scene: page 0 canvas, page 1 menu.
     let mut gallery_page = None;
+    // Reader fixtures open a `ReaderView` instead of the workbench.
+    let mut reading = None;
+    // Menu and overlay fixtures open a `MenuView`.
+    let mut menu = None;
     let fixture = args.iter().position(|a| a == "--fixture").and_then(|i| {
         let name = args.get(i + 1).cloned().unwrap_or_default();
         if let Some(p) = clerse_ui::fixtures::gallery_page(&name) {
             gallery_page = Some(p);
+            return None;
+        }
+        if let Some(s) = clerse_ui::reader_fixtures::load(&name) {
+            reading = Some(s);
+            return None;
+        }
+        if let Some(s) = clerse_ui::menu_fixtures::load(&name) {
+            menu = Some(s);
             return None;
         }
         Some(clerse_ui::fixtures::load(&name).unwrap_or_else(|| {
@@ -80,6 +92,22 @@ fn main() {
                 ..Default::default()
             };
             let opened = match fixture {
+                _ if reading.is_some() => {
+                    let scene = reading.take().expect("checked");
+                    clerse_ui::views::bind_keys(cx);
+                    clerse_ui::views::reader::bind_keys(cx);
+                    cx.open_window(options, |window, cx| {
+                        cx.new(|cx| clerse_ui::views::reader::ReaderView::new(scene, window, cx))
+                    })
+                    .map(|_| ())
+                }
+                _ if menu.is_some() => {
+                    let scene = menu.take().expect("checked");
+                    cx.open_window(options, |window, cx| {
+                        cx.new(|cx| clerse_ui::views::menu::MenuView::new(scene, window, cx))
+                    })
+                    .map(|_| ())
+                }
                 _ if gallery_page.is_some() => {
                     let page = gallery_page.unwrap_or(0);
                     cx.open_window(options, |_, cx| {

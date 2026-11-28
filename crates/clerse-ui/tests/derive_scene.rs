@@ -117,6 +117,36 @@ fn fork_in_the_middle_is_a_second_window_with_a_branch_link() {
 }
 
 #[test]
+fn a_branch_window_fits_its_composer_and_a_long_slug_is_capped() {
+    // 1 → 2 → 3 → 4, and 5 → 6 forked from reply 2 with a long-worded prompt.
+    let mut nodes = chain();
+    nodes.extend([
+        node(
+            5,
+            Some(2),
+            Role::User,
+            "Internationalisation considerations everywhere please",
+        ),
+        a(6, 5),
+    ]);
+    let mut m = model(nodes);
+    m.select(Some(4));
+    let d = run(&m, &UiState::default());
+    let branch = win(&d, 5).branch.clone().unwrap();
+    assert!(branch.chars().count() <= 24, "{branch}");
+    assert!(branch.starts_with("internationalisation-"), "{branch}");
+    let unselected = win(&d, 5).rect.h;
+    // Selected: the full composer joins, so the window grows instead of hiding its messages.
+    m.select(Some(6));
+    let d = run(&m, &UiState::default());
+    let selected = win(&d, 5).rect.h;
+    assert!(selected > unselected, "{unselected} -> {selected}");
+    assert!((220. ..=420.).contains(&selected));
+    // The main thread stays the tall column.
+    assert_eq!(win(&d, 1).rect.h, 773.);
+}
+
+#[test]
 fn fork_at_a_leaf_then_continue_on_the_parent() {
     // `f` on leaf 4 made draft 5; then Continue on 4 added user 6.
     let mut nodes = chain();

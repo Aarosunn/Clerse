@@ -1,5 +1,7 @@
 Icons in this directory are from Lucide (https://lucide.dev, github.com/lucide-icons/lucide),
 taken from the lucide-static 0.468.0 npm package (icons/<name>.svg); class attribute and license comment stripped.
+note, file-lines, terminal-wide, tray and flow are redrawn from Lucide paths (sticky-note, file,
+square-terminal, inbox, workflow) to match the mockups; rotate-cw and funnel are Lucide's.
 
 ISC License
 

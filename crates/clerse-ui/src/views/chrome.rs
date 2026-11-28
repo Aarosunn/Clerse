@@ -53,6 +53,41 @@ pub fn notches(c: Rect, minimap: bool, focus: bool) -> Vec<FrameNotch> {
     v
 }
 
+/// Pan step (dx, dy) that brings world rect `r` fully into the canvas's clear part: inside the
+/// canvas, below the crumb popout and above the bottom bar and the minimap where they overlap it
+/// horizontally. (0, 0) when it already is. A rect too big for that shows its top-left.
+pub fn reveal(r: Rect, camera: Camera, c: Rect, minimap: bool, focus: bool) -> (f32, f32) {
+    const MARGIN: f32 = 16.;
+    // Move [a, b] into [lo, hi]; the low end wins when it cannot fit.
+    let fit = |a: f32, b: f32, lo: f32, hi: f32| {
+        if a < lo {
+            lo - a
+        } else if b > hi {
+            (hi - b).max(lo - a)
+        } else {
+            0.
+        }
+    };
+    let z = camera.zoom;
+    let (x0, y0) = (camera.pan.x + r.x * z, camera.pan.y + r.y * z);
+    let (x1, y1) = (x0 + r.w * z, y0 + r.h * z);
+    let dx = fit(x0, x1, c.x + MARGIN, c.x + c.w - MARGIN);
+    let under = |start: f32, len: f32| x0 + dx < c.x + start + len && c.x + start < x1 + dx;
+    let mut top = c.y + MARGIN;
+    if under(popout_start(c, POPOUT_LEN), POPOUT_LEN) {
+        top = c.y + CRUMB_DEPTH + MARGIN;
+    }
+    let mut bottom = c.y + c.h - MARGIN;
+    let bl = bar_len(focus);
+    if under(popout_start(c, bl), bl) {
+        bottom = bottom.min(c.y + c.h - BAR_DEPTH - MARGIN);
+    }
+    if minimap && under(c.w - MAP_W, MAP_W) {
+        bottom = bottom.min(c.y + c.h - MAP_H - MARGIN);
+    }
+    (dx, fit(y0, y1, top, bottom))
+}
+
 fn crumb_text(scene: &Scene, i: usize) -> String {
     scene
         .crumb
@@ -68,11 +103,14 @@ pub fn crumb(scene: &Scene, c: Rect) -> AnyElement {
         POPOUT_LEN,
         CRUMB_DEPTH,
     ))
-    .child(ui::crumb(
-        &crumb_text(scene, 0),
-        &crumb_text(scene, 1),
-        &crumb_text(scene, 2),
-    ))
+    .child(
+        ui::crumb(
+            &crumb_text(scene, 0),
+            &crumb_text(scene, 1),
+            &crumb_text(scene, 2),
+        )
+        .max_w(POPOUT_LEN),
+    )
     .into_any_element()
 }
 
@@ -176,4 +214,55 @@ pub fn minimap(scene: &Scene, rects: &[(WinId, Rect)], camera: Camera, c: Rect) 
 /// Zoom label: the scene's percent at camera scale 1.0 (PLAN D3), scaled by the camera.
 pub fn zoom_label(scene: &Scene, camera: Camera) -> u32 {
     (scene.zoom_percent as f32 * camera.zoom).round() as u32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::point;
+
+    const C: Rect = Rect {
+        x: 72.,
+        y: 18.,
+        w: 1510.,
+        h: 964.,
+    };
+
+    fn cam(x: f32, y: f32) -> Camera {
+        Camera {
+            pan: point(x, y),
+            zoom: 1.,
+        }
+    }
+
+    #[test]
+    fn reveal_moves_only_what_is_out_of_view() {
+        let main = Rect {
+            x: 382.,
+            y: 124.,
+            w: 511.,
+            h: 773.,
+        };
+        assert_eq!(reveal(main, cam(0., 0.), C, true, false), (0., 0.));
+        // A window below the viewport, right of the bottom bar and under the minimap: its
+        // bottom lands above the map.
+        let low = Rect {
+            x: 1100.,
+            y: 900.,
+            w: 420.,
+            h: 300.,
+        };
+        let (dx, dy) = reveal(low, cam(0., 0.), C, true, false);
+        assert_eq!(dx, 0.);
+        assert_eq!(900. + 300. + dy, C.y + C.h - MAP_H - 16.);
+        // Without the minimap only the canvas edge counts.
+        let (_, dy) = reveal(low, cam(0., 0.), C, false, false);
+        assert_eq!(900. + 300. + dy, C.y + C.h - 16.);
+        // One reaching under the bottom bar stops above the bar.
+        let (_, dy) = reveal(Rect { x: 960., ..low }, cam(0., 0.), C, false, false);
+        assert_eq!(900. + 300. + dy, C.y + C.h - BAR_DEPTH - 16.);
+        // Above the viewport and under the crumb: down to just below the crumb.
+        let (_, dy) = reveal(main, cam(0., -400.), C, true, false);
+        assert_eq!(124. - 400. + dy, C.y + CRUMB_DEPTH + 16.);
+    }
 }

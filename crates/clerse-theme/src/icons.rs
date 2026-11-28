@@ -87,6 +87,21 @@ icons! {
     PanelTop => "panel-top",
     File => "file",
     FolderTree => "folder-tree",
+    // Drawn on Lucide paths (ISC) for the Reader / menu mockups:
+    // Note with the fold at the bottom-right (reading-1 notes).
+    Note => "note",
+    // Narrow file with two short lines (reading-1 PDF).
+    FileLines => "file-lines",
+    // Single-arrow rerun (Lucide rotate-cw).
+    RotateCw => "rotate-cw",
+    // Terminal as a wide rounded rectangle (reading-1 tabs and margin).
+    TerminalWide => "terminal-wide",
+    // Open-topped inbox tray (the rail).
+    Tray => "tray",
+    // Two boxes joined by an elbow with clear space (rail Canvas switch, reader controls).
+    Flow => "flow",
+    // Filter funnel (Lucide funnel), for the menu's "All threads" chip.
+    Funnel => "funnel",
 }
 
 impl AssetSource for Assets {

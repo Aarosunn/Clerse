@@ -212,21 +212,95 @@ pub fn popout(rect: (f32, f32, f32, f32)) -> Div {
         .justify_center()
 }
 
-/// Top crumb: "clerse / Permission timeouts / main".
-pub fn crumb(workspace: &str, thread: &str, branch: &str) -> Div {
-    let sep = || text(TYPE_CRUMB, TEXT_FAINT).child("/");
-    div()
-        .flex()
-        .items_center()
-        .gap(u(11.5))
-        .child(text(TYPE_CRUMB, TEXT_HINT).child(gpui::SharedString::from(workspace.to_string())))
-        .child(sep())
-        .child(
-            text_w(TYPE_CRUMB, TEXT, WEIGHT_MEDIUM)
-                .child(gpui::SharedString::from(thread.to_string())),
-        )
-        .child(sep())
-        .child(mono(13.3, TEXT_SECONDARY).child(gpui::SharedString::from(branch.to_string())))
+/// Top crumb: "clerse / Permission timeouts / main". A thread title too long for the popout
+/// ends in an ellipsis (see [`Crumb::max_w`]).
+pub fn crumb(workspace: &str, thread: &str, branch: &str) -> Crumb {
+    Crumb {
+        workspace: workspace.to_string().into(),
+        thread: thread.to_string().into(),
+        branch: branch.to_string().into(),
+        max_w: CRUMB_MAX_W,
+    }
+}
+
+/// The crumb popout's width in canvas-1.
+const CRUMB_MAX_W: f32 = 500.;
+const CRUMB_GAP: f32 = 11.5;
+const CRUMB_PAD: f32 = 28.;
+const CRUMB_MONO: f32 = 13.3;
+
+#[derive(IntoElement)]
+pub struct Crumb {
+    workspace: gpui::SharedString,
+    thread: gpui::SharedString,
+    branch: gpui::SharedString,
+    max_w: f32,
+}
+
+impl Crumb {
+    /// Width the whole row must fit (design px, padding included).
+    pub fn max_w(mut self, w: f32) -> Self {
+        self.max_w = w;
+        self
+    }
+}
+
+impl RenderOnce for Crumb {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        // gpui's `truncate()` keeps the width a nowrap text measured first (its natural one), so
+        // the title is cut here, measured with the fonts `text`/`mono` use.
+        let k = f32::from(window.rem_size()) / 16.;
+        let font = |family: gpui::SharedString, weight| gpui::Font {
+            weight,
+            ..gpui::font(family)
+        };
+        let run = |s: &str, f: &gpui::Font| gpui::TextRun {
+            len: s.len(),
+            font: f.clone(),
+            color: color(TEXT),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let width = |s: &gpui::SharedString, f: gpui::Font, size: f32| {
+            let line =
+                window
+                    .text_system()
+                    .shape_line(s.clone(), px(size * k), &[run(s, &f)], None);
+            f32::from(line.width) / k
+        };
+        let regular = font(ui_font(), gpui::FontWeight::NORMAL);
+        let medium = font(ui_font(), WEIGHT_MEDIUM);
+        let fixed = width(&self.workspace, regular.clone(), TYPE_CRUMB)
+            + 2. * width(&"/".into(), regular, TYPE_CRUMB)
+            + width(
+                &self.branch,
+                font(mono_font(), gpui::FontWeight::NORMAL),
+                CRUMB_MONO,
+            )
+            + 4. * CRUMB_GAP
+            + 2. * CRUMB_PAD;
+        let room = (self.max_w - fixed).max(0.);
+        let thread = if width(&self.thread, medium.clone(), TYPE_CRUMB) > room {
+            let mut runs = vec![run(&self.thread, &medium)];
+            cx.text_system()
+                .line_wrapper(medium, px(TYPE_CRUMB * k))
+                .truncate_line(self.thread.clone(), px(room * k), "…", &mut runs)
+        } else {
+            self.thread
+        };
+        let sep = || text(TYPE_CRUMB, TEXT_FAINT).child("/");
+        div()
+            .flex()
+            .items_center()
+            .gap(u(CRUMB_GAP))
+            .px(u(CRUMB_PAD))
+            .child(text(TYPE_CRUMB, TEXT_HINT).child(self.workspace))
+            .child(sep())
+            .child(text_w(TYPE_CRUMB, TEXT, WEIGHT_MEDIUM).child(thread))
+            .child(sep())
+            .child(mono(CRUMB_MONO, TEXT_SECONDARY).child(self.branch))
+    }
 }
 
 /// What a bottom-bar control does.
@@ -528,7 +602,11 @@ fn rail_button_in(
         .justify_center()
         .rounded(u(10.))
         .flex_none()
-        .child(icon(i, u(14.5), color(if selected { TEXT } else { idle })));
+        .child(icon(
+            i,
+            u(RAIL_GLYPH),
+            color(if selected { TEXT } else { idle }),
+        ));
     let b = if selected {
         b.bg(color(RAIL_SELECTED))
     } else {
@@ -581,7 +659,7 @@ impl RenderOnce for Rail {
             .text_color(color(TEXT_SECONDARY));
         let inbox = div()
             .relative()
-            .child(rail_button(RailAction::Inbox, Icon::Inbox, false, &on))
+            .child(rail_button(RailAction::Inbox, Icon::Tray, false, &on))
             .children(
                 self.inbox
                     .map(|n| badge(n).absolute().top(u(2.)).left(u(21.))),
@@ -600,7 +678,7 @@ impl RenderOnce for Rail {
             .child(logo)
             .child(div().mt(u(19.)).child(label))
             .child(div().mt(u(16.)).child(rail_group(vec![
-                rail_button(RailAction::Canvas, Icon::Workflow, !self.reader, &on),
+                rail_button(RailAction::Canvas, Icon::Flow, !self.reader, &on),
                 rail_button(RailAction::Reader, Icon::BookOpen, self.reader, &on),
             ])))
             .child(div().mt(u(12.)).child(rail_group(vec![

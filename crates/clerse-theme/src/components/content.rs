@@ -17,6 +17,7 @@ pub struct Prose {
     color: u32,
     chip: bool,
     caret: bool,
+    line: f32,
     parts: Vec<(SharedString, bool)>,
 }
 
@@ -26,6 +27,7 @@ pub fn prose(size: f32) -> Prose {
         color: TEXT_PROSE,
         chip: true,
         caret: false,
+        line: PROSE_LINE,
         parts: vec![],
     }
 }
@@ -34,6 +36,11 @@ impl Prose {
     /// Text colour (default `TEXT_PROSE`; card summaries use `TEXT_SECONDARY`).
     pub fn color(mut self, c: u32) -> Self {
         self.color = c;
+        self
+    }
+    /// Line height relative to the size (default `PROSE_LINE`; Reader bubbles use 1.5).
+    pub fn line(mut self, l: f32) -> Self {
+        self.line = l;
         self
     }
     /// Inline code without the raised background (meta-size text: mono run only).
@@ -112,7 +119,7 @@ impl RenderOnce for Prose {
             .pr(u(3.))
             .font_family(ui_font())
             .text_size(u(self.size))
-            .line_height(gpui::relative(PROSE_LINE))
+            .line_height(gpui::relative(self.line))
             .child(styled)
             .children(caret)
     }
@@ -238,6 +245,11 @@ pub fn attach_button(kind: AttachKind, open: bool) -> Div {
         AttachKind::Diff => Icon::Diff,
         AttachKind::Terminal => Icon::SquareTerminal,
     };
+    attach_icon(i, open)
+}
+
+/// [`attach_button`] with any icon (the Reader's side chats, notes and diagrams).
+pub fn attach_icon(i: Icon, open: bool) -> Div {
     div()
         .size(u(ATTACH_SIZE))
         .flex_none()
@@ -272,25 +284,55 @@ pub fn diff_line(n: u32, text: impl Into<SharedString>, kind: DiffKind) -> DiffL
     }
 }
 
-fn diff_column(head: &str, lines: Vec<DiffLine>) -> Div {
-    let rows = lines.into_iter().map(|l| {
+/// A row of a diff column: a numbered line, or an italic section label ("fn decide").
+pub enum DiffRow {
+    Line(DiffLine),
+    Section(SharedString),
+}
+
+/// `reader`: the Reader's gutter (numbers right-aligned in 22 px, 2 px from the edge, code 9 px
+/// after them); otherwise the canvas gutter.
+fn diff_column(head: &str, rows: Vec<DiffRow>, reader: bool) -> Div {
+    let (pl, num_w, gap) = if reader {
+        (2., 22., 9.)
+    } else {
+        (8., 18., 10.)
+    };
+    let rows = rows.into_iter().map(|row| {
+        let l = match row {
+            DiffRow::Line(l) => l,
+            DiffRow::Section(t) => {
+                return mono(TYPE_MONO_DIFF, TEXT_FAINT)
+                    .italic()
+                    .h(u(20.))
+                    .flex_none()
+                    .pl(u(pl + num_w + gap))
+                    .flex()
+                    .items_center()
+                    .bg(color(DIFF_SECTION_BG))
+                    .child(t);
+            }
+        };
         let (bg, c) = match l.kind {
             DiffKind::Context => (None, TEXT_SECONDARY),
             DiffKind::Added => (Some(DIFF_ADDED_BG), SUCCESS),
             DiffKind::Removed => (Some(DIFF_REMOVED_BG), DANGER),
         };
+        let num = mono(TYPE_MONO_DIFF, TEXT_FAINT).w(u(num_w));
+        let num = if reader {
+            num.flex_none().flex().justify_end()
+        } else {
+            num
+        };
         let r = mono(TYPE_MONO_DIFF, c)
             .h(u(20.))
             .flex_none()
-            .px(u(8.))
+            .pl(u(pl))
+            .pr(u(8.))
             .flex()
             .items_center()
-            .gap(u(10.))
-            .child(
-                mono(TYPE_MONO_DIFF, TEXT_FAINT)
-                    .w(u(18.))
-                    .child(SharedString::from(l.n.to_string())),
-            )
+            .gap(u(gap))
+            .child(num.child(SharedString::from(l.n.to_string())))
             .child(SharedString::from(l.text.replace(' ', "\u{a0}")));
         match bg {
             Some(b) => r.bg(color(b)),
@@ -318,12 +360,22 @@ fn diff_column(head: &str, lines: Vec<DiffLine>) -> Div {
 
 /// Before / after diff body: two columns, line numbers, added and removed row tints.
 pub fn diff_block(before: Vec<DiffLine>, after: Vec<DiffLine>) -> Div {
+    let rows = |v: Vec<DiffLine>| v.into_iter().map(DiffRow::Line).collect();
+    diff_pair(rows(before), rows(after), false)
+}
+
+/// [`diff_block`] whose columns may carry section labels between hunks (Reader, reading-2).
+pub fn diff_block_rows(before: Vec<DiffRow>, after: Vec<DiffRow>) -> Div {
+    diff_pair(before, after, true)
+}
+
+fn diff_pair(before: Vec<DiffRow>, after: Vec<DiffRow>, reader: bool) -> Div {
     div()
         .w_full()
         .flex()
-        .child(diff_column("before", before))
+        .child(diff_column("before", before, reader))
         .child(div().w(gpui::px(1.)).bg(color(WINDOW_HAIRLINE)))
-        .child(diff_column("after", after))
+        .child(diff_column("after", after, reader))
 }
 
 /// Thin countdown line under a request title: `fraction` of the time is left.

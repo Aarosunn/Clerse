@@ -612,9 +612,15 @@ impl Model {
             Event::NodeCreated { node } | Event::NodeUpdated { node } => {
                 if Some(node.project_id) == self.project {
                     let id = node.id;
+                    // A turn starting (its streaming reply appears): follow it, unless the user
+                    // is typing (the composer must not jump under their cursor).
+                    let starts = node.role == Role::Assistant
+                        && node.status == NodeStatus::Streaming
+                        && self.index_of(id).is_none()
+                        && !matches!(self.mode, Mode::Insert | Mode::AddProject);
                     self.upsert(node);
-                    // Nothing selected (an empty project filled from elsewhere): land on it.
-                    if self.selected.is_none() {
+                    // Or nothing selected (an empty project filled from elsewhere): land on it.
+                    if starts || self.selected.is_none() {
                         self.select(Some(id));
                     }
                 }
@@ -1548,6 +1554,29 @@ mod tests {
             node: node(7, Some(5), Role::User),
         });
         assert_eq!(m.selected, Some(7), "with nothing selected, a new node is");
+    }
+
+    #[test]
+    fn a_turn_starting_elsewhere_takes_the_selection_unless_typing() {
+        let mut m = model();
+        m.selected = Some(2);
+        let streaming = |id| {
+            let mut n = node(id, Some(3), Role::Assistant);
+            n.status = NodeStatus::Streaming;
+            n
+        };
+        m.apply(Event::NodeCreated { node: streaming(5) });
+        assert_eq!(m.selected, Some(5));
+        // Typing: the selection stays.
+        m.mode = Mode::Insert;
+        m.apply(Event::NodeCreated { node: streaming(6) });
+        assert_eq!(m.selected, Some(5));
+        // A finished node does not move it either.
+        m.mode = Mode::Normal;
+        m.apply(Event::NodeCreated {
+            node: node(7, Some(3), Role::Assistant),
+        });
+        assert_eq!(m.selected, Some(5));
     }
 
     #[test]

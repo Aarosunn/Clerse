@@ -32,6 +32,9 @@ pub struct FolderTab {
     selected: bool,
     plain: bool,
     two_sided: bool,
+    reader: bool,
+    strong: bool,
+    back: bool,
     pad_left: f32,
     pad_right: Option<f32>,
     gap: f32,
@@ -44,6 +47,9 @@ pub fn folder_tab(height: f32, selected: bool) -> FolderTab {
         selected,
         plain: false,
         two_sided: false,
+        reader: false,
+        strong: false,
+        back: false,
         pad_left: 12.,
         pad_right: None,
         gap: 7.,
@@ -59,6 +65,21 @@ impl FolderTab {
     /// Slant on both sides (inner tabs of a stack).
     pub fn two_sided(mut self) -> Self {
         self.two_sided = true;
+        self
+    }
+    /// The Reader view's big title tab (`TabGeom::reader`: tighter corner and shoulder).
+    pub fn reader(mut self) -> Self {
+        self.reader = true;
+        self
+    }
+    /// Grey tab with the strong accent outline (the front tab of a Reader stack).
+    pub fn strong(mut self, on: bool) -> Self {
+        self.strong = on;
+        self
+    }
+    /// A tab behind the front one in a Reader stack: a fainter outline.
+    pub fn back(mut self, on: bool) -> Self {
+        self.back = on;
         self
     }
     pub fn pad_left(mut self, p: f32) -> Self {
@@ -84,14 +105,28 @@ impl ParentElement for FolderTab {
 
 impl RenderOnce for FolderTab {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let (selected, plain, two_sided, h) =
-            (self.selected, self.plain, self.two_sided, self.height);
+        let (selected, plain, two_sided, reader, strong, back, h) = (
+            self.selected,
+            self.plain,
+            self.two_sided,
+            self.reader,
+            self.strong,
+            self.back,
+            self.height,
+        );
         let slant = TabGeom::for_height(px(h)).slant_width(px(h));
         let shape = canvas(
             |_, _, _| {},
             move |bounds: Bounds<Pixels>, _, window, _| {
                 let k = k(window);
                 let mut style = tab_style(selected, k);
+                if strong {
+                    style.outline = Some(color(ACCENT_OUTLINE));
+                    style.fill = color(TAB_FRONT);
+                }
+                if back {
+                    style.outline = Some(color_a(ACCENT_OUTLINE_BACK_A));
+                }
                 if plain {
                     style = TabStyle {
                         fill: color(PILL),
@@ -99,7 +134,11 @@ impl RenderOnce for FolderTab {
                         outline_width: px(1.),
                     };
                 }
-                let mut g = TabGeom::for_height(bounds.size.height);
+                let mut g = if reader {
+                    TabGeom::reader(bounds.size.height)
+                } else {
+                    TabGeom::for_height(bounds.size.height)
+                };
                 g.two_sided = two_sided;
                 shapes::paint_tab(window, bounds, &g, &style);
             },
@@ -208,6 +247,19 @@ fn controls(
 ) -> Div {
     // Selected window: 14 px glyphs, centres 28 apart; other windows 11 px, 21 apart (canvas-1).
     let (isz, gap) = if selected { (14., 14.) } else { (11., 10.) };
+    controls_sized(height, isz, gap, 2., id, min, max)
+}
+
+/// Window controls with `isz` px glyphs, `gap` apart, `right` px in from the right edge.
+fn controls_sized(
+    height: f32,
+    isz: f32,
+    gap: f32,
+    right: f32,
+    id: &Option<ElementId>,
+    min: &Option<ClickHandler>,
+    max: &Option<ClickHandler>,
+) -> Div {
     let btn = |i: Icon, name: &'static str, h: &Option<ClickHandler>| -> AnyElement {
         let b = div().child(icon(i, u(isz), color(TEXT_HINT)));
         match (id, h) {
@@ -224,7 +276,7 @@ fn controls(
     div()
         .absolute()
         .top_0()
-        .right(u(2.))
+        .right(u(right))
         .h(u(height))
         .flex()
         .items_center()
@@ -258,6 +310,8 @@ pub struct WindowFrame {
     on_min: Option<ClickHandler>,
     on_max: Option<ClickHandler>,
     scroll: Option<(f32, f32)>,
+    tab_pads: Option<(f32, f32, f32)>,
+    big_controls: bool,
     children: Vec<AnyElement>,
 }
 
@@ -272,6 +326,8 @@ pub fn window_frame(selected: bool, title: impl Into<SharedString>) -> WindowFra
         on_min: None,
         on_max: None,
         scroll: None,
+        tab_pads: None,
+        big_controls: false,
         children: vec![],
     }
 }
@@ -305,6 +361,17 @@ impl WindowFrame {
     }
     pub fn on_maximize(mut self, f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
         self.on_max = Some(Rc::new(f));
+        self
+    }
+    /// Tab label padding: `left`, icon-to-title `gap`, and `extra` px added to the right side
+    /// (the Reader's side windows line up with its folded items).
+    pub fn tab_pads(mut self, left: f32, gap: f32, extra: f32) -> Self {
+        self.tab_pads = Some((left, gap, extra));
+        self
+    }
+    /// Larger, wider-spaced `-` / maximise glyphs (Reader side windows: 15 px, centres 27 apart).
+    pub fn big_controls(mut self) -> Self {
+        self.big_controls = true;
         self
     }
     /// Show a scrollbar thumb: `top` and `height` as fractions (0..1) of the body.
@@ -355,15 +422,19 @@ impl RenderOnce for WindowFrame {
         } else {
             (TAB_WINDOW, 12.)
         };
-        let tab = folder_tab(th, self.selected)
+        let mut tab = folder_tab(th, self.selected)
             .pad_left(pad)
-            .gap(if self.selected { 9. } else { 7. })
-            .children(tab_label(
-                self.selected,
-                self.lead,
-                &self.title,
-                self.meta.as_ref().map(|m| m.as_ref()),
-            ));
+            .gap(if self.selected { 9. } else { 7. });
+        if let Some((l, g, extra)) = self.tab_pads {
+            let slant = f32::from(TabGeom::for_height(px(th)).slant_width(px(th)));
+            tab = tab.pad_left(l).gap(g).pad_right(slant + 0.62 * th + extra);
+        }
+        let tab = tab.children(tab_label(
+            self.selected,
+            self.lead,
+            &self.title,
+            self.meta.as_ref().map(|m| m.as_ref()),
+        ));
         let body = window_body(self.selected)
             .mt(u(th))
             .child(div().size_full().children(self.children))
@@ -377,9 +448,14 @@ impl RenderOnce for WindowFrame {
                     .rounded_br(u(WINDOW_RADIUS)),
             )
             .children(self.scroll.map(|(t, h)| scrollbar(t, h)));
-        let ctl = self
-            .show_controls
-            .then(|| controls(th, self.selected, &self.id, &self.on_min, &self.on_max));
+        let big = self.big_controls;
+        let ctl = self.show_controls.then(|| {
+            if big {
+                controls_sized(th, 15., 12., 3.5, &self.id, &self.on_min, &self.on_max)
+            } else {
+                controls(th, self.selected, &self.id, &self.on_min, &self.on_max)
+            }
+        });
         let content = div()
             .relative()
             .size_full()
@@ -404,6 +480,11 @@ fn folded_pad_right(h: f32) -> f32 {
 /// A folded item (parked or context): a tab that hugs its title and meta, over a thin body
 /// sliver, chevron at the right. `lead` is the dot or icon before the title.
 pub fn folded(lead: TabLead, title: &str, meta: &str) -> Div {
+    folded_pad(lead, title, meta, 0.)
+}
+
+/// [`folded`] whose tab reaches `extra` px further right (Reader side columns).
+pub fn folded_pad(lead: TabLead, title: &str, meta: &str, extra: f32) -> Div {
     let tab_h = 32.;
     div()
         .relative()
@@ -427,7 +508,7 @@ pub fn folded(lead: TabLead, title: &str, meta: &str) -> Div {
         .child(
             div().absolute().top_0().left_0().child(
                 folder_tab(tab_h, false)
-                    .pad_right(folded_pad_right(tab_h))
+                    .pad_right(folded_pad_right(tab_h) + extra)
                     .pad_left(if matches!(lead, TabLead::Icon(_)) {
                         19.
                     } else {
@@ -465,13 +546,26 @@ pub struct StackTab {
 #[derive(IntoElement)]
 pub struct TabStack {
     tabs: Vec<StackTab>,
+    row: Option<(Vec<f32>, bool)>,
     children: Vec<AnyElement>,
 }
 
 pub fn tab_stack(tabs: Vec<StackTab>) -> TabStack {
     TabStack {
         tabs,
+        row: None,
         children: vec![],
+    }
+}
+
+impl TabStack {
+    /// Reader form (reading-2): every tab on one row, the FIRST tab is the front window and
+    /// overlaps the next; `offsets` are each tab's left edge from the stack's left (design px).
+    /// No stepped strips and no window controls. `strong`: the front tab gets the strong outline
+    /// (the column's current stack; reading-2's diff stack).
+    pub fn row(mut self, offsets: Vec<f32>, strong: bool) -> Self {
+        self.row = Some((offsets, strong));
+        self
     }
 }
 
@@ -483,6 +577,9 @@ impl ParentElement for TabStack {
 
 impl RenderOnce for TabStack {
     fn render(mut self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        if let Some((xs, strong)) = self.row.take() {
+            return self.render_row(xs, strong).into_any_element();
+        }
         let (h, step, x_step, r) = (TAB_STACK, STACK_STEP, 140., 10.);
         let n = self.tabs.len();
         let front = n.saturating_sub(1);
@@ -540,6 +637,41 @@ impl RenderOnce for TabStack {
             root = root.child(div().absolute().top(u(top)).left(u(x)).child(tab));
         }
         root.child(controls(h, false, &None, &None, &None).top(u(step * front as f32)))
+            .into_any_element()
+    }
+}
+
+impl TabStack {
+    fn render_row(self, xs: Vec<f32>, strong: bool) -> Div {
+        let h = TAB_STACK;
+        let pad_right = f32::from(TabGeom::for_height(px(h)).slant_width(px(h))) + 0.62 * h - 10.;
+        let body = window_body(false)
+            .absolute()
+            .top(u(h))
+            .left_0()
+            .right_0()
+            .bottom_0()
+            .child(div().size_full().children(self.children));
+        let mut root = div().relative().size_full().child(body);
+        // Back to front: the rightmost tab first, so each tab's slant lies over its right neighbour.
+        for (i, t) in self.tabs.into_iter().enumerate().rev() {
+            let x = xs.get(i).copied().unwrap_or(0.);
+            let tab = folder_tab(h, false)
+                .strong(strong && i == 0)
+                .back(i > 0)
+                .pad_left(18.)
+                .pad_right(pad_right)
+                .gap(10.)
+                .children(tab_label_at(
+                    false,
+                    TYPE_LABEL,
+                    t.lead,
+                    &t.title,
+                    t.meta.as_ref().map(|m| m.as_ref()),
+                ));
+            root = root.child(div().absolute().top_0().left(u(x)).child(tab));
+        }
+        root
     }
 }
 

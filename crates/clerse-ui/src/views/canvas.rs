@@ -395,10 +395,27 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
         .children(wins)
         .child(lines);
     // The world is laid out at the canvas zoom; the enclosing rem is the chrome's 16 px.
-    div().absolute().size_full().child(grid).child(ZoomScope {
-        scale: camera.zoom,
-        child: Some(world.into_any_element()),
-    })
+    let inner = div()
+        .absolute()
+        .left(px(-screen.x))
+        .top(px(-screen.y))
+        .w(px(screen.x + screen.w))
+        .h(px(screen.y + screen.h))
+        .child(grid)
+        .child(ZoomScope {
+            scale: camera.zoom,
+            child: Some(world.into_any_element()),
+        });
+    // Clipped to the canvas rect: nothing in the world paints over the frame or the rail. The
+    // inner box keeps window coordinates (origin at the window's corner).
+    div()
+        .absolute()
+        .left(px(screen.x))
+        .top(px(screen.y))
+        .w(px(screen.w))
+        .h(px(screen.h))
+        .overflow_hidden()
+        .child(inner)
 }
 
 /// Window px size as a plain pair.

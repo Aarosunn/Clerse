@@ -125,14 +125,6 @@ pub fn derive(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
     changes.sort_by_key(|&(n, t)| (index[&n], t));
 
     let empty = threads.is_empty();
-    let l = layout::workbench(Counts {
-        parked: parked.len(),
-        main: main.is_some() || empty,
-        branches: branches.len(),
-        changes: changes.len(),
-    });
-    d.scene.sections = l.sections;
-
     let selected_win = model
         .selected
         .and_then(|s| d.win_of_node.get(&s).copied())
@@ -146,34 +138,71 @@ pub fn derive(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         selected_win,
     };
 
-    if empty {
-        let w = thread_win(&ctx, &mut d, None, &[], l.main.unwrap_or(ZERO));
-        d.scene.windows.push(w);
-    }
-    for (ti, rect) in parked.iter().zip(&l.parked) {
-        let t = &threads[*ti];
-        let mut w = thread_win(&ctx, &mut d, Some(t.head), &t.nodes, *rect);
-        w.folded = true;
-        w.body = Body::Empty;
-        w.section = Some(layout::PARKED);
-        d.scene.windows.push(w);
-    }
+    // Windows first (rects come from the layout, which needs the branch windows' heights).
+    let empty_w = empty.then(|| thread_win(&ctx, &mut d, None, &[], ZERO));
+    let parked_w: Vec<Win> = parked
+        .iter()
+        .map(|ti| {
+            let t = &threads[*ti];
+            let mut w = thread_win(&ctx, &mut d, Some(t.head), &t.nodes, ZERO);
+            w.folded = true;
+            w.body = Body::Empty;
+            w.section = Some(layout::PARKED);
+            w
+        })
+        .collect();
     // Parked windows show no items.
     d.node_of_item
         .retain(|(w, _), _| !ui.parked.contains(&(*w as NodeId)));
     d.request_of_item
         .retain(|(w, _), _| !ui.parked.contains(&(*w as NodeId)));
-    if let (Some(ti), Some(rect)) = (main, l.main) {
+    let main_w = main.map(|ti| {
         let t = &threads[ti];
-        let w = thread_win(&ctx, &mut d, Some(t.head), &t.nodes, rect);
-        d.scene.windows.push(w);
-    }
-    for (ti, rect) in branches.iter().zip(&l.branches) {
-        let t = &threads[*ti];
-        let mut w = thread_win(&ctx, &mut d, Some(t.head), &t.nodes, *rect);
-        w.section = Some(layout::BRANCHES);
-        d.scene.windows.push(w);
-    }
+        thread_win(&ctx, &mut d, Some(t.head), &t.nodes, ZERO)
+    });
+    let branch_w: Vec<Win> = branches
+        .iter()
+        .map(|ti| {
+            let t = &threads[*ti];
+            let mut w = thread_win(&ctx, &mut d, Some(t.head), &t.nodes, ZERO);
+            w.section = Some(layout::BRANCHES);
+            w
+        })
+        .collect();
+    let heights: Vec<f32> = branch_w.iter().map(branch_height).collect();
+
+    let l = layout::workbench(
+        Counts {
+            parked: parked.len(),
+            main: main.is_some() || empty,
+            branches: branches.len(),
+            changes: changes.len(),
+        },
+        &heights,
+    );
+    d.scene.sections = l.sections;
+    let placed = |mut w: Win, r: Option<&Rect>| {
+        w.rect = r.copied().unwrap_or(ZERO);
+        w
+    };
+    d.scene
+        .windows
+        .extend(empty_w.map(|w| placed(w, l.main.as_ref())));
+    d.scene.windows.extend(
+        parked_w
+            .into_iter()
+            .zip(&l.parked)
+            .map(|(w, r)| placed(w, Some(r))),
+    );
+    d.scene
+        .windows
+        .extend(main_w.map(|w| placed(w, l.main.as_ref())));
+    d.scene.windows.extend(
+        branch_w
+            .into_iter()
+            .zip(&l.branches)
+            .map(|(w, r)| placed(w, Some(r))),
+    );
 
     // Attachment windows and their lines; mark the margin icons open.
     for (&(node, tool), rect) in changes.iter().zip(&l.changes) {
@@ -271,6 +300,47 @@ pub fn derive(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         d.scene.crumb[0].current = true;
     }
     d
+}
+
+/// Branch window height: tab, its items (estimated, at least three lines) and its composer
+/// (the full one when selected), within 220..420; longer threads scroll inside the window.
+/// ponytail: a character-count estimate, not a text measurement; off by a line or two only
+/// changes how much scrolls.
+fn branch_height(w: &Win) -> f32 {
+    const TAB: f32 = 44.;
+    const PAD: f32 = 27.; // list padding top and bottom
+    const LINE: f32 = 18.;
+    const CHARS_PER_LINE: usize = 70;
+    const ITEM_GAP: f32 = 14.;
+    const COMPOSER_FULL: f32 = 135.;
+    const COMPOSER_COMPACT: f32 = 56.;
+    let Body::Thread { items, composer } = &w.body else {
+        return 220.;
+    };
+    let lines = |spans: &[Span]| -> f32 {
+        let text: String = spans.iter().map(|s| s.text.as_str()).collect();
+        text.lines()
+            .map(|l| l.chars().count().div_ceil(CHARS_PER_LINE).max(1))
+            .sum::<usize>()
+            .max(1) as f32
+    };
+    let body: f32 = items
+        .iter()
+        .map(|it| {
+            ITEM_GAP
+                + match it {
+                    Item::User(s) => lines(s) * LINE + 22.,
+                    Item::Assistant { spans, .. } => lines(spans) * LINE,
+                    Item::ToolLine { .. } => 22.,
+                    Item::Permission(_) => 170.,
+                }
+        })
+        .sum();
+    let composer = match composer {
+        Composer::Full { .. } => COMPOSER_FULL,
+        _ => COMPOSER_COMPACT,
+    };
+    (TAB + PAD + body.max(3. * LINE) + composer).clamp(220., 420.)
 }
 
 struct Ctx<'a> {
@@ -720,11 +790,17 @@ fn slug(title: &str) -> String {
         .map(str::to_lowercase)
         .collect();
     if words.is_empty() {
-        "branch".into()
-    } else {
-        words.join("-")
+        return "branch".into();
+    }
+    // Capped so the crumb and the composer tab stay short.
+    let s = words.join("-");
+    match s.char_indices().nth(SLUG_MAX) {
+        Some((cut, _)) => s[..cut].trim_end_matches('-').to_string(),
+        None => s,
     }
 }
+
+const SLUG_MAX: usize = 24;
 
 /// "11.8k" for 11 800 tokens.
 pub fn format_tokens(t: u64) -> String {

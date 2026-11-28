@@ -1,0 +1,200 @@
+//! menu-1: Home (main card) and the workspace details (side card).
+use super::shell::{btn, chip_of, icon_of};
+use super::table::ws_table;
+use crate::menu::*;
+use crate::views::window::dot_state;
+use clerse_theme::components::*;
+use clerse_theme::tokens::*;
+use clerse_theme::{Icon, icon};
+use gpui::{AnyElement, Div, IntoElement, ParentElement, SharedString, Styled, div};
+
+fn sh(s: &str) -> SharedString {
+    SharedString::from(s.to_string())
+}
+
+/// Section label with its faint count: "All workspaces 13".
+pub fn head(h: &Head) -> Div {
+    let mut d = div()
+        .flex()
+        .items_baseline()
+        .gap(u(8.))
+        .child(text(TYPE_BODY, TEXT_HINT).child(sh(&h.label)));
+    if let Some(n) = h.count {
+        d = d.child(mono(TYPE_MONO_SMALL, TEXT_FAINT).child(sh(&n.to_string())));
+    }
+    if let Some(u_) = &h.unit {
+        d = d.child(text(TYPE_META, TEXT_FAINT).child(sh(u_)));
+    }
+    d
+}
+
+fn pickup(p: &Pickup) -> Div {
+    let mut body = prose(TYPE_PICKUP_BODY).color(TEXT_SECONDARY).plain_code();
+    for s in &p.body {
+        body = if s.code {
+            body.code(s.text.clone())
+        } else {
+            body.text(s.text.clone())
+        };
+    }
+    div().flex_1().min_w_0().child(menu_pickup_card(
+        &p.workspace,
+        &p.collection,
+        dot_state(p.dot),
+        &p.title,
+        body,
+        &p.status,
+        &p.time,
+    ))
+}
+
+pub fn main(h: &Home) -> AnyElement {
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .child(page_title(&h.title))
+        .child(
+            div()
+                .mt(u(16.))
+                .flex()
+                .gap(u(8.))
+                .children(h.filters.iter().map(chip_of)),
+        )
+        .child(
+            div()
+                .mt(u(22.))
+                .mb(u(10.))
+                .child(text(TYPE_BODY, TEXT_HINT).child(sh(&h.pickup_label))),
+        )
+        .child(
+            div()
+                .flex()
+                .gap(u(12.))
+                .children(h.pickups.iter().map(pickup)),
+        )
+        .child(div().mt(u(24.)).mb(u(5.)).child(head(&h.table_head)))
+        .child(ws_table(&h.table, h.table.checkbox))
+        .into_any_element()
+}
+
+/// A 34 px row of the side card: text-edge aligned, hairline under every row but the last.
+fn side_row_box(last: bool) -> Div {
+    let d = div().w_full().h(u(34.)).flex().items_center().gap(u(8.));
+    if last {
+        d
+    } else {
+        d.border_b_1().border_color(color(ROW_DIVIDER))
+    }
+}
+
+fn thread(t: &ThreadRow, last: bool) -> Div {
+    let waiting = t.dot == crate::scene::Dot::Waiting;
+    side_row_box(last)
+        .child(
+            div()
+                .w(u(10.))
+                .flex()
+                .justify_center()
+                .child(dot(dot_state(t.dot))),
+        )
+        .child(text_w(TYPE_LABEL, TEXT, WEIGHT_MEDIUM).child(sh(&t.name)))
+        .child(div().flex_1())
+        .child(
+            mono(
+                TYPE_MONO_SMALL,
+                if waiting { ACCENT_TEXT } else { TEXT_HINT },
+            )
+            .child(sh(&t.right)),
+        )
+}
+
+fn file_row(f: &FileRow, last: bool) -> Div {
+    let meta: AnyElement = match &f.meta {
+        RowMeta::None => div().into_any_element(),
+        RowMeta::Text(t) => mono(TYPE_MONO_SMALL, TEXT_HINT)
+            .child(sh(t))
+            .into_any_element(),
+        RowMeta::Delta(a, d) => div()
+            .flex()
+            .gap(u(8.))
+            .child(mono(TYPE_MONO_SMALL, SUCCESS).child(sh(&format!("+{a}"))))
+            .child(mono(TYPE_MONO_SMALL, DANGER).child(sh(&format!("\u{2212}{d}"))))
+            .into_any_element(),
+    };
+    side_row_box(last)
+        .child(
+            div()
+                .mr(u(2.))
+                .child(icon(icon_of(f.glyph), u(15.), color(TEXT_HINT))),
+        )
+        .child(text(TYPE_LABEL, TEXT).child(sh(&f.name)))
+        .child(div().flex_1())
+        .child(meta)
+}
+
+pub fn side(w: &WorkspaceCard) -> AnyElement {
+    let tabs: Vec<&str> = w.tabs.items.iter().map(String::as_str).collect();
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .px(u(24.))
+                .pt(u(21.))
+                .pb(u(10.))
+                .flex()
+                .gap(u(12.))
+                .child(
+                    div()
+                        .pt(u(3.))
+                        .child(icon(Icon::Folder, u(22.), color(TEXT))),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(u(6.))
+                        .child(text_w(20., TEXT, WEIGHT_SEMIBOLD).child(sh(&w.title)))
+                        .child(mono(TYPE_MONO_SMALL, TEXT_HINT).child(sh(&w.path))),
+                ),
+        )
+        .child(underline_tabs(&tabs, w.tabs.selected).px(u(24.)))
+        .child(
+            div()
+                .px(u(24.))
+                .pt(u(15.))
+                .flex_1()
+                .flex()
+                .flex_col()
+                .child(head(&w.recent_head))
+                .child(div().h(u(3.)))
+                .children(
+                    w.recent
+                        .iter()
+                        .enumerate()
+                        .map(|(i, t)| thread(t, i + 1 == w.recent.len())),
+                )
+                .child(div().h(u(14.)))
+                .children(w.details.iter().map(|k| kv_row(&k.key, &k.value, k.mono)))
+                .child(div().h(u(15.)))
+                .child(head(&w.latest_head))
+                .child(div().h(u(4.)))
+                .children(
+                    w.latest
+                        .iter()
+                        .enumerate()
+                        .map(|(i, f)| file_row(f, i + 1 == w.latest.len())),
+                ),
+        )
+        .child(
+            div()
+                .px(u(24.))
+                .pb(u(16.))
+                .flex()
+                .gap(u(8.))
+                .children(w.footer.iter().map(btn)),
+        )
+        .into_any_element()
+}

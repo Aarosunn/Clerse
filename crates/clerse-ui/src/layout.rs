@@ -9,6 +9,7 @@
 //! own section under Branches), and a nested fork's line starts in the branch column itself, so
 //! both can swap with a main-thread line in the same gutter.
 
+use crate::route::{LANE_OFFSET, lane_gap};
 use crate::scene::{Dot, Rect, Section, SectionId};
 
 pub const PARKED: SectionId = 1;
@@ -66,6 +67,16 @@ const SIDE_COL: Col = Col {
     pad_bottom: 23.,
 };
 
+/// Free strip between the main window's right edge and the side column's windows (893..960).
+const GUTTER: f32 = SIDE_COL.x + SIDE_COL.inset - (MAIN_COL.x + MAIN_COL.inset + MAIN_COL.win_w);
+
+/// How far the side columns move right so `lanes` lines fit the gutter left of them without
+/// squeezing (route.rs: [`LANE_OFFSET`] each side plus the lane span). 0 up to 3 lanes.
+fn gutter_shift(lanes: usize) -> f32 {
+    let span = lanes.saturating_sub(1) as f32 * lane_gap(lanes);
+    (2. * LANE_OFFSET + span - GUTTER).max(0.)
+}
+
 /// Window counts per section; the main thread is one window or none.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Counts {
@@ -86,17 +97,24 @@ pub struct Layout {
     pub changes: Vec<Rect>,
 }
 
-/// Stack `n` windows down `col` from `top`: (section fill, window rects).
-fn stack(col: &Col, x: f32, top: f32, n: usize) -> (Rect, Vec<Rect>) {
+/// Stack `n` windows down `col` from `top`: (section fill, window rects). Window `i` is
+/// `heights[i]` tall when given, else the column's `win_h`.
+fn stack(col: &Col, x: f32, top: f32, n: usize, heights: &[f32]) -> (Rect, Vec<Rect>) {
+    let mut y = top + col.pad_top;
     let rects: Vec<Rect> = (0..n)
-        .map(|i| Rect {
-            x: x + col.inset,
-            y: top + col.pad_top + i as f32 * (col.win_h + col.gap),
-            w: col.win_w,
-            h: col.win_h,
+        .map(|i| {
+            let h = heights.get(i).copied().unwrap_or(col.win_h);
+            let r = Rect {
+                x: x + col.inset,
+                y,
+                w: col.win_w,
+                h,
+            };
+            y += h + col.gap;
+            r
         })
         .collect();
-    let inner = n as f32 * col.win_h + n.saturating_sub(1) as f32 * col.gap;
+    let inner = rects.last().map_or(0., |r| r.y + r.h - (top + col.pad_top));
     let fill = Rect {
         x,
         y: top,
@@ -118,17 +136,21 @@ fn section(id: SectionId, label: &str, count: Option<u32>, rect: Rect) -> Sectio
     }
 }
 
-pub fn workbench(c: Counts) -> Layout {
+/// `branch_heights[i]`: height of branch window `i` (missing ones get the default 220).
+pub fn workbench(c: Counts, branch_heights: &[f32]) -> Layout {
     let mut out = Layout::default();
+    // Every branch and change window has one incoming line, and they all cross the gutter left
+    // of the side column (main-thread lines, and nested forks leaving the branch column).
+    let side_x = SIDE_COL.x + gutter_shift(c.branches + c.changes);
     // More windows than fit just extend a column downward: the canvas pans.
     if c.parked > 0 {
-        let (fill, rects) = stack(&PARKED_COL, PARKED_COL.x, TOP, c.parked);
+        let (fill, rects) = stack(&PARKED_COL, PARKED_COL.x, TOP, c.parked, &[]);
         out.sections
             .push(section(PARKED, "Parked", Some(c.parked as u32), fill));
         out.parked = rects;
     }
     let main_bottom = if c.main {
-        let (fill, rects) = stack(&MAIN_COL, MAIN_COL.x, TOP, 1);
+        let (fill, rects) = stack(&MAIN_COL, MAIN_COL.x, TOP, 1, &[]);
         out.sections.push(section(MAIN, "Main thread", None, fill));
         out.main = rects.first().copied();
         fill.y + fill.h
@@ -137,7 +159,7 @@ pub fn workbench(c: Counts) -> Layout {
     };
     let mut changes_top = TOP;
     if c.branches > 0 {
-        let (fill, rects) = stack(&SIDE_COL, SIDE_COL.x, TOP, c.branches);
+        let (fill, rects) = stack(&SIDE_COL, side_x, TOP, c.branches, branch_heights);
         out.sections
             .push(section(BRANCHES, "Branches", Some(c.branches as u32), fill));
         out.branches = rects;
@@ -151,11 +173,11 @@ pub fn workbench(c: Counts) -> Layout {
         let changes_h = col.pad_top + n * col.win_h + (n - 1.) * col.gap + col.pad_bottom;
         let x = if changes_top + changes_h > main_bottom {
             changes_top = TOP;
-            SIDE_COL.x + SIDE_COL.w + COLUMN_GAP
+            side_x + SIDE_COL.w + COLUMN_GAP
         } else {
-            SIDE_COL.x
+            side_x
         };
-        let (fill, rects) = stack(&col, x, changes_top, c.changes);
+        let (fill, rects) = stack(&col, x, changes_top, c.changes, &[]);
         out.sections
             .push(section(CHANGES, "Changes", Some(c.changes as u32), fill));
         out.changes = rects;
@@ -173,12 +195,15 @@ mod tests {
 
     #[test]
     fn canvas_1_shape() {
-        let l = workbench(Counts {
-            parked: 4,
-            main: true,
-            branches: 2,
-            changes: 1,
-        });
+        let l = workbench(
+            Counts {
+                parked: 4,
+                main: true,
+                branches: 2,
+                changes: 1,
+            },
+            &[],
+        );
         let ids: Vec<_> = l.sections.iter().map(|s| s.id).collect();
         assert_eq!(ids, [PARKED, MAIN, BRANCHES, CHANGES]);
         let main = l.main.unwrap();
@@ -190,13 +215,41 @@ mod tests {
     }
 
     #[test]
+    fn many_lanes_widen_the_gutter_and_heights_stack() {
+        let base = |branches| {
+            workbench(
+                Counts {
+                    parked: 0,
+                    main: true,
+                    branches,
+                    changes: 0,
+                },
+                &[300., 250.],
+            )
+        };
+        // Up to 3 lanes fit canvas-1's gutter.
+        assert_eq!(base(3).branches[0].x, 960.);
+        // 9 lanes, 5 apart: 23 + 40 + 23 between the windows.
+        let l = base(9);
+        let main = l.main.unwrap();
+        assert_eq!(l.branches[0].x - (main.x + main.w), 86.);
+        // Given heights, then the default; one gap between each.
+        assert_eq!(l.branches[0].h, 300.);
+        assert_eq!(l.branches[1].y, l.branches[0].y + 300. + 31.);
+        assert_eq!(l.branches[2].h, 220.);
+    }
+
+    #[test]
     fn empty_sections_are_absent_and_long_branches_push_changes_right() {
-        let l = workbench(Counts {
-            parked: 0,
-            main: false,
-            branches: 5,
-            changes: 2,
-        });
+        let l = workbench(
+            Counts {
+                parked: 0,
+                main: false,
+                branches: 5,
+                changes: 2,
+            },
+            &[],
+        );
         let ids: Vec<_> = l.sections.iter().map(|s| s.id).collect();
         assert_eq!(ids, [BRANCHES, CHANGES]);
         assert!(l.changes[0].x > l.branches[0].x + l.branches[0].w);
@@ -206,12 +259,15 @@ mod tests {
     #[test]
     fn nothing_overlaps_and_windows_sit_in_their_fill() {
         for n in 0..12 {
-            let l = workbench(Counts {
-                parked: n % 3,
-                main: n % 2 == 0,
-                branches: n,
-                changes: n / 2,
-            });
+            let l = workbench(
+                Counts {
+                    parked: n % 3,
+                    main: n % 2 == 0,
+                    branches: n,
+                    changes: n / 2,
+                },
+                &[],
+            );
             let wins: Vec<Rect> = l
                 .parked
                 .iter()

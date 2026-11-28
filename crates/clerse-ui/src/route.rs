@@ -22,8 +22,10 @@ use crate::scene::Rect;
 /// Distance between neighbouring tracks (vertical crossings of a band) when there is room.
 pub const LANE_GAP: f32 = 7.0;
 /// The lanes of one gutter share a band this wide: 2 lanes are 14 apart (canvas-2/4/5), 3 lanes
-/// 7 apart (canvas-1), i.e. gap = min(BAND, BAND / (n - 1)).
+/// 7 apart (canvas-1); more lanes stay [`MIN_LANE_GAP`] apart (see [`lane_gap`]).
 pub const LANE_BAND: f32 = 14.0;
+/// Closest two lanes get, so many lines from one column stay distinct.
+pub const MIN_LANE_GAP: f32 = 5.0;
 /// First lane's distance from the sources' window edge in a gutter between two windows (canvas-1: 23).
 pub const LANE_OFFSET: f32 = 23.0;
 /// First lane's distance from the window in a gutter with no window on its far side (canvas-4: 24).
@@ -297,16 +299,21 @@ fn order(hs: &[&Hop], lo: f32, hi: f32) -> Vec<usize> {
     out
 }
 
+/// Distance between neighbouring lanes when `n` lines share a gutter: clamp(14 / (n - 1), 5, 14).
+pub fn lane_gap(n: usize) -> f32 {
+    if n > 1 {
+        (LANE_BAND / (n - 1) as f32).clamp(MIN_LANE_GAP, LANE_BAND)
+    } else {
+        0.
+    }
+}
+
 /// Lane `k` of `n` (ascending x) in the gutter (lo, hi): a [`LANE_BAND`]-wide band starting
 /// [`LANE_OFFSET`] from the wall the lines come from ([`OPEN_OFFSET`] when the far side is open).
 /// A gutter too narrow for that squeezes the lanes evenly round its middle.
 fn lane_x(lo: f32, hi: f32, k: usize, n: usize, from_left: bool) -> f32 {
     let (kf, nf) = (k as f32, n as f32);
-    let gap = if n > 1 {
-        LANE_BAND.min(LANE_BAND / (nf - 1.))
-    } else {
-        0.
-    };
+    let gap = lane_gap(n);
     let span = (nf - 1.) * gap;
     match (lo.is_finite(), hi.is_finite()) {
         (true, true) if hi - lo >= 2. * LANE_OFFSET + span => {

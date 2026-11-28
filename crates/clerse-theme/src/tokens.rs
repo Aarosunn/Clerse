@@ -139,6 +139,18 @@ pub const TAB_META_ON_ACCENT: u32 = 0xD1B4AB;
 pub const TEXT_PROSE: u32 = 0xDAD9D5;
 /// Diff removed-row tint. Sampled from design/canvas/canvas-4-lanes.png at (2100,466); not in the handoff table.
 pub const DIFF_REMOVED_BG: u32 = 0x2F2221;
+/// Section fill over the canvas (#141313 under SECTION_FILL_A): the colour a Reader side column's scroll fades blend into. Sampled from design/reading/reading-2-side-opened.png at (250,1600); not in the handoff table.
+pub const SECTION_OVER_CANVAS: u32 = 0x1A1817;
+/// Front tab of a Reader stack (raised). Sampled from design/reading/reading-2-side-opened.png at (2050,400); not in the handoff table.
+pub const TAB_FRONT: u32 = 0x353331;
+/// Outline of the tabs behind it (lands on #4C3028 over WINDOW_RAISED). Sampled from design/reading/reading-2-side-opened.png; not in the handoff table.
+pub const ACCENT_OUTLINE_BACK_A: u32 = 0xB0624A38;
+/// Reader side-column scrollbar thumb. Sampled from design/reading/reading-2-side-opened.png at (3099,1600); not in the handoff table.
+pub const SCROLL_THUMB: u32 = 0x454341;
+/// The faint track under it. Sampled from design/reading/reading-2-side-opened.png at (3099,1660); not in the handoff table.
+pub const SCROLL_TRACK: u32 = 0x1C1A19;
+/// Section label row inside a diff ("fn decide"). Sampled from design/reading/reading-2-side-opened.png at (2300,768); not in the handoff table.
+pub const DIFF_SECTION_BG: u32 = 0x1A1A19;
 /// Countdown bar fill and meter accent (misc-6). Sampled from design/misc/misc-6-permission-inbox.png at the bar under "Allow Claude to run this command?"; not in the handoff table.
 pub const COUNTDOWN_FILL: u32 = 0xDCA197;
 
@@ -166,6 +178,8 @@ pub const DIM_LINE_OPACITY: f32 = 0.45;
 pub const FRAME_THICKNESS: f32 = 18.0;
 pub const FRAME_RADIUS: f32 = 30.0;
 pub const RAIL_WIDTH: f32 = 72.0;
+/// Rail button glyph: 16 px boxes give the mockups' 13.5–15 px marks (search 27, gear 30 px at 2x in reading-1 and canvas-1).
+pub const RAIL_GLYPH: f32 = 16.0;
 pub const WINDOW_RADIUS: f32 = 14.0;
 pub const DOT_GRID: f32 = 24.0;
 pub const LINE_ATTACHMENT_WIDTH: f32 = 2.5;
@@ -223,6 +237,15 @@ pub const TYPE_MONO_DIFF: f32 = 11.0;
 pub const TYPE_TAB_META: f32 = 11.0;
 /// Description line of a setting row (misc-7).
 pub const TYPE_SETTING_DESC: f32 = 12.6;
+
+/// Reader view title in the big tab, reading-1 "Permission timeouts" (cap 42 px at 2x). Semibold.
+pub const TYPE_READER_TITLE: f32 = 27.7;
+/// Reader view message text, reading-1: first line 388.5 px wide, 26 px line pitch (1.65). Regular.
+pub const TYPE_READER_BODY: f32 = 15.75;
+/// Reader view user bubble text (22.5 px line pitch at 1.5). Regular.
+pub const TYPE_READER_BUBBLE: f32 = 15.0;
+/// Reader meta row ("started yesterday") and side text.
+pub const TYPE_READER_META: f32 = 13.0;
 
 pub const WEIGHT_REGULAR: FontWeight = FontWeight::NORMAL;
 pub const WEIGHT_MEDIUM: FontWeight = FontWeight::MEDIUM;

@@ -1,0 +1,224 @@
+//! misc-7: the settings sheet (Permissions page). The root dims menu-1 and places this
+//! 1120 x 848 sheet; in misc-7 it sits at x 240, y 84 of 1600 x 1000.
+use super::shell::icon_of;
+use crate::menu::*;
+use clerse_theme::components::*;
+use clerse_theme::tokens::*;
+use clerse_theme::{Icon, icon};
+use gpui::{AnyElement, Div, IntoElement, ParentElement, SharedString, Styled, div};
+
+pub const SIZE: (f32, f32) = (1120., 848.);
+
+fn sh(s: &str) -> SharedString {
+    SharedString::from(s.to_string())
+}
+
+/// 38 px search field (the theme's `search_field` is the 42 px top-bar one).
+fn search(placeholder: &str) -> Div {
+    div()
+        .w(u(211.))
+        .h(u(38.))
+        .px(u(14.))
+        .flex()
+        .items_center()
+        .gap(u(12.))
+        .rounded(u(10.))
+        .bg(color(SELECTION_BAR))
+        .border_1()
+        .border_color(color(CONTROL_BORDER))
+        .child(icon(Icon::Search, u(15.), color(TEXT_HINT)))
+        .child(text(TYPE_LABEL, TEXT_HINT).child(sh(placeholder)))
+}
+
+fn left(s: &Settings) -> Div {
+    div()
+        .w(u(236.))
+        .h_full()
+        .flex_none()
+        .flex()
+        .flex_col()
+        .gap(u(2.))
+        .px(u(13.))
+        .pt(u(19.))
+        .bg(color(SHEET_SIDE))
+        .border_r_1()
+        .border_color(color(STATUS_RULE))
+        .child(div().pb(u(11.)).child(search(&s.search_placeholder)))
+        .children(s.nav.iter().map(|n| {
+            let (kind, ic) = if n.current {
+                (RowKind::Current, TEXT)
+            } else {
+                (RowKind::Bare, TEXT_HINT)
+            };
+            let c = if n.current { TEXT } else { TEXT_SECONDARY };
+            list_row(kind)
+                .height(36.)
+                .child(any(icon(icon_of(n.glyph), u(15.), color(ic))))
+                .child(any(text(13.75, c).child(sh(&n.label))))
+        }))
+}
+
+/// A hairline-bordered card of `(mono name, dim right)` rows ending in an "Add" row.
+fn pair_list(p: &PairList) -> Div {
+    let mono_right = p.rows.iter().all(|(_, r)| r.ends_with(" s"));
+    let cell = |l: &str, r: &str| {
+        let right = if mono_right {
+            mono(TYPE_MONO_SMALL, TEXT_SECONDARY)
+        } else {
+            text(TYPE_META, TEXT_HINT)
+        };
+        div()
+            .h(u(40.))
+            .px(u(17.))
+            .flex()
+            .items_center()
+            .justify_between()
+            .border_b_1()
+            .border_color(color(STATUS_RULE))
+            .child(mono(TYPE_MONO_CODE, TEXT).child(sh(l)))
+            .child(right.child(sh(r)))
+    };
+    div()
+        .flex_1()
+        .flex()
+        .flex_col()
+        .gap(u(9.))
+        .child(text(TYPE_LABEL, TEXT_HINT).child(sh(&p.label)))
+        .child(
+            settings_card()
+                .children(p.rows.iter().map(|(l, r)| cell(l, r)))
+                .child(
+                    div()
+                        .h(u(40.))
+                        .px(u(17.))
+                        .flex()
+                        .items_center()
+                        .gap(u(10.))
+                        .child(icon(Icon::Plus, u(14.), color(TEXT_HINT)))
+                        .child(text(TYPE_LABEL, TEXT_HINT).child(sh(&p.add))),
+                ),
+        )
+}
+
+fn footer(s: &Settings) -> Div {
+    div()
+        .h(u(53.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_between()
+        .border_t_1()
+        .border_color(color(STATUS_RULE))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(u(5.))
+                .child(text(TYPE_META, TEXT_HINT).child(sh("Saved to")))
+                .child(mono(TYPE_MONO_SMALL, TEXT_SECONDARY).child(sh(&s.saved_to))),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(u(18.))
+                .children(s.hints.iter().map(|h| {
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(u(6.))
+                        .child(
+                            div()
+                                .flex()
+                                .gap(u(6.))
+                                .children(h.keys.split_whitespace().map(|k| kbd(sh(k)))),
+                        )
+                        .child(text(TYPE_META, TEXT_HINT).child(sh(&h.label)))
+                })),
+        )
+}
+
+fn right(s: &Settings) -> Div {
+    let t = &s.timeout;
+    let slider_ctl = div()
+        .flex()
+        .items_center()
+        .gap(u(26.))
+        .child(slider(t.fraction(), 202.))
+        .child(mono(TYPE_LABEL, TEXT).child(sh(&format!("{} {}", t.value, t.unit))))
+        .into_any_element();
+    let w = &s.when_passes;
+    let body = div()
+        .flex_1()
+        .min_h_0()
+        .flex()
+        .flex_col()
+        .child(text_w(22., TEXT, WEIGHT_SEMIBOLD).child(sh(&s.title)))
+        .child(text(13.2, TEXT_HINT).mt(u(5.)).child(sh(&s.subtitle)))
+        .child(
+            settings_card()
+                .mt(u(22.))
+                .child(setting_row(
+                    &t.label,
+                    &t.description,
+                    slider_ctl,
+                    t.focused,
+                    false,
+                ))
+                .child(setting_row(
+                    &w.label,
+                    &w.description,
+                    any(chip(sh(&w.value)).dropdown()),
+                    false,
+                    true,
+                )),
+        )
+        .child(
+            div()
+                .mt(u(21.))
+                .flex()
+                .gap(u(18.))
+                .child(pair_list(&s.tool_timeouts))
+                .child(pair_list(&s.always_allow)),
+        )
+        .child(
+            settings_card()
+                .mt(u(21.))
+                .children(s.toggles.iter().enumerate().map(|(i, t)| {
+                    let r = div()
+                        .h(u(54.))
+                        .px(u(18.))
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(text(14.5, TEXT).child(sh(&t.label)))
+                        .child(toggle(t.on));
+                    if i + 1 < s.toggles.len() {
+                        r.border_b_1().border_color(color(STATUS_RULE))
+                    } else {
+                        r
+                    }
+                })),
+        );
+    div()
+        .flex_1()
+        .min_w_0()
+        .h_full()
+        .flex()
+        .flex_col()
+        .px(u(36.))
+        .pt(u(26.))
+        .child(body)
+        .child(footer(s))
+}
+
+pub fn overlay(s: &Settings) -> AnyElement {
+    sheet()
+        .w(u(SIZE.0))
+        .h(u(SIZE.1))
+        .flex_row()
+        .overflow_hidden()
+        .child(left(s))
+        .child(right(s))
+        .into_any_element()
+}

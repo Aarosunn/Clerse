@@ -307,18 +307,146 @@ impl ReaderScene {
     }
 }
 
-/// Top of each side item: level with its anchor, pushed below the previous item's bottom + `gap`
-/// when it would overlap. `items` are `(anchor y, height)` in column order.
-pub fn place(items: &[(f32, f32)], gap: f32) -> Vec<f32> {
-    let mut floor = f32::MIN;
+/// Height of a group label row; the label's centre is 7 below its top (reading-2).
+pub const LABEL_H: f32 = 14.0;
+/// Where the first entry starts below a column's top edge (both mockups: 132 → 148).
+pub const COLUMN_PAD: f32 = 16.0;
+/// Height of a folded side item (tab plus body sliver).
+pub const FOLDED_H: f32 = 46.0;
+
+/// One thing a side column lays out top to bottom.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Entry<'a> {
+    Label(&'a GroupLabel),
+    Item(&'a SideItem),
+    /// Members of one stack in column order; the front one carries the body.
+    Stack(&'a [SideItem]),
+}
+
+impl Entry<'_> {
+    /// Message index it sits level with. Labels and stacks flow (a stack has several anchors;
+    /// reading-2's stacks sit right under their labels, not level with any one message).
+    pub fn anchor(&self) -> Option<usize> {
+        match self {
+            Entry::Item(i) => i.anchor,
+            _ => None,
+        }
+    }
+    /// Height as measured in the scene (labels: [`LABEL_H`]).
+    pub fn height(&self) -> f32 {
+        match self {
+            Entry::Label(_) => LABEL_H,
+            Entry::Item(i) => i.rect.h,
+            Entry::Stack(s) => s.first().map_or(0.0, |i| i.rect.h),
+        }
+    }
+    /// Top y as measured in the scene (labels: centre − 7).
+    pub fn scene_y(&self) -> f32 {
+        match self {
+            Entry::Label(l) => l.y - LABEL_H / 2.0,
+            Entry::Item(i) => i.rect.y,
+            Entry::Stack(s) => s.first().map_or(0.0, |i| i.rect.y),
+        }
+    }
+}
+
+/// A column's entries in order: each group's label, then its items, with the consecutive
+/// members of one stack folded into a single entry.
+pub fn entries(col: &SideColumn) -> Vec<Entry<'_>> {
+    let mut v = vec![];
+    for g in &col.groups {
+        if let Some(l) = &g.label {
+            v.push(Entry::Label(l));
+        }
+        let mut i = 0;
+        while i < g.items.len() {
+            match g.items[i].stack {
+                Some(k) => {
+                    let n = g.items[i..]
+                        .iter()
+                        .take_while(|it| it.stack == Some(k))
+                        .count();
+                    v.push(Entry::Stack(&g.items[i..i + n]));
+                    i += n;
+                }
+                None => {
+                    v.push(Entry::Item(&g.items[i]));
+                    i += 1;
+                }
+            }
+        }
+    }
+    v
+}
+
+/// Top of each side entry: level with its anchor y when it has one, pushed below the previous
+/// entry's bottom + `gap` when it would overlap; unanchored entries flow right after the previous
+/// one. `items` are `(anchor y, height)` in column order; nothing starts above `start`.
+pub fn place(items: &[(Option<f32>, f32)], start: f32, gap: f32) -> Vec<f32> {
+    let mut floor = start;
     items
         .iter()
         .map(|&(y, h)| {
-            let top = y.max(floor);
+            let top = y.map_or(floor, |y| y.max(floor));
             floor = top + h + gap;
             top
         })
         .collect()
+}
+
+/// Screen layout of the Reader: the two column widths the mockups show. `e` switches them.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Geometry {
+    pub left: Rect,
+    pub right: Rect,
+    /// Thread pane left edge and width.
+    pub thread_x: f32,
+    pub thread_w: f32,
+}
+
+/// Narrow right column (reading-1) or wide (reading-2), measured.
+pub fn geometry(wide: bool) -> Geometry {
+    let r = |x, w| Rect {
+        x,
+        y: 132.0,
+        w,
+        h: 826.0,
+    };
+    if wide {
+        Geometry {
+            left: r(96.0, 260.0),
+            right: r(996.0, 564.0),
+            thread_x: 386.0,
+            thread_w: 580.0,
+        }
+    } else {
+        Geometry {
+            left: r(96.0, 320.0),
+            right: r(1096.0, 464.0),
+            thread_x: 446.0,
+            thread_w: 620.0,
+        }
+    }
+}
+
+/// Side items are inset 14 px on the left and 24 on the right (room for the thumb) of the column.
+pub fn item_x_w(col: Rect) -> (f32, f32) {
+    (col.x + 14.0, col.w - 38.0)
+}
+
+/// Scrollbar thumb for a column scrolled `scroll` px into `content_h` px of content, in screen px:
+/// the track runs 16.5 below the column top to 7.5 above its bottom, 12 px in from its right edge.
+/// None when everything fits.
+pub fn thumb(col: Rect, content_h: f32, scroll: f32) -> Option<Thumb> {
+    if content_h <= col.h + 0.5 {
+        return None;
+    }
+    let track = col.h - 24.0;
+    Some(Thumb {
+        x: col.x + col.w - 12.0,
+        y: col.y + 16.5 + track * (scroll / content_h),
+        h: track * col.h / content_h,
+    })
 }
 
 #[cfg(test)]
@@ -327,20 +455,89 @@ mod tests {
 
     #[test]
     fn level_when_there_is_room() {
-        assert_eq!(place(&[(10.0, 20.0), (100.0, 5.0)], 8.0), [10.0, 100.0]);
+        assert_eq!(
+            place(&[(Some(10.0), 20.0), (Some(100.0), 5.0)], 0.0, 8.0),
+            [10.0, 100.0]
+        );
     }
 
     #[test]
     fn pushed_below_previous_plus_gap() {
         assert_eq!(
-            place(&[(10.0, 50.0), (20.0, 30.0), (30.0, 10.0)], 8.0),
+            place(
+                &[(Some(10.0), 50.0), (Some(20.0), 30.0), (Some(30.0), 10.0)],
+                0.0,
+                8.0
+            ),
             [10.0, 68.0, 106.0]
         );
     }
 
     #[test]
-    fn empty_and_single() {
-        assert!(place(&[], 8.0).is_empty());
-        assert_eq!(place(&[(42.0, 9.0)], 8.0), [42.0]);
+    fn unanchored_flow_and_start() {
+        assert!(place(&[], 0.0, 8.0).is_empty());
+        assert_eq!(
+            place(&[(None, 10.0), (Some(5.0), 10.0), (None, 4.0)], 16.0, 8.0),
+            [16.0, 34.0, 52.0]
+        );
+    }
+
+    #[test]
+    fn thumb_matches_the_measured_ones() {
+        let g = geometry(false);
+        let t = thumb(g.right, 1170.0, 0.0).unwrap();
+        assert!((t.h - 566.0).abs() < 1.0 && t.x == 1548.0 && t.y == 148.5);
+        assert!(thumb(g.right, 800.0, 0.0).is_none());
+    }
+
+    /// xorshift64: deterministic, no dependency.
+    struct Rng(u64);
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+        fn f(&mut self, max: f32) -> f32 {
+            (self.next() % 10_000) as f32 / 10_000.0 * max
+        }
+    }
+
+    #[test]
+    fn place_properties() {
+        let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+        for case in 0..500 {
+            let n = (rng.next() % 12) as usize;
+            let start = rng.f(40.0);
+            let gap = rng.f(24.0);
+            let items: Vec<(Option<f32>, f32)> = (0..n)
+                .map(|_| {
+                    let a = (!rng.next().is_multiple_of(4)).then(|| rng.f(1500.0));
+                    (a, 1.0 + rng.f(300.0))
+                })
+                .collect();
+            let tops = place(&items, start, gap);
+            assert_eq!(tops.len(), n, "case {case}");
+            let mut floor = start;
+            for (i, (&(a, h), &t)) in items.iter().zip(&tops).enumerate() {
+                assert!(
+                    t >= floor,
+                    "case {case} item {i}: overlaps the previous one"
+                );
+                if i > 0 {
+                    assert!(t >= tops[i - 1], "case {case}: out of order");
+                }
+                if let Some(a) = a {
+                    assert!(t >= a, "case {case} item {i}: above its anchor");
+                    if a >= floor {
+                        assert_eq!(t, a, "case {case} item {i}: room, but not level");
+                    }
+                } else {
+                    assert_eq!(t, floor, "case {case} item {i}: unanchored must flow");
+                }
+                floor = t + h + gap;
+            }
+        }
     }
 }

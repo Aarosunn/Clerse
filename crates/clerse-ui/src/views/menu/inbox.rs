@@ -1,0 +1,357 @@
+//! misc-6: the permission inbox. `main` is the list of pending and decided requests, `side` the
+//! detail of the one under the cursor. Both return the content of their card.
+
+use clerse_theme::{
+    components::{self as ui, ButtonKind, RowKind},
+    icons::{Icon, icon},
+    tokens::*,
+};
+use gpui::{AnyElement, Div, IntoElement, ParentElement, SharedString, Styled, div, relative};
+
+use super::shell::icon_of as glyph_icon;
+use crate::menu::{
+    Btn, BtnStyle, Chip, Decided, Head, Inbox, PendingRow, RequestPane, RowMeta, Verdict,
+};
+use crate::scene::Span;
+
+fn sh(s: &str) -> SharedString {
+    SharedString::from(s.to_string())
+}
+
+/// Verdict colour: allowed green, by rule grey, denied danger.
+fn verdict_color(v: Verdict) -> u32 {
+    match v {
+        Verdict::Allowed => SUCCESS,
+        Verdict::Rule => TEXT_HINT,
+        Verdict::Denied => DANGER,
+    }
+}
+
+fn verdict_icon(v: Verdict) -> Icon {
+    if v == Verdict::Denied {
+        Icon::X
+    } else {
+        Icon::Check
+    }
+}
+
+/// Small label with its count after it ("Decided today 6").
+fn head(h: &Head, size: f32) -> Div {
+    let mut d = div()
+        .flex()
+        .items_baseline()
+        .gap(u(8.))
+        .child(ui::text(size, TEXT_HINT).child(sh(&h.label)));
+    if let Some(n) = h.count {
+        d = d.child(ui::mono(TYPE_MONO_TINY, TEXT_FAINT).child(sh(&n.to_string())));
+    }
+    if let Some(unit) = &h.unit {
+        d = d.child(ui::mono(TYPE_MONO_TINY, TEXT_FAINT).child(sh(unit)));
+    }
+    d
+}
+
+fn filter_chip(c: &Chip) -> ui::Chip {
+    let mut b = ui::chip(c.label.clone()).selected(c.selected);
+    if let Some(n) = c.count {
+        b = b.count(n);
+    }
+    if let Some(g) = c.glyph {
+        b = b.icon(glyph_icon(g));
+    }
+    if c.dropdown {
+        b = b.dropdown();
+    }
+    b
+}
+
+fn pending_row(p: &PendingRow) -> AnyElement {
+    let cur = p.cursor;
+    let (sub, kind, time) = if cur {
+        (TEXT, TEXT, TEXT)
+    } else {
+        (TEXT_HINT, TEXT_HINT, ACCENT_TEXT)
+    };
+    ui::list_row(if cur { RowKind::Cursor } else { RowKind::Plain })
+        .height(66.)
+        .child(ui::any(icon(
+            glyph_icon(p.glyph),
+            u(16.),
+            color(if cur { TEXT } else { TEXT_HINT }),
+        )))
+        .child(ui::any(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(u(3.))
+                .child(
+                    ui::mono(TYPE_MONO_CODE, TEXT)
+                        .w_full()
+                        .truncate()
+                        .child(sh(&p.command)),
+                )
+                .child(
+                    ui::text(TYPE_META, sub)
+                        .w_full()
+                        .truncate()
+                        .child(sh(&p.sub)),
+                ),
+        ))
+        .child(ui::any(
+            ui::text(TYPE_META, kind)
+                .w(u(96.))
+                .flex_none()
+                .child(sh(&p.kind)),
+        ))
+        .child(ui::any(
+            ui::mono(TYPE_MONO_CODE, time)
+                .w(u(44.))
+                .flex_none()
+                .flex()
+                .justify_end()
+                .child(sh(&p.left)),
+        ))
+        .into_any_element()
+}
+
+fn decided_row(d: &Decided) -> AnyElement {
+    let c = verdict_color(d.verdict);
+    let mut r = ui::list_row(RowKind::Plain)
+        .height(44.)
+        .child(ui::any(icon(verdict_icon(d.verdict), u(14.), color(c))))
+        .child(ui::any(
+            ui::text(TYPE_LABEL, c)
+                .w(u(120.))
+                .flex_none()
+                .child(sh(&d.word)),
+        ))
+        .child(ui::any(
+            ui::mono(TYPE_MONO_CODE, TEXT_SECONDARY).child(sh(&d.command)),
+        ));
+    if let Some(w) = &d.workspace {
+        r = r.child(ui::any(ui::text(TYPE_LABEL, TEXT_HINT).child(sh(w))));
+    }
+    r.child(ui::any(div().flex_1()))
+        .child(ui::any(ui::mono(TYPE_META, TEXT_HINT).child(sh(&d.time))))
+        .into_any_element()
+}
+
+pub fn main(i: &Inbox) -> AnyElement {
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .pt(u(4.))
+        .child(
+            div()
+                .flex()
+                .items_baseline()
+                .gap(u(10.))
+                .child(ui::page_title(&i.head.label))
+                .child(
+                    ui::text(TYPE_BODY, TEXT_FAINT).child(sh(&i
+                        .head
+                        .count
+                        .unwrap_or(0)
+                        .to_string())),
+                ),
+        )
+        .child(
+            div()
+                .mt(u(16.))
+                .flex()
+                .items_center()
+                .gap(u(8.))
+                .children(i.filters.iter().map(filter_chip))
+                .child(div().flex_1())
+                .child(filter_chip(&i.sort)),
+        )
+        .child(
+            div()
+                .mt(u(18.))
+                .mb(u(6.))
+                .child(ui::text(TYPE_LABEL, TEXT_HINT).child(sh(&i.pending_label))),
+        )
+        .children(i.pending.iter().map(pending_row))
+        .child(
+            div()
+                .mt(u(22.))
+                .mb(u(6.))
+                .child(head(&i.decided_head, TYPE_LABEL)),
+        )
+        .children(i.decided.iter().map(decided_row))
+        .into_any_element()
+}
+
+fn prose_of(spans: &[Span], size: f32, c: u32, plain: bool) -> ui::Prose {
+    let mut p = ui::prose(size).color(c);
+    if plain {
+        p = p.plain_code();
+    }
+    for s in spans {
+        p = if s.code {
+            p.code(s.text.clone())
+        } else {
+            p.text(s.text.clone())
+        };
+    }
+    p
+}
+
+fn button(b: &Btn) -> ui::Button {
+    let kind = match b.style {
+        BtnStyle::Raised => ButtonKind::Raised,
+        BtnStyle::Ghost => ButtonKind::Ghost,
+        BtnStyle::Danger => ButtonKind::Danger,
+    };
+    ui::button(b.label.clone(), kind).key(b.key.clone())
+}
+
+fn section(h: &Head) -> Div {
+    div().mt(u(22.)).mb(u(6.)).child(head(h, TYPE_LABEL))
+}
+
+pub fn side(r: &RequestPane) -> AnyElement {
+    let mut crumb =
+        div()
+            .flex()
+            .items_center()
+            .gap(u(10.))
+            .child(icon(Icon::Folder, u(16.), color(TEXT_HINT)));
+    for (n, p) in r.path.iter().enumerate() {
+        if n > 0 {
+            crumb = crumb.child(ui::text(TYPE_LABEL, TEXT_FAINT).child("/"));
+        }
+        crumb = crumb.child(ui::text(TYPE_LABEL, TEXT_SECONDARY).child(sh(p)));
+    }
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .px(u(24.))
+        .pt(u(26.))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(crumb)
+                .child(ui::mono(TYPE_MONO_SMALL, ACCENT_TEXT).child(sh(&r.left))),
+        )
+        .child(
+            ui::text_w(20., TEXT, WEIGHT_SEMIBOLD)
+                .mt(u(14.))
+                .child(sh(&r.title)),
+        )
+        .child(
+            div()
+                .mt(u(14.))
+                .w_full()
+                .h(u(3.))
+                .rounded_full()
+                .bg(color(SLIDER_TRACK))
+                .child(
+                    div()
+                        .h_full()
+                        .w(relative(r.fraction))
+                        .rounded_full()
+                        .bg(color(COUNTDOWN_FILL)),
+                ),
+        )
+        .child(
+            ui::mono(14., TEXT)
+                .mt(u(18.))
+                .w_full()
+                .px(u(16.))
+                .py(u(14.))
+                .rounded(u(8.))
+                .border_1()
+                .border_color(color(CONTROL_BORDER))
+                .child(sh(&r.command)),
+        )
+        .child(
+            div()
+                .mt(u(18.))
+                .mb(u(8.))
+                .child(ui::text(TYPE_LABEL, TEXT_HINT).child(sh(&r.said_label))),
+        )
+        .child(prose_of(&r.said, 14., TEXT, false).line(1.5))
+        .child(section(&r.changes_head))
+        .children(r.changes.iter().map(|f| {
+            let (a, d) = match f.meta {
+                RowMeta::Delta(a, d) => (a, d),
+                _ => (0, 0),
+            };
+            div()
+                .w_full()
+                .h(u(35.))
+                .flex()
+                .items_center()
+                .gap(u(10.))
+                .border_b_1()
+                .border_color(color(ROW_DIVIDER))
+                .child(icon(glyph_icon(f.glyph), u(15.), color(TEXT_HINT)))
+                .child(ui::text_w(TYPE_LABEL, TEXT, WEIGHT_MEDIUM).child(sh(&f.name)))
+                .child(div().flex_1())
+                .child(ui::mono(TYPE_MONO_SMALL, SUCCESS).child(sh(&format!("+{a}"))))
+                .child(ui::mono(TYPE_MONO_SMALL, DANGER).child(sh(&format!("\u{2212}{d}"))))
+        }))
+        .child(
+            div()
+                .mt(u(22.))
+                .mb(u(6.))
+                .child(ui::text(TYPE_LABEL, TEXT_HINT).child(sh(&r.rules_label))),
+        )
+        .children(r.rules.iter().map(|ru| {
+            div()
+                .w_full()
+                .h(u(24.))
+                .flex()
+                .items_center()
+                .gap(u(10.))
+                .child(icon(glyph_icon(ru.glyph), u(15.), color(TEXT_HINT)))
+                .child(
+                    div()
+                        .flex_1()
+                        .child(prose_of(&ru.spans, 13., TEXT_SECONDARY, true)),
+                )
+        }))
+        .child(
+            div()
+                .mt(u(18.))
+                .flex()
+                .flex_col()
+                .gap(u(12.))
+                .children(r.buttons.iter().map(|row| {
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(u(12.))
+                        .children(row.iter().map(button))
+                })),
+        )
+        .child(section(&r.earlier_head))
+        .children(r.earlier.iter().map(|d| {
+            let c = if d.verdict == Verdict::Denied {
+                DANGER
+            } else {
+                TEXT_HINT
+            };
+            div()
+                .w_full()
+                .h(u(34.))
+                .flex()
+                .items_center()
+                .gap(u(10.))
+                .border_b_1()
+                .border_color(color(ROW_DIVIDER))
+                .child(icon(verdict_icon(d.verdict), u(14.), color(c)))
+                .child(ui::mono(TYPE_MONO_CODE, TEXT).child(sh(&d.command)))
+                .child(ui::text(TYPE_LABEL, TEXT_HINT).child(sh(&d.word)))
+                .child(div().flex_1())
+                .child(ui::mono(TYPE_META, TEXT_HINT).child(sh(&d.time)))
+        }))
+        .into_any_element()
+}
