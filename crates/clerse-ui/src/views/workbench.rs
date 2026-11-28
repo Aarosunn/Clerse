@@ -169,8 +169,8 @@ impl Workbench {
     }
 
     fn build(scene: Scene, source: Source, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let input = cx.new(|cx| TextInput::new("", cx));
-        let path_input = cx.new(|cx| TextInput::new("", cx));
+        let input = cx.new(|cx| TextInput::new("", window, cx));
+        let path_input = cx.new(|cx| TextInput::new("", window, cx));
         cx.subscribe_in(&input, window, |t, _, e: &Submitted, w, cx| {
             t.on_submit(e.0.clone(), w, cx)
         })

@@ -11,7 +11,8 @@ use std::ops::Range;
 use gpui::{
     App, Bounds, Context, ElementId, ElementInputHandler, Entity, EntityInputHandler, FocusHandle,
     Focusable, GlobalElementId, LayoutId, PaintQuad, Pixels, ShapedLine, SharedString, Style,
-    TextRun, UTF16Selection, Window, actions, div, fill, point, prelude::*, px, relative, size,
+    Subscription, TextRun, UTF16Selection, Window, actions, div, fill, point, prelude::*, px,
+    relative, size,
 };
 
 use clerse_theme::tokens::{TEXT, TEXT_PLACEHOLDER, color};
@@ -34,17 +35,29 @@ pub struct TextInput {
     cursor: usize,
     marked: Option<Range<usize>>,
     last_layout: Option<ShapedLine>,
+    _focus_watch: [Subscription; 2],
 }
 
 impl TextInput {
-    pub fn new(placeholder: &str, cx: &mut Context<Self>) -> Self {
+    pub fn new(placeholder: &str, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let focus = cx.focus_handle();
+        // Typed text reaches the input only through the handler it registers while painting
+        // focused (`Window::handle_input` skips it otherwise). It sits in cached views (canvas
+        // windows): without a repaint after focus moves in, a cached frame replays the paint
+        // from before, with no handler, and the first keys typed are dropped (the e2e flake).
+        // Repaint on focus in, and on focus out to take the caret away.
+        let _focus_watch = [
+            cx.on_focus(&focus, window, |_, _, cx| cx.notify()),
+            cx.on_blur(&focus, window, |_, _, cx| cx.notify()),
+        ];
         Self {
-            focus: cx.focus_handle(),
+            focus,
             content: SharedString::default(),
             placeholder: placeholder.to_string().into(),
             cursor: 0,
             marked: None,
             last_layout: None,
+            _focus_watch,
         }
     }
 
@@ -351,7 +364,7 @@ mod tests {
 
     #[gpui::test]
     fn ime_preedit_updates_replace_the_marked_text(cx: &mut TestAppContext) {
-        let (input, cx) = cx.add_window_view(|_, cx| TextInput::new("", cx));
+        let (input, cx) = cx.add_window_view(|w, cx| TextInput::new("", w, cx));
         input.update_in(cx, |i, w, cx| {
             i.replace_text_in_range(None, "a", w, cx);
             // Composition: each update replaces the previous preedit (no range given).

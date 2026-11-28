@@ -121,7 +121,7 @@ impl ReaderView {
                 placeholder.clone()
             }
         };
-        let input = cx.new(|cx| TextInput::new(&placeholder, cx));
+        let input = cx.new(|cx| TextInput::new(&placeholder, window, cx));
         // Fixture mode drops a submitted reply; live mode shares the workbench's input.
         cx.subscribe(&input, |_, _, _: &Submitted, _| {}).detach();
         let focus = cx.focus_handle();
