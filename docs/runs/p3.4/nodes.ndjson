@@ -1,0 +1,6 @@
+{"id":1,"parent_id":null,"role":"user","status":"done","text":"Use the Write tool to create note.txt containing the single word hello. Then reply: done.","tools":[],"model":null,"cost":null}
+{"id":2,"parent_id":1,"role":"assistant","status":"done","text":"done","tools":[{"name":"Write","is_error":false}],"model":"claude-haiku-5-5","cost":0.00639693}
+{"id":3,"parent_id":2,"role":"user","status":"done","text":"Reply with exactly these two words: forked ok","tools":[],"model":null,"cost":null}
+{"id":4,"parent_id":3,"role":"assistant","status":"done","text":"forked ok","tools":[],"model":"claude-haiku-5-5","cost":0.00744481}
+{"id":5,"parent_id":4,"role":"user","status":"done","text":"Run the shell command: ls -la   (use the Bash tool, then stop)","tools":[],"model":null,"cost":null}
+{"id":6,"parent_id":5,"role":"assistant","status":"done","text":"The `ls -la` call was denied by the user, so I didn't run it. Stopping here as asked.","tools":[{"name":"Bash","is_error":true}],"model":"claude-haiku-5-5","cost":0.0095144}

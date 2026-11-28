@@ -238,4 +238,12 @@ SPEC §7.3 wins. Every key hint visible in a mockup is listed, with what we do a
 
 ## 8. Backend changes
 
-None so far.
+- **B1 (2026-11-27, P3.4, safety).** `crates/clerse-daemon/src/claude.rs`: the daemon now spawns claude with
+  `--permission-mode manual`. **Why it was required:** the real-claude smoke run wrote a file with no permission
+  card. The owner's `~/.claude/settings.json` has `permissions.defaultMode: "auto"`; the spawned `claude` inherits
+  it and approves tools itself, so the request never reaches the permission bridge (CLAUDE.md hard rule: every
+  tool approval goes through the bridge). Fake-claude tests could not see this. With the flag, the card appears
+  (verified by the same smoke run). **Not covered:** tools matched by the user's own `permissions.allow` rules
+  are still allowed by claude without asking; those are approvals the user gave. **Owner: please review**
+  (claude driver + safety are hands-on areas in CLAUDE.md; done here because it is two lines, tested, and the
+  alternative was leaving the bridge bypassed).

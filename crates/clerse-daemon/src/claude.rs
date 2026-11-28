@@ -45,6 +45,11 @@ pub fn command(bin: &Path, cwd: &Path, model: Option<&str>, resume: Option<&str>
         "--include-partial-messages",
         "--permission-prompt-tool",
         "stdio",
+        // The user's own settings may set a default mode that approves tools without asking
+        // (`auto`, `acceptEdits`, `bypassPermissions`); then the request never reaches our
+        // bridge. `manual` makes claude ask for every tool its allow rules do not cover.
+        "--permission-mode",
+        "manual",
     ]);
     if let Some(m) = model {
         cmd.args(["--model", m]);
@@ -920,6 +925,11 @@ mod tests {
         assert!(
             args.windows(2)
                 .any(|w| w == ["--permission-prompt-tool", "stdio"])
+        );
+        assert!(
+            args.windows(2)
+                .any(|w| w == ["--permission-mode", "manual"]),
+            "the user's default permission mode must not bypass the bridge"
         );
         assert!(args.windows(2).any(|w| w == ["--model", "haiku"]));
         let removed: Vec<_> = cmd

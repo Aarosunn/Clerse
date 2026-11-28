@@ -140,16 +140,36 @@ Plan: `docs/PLAN.md`. Ratings: 5 = ship as the spec, 4 = one or two real flaws, 
   virtualisation). All carried into P3.2 as `scratchpad/cards/p2-carry.md`; no third review round (owner's cap).
 - **P2 gate: passed with one exception** (canvas-5 at 3/5 after two rounds, logged above per the 2-round rule).
 
-## P3. Wire to the real backend (in progress — paused by a usage limit, 2026-11-27)
-- **Done, committed:** `state` and `client` moved into the library; `clerse-tape synth` + `fixtures/tapes/long-stream.ndjson`
-  (10 threads, 400 deltas) for P3.3.
-- **Done, NOT committed (in the working tree):** P3.1 `derive.rs`, `layout.rs`, `tests/derive_scene.rs` (Opus):
-  Model → Scene, 17 derive + 3 layout tests incl. fork-at-leaf-then-continue. `WinId` is now `u64`. Decisions: windows
-  in thread tree order; an empty project gets one "New thread" window; Read attachments use a Terminal body; parked
-  selected thread leaves no selected window; the router's ordering guarantee cannot hold for nested forks.
-- **Mid-flight, NOT committed:** P3.2 live wiring (Opus agent `ab44dd8d616f59eda`; card
-  `scratchpad/cards/full-p3-wire.md`, carry-over list `scratchpad/cards/p2-carry.md`). The tree may not build until it
-  finishes: workspace clippy currently fails in `views/input.rs`, fmt diffs in `select.rs`/`state.rs`/views.
-- **To resume:** SendMessage the P3.2 agent to continue (or start a fresh Opus agent on the same card); run the four
-  checks; commit derive + wiring; then P3.3 (long-stream replay, frame CPU), P3.4 (§6.1 checklist: `scripts/e2e-fake.sh`
-  then one capped real-claude run), P4 Reader, P5 menu. Review cap: 2 rounds per milestone.
+## P3. Wire to the real backend
+- 2026-11-27 — **P3.1 derive: done** (Opus). `derive.rs` + `layout.rs`: Model → Scene. 17 derive + 3 layout tests,
+  incl. fork-at-a-leaf-then-Continue. `WinId` is `u64`. Decisions: windows in thread tree order; an empty project gets
+  one "New thread" window; Read attachments use a Terminal body; a parked selected thread leaves no selected window.
+- 2026-11-27 — **P3.2 wiring: done** (Opus; cut off twice by usage limits, resumed). Live `Workbench` drives the
+  daemon through the Model: reconnect loop, per-window drafts and composer state, request keys y/a/n/d on the
+  visible card with a ticking countdown, cross-project requests only raise the badge, fork heads persisted via
+  `settings.set`, add-project field (ctrl-n), `?` help sheet, rail shows "offline". The v0 view is deleted;
+  `no_colour_literals` now scans all of `src/`. Six pre-wiring code findings from the P2 review fixed (IME panic,
+  drafts across scene changes, composer state per window, no per-delta deep clone, follow-tail, far messages drawn
+  as spacers). 159 tests. **Lead caught a false "verified" report:** the first e2e screenshots showed no card and
+  the keys typed as text; cause was the key-sending tool dropping the first key, plus a real bug losing a draft
+  typed during a re-derive. `scripts/e2e-fake.sh` now checks every step over the socket and exits non-zero.
+  Tests changed with the behaviour, not weakened: prompt text now lives in the text input; a request for another
+  project no longer takes the keys (PLAN §2).
+- 2026-11-27 — **P3.4 §6.1 checklist: done** (lead).
+  - Fake claude, repeatable: `scripts/e2e-fake.sh` → "all checks passed" (project added; prompt stored with a reply;
+    one pending request; after `y` none pending and claude received an allow; fork's parent is the assistant reply;
+    same node count and fork head after a daemon restart).
+  - **Real claude** (haiku, 3 turns, private socket; `scripts/smoke-real.sh`): Write request → card → `y` → file
+    written; `f` fork → "forked ok" streamed in a second window joined by a branch line; `k`/`j`, Enter, Bash
+    request → `n` → Claude: "The `ls -la` call was denied by the user … Stopping here as asked." (turn ended `done`);
+    daemon killed → rail "offline" → restarted → 6 nodes back. Cost $0.023. Evidence: `docs/runs/p3.4/`
+    (`smoke-1-card.png` … `smoke-7-recovered.png`, `nodes.ndjson`).
+  - **Finding (safety, fixed): the permission bridge was bypassed on the real CLI.** The first smoke run wrote the
+    file with no card: the owner's global `permissions.defaultMode` is `"auto"` and the spawned claude inherited it.
+    Fix: the daemon passes `--permission-mode manual` (PLAN §8 B1, for the owner's review). Two extra single-turn
+    real runs were spent finding this (5 real turns in total, not the planned 3).
+  - §6.1: items 1–6 and 8 shown by the two runs; item 7's layout is replaced by the handoff (PLAN §4 table).
+  - Open (seen in the run): a forked window is laid out too short once it holds the full composer, so its messages
+    are hidden (`layout.rs`); the streaming window can be laid out below the viewport with nothing scrolling to it.
+- P3.3 streaming cost: running.
+
