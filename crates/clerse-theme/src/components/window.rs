@@ -568,7 +568,8 @@ pub fn folded_pad(lead: TabLead, title: &str, meta: &str, extra: f32) -> Div {
                 .h(u(tab_h))
                 .flex()
                 .items_center()
-                .child(icon(Icon::ChevronRight, u(14.), color(TEXT_HINT))),
+                // A folded window opens again: a plus (owner's preview), not a chevron.
+                .child(icon(Icon::Plus, u(14.), color(TEXT_HINT))),
         )
 }
 

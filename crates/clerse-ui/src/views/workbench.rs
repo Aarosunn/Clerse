@@ -902,6 +902,8 @@ impl Workbench {
                 match what {
                     Toggle::Minimap => l.ui.minimap = !l.ui.minimap,
                     Toggle::Focus => l.ui.focus = !l.ui.focus,
+                    // No folding while a window is expanded (owner's preview): leave focus first.
+                    Toggle::Park(_) if l.ui.focus => return,
                     Toggle::Park(win) => {
                         // WinId is the thread's head node (ADR 0004 "Streaming").
                         if let Some(head) = win.or(selected).map(|w| w as NodeId)
@@ -2429,6 +2431,18 @@ mod tests {
         cx.simulate_keystrokes("escape");
         let input = wb.read_with(cx, |t, _| t.input.clone());
         assert!(cx.update(|w, cx| input.read(cx).focus.is_focused(w)));
+    }
+
+    #[gpui::test]
+    fn nothing_folds_while_a_window_is_expanded(cx: &mut TestAppContext) {
+        let (wb, cx) = open_live(cx);
+        let parked = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
+            wb.read_with(cx, |t, _| t.live_ref().unwrap().ui.parked.len())
+        };
+        cx.simulate_keystrokes("z p");
+        assert_eq!(parked(&wb, cx), 0, "expanded: p does nothing");
+        cx.simulate_keystrokes("z p");
+        assert_eq!(parked(&wb, cx), 1, "back on the canvas: p folds");
     }
 
     #[gpui::test]
