@@ -360,6 +360,27 @@ fn lod_body(rows: Vec<(usize, bool)>) -> impl IntoElement {
     .size_full()
 }
 
+/// Size of the first-prompt question (the Reader's title size, one step down).
+const FIRST_PROMPT_TYPE: f32 = 24.;
+
+/// An empty thread's middle: the grey mark (board rule: brick only on the splash) and the
+/// question, centred in the space the messages will fill.
+fn first_prompt() -> gpui::Div {
+    div()
+        .flex_1()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(u(16.))
+        .child(clerse_theme::mark::mark(u(46.)).mono(color(TEXT_HINT)))
+        .child(
+            ui::text(FIRST_PROMPT_TYPE, TEXT)
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .child("What are we working on?"),
+        )
+}
+
 impl ThreadWindow {
     /// An item that arrived while the window was open bumps in once (keyed by index, so a
     /// re-render never restarts it): a message you sent rises into place, a reply fades in.
@@ -594,6 +615,13 @@ impl ThreadWindow {
                     full_composer(slot, state, self.composer_ui.as_ref(), move |h, w, cx| {
                         on(WinEvent::Composer(h), w, cx)
                     });
+                // A thread with nothing in it yet asks what we are working on (owner's preview,
+                // after Claude's first-prompt screen); the composer stays where it will be.
+                let content = if items.is_empty() && !lod {
+                    vec![first_prompt().into_any_element()]
+                } else {
+                    content
+                };
                 div()
                     .size_full()
                     .flex()
