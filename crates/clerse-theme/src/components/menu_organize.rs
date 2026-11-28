@@ -16,7 +16,7 @@ pub fn organize_bar(
         .w_full()
         .h(u(52.))
         .pl(u(19.5))
-        .pr(u(14.))
+        .pr(u(16.))
         .flex()
         .items_center()
         .gap(u(8.))
@@ -30,13 +30,17 @@ pub fn organize_bar(
                 .child(sh(&format!("{count} selected"))),
         )
         .children(actions.into_iter().enumerate().map(|(i, (k, l, kind))| {
-            button(
+            let b = button(
                 l.to_string(),
                 if i == 0 { ButtonKind::Raised } else { kind },
             )
-            .key(k.to_string())
+            .key(k.to_string());
+            div().ml(u(if i == 0 { 2.5 } else { 0. })).child(b)
         }))
         .child(div().flex_1().min_w_0())
         .child(kbd(sh(trailing.0)))
-        .child(text(TYPE_META, TEXT_HINT).child(sh(trailing.1)))
+        .child(text(12.8, TEXT_HINT).child(sh(trailing.1)))
 }
+
+/// Count / sub-line on the accent cursor row (menu-4 School count, misc-6 cursor sub-line).
+pub const ON_ACCENT_SOFT: u32 = 0xDEC9C1;

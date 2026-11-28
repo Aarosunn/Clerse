@@ -9,6 +9,19 @@ use gpui::{AnyElement, Div, IntoElement, ParentElement, SharedString, Styled, di
 /// Panel size in design px. In misc-5 it sits at x 360, y 132 of 1600 x 1000.
 pub const SIZE: (f32, f32) = (880., 584.);
 
+/// Palette glyphs the mockup draws differently from the shared map (3-node branch, wide terminal...).
+fn glyph(g: Glyph, c: gpui::Hsla) -> AnyElement {
+    match g {
+        Glyph::Branch => icon(Icon::GitBranch3, u(14.), c).into_any_element(),
+        Glyph::Workflow => icon(Icon::Flow, u(14.), c).into_any_element(),
+        Glyph::FolderTree => icon(Icon::ListTree, u(14.), c).into_any_element(),
+        Glyph::FileText => icon(Icon::FileLines, u(14.), c).into_any_element(),
+        Glyph::Terminal => icon(Icon::TerminalWide, u(14.), c).into_any_element(),
+        Glyph::Refresh => icon(Icon::RotateCw, u(14.), c).into_any_element(),
+        g => icon(icon_of(g), u(14.), c).into_any_element(),
+    }
+}
+
 fn sh(s: &str) -> SharedString {
     SharedString::from(s.to_string())
 }
@@ -16,7 +29,7 @@ fn sh(s: &str) -> SharedString {
 /// The label with the matched byte range emphasised (white, semibold); the rest is secondary.
 fn label(r: &PaletteRow) -> Div {
     let (rest, hi) = if r.cursor {
-        (TEXT, TEXT)
+        (ON_ACCENT_LABEL, ON_ACCENT_MATCH)
     } else {
         (TEXT_SECONDARY, TEXT)
     };
@@ -37,30 +50,25 @@ fn row(r: &PaletteRow) -> Div {
         RowKind::Bare
     })
     .height(40.)
-    .child(any(icon(
-        icon_of(r.glyph),
-        u(14.),
-        color(if r.cursor { TEXT } else { TEXT_HINT }),
+    .child(any(glyph(
+        r.glyph,
+        color(if r.cursor { ON_ACCENT_LABEL } else { TEXT_HINT }),
     )))
     .child(any(label(r)));
     if let Some(h) = &r.hint {
-        let c = if r.cursor {
-            TAB_META_ON_ACCENT
-        } else {
-            TEXT_FAINT
-        };
-        l = l.child(any(text(TYPE_META, c).child(sh(h))));
+        let c = if r.cursor { ON_ACCENT_HINT } else { TEXT_FAINT };
+        l = l.child(any(text(12.75, c).child(sh(h))));
     }
     l = l.child(any(div().flex_1()));
     let caps = r.keys.iter().map(|k| {
         if r.cursor {
-            any(kbd(sh(k)).on_warm())
+            any(kbd_on_accent(sh(k)))
         } else {
             any(kbd(sh(k)))
         }
     });
     l = l.child(any(div().flex().items_center().gap(u(4.)).children(caps)));
-    div().w_full().px(u(9.)).child(l)
+    div().w_full().px(u(10.)).child(l)
 }
 
 fn group(g: &PaletteGroup) -> Div {
@@ -87,7 +95,7 @@ fn footer(p: &Palette) -> Div {
         .items_center()
         .justify_between()
         .border_t_1()
-        .border_color(color(WINDOW_HAIRLINE))
+        .border_color(color(PALETTE_DIVIDER))
         .child(
             div()
                 .flex()
@@ -102,15 +110,22 @@ fn footer(p: &Palette) -> Div {
                         .child(text(TYPE_META, TEXT_HINT).child(sh(&h.label)))
                 })),
         )
-        .child(text(TYPE_LABEL, TEXT_HINT).child(sh(&format!("{} matches", p.matches))))
+        .child(text(13., TEXT_HINT).child(sh(&format!("{} matches", p.matches))))
 }
 
 pub fn overlay(p: &Palette) -> AnyElement {
-    let caret = div().w(u(2.)).h(u(20.)).bg(color(ACCENT_TEXT));
-    let typed = div().flex().items_center().child(sh(&p.typed)).child(caret);
-    palette_panel(SIZE.0)
+    let caret = div().w(u(2.)).h(u(19.)).bg(color(ACCENT_TEXT));
+    let typed = div()
+        .flex()
+        .items_center()
+        .text_size(u(15.))
+        .text_color(color(TEXT))
+        .font_family(ui_font())
+        .child(sh(&p.typed))
+        .child(caret);
+    palette_panel_m(SIZE.0)
         .h(u(SIZE.1))
-        .child(palette_input_row(Icon::MessageSquare, &p.scope, typed))
+        .child(palette_input_row_m(Icon::MessageSquare, &p.scope, typed))
         .child(
             div()
                 .flex_1()

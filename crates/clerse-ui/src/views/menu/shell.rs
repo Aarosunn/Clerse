@@ -4,7 +4,7 @@ use crate::views::window::dot_state;
 use clerse_theme::components::*;
 use clerse_theme::tokens::*;
 use clerse_theme::{Icon, icon};
-use gpui::{Div, ParentElement, Styled, div};
+use gpui::{Div, ParentElement, Styled, div, svg};
 
 /// Menu glyph to theme icon. `Info`, `Filter` and `Terminal`-like extras without a theme icon
 /// borrow the nearest one.
@@ -14,30 +14,31 @@ pub fn icon_of(g: Glyph) -> Icon {
         Glyph::Clock => Icon::Clock,
         Glyph::Star => Icon::Star,
         Glyph::Running => Icon::CirclePlay,
-        Glyph::Alert | Glyph::Info => Icon::CircleAlert,
+        Glyph::Alert => Icon::CircleAlert,
+        Glyph::Info => Icon::Info,
         Glyph::Archive => Icon::Archive,
-        Glyph::Trash => Icon::Trash2,
-        Glyph::Folder => Icon::Folder,
-        Glyph::FolderOpen => Icon::FolderOpen,
+        Glyph::Trash => Icon::Trash,
+        Glyph::Folder | Glyph::FolderOpen => Icon::FolderClosed,
         Glyph::File => Icon::File,
-        Glyph::FileText => Icon::FileText,
+        Glyph::FileText => Icon::FileLines,
         Glyph::Diff => Icon::Diff,
-        Glyph::Terminal => Icon::SquareTerminal,
-        Glyph::Search | Glyph::Filter => Icon::Search,
+        Glyph::Terminal => Icon::TerminalWide,
+        Glyph::Search => Icon::Search,
+        Glyph::Filter => Icon::Funnel,
         Glyph::Check => Icon::Check,
         Glyph::X => Icon::X,
         Glyph::Plus => Icon::Plus,
         Glyph::Message => Icon::MessageSquare,
-        Glyph::Note => Icon::StickyNote,
+        Glyph::Note => Icon::Note,
         Glyph::Branch => Icon::GitBranch,
         Glyph::ChevronDown => Icon::ChevronDown,
-        Glyph::Workflow => Icon::Workflow,
-        Glyph::FolderTree => Icon::FolderTree,
-        Glyph::Refresh => Icon::RefreshCw,
+        Glyph::Workflow => Icon::Flow,
+        Glyph::FolderTree => Icon::ListTree,
+        Glyph::Refresh => Icon::RotateCw,
         Glyph::Sun => Icon::Sun,
         Glyph::Server => Icon::Server,
         Glyph::List => Icon::List,
-        Glyph::PanelTop => Icon::PanelTop,
+        Glyph::PanelTop => Icon::AppWindow,
     }
 }
 
@@ -69,8 +70,17 @@ pub fn top_bar(t: &TopBar) -> Div {
                 .flex()
                 .items_center()
                 .gap(u(10.))
-                .child(icon(Icon::GitBranch, u(20.), color(TEXT_SECONDARY)))
-                .child(text_w(17., TEXT, WEIGHT_MEDIUM).child("clerse")),
+                .child(
+                    // The mark fills a third of its viewBox; the box is the glyph's footprint.
+                    div().w(u(20.5)).flex_none().flex().justify_center().child(
+                        svg()
+                            .path(clerse_theme::icons::LOGO_PATH)
+                            .size(u(44.))
+                            .flex_none()
+                            .text_color(color(TEXT_SECONDARY)),
+                    ),
+                )
+                .child(text_w(16.4, TEXT_SECONDARY, WEIGHT_SEMIBOLD).child("clerse")),
         )
         .child(top_search(&t.search_placeholder, Some(&t.search_key), 640.))
         .child(div().flex_1())
@@ -84,13 +94,13 @@ pub fn top_bar(t: &TopBar) -> Div {
         .child(div().w(u(43.)).flex().justify_end().pr(u(2.)).child(icon(
             Icon::Sun,
             u(16.),
-            color(TEXT_SECONDARY),
+            color(TEXT_HINT),
         )))
         .child(div().w(u(25.)))
 }
 
 pub fn sidebar(s: &Sidebar) -> Div {
-    let row = |r: &NavRow| side_row(icon_of(r.glyph), &r.label, r.count, r.alert, r.current);
+    let row = |r: &NavRow| menu_side_row(icon_of(r.glyph), &r.label, r.count, r.alert, r.current);
     div()
         .w(u(240.))
         .h_full()
@@ -101,14 +111,25 @@ pub fn sidebar(s: &Sidebar) -> Div {
         .pt(u(6.))
         .child(
             div().pl(u(4.)).pb(u(14.)).child(
-                button(s.new_label.clone(), ButtonKind::Secondary)
-                    .size(ButtonSize::Large)
-                    .icon(Icon::Plus),
+                // Like `button(..).size(Large)` with the mockup's tighter left padding.
+                text_w(TYPE_CONTROL_LARGE, TEXT, WEIGHT_MEDIUM)
+                    .w(u(118.))
+                    .h(u(44.))
+                    .pl(u(15.5))
+                    .flex()
+                    .items_center()
+                    .gap(u(11.))
+                    .rounded(u(10.))
+                    .bg(color(RAISED_CARD))
+                    .border_1()
+                    .border_color(color(CONTROL_BORDER))
+                    .child(icon(Icon::Plus, u(16.), color(TEXT)))
+                    .child(s.new_label.clone()),
             ),
         )
         .children(s.nav.iter().map(row))
-        .child(div().h(u(9.)))
-        .child(sidebar_header(&s.collections_header, true))
+        .child(div().h(u(12.)))
+        .child(menu_sidebar_header(&s.collections_header, true))
         .children(s.collections.iter().map(row))
         .child(div().flex_1())
         .child(daemon(s))
@@ -120,7 +141,7 @@ pub fn status(s: &StatusLine) -> Div {
         .iter()
         .map(|h| (h.keys.as_str(), h.label.as_str()))
         .collect();
-    status_line(&s.location, &s.position, &s.extra, &hints)
+    menu_status_line(&s.location, &s.position, &s.extra, &hints)
 }
 
 pub fn dot_of(d: crate::scene::Dot) -> DotState {
@@ -172,12 +193,12 @@ fn daemon(s: &Sidebar) -> Div {
             div()
                 .flex()
                 .flex_col()
-                .child(text(TYPE_META, TEXT_SECONDARY).child(s.daemon.clone()))
+                .child(text(TYPE_META, TEXT_HINT).child(s.daemon.clone()))
                 .child(
-                    text(TYPE_META, TEXT_HINT)
+                    text(TYPE_META, TEXT_FAINT)
                         .mt(u(6.))
                         .child(s.daemon_detail.clone()),
                 )
-                .child(text(TYPE_META, TEXT_HINT).mt(u(9.)).child(s.note.clone())),
+                .child(text(TYPE_META, TEXT_FAINT).mt(u(9.)).child(s.note.clone())),
         )
 }

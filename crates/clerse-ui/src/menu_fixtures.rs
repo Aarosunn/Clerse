@@ -815,8 +815,8 @@ fn files() -> Files {
                         diff(&[
                             (Hunk, "@@ -18,3 +18,9 @@"),
                             (Added, "#[serde(default)]"),
-                            (Added, "pub per_tool: HashMap<String, u64>,"),
-                            (Context, "pub timeout: u64,"),
+                            (Added, "    pub per_tool: HashMap<String, u64>,"),
+                            (Context, "    pub timeout: u64,"),
                             (Added, "fn for_tool(&self, t: &str)"),
                         ]),
                         Glyph::Diff,
@@ -856,9 +856,9 @@ fn files() -> Files {
                         diff(&[
                             (Hunk, "@@ -0,0 +1,64 @@"),
                             (Added, "pub fn create(&self, from: NodeId)"),
-                            (Added, "let parent = self.node(from)?;"),
-                            (Added, "let id = self.child(parent)?;"),
-                            (Added, "self.replay_ancestors(id)"),
+                            (Added, "    let parent = self.node(from)?;"),
+                            (Added, "    let id = self.child(parent)?;"),
+                            (Added, "    self.replay_ancestors(id)"),
                         ]),
                         Glyph::Diff,
                         "branch.rs",

@@ -1,13 +1,23 @@
 //! menu-2: Yazi-style columns. Three Miller columns (workspaces, folders and files, threads) and
-//! the preview of the thread under the cursor. The columns run edge to edge in the card, so the
-//! content is placed over the padding the root adds.
-use super::shell::{dot_of, icon_of};
+//! the preview of the thread under the cursor. The columns run edge to edge in the card: the root
+//! adds no padding for this screen.
+use super::shell::{dot_of, icon_of as shell_icon};
 use crate::menu::*;
 use crate::scene::Span;
 use clerse_theme::components::*;
 use clerse_theme::tokens::*;
 use clerse_theme::{Icon, icon};
 use gpui::{AnyElement, Div, IntoElement, ParentElement, SharedString, Styled, div};
+
+/// The menu's own glyph choices over the shell's: funnel, closed folder everywhere, note.
+pub(super) fn icon_of(g: Glyph) -> Icon {
+    match g {
+        Glyph::Filter => Icon::Funnel,
+        Glyph::Folder | Glyph::FolderOpen => Icon::FolderClosed,
+        Glyph::Note => Icon::Note,
+        g => shell_icon(g),
+    }
+}
 
 fn sh(s: &str) -> SharedString {
     SharedString::from(s.to_string())
@@ -16,7 +26,7 @@ fn sh(s: &str) -> SharedString {
 /// Breadcrumb "Clerse / clerse / Threads": the last segment is the bright one.
 pub(super) fn crumb(path: &[String]) -> Div {
     let n = path.len();
-    let mut d = div().flex().items_center().gap(u(13.));
+    let mut d = div().flex().items_center().gap(u(10.));
     for (i, p) in path.iter().enumerate() {
         if i > 0 {
             d = d.child(text(20.5, TEXT_FAINT).child(sh("/")));
@@ -24,7 +34,7 @@ pub(super) fn crumb(path: &[String]) -> Div {
         d = d.child(if i + 1 == n {
             text_w(20.5, TEXT, WEIGHT_SEMIBOLD).child(sh(p))
         } else {
-            text_w(20.5, TEXT_HINT, WEIGHT_MEDIUM).child(sh(p))
+            text_w(20.5, TEXT_HINT, WEIGHT_SEMIBOLD).child(sh(p))
         });
     }
     d
@@ -66,7 +76,7 @@ pub(super) fn delta(a: u32, r: u32, size: f32) -> Div {
 pub fn main(c: &Columns) -> AnyElement {
     let header = div()
         .w_full()
-        .h(u(77.))
+        .h(u(76.))
         .flex_none()
         .px(u(28.))
         .flex()
@@ -91,15 +101,11 @@ pub fn main(c: &Columns) -> AnyElement {
                 .flex_none()
                 .border_r_1()
                 .border_color(color(STATUS_RULE));
-            if i < 2 { d.w(u(231.)) } else { d.w(u(381.)) }.child(miller(col, i == 2))
+            if i < 2 { d.w(u(230.)) } else { d.w(u(380.)) }.child(miller(col, i == 2))
         }))
         .child(preview(&c.preview));
     div()
-        .absolute()
-        .top_0()
-        .left_0()
-        .right_0()
-        .bottom_0()
+        .size_full()
         .flex()
         .flex_col()
         .child(header)
@@ -158,29 +164,25 @@ fn folder_row(r: &MillerRow) -> Div {
             .pl(u(14.))
             .children(r.glyph.map(|g| {
                 icon(
-                    // The mockup draws the open ones closed too.
-                    if g == Glyph::FolderOpen {
-                        Icon::Folder
-                    } else {
-                        icon_of(g)
-                    },
+                    icon_of(g),
                     u(15.),
                     color(if strong { TEXT } else { TEXT_HINT }),
                 )
             }))
+            .child(text(TYPE_BODY, TEXT).flex_1().child(sh(&r.label)))
             .child(
-                text(TYPE_BODY, if strong { TEXT } else { TEXT_SECONDARY })
-                    .flex_1()
-                    .child(sh(&r.label)),
-            )
-            .child(mono(TYPE_META, TEXT_HINT).child(sh(&r.meta))),
+                mono(TYPE_META, TEXT_HINT)
+                    .relative()
+                    .top(u(2.))
+                    .child(sh(&r.meta)),
+            ),
     )
 }
 
 /// Column 3 row: state dot, name, mono time. Branch threads are indented with a thin elbow.
 fn thread_row_of(r: &MillerRow) -> Div {
     let (label_c, meta_c) = if r.cursor {
-        (TEXT, TEXT)
+        (TEXT, CURSOR_META)
     } else if r.dim {
         (TEXT_HINT, TEXT_HINT)
     } else {
@@ -193,13 +195,13 @@ fn thread_row_of(r: &MillerRow) -> Div {
             div()
                 .absolute()
                 .left(u(15.))
-                .top(u(-4.))
-                .w(u(14.))
-                .h(u(22.))
+                .top(u(1.25))
+                .w(u(11.))
+                .h(u(16.75))
                 .border_l_1()
                 .border_b_1()
                 .border_color(color(KEYCAP_BORDER))
-                .rounded_bl(u(5.)),
+                .rounded_bl(u(7.)),
         );
     }
     let state = if r.cursor {
@@ -254,7 +256,7 @@ fn head_of(h: &Head) -> Div {
         .flex()
         .items_center()
         .gap(u(7.))
-        .child(text(TYPE_LABEL, TEXT_SECONDARY).child(sh(&h.label)))
+        .child(text(TYPE_LABEL, TEXT_HINT).child(sh(&h.label)))
         .children(
             h.count
                 .map(|n| mono(TYPE_MONO_TINY, TEXT_FAINT).child(sh(&n.to_string()))),
@@ -276,7 +278,15 @@ fn attached_row(f: &FileRow) -> Div {
         .gap(u(12.))
         .border_b_1()
         .border_color(color(ROW_DIVIDER))
-        .child(icon(icon_of(f.glyph), u(14.), color(TEXT_HINT)))
+        .child(icon(
+            if f.glyph == Glyph::FileText {
+                Icon::FileLines
+            } else {
+                icon_of(f.glyph)
+            },
+            u(14.),
+            color(TEXT_HINT),
+        ))
         .child(text(TYPE_BODY, TEXT).child(sh(&f.name)))
         .children(f.hint.as_ref().map(|h| mono(11.5, TEXT_FAINT).child(sh(h))))
         .child(div().flex_1())
@@ -315,8 +325,9 @@ fn preview(p: &ThreadPreview) -> Div {
     let options = perm
         .buttons
         .iter()
-        .map(|b| PermOption {
-            key: sh(&b.key),
+        .enumerate()
+        .map(|(i, b)| PermOption {
+            key: sh(["y", "a", "n"].get(i).copied().unwrap_or(&b.key)),
             label: sh(&b.label),
             kind: btn_kind(b.style, false),
             muted: false,
@@ -354,7 +365,7 @@ fn preview(p: &ThreadPreview) -> Div {
                         .text_size(u(14.))
                         .line_height(gpui::relative(1.5))
                         .font_family(ui_font())
-                        .text_color(color(TEXT_PROSE))
+                        .text_color(color(TEXT))
                         .child(sh(&p.you)),
                 ),
         )

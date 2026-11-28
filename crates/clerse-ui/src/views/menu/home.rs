@@ -18,7 +18,7 @@ pub fn head(h: &Head) -> Div {
         .flex()
         .items_baseline()
         .gap(u(8.))
-        .child(text(TYPE_BODY, TEXT_HINT).child(sh(&h.label)));
+        .child(text(13.2, TEXT_HINT).child(sh(&h.label)));
     if let Some(n) = h.count {
         d = d.child(mono(TYPE_MONO_SMALL, TEXT_FAINT).child(sh(&n.to_string())));
     }
@@ -65,7 +65,7 @@ pub fn main(h: &Home) -> AnyElement {
             div()
                 .mt(u(22.))
                 .mb(u(10.))
-                .child(text(TYPE_BODY, TEXT_HINT).child(sh(&h.pickup_label))),
+                .child(text(13.2, TEXT_HINT).child(sh(&h.pickup_label))),
         )
         .child(
             div()
@@ -117,9 +117,9 @@ fn file_row(f: &FileRow, last: bool) -> Div {
             .into_any_element(),
         RowMeta::Delta(a, d) => div()
             .flex()
-            .gap(u(8.))
-            .child(mono(TYPE_MONO_SMALL, SUCCESS).child(sh(&format!("+{a}"))))
-            .child(mono(TYPE_MONO_SMALL, DANGER).child(sh(&format!("\u{2212}{d}"))))
+            .gap(u(7.))
+            .child(mono(11.6, SUCCESS).child(sh(&format!("+{a}"))))
+            .child(mono(11.6, DANGER).child(sh(&format!("\u{2212}{d}"))))
             .into_any_element(),
     };
     side_row_box(last)
@@ -146,11 +146,11 @@ pub fn side(w: &WorkspaceCard) -> AnyElement {
                 .pb(u(10.))
                 .flex()
                 .gap(u(12.))
-                .child(
-                    div()
-                        .pt(u(3.))
-                        .child(icon(Icon::Folder, u(22.), color(TEXT))),
-                )
+                .child(div().pt(u(3.)).child(icon(
+                    Icon::FolderClosed,
+                    u(18.),
+                    color(TEXT_SECONDARY),
+                )))
                 .child(
                     div()
                         .flex()
@@ -160,7 +160,7 @@ pub fn side(w: &WorkspaceCard) -> AnyElement {
                         .child(mono(TYPE_MONO_SMALL, TEXT_HINT).child(sh(&w.path))),
                 ),
         )
-        .child(underline_tabs(&tabs, w.tabs.selected).px(u(24.)))
+        .child(tabs_row(&tabs, w.tabs.selected).px(u(24.)))
         .child(
             div()
                 .px(u(24.))
@@ -177,7 +177,7 @@ pub fn side(w: &WorkspaceCard) -> AnyElement {
                         .map(|(i, t)| thread(t, i + 1 == w.recent.len())),
                 )
                 .child(div().h(u(14.)))
-                .children(w.details.iter().map(|k| kv_row(&k.key, &k.value, k.mono)))
+                .children(w.details.iter().map(|k| kv(&k.key, &k.value, k.mono)))
                 .child(div().h(u(15.)))
                 .child(head(&w.latest_head))
                 .child(div().h(u(4.)))
@@ -197,4 +197,44 @@ pub fn side(w: &WorkspaceCard) -> AnyElement {
                 .children(w.footer.iter().map(btn)),
         )
         .into_any_element()
+}
+
+/// Key / value row of the details list; the mono value (a path) is secondary grey.
+fn kv(key: &str, value: &str, mono_value: bool) -> Div {
+    let v = if mono_value {
+        mono(TYPE_MONO_SMALL, TEXT_SECONDARY)
+    } else {
+        text(TYPE_LABEL, TEXT)
+    };
+    div()
+        .w_full()
+        .h(u(27.))
+        .flex()
+        .items_center()
+        .child(text(TYPE_LABEL, TEXT_HINT).w(u(104.)).child(sh(key)))
+        .child(v.child(sh(value)))
+}
+
+/// Underline tabs like `underline_tabs`, with the brighter rule of the menu mockups.
+fn tabs_row(items: &[&str], selected: usize) -> Div {
+    div()
+        .w_full()
+        .flex()
+        .gap(u(24.))
+        .border_b_1()
+        .border_color(color(STATUS_RULE))
+        .children(items.iter().enumerate().map(|(i, t)| {
+            let on = i == selected;
+            div()
+                .h(u(34.))
+                .flex()
+                .items_center()
+                .border_b_2()
+                .border_color(if on {
+                    color(TEXT)
+                } else {
+                    gpui::transparent_black()
+                })
+                .child(text(TYPE_LABEL, if on { TEXT } else { TEXT_HINT }).child(sh(t)))
+        }))
 }

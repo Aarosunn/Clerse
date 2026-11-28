@@ -1,7 +1,8 @@
 //! menu-3: every attachment of a workspace as preview cards, grouped by thread, with the file
 //! pane (diff preview and details) as the side card.
+use super::columns::icon_of;
 use super::columns::{btn_kind, chip_of, crumb, delta};
-use super::shell::{dot_of, icon_of};
+use super::shell::dot_of;
 use crate::menu::LineKind;
 use crate::menu::*;
 use crate::reader::{TermSpan, TermStyle};
@@ -64,8 +65,8 @@ fn group(g: &FileGroup) -> Div {
                 .h(u(20.))
                 .flex()
                 .items_center()
-                .gap(u(8.))
-                .pl(u(1.))
+                .gap(u(6.5))
+                .ml(u(-1.5))
                 .child(
                     div()
                         .w(u(10.))
@@ -73,7 +74,7 @@ fn group(g: &FileGroup) -> Div {
                         .justify_center()
                         .child(dot(dot_of(g.dot))),
                 )
-                .child(text(TYPE_BODY, TEXT_SECONDARY).child(sh(&g.label)))
+                .child(text(13., TEXT_SECONDARY).child(sh(&g.label)))
                 .child(mono(TYPE_MONO_TINY, TEXT_FAINT).child(sh(&g.count.to_string()))),
         )
         .child(
@@ -92,7 +93,7 @@ fn group(g: &FileGroup) -> Div {
 
 fn card(c: &FileCard) -> AnyElement {
     let (foot_bg, name_c, meta_c, icon_c) = if c.cursor {
-        (ACCENT, TEXT, TEXT, TEXT)
+        (ACCENT, TEXT, CURSOR_FOOTER_META, TEXT)
     } else {
         (CARD_FOOTER_BG, TEXT, TEXT_HINT, TEXT_HINT)
     };
@@ -102,13 +103,13 @@ fn card(c: &FileCard) -> AnyElement {
         .h(u(186.))
         .flex()
         .flex_col()
-        .rounded(u(11.))
+        .rounded(u(12.))
         .overflow_hidden()
         .border_1()
         .border_color(color(if c.cursor {
             ACCENT_OUTLINE
         } else {
-            CONTROL_BORDER
+            FILE_HAIRLINE
         }))
         .child(
             div()
@@ -117,6 +118,7 @@ fn card(c: &FileCard) -> AnyElement {
                 .h(u(127.))
                 .flex_none()
                 .overflow_hidden()
+                .rounded_t(u(11.))
                 .bg(color(CARD_PREVIEW_BG))
                 .child(preview(&c.preview)),
         )
@@ -127,6 +129,9 @@ fn card(c: &FileCard) -> AnyElement {
                 .pt(u(10.))
                 .flex()
                 .gap(u(9.))
+                .rounded_b(u(11.))
+                .border_t_1()
+                .border_color(color(PILL))
                 .bg(color(foot_bg))
                 .child(
                     div()
@@ -140,7 +145,7 @@ fn card(c: &FileCard) -> AnyElement {
                         .flex_col()
                         .gap(u(3.))
                         .child(text_w(13.3, name_c, WEIGHT_MEDIUM).child(sh(&c.name)))
-                        .child(mono(11.2, meta_c).child(sh(&c.meta))),
+                        .child(mono(11., meta_c).mt(u(1.5)).child(sh(&c.meta))),
                 ),
         )
         .into_any_element()
@@ -155,6 +160,8 @@ fn pline() -> Div {
         .px(u(10.5))
         .flex()
         .items_center()
+        .overflow_hidden()
+        .text_ellipsis()
 }
 
 fn preview(p: &Preview) -> AnyElement {
@@ -163,10 +170,10 @@ fn preview(p: &Preview) -> AnyElement {
             .pt(u(8.5))
             .children(lines.iter().map(|l| {
                 let (mark, bg, c) = match l.kind {
-                    LineKind::Hunk => ("", None, TEXT_FAINT),
-                    LineKind::Added => ("+ ", Some(DIFF_ADDED_BG), TEXT_SECONDARY),
-                    LineKind::Removed => ("- ", Some(DIFF_REMOVED_BG), TEXT_SECONDARY),
-                    LineKind::Context => ("  ", None, TEXT_SECONDARY),
+                    LineKind::Hunk => ("", None, MINI_HUNK),
+                    LineKind::Added => ("+ ", Some(DIFF_ADDED_BG), MINI_DIFF_ADDED),
+                    LineKind::Removed => ("- ", Some(DIFF_REMOVED_BG), MINI_DIFF_REMOVED),
+                    LineKind::Context => ("  ", None, MINI_TEXT),
                 };
                 let r = pline()
                     .text_color(color(c))
@@ -191,11 +198,11 @@ fn preview(p: &Preview) -> AnyElement {
             .flex()
             .flex_col()
             .gap(u(6.))
-            .child(text_w(12., TEXT, WEIGHT_SEMIBOLD).child(sh(title)))
+            .child(text_w(12., NOTE_TITLE, WEIGHT_MEDIUM).child(sh(title)))
             .child(
-                text(11.5, TEXT_SECONDARY)
+                text(11., MINI_TEXT)
                     .whitespace_normal()
-                    .line_height(gpui::relative(1.3))
+                    .line_height(gpui::relative(1.36))
                     .child(sh(t)),
             )
             .into_any_element(),
@@ -209,13 +216,13 @@ fn preview(p: &Preview) -> AnyElement {
             .pt(u(10.))
             .flex()
             .flex_col()
-            .gap(u(4.))
+            .gap(u(5.))
             .rounded_t(u(3.))
             .bg(color(PDF_PAGE_BG))
             .child(
                 div()
-                    .w(u(37.))
-                    .h(u(5.))
+                    .w(u(54.))
+                    .h(u(6.))
                     .rounded(u(1.))
                     .bg(color(PDF_TITLE_BAR)),
             )
@@ -224,7 +231,7 @@ fn preview(p: &Preview) -> AnyElement {
                     .w(gpui::relative(w))
                     .h(u(3.))
                     .rounded(u(1.))
-                    .bg(color(TEXT_FAINT))
+                    .bg(color(PDF_LINE))
             }))
             .into_any_element(),
         Preview::Diagram => diagram(),
@@ -233,8 +240,7 @@ fn preview(p: &Preview) -> AnyElement {
 
 fn span(s: &TermSpan) -> Div {
     let c = match s.style {
-        TermStyle::Dim => TEXT_HINT,
-        TermStyle::Normal => TEXT_SECONDARY,
+        TermStyle::Dim | TermStyle::Normal => TERM_TEXT,
         TermStyle::Bright => TEXT,
         TermStyle::Ok => SUCCESS,
     };
@@ -261,7 +267,7 @@ fn diagram() -> AnyElement {
             .left(u(x))
             .top(u(34.))
             .w(u(22.))
-            .h(u(1.5))
+            .h(u(2.5))
             .bg(color(TEXT_HINT))
     };
     div()
@@ -279,8 +285,8 @@ fn diagram() -> AnyElement {
                 .top(u(48.))
                 .w(u(11.))
                 .h(u(39.5))
-                .border_l_1()
-                .border_b_1()
+                .border_l_2()
+                .border_b_2()
                 .border_color(color(LINE_BRANCH))
                 .rounded_bl(u(5.)),
         )
@@ -296,7 +302,7 @@ pub fn side(p: &FilePane) -> AnyElement {
         .flex()
         .gap(u(22.))
         .border_b_1()
-        .border_color(color(ROW_DIVIDER))
+        .border_color(color(FILE_HAIRLINE))
         .children(p.tabs.items.iter().enumerate().map(|(i, t)| {
             let on = i == p.tabs.selected;
             div()
@@ -373,7 +379,7 @@ fn diff_card(d: &DiffCard) -> Div {
         .rounded(u(10.))
         .overflow_hidden()
         .border_1()
-        .border_color(color(CONTROL_BORDER))
+        .border_color(color(FILE_HAIRLINE))
         .bg(color(DIFF_CARD_BG))
         .child(
             div()
@@ -384,7 +390,7 @@ fn diff_card(d: &DiffCard) -> Div {
                 .items_center()
                 .gap(u(9.))
                 .border_b_1()
-                .border_color(color(CONTROL_BORDER))
+                .border_color(color(FILE_HAIRLINE))
                 .child(icon(icon_of(Glyph::Diff), u(14.), color(TEXT_HINT)))
                 .child(text(TYPE_LABEL, TEXT_SECONDARY).child(sh(&d.title)))
                 .child(div().flex_1())
@@ -392,12 +398,12 @@ fn diff_card(d: &DiffCard) -> Div {
         )
         .child(div().pt(u(6.)).pb(u(8.)).children(d.lines.iter().map(|l| {
             let (mark, bg, c) = match l.kind {
-                LineKind::Hunk => ("", None, TEXT_HINT),
-                LineKind::Added => ("+", Some(DIFF_ADDED_BG), SUCCESS),
-                LineKind::Removed => ("-", Some(DIFF_REMOVED_BG), DANGER),
+                LineKind::Hunk => ("", None, MINI_HUNK),
+                LineKind::Added => ("+", Some(DIFF_ADDED_BG), MINI_DIFF_ADDED),
+                LineKind::Removed => ("-", Some(DIFF_REMOVED_BG), MINI_DIFF_REMOVED),
                 LineKind::Context => ("", None, TEXT_SECONDARY),
             };
-            let r = mono(TYPE_MONO_TINY, c)
+            let r = mono(11., c)
                 .w_full()
                 .h(u(19.))
                 .flex()

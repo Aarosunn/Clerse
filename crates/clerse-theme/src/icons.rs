@@ -110,6 +110,8 @@ icons! {
     Info => "info",
     // Wide rounded window with a header line (Lucide app-window, ticks removed): "Appearance".
     AppWindow => "app-window",
+    // Branch with three nodes (Lucide git-branch plus a node at the top of the stem): palette rows.
+    GitBranch3 => "git-branch-3",
 }
 
 impl AssetSource for Assets {

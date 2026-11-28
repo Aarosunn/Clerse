@@ -43,14 +43,14 @@ pub fn ws_table(t: &WsTable, checkbox: bool) -> AnyElement {
             col
         })
         .collect();
-    let mut out =
-        div()
-            .flex()
-            .flex_col()
-            .child(ui::ws_table_header(&cols, checkbox, Some(t.sorted)));
+    let mut out = div()
+        .flex()
+        .flex_col()
+        .child(ui::ws_table_header(&cols, checkbox, Some(t.sorted)))
+        .child(div().h(gpui::px(3.)));
     for g in &t.groups {
         if let Some((label, n)) = &g.header {
-            out = out.child(ui::group_header(label, *n));
+            out = out.child(ui::menu_group_header(label, *n));
         }
         for r in &g.rows {
             let kind = if r.cursor {
@@ -65,7 +65,7 @@ pub fn ws_table(t: &WsTable, checkbox: bool) -> AnyElement {
             out = out.child(ui::ws_table_row(
                 kind,
                 checkbox.then_some(r.marked),
-                Some(Icon::Folder),
+                Some(Icon::FolderClosed),
                 &cols,
                 cells,
             ));

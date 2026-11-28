@@ -9,6 +9,15 @@ use gpui::{AnyElement, Div, IntoElement, ParentElement, SharedString, Styled, di
 
 pub const SIZE: (f32, f32) = (1120., 848.);
 
+fn nav_icon(g: Glyph) -> Icon {
+    match g {
+        Glyph::Info => Icon::Info,
+        Glyph::PanelTop => Icon::AppWindow,
+        Glyph::Workflow => Icon::Flow,
+        g => icon_of(g),
+    }
+}
+
 fn sh(s: &str) -> SharedString {
     SharedString::from(s.to_string())
 }
@@ -18,14 +27,14 @@ fn search(placeholder: &str) -> Div {
     div()
         .w(u(211.))
         .h(u(38.))
-        .px(u(14.))
+        .px(u(11.5))
         .flex()
         .items_center()
-        .gap(u(12.))
+        .gap(u(10.5))
         .rounded(u(10.))
         .bg(color(SELECTION_BAR))
         .border_1()
-        .border_color(color(CONTROL_BORDER))
+        .border_color(color(SHEET_SEARCH_BORDER))
         .child(icon(Icon::Search, u(15.), color(TEXT_HINT)))
         .child(text(TYPE_LABEL, TEXT_HINT).child(sh(placeholder)))
 }
@@ -38,7 +47,7 @@ fn left(s: &Settings) -> Div {
         .flex()
         .flex_col()
         .gap(u(2.))
-        .px(u(13.))
+        .px(u(14.))
         .pt(u(19.))
         .bg(color(SHEET_SIDE))
         .border_r_1()
@@ -53,7 +62,7 @@ fn left(s: &Settings) -> Div {
             let c = if n.current { TEXT } else { TEXT_SECONDARY };
             list_row(kind)
                 .height(36.)
-                .child(any(icon(icon_of(n.glyph), u(15.), color(ic))))
+                .child(any(icon(nav_icon(n.glyph), u(15.), color(ic))))
                 .child(any(text(13.75, c).child(sh(&n.label))))
         }))
 }
@@ -86,6 +95,7 @@ fn pair_list(p: &PairList) -> Div {
         .child(text(TYPE_LABEL, TEXT_HINT).child(sh(&p.label)))
         .child(
             settings_card()
+                .border_color(color(SHEET_CARD_BORDER))
                 .children(p.rows.iter().map(|(l, r)| cell(l, r)))
                 .child(
                     div()
@@ -154,9 +164,10 @@ fn right(s: &Settings) -> Div {
         .flex()
         .flex_col()
         .child(text_w(22., TEXT, WEIGHT_SEMIBOLD).child(sh(&s.title)))
-        .child(text(13.2, TEXT_HINT).mt(u(5.)).child(sh(&s.subtitle)))
+        .child(text(13.2, TEXT_HINT).mt(u(4.5)).child(sh(&s.subtitle)))
         .child(
             settings_card()
+                .border_color(color(SHEET_CARD_BORDER))
                 .mt(u(22.))
                 .child(setting_row(
                     &t.label,
@@ -183,7 +194,8 @@ fn right(s: &Settings) -> Div {
         )
         .child(
             settings_card()
-                .mt(u(21.))
+                .border_color(color(SHEET_CARD_BORDER))
+                .mt(u(16.5))
                 .children(s.toggles.iter().enumerate().map(|(i, t)| {
                     let r = div()
                         .h(u(54.))
@@ -207,13 +219,15 @@ fn right(s: &Settings) -> Div {
         .flex()
         .flex_col()
         .px(u(36.))
-        .pt(u(26.))
+        .pt(u(28.))
         .child(body)
         .child(footer(s))
 }
 
 pub fn overlay(s: &Settings) -> AnyElement {
     sheet()
+        .border_color(color(SHEET_BORDER))
+        .shadow(sheet_shadow())
         .w(u(SIZE.0))
         .h(u(SIZE.1))
         .flex_row()

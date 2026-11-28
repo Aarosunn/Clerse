@@ -87,16 +87,18 @@ fn screen(s: &Screen) -> AnyElement {
                     card()
                         .flex_1()
                         .min_w_0()
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_h_0()
-                                .px(u(28.))
-                                .pt(u(22.))
-                                .pb(u(21.))
-                                // Padding does not clip: the inner box ends where rows must cut.
-                                .child(div().size_full().overflow_hidden().child(main)),
-                        )
+                        .child({
+                            // Columns is full-bleed: it pads its own header.
+                            let bleed = matches!(s.main, Main::Columns(_));
+                            let pad = div().flex_1().min_h_0();
+                            let pad = if bleed {
+                                pad
+                            } else {
+                                pad.px(u(28.)).pt(u(22.)).pb(u(21.))
+                            };
+                            // Padding does not clip: the inner box ends where rows must cut.
+                            pad.child(div().size_full().overflow_hidden().child(main))
+                        })
                         .child(shell::status(&s.shell.status)),
                 )
                 .children(side.map(|side| {

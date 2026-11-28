@@ -5,6 +5,9 @@ use super::*;
 use crate::icons::{Icon, icon};
 use gpui::{AnyElement, IntoElement, ParentElement, SharedString, Styled, div};
 
+/// Text on the cursor row (menu-1: #F7EEEA, a warm near-white).
+pub const CURSOR_TEXT: u32 = 0xF7EEEA;
+
 /// Like [`table_header`] without the icon spacer: the first column is widened by the icon box and
 /// gap (16 + 12 px) so every later column still lines up with [`table_row`].
 const LEAD_W: f32 = 16.;
@@ -44,30 +47,37 @@ pub fn ws_table_row(
         .flex()
         .justify_center()
         .children(lead.map(|i| {
-            icon(i, u(14.), color(if cursor { TEXT } else { TEXT_HINT }))
+            icon(
+                i,
+                u(14.),
+                color(if cursor { CURSOR_TEXT } else { TEXT_HINT }),
+            )
         }))));
     for (c, cell) in columns.iter().zip(cells) {
         let body = match cell {
             Cell::Text(t) => {
                 let tx = if c.strong {
-                    text_w(TYPE_TABLE_ROW, TEXT, WEIGHT_MEDIUM)
+                    text_w(13.8, if cursor { CURSOR_TEXT } else { TEXT }, WEIGHT_MEDIUM)
                 } else {
-                    text(TYPE_TABLE_ROW, if cursor { TEXT } else { TEXT_SECONDARY })
+                    text(
+                        TYPE_TABLE_ROW,
+                        if cursor { CURSOR_TEXT } else { TEXT_SECONDARY },
+                    )
                 };
                 tx.flex().items_center().child(t)
             }
-            Cell::Mono(t) => mono(TYPE_META, if cursor { TEXT } else { TEXT_HINT })
+            Cell::Mono(t) => mono(TYPE_META, if cursor { CURSOR_TEXT } else { TEXT_HINT })
                 .flex()
                 .items_center()
                 .child(t),
             Cell::Status(d, t) => text(
                 TYPE_META,
                 if cursor {
-                    TEXT
+                    CURSOR_TEXT
                 } else if d == DotState::Waiting {
                     ACCENT_TEXT
                 } else {
-                    TEXT_SECONDARY
+                    TEXT_HINT
                 },
             )
             .flex()
@@ -103,11 +113,21 @@ pub fn ws_table_row(
     r
 }
 
-pub fn ws_table_header(columns: &[Column], checkbox_col: bool, sorted: Option<usize>) -> ListRow {
-    let mut r = list_row(RowKind::Plain).height(36.);
+pub fn ws_table_header(columns: &[Column], checkbox_col: bool, sorted: Option<usize>) -> Div {
+    // Like a plain list row, but the rule under the header is the brighter STATUS_RULE.
+    let mut r = div()
+        .w_full()
+        .h(u(36.))
+        .flex_none()
+        .px(u(14.))
+        .flex()
+        .items_center()
+        .gap(u(12.))
+        .border_b_1()
+        .border_color(color(STATUS_RULE));
     if checkbox_col {
-        r = r.child(any(checkbox(false)));
-        r = r.child(any(div().w(u(4.)).flex_none()));
+        r = r.child(checkbox(false));
+        r = r.child(div().w(u(4.)).flex_none());
     }
     for (i, c) in columns.iter().enumerate() {
         let on = sorted == Some(i);
@@ -123,7 +143,7 @@ pub fn ws_table_header(columns: &[Column], checkbox_col: bool, sorted: Option<us
             Some(w) => d.w(u(w + if i == 0 { 28. } else { 0. })).flex_none(),
             None => d.flex_1().min_w_0(),
         };
-        r = r.child(any(d.overflow_hidden()));
+        r = r.child(d.overflow_hidden());
     }
     r
 }
@@ -153,12 +173,12 @@ pub fn menu_pickup_card(
         .w_full()
         .px(u(16.))
         .pt(u(14.))
-        .pb(u(16.))
+        .pb(u(14.5))
         .flex()
         .flex_col()
         .gap(u(9.))
         .rounded(u(12.))
-        .bg(color(WINDOW))
+        .bg(color(SEGMENT_TRACK))
         .border_1()
         .border_color(color(CONTROL_BORDER))
         .child(
@@ -166,7 +186,7 @@ pub fn menu_pickup_card(
                 .flex()
                 .items_center()
                 .gap(u(9.))
-                .child(icon(Icon::Folder, u(14.), color(TEXT_HINT)))
+                .child(icon(Icon::FolderClosed, u(14.), color(TEXT_HINT)))
                 .child(text(TYPE_LABEL, TEXT_SECONDARY).child(s(workspace)))
                 .child(div().flex_1())
                 .child(text(TYPE_META, TEXT_FAINT).child(s(collection))),
@@ -175,14 +195,14 @@ pub fn menu_pickup_card(
             div()
                 .flex()
                 .items_center()
-                .gap(u(8.))
+                .gap(u(10.))
                 .child(div().w(u(10.)).flex().justify_center().child(dot(state)))
-                .child(text_w(TYPE_BODY, TEXT, WEIGHT_SEMIBOLD).child(s(title))),
+                .child(text_w(14.7, TEXT, WEIGHT_SEMIBOLD).child(s(title))),
         )
         .child(div().mt(u(-2.)).child(body))
         .child(
             div()
-                .mt(u(4.))
+                .mt(u(6.))
                 .flex()
                 .items_center()
                 .justify_between()
@@ -194,9 +214,9 @@ pub fn menu_pickup_card(
 }
 
 /// Dim over the canvas behind the palette (misc-5: canvas #141313 lands on #0F0E0D).
-pub const SCRIM_CANVAS_A: u32 = 0x0000_0040;
+pub const SCRIM_CANVAS_A: u32 = 0x0C0C_0BA4;
 /// Dim over the menu behind the settings sheet (misc-7: #131211 lands on #0D0C0B).
-pub const SCRIM_MENU_A: u32 = 0x0000_0052;
+pub const SCRIM_MENU_A: u32 = 0x0000_0070;
 
 /// The canvas dim: covers the canvas card only (the rail and the outer frame stay bright in
 /// misc-5), 72 px from the left and 18 px from the other edges, with the card's rounded corners.
@@ -219,4 +239,120 @@ pub fn menu_scrim() -> Div {
         .left_0()
         .size_full()
         .bg(color_a(SCRIM_MENU_A))
+}
+
+/// Group header inside a table ("Today 6"): a 38 px band with the rule at its foot.
+pub fn menu_group_header(label: &str, count: u32) -> Div {
+    div()
+        .w_full()
+        .h(u(38.))
+        .flex_none()
+        .pl(u(14.))
+        .flex()
+        .items_center()
+        .gap(u(8.))
+        .border_b_1()
+        .border_color(color(ROW_DIVIDER))
+        .child(text(TYPE_META, TEXT_HINT).child(SharedString::from(label.to_string())))
+        .child(mono(TYPE_MONO_TINY, TEXT_FAINT).child(SharedString::from(count.to_string())))
+}
+
+/// Sidebar item: [`side_row`] with the menu mockups' text offset, count position and
+/// the folder-closed glyph left to the caller.
+pub fn menu_side_row(i: Icon, label: &str, count: Option<u32>, alert: bool, current: bool) -> Div {
+    let sh = |s: &str| SharedString::from(s.to_string());
+    let mut r = div()
+        .w_full()
+        .h(u(36.))
+        .pl(u(14.))
+        .pr(u(11.))
+        .flex()
+        .items_center()
+        .rounded(u(8.))
+        .child(icon(
+            i,
+            u(15.),
+            color(if current { TEXT } else { TEXT_HINT }),
+        ))
+        .child(
+            text(TYPE_BODY, if current { TEXT } else { TEXT_SECONDARY })
+                .ml(u(13.))
+                .child(sh(label)),
+        )
+        .child(div().flex_1());
+    if current {
+        r = r.bg(color(PILL));
+    }
+    if let Some(n) = count {
+        r = r.child(
+            mono(TYPE_META, if alert { ACCENT_TEXT } else { TEXT_HINT })
+                .relative()
+                .top(u(1.5))
+                .child(sh(&n.to_string())),
+        );
+    }
+    div().w_full().h(u(38.)).flex().items_center().child(r)
+}
+
+/// Sidebar section header ("Collections"), 34 px tall, "+" at the mockup's x.
+pub fn menu_sidebar_header(label: &str, add: bool) -> Div {
+    let d = div()
+        .w_full()
+        .h(u(29.))
+        .pl(u(14.))
+        .pr(u(11.))
+        .flex()
+        .items_center()
+        .justify_between()
+        .child(text(TYPE_META, TEXT_HINT).child(SharedString::from(label.to_string())));
+    if add {
+        d.child(icon(Icon::Plus, u(14.), color(TEXT_HINT)))
+    } else {
+        d
+    }
+}
+
+/// Status line (menu mockups): wider gaps between the position, the sort and the hint groups.
+pub fn menu_status_line(location: &str, position: &str, sort: &str, hints: &[(&str, &str)]) -> Div {
+    let sh = |s: &str| SharedString::from(s.to_string());
+    let hint = |(k, a): &(&str, &str)| {
+        div()
+            .flex()
+            .items_center()
+            .gap(u(7.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(u(6.))
+                    .children(k.split_whitespace().map(|k| kbd(sh(k)))),
+            )
+            .child(text(TYPE_META, TEXT_HINT).child(sh(a)))
+    };
+    div()
+        .w_full()
+        .h(u(36.))
+        .flex_none()
+        .px(u(20.))
+        .flex()
+        .items_center()
+        .justify_between()
+        .border_t_1()
+        .border_color(color(STATUS_RULE))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(u(22.))
+                .child(text_w(TYPE_META, TEXT, WEIGHT_MEDIUM).child(sh(location)))
+                .child(text(TYPE_META, TEXT_HINT).child(sh(position)))
+                .child(text(TYPE_META, TEXT_HINT).child(sh(sort))),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(u(22.))
+                .children(hints.iter().map(hint)),
+        )
 }

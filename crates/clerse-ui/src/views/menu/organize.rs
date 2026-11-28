@@ -22,6 +22,14 @@ fn kind(b: &Btn) -> ButtonKind {
     }
 }
 
+/// Footer buttons: the quiet boxed look (menu-4 "Move here"), not the focused raised one.
+fn plain(b: &Btn) -> ButtonKind {
+    match kind(b) {
+        ButtonKind::Raised => ButtonKind::Primary,
+        k => k,
+    }
+}
+
 pub fn main(o: &Organize) -> AnyElement {
     let s = &o.selection;
     let actions = s
@@ -43,11 +51,11 @@ pub fn main(o: &Organize) -> AnyElement {
                 .mt(u(21.))
                 .mb(u(7.))
                 .flex()
-                .items_baseline()
-                .gap(u(10.))
-                .child(ui::text_w(19.5, TEXT, WEIGHT_SEMIBOLD).child(sh(&o.head.label)))
+                .items_center()
+                .gap(u(11.))
+                .child(ui::text_w(19.8, TEXT, WEIGHT_SEMIBOLD).child(sh(&o.head.label)))
                 .child(
-                    ui::text(TYPE_BODY, TEXT_FAINT).child(sh(&o
+                    ui::text(TYPE_META, TEXT_FAINT).child(sh(&o
                         .head
                         .count
                         .unwrap_or(0)
@@ -64,15 +72,15 @@ fn label(t: &str) -> gpui::Div {
 
 pub fn side(m: &MovePanel) -> AnyElement {
     let field = div()
-        .mt(u(14.))
+        .mt(u(12.5))
         .w_full()
-        .h(u(41.))
+        .h(u(42.))
         .px(u(14.))
         .flex()
         .items_center()
-        .gap(u(8.))
+        .gap(u(3.))
         .rounded(u(10.))
-        .bg(color(WINDOW))
+        .bg(color(SELECTION_BAR))
         .border_1()
         .border_color(color(CONTROL_BORDER))
         .child(icon(Icon::Search, u(15.), color(TEXT_HINT)))
@@ -81,6 +89,7 @@ pub fn side(m: &MovePanel) -> AnyElement {
                 .w(u(2.))
                 .h(u(16.))
                 .flex_none()
+                .mr(u(6.5))
                 .rounded_full()
                 .bg(color(ACCENT_TEXT))
         }))
@@ -96,16 +105,20 @@ pub fn side(m: &MovePanel) -> AnyElement {
             ui::list_row(if cur { RowKind::Cursor } else { RowKind::Bare })
                 .height(36.)
                 .child(ui::any(icon(
-                    Icon::Folder,
+                    Icon::FolderClosed,
                     u(15.),
                     color(if cur { TEXT } else { TEXT_HINT }),
                 )))
                 .child(ui::any(
-                    ui::text(TYPE_BODY, if cur { TEXT } else { TEXT_SECONDARY }).child(sh(&c.name)),
+                    ui::text(TYPE_BODY, if cur { TEXT } else { TEXT_SECONDARY })
+                        .ml(u(-3.))
+                        .child(sh(&c.name)),
                 ))
                 .child(ui::any(div().flex_1()))
                 .child(ui::any(
-                    ui::mono(TYPE_META, if cur { TEXT } else { TEXT_HINT })
+                    ui::text(11., if cur { ui::ON_ACCENT_SOFT } else { TEXT_HINT })
+                        .mt(u(2.))
+                        .mr(u(-1.5))
                         .child(sh(&c.count.to_string())),
                 )),
         )
@@ -115,12 +128,12 @@ pub fn side(m: &MovePanel) -> AnyElement {
         .flex()
         .flex_col()
         .px(u(24.))
-        .pt(u(18.))
+        .pt(u(23.))
         .pb(u(20.))
         .child(ui::text_w(18., TEXT, WEIGHT_SEMIBOLD).child(sh(&m.title)))
         .child(
             div()
-                .mt(u(5.))
+                .mt(u(11.))
                 .flex()
                 .flex_col()
                 .gap(u(0.))
@@ -130,17 +143,17 @@ pub fn side(m: &MovePanel) -> AnyElement {
                         .flex()
                         .items_center()
                         .gap(u(10.))
-                        .child(icon(Icon::Folder, u(15.), color(TEXT_HINT)))
+                        .child(icon(Icon::FolderClosed, u(15.), color(TEXT_HINT)))
                         .child(ui::text(TYPE_LABEL, TEXT_SECONDARY).child(sh(n)))
                         .child(div().flex_1())
-                        .child(ui::text(TYPE_LABEL, TEXT_HINT).child(sh(c)))
+                        .child(ui::text(TYPE_META, TEXT_FAINT).child(sh(c)))
                 })),
         )
         .child(field)
         .child(
             div()
-                .mt(u(20.))
-                .mb(u(6.))
+                .mt(u(16.5))
+                .mb(u(5.))
                 .child(label(&m.collections_label)),
         )
         .children(m.collections.iter().map(collection))
@@ -150,17 +163,19 @@ pub fn side(m: &MovePanel) -> AnyElement {
                     .height(36.)
                     .child(ui::any(icon(Icon::Plus, u(15.), color(TEXT_HINT))))
                     .child(ui::any(
-                        ui::text(TYPE_BODY, TEXT_SECONDARY).child(sh(&m.new_collection)),
+                        ui::text(TYPE_BODY, TEXT_HINT)
+                            .ml(u(-3.))
+                            .child(sh(&m.new_collection)),
                     )),
             ),
         )
         .child(
             div()
-                .mt(u(18.))
-                .mb(u(6.))
+                .mt(u(16.5))
+                .mb(u(2.5))
                 .flex()
                 .items_baseline()
-                .gap(u(8.))
+                .gap(u(2.))
                 .child(label(&m.after_head.label))
                 .child(
                     ui::mono(TYPE_MONO_TINY, TEXT_FAINT).child(sh(&m
@@ -172,26 +187,35 @@ pub fn side(m: &MovePanel) -> AnyElement {
         )
         .children(m.after.iter().map(|a| {
             div()
-                .w_full()
                 .h(u(34.))
-                .mx(u(4.))
-                .px(u(6.))
+                .ml(u(4.))
+                .mr(u(4.))
                 .flex()
                 .items_center()
                 .gap(u(10.))
                 .border_b_1()
                 .border_color(color(ROW_DIVIDER))
-                .child(icon(Icon::Folder, u(15.), color(TEXT_HINT)))
+                .child(icon(Icon::FolderClosed, u(15.), color(TEXT_HINT)))
                 .child(ui::text_w(TYPE_LABEL, TEXT, WEIGHT_MEDIUM).child(sh(&a.name)))
                 .child(div().flex_1())
-                .child(ui::mono(TYPE_META, TEXT_HINT).child(sh(&a.note)))
+                .child(
+                    ui::mono(
+                        TYPE_META,
+                        if a.note.contains("already") {
+                            TEXT_HINT
+                        } else {
+                            TEXT_SECONDARY
+                        },
+                    )
+                    .child(sh(&a.note)),
+                )
         }))
         .child(div().flex_1())
         .child(
             div().flex().items_center().gap(u(12.)).children(
                 m.footer
                     .iter()
-                    .map(|b| ui::button(b.label.clone(), kind(b)).key(b.key.clone())),
+                    .map(|b| ui::button(b.label.clone(), plain(b)).key(b.key.clone())),
             ),
         )
         .into_any_element()
