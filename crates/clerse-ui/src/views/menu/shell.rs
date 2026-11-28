@@ -84,7 +84,7 @@ pub fn top_bar(t: &TopBar) -> Div {
         )
         .child(top_search(&t.search_placeholder, Some(&t.search_key), 640.))
         .child(div().flex_1())
-        // Live data has no session count (PLAN §2): 0 hides the chip.
+        // Live data has no session count (SPEC §7.7): 0 hides the chip.
         .children((t.live > 0).then(|| {
             chip(format!("{} live", t.live))
                 .dot(DotState::Running)

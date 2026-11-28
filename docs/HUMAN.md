@@ -10,6 +10,8 @@ Things the overnight agent could not do or decide alone. Nothing needed sudo.
       own keymap and GPUI fork). `Cargo.lock` pins `libc 0.2.189` / `mio 1.2.0` for gpui 0.2.2.
 - [ ] **ADR 0003** — socket trust model: any same-user process (incl. the agent's own Bash) could answer
       permission prompts over the socket. Accepted for v0; `CLERSE_*` is scrubbed from the child env.
+- [ ] **ADR 0004** — UI rebuild decisions (D1–D9) and **B1**: the daemon spawns claude with
+      `--permission-mode manual` so a global `defaultMode: auto` can't bypass the permission bridge.
 - [ ] **Protocol additions** beyond SPEC §5.2: `turn.cancel`, events `node_created`, `node_updated`,
       `tool_result`, `permission_resolved`; `branch.create` takes `project_id` (+ optional `parent_id`).
 

@@ -1,5 +1,5 @@
 //! gpui views: draw a `Scene` with `clerse-theme` components and turn input into camera moves
-//! and selection changes (PLAN §1 layer 3). Protocol knowledge stays in the model; `live` only
+//! and selection changes (ADR 0004 "UI layers", layer 3). Protocol knowledge stays in the model; `live` only
 //! moves its calls over the socket.
 
 pub mod camera;
@@ -41,7 +41,7 @@ actions!(
 /// Key context of the workbench root.
 pub const CONTEXT: &str = "Canvas";
 
-/// Canvas keys (PLAN §5). Letters live in "Canvas && !TextInput", so they never fire while the
+/// Canvas keys (SPEC §7.3). Letters live in "Canvas && !TextInput", so they never fire while the
 /// composer's input has focus: typed text reaches the input through the IME path instead.
 pub fn bind_keys(cx: &mut App) {
     let canvas = Some("Canvas && !TextInput");

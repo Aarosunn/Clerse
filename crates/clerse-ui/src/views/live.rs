@@ -1,5 +1,5 @@
 //! Live mode of the workbench: the `Model`, the daemon connection and the UI-only state the
-//! scene is derived from (PLAN §1). The view code lives in `workbench.rs`; this file holds the
+//! scene is derived from (ADR 0004 "UI layers"). The view code lives in `workbench.rs`; this file holds the
 //! plumbing that does not draw: sending calls, feeding responses and events into the model, the
 //! reconnect loop and the countdown ticker.
 

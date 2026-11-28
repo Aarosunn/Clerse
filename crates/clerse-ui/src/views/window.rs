@@ -33,7 +33,7 @@ pub enum Anchor {
 /// Screen-space bounds of every probe painted this frame. Cleared by the workbench each render.
 pub type Anchors = Rc<RefCell<HashMap<Anchor, Bounds<Pixels>>>>;
 
-/// Below this zoom a window body is one painted element of grey bars (PLAN §3 perf).
+/// Below this zoom a window body is one painted element of grey bars (ADR 0002 perf).
 pub const LOD_ZOOM: f32 = 0.6;
 
 /// The selected window's message column is its width minus this: 20 px left padding plus the
@@ -62,7 +62,7 @@ pub struct ThreadWindow {
     /// Shared, replaced only when the scene's window actually changed (no clone per frame).
     pub win: Rc<Win>,
     pub selected: bool,
-    /// Message cursor (j/k), drawn as a light grey marker. Never orange (PLAN D5).
+    /// Message cursor (j/k), drawn as a light grey marker. Never orange (ADR 0004 D5).
     pub cursor: Option<usize>,
     /// The live text input, only on the window with the full composer.
     pub input: Option<Entity<TextInput>>,

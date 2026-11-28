@@ -1,4 +1,4 @@
-//! `derive` on small hand-built models: threads, links, cards, selection (PLAN §2).
+//! `derive` on small hand-built models: threads, links, cards, selection (SPEC §7.7).
 
 use clerse_protocol::{
     Call, Event, Node, NodeContent, NodeId, NodeStatus, PermissionRequest, Project, Role, ToolCall,

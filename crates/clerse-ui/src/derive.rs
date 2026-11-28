@@ -1,4 +1,4 @@
-//! The live `Model` as a `Scene` (PLAN §2 is the spec). Pure: no gpui.
+//! The live `Model` as a `Scene` (SPEC §7.7 is the spec). Pure: no gpui.
 //!
 //! A thread is a chain of nodes from a head to a leaf. Heads: every root, every fork head (made
 //! with `f`), and any child that is neither a fork head nor its parent's lowest-id non-fork child.

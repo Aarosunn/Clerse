@@ -1,9 +1,9 @@
-//! The menu on live data: protocol records → [`MenuScene`] (PLAN §2 is the spec), and the menu
-//! keys (PLAN §5) as a pure reducer over [`MenuState`]. No gpui, no IO: the caller fills [`Live`]
+//! The menu on live data: protocol records → [`MenuScene`] (SPEC §7.7 is the spec), and the menu
+//! keys (SPEC §7.3) as a pure reducer over [`MenuState`]. No gpui, no IO: the caller fills [`Live`]
 //! from the daemon (`project.list`, one `node.list` per project, `events.subscribe` +
 //! `control_request`s, `settings.get`) and performs the [`Action`] a key returns.
 //!
-//! PLAN §2 "Missing from the backend", here: collections → "—" in the table's Collection column
+//! SPEC §7.7 "Missing from the backend", here: collections → "—" in the table's Collection column
 //! and no sidebar collections (the sidebar lists workspaces instead); Starred, Recent, Running,
 //! Archive, Trash → not in the sidebar; agent → "Claude Code" for every row; "N live" chip →
 //! hidden (0); decision history ("Decided today", "Earlier in this thread") → empty; allow rules
@@ -27,7 +27,7 @@ use crate::reader::{TermSpan, TermStyle};
 use crate::scene::{Dot, Span, WinKind};
 use crate::state::{is_question, questions};
 
-/// Agent column and tag: the daemon has no provider field (PLAN §2).
+/// Agent column and tag: the daemon has no provider field (SPEC §7.7).
 pub const AGENT: &str = "Claude Code";
 /// The daemon's default and clamp for `global/permission_timeout_secs` (`permissions.rs`).
 pub const TIMEOUT_DEFAULT: u64 = 60;
@@ -45,10 +45,10 @@ const EXCERPT: usize = 160;
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Live {
     pub projects: Vec<Project>,
-    /// The last `node.list` of each project (PLAN §6: other projects are a snapshot refreshed
+    /// The last `node.list` of each project (ADR 0004 "Known limits": other projects are a snapshot refreshed
     /// when the menu opens). A missing entry reads as a project with no nodes.
     pub nodes: HashMap<ProjectId, Vec<Node>>,
-    /// `settings.get project:<id> ui.fork_heads` per project (PLAN D6).
+    /// `settings.get project:<id> ui.fork_heads` per project (ADR 0004 D6).
     pub fork_heads: HashMap<ProjectId, BTreeSet<NodeId>>,
     /// Pending requests across all projects.
     pub pending: Vec<PermissionRequest>,
@@ -1189,7 +1189,7 @@ fn thread_preview(cx: &Ctx, w: &Ws, i: usize) -> ThreadPreview {
             .find(|n| n.role == Role::User)
             .map_or_else(String::new, |n| n.content.text.trim().to_string()),
         claude: th.reply().map(|r| spans(&excerpt(r))).unwrap_or_default(),
-        // Request keys never act in the menu (PLAN §2): the card says where to answer.
+        // Request keys never act in the menu (SPEC §7.7): the card says where to answer.
         permission: th.request.map(|r| {
             let a = ask(r);
             PermCard {
@@ -1385,7 +1385,7 @@ fn inbox(
         },
         pending_label: s("Pending"),
         pending: rows,
-        // No decision history in the daemon (PLAN §2).
+        // No decision history in the daemon (SPEC §7.7).
         decided_head: head("Decided today", 0),
         decided: vec![],
     }
@@ -1477,7 +1477,7 @@ fn request_pane(cx: &Ctx, r: &PermissionRequest) -> RequestPane {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Cmd {
-    /// A canvas key (PLAN §5): leave the menu and replay it.
+    /// A canvas key (SPEC §7.3): leave the menu and replay it.
     Canvas(&'static [&'static str]),
     /// A menu key: handled here, or replayed on the canvas when the palette is over it.
     Key(&'static [&'static str]),
@@ -1511,7 +1511,7 @@ const fn cmd(
     }
 }
 
-/// Every palette command: the PLAN §5 keys that have an action, plus the menu screens and the
+/// Every palette command: the SPEC §7.3 keys that have an action, plus the menu screens and the
 /// settings sheet. Nothing here lacks a handler.
 const COMMANDS: &[Command] = &[
     cmd(
@@ -1721,7 +1721,7 @@ fn timeout_of(live: &Live) -> u64 {
         .clamp(1, TIMEOUT_MAX)
 }
 
-/// The settings sheet: the two live rows only. misc-7's other rows have no backend (PLAN §2:
+/// The settings sheet: the two live rows only. misc-7's other rows have no backend (SPEC §7.7:
 /// never invented).
 fn settings(live: &Live, st: &MenuState) -> Settings {
     live_sheet(bare_settings(), live, st)

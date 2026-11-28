@@ -176,7 +176,7 @@ pub fn minimap(scene: &Scene, rects: &[(WinId, Rect)], camera: Camera, c: Rect) 
     ]
 }
 
-/// Zoom label: the scene's percent at camera scale 1.0 (PLAN D3), scaled by the camera.
+/// Zoom label: the scene's percent at camera scale 1.0 (ADR 0004 D3), scaled by the camera.
 pub fn zoom_label(scene: &Scene, camera: Camera) -> u32 {
     (scene.zoom_percent as f32 * camera.zoom).round() as u32
 }

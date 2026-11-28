@@ -6,6 +6,8 @@ Clerse is a keyboard-driven canvas for Claude Code: a local Rust daemon owns a b
 - `crates/clerse-protocol` — every IPC message (serde) + socket/data paths + `preorder`. No I/O.
 - `crates/clerse-daemon` — `store` (SQLite), `claude` (driver + stream-json parser), `permissions`, `ipc`. Bins: `clerse-daemon`, `clerse-fake-claude` (replay CLI for tests/dev).
 - `crates/clerse-ui` — GPUI client, bin `clerse`. Pure state/keymap logic separate from rendering so it is unit-testable.
+- `crates/clerse-tape` — record/replay of the daemon socket (dev tool + lib; replay is a fake daemon, so the UI still only talks the protocol).
+- `crates/clerse-theme` — UI tokens, bundled Geist fonts, components, shape painters (gpui).
 - `fixtures/claude/` — sanitized real `claude` 2.1.332 stream-json captures. Never hand-edit; re-record.
 
 ## How to work with me

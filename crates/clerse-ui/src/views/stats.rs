@@ -1,4 +1,4 @@
-//! Opt-in frame statistics for measuring streaming cost (PLAN §4 P3.3).
+//! Opt-in frame statistics for measuring streaming cost (the P3.3 streaming-cost check).
 //!
 //! `CLERSE_FRAME_STATS=<path>`: the live workbench records, per frame, the time spent in its
 //! render path and in `derive`, and how many daemon events arrived since the previous frame.

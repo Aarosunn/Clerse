@@ -1,4 +1,4 @@
-//! The canvas layer (PLAN §3, thin viewport): a world container offset by the pan, laid out
+//! The canvas layer (ADR 0002, thin viewport): a world container offset by the pan, laid out
 //! inside [`ZoomScope`] so every rem-sized thing scales; sections, windows, then the line layer
 //! as the world's last child (it reads this frame's anchor probes in its paint).
 //! Swapping the canvas implementation later means replacing this file only.
@@ -194,7 +194,7 @@ fn paint_lines(
                     last.insert(key, y - j.from_rect.y);
                     y
                 }
-                // Anchor fallback (PLAN §3): culled or LOD window has no probes.
+                // Anchor fallback (ADR 0002): culled or LOD window has no probes.
                 None => match last.get(&key) {
                     Some(d) => j.from_rect.y + d,
                     None => j.from_rect.y + j.from_rect.h / 2.,

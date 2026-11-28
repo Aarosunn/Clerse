@@ -332,21 +332,36 @@ v0 decision: pick bezel-canvas first for its clean separation and JSON Canvas co
 - Modal overlay — permission requests, interceptors, settings.
 
 ### 7.3 Keybindings (v0)
-| Key | Mode | Action |
-|---|---|---|
-| j / k | normal | next / previous node in tree order |
-| h / l | normal | pan canvas left / right |
-| f | normal | fork from selected node → branch.create |
-| Enter | normal | focus prompt input (insert mode) |
-| Esc | insert | return to normal mode |
-| Enter | insert | send prompt → turn.send |
-| g g | normal | jump to first node |
-| G | normal | jump to last node |
-| : | normal | command palette (deferred; stub in v0) |
-| y | modal | allow tool |
-| n | modal | deny tool |
-| a | modal | allow always (this session) |
-| d | modal | defer (Phase 2; v0 = deny with message) |
+SPEC keys win over the mockups. Every key hint visible in a mockup is listed, with what we do about it. Source column: SPEC, v0 (kept from the first UI), handoff (mockups), or an ADR 0004 decision.
+
+| Key | Where | Action | Source / conflict |
+|---|---|---|---|
+| j / k | canvas, normal | next / previous node in tree order | SPEC. The window owning the node is the selected window |
+| h / l, arrows | canvas | pan | SPEC |
+| + / - / 0 | canvas | zoom in / out / reset | SPEC; `0` is v0 |
+| f | canvas | fork from the selected message (`branch.create`) | SPEC. **Conflict:** palette mockup shows `ctrl b` for "Branch from this message"; we show `f` there |
+| Enter / i | canvas | focus the selected window's composer | SPEC; `i` is v0 |
+| Enter / Esc | insert | send / back to normal | SPEC |
+| g g / G | canvas | first / last node | SPEC. **Conflict:** palette mockup shows `g b` for "Open branch map": not bound (it would shadow `g g`'s prefix handling; the action stays palette-only) |
+| y / n / a / d | visible request card | allow / deny / always / defer | SPEC. **Conflict:** mockups label options 1 / 2 / 3 (and 4 in the inbox). We show y / a / n keycaps. `d` (defer; v0 = deny with a fixed message) works but has no button, as in the mockup |
+| : and ctrl-k | canvas, menu | command palette | SPEC has `:`; mockups show `ctrl k`. Both open it |
+| / | composer, empty | the mockup says "press / for commands". Typed text beginning with `/` is sent to claude unchanged (slash commands pass through). No command list exists (daemon drops it); listed in §7.7 |
+| ctrl-c | canvas | cancel the running turn | v0 |
+| ctrl-n | canvas, menu | add project by path | v0; §6.1 needs it. Not in the mockups |
+| [ / ] | canvas | previous / next project | v0; in neither source. Kept until the menu replaces it, then removed |
+| ? | canvas | key help | v0; in neither source. Kept as a plain overlay |
+| m | canvas | minimap show / hide | handoff |
+| z | canvas | focus stage on / off | canvas-5 bottom bar |
+| o | canvas | open / close the selected message's attachment | **Decision** (ADR 0004 D7): handoff says margin icons open attachment windows, no key shown; `o` matches menu-3's "o show in thread" family |
+| p | canvas | park / unpark the selected window (fold to its tab) | palette mockup ("Park branch … p") |
+| r / c | canvas, menu | Reader / Canvas | menu mockups ("c Canvas", "r Reader"). Used for the rail switch too |
+| tab | canvas | open the menu (and back) | **Decision** (ADR 0004 D7): no key in the sources for leaving the canvas |
+| ctrl-m | palette | "Switch model for this branch" | mockup hint; opens the model field (global setting, see §7.7) |
+| a | palette | "Browse files and attach" | mockup hint; no backend: listed as inert in §7.7, not bound, so it cannot collide with allow-always |
+| tab (in palette) | palette | "more options" | mockup hint; inert, not bound |
+| h l j k, space, v, y, p, m, /, i, ↵ | menu | out/in, move, mark, range, yank, paste, move, filter, details, open | handoff. Menu `y` / `p` / `m` are menu-only; request keys never act in the menu (§7.7) |
+| 1 2 3 4 | inbox | **Conflict:** mockup decides with digits. We use y / a / n, and `N` for "Deny and tell Claude why" (ADR 0004 D8) |
+| j k, h l, esc | settings sheet | move, change, close | misc-7 |
 
 Multi-key bindings follow GPUI's chord syntax ("g g", "ctrl-enter").
 ### 7.4 State tree (GPUI)
@@ -389,6 +404,65 @@ Everything the UI shows comes from node.list + events.subscribe. The UI never ca
 - Node search
 
 - Drag-to-reposition (v0: nodes are auto-laid-out in a simple grid by depth; positions persisted in nodes.x/y when repositioning is added)
+
+### 7.7 How the UI maps to the protocol
+The handoff-based UI (ADR 0004) draws its screens from the protocol as built. This is the mapping and what the mockups show that the backend cannot yet supply.
+
+Nothing below needs a protocol change.
+
+| UI thing | Comes from |
+|---|---|
+| Workspace (one canvas) | `Project` (`project.list`, `project.add`) |
+| Thread window | a chain of nodes from a **head** to a leaf. Heads: every root, every fork head (below), and any child that is neither a fork head nor its parent's lowest-id non-fork child. A chain continues through the lowest-id child that is not a fork head |
+| Fork heads | the node ids `branch.create` returned for `f`, stored per project with `settings.set` (scope `project:<id>`, key `ui.fork_heads`; existing verb, free-form keys). Needed because a draft made by `f` on a leaf is that node's only child and would otherwise read as a continuation; and a later Continue adds a higher-id child that would read as the branch. Forks made by another client fall back to the lowest-id rule |
+| Window title | first line of the thread's first user prompt, truncated (the daemon has no titles) |
+| Tab meta ("4 min ago", "writing") | `created_at` of the last node; `status == streaming` → "writing" |
+| Tab dot | pending permission in the thread → waiting; streaming → running; error → word "failed"; else idle |
+| Messages | user node → user bubble; assistant node → text + tool lines from `content.tools` |
+| Margin attachment icons | `content.tools`: Edit/Write/MultiEdit → diff, Bash → terminal, Read → file |
+| Attachment window | built from the tool call's `input` (+ `result`); opens beside the thread; UI-only state |
+| Attachment line | assistant message's icon → its attachment window |
+| Branch line | the message a thread forked from (its parent node, in another window) → the top of the new window |
+| Sections | derived: Main thread (the chain from the first root), Branches (other threads), Changes (open attachments) |
+| Full composer | selected window only. Continue = `turn.send` on the thread's last assistant node, or on the draft itself when the thread ends in a draft. Branch = `branch.create` under the selected assistant message, then `turn.send` on the draft. Branching from a user message is not offered: the daemon would chain user→user and lose resume, so `f` on a user message forks from its parent reply (v0 `send_target` rule kept). Empty project: `branch.create` with no parent, then send (v0 `queued_prompt` kept) |
+| Busy | one turn runs at a time, daemon-wide. A send while busy gets `busy`; the text goes back into the composer and the status line says so (v0 `on_send_failed` kept) |
+| Cancel | `ctrl-c` → `turn.cancel` (v0) |
+| AskUserQuestion | a `control_request` with `tool_name == "AskUserQuestion"`: same inline card, options listed, j/k + Enter choose (v0 logic kept); answered with `allow` + `updated_input.answers` |
+| Mode tag | `Model.mode` (normal / insert) |
+| Model picker | `settings.get/set global/model` (the daemon already reads it) |
+| Inline permission card | `control_request` → card in the thread that owns `node_id`; `permission.respond`; countdown from `deadline_ms`. Options: Allow once (`allow`), Always allow *tool* (`allow_always`: the whole tool, this project, until the daemon restarts — labelled with the tool name, e.g. "Always allow Bash", never a command name as in the mockup's "clippy"), Deny (`deny`) |
+| Which request the keys answer | only a card that is on screen: a request for the current project selects its thread window and enters request mode (after the `ModalGuard` grace period; never while typing). Requests for other projects only raise the inbox badge; they are answered after switching project, or in the inbox (menu). y/n/a/d do nothing in the menu, palette or settings |
+| Inbox badge | count of pending requests (`events.subscribe` returns all projects') |
+| Daemon indicator | socket connected or not |
+| Reader view | same scene, one thread as a column, attachments in side columns |
+| Menu: workspaces table | `project.list` + one `node.list` per project (thread counts, last active, status) |
+| Menu: thread tree, preview | `node.list` |
+| Menu: files of a workspace | tool calls across the project's nodes |
+| Permission inbox: pending | `events.subscribe` result + `control_request` events |
+
+#### Missing from the backend (fixture-backed where a screen shows it; no protocol invented)
+
+| Screen element | Verb or field it would need |
+|---|---|
+| Context items (PDF, file tree, notes, "btw" side chats) | `context.list/add`, a notes store, side-thread flag on nodes |
+| Parked threads, sections, window positions | none strictly: UI state can live in `settings.set` (free-form scope/key). ADR 0004 D6 |
+| Thread titles and "merged / done / idle" states | `node.rename` or a `title`/`state` field |
+| Context meter (11.8k) | `usage` is on the live `result` event only; not persisted on the node. Shown after a turn, hidden after restart |
+| Collections, Starred, Archive, Trash, Recent | `collection.*`, flags on `Project` |
+| Agent column (Claude Code / Codex CLI) | a provider field (SPEC §9.4, Phase 2); we show "Claude Code" for all |
+| Live-session chip ("4 live"), Running across workspaces | the daemon runs one turn at a time; cross-project events are permission-only |
+| Decision history, per-tool timeouts, allow rules | `permission.history`, `permission.rules.*`; settings keys exist only for `permission_timeout_secs` and `model` |
+| Slash-command list, model list | `system:init` data the daemon drops today. The model picker shows the current `global/model` value and edits it as text; the setting is global, not per branch as the palette mockup words it |
+| "Deny and tell Claude why" | exists: `permission.respond` `deny` + `message`. Built in the inbox detail (menu) |
+| Composer `+` (attach), rail New and Search, bottom-bar Section and Tidy | no backend and no behaviour in the SPEC. Drawn as in the mockups; Tidy re-runs the auto layout; the others are inert and listed here |
+| Window `–` and `⤢` | UI state only: fold to tab (park) and focus stage |
+| Branch names ("main", "per-tool") | none in the daemon. "main" for the first root's chain, else the thread title |
+| Several threads "writing" at once | one turn at a time in the daemon; fixture-only |
+| Terminal footer (exit code, duration, Rerun) | `ToolCall.result` is text only. Footer shows what is known (error or ok); Rerun is fixture-only |
+| Tool position inside the reply text | tools are a list beside the text, not interleaved. Tool lines are drawn after the text |
+| Diff line numbers | Edit input has old/new strings, no line numbers. Real diffs number from 1; fixture diffs use the mockup's |
+| Settings sheet: toggles, timeout action, per-tool timeouts, allow rules, "settings.toml" footer | only `global/permission_timeout_secs` (daemon clamps 1–86400, not the mockup's 10–120) and `global/model` exist. Those two are live; the rest is fixture-only. `global/claude_bin` exists and is never shown or editable |
+| Abandoned drafts | no `node.delete`; an unsent fork leaves an empty draft window that can be parked |
 
 ## 8. Build Order (week-by-week mental model, not a schedule commitment)
 

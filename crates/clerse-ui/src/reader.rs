@@ -213,7 +213,7 @@ pub enum SideBody {
         lines: Vec<Vec<TermSpan>>,
         footer: TermFooter,
     },
-    /// Live command output or file text: what is known, no exit code or timing (PLAN §2).
+    /// Live command output or file text: what is known, no exit code or timing (SPEC §7.7).
     Output {
         lines: Vec<Vec<TermSpan>>,
         /// "ok" / "failed" once the tool finished.
@@ -482,7 +482,7 @@ pub struct LiveReader {
 /// Rows of a side item body shown at most (the column scrolls; the canvas window has the rest).
 const SIDE_ROWS: usize = 14;
 
-/// The selected thread as a Reader (PLAN §2 "Reader view"): its chain in the centre, its tool
+/// The selected thread as a Reader (SPEC §7.7 "Reader view"): its chain in the centre, its tool
 /// calls beside it (Edit/Write/MultiEdit → diff and Bash → terminal on the right, Read → file on
 /// the left), each level with the reply that made it. Context items (PDF, notes, btw) have no
 /// backend and are never shown. None when no thread is selected (no project, parked thread).

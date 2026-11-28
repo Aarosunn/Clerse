@@ -191,7 +191,7 @@ pub fn main(i: &Inbox) -> AnyElement {
                 .child(ui::text(TYPE_LABEL, TEXT_HINT).child(sh(&i.pending_label))),
         )
         .children(i.pending.iter().map(pending_row))
-        // Live data has no decision history (PLAN §2): no rows, no header.
+        // Live data has no decision history (SPEC §7.7): no rows, no header.
         .children((!i.decided.is_empty()).then(|| {
             div()
                 .mt(u(28.))

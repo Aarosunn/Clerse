@@ -35,7 +35,7 @@ actions!(
 /// Key context of the Reader root.
 pub const CONTEXT: &str = "Reader";
 
-/// Reader keys (PLAN §5). Letters live in "Reader && !TextInput" so typing in the composer
+/// Reader keys (SPEC §7.3). Letters live in "Reader && !TextInput" so typing in the composer
 /// never moves the cursor. The input's own keys (enter, backspace, arrows) come from
 /// `views::bind_keys`.
 pub fn bind_keys(cx: &mut App) {
@@ -83,7 +83,7 @@ pub struct ReaderView {
     pub thread_scroll: ScrollHandle,
     pub left_scroll: ScrollHandle,
     pub right_scroll: ScrollHandle,
-    /// Message cursor (j/k), a light grey marker; never orange (PLAN D5).
+    /// Message cursor (j/k), a light grey marker; never orange (ADR 0004 D5).
     pub cursor: Option<usize>,
     /// Right column wide (reading-2) or narrow (reading-1); `e` switches.
     pub wide: bool,

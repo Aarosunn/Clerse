@@ -4,7 +4,7 @@
 //!
 //! Two sources: a fixture `Scene` (mockup data; selection edits the scene) or live mode, where
 //! the scene is re-derived from the `Model` at most once per frame (`derive`) and every key that
-//! means something to the model goes through `Model::key` (PLAN §1 "Who owns input").
+//! means something to the model goes through `Model::key` (ADR 0004 "Who owns input").
 
 use std::{cell::RefCell, collections::HashMap, collections::HashSet, rc::Rc};
 
@@ -228,7 +228,7 @@ impl Workbench {
         let calls = l.model.key(key);
         l.send_all(calls);
         if !menu && l.model.view == View::Menu {
-            // The menu opened: refresh projects and every project's nodes (PLAN §6).
+            // The menu opened: refresh projects and every project's nodes (ADR 0004 "Known limits").
             let refresh = l.model.menu_refresh();
             l.send_all(refresh);
         }
@@ -696,7 +696,7 @@ impl Workbench {
                     Toggle::Minimap => l.ui.minimap = !l.ui.minimap,
                     Toggle::Focus => l.ui.focus = !l.ui.focus,
                     Toggle::Park => {
-                        // WinId is the thread's head node (PLAN §1 "Streaming").
+                        // WinId is the thread's head node (ADR 0004 "Streaming").
                         if let Some(head) = selected.map(|w| w as NodeId)
                             && !l.ui.parked.remove(&head)
                         {
@@ -834,7 +834,7 @@ impl Workbench {
             this.update(cx, |t, cx| match a {
                 BarAction::ZoomIn => t.zoom_step(1.2, window, cx),
                 BarAction::ZoomOut => t.zoom_step(1. / 1.2, window, cx),
-                // ponytail: Section and Tidy have no behaviour yet (PLAN §2: Tidy re-runs the
+                // ponytail: Section and Tidy have no behaviour yet (SPEC §7.7: Tidy re-runs the
                 // auto layout, which arrives with layout.rs).
                 BarAction::Section | BarAction::Tidy => {}
             })
@@ -880,7 +880,7 @@ impl Workbench {
 
     // ---------------------------------------------------------------- overlays
 
-    /// The menu (PLAN §5 `tab`), drawn over the canvas, which stays as it was. The scene is
+    /// The menu (SPEC §7.3 `tab`), drawn over the canvas, which stays as it was. The scene is
     /// rebuilt from the model on every frame the workbench renders (keys, events, the ticker's
     /// countdown); `set_scene` only notifies when it changed.
     fn menu(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -924,7 +924,7 @@ impl Workbench {
         )
     }
 
-    /// ?: the keys (PLAN §5) on a plain sheet.
+    /// ?: the keys (SPEC §7.3) on a plain sheet.
     fn help_overlay() -> AnyElement {
         let rows: &[(&str, &[(&str, &str)])] = &[
             (

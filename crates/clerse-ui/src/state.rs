@@ -27,7 +27,7 @@ pub const CARD_H: f32 = 112.0;
 /// One h/l/arrow press, in screen pixels.
 const PAN_STEP: f32 = 120.0;
 
-/// The top-level view in live mode (PLAN §5: `c`, `r`, `tab`).
+/// The top-level view in live mode (SPEC §7.3: `c`, `r`, `tab`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum View {
     Canvas,
@@ -312,7 +312,7 @@ pub struct Model {
     pub home: Option<String>,
     /// The status text that is an error, if the current status is one.
     error_status: Option<String>,
-    /// Nodes made with `f` (PLAN D6): each starts its own thread window. Persisted per project
+    /// Nodes made with `f` (ADR 0004 D6): each starts its own thread window. Persisted per project
     /// with `settings.set project:<id> ui.fork_heads`.
     pub fork_heads: BTreeSet<NodeId>,
     /// The menu's cursor, screen and text fields (`menu_live`).
@@ -336,7 +336,7 @@ pub struct Model {
 /// Canvas keys that are view actions, not model keys (`views::bind_keys`).
 const VIEW_KEYS: [&str; 7] = ["m", "z", "p", "o", "+", "-", "0"];
 
-/// The two settings the menu may write (PLAN §2); `global/claude_bin` never.
+/// The two settings the menu may write (SPEC §7.7); `global/claude_bin` never.
 const MENU_SETTINGS: [&str; 2] = ["permission_timeout_secs", "model"];
 
 impl Model {
@@ -389,7 +389,7 @@ impl Model {
     }
 
     /// Request id of the permission on screen: the oldest one for the current project. Requests
-    /// for other projects only count in the inbox badge (PLAN §2).
+    /// for other projects only count in the inbox badge (SPEC §7.7).
     pub fn front_request(&self) -> Option<&str> {
         self.front().map(|p| p.request_id.as_str())
     }
@@ -636,7 +636,7 @@ impl Model {
                 self.upsert(node);
                 self.select(Some(id));
                 let mut calls = vec![];
-                // A fork starts its own window; remember that across restarts (PLAN D6).
+                // A fork starts its own window; remember that across restarts (ADR 0004 D6).
                 if parent_id.is_some() && Some(*project_id) == self.project {
                     self.fork_heads.insert(id);
                     calls.push(Call::SettingsSet {
@@ -844,7 +844,7 @@ impl Model {
             return vec![];
         }
         // The menu owns every key while it shows; request keys act only through the inbox's own
-        // actions (PLAN §2).
+        // actions (SPEC §7.7).
         if self.view == View::Menu {
             return self.menu_key(key);
         }
@@ -859,7 +859,7 @@ impl Model {
         }
     }
 
-    /// `r` Reader, `c` Canvas, `tab` menu and back (PLAN §5). Never while typing; a request card
+    /// `r` Reader, `c` Canvas, `tab` menu and back (SPEC §7.3). Never while typing; a request card
     /// on screen (Modal) does not block them, none of them is a request key.
     fn switch_view(&mut self, key: &str) -> bool {
         if !matches!(self.mode, Mode::Normal | Mode::Modal) {
@@ -1029,7 +1029,7 @@ impl Model {
         vec![]
     }
 
-    /// The composer's text input owns editing (PLAN §1): here only Esc and Enter matter.
+    /// The composer's text input owns editing (ADR 0004 "UI layers"): here only Esc and Enter matter.
     fn key_insert(&mut self, key: &str) -> Vec<Call> {
         match key {
             "escape" => self.set_mode(Mode::Normal),
@@ -1071,7 +1071,7 @@ impl Model {
             self.leave_modal();
             return vec![];
         };
-        // Only the card on screen answers (PLAN §2). The selection can be elsewhere (the request
+        // Only the card on screen answers (SPEC §7.7). The selection can be elsewhere (the request
         // arrived while typing in another thread, then a click left the composer): bring the
         // card on screen and let this key do nothing else.
         if self.selected != Some(req.node_id) && self.index_of(req.node_id).is_some() {
@@ -2074,7 +2074,7 @@ mod tests {
         let mut req = permission("r1", "Bash", json!({}));
         req.project_id = 7;
         m.apply(Event::ControlRequest(req));
-        // Queued for the inbox badge, but it does not take the keys here (PLAN §2).
+        // Queued for the inbox badge, but it does not take the keys here (SPEC §7.7).
         assert_eq!(m.permissions.len(), 1);
         assert_eq!(m.mode, Mode::Normal);
         assert_eq!(m.front_request(), None);
