@@ -11,6 +11,7 @@ use gpui::{Context, Keystroke, Task, Window};
 use serde_json::Value;
 
 use super::Workbench;
+use super::stats::FrameStats;
 use crate::client::{self, Conn, Incoming};
 use crate::derive::UiState;
 use crate::state::{ModalGuard, Model};
@@ -27,6 +28,12 @@ pub struct Live {
     /// Which node each thread item shows / which window shows a node (from the last derive).
     pub node_of_item: std::collections::HashMap<(crate::scene::WinId, usize), NodeId>,
     pub win_of_node: std::collections::HashMap<NodeId, crate::scene::WinId>,
+    /// Scene derives so far (one per frame at most, however many events arrived).
+    pub derives: u64,
+    /// Time of the derive in the frame being built, for the frame stats.
+    pub derive_ms: Option<f64>,
+    /// `CLERSE_FRAME_STATS` recording, if enabled.
+    pub stats: Option<FrameStats>,
     /// Tests: calls sent while there is no connection land here instead of failing.
     #[cfg(test)]
     pub outbox: Vec<Call>,
@@ -48,6 +55,9 @@ impl Live {
             dirty: true,
             node_of_item: Default::default(),
             win_of_node: Default::default(),
+            derives: 0,
+            derive_ms: None,
+            stats: FrameStats::from_env(),
             #[cfg(test)]
             outbox: vec![],
         }
@@ -88,6 +98,12 @@ impl Live {
     pub fn on_incoming(&mut self, msg: Incoming) {
         match msg {
             Incoming::Msg(ServerMsg::Event(ev)) => {
+                if let Some(s) = &mut self.stats {
+                    s.event(
+                        matches!(ev, Event::AssistantDelta { .. }),
+                        matches!(ev, Event::Result { .. }),
+                    );
+                }
                 if let Event::Result {
                     node_id, ref usage, ..
                 } = ev
@@ -180,7 +196,11 @@ pub fn run_connection(window: &Window, cx: &mut Context<Workbench>) -> Task<()> 
                     }
                     while let Some(msg) = rx.next().await {
                         let ok = this.update_in(cx, |v, window, cx| {
+                            let t = std::time::Instant::now();
                             v.with_live(window, cx, |l| l.on_incoming(msg));
+                            if let Some(s) = v.live_mut().and_then(|l| l.stats.as_mut()) {
+                                s.handled(t);
+                            }
                         });
                         if ok.is_err() {
                             return;
@@ -205,17 +225,21 @@ pub fn run_connection(window: &Window, cx: &mut Context<Workbench>) -> Task<()> 
     })
 }
 
-/// Marks the scene dirty once a second while a request is pending, so its countdown ticks.
+/// Marks the scene dirty once a second while a request is pending, so its countdown ticks;
+/// also flushes the frame stats once the turn has gone quiet.
 pub fn run_ticker(window: &Window, cx: &mut Context<Workbench>) -> Task<()> {
     cx.spawn_in(window, async move |this, cx| {
         loop {
             cx.background_executor().timer(Duration::from_secs(1)).await;
             let ok = this.update(cx, |v, cx| {
-                if let Some(l) = v.live_mut()
-                    && !l.model.permissions.is_empty()
-                {
-                    l.dirty = true;
-                    cx.notify();
+                if let Some(l) = v.live_mut() {
+                    if let Some(s) = &mut l.stats {
+                        s.maybe_write();
+                    }
+                    if !l.model.permissions.is_empty() {
+                        l.dirty = true;
+                        cx.notify();
+                    }
                 }
             });
             if ok.is_err() {

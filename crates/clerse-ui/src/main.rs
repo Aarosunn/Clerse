@@ -10,7 +10,8 @@ use gpui::{
 
 /// `--replay <tape>`: serve a recorded daemon session on a private socket and point this
 /// process at it. The UI still talks NDJSON over a socket; only the peer is a tape.
-fn start_replay(tape: &str) -> std::io::Result<()> {
+/// `--speed <f>` plays it faster (default 1.0).
+fn start_replay(tape: &str, speed: f32) -> std::io::Result<()> {
     let tape = clerse_tape::Tape::load(std::path::Path::new(tape))?;
     let socket = std::env::temp_dir().join(format!("clerse-replay-{}.sock", std::process::id()));
     let _ = std::fs::remove_file(&socket);
@@ -18,7 +19,7 @@ fn start_replay(tape: &str) -> std::io::Result<()> {
     // SAFETY: no other thread exists yet; `socket_path()` reads this later.
     unsafe { std::env::set_var("CLERSE_SOCKET", &socket) };
     std::thread::spawn(move || {
-        if let Err(e) = clerse_tape::serve(tape, listener, 1.0) {
+        if let Err(e) = clerse_tape::serve(tape, listener, speed) {
             eprintln!("clerse: replay ended: {e}");
         }
     });
@@ -45,7 +46,17 @@ fn main() {
     });
     if let Some(i) = args.iter().position(|a| a == "--replay") {
         let tape = args.get(i + 1).cloned().unwrap_or_default();
-        if let Err(e) = start_replay(&tape) {
+        let speed = match args.iter().position(|a| a == "--speed") {
+            Some(j) => match args.get(j + 1).and_then(|s| s.parse::<f32>().ok()) {
+                Some(f) if f > 0.0 && f.is_finite() => f,
+                _ => {
+                    eprintln!("clerse: --speed needs a number > 0");
+                    std::process::exit(2);
+                }
+            },
+            None => 1.0,
+        };
+        if let Err(e) = start_replay(&tape, speed) {
             eprintln!("clerse: can't replay {tape:?}: {e}");
             std::process::exit(2);
         }

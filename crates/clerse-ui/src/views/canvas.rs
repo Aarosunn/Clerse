@@ -7,8 +7,9 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use clerse_theme::{components as ui, shapes, tokens::*};
 use gpui::{
-    AnyElement, App, Bounds, ElementId, Entity, GlobalElementId, IntoElement, LayoutId, Pixels,
-    Point, Size, Window, canvas as paint_canvas, div, point, prelude::*, px,
+    AnyElement, AnyView, App, Bounds, ElementId, Entity, GlobalElementId, IntoElement, LayoutId,
+    Pixels, Point, Size, StyleRefinement, Window, canvas as paint_canvas, div, point, prelude::*,
+    px,
 };
 
 use super::window::{Anchor, Anchors, ThreadWindow, dot_state};
@@ -250,6 +251,8 @@ pub struct World<'a> {
 
 /// Height of a section head above its fill: 17 px label row + 9 px gap.
 const SECTION_HEAD: f32 = 26.;
+/// Height above a window body that may hold its tab (the selected tab is the tallest, ~43).
+const TAB_BAND: f32 = 44.;
 /// Dot grid phase: canvas-1 dots sit at world (71.75 + 24n, 17.75 + 24n).
 const GRID_PHASE: (f32, f32) = (71.75, 17.75);
 
@@ -298,7 +301,15 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
     let wins = rects
         .iter()
         .filter(|(_, r)| intersects(*r, visible))
-        .filter_map(|(id, r)| windows.get(id).map(|e| at(*r).child(e.clone())));
+        // Cached views: a window nobody notified, at the same bounds, reuses last frame's layout
+        // and paint (only the streaming window rebuilds per delta). Its probes do not run then;
+        // its lines use the offsets measured when it last rendered (`LastOffsets`).
+        .filter_map(|(id, r)| {
+            windows.get(id).map(|e| {
+                at(*r)
+                    .child(AnyView::from(e.clone()).cached(StyleRefinement::default().size_full()))
+            })
+        });
 
     let rect_of: HashMap<WinId, Rect> = rects.iter().copied().collect();
     let dimmed = |id: WinId| scene.windows.iter().any(|w| w.id == id && w.dimmed);
@@ -328,10 +339,30 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
     .left_0()
     .size_full();
 
-    // ponytail: the theme Frame paints a fixed dot grid; this repaints the canvas with a grid that
-    // follows pan and zoom. Drop it once `Frame` takes a grid origin and scale.
+    // The canvas's own dot grid follows pan and zoom (the workbench turns the Frame's fixed grid
+    // off with `own_grid`).
     let pan = camera.pan;
     let zoom = camera.zoom;
+    // Opaque window bodies hide the dots under them: skip those (not under dimmed windows, which
+    // are translucent, nor beside a tab). Inset so rounded corners keep their dots. Screen px
+    // relative to the grid's origin, like the world's own transform (pan + world * zoom).
+    let holes: Vec<Bounds<Pixels>> = rects
+        .iter()
+        .filter(|(id, _)| {
+            scene
+                .windows
+                .iter()
+                .any(|w| w.id == *id && !w.dimmed && !w.folded)
+        })
+        .map(|(_, r)| {
+            let (x, y) = (r.x + 8., r.y + TAB_BAND + 8.);
+            let (w, h) = ((r.w - 16.).max(0.), (r.h - TAB_BAND - 16.).max(0.));
+            Bounds::new(
+                point(px(pan.x + x * zoom), px(pan.y + y * zoom)),
+                gpui::size(px(w * zoom), px(h * zoom)),
+            )
+        })
+        .collect();
     let grid = paint_canvas(
         |_, _, _| {},
         move |b, _, w, _| {
@@ -344,7 +375,11 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
                 px(pan.x + GRID_PHASE.0 * zoom),
                 px(pan.y + GRID_PHASE.1 * zoom),
             );
-            shapes::paint_dot_grid(w, r, b.origin + origin, zoom, color(CANVAS_DOT));
+            let holes: Vec<_> = holes
+                .iter()
+                .map(|h| Bounds::new(h.origin + b.origin, h.size))
+                .collect();
+            shapes::paint_dot_grid_around(w, r, b.origin + origin, zoom, color(CANVAS_DOT), &holes);
         },
     )
     .absolute()

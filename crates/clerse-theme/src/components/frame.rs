@@ -21,6 +21,7 @@ pub struct Frame {
     notches: Vec<FrameNotch>,
     canvas_children: Vec<AnyElement>,
     overlay: Vec<AnyElement>,
+    dots: bool,
 }
 
 /// New frame around `canvas_rect` (x, y, w, h in design px) cut by `notches` (design px).
@@ -30,12 +31,19 @@ pub fn frame(canvas_rect: (f32, f32, f32, f32), notches: Vec<FrameNotch>) -> Fra
         notches,
         canvas_children: vec![],
         overlay: vec![],
+        dots: true,
     }
 }
 
 impl Frame {
     pub fn on_canvas(mut self, e: impl IntoElement) -> Self {
         self.canvas_children.push(e.into_any_element());
+        self
+    }
+    /// The canvas children paint their own (panning) dot grid: skip the fixed one. Every dot is
+    /// a primitive in gpui's draw-order tree, the costliest part of a frame.
+    pub fn own_grid(mut self) -> Self {
+        self.dots = false;
         self
     }
     pub fn overlay(mut self, e: impl IntoElement) -> Self {
@@ -106,6 +114,7 @@ impl RenderOnce for Frame {
         let (x, y, w, h) = self.canvas_rect;
         let notches = self.notches;
         let notches2 = notches.clone();
+        let dots = self.dots;
         let surface = canvas(
             |_, _, _| {},
             move |bounds, _, window, _| {
@@ -115,6 +124,9 @@ impl RenderOnce for Frame {
                     bounds.origin + point(px(x * k), px(y * k)),
                     size(px(w * k), px(h * k)),
                 );
+                if !dots {
+                    return;
+                }
                 // Phase measured from canvas-1: dots sit (-0.25, -6.25) from the canvas rect's corner grid.
                 shapes::paint_dot_grid(
                     window,

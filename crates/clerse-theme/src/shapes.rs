@@ -794,6 +794,19 @@ pub fn paint_dot_grid(
     zoom: f32,
     color: Hsla,
 ) {
+    paint_dot_grid_around(window, bounds, origin, zoom, color, &[]);
+}
+
+/// [`paint_dot_grid`] minus the dots inside `holes` (opaque surfaces painted over them anyway).
+/// Every dot is one primitive in gpui's draw-order tree, the largest per-frame cost of the canvas.
+pub fn paint_dot_grid_around(
+    window: &mut Window,
+    bounds: Bounds<Pixels>,
+    origin: Point<Pixels>,
+    zoom: f32,
+    color: Hsla,
+    holes: &[Bounds<Pixels>],
+) {
     let mut step = crate::tokens::DOT_GRID * zoom;
     if step <= 0. || !step.is_finite() {
         return;
@@ -808,6 +821,10 @@ pub fn paint_dot_grid(
     while y <= b.origin.y + b.size.height {
         let mut x = first(b.origin.x, f(origin.x));
         while x <= b.origin.x + b.size.width {
+            if holes.iter().any(|h| h.contains(&point(px(x), px(y)))) {
+                x += step;
+                continue;
+            }
             let q = Bounds::new(point(px(x - d / 2.), px(y - d / 2.)), size(px(d), px(d)));
             window.paint_quad(quad(
                 q,

@@ -1,0 +1,1 @@
+{"frames":108,"derives":88,"events":406,"deltas":400,"handle_ms_total":101.94282000000001,"render_ms":{"median":0.317577,"p95":0.5305289999999999,"max":0.598802},"derive_ms":{"median":0.198271,"p95":0.297972,"max":0.32108000000000003},"stream":{"span_ms":1524.99506,"frames":83,"derives":83,"cpu_ms":1056.073524,"cpu_ms_per_frame":12.72377739759036,"max_events_in_a_frame":17}}

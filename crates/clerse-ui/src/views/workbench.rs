@@ -258,9 +258,12 @@ impl Workbench {
             return;
         }
         l.dirty = false;
+        let t = std::time::Instant::now();
         // Fork heads live in the Model (persisted per project); UiState gets a copy per derive.
         l.ui.fork_heads = l.model.fork_heads.clone();
         let d = derive(&l.model, &l.ui, unix_ms());
+        l.derives += 1;
+        l.derive_ms = Some(t.elapsed().as_secs_f64() * 1e3);
         let mut scene = d.scene;
         scene.inbox = l.model.permissions.len() as u32;
         l.node_of_item = d.node_of_item;
@@ -697,6 +700,10 @@ impl Focusable for Workbench {
 
 impl Render for Workbench {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let started = self
+            .live_ref()
+            .and_then(|l| l.stats.as_ref())
+            .map(|_| std::time::Instant::now());
         self.refresh(cx);
         self.anchors.borrow_mut().clear();
         let (w, h) = size_f(window.viewport_size());
@@ -731,6 +738,7 @@ impl Render for Workbench {
             (c.x, c.y, c.w, c.h),
             chrome::notches(c, self.scene.minimap, focus),
         )
+        .own_grid()
         .on_canvas(world)
         .overlay(
             ui::rail(false, (self.scene.inbox > 0).then_some(self.scene.inbox))
@@ -756,7 +764,7 @@ impl Render for Workbench {
             None => (false, false),
         };
 
-        div()
+        let root = div()
             .id("workbench")
             .key_context(CONTEXT)
             .track_focus(&self.focus)
@@ -796,7 +804,14 @@ impl Render for Workbench {
             }))
             .child(frame)
             .children(adding.then(|| self.add_project_overlay()))
-            .children(help.then(Self::help_overlay))
+            .children(help.then(Self::help_overlay));
+        if let (Some(t), Some(l)) = (started, self.live_mut()) {
+            let derive_ms = l.derive_ms.take();
+            if let Some(s) = &mut l.stats {
+                s.frame(t, derive_ms);
+            }
+        }
+        root
     }
 }
 
@@ -1233,6 +1248,36 @@ mod tests {
         wb.read_with(cx, |t, cx| {
             assert_eq!(t.composer_win, Some(crate::derive::EMPTY_WIN));
             assert_eq!(t.input.read(cx).content.to_string(), "hello");
+        });
+    }
+
+    #[gpui::test]
+    fn fifty_deltas_between_frames_cost_one_derive(cx: &mut TestAppContext) {
+        let (wb, cx) = open_live(cx);
+        let before = wb.read_with(cx, |t, _| t.live_ref().unwrap().derives);
+        // 50 deltas arrive between two frames (one update, no frame in between).
+        wb.update_in(cx, |t, w, cx| {
+            for i in 0..50 {
+                let msg = Incoming::Msg(ServerMsg::Event(Event::AssistantDelta {
+                    node_id: 2,
+                    text: format!("w{i} "),
+                }));
+                t.with_live(w, cx, |l| l.on_incoming(msg));
+            }
+        });
+        cx.run_until_parked();
+        let full: String = (0..50).map(|i| format!("w{i} ")).collect();
+        wb.read_with(cx, |t, _| {
+            assert_eq!(
+                t.live_ref().unwrap().derives,
+                before + 1,
+                "one derive for the frame"
+            );
+            let shown = format!("{:?}", t.scene.windows);
+            assert!(
+                shown.contains(full.trim_end()),
+                "the streamed text is complete"
+            );
         });
     }
 }

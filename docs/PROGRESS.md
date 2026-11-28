@@ -171,5 +171,17 @@ Plan: `docs/PLAN.md`. Ratings: 5 = ship as the spec, 4 = one or two real flaws, 
   - §6.1: items 1–6 and 8 shown by the two runs; item 7's layout is replaced by the handoff (PLAN §4 table).
   - Open (seen in the run): a forked window is laid out too short once it holds the full composer, so its messages
     are hidden (`layout.rs`); the streaming window can be laid out below the viewport with nothing scrolling to it.
-- P3.3 streaming cost: running.
+- 2026-11-27 — **P3.3 streaming cost: passed, thin margin** (Opus). `fixtures/tapes/long-stream.ndjson` (10 threads,
+  400 deltas) replayed at 4× with the streaming window on screen, release build, headless compositor, 3 runs:
+  one derive per frame during the stream (78/78, 79/79, 83/83; up to 18 events folded into one frame);
+  render 0.32 ms median / 0.53 p95; derive 0.20 / 0.30 ms; **CPU per frame 14.2 / 13.6 / 12.7 ms** (bar: 16).
+  Debug build is not representative (26 frames). Raw JSON + mid-stream shot: `docs/runs/p3.3/`.
+  What got it under: perf showed 56% of main-thread time in gpui's draw-order tree, one entry per canvas dot;
+  the dot grid was painted twice (now once) and dots under opaque windows are skipped (17–19 → 12.7–14.2 ms).
+  New: `--replay <tape> --speed f`, `CLERSE_FRAME_STATS=<file>` (off unless set), a gpui test that 50 deltas between
+  two frames cost one derive.
+- **P3 gate: passed** (checklist transcript above). Open from the live screenshots, queued as a fix pass before P4's
+  view work: canvas content draws over the crumb/frame when panned; a forked window is too short for its messages;
+  many branches from one column collapse into one visual lane; long crumb titles overflow the popout; the minimap
+  covers a window's composer at the bottom right.
 

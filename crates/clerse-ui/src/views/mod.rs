@@ -6,6 +6,7 @@ pub mod canvas;
 pub mod chrome;
 pub mod input;
 pub mod live;
+pub mod stats;
 pub mod window;
 pub mod workbench;
 
