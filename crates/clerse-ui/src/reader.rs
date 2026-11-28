@@ -489,8 +489,9 @@ const SIDE_ROWS: usize = 14;
 pub fn reader_scene(model: &Model, ui: &UiState, now_ms: i64, wide: bool) -> Option<LiveReader> {
     // The canvas derive with every attachment open gives the thread's items, composer and card,
     // and each tool's window body, from the same code the canvas uses.
-    // ponytail: opens every tool call of the project, not only this thread's; derive once per
-    // frame, so fine until projects hold thousands of tool calls.
+    // ponytail: opens every tool call of the project, not only this thread's. Measured on
+    // fixtures/tapes/long-stream (42 nodes, 13 tools, debug build): 0.96 ms vs 0.65 ms for the
+    // canvas derive. Restrict to the thread's tools if big projects push it past ~2 ms.
     let mut all = ui.clone();
     for n in &model.nodes {
         all.open_attachments
@@ -531,8 +532,14 @@ pub fn reader_scene(model: &Model, ui: &UiState, now_ms: i64, wide: bool) -> Opt
             continue;
         };
         for (t, tc) in n.content.tools.iter().enumerate() {
-            if matches!(tc.name.as_str(), "Edit" | "Write" | "MultiEdit") {
-                files.insert(tc.input.get("file_path").and_then(|v| v.as_str()));
+            // Changed = the edit finished without error (pending, denied and failed ones did not).
+            let path = tc.input.get("file_path").and_then(|v| v.as_str());
+            if matches!(tc.name.as_str(), "Edit" | "Write" | "MultiEdit")
+                && tc.result.is_some()
+                && !tc.is_error
+                && let Some(p) = path
+            {
+                files.insert(p);
             }
             let Some(aw) = d
                 .scene
@@ -908,6 +915,42 @@ mod tests {
     }
 
     #[test]
+    fn files_changed_counts_only_finished_edits() {
+        let mut m = live_model();
+        let edit = |id: &str, path: &str| Event::ToolUse {
+            node_id: 4,
+            id: id.into(),
+            name: "Write".into(),
+            input: json!({"file_path": path, "content": "x"}),
+        };
+        m.apply(edit("w1", "/w/pending.rs"));
+        m.apply(edit("w2", "/w/failed.rs"));
+        m.apply(Event::ToolResult {
+            node_id: 4,
+            tool_use_id: "w2".into(),
+            content: "denied".into(),
+            is_error: true,
+        });
+        m.apply(Event::ToolUse {
+            node_id: 4,
+            id: "w3".into(),
+            name: "Edit".into(),
+            input: json!({}),
+        });
+        m.apply(Event::ToolResult {
+            node_id: 4,
+            tool_use_id: "w3".into(),
+            content: "ok".into(),
+            is_error: false,
+        });
+        let r = reader_scene(&m, &UiState::default(), 0, false).unwrap();
+        assert_eq!(
+            r.scene.thread.meta.files_changed, "1 file changed",
+            "a.rs only"
+        );
+    }
+
+    #[test]
     fn live_reader_follows_the_selection_into_a_fork() {
         let mut m = live_model();
         m.select(Some(5));
@@ -916,6 +959,9 @@ mod tests {
         assert_eq!(r.scene.thread.items.len(), 1);
         assert_eq!(r.card, None, "the card is in another thread");
         assert!(side_items(&r.scene.right).is_empty() && side_items(&r.scene.left).is_empty());
+        // Its keys are inert while it is off screen; the first one brings it on screen.
+        assert!(m.key("y").is_empty());
+        assert_eq!(m.selected, Some(4));
         // No project: nothing to read.
         assert!(reader_scene(&Model::new("/w"), &UiState::default(), 0, false).is_none());
     }

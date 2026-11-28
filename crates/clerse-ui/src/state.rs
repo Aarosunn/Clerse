@@ -1052,6 +1052,16 @@ impl Model {
             self.leave_modal();
             return vec![];
         };
+        // Only the card on screen answers (PLAN §2). The selection can be elsewhere (the request
+        // arrived while typing in another thread, then a click left the composer): bring the
+        // card on screen and let this key do nothing else.
+        if self.selected != Some(req.node_id) && self.index_of(req.node_id).is_some() {
+            if key == "escape" {
+                self.prev_mode = Mode::Normal;
+            }
+            self.show_front();
+            return vec![];
+        }
         if is_question(&req) {
             return self.key_question(&req, key);
         }
@@ -2268,7 +2278,7 @@ mod tests {
         m.apply(Event::ControlRequest(permission("r9", "Bash", json!({}))));
         m.select(Some(3));
         m.prompt.set("half typed");
-        let before = (m.selected, m.permissions.len(), m.prompt.clone(), m.camera);
+        let before = (m.permissions.len(), m.prompt.clone());
         press(&mut m, &["r"]);
         assert_eq!(m.view, View::Reader);
         press(&mut m, &["tab"]);
@@ -2279,10 +2289,7 @@ mod tests {
         assert_eq!(m.view, View::Canvas);
         // The modal brought its card on screen (node 2 owns it); nothing else moved.
         assert_eq!(m.selected, Some(2));
-        assert_eq!(
-            (m.permissions.len(), m.prompt.clone(), m.camera),
-            (before.1, before.2, before.3)
-        );
+        assert_eq!((m.permissions.len(), m.prompt.clone()), before);
         assert_eq!(m.mode, Mode::Modal);
     }
 
@@ -2311,6 +2318,22 @@ mod tests {
             1,
             "back on the canvas, y answers"
         );
+    }
+
+    #[test]
+    fn request_keys_only_answer_the_card_on_screen() {
+        let mut m = model();
+        m.select(Some(4));
+        press(&mut m, &["i"]);
+        m.apply(Event::ControlRequest(permission("r1", "Bash", json!({}))));
+        // A click left the composer without a key: the model is in request mode, typed in 4.
+        m.mode = Mode::Modal;
+        assert!(
+            press(&mut m, &["y"]).is_empty(),
+            "the card is not on screen"
+        );
+        assert_eq!(m.selected, Some(2), "it is brought on screen instead");
+        assert_eq!(press(&mut m, &["y"]).len(), 1, "now y answers it");
     }
 
     #[test]

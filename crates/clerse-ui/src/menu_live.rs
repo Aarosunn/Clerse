@@ -824,11 +824,12 @@ fn screen(cx: &Ctx, cur: bool) -> Screen {
                     location: s("Waiting on you"),
                     position: n(p.len(), pos),
                     extra: s("Sorted by time left"),
+                    // The mockup's three (misc-6): with more, the hints ran into "Sorted by time
+                    // left" at 1600 px. `N` keeps its keycap on the request pane's button.
                     hints: vec![
                         hint("j k", "move"),
                         hint("y a n", "decide"),
-                        hint("N", "deny with a reason"),
-                        hint("↵", "open thread"),
+                        hint("↵", "open"),
                     ],
                 },
             )

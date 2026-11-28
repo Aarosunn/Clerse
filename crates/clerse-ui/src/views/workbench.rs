@@ -202,8 +202,17 @@ impl Workbench {
 
     /// One key for the model. While a request card has the keys, keys right after it appeared
     /// (the `ModalGuard` grace period) and held keys are dropped.
-    fn model_key(&mut self, key: &str, held: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(l) = self.live_mut() else { return };
+    /// Returns false when the key was dropped.
+    fn model_key(
+        &mut self,
+        key: &str,
+        held: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(l) = self.live_mut() else {
+            return true;
+        };
         l.sync_guard();
         let menu = l.model.view == View::Menu;
         // The guard protects the card on screen; the menu has none. A held decision key in the
@@ -214,7 +223,7 @@ impl Workbench {
             l.model.mode == Mode::Modal && (held || l.guard.blocks(l.now_ms()))
         };
         if blocked {
-            return;
+            return false;
         }
         let calls = l.model.key(key);
         l.send_all(calls);
@@ -225,6 +234,7 @@ impl Workbench {
         }
         l.sync_guard();
         self.after_model(window, cx);
+        true
     }
 
     /// The view follows the model: focus goes where the mode says, a refused prompt goes back
@@ -283,12 +293,11 @@ impl Workbench {
 
     /// Re-derive what the current view shows from the model if anything changed (at most once
     /// per frame). Reader: returns whether there is a thread to show.
-    fn refresh(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.view() == View::Reader {
-            return self.refresh_reader(cx);
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        if self.view() == View::Reader && self.refresh_reader(cx) {
+            return;
         }
         self.refresh_canvas(cx);
-        true
     }
 
     fn refresh_reader(&mut self, cx: &mut Context<Self>) -> bool {
@@ -304,7 +313,9 @@ impl Workbench {
         l.ui.fork_heads = l.model.fork_heads.clone();
         let wide = self.reader.as_ref().is_some_and(|r| r.read(cx).wide);
         let Some(lr) = crate::reader::reader_scene(&l.model, &l.ui, unix_ms(), wide) else {
-            // Nothing to read (no project, parked thread): the canvas shows instead.
+            // Nothing to read (no project, parked thread): back to the canvas, which works.
+            l.model.view = View::Canvas;
+            l.model.status = "nothing to read: no thread selected".into();
             l.dirty = true;
             self.reader = None;
             return false;
@@ -343,6 +354,10 @@ impl Workbench {
             ui::RailAction::Reader => "r",
             _ => return,
         };
+        // A click must not switch views (and move the composer) under the user's cursor.
+        if self.input.read(cx).focus.is_focused(window) {
+            return;
+        }
         self.model_key(key, false, window, cx);
     }
 
@@ -495,9 +510,12 @@ impl Workbench {
             return;
         }
         let text = self.input.read(cx).content.to_string();
-        let from = self
-            .composer_win
-            .filter(|w| self.scene.windows.iter().any(|x| x.id == *w));
+        // Live: the model's threads (the canvas scene is stale while the Reader shows).
+        let exists = |w: &WinId| match &self.source {
+            Source::Live(l) => l.win_of_node.values().any(|x| x == w),
+            Source::Fixture { .. } => self.scene.windows.iter().any(|x| x.id == *w),
+        };
+        let from = self.composer_win.filter(exists);
         self.composer_win = to;
         let Some(from) = from else {
             if text.is_empty()
@@ -568,7 +586,8 @@ impl Workbench {
     /// j / k: next / previous message across windows; its window becomes the selected one.
     pub fn move_cursor(&mut self, delta: i32, window: &mut Window, cx: &mut Context<Self>) {
         if self.live_ref().is_some() {
-            return self.model_key(if delta > 0 { "j" } else { "k" }, false, window, cx);
+            self.model_key(if delta > 0 { "j" } else { "k" }, false, window, cx);
+            return;
         }
         let order = message_order(&self.scene, &self.hidden);
         if order.is_empty() {
@@ -716,7 +735,8 @@ impl Workbench {
     /// Enter / i on the canvas: live mode asks the model (it may answer a question card instead).
     fn focus_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.live_ref().is_some() {
-            return self.model_key("enter", false, window, cx);
+            self.model_key("enter", false, window, cx);
+            return;
         }
         let f = self.input.read(cx).focus.clone();
         window.focus(&f);
@@ -724,8 +744,10 @@ impl Workbench {
 
     /// Esc: back to normal mode; the canvas takes the keys.
     fn focus_canvas(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.model_key("escape", false, window, cx);
-        window.focus(&self.focus);
+        // A dropped Esc (the request card's grace period) leaves the focus in the composer too.
+        if self.model_key("escape", false, window, cx) {
+            window.focus(&self.focus);
+        }
     }
 
     /// Keys with no canvas binding (g, G, f, ctrl-n, [ ], ctrl-c, ?, :, y a n d …) go to the
@@ -968,7 +990,8 @@ impl Render for Workbench {
             .live_ref()
             .and_then(|l| l.stats.as_ref())
             .map(|_| std::time::Instant::now());
-        let reading = self.refresh(cx) && self.view() == View::Reader;
+        self.refresh(cx);
+        let reading = self.view() == View::Reader;
         let (adding, help) = match self.live_ref() {
             Some(l) => (l.model.mode == Mode::AddProject, l.model.help),
             None => (false, false),
@@ -1561,7 +1584,7 @@ mod tests {
         assert_eq!(view_of(&wb, cx), View::Reader);
         assert!(wb.read_with(cx, |t, _| t.reader.is_some()));
         // Canvas keys do not move the hidden canvas; the draft is in the Reader's composer.
-        cx.simulate_keystrokes("h l -");
+        cx.simulate_keystrokes("h h -");
         assert_eq!(text(cx), "draft rc");
         let shown = wb.read_with(cx, |t, cx| {
             let r = t.reader.as_ref().unwrap().read(cx);
@@ -1635,5 +1658,70 @@ mod tests {
             let r = t.reader.as_ref().unwrap().read(cx);
             assert!(format!("{:?}", r.scene.thread.items[0]).contains("w49"));
         });
+    }
+
+    #[gpui::test]
+    fn a_dropped_esc_leaves_the_focus_in_the_composer(cx: &mut TestAppContext) {
+        let (wb, cx) = open_live(cx);
+        cx.simulate_keystrokes("enter");
+        // Freeze the guard's clock inside the grace period.
+        wb.update(cx, |t, _| {
+            t.live_mut().unwrap().started =
+                std::time::Instant::now() + std::time::Duration::from_secs(3600)
+        });
+        incoming(&wb, cx, request("r1", 1));
+        cx.simulate_keystrokes("escape");
+        let input = wb.read_with(cx, |t, _| t.input.clone());
+        assert!(cx.update(|w, cx| input.read(cx).focus.is_focused(w)));
+    }
+
+    #[gpui::test]
+    fn the_reader_falls_back_to_a_working_canvas(cx: &mut TestAppContext) {
+        let (wb, cx) = open_live(cx);
+        cx.simulate_keystrokes("p r");
+        cx.run_until_parked();
+        wb.read_with(cx, |t, _| {
+            assert_eq!(t.view(), View::Canvas, "parked: nothing to read");
+            assert!(
+                t.live_ref()
+                    .unwrap()
+                    .model
+                    .status
+                    .contains("nothing to read")
+            );
+        });
+        let pan = wb.read_with(cx, |t, _| t.camera.pan);
+        cx.simulate_keystrokes("h");
+        assert_ne!(
+            wb.read_with(cx, |t, _| t.camera.pan),
+            pan,
+            "canvas keys work"
+        );
+    }
+
+    #[gpui::test]
+    fn a_fork_draft_typed_in_the_reader_stays_with_its_thread(cx: &mut TestAppContext) {
+        let (wb, cx) = open_live(cx);
+        cx.simulate_keystrokes("r f");
+        let mut draft = node(3, Some(2), Role::User);
+        draft.status = NodeStatus::Draft;
+        let call = Call::BranchCreate {
+            project_id: 1,
+            parent_id: Some(2),
+        };
+        wb.update_in(cx, |t, w, cx| {
+            t.with_live(w, cx, |l| {
+                let next = l.model.on_response(&call, Ok(json!(draft)));
+                l.send_all(next);
+            })
+        });
+        cx.run_until_parked();
+        cx.simulate_input("fork draft");
+        cx.simulate_keystrokes("escape k");
+        let input = wb.read_with(cx, |t, _| t.input.clone());
+        let text = |cx: &mut VisualTestContext| input.read_with(cx, |i, _| i.content.to_string());
+        assert_eq!(text(cx), "", "thread 1 has no draft");
+        cx.simulate_keystrokes("j");
+        assert_eq!(text(cx), "fork draft");
     }
 }
