@@ -91,7 +91,16 @@ pub struct ReaderView {
     flipped: HashSet<ItemKey>,
     /// Screen top of each message, written by the probes in prepaint.
     tops: Rc<RefCell<Vec<Option<f32>>>>,
+    pub on_rail: Option<RailHandler>,
+    /// Live: the daemon socket is down (rail).
+    offline: bool,
+    /// Live: the item last scrolled to, and the thread shown (its head).
+    shown: Option<usize>,
+    win: Option<u64>,
 }
+
+/// Rail clicks, when someone listens (live mode: the workbench switches views).
+pub type RailHandler = Rc<dyn Fn(ui::RailAction, &mut Window, &mut App)>;
 
 impl ReaderView {
     pub fn new(scene: ReaderScene, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -101,13 +110,29 @@ impl ReaderView {
             }
         };
         let input = cx.new(|cx| TextInput::new(&placeholder, cx));
-        // ponytail: fixture mode drops a submitted reply; step 2 sends it through the model.
+        // Fixture mode drops a submitted reply; live mode shares the workbench's input.
         cx.subscribe(&input, |_, _, _: &Submitted, _| {}).detach();
         let focus = cx.focus_handle();
         window.focus(&focus);
+        let wide = scene.right.hint.is_some();
+        Self::with_input(scene, input, focus, wide)
+    }
+
+    /// Live mode: drawn inside the workbench, which keeps the focus and the keys and owns
+    /// `input` (the canvas composer's: drafts and sending stay in one place).
+    pub fn live(scene: ReaderScene, input: Entity<TextInput>, cx: &mut Context<Self>) -> Self {
+        Self::with_input(scene, input, cx.focus_handle(), false)
+    }
+
+    fn with_input(
+        scene: ReaderScene,
+        input: Entity<TextInput>,
+        focus: FocusHandle,
+        wide: bool,
+    ) -> Self {
         let n = scene.thread.items.len();
         ReaderView {
-            wide: scene.right.hint.is_some(),
+            wide,
             scene,
             focus,
             input,
@@ -117,6 +142,42 @@ impl ReaderView {
             cursor: None,
             flipped: HashSet::new(),
             tops: Rc::new(RefCell::new(vec![None; n])),
+            on_rail: None,
+            offline: false,
+            shown: None,
+            win: None,
+        }
+    }
+
+    /// Live: a freshly derived scene. `cursor` = the selected message; the view scrolls to the
+    /// request card when one appears, else to the cursor when it moves.
+    pub fn set_live(
+        &mut self,
+        scene: ReaderScene,
+        win: u64,
+        cursor: Option<usize>,
+        card: Option<usize>,
+        offline: bool,
+    ) {
+        if self.win != Some(win) {
+            // Another thread: its own measurements, folds and scroll.
+            self.win = Some(win);
+            self.tops.borrow_mut().clear();
+            self.flipped.clear();
+            self.shown = None;
+        }
+        self.tops
+            .borrow_mut()
+            .resize(scene.thread.items.len(), None);
+        self.scene = scene;
+        self.cursor = cursor;
+        self.offline = offline;
+        let target = card.or(cursor);
+        if target != self.shown {
+            self.shown = target;
+            if let Some(i) = target {
+                self.thread_scroll.scroll_to_item(i);
+            }
         }
     }
 
@@ -136,7 +197,7 @@ impl ReaderView {
     }
 
     /// `o`: flip the open state of the cursor message's first unstacked side item.
-    fn toggle_side(&mut self, cx: &mut Context<Self>) {
+    pub fn toggle_side(&mut self, cx: &mut Context<Self>) {
         let Some(c) = self.cursor else { return };
         for (side, col) in [
             (Side::Left, &self.scene.left),
@@ -206,7 +267,7 @@ impl ReaderView {
 
 fn kind_icon(k: SideKind) -> Icon {
     match k {
-        SideKind::Pdf => Icon::FileLines,
+        SideKind::Pdf | SideKind::File => Icon::FileLines,
         SideKind::Files => Icon::FolderTree,
         SideKind::Btw => Icon::MessageSquare,
         SideKind::Note => Icon::Note,
@@ -483,6 +544,19 @@ fn wrap(size: f32, c: u32, lh: f32, s: &str) -> gpui::Div {
         .child(SharedString::from(s.to_string()))
 }
 
+fn term_rows(lines: &[Vec<TermSpan>]) -> impl Iterator<Item = gpui::Div> + '_ {
+    lines.iter().map(|spans| {
+        div()
+            .h(u(20.))
+            .flex()
+            .items_center()
+            .children(spans.iter().map(|s| {
+                ui::mono(11.5, term_color(s.style))
+                    .child(SharedString::from(s.text.replace(' ', "\u{a0}")))
+            }))
+    })
+}
+
 fn term_color(s: TermStyle) -> u32 {
     match s {
         TermStyle::Dim => TEXT_FAINT,
@@ -589,17 +663,34 @@ fn body(b: &SideBody, w: f32) -> AnyElement {
                 .child(ui::diff_block_rows(diff_rows(before), diff_rows(after)))
                 .into_any_element()
         }
-        SideBody::Terminal { lines, footer } => {
-            let rows = lines.iter().map(|spans| {
+        SideBody::Output { lines, footer } => div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(
                 div()
-                    .h(u(20.))
+                    .flex_1()
+                    .px(u(15.))
+                    .pt(u(10.))
+                    .children(term_rows(lines)),
+            )
+            .children(footer.as_ref().map(|f| {
+                div()
+                    .h(u(33.))
+                    .flex_none()
+                    .px(u(15.))
                     .flex()
                     .items_center()
-                    .children(spans.iter().map(|s| {
-                        ui::mono(11.5, term_color(s.style))
-                            .child(SharedString::from(s.text.replace(' ', "\u{a0}")))
-                    }))
-            });
+                    .border_t_1()
+                    .border_color(color(WINDOW_HAIRLINE))
+                    .child(
+                        ui::mono(TYPE_META, if f == "ok" { SUCCESS } else { TEXT_HINT })
+                            .child(SharedString::from(f.clone())),
+                    )
+            }))
+            .into_any_element(),
+        SideBody::Terminal { lines, footer } => {
+            let rows = term_rows(lines);
             let meta =
                 |s: &str| ui::text(TYPE_META, TEXT_HINT).child(SharedString::from(s.to_string()));
             div()
@@ -905,10 +996,17 @@ impl Render for ReaderView {
         .on_canvas(self.column(Side::Left, g.left, cx))
         .on_canvas(self.column(Side::Right, g.right, cx))
         .on_canvas(self.thread(g))
-        .overlay(ui::rail(
-            self.scene.view == RailView::Reader,
-            (self.scene.inbox > 0).then_some(self.scene.inbox),
-        ))
+        .overlay({
+            let rail = ui::rail(
+                self.scene.view == RailView::Reader,
+                (self.scene.inbox > 0).then_some(self.scene.inbox),
+            )
+            .disconnected(self.offline);
+            match self.on_rail.clone() {
+                Some(h) => rail.on_action(move |a, w, cx| h(a, w, cx)),
+                None => rail,
+            }
+        })
         .overlay(
             ui::popout((c.x + start, c.y, CRUMB_LEN, CRUMB_DEPTH)).child(ui::crumb(
                 &crumb(0),

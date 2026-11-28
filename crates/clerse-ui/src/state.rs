@@ -25,6 +25,14 @@ pub const CARD_H: f32 = 112.0;
 /// One h/l/arrow press, in screen pixels.
 const PAN_STEP: f32 = 120.0;
 
+/// The top-level view in live mode (PLAN §5: `c`, `r`, `tab`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum View {
+    Canvas,
+    Reader,
+    Menu,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     Normal,
@@ -271,6 +279,9 @@ pub struct Model {
     pub depth: Vec<usize>,
     pub selected: Option<NodeId>,
     pub mode: Mode,
+    pub view: View,
+    /// Where `tab` in the menu goes back to.
+    view_before_menu: View,
     /// Where Esc/answering a modal returns to.
     prev_mode: Mode,
     pub prompt: Input,
@@ -313,6 +324,8 @@ impl Model {
             depth: vec![],
             selected: None,
             mode: Mode::Normal,
+            view: View::Canvas,
+            view_before_menu: View::Canvas,
             prev_mode: Mode::Normal,
             prompt: Input::default(),
             path_input: Input::default(),
@@ -736,12 +749,43 @@ impl Model {
             self.help = false; // any key closes help
             return vec![];
         }
+        if self.switch_view(key) {
+            return vec![];
+        }
+        if self.view == View::Menu {
+            // ponytail: the menu's own keys arrive with the menu view (agent M). Request keys
+            // never act in the menu (PLAN §2).
+            return vec![];
+        }
         match self.mode {
             Mode::Normal => self.key_normal(key),
             Mode::Insert => self.key_insert(key),
             Mode::Modal => self.key_modal(key),
             Mode::AddProject => self.key_add_project(key),
         }
+    }
+
+    /// `r` Reader, `c` Canvas, `tab` menu and back (PLAN §5). Never while typing; a request card
+    /// on screen (Modal) does not block them, none of them is a request key.
+    fn switch_view(&mut self, key: &str) -> bool {
+        if !matches!(self.mode, Mode::Normal | Mode::Modal) {
+            return false;
+        }
+        let to = match (key, self.view) {
+            ("tab", View::Menu) => self.view_before_menu,
+            ("tab", v) => {
+                self.view_before_menu = v;
+                View::Menu
+            }
+            ("r", _) => View::Reader,
+            ("c", _) => View::Canvas,
+            _ => return false,
+        };
+        self.pending_g = false;
+        self.view = to;
+        // While a card has the keys it must be the one on screen: show its thread.
+        self.show_front();
+        true
     }
 
     fn key_normal(&mut self, key: &str) -> Vec<Call> {
@@ -838,8 +882,10 @@ impl Model {
             return self.key_question(&req, key);
         }
         if key == "escape" {
-            // Esc leaves the composer: once the card is answered, stay on the canvas.
+            // Esc leaves the composer: once the card is answered, stay on the canvas. The card
+            // may belong to another thread than the one typed in: bring it on screen.
             self.prev_mode = Mode::Normal;
+            self.show_front();
             return vec![];
         }
         let decision = match key {
@@ -1094,6 +1140,15 @@ impl Model {
             self.select(Some(owner));
         }
         self.enter_modal();
+    }
+
+    /// In request mode, select the thread that owns the front request, so its card is the one
+    /// on screen when the keys answer it.
+    fn show_front(&mut self) {
+        let owner = self.front().map(|p| p.node_id);
+        if self.mode == Mode::Modal && owner.is_some_and(|o| self.index_of(o).is_some()) {
+            self.select(owner);
+        }
     }
 
     fn enter_modal(&mut self) {
@@ -2031,5 +2086,68 @@ mod tests {
         assert_eq!(list_offset((400.0, 420.0), 500.0, 300.0), 128.0);
         assert_eq!(list_offset((490.0, 500.0), 500.0, 300.0), 200.0); // clamped to end
         assert_eq!(list_offset((10.0, 20.0), 100.0, 300.0), 0.0); // fits
+    }
+
+    #[test]
+    fn r_c_tab_switch_the_view_and_keep_the_rest() {
+        let mut m = model();
+        m.apply(Event::ControlRequest(permission("r9", "Bash", json!({}))));
+        m.select(Some(3));
+        m.prompt.set("half typed");
+        let before = (m.selected, m.permissions.len(), m.prompt.clone(), m.camera);
+        press(&mut m, &["r"]);
+        assert_eq!(m.view, View::Reader);
+        press(&mut m, &["tab"]);
+        assert_eq!(m.view, View::Menu);
+        press(&mut m, &["tab"]);
+        assert_eq!(m.view, View::Reader, "tab goes back where it came from");
+        press(&mut m, &["c"]);
+        assert_eq!(m.view, View::Canvas);
+        // The modal brought its card on screen (node 2 owns it); nothing else moved.
+        assert_eq!(m.selected, Some(2));
+        assert_eq!(
+            (m.permissions.len(), m.prompt.clone(), m.camera),
+            (before.1, before.2, before.3)
+        );
+        assert_eq!(m.mode, Mode::Modal);
+    }
+
+    #[test]
+    fn view_keys_are_text_while_typing() {
+        let mut m = model();
+        press(&mut m, &["i"]);
+        assert_eq!(m.mode, Mode::Insert);
+        press(&mut m, &["r", "c", "tab"]);
+        assert_eq!(m.view, View::Canvas);
+        press(&mut m, &["escape", "ctrl-n", "ctrl-u", "r", "c"]);
+        assert_eq!(m.mode, Mode::AddProject);
+        assert_eq!(m.view, View::Canvas);
+        assert_eq!(m.path_input.text, "rc", "typed into the path field");
+    }
+
+    #[test]
+    fn request_keys_do_nothing_in_the_menu() {
+        let mut m = model();
+        m.apply(Event::ControlRequest(permission("r1", "Bash", json!({}))));
+        assert_eq!(m.mode, Mode::Modal);
+        assert!(press(&mut m, &["tab", "y", "a", "n", "d"]).is_empty());
+        assert_eq!(m.view, View::Menu);
+        assert_eq!(
+            press(&mut m, &["tab", "y"]).len(),
+            1,
+            "back on the canvas, y answers"
+        );
+    }
+
+    #[test]
+    fn esc_in_request_mode_brings_the_card_on_screen() {
+        let mut m = model();
+        m.select(Some(4));
+        press(&mut m, &["i"]);
+        // Arrives while typing on node 4: the selection stays under the cursor.
+        m.apply(Event::ControlRequest(permission("r1", "Bash", json!({}))));
+        assert_eq!(m.selected, Some(4));
+        press(&mut m, &["escape"]);
+        assert_eq!(m.selected, Some(2), "the card's thread is selected");
     }
 }

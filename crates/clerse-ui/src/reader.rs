@@ -1,7 +1,13 @@
 //! What the Reader view shows (reading-1, reading-2). Pure data, no gpui; coordinates are CSS px
 //! of the 1600x1000 screen, measured from the mockups. Reuses `scene` types where they fit.
 
-use crate::scene::{Composer, Crumb, DiffLine, Dot, Item, Rect, StackId};
+use std::collections::HashMap;
+
+use clerse_protocol::NodeId;
+
+use crate::derive::{UiState, attachment_win, derive};
+use crate::scene::{Body, Composer, Crumb, DiffLine, Dot, Item, Rect, StackId, WinId, WinKind};
+use crate::state::Model;
 
 /// Gap between stacked side items (measured: 16 px in both mockups).
 pub const SIDE_GAP: f32 = 16.0;
@@ -17,6 +23,8 @@ pub enum RailView {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SideKind {
     Pdf,
+    /// A file Claude read (live: the `Read` tool).
+    File,
     Files,
     /// "btw" side chat.
     Btw,
@@ -204,6 +212,12 @@ pub enum SideBody {
     Terminal {
         lines: Vec<Vec<TermSpan>>,
         footer: TermFooter,
+    },
+    /// Live command output or file text: what is known, no exit code or timing (PLAN §2).
+    Output {
+        lines: Vec<Vec<TermSpan>>,
+        /// "ok" / "failed" once the tool finished.
+        footer: Option<String>,
     },
     /// Only the labels that are visible.
     Diagram {
@@ -449,9 +463,462 @@ pub fn thumb(col: Rect, content_h: f32, scroll: f32) -> Option<Thumb> {
     })
 }
 
+// ------------------------------------------------------------------ live
+
+/// The Reader of the live model, plus what the view needs to map it back.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LiveReader {
+    pub scene: ReaderScene,
+    /// The thread shown (its head node, as on the canvas).
+    pub win: WinId,
+    /// Item showing `Model.selected`.
+    pub cursor: Option<usize>,
+    /// Item of the permission card that has the keys, when it is in this thread.
+    pub card: Option<usize>,
+    pub node_of_item: HashMap<(WinId, usize), NodeId>,
+    pub win_of_node: HashMap<NodeId, WinId>,
+}
+
+/// Rows of a side item body shown at most (the column scrolls; the canvas window has the rest).
+const SIDE_ROWS: usize = 14;
+
+/// The selected thread as a Reader (PLAN §2 "Reader view"): its chain in the centre, its tool
+/// calls beside it (Edit/Write/MultiEdit → diff and Bash → terminal on the right, Read → file on
+/// the left), each level with the reply that made it. Context items (PDF, notes, btw) have no
+/// backend and are never shown. None when no thread is selected (no project, parked thread).
+pub fn reader_scene(model: &Model, ui: &UiState, now_ms: i64, wide: bool) -> Option<LiveReader> {
+    // The canvas derive with every attachment open gives the thread's items, composer and card,
+    // and each tool's window body, from the same code the canvas uses.
+    // ponytail: opens every tool call of the project, not only this thread's; derive once per
+    // frame, so fine until projects hold thousands of tool calls.
+    let mut all = ui.clone();
+    for n in &model.nodes {
+        all.open_attachments
+            .extend((0..n.content.tools.len()).map(|t| (n.id, t)));
+    }
+    let d = derive(model, &all, now_ms);
+    let win = d.scene.selected?;
+    let w = d.scene.windows.iter().find(|w| w.id == win)?;
+    let Body::Thread { items, composer } = &w.body else {
+        return None;
+    };
+    let g = geometry(wide);
+    let col_w = g.thread_w - 80.0;
+    let item_x = g.thread_x + 21.0;
+    // Fallback tops until the view has measured the messages (it places by measured tops).
+    let fallback = |i: usize| Rect {
+        x: item_x,
+        y: (187.0 + 60.0 * i as f32).min(900.0),
+        w: col_w,
+        h: 50.0,
+    };
+    let first_reply = |node: NodeId| {
+        (0..items.len()).find(|&i| {
+            d.node_of_item.get(&(win, i)) == Some(&node)
+                && matches!(items[i], Item::Assistant { .. })
+        })
+    };
+
+    let (mut left, mut right) = (vec![], vec![]);
+    let mut icons: HashMap<usize, Vec<MarginIcon>> = HashMap::new();
+    let mut files = std::collections::BTreeSet::new();
+    for n in model
+        .nodes
+        .iter()
+        .filter(|n| d.win_of_node.get(&n.id) == Some(&win))
+    {
+        let Some(anchor) = first_reply(n.id) else {
+            continue;
+        };
+        for (t, tc) in n.content.tools.iter().enumerate() {
+            if matches!(tc.name.as_str(), "Edit" | "Write" | "MultiEdit") {
+                files.insert(tc.input.get("file_path").and_then(|v| v.as_str()));
+            }
+            let Some(aw) = d
+                .scene
+                .windows
+                .iter()
+                .find(|x| x.id == attachment_win(n.id, t))
+            else {
+                continue; // not an attachment kind (Grep, Glob, …): its tool line is enough
+            };
+            let (kind, col) = match aw.kind {
+                WinKind::Diff => (SideKind::Diff, g.right),
+                WinKind::Terminal => (SideKind::Terminal, g.right),
+                _ => (SideKind::File, g.left),
+            };
+            let (body, h) = side_body(&aw.body);
+            let (x, w) = item_x_w(col);
+            let item = SideItem {
+                kind,
+                title: if aw.title.is_empty() {
+                    tc.name.clone()
+                } else {
+                    aw.title.clone()
+                },
+                meta: aw.meta.clone(),
+                dot: Dot::None,
+                open: true,
+                rect: Rect {
+                    x,
+                    y: col.y + COLUMN_PAD,
+                    w,
+                    h: h.min(col.h - 2.0 * COLUMN_PAD),
+                },
+                anchor: Some(anchor),
+                stack: None,
+                front: true,
+                tab: None,
+                body,
+            };
+            let at = icons.entry(anchor).or_default();
+            at.push(MarginIcon {
+                kind,
+                open: true,
+                y: fallback(anchor).y + 14.0 + 29.0 * at.len() as f32,
+            });
+            if kind == SideKind::File {
+                left.push(item);
+            } else {
+                right.push(item);
+            }
+        }
+    }
+
+    let reader_items = items
+        .iter()
+        .enumerate()
+        .map(|(i, it)| ReaderItem {
+            item: match it {
+                Item::Assistant {
+                    spans, streaming, ..
+                } => Item::Assistant {
+                    spans: spans.clone(),
+                    attachments: vec![],
+                    streaming: *streaming,
+                },
+                other => other.clone(),
+            },
+            rect: fallback(i),
+            icons: icons.remove(&i).unwrap_or_default(),
+        })
+        .collect();
+    let column = |label: &str, rect: Rect, items: Vec<SideItem>, hint: bool| SideColumn {
+        label: label.into(),
+        count: items.len() as u32,
+        hint: hint.then(|| KeyHint {
+            key: "e".into(),
+            label: if wide { "narrow" } else { "widen" }.into(),
+        }),
+        rect,
+        scroll: 0.0,
+        content_h: rect.h,
+        thumb: Thumb {
+            x: rect.x + rect.w - 12.0,
+            y: rect.y + 16.5,
+            h: rect.h - 24.0,
+        },
+        groups: vec![SideGroup { label: None, items }],
+    };
+    let files = files.len();
+    let (x, tw) = (g.thread_x, g.thread_w);
+    let thread = ThreadPane {
+        title: w.title.clone(),
+        tab: Rect {
+            x,
+            y: 74.0,
+            w: 354.0,
+            h: 59.0,
+        },
+        rect: Rect {
+            x,
+            y: 132.0,
+            w: tw,
+            h: 832.0,
+        },
+        meta_y: 159.0,
+        meta: ThreadMeta {
+            branch: w.branch.clone().unwrap_or_default(),
+            // The tab meta: last activity ("4 min ago", "writing"); the daemon keeps no start.
+            started: w.meta.clone().unwrap_or_default(),
+            files_changed: match files {
+                0 => String::new(),
+                1 => "1 file changed".into(),
+                n => format!("{n} files changed"),
+            },
+            dot: w.dot,
+            status: match w.dot {
+                Dot::Waiting => "Waiting on you",
+                Dot::Running => "Writing",
+                _ => "",
+            }
+            .into(),
+        },
+        controls: vec![],
+        items: reader_items,
+        margin_x: x + tw - 35.0,
+        composer: composer.clone(),
+        composer_rect: Rect {
+            x: x + 15.0,
+            y: 864.0,
+            w: tw - 30.0,
+            h: 84.0,
+        },
+    };
+    let front = model.front_request();
+    let card = (0..items.len()).find(|&i| {
+        d.request_of_item.get(&(win, i)).map(String::as_str) == front && front.is_some()
+    });
+    let cursor = d.cursor.filter(|c| c.0 == win).map(|c| c.1);
+    Some(LiveReader {
+        scene: ReaderScene {
+            crumb: d.scene.crumb.clone(),
+            sample_data: false,
+            inbox: model.permissions.len() as u32,
+            view: RailView::Reader,
+            thread,
+            left: column("Files read", g.left, left, false),
+            right: column("From this conversation", g.right, right, true),
+        },
+        win,
+        cursor,
+        card,
+        node_of_item: d.node_of_item,
+        win_of_node: d.win_of_node,
+    })
+}
+
+/// A canvas attachment body as a side item body, and its height.
+/// ponytail: estimated from row counts (tab 44, diff header 34 + rows 22, terminal rows 20 +
+/// footer 33), not measured; a wrong guess only clips or pads the item.
+fn side_body(b: &Body) -> (SideBody, f32) {
+    match b {
+        Body::Diff { before, after } => {
+            let rows = |v: &[DiffLine]| {
+                v.iter()
+                    .take(SIDE_ROWS)
+                    .cloned()
+                    .map(DiffRow::Line)
+                    .collect::<Vec<_>>()
+            };
+            let (before, after) = (rows(before), rows(after));
+            let n = before.len().max(after.len()) as f32;
+            (
+                SideBody::Diff {
+                    nav: None,
+                    before,
+                    after,
+                },
+                44.0 + 34.0 + 22.0 * n + 14.0,
+            )
+        }
+        Body::Terminal { lines, footer } => {
+            let lines: Vec<Vec<TermSpan>> = lines
+                .iter()
+                .take(SIDE_ROWS)
+                .map(|l| {
+                    vec![TermSpan {
+                        style: if l.starts_with("$ ") {
+                            TermStyle::Bright
+                        } else {
+                            TermStyle::Normal
+                        },
+                        text: l.clone(),
+                    }]
+                })
+                .collect();
+            let h = 44.0 + 20.0 + 20.0 * lines.len() as f32 + 33.0 * f32::from(footer.is_some());
+            (
+                SideBody::Output {
+                    lines,
+                    footer: footer.clone(),
+                },
+                h,
+            )
+        }
+        _ => (
+            SideBody::Output {
+                lines: vec![],
+                footer: None,
+            },
+            44.0,
+        ),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use clerse_protocol::{
+        Call, Event, Node, NodeContent, NodeStatus, PermissionRequest, Project, Role, ToolCall,
+    };
+    use serde_json::json;
+
+    fn node(id: i64, parent: Option<i64>, role: Role, text: &str, tools: Vec<ToolCall>) -> Node {
+        Node {
+            id,
+            project_id: 1,
+            parent_id: parent,
+            role,
+            status: NodeStatus::Done,
+            content: NodeContent {
+                text: text.into(),
+                tools,
+                ..NodeContent::default()
+            },
+            claude_session_id: None,
+            x: 0.0,
+            y: 0.0,
+            created_at: 0,
+        }
+    }
+
+    fn tool(name: &str, input: serde_json::Value, result: Option<&str>) -> ToolCall {
+        ToolCall {
+            id: name.into(),
+            name: name.into(),
+            input,
+            result: result.map(Into::into),
+            is_error: false,
+        }
+    }
+
+    /// 1 "fix it" → 2 (Edit, Bash, Read, Grep) → 3 "more" → 4 "done", and a fork 5 under 2;
+    /// node 4 selected, with a Bash request pending on it.
+    fn live_model() -> Model {
+        let mut m = Model::new("/w");
+        m.on_connected();
+        let p = Project {
+            id: 1,
+            path: "/w".into(),
+            name: "w".into(),
+            created_at: 0,
+        };
+        m.on_response(&Call::ProjectList {}, Ok(json!([p])));
+        let tools = vec![
+            tool(
+                "Edit",
+                json!({"file_path": "/w/src/a.rs", "old_string": "x", "new_string": "y\nz"}),
+                Some("ok"),
+            ),
+            tool("Bash", json!({"command": "cargo test"}), Some("12 passed")),
+            tool(
+                "Read",
+                json!({"file_path": "/w/b.rs"}),
+                Some("fn main() {}"),
+            ),
+            tool("Grep", json!({"pattern": "todo"}), Some("none")),
+        ];
+        let nodes = vec![
+            node(1, None, Role::User, "fix it", vec![]),
+            node(2, Some(1), Role::Assistant, "on it", tools),
+            node(3, Some(2), Role::User, "more", vec![]),
+            node(4, Some(3), Role::Assistant, "done", vec![]),
+            node(5, Some(2), Role::User, "other way", vec![]),
+        ];
+        m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
+        m.select(Some(4));
+        m.apply(Event::ControlRequest(PermissionRequest {
+            request_id: "r1".into(),
+            project_id: 1,
+            node_id: 4,
+            tool_name: "Bash".into(),
+            input: json!({"command": "rm -rf target"}),
+            description: None,
+            decision_reason: None,
+            deadline_ms: 0,
+        }));
+        m
+    }
+
+    fn side_items(c: &SideColumn) -> Vec<(SideKind, &str, Option<usize>)> {
+        c.groups
+            .iter()
+            .flat_map(|g| &g.items)
+            .map(|i| (i.kind, i.title.as_str(), i.anchor))
+            .collect()
+    }
+
+    #[test]
+    fn live_reader_shows_the_selected_chain_and_its_tools() {
+        let m = live_model();
+        let r = reader_scene(&m, &UiState::default(), 0, false).expect("a thread");
+        assert_eq!(r.scene.validate(), Ok(()));
+        assert_eq!(r.win, 1, "the main thread (head 1)");
+        let kinds: Vec<&str> = r
+            .scene
+            .thread
+            .items
+            .iter()
+            .map(|i| match &i.item {
+                Item::User(_) => "user",
+                Item::Assistant { .. } => "reply",
+                Item::ToolLine { .. } => "tool",
+                Item::Permission(_) => "card",
+            })
+            .collect();
+        // The chain 1 → 2 → 3 → 4 with its tool lines and the card; the fork 5 is not in it.
+        assert_eq!(
+            kinds,
+            [
+                "user", "reply", "tool", "tool", "tool", "tool", "user", "reply", "card"
+            ]
+        );
+        assert_eq!(r.cursor, Some(7), "node 4's reply");
+        assert_eq!(
+            r.card,
+            Some(8),
+            "the front request's card is in this thread"
+        );
+        assert_eq!(r.scene.thread.meta.files_changed, "1 file changed");
+        // Side items from the tool calls, level with the reply that made them; Grep has none.
+        assert_eq!(
+            side_items(&r.scene.right),
+            [
+                (SideKind::Diff, "a.rs", Some(1)),
+                (SideKind::Terminal, "cargo test", Some(1))
+            ]
+        );
+        assert_eq!(
+            side_items(&r.scene.left),
+            [(SideKind::File, "b.rs", Some(1))]
+        );
+        assert_eq!(r.scene.thread.items[1].icons.len(), 3);
+        // No context items without a backend source, and no sample tag.
+        for c in [&r.scene.left, &r.scene.right] {
+            for (k, _, _) in side_items(c) {
+                assert!(!matches!(
+                    k,
+                    SideKind::Pdf
+                        | SideKind::Files
+                        | SideKind::Btw
+                        | SideKind::Note
+                        | SideKind::Diagram
+                ));
+            }
+        }
+        assert!(!r.scene.sample_data);
+        let SideBody::Output { lines, footer } = &r.scene.right.groups[0].items[1].body else {
+            panic!("terminal body");
+        };
+        assert_eq!(lines[0][0].text, "$ cargo test");
+        assert_eq!(footer.as_deref(), Some("ok"));
+        // The full composer of the selected thread, as on the canvas.
+        assert!(matches!(r.scene.thread.composer, Composer::Full { .. }));
+    }
+
+    #[test]
+    fn live_reader_follows_the_selection_into_a_fork() {
+        let mut m = live_model();
+        m.select(Some(5));
+        let r = reader_scene(&m, &UiState::default(), 0, false).unwrap();
+        assert_eq!(r.win, 5);
+        assert_eq!(r.scene.thread.items.len(), 1);
+        assert_eq!(r.card, None, "the card is in another thread");
+        assert!(side_items(&r.scene.right).is_empty() && side_items(&r.scene.left).is_empty());
+        // No project: nothing to read.
+        assert!(reader_scene(&Model::new("/w"), &UiState::default(), 0, false).is_none());
+    }
 
     #[test]
     fn level_when_there_is_room() {

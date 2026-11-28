@@ -25,12 +25,13 @@ use super::canvas::{Camera, LastOffsets, RouteCache, World, canvas, size_f};
 use super::chrome;
 use super::input::{Submitted, TextInput};
 use super::live::{self, Live, unix_ms};
+use super::reader::ReaderView;
 use super::window::{Anchor, Anchors, SelectWindow, ThreadWindow};
 use super::*;
 use crate::derive::{EMPTY_WIN, derive};
 use crate::scene::{Body, Composer, Item, Rect, Scene, WinId};
 use crate::select::{drawn_rects, message_order, select_window, window_views};
-use crate::state::{Mode, Model};
+use crate::state::{Mode, Model, View};
 
 /// Where the scene comes from.
 pub enum Source {
@@ -65,6 +66,8 @@ pub struct Workbench {
     /// The marker shows after the first j/k, so a resting fixture matches its mockup.
     cursor_shown: bool,
     drag: Option<Point<Pixels>>,
+    /// Live Reader view (created the first time `r` is pressed); shares `input`.
+    pub reader: Option<Entity<ReaderView>>,
     pub source: Source,
     _tasks: Vec<Task<()>>,
 }
@@ -159,6 +162,7 @@ impl Workbench {
             cursor: None,
             cursor_shown: false,
             drag: None,
+            reader: None,
             source,
             _tasks: vec![],
         }
@@ -250,8 +254,83 @@ impl Workbench {
         });
     }
 
-    /// Re-derive the scene from the model if anything changed (at most once per frame).
-    fn refresh(&mut self, cx: &mut Context<Self>) {
+    /// Live top-level view (fixtures are always the canvas).
+    pub fn view(&self) -> View {
+        self.live_ref().map_or(View::Canvas, |l| l.model.view)
+    }
+
+    /// Camera, wheel, drag and the canvas toggles act only while the canvas is shown, so its
+    /// pan, zoom and parked windows are as they were after a round trip through the Reader.
+    fn on_canvas(&self) -> bool {
+        self.view() == View::Canvas
+    }
+
+    /// Re-derive what the current view shows from the model if anything changed (at most once
+    /// per frame). Reader: returns whether there is a thread to show.
+    fn refresh(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.view() == View::Reader {
+            return self.refresh_reader(cx);
+        }
+        self.refresh_canvas(cx);
+        true
+    }
+
+    fn refresh_reader(&mut self, cx: &mut Context<Self>) -> bool {
+        let input = self.input.clone();
+        let Source::Live(l) = &mut self.source else {
+            return false;
+        };
+        if !l.dirty {
+            return self.reader.is_some();
+        }
+        l.dirty = false;
+        let t = std::time::Instant::now();
+        l.ui.fork_heads = l.model.fork_heads.clone();
+        let wide = self.reader.as_ref().is_some_and(|r| r.read(cx).wide);
+        let Some(lr) = crate::reader::reader_scene(&l.model, &l.ui, unix_ms(), wide) else {
+            // Nothing to read (no project, parked thread): the canvas shows instead.
+            l.dirty = true;
+            self.reader = None;
+            return false;
+        };
+        l.derives += 1;
+        l.derive_ms = Some(t.elapsed().as_secs_f64() * 1e3);
+        l.node_of_item = lr.node_of_item;
+        l.win_of_node = lr.win_of_node;
+        let offline = !l.model.connected;
+        let this = cx.entity().downgrade();
+        let reader = self
+            .reader
+            .get_or_insert_with(|| {
+                cx.new(|cx| {
+                    let mut r = ReaderView::live(lr.scene.clone(), input, cx);
+                    r.on_rail = Some(std::rc::Rc::new(move |a, w, cx| {
+                        this.update(cx, |t, cx| t.rail(a, w, cx)).ok();
+                    }));
+                    r
+                })
+            })
+            .clone();
+        reader.update(cx, |r, cx| {
+            r.set_live(lr.scene, lr.win, lr.cursor, lr.card, offline);
+            cx.notify();
+        });
+        // The composer follows the selected thread here too; drafts stay per thread.
+        self.move_draft(Some(lr.win), cx);
+        true
+    }
+
+    /// Rail Canvas / Reader: the same as `c` / `r` (same rules: never while typing).
+    fn rail(&mut self, a: ui::RailAction, window: &mut Window, cx: &mut Context<Self>) {
+        let key = match a {
+            ui::RailAction::Canvas => "c",
+            ui::RailAction::Reader => "r",
+            _ => return,
+        };
+        self.model_key(key, false, window, cx);
+    }
+
+    fn refresh_canvas(&mut self, cx: &mut Context<Self>) {
         let Source::Live(l) = &mut self.source else {
             return;
         };
@@ -495,6 +574,15 @@ impl Workbench {
 
     /// o: show / hide the attachment windows of the cursor's message.
     pub fn toggle_attachment(&mut self, cx: &mut Context<Self>) {
+        if self.view() == View::Reader {
+            if let Some(r) = &self.reader {
+                r.update(cx, |r, cx| r.toggle_side(cx));
+            }
+            return;
+        }
+        if !self.on_canvas() {
+            return;
+        }
         let Some((wid, i)) = self.cursor else { return };
         if let Source::Live(l) = &mut self.source {
             let Some(node) = l.node_of_item.get(&(wid, i)).copied() else {
@@ -544,6 +632,9 @@ impl Workbench {
 
     /// m / z / p: UI-only toggles (live: `UiState`; fixture: the scene's own flags).
     fn toggle(&mut self, what: Toggle, cx: &mut Context<Self>) {
+        if !self.on_canvas() {
+            return;
+        }
         let selected = self.scene.selected;
         match &mut self.source {
             Source::Live(l) => {
@@ -575,6 +666,9 @@ impl Workbench {
 
     /// Zoom keeping the screen point `at` fixed. Scroll offsets are px, so rescale them too.
     pub fn set_zoom(&mut self, zoom: f32, at: Point<f32>, cx: &mut Context<Self>) {
+        if !self.on_canvas() {
+            return;
+        }
         let ratio = self.camera.zoom_about(zoom, at);
         for e in self.windows.values() {
             let s = &e.read(cx).scroll;
@@ -595,6 +689,9 @@ impl Workbench {
     }
 
     fn pan_by(&mut self, dx: f32, dy: f32, cx: &mut Context<Self>) {
+        if !self.on_canvas() {
+            return;
+        }
         self.camera.pan.x += dx;
         self.camera.pan.y += dy;
         cx.notify();
@@ -624,9 +721,24 @@ impl Workbench {
         {
             return;
         }
-        if let Some(key) = live::key_name(&e.keystroke) {
-            self.model_key(&key, e.is_held, window, cx);
+        let Some(key) = live::key_name(&e.keystroke) else {
+            return;
+        };
+        // Reader `e`: widen / narrow the right column (view-only state).
+        if key == "e"
+            && self.view() == View::Reader
+            && self
+                .live_ref()
+                .is_some_and(|l| l.model.mode == Mode::Normal)
+            && let Some(r) = &self.reader
+        {
+            r.update(cx, |r, cx| {
+                r.wide = !r.wide;
+                cx.notify();
+            });
+            return self.after_model(window, cx);
         }
+        self.model_key(&key, e.is_held, window, cx);
     }
 
     fn on_wheel(&mut self, e: &ScrollWheelEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -639,7 +751,91 @@ impl Workbench {
         }
     }
 
+    /// The canvas inside the clay frame, with its chrome.
+    fn canvas_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        self.anchors.borrow_mut().clear();
+        let (w, h) = size_f(window.viewport_size());
+        let c = chrome::canvas_rect(w, h);
+        if self.on_canvas() {
+            self.follow(c);
+        }
+        let rects = drawn_rects(&self.scene, &self.hidden);
+        let world = canvas(
+            World {
+                scene: &self.scene,
+                windows: &self.windows,
+                anchors: &self.anchors,
+                last: &self.last,
+                routes: &self.routes,
+                rects: &rects,
+                screen: c,
+            },
+            self.camera,
+        );
+        let this = cx.entity().downgrade();
+        let on_bar = move |a: BarAction, window: &mut Window, cx: &mut App| {
+            this.update(cx, |t, cx| match a {
+                BarAction::ZoomIn => t.zoom_step(1.2, window, cx),
+                BarAction::ZoomOut => t.zoom_step(1. / 1.2, window, cx),
+                // ponytail: Section and Tidy have no behaviour yet (PLAN §2: Tidy re-runs the
+                // auto layout, which arrives with layout.rs).
+                BarAction::Section | BarAction::Tidy => {}
+            })
+            .ok();
+        };
+        let focus = self.scene.focus;
+        let offline = self.live_ref().is_some_and(|l| !l.model.connected);
+        let mut frame = ui::frame(
+            (c.x, c.y, c.w, c.h),
+            chrome::notches(c, self.scene.minimap, focus),
+        )
+        .own_grid()
+        .on_canvas(world)
+        .overlay({
+            let rail = ui::rail(false, (self.scene.inbox > 0).then_some(self.scene.inbox))
+                .disconnected(offline);
+            if self.live_ref().is_some() {
+                let this = cx.entity().downgrade();
+                rail.on_action(move |a, w, cx| {
+                    this.update(cx, |t, cx| t.rail(a, w, cx)).ok();
+                })
+            } else {
+                rail
+            }
+        })
+        .overlay(chrome::crumb(&self.scene, c))
+        .overlay(chrome::bottom_bar(
+            chrome::zoom_label(&self.scene, self.camera),
+            focus,
+            c,
+            on_bar,
+        ));
+        if self.scene.minimap {
+            for e in chrome::minimap(&self.scene, &rects, self.camera, c) {
+                frame = frame.overlay(e);
+            }
+        }
+        if self.scene.sample_data {
+            frame = frame.overlay(chrome::sample_tag());
+        }
+        frame.into_any_element()
+    }
+
     // ---------------------------------------------------------------- overlays
+
+    /// The menu (PLAN §5 `tab`), drawn over the canvas, which stays as it was.
+    /// Hook for agent M: replace the placeholder with the live `MenuView`, e.g.
+    /// `views::menu::MenuView::live(&model, window, cx)` kept in a field like `reader`.
+    fn menu(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> AnyElement {
+        centred(
+            ui::palette_panel(460.)
+                .pb(u(12.))
+                .child(ui::sheet_label("Menu"))
+                .child(ui::help_row("tab", "back"))
+                .child(ui::help_row("c r", "canvas / reader")),
+            140.,
+        )
+    }
 
     /// ctrl-n: one field over the dimmed canvas (misc-5's palette input).
     fn add_project_overlay(&self) -> AnyElement {
@@ -742,66 +938,17 @@ impl Render for Workbench {
             .live_ref()
             .and_then(|l| l.stats.as_ref())
             .map(|_| std::time::Instant::now());
-        self.refresh(cx);
-        self.anchors.borrow_mut().clear();
-        let (w, h) = size_f(window.viewport_size());
-        let c = chrome::canvas_rect(w, h);
-        self.follow(c);
-        let rects = drawn_rects(&self.scene, &self.hidden);
-        let world = canvas(
-            World {
-                scene: &self.scene,
-                windows: &self.windows,
-                anchors: &self.anchors,
-                last: &self.last,
-                routes: &self.routes,
-                rects: &rects,
-                screen: c,
-            },
-            self.camera,
-        );
-        let this = cx.entity().downgrade();
-        let on_bar = move |a: BarAction, window: &mut Window, cx: &mut App| {
-            this.update(cx, |t, cx| match a {
-                BarAction::ZoomIn => t.zoom_step(1.2, window, cx),
-                BarAction::ZoomOut => t.zoom_step(1. / 1.2, window, cx),
-                // ponytail: Section and Tidy have no behaviour yet (PLAN §2: Tidy re-runs the
-                // auto layout, which arrives with layout.rs).
-                BarAction::Section | BarAction::Tidy => {}
-            })
-            .ok();
-        };
-        let focus = self.scene.focus;
-        let offline = self.live_ref().is_some_and(|l| !l.model.connected);
-        let mut frame = ui::frame(
-            (c.x, c.y, c.w, c.h),
-            chrome::notches(c, self.scene.minimap, focus),
-        )
-        .own_grid()
-        .on_canvas(world)
-        .overlay(
-            ui::rail(false, (self.scene.inbox > 0).then_some(self.scene.inbox))
-                .disconnected(offline),
-        )
-        .overlay(chrome::crumb(&self.scene, c))
-        .overlay(chrome::bottom_bar(
-            chrome::zoom_label(&self.scene, self.camera),
-            focus,
-            c,
-            on_bar,
-        ));
-        if self.scene.minimap {
-            for e in chrome::minimap(&self.scene, &rects, self.camera, c) {
-                frame = frame.overlay(e);
-            }
-        }
-        if self.scene.sample_data {
-            frame = frame.overlay(chrome::sample_tag());
-        }
+        let reading = self.refresh(cx) && self.view() == View::Reader;
         let (adding, help) = match self.live_ref() {
             Some(l) => (l.model.mode == Mode::AddProject, l.model.help),
             None => (false, false),
         };
+        // The Reader replaces the canvas; keys still arrive here (one focus, one keymap).
+        let content = match self.reader.clone() {
+            Some(r) if reading => r.into_any_element(),
+            _ => self.canvas_frame(window, cx),
+        };
+        let menu = (self.view() == View::Menu).then(|| self.menu(window, cx));
 
         let root = div()
             .id("workbench")
@@ -841,7 +988,8 @@ impl Render for Workbench {
                     t.pan_by(d.x.into(), d.y.into(), cx);
                 }
             }))
-            .child(frame)
+            .child(content)
+            .children(menu)
             .children(adding.then(|| self.add_project_overlay()))
             .children(help.then(Self::help_overlay));
         if let (Some(t), Some(l)) = (started, self.live_mut()) {
@@ -1361,6 +1509,100 @@ mod tests {
                 shown.contains(full.trim_end()),
                 "the streamed text is complete"
             );
+        });
+    }
+
+    fn view_of(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> View {
+        wb.read_with(cx, |t, _| t.view())
+    }
+
+    #[gpui::test]
+    fn reader_round_trip_keeps_selection_draft_and_camera(cx: &mut TestAppContext) {
+        let (wb, cx) = open_live(cx);
+        let input = wb.read_with(cx, |t, _| t.input.clone());
+        let text = |cx: &mut VisualTestContext| input.read_with(cx, |i, _| i.content.to_string());
+        cx.simulate_keystrokes("enter");
+        cx.simulate_input("draft rc");
+        assert_eq!(view_of(&wb, cx), View::Canvas, "r and c were text");
+        cx.simulate_keystrokes("escape h");
+        let before = wb.read_with(cx, |t, _| (t.camera, t.live_ref().unwrap().model.selected));
+        cx.simulate_keystrokes("r");
+        assert_eq!(view_of(&wb, cx), View::Reader);
+        assert!(wb.read_with(cx, |t, _| t.reader.is_some()));
+        // Canvas keys do not move the hidden canvas; the draft is in the Reader's composer.
+        cx.simulate_keystrokes("h l -");
+        assert_eq!(text(cx), "draft rc");
+        let shown = wb.read_with(cx, |t, cx| {
+            let r = t.reader.as_ref().unwrap().read(cx);
+            (r.scene.thread.items.len(), r.cursor)
+        });
+        // Node 1's prompt is empty in this model, so only the reply shows; the cursor is on it.
+        assert_eq!(shown, (1, Some(0)));
+        cx.simulate_keystrokes("c");
+        assert_eq!(view_of(&wb, cx), View::Canvas);
+        let after = wb.read_with(cx, |t, _| (t.camera, t.live_ref().unwrap().model.selected));
+        assert_eq!(before, after);
+        assert_eq!(text(cx), "draft rc");
+        // tab: the menu, and back.
+        cx.simulate_keystrokes("tab");
+        assert_eq!(view_of(&wb, cx), View::Menu);
+        cx.simulate_keystrokes("tab");
+        assert_eq!(view_of(&wb, cx), View::Canvas);
+    }
+
+    #[gpui::test]
+    fn the_reader_sends_and_answers_like_the_canvas(cx: &mut TestAppContext) {
+        let (wb, cx) = open_live(cx);
+        sent(&wb, cx);
+        cx.simulate_keystrokes("r enter");
+        cx.simulate_input("hello");
+        cx.simulate_keystrokes("enter");
+        assert_eq!(
+            sent(&wb, cx),
+            vec![Call::TurnSend {
+                node_id: 2,
+                prompt: "hello".into()
+            }]
+        );
+        incoming(&wb, cx, request("r1", 1));
+        std::thread::sleep(std::time::Duration::from_millis(
+            crate::state::MODAL_GRACE_MS + 50,
+        ));
+        let card = wb.read_with(cx, |t, cx| {
+            let r = t.reader.as_ref().unwrap().read(cx);
+            r.scene
+                .thread
+                .items
+                .iter()
+                .any(|i| matches!(i.item, Item::Permission(_)))
+        });
+        assert!(card, "the card is in the Reader's thread");
+        cx.simulate_keystrokes("y");
+        assert_eq!(
+            responses(&sent(&wb, cx)),
+            vec![("r1".to_string(), Decision::Allow)]
+        );
+    }
+
+    #[gpui::test]
+    fn fifty_deltas_cost_one_reader_derive(cx: &mut TestAppContext) {
+        let (wb, cx) = open_live(cx);
+        cx.simulate_keystrokes("r");
+        let before = wb.read_with(cx, |t, _| t.live_ref().unwrap().derives);
+        wb.update_in(cx, |t, w, cx| {
+            for i in 0..50 {
+                let msg = Incoming::Msg(ServerMsg::Event(Event::AssistantDelta {
+                    node_id: 2,
+                    text: format!("w{i} "),
+                }));
+                t.with_live(w, cx, |l| l.on_incoming(msg));
+            }
+        });
+        cx.run_until_parked();
+        wb.read_with(cx, |t, cx| {
+            assert_eq!(t.live_ref().unwrap().derives, before + 1);
+            let r = t.reader.as_ref().unwrap().read(cx);
+            assert!(format!("{:?}", r.scene.thread.items[0]).contains("w49"));
         });
     }
 }
