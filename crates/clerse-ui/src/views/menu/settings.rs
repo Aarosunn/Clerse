@@ -36,6 +36,7 @@ fn search(placeholder: &str) -> Div {
         .items_center()
         .gap(u(10.5))
         .rounded(u(10.))
+        .cursor_text()
         .bg(color(SELECTION_BAR))
         .border_1()
         .border_color(color(SHEET_SEARCH_BORDER))

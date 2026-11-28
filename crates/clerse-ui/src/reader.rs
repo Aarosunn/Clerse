@@ -697,9 +697,9 @@ pub fn reader_scene(model: &Model, ui: &UiState, now_ms: i64, wide: bool) -> Opt
         .map(|(i, it)| ReaderItem {
             item: match it {
                 Item::Assistant {
-                    spans, streaming, ..
+                    blocks, streaming, ..
                 } => Item::Assistant {
-                    spans: spans.clone(),
+                    blocks: blocks.clone(),
                     attachments: vec![],
                     streaming: *streaming,
                 },

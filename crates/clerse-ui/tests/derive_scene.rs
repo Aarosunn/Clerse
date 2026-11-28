@@ -3,7 +3,7 @@
 use clerse_protocol::{
     Call, Event, Node, NodeContent, NodeId, NodeStatus, PermissionRequest, Project, Role, ToolCall,
 };
-use clerse_ui::derive::{Derived, UiState, attachment_win, derive, relative_time, spans};
+use clerse_ui::derive::{Derived, UiState, attachment_win, derive, relative_time};
 use clerse_ui::scene::*;
 use clerse_ui::state::Model;
 use serde_json::{Value, json};
@@ -486,8 +486,8 @@ fn error_node_shows_failed_line() {
     nodes[3].content.error = Some("cancelled".into());
     let d = run(&model(nodes), &UiState::default());
     assert!(
-        matches!(items(&d, 1).last(), Some(Item::Assistant { spans, .. })
-        if spans[0].text == "failed: cancelled")
+        matches!(items(&d, 1).last(), Some(Item::Assistant { blocks, .. })
+        if blocks == &[Block::Paragraph(vec![Span::plain("failed: cancelled")])])
     );
 }
 
@@ -503,21 +503,62 @@ fn relative_time_words() {
 }
 
 #[test]
-fn inline_code_spans() {
-    let s = spans("use `a` and `b`.");
-    let got: Vec<_> = s.iter().map(|s| (s.text.as_str(), s.code)).collect();
+fn messages_are_parsed_as_markdown() {
+    let mut nodes = chain();
+    nodes[0].content.text = "Do **this** with `x`".into();
+    nodes[1].content.text = "Plan:\n\n- one\n- **two**\n\n```rust\nfn a() {}\n```".into();
+    // The last reply is still arriving: its open `**` is closed, no raw marker is left.
+    nodes[3].content.text = "so far **bol".into();
+    nodes[3].status = NodeStatus::Streaming;
+    let d = run(&model(nodes), &UiState::default());
+    let its = items(&d, 1);
+    let Item::User(u) = &its[0] else { panic!() };
     assert_eq!(
-        got,
-        [
-            ("use ", false),
-            ("a", true),
-            (" and ", false),
-            ("b", true),
-            (".", false)
-        ]
+        u,
+        &[Block::Paragraph(vec![
+            Span::plain("Do "),
+            Span::plain("this").bold(),
+            Span::plain(" with "),
+            Span::plain("x").code(),
+        ])]
     );
-    assert_eq!(spans("odd ` tick").len(), 1);
-    assert!(spans("").is_empty());
+    let Item::Assistant {
+        blocks, streaming, ..
+    } = &its[1]
+    else {
+        panic!()
+    };
+    assert!(!streaming);
+    assert!(matches!(&blocks[0], Block::Paragraph(_)));
+    let Block::List { items, .. } = &blocks[1] else {
+        panic!("{blocks:?}")
+    };
+    assert_eq!(items.len(), 2);
+    assert_eq!(
+        items[1].blocks,
+        [Block::Paragraph(vec![Span::plain("two").bold()])]
+    );
+    assert_eq!(
+        blocks[2],
+        Block::CodeBlock {
+            lang: Some("rust".into()),
+            text: "fn a() {}\n".into()
+        }
+    );
+    let Item::Assistant {
+        blocks, streaming, ..
+    } = &its[3]
+    else {
+        panic!()
+    };
+    assert!(streaming);
+    assert_eq!(
+        blocks,
+        &[Block::Paragraph(vec![
+            Span::plain("so far "),
+            Span::plain("bol").bold()
+        ])]
+    );
 }
 
 #[test]

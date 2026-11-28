@@ -81,6 +81,7 @@ pub fn side(m: &MovePanel) -> AnyElement {
         .items_center()
         .gap(u(3.))
         .rounded(u(10.))
+        .cursor_text()
         .bg(color(SELECTION_BAR))
         .border_1()
         .border_color(color(CONTROL_BORDER))

@@ -25,7 +25,7 @@ use super::fit;
 use super::input::{Submitted, TextInput};
 use super::window::dot_state;
 use crate::reader::{self, *};
-use crate::scene::{Composer, DiffKind, Dot, Item, Rect, Span};
+use crate::scene::{Composer, DiffKind, Dot, Item, Rect};
 use crate::select::{OptionRole, option_role};
 
 actions!(
@@ -274,16 +274,6 @@ fn kind_icon(k: SideKind) -> Icon {
     }
 }
 
-fn prose(size: f32, spans: &[Span]) -> ui::Prose {
-    spans.iter().fold(ui::prose(size), |p, s| {
-        if s.code {
-            p.code(s.text.clone())
-        } else {
-            p.text(s.text.clone())
-        }
-    })
-}
-
 /// Records the screen top of message `i` into `tops`; asks for another frame when it moved.
 fn probe(tops: &Rc<RefCell<Vec<Option<f32>>>>, i: usize) -> impl IntoElement {
     let tops = tops.clone();
@@ -309,7 +299,7 @@ fn probe(tops: &Rc<RefCell<Vec<Option<f32>>>>, i: usize) -> impl IntoElement {
 impl ReaderView {
     fn message(&self, i: usize, it: &ReaderItem, col_w: f32) -> AnyElement {
         let content: AnyElement = match &it.item {
-            Item::User(spans) => div()
+            Item::User(blocks) => div()
                 .w_full()
                 .px(u(14.5))
                 .py(u(11.))
@@ -317,16 +307,26 @@ impl ReaderView {
                 .bg(color(WINDOW_RAISED))
                 // Cancels `Prose`'s 3 px right inset: reading-2 fits "them in" on one line.
                 .child(
-                    div()
-                        .mr(u(-3.))
-                        .child(prose(TYPE_READER_BUBBLE, spans).color(TEXT).line(1.5)),
+                    div().mr(u(-3.)).child(
+                        ui::markdown(blocks, TYPE_READER_BUBBLE)
+                            .color(TEXT)
+                            .line(1.5)
+                            .id(("md", i)),
+                    ),
                 )
                 .into_any_element(),
-            Item::Assistant { spans, .. } => {
+            Item::Assistant {
+                blocks, streaming, ..
+            } => {
                 // The mockup's text runs 10 px past the bubbles' right edge before it wraps.
                 div()
                     .mr(u(-10.))
-                    .child(prose(TYPE_READER_BODY, spans).line(1.65))
+                    .child(
+                        ui::markdown(blocks, TYPE_READER_BODY)
+                            .line(1.65)
+                            .caret(*streaming)
+                            .id(("md", i)),
+                    )
                     .into_any_element()
             }
             Item::ToolLine { verb, target, stat } => {

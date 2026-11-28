@@ -16,6 +16,7 @@ use gpui::{
 
 use super::canvas::{ZoomScope, scale_of};
 use super::input::TextInput;
+use crate::markdown::text_len;
 use crate::scene::{Body, Composer, DiffKind, Dot, Item, Span, Win, WinId, WinKind};
 use crate::select::{OptionRole, WinView, option_role};
 
@@ -206,20 +207,8 @@ fn attach_kind(k: WinKind) -> AttachKind {
     }
 }
 
-fn plain(spans: &[Span]) -> String {
-    spans.iter().map(|s| s.text.as_str()).collect()
-}
-
 fn prose(size: f32, spans: &[Span], streaming: bool) -> ui::Prose {
-    let mut p = ui::prose(size);
-    for s in spans {
-        p = if s.code {
-            p.code(s.text.clone())
-        } else {
-            p.text(s.text.clone())
-        };
-    }
-    p.caret(streaming)
+    ui::prose(size).inlines(spans).caret(streaming)
 }
 
 fn diff_lines(v: &[crate::scene::DiffLine]) -> Vec<ui::DiffLine> {
@@ -240,8 +229,8 @@ fn bar_rows(items: &[Item], chars_per_line: usize) -> Vec<(usize, bool)> {
     items
         .iter()
         .map(|it| match it {
-            Item::User(s) => (plain(s).len() / chars_per_line + 1, true),
-            Item::Assistant { spans, .. } => (plain(spans).len() / chars_per_line + 1, false),
+            Item::User(b) => (text_len(b) / chars_per_line + 1, true),
+            Item::Assistant { blocks, .. } => (text_len(blocks) / chars_per_line + 1, false),
             Item::ToolLine { .. } => (1, false),
             Item::Permission(_) => (4, true),
         })
@@ -282,16 +271,20 @@ impl ThreadWindow {
         let size = if big { TYPE_BODY } else { TYPE_SMALL_WINDOW };
         let mut attachments: &[crate::scene::Attachment] = &[];
         let content: AnyElement = match it {
-            Item::User(spans) => {
-                ui::bubble_with(prose(size, spans, false).color(TEXT), size).into_any_element()
+            Item::User(blocks) => {
+                ui::bubble_with(ui::markdown(blocks, size).color(TEXT).id(("md", i)), size)
+                    .into_any_element()
             }
             Item::Assistant {
-                spans,
+                blocks,
                 attachments: a,
                 streaming,
             } => {
                 attachments = a;
-                prose(size, spans, *streaming).into_any_element()
+                ui::markdown(blocks, size)
+                    .caret(*streaming)
+                    .id(("md", i))
+                    .into_any_element()
             }
             Item::ToolLine { verb, target, stat } => {
                 ui::tool_line(verb, target, stat.as_deref().unwrap_or("")).into_any_element()

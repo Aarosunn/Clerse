@@ -26,9 +26,9 @@ fn items(rects: [Rect; 7], icons: [Vec<MarginIcon>; 7]) -> Vec<ReaderItem> {
         .map(|((it, rect), icons)| ReaderItem {
             item: match it {
                 Item::Assistant {
-                    spans, streaming, ..
+                    blocks, streaming, ..
                 } => Item::Assistant {
-                    spans,
+                    blocks,
                     attachments: vec![],
                     streaming,
                 },

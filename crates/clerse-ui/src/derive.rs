@@ -11,6 +11,7 @@ use clerse_protocol::{Node, NodeId, NodeStatus, PermissionRequest, Role, ToolCal
 use serde_json::Value;
 
 use crate::layout::{self, Counts};
+use crate::markdown;
 use crate::scene::*;
 use crate::state::{Mode, Model, is_question, questions};
 
@@ -317,20 +318,14 @@ fn branch_height(w: &Win) -> f32 {
     let Body::Thread { items, composer } = &w.body else {
         return 220.;
     };
-    let lines = |spans: &[Span]| -> f32 {
-        let text: String = spans.iter().map(|s| s.text.as_str()).collect();
-        text.lines()
-            .map(|l| l.chars().count().div_ceil(CHARS_PER_LINE).max(1))
-            .sum::<usize>()
-            .max(1) as f32
-    };
+    let lines = |blocks: &[Block]| markdown::estimate_lines(blocks, CHARS_PER_LINE);
     let body: f32 = items
         .iter()
         .map(|it| {
             ITEM_GAP
                 + match it {
                     Item::User(s) => lines(s) * LINE + 22.,
-                    Item::Assistant { spans, .. } => lines(spans) * LINE,
+                    Item::Assistant { blocks, .. } => lines(blocks) * LINE,
                     Item::ToolLine { .. } => 22.,
                     Item::Permission(_) => 170.,
                 }
@@ -435,14 +430,15 @@ fn thread_win(
         match n.role {
             Role::User => {
                 if !n.content.text.is_empty() {
-                    push(&mut items, Item::User(spans(&n.content.text)));
+                    push(&mut items, Item::User(parsed(n.id, &n.content.text, false)));
                 }
             }
             Role::Assistant => {
+                let streaming = n.status == NodeStatus::Streaming;
                 push(
                     &mut items,
                     Item::Assistant {
-                        spans: spans(&n.content.text),
+                        blocks: parsed(n.id, &n.content.text, streaming),
                         attachments: n
                             .content
                             .tools
@@ -454,7 +450,7 @@ fn thread_win(
                                 active: false,
                             })
                             .collect(),
-                        streaming: n.status == NodeStatus::Streaming,
+                        streaming,
                     },
                 );
                 for t in &n.content.tools {
@@ -474,7 +470,7 @@ fn thread_win(
             push(
                 &mut items,
                 Item::Assistant {
-                    spans: vec![plain(&format!("failed: {why}"))],
+                    blocks: markdown::paragraph(vec![Span::plain(format!("failed: {why}"))]),
                     attachments: vec![],
                     streaming: false,
                 },
@@ -747,28 +743,29 @@ pub(crate) fn file_name(path: &str) -> String {
         .map_or_else(|| path.to_string(), |f| f.to_string_lossy().into_owned())
 }
 
-fn plain(text: &str) -> Span {
-    Span {
-        text: text.into(),
-        code: false,
-    }
+/// A node's last parse: its text and the blocks.
+type Parse = (String, Vec<markdown::Block>);
+
+thread_local! {
+    static PARSED: std::cell::RefCell<HashMap<(NodeId, bool), Parse>> = Default::default();
 }
 
-/// Inline code on backticks. Total: text with unbalanced backticks is one plain span.
-pub fn spans(text: &str) -> Vec<Span> {
-    let parts: Vec<&str> = text.split('`').collect();
-    if parts.len().is_multiple_of(2) {
-        return vec![plain(text)];
-    }
-    parts
-        .iter()
-        .enumerate()
-        .filter(|(_, p)| !p.is_empty())
-        .map(|(i, p)| Span {
-            text: p.to_string(),
-            code: i % 2 == 1,
-        })
-        .collect()
+/// `markdown::parse`, remembered per node while its text is unchanged: a streaming reply
+/// re-parses only its own node on each delta, not every finished message of every thread.
+/// Measured (debug build): a 770-byte reply parses in ~0.2 ms, so 40 messages cost ~8 ms a derive
+/// without this. ponytail: a thread-local map cleared past 4096 entries, not an LRU.
+fn parsed(id: NodeId, text: &str, streaming: bool) -> Vec<markdown::Block> {
+    PARSED.with(|c| {
+        let mut c = c.borrow_mut();
+        if c.len() > 4096 {
+            c.clear();
+        }
+        let e = c.entry((id, streaming)).or_default();
+        if e.0 != text || e.1.is_empty() && !text.is_empty() {
+            *e = (text.to_string(), markdown::parse(text, streaming));
+        }
+        e.1.clone()
+    })
 }
 
 pub(crate) fn title_of(prompt: &str) -> String {

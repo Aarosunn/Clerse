@@ -122,17 +122,11 @@ fn s(x: &str) -> String {
 }
 
 fn t(x: &str) -> Span {
-    Span {
-        text: s(x),
-        code: false,
-    }
+    Span::plain(x)
 }
 
 fn c(x: &str) -> Span {
-    Span {
-        text: s(x),
-        code: true,
-    }
+    Span::plain(x).code()
 }
 
 fn btn(key: &str, label: &str, style: BtnStyle) -> Btn {

@@ -28,6 +28,114 @@ pub fn parse(text: &str, streaming: bool) -> Vec<Block> {
 /// One table row: its cells, each a run of inlines.
 type Row = Vec<Vec<Inline>>;
 
+/// Inline-only text of `blocks`, in order: paragraphs, headings, list items and quotes flattened
+/// to runs joined by single spaces; code blocks, rules and tables contribute nothing.
+fn flatten(blocks: &[Block], out: &mut Vec<Inline>) {
+    fn push(out: &mut Vec<Inline>, runs: &[Inline]) {
+        if runs.is_empty() {
+            return;
+        }
+        if !out.is_empty() {
+            out.push(Inline::plain(" "));
+        }
+        out.extend(runs.iter().cloned());
+    }
+    for b in blocks {
+        match b {
+            Block::Paragraph(v) | Block::Heading { inlines: v, .. } => push(out, v),
+            Block::List { items, .. } => items.iter().for_each(|i| flatten(&i.blocks, out)),
+            Block::Quote(inner) => flatten(inner, out),
+            Block::CodeBlock { .. } | Block::Rule | Block::Table { .. } => {}
+        }
+    }
+}
+
+/// A short inline-only excerpt of a reply (menu previews, inbox "Claude said"): the text flattened
+/// by [`flatten`], newlines become spaces, cut to `max` characters with an ellipsis. The text is
+/// parsed as if still arriving, since it may itself be cut.
+pub fn excerpt(text: &str, max: usize) -> Vec<Inline> {
+    let mut runs = vec![];
+    flatten(&parse(text, true), &mut runs);
+    for r in &mut runs {
+        // Newlines and runs of spaces become one space (leading and trailing ones stay).
+        let mut out = String::new();
+        for c in r.text.chars() {
+            let c = if c.is_whitespace() { ' ' } else { c };
+            if c != ' ' || !out.ends_with(' ') {
+                out.push(c);
+            }
+        }
+        r.text = out;
+    }
+    let mut left = max;
+    let mut out: Vec<Inline> = vec![];
+    for mut r in runs {
+        let n = r.text.chars().count();
+        if n > left {
+            let cut: String = r.text.chars().take(left.saturating_sub(1)).collect();
+            r.text = format!("{}…", cut.trim_end());
+            out.push(r);
+            return out;
+        }
+        left -= n;
+        out.push(r);
+    }
+    out
+}
+
+/// One plain paragraph from runs (fixtures and error lines): no runs, no blocks.
+pub fn paragraph(runs: Vec<Inline>) -> Vec<Block> {
+    if runs.is_empty() {
+        vec![]
+    } else {
+        vec![Block::Paragraph(runs)]
+    }
+}
+
+/// Characters of visible text in `blocks` (the canvas's low-zoom bars size by it).
+pub fn text_len(blocks: &[Block]) -> usize {
+    let mut runs = vec![];
+    flatten(blocks, &mut runs);
+    runs.iter().map(|r| r.text.len()).sum()
+}
+
+/// Text lines `blocks` take when drawn `cpl` characters wide (a character-count estimate, not a
+/// measurement): wrapped paragraphs, taller headings, narrower list and quote columns, code
+/// lines that do not wrap, plus the gap between blocks. A lone paragraph is exactly its wrapped
+/// line count.
+pub fn estimate_lines(blocks: &[Block], cpl: usize) -> f32 {
+    const GAP: f32 = 0.4; // block gap in lines (0.6 em of a 1.62 line)
+    fn wrap(text: &str, cpl: usize) -> usize {
+        text.lines()
+            .map(|l| l.chars().count().div_ceil(cpl.max(1)).max(1))
+            .sum::<usize>()
+            .max(1)
+    }
+    fn plain(v: &[Inline]) -> String {
+        v.iter().map(|i| i.text.as_str()).collect()
+    }
+    let est = |b: &Block| -> f32 {
+        match b {
+            Block::Paragraph(v) => wrap(&plain(v), cpl) as f32,
+            // Bigger type: fewer characters per line, taller lines.
+            Block::Heading { inlines, .. } => wrap(&plain(inlines), cpl * 3 / 4) as f32 * 1.3 + GAP,
+            Block::List { items, .. } => items
+                .iter()
+                .map(|i| estimate_lines(&i.blocks, cpl.saturating_sub(4)) + 0.2)
+                .sum(),
+            // Label line and padding, then one line per source line (long ones scroll).
+            Block::CodeBlock { text, .. } => {
+                text.trim_end_matches('\n').lines().count().max(1) as f32 * 0.95 + 1.2
+            }
+            Block::Quote(inner) => estimate_lines(inner, cpl.saturating_sub(3)),
+            Block::Rule => GAP,
+            Block::Table { rows, .. } => (rows.len() + 1) as f32 * 1.7,
+        }
+    };
+    let total: f32 = blocks.iter().map(est).sum();
+    (total + GAP * blocks.len().saturating_sub(1) as f32).max(1.)
+}
+
 #[derive(Default)]
 struct Builder {
     /// Open block containers, innermost last: the root, quotes, list items.
@@ -422,6 +530,41 @@ mod tests {
         let mut s = String::new();
         go(bs, &mut s);
         s
+    }
+
+    #[test]
+    fn excerpt_is_inline_only_and_cut() {
+        let e = excerpt(
+            "# Title\n\nSome **bold** and `code`.\n\n- one\n- two\n\n```\nskip\n```",
+            100,
+        );
+        let text: String = e.iter().map(|i| i.text.as_str()).collect();
+        assert_eq!(text, "Title Some bold and code. one two");
+        assert!(e.iter().any(|i| i.bold && i.text == "bold"));
+        assert!(e.iter().any(|i| i.code && i.text == "code"));
+        let cut = excerpt("a **very long bold run of words here**", 12);
+        let text: String = cut.iter().map(|i| i.text.as_str()).collect();
+        assert!(text.ends_with('…') && text.chars().count() <= 12, "{text}");
+        assert!(excerpt("", 10).is_empty());
+    }
+
+    #[test]
+    fn estimate_lines_counts_structure() {
+        let plain = parse(&"word ".repeat(30), false); // 149 chars at 70 per line
+        assert_eq!(estimate_lines(&plain, 70), 3.);
+        let rich = parse(
+            "# Head\n\ntext\n\n- a\n- b\n- c\n\n```\n1\n2\n3\n```",
+            false,
+        );
+        let one_line_each = 1. + 1. + 3. + 3.; // heading, paragraph, 3 items, 3 code lines
+        assert!(
+            estimate_lines(&rich, 70) > one_line_each,
+            "blocks add gaps and padding"
+        );
+        // A long code line does not wrap; a long paragraph does.
+        let code = parse(&format!("```\n{}\n```", "x".repeat(500)), false);
+        assert!(estimate_lines(&code, 70) < 4.);
+        assert_eq!(text_len(&parse("**ab** cd\n\n- e", false)), "ab cd e".len());
     }
 
     #[test]

@@ -387,6 +387,7 @@ pub fn search_field(placeholder: &str, key: Option<&str>, width: f32) -> Div {
         .items_center()
         .gap(u(12.))
         .rounded(u(10.))
+        .cursor_text()
         .bg(color(PILL))
         .border_1()
         .border_color(color(CONTROL_BORDER))

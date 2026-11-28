@@ -1267,10 +1267,9 @@ mod tests {
             &mut scene.windows.iter_mut().find(|w| w.id == 1).unwrap().body
         {
             for _ in 0..30 {
-                items.push(Item::User(vec![Span {
-                    text: "more text to scroll".into(),
-                    code: false,
-                }]));
+                items.push(Item::User(crate::markdown::paragraph(vec![Span::plain(
+                    "more text to scroll",
+                )])));
             }
         }
         let (wb, cx) = open(scene, cx);

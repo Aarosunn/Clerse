@@ -426,6 +426,7 @@ fn diff_column(head: &str, rows: Vec<DiffRow>, reader: bool) -> Div {
     div()
         .flex_1()
         .min_w_0()
+        .overflow_hidden()
         .flex()
         .flex_col()
         .pt(u(8.))

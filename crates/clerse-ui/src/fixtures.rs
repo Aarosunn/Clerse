@@ -1,5 +1,6 @@
 //! Canned scenes with the mockups' sample data, for `clerse --fixture <name>`.
 
+use crate::markdown::{self, paragraph};
 use crate::scene::*;
 
 pub fn names() -> &'static [&'static str] {
@@ -9,11 +10,15 @@ pub fn names() -> &'static [&'static str] {
 /// Every valid `--fixture` name: scenes plus the theme gallery pages.
 pub fn all_names() -> Vec<&'static str> {
     let mut v = names().to_vec();
+    v.extend(DEV);
     v.extend(READER);
     v.extend(MENU);
     v.extend(GALLERY);
     v
 }
+
+/// Dev-only canvas fixtures (not mockups): `canvas-md` shows Markdown through the real parser.
+pub const DEV: [&str; 1] = ["canvas-md"];
 
 /// Reader-view fixtures: loaded by `reader_fixtures::load`, not [`load`] (they are not a [`Scene`]).
 pub const READER: [&str; 2] = ["reading-1", "reading-2"];
@@ -37,10 +42,37 @@ pub fn load(name: &str) -> Option<Scene> {
         "canvas-3" => canvas_3(),
         "canvas-4" => canvas_4(),
         "canvas-5" => canvas_5(),
+        "canvas-md" => canvas_md(),
         _ => return None,
     };
     name_branches(&mut scene.windows);
     Some(scene)
+}
+
+const MD_ASK: &str = "Make the timeout **configurable** and keep `permission.respond` working.";
+
+const MD_REPLY: &str = "## Plan\n\nEach request gets a **deadline**; if it passes, the *daemon* writes `deny` back. See [the notes](https://example.com), and ~~drop~~ the old poller.\n\n- the `respond` call\n  - takes an optional `reason`\n- expiry after **60 s**\n\n1. read the config\n2. start the countdown\n\n- [x] daemon\n- [ ] reader\n\n```rust\nfn decide(r: &Request, now: u64) -> Decision {\n    if now > r.deadline { return Decision::Deny; } // long lines scroll inside the block\n    Decision::Wait\n}\n```\n\n> A request nobody answers is a denied request.\n\n---\n\n| Setting | Default |\n|---|---|\n| `timeout` | 60 s |\n| on expiry | deny |";
+
+/// `canvas-1` with its main thread replaced by messages that use every Markdown construct,
+/// parsed like live ones. (Streaming is in `gallery-md`; a streaming last item would make the window follow the tail.)
+fn canvas_md() -> Scene {
+    let mut scene = canvas_1();
+    scene.links.clear();
+    let main = scene.selected;
+    for w in scene.windows.iter_mut().filter(|w| Some(w.id) == main) {
+        w.scroll_end = false; // show the user bubble at the top
+        if let Body::Thread { items, .. } = &mut w.body {
+            *items = vec![
+                Item::User(markdown::parse(MD_ASK, false)),
+                Item::Assistant {
+                    blocks: markdown::parse(MD_REPLY, false),
+                    attachments: vec![],
+                    streaming: false,
+                },
+            ];
+        }
+    }
+    scene
 }
 
 /// Each thread's branch name, from what its composer shows in the mockups: the full composer's
@@ -64,26 +96,20 @@ pub(crate) fn r(x: f32, y: f32, w: f32, h: f32) -> Rect {
 }
 
 fn s(text: &str) -> Span {
-    Span {
-        text: text.into(),
-        code: false,
-    }
+    Span::plain(text)
 }
 
 fn c(text: &str) -> Span {
-    Span {
-        text: text.into(),
-        code: true,
-    }
+    Span::plain(text).code()
 }
 
 fn user(t: &str) -> Item {
-    Item::User(vec![s(t)])
+    Item::User(paragraph(vec![s(t)]))
 }
 
 fn asst(spans: Vec<Span>, attachments: Vec<Attachment>) -> Item {
     Item::Assistant {
-        spans,
+        blocks: paragraph(spans),
         attachments,
         streaming: false,
     }
@@ -267,13 +293,13 @@ fn canvas_1() -> Scene {
                     stat: Some("+22 −4".into()),
                 },
                 Item::Assistant {
-                    spans: vec![
+                    blocks: paragraph(vec![
                         s("Adding a "),
                         c("per_tool"),
                         s(
                             " map to PermissionSettings. A tool that isn't listed falls back to the default",
                         ),
-                    ],
+                    ]),
                     attachments: vec![],
                     streaming: true,
                 },
@@ -541,7 +567,7 @@ fn tool(verb: &str, target: &str, stat: Option<&str>) -> Item {
 
 fn streaming(spans: Vec<Span>) -> Item {
     Item::Assistant {
-        spans,
+        blocks: paragraph(spans),
         attachments: vec![],
         streaming: true,
     }
@@ -1265,6 +1291,27 @@ mod tests {
         ] {
             assert!(all_names().contains(&n), "{n}");
         }
+    }
+
+    #[test]
+    fn canvas_md_is_valid_and_parsed() {
+        let s = load("canvas-md").unwrap();
+        assert_eq!(s.validate(), Ok(()));
+        assert!(all_names().contains(&"canvas-md"));
+        let Body::Thread { items, .. } = &s
+            .windows
+            .iter()
+            .find(|w| Some(w.id) == s.selected)
+            .unwrap()
+            .body
+        else {
+            panic!()
+        };
+        let Item::Assistant { blocks, .. } = &items[1] else {
+            panic!()
+        };
+        // heading, paragraph, 2 lists + tasks, code, quote, rule, table: every construct is a block
+        assert!(blocks.len() >= 9, "{blocks:?}");
     }
 
     #[test]

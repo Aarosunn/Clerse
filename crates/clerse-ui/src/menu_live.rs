@@ -20,8 +20,9 @@ use clerse_protocol::{
 use serde_json::{Value, json};
 
 use crate::derive::{
-    attach_kind, edit_strings, file_name, relative_time, spans, str_of, target, threads, title_of,
+    attach_kind, edit_strings, file_name, relative_time, str_of, target, threads, title_of,
 };
+use crate::markdown;
 use crate::menu::*;
 use crate::reader::{TermSpan, TermStyle};
 use crate::scene::{Dot, Span, WinKind};
@@ -471,17 +472,11 @@ fn s(x: &str) -> String {
 }
 
 fn t(x: &str) -> Span {
-    Span {
-        text: s(x),
-        code: false,
-    }
+    Span::plain(x)
 }
 
 fn c(x: &str) -> Span {
-    Span {
-        text: s(x),
-        code: true,
-    }
+    Span::plain(x).code()
 }
 
 fn btn(key: &str, label: &str, style: BtnStyle) -> Btn {
@@ -970,7 +965,10 @@ fn pickups(cx: &Ctx) -> Vec<Pickup> {
         .map(|(w, th)| {
             let body = match th.request {
                 Some(r) => vec![t("Waiting for approval: "), c(&ask(r).command)],
-                None => th.reply().map(|r| spans(&excerpt(r))).unwrap_or_default(),
+                None => th
+                    .reply()
+                    .map(|r| markdown::excerpt(r, EXCERPT))
+                    .unwrap_or_default(),
             };
             Pickup {
                 workspace: w.p.name.clone(),
@@ -1188,7 +1186,10 @@ fn thread_preview(cx: &Ctx, w: &Ws, i: usize) -> ThreadPreview {
             .iter()
             .find(|n| n.role == Role::User)
             .map_or_else(String::new, |n| n.content.text.trim().to_string()),
-        claude: th.reply().map(|r| spans(&excerpt(r))).unwrap_or_default(),
+        claude: th
+            .reply()
+            .map(|r| markdown::excerpt(r, EXCERPT))
+            .unwrap_or_default(),
         // Request keys never act in the menu (SPEC §7.7): the card says where to answer.
         permission: th.request.map(|r| {
             let a = ask(r);
@@ -1399,7 +1400,7 @@ fn request_pane(cx: &Ctx, r: &PermissionRequest) -> RequestPane {
     let left = secs_left(r, now);
     let said = th
         .and_then(|th| th.nodes.iter().find(|n| n.id == r.node_id))
-        .map(|n| spans(&excerpt(&n.content.text)))
+        .map(|n| markdown::excerpt(&n.content.text, EXCERPT))
         .unwrap_or_default();
     let changes: Vec<FileRow> = th.map_or(vec![], |th| {
         th.tools()

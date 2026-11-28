@@ -328,6 +328,7 @@ impl Render for TextInput {
             .on_action(cx.listener(Self::end))
             .on_action(cx.listener(Self::submit))
             .w_full()
+            .cursor_text()
             .child(TextLine(cx.entity()))
     }
 }

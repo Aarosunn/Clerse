@@ -171,10 +171,10 @@ pub enum DiffKind {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Item {
     /// A message from the user.
-    User(Vec<Span>),
+    User(Vec<Block>),
     /// A reply from Claude, with margin icons for its attachments.
     Assistant {
-        spans: Vec<Span>,
+        blocks: Vec<Block>,
         attachments: Vec<Attachment>,
         /// Text cursor shown at the end (still writing).
         streaming: bool,
@@ -189,12 +189,9 @@ pub enum Item {
     Permission(PermissionCard),
 }
 
-/// A run of text, optionally inline code.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Span {
-    pub text: String,
-    pub code: bool,
-}
+pub use crate::markdown::Block;
+/// A styled run of text (code, bold, italic, strike, link): what excerpts and board cards hold.
+pub use crate::markdown::Inline as Span;
 
 /// Small margin icon beside a message.
 #[derive(Debug, Clone, PartialEq)]
