@@ -34,16 +34,8 @@ pub struct Live {
     pub derive_ms: Option<f64>,
     /// `CLERSE_FRAME_STATS` recording, if enabled.
     pub stats: Option<FrameStats>,
-    /// What the camera last brought into view: (selected node, its window, the window's rect,
-    /// pending requests). The camera moves again only when this changes.
-    pub followed: Option<(
-        Option<NodeId>,
-        crate::scene::WinId,
-        crate::scene::Rect,
-        usize,
-    )>,
-    /// The fresh project whose "New thread" window was centred.
-    pub centred: Option<clerse_protocol::ProjectId>,
+    /// What the camera last followed (see `camera::Follow`).
+    pub follow: super::camera::Follow,
     /// Tests: calls sent while there is no connection land here instead of failing.
     #[cfg(test)]
     pub outbox: Vec<Call>,
@@ -67,8 +59,7 @@ impl Live {
             win_of_node: Default::default(),
             derives: 0,
             derive_ms: None,
-            followed: None,
-            centred: None,
+            follow: Default::default(),
             stats: FrameStats::from_env(),
             #[cfg(test)]
             outbox: vec![],

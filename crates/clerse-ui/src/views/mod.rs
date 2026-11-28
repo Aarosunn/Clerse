@@ -2,6 +2,7 @@
 //! and selection changes (PLAN §1 layer 3). Protocol knowledge stays in the model; `live` only
 //! moves its calls over the socket.
 
+pub mod camera;
 pub mod canvas;
 pub mod chrome;
 pub mod input;

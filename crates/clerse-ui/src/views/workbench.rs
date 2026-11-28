@@ -20,6 +20,7 @@ use gpui::{
     Window, div, point, prelude::*, px,
 };
 
+use super::camera::Target;
 use super::canvas::{Camera, LastOffsets, RouteCache, World, canvas, size_f};
 use super::chrome;
 use super::input::{Submitted, TextInput};
@@ -278,10 +279,7 @@ impl Workbench {
         }
     }
 
-    /// Live: keep the selected window in view. When the selection, its window's rect or the
-    /// pending requests change (j/k, a fork, a turn starting, a request arriving, the window
-    /// growing), pan just enough to show the whole window; otherwise leave the camera alone.
-    /// A fresh project's "New thread" window is centred horizontally once.
+    /// Live: keep the selected window in view and centre a fresh project (`camera::Follow`).
     fn follow(&mut self, c: Rect) {
         let Source::Live(l) = &mut self.source else {
             return;
@@ -298,18 +296,24 @@ impl Workbench {
         else {
             return;
         };
-        if sel == EMPTY_WIN && l.centred != l.model.project {
-            l.centred = l.model.project;
-            self.camera.pan.x = c.x + c.w / 2. - (r.x + r.w / 2.) * self.camera.zoom;
+        let t = Target {
+            project: l.model.project,
+            node: l.model.selected,
+            win: sel,
+            fresh: sel == EMPTY_WIN,
+            rect: r,
+            requests: l.model.permissions.len(),
+        };
+        let cam = &mut self.camera;
+        let (minimap, focus) = (self.scene.minimap, self.scene.focus);
+        if let Some((pan, zoom)) =
+            l.follow
+                .step(t, (cam.pan.x, cam.pan.y), cam.zoom, c, minimap, focus)
+        {
+            // Zoom 1 only on a fresh project, before any window was measured at another zoom.
+            cam.zoom = zoom;
+            cam.pan = point(pan.0, pan.1);
         }
-        let key = (l.model.selected, sel, r, l.model.permissions.len());
-        if l.followed == Some(key) {
-            return;
-        }
-        l.followed = Some(key);
-        let (dx, dy) = chrome::reveal(r, self.camera, c, self.scene.minimap, self.scene.focus);
-        self.camera.pan.x += dx;
-        self.camera.pan.y += dy;
     }
 
     // ---------------------------------------------------------------- scene → entities
@@ -1009,6 +1013,7 @@ mod tests {
 
     use crate::client::Incoming;
     use crate::state::Model;
+    use crate::views::camera::reveal;
     use clerse_protocol::{
         Call, Decision, Event, Node, NodeContent, NodeStatus, PermissionRequest, Project, Role,
         ServerMsg,
@@ -1277,8 +1282,16 @@ mod tests {
                 crate::scene::Dot::Running,
                 "the streaming window is selected"
             );
+            let pan = (t.camera.pan.x, t.camera.pan.y);
             assert_eq!(
-                chrome::reveal(win.rect, t.camera, c, t.scene.minimap, t.scene.focus),
+                reveal(
+                    win.rect,
+                    pan,
+                    t.camera.zoom,
+                    c,
+                    t.scene.minimap,
+                    t.scene.focus
+                ),
                 (0., 0.),
                 "fully in view: {:?} at {:?}",
                 win.rect,

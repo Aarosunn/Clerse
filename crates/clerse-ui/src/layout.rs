@@ -71,7 +71,8 @@ const SIDE_COL: Col = Col {
 const GUTTER: f32 = SIDE_COL.x + SIDE_COL.inset - (MAIN_COL.x + MAIN_COL.inset + MAIN_COL.win_w);
 
 /// How far the side columns move right so `lanes` lines fit the gutter left of them without
-/// squeezing (route.rs: [`LANE_OFFSET`] each side plus the lane span). 0 up to 3 lanes.
+/// squeezing (route.rs: [`LANE_OFFSET`] each side plus the lane span). 0 up to 5 lanes (5 apart
+/// from 4 lanes on: 23 + 20 + 23 = 66 fits canvas-1's 67).
 fn gutter_shift(lanes: usize) -> f32 {
     let span = lanes.saturating_sub(1) as f32 * lane_gap(lanes);
     (2. * LANE_OFFSET + span - GUTTER).max(0.)
@@ -141,6 +142,9 @@ pub fn workbench(c: Counts, branch_heights: &[f32]) -> Layout {
     let mut out = Layout::default();
     // Every branch and change window has one incoming line, and they all cross the gutter left
     // of the side column (main-thread lines, and nested forks leaving the branch column).
+    // ponytail: an upper bound. route.rs counts the lines actually sharing that gutter (a
+    // change opened from the branch column, or lines entering a further Changes column through
+    // a gap, may not), so the gutter can come out a few lanes wider than needed.
     let side_x = SIDE_COL.x + gutter_shift(c.branches + c.changes);
     // More windows than fit just extend a column downward: the canvas pans.
     if c.parked > 0 {
@@ -227,8 +231,10 @@ mod tests {
                 &[300., 250.],
             )
         };
-        // Up to 3 lanes fit canvas-1's gutter.
+        // Up to 5 lanes fit canvas-1's gutter; the 6th moves the column.
         assert_eq!(base(3).branches[0].x, 960.);
+        assert_eq!(base(5).branches[0].x, 960.);
+        assert!(base(6).branches[0].x > 960.);
         // 9 lanes, 5 apart: 23 + 40 + 23 between the windows.
         let l = base(9);
         let main = l.main.unwrap();

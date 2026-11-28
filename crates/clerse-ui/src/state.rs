@@ -612,12 +612,13 @@ impl Model {
             Event::NodeCreated { node } | Event::NodeUpdated { node } => {
                 if Some(node.project_id) == self.project {
                     let id = node.id;
-                    // A turn starting (its streaming reply appears): follow it, unless the user
-                    // is typing (the composer must not jump under their cursor).
+                    // A turn starting (its streaming reply appears): follow it, but only in
+                    // Normal mode: not under the user's cursor while typing, nor away from a
+                    // request card they are answering.
                     let starts = node.role == Role::Assistant
                         && node.status == NodeStatus::Streaming
                         && self.index_of(id).is_none()
-                        && !matches!(self.mode, Mode::Insert | Mode::AddProject);
+                        && self.mode == Mode::Normal;
                     self.upsert(node);
                     // Or nothing selected (an empty project filled from elsewhere): land on it.
                     if starts || self.selected.is_none() {
@@ -1570,6 +1571,11 @@ mod tests {
         // Typing: the selection stays.
         m.mode = Mode::Insert;
         m.apply(Event::NodeCreated { node: streaming(6) });
+        assert_eq!(m.selected, Some(5));
+        // A request card is up (opened while typing): the selection stays on it.
+        m.mode = Mode::Modal;
+        m.prev_mode = Mode::Insert;
+        m.apply(Event::NodeCreated { node: streaming(8) });
         assert_eq!(m.selected, Some(5));
         // A finished node does not move it either.
         m.mode = Mode::Normal;
