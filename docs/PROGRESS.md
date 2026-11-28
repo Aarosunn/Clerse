@@ -217,3 +217,21 @@ Plan: `docs/PLAN.md`. Ratings: 5 = ship as the spec, 4 = one or two real flaws, 
   backdrop scrims ~half the mockup's strength (misc-5, misc-7), wrong folder/trash glyphs, shell text one tier bright.
   Lead decision: misc-5 keeps the real canvas-1 fixture as its backdrop (the mockup's is a simplified canvas-1).
 - Theme icons added for the P5 fix pass: folder-closed, trash, info, app-window (Lucide, stroke 2.5).
+- **Live canvas fixes reviewed:** Fable code review 3/5 (stream stole selection during a request card; auto-pan undid
+  manual pans while a window grew; new-thread centring kept the old zoom). Fixed in 12b482a with tests; camera maths
+  moved to pure `views/camera.rs`. Still open: the minimap popout can cover a window's reply box at the bottom right.
+- **P5 menu + overlays, fixtures: gate passed (final review round 2).**
+
+  | Screen | Target | Round 1 | Final | Notes |
+  |---|---|---|---|---|
+  | menu-1 home | design/menu/menu-1-home.png | 3 | **4** | to 5: cursor-row secondary text tier, card time/outline tones, 2–3 px drift in table rule and side card |
+  | menu-2 columns | design/menu/menu-2-columns.png | 3 | **3 → fixed** | the one must-fix (header shrank to content after the full-bleed change) fixed by the lead after review and checked by screenshot, not re-reviewed |
+  | menu-3 files | design/menu/menu-3-files.png | 3 | **4** | fixture indents corrected after review; to 5: note wrap, chip icon tone, row 3 pitch |
+  | menu-4 organize | design/menu/menu-4-organize.png | 3 | **4** | to 5: header/group-band rhythm, missing divider under marked rows |
+  | misc-5 palette | design/misc/misc-5-command-palette.png | 3 | **4** | to 5: query text/caret size, icon sizes, scope chip offset |
+  | misc-6 inbox | design/misc/misc-6-permission-inbox.png | 3 | **4** | keycaps now y / a / n / N from the data; to 5: 1–3 px nudges |
+  | misc-7 settings | design/misc/misc-7-settings-sheet.png | 3 | **4** | scrim raised to ~68% after review; to 5: 2–3 px list drift, outer border under the accent card |
+
+  Shots: `scratchpad/p5r2/`. Shared leftovers: the ↵ keycap glyph is taller than the mockup's; Geist renders ~2% narrow.
+- Started: live wiring — R (view switch `tab` / `r` / `c`, Reader from live data), M (pure menu builders from
+  `project.list` / `node.list` / requests, menu key reducer), then M integrates into R's seam.
