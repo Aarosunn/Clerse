@@ -147,7 +147,7 @@ impl Live {
     }
 }
 
-/// The launch splash: the mark plays once per app launch over the canvas, waits for the first
+/// The launch splash: the mark plays once per app launch over the whole window, waits for the first
 /// connection, then fades out. A reconnect never brings it back (it is dropped
 /// once `Gone`). The view only draws the phase.
 pub struct Splash {
@@ -161,7 +161,7 @@ pub struct Splash {
 pub enum SplashPhase {
     /// The launch animation is playing.
     Launch,
-    /// Played, but the daemon has not answered yet: the mark rests.
+    /// Played, but the daemon has not answered yet: the mark hovers, its eye turning.
     Waiting,
     /// Played and connected: fading out.
     Leaving,

@@ -1442,8 +1442,9 @@ impl Focusable for Workbench {
 }
 
 impl Workbench {
-    /// The launch splash: the brick mark centred on the canvas, "Connecting to the daemon" under
-    /// it until the first connection. No listeners, so it never takes input from the canvas.
+    /// The launch screen: the brick mark centred on the canvas colour over the whole window,
+    /// "Connecting to the daemon" under it until the first connection. It fades out onto Home.
+    /// While it shows, clicks stop on it.
     fn splash_overlay(&mut self, window: &mut Window) -> Option<AnyElement> {
         let connected = self.live_ref().is_some_and(|l| l.model.connected);
         let phase = self
@@ -1454,27 +1455,27 @@ impl Workbench {
             self.splash = None;
             return None;
         }
-        // The phase moves with the clock, and the launch is drawn frame by frame: keep frames
-        // coming until only a connection can change it (Waiting). With motion off the launch
-        // takes no time, so no frame is ever requested for it.
-        if phase != SplashPhase::Waiting {
+        // The mark moves in every phase: the launch, then it hovers with the eye turning while
+        // the daemon is not up, and keeps moving as it fades. With motion off it rests and no
+        // frame is requested (the launch and the fade take no time then).
+        let moving = !motion::disabled();
+        if moving {
             window.request_animation_frame();
         }
         let pose = self
             .splash
             .as_ref()
-            .filter(|_| phase == SplashPhase::Launch)
+            .filter(|_| moving)
             .map(|s| mark::launch_pose(s.seconds(std::time::Instant::now())));
         let m = mark(u(96.)).pose(pose);
-        let (w, h) = size_f(window.viewport_size());
-        let c = fit::canvas_rect(w, h);
         let el =
             div()
                 .absolute()
-                .left(u(c.x))
-                .top(u(c.y))
-                .w(u(c.w))
-                .h(u(c.h))
+                .top_0()
+                .left_0()
+                .size_full()
+                .bg(color(CANVAS))
+                .occlude()
                 .flex()
                 .flex_col()
                 .items_center()
