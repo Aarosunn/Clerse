@@ -102,6 +102,14 @@ icons! {
     Flow => "flow",
     // Filter funnel (Lucide funnel), for the menu's "All threads" chip.
     Funnel => "funnel",
+    // Closed folder with the tab bar (Lucide folder-closed): menu collections and breadcrumbs.
+    FolderClosed => "folder-closed",
+    // Plain trash can without the inner bars (Lucide trash).
+    Trash => "trash",
+    // Info circle (Lucide info): settings "About".
+    Info => "info",
+    // Wide rounded window with a header line (Lucide app-window, ticks removed): "Appearance".
+    AppWindow => "app-window",
 }
 
 impl AssetSource for Assets {

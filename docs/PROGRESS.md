@@ -206,3 +206,14 @@ Plan: `docs/PLAN.md`. Ratings: 5 = ship as the spec, 4 = one or two real flaws, 
   and `scratchpad/p5r1/`); one P5 fix pass (shell/table owner first), final reviews, then live wiring for Reader and
   menu, then the final report. The scratchpad may not survive a reboot: punch lists for menu-1/2/4 and misc-6 would
   need re-reviewing if it is cleared.
+
+## P4 / P5 (resumed after the limit, 2026-11-27 night)
+- **P4 Reader, fixtures: gate passed.** Round-2 final reviews: reading-1 **4/5**, reading-2 **4/5** (accent 1 region
+  each, matching the mockups; side items within 1 px of the mockup's y). Blocks a 5: reading-1 — right-column bottom
+  fade hides the last diff row, Files tab glyph should be list-tree, btw reply spacing ~6 px tight, chat/pdf glyphs
+  oversized; reading-2 — no drop shadow under side cards, back folder tabs lack their 1 px bottom edge, 4–11 px
+  vertical drift in both side columns.
+- **P5 round 1 complete:** all seven screens 3/5 (menu-3, misc-5 and misc-7 came in after the limit). Shared causes:
+  backdrop scrims ~half the mockup's strength (misc-5, misc-7), wrong folder/trash glyphs, shell text one tier bright.
+  Lead decision: misc-5 keeps the real canvas-1 fixture as its backdrop (the mockup's is a simplified canvas-1).
+- Theme icons added for the P5 fix pass: folder-closed, trash, info, app-window (Lucide, stroke 2.5).
