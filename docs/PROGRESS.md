@@ -125,9 +125,8 @@ behaviour you will notice:
 ### Open issues (priority order)
 1. Owner review: B1 and ADRs 0001–0004 (`docs/HUMAN.md`).
 2. Branches share one working copy (SPEC §4.3, by design until worktrees).
-3. `scripts/e2e-fake.sh` is intermittent: about 1 run in 6 the first prompt never reaches the composer (insert
-   mode is on, the text is missing). Cause unconfirmed: dropped wtype keys or a focus race on the first insert.
-   Re-runs pass. Worth a real-window check before trusting it as a gate.
+3. ~~`scripts/e2e-fake.sh` intermittent~~ fixed in a18a530 (the input registered its text handler only when
+   painted focused; cached canvas windows replayed an unfocused paint). 8/8 runs pass since.
 4. The minimap popout can cover a window's reply box at the bottom right.
 5. canvas-5 at 3/5; menu-2's fix not re-reviewed.
 6. Live Reader: side-item heights are estimated; context items (PDF, notes, side chats) are not shown.
@@ -182,3 +181,31 @@ calls, general animations. The 5/5 polish round was dropped by the owner (fix li
   upright (Geist has no italic face); links are not clickable; a half-typed link shows raw while streaming;
   streaming parse cost not measured; the model picker popover covers the card's Deny button while open; the
   waiting animation is undecided (six candidates shown to the owner).
+
+# Autonomous run 2 (2026-11-28 evening, on `main`, owner away)
+
+Owner's ask: launch screen → organization view → open projects; port the settled window-preview features to
+the canvas; wait on contested ones. "Organization view" read as the menu's Home (workspace table).
+
+- **Flow (d6c1b87).** The live app starts on Home behind the splash; the first `project.list` opens the first
+  project underneath and loads every other project for the table; Enter / click opens a project's canvas. With
+  no projects it falls back to the canvas (ctrl-n). A reconnect on the menu re-subscribes and reloads.
+- **Launch animation (34d8e21).** The approved preview motion in `mark::launch_pose` (5.6 s): grow from the
+  tail with buds in reveal order, lively pause, rotate away, appear again, settle; hover with tilt, eye drifting
+  opposite, quarter turns once settled. The splash now covers the window and fades onto Home.
+- **Composer (5095aa6).** Brick send button with a chunky arrow on the selected window (compact ones stay
+  grey), lighter fill while typing instead of a focus border, more padding.
+- **User bubbles (33a3b6d)** on the right, as wide as their text (canvas and Reader).
+- **Folding (5bfe349).** Folded tabs end in a plus; nothing folds while a window is expanded.
+- **Bumps (e05a2e3).** Messages arriving in an open window rise in (sent) or fade in (reply).
+- **Empty thread (07df3c3).** Grey mark + "What are we working on?".
+- **Fix (a18a530):** the e2e flake's root cause (see open issue 3).
+- **Verified:** tests, clippy, fmt on every commit; `scripts/e2e-fake.sh` 8/8 after the fix; headless shots of
+  the flow, launch frames, composer, bubbles, parked cards, empty thread (outside the repo).
+- **Skipped as contested (owner to decide):** dragging windows freely (the canvas is auto-laid-out; free
+  positions are a design change), fonts (Claude-like serif/sans not yet tried by the owner), removing
+  Continue / Branch, context vs usage meter, the working animation's eye style and the pane glow (handoff
+  avoid list), think-length keywords (preview only), per-word fade of streamed text.
+- **Judgement calls to check:** compact send buttons stay grey; the empty-thread mark is grey (board rule); the
+  minimise button still shows in focus stage (it does nothing there); the launch plays its full 5.6 s on every
+  start before Home shows.
