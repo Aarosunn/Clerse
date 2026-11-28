@@ -9,9 +9,13 @@ pub fn names() -> &'static [&'static str] {
 /// Every valid `--fixture` name: scenes plus the theme gallery pages.
 pub fn all_names() -> Vec<&'static str> {
     let mut v = names().to_vec();
+    v.extend(READER);
     v.extend(GALLERY);
     v
 }
+
+/// Reader-view fixtures: loaded by `reader_fixtures::load`, not [`load`] (they are not a [`Scene`]).
+pub const READER: [&str; 2] = ["reading-1", "reading-2"];
 
 const GALLERY: [&str; 2] = ["gallery", "gallery-menu"];
 
@@ -49,7 +53,7 @@ fn name_branches(windows: &mut [Win]) {
     }
 }
 
-fn r(x: f32, y: f32, w: f32, h: f32) -> Rect {
+pub(crate) fn r(x: f32, y: f32, w: f32, h: f32) -> Rect {
     Rect { x, y, w, h }
 }
 
@@ -408,7 +412,7 @@ fn canvas_1() -> Scene {
     }
 }
 
-fn perm_card() -> Item {
+pub(crate) fn perm_card() -> Item {
     let opt = |key: &str, label: &str, primary| PermOption {
         key: key.into(),
         label: label.into(),
@@ -427,7 +431,7 @@ fn perm_card() -> Item {
     })
 }
 
-fn main_composer() -> Composer {
+pub(crate) fn main_composer() -> Composer {
     Composer::Full {
         branch: "main".into(),
         placeholder: "Reply, or press / for commands".into(),
@@ -441,7 +445,7 @@ fn main_composer() -> Composer {
 
 /// The main thread of canvases 2–5. `turn2` = margin icons on the second reply;
 /// `tail` = the rest of the thread (settings reply and the permission card).
-fn main_items(turn2: Vec<Attachment>, tail: bool) -> Vec<Item> {
+pub(crate) fn main_items(turn2: Vec<Attachment>, tail: bool) -> Vec<Item> {
     let mut v = vec![
         user("Show permission requests on the canvas instead of denying them in headless mode."),
         asst(
@@ -605,7 +609,7 @@ fn crumb(text: &str, mono: bool, current: bool) -> Crumb {
     }
 }
 
-fn crumbs(mid: &str, last: &str) -> Vec<Crumb> {
+pub(crate) fn crumbs(mid: &str, last: &str) -> Vec<Crumb> {
     vec![
         crumb("clerse", false, false),
         crumb(mid, false, true),
@@ -1246,7 +1250,13 @@ mod tests {
         assert_eq!(gallery_page("gallery"), Some(0));
         assert_eq!(gallery_page("gallery-menu"), Some(1));
         assert_eq!(gallery_page("canvas-1"), None);
-        for n in ["canvas-1", "gallery", "gallery-menu"] {
+        for n in [
+            "canvas-1",
+            "reading-1",
+            "reading-2",
+            "gallery",
+            "gallery-menu",
+        ] {
             assert!(all_names().contains(&n), "{n}");
         }
     }

@@ -5,6 +5,8 @@ pub mod client;
 pub mod derive;
 pub mod fixtures;
 pub mod layout;
+pub mod reader;
+pub mod reader_fixtures;
 pub mod route;
 pub mod scene;
 pub mod select;
