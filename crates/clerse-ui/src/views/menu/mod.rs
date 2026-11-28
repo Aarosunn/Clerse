@@ -39,6 +39,37 @@ impl MenuView {
             .map(|s| cx.new(|cx| Workbench::new(s, window, cx)));
         Self { scene, canvas }
     }
+
+    /// A menu drawing live data: the scene comes from `menu_live::scene(&live, &state)` and is
+    /// replaced with [`MenuView::set_scene`] whenever either changes. Keys go to
+    /// `menu_live::key` in the caller, which performs the returned `Action`; this view only draws.
+    pub fn live(scene: MenuScene) -> Self {
+        Self {
+            scene,
+            canvas: None,
+        }
+    }
+
+    pub fn set_scene(&mut self, scene: MenuScene, cx: &mut Context<Self>) {
+        if self.scene != scene {
+            self.scene = scene;
+            cx.notify();
+        }
+    }
+}
+
+/// An overlay at its mockup origin (design px), sized by its module.
+fn overlay_at(o: &Overlay) -> AnyElement {
+    let (x, y, el) = match o {
+        Overlay::Palette(p) => (360., 132., palette::overlay(p)),
+        Overlay::Settings(s) => (240., 84., settings::overlay(s)),
+    };
+    div()
+        .absolute()
+        .left(u(x))
+        .top(u(y))
+        .child(el)
+        .into_any_element()
 }
 
 fn card() -> gpui::Div {
@@ -126,7 +157,20 @@ impl NoSide for gpui::Div {
 
 impl Render for MenuView {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let root = div().size_full().relative().bg(color(MENU_APP));
+        let root = div().size_full().relative();
+        if self.scene.backdrop == Backdrop::Live {
+            // Over a live screen, or (no screen) over whatever the caller draws behind: the
+            // canvas, so no background of our own.
+            let root = match &self.scene.screen {
+                Some(s) => root
+                    .bg(color(MENU_APP))
+                    .child(screen(s))
+                    .child(menu_scrim()),
+                None => root.child(canvas_scrim()),
+            };
+            return root.children(self.scene.overlay.as_ref().map(overlay_at));
+        }
+        let root = root.bg(color(MENU_APP));
         match (&self.scene.screen, &self.scene.overlay) {
             (Some(s), _) => root.child(screen(s)),
             (None, overlay) => {
@@ -137,18 +181,13 @@ impl Render for MenuView {
                     (Backdrop::Canvas1, Some(c)) => Some(c.clone().into_any_element()),
                     _ => None,
                 };
-                // Overlay origins from the mockups (design px), sizes from the overlay modules.
-                let over = overlay.as_ref().map(|o| match o {
-                    Overlay::Palette(p) => (360., 132., palette::overlay(p)),
-                    Overlay::Settings(s) => (240., 84., settings::overlay(s)),
-                });
                 root.children(back)
                     .child(if self.scene.backdrop == Backdrop::Canvas1 {
                         canvas_scrim()
                     } else {
                         menu_scrim()
                     })
-                    .children(over.map(|(x, y, o)| div().absolute().left(u(x)).top(u(y)).child(o)))
+                    .children(overlay.as_ref().map(overlay_at))
             }
         }
     }

@@ -7,6 +7,7 @@ pub mod fixtures;
 pub mod layout;
 pub mod menu;
 pub mod menu_fixtures;
+pub mod menu_live;
 pub mod reader;
 pub mod reader_fixtures;
 pub mod route;

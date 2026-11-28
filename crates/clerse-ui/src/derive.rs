@@ -357,14 +357,14 @@ const ZERO: Rect = Rect {
     h: 0.,
 };
 
-struct Thread {
-    head: NodeId,
+pub(crate) struct Thread {
+    pub(crate) head: NodeId,
     /// Indices into `Model::nodes`, head first.
-    nodes: Vec<usize>,
+    pub(crate) nodes: Vec<usize>,
 }
 
 /// Threads in tree order (see below).
-fn threads(nodes: &[Node], fork_heads: &BTreeSet<NodeId>) -> Vec<Thread> {
+pub(crate) fn threads(nodes: &[Node], fork_heads: &BTreeSet<NodeId>) -> Vec<Thread> {
     let index: HashMap<NodeId, usize> = nodes.iter().enumerate().map(|(i, n)| (n.id, i)).collect();
     // The lowest-id non-fork child of each node: its continuation.
     let mut next: HashMap<NodeId, usize> = HashMap::new();
@@ -678,7 +678,7 @@ fn attachment_window(id: WinId, t: &ToolCall, rect: Rect) -> Win {
     }
 }
 
-fn attach_kind(tool: &str) -> Option<WinKind> {
+pub(crate) fn attach_kind(tool: &str) -> Option<WinKind> {
     match tool {
         "Edit" | "Write" | "MultiEdit" => Some(WinKind::Diff),
         "Bash" => Some(WinKind::Terminal),
@@ -687,13 +687,13 @@ fn attach_kind(tool: &str) -> Option<WinKind> {
     }
 }
 
-fn str_of(v: &Value, key: &str) -> String {
+pub(crate) fn str_of(v: &Value, key: &str) -> String {
     v.get(key).and_then(Value::as_str).unwrap_or("").to_string()
 }
 
 /// (old, new) text of an edit tool: Edit's strings, Write's content (all new), MultiEdit's edits
 /// joined.
-fn edit_strings(t: &ToolCall) -> (String, String) {
+pub(crate) fn edit_strings(t: &ToolCall) -> (String, String) {
     match t.name.as_str() {
         "Write" => (String::new(), str_of(&t.input, "content")),
         "MultiEdit" => {
@@ -715,7 +715,7 @@ fn edit_strings(t: &ToolCall) -> (String, String) {
     }
 }
 
-fn target(input: &Value) -> String {
+pub(crate) fn target(input: &Value) -> String {
     ["file_path", "command", "path", "pattern", "url"]
         .iter()
         .map(|k| str_of(input, k))
@@ -741,7 +741,7 @@ fn stat(t: &ToolCall) -> Option<String> {
     }
 }
 
-fn file_name(path: &str) -> String {
+pub(crate) fn file_name(path: &str) -> String {
     std::path::Path::new(path)
         .file_name()
         .map_or_else(|| path.to_string(), |f| f.to_string_lossy().into_owned())
@@ -771,7 +771,7 @@ pub fn spans(text: &str) -> Vec<Span> {
         .collect()
 }
 
-fn title_of(prompt: &str) -> String {
+pub(crate) fn title_of(prompt: &str) -> String {
     let line = prompt.trim().lines().next().unwrap_or("").trim();
     if line.chars().count() > 40 {
         let cut: String = line.chars().take(39).collect();

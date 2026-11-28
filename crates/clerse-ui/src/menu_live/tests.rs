@@ -1,0 +1,859 @@
+use super::*;
+use clerse_protocol::NodeContent;
+
+const NOW: i64 = 1_764_000_000_000;
+const MIN: i64 = 60_000;
+
+fn project(id: ProjectId, name: &str, created_at: i64) -> Project {
+    Project {
+        id,
+        path: format!("/home/me/code/{name}"),
+        name: name.into(),
+        created_at,
+    }
+}
+
+fn node(id: NodeId, parent: Option<NodeId>, role: Role, text: &str, at: i64) -> Node {
+    Node {
+        id,
+        project_id: 0,
+        parent_id: parent,
+        role,
+        status: NodeStatus::Done,
+        content: NodeContent {
+            text: text.into(),
+            ..Default::default()
+        },
+        claude_session_id: None,
+        x: 0.,
+        y: 0.,
+        created_at: at,
+    }
+}
+
+fn user(id: NodeId, parent: Option<NodeId>, text: &str, at: i64) -> Node {
+    node(id, parent, Role::User, text, at)
+}
+
+fn reply(id: NodeId, parent: NodeId, text: &str, at: i64) -> Node {
+    node(id, Some(parent), Role::Assistant, text, at)
+}
+
+fn tool(name: &str, input: Value, result: Option<&str>) -> ToolCall {
+    ToolCall {
+        id: format!("t-{name}"),
+        name: name.into(),
+        input,
+        result: result.map(str::to_string),
+        is_error: false,
+    }
+}
+
+fn req(id: &str, project: ProjectId, node: NodeId, tool: &str, input: Value) -> PermissionRequest {
+    PermissionRequest {
+        request_id: id.into(),
+        project_id: project,
+        node_id: node,
+        tool_name: tool.into(),
+        input,
+        description: None,
+        decision_reason: None,
+        deadline_ms: NOW + 41_000,
+    }
+}
+
+/// Projects with their nodes (project ids filled in).
+fn live(ps: Vec<(Project, Vec<Node>)>) -> Live {
+    let mut l = Live {
+        connected: true,
+        now_ms: NOW,
+        ..Live::default()
+    };
+    for (p, mut ns) in ps {
+        for n in &mut ns {
+            n.project_id = p.id;
+        }
+        l.nodes.insert(p.id, ns);
+        l.projects.push(p);
+    }
+    l
+}
+
+/// One turn: user `id`, reply `id + 1`.
+fn turn(id: NodeId, parent: Option<NodeId>, prompt: &str, at: i64) -> Vec<Node> {
+    vec![
+        user(id, parent, prompt, at),
+        reply(id + 1, id, &format!("re: {prompt}"), at),
+    ]
+}
+
+fn screen_of(l: &Live, st: &MenuState) -> Screen {
+    let sc = scene(l, st);
+    assert_eq!(sc.validate(), Ok(()));
+    sc.screen.unwrap()
+}
+
+fn home_of(l: &Live, st: &MenuState) -> Home {
+    match screen_of(l, st).main {
+        Main::Home(h) => h,
+        m => panic!("{m:?}"),
+    }
+}
+
+fn columns_of(l: &Live, st: &MenuState) -> Columns {
+    match screen_of(l, st).main {
+        Main::Columns(c) => c,
+        m => panic!("{m:?}"),
+    }
+}
+
+fn names(h: &Home) -> Vec<String> {
+    h.table.rows().map(|r| r.name.clone()).collect()
+}
+
+fn keys(st: &mut MenuState, l: &Live, ks: &[&str]) -> Vec<Action> {
+    ks.iter().filter_map(|k| key(st, l, k)).collect()
+}
+
+// ---- home -----------------------------------------------------------------------------------
+
+#[test]
+fn no_projects_is_an_empty_home_without_a_cursor() {
+    let l = live(vec![]);
+    let sc = scene(&l, &MenuState::default());
+    assert!(sc.cursors().is_empty());
+    let s = sc.screen.unwrap();
+    let Main::Home(h) = s.main else { panic!() };
+    assert_eq!(h.table.rows().count(), 0);
+    assert_eq!(h.table_head.count, Some(0));
+    assert!(h.pickups.is_empty());
+    assert!(s.side.is_none());
+    assert_eq!(s.shell.sidebar.daemon_detail, "0 workspaces, 0 threads");
+    assert_eq!(s.shell.top.live, 0);
+}
+
+#[test]
+fn a_project_with_no_nodes_has_zero_threads_and_its_add_time() {
+    let l = live(vec![(project(1, "fresh", NOW - 4 * MIN), vec![])]);
+    let h = home_of(&l, &MenuState::default());
+    let r = h.table.rows().next().unwrap();
+    assert_eq!(
+        (r.threads, r.last_active.as_str(), &r.status),
+        (0, "4 min ago", &None)
+    );
+    assert_eq!((r.agent.as_str(), r.collection.as_str()), (AGENT, "—"));
+    assert!(r.cursor);
+    // Its columns and files screens still draw.
+    let c = columns_of(&l, &MenuState::new(MenuScreen::Columns));
+    assert_eq!(c.preview.title, "No threads yet");
+    assert!(c.columns[2].rows.is_empty());
+    let sc = scene(&l, &MenuState::new(MenuScreen::Files));
+    let Main::Files(f) = sc.screen.unwrap().main else {
+        panic!()
+    };
+    assert!(f.groups.is_empty());
+}
+
+#[test]
+fn workspaces_sort_by_last_active_with_status() {
+    let mut l = live(vec![
+        (project(1, "old", 0), turn(1, None, "a", NOW - 3 * 60 * MIN)),
+        (project(2, "new", 0), turn(3, None, "b", NOW - 4 * MIN)),
+        (project(3, "mid", 0), turn(5, None, "c", NOW - 20 * MIN)),
+    ]);
+    l.nodes.get_mut(&3).unwrap()[1].status = NodeStatus::Streaming;
+    l.pending
+        .push(req("r1", 1, 2, "Bash", json!({"command": "ls"})));
+    let h = home_of(&l, &MenuState::default());
+    assert_eq!(names(&h), ["new", "mid", "old"]);
+    let rows: Vec<_> = h.table.rows().collect();
+    assert_eq!(rows[0].last_active, "4 min ago");
+    assert_eq!(rows[0].status, None);
+    assert_eq!(rows[1].status, Some((Dot::Running, "running".into())));
+    assert_eq!(
+        rows[2].status,
+        Some((Dot::Waiting, "waiting on you".into()))
+    );
+    assert_eq!(rows[2].last_active, "3 h ago");
+}
+
+#[test]
+fn thread_counts_are_heads_and_fork_heads_count() {
+    // u1 → a2 → u3 → a4, and a draft u5 forked from the leaf a4 with `f`.
+    let mut ns = turn(1, None, "root", NOW);
+    ns.extend(turn(3, Some(2), "next", NOW));
+    let mut draft = user(5, Some(4), "", NOW);
+    draft.status = NodeStatus::Draft;
+    ns.push(draft);
+    let mut l = live(vec![(project(1, "p", 0), ns)]);
+    // Without the fork-head record the draft reads as a continuation.
+    assert_eq!(
+        home_of(&l, &MenuState::default()).table.groups[0].rows[0].threads,
+        1
+    );
+    l.fork_heads.insert(1, BTreeSet::from([5]));
+    assert_eq!(
+        home_of(&l, &MenuState::default()).table.groups[0].rows[0].threads,
+        2
+    );
+    // A second child of a reply is its own thread either way.
+    let mut side = user(6, Some(2), "side", NOW);
+    side.project_id = 1;
+    l.nodes.get_mut(&1).unwrap().push(side);
+    assert_eq!(
+        home_of(&l, &MenuState::default()).table.groups[0].rows[0].threads,
+        3
+    );
+}
+
+#[test]
+fn pickups_put_waiting_and_running_first_then_recent() {
+    let mut ns = turn(1, None, "idle newest", NOW - MIN);
+    ns.extend(turn(3, None, "waiting", NOW - 90 * MIN));
+    ns.extend(turn(5, None, "running", NOW - 60 * MIN));
+    ns.extend(turn(7, None, "idle older", NOW - 10 * MIN));
+    ns[5].status = NodeStatus::Streaming;
+    let mut l = live(vec![(project(1, "p", 0), ns)]);
+    l.pending
+        .push(req("r", 1, 4, "Bash", json!({"command": "cargo clippy"})));
+    let h = home_of(&l, &MenuState::default());
+    let titles: Vec<_> = h.pickups.iter().map(|p| p.title.as_str()).collect();
+    assert_eq!(titles, ["running", "waiting", "idle newest"]);
+    let w = &h.pickups[1];
+    assert_eq!((w.dot, w.time.as_str()), (Dot::Waiting, "41 s left"));
+    assert_eq!(w.body[1], c("cargo clippy"));
+    assert_eq!(h.pickups[2].body, vec![t("re: idle newest")]);
+}
+
+#[test]
+fn unicode_titles_truncate_by_char_and_filter() {
+    let long = "Привет, мир 🌍 — это очень длинный заголовок для проверки";
+    let l = live(vec![
+        (project(1, "Проект", 0), turn(1, None, long, NOW)),
+        (project(2, "other", 0), turn(3, None, "x", NOW - MIN)),
+    ]);
+    let mut st = MenuState::new(MenuScreen::Columns);
+    let c = columns_of(&l, &st);
+    let title = &c.columns[2].rows[0].label;
+    assert!(
+        title.ends_with('…') && title.chars().count() <= 40,
+        "{title}"
+    );
+    // Filter the workspaces Home with uppercase Cyrillic.
+    st = MenuState::default();
+    keys(&mut st, &l, &["/", "П", "Р", "О"]);
+    assert_eq!(names(&home_of(&l, &st)), ["Проект"]);
+    assert_eq!(screen_of(&l, &st).shell.top.search_placeholder, "/ПРО");
+}
+
+#[test]
+fn many_threads_and_their_side_card() {
+    let ns: Vec<Node> = (0..40)
+        .flat_map(|i| turn(i * 2 + 1, None, &format!("thread {i}"), NOW - i * MIN))
+        .collect();
+    let l = live(vec![(project(1, "big", 0), ns)]);
+    let sc = screen_of(&l, &MenuState::default());
+    let Some(Side::Workspace(w)) = sc.side else {
+        panic!()
+    };
+    assert_eq!(w.recent_head.count, Some(40));
+    assert_eq!(w.recent.len(), 5);
+    assert_eq!(w.recent[0].name, "thread 0");
+    assert_eq!(w.recent[1].right, "1 min");
+    let c = columns_of(&l, &MenuState::new(MenuScreen::Columns));
+    assert_eq!(c.columns[2].rows.len(), 40);
+    assert_eq!(c.columns[1].rows[0].meta, "40");
+}
+
+// ---- columns --------------------------------------------------------------------------------
+
+#[test]
+fn branches_nest_under_their_parent_and_show_in_the_preview() {
+    // main: u1 → a2 → u3 → a4; a branch u5 → a6 off a2; a branch of the branch u7 off a6.
+    let mut ns = turn(1, None, "main", NOW - 9 * MIN);
+    ns.extend(turn(3, Some(2), "more", NOW - 8 * MIN));
+    ns.extend(turn(5, Some(2), "branch", NOW - 4 * MIN));
+    ns.extend(turn(7, Some(6), "deeper", NOW - 2 * MIN));
+    ns[3].content.tools = vec![tool(
+        "Edit",
+        json!({"file_path": "src/a.rs", "old_string": "x", "new_string": "y\nz"}),
+        Some("ok"),
+    )];
+    ns[3].content.model = Some("opus".into());
+    let mut l = live(vec![(project(1, "p", 0), ns)]);
+    // u7 is a6's only child: a continuation, unless it was made with `f`.
+    let c = columns_of(&l, &MenuState::new(MenuScreen::Columns));
+    assert_eq!(c.columns[2].rows.len(), 2);
+    l.fork_heads.insert(1, BTreeSet::from([7]));
+    let c = columns_of(&l, &MenuState::new(MenuScreen::Columns));
+    let rows: Vec<_> = c.columns[2]
+        .rows
+        .iter()
+        .map(|r| (r.label.as_str(), r.indent, r.elbow))
+        .collect();
+    assert_eq!(
+        rows,
+        [("main", 0, false), ("branch", 1, true), ("deeper", 2, true)]
+    );
+    let p = &c.preview;
+    assert_eq!(p.title, "main");
+    assert_eq!(p.you, "main");
+    let tags: Vec<_> = p.tags.iter().map(|t| t.text.as_str()).collect();
+    assert_eq!(
+        tags,
+        ["main thread", AGENT, "opus", "2 turns", "+2 \u{2212}1"]
+    );
+    assert_eq!(p.branches.len(), 1);
+    assert_eq!(p.branches[0].name, "branch");
+    assert_eq!(p.attached[0].meta, RowMeta::Delta(2, 1));
+    assert_eq!(p.attached[0].hint.as_deref(), Some("src"));
+    assert!(p.permission.is_none());
+}
+
+#[test]
+fn preview_permission_card_points_to_the_canvas() {
+    let l = Live {
+        pending: vec![req("r", 1, 2, "Bash", json!({"command": "rm -rf target"}))],
+        ..live(vec![(project(1, "p", 0), turn(1, None, "go", NOW))])
+    };
+    let c = columns_of(&l, &MenuState::new(MenuScreen::Columns));
+    let card = c.preview.permission.unwrap();
+    assert_eq!(card.command, "rm -rf target");
+    assert_eq!(card.left, "41 s left");
+    // No y / a / n keycaps: request keys never act in the menu.
+    assert_eq!(card.buttons.len(), 1);
+    assert_eq!(card.buttons[0].key, "↵");
+    assert_eq!(c.columns[2].rows[0].dot, Dot::Waiting);
+}
+
+// ---- files ----------------------------------------------------------------------------------
+
+#[test]
+fn files_group_tool_calls_by_thread() {
+    let mut ns = turn(1, None, "one", NOW - 5 * MIN);
+    ns.extend(turn(3, None, "two", NOW));
+    ns[1].content.tools = vec![
+        tool(
+            "Edit",
+            json!({"file_path": "/r/src/ipc.rs", "old_string": "a", "new_string": "b\nc"}),
+            Some("ok"),
+        ),
+        tool(
+            "Bash",
+            json!({"command": "cargo test"}),
+            Some("running 1 test\nok"),
+        ),
+        tool("Grep", json!({"pattern": "x"}), Some("")),
+    ];
+    ns[3].content.tools = vec![tool(
+        "Read",
+        json!({"file_path": "/r/README.md"}),
+        Some("l1\nl2\nl3"),
+    )];
+    let l = live(vec![(project(1, "p", 0), ns)]);
+    let st = MenuState::new(MenuScreen::Files);
+    let s = screen_of(&l, &st);
+    let Main::Files(f) = &s.main else { panic!() };
+    let groups: Vec<_> = f
+        .groups
+        .iter()
+        .map(|g| (g.label.as_str(), g.count))
+        .collect();
+    assert_eq!(groups, [("one", 2), ("two", 1)]);
+    let kinds: Vec<_> = f
+        .kinds
+        .iter()
+        .map(|k| (k.label.as_str(), k.count.unwrap()))
+        .collect();
+    assert_eq!(
+        kinds,
+        [("All", 3), ("Diffs", 1), ("Terminal", 1), ("Files", 1)]
+    );
+    let cards = &f.groups[0].cards;
+    assert_eq!(
+        (cards[0].name.as_str(), cards[0].meta.as_str()),
+        ("ipc.rs", "+2 \u{2212}1")
+    );
+    assert_eq!(
+        cards[0].preview,
+        Preview::Diff(vec![
+            PLine {
+                kind: LineKind::Removed,
+                text: "a".into()
+            },
+            PLine {
+                kind: LineKind::Added,
+                text: "b".into()
+            },
+            PLine {
+                kind: LineKind::Added,
+                text: "c".into()
+            },
+        ])
+    );
+    let Preview::Terminal(lines) = &cards[1].preview else {
+        panic!()
+    };
+    assert_eq!(lines[0][0].text, "$ cargo test");
+    assert_eq!(lines.len(), 3);
+    assert_eq!(f.groups[1].cards[0].meta, "3 lines");
+    // The cursor diff gets the side pane; a terminal card gets none.
+    let Some(Side::File(pane)) = &s.side else {
+        panic!()
+    };
+    assert_eq!(pane.path, "/r/src/ipc.rs");
+    assert_eq!((pane.diff.added, pane.diff.removed), (2, 1));
+    let mut st = st;
+    key(&mut st, &l, "j");
+    assert!(screen_of(&l, &st).side.is_none());
+    // Enter shows the call's node in its thread.
+    assert_eq!(
+        key(&mut st, &l, "enter"),
+        Some(Action::Open {
+            project: 1,
+            node: Some(2),
+            reader: false
+        })
+    );
+}
+
+// ---- inbox ----------------------------------------------------------------------------------
+
+#[test]
+fn inbox_lists_requests_across_projects_by_time_left() {
+    let mut l = live(vec![
+        (project(1, "here", 0), turn(1, None, "mine", NOW)),
+        (
+            project(2, "there", 0),
+            turn(3, None, "theirs", NOW - 60 * MIN),
+        ),
+        (
+            project(3, "quiet", 0),
+            turn(7, None, "calm", NOW - 90 * MIN),
+        ),
+    ]);
+    let mut a = req("a", 2, 4, "Edit", json!({"file_path": "/x/y.rs"}));
+    a.deadline_ms = NOW + 10_000;
+    let b = req("b", 1, 2, "Bash", json!({"command": "make"}));
+    // A request for a project not in the list (yet) still shows.
+    let mut z = req("z", 9, 99, "WebFetch", json!({"url": "https://e.x"}));
+    z.deadline_ms = NOW + 125_000;
+    l.pending = vec![b, z, a];
+    let s = screen_of(&l, &MenuState::new(MenuScreen::Inbox));
+    let Main::Inbox(i) = &s.main else { panic!() };
+    let rows: Vec<_> = i
+        .pending
+        .iter()
+        .map(|r| {
+            (
+                r.command.as_str(),
+                r.sub.as_str(),
+                r.left.as_str(),
+                r.kind.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            (
+                "Edit /x/y.rs",
+                "there / theirs, Claude Code",
+                "0:10",
+                "Edit"
+            ),
+            ("make", "here / mine, Claude Code", "0:41", "Command"),
+            (
+                "WebFetch https://e.x",
+                "workspace 9, Claude Code",
+                "2:05",
+                "Network"
+            ),
+        ]
+    );
+    assert!(i.pending[0].cursor);
+    assert!(i.decided.is_empty());
+    assert_eq!(i.decided_head.count, Some(0));
+    let Some(Side::Request(r)) = &s.side else {
+        panic!()
+    };
+    assert_eq!(r.path, ["there", "theirs"]);
+    assert_eq!(r.said, vec![t("re: theirs")]);
+    assert!(r.earlier.is_empty());
+    assert_eq!(r.buttons[0][1].label, "Always allow Edit");
+    // Only workspaces with a request are waiting; the unknown project adds no row.
+    let h = home_of(&l, &MenuState::default());
+    let st: Vec<_> = h.table.rows().map(|r| r.status.is_some()).collect();
+    assert_eq!(st, [true, true, false]);
+    assert_eq!(s.shell.sidebar.nav[1].count, Some(3));
+}
+
+#[test]
+fn inbox_empty_has_no_side_and_no_cursor() {
+    let l = live(vec![(project(1, "p", 0), vec![])]);
+    let sc = scene(&l, &MenuState::new(MenuScreen::Inbox));
+    assert!(sc.cursors().is_empty());
+    let s = sc.screen.unwrap();
+    assert!(s.side.is_none());
+    let Main::Inbox(i) = s.main else { panic!() };
+    assert_eq!((i.pending.len(), i.filters.len()), (0, 1));
+}
+
+#[test]
+fn inbox_keys_answer_the_cursor_request() {
+    let mut l = live(vec![(project(1, "p", 0), turn(1, None, "go", NOW))]);
+    let mut second = req("r2", 1, 2, "Bash", json!({"command": "b"}));
+    second.deadline_ms += 1;
+    l.pending = vec![req("r1", 1, 2, "Bash", json!({"command": "a"})), second];
+    let respond = |id: &str, decision, message: Option<&str>| {
+        Action::Send(Call::PermissionRespond {
+            request_id: id.into(),
+            decision,
+            updated_input: None,
+            message: message.map(str::to_string),
+        })
+    };
+    let mut st = MenuState::new(MenuScreen::Inbox);
+    assert_eq!(
+        key(&mut st, &l, "y"),
+        Some(respond("r1", Decision::Allow, None))
+    );
+    // The cursor moved on to the next request.
+    assert_eq!(st.request.as_deref(), Some("r2"));
+    assert_eq!(
+        key(&mut st, &l, "a"),
+        Some(respond("r2", Decision::AllowAlways, None))
+    );
+    st.request = None;
+    assert_eq!(
+        key(&mut st, &l, "n"),
+        Some(respond("r1", Decision::Deny, None))
+    );
+    // N: type a reason, Enter sends deny + message.
+    st.request = Some("r2".into());
+    assert_eq!(keys(&mut st, &l, &["N", "n", "o", "space", "y"]), []);
+    let sc = scene(&l, &st);
+    let Some(Side::Request(r)) = sc.screen.unwrap().side else {
+        panic!()
+    };
+    assert_eq!(r.why.as_deref(), Some("no y"));
+    assert_eq!(
+        key(&mut st, &l, "enter"),
+        Some(respond("r2", Decision::Deny, Some("no y")))
+    );
+    assert_eq!(st.editing, Editing::None);
+    // Esc while typing drops the reason and sends nothing.
+    assert_eq!(keys(&mut st, &l, &["N", "x", "escape"]), []);
+    assert_eq!(st.text, "");
+    // Enter opens the request's node on the canvas.
+    assert_eq!(
+        key(&mut st, &l, "enter"),
+        Some(Action::Open {
+            project: 1,
+            node: Some(2),
+            reader: false
+        })
+    );
+}
+
+#[test]
+fn a_question_is_only_declined_in_the_inbox() {
+    let q = json!({"questions": [{"question": "Which DB?", "header": "DB",
+        "options": [{"label": "SQLite", "description": ""}]}]});
+    let l = Live {
+        pending: vec![req("q", 1, 2, "AskUserQuestion", q)],
+        ..live(vec![(project(1, "p", 0), turn(1, None, "go", NOW))])
+    };
+    let mut st = MenuState::new(MenuScreen::Inbox);
+    assert_eq!(keys(&mut st, &l, &["y", "a"]), []);
+    let Some(Action::Send(Call::PermissionRespond { decision, .. })) = key(&mut st, &l, "n") else {
+        panic!()
+    };
+    assert_eq!(decision, Decision::Deny);
+    let st = MenuState::new(MenuScreen::Inbox);
+    let s = screen_of(&l, &st);
+    let Some(Side::Request(r)) = s.side else {
+        panic!()
+    };
+    assert_eq!(r.title, "Which DB?");
+    assert_eq!(r.buttons[0].len(), 1);
+}
+
+#[test]
+fn request_keys_do_nothing_outside_the_inbox() {
+    let l = Live {
+        pending: vec![req("r", 1, 2, "Bash", json!({"command": "x"}))],
+        ..live(vec![(project(1, "p", 0), turn(1, None, "go", NOW))])
+    };
+    for screen in [MenuScreen::Home, MenuScreen::Columns, MenuScreen::Files] {
+        let mut st = MenuState::new(screen);
+        let acts = keys(&mut st, &l, &["y", "a", "N"]);
+        assert!(
+            acts.iter().all(|a| !matches!(a, Action::Send(_))),
+            "{screen:?}: {acts:?}"
+        );
+    }
+}
+
+// ---- navigation -----------------------------------------------------------------------------
+
+#[test]
+fn h_j_k_l_and_enter_walk_workspaces_threads_and_files() {
+    let mut ns = turn(1, None, "first", NOW - 2 * MIN);
+    ns.extend(turn(3, None, "second", NOW - 3 * MIN));
+    let l = live(vec![
+        (project(1, "a", 0), ns),
+        (project(2, "b", 0), turn(5, None, "b1", NOW - 10 * MIN)),
+    ]);
+    let mut st = MenuState::default();
+    key(&mut st, &l, "j");
+    assert_eq!(st.ws, Some(2));
+    key(&mut st, &l, "k");
+    assert_eq!(st.ws, Some(1));
+    assert_eq!(
+        key(&mut st, &l, "enter"),
+        Some(Action::Open {
+            project: 1,
+            node: None,
+            reader: false
+        })
+    );
+    // l: into the threads.
+    key(&mut st, &l, "l");
+    assert_eq!((st.screen, st.col), (MenuScreen::Columns, 2));
+    key(&mut st, &l, "j");
+    assert_eq!(
+        key(&mut st, &l, "r"),
+        Some(Action::Open {
+            project: 1,
+            node: Some(4),
+            reader: true
+        })
+    );
+    let c = columns_of(&l, &st);
+    assert_eq!(scene(&l, &st).cursors(), ["second"]);
+    assert!(c.columns[0].rows[0].current && c.columns[1].rows[0].current);
+    // h: folders, then Files.
+    keys(&mut st, &l, &["h", "j"]);
+    assert_eq!(scene(&l, &st).cursors(), ["Files"]);
+    key(&mut st, &l, "l");
+    assert_eq!(st.screen, MenuScreen::Files);
+    // esc goes home, then leaves the menu.
+    assert_eq!(keys(&mut st, &l, &["escape", "escape"]), [Action::Close]);
+    assert_eq!(st.screen, MenuScreen::Home);
+    // From the workspace column, h goes home too.
+    let mut st = MenuState::new(MenuScreen::Columns);
+    keys(&mut st, &l, &["h", "h", "h"]);
+    assert_eq!(st.screen, MenuScreen::Home);
+    assert_eq!(key(&mut st, &l, "tab"), Some(Action::Close));
+}
+
+#[test]
+fn the_cursor_stays_on_its_workspace_when_rows_re_sort() {
+    let mut l = live(vec![
+        (project(1, "a", 0), turn(1, None, "x", NOW - MIN)),
+        (project(2, "b", 0), turn(3, None, "y", NOW - 2 * MIN)),
+    ]);
+    let mut st = MenuState::default();
+    key(&mut st, &l, "j");
+    assert_eq!(scene(&l, &st).cursors(), ["b"]);
+    // b becomes the most recent: it moves to the top and keeps the cursor.
+    l.nodes.get_mut(&2).unwrap()[1].created_at = NOW;
+    assert_eq!(names(&home_of(&l, &st)), ["b", "a"]);
+    assert_eq!(scene(&l, &st).cursors(), ["b"]);
+}
+
+#[test]
+fn filter_narrows_the_list_and_esc_clears_it() {
+    let l = live(vec![
+        (project(1, "alpha", 0), vec![]),
+        (project(2, "beta", 0), vec![]),
+    ]);
+    let mut st = MenuState::default();
+    keys(&mut st, &l, &["/", "b", "e", "x", "backspace", "enter"]);
+    assert_eq!(st.filter, "be");
+    assert_eq!(names(&home_of(&l, &st)), ["beta"]);
+    // j / k move again once Enter ends typing; esc clears the filter, then leaves.
+    assert_eq!(keys(&mut st, &l, &["escape"]), []);
+    assert_eq!(names(&home_of(&l, &st)).len(), 2);
+    assert_eq!(key(&mut st, &l, "escape"), Some(Action::Close));
+}
+
+// ---- palette --------------------------------------------------------------------------------
+
+#[test]
+fn every_palette_command_does_something() {
+    let l = live(vec![(project(1, "p", 0), turn(1, None, "go", NOW))]);
+    for (i, c) in COMMANDS.iter().enumerate() {
+        // Start away from a screen command's target, so the move shows.
+        let start = match c.cmd {
+            Cmd::Screen(MenuScreen::Columns) => MenuScreen::Home,
+            _ => MenuScreen::Columns,
+        };
+        let mut st = MenuState::new(start);
+        key(&mut st, &l, ":");
+        st.row = i;
+        let before = st.clone();
+        let act = key(&mut st, &l, "enter");
+        let changed = st.screen != before.screen || st.layer == Layer::Settings;
+        assert!(act.is_some() || changed, "{}", c.label);
+        assert_ne!(st.layer, Layer::Palette, "{}", c.label);
+    }
+}
+
+#[test]
+fn palette_filters_runs_and_shows_only_real_commands() {
+    let l = live(vec![(project(1, "p", 0), vec![])]);
+    let mut st = MenuState::default();
+    keys(&mut st, &l, &[":", "z", "o", "o", "m"]);
+    let sc = scene(&l, &st);
+    assert_eq!(sc.validate(), Ok(()));
+    assert_eq!(sc.backdrop, Backdrop::Live);
+    let Some(Overlay::Palette(p)) = &sc.overlay else {
+        panic!()
+    };
+    let labels: Vec<_> = p
+        .groups
+        .iter()
+        .flat_map(|g| &g.rows)
+        .map(|r| r.label.as_str())
+        .collect();
+    assert_eq!(labels, ["Zoom in", "Zoom out", "Reset zoom"]);
+    assert_eq!(p.matches, 3);
+    // The screen behind has no cursor: the palette holds it.
+    assert_eq!(sc.cursors(), ["Zoom in"]);
+    keys(&mut st, &l, &["down"]);
+    assert_eq!(key(&mut st, &l, "enter"), Some(Action::Run(&["-"])));
+    assert_eq!(st.layer, Layer::None);
+    // Nothing the daemon cannot do: no slash commands, attach, or the unbound `g b`.
+    let all: Vec<&str> = COMMANDS.iter().map(|c| c.label).collect();
+    for banned in ["/review", "Attach", "Browse files", "branch map", "Rerun"] {
+        assert!(all.iter().all(|l| !l.contains(banned)), "{banned}");
+    }
+    assert!(COMMANDS.iter().all(|c| c.caps != ["g", "b"]));
+}
+
+#[test]
+fn palette_over_the_canvas() {
+    let l = live(vec![(project(1, "p", 0), vec![])]);
+    let mut st = MenuState::palette_over_canvas();
+    let sc = scene(&l, &st);
+    assert_eq!(sc.validate(), Ok(()));
+    assert!(sc.screen.is_none());
+    // A menu screen command shows the menu; c / r replay on the canvas; esc closes.
+    keys(&mut st, &l, &["w", "a", "i", "t"]);
+    assert_eq!(key(&mut st, &l, "enter"), Some(Action::Menu));
+    assert_eq!((st.screen, st.over_canvas), (MenuScreen::Inbox, false));
+    let mut st = MenuState::palette_over_canvas();
+    keys(&mut st, &l, &["r", "e", "a", "d"]);
+    assert_eq!(key(&mut st, &l, "enter"), Some(Action::Run(&["r"])));
+    let mut st = MenuState::palette_over_canvas();
+    assert_eq!(key(&mut st, &l, "escape"), Some(Action::Close));
+}
+
+// ---- settings -------------------------------------------------------------------------------
+
+fn sheet(l: &Live, st: &MenuState) -> Settings {
+    let sc = scene(l, st);
+    assert_eq!(sc.validate(), Ok(()));
+    match sc.overlay {
+        Some(Overlay::Settings(s)) => *s,
+        o => panic!("{o:?}"),
+    }
+}
+
+fn set(key: &str, value: Value) -> Action {
+    Action::Send(Call::SettingsSet {
+        scope: "global".into(),
+        key: key.into(),
+        value,
+    })
+}
+
+#[test]
+fn settings_edit_the_timeout_and_the_model_only() {
+    let mut l = live(vec![]);
+    let mut st = MenuState {
+        layer: Layer::Settings,
+        ..MenuState::default()
+    };
+    let s = sheet(&l, &st);
+    assert_eq!(
+        (s.timeout.value, s.timeout.min, s.timeout.focused),
+        (60, 1, true)
+    );
+    assert_eq!(s.model.as_ref().unwrap().value, "claude's default");
+    assert!(!format!("{s:?}").contains("claude_bin"));
+    assert_eq!(
+        key(&mut st, &l, "l"),
+        Some(set("permission_timeout_secs", json!(65)))
+    );
+    l.timeout_secs = Some(3);
+    assert_eq!(
+        key(&mut st, &l, "h"),
+        Some(set("permission_timeout_secs", json!(1)))
+    );
+    l.timeout_secs = Some(TIMEOUT_MAX);
+    assert_eq!(
+        key(&mut st, &l, "l"),
+        Some(set("permission_timeout_secs", json!(TIMEOUT_MAX)))
+    );
+    assert_eq!(sheet(&l, &st).timeout.max, TIMEOUT_MAX as u32);
+    // The model: j, Enter, edit, Enter.
+    l.model = Some("opus".into());
+    keys(
+        &mut st,
+        &l,
+        &[
+            "j",
+            "enter",
+            "backspace",
+            "backspace",
+            "backspace",
+            "backspace",
+        ],
+    );
+    keys(&mut st, &l, &["h", "a", "i", "k", "u"]);
+    let m = sheet(&l, &st).model.unwrap();
+    assert!(m.editing && m.focused);
+    assert_eq!(m.value, "haiku");
+    assert_eq!(
+        key(&mut st, &l, "enter"),
+        Some(set("model", json!("haiku")))
+    );
+    // Clearing it sends null: claude's default.
+    st.editing = Editing::Model;
+    st.text.clear();
+    assert_eq!(key(&mut st, &l, "enter"), Some(set("model", Value::Null)));
+    // h / l on the model row change nothing; esc closes the sheet.
+    assert_eq!(keys(&mut st, &l, &["h", "l", "escape"]), []);
+    assert_eq!(st.layer, Layer::None);
+}
+
+#[test]
+fn ctrl_m_in_the_palette_opens_the_model_field() {
+    let l = Live {
+        model: Some("sonnet".into()),
+        ..live(vec![])
+    };
+    let mut st = MenuState::default();
+    keys(&mut st, &l, &[":", "m", "o", "d", "e", "l", "enter"]);
+    assert_eq!((st.layer, st.editing), (Layer::Settings, Editing::Model));
+    assert_eq!(sheet(&l, &st).model.unwrap().value, "sonnet");
+}
+
+#[test]
+fn fixture_scenes_are_untouched() {
+    // The live additions are None / empty in every fixture.
+    for n in [
+        "menu-1", "menu-2", "menu-3", "menu-4", "misc-5", "misc-6", "misc-7",
+    ] {
+        let sc = menu_fixtures::load(n).unwrap();
+        assert_eq!(sc.validate(), Ok(()), "{n}");
+        assert_ne!(sc.backdrop, Backdrop::Live);
+    }
+    let Some(Overlay::Settings(s)) = menu_fixtures::load("misc-7").unwrap().overlay else {
+        panic!()
+    };
+    assert!(s.model.is_none());
+}

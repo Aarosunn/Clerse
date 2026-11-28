@@ -654,7 +654,7 @@ fn columns() -> Columns {
                     " to settings, clamped to 10–120 s. A pending request is denied when its deadline passes, and the thread shows the countdown.",
                 ),
             ],
-            permission: PermCard {
+            permission: Some(PermCard {
                 title: s("Allow Claude to run this command?"),
                 left: s("41 s left"),
                 command: s("cargo clippy -p clerse-daemon -- -D warnings"),
@@ -663,7 +663,7 @@ fn columns() -> Columns {
                     btn("a", "Always allow clippy", BtnStyle::Raised),
                     btn("n", "Deny", BtnStyle::Ghost),
                 ],
-            },
+            }),
             attached_head: head("Attached", 4),
             attached: vec![
                 file(
@@ -1329,6 +1329,7 @@ fn request() -> RequestPane {
             ),
             decided(Denied, "denied", "cargo add refinery", None, "9:02"),
         ],
+        why: None,
     }
 }
 
@@ -1376,6 +1377,7 @@ fn settings() -> Settings {
             description: s("What Claude is told about the request."),
             value: s("Deny and keep going"),
         },
+        model: None,
         tool_timeouts: pairs(
             "Per-tool timeouts",
             &[

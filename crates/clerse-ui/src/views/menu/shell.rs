@@ -84,11 +84,12 @@ pub fn top_bar(t: &TopBar) -> Div {
         )
         .child(top_search(&t.search_placeholder, Some(&t.search_key), 640.))
         .child(div().flex_1())
-        .child(
+        // Live data has no session count (PLAN §2): 0 hides the chip.
+        .children((t.live > 0).then(|| {
             chip(format!("{} live", t.live))
                 .dot(DotState::Running)
-                .tall(),
-        )
+                .tall()
+        }))
         .child(div().w(u(15.)))
         .child(seg)
         .child(div().w(u(43.)).flex().justify_end().pr(u(2.)).child(icon(

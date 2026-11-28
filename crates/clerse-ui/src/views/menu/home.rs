@@ -61,12 +61,12 @@ pub fn main(h: &Home) -> AnyElement {
                 .gap(u(8.))
                 .children(h.filters.iter().map(chip_of)),
         )
-        .child(
+        .children((!h.pickups.is_empty()).then(|| {
             div()
                 .mt(u(22.))
                 .mb(u(10.))
-                .child(text(13.2, TEXT_HINT).child(sh(&h.pickup_label))),
-        )
+                .child(text(13.2, TEXT_HINT).child(sh(&h.pickup_label)))
+        }))
         .child(
             div()
                 .flex()

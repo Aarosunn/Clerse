@@ -191,12 +191,13 @@ pub fn main(i: &Inbox) -> AnyElement {
                 .child(ui::text(TYPE_LABEL, TEXT_HINT).child(sh(&i.pending_label))),
         )
         .children(i.pending.iter().map(pending_row))
-        .child(
+        // Live data has no decision history (PLAN §2): no rows, no header.
+        .children((!i.decided.is_empty()).then(|| {
             div()
                 .mt(u(28.))
                 .mb(u(6.))
-                .child(head(&i.decided_head, TYPE_LABEL)),
-        )
+                .child(head(&i.decided_head, TYPE_LABEL))
+        }))
         .children(i.decided.iter().map(decided_row))
         .into_any_element()
 }
@@ -223,6 +224,25 @@ fn button(b: &Btn) -> ui::Button {
         BtnStyle::Danger => ButtonKind::Danger,
     };
     ui::button(b.label.clone(), kind).key(b.key.clone())
+}
+
+/// The "Deny and tell Claude why" text being typed (`N`), with a caret.
+fn why_field(text: &str) -> Div {
+    let body = if text.is_empty() {
+        ui::text(TYPE_LABEL, TEXT_HINT).child("Tell Claude why, ↵ sends the deny, esc cancels")
+    } else {
+        ui::mono(14., TEXT).child(sh(&format!("{text}\u{258F}")))
+    };
+    div()
+        .mt(u(12.))
+        .w_full()
+        .px(u(16.))
+        .py(u(10.))
+        .rounded(u(8.))
+        .bg(color(WINDOW))
+        .border_1()
+        .border_color(color(CONTROL_BORDER))
+        .child(body)
 }
 
 fn section(h: &Head) -> Div {
@@ -294,7 +314,7 @@ pub fn side(r: &RequestPane) -> AnyElement {
                 .child(ui::text(TYPE_LABEL, TEXT_HINT).child(sh(&r.said_label))),
         )
         .child(prose_of(&r.said, 14., TEXT_PROSE, false).line(1.5))
-        .child(section(&r.changes_head).mb(u(1.)))
+        .children((!r.changes.is_empty()).then(|| section(&r.changes_head).mb(u(1.))))
         .children(r.changes.iter().map(|f| {
             let (a, d) = match f.meta {
                 RowMeta::Delta(a, d) => (a, d),
@@ -353,7 +373,8 @@ pub fn side(r: &RequestPane) -> AnyElement {
                         .children(row.iter().map(button))
                 })),
         )
-        .child(section(&r.earlier_head).mt(u(23.5)))
+        .children(r.why.as_ref().map(|w| why_field(w)))
+        .children((!r.earlier.is_empty()).then(|| section(&r.earlier_head).mt(u(23.5))))
         .children(r.earlier.iter().map(|d| {
             let c = TEXT_HINT;
             div()

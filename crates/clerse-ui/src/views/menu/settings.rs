@@ -176,6 +176,20 @@ fn right(s: &Settings) -> Div {
                     t.focused,
                     false,
                 ))
+                .children(s.model.as_ref().map(|m| {
+                    let v = if m.editing {
+                        format!("{}\u{258F}", m.value)
+                    } else {
+                        m.value.clone()
+                    };
+                    setting_row(
+                        &m.label,
+                        &m.description,
+                        any(mono(TYPE_LABEL, TEXT).child(sh(&v))),
+                        m.focused,
+                        false,
+                    )
+                }))
                 .child(setting_row(
                     &w.label,
                     &w.description,

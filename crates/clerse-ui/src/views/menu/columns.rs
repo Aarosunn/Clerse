@@ -320,17 +320,19 @@ fn branch_row(b: &BranchRow) -> Div {
 }
 
 fn preview(p: &ThreadPreview) -> Div {
-    let perm = &p.permission;
-    let options = perm
-        .buttons
-        .iter()
-        .map(|b| PermOption {
-            key: sh(&b.key),
-            label: sh(&b.label),
-            kind: btn_kind(b.style, false),
-            muted: false,
-        })
-        .collect();
+    let perm = p.permission.as_ref().map(|perm| {
+        let options = perm
+            .buttons
+            .iter()
+            .map(|b| PermOption {
+                key: sh(&b.key),
+                label: sh(&b.label),
+                kind: btn_kind(b.style, false),
+                muted: false,
+            })
+            .collect();
+        permission_card(&perm.title, &perm.command, &perm.left, options)
+    });
     div()
         .flex_1()
         .min_w_0()
@@ -375,12 +377,7 @@ fn preview(p: &ThreadPreview) -> Div {
                 .child(text(TYPE_META, TEXT_HINT).child(sh("Claude")))
                 .child(spans(&p.claude)),
         )
-        .child(permission_card(
-            &perm.title,
-            &perm.command,
-            &perm.left,
-            options,
-        ))
+        .children(perm)
         .child(
             div()
                 .flex()

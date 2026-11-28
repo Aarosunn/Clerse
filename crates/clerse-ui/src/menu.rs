@@ -61,6 +61,9 @@ pub enum Backdrop {
     Canvas1,
     /// misc-7: the menu-1 screen, dimmed.
     Menu1,
+    /// Live data (`menu_live`): the overlay sits over `screen` when there is one, else over
+    /// whatever the caller draws behind (the canvas).
+    Live,
 }
 
 /// The view switch in the top bar.
@@ -362,7 +365,8 @@ pub struct ThreadPreview {
     pub tags: Vec<Tag>,
     pub you: String,
     pub claude: Vec<Span>,
-    pub permission: PermCard,
+    /// None when the thread has no pending request.
+    pub permission: Option<PermCard>,
     pub attached_head: Head,
     pub attached: Vec<FileRow>,
     pub branches_head: Head,
@@ -620,6 +624,8 @@ pub struct RequestPane {
     /// "Earlier in this thread 3".
     pub earlier_head: Head,
     pub earlier: Vec<Decided>,
+    /// "Deny and tell Claude why": the message being typed (`N`), None when not typing.
+    pub why: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -693,6 +699,18 @@ pub struct DropdownSetting {
     pub value: String,
 }
 
+/// A free-text setting edited in place (live `global/model`). `value` is the typed text while
+/// `editing`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TextSetting {
+    pub label: String,
+    pub description: String,
+    pub value: String,
+    pub editing: bool,
+    /// Keyboard focus: strong accent outline, like `SliderSetting::focused`.
+    pub focused: bool,
+}
+
 /// "Per-tool timeouts" / "Always allow": a labelled card of `(mono name, dim right)` rows
 /// ending in an "Add ..." row.
 #[derive(Debug, Clone, PartialEq)]
@@ -717,6 +735,8 @@ pub struct Settings {
     pub subtitle: String,
     pub timeout: SliderSetting,
     pub when_passes: DropdownSetting,
+    /// Live only: the `global/model` row under the timeout.
+    pub model: Option<TextSetting>,
     pub tool_timeouts: PairList,
     pub always_allow: PairList,
     pub toggles: Vec<Toggle>,
@@ -862,7 +882,9 @@ impl Main {
                 }
                 let p = &c.preview;
                 filled("preview title", &p.title)?;
-                btns("permission buttons", &p.permission.buttons)?;
+                if let Some(perm) = &p.permission {
+                    btns("permission buttons", &perm.buttons)?;
+                }
                 btns("preview footer", &p.footer)?;
                 head_is("Attached", &p.attached_head, p.attached.len())?;
                 head_is("Branches", &p.branches_head, p.branches.len())
@@ -1000,6 +1022,9 @@ impl Overlay {
                 if s.timeout.focused {
                     out.push(s.timeout.label.clone());
                 }
+                if let Some(m) = s.model.as_ref().filter(|m| m.focused) {
+                    out.push(m.label.clone());
+                }
             }
         }
     }
@@ -1057,7 +1082,8 @@ impl MenuScene {
     pub fn validate(&self) -> Result<(), String> {
         match (&self.screen, &self.overlay, self.backdrop) {
             (Some(_), None, Backdrop::None)
-            | (None, Some(_), Backdrop::Canvas1 | Backdrop::Menu1) => {}
+            | (None, Some(_), Backdrop::Canvas1 | Backdrop::Menu1 | Backdrop::Live)
+            | (Some(_), Some(_), Backdrop::Live) => {}
             _ => return Err("a scene is a screen, or an overlay over a backdrop".into()),
         }
         let c = self.cursors();
