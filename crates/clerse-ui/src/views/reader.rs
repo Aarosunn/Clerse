@@ -385,20 +385,27 @@ fn probe(tops: &Rc<RefCell<Vec<Option<f32>>>>, i: usize) -> impl IntoElement {
 impl ReaderView {
     fn message(&self, i: usize, it: &ReaderItem, col_w: f32) -> AnyElement {
         let content: AnyElement = match &it.item {
+            // On the right, as wide as its text (as on the canvas: `ui::bubble_with`).
             Item::User(blocks) => div()
                 .w_full()
-                .px(u(14.5))
-                .py(u(11.))
-                .rounded(u(10.))
-                .bg(color(WINDOW_RAISED))
-                // Cancels `Prose`'s 3 px right inset: reading-2 fits "them in" on one line.
+                .flex()
+                .justify_end()
                 .child(
-                    div().mr(u(-3.)).child(
-                        ui::markdown(blocks, TYPE_READER_BUBBLE)
-                            .color(TEXT)
-                            .line(1.5)
-                            .id(("md", i)),
-                    ),
+                    div()
+                        .max_w(gpui::relative(ui::BUBBLE_MAX))
+                        .px(u(14.5))
+                        .py(u(11.))
+                        .rounded(u(18.))
+                        .bg(color(WINDOW_RAISED))
+                        // Cancels `Prose`'s 3 px right inset: reading-2 fits "them in" on one line.
+                        .child(
+                            div().mr(u(-3.)).child(
+                                ui::markdown(blocks, TYPE_READER_BUBBLE)
+                                    .color(TEXT)
+                                    .line(1.5)
+                                    .id(("md", i)),
+                            ),
+                        ),
                 )
                 .into_any_element(),
             Item::Assistant {

@@ -214,19 +214,25 @@ pub fn bubble(text_: &str, size: f32) -> Div {
     bubble_with(SharedString::from(text_.to_string()), size)
 }
 
-/// A user bubble around any content (a [`Prose`] in TEXT keeps inline code spans).
+/// Widest a user bubble gets, of the message column (owner's preview, after Claude's).
+pub const BUBBLE_MAX: f32 = 0.82;
+
+/// A user bubble around any content (a [`Prose`] in TEXT keeps inline code spans): on the
+/// right of the column, as wide as its text up to [`BUBBLE_MAX`], well rounded.
 pub fn bubble_with(content: impl IntoElement, size: f32) -> Div {
-    div()
-        .w_full()
-        .px(u(size))
-        .py(u(size * 0.6))
-        .rounded(u(10.))
-        .bg(color(WINDOW_RAISED))
-        .font_family(ui_font())
-        .text_size(u(size))
-        .line_height(gpui::relative(1.6))
-        .text_color(color(TEXT))
-        .child(content)
+    div().w_full().flex().justify_end().child(
+        div()
+            .max_w(gpui::relative(BUBBLE_MAX))
+            .px(u(size))
+            .py(u(size * 0.6))
+            .rounded(u(size * 1.2))
+            .bg(color(WINDOW_RAISED))
+            .font_family(ui_font())
+            .text_size(u(size))
+            .line_height(gpui::relative(1.6))
+            .text_color(color(TEXT))
+            .child(content),
+    )
 }
 
 /// One decision of a permission card.
