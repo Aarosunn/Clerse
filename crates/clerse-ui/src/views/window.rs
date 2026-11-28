@@ -153,6 +153,9 @@ pub struct ThreadWindow {
     /// px from the previous layout).
     laid_out_zoom: f32,
     measure_all: bool,
+    /// Items from this index on arrived while the window was open: they bump in once. Those it
+    /// opened with stay still (opening a project must not animate every message).
+    arrived_from: usize,
 }
 
 /// Where a window's clicks go (the workbench), with the window for focus changes.
@@ -224,7 +227,12 @@ impl ThreadWindow {
 impl ThreadWindow {
     pub fn new(win: Win, anchors: Anchors, on_event: EventHandler) -> Self {
         let follow_tail = streaming(&win.body) || win.scroll_end;
+        let arrived_from = match &win.body {
+            Body::Thread { items, .. } => items.len(),
+            _ => 0,
+        };
         ThreadWindow {
+            arrived_from,
             win: Rc::new(win),
             selected: false,
             cursor: None,
@@ -353,6 +361,30 @@ fn lod_body(rows: Vec<(usize, bool)>) -> impl IntoElement {
 }
 
 impl ThreadWindow {
+    /// An item that arrived while the window was open bumps in once (keyed by index, so a
+    /// re-render never restarts it): a message you sent rises into place, a reply fades in.
+    fn arriving(&self, i: usize, it: &Item, el: AnyElement) -> AnyElement {
+        use clerse_theme::motion;
+        if i < self.arrived_from {
+            return el;
+        }
+        let key = gpui::ElementId::Name(format!("bump-{}-{i}", self.win.id).into());
+        let rises = matches!(it, Item::User(_));
+        motion::animate(
+            div().relative().child(el),
+            key,
+            motion::dur(motion::BUMP_MS),
+            move |d, t| {
+                let (y, o) = motion::bump(t);
+                if rises {
+                    d.top(u(y)).opacity(o)
+                } else {
+                    d.opacity(o)
+                }
+            },
+        )
+    }
+
     /// One thread item, with its probe, cursor marker and margin buttons. `big`: main-thread
     /// type; `column`: the message column width when attachments hang in a margin beside it.
     fn item(&self, i: usize, it: &Item, big: bool, column: Option<f32>, last: bool) -> AnyElement {
@@ -526,7 +558,9 @@ impl ThreadWindow {
                 .enumerate()
                 .map(|(i, it)| match near(i) {
                     Some(h) => div().flex_none().h(h).into_any_element(),
-                    None => self.item(i, it, big, column, i + 1 == items.len()),
+                    None => {
+                        self.arriving(i, it, self.item(i, it, big, column, i + 1 == items.len()))
+                    }
                 })
                 .collect()
         };

@@ -21,6 +21,18 @@ pub const SLOW_MS: u64 = 260;
 /// How far a popover rises while it fades in (design px).
 pub const RISE: f32 = 4.;
 
+/// A message arriving in an open window (owner's preview, after Claude's web app).
+pub const BUMP_MS: u64 = 340;
+/// How far (design px) a sent message rises into place.
+pub const BUMP_RISE: f32 = 14.;
+
+/// A sent message at eased progress `t`: (offset down in design px, opacity). It rises from
+/// BUMP_RISE, just overshoots (about 1 px up) and lands; it is opaque by 60%.
+pub fn bump(t: f32) -> (f32, f32) {
+    let t = t.clamp(0., 1.);
+    ((1. - t) * (BUMP_RISE - 24. * t), (t / 0.6).min(1.))
+}
+
 /// The splash fading out once the launch has played and the daemon answers.
 pub const SPLASH_OUT_MS: u64 = SLOW_MS;
 
@@ -72,6 +84,16 @@ pub fn animate<E: IntoElement + 'static>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bump_rises_overshoots_a_little_and_lands() {
+        assert_eq!(bump(0.), (BUMP_RISE, 0.));
+        assert_eq!(bump(1.), (0., 1.));
+        let lowest = (0..=100)
+            .map(|i| bump(i as f32 / 100.).0)
+            .fold(f32::MAX, f32::min);
+        assert!((-1.5..-0.5).contains(&lowest), "{lowest}");
+    }
 
     #[test]
     fn ease_runs_zero_to_one_and_lands_softly() {
