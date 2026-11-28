@@ -235,3 +235,6 @@ Plan: `docs/PLAN.md`. Ratings: 5 = ship as the spec, 4 = one or two real flaws, 
   Shots: `scratchpad/p5r2/`. Shared leftovers: the ↵ keycap glyph is taller than the mockup's; Geist renders ~2% narrow.
 - Started: live wiring — R (view switch `tab` / `r` / `c`, Reader from live data), M (pure menu builders from
   `project.list` / `node.list` / requests, menu key reducer), then M integrates into R's seam.
+- **Paused again (usage limit), tree clean.** The two live-wiring agents were stopped before editing anything.
+  To resume: re-dispatch `scratchpad/cards/live-R.md` and `live-M.md` (Opus, in parallel), M integrates into R's
+  `View::Menu` seam, one Fable review each, commit, then the final report.
