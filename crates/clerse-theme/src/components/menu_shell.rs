@@ -216,7 +216,7 @@ pub fn menu_pickup_card(
 /// Dim over the canvas behind the palette (misc-5: canvas #141313 lands on #0F0E0D).
 pub const SCRIM_CANVAS_A: u32 = 0x0C0C_0BA4;
 /// Dim over the menu behind the settings sheet (misc-7: #131211 lands on #0D0C0B).
-pub const SCRIM_MENU_A: u32 = 0x0000_0070;
+pub const SCRIM_MENU_A: u32 = 0x0C0C_0BAD;
 
 /// The canvas dim: covers the canvas card only (the rail and the outer frame stay bright in
 /// misc-5), 72 px from the left and 18 px from the other edges, with the card's rounded corners.

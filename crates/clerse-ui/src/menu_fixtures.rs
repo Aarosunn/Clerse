@@ -96,7 +96,7 @@ pub fn load(name: &str) -> Option<MenuScene> {
                     "Waiting on you",
                     "1 of 4",
                     "Sorted by time left",
-                    &[("j k", "move"), ("1 2 3", "decide"), ("↵", "open")],
+                    &[("j k", "move"), ("y a n", "decide"), ("↵", "open")],
                 ),
             );
             // The inbox shows 4 where the other screens show 1.
@@ -659,9 +659,9 @@ fn columns() -> Columns {
                 left: s("41 s left"),
                 command: s("cargo clippy -p clerse-daemon -- -D warnings"),
                 buttons: vec![
-                    btn("1", "Allow once", BtnStyle::Raised),
-                    btn("2", "Always allow clippy", BtnStyle::Raised),
-                    btn("3", "Deny", BtnStyle::Ghost),
+                    btn("y", "Allow once", BtnStyle::Raised),
+                    btn("a", "Always allow clippy", BtnStyle::Raised),
+                    btn("n", "Deny", BtnStyle::Ghost),
                 ],
             },
             attached_head: head("Attached", 4),
@@ -777,8 +777,8 @@ fn files() -> Files {
                         diff(&[
                             (Hunk, "@@ -12,4 +12,12 @@"),
                             (Context, "pub struct Permission {"),
-                            (Added, "#[serde(default = \"d60\")]"),
-                            (Added, "pub timeout: u64,"),
+                            (Added, "  #[serde(default = \"d60\")]"),
+                            (Added, "  pub timeout: u64,"),
                             (Context, "}"),
                             (Added, "fn d60() -> u64 { 60 }"),
                         ]),
@@ -815,8 +815,8 @@ fn files() -> Files {
                         diff(&[
                             (Hunk, "@@ -18,3 +18,9 @@"),
                             (Added, "#[serde(default)]"),
-                            (Added, "    pub per_tool: HashMap<String, u64>,"),
-                            (Context, "    pub timeout: u64,"),
+                            (Added, "pub per_tool: HashMap<String, u64>,"),
+                            (Context, "pub timeout: u64,"),
                             (Added, "fn for_tool(&self, t: &str)"),
                         ]),
                         Glyph::Diff,
@@ -856,9 +856,9 @@ fn files() -> Files {
                         diff(&[
                             (Hunk, "@@ -0,0 +1,64 @@"),
                             (Added, "pub fn create(&self, from: NodeId)"),
-                            (Added, "    let parent = self.node(from)?;"),
-                            (Added, "    let id = self.child(parent)?;"),
-                            (Added, "    self.replay_ancestors(id)"),
+                            (Added, "  let parent = self.node(from)?;"),
+                            (Added, "  let id = self.child(parent)?;"),
+                            (Added, "  self.replay_ancestors(id)"),
                         ]),
                         Glyph::Diff,
                         "branch.rs",
@@ -1302,12 +1302,12 @@ fn request() -> RequestPane {
         ],
         buttons: vec![
             vec![
-                btn("1", "Allow once", BtnStyle::Raised),
-                btn("2", "Always allow cargo clippy", BtnStyle::Raised),
-                btn("3", "Deny", BtnStyle::Ghost),
+                btn("y", "Allow once", BtnStyle::Raised),
+                btn("a", "Always allow cargo clippy", BtnStyle::Raised),
+                btn("n", "Deny", BtnStyle::Ghost),
             ],
             vec![
-                btn("4", "Deny and tell Claude why", BtnStyle::Ghost),
+                btn("N", "Deny and tell Claude why", BtnStyle::Ghost),
                 btn("↵", "Open thread", BtnStyle::Ghost),
             ],
         ],

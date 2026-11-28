@@ -75,7 +75,6 @@ pub(super) fn delta(a: u32, r: u32, size: f32) -> Div {
 
 pub fn main(c: &Columns) -> AnyElement {
     let header = div()
-        .w_full()
         .h(u(76.))
         .flex_none()
         .px(u(28.))
@@ -325,9 +324,8 @@ fn preview(p: &ThreadPreview) -> Div {
     let options = perm
         .buttons
         .iter()
-        .enumerate()
-        .map(|(i, b)| PermOption {
-            key: sh(["y", "a", "n"].get(i).copied().unwrap_or(&b.key)),
+        .map(|b| PermOption {
+            key: sh(&b.key),
             label: sh(&b.label),
             kind: btn_kind(b.style, false),
             muted: false,
