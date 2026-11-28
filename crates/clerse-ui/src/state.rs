@@ -446,17 +446,31 @@ impl Model {
 
     // ---------- connection ----------
 
-    /// Called after (re)connecting: start from the project list.
+    /// The live app's first screen is the menu's Home (launch → Home → a project): the first
+    /// connection then loads every project for it, not only the current one.
+    pub fn start_in_menu(&mut self) {
+        self.view = View::Menu;
+    }
+
+    /// Called after (re)connecting: start from the project list. With the menu on screen the
+    /// list's answer also loads the other projects (see `on_response`).
     pub fn on_connected(&mut self) -> Vec<Call> {
         self.connected = true;
         self.status = "connected".into();
-        vec![
+        let mut calls = vec![
             Call::ProjectList {},
             Call::SettingsGet {
                 scope: "global".into(),
                 key: "model".into(),
             },
-        ]
+        ];
+        if self.view == View::Menu {
+            calls.push(Call::SettingsGet {
+                scope: "global".into(),
+                key: MENU_SETTINGS[0].into(),
+            });
+        }
+        calls
     }
 
     pub fn on_disconnected(&mut self, why: &str) {
@@ -528,6 +542,25 @@ impl Model {
         ]
     }
 
+    /// Load every project but `cur` for the menu (its nodes and fork heads); forget snapshots of
+    /// projects that are gone.
+    fn load_others(&mut self, cur: ProjectId) -> Vec<Call> {
+        let ids: Vec<ProjectId> = self.projects.iter().map(|p| p.id).collect();
+        self.menu_nodes.retain(|id, _| ids.contains(id));
+        ids.into_iter()
+            .filter(|&id| id != cur)
+            .flat_map(|id| {
+                [
+                    Call::NodeList { project_id: id },
+                    Call::SettingsGet {
+                        scope: format!("project:{id}"),
+                        key: FORK_HEADS_KEY.into(),
+                    },
+                ]
+            })
+            .collect()
+    }
+
     // ---------- daemon responses ----------
 
     /// The daemon answered `call`. Returns follow-up calls.
@@ -558,33 +591,27 @@ impl Model {
                 let keep = self
                     .project
                     .filter(|id| self.projects.iter().any(|p| p.id == *id));
-                if std::mem::take(&mut self.menu_list_pending)
-                    && let Some(cur) = keep
-                {
+                let for_menu = std::mem::take(&mut self.menu_list_pending);
+                if for_menu && let Some(cur) = keep {
                     // The menu opened: the current project is live already; load the others.
-                    let ids: Vec<ProjectId> = self.projects.iter().map(|p| p.id).collect();
-                    self.menu_nodes.retain(|id, _| ids.contains(id));
-                    return ids
-                        .into_iter()
-                        .filter(|&id| id != cur)
-                        .flat_map(|id| {
-                            [
-                                Call::NodeList { project_id: id },
-                                Call::SettingsGet {
-                                    scope: format!("project:{id}"),
-                                    key: FORK_HEADS_KEY.into(),
-                                },
-                            ]
-                        })
-                        .collect();
+                    return self.load_others(cur);
                 }
                 match keep.or(self.projects.first().map(|p| p.id)) {
                     Some(id) => {
                         self.status = "ready — ? for keys".into();
-                        self.open_project(id)
+                        let mut calls = self.open_project(id);
+                        if for_menu || self.view == View::Menu {
+                            // (Re)connected on the menu: it shows every project, not just this one.
+                            calls.extend(self.load_others(id));
+                        }
+                        calls
                     }
                     None => {
                         self.status = "no projects yet — ctrl-n to add one".into();
+                        if self.view == View::Menu {
+                            // An empty Home has nothing to open: the canvas's ctrl-n adds the first.
+                            self.view = View::Canvas;
+                        }
                         vec![]
                     }
                 }
@@ -2442,6 +2469,51 @@ mod tests {
             node: node(5, Some(4), Role::Assistant),
         });
         assert_eq!(m.menu_live(0).nodes[&1].len(), 5);
+    }
+
+    #[test]
+    fn the_live_app_starts_on_home_with_every_project_loaded_then_opens_one() {
+        let mut m = Model::new("/w");
+        m.start_in_menu();
+        let calls = m.on_connected();
+        assert!(calls.contains(&Call::SettingsGet {
+            scope: "global".into(),
+            key: "permission_timeout_secs".into(),
+        }));
+        let calls = m.on_response(
+            &Call::ProjectList {},
+            Ok(json!([project(1, "a"), project(2, "b")])),
+        );
+        // The first project is live underneath; the other is loaded for the menu.
+        assert!(calls.contains(&Call::EventsSubscribe { project_id: 1 }));
+        assert!(calls.contains(&Call::NodeList { project_id: 1 }));
+        assert!(calls.contains(&Call::NodeList { project_id: 2 }));
+        assert!(!calls.contains(&Call::EventsSubscribe { project_id: 2 }));
+        assert_eq!(m.view, View::Menu);
+        // Opening a project from Home leaves the menu for its canvas.
+        m.perform(Action::Open {
+            project: 2,
+            node: None,
+            reader: false,
+        });
+        assert_eq!((m.view, m.project), (View::Canvas, Some(2)));
+        // A reconnect on the canvas does not reload the others.
+        m.on_disconnected("test");
+        m.on_connected();
+        let calls = m.on_response(
+            &Call::ProjectList {},
+            Ok(json!([project(1, "a"), project(2, "b")])),
+        );
+        assert!(!calls.contains(&Call::NodeList { project_id: 1 }));
+    }
+
+    #[test]
+    fn with_no_projects_the_live_app_starts_on_the_canvas_to_add_one() {
+        let mut m = Model::new("/w");
+        m.start_in_menu();
+        m.on_connected();
+        m.on_response(&Call::ProjectList {}, Ok(json!([])));
+        assert_eq!(m.view, View::Canvas);
     }
 
     #[test]

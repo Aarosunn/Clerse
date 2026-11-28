@@ -130,7 +130,10 @@ impl Workbench {
         let cwd = std::env::current_dir()
             .map(|p| p.display().to_string())
             .unwrap_or_default();
-        let mut this = Self::with_model(Model::new(&cwd), window, cx);
+        let mut model = Model::new(&cwd);
+        // Launch → Home → a project: the splash plays over the menu's Home.
+        model.start_in_menu();
+        let mut this = Self::with_model(model, window, cx);
         this._tasks = vec![
             live::run_connection(window, cx),
             live::run_ticker(window, cx),
