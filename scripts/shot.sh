@@ -4,6 +4,7 @@
 # Xvfb is not installed here and needs root to add, so this runs a private headless
 # sway (wlroots headless backend) and captures with grim. Nothing touches the real desktop.
 # Env: SHOT_SCALE (1; 2 matches the 2x mockups), SHOT_WAIT seconds before capture (3),
+#      SHOT_W / SHOT_H window size in px (1600 x 1000, the mockups' size),
 #      SHOT_BIN (target/debug/clerse), SHOT_ARGS (replaces "--fixture <fixture>"),
 #      SHOT_KEYS (wtype arguments run after the window is up, e.g. "-M ctrl n -m ctrl -s 300 hello -k Return"),
 #      SHOT_AFTER seconds between the keys and the capture (2),
@@ -14,6 +15,8 @@ out=${2:?usage: shot.sh <fixture> <out.png>}
 root=$(cd "$(dirname "$0")/.." && pwd)
 bin=${SHOT_BIN:-$root/target/debug/clerse}
 scale=${SHOT_SCALE:-1}
+win_w=${SHOT_W:-1600}
+win_h=${SHOT_H:-1000}
 wait_s=${SHOT_WAIT:-3}
 args=${SHOT_ARGS:---fixture $fixture}
 [ -x "$bin" ] || { echo "shot.sh: $bin not built (cargo build)" >&2; exit 1; }
@@ -21,7 +24,7 @@ args=${SHOT_ARGS:---fixture $fixture}
 work=$(mktemp -d)
 cat > "$work/sway.conf" <<CONF
 xwayland disable
-output HEADLESS-1 resolution $((1600 * scale))x$((1000 * scale)) scale $scale
+output HEADLESS-1 resolution $((win_w * scale))x$((win_h * scale)) scale $scale
 default_border none
 default_floating_border none
 CONF
