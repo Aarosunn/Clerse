@@ -1,7 +1,8 @@
 //! The clay frame, its popouts, and the rail.
 
 use super::*;
-use crate::icons::{Icon, LOGO_PATH, WORDMARK_PATH, icon};
+use crate::icons::{Icon, WORDMARK_PATH, icon};
+use crate::mark::mark;
 use crate::shapes::{self, Corner, Edge, Notch, Outline};
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, InteractiveElement, IntoElement, ParentElement,
@@ -742,13 +743,8 @@ impl RenderOnce for Rail {
             .justify_center()
             .rounded(u(10.))
             .bg(color(RAIL_BUTTON))
-            .child(
-                svg()
-                    .path(LOGO_PATH)
-                    .size(u(40.))
-                    .flex_none()
-                    .text_color(color(ACCENT_TEXT)),
-            );
+            // Grey in the rail (brand board).
+            .child(mark(u(24.)).mono(color(TEXT_SECONDARY)));
         let label = svg()
             .path(WORDMARK_PATH)
             .w(u(14.))

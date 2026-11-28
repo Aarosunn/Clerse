@@ -21,6 +21,9 @@ pub const SLOW_MS: u64 = 260;
 /// How far a popover rises while it fades in (design px).
 pub const RISE: f32 = 4.;
 
+/// The splash fading out once the launch has played and the daemon answers.
+pub const SPLASH_OUT_MS: u64 = SLOW_MS;
+
 /// `CLERSE_NO_MOTION=1` (read once).
 pub fn disabled() -> bool {
     static OFF: OnceLock<bool> = OnceLock::new();

@@ -372,6 +372,9 @@ fn nav(st: &mut MenuState, live: &Live, i: usize) -> Option<Action> {
     None
 }
 
+/// A deferred change to the menu state (the row click's effect, applied once the borrow ends).
+type Apply = Box<dyn FnOnce(&mut MenuState)>;
+
 /// A click on a list row. On the row under the cursor it opens, like Enter (not in the inbox,
 /// where Enter's "Open thread" has its own button); elsewhere the cursor moves there.
 fn row(st: &mut MenuState, live: &Live, col: usize, i: usize) -> Option<Action> {
@@ -379,7 +382,7 @@ fn row(st: &mut MenuState, live: &Live, col: usize, i: usize) -> Option<Action> 
         return None;
     }
     let cx = Ctx::new(live, st);
-    let (same, apply): (bool, Box<dyn FnOnce(&mut MenuState)>) = match (st.screen, col) {
+    let (same, apply): (bool, Apply) = match (st.screen, col) {
         (MenuScreen::Home, _) | (MenuScreen::Columns, 0) => {
             let id = cx.shown.get(i).map(|&j| cx.all[j].p.id)?;
             let same = cx.sel.map(|j| cx.all[j].p.id) == Some(id)

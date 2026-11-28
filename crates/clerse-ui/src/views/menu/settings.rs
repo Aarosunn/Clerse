@@ -259,15 +259,20 @@ fn slider_control(t: &SliderSetting, dragging: bool, tx: &Tx) -> AnyElement {
         .into_any_element()
 }
 
+/// What a dropdown lists, where its cursor is, and whether it is open.
+struct DropList {
+    rows: Vec<PopoverRow>,
+    cursor: usize,
+    open: bool,
+}
+
 /// A dropdown button (the model, the timeout action): its value and a chevron; open, the options
 /// list under it. `open` is as drawn now: a click on the open button closes it (the outside-click
 /// dismiss runs first and would be followed by a reopen).
 fn dropdown(
     id: &'static str,
     value: &str,
-    rows: Vec<PopoverRow>,
-    cursor: usize,
-    open: bool,
+    list: DropList,
     toggle: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
     pick: impl Fn(usize, &mut gpui::Window, &mut gpui::App) + 'static,
     dismiss: impl Fn(&mut gpui::Window, &mut gpui::App) + 'static,
@@ -275,10 +280,10 @@ fn dropdown(
     popover(
         id,
         chip(sh(value)).dropdown().on_click(id, toggle),
-        rows,
-        cursor,
+        list.rows,
+        list.cursor,
     )
-    .open(open)
+    .open(list.open)
     .below()
     .width(200.)
     .on_pick(pick)
@@ -335,9 +340,11 @@ fn right(s: &Settings, pane_w: f32, tx: &Tx, local: &SheetUi) -> Div {
                         dropdown(
                             "settings-model",
                             &m.value,
-                            rows,
-                            m.menu.as_ref().map_or(0, |d| d.cursor),
-                            open,
+                            DropList {
+                                rows,
+                                cursor: m.menu.as_ref().map_or(0, |d| d.cursor),
+                                open,
+                            },
                             a.on(Click::Ui(if open {
                                 UiAction::Close
                             } else {
@@ -364,9 +371,7 @@ fn right(s: &Settings, pane_w: f32, tx: &Tx, local: &SheetUi) -> Div {
                         dropdown(
                             "settings-when",
                             &w.value,
-                            rows,
-                            cursor,
-                            open,
+                            DropList { rows, cursor, open },
                             move |_, _, cx| a.sheet(SheetAction::WhenOpen(!open), cx),
                             move |i, _, cx| b.sheet(SheetAction::WhenPick(i), cx),
                             move |_, cx| c.sheet(SheetAction::WhenOpen(false), cx),

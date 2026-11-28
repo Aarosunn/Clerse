@@ -12,8 +12,9 @@ use clerse_protocol::NodeId;
 use clerse_theme::{
     Icon,
     components::{self as ui, BarAction, ComposerHit},
+    mark::{self, mark},
     motion,
-    tokens::{CANVAS, color, u},
+    tokens::{CANVAS, TEXT_HINT, TYPE_LABEL, color, u},
 };
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, Focusable, IntoElement, KeyDownEvent,
@@ -26,7 +27,7 @@ use super::canvas::{Camera, LastOffsets, RouteCache, World, canvas, size_f};
 use super::chrome;
 use super::fit;
 use super::input::{Submitted, TextInput};
-use super::live::{self, Live, unix_ms};
+use super::live::{self, Live, Splash, SplashPhase, unix_ms};
 use super::reader::ReaderView;
 use super::window::{Anchor, Anchors, EventHandler, ThreadWindow, WinEvent};
 use super::*;
@@ -98,6 +99,8 @@ pub struct Workbench {
     /// The camera move the app is making by itself (`camera::Glide`), if any.
     glide: Option<Glide>,
     clock: std::time::Instant,
+    /// The launch splash over the canvas (live mode, once per launch; `--fixture splash`).
+    splash: Option<Splash>,
     _tasks: Vec<Task<()>>,
 }
 
@@ -132,7 +135,13 @@ impl Workbench {
             live::run_connection(window, cx),
             live::run_ticker(window, cx),
         ];
+        this.splash = Some(Splash::new());
         this
+    }
+
+    /// Show the launch splash (the `splash` dev fixture; live mode starts with it).
+    pub fn show_splash(&mut self) {
+        self.splash = Some(Splash::new());
     }
 
     /// Live mode without a connection (tests drive the model directly).
@@ -201,6 +210,7 @@ impl Workbench {
             map_drag: false,
             glide: None,
             clock: std::time::Instant::now(),
+            splash: None,
             _tasks: vec![],
         }
     }
@@ -1428,6 +1438,64 @@ impl Focusable for Workbench {
     }
 }
 
+impl Workbench {
+    /// The launch splash: the brick mark centred on the canvas, "Connecting to the daemon" under
+    /// it until the first connection. No listeners, so it never takes input from the canvas.
+    fn splash_overlay(&mut self, window: &mut Window) -> Option<AnyElement> {
+        let connected = self.live_ref().is_some_and(|l| l.model.connected);
+        let phase = self
+            .splash
+            .as_mut()?
+            .phase(std::time::Instant::now(), connected);
+        if phase == SplashPhase::Gone {
+            self.splash = None;
+            return None;
+        }
+        // The phase moves with the clock, and the launch is drawn frame by frame: keep frames
+        // coming until only a connection can change it (Waiting). With motion off the launch
+        // takes no time, so no frame is ever requested for it.
+        if phase != SplashPhase::Waiting {
+            window.request_animation_frame();
+        }
+        let pose = self
+            .splash
+            .as_ref()
+            .filter(|_| phase == SplashPhase::Launch)
+            .map(|s| mark::launch_pose(s.seconds(std::time::Instant::now())));
+        let m = mark(u(96.)).pose(pose);
+        let (w, h) = size_f(window.viewport_size());
+        let c = fit::canvas_rect(w, h);
+        let el =
+            div()
+                .absolute()
+                .left(u(c.x))
+                .top(u(c.y))
+                .w(u(c.w))
+                .h(u(c.h))
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(u(20.))
+                .child(m)
+                // The line keeps its height when it empties, so the mark never jumps.
+                .child(
+                    div().h(u(18.)).children((!connected).then(|| {
+                        ui::text(TYPE_LABEL, TEXT_HINT).child("Connecting to the daemon")
+                    })),
+                );
+        Some(match phase {
+            SplashPhase::Leaving => motion::animate(
+                el,
+                "splash-out",
+                motion::dur(motion::SPLASH_OUT_MS),
+                |d, t| d.opacity(1. - t),
+            ),
+            _ => el.into_any_element(),
+        })
+    }
+}
+
 impl Render for Workbench {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let started = self
@@ -1447,6 +1515,7 @@ impl Render for Workbench {
         };
         let menu = (self.view() == View::Menu).then(|| self.menu(window, cx));
         let win_h = size_f(window.viewport_size()).1;
+        let splash = self.splash_overlay(window);
 
         // A short fade-in from the canvas colour when the view changes (Canvas, Reader, Menu).
         // An overlay, not the content's opacity: cached window views would keep a faded paint.
@@ -1525,6 +1594,7 @@ impl Render for Workbench {
             .children(menu)
             .children(adding.then(|| self.add_project_overlay(win_h)))
             .children(help.then(|| Self::help_overlay(win_h)))
+            .children(splash)
             .children(fade);
         if let (Some(t), Some(l)) = (started, self.live_mut()) {
             let derive_ms = l.derive_ms.take();

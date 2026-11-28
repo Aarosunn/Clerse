@@ -8,6 +8,10 @@ pub mod components;
 pub mod fonts;
 pub mod gallery;
 pub mod icons;
+pub mod mark;
+// Generated coordinates: some happen to read like pi fractions, which clippy takes for constants.
+#[allow(clippy::approx_constant)]
+pub mod mark_data;
 pub mod motion;
 pub mod shapes;
 pub mod tokens;

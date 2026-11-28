@@ -9,9 +9,6 @@ use std::borrow::Cow;
 /// The vertical "clerse" label of the rail: Geist SemiBold outlines (so no text rotation is needed),
 /// 1000 x 3021 viewBox, reading top to bottom. Tint with `text_color`.
 pub const WORDMARK_PATH: &str = "brand/clerse-vertical.svg";
-/// The rail logo: three-node mark traced from canvas-1 (not Lucide git-branch), 40 x 40 viewBox.
-pub const LOGO_PATH: &str = "brand/logo-mark.svg";
-const LOGO: &[u8] = include_bytes!("../assets/brand/logo-mark.svg");
 const WORDMARK: &[u8] = include_bytes!("../assets/brand/clerse-vertical.svg");
 
 /// Embedded asset source for the theme's icons. Paths are `icons/<name>.svg`.
@@ -116,9 +113,6 @@ icons! {
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
-        if path == LOGO_PATH {
-            return Ok(Some(Cow::Borrowed(LOGO)));
-        }
         if path == WORDMARK_PATH {
             return Ok(Some(Cow::Borrowed(WORDMARK)));
         }
@@ -163,9 +157,7 @@ mod tests {
 
     #[test]
     fn brand_assets_load() {
-        for p in [LOGO_PATH, WORDMARK_PATH] {
-            assert!(Assets.load(p).unwrap().is_some(), "{p}");
-        }
+        assert!(Assets.load(WORDMARK_PATH).unwrap().is_some());
     }
 
     #[test]

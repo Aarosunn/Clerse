@@ -17,8 +17,9 @@ pub fn all_names() -> Vec<&'static str> {
     v
 }
 
-/// Dev-only canvas fixtures (not mockups): `canvas-md` shows Markdown through the real parser.
-pub const DEV: [&str; 1] = ["canvas-md"];
+/// Dev-only canvas fixtures (not mockups): `canvas-md` shows Markdown through the real parser;
+/// `splash` is the empty canvas with the launch splash over it (main.rs turns the splash on).
+pub const DEV: [&str; 2] = ["canvas-md", "splash"];
 
 /// Reader-view fixtures: loaded by `reader_fixtures::load`, not [`load`] (they are not a [`Scene`]).
 pub const READER: [&str; 2] = ["reading-1", "reading-2"];
@@ -43,10 +44,27 @@ pub fn load(name: &str) -> Option<Scene> {
         "canvas-4" => canvas_4(),
         "canvas-5" => canvas_5(),
         "canvas-md" => canvas_md(),
+        "splash" => splash(),
         _ => return None,
     };
     name_branches(&mut scene.windows);
     Some(scene)
+}
+
+/// What live mode shows before the daemon answers: no project, no windows.
+fn splash() -> Scene {
+    Scene {
+        crumb: vec![crumb("clerse", false, true)],
+        sections: vec![],
+        windows: vec![],
+        links: vec![],
+        selected: None,
+        zoom_percent: 100,
+        inbox: 0,
+        minimap: true,
+        sample_data: false,
+        focus: false,
+    }
 }
 
 const MD_ASK: &str = "Make the timeout **configurable** and keep `permission.respond` working.";

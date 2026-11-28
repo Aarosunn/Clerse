@@ -39,6 +39,12 @@ pub const MENU_APP: u32 = 0x131211;
 /// Menu main pane and side pane.
 pub const MENU_CARD: u32 = 0x1B1A19;
 
+// ---- Brand (design/brand boards; the mark only) ----
+/// Brick: the mark's body on the splash (in the app the mark is grey).
+pub const BRICK: u32 = 0xB4473A;
+/// Cream: the mark's pane on the splash.
+pub const CREAM: u32 = 0xF1E3C8;
+
 // ---- Text ----
 /// Primary text.
 pub const TEXT: u32 = 0xECEBE7;

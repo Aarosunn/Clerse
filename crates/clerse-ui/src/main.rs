@@ -34,6 +34,11 @@ fn main() {
     let mut reading = None;
     // Menu and overlay fixtures open a `MenuView`.
     let mut menu = None;
+    // `--fixture splash`: the empty canvas with the launch splash over it.
+    let splash = args
+        .iter()
+        .position(|a| a == "--fixture")
+        .is_some_and(|i| args.get(i + 1).is_some_and(|n| n == "splash"));
     let fixture = args.iter().position(|a| a == "--fixture").and_then(|i| {
         let name = args.get(i + 1).cloned().unwrap_or_default();
         if let Some(p) = clerse_ui::fixtures::gallery_page(&name) {
@@ -124,7 +129,13 @@ fn main() {
                 Some(scene) => {
                     clerse_ui::views::bind_keys(cx);
                     cx.open_window(options, |window, cx| {
-                        cx.new(|cx| clerse_ui::views::Workbench::new(scene, window, cx))
+                        cx.new(|cx| {
+                            let mut wb = clerse_ui::views::Workbench::new(scene, window, cx);
+                            if splash {
+                                wb.show_splash();
+                            }
+                            wb
+                        })
                     })
                     .map(|_| ())
                 }

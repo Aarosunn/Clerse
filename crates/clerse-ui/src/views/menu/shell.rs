@@ -8,7 +8,7 @@ use clerse_theme::components::*;
 use clerse_theme::tokens::*;
 use clerse_theme::{Icon, icon};
 use gpui::SharedString;
-use gpui::{Div, InteractiveElement, ParentElement, StatefulInteractiveElement, Styled, div, svg};
+use gpui::{Div, InteractiveElement, ParentElement, StatefulInteractiveElement, Styled, div};
 
 /// Menu glyph to theme icon. `Info`, `Filter` and `Terminal`-like extras without a theme icon
 /// borrow the nearest one.
@@ -84,14 +84,13 @@ pub fn top_bar(t: &TopBar, icons: bool, tx: &Tx) -> Div {
                 .items_center()
                 .gap(u(10.))
                 .child(
-                    // The mark fills a third of its viewBox; the box is the glyph's footprint.
-                    div().w(u(20.5)).flex_none().flex().justify_center().child(
-                        svg()
-                            .path(clerse_theme::icons::LOGO_PATH)
-                            .size(u(44.))
-                            .flex_none()
-                            .text_color(color(TEXT_SECONDARY)),
-                    ),
+                    // The box is the old glyph's footprint, so the wordmark stays put.
+                    div()
+                        .w(u(20.5))
+                        .flex_none()
+                        .flex()
+                        .justify_center()
+                        .child(clerse_theme::mark::mark(u(24.)).mono(color(TEXT_SECONDARY))),
                 )
                 .children(
                     (!icons).then(|| text_w(16.4, TEXT_SECONDARY, WEIGHT_SEMIBOLD).child("clerse")),

@@ -6,6 +6,7 @@
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use clerse_protocol::{Call, Event, NodeId, Outcome, ServerMsg, socket_path};
+use clerse_theme::motion;
 use futures::StreamExt;
 use gpui::{Context, Keystroke, Task, Window};
 use serde_json::Value;
@@ -143,6 +144,75 @@ impl Live {
         }
         self.sync_guard();
         self.dirty = true;
+    }
+}
+
+/// The launch splash: the mark plays once per app launch over the canvas, waits for the first
+/// connection, then fades out. A reconnect never brings it back (it is dropped
+/// once `Gone`). The view only draws the phase.
+pub struct Splash {
+    started: Instant,
+    launch: Duration,
+    out: Duration,
+    leaving: Option<Instant>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SplashPhase {
+    /// The launch animation is playing.
+    Launch,
+    /// Played, but the daemon has not answered yet: the mark rests.
+    Waiting,
+    /// Played and connected: fading out.
+    Leaving,
+    /// Faded out: drop it.
+    Gone,
+}
+
+impl Splash {
+    /// Starts now, with the motion tokens' durations (zero with motion off).
+    pub fn new() -> Self {
+        Self::with_durations(
+            Instant::now(),
+            motion::dur((clerse_theme::mark::LAUNCH_SECS * 1000.) as u64),
+            motion::dur(motion::SPLASH_OUT_MS),
+        )
+    }
+
+    fn with_durations(started: Instant, launch: Duration, out: Duration) -> Self {
+        Splash {
+            started,
+            launch,
+            out,
+            leaving: None,
+        }
+    }
+
+    /// Seconds since the splash started (the launch animation's clock).
+    pub fn seconds(&self, now: Instant) -> f32 {
+        now.saturating_duration_since(self.started).as_secs_f32()
+    }
+
+    /// The phase at `now`. Leaving starts the first time it is asked after the launch has played
+    /// with the daemon connected, and then runs to `Gone` whatever the connection does.
+    pub fn phase(&mut self, now: Instant, connected: bool) -> SplashPhase {
+        let leaving = match self.leaving {
+            Some(t) => t,
+            None if now < self.started + self.launch => return SplashPhase::Launch,
+            None if !connected => return SplashPhase::Waiting,
+            None => *self.leaving.insert(now),
+        };
+        if now < leaving + self.out {
+            SplashPhase::Leaving
+        } else {
+            SplashPhase::Gone
+        }
+    }
+}
+
+impl Default for Splash {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -292,5 +362,30 @@ mod tests {
             "cache_creation_input_tokens": 700, "output_tokens": 90});
         assert_eq!(context_tokens(&u), Some(11800));
         assert_eq!(context_tokens(&Value::Null), None);
+    }
+
+    #[test]
+    fn splash_plays_waits_for_the_daemon_then_leaves_for_good() {
+        use SplashPhase::*;
+        let t0 = Instant::now();
+        let ms = Duration::from_millis;
+        let mut s = Splash::with_durations(t0, ms(1000), ms(200));
+        assert_eq!(
+            s.phase(t0 + ms(500), true),
+            Launch,
+            "plays even if connected"
+        );
+        assert_eq!(s.phase(t0 + ms(1500), false), Waiting);
+        assert_eq!(
+            s.phase(t0 + ms(3000), true),
+            Leaving,
+            "fade starts when it connects"
+        );
+        assert_eq!(
+            s.phase(t0 + ms(3100), false),
+            Leaving,
+            "a drop does not stop the fade"
+        );
+        assert_eq!(s.phase(t0 + ms(3200), false), Gone);
     }
 }
