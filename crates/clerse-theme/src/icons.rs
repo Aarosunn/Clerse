@@ -56,6 +56,7 @@ icons! {
     Minus => "minus",
     Maximize2 => "maximize-2",
     ArrowUp => "arrow-up",
+    ArrowUpBold => "arrow-up-bold", // the full composer's send: heavier strokes than Lucide's
     Folder => "folder",
     FolderOpen => "folder-open",
     Clock => "clock",

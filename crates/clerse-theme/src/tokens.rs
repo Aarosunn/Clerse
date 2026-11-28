@@ -102,6 +102,11 @@ pub const PRIMARY_WARM: u32 = 0x9C5040;
 pub const RAISED_CARD: u32 = 0x272625;
 /// Composer body, compact reply box, current sidebar pill, selected chip. Sampled from design/canvas/canvas-1-workbench.png at (900,1640) and design/menu/menu-1-home.png; not in the handoff table.
 pub const PILL: u32 = 0x2A2928;
+/// The full composer while you type in it: a step lighter than PILL instead of a focus border
+/// (owner's preview).
+pub const PILL_FOCUS: u32 = 0x2D2C2B;
+/// The full composer's send button on hover (its rest fill is BRICK; owner's preview).
+pub const SEND_HOVER: u32 = 0xC6523F;
 /// Secondary button, "Open" button, selected view switch. Sampled from design/menu/menu-1-home.png at (2500+150,1850+60); not in the handoff table.
 pub const CONTROL_FILL: u32 = 0x323130;
 /// Chip, input and view-switch outline. Sampled from design/menu/menu-1-home.png at (537,262); not in the handoff table.

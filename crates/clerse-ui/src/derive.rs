@@ -313,7 +313,7 @@ fn branch_height(w: &Win) -> f32 {
     const LINE: f32 = 18.;
     const CHARS_PER_LINE: usize = 70;
     const ITEM_GAP: f32 = 14.;
-    const COMPOSER_FULL: f32 = 135.;
+    const COMPOSER_FULL: f32 = 144.;
     const COMPOSER_COMPACT: f32 = 56.;
     let Body::Thread { items, composer } = &w.body else {
         return 220.;

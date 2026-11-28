@@ -132,6 +132,20 @@ fn clickable(
     }
 }
 
+/// The full composer's send: brick, with a chunky cream arrow (owner's preview). The compact
+/// ones in unselected windows stay grey so only the window you are in has a coloured button.
+fn send_button_full() -> Div {
+    div()
+        .size(u(34.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(u(11.))
+        .bg(color(BRICK))
+        .child(icon(Icon::ArrowUpBold, u(17.), color(CREAM)))
+}
+
 fn send_button(size: f32, icon_size: f32, radius: f32) -> Div {
     div()
         .size(u(size))
@@ -215,12 +229,13 @@ impl RenderOnce for Composer {
             |s| s.bg(color(hover_fill(PILL))),
         );
         let send = clickable(
-            send_button(32., 16., 8.),
+            send_button_full(),
             "composer-send",
             ComposerHit::Send,
             &on,
-            |s| s.bg(color(hover_fill(SEGMENT_SELECTED))),
+            |s| s.bg(color(SEND_HOVER)),
         );
+        let typing = st.mode.as_ref() == "insert";
         let (plus, model) = match self.menu {
             Some((at, rows, cursor)) => {
                 let pop = |anchor: AnyElement, id: &'static str| {
@@ -326,14 +341,14 @@ impl RenderOnce for Composer {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(u(9.))
-                    .px(u(14.))
-                    .pt(u(14.))
-                    .pb(u(10.))
+                    .gap(u(12.))
+                    .px(u(16.))
+                    .pt(u(16.))
+                    .pb(u(12.))
                     .rounded_tr(u(14.))
                     .rounded_br(u(14.))
                     .rounded_bl(u(14.))
-                    .bg(color(PILL))
+                    .bg(color(if typing { PILL_FOCUS } else { PILL }))
                     .child(
                         div()
                             .h(u(20.))
