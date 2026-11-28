@@ -1,13 +1,18 @@
 //! menu-1: Home (main card) and the workspace details (side card).
+use super::Tx;
 use super::shell::{btn, chip_of, icon_of};
 use super::table::ws_table;
-use crate::menu::*;
+use crate::menu::{Chip, *};
+use crate::menu_live::{Click, MenuKind, UiAction};
 use crate::views::fit;
 use crate::views::window::dot_state;
 use clerse_theme::components::*;
 use clerse_theme::tokens::*;
 use clerse_theme::{Icon, icon};
-use gpui::{AnyElement, Div, IntoElement, ParentElement, SharedString, Styled, div};
+use gpui::{
+    AnyElement, Div, InteractiveElement, IntoElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, div,
+};
 
 fn sh(s: &str) -> SharedString {
     SharedString::from(s.to_string())
@@ -54,7 +59,7 @@ const PICKUP_MIN: f32 = 240.;
 const PICKUP_GAP: f32 = 12.;
 
 /// `w`: the card's inner width.
-pub fn main(h: &Home, w: f32) -> AnyElement {
+pub fn main(h: &Home, w: f32, tx: &Tx) -> AnyElement {
     let cards = fit::cards_that_fit(w, h.pickups.len(), PICKUP_MIN, PICKUP_GAP);
     div()
         .w_full()
@@ -63,12 +68,12 @@ pub fn main(h: &Home, w: f32) -> AnyElement {
         .child(page_title(&h.title))
         .child(
             // Chips wrap to a second row rather than run out of the card.
-            div()
-                .mt(u(16.))
-                .flex()
-                .flex_wrap()
-                .gap(u(8.))
-                .children(h.filters.iter().map(chip_of)),
+            div().mt(u(16.)).flex().flex_wrap().gap(u(8.)).children(
+                h.filters
+                    .iter()
+                    .enumerate()
+                    .map(|(i, c)| filter_chip(h, i, c, tx)),
+            ),
         )
         .children((!h.pickups.is_empty()).then(|| {
             div()
@@ -83,8 +88,43 @@ pub fn main(h: &Home, w: f32) -> AnyElement {
                 .children(h.pickups.iter().take(cards).map(pickup)),
         )
         .child(div().mt(u(24.)).mb(u(5.)).child(head(&h.table_head)))
-        .child(ws_table(&h.table, h.table.checkbox, w))
+        .child(ws_table(&h.table, h.table.checkbox, w, Some(tx)))
         .into_any_element()
+}
+
+/// Filter chip `i`: a dropdown button; open, it lists its options under it (`Home::menu`).
+fn filter_chip(h: &Home, i: usize, c: &Chip, tx: &Tx) -> AnyElement {
+    let menu = h.menu.as_ref().filter(|(at, _)| *at == i).map(|(_, m)| m);
+    let open = menu.is_some();
+    // A click on an open chip closes it (the outside-click dismiss runs first and would
+    // otherwise be followed by a reopen).
+    let toggle = if open {
+        UiAction::Close
+    } else {
+        UiAction::Open(MenuKind::Filter(i))
+    };
+    let anchor = div()
+        .debug_selector(move || format!("filter-chip-{i}"))
+        .child(chip_of(c).on_click(("filter-chip", i), tx.on(Click::Ui(toggle))));
+    let rows = menu.map_or(vec![], |m| {
+        m.rows
+            .iter()
+            .map(|(label, chosen)| popover_row(label.clone()).selected(*chosen))
+            .collect()
+    });
+    let (pick, dismiss) = (tx.clone(), tx.clone());
+    popover(
+        ("filter-menu", i),
+        anchor,
+        rows,
+        menu.map_or(0, |m| m.cursor),
+    )
+    .open(open)
+    .below()
+    .width(210.)
+    .on_pick(move |row, w, cx| pick.send(Click::Ui(UiAction::Pick(row)), w, cx))
+    .on_dismiss(move |w, cx| dismiss.send(Click::Dismiss, w, cx))
+    .into_any_element()
 }
 
 /// A 34 px row of the side card: text-edge aligned, hairline under every row but the last.
@@ -142,7 +182,7 @@ fn file_row(f: &FileRow, last: bool) -> Div {
         .child(meta)
 }
 
-pub fn side(w: &WorkspaceCard) -> AnyElement {
+pub fn side(w: &WorkspaceCard, tx: &Tx) -> AnyElement {
     let tabs: Vec<&str> = w.tabs.items.iter().map(String::as_str).collect();
     div()
         .size_full()
@@ -169,8 +209,15 @@ pub fn side(w: &WorkspaceCard) -> AnyElement {
                         .child(mono(TYPE_MONO_SMALL, TEXT_HINT).child(sh(&w.path))),
                 ),
         )
-        .child(tabs_row(&tabs, w.tabs.selected).px(u(24.)))
-        .child(
+        .child(tabs_row(&tabs, w.tabs.selected, tx).px(u(24.)))
+        .child(if w.tabs.selected == 1 {
+            // Activity has no source in the backend (SPEC §7.7).
+            div()
+                .px(u(24.))
+                .pt(u(24.))
+                .flex_1()
+                .child(text(TYPE_LABEL, TEXT_HINT).child("No activity recorded"))
+        } else {
             div()
                 .px(u(24.))
                 .pt(u(15.))
@@ -195,15 +242,15 @@ pub fn side(w: &WorkspaceCard) -> AnyElement {
                         .iter()
                         .enumerate()
                         .map(|(i, f)| file_row(f, i + 1 == w.latest.len())),
-                ),
-        )
+                )
+        })
         .child(
             div()
                 .px(u(24.))
                 .pb(u(16.))
                 .flex()
                 .gap(u(8.))
-                .children(w.footer.iter().map(btn)),
+                .children(w.footer.iter().map(|b| btn(b, tx))),
         )
         .into_any_element()
 }
@@ -225,7 +272,7 @@ fn kv(key: &str, value: &str, mono_value: bool) -> Div {
 }
 
 /// Underline tabs like `underline_tabs`, with the brighter rule of the menu mockups.
-fn tabs_row(items: &[&str], selected: usize) -> Div {
+fn tabs_row(items: &[&str], selected: usize, tx: &Tx) -> Div {
     div()
         .w_full()
         .flex()
@@ -234,7 +281,12 @@ fn tabs_row(items: &[&str], selected: usize) -> Div {
         .border_color(color(STATUS_RULE))
         .children(items.iter().enumerate().map(|(i, t)| {
             let on = i == selected;
+            let group = SharedString::from(format!("side-tab-{i}"));
             div()
+                .id(("side-tab", i))
+                .group(group.clone())
+                .cursor_pointer()
+                .on_click(tx.on(Click::Ui(UiAction::Tab(i))))
                 .h(u(34.))
                 .flex()
                 .items_center()
@@ -244,6 +296,10 @@ fn tabs_row(items: &[&str], selected: usize) -> Div {
                 } else {
                     gpui::transparent_black()
                 })
-                .child(text(TYPE_LABEL, if on { TEXT } else { TEXT_HINT }).child(sh(t)))
+                .child(
+                    text(TYPE_LABEL, if on { TEXT } else { TEXT_HINT })
+                        .group_hover(group, |s| s.text_color(color(TEXT)))
+                        .child(sh(t)),
+                )
         }))
 }

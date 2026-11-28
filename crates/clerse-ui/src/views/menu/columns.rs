@@ -1,13 +1,18 @@
 //! menu-2: Yazi-style columns. Three Miller columns (workspaces, folders and files, threads) and
 //! the preview of the thread under the cursor. The columns run edge to edge in the card: the root
 //! adds no padding for this screen.
-use super::shell::{dot_of, icon_of as shell_icon};
+use super::Tx;
+use super::shell::{dot_of, icon_of as shell_icon, key_button};
 use crate::menu::*;
+use crate::menu_live::Click;
 use crate::scene::Span;
 use clerse_theme::components::*;
 use clerse_theme::tokens::*;
 use clerse_theme::{Icon, icon};
-use gpui::{AnyElement, Div, IntoElement, ParentElement, SharedString, Styled, div};
+use gpui::{
+    AnyElement, Div, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled,
+    div,
+};
 
 /// The menu's own glyph choices over the shell's: funnel, closed folder everywhere, note.
 pub(super) fn icon_of(g: Glyph) -> Icon {
@@ -85,7 +90,7 @@ const PREVIEW_MIN: f32 = 280.;
 
 /// `w`: the card's width (full bleed). Too narrow for every column: the leftmost drop first
 /// (`fit::miller`), then the preview.
-pub fn main(c: &Columns, w: f32) -> AnyElement {
+pub fn main(c: &Columns, w: f32, tx: &Tx) -> AnyElement {
     let widths: Vec<f32> = (0..c.columns.len())
         .map(|i| MILLER_W[i.min(MILLER_W.len() - 1)])
         .collect();
@@ -118,9 +123,9 @@ pub fn main(c: &Columns, w: f32) -> AnyElement {
                 .border_r_1()
                 .border_color(color(STATUS_RULE))
                 .w(u(widths[i]))
-                .child(miller(col, i == 2))
+                .child(miller(col, i, tx))
         }))
-        .children(show_preview.then(|| preview(&c.preview)));
+        .children(show_preview.then(|| preview(&c.preview, tx)));
     div()
         .size_full()
         .flex()
@@ -130,7 +135,9 @@ pub fn main(c: &Columns, w: f32) -> AnyElement {
         .into_any_element()
 }
 
-fn miller(col: &MillerColumn, threads: bool) -> Div {
+/// Column `c` of the Miller columns; its rows move the cursor there, and open when it is there.
+fn miller(col: &MillerColumn, c: usize, tx: &Tx) -> Div {
+    let threads = c == 2;
     div()
         .size_full()
         .px(u(8.))
@@ -138,12 +145,15 @@ fn miller(col: &MillerColumn, threads: bool) -> Div {
         .flex()
         .flex_col()
         .gap(u(1.))
-        .children(col.rows.iter().map(|r| {
-            if threads {
+        .children(col.rows.iter().enumerate().map(|(i, r)| {
+            let row = if threads {
                 thread_row_of(r).into_any_element()
             } else {
                 folder_row(r).into_any_element()
-            }
+            };
+            hit(("miller-row", c * 10_000 + i))
+                .on_click(tx.on(Click::Row { col: c, i }))
+                .child(row)
         }))
 }
 
@@ -337,7 +347,7 @@ fn branch_row(b: &BranchRow) -> Div {
         .child(mono(TYPE_META, TEXT_HINT).child(sh(&b.right)))
 }
 
-fn preview(p: &ThreadPreview) -> Div {
+fn preview(p: &ThreadPreview, tx: &Tx) -> Div {
     let perm = p.permission.as_ref().map(|perm| {
         let options = perm
             .buttons
@@ -412,11 +422,16 @@ fn preview(p: &ThreadPreview) -> Div {
         )
         .child(div().flex_1())
         .child(
-            div().flex().items_center().gap(u(14.)).children(
-                p.footer
-                    .iter()
-                    .enumerate()
-                    .map(|(i, b)| button(sh(&b.label), btn_kind(b.style, i == 0)).key(sh(&b.key))),
-            ),
+            div()
+                .flex()
+                .items_center()
+                .gap(u(14.))
+                .children(p.footer.iter().enumerate().map(|(i, b)| {
+                    key_button(
+                        button(sh(&b.label), btn_kind(b.style, i == 0)).key(sh(&b.key)),
+                        b,
+                        tx,
+                    )
+                })),
         )
 }

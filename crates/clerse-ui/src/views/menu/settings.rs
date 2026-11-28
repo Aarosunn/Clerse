@@ -1,15 +1,21 @@
 //! misc-7: the settings sheet (Permissions page). The root dims menu-1 and places this
 //! 1120 x 848 sheet; in misc-7 it sits at x 240, y 84 of 1600 x 1000.
+use super::Tx;
 use super::shell::icon_of;
 use crate::menu::*;
+use crate::menu_live::{
+    Click, MenuKind, SheetAction, SheetUi, UiAction, WHEN, slider_value, track_fraction,
+};
 use crate::views::fit;
 use clerse_theme::components::*;
 use clerse_theme::tokens::*;
 use clerse_theme::{Icon, icon};
 use gpui::{
-    AnyElement, Div, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div,
+    AnyElement, Bounds, Div, InteractiveElement, IntoElement, MouseButton, MouseMoveEvent,
+    MouseUpEvent, ParentElement, Pixels, SharedString, StatefulInteractiveElement, Styled, canvas,
+    div,
 };
+use std::{cell::Cell, rc::Rc};
 
 pub const SIZE: (f32, f32) = (1120., 848.);
 
@@ -44,7 +50,7 @@ fn search(placeholder: &str) -> Div {
         .child(text(TYPE_LABEL, TEXT_HINT).child(sh(placeholder)))
 }
 
-fn left(s: &Settings) -> Div {
+fn left(s: &Settings, tx: &Tx) -> Div {
     div()
         .w(u(236.))
         .h_full()
@@ -58,17 +64,23 @@ fn left(s: &Settings) -> Div {
         .border_r_1()
         .border_color(color(STATUS_RULE))
         .child(div().pb(u(11.)).child(search(&s.search_placeholder)))
-        .children(s.nav.iter().map(|n| {
+        .children(s.nav.iter().enumerate().map(|(i, n)| {
             let (kind, ic) = if n.current {
                 (RowKind::Current, TEXT)
             } else {
                 (RowKind::Bare, TEXT_HINT)
             };
             let c = if n.current { TEXT } else { TEXT_SECONDARY };
-            list_row(kind)
-                .height(36.)
-                .child(any(icon(nav_icon(n.glyph), u(15.), color(ic))))
-                .child(any(text(13.75, c).child(sh(&n.label))))
+            // A section switches in place: the sheet's own state, nothing for the model.
+            let tx = tx.clone();
+            hit(("settings-nav", i))
+                .on_click(move |_, _, cx| tx.sheet(SheetAction::Section(i), cx))
+                .child(
+                    list_row(kind)
+                        .height(36.)
+                        .child(any(icon(nav_icon(n.glyph), u(15.), color(ic))))
+                        .child(any(text(13.75, c).child(sh(&n.label)))),
+                )
         }))
 }
 
@@ -168,16 +180,116 @@ fn footer(s: &Settings, w: f32) -> Div {
         )
 }
 
-/// `w`: the pane's width.
-fn right(s: &Settings, pane_w: f32) -> Div {
-    let t = &s.timeout;
-    let slider_ctl = div()
+/// Design width of the slider track and of its knob (`basic::slider`).
+const TRACK_W: f32 = 202.;
+const THUMB: f32 = 16.;
+
+/// The timeout slider with its value. Press on the track sets the value and starts a drag; while
+/// it is held, moves anywhere in the window follow it (the shown value updates live); on release
+/// the value goes to the model once as `Click::Timeout` (the same `settings.set` the h / l keys
+/// make). The track is taller than it looks so it is easy to hit.
+fn slider_control(t: &SliderSetting, dragging: bool, tx: &Tx) -> AnyElement {
+    let bounds = Rc::new(Cell::new(Bounds::<Pixels>::default()));
+    let value_at = {
+        let (b, min, max) = (bounds.clone(), t.min, t.max);
+        move |x: Pixels| {
+            let b = b.get();
+            slider_value(
+                track_fraction(
+                    x.into(),
+                    b.origin.x.into(),
+                    b.size.width.into(),
+                    TRACK_W,
+                    THUMB,
+                ),
+                min,
+                max,
+            )
+        }
+    };
+    let down = {
+        let (tx, value_at) = (tx.clone(), value_at.clone());
+        move |e: &gpui::MouseDownEvent, _: &mut gpui::Window, cx: &mut gpui::App| {
+            tx.sheet(SheetAction::DragTo(value_at(e.position.x)), cx)
+        }
+    };
+    // While held, window-wide listeners (registered each frame at paint) follow the pointer.
+    let follow = {
+        let (tx, value_at, b) = (tx.clone(), value_at, bounds.clone());
+        canvas(
+            move |bd, _, _| b.set(bd),
+            move |_, _, window, _| {
+                if !dragging {
+                    return;
+                }
+                let (t1, v1) = (tx.clone(), value_at.clone());
+                window.on_mouse_event(move |e: &MouseMoveEvent, _, _, cx| {
+                    t1.sheet(SheetAction::DragTo(v1(e.position.x)), cx)
+                });
+                let (t2, v2) = (tx.clone(), value_at.clone());
+                window.on_mouse_event(move |e: &MouseUpEvent, _, w, cx| {
+                    if e.button == MouseButton::Left {
+                        t2.sheet(SheetAction::DragEnd, cx);
+                        t2.send(Click::Timeout(v2(e.position.x) as u64), w, cx);
+                    }
+                });
+            },
+        )
+        .absolute()
+        .size_full()
+    };
+    div()
         .flex()
         .items_center()
         .gap(u(26.))
-        .child(slider(t.fraction(), 202.))
+        .child(
+            div()
+                .id("settings-slider")
+                .relative()
+                .w(u(TRACK_W))
+                .h(u(40.))
+                .flex()
+                .items_center()
+                .cursor_pointer()
+                .on_mouse_down(MouseButton::Left, down)
+                .child(slider(t.fraction(), TRACK_W))
+                .child(follow),
+        )
         .child(mono(TYPE_LABEL, TEXT).child(sh(&format!("{} {}", t.value, t.unit))))
-        .into_any_element();
+        .into_any_element()
+}
+
+/// A dropdown button (the model, the timeout action): its value and a chevron; open, the options
+/// list under it. `open` is as drawn now: a click on the open button closes it (the outside-click
+/// dismiss runs first and would be followed by a reopen).
+fn dropdown(
+    id: &'static str,
+    value: &str,
+    rows: Vec<PopoverRow>,
+    cursor: usize,
+    open: bool,
+    toggle: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
+    pick: impl Fn(usize, &mut gpui::Window, &mut gpui::App) + 'static,
+    dismiss: impl Fn(&mut gpui::Window, &mut gpui::App) + 'static,
+) -> AnyElement {
+    popover(
+        id,
+        chip(sh(value)).dropdown().on_click(id, toggle),
+        rows,
+        cursor,
+    )
+    .open(open)
+    .below()
+    .width(200.)
+    .on_pick(pick)
+    .on_dismiss(dismiss)
+    .into_any_element()
+}
+
+/// `w`: the pane's width.
+fn right(s: &Settings, pane_w: f32, tx: &Tx, local: &SheetUi) -> Div {
+    let t = &s.timeout;
+    let slider_ctl = slider_control(t, local.dragging, tx);
     let w = &s.when_passes;
     // A short sheet scrolls its body; the footer stays.
     let body = div()
@@ -189,7 +301,13 @@ fn right(s: &Settings, pane_w: f32) -> Div {
         .flex_col()
         .child(text_w(22., TEXT, WEIGHT_SEMIBOLD).child(sh(&s.title)))
         .child(text(13.2, TEXT_HINT).mt(u(4.5)).child(sh(&s.subtitle)))
-        .child(
+        .children(s.empty.then(|| {
+            // A section the backend has nothing for (SPEC §7.7).
+            text(TYPE_LABEL, TEXT_HINT)
+                .mt(u(22.))
+                .child("Nothing to set yet")
+        }))
+        .children((!s.empty).then(|| {
             settings_card()
                 .border_color(color(SHEET_CARD_BORDER))
                 .mt(u(22.))
@@ -201,31 +319,64 @@ fn right(s: &Settings, pane_w: f32) -> Div {
                     false,
                 ))
                 .children(s.model.as_ref().map(|m| {
-                    let v = if m.editing {
-                        format!("{}\u{258F}", m.value)
+                    let control = if m.editing {
+                        any(mono(TYPE_LABEL, TEXT).child(sh(&format!("{}\u{258F}", m.value))))
                     } else {
-                        m.value.clone()
+                        // UI-only: the list shows a pick, nothing is sent (`global/model` is
+                        // written by the text edit, ↵ on this row).
+                        let open = m.menu.is_some();
+                        let rows = m.menu.as_ref().map_or(vec![], |d| {
+                            d.rows
+                                .iter()
+                                .map(|(l, on)| popover_row(sh(l)).selected(*on))
+                                .collect()
+                        });
+                        let (a, b, c) = (tx.clone(), tx.clone(), tx.clone());
+                        dropdown(
+                            "settings-model",
+                            &m.value,
+                            rows,
+                            m.menu.as_ref().map_or(0, |d| d.cursor),
+                            open,
+                            a.on(Click::Ui(if open {
+                                UiAction::Close
+                            } else {
+                                UiAction::Open(MenuKind::Model)
+                            })),
+                            move |i, w, cx| b.send(Click::Ui(UiAction::Pick(i)), w, cx),
+                            move |w, cx| c.send(Click::Dismiss, w, cx),
+                        )
                     };
-                    setting_row(
-                        &m.label,
-                        &m.description,
-                        any(mono(TYPE_LABEL, TEXT).child(sh(&v))),
-                        m.focused,
-                        false,
-                    )
+                    setting_row(&m.label, &m.description, control, m.focused, false)
                 }))
                 // Empty in the bare live sheet (no misc-7 sample rows).
                 .children((!w.label.is_empty()).then(|| {
+                    let open = local.when_open;
+                    let rows = WHEN
+                        .iter()
+                        .map(|o| popover_row(sh(o)).selected(*o == w.value))
+                        .collect();
+                    let (a, b, c) = (tx.clone(), tx.clone(), tx.clone());
+                    let cursor = WHEN.iter().position(|o| *o == w.value).unwrap_or(0);
                     setting_row(
                         &w.label,
                         &w.description,
-                        any(chip(sh(&w.value)).dropdown()),
+                        dropdown(
+                            "settings-when",
+                            &w.value,
+                            rows,
+                            cursor,
+                            open,
+                            move |_, _, cx| a.sheet(SheetAction::WhenOpen(!open), cx),
+                            move |i, _, cx| b.sheet(SheetAction::WhenPick(i), cx),
+                            move |_, cx| c.sheet(SheetAction::WhenOpen(false), cx),
+                        ),
                         false,
                         true,
                     )
-                })),
-        )
-        .children((!s.tool_timeouts.label.is_empty()).then(|| {
+                }))
+        }))
+        .children((!s.empty && !s.tool_timeouts.label.is_empty()).then(|| {
             div()
                 .mt(u(21.))
                 .flex()
@@ -234,12 +385,17 @@ fn right(s: &Settings, pane_w: f32) -> Div {
                 .child(pair_list(&s.tool_timeouts))
                 .child(pair_list(&s.always_allow))
         }))
-        .children((!s.toggles.is_empty()).then(|| {
+        .children((!s.empty && !s.toggles.is_empty()).then(|| {
             settings_card()
                 .border_color(color(SHEET_CARD_BORDER))
                 .mt(u(16.5))
                 .children(s.toggles.iter().enumerate().map(|(i, t)| {
+                    let tx = tx.clone();
                     let r = div()
+                        .id(("settings-toggle", i))
+                        .cursor_pointer()
+                        .hover(|s| s.bg(color(MENU_HOVER)))
+                        .on_click(move |_, _, cx| tx.sheet(SheetAction::Toggle(i), cx))
                         .h(u(54.))
                         .px(u(18.))
                         .flex()
@@ -271,7 +427,7 @@ const NAV_MIN_SHEET: f32 = 900.;
 
 /// `(w, h)`: the sheet's size (`fit::overlay`: [`SIZE`] at 1600 x 1000, less in a smaller
 /// window).
-pub fn overlay(s: &Settings, (w, h): (f32, f32)) -> AnyElement {
+pub fn overlay(s: &Settings, (w, h): (f32, f32), tx: &Tx, local: &SheetUi) -> AnyElement {
     let nav = w >= NAV_MIN_SHEET;
     sheet()
         .border_color(color(SHEET_BORDER))
@@ -280,7 +436,7 @@ pub fn overlay(s: &Settings, (w, h): (f32, f32)) -> AnyElement {
         .h(u(h))
         .flex_row()
         .overflow_hidden()
-        .children(nav.then(|| left(s)))
-        .child(right(s, if nav { w - 236. } else { w }))
+        .children(nav.then(|| left(s, tx)))
+        .child(right(s, if nav { w - 236. } else { w }, tx, local))
         .into_any_element()
 }

@@ -1,10 +1,13 @@
 //! The frame around every menu screen: top bar, sidebar, status line.
+use super::Tx;
 use crate::menu::*;
+use crate::menu_live::{Click, KeyBtn};
 use crate::views::fit;
 use crate::views::window::dot_state;
 use clerse_theme::components::*;
 use clerse_theme::tokens::*;
 use clerse_theme::{Icon, icon};
+use gpui::SharedString;
 use gpui::{Div, InteractiveElement, ParentElement, StatefulInteractiveElement, Styled, div, svg};
 
 /// Menu glyph to theme icon. `Info`, `Filter` and `Terminal`-like extras without a theme icon
@@ -44,7 +47,8 @@ pub fn icon_of(g: Glyph) -> Icon {
 }
 
 /// `icons`: the sidebar below shows icons only, so the brand block narrows to the mark.
-pub fn top_bar(t: &TopBar, icons: bool) -> Div {
+pub fn top_bar(t: &TopBar, icons: bool, tx: &Tx) -> Div {
+    let view_tx = tx.clone();
     let seg = segmented(
         vec![
             SegItem::Icon(Icon::List),
@@ -57,7 +61,10 @@ pub fn top_bar(t: &TopBar, icons: bool) -> Div {
             ViewMode::Columns => 2,
         },
         true,
-    );
+    )
+    .on_select("menu-view", move |i, w, cx| {
+        view_tx.send(Click::View(i), w, cx)
+    });
     div()
         .w_full()
         .h(u(64.))
@@ -90,7 +97,12 @@ pub fn top_bar(t: &TopBar, icons: bool) -> Div {
                     (!icons).then(|| text_w(16.4, TEXT_SECONDARY, WEIGHT_SEMIBOLD).child("clerse")),
                 ),
         )
-        .child(top_search(&t.search_placeholder, Some(&t.search_key), 640.))
+        .child(
+            // The text field keeps its I-beam; a click focuses the filter like `/`.
+            top_search(&t.search_placeholder, Some(&t.search_key), 640.)
+                .id("menu-search")
+                .on_click(tx.on(Click::Search)),
+        )
         .child(div().flex_1().min_w(u(12.)))
         // Live data has no session count (SPEC §7.7): 0 hides the chip.
         .children((t.live > 0).then(|| {
@@ -104,23 +116,42 @@ pub fn top_bar(t: &TopBar, icons: bool) -> Div {
         .child(div().flex_none().child(seg))
         .child(
             div()
+                .id("menu-settings")
+                .group("menu-settings")
                 .w(u(43.))
                 .flex_none()
                 .flex()
                 .justify_end()
                 .pr(u(2.))
-                .child(icon(Icon::Sun, u(16.), color(TEXT_HINT))),
+                .cursor_pointer()
+                .on_click(tx.on(Click::Settings))
+                .child(
+                    icon(Icon::Sun, u(16.), color(TEXT_HINT))
+                        .group_hover("menu-settings", |s| s.text_color(color(TEXT))),
+                ),
         )
         .child(div().w(u(25.)).flex_none())
 }
 
 /// `icons`: a narrow window; rows show their icon only (the counts go, an alert keeps a dot).
 /// The rows scroll when the window is shorter than the list; the daemon footer stays.
-pub fn sidebar(s: &Sidebar, icons: bool) -> Div {
+pub fn sidebar(s: &Sidebar, icons: bool, tx: &Tx) -> Div {
     if icons {
-        return icon_sidebar(s);
+        return icon_sidebar(s, tx);
     }
-    let row = |r: &NavRow| menu_side_row(icon_of(r.glyph), &r.label, r.count, r.alert, r.current);
+    // Rows are numbered Home, Waiting on you, then the workspaces (`Click::Nav`).
+    let row = |(i, r): (usize, &NavRow)| {
+        hit(("menu-nav", i))
+            .on_click(tx.on(Click::Nav(i)))
+            .child(menu_side_row(
+                icon_of(r.glyph),
+                &r.label,
+                r.count,
+                r.alert,
+                r.current,
+            ))
+    };
+    let n = s.nav.len();
     div()
         .w(u(fit::SIDEBAR_W))
         .h_full()
@@ -133,6 +164,10 @@ pub fn sidebar(s: &Sidebar, icons: bool) -> Div {
             div().pl(u(4.)).pb(u(14.)).child(
                 // Like `button(..).size(Large)` with the mockup's tighter left padding.
                 text_w(TYPE_CONTROL_LARGE, TEXT, WEIGHT_MEDIUM)
+                    .id("menu-new")
+                    .cursor_pointer()
+                    .hover(|s| s.bg(color(hover_fill(RAISED_CARD))))
+                    .on_click(tx.on(Click::New))
                     .w(u(118.))
                     .h(u(44.))
                     .pl(u(15.5))
@@ -155,16 +190,26 @@ pub fn sidebar(s: &Sidebar, icons: bool) -> Div {
                 .overflow_y_scroll()
                 .flex()
                 .flex_col()
-                .children(s.nav.iter().map(row))
+                .children(s.nav.iter().enumerate().map(row))
                 .child(div().h(u(12.)).flex_none())
                 .child(menu_sidebar_header(&s.collections_header, true))
-                .children(s.collections.iter().map(row)),
+                .children(
+                    s.collections
+                        .iter()
+                        .enumerate()
+                        .map(|(j, r)| row((n + j, r))),
+                ),
         )
         .child(daemon(s))
 }
 
-fn icon_sidebar(s: &Sidebar) -> Div {
-    let row = |r: &NavRow| menu_side_icon(icon_of(r.glyph), r.alert, r.current);
+fn icon_sidebar(s: &Sidebar, tx: &Tx) -> Div {
+    let row = |(i, r): (usize, &NavRow)| {
+        hit(("menu-nav", i))
+            .on_click(tx.on(Click::Nav(i)))
+            .child(menu_side_icon(icon_of(r.glyph), r.alert, r.current))
+    };
+    let n = s.nav.len();
     div()
         .w(u(fit::SIDEBAR_ICONS_W))
         .h_full()
@@ -177,6 +222,10 @@ fn icon_sidebar(s: &Sidebar) -> Div {
         .child(
             div().pb(u(14.)).child(
                 div()
+                    .id("menu-new")
+                    .cursor_pointer()
+                    .hover(|s| s.bg(color(hover_fill(RAISED_CARD))))
+                    .on_click(tx.on(Click::New))
                     .size(u(44.))
                     .flex()
                     .items_center()
@@ -197,7 +246,7 @@ fn icon_sidebar(s: &Sidebar) -> Div {
                 .overflow_y_scroll()
                 .flex()
                 .flex_col()
-                .children(s.nav.iter().map(row))
+                .children(s.nav.iter().enumerate().map(row))
                 .child(
                     div()
                         .my(u(12.))
@@ -206,7 +255,12 @@ fn icon_sidebar(s: &Sidebar) -> Div {
                         .flex_none()
                         .bg(color(ROW_DIVIDER)),
                 )
-                .children(s.collections.iter().map(row)),
+                .children(
+                    s.collections
+                        .iter()
+                        .enumerate()
+                        .map(|(j, r)| row((n + j, r))),
+                ),
         )
         .child(
             div()
@@ -252,14 +306,26 @@ pub fn dot_of(d: crate::scene::Dot) -> DotState {
     dot_state(d)
 }
 
-/// A menu button with its keycap.
-pub fn btn(b: &Btn) -> Button {
+/// A menu button with its keycap. "↵", "c" and "r" buttons run that key on click; any other
+/// (the decision keys y a n N) only show hover feedback: the keys answer a request.
+pub fn btn(b: &Btn, tx: &Tx) -> Button {
     let kind = match b.style {
         BtnStyle::Raised => ButtonKind::Primary,
         BtnStyle::Ghost => ButtonKind::Ghost,
         BtnStyle::Danger => ButtonKind::Danger,
     };
-    button(b.label.clone(), kind).key(b.key.clone())
+    key_button(button(b.label.clone(), kind).key(b.key.clone()), b, tx)
+}
+
+/// `button` clickable when its keycap is a key a click may press.
+pub fn key_button(button: Button, b: &Btn, tx: &Tx) -> Button {
+    match KeyBtn::of(&b.key) {
+        Some(k) => button.on_click(
+            SharedString::from(format!("btn-{}", b.label)),
+            tx.on(Click::Key(k)),
+        ),
+        None => button.hover_only(),
+    }
 }
 
 /// A menu chip (filters, kinds, sort).

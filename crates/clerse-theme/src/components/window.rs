@@ -189,6 +189,7 @@ fn tab_label_at(
     meta: Option<&str>,
 ) -> Vec<AnyElement> {
     let mut v: Vec<AnyElement> = vec![];
+    let hover = if selected { TEXT } else { TEXT_SECONDARY };
     match lead {
         TabLead::Dot(d) => {
             let d = if selected && d != DotState::None {
@@ -210,6 +211,7 @@ fn tab_label_at(
                     TEXT_HINT
                 }),
             )
+            .group_hover(TAB_GROUP, move |s| s.text_color(color(hover)))
             .into_any_element(),
         ),
     }
@@ -228,6 +230,7 @@ fn tab_label_at(
                     TEXT_HINT
                 },
             )
+            .group_hover(TAB_GROUP, move |s| s.text_color(color(hover)))
             .child(SharedString::from(m.to_string()))
             .into_any_element(),
         );
@@ -236,6 +239,24 @@ fn tab_label_at(
 }
 
 type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
+/// Group name of a clickable tab: its meta text and kind icon brighten on hover.
+pub const TAB_GROUP: &str = "clerse-tab";
+
+/// `tab` with a click handler (pointer cursor, hover group), when it has one and an id scope.
+fn clickable_tab(tab: Div, id: &Option<ElementId>, on: &Option<ClickHandler>) -> AnyElement {
+    match (id, on) {
+        (Some(_), Some(h)) => {
+            let h = h.clone();
+            tab.id("win-tab")
+                .group(TAB_GROUP)
+                .cursor_pointer()
+                .on_click(move |e, w, cx| h(e, w, cx))
+                .into_any_element()
+        }
+        _ => tab.into_any_element(),
+    }
+}
 
 /// Window controls (`-` and the maximise glyph) on the right of the tab row.
 fn controls(
@@ -261,11 +282,14 @@ fn controls_sized(
     max: &Option<ClickHandler>,
 ) -> Div {
     let btn = |i: Icon, name: &'static str, h: &Option<ClickHandler>| -> AnyElement {
-        let b = div().child(icon(i, u(isz), color(TEXT_HINT)));
+        let b = div().child(
+            icon(i, u(isz), color(TEXT_HINT)).group_hover(name, |s| s.text_color(color(TEXT))),
+        );
         match (id, h) {
             (Some(_), Some(h)) => {
                 let h = h.clone();
                 b.id(name)
+                    .group(name)
                     .cursor_pointer()
                     .on_click(move |e, w, cx| h(e, w, cx))
                     .into_any_element()
@@ -309,6 +333,7 @@ pub struct WindowFrame {
     show_controls: bool,
     on_min: Option<ClickHandler>,
     on_max: Option<ClickHandler>,
+    on_tab: Option<ClickHandler>,
     scroll: Option<(f32, f32)>,
     tab_pads: Option<(f32, f32, f32)>,
     big_controls: bool,
@@ -325,6 +350,7 @@ pub fn window_frame(selected: bool, title: impl Into<SharedString>) -> WindowFra
         show_controls: true,
         on_min: None,
         on_max: None,
+        on_tab: None,
         scroll: None,
         tab_pads: None,
         big_controls: false,
@@ -361,6 +387,14 @@ impl WindowFrame {
     }
     pub fn on_maximize(mut self, f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
         self.on_max = Some(Rc::new(f));
+        self
+    }
+    /// A click on the tab (double clicks too: see `ClickEvent::click_count`). Needs `id`.
+    pub fn on_tab_click(
+        mut self,
+        f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_tab = Some(Rc::new(f));
         self
     }
     /// Tab label padding: `left`, icon-to-title `gap`, and `extra` px added to the right side
@@ -463,7 +497,11 @@ impl RenderOnce for WindowFrame {
             .flex_col()
             .child(body)
             // Tab last: its fill covers the body's top border under it.
-            .child(div().absolute().top_0().left_0().child(tab))
+            .child(clickable_tab(
+                div().absolute().top_0().left_0().child(tab),
+                &self.id,
+                &self.on_tab,
+            ))
             .children(ctl);
         match self.id {
             Some(id) => div().id(id).size_full().child(content).into_any_element(),
@@ -547,18 +585,44 @@ pub struct StackTab {
 pub struct TabStack {
     tabs: Vec<StackTab>,
     row: Option<(Vec<f32>, bool)>,
+    on_tab: Option<TabHandler>,
+    on_min: Option<ClickHandler>,
+    on_max: Option<ClickHandler>,
     children: Vec<AnyElement>,
 }
+
+type TabHandler = Rc<dyn Fn(usize, &ClickEvent, &mut Window, &mut App)>;
 
 pub fn tab_stack(tabs: Vec<StackTab>) -> TabStack {
     TabStack {
         tabs,
         row: None,
+        on_tab: None,
+        on_min: None,
+        on_max: None,
         children: vec![],
     }
 }
 
 impl TabStack {
+    /// A click on tab `i` (back to front, as given). Call inside an id scope.
+    pub fn on_tab(
+        mut self,
+        f: impl Fn(usize, &ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_tab = Some(Rc::new(f));
+        self
+    }
+    /// The front window's `-` and maximise controls (stepped form only).
+    pub fn on_controls(
+        mut self,
+        min: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+        max: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_min = Some(Rc::new(min));
+        self.on_max = Some(Rc::new(max));
+        self
+    }
     /// Reader form (reading-2): every tab on one row, the FIRST tab is the front window and
     /// overlaps the next; `offsets` are each tab's left edge from the stack's left (design px).
     /// No stepped strips and no window controls. `strong`: the front tab gets the strong outline
@@ -584,7 +648,7 @@ impl RenderOnce for TabStack {
         let n = self.tabs.len();
         let front = n.saturating_sub(1);
         let mut root = div().relative().size_full();
-        for (i, t) in self.tabs.into_iter().enumerate() {
+        for (i, t) in std::mem::take(&mut self.tabs).into_iter().enumerate() {
             let x = x_step * i as f32;
             let top = step * i as f32;
             // Stack tabs are main-size (canvas-2: 14 px titles, 13.5 px dot-to-title).
@@ -634,15 +698,18 @@ impl RenderOnce for TabStack {
                         ),
                 );
             }
-            root = root.child(div().absolute().top(u(top)).left(u(x)).child(tab));
+            root = root.child(self.tab_at(i, div().absolute().top(u(top)).left(u(x)).child(tab)));
         }
-        root.child(controls(h, false, &None, &None, &None).top(u(step * front as f32)))
+        let id = (self.on_min.is_some() || self.on_max.is_some())
+            .then(|| ElementId::from("stack-controls"));
+        // The buttons' ids ("win-min", "win-max") live in the caller's id scope.
+        root.child(controls(h, false, &id, &self.on_min, &self.on_max).top(u(step * front as f32)))
             .into_any_element()
     }
 }
 
 impl TabStack {
-    fn render_row(self, xs: Vec<f32>, strong: bool) -> Div {
+    fn render_row(mut self, xs: Vec<f32>, strong: bool) -> Div {
         let h = TAB_STACK;
         let pad_right = f32::from(TabGeom::for_height(px(h)).slant_width(px(h))) + 0.62 * h - 10.;
         let body = window_body(false)
@@ -651,10 +718,14 @@ impl TabStack {
             .left_0()
             .right_0()
             .bottom_0()
-            .child(div().size_full().children(self.children));
+            .child(
+                div()
+                    .size_full()
+                    .children(std::mem::take(&mut self.children)),
+            );
         let mut root = div().relative().size_full().child(body);
         // Back to front: the rightmost tab first, so each tab's slant lies over its right neighbour.
-        for (i, t) in self.tabs.into_iter().enumerate().rev() {
+        for (i, t) in std::mem::take(&mut self.tabs).into_iter().enumerate().rev() {
             let x = xs.get(i).copied().unwrap_or(0.);
             let tab = folder_tab(h, false)
                 .strong(strong && i == 0)
@@ -669,9 +740,24 @@ impl TabStack {
                     &t.title,
                     t.meta.as_ref().map(|m| m.as_ref()),
                 ));
-            root = root.child(div().absolute().top_0().left(u(x)).child(tab));
+            root = root.child(self.tab_at(i, div().absolute().top_0().left(u(x)).child(tab)));
         }
         root
+    }
+
+    /// Tab `i`'s box, clickable when there is a handler.
+    fn tab_at(&self, i: usize, tab: Div) -> AnyElement {
+        match &self.on_tab {
+            Some(h) => {
+                let h = h.clone();
+                tab.id(("stack-tab", i))
+                    .group(TAB_GROUP)
+                    .cursor_pointer()
+                    .on_click(move |e, w, cx| h(i, e, w, cx))
+                    .into_any_element()
+            }
+            None => tab.into_any_element(),
+        }
     }
 }
 

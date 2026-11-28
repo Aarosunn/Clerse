@@ -28,6 +28,9 @@ use crate::reader::{TermSpan, TermStyle};
 use crate::scene::{Dot, Span, WinKind};
 use crate::state::{is_question, questions};
 
+mod ui;
+pub use ui::*;
+
 /// Agent column and tag: the daemon has no provider field (SPEC §7.7).
 pub const AGENT: &str = "Claude Code";
 /// The daemon's default and clamp for `global/permission_timeout_secs` (`permissions.rs`).
@@ -112,6 +115,8 @@ pub struct MenuState {
     pub filter: String,
     /// Palette, deny-reason or model text.
     pub text: String,
+    /// UI-only controls: sort, filter dropdowns, side-card tab, model pick (see `ui`).
+    pub ui: MenuUi,
 }
 
 impl MenuState {
@@ -340,9 +345,12 @@ impl<'a> Ctx<'a> {
         } else {
             ""
         };
-        let shown: Vec<usize> = (0..all.len())
+        let on_home = s.screen == MenuScreen::Home;
+        let mut shown: Vec<usize> = (0..all.len())
             .filter(|&i| hit(&all[i].p.name, ws_filter))
+            .filter(|&i| !on_home || s.ui.passes(all[i].dot))
             .collect();
+        sort_shown(&all, &mut shown, s.ui.sort);
         let sel = shown
             .iter()
             .copied()
@@ -737,7 +745,7 @@ fn screen(cx: &Ctx, cur: bool) -> Screen {
                 StatusLine {
                     location: s("Home"),
                     position: n(cx.shown.len(), pos),
-                    extra: s("Sorted by last active"),
+                    extra: cx.s.ui.sort_label(),
                     hints: vec![
                         hint("j k", "move"),
                         hint("l", "threads"),
@@ -926,9 +934,25 @@ fn home(cx: &Ctx, cur: bool) -> Home {
         .iter()
         .map(|&i| ws_row(cx, &cx.all[i], cur && Some(i) == cx.sel))
         .collect();
+    let ui = &cx.s.ui;
+    let menu = match ui.open {
+        Some((MenuKind::Filter(f), cursor)) => {
+            Some((f, drop_menu(ui, MenuKind::Filter(f), cursor)))
+        }
+        _ => None,
+    };
     Home {
         title: s("Home"),
-        filters: vec![],
+        filters: (0..FILTERS.len())
+            .map(|f| Chip {
+                label: ui.chip_label(f),
+                count: None,
+                glyph: None,
+                dropdown: true,
+                selected: ui.filters[f] != 0,
+            })
+            .collect(),
+        menu,
         pickup_label: s("Pick up where you left off"),
         pickups: pickups(cx),
         table_head: head("All workspaces", rows.len()),
@@ -944,10 +968,23 @@ fn home(cx: &Ctx, cur: bool) -> Home {
             .iter()
             .map(|n| Column { name: s(n) })
             .collect(),
-            sorted: 4,
+            sorted: ui.sort.0,
+            asc: ui.sort.1,
             checkbox: false,
             groups: vec![WsGroup { header: None, rows }],
         },
+    }
+}
+
+/// The rows of the open dropdown `kind`.
+fn drop_menu(ui: &MenuUi, kind: MenuKind, cursor: usize) -> DropMenu {
+    DropMenu {
+        rows: options(kind)
+            .iter()
+            .enumerate()
+            .map(|(i, o)| (s(o), ui.chosen(kind) == Some(i)))
+            .collect(),
+        cursor,
     }
 }
 
@@ -1005,8 +1042,8 @@ fn workspace_card(cx: &Ctx, w: &Ws) -> WorkspaceCard {
         title: w.p.name.clone(),
         path: w.p.path.clone(),
         tabs: Tabs {
-            items: vec![s("Details")],
-            selected: 0,
+            items: vec![s("Details"), s("Activity")],
+            selected: cx.s.ui.tab,
         },
         recent_head: head("Recent threads", w.threads.len()),
         recent: recent
@@ -1485,6 +1522,10 @@ enum Cmd {
     Screen(MenuScreen),
     Settings,
     Model,
+    /// Settings with the model dropdown open (UI-only, see `ui`).
+    ModelList,
+    /// A key of Home's list (f, s, S), from any screen: go Home, then press it.
+    List(&'static str),
 }
 
 struct Command {
@@ -1637,6 +1678,27 @@ const COMMANDS: &[Command] = &[
         Cmd::Canvas(&["ctrl-n"]),
     ),
     cmd(
+        "List",
+        Glyph::Filter,
+        "Filter by status",
+        &["f"],
+        Cmd::List("f"),
+    ),
+    cmd(
+        "List",
+        Glyph::List,
+        "Sort by the next column",
+        &["s"],
+        Cmd::List("s"),
+    ),
+    cmd(
+        "List",
+        Glyph::List,
+        "Reverse the sort",
+        &["S"],
+        Cmd::List("S"),
+    ),
+    cmd(
         "Settings",
         Glyph::Clock,
         "Approval timeout",
@@ -1649,6 +1711,13 @@ const COMMANDS: &[Command] = &[
         "Switch model (global)",
         &["ctrl", "m"],
         Cmd::Model,
+    ),
+    cmd(
+        "Settings",
+        Glyph::List,
+        "Model list (not saved)",
+        &["m"],
+        Cmd::ModelList,
     ),
 ];
 
@@ -1748,6 +1817,9 @@ fn live_sheet(mut sheet: Settings, live: &Live, st: &MenuState) -> Settings {
         description: s("Passed to claude for every new turn. Global, not per branch."),
         value: if editing {
             st.text.clone()
+        } else if let Some(i) = st.ui.model {
+            // Picked in the dropdown: shown, not saved.
+            s(MODELS[i])
         } else {
             live.model
                 .clone()
@@ -1756,12 +1828,17 @@ fn live_sheet(mut sheet: Settings, live: &Live, st: &MenuState) -> Settings {
         },
         editing,
         focused: st.row == 1,
+        menu: match st.ui.open {
+            Some((MenuKind::Model, cursor)) => Some(drop_menu(&st.ui, MenuKind::Model, cursor)),
+            _ => None,
+        },
     });
     sheet.saved_to = s("the daemon, global scope");
     sheet.hints = vec![
         hint("j k", "move"),
         hint("h l", "change"),
         hint("↵", "edit model"),
+        hint("m", "model list"),
         hint("esc", "close"),
     ];
     sheet
@@ -1786,6 +1863,7 @@ fn bare_settings() -> Settings {
         }],
         title: s("Permissions"),
         subtitle: String::new(),
+        empty: false,
         timeout: SliderSetting {
             label: String::new(),
             description: String::new(),
@@ -1821,6 +1899,11 @@ fn moved<T: PartialEq + Clone>(ids: &[T], cur: Option<&T>, d: isize) -> Option<T
 
 /// One key press. Typed text goes to the active field (`Editing`); the caller does the IO.
 pub fn key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
+    // An open dropdown owns the keys.
+    if st.ui.open.is_some() {
+        menu_key(st, key);
+        return None;
+    }
     if st.editing != Editing::None {
         return edit_key(st, live, key);
     }
@@ -1850,6 +1933,19 @@ pub fn key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
         }
         "escape" | "tab" => Some(Action::Close),
         "ctrl-n" => Some(Action::Run(&["ctrl-n"])),
+        // Home's list: sort by the next column, reverse, open the Status filter.
+        "s" if home_list(st) => {
+            st.ui.apply(UiAction::SortNext);
+            None
+        }
+        "S" if home_list(st) => {
+            st.ui.apply(UiAction::SortFlip);
+            None
+        }
+        "f" if st.screen == MenuScreen::Home => {
+            st.ui.apply(UiAction::Open(MenuKind::Filter(STATUS)));
+            None
+        }
         "j" | "down" => {
             step(st, live, 1);
             None
@@ -1871,6 +1967,11 @@ pub fn key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
         "y" | "a" | "n" | "N" if st.screen == MenuScreen::Inbox => decide(st, live, key),
         _ => None,
     }
+}
+
+/// The workspace table is what `s` / `S` sort.
+fn home_list(st: &MenuState) -> bool {
+    st.screen == MenuScreen::Home
 }
 
 /// Pin the request the inbox cursor shows, so the next decision key answers that one.
@@ -2122,6 +2223,18 @@ fn run(st: &mut MenuState, live: &Live) -> Option<Action> {
             }
             None
         }
+        Cmd::List(k) => {
+            if st.screen != MenuScreen::Home {
+                go(st, MenuScreen::Home);
+            }
+            key(st, live, k)
+        }
+        Cmd::ModelList => {
+            st.layer = Layer::Settings;
+            st.row = 1;
+            st.ui.apply(UiAction::Open(MenuKind::Model));
+            None
+        }
         Cmd::Settings | Cmd::Model => {
             st.layer = Layer::Settings;
             if c.cmd == Cmd::Model {
@@ -2161,6 +2274,10 @@ fn settings_key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
                 key: s("permission_timeout_secs"),
                 value: json!(v),
             }))
+        }
+        "m" => {
+            st.ui.apply(UiAction::Open(MenuKind::Model));
+            None
         }
         "enter" if st.row == 1 => {
             st.editing = Editing::Model;

@@ -155,3 +155,30 @@ behaviour you will notice:
   3/5 each (request answered off screen, reconnect without re-subscribe, invented settings rows, dead palette
   commands, and more) → all fixed with tests.
 - The run paused four times on usage limits; no work was lost (state in git + this file).
+
+# UI follow-up (2026-11-28, on `main`)
+
+Owner's asks: fit any window size, render markdown, I-beam cursor, clickable controls without new backend
+calls, general animations. The 5/5 polish round was dropped by the owner (fix lists kept outside the repo).
+
+- **Resizing (cb57358).** Pure sizing rules in `views/fit.rs`; canvas fits and centres a freshly opened project,
+  Reader side columns shrink then hide, menu sidebar collapses to icons, side card and table columns drop,
+  overlays centre and scroll. Minimum window 760x520. `scripts/shot.sh` takes `SHOT_W` / `SHOT_H`.
+- **Markdown (435a129, 254617a).** `markdown::parse` (pulldown-cmark) → blocks carried by the scene; replies and
+  user bubbles render bold, lists, headings, code blocks, quotes, tables on the canvas and in the Reader; menu
+  excerpts inline-only. A streaming tail closes open markers. Fixtures: `gallery-md`, `canvas-md`.
+- **Clickable controls + motion (this commit).** A click calls the same model or view action as its key. New
+  controls (model picker `ctrl-m`, attach menu `ctrl-u`, menu sort `s` / `S`, Status filter `f`, settings model
+  list `m`) are UI-only state (`ui_state::Controls`, `menu_live::MenuUi`) and send nothing. Menu clicks reach the
+  model as `MenuView` events → `Model::menu_click` → `menu_live::click`. **Permission buttons are hover-only on
+  purpose** (keys still answer): a mouse path to approvals needs the owner's review. Motion: timings in
+  `clerse-theme/src/motion.rs`; popovers, palette and sheet fade in, the app's own camera moves ease, view switches
+  and new windows fade in; `CLERSE_NO_MOTION=1` turns it off (`shot.sh` sets it).
+- **Verified:** 304 tests, clippy, fmt; all 18 fixtures pixel-identical at rest at 1600x1000 against shots taken
+  before this work (reading-1 differs by ~5 px from the diff-clip fix). Clicks are covered by gpui tests; the
+  headless compositor has no pointer, so hover and motion have not been seen running: owner to check by hand.
+- **Open:** Continue / Branch is a label only (the next send still continues); grid view, pick-up cards, Files kind
+  chips and the inbox sort chip are not clickable; `i` cannot bring back a side card hidden for width; italic is
+  upright (Geist has no italic face); links are not clickable; a half-typed link shows raw while streaming;
+  streaming parse cost not measured; the model picker popover covers the card's Deny button while open; the
+  waiting animation is undecided (six candidates shown to the owner).

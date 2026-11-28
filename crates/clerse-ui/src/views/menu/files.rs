@@ -1,15 +1,21 @@
 //! menu-3: every attachment of a workspace as preview cards, grouped by thread, with the file
 //! pane (diff preview and details) as the side card.
+use super::Tx;
 use super::columns::icon_of;
 use super::columns::{btn_kind, chip_of, crumb, delta};
-use super::shell::dot_of;
+use super::shell::{dot_of, key_button};
 use crate::menu::LineKind;
 use crate::menu::*;
+use crate::menu_live::Click;
 use crate::reader::{TermSpan, TermStyle};
 use clerse_theme::components::*;
 use clerse_theme::icon;
 use clerse_theme::tokens::*;
-use gpui::{AnyElement, Div, IntoElement, ParentElement, SharedString, Styled, div};
+use gpui::prelude::FluentBuilder;
+use gpui::{
+    AnyElement, Div, InteractiveElement, IntoElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, div,
+};
 
 fn sh(s: &str) -> SharedString {
     SharedString::from(s.to_string())
@@ -25,7 +31,7 @@ const CARD_MIN: f32 = 200.;
 const CARD_GAP: f32 = 14.5;
 
 /// `w`: the card's inner width.
-pub fn main(f: &Files, w: f32) -> AnyElement {
+pub fn main(f: &Files, w: f32, tx: &Tx) -> AnyElement {
     let cols = crate::views::fit::cards_that_fit(w, usize::MAX, CARD_MIN, CARD_GAP);
     div()
         .w_full()
@@ -49,12 +55,28 @@ pub fn main(f: &Files, w: f32) -> AnyElement {
                 .gap(u(8.))
                 .children(f.kinds.iter().map(chip_of)),
         )
-        .children(f.groups.iter().map(|g| group(g, cols)))
+        .children({
+            // Cards are numbered across the groups, in the order the model lists the files.
+            let mut start = 0;
+            f.groups
+                .iter()
+                .map(|g| {
+                    let d = group(g, cols, start, tx);
+                    start += g.cards.len();
+                    d
+                })
+                .collect::<Vec<_>>()
+        })
         .into_any_element()
 }
 
-fn group(g: &FileGroup, cols: usize) -> Div {
-    let mut cards: Vec<AnyElement> = g.cards.iter().map(card).collect();
+fn group(g: &FileGroup, cols: usize, start: usize, tx: &Tx) -> Div {
+    let mut cards: Vec<AnyElement> = g
+        .cards
+        .iter()
+        .enumerate()
+        .map(|(i, c)| card(c, start + i, tx))
+        .collect();
     // Empty slots keep a short last row at the full rows' card width.
     while !cards.len().is_multiple_of(cols) {
         cards.push(div().flex_1().into_any_element());
@@ -96,13 +118,19 @@ fn group(g: &FileGroup, cols: usize) -> Div {
         )
 }
 
-fn card(c: &FileCard) -> AnyElement {
+fn card(c: &FileCard, i: usize, tx: &Tx) -> AnyElement {
     let (foot_bg, name_c, meta_c, icon_c) = if c.cursor {
         (ACCENT, TEXT, CURSOR_FOOTER_META, TEXT)
     } else {
         (CARD_FOOTER_BG, TEXT, TEXT_HINT, TEXT_HINT)
     };
+    let group = SharedString::from(format!("file-card-{i}"));
+    let cursor = c.cursor;
     div()
+        .id(("file-card", i))
+        .group(group.clone())
+        .cursor_pointer()
+        .on_click(tx.on(Click::Row { col: 0, i }))
         .flex_1()
         .min_w_0()
         .h(u(186.))
@@ -138,6 +166,10 @@ fn card(c: &FileCard) -> AnyElement {
                 .border_t_1()
                 .border_color(color(PILL))
                 .bg(color(foot_bg))
+                // The cursor card keeps its accent; the others lift one step.
+                .when(!cursor, |d| {
+                    d.group_hover(group, |s| s.bg(color(MENU_HOVER)))
+                })
                 .child(
                     div()
                         .pt(u(1.))
@@ -300,7 +332,7 @@ fn diagram() -> AnyElement {
 
 // ---- side card --------------------------------------------------------------------------------
 
-pub fn side(p: &FilePane) -> AnyElement {
+pub fn side(p: &FilePane, tx: &Tx) -> AnyElement {
     let tabs = div()
         .w_full()
         .px(u(24.))
@@ -367,11 +399,13 @@ pub fn side(p: &FilePane) -> AnyElement {
                 .flex()
                 .items_center()
                 .gap(u(14.))
-                .children(
-                    p.footer.iter().enumerate().map(|(i, b)| {
-                        button(sh(&b.label), btn_kind(b.style, i == 0)).key(sh(&b.key))
-                    }),
-                ),
+                .children(p.footer.iter().enumerate().map(|(i, b)| {
+                    key_button(
+                        button(sh(&b.label), btn_kind(b.style, i == 0)).key(sh(&b.key)),
+                        b,
+                        tx,
+                    )
+                })),
         )
         .into_any_element()
 }

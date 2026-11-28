@@ -115,6 +115,13 @@ pub struct Tag {
     pub delta: bool,
 }
 
+/// An open dropdown: its rows `(label, chosen)` and the cursor row.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DropMenu {
+    pub rows: Vec<(String, bool)>,
+    pub cursor: usize,
+}
+
 /// A section label with an optional count and unit: "Recent threads 16", "Changes in this
 /// thread 2 files".
 #[derive(Debug, Clone, PartialEq)]
@@ -280,6 +287,8 @@ pub struct WsTable {
     pub columns: Vec<Column>,
     /// The column drawn bright with a chevron.
     pub sorted: usize,
+    /// Chevron up: sorted smallest first.
+    pub asc: bool,
     /// Leading checkbox column (organize).
     pub checkbox: bool,
     pub groups: Vec<WsGroup>,
@@ -309,6 +318,8 @@ pub struct Pickup {
 pub struct Home {
     pub title: String,
     pub filters: Vec<Chip>,
+    /// The open dropdown of a filter chip: the chip's index and its rows.
+    pub menu: Option<(usize, DropMenu)>,
     pub pickup_label: String,
     pub pickups: Vec<Pickup>,
     /// "All workspaces 13".
@@ -709,6 +720,8 @@ pub struct TextSetting {
     pub editing: bool,
     /// Keyboard focus: strong accent outline, like `SliderSetting::focused`.
     pub focused: bool,
+    /// The model dropdown, when open (UI-only).
+    pub menu: Option<DropMenu>,
 }
 
 /// "Per-tool timeouts" / "Always allow": a labelled card of `(mono name, dim right)` rows
@@ -733,6 +746,8 @@ pub struct Settings {
     pub nav: Vec<NavRow>,
     pub title: String,
     pub subtitle: String,
+    /// A section with nothing to set: the sheet shows the title and "Nothing to set yet".
+    pub empty: bool,
     pub timeout: SliderSetting,
     pub when_passes: DropdownSetting,
     /// Live only: the `global/model` row under the timeout.

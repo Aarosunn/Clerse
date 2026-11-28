@@ -7,14 +7,16 @@
 
 use crate::menu::*;
 use crate::menu_fixtures;
+use crate::menu_live::{Click, SheetAction, SheetUi};
 use crate::views::Workbench;
 use crate::views::canvas::size_f;
 use crate::views::fit::{self, MenuFit};
 use clerse_theme::components::*;
+use clerse_theme::motion;
 use clerse_theme::tokens::*;
 use gpui::{
-    AnyElement, AppContext, Context, Entity, InteractiveElement, IntoElement, ParentElement,
-    Render, Styled, Window, div,
+    AnyElement, App, AppContext, ClickEvent, Context, Entity, InteractiveElement, IntoElement,
+    MouseButton, ParentElement, Render, Styled, WeakEntity, Window, div,
 };
 
 pub mod columns;
@@ -27,10 +29,47 @@ pub mod settings;
 pub mod shell;
 pub mod table;
 
+impl gpui::EventEmitter<Click> for MenuView {}
+
 pub struct MenuView {
     scene: MenuScene,
     /// The canvas-1 scene behind the palette (misc-5).
     canvas: Option<Entity<Workbench>>,
+    /// What the settings sheet keeps by itself (fixture controls, the slider while dragged).
+    local: SheetUi,
+}
+
+/// How the screens report a mouse click. A click for the model (`Click`) is emitted as an event;
+/// the workbench hands it to `Model::menu_click` -> `menu_live::click` -> `Action`, the same
+/// actions the keys produce. A click on a control the model knows nothing of
+/// (the sheet's fixture toggles, the slider while it moves) is applied to this view's own
+/// [`SheetUi`].
+#[derive(Clone)]
+pub struct Tx {
+    me: WeakEntity<MenuView>,
+}
+
+impl Tx {
+    /// Send `c` to the model (emitted; delivered after the event being handled finishes).
+    pub fn send(&self, c: Click, _: &mut Window, cx: &mut App) {
+        self.me.update(cx, |_, cx| cx.emit(c)).ok();
+    }
+
+    /// A click handler that sends `c`.
+    pub fn on(&self, c: Click) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+        let tx = self.clone();
+        move |_, w, cx| tx.send(c.clone(), w, cx)
+    }
+
+    /// Change the sheet's own state.
+    pub fn sheet(&self, a: SheetAction, cx: &mut App) {
+        self.me
+            .update(cx, |v, cx| {
+                v.local.apply(a);
+                cx.notify();
+            })
+            .ok();
+    }
 }
 
 impl MenuView {
@@ -39,7 +78,11 @@ impl MenuView {
             .then(|| crate::fixtures::load("canvas-1"))
             .flatten()
             .map(|s| cx.new(|cx| Workbench::new(s, window, cx)));
-        Self { scene, canvas }
+        Self {
+            scene,
+            canvas,
+            local: SheetUi::default(),
+        }
     }
 
     /// A menu drawing live data: the scene comes from `menu_live::scene(&live, &state)` and is
@@ -49,11 +92,21 @@ impl MenuView {
         Self {
             scene,
             canvas: None,
+            local: SheetUi::default(),
         }
     }
 
     pub fn set_scene(&mut self, scene: MenuScene, cx: &mut Context<Self>) {
         if self.scene != scene {
+            let timeout = |s: &MenuScene| match &s.overlay {
+                Some(Overlay::Settings(x)) => Some(x.timeout.value),
+                _ => None,
+            };
+            match (timeout(&scene), timeout(&self.scene)) {
+                (Some(now), Some(before)) => self.local.scene_changed(now, before),
+                (None, _) => self.local = SheetUi::default(),
+                _ => {}
+            }
             self.scene = scene;
             cx.notify();
         }
@@ -62,23 +115,31 @@ impl MenuView {
 
 /// An overlay in a `w` x `h` window: at its mockup place at 1600 x 1000 (palette 360,132;
 /// settings 240,84), centred and at most the window minus margins otherwise (`fit::overlay`).
-fn overlay_at(o: &Overlay, (w, h): (f32, f32)) -> AnyElement {
+fn overlay_at(o: &Overlay, (w, h): (f32, f32), tx: &Tx, local: &SheetUi) -> AnyElement {
     let (r, el) = match o {
         Overlay::Palette(p) => {
             let r = fit::overlay(w, h, palette::SIZE, 132.);
-            (r, palette::overlay(p, (r.w, r.h)))
+            (r, palette::overlay(p, (r.w, r.h), tx))
         }
         Overlay::Settings(s) => {
             let r = fit::overlay(w, h, settings::SIZE, 84.);
-            (r, settings::overlay(s, (r.w, r.h)))
+            let mut s = (**s).clone();
+            local.apply_to(&mut s);
+            (r, settings::overlay(&s, (r.w, r.h), tx, local))
         }
     };
-    div()
-        .absolute()
-        .left(u(r.x))
-        .top(u(r.y))
-        .child(el)
-        .into_any_element()
+    // `occlude`: a click on the panel is the panel's, not the scrim's behind it. Motion: the
+    // palette fades in and rises a few px (FAST), the sheet fades in (BASE). Keys and clicks act
+    // on the final state at once; only the drawing eases.
+    let (palette, d) = match o {
+        Overlay::Palette(_) => (true, motion::fast()),
+        Overlay::Settings(_) => (false, motion::base()),
+    };
+    let panel = div().absolute().left(u(r.x)).occlude().child(el);
+    motion::animate(panel, "menu-overlay", d, move |p, t| {
+        let rise = if palette { motion::RISE * (1. - t) } else { 0. };
+        p.top(u(r.y + rise)).opacity(t)
+    })
 }
 
 fn card() -> gpui::Div {
@@ -100,7 +161,7 @@ fn side_w(s: &Screen) -> Option<f32> {
 }
 
 /// `s` in a window `w` px wide.
-fn screen(s: &Screen, w: f32) -> AnyElement {
+fn screen(s: &Screen, w: f32, tx: &Tx) -> AnyElement {
     let m: MenuFit = fit::menu(w, side_w(s));
     // Columns is full-bleed: it pads its own header.
     let bleed = matches!(s.main, Main::Columns(_));
@@ -110,17 +171,17 @@ fn screen(s: &Screen, w: f32) -> AnyElement {
         m.main_w - fit::MAIN_PAD
     };
     let main = match &s.main {
-        Main::Home(h) => home::main(h, inner),
-        Main::Columns(c) => columns::main(c, inner),
-        Main::Files(f) => files::main(f, inner),
+        Main::Home(h) => home::main(h, inner, tx),
+        Main::Columns(c) => columns::main(c, inner, tx),
+        Main::Files(f) => files::main(f, inner, tx),
         Main::Organize(o) => organize::main(o, inner),
-        Main::Inbox(i) => inbox::main(i),
+        Main::Inbox(i) => inbox::main(i, tx),
     };
     let side = s.side.as_ref().filter(|_| m.side).map(|side| match side {
-        Side::Workspace(w) => home::side(w),
-        Side::File(f) => files::side(f),
+        Side::Workspace(w) => home::side(w, tx),
+        Side::File(f) => files::side(f, tx),
         Side::Move(m) => organize::side(m),
-        Side::Request(r) => inbox::side(r),
+        Side::Request(r) => inbox::side(r, tx),
     });
     let side_w = side_w(s).unwrap_or(0.);
     div()
@@ -128,14 +189,14 @@ fn screen(s: &Screen, w: f32) -> AnyElement {
         .flex()
         .flex_col()
         .bg(color(MENU_APP))
-        .child(shell::top_bar(&s.shell.top, m.icons))
+        .child(shell::top_bar(&s.shell.top, m.icons, tx))
         .child(
             div()
                 .flex_1()
                 .min_h_0()
                 .flex()
                 .child(
-                    shell::sidebar(&s.shell.sidebar, m.icons)
+                    shell::sidebar(&s.shell.sidebar, m.icons, tx)
                         .debug_selector(|| "menu-sidebar".into()),
                 )
                 .child(
@@ -180,29 +241,53 @@ impl NoSide for gpui::Div {
 }
 
 impl Render for MenuView {
-    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let size = size_f(window.viewport_size());
+        let tx = Tx {
+            me: cx.entity().downgrade(),
+        };
+        let local = self.local.clone();
         let root = div().size_full().relative();
         if self.scene.backdrop == Backdrop::Live {
             // Over a live screen, or (no screen) over whatever the caller draws behind: the
             // canvas, so no background of our own.
             let root = match &self.scene.screen {
-                Some(s) => root
-                    .bg(color(MENU_APP))
-                    .child(screen(s, size.0))
-                    .child(menu_scrim()),
+                Some(s) => {
+                    // The scrim takes the clicks aimed at the screen behind it; a click on it
+                    // closes the palette or the sheet.
+                    let dismiss = tx.clone();
+                    let scrim = menu_scrim()
+                        .occlude()
+                        .on_mouse_down(MouseButton::Left, move |_, w, cx| {
+                            dismiss.send(Click::Dismiss, w, cx)
+                        });
+                    let scrim =
+                        motion::animate(scrim, "menu-scrim", motion::base(), |s, t| s.opacity(t));
+                    root.bg(color(MENU_APP))
+                        .child(screen(s, size.0, &tx))
+                        .child(if self.scene.overlay.is_some() {
+                            scrim
+                        } else {
+                            div().into_any_element()
+                        })
+                }
                 None => root.child(canvas_scrim()),
             };
-            return root.children(self.scene.overlay.as_ref().map(|o| overlay_at(o, size)));
+            return root.children(
+                self.scene
+                    .overlay
+                    .as_ref()
+                    .map(|o| overlay_at(o, size, &tx, &local)),
+            );
         }
         let root = root.bg(color(MENU_APP));
         match (&self.scene.screen, &self.scene.overlay) {
-            (Some(s), _) => root.child(screen(s, size.0)),
+            (Some(s), _) => root.child(screen(s, size.0, &tx)),
             (None, overlay) => {
                 let back = match (self.scene.backdrop, &self.canvas) {
                     (Backdrop::Menu1, _) => menu_fixtures::load("menu-1")
                         .and_then(|m| m.screen)
-                        .map(|s| screen(&s, size.0)),
+                        .map(|s| screen(&s, size.0, &tx)),
                     (Backdrop::Canvas1, Some(c)) => Some(c.clone().into_any_element()),
                     _ => None,
                 };
@@ -212,7 +297,7 @@ impl Render for MenuView {
                     } else {
                         menu_scrim()
                     })
-                    .children(overlay.as_ref().map(|o| overlay_at(o, size)))
+                    .children(overlay.as_ref().map(|o| overlay_at(o, size, &tx, &local)))
             }
         }
     }
@@ -221,7 +306,7 @@ impl Render for MenuView {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::{TestAppContext, px, size};
+    use gpui::{Modifiers, TestAppContext, px, size};
 
     #[gpui::test]
     fn the_side_card_and_the_sidebar_give_way_as_the_window_narrows(cx: &mut TestAppContext) {
@@ -248,5 +333,65 @@ mod tests {
             let b = cx.debug_bounds("menu-sidebar").expect("sidebar");
             assert_eq!(b.size.width, px(sidebar_w), "{w}");
         }
+    }
+
+    use crate::state::{Model, View};
+    use clerse_protocol::{Call, Project};
+    use serde_json::json;
+
+    /// A connected model with two workspaces, the menu open.
+    fn open_menu(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut gpui::VisualTestContext) {
+        cx.update(crate::views::bind_keys);
+        let mut m = Model::new("/w");
+        m.on_connected();
+        let ps: Vec<Project> = [(1, "alpha"), (2, "beta")]
+            .iter()
+            .map(|&(id, name)| Project {
+                id,
+                path: format!("/{name}"),
+                name: name.into(),
+                created_at: id,
+            })
+            .collect();
+        m.on_response(&Call::ProjectList {}, Ok(json!(ps)));
+        let (wb, cx) = cx.add_window_view(|w, cx| Workbench::with_model(m, w, cx));
+        cx.run_until_parked();
+        cx.simulate_keystrokes("tab");
+        wb.update(cx, |t, _| t.live_mut().unwrap().outbox.clear());
+        (wb, cx)
+    }
+
+    fn center(cx: &mut gpui::VisualTestContext, sel: &'static str) -> gpui::Point<gpui::Pixels> {
+        cx.debug_bounds(sel).expect(sel).center()
+    }
+
+    #[gpui::test]
+    fn a_click_moves_the_cursor_then_opens_and_a_ui_control_sends_nothing(cx: &mut TestAppContext) {
+        let (wb, cx) = open_menu(cx);
+        let ws = |wb: &Entity<Workbench>, cx: &mut gpui::VisualTestContext| {
+            wb.read_with(cx, |t, _| t.live_ref().unwrap().model.menu.ws)
+        };
+        // Rows: newest first, so row 1 is alpha (project 1).
+        let at = center(cx, "ws-row-1");
+        cx.simulate_click(at, Modifiers::default());
+        assert_eq!(ws(&wb, cx), Some(1), "first click: the cursor");
+        assert_eq!(wb.read_with(cx, |t, _| t.view()), View::Menu);
+        // A filter chip opens its dropdown; nothing goes to the daemon.
+        let chip = center(cx, "filter-chip-2");
+        cx.simulate_click(chip, Modifiers::default());
+        let (open, sent) = wb.update(cx, |t, _| {
+            let l = t.live_mut().unwrap();
+            (
+                l.model.menu.ui.open.is_some(),
+                std::mem::take(&mut l.outbox),
+            )
+        });
+        assert!(open);
+        assert!(sent.is_empty(), "{sent:?}");
+        // Click outside closes it; a second click on the cursor row opens the workspace.
+        cx.simulate_keystrokes("escape");
+        let at = center(cx, "ws-row-1");
+        cx.simulate_click(at, Modifiers::default());
+        assert_eq!(wb.read_with(cx, |t, _| t.view()), View::Canvas);
     }
 }

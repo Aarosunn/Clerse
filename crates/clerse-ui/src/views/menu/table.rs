@@ -1,10 +1,16 @@
 //! The workspace table shared by Home and Organize.
+use super::Tx;
 use crate::menu::{Cell, WsTable};
+use crate::menu_live::{Click, UiAction};
 use crate::views::fit::{ColFit, table_columns};
 use crate::views::window::dot_state;
 use clerse_theme::Icon;
 use clerse_theme::components::{self as ui, RowKind};
-use gpui::{AnyElement, IntoElement, ParentElement, Styled, div};
+use gpui::{
+    AnyElement, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
+    div,
+};
+use std::rc::Rc;
 
 /// Name column width; the others follow the mockup's x positions (menu-1). None: the flexible
 /// last column.
@@ -36,7 +42,8 @@ fn cell(c: &Cell) -> ui::Cell {
 }
 
 /// `w`: the table's width. Columns shrink, then hide, so cells never overlap (`fit::table_columns`).
-pub fn ws_table(t: &WsTable, checkbox: bool, w: f32) -> AnyElement {
+/// With `tx`, rows move the cursor / open on click and the column names sort.
+pub fn ws_table(t: &WsTable, checkbox: bool, w: f32, tx: Option<&Tx>) -> AnyElement {
     let n = t.columns.len();
     let design: Vec<Option<f32>> = (0..n)
         .map(|i| {
@@ -73,11 +80,27 @@ pub fn ws_table(t: &WsTable, checkbox: bool, w: f32) -> AnyElement {
         .collect();
     // The sorted column's index among the shown ones (none when it hid).
     let sorted = shown(t.sorted).then(|| (0..t.sorted).filter(|&i| shown(i)).count());
+    // Header cell -> column of the full list (hidden columns are skipped).
+    let full: Vec<usize> = (0..n).filter(|&i| shown(i)).collect();
+    let on_sort = tx.map(|tx| {
+        let tx = tx.clone();
+        Rc::new(move |i: usize, w: &mut gpui::Window, cx: &mut gpui::App| {
+            if let Some(&col) = full.get(i) {
+                tx.send(Click::Ui(UiAction::Sort(col)), w, cx);
+            }
+        }) as ui::SortFn
+    });
     let mut out = div()
         .flex()
         .flex_col()
-        .child(ui::ws_table_header(&cols, checkbox, sorted))
+        .child(ui::ws_table_header_sort(
+            &cols,
+            checkbox,
+            sorted.map(|i| (i, t.asc)),
+            on_sort,
+        ))
         .child(div().h(gpui::px(3.)));
+    let mut index = 0;
     for g in &t.groups {
         if let Some((label, n)) = &g.header {
             out = out.child(ui::menu_group_header(label, *n));
@@ -98,13 +121,28 @@ pub fn ws_table(t: &WsTable, checkbox: bool, w: f32) -> AnyElement {
                 .filter(|(i, _)| shown(*i))
                 .map(|(_, c)| c)
                 .collect();
-            out = out.child(ui::ws_table_row(
+            let row = ui::ws_table_row(
                 kind,
                 checkbox.then_some(r.marked),
                 Some(Icon::FolderClosed),
                 &cols,
                 cells,
-            ));
+            );
+            out = match tx {
+                Some(tx) => out.child(
+                    div()
+                        .w_full()
+                        .flex_none()
+                        .debug_selector(move || format!("ws-row-{index}"))
+                        .child(
+                            ui::hit(("ws-row", index))
+                                .on_click(tx.on(Click::Row { col: 0, i: index }))
+                                .child(row),
+                        ),
+                ),
+                None => out.child(row),
+            };
+            index += 1;
         }
     }
     out.into_any_element()

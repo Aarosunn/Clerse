@@ -357,6 +357,7 @@ SPEC keys win over the mockups. Every key hint visible in a mockup is listed, wi
 | r / c | canvas, menu | Reader / Canvas | menu mockups ("c Canvas", "r Reader"). Used for the rail switch too |
 | tab | canvas | open the menu (and back) | **Decision** (ADR 0004 D7): no key in the sources for leaving the canvas |
 | ctrl-m | palette | "Switch model for this branch" | mockup hint; opens the model field (global setting, see §7.7) |
+| ctrl-u | canvas, Reader | composer attach menu (`+`): Attach a file, Add a note, Side question | **Decision** (mouse pass): no key in the sources. Rows are disabled, "not available yet" (no backend, §7.7). While a composer popover (this or ctrl-m's model picker) is open it owns the keys: j / k or arrows move, ↵ chooses, esc closes |
 | a | palette | "Browse files and attach" | mockup hint; no backend: listed as inert in §7.7, not bound, so it cannot collide with allow-always |
 | tab (in palette) | palette | "more options" | mockup hint; inert, not bound |
 | h l j k, space, v, y, p, m, /, i, ↵ | menu | out/in, move, mark, range, yank, paste, move, filter, details, open | handoff. Menu `y` / `p` / `m` are menu-only; request keys never act in the menu (§7.7) |

@@ -84,6 +84,11 @@ impl TextInput {
     /// Enter: hand the text to whoever owns this input (the workbench sends it through
     /// `Model::submit`) and clear; a refused prompt is put back with `set_text`.
     fn submit(&mut self, _: &Submit, _: &mut Window, cx: &mut Context<Self>) {
+        self.submit_now(cx);
+    }
+
+    /// What Enter does, for the composer's send button.
+    pub fn submit_now(&mut self, cx: &mut Context<Self>) {
         let text = std::mem::take(&mut self.content).to_string();
         self.cursor = 0;
         self.marked = None;

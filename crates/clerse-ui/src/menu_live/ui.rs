@@ -1,0 +1,570 @@
+//! Mouse input for the menu, and the UI-only controls (sort, filter dropdowns, side-card tab,
+//! model pick). Pure: no gpui, no IO.
+//!
+//! The view turns a click into a [`Click`] and emits it; the workbench hands it to
+//! `Model::menu_click`, which calls [`click`]. A click can only produce what [`click`] returns:
+//! an `Action` a key can also produce. Nothing here can answer a permission request: no `Click` variant
+//! reaches `decide`, and [`KeyBtn`] has no y / a / n.
+//!
+//! UI-only state lives in [`MenuUi`] (a field of `MenuState`) behind one reducer,
+//! [`MenuUi::apply`]. It is never sent to the daemon and never persisted.
+
+use super::*;
+use serde::{Deserialize, Serialize};
+
+/// The models the picker offers (same four as the composer's). UI-only: choosing one sends
+/// nothing; `global/model` is written only by the text edit on the settings sheet.
+pub const MODELS: [&str; 4] = ["Fable 5.2", "Opus 5.5", "Sonnet 5.5", "Haiku 5.5"];
+
+/// The Home filter chips, in the order they are drawn.
+pub const FILTERS: [&str; 4] = ["Type", "Collection", "Status", "Agent"];
+/// Index of the Status chip: the only one that filters (SPEC §7.7: no source for the others).
+pub const STATUS: usize = 2;
+
+/// Columns of the workspace table: Name, Collection, Threads, Agent, Last active, Status.
+pub const COLUMNS: [&str; 6] = [
+    "Name",
+    "Collection",
+    "Threads",
+    "Agent",
+    "Last active",
+    "Status",
+];
+const LAST_ACTIVE: usize = 4;
+
+/// A dropdown: one of the Home filter chips (by index in [`FILTERS`]), or the settings model row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MenuKind {
+    Filter(usize),
+    Model,
+}
+
+/// The rows of a dropdown. Filters: "All" first, then the values that really exist.
+pub fn options(kind: MenuKind) -> Vec<&'static str> {
+    match kind {
+        MenuKind::Model => MODELS.to_vec(),
+        MenuKind::Filter(0) => vec!["All", "Workspace"],
+        MenuKind::Filter(1) => vec!["All", "No collection"],
+        MenuKind::Filter(2) => vec!["All", "Waiting on you", "Running", "Idle"],
+        MenuKind::Filter(_) => vec!["All", AGENT],
+    }
+}
+
+/// The first click on a column sorts the way a reader expects: names A to Z, counts and times
+/// biggest / newest first, status waiting first.
+fn natural_asc(col: usize) -> bool {
+    !matches!(col, 2 | LAST_ACTIVE)
+}
+
+/// A UI-only change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum UiAction {
+    Open(MenuKind),
+    Close,
+    /// Move the dropdown cursor.
+    Move(isize),
+    /// Choose row `i` of the open dropdown and close it.
+    Pick(usize),
+    /// Sort by a column; the same column again reverses.
+    Sort(usize),
+    SortNext,
+    SortFlip,
+    /// Side card tab (0 Details, 1 Activity).
+    Tab(usize),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct MenuUi {
+    /// (column, ascending). Default: last active, newest first.
+    pub sort: (usize, bool),
+    /// The chosen row of each filter chip; 0 is "All".
+    pub filters: [usize; 4],
+    /// The open dropdown and its cursor row.
+    pub open: Option<(MenuKind, usize)>,
+    pub tab: usize,
+    /// The model picked in the settings dropdown (index into [`MODELS`]).
+    pub model: Option<usize>,
+}
+
+impl Default for MenuUi {
+    fn default() -> Self {
+        Self {
+            sort: (LAST_ACTIVE, false),
+            filters: [0; 4],
+            open: None,
+            tab: 0,
+            model: None,
+        }
+    }
+}
+
+impl MenuUi {
+    /// The row a dropdown shows as chosen.
+    pub fn chosen(&self, kind: MenuKind) -> Option<usize> {
+        match kind {
+            MenuKind::Filter(f) => self.filters.get(f).copied(),
+            MenuKind::Model => self.model,
+        }
+    }
+
+    pub fn apply(&mut self, a: UiAction) {
+        match a {
+            UiAction::Open(k) => {
+                if matches!(k, MenuKind::Filter(f) if f >= FILTERS.len()) {
+                    return;
+                }
+                self.open = Some((k, self.chosen(k).unwrap_or(0)));
+            }
+            UiAction::Close => self.open = None,
+            UiAction::Move(d) => {
+                if let Some((k, c)) = self.open {
+                    let last = options(k).len() as isize - 1;
+                    self.open = Some((k, (c as isize + d).clamp(0, last) as usize));
+                }
+            }
+            UiAction::Pick(i) => {
+                if let Some((k, _)) = self.open.take()
+                    && i < options(k).len()
+                {
+                    match k {
+                        MenuKind::Filter(f) => self.filters[f] = i,
+                        MenuKind::Model => self.model = Some(i),
+                    }
+                }
+            }
+            UiAction::Sort(col) if col < COLUMNS.len() => {
+                self.sort = if col == self.sort.0 {
+                    (col, !self.sort.1)
+                } else {
+                    (col, natural_asc(col))
+                };
+            }
+            UiAction::Sort(_) => {}
+            UiAction::SortNext => {
+                let col = (self.sort.0 + 1) % COLUMNS.len();
+                self.sort = (col, natural_asc(col));
+            }
+            UiAction::SortFlip => self.sort.1 = !self.sort.1,
+            UiAction::Tab(i) => self.tab = i.min(1),
+        }
+    }
+
+    /// The Home chip's label: its name, or "Name: choice" once a row is chosen.
+    pub fn chip_label(&self, f: usize) -> String {
+        match self.filters[f] {
+            0 => s(FILTERS[f]),
+            i => format!(
+                "{}: {}",
+                FILTERS[f],
+                options(MenuKind::Filter(f)).get(i).unwrap_or(&"")
+            ),
+        }
+    }
+
+    /// "Sorted by last active", "Sorted by name ↑".
+    pub fn sort_label(&self) -> String {
+        let (col, asc) = self.sort;
+        let name = COLUMNS[col].to_lowercase();
+        if self.sort == MenuUi::default().sort {
+            return format!("Sorted by {name}");
+        }
+        format!("Sorted by {name} {}", if asc { "↑" } else { "↓" })
+    }
+
+    /// Does this workspace pass the chips? Only Status can filter.
+    pub(super) fn passes(&self, dot: Dot) -> bool {
+        match self.filters[STATUS] {
+            1 => dot == Dot::Waiting,
+            2 => dot == Dot::Running,
+            3 => dot == Dot::Idle,
+            _ => true,
+        }
+    }
+}
+
+/// Waiting first, then running, then idle.
+fn rank(d: Dot) -> u8 {
+    match d {
+        Dot::Waiting => 0,
+        Dot::Running => 1,
+        _ => 2,
+    }
+}
+
+/// Sort the shown workspaces (indices into `all`) by the chosen column. Stable: ties keep the
+/// last-active order they came in.
+pub(super) fn sort_shown(all: &[Ws], shown: &mut [usize], (col, asc): (usize, bool)) {
+    shown.sort_by(|&a, &b| {
+        let (x, y) = (&all[a], &all[b]);
+        let o = match col {
+            0 => x.p.name.to_lowercase().cmp(&y.p.name.to_lowercase()),
+            2 => x.threads.len().cmp(&y.threads.len()),
+            LAST_ACTIVE => x.last.cmp(&y.last),
+            5 => rank(x.dot).cmp(&rank(y.dot)),
+            _ => std::cmp::Ordering::Equal,
+        };
+        if asc { o } else { o.reverse() }
+    });
+}
+
+/// The button keys a click may press. Deliberately no y / a / n / N.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum KeyBtn {
+    Enter,
+    Canvas,
+    Reader,
+}
+
+impl KeyBtn {
+    /// A button's keycap ("↵", "c", "r") to the key it stands for; None for any other keycap, so
+    /// a decision button ("y", "a", "n", "N") can never become a click action.
+    pub fn of(keycap: &str) -> Option<Self> {
+        match keycap {
+            "↵" => Some(Self::Enter),
+            "c" => Some(Self::Canvas),
+            "r" => Some(Self::Reader),
+            _ => None,
+        }
+    }
+}
+
+/// What a click asks for.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum Click {
+    /// Sidebar row (or collapsed icon): 0 Home, 1 Waiting on you, 2.. the workspaces.
+    Nav(usize),
+    /// "New": the add-project key.
+    New,
+    /// The top search field: `/`.
+    Search,
+    /// The top-bar settings icon.
+    Settings,
+    /// The view switch: 0 list (Home), 1 grid (inert), 2 columns.
+    View(usize),
+    /// A list row: column `col` (Miller column; 0 elsewhere), row `i` of what the list shows.
+    Row {
+        col: usize,
+        i: usize,
+    },
+    /// A button that stands for a key.
+    Key(KeyBtn),
+    /// A palette row: hover moves the cursor, a click runs it.
+    Palette {
+        i: usize,
+        run: bool,
+    },
+    /// Slider released: the timeout value, seconds.
+    Timeout(u64),
+    /// Click outside the palette or the sheet.
+    Dismiss,
+    Ui(UiAction),
+}
+
+/// Carry out a click: the same state changes and `Action`s the keys make.
+pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
+    // A click ends text entry, like Enter would (the typed filter stays applied); the palette and
+    // the model text belong to their layers.
+    if st.editing == Editing::Filter {
+        st.editing = Editing::None;
+    }
+    match c {
+        Click::Ui(a) => {
+            if matches!(a, UiAction::Open(MenuKind::Model)) && st.editing == Editing::Model {
+                st.editing = Editing::None;
+                st.text.clear();
+            }
+            st.ui.apply(a);
+            None
+        }
+        // Anything else first closes an open dropdown (a click outside it).
+        _ if st.ui.open.is_some() && !matches!(c, Click::Dismiss) => {
+            st.ui.apply(UiAction::Close);
+            None
+        }
+        Click::Dismiss => {
+            if st.ui.open.is_some() {
+                st.ui.apply(UiAction::Close);
+                None
+            } else if st.layer != Layer::None {
+                key(st, live, "escape")
+            } else {
+                None
+            }
+        }
+        Click::Nav(i) => nav(st, live, i),
+        Click::New => Some(Action::Run(&["ctrl-n"])),
+        Click::Search => {
+            if st.layer == Layer::None {
+                key(st, live, "/")
+            } else {
+                None
+            }
+        }
+        Click::Settings => {
+            if st.layer == Layer::None {
+                st.layer = Layer::Settings;
+                st.row = 0;
+            }
+            None
+        }
+        Click::View(0) => {
+            go(st, MenuScreen::Home);
+            None
+        }
+        Click::View(2) => {
+            go(st, MenuScreen::Columns);
+            None
+        }
+        Click::View(_) => None,
+        Click::Row { col, i } => row(st, live, col, i),
+        Click::Key(b) => {
+            let k = match b {
+                KeyBtn::Enter => "enter",
+                KeyBtn::Canvas => "c",
+                KeyBtn::Reader => "r",
+            };
+            key(st, live, k)
+        }
+        Click::Palette { i, run: exec } => {
+            if st.layer != Layer::Palette {
+                return None;
+            }
+            st.row = i.min(matching(&st.text).len().saturating_sub(1));
+            if exec {
+                st.editing = Editing::None;
+                run(st, live)
+            } else {
+                None
+            }
+        }
+        Click::Timeout(v) => {
+            if st.layer != Layer::Settings {
+                return None;
+            }
+            st.row = 0;
+            Some(Action::Send(Call::SettingsSet {
+                scope: s("global"),
+                key: s("permission_timeout_secs"),
+                value: json!(v.clamp(1, TIMEOUT_MAX)),
+            }))
+        }
+    }
+}
+
+/// Sidebar row `i`: Home, the inbox, or a workspace's threads.
+fn nav(st: &mut MenuState, live: &Live, i: usize) -> Option<Action> {
+    if st.layer != Layer::None {
+        return None;
+    }
+    match i {
+        0 => go(st, MenuScreen::Home),
+        1 => {
+            go(st, MenuScreen::Inbox);
+            pin(st, live);
+        }
+        n => {
+            let id = workspaces(live).get(n - 2).map(|w| w.p.id)?;
+            go(st, MenuScreen::Columns);
+            st.ws = Some(id);
+            st.thread = None;
+        }
+    }
+    None
+}
+
+/// A click on a list row. On the row under the cursor it opens, like Enter (not in the inbox,
+/// where Enter's "Open thread" has its own button); elsewhere the cursor moves there.
+fn row(st: &mut MenuState, live: &Live, col: usize, i: usize) -> Option<Action> {
+    if st.layer != Layer::None {
+        return None;
+    }
+    let cx = Ctx::new(live, st);
+    let (same, apply): (bool, Box<dyn FnOnce(&mut MenuState)>) = match (st.screen, col) {
+        (MenuScreen::Home, _) | (MenuScreen::Columns, 0) => {
+            let id = cx.shown.get(i).map(|&j| cx.all[j].p.id)?;
+            let same = cx.sel.map(|j| cx.all[j].p.id) == Some(id)
+                && (st.screen == MenuScreen::Home || st.col == 0);
+            (
+                same,
+                Box::new(move |st| {
+                    st.ws = Some(id);
+                    st.thread = None;
+                    st.row = 0;
+                    if st.screen == MenuScreen::Columns {
+                        st.col = 0;
+                        st.filter.clear();
+                    }
+                }),
+            )
+        }
+        (MenuScreen::Columns, 1) => {
+            let i = i.min(1);
+            (
+                st.col == 1 && st.folder.min(1) == i,
+                Box::new(move |st| {
+                    st.col = 1;
+                    st.folder = i;
+                    st.filter.clear();
+                }),
+            )
+        }
+        (MenuScreen::Columns, _) => {
+            let w = cx.ws()?;
+            let head = w.threads[*cx.threads().get(i)?].head;
+            let same = st.col == 2 && cx.thread().map(|t| w.threads[t].head) == Some(head);
+            (
+                same,
+                Box::new(move |st| {
+                    st.col = 2;
+                    st.thread = Some(head);
+                    st.filter.clear();
+                }),
+            )
+        }
+        (MenuScreen::Files, _) => {
+            let n = cx.files().len();
+            if i >= n {
+                return None;
+            }
+            (st.row.min(n - 1) == i, Box::new(move |st| st.row = i))
+        }
+        (MenuScreen::Inbox, _) => {
+            let id = cx.pending().get(i)?.request_id.clone();
+            drop(cx);
+            st.request = Some(id);
+            return None;
+        }
+    };
+    drop(cx);
+    if same {
+        return open(st, live, false);
+    }
+    apply(st);
+    None
+}
+
+/// Keys while a dropdown is open: it owns them. j / k and the arrows move, Enter chooses, Esc
+/// closes; everything else is ignored so no canvas or list key fires behind it.
+pub(super) fn menu_key(st: &mut MenuState, key: &str) {
+    match key {
+        "j" | "down" => st.ui.apply(UiAction::Move(1)),
+        "k" | "up" => st.ui.apply(UiAction::Move(-1)),
+        "enter" => {
+            if let Some((_, c)) = st.ui.open {
+                st.ui.apply(UiAction::Pick(c));
+            }
+        }
+        "escape" => st.ui.apply(UiAction::Close),
+        _ => {}
+    }
+}
+
+// ---- the sheet's own state (view-side) ---------------------------------------------------------
+
+/// The timeout-action dropdown of the sheet (fixture mode only: SPEC §7.7 has no source for it).
+pub const WHEN: [&str; 3] = [
+    "Deny and keep going",
+    "Deny and stop the turn",
+    "Keep waiting",
+];
+
+/// What the settings sheet remembers by itself: nothing here goes through the model. Fixture
+/// controls (section, toggles, the timeout action) and the slider while it is dragged.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SheetUi {
+    /// Nav row shown, when not the scene's own.
+    pub section: Option<usize>,
+    /// Toggles flipped from the scene's value.
+    pub flipped: std::collections::BTreeSet<usize>,
+    pub when: Option<usize>,
+    pub when_open: bool,
+    /// The slider's value while it is held, and after release until the model catches up.
+    pub drag: Option<u32>,
+    pub dragging: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SheetAction {
+    Section(usize),
+    Toggle(usize),
+    WhenOpen(bool),
+    WhenPick(usize),
+    DragTo(u32),
+    DragEnd,
+}
+
+impl SheetUi {
+    pub fn apply(&mut self, a: SheetAction) {
+        match a {
+            SheetAction::Section(i) => self.section = Some(i),
+            SheetAction::Toggle(i) => {
+                if !self.flipped.remove(&i) {
+                    self.flipped.insert(i);
+                }
+            }
+            SheetAction::WhenOpen(o) => self.when_open = o,
+            SheetAction::WhenPick(i) => {
+                if i < WHEN.len() {
+                    self.when = Some(i);
+                }
+                self.when_open = false;
+            }
+            SheetAction::DragTo(v) => {
+                self.drag = Some(v);
+                self.dragging = true;
+            }
+            SheetAction::DragEnd => self.dragging = false,
+        }
+    }
+
+    /// The model sent a new scene: a released slider value is done once the model shows it or
+    /// shows something else (the daemon refused or another change won).
+    pub fn scene_changed(&mut self, shown: u32, before: u32) {
+        if !self.dragging && (self.drag == Some(shown) || shown != before) {
+            self.drag = None;
+        }
+    }
+
+    /// `sheet` as this sheet shows it.
+    pub fn apply_to(&self, sheet: &mut Settings) {
+        for &i in &self.flipped {
+            if let Some(t) = sheet.toggles.get_mut(i) {
+                t.on = !t.on;
+            }
+        }
+        if let Some(i) = self.when {
+            sheet.when_passes.value = s(WHEN[i]);
+        }
+        if let Some(v) = self.drag {
+            sheet.timeout.value = v.clamp(sheet.timeout.min, sheet.timeout.max);
+        }
+        if let Some(i) = self.section.filter(|&i| i < sheet.nav.len()) {
+            let shown = sheet.nav.iter().position(|n| n.current);
+            if shown != Some(i) {
+                for (j, n) in sheet.nav.iter_mut().enumerate() {
+                    n.current = j == i;
+                }
+                sheet.title = sheet.nav[i].label.clone();
+                sheet.subtitle = String::new();
+                sheet.empty = true;
+            }
+        }
+    }
+}
+
+/// The slider value at `fraction` (0..=1) along its track.
+pub fn slider_value(fraction: f32, min: u32, max: u32) -> u32 {
+    let f = fraction.clamp(0., 1.);
+    min + (f * (max - min) as f32).round() as u32
+}
+
+/// How far along a slider track (0..=1) a pointer at `x` is. The track is `width` px wide on
+/// screen and `design_w` in design px; the knob (`thumb` design px wide) cannot pass the ends,
+/// so its centre travels `design_w - thumb`.
+pub fn track_fraction(x: f32, left: f32, width: f32, design_w: f32, thumb: f32) -> f32 {
+    if width <= 0. {
+        return 0.;
+    }
+    let scale = width / design_w;
+    (((x - left) / scale - thumb / 2.) / (design_w - thumb)).clamp(0., 1.)
+}

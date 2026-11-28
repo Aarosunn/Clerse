@@ -6,12 +6,17 @@ use clerse_theme::{
     icons::{Icon, icon},
     tokens::*,
 };
-use gpui::{AnyElement, Div, IntoElement, ParentElement, SharedString, Styled, div, relative};
+use gpui::{
+    AnyElement, Div, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled,
+    div, relative,
+};
 
-use super::shell::icon_of;
+use super::Tx;
+use super::shell::{icon_of, key_button};
 use crate::menu::{
     Btn, BtnStyle, Chip, Decided, Glyph, Head, Inbox, PendingRow, RequestPane, RowMeta, Verdict,
 };
+use crate::menu_live::Click;
 use crate::scene::Span;
 
 /// Menu glyph to icon, with this screen's finer glyphs (info, landscape terminal, folder-closed).
@@ -155,7 +160,7 @@ fn decided_row(d: &Decided) -> AnyElement {
         .into_any_element()
 }
 
-pub fn main(i: &Inbox) -> AnyElement {
+pub fn main(i: &Inbox, tx: &Tx) -> AnyElement {
     div()
         .size_full()
         .flex()
@@ -190,7 +195,12 @@ pub fn main(i: &Inbox) -> AnyElement {
                 .mb(u(6.))
                 .child(ui::text(TYPE_LABEL, TEXT_HINT).child(sh(&i.pending_label))),
         )
-        .children(i.pending.iter().map(pending_row))
+        // A click moves the cursor to the request; "Open thread" (or Enter) opens it.
+        .children(i.pending.iter().enumerate().map(|(n, p)| {
+            ui::hit(("pending-row", n))
+                .on_click(tx.on(Click::Row { col: 0, i: n }))
+                .child(pending_row(p))
+        }))
         // Live data has no decision history (SPEC §7.7): no rows, no header.
         .children((!i.decided.is_empty()).then(|| {
             div()
@@ -217,13 +227,15 @@ fn prose_of(spans: &[Span], size: f32, c: u32, plain: bool) -> ui::Prose {
     p
 }
 
-fn button(b: &Btn) -> ui::Button {
+/// A request-pane button. Only "↵ Open thread" is clickable; the decision buttons (y, a, n, N)
+/// show hover feedback and nothing more, the keys answer.
+fn button(b: &Btn, tx: &Tx) -> ui::Button {
     let kind = match b.style {
         BtnStyle::Raised => ButtonKind::Primary,
         BtnStyle::Ghost => ButtonKind::Ghost,
         BtnStyle::Danger => ButtonKind::Danger,
     };
-    ui::button(b.label.clone(), kind).key(b.key.clone())
+    key_button(ui::button(b.label.clone(), kind).key(b.key.clone()), b, tx)
 }
 
 /// The "Deny and tell Claude why" text being typed (`N`), with a caret.
@@ -249,7 +261,7 @@ fn section(h: &Head) -> Div {
     div().mt(u(22.)).mb(u(6.)).child(head(h, TYPE_LABEL))
 }
 
-pub fn side(r: &RequestPane) -> AnyElement {
+pub fn side(r: &RequestPane, tx: &Tx) -> AnyElement {
     let mut crumb = div().flex().items_center().gap(u(10.)).child(icon(
         Icon::FolderClosed,
         u(16.),
@@ -370,7 +382,7 @@ pub fn side(r: &RequestPane) -> AnyElement {
                         .flex()
                         .items_center()
                         .gap(u(8.))
-                        .children(row.iter().map(button))
+                        .children(row.iter().map(|b| button(b, tx)))
                 })),
         )
         .children(r.why.as_ref().map(|w| why_field(w)))

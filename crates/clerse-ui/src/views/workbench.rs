@@ -11,8 +11,9 @@ use std::{cell::RefCell, collections::HashMap, collections::HashSet, rc::Rc};
 use clerse_protocol::NodeId;
 use clerse_theme::{
     Icon,
-    components::{self as ui, BarAction},
-    tokens::u,
+    components::{self as ui, BarAction, ComposerHit},
+    motion,
+    tokens::{CANVAS, color, u},
 };
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, Focusable, IntoElement, KeyDownEvent,
@@ -20,19 +21,30 @@ use gpui::{
     Window, div, point, prelude::*, px,
 };
 
-use super::camera::Target;
+use super::camera::{Glide, Target};
 use super::canvas::{Camera, LastOffsets, RouteCache, World, canvas, size_f};
 use super::chrome;
 use super::fit;
 use super::input::{Submitted, TextInput};
 use super::live::{self, Live, unix_ms};
 use super::reader::ReaderView;
-use super::window::{Anchor, Anchors, SelectWindow, ThreadWindow};
+use super::window::{Anchor, Anchors, EventHandler, ThreadWindow, WinEvent};
 use super::*;
 use crate::derive::{EMPTY_WIN, derive};
 use crate::scene::{Body, Composer, Item, Rect, Scene, WinId};
 use crate::select::{drawn_rects, message_order, select_window, window_views};
 use crate::state::{Mode, Model, View};
+use crate::ui_state::{Controls, Menu, UiAction, popover_key};
+
+/// Camera glides run unless motion is off (`CLERSE_NO_MOTION=1`); unit tests check where the
+/// camera goes, not how (the easing has its own test in `camera`).
+fn glide_ms(ms: u64) -> f64 {
+    if cfg!(test) || motion::disabled() {
+        0.
+    } else {
+        ms as f64
+    }
+}
 
 /// Where the scene comes from.
 pub enum Source {
@@ -77,6 +89,15 @@ pub struct Workbench {
     /// Live menu (created the first time `tab` is pressed); draws `menu_live::scene`.
     pub menu_view: Option<Entity<super::menu::MenuView>>,
     pub source: Source,
+    /// UI-only control state (composer popovers, per-thread model label, Continue / Branch).
+    pub controls: Controls,
+    /// The input had the focus when the open popover opened: it gets it back on close.
+    refocus_input: bool,
+    /// A drag that started on the minimap pans the canvas to follow it.
+    map_drag: bool,
+    /// The camera move the app is making by itself (`camera::Glide`), if any.
+    glide: Option<Glide>,
+    clock: std::time::Instant,
     _tasks: Vec<Task<()>>,
 }
 
@@ -175,6 +196,11 @@ impl Workbench {
             reader: None,
             menu_view: None,
             source,
+            controls: Controls::default(),
+            refocus_input: false,
+            map_drag: false,
+            glide: None,
+            clock: std::time::Instant::now(),
             _tasks: vec![],
         }
     }
@@ -250,12 +276,37 @@ impl Workbench {
         true
     }
 
+    /// A click in the menu: what `model_key` does for a menu key, with a `Click` instead of a
+    /// key name. Decision keys have no `Click`, so there is nothing to block here.
+    fn menu_click(
+        &mut self,
+        click: crate::menu_live::Click,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(l) = self.live_mut() else {
+            return;
+        };
+        if l.model.view != View::Menu {
+            return;
+        }
+        let calls = l.model.menu_click(click);
+        l.send_all(calls);
+        l.sync_guard();
+        let replay = std::mem::take(&mut l.model.replay);
+        self.after_model(window, cx);
+        for k in replay {
+            self.view_key(k, window, cx);
+        }
+        cx.notify();
+    }
+
     /// The canvas keys bound to view actions (`views::bind_keys`), by key name.
     fn view_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
         match key {
             "m" => self.toggle(Toggle::Minimap, cx),
             "z" => self.toggle(Toggle::Focus, cx),
-            "p" => self.toggle(Toggle::Park, cx),
+            "p" => self.toggle(Toggle::Park(None), cx),
             "o" => self.toggle_attachment(cx),
             "+" => self.zoom_step(1.2, window, cx),
             "-" => self.zoom_step(1. / 1.2, window, cx),
@@ -272,6 +323,8 @@ impl Workbench {
             self.path_input.clone(),
             self.focus.clone(),
         );
+        // An open popover keeps the keys (Enter there must not send the composer's text).
+        let popover = self.controls.open.is_some();
         let Some(l) = self.live_mut() else { return };
         l.dirty = true;
         if !l.model.prompt.text.is_empty() && input.read(cx).content.is_empty() {
@@ -284,6 +337,7 @@ impl Workbench {
         let in_input = input.read(cx).focus.is_focused(window);
         let in_path = path_input.read(cx).focus.is_focused(window);
         match l.model.mode {
+            _ if popover => {}
             Mode::Insert if !in_input => window.focus(&input.read(cx).focus.clone()),
             Mode::AddProject if !in_path => {
                 let text = l.model.path_input.text.clone();
@@ -358,15 +412,21 @@ impl Workbench {
             .get_or_insert_with(|| {
                 cx.new(|cx| {
                     let mut r = ReaderView::live(lr.scene.clone(), input, cx);
-                    r.on_rail = Some(std::rc::Rc::new(move |a, w, cx| {
-                        this.update(cx, |t, cx| t.rail(a, w, cx)).ok();
+                    r.on_event = Some(std::rc::Rc::new(move |e, w, cx| {
+                        this.update(cx, |t, cx| match e {
+                            super::reader::ReaderEvent::Rail(a) => t.rail(a, w, cx),
+                            super::reader::ReaderEvent::Composer(h) => t.composer_hit(h, w, cx),
+                        })
+                        .ok();
                     }));
                     r
                 })
             })
             .clone();
+        let controls = self.controls.clone();
         reader.update(cx, |r, cx| {
             r.set_live(lr.scene, lr.win, lr.cursor, lr.card, offline);
+            r.controls = controls;
             cx.notify();
         });
         // The composer follows the selected thread here too; drafts stay per thread.
@@ -374,18 +434,59 @@ impl Workbench {
         true
     }
 
-    /// Rail Canvas / Reader: the same as `c` / `r` (same rules: never while typing).
+    /// Rail buttons: the keys they stand for (same rules: never while typing). Canvas / Reader
+    /// are `c` / `r`, New is ctrl-n, Search is the palette (`tab` then ctrl-k), Inbox and Settings
+    /// open the menu (`tab`) on that screen / sheet, as the palette's commands do.
     fn rail(&mut self, a: ui::RailAction, window: &mut Window, cx: &mut Context<Self>) {
-        let key = match a {
-            ui::RailAction::Canvas => "c",
-            ui::RailAction::Reader => "r",
-            _ => return,
+        use crate::menu_live::{Layer, MenuScreen};
+        use ui::RailAction as R;
+        let keys: &[&str] = match a {
+            R::Canvas => &["c"],
+            R::Reader => &["r"],
+            R::New => &["ctrl-n"],
+            R::Search => &["tab", "ctrl-k"],
+            R::Inbox | R::Settings => &["tab"],
+            R::Home | R::Daemon => return,
         };
         // A click must not switch views (and move the composer) under the user's cursor.
         if self.input.read(cx).focus.is_focused(window) {
             return;
         }
-        self.model_key(key, false, window, cx);
+        for k in keys {
+            if !self.model_key(k, false, window, cx) {
+                return;
+            }
+        }
+        if let Some(l) = self.live_mut()
+            && l.model.view == View::Menu
+        {
+            match a {
+                R::Inbox => {
+                    l.model.menu.screen = MenuScreen::Inbox;
+                    l.model.menu.row = 0;
+                    let live = l.model.menu_live(0);
+                    crate::menu_live::pin(&mut l.model.menu, &live);
+                }
+                R::Settings => l.model.menu.layer = Layer::Settings,
+                _ => {}
+            }
+            cx.notify();
+        }
+    }
+
+    /// Crumb workspace name: the menu's home (`tab`).
+    fn crumb_home(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.input.read(cx).focus.is_focused(window) || !self.model_key("tab", false, window, cx)
+        {
+            return;
+        }
+        if let Some(l) = self.live_mut()
+            && l.model.view == View::Menu
+        {
+            l.model.menu.screen = crate::menu_live::MenuScreen::Home;
+            l.model.menu.row = 0;
+            cx.notify();
+        }
     }
 
     fn refresh_canvas(&mut self, cx: &mut Context<Self>) {
@@ -441,17 +542,72 @@ impl Workbench {
             rect: r,
             requests: l.model.permissions.len(),
         };
-        let cam = &mut self.camera;
+        // Follow acts on where the camera is going, not where a glide has got to.
+        let cam = self.glide.map_or(self.camera, |g| Camera {
+            pan: point(g.to.0.0, g.to.0.1),
+            zoom: g.to.1,
+        });
         let (minimap, focus) = (self.scene.minimap, self.scene.focus);
         if let Some((pan, zoom)) =
             l.follow
                 .step(t, (cam.pan.x, cam.pan.y), cam.zoom, c, minimap, focus)
         {
-            // Zoom changes only when a project opens, before its windows were measured.
-            cam.zoom = zoom;
-            cam.pan = point(pan.0, pan.1);
             // Fitted on opening: resizes keep fitting until the camera moves for another reason.
-            self.camera_auto = l.follow.fitted;
+            let fitted = l.follow.fitted;
+            self.camera_auto = fitted;
+            let ms = if fitted {
+                motion::SLOW_MS
+            } else {
+                motion::BASE_MS
+            };
+            self.glide_to(pan, zoom, ms);
+        }
+    }
+
+    // ---------------------------------------------------------------- camera motion
+
+    fn now_ms(&self) -> f64 {
+        self.clock.elapsed().as_secs_f64() * 1e3
+    }
+
+    /// Where the camera is going (a running glide's end), else where it is.
+    fn target_camera(&self) -> Camera {
+        self.glide.map_or(self.camera, |g| Camera {
+            pan: point(g.to.0.0, g.to.0.1),
+            zoom: g.to.1,
+        })
+    }
+
+    /// Move the camera by itself to (pan, zoom), eased over `ms` (at once with motion off).
+    fn glide_to(&mut self, pan: (f32, f32), zoom: f32, ms: u64) {
+        let shown = ((self.camera.pan.x, self.camera.pan.y), self.camera.zoom);
+        let now = self.now_ms();
+        let g = Glide::retarget(self.glide.as_ref(), shown, (pan, zoom), now, glide_ms(ms));
+        if g.done(now) {
+            self.glide = None;
+            self.camera = Camera {
+                pan: point(pan.0, pan.1),
+                zoom,
+            };
+        } else {
+            self.glide = Some(g);
+        }
+    }
+
+    /// This frame's step of a running glide; scroll offsets (px) follow the zoom.
+    fn step_glide(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(g) = self.glide else { return };
+        let now = self.now_ms();
+        let (pan, zoom) = g.at(now);
+        self.rescale_scrolls(zoom / self.camera.zoom, cx);
+        self.camera = Camera {
+            pan: point(pan.0, pan.1),
+            zoom,
+        };
+        if g.done(now) {
+            self.glide = None;
+        } else {
+            window.request_animation_frame();
         }
     }
 
@@ -486,6 +642,10 @@ impl Workbench {
             Source::Fixture { .. } => None,
         };
         let shown = self.cursor_shown;
+        let this = cx.entity().downgrade();
+        let on_event: EventHandler = Rc::new(move |ev, w, cx| {
+            this.update(cx, |t, cx| t.win_event(ev, w, cx)).ok();
+        });
         for v in window_views(&self.scene, &self.hidden) {
             let id = v.win.id;
             let selected = self.scene.selected == Some(id);
@@ -496,18 +656,24 @@ impl Workbench {
                 .map(|(_, i)| i);
             let input = full.then(|| self.input.clone());
             let status = if full { status.clone() } else { None };
+            let composer_ui = match &v.win.body {
+                Body::Thread {
+                    composer:
+                        Composer::Full {
+                            model,
+                            continue_selected,
+                            ..
+                        },
+                    ..
+                } if full => Some(self.controls.composer(id, model, !continue_selected)),
+                _ => None,
+            };
             let anchors = self.anchors.clone();
+            let on = on_event.clone();
             let entity = self
                 .windows
                 .entry(id)
-                .or_insert_with(|| {
-                    let e = cx.new(|_| ThreadWindow::new(v.win.clone(), anchors));
-                    cx.subscribe(&e, |t: &mut Self, _, ev: &SelectWindow, cx| {
-                        t.click_window(ev.0, cx)
-                    })
-                    .detach();
-                    e
-                })
+                .or_insert_with(|| cx.new(|_| ThreadWindow::new(v.win.clone(), anchors, on)))
                 .clone();
             entity.update(cx, |t, cx| {
                 let mut changed = t.apply(v, selected, cursor);
@@ -518,6 +684,10 @@ impl Workbench {
                 }
                 if t.status != status {
                     t.status = status;
+                    changed = true;
+                }
+                if t.composer_ui != composer_ui {
+                    t.composer_ui = composer_ui;
                     changed = true;
                 }
                 if changed {
@@ -571,15 +741,23 @@ impl Workbench {
 
     // ---------------------------------------------------------------- selection
 
-    fn click_window(&mut self, id: WinId, cx: &mut Context<Self>) {
+    /// A click on window `id` (`item`: on that message, else anywhere): select it and put the
+    /// message cursor on `item` or its last message, as j / k would.
+    fn click_window(&mut self, id: WinId, item: Option<usize>, cx: &mut Context<Self>) {
         let last = match self.scene.windows.iter().find(|w| w.id == id) {
             Some(Win {
                 body: Body::Thread { items, .. },
                 folded: false,
                 ..
-            }) if !items.is_empty() => Some((id, items.len() - 1)),
+            }) if !items.is_empty() => Some((
+                id,
+                item.filter(|&i| i < items.len()).unwrap_or(items.len() - 1),
+            )),
             _ => None,
         };
+        if item.is_some() && last.is_some() {
+            self.cursor_shown = true;
+        }
         match &mut self.source {
             Source::Fixture { saved } => {
                 if let Some(c) = last {
@@ -644,10 +822,16 @@ impl Workbench {
             }
             return;
         }
+        if let Some((wid, i)) = self.cursor {
+            self.toggle_attachment_at(wid, i, cx);
+        }
+    }
+
+    /// `o` on message `i` of window `wid` (also its margin icons' click).
+    fn toggle_attachment_at(&mut self, wid: WinId, i: usize, cx: &mut Context<Self>) {
         if !self.on_canvas() {
             return;
         }
-        let Some((wid, i)) = self.cursor else { return };
         if let Source::Live(l) = &mut self.source {
             let Some(node) = l.node_of_item.get(&(wid, i)).copied() else {
                 return;
@@ -705,9 +889,9 @@ impl Workbench {
                 match what {
                     Toggle::Minimap => l.ui.minimap = !l.ui.minimap,
                     Toggle::Focus => l.ui.focus = !l.ui.focus,
-                    Toggle::Park => {
+                    Toggle::Park(win) => {
                         // WinId is the thread's head node (ADR 0004 "Streaming").
-                        if let Some(head) = selected.map(|w| w as NodeId)
+                        if let Some(head) = win.or(selected).map(|w| w as NodeId)
                             && !l.ui.parked.remove(&head)
                         {
                             l.ui.parked.insert(head);
@@ -720,10 +904,120 @@ impl Workbench {
                 Toggle::Minimap => self.scene.minimap = !self.scene.minimap,
                 Toggle::Focus => self.scene.focus = !self.scene.focus,
                 // ponytail: fixtures have no park state; their folded windows are data.
-                Toggle::Park => {}
+                Toggle::Park(_) => {}
             },
         }
         cx.notify();
+    }
+
+    // ---------------------------------------------------------------- mouse and popovers
+
+    /// A click in a canvas window: the same action its key would take, on that window.
+    fn win_event(&mut self, ev: WinEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match ev {
+            WinEvent::Select(id) => self.click_window(id, None, cx),
+            WinEvent::Message(id, i) => self.click_window(id, Some(i), cx),
+            WinEvent::Park(id) => self.toggle(Toggle::Park(Some(id)), cx),
+            WinEvent::Focus(_) => self.toggle(Toggle::Focus, cx),
+            WinEvent::Attachment(id, i) => self.toggle_attachment_at(id, i, cx),
+            WinEvent::Composer(h) => self.composer_hit(h, window, cx),
+        }
+    }
+
+    /// A full-composer click (canvas or live Reader): send is Enter; the rest is UI-only.
+    fn composer_hit(&mut self, h: ComposerHit, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(h) = super::window::hit(h) else {
+            self.input.update(cx, |i, cx| i.submit_now(cx));
+            return;
+        };
+        if let Some((win, model)) = self.composer_now(cx) {
+            let a = self.controls.hit(h, win, &model);
+            self.ui_action(a, window, cx);
+        }
+    }
+
+    /// ctrl-m / ctrl-u: open (or close) a popover on the composer that is showing.
+    fn open_menu(&mut self, m: Menu, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((win, model)) = self.composer_now(cx) else {
+            return;
+        };
+        let a = match m {
+            Menu::Model => self.controls.toggle_model(win, &model),
+            Menu::Attach => UiAction::Toggle(Menu::Attach, win, 0),
+        };
+        self.ui_action(a, window, cx);
+    }
+
+    /// The full composer on screen: its window and the scene's model label.
+    fn composer_now(&self, cx: &App) -> Option<(WinId, String)> {
+        let win = self.composer_win?;
+        let composer = match (&self.reader, self.view()) {
+            (Some(r), View::Reader) => r.read(cx).scene.thread.composer.clone(),
+            _ => match &self.scene.windows.iter().find(|w| w.id == win)?.body {
+                Body::Thread { composer, .. } => composer.clone(),
+                _ => return None,
+            },
+        };
+        match composer {
+            Composer::Full { model, .. } => Some((win, model)),
+            Composer::Compact { .. } => None,
+        }
+    }
+
+    /// Popovers open on the canvas or Reader in normal or insert mode only: never over the menu,
+    /// a modal field, the key sheet, or while a request card has the keys.
+    fn can_open_popover(&self) -> bool {
+        match self.live_ref() {
+            Some(l) => {
+                l.model.view != View::Menu
+                    && matches!(l.model.mode, Mode::Normal | Mode::Insert)
+                    && !l.model.help
+            }
+            None => true,
+        }
+    }
+
+    /// Change the UI-only state; the open popover takes the keys, and on close they go back to
+    /// the input if it had them. Sends nothing.
+    pub fn ui_action(&mut self, a: UiAction, window: &mut Window, cx: &mut Context<Self>) {
+        let was_open = self.controls.open.is_some();
+        if !was_open {
+            if matches!(a, UiAction::Toggle(..)) && !self.can_open_popover() {
+                return;
+            }
+            self.refocus_input = self.input.read(cx).focus.is_focused(window);
+        }
+        self.controls.apply(a);
+        let open = self.controls.open.is_some();
+        if open && !was_open {
+            window.focus(&self.focus);
+        } else if !open && was_open && self.refocus_input {
+            window.focus(&self.input.read(cx).focus.clone());
+        }
+        self.sync(cx);
+        if let Some(r) = &self.reader {
+            let c = self.controls.clone();
+            r.update(cx, |r, cx| {
+                r.controls = c;
+                cx.notify();
+            });
+        }
+    }
+
+    /// A key while a popover is open: only its keys act (j / k, arrows, Enter, Esc, and its own
+    /// chord to close it); every other key is swallowed.
+    fn popover_key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        cx.stop_propagation();
+        match live::key_name(&e.keystroke).as_deref() {
+            Some("ctrl-m") => self.open_menu(Menu::Model, window, cx),
+            Some("ctrl-u") => self.open_menu(Menu::Attach, window, cx),
+            Some(k) => {
+                if let Some(a) = popover_key(k) {
+                    self.ui_action(a, window, cx);
+                }
+            }
+            None => {}
+        }
     }
 
     // ---------------------------------------------------------------- camera
@@ -734,20 +1028,61 @@ impl Workbench {
             return;
         }
         self.camera_auto = false;
+        self.glide = None;
         let ratio = self.camera.zoom_about(zoom, at);
         self.rescale_scrolls(ratio, cx);
         cx.notify();
     }
 
+    /// Zoom keys `+` / `-` / `0` (and the bottom bar): zoom about the canvas centre, eased;
+    /// repeated presses compound on where the camera is going.
     fn zoom_step(&mut self, factor: f32, window: &Window, cx: &mut Context<Self>) {
+        if !self.on_canvas() {
+            return;
+        }
         let (w, h) = size_f(window.viewport_size());
         let c = chrome::canvas_rect(w, h);
-        let target = if factor == 0. {
-            1.
-        } else {
-            self.camera.zoom * factor
-        };
-        self.set_zoom(target, point(c.x + c.w / 2., c.y + c.h / 2.), cx);
+        let mut t = self.target_camera();
+        let zoom = if factor == 0. { 1. } else { t.zoom * factor };
+        t.zoom_about(zoom, point(c.x + c.w / 2., c.y + c.h / 2.));
+        self.camera_auto = false;
+        let ratio = t.zoom / self.camera.zoom;
+        self.glide_to((t.pan.x, t.pan.y), t.zoom, motion::BASE_MS);
+        if self.glide.is_none() {
+            // Landed at once (motion off): scroll offsets follow the zoom now.
+            self.rescale_scrolls(ratio, cx);
+        }
+        cx.notify();
+    }
+
+    /// Tidy: re-run the auto layout (live: re-derive) and fit the composition again, eased.
+    fn tidy(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if !self.on_canvas() {
+            return;
+        }
+        if let Some(l) = self.live_mut() {
+            l.dirty = true;
+        }
+        let (w, h) = size_f(window.viewport_size());
+        let (pan, zoom) = fit::initial_camera(chrome::canvas_rect(w, h));
+        let ratio = zoom / self.camera.zoom;
+        self.glide_to(pan, zoom, motion::SLOW_MS);
+        if self.glide.is_none() {
+            self.rescale_scrolls(ratio, cx);
+        }
+        self.camera_auto = true;
+        cx.notify();
+    }
+
+    /// A click or drag on the minimap: centre the canvas on that point (at once: the user's own).
+    fn minimap_to(&mut self, at: Point<Pixels>, window: &Window, cx: &mut Context<Self>) {
+        let (w, h) = size_f(window.viewport_size());
+        let c = chrome::canvas_rect(w, h);
+        let pan = chrome::minimap_pan(c, self.camera.zoom, (at.x.into(), at.y.into()));
+        self.glide = None;
+        self.camera_auto = false;
+        self.camera.pan = point(pan.0, pan.1);
+        cx.notify();
     }
 
     fn pan_by(&mut self, dx: f32, dy: f32, cx: &mut Context<Self>) {
@@ -755,6 +1090,7 @@ impl Workbench {
             return;
         }
         self.camera_auto = false;
+        self.glide = None;
         self.camera.pan.x += dx;
         self.camera.pan.y += dy;
         cx.notify();
@@ -781,6 +1117,9 @@ impl Workbench {
     /// Keys with no canvas binding (g, G, f, ctrl-n, [ ], ctrl-c, ?, :, y a n d …) go to the
     /// model in live mode. Keys typed into an input belong to that input.
     fn on_key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.controls.open.is_some() {
+            return self.popover_key(e, window, cx);
+        }
         if self.live_ref().is_none()
             || self.input.read(cx).focus.is_focused(window)
             || self.path_input.read(cx).focus.is_focused(window)
@@ -827,6 +1166,7 @@ impl Workbench {
         match self.last_canvas {
             Some(old) if old == c => {}
             _ if self.camera_auto => {
+                self.glide = None;
                 let (pan, zoom) = fit::initial_camera(c);
                 self.rescale_scrolls(zoom / self.camera.zoom, cx);
                 self.camera = Camera {
@@ -863,6 +1203,7 @@ impl Workbench {
         if self.on_canvas() {
             self.follow(c);
         }
+        self.step_glide(window, cx);
         let rects = drawn_rects(&self.scene, &self.hidden);
         let world = canvas(
             World {
@@ -881,9 +1222,11 @@ impl Workbench {
             this.update(cx, |t, cx| match a {
                 BarAction::ZoomIn => t.zoom_step(1.2, window, cx),
                 BarAction::ZoomOut => t.zoom_step(1. / 1.2, window, cx),
-                // ponytail: Section and Tidy have no behaviour yet (SPEC §7.7: Tidy re-runs the
-                // auto layout, which arrives with layout.rs).
-                BarAction::Section | BarAction::Tidy => {}
+                BarAction::ZoomReset => t.zoom_step(0., window, cx),
+                BarAction::Focus => t.toggle(Toggle::Focus, cx),
+                BarAction::Tidy => t.tidy(window, cx),
+                // Section has no behaviour (SPEC §7.7): hover only.
+                BarAction::Section => {}
             })
             .ok();
         };
@@ -905,7 +1248,16 @@ impl Workbench {
                     rail
                 }
             })
-            .overlay(chrome::crumb(&self.scene, c, pop.crumb_len))
+            .overlay(chrome::crumb(&self.scene, c, pop.crumb_len, {
+                // Live only: the menu's home is where the workspace list lives.
+                self.live_ref().is_some().then(|| {
+                    let this = cx.entity().downgrade();
+                    let f: chrome::Handler = Rc::new(move |w, cx| {
+                        this.update(cx, |t, cx| t.crumb_home(w, cx)).ok();
+                    });
+                    f
+                })
+            }))
             .overlay(chrome::bottom_bar(
                 chrome::zoom_label(&self.scene, self.camera),
                 focus,
@@ -914,7 +1266,20 @@ impl Workbench {
                 on_bar,
             ));
         if pop.minimap {
-            for e in chrome::minimap(&self.scene, &rects, self.camera, c) {
+            let (a, b) = (cx.entity().downgrade(), cx.entity().downgrade());
+            let on = chrome::MinimapInput {
+                hide: Rc::new(move |_, cx| {
+                    a.update(cx, |t, cx| t.toggle(Toggle::Minimap, cx)).ok();
+                }),
+                press: Rc::new(move |at, w, cx| {
+                    b.update(cx, |t, cx| {
+                        t.map_drag = true;
+                        t.minimap_to(at, w, cx);
+                    })
+                    .ok();
+                }),
+            };
+            for e in chrome::minimap(&self.scene, &rects, self.camera, c, Some(on)) {
                 frame = frame.overlay(e);
             }
         }
@@ -929,7 +1294,7 @@ impl Workbench {
     /// The menu (SPEC §7.3 `tab`), drawn over the canvas, which stays as it was. The scene is
     /// rebuilt from the model on every frame the workbench renders (keys, events, the ticker's
     /// countdown); `set_scene` only notifies when it changed.
-    fn menu(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn menu(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(l) = self.live_ref() else {
             return div().into_any_element();
         };
@@ -941,6 +1306,14 @@ impl Workbench {
             }
             None => {
                 let v = cx.new(|_| super::menu::MenuView::live(scene));
+                cx.subscribe_in(
+                    &v,
+                    window,
+                    |t, _, c: &crate::menu_live::Click, window, cx| {
+                        t.menu_click(c.clone(), window, cx)
+                    },
+                )
+                .detach();
                 self.menu_view = Some(v.clone());
                 v
             }
@@ -1030,7 +1403,8 @@ impl Workbench {
 enum Toggle {
     Minimap,
     Focus,
-    Park,
+    /// The given window, else the selected one.
+    Park(Option<WinId>),
 }
 
 use crate::scene::Win;
@@ -1074,10 +1448,33 @@ impl Render for Workbench {
         let menu = (self.view() == View::Menu).then(|| self.menu(window, cx));
         let win_h = size_f(window.viewport_size()).1;
 
+        // A short fade-in from the canvas colour when the view changes (Canvas, Reader, Menu).
+        // An overlay, not the content's opacity: cached window views would keep a faded paint.
+        let view = self.view();
+        let fade = (!motion::fast().is_zero()).then(|| {
+            motion::animate(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .bg(color(CANVAS)),
+                ("view-fade", view as usize),
+                motion::fast(),
+                |d, t| d.opacity(1. - t),
+            )
+        });
         let root = div()
             .id("workbench")
             // In the menu no canvas binding fires: every key reaches `on_key` and the model.
-            .key_context(if menu.is_some() { "Menu" } else { CONTEXT })
+            // An open popover likewise owns the keys (`popover_key`).
+            .key_context(if self.controls.open.is_some() {
+                POPOVER
+            } else if menu.is_some() {
+                "Menu"
+            } else {
+                CONTEXT
+            })
             .track_focus(&self.focus)
             .size_full()
             .relative()
@@ -1094,7 +1491,9 @@ impl Render for Workbench {
             .on_action(cx.listener(|t, _: &ZoomReset, w, cx| t.zoom_step(0., w, cx)))
             .on_action(cx.listener(|t, _: &ToggleMinimap, _, cx| t.toggle(Toggle::Minimap, cx)))
             .on_action(cx.listener(|t, _: &ToggleFocus, _, cx| t.toggle(Toggle::Focus, cx)))
-            .on_action(cx.listener(|t, _: &Park, _, cx| t.toggle(Toggle::Park, cx)))
+            .on_action(cx.listener(|t, _: &Park, _, cx| t.toggle(Toggle::Park(None), cx)))
+            .on_action(cx.listener(|t, _: &OpenModelPicker, w, cx| t.open_menu(Menu::Model, w, cx)))
+            .on_action(cx.listener(|t, _: &OpenAttachMenu, w, cx| t.open_menu(Menu::Attach, w, cx)))
             .on_action(cx.listener(|t, _: &ToggleAttachment, _, cx| t.toggle_attachment(cx)))
             .on_key_down(cx.listener(Self::on_key))
             .on_scroll_wheel(cx.listener(Self::on_wheel))
@@ -1105,8 +1504,17 @@ impl Render for Workbench {
                     w.focus(&t.focus);
                 }),
             )
-            .on_mouse_up(MouseButton::Left, cx.listener(|t, _, _, _| t.drag = None))
-            .on_mouse_move(cx.listener(|t, e: &MouseMoveEvent, _, cx| {
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|t, _, _, _| {
+                    t.drag = None;
+                    t.map_drag = false;
+                }),
+            )
+            .on_mouse_move(cx.listener(|t, e: &MouseMoveEvent, w, cx| {
+                if t.map_drag && e.dragging() {
+                    return t.minimap_to(e.position, w, cx);
+                }
                 if let (Some(last), true) = (t.drag, e.dragging()) {
                     let d = e.position - last;
                     t.drag = Some(e.position);
@@ -1116,7 +1524,8 @@ impl Render for Workbench {
             .child(content)
             .children(menu)
             .children(adding.then(|| self.add_project_overlay(win_h)))
-            .children(help.then(|| Self::help_overlay(win_h)));
+            .children(help.then(|| Self::help_overlay(win_h)))
+            .children(fade);
         if let (Some(t), Some(l)) = (started, self.live_mut()) {
             let derive_ms = l.derive_ms.take();
             if let Some(s) = &mut l.stats {
@@ -1326,6 +1735,162 @@ mod tests {
         assert_eq!(text(cx), "draft for A");
         cx.simulate_keystrokes("j");
         assert_eq!(text(cx), "for B");
+    }
+
+    // ------------------------------------------------------------ mouse
+
+    fn click(cx: &mut VisualTestContext, at: Point<Pixels>) {
+        cx.simulate_mouse_move(at, None, Modifiers::default());
+        cx.simulate_click(at, Modifiers::default());
+        cx.run_until_parked();
+    }
+
+    /// Click the centre of the element with debug selector `sel`.
+    fn click_on(cx: &mut VisualTestContext, sel: &'static str) {
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+        let b = cx
+            .debug_bounds(sel)
+            .unwrap_or_else(|| panic!("{sel} is drawn"));
+        click(cx, b.center());
+    }
+
+    #[gpui::test]
+    fn clicking_a_margin_icon_moves_the_cursor_and_toggles_its_attachment(cx: &mut TestAppContext) {
+        let (wb, cx) = open(fixtures::load("canvas-1").unwrap(), cx);
+        // A margin icon of the main window whose attachment window is showing.
+        let (item, at, target) = wb.read_with(cx, |t, _| {
+            let anchors = t.anchors.borrow();
+            let w = t.scene.windows.iter().find(|w| w.id == 1).unwrap();
+            let Body::Thread { items, .. } = &w.body else {
+                panic!("a thread")
+            };
+            anchors
+                .iter()
+                .find_map(|(a, b)| match *a {
+                    Anchor::Icon(1, i, k) => match &items[i] {
+                        Item::Assistant { attachments, .. } => {
+                            attachments[k].opens.map(|t| (i, b.center(), t))
+                        }
+                        _ => None,
+                    },
+                    _ => None,
+                })
+                .expect("an attachment icon")
+        });
+        assert!(!wb.read_with(cx, |t, _| t.hidden.contains(&target)));
+        click(cx, at);
+        wb.read_with(cx, |t, _| {
+            assert_eq!(t.cursor, Some((1, item)), "the cursor is on that message");
+            assert!(t.hidden.contains(&target), "o on it: its window closed");
+        });
+        click(cx, at);
+        assert!(
+            !wb.read_with(cx, |t, _| t.hidden.contains(&target)),
+            "and back"
+        );
+    }
+
+    #[gpui::test]
+    fn the_model_picker_opens_by_click_and_key_and_owns_the_keys(cx: &mut TestAppContext) {
+        let (wb, cx) = open(fixtures::load("canvas-1").unwrap(), cx);
+        let before = wb.read_with(cx, |t, _| (t.cursor, t.camera, t.scene.selected));
+        // ctrl-m opens it on the main window's composer, on its current model (Opus 5.5).
+        cx.simulate_keystrokes("ctrl-m");
+        assert_eq!(
+            wb.read_with(cx, |t, _| (t.controls.open, t.controls.cursor)),
+            (Some((Menu::Model, 1)), 1)
+        );
+        // j and h belong to the popover now: no canvas key fires.
+        cx.simulate_keystrokes("j h");
+        wb.read_with(cx, |t, _| {
+            assert_eq!((t.cursor, t.camera, t.scene.selected), before);
+            assert_eq!(t.controls.cursor, 2);
+        });
+        cx.simulate_keystrokes("enter");
+        wb.read_with(cx, |t, _| {
+            assert_eq!(t.controls.open, None);
+            assert_eq!(t.controls.model_label(1, "Opus 5.5"), "Sonnet 5.5");
+        });
+        // By mouse: the label opens it, a row picks.
+        click_on(cx, "composer-model");
+        assert_eq!(
+            wb.read_with(cx, |t, _| t.controls.open),
+            Some((Menu::Model, 1))
+        );
+        click_on(cx, "popover-row-3");
+        wb.read_with(cx, |t, cx| {
+            assert_eq!(t.controls.open, None);
+            assert_eq!(t.controls.model_label(1, "Opus 5.5"), "Haiku 5.5");
+            let shown = t.windows[&1].read(cx).composer_ui.clone().unwrap();
+            assert_eq!(shown.model, "Haiku 5.5", "the composer shows it");
+        });
+        // The attach menu: a click outside closes it and does nothing else.
+        click_on(cx, "composer-attach");
+        assert_eq!(
+            wb.read_with(cx, |t, _| t.controls.open),
+            Some((Menu::Attach, 1))
+        );
+        click(cx, point(px(355.), px(700.)));
+        assert_eq!(
+            wb.read_with(cx, |t, _| (t.controls.open, t.camera)),
+            (None, before.1)
+        );
+    }
+
+    #[gpui::test]
+    fn composer_clicks_send_like_enter_and_ui_only_ones_send_nothing(cx: &mut TestAppContext) {
+        let (wb, cx) = open_live(cx);
+        cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+        cx.run_until_parked();
+        sent(&wb, cx);
+        click_on(cx, "composer-model");
+        click_on(cx, "popover-row-0");
+        click_on(cx, "composer-attach");
+        click_on(cx, "popover-row-1");
+        cx.simulate_keystrokes("escape");
+        assert!(sent(&wb, cx).is_empty(), "the popovers sent nothing");
+        let win = wb.read_with(cx, |t, _| t.composer_win.unwrap());
+        assert_eq!(
+            wb.read_with(cx, |t, _| t.controls.model_label(win, "x")),
+            "Fable 5.2"
+        );
+        cx.simulate_keystrokes("enter");
+        cx.simulate_input("hi");
+        click_on(cx, "composer-send");
+        assert_eq!(
+            sent(&wb, cx),
+            vec![Call::TurnSend {
+                node_id: 2,
+                prompt: "hi".into()
+            }]
+        );
+    }
+
+    #[gpui::test]
+    fn bottom_bar_and_minimap_clicks(cx: &mut TestAppContext) {
+        let (wb, cx) = open(fixtures::load("canvas-1").unwrap(), cx);
+        cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+        cx.run_until_parked();
+        let rest = wb.read_with(cx, |t, _| t.camera);
+        cx.simulate_keystrokes("- -");
+        click_on(cx, "bar-ZoomReset");
+        assert_eq!(wb.read_with(cx, |t, _| t.camera.zoom), 1., "the % resets");
+        cx.simulate_keystrokes("h h");
+        click_on(cx, "bar-Tidy");
+        assert_eq!(wb.read_with(cx, |t, _| t.camera), rest, "Tidy refits");
+        // A press on the map centres the canvas there; the dash hides the map.
+        let c = chrome::canvas_rect(1600., 1000.);
+        let at = point(px(c.x + c.w - 150.), px(c.y + c.h - 60.));
+        cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+        let want = chrome::minimap_pan(c, 1., (c.x + c.w - 150., c.y + c.h - 60.));
+        assert_eq!(
+            wb.read_with(cx, |t, _| (t.camera.pan.x, t.camera.pan.y)),
+            want
+        );
+        click_on(cx, "minimap-hide");
+        assert!(!wb.read_with(cx, |t, _| t.scene.minimap));
     }
 
     // ------------------------------------------------------------ live mode

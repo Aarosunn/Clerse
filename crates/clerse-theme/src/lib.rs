@@ -8,6 +8,7 @@ pub mod components;
 pub mod fonts;
 pub mod gallery;
 pub mod icons;
+pub mod motion;
 pub mod shapes;
 pub mod tokens;
 

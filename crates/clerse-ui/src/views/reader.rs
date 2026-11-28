@@ -10,23 +10,25 @@ use std::{cell::RefCell, collections::HashSet, rc::Rc};
 
 use clerse_theme::{
     Icon,
-    components::{self as ui, ButtonKind, FullComposer, StackTab, TabLead},
+    components::{self as ui, ButtonKind, ComposerHit, FullComposer, StackTab, TabLead},
     shapes::{self, FadeEdge},
     tokens::*,
 };
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, Focusable, IntoElement, Render, ScrollHandle,
-    SharedString, Window, actions, canvas, div, prelude::*,
+    AnyElement, App, ClickEvent, Context, ElementId, Entity, FocusHandle, Focusable, IntoElement,
+    KeyDownEvent, Render, ScrollHandle, SharedString, Window, actions, canvas, div, prelude::*,
 };
 
 use super::canvas::size_f;
 use super::chrome;
 use super::fit;
 use super::input::{Submitted, TextInput};
-use super::window::dot_state;
+use super::window::{dot_state, full_composer};
+use super::{OpenAttachMenu, OpenModelPicker, POPOVER};
 use crate::reader::{self, *};
 use crate::scene::{Composer, DiffKind, Dot, Item, Rect};
 use crate::select::{OptionRole, option_role};
+use crate::ui_state::{Controls, Menu, UiAction, popover_key};
 
 actions!(
     reader,
@@ -88,7 +90,13 @@ pub struct ReaderView {
     flipped: HashSet<ItemKey>,
     /// Screen top of each message, written by the probes in prepaint.
     tops: Rc<RefCell<Vec<Option<f32>>>>,
-    pub on_rail: Option<RailHandler>,
+    /// Live: rail and composer clicks go to the workbench. Fixture: None (the view handles its
+    /// own composer; the rail does nothing).
+    pub on_event: Option<ReaderHandler>,
+    /// UI-only composer state. Live: the workbench's copy, pushed on every change.
+    pub controls: Controls,
+    /// The input had the focus when the open popover opened (fixture mode).
+    refocus_input: bool,
     /// Live: the daemon socket is down (rail).
     offline: bool,
     /// Live: the item last scrolled to, and the thread shown (its head).
@@ -96,8 +104,15 @@ pub struct ReaderView {
     win: Option<u64>,
 }
 
-/// Rail clicks, when someone listens (live mode: the workbench switches views).
-pub type RailHandler = Rc<dyn Fn(ui::RailAction, &mut Window, &mut App)>;
+/// A click the live workbench acts on.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ReaderEvent {
+    /// A rail button, or the thread's Canvas control (`Rail(Canvas)`).
+    Rail(ui::RailAction),
+    Composer(ComposerHit),
+}
+
+pub type ReaderHandler = Rc<dyn Fn(ReaderEvent, &mut Window, &mut App)>;
 
 impl ReaderView {
     pub fn new(scene: ReaderScene, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -139,7 +154,9 @@ impl ReaderView {
             cursor: None,
             flipped: HashSet::new(),
             tops: Rc::new(RefCell::new(vec![None; n])),
-            on_rail: None,
+            on_event: None,
+            controls: Controls::default(),
+            refocus_input: false,
             offline: false,
             shown: None,
             win: None,
@@ -196,23 +213,92 @@ impl ReaderView {
     /// `o`: flip the open state of the cursor message's first unstacked side item.
     pub fn toggle_side(&mut self, cx: &mut Context<Self>) {
         let Some(c) = self.cursor else { return };
-        for (side, col) in [
+        let key = [
             (Side::Left, &self.scene.left),
             (Side::Right, &self.scene.right),
-        ] {
-            let hit = col
-                .groups
+        ]
+        .into_iter()
+        .find_map(|(side, col)| {
+            col.groups
                 .iter()
                 .flat_map(|g| &g.items)
-                .find(|i| i.stack.is_none() && i.anchor == Some(c));
-            if let Some(it) = hit {
-                let key = (side, it.title.clone(), it.anchor);
-                if !self.flipped.remove(&key) {
-                    self.flipped.insert(key);
+                .find(|i| i.stack.is_none() && i.anchor == Some(c))
+                .map(|it| (side, it.title.clone(), it.anchor))
+        });
+        if let Some(key) = key {
+            self.flip(key, cx);
+        }
+    }
+
+    /// Fold or unfold one side item (`o` on its message, or a click on its tab / `–`).
+    fn flip(&mut self, key: ItemKey, cx: &mut Context<Self>) {
+        if !self.flipped.remove(&key) {
+            self.flipped.insert(key);
+        }
+        cx.notify();
+    }
+
+    /// Fixture mode's own popover state change (live mode goes through the workbench).
+    fn ui(&mut self, a: UiAction, window: &mut Window, cx: &mut Context<Self>) {
+        let was_open = self.controls.open.is_some();
+        if !was_open {
+            self.refocus_input = self.input.read(cx).focus.is_focused(window);
+        }
+        self.controls.apply(a);
+        let open = self.controls.open.is_some();
+        if open && !was_open {
+            window.focus(&self.focus);
+        } else if !open && was_open && self.refocus_input {
+            window.focus(&self.input.read(cx).focus.clone());
+        }
+        cx.notify();
+    }
+
+    /// The composer's thread and the scene's model label.
+    fn composer_model(&self) -> Option<(u64, String)> {
+        match &self.scene.thread.composer {
+            Composer::Full { model, .. } => Some((self.win.unwrap_or(0), model.clone())),
+            Composer::Compact { .. } => None,
+        }
+    }
+
+    fn open_menu(&mut self, m: Menu, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((win, model)) = self.composer_model() else {
+            return;
+        };
+        let a = match m {
+            Menu::Model => self.controls.toggle_model(win, &model),
+            Menu::Attach => UiAction::Toggle(Menu::Attach, win, 0),
+        };
+        self.ui(a, window, cx);
+    }
+
+    /// Fixture mode: a composer click (send is Enter: the fixture drops the text).
+    fn composer_hit(&mut self, h: ComposerHit, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(h) = super::window::hit(h) else {
+            self.input.update(cx, |i, cx| i.submit_now(cx));
+            return;
+        };
+        if let Some((win, model)) = self.composer_model() {
+            let a = self.controls.hit(h, win, &model);
+            self.ui(a, window, cx);
+        }
+    }
+
+    fn on_key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.controls.open.is_none() || self.on_event.is_some() {
+            return;
+        }
+        cx.stop_propagation();
+        match super::live::key_name(&e.keystroke).as_deref() {
+            Some("ctrl-m") => self.open_menu(Menu::Model, window, cx),
+            Some("ctrl-u") => self.open_menu(Menu::Attach, window, cx),
+            Some(k) => {
+                if let Some(a) = popover_key(k) {
+                    self.ui(a, window, cx);
                 }
-                cx.notify();
-                return;
             }
+            None => {}
         }
     }
 
@@ -388,7 +474,7 @@ impl ReaderView {
             .into_any_element()
     }
 
-    fn thread(&self, g: ReaderFit) -> AnyElement {
+    fn thread(&self, g: ReaderFit, cx: &mut Context<Self>) -> AnyElement {
         let t = &self.scene.thread;
         let (x, w) = (g.thread_x, g.thread_w);
         // Hidden side columns, named with their counts at the meta row's right end.
@@ -460,18 +546,34 @@ impl ReaderView {
                 context_fill,
                 model,
                 ..
-            } => ui::Composer::full(
-                self.input.clone(),
-                FullComposer {
-                    branch: branch.clone().into(),
-                    mode: mode.clone().into(),
-                    branch_selected: !continue_selected,
-                    context_filled: (context_fill.clamp(0., 1.) * 10.).round() as usize,
-                    context_label: context_tokens.clone().into(),
-                    model: model.clone().into(),
-                    status: None,
-                },
-            ),
+            } => {
+                let view = self
+                    .controls
+                    .composer(self.win.unwrap_or(0), model, !continue_selected);
+                let on_hit: ui::HitHandler = match self.on_event.clone() {
+                    Some(f) => Rc::new(move |h, w, cx| f(ReaderEvent::Composer(h), w, cx)),
+                    None => {
+                        let this = cx.entity().downgrade();
+                        Rc::new(move |h, w, cx| {
+                            this.update(cx, |t, cx| t.composer_hit(h, w, cx)).ok();
+                        })
+                    }
+                };
+                full_composer(
+                    self.input.clone().into_any_element(),
+                    FullComposer {
+                        branch: branch.clone().into(),
+                        mode: mode.clone().into(),
+                        branch_selected: !continue_selected,
+                        context_filled: (context_fill.clamp(0., 1.) * 10.).round() as usize,
+                        context_label: context_tokens.clone().into(),
+                        model: model.clone().into(),
+                        status: None,
+                    },
+                    Some(&view),
+                    move |h, w, cx| on_hit(h, w, cx),
+                )
+            }
             Composer::Compact { .. } => ui::Composer::compact(self.input.clone()),
         };
         let body = div()
@@ -523,17 +625,28 @@ impl ReaderView {
             );
         // Controls keep their measured distance from the pane's right edge.
         let right = x + w;
-        let controls = t.controls.iter().map(|c| {
+        let controls = t.controls.iter().enumerate().map(|(k, c)| {
             let off = self.scene_pane_right() - c.x;
             let i = match c.kind {
                 ControlKind::Canvas => Icon::Flow,
                 ControlKind::Expand => Icon::Maximize2,
             };
-            div()
-                .absolute()
-                .left(u(right - off - 7.))
-                .top(u(c.y - 7.))
-                .child(clerse_theme::icon(i, u(14.), color(TEXT_HINT)))
+            let d = div().absolute().left(u(right - off - 7.)).top(u(c.y - 7.));
+            // Canvas = the rail's Canvas (`c`); Expand has no behaviour.
+            match (c.kind, self.on_event.clone()) {
+                (ControlKind::Canvas, Some(f)) => d
+                    .id(("reader-control", k))
+                    .cursor_pointer()
+                    .child(
+                        clerse_theme::icon(i, u(14.), color(TEXT_HINT))
+                            .hover(|s| s.text_color(color(TEXT))),
+                    )
+                    .on_click(move |_, w, cx| f(ReaderEvent::Rail(ui::RailAction::Canvas), w, cx))
+                    .into_any_element(),
+                _ => d
+                    .child(clerse_theme::icon(i, u(14.), color(TEXT_HINT)))
+                    .into_any_element(),
+            }
         });
         div()
             .absolute()
@@ -790,17 +903,40 @@ fn lead(it: &SideItem) -> TabLead {
 
 impl ReaderView {
     /// `w`: the item's drawn width (the column's, not the scene's).
-    fn side_item(&self, side: Side, it: &SideItem, w: f32) -> AnyElement {
+    fn side_item(
+        &self,
+        side: Side,
+        it: &SideItem,
+        w: f32,
+        this: &gpui::WeakEntity<Self>,
+    ) -> AnyElement {
+        let key: ItemKey = (side, it.title.clone(), it.anchor);
+        let id = ElementId::Name(format!("side-{side:?}-{}-{:?}", it.title, it.anchor).into());
+        let flip = || {
+            let (key, this) = (key.clone(), this.clone());
+            move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                this.update(cx, |t, cx| t.flip(key.clone(), cx)).ok();
+            }
+        };
         if !self.is_open(side, it) {
-            // Reader tabs reach 7 px further right than the canvas's folded items.
+            // Reader tabs reach 7 px further right than the canvas's folded items. A click
+            // unfolds it, as `o` does.
             return ui::folded_pad(lead(it), &it.title, it.meta.as_deref().unwrap_or(""), 7.)
+                .id(id)
+                .group(ui::TAB_GROUP)
+                .cursor_pointer()
+                .on_click(flip())
                 .into_any_element();
         }
         // Open windows' tabs line up with the folded ones: icon at +17, title 8 after it.
+        // Its tab and `–` fold it; the maximise control has no behaviour here.
         let mut f = ui::window_frame(false, it.title.clone())
+            .id(id)
             .icon(kind_icon(it.kind))
             .tab_pads(17., 8., 7.)
-            .big_controls();
+            .big_controls()
+            .on_tab_click(flip())
+            .on_minimize(flip());
         if let Some(m) = &it.meta {
             f = f.meta(m.clone());
         }
@@ -859,6 +995,7 @@ impl ReaderView {
         let content_h = bottom.max(col.content_h);
         let (ix, iw) = item_x_w(rect);
         let first_stack = es.iter().position(|e| matches!(e, Entry::Stack(_)));
+        let this = cx.entity().downgrade();
         let children =
             es.iter()
                 .zip(&placed)
@@ -885,7 +1022,7 @@ impl ReaderView {
                             .left(u(ix - rect.x))
                             .w(u(iw))
                             .h(u(h))
-                            .child(self.side_item(side, it, iw))
+                            .child(self.side_item(side, it, iw, &this))
                             .into_any_element(),
                         Entry::Stack(m) => at
                             .left(u(ix - rect.x))
@@ -1020,15 +1157,15 @@ impl Render for ReaderView {
                 .flatten(),
             ),
         )
-        .on_canvas(self.thread(g))
+        .on_canvas(self.thread(g, cx))
         .overlay({
             let rail = ui::rail(
                 self.scene.view == RailView::Reader,
                 (self.scene.inbox > 0).then_some(self.scene.inbox),
             )
             .disconnected(self.offline);
-            match self.on_rail.clone() {
-                Some(h) => rail.on_action(move |a, w, cx| h(a, w, cx)),
+            match self.on_event.clone() {
+                Some(h) => rail.on_action(move |a, w, cx| h(ReaderEvent::Rail(a), w, cx)),
                 None => rail,
             }
         })
@@ -1041,8 +1178,15 @@ impl Render for ReaderView {
         }
         div()
             .id("reader")
-            .key_context(CONTEXT)
+            .key_context(if self.controls.open.is_some() && self.on_event.is_none() {
+                POPOVER
+            } else {
+                CONTEXT
+            })
             .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::on_key))
+            .on_action(cx.listener(|t, _: &OpenModelPicker, w, cx| t.open_menu(Menu::Model, w, cx)))
+            .on_action(cx.listener(|t, _: &OpenAttachMenu, w, cx| t.open_menu(Menu::Attach, w, cx)))
             .size_full()
             .on_action(cx.listener(|t, _: &NextMessage, _, cx| t.move_cursor(1, cx)))
             .on_action(cx.listener(|t, _: &PrevMessage, _, cx| t.move_cursor(-1, cx)))

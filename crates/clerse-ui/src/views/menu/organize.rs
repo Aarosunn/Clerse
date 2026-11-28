@@ -63,7 +63,7 @@ pub fn main(o: &Organize, w: f32) -> AnyElement {
                         .to_string())),
                 ),
         )
-        .child(ws_table(&o.table, true, w))
+        .child(ws_table(&o.table, true, w, None))
         .into_any_element()
 }
 

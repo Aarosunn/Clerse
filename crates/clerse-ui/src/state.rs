@@ -930,6 +930,15 @@ impl Model {
         }
     }
 
+    /// A mouse click in the menu: the same state changes and `Action`s the keys make.
+    pub fn menu_click(&mut self, click: menu_live::Click) -> Vec<Call> {
+        let live = self.menu_live(0);
+        match menu_live::click(&mut self.menu, &live, click) {
+            Some(a) => self.perform(a),
+            None => vec![],
+        }
+    }
+
     /// Carry out a menu `Action`; returns the calls to send.
     pub fn perform(&mut self, action: Action) -> Vec<Call> {
         match action {

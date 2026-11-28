@@ -5,7 +5,9 @@ use clerse_theme::{
     components::{self as ui, BarAction, FrameNotch, TileState},
     tokens::*,
 };
-use gpui::{AnyElement, App, IntoElement, Window, div, prelude::*};
+use std::rc::Rc;
+
+use gpui::{AnyElement, App, IntoElement, MouseButton, Pixels, Point, Window, div, prelude::*};
 
 use super::canvas::{Camera, intersects};
 use super::fit::{self, BAR_DEPTH, CRUMB_DEPTH, MAP_H, MAP_W, Popouts, popout_start};
@@ -35,17 +37,48 @@ fn crumb_text(scene: &Scene, i: usize) -> String {
         .unwrap_or_default()
 }
 
-pub fn crumb(scene: &Scene, c: Rect, len: f32) -> AnyElement {
+/// A chrome click.
+pub type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// `on_workspace`: a click on the workspace name.
+pub fn crumb(scene: &Scene, c: Rect, len: f32, on_workspace: Option<Handler>) -> AnyElement {
+    let mut crumb = ui::crumb(
+        &crumb_text(scene, 0),
+        &crumb_text(scene, 1),
+        &crumb_text(scene, 2),
+    )
+    .max_w(len);
+    if let Some(f) = on_workspace {
+        crumb = crumb.on_workspace(move |w, cx| f(w, cx));
+    }
     ui::popout((c.x + popout_start(c, len), c.y, len, CRUMB_DEPTH))
-        .child(
-            ui::crumb(
-                &crumb_text(scene, 0),
-                &crumb_text(scene, 1),
-                &crumb_text(scene, 2),
-            )
-            .max_w(len),
-        )
+        .child(crumb)
         .into_any_element()
+}
+
+/// A press at a screen point.
+pub type PressHandler = Rc<dyn Fn(Point<Pixels>, &mut Window, &mut App)>;
+
+/// Minimap clicks: the header's `m` / dash hides it; a press on the map centres the canvas there
+/// (the workbench follows the drag that starts with it).
+pub struct MinimapInput {
+    pub hide: Handler,
+    pub press: PressHandler,
+}
+
+/// The map's origin on screen: where world point (c.x, c.y) is drawn (see `minimap`).
+fn map_origin(c: Rect) -> (f32, f32) {
+    (c.x + c.w - 192., c.y + c.h - 104.)
+}
+
+/// The pan that centres the canvas on the world point drawn at minimap position `at` (screen).
+pub fn minimap_pan(c: Rect, zoom: f32, at: (f32, f32)) -> (f32, f32) {
+    let (ox, oy) = map_origin(c);
+    let world = ((at.0 - ox) / MAP_SCALE + c.x, (at.1 - oy) / MAP_SCALE + c.y);
+    (
+        c.x + c.w / 2. - world.0 * zoom,
+        c.y + c.h / 2. - world.1 * zoom,
+    )
 }
 
 pub fn bottom_bar(
@@ -84,7 +117,13 @@ pub fn sample_tag() -> AnyElement {
 /// World point (canvas left, canvas top) maps to the map origin, so at pan 0 / zoom 1 the viewport
 /// outline sits where canvas-1 draws it.
 /// `rects`: this frame's drawn window rects (`select::drawn_rects`).
-pub fn minimap(scene: &Scene, rects: &[(WinId, Rect)], camera: Camera, c: Rect) -> Vec<AnyElement> {
+pub fn minimap(
+    scene: &Scene,
+    rects: &[(WinId, Rect)],
+    camera: Camera,
+    c: Rect,
+    on: Option<MinimapInput>,
+) -> Vec<AnyElement> {
     let (right, bottom) = (c.x + c.w, c.y + c.h);
     // Clip box for the map body, below the header.
     let clip = Rect {
@@ -93,7 +132,7 @@ pub fn minimap(scene: &Scene, rects: &[(WinId, Rect)], camera: Camera, c: Rect) 
         w: MAP_W - 20.,
         h: MAP_H - 44.,
     };
-    let (mx0, my0) = (right - 192. - clip.x, bottom - 104. - clip.y);
+    let (mx0, my0) = (map_origin(c).0 - clip.x, map_origin(c).1 - clip.y);
     let map = |r: Rect| {
         (
             mx0 + (r.x - c.x) * MAP_SCALE,
@@ -142,16 +181,54 @@ pub fn minimap(scene: &Scene, rects: &[(WinId, Rect)], camera: Camera, c: Rect) 
         body = body.child(ui::minimap_tile(map(body_rect), state));
     }
     body = body.child(ui::minimap_viewport(map(view)));
+    let (hide, body) = match on {
+        Some(on) => {
+            let press = on.press;
+            (
+                Some(on.hide),
+                body.id("minimap")
+                    .cursor_pointer()
+                    .on_mouse_down(MouseButton::Left, move |e, w, cx| {
+                        cx.stop_propagation();
+                        press(e.position, w, cx)
+                    })
+                    .into_any_element(),
+            )
+        }
+        None => (None, body.into_any_element()),
+    };
     vec![
         ui::popout((right - MAP_W + 18., bottom - MAP_H + 10., MAP_W - 38., 22.))
             .justify_between()
-            .child(ui::minimap_header().w_full())
+            .child(ui::minimap_header_on(hide).w_full())
             .into_any_element(),
-        body.into_any_element(),
+        body,
     ]
 }
 
 /// Zoom label: the scene's percent at camera scale 1.0 (ADR 0004 D3), scaled by the camera.
 pub fn zoom_label(scene: &Scene, camera: Camera) -> u32 {
     (scene.zoom_percent as f32 * camera.zoom).round() as u32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_click_on_the_minimap_centres_that_point() {
+        let c = canvas_rect(1600., 1000.);
+        // At pan 0 / zoom 1 the canvas centre's world point is drawn at the map origin plus half
+        // the canvas, scaled: clicking it changes nothing.
+        let (ox, oy) = map_origin(c);
+        let at = (ox + c.w / 2. * MAP_SCALE, oy + c.h / 2. * MAP_SCALE);
+        let (x, y) = minimap_pan(c, 1., at);
+        assert!(x.abs() < 1e-3 && y.abs() < 1e-3, "{x} {y}");
+        // 6 map px right is 100 world px: the canvas pans 100 px left (200 at zoom 2).
+        let (x2, _) = minimap_pan(c, 1., (at.0 + 6., at.1));
+        assert!((x2 + 100.).abs() < 1e-3, "{x2}");
+        let (x3, _) = minimap_pan(c, 2., (at.0 + 6., at.1));
+        let (x4, _) = minimap_pan(c, 2., at);
+        assert!((x3 - x4 + 200.).abs() < 1e-3);
+    }
 }

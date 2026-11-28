@@ -387,6 +387,7 @@ fn table(checkbox: bool, groups: Vec<WsGroup>) -> WsTable {
         .map(|n| col(n))
         .collect(),
         sorted: 4,
+        asc: false,
         checkbox,
         groups,
     }
@@ -421,6 +422,7 @@ fn home() -> Home {
             .iter()
             .map(|n| dropdown(n))
             .collect(),
+        menu: None,
         pickup_label: s("Pick up where you left off"),
         pickups: vec![
             pickup(
@@ -1357,6 +1359,7 @@ fn settings() -> Settings {
         ],
         title: s("Permissions"),
         subtitle: s("How long Claude waits for you, and what it can do without asking."),
+        empty: false,
         timeout: SliderSetting {
             label: s("Approval timeout"),
             description: s("A pending request is denied when time runs out. 10 to 120 s."),

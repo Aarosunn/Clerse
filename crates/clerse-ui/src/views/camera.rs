@@ -130,9 +130,80 @@ impl Follow {
     }
 }
 
+/// An eased camera move the app makes by itself (follow, fit on open, zoom keys, Tidy). The view
+/// draws `at(now)` each frame until `done`; a new target starts a new glide from wherever the
+/// camera is drawn now, so a retarget never jumps. User drags and wheels cancel it instead.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Glide {
+    pub from: ((f32, f32), f32),
+    /// Where the camera is going: what keys and follow act on while it moves.
+    pub to: ((f32, f32), f32),
+    pub start_ms: f64,
+    pub dur_ms: f64,
+}
+
+impl Glide {
+    /// (pan, zoom) at `now_ms`, eased with `motion::ease`; `to` once the time is up.
+    pub fn at(&self, now_ms: f64) -> ((f32, f32), f32) {
+        if self.dur_ms <= 0. || now_ms >= self.start_ms + self.dur_ms {
+            return self.to;
+        }
+        let t = clerse_theme::motion::ease(((now_ms - self.start_ms) / self.dur_ms) as f32);
+        let lerp = |a: f32, b: f32| a + (b - a) * t;
+        let ((fx, fy), fz) = self.from;
+        let ((tx, ty), tz) = self.to;
+        ((lerp(fx, tx), lerp(fy, ty)), lerp(fz, tz))
+    }
+    pub fn done(&self, now_ms: f64) -> bool {
+        now_ms >= self.start_ms + self.dur_ms
+    }
+    /// A new target: start from where the camera is drawn at `now_ms`.
+    pub fn retarget(
+        current: Option<&Glide>,
+        shown: ((f32, f32), f32),
+        to: ((f32, f32), f32),
+        now_ms: f64,
+        dur_ms: f64,
+    ) -> Glide {
+        Glide {
+            from: current.map_or(shown, |g| g.at(now_ms)),
+            to,
+            start_ms: now_ms,
+            dur_ms,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_glide_eases_from_start_to_end_and_retargets_from_where_it_is() {
+        let g = Glide {
+            from: ((0., 0.), 1.),
+            to: ((100., -50.), 2.),
+            start_ms: 1000.,
+            dur_ms: 200.,
+        };
+        assert_eq!(g.at(1000.), ((0., 0.), 1.), "start");
+        let ((x, y), z) = g.at(1100.);
+        // Ease-out: past the linear midpoint at half time, not there yet.
+        assert!(
+            x > 50. && x < 100. && y < -25. && z > 1.5 && z < 2.,
+            "{x} {y} {z}"
+        );
+        assert_eq!(g.at(1200.), g.to, "end");
+        assert!(g.done(1200.) && !g.done(1199.));
+        // Retarget mid-way: the new glide starts exactly where this one is drawn.
+        let r = Glide::retarget(Some(&g), ((9., 9.), 9.), ((0., 0.), 1.), 1100., 200.);
+        assert_eq!(r.from, g.at(1100.));
+        assert_eq!(r.at(1100.), g.at(1100.), "no jump");
+        assert_eq!(r.to, ((0., 0.), 1.));
+        // No glide running: from the camera as shown; zero duration lands at once.
+        let n = Glide::retarget(None, ((5., 5.), 1.), ((7., 7.), 1.), 0., 0.);
+        assert_eq!((n.from, n.at(0.)), (((5., 5.), 1.), ((7., 7.), 1.)));
+    }
 
     const C: Rect = Rect {
         x: 72.,

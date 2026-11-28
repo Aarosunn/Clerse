@@ -922,3 +922,118 @@ fn the_bare_sheet_shows_the_two_live_rows() {
     assert!(s.toggles.is_empty() && s.tool_timeouts.rows.is_empty());
     assert!(s.when_passes.label.is_empty());
 }
+
+// ---- mouse and UI-only controls ---------------------------------------------------------------
+
+fn three() -> Live {
+    live(vec![
+        (project(1, "alpha", 0), turn(1, None, "a", NOW - 3 * MIN)),
+        (project(2, "beta", 0), turn(3, None, "b", NOW - 2 * MIN)),
+        (project(3, "gamma", 0), turn(5, None, "c", NOW - MIN)),
+    ])
+}
+
+#[test]
+fn clicking_a_column_sorts_and_the_same_column_again_reverses() {
+    let l = three();
+    let mut st = MenuState::default();
+    assert_eq!(names(&home_of(&l, &st)), ["gamma", "beta", "alpha"]);
+    click(&mut st, &l, Click::Ui(UiAction::Sort(0)));
+    assert_eq!(names(&home_of(&l, &st)), ["alpha", "beta", "gamma"]);
+    assert_eq!(home_of(&l, &st).table.sorted, 0);
+    click(&mut st, &l, Click::Ui(UiAction::Sort(0)));
+    assert_eq!(names(&home_of(&l, &st)), ["gamma", "beta", "alpha"]);
+    assert!(!home_of(&l, &st).table.asc);
+    // Back on Last active: newest first, the default.
+    click(&mut st, &l, Click::Ui(UiAction::Sort(4)));
+    assert_eq!(st.ui.sort, MenuUi::default().sort);
+}
+
+#[test]
+fn status_filter_keeps_real_values_and_all_clears_it() {
+    let mut l = three();
+    l.pending
+        .push(req("r1", 2, 3, "Bash", json!({"command": "ls"})));
+    let mut st = MenuState::default();
+    keys(&mut st, &l, &["f"]);
+    assert!(st.ui.open.is_some());
+    // The dropdown owns the keys: j moves its cursor, not the list.
+    keys(&mut st, &l, &["j", "enter"]);
+    assert_eq!(st.ui.filters[STATUS], 1);
+    assert_eq!(names(&home_of(&l, &st)), ["beta"]);
+    assert_eq!(
+        home_of(&l, &st).filters[STATUS].label,
+        "Status: Waiting on you"
+    );
+    keys(&mut st, &l, &["f", "k", "enter"]);
+    assert_eq!(names(&home_of(&l, &st)).len(), 3);
+    keys(&mut st, &l, &["f", "escape"]);
+    assert_eq!(st.ui.open, None);
+}
+
+#[test]
+fn a_click_on_a_row_moves_the_cursor_and_a_second_opens() {
+    let l = three();
+    let mut st = MenuState::default();
+    assert_eq!(click(&mut st, &l, Click::Row { col: 0, i: 2 }), None);
+    assert_eq!(st.ws, Some(1));
+    assert_eq!(
+        click(&mut st, &l, Click::Row { col: 0, i: 2 }),
+        Some(Action::Open {
+            project: 1,
+            node: None,
+            reader: false
+        })
+    );
+}
+
+#[test]
+fn clicks_never_decide_requests() {
+    assert_eq!(KeyBtn::of("y"), None);
+    assert_eq!(KeyBtn::of("n"), None);
+    let mut l = three();
+    l.pending
+        .push(req("r1", 2, 3, "Bash", json!({"command": "ls"})));
+    let mut st = MenuState::new(MenuScreen::Inbox);
+    pin(&mut st, &l);
+    // Every click on the inbox yields no Action that answers.
+    for c in [
+        Click::Row { col: 0, i: 0 },
+        Click::Ui(UiAction::Tab(1)),
+        Click::Search,
+    ] {
+        assert!(!matches!(click(&mut st, &l, c), Some(Action::Send(_))));
+    }
+}
+
+#[test]
+fn the_model_dropdown_picks_without_sending_and_the_slider_sends_once() {
+    let l = three();
+    let mut st = MenuState::default();
+    click(&mut st, &l, Click::Settings);
+    assert_eq!(key(&mut st, &l, "m"), None);
+    keys(&mut st, &l, &["j", "j", "enter"]);
+    assert_eq!(st.ui.model, Some(2));
+    let Overlay::Settings(s) = scene(&l, &st).overlay.unwrap() else {
+        panic!()
+    };
+    assert_eq!(s.model.unwrap().value, "Sonnet 5.5");
+    let a = click(&mut st, &l, Click::Timeout(90));
+    assert_eq!(a, Some(set("permission_timeout_secs", json!(90))));
+}
+
+#[test]
+fn slider_and_sheet_state() {
+    assert_eq!(slider_value(0.5, 1, 601), 301);
+    assert_eq!(slider_value(2., 1, 601), 601);
+    assert_eq!(track_fraction(8., 0., 202., 202., 16.), 0.);
+    assert_eq!(track_fraction(194., 0., 202., 202., 16.), 1.);
+    let mut ui = SheetUi::default();
+    ui.apply(SheetAction::Toggle(1));
+    ui.apply(SheetAction::Toggle(1));
+    assert!(ui.flipped.is_empty());
+    ui.apply(SheetAction::DragTo(30));
+    ui.apply(SheetAction::DragEnd);
+    ui.scene_changed(30, 60);
+    assert_eq!(ui.drag, None);
+}

@@ -8,6 +8,7 @@
 #      SHOT_BIN (target/debug/clerse), SHOT_ARGS (replaces "--fixture <fixture>"),
 #      SHOT_KEYS (wtype arguments run after the window is up, e.g. "-M ctrl n -m ctrl -s 300 hello -k Return"),
 #      SHOT_AFTER seconds between the keys and the capture (2),
+#      CLERSE_NO_MOTION=1 is always set (no animation: shots are deterministic),
 #      CLERSE_FRAME_STATS passed through to the UI when set (frame stats JSON path).
 set -euo pipefail
 fixture=${1:?usage: shot.sh <fixture> <out.png>}
@@ -51,7 +52,7 @@ for _ in $(seq 50); do [ -S "$SWAYSOCK" ] && break; sleep 0.1; done
 
 # Private socket and data dir so a shot never talks to (or starts) the user's daemon.
 stats=${CLERSE_FRAME_STATS:+CLERSE_FRAME_STATS=$CLERSE_FRAME_STATS}
-swaymsg -q exec "env CLERSE_SOCKET=$work/clerse.sock CLERSE_DATA_DIR=$work/data $stats $bin $args >$work/ui.log 2>&1"
+swaymsg -q exec "env CLERSE_NO_MOTION=1 CLERSE_SOCKET=$work/clerse.sock CLERSE_DATA_DIR=$work/data $stats $bin $args >$work/ui.log 2>&1"
 for _ in $(seq 100); do
   swaymsg -t get_tree | grep -q '"app_id": "clerse"' && break
   sleep 0.1

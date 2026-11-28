@@ -1,6 +1,8 @@
 //! misc-5: the `ctrl k` palette panel. The root dims the canvas and places this 880 x 584 panel.
+use super::Tx;
 use super::shell::icon_of;
 use crate::menu::*;
+use crate::menu_live::Click;
 use clerse_theme::components::*;
 use clerse_theme::tokens::*;
 use clerse_theme::{Icon, icon};
@@ -46,7 +48,8 @@ fn label(r: &PaletteRow) -> Div {
     }
 }
 
-fn row(r: &PaletteRow) -> Div {
+/// Row `i` of the list (counted across the groups). Hover moves the cursor, a click runs it.
+fn row(r: &PaletteRow, i: usize, tx: &Tx) -> impl IntoElement {
     let mut l = list_row(if r.cursor {
         RowKind::Cursor
     } else {
@@ -71,10 +74,22 @@ fn row(r: &PaletteRow) -> Div {
         }
     });
     l = l.child(any(div().flex().items_center().gap(u(4.)).children(caps)));
-    div().w_full().px(u(10.)).child(l)
+    let hover = tx.clone();
+    div()
+        .id(("palette-row", i))
+        .cursor_pointer()
+        .on_hover(move |on, w, cx| {
+            if *on {
+                hover.send(Click::Palette { i, run: false }, w, cx);
+            }
+        })
+        .on_click(tx.on(Click::Palette { i, run: true }))
+        .w_full()
+        .px(u(10.))
+        .child(l)
 }
 
-fn group(g: &PaletteGroup) -> Div {
+fn group(g: &PaletteGroup, start: usize, tx: &Tx) -> Div {
     div()
         .w_full()
         .flex()
@@ -86,7 +101,12 @@ fn group(g: &PaletteGroup) -> Div {
                 .pt(u(11.))
                 .child(sh(&g.label)),
         )
-        .children(g.rows.iter().map(row))
+        .children(
+            g.rows
+                .iter()
+                .enumerate()
+                .map(|(i, r)| row(r, start + i, tx)),
+        )
 }
 
 fn footer(p: &Palette) -> Div {
@@ -118,7 +138,7 @@ fn footer(p: &Palette) -> Div {
 
 /// `(w, h)`: the panel's size (`fit::overlay`: [`SIZE`] at 1600 x 1000, less in a smaller
 /// window, where the rows scroll).
-pub fn overlay(p: &Palette, (w, h): (f32, f32)) -> AnyElement {
+pub fn overlay(p: &Palette, (w, h): (f32, f32), tx: &Tx) -> AnyElement {
     let caret = div().w(u(2.)).h(u(19.)).bg(color(ACCENT_TEXT));
     let typed = div()
         .flex()
@@ -139,7 +159,17 @@ pub fn overlay(p: &Palette, (w, h): (f32, f32)) -> AnyElement {
                 .overflow_y_scroll()
                 .flex()
                 .flex_col()
-                .children(p.groups.iter().map(group)),
+                .children({
+                    let mut start = 0;
+                    p.groups
+                        .iter()
+                        .map(|g| {
+                            let d = group(g, start, tx);
+                            start += g.rows.len();
+                            d
+                        })
+                        .collect::<Vec<_>>()
+                }),
         )
         .child(footer(p))
         .into_any_element()

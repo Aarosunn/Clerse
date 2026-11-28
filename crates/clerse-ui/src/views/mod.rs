@@ -36,8 +36,14 @@ actions!(
         ToggleAttachment,
         ToggleFocus,
         Park,
+        OpenModelPicker,
+        OpenAttachMenu,
     ]
 );
+
+/// Key context of the workbench (and the fixture Reader) while a popover is open: no canvas key
+/// fires; the view's key handler feeds `ui_state::popover_key`.
+pub const POPOVER: &str = "Popover";
 
 /// Key context of the workbench root.
 pub const CONTEXT: &str = "Canvas";
@@ -67,6 +73,11 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("o", ToggleAttachment, canvas),
         KeyBinding::new("z", ToggleFocus, canvas),
         KeyBinding::new("p", Park, canvas),
+        // Chords, so they work while typing too (SPEC §7.3).
+        KeyBinding::new("ctrl-m", OpenModelPicker, Some(CONTEXT)),
+        KeyBinding::new("ctrl-u", OpenAttachMenu, Some(CONTEXT)),
+        KeyBinding::new("ctrl-m", OpenModelPicker, Some(reader::CONTEXT)),
+        KeyBinding::new("ctrl-u", OpenAttachMenu, Some(reader::CONTEXT)),
         KeyBinding::new("escape", FocusCanvas, Some(CONTEXT)),
         KeyBinding::new("enter", input::Submit, text),
         KeyBinding::new("backspace", input::Backspace, text),

@@ -3,8 +3,35 @@
 use super::*;
 use crate::icons::{Icon, icon};
 use gpui::{
-    AnyElement, App, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window, div,
+    AnyElement, App, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString,
+    StatefulInteractiveElement, Styled, Window, div,
 };
+use std::rc::Rc;
+
+/// What a click on the full composer asks for. Only drawn controls report; the caller decides.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ComposerHit {
+    Send,
+    /// The `+` (attach menu).
+    Attach,
+    /// The model label (model picker).
+    Model,
+    /// Continue (0) / Branch (1).
+    Segment(usize),
+    /// A row of the open popover.
+    Pick(usize),
+    /// A click outside the open popover.
+    Dismiss,
+}
+
+/// Which control the open popover hangs from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ComposerMenu {
+    Attach,
+    Model,
+}
+
+pub type HitHandler = Rc<dyn Fn(ComposerHit, &mut Window, &mut App)>;
 
 /// Everything the full composer shows besides its text area. All fields are required: no sample
 /// data lives in the component.
@@ -33,6 +60,8 @@ pub struct Composer {
     full: Option<FullComposer>,
     large: bool,
     side: bool,
+    on_hit: Option<HitHandler>,
+    menu: Option<(ComposerMenu, Vec<PopoverRow>, usize)>,
 }
 
 impl Composer {
@@ -43,6 +72,8 @@ impl Composer {
             full: Some(state),
             large: false,
             side: false,
+            on_hit: None,
+            menu: None,
         }
     }
     /// One reply box with a send button.
@@ -52,6 +83,8 @@ impl Composer {
             full: None,
             large: false,
             side: false,
+            on_hit: None,
+            menu: None,
         }
     }
     /// Compact reply box at main-thread size: 50 px tall, body type, 32 px send (front window of
@@ -64,6 +97,38 @@ impl Composer {
     pub fn large(mut self) -> Self {
         self.large = true;
         self
+    }
+    /// Clicks on send, `+`, Continue / Branch, the model label and the open popover (full only).
+    pub fn on_hit(mut self, f: impl Fn(ComposerHit, &mut Window, &mut App) + 'static) -> Self {
+        self.on_hit = Some(Rc::new(f));
+        self
+    }
+    /// An open popover under `at` (full only): its rows and cursor row.
+    pub fn menu(mut self, at: ComposerMenu, rows: Vec<PopoverRow>, cursor: usize) -> Self {
+        self.menu = Some((at, rows, cursor));
+        self
+    }
+}
+
+/// `d` reports `hit` when clicked (pointer cursor too); without a handler it stays a plain div.
+fn clickable(
+    d: Div,
+    id: &'static str,
+    hit: ComposerHit,
+    on: &Option<HitHandler>,
+    hover: impl FnOnce(gpui::StyleRefinement) -> gpui::StyleRefinement,
+) -> AnyElement {
+    match on {
+        Some(h) => {
+            let h = h.clone();
+            d.id(id)
+                .debug_selector(move || id.to_string())
+                .cursor_pointer()
+                .hover(hover)
+                .on_click(move |_, w, cx| h(hit, w, cx))
+                .into_any_element()
+        }
+        None => d.into_any_element(),
     }
 }
 
@@ -116,6 +181,85 @@ impl RenderOnce for Composer {
         // One flat row: the gaps are shrinkable spacers, so a narrow window (canvas-3) tightens
         // them instead of pushing the send button out of the composer.
         let gap = |w: f32| div().flex_basis(u(w)).flex_shrink().min_w_0();
+        let on = self.on_hit;
+        // Hover fills sit in a padding that a negative margin cancels: the row's layout (and the
+        // resting pixels) stay as they were.
+        let plus = clickable(
+            div()
+                .flex_none()
+                .p(u(3.))
+                .m(u(-3.))
+                .rounded(u(5.))
+                .child(icon(Icon::Plus, u(16.), color(TEXT_SECONDARY))),
+            "composer-attach",
+            ComposerHit::Attach,
+            &on,
+            |s| s.bg(color(hover_fill(PILL))),
+        );
+        let model = clickable(
+            div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(u(6.))
+                .px(u(6.))
+                .mx(u(-6.))
+                .py(u(3.))
+                .my(u(-3.))
+                .rounded(u(6.))
+                .child(text(TYPE_LABEL, TEXT).child(st.model))
+                .child(icon(Icon::ChevronDown, u(12.), color(TEXT))),
+            "composer-model",
+            ComposerHit::Model,
+            &on,
+            |s| s.bg(color(hover_fill(PILL))),
+        );
+        let send = clickable(
+            send_button(32., 16., 8.),
+            "composer-send",
+            ComposerHit::Send,
+            &on,
+            |s| s.bg(color(hover_fill(SEGMENT_SELECTED))),
+        );
+        let (plus, model) = match self.menu {
+            Some((at, rows, cursor)) => {
+                let pop = |anchor: AnyElement, id: &'static str| {
+                    // The attach rows carry a "not available yet" hint: wider.
+                    let w = if at == ComposerMenu::Attach {
+                        290.
+                    } else {
+                        200.
+                    };
+                    let mut p = popover(id, anchor, rows.clone(), cursor).width(w);
+                    if let Some(h) = &on {
+                        let (a, b) = (h.clone(), h.clone());
+                        p = p
+                            .on_pick(move |i, w, cx| a(ComposerHit::Pick(i), w, cx))
+                            .on_dismiss(move |w, cx| b(ComposerHit::Dismiss, w, cx));
+                    }
+                    p.into_any_element()
+                };
+                match at {
+                    ComposerMenu::Attach => (pop(plus, "composer-attach-menu"), model),
+                    ComposerMenu::Model => (plus, pop(model, "composer-model-menu")),
+                }
+            }
+            None => (plus, model),
+        };
+        let segments = segmented(
+            vec![seg_text("Continue"), seg_text("Branch")],
+            usize::from(st.branch_selected),
+            false,
+        );
+        let segments = match &on {
+            Some(h) => {
+                let h = h.clone();
+                segments.on_select("composer-mode", move |i, w, cx| {
+                    h(ComposerHit::Segment(i), w, cx)
+                })
+            }
+            None => segments,
+        };
         let controls = div()
             .flex()
             .items_center()
@@ -133,13 +277,9 @@ impl RenderOnce for Composer {
                     .child(st.mode),
             )
             .child(gap(10.))
-            .child(icon(Icon::Plus, u(16.), color(TEXT_SECONDARY)).flex_none())
+            .child(plus)
             .child(gap(10.))
-            .child(div().flex_none().child(segmented(
-                vec![seg_text("Continue"), seg_text("Branch")],
-                usize::from(st.branch_selected),
-                false,
-            )))
+            .child(div().flex_none().child(segments))
             .child(div().flex_1().min_w_0())
             .child(
                 div()
@@ -147,17 +287,9 @@ impl RenderOnce for Composer {
                     .child(context_meter(st.context_filled, &st.context_label)),
             )
             .child(gap(12.))
-            .child(
-                div()
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .gap(u(6.))
-                    .child(text(TYPE_LABEL, TEXT).child(st.model))
-                    .child(icon(Icon::ChevronDown, u(12.), color(TEXT))),
-            )
+            .child(model)
             .child(gap(12.))
-            .child(send_button(32., 16., 8.));
+            .child(send);
         div()
             .w_full()
             .flex()

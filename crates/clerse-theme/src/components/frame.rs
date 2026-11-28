@@ -220,8 +220,12 @@ pub fn crumb(workspace: &str, thread: &str, branch: &str) -> Crumb {
         thread: thread.to_string().into(),
         branch: branch.to_string().into(),
         max_w: CRUMB_MAX_W,
+        on_workspace: None,
     }
 }
+
+/// A chrome click handler.
+pub type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// The crumb popout's width in canvas-1.
 const CRUMB_MAX_W: f32 = 500.;
@@ -235,12 +239,18 @@ pub struct Crumb {
     thread: gpui::SharedString,
     branch: gpui::SharedString,
     max_w: f32,
+    on_workspace: Option<Handler>,
 }
 
 impl Crumb {
     /// Width the whole row must fit (design px, padding included).
     pub fn max_w(mut self, w: f32) -> Self {
         self.max_w = w;
+        self
+    }
+    /// A click on the workspace name (the thread and branch parts are not clickable).
+    pub fn on_workspace(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_workspace = Some(Rc::new(f));
         self
     }
 }
@@ -290,12 +300,22 @@ impl RenderOnce for Crumb {
             self.thread
         };
         let sep = || text(TYPE_CRUMB, TEXT_FAINT).child("/");
+        let ws = text(TYPE_CRUMB, TEXT_HINT).child(self.workspace);
+        let ws = match self.on_workspace {
+            Some(f) => ws
+                .id("crumb-workspace")
+                .cursor_pointer()
+                .hover(|s| s.text_color(color(TEXT_SECONDARY)))
+                .on_click(move |_, w, cx| f(w, cx))
+                .into_any_element(),
+            None => ws.into_any_element(),
+        };
         div()
             .flex()
             .items_center()
             .gap(u(CRUMB_GAP))
             .px(u(CRUMB_PAD))
-            .child(text(TYPE_CRUMB, TEXT_HINT).child(self.workspace))
+            .child(ws)
             .child(sep())
             .child(text_w(TYPE_CRUMB, TEXT, WEIGHT_MEDIUM).child(thread))
             .child(sep())
@@ -310,6 +330,17 @@ pub enum BarAction {
     Tidy,
     ZoomOut,
     ZoomIn,
+    /// The zoom percent: back to 100%.
+    ZoomReset,
+    /// The focus stage's "Focus z" pill.
+    Focus,
+}
+
+/// Group of one bottom-bar control: its icon and label brighten on hover.
+const BAR_GROUP: &str = "clerse-bar";
+
+fn bar_icon(i: Icon, size: f32, c: u32) -> gpui::Svg {
+    icon(i, u(size), color(c)).group_hover(BAR_GROUP, |s| s.text_color(color(TEXT)))
 }
 
 type BarHandler = Rc<dyn Fn(BarAction, &mut Window, &mut App)>;
@@ -319,6 +350,8 @@ fn bar_button(a: BarAction, on: &Option<BarHandler>, body: Div) -> AnyElement {
         Some(h) => {
             let h = h.clone();
             body.id(gpui::ElementId::Name(format!("bar-{a:?}").into()))
+                .debug_selector(move || format!("bar-{a:?}"))
+                .group(BAR_GROUP)
                 .cursor_pointer()
                 .on_click(move |_: &ClickEvent, w, cx| h(a, w, cx))
                 .into_any_element()
@@ -374,9 +407,10 @@ impl RenderOnce for BottomBar {
                     .flex()
                     .items_center()
                     .gap(u(9.5))
-                    .child(icon(i, u(14.), color(TEXT_SECONDARY)))
+                    .child(bar_icon(i, 14., TEXT_SECONDARY))
                     .children((!icons_only).then(|| {
                         text(TYPE_BODY, TEXT_SECONDARY)
+                            .group_hover(BAR_GROUP, |s| s.text_color(color(TEXT)))
                             .child(gpui::SharedString::from(label.to_string()))
                     })),
             )
@@ -388,16 +422,19 @@ impl RenderOnce for BottomBar {
             .child(bar_button(
                 BarAction::ZoomOut,
                 &on,
-                div().child(icon(Icon::Minus, u(15.), color(TEXT_SECONDARY))),
+                div().child(bar_icon(Icon::Minus, 15., TEXT_SECONDARY)),
             ))
-            .child(
+            .child(bar_button(
+                BarAction::ZoomReset,
+                &on,
                 mono(TYPE_LABEL, TEXT)
+                    .group_hover(BAR_GROUP, |s| s.text_color(color(TEXT_SECONDARY)))
                     .child(gpui::SharedString::from(format!("{}%", self.zoom_percent))),
-            )
+            ))
             .child(bar_button(
                 BarAction::ZoomIn,
                 &on,
-                div().child(icon(Icon::Plus, u(15.), color(TEXT_SECONDARY))),
+                div().child(bar_icon(Icon::Plus, 15., TEXT_SECONDARY)),
             ));
         if self.focus {
             let pill = div()
@@ -408,13 +445,14 @@ impl RenderOnce for BottomBar {
                 .gap(u(9.))
                 .rounded(u(9.))
                 .bg(color(FOCUS_PILL))
+                .hover(|s| s.bg(color(hover_fill(FOCUS_PILL))))
                 .child(icon(Icon::Focus, u(14.), color(TEXT)))
                 .child(text(TYPE_BODY, TEXT).child("Focus"))
                 .child(kbd("z"));
             return div()
                 .flex()
                 .items_center()
-                .child(pill)
+                .child(bar_button(BarAction::Focus, &on, pill))
                 .child(
                     div()
                         .ml(u(19.))
@@ -477,19 +515,36 @@ pub fn connector(points: &[(f32, f32)], kind: LineKind) -> impl IntoElement {
 
 /// Minimap header: "Map", the `m` keycap and a minimise dash. Place it in the corner popout.
 pub fn minimap_header() -> Div {
+    minimap_header_on(None)
+}
+
+/// [`minimap_header`] whose `m` keycap and dash call `on_hide` when clicked.
+pub fn minimap_header_on(on_hide: Option<Handler>) -> Div {
+    let hide = div()
+        .flex()
+        .items_center()
+        .gap(u(8.))
+        .child(kbd("m"))
+        .child(
+            icon(Icon::Minus, u(14.), color(TEXT_SECONDARY))
+                .group_hover(BAR_GROUP, |s| s.text_color(color(TEXT))),
+        );
+    let hide = match on_hide {
+        Some(f) => hide
+            .id("minimap-hide")
+            .debug_selector(|| "minimap-hide".into())
+            .group(BAR_GROUP)
+            .cursor_pointer()
+            .on_click(move |_, w, cx| f(w, cx))
+            .into_any_element(),
+        None => hide.into_any_element(),
+    };
     div()
         .flex()
         .items_center()
         .justify_between()
         .child(text(TYPE_LABEL, TEXT_HINT).child("Map"))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(u(8.))
-                .child(kbd("m"))
-                .child(icon(Icon::Minus, u(14.), color(TEXT_SECONDARY))),
-        )
+        .child(hide)
 }
 
 /// Where a minimap tile sits relative to the viewport.
@@ -621,14 +676,49 @@ fn rail_button_in(
         b
     };
     match on {
+        // The daemon button does nothing: it only names the connection on hover (below).
+        Some(_) if a == RailAction::Daemon => b.into_any_element(),
         Some(h) => {
             let h = h.clone();
+            let b = if selected {
+                b
+            } else {
+                b.hover(|s| s.bg(color(hover_fill(RAIL_GROUP))))
+            };
             b.cursor_pointer()
                 .on_click(move |_: &ClickEvent, w, cx| h(a, w, cx))
                 .into_any_element()
         }
         None => b.into_any_element(),
     }
+}
+
+/// The daemon button, with a small "Daemon running" / "offline" label beside it on hover (live
+/// mode only: `hover`). Invisible at rest, so it never changes a resting screen.
+fn daemon_button(b: AnyElement, offline: bool, hover: bool) -> AnyElement {
+    if !hover {
+        return b;
+    }
+    let label = if offline { "offline" } else { "Daemon running" };
+    div()
+        .id("rail-daemon-hover")
+        .relative()
+        .group("rail-daemon")
+        .child(b)
+        .child(
+            div()
+                .absolute()
+                .left(u(48.))
+                .top(u(9.))
+                .invisible()
+                .group_hover("rail-daemon", |s| s.visible())
+                .px(u(7.))
+                .py(u(3.))
+                .rounded(u(6.))
+                .bg(color(RAISED_CARD))
+                .child(text(TYPE_TAB_META, TEXT_SECONDARY).child(label)),
+        )
+        .into_any_element()
 }
 
 fn rail_group(buttons: Vec<AnyElement>) -> Div {
@@ -700,16 +790,20 @@ impl RenderOnce for Rail {
                     .then(|| text(TYPE_TAB_META, TEXT_FAINT).mb(u(4.)).child("offline")),
             )
             .child(rail_group(vec![
-                rail_button_in(
-                    RailAction::Daemon,
-                    Icon::Server,
-                    false,
-                    if self.disconnected {
-                        TEXT_FAINT
-                    } else {
-                        TEXT_SECONDARY
-                    },
-                    &on,
+                daemon_button(
+                    rail_button_in(
+                        RailAction::Daemon,
+                        Icon::Server,
+                        false,
+                        if self.disconnected {
+                            TEXT_FAINT
+                        } else {
+                            TEXT_SECONDARY
+                        },
+                        &on,
+                    ),
+                    self.disconnected,
+                    on.is_some(),
                 ),
                 rail_button(RailAction::Settings, Icon::Sun, false, &on),
             ]))

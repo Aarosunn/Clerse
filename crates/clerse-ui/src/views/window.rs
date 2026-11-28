@@ -6,11 +6,13 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use clerse_theme::{
     Icon,
-    components::{self as ui, AttachKind, ButtonKind, DotState, FullComposer, StackTab, TabLead},
+    components::{
+        self as ui, AttachKind, ButtonKind, ComposerHit, DotState, FullComposer, StackTab, TabLead,
+    },
     tokens::*,
 };
 use gpui::{
-    AnyElement, Bounds, Context, Entity, EventEmitter, IntoElement, MouseButton, Pixels, Render,
+    AnyElement, App, Bounds, ClickEvent, Context, Entity, IntoElement, MouseButton, Pixels, Render,
     ScrollHandle, SharedString, Window, canvas, div, point, prelude::*, px,
 };
 
@@ -19,6 +21,7 @@ use super::input::TextInput;
 use crate::markdown::text_len;
 use crate::scene::{Body, Composer, DiffKind, Dot, Item, Span, Win, WinId, WinKind};
 use crate::select::{OptionRole, WinView, option_role};
+use crate::ui_state::{ComposerView, Hit, Menu, Row};
 
 /// Where a line can attach, recorded in screen space each frame.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -56,8 +59,72 @@ fn probe(anchors: &Anchors, key: Anchor) -> impl IntoElement {
     .size_full()
 }
 
-/// Mouse-down on a window asks the workbench to select it.
-pub struct SelectWindow(pub WinId);
+/// What the mouse asks of the workbench. Each one is what a key already does (`views::bind_keys`),
+/// on an explicit window instead of the selected one.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum WinEvent {
+    /// Mouse down anywhere on the window: select it.
+    Select(WinId),
+    /// Mouse down on message `item`: the message cursor goes there (j / k).
+    Message(WinId, usize),
+    /// The `–` control, or a click on a parked tab: park / unpark (p).
+    Park(WinId),
+    /// The maximise control, or a double click on the tab: focus stage (z).
+    Focus(WinId),
+    /// A margin attachment icon of message `item` (o).
+    Attachment(WinId, usize),
+    /// A full-composer control (Enter for send; the rest is UI-only state).
+    Composer(ComposerHit),
+}
+
+/// The theme's composer click, minus sending, in `ui_state` terms.
+pub fn hit(h: ComposerHit) -> Option<Hit> {
+    Some(match h {
+        ComposerHit::Send => return None,
+        ComposerHit::Attach => Hit::Attach,
+        ComposerHit::Model => Hit::Model,
+        ComposerHit::Segment(i) => Hit::Segment(i),
+        ComposerHit::Pick(i) => Hit::Pick(i),
+        ComposerHit::Dismiss => Hit::Dismiss,
+    })
+}
+
+/// The full composer with this thread's UI-only state (model label, Continue / Branch, the open
+/// popover) and its clicks going to `on_hit`. Shared by the canvas windows and the Reader.
+pub fn full_composer(
+    slot: AnyElement,
+    mut state: FullComposer,
+    view: Option<&ComposerView>,
+    on_hit: impl Fn(ComposerHit, &mut Window, &mut App) + 'static,
+) -> ui::Composer {
+    let Some(v) = view else {
+        return ui::Composer::full(slot, state).on_hit(on_hit);
+    };
+    state.model = v.model.clone().into();
+    state.branch_selected = v.branch;
+    let c = ui::Composer::full(slot, state).on_hit(on_hit);
+    match &v.menu {
+        Some((m, rows, cursor)) => c.menu(
+            match m {
+                Menu::Model => ui::ComposerMenu::Model,
+                Menu::Attach => ui::ComposerMenu::Attach,
+            },
+            rows.iter().map(popover_row).collect(),
+            *cursor,
+        ),
+        None => c,
+    }
+}
+
+fn popover_row(r: &Row) -> ui::PopoverRow {
+    let mut p = ui::popover_row(r.label)
+        .selected(r.selected)
+        .disabled(r.disabled);
+    if let Some(h) = r.hint {
+        p = p.right(h);
+    }
+    p
+}
 
 pub struct ThreadWindow {
     /// Shared, replaced only when the scene's window actually changed (no clone per frame).
@@ -75,6 +142,9 @@ pub struct ThreadWindow {
     pub closed: Vec<WinId>,
     /// Status line on the full composer's mode row (live mode): text, is-error.
     pub status: Option<(String, bool)>,
+    /// UI-only composer state (model label, Continue / Branch, open popover); full composer only.
+    pub composer_ui: Option<ComposerView>,
+    on_event: EventHandler,
     pub scroll: ScrollHandle,
     anchors: Anchors,
     /// Streaming windows stick to the bottom until the user scrolls them.
@@ -85,7 +155,8 @@ pub struct ThreadWindow {
     measure_all: bool,
 }
 
-impl EventEmitter<SelectWindow> for ThreadWindow {}
+/// Where a window's clicks go (the workbench), with the window for focus changes.
+pub type EventHandler = Rc<dyn Fn(WinEvent, &mut Window, &mut App)>;
 
 impl ThreadWindow {
     /// Take the workbench's view of this window. Returns whether anything changed (the caller
@@ -128,6 +199,22 @@ impl ThreadWindow {
         }
         changed
     }
+    /// A click handler that sends `ev` to the workbench.
+    fn emit_click(&self, ev: WinEvent) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+        let on = self.on_event.clone();
+        move |_, w, cx| on(ev, w, cx)
+    }
+    /// A mouse-down handler that sends `ev` and stops there (the canvas does not start a drag).
+    fn emit_down(
+        &self,
+        ev: WinEvent,
+    ) -> impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static {
+        let on = self.on_event.clone();
+        move |_, w, cx| {
+            cx.stop_propagation();
+            on(ev, w, cx)
+        }
+    }
     /// Drawn below the LOD threshold (one painted element instead of items).
     pub fn lod(&self, canvas_zoom: f32) -> bool {
         canvas_zoom * self.win.scale < LOD_ZOOM
@@ -135,7 +222,7 @@ impl ThreadWindow {
 }
 
 impl ThreadWindow {
-    pub fn new(win: Win, anchors: Anchors) -> Self {
+    pub fn new(win: Win, anchors: Anchors, on_event: EventHandler) -> Self {
         let follow_tail = streaming(&win.body) || win.scroll_end;
         ThreadWindow {
             win: Rc::new(win),
@@ -146,6 +233,8 @@ impl ThreadWindow {
             stack_back: vec![],
             closed: vec![],
             status: None,
+            composer_ui: None,
+            on_event,
             scroll: ScrollHandle::new(),
             anchors,
             follow_tail,
@@ -343,12 +432,15 @@ impl ThreadWindow {
                     .bg(color(TEXT_HINT)),
             );
         }
+        // Mouse down on a message puts the cursor there (it selects the window too).
         let row = div()
+            .id(("msg", i))
             .relative()
             .w_full()
             .flex_none()
             .flex()
             .items_start()
+            .on_mouse_down(MouseButton::Left, self.emit_down(WinEvent::Message(id, i)))
             .child(main);
         if attachments.is_empty() {
             return row.into_any_element();
@@ -371,16 +463,21 @@ impl ThreadWindow {
             None => (icons.flex_none().ml(u(11.)), row),
         };
         let buttons = attachments.iter().enumerate().map(|(k, a)| {
+            let open = match a.opens {
+                Some(t) => !self.closed.contains(&t),
+                None => a.active,
+            };
+            let base = if open { ATTACH_OPEN } else { WINDOW_RAISED };
             div()
+                .id(("attach", k))
                 .relative()
-                .child(ui::attach_button(
-                    attach_kind(a.kind),
-                    match a.opens {
-                        Some(t) => !self.closed.contains(&t),
-                        None => a.active,
-                    },
-                ))
+                .cursor_pointer()
+                .child(
+                    ui::attach_button(attach_kind(a.kind), open)
+                        .hover(move |s| s.bg(color(ui::hover_fill(base)))),
+                )
                 .child(probe(&self.anchors, Anchor::Icon(id, i, k)))
+                .on_click(self.emit_click(WinEvent::Attachment(id, i)))
         });
         row.child(icons.children(buttons)).into_any_element()
     }
@@ -458,13 +555,18 @@ impl ThreadWindow {
                     model: model.clone().into(),
                     status: self.status.clone().map(|(s, e)| (s.into(), e)),
                 };
+                let on = self.on_event.clone();
+                let composer =
+                    full_composer(slot, state, self.composer_ui.as_ref(), move |h, w, cx| {
+                        on(WinEvent::Composer(h), w, cx)
+                    });
                 div()
                     .size_full()
                     .flex()
                     .flex_col()
                     .pb(u(15.))
                     .child(self.scroll_area(content, true).flex_1().min_h_0())
-                    .child(div().px(u(15.)).child(ui::Composer::full(slot, state)))
+                    .child(div().px(u(15.)).child(composer))
                     .into_any_element()
             }
             Composer::Compact { placeholder } => {
@@ -572,7 +674,24 @@ impl ThreadWindow {
 }
 
 impl Render for ThreadWindow {
+    /// A window fades in when it appears (a new branch, an attachment opened with `o`) and when a
+    /// parked tab unfolds (the key includes `folded`, so the flip restarts it). Closing is
+    /// instant. Opacity only: a rise would move the line anchors under the lines.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let key = format!("appear-{}-{}", self.win.id, self.win.folded);
+        let rest = if self.win.dimmed { DIM_OPACITY } else { 1. };
+        let el = self.draw(window, cx);
+        clerse_theme::motion::animate(
+            el,
+            gpui::ElementId::Name(key.into()),
+            clerse_theme::motion::base(),
+            move |d, t| d.opacity(rest * t),
+        )
+    }
+}
+
+impl ThreadWindow {
+    fn draw(&mut self, window: &mut Window, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         // Rendered inside the canvas zoom scope; the window's own scale applies below.
         let zoom = scale_of(window);
         let lod = self.lod(zoom);
@@ -600,13 +719,7 @@ impl Render for ThreadWindow {
                 t.follow_tail = t.scroll.offset().y <= -max + px(1.);
                 cx.stop_propagation();
             }))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |_, _, _, cx| {
-                    cx.stop_propagation();
-                    cx.emit(SelectWindow(id));
-                }),
-            );
+            .on_mouse_down(MouseButton::Left, self.emit_down(WinEvent::Select(id)));
 
         // The window's content scale nests inside the canvas zoom (rem override).
         let scaled = |e: AnyElement| -> AnyElement {
@@ -622,9 +735,13 @@ impl Render for ThreadWindow {
         };
         let w = &self.win;
         if w.folded {
-            return outer.child(scaled(
-                ui::folded(lead(w), &w.title, w.meta.as_deref().unwrap_or("")).into_any_element(),
-            ));
+            // A parked tab: a click unparks it (p).
+            let tab = ui::folded(lead(w), &w.title, w.meta.as_deref().unwrap_or(""))
+                .id("folded")
+                .group(ui::TAB_GROUP)
+                .cursor_pointer()
+                .on_click(self.emit_click(WinEvent::Park(id)));
+            return outer.child(scaled(tab.into_any_element()));
         }
         let body = self.body(lod);
 
@@ -636,13 +753,26 @@ impl Render for ThreadWindow {
             };
             let mut tabs: Vec<StackTab> = self.stack_back.iter().map(|b| tab(b)).collect();
             tabs.push(tab(w));
+            // Tab i selects that member; the front's controls park it / focus it.
+            let ids: Vec<WinId> = self.stack_back.iter().map(|b| b.id).chain([id]).collect();
+            let on = self.on_event.clone();
             // The stack's front body is absolutely placed without a bottom, so give its content
             // the height left under the tabs.
             let top = self.stack_back.first().map_or(w.rect.y, |b| b.rect.y);
             let left = (w.rect.y + w.rect.h - top) / w.scale
                 - TAB_STACK
                 - STACK_STEP * self.stack_back.len() as f32;
-            let stack = ui::tab_stack(tabs).child(div().h(u(left.max(0.))).child(body));
+            let stack = ui::tab_stack(tabs)
+                .on_tab(move |i, _, w, cx| {
+                    if let Some(&s) = ids.get(i) {
+                        on(WinEvent::Select(s), w, cx);
+                    }
+                })
+                .on_controls(
+                    self.emit_click(WinEvent::Park(id)),
+                    self.emit_click(WinEvent::Focus(id)),
+                )
+                .child(div().h(u(left.max(0.))).child(body));
             return outer.child(scaled(stack.into_any_element()));
         }
 
@@ -651,7 +781,19 @@ impl Render for ThreadWindow {
         } else {
             TAB_WINDOW
         };
-        let mut frame = ui::window_frame(self.selected, w.title.clone()).id(("frame", id as usize));
+        let mut frame = ui::window_frame(self.selected, w.title.clone())
+            .id(("frame", id as usize))
+            .on_minimize(self.emit_click(WinEvent::Park(id)))
+            .on_maximize(self.emit_click(WinEvent::Focus(id)))
+            // A double click on the tab = z (the first click already selected the window).
+            .on_tab_click({
+                let on = self.on_event.clone();
+                move |e: &ClickEvent, w, cx| {
+                    if e.click_count() == 2 {
+                        on(WinEvent::Focus(id), w, cx);
+                    }
+                }
+            });
         frame = match lead(w) {
             TabLead::Icon(i) => frame.icon(i),
             TabLead::Dot(d) => frame.dot(d),

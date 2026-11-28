@@ -114,6 +114,21 @@ pub fn ws_table_row(
 }
 
 pub fn ws_table_header(columns: &[Column], checkbox_col: bool, sorted: Option<usize>) -> Div {
+    ws_table_header_sort(columns, checkbox_col, sorted.map(|i| (i, false)), None)
+}
+
+/// Called with the index of the clicked header cell (among `columns`).
+pub type SortFn = std::rc::Rc<dyn Fn(usize, &mut gpui::Window, &mut gpui::App)>;
+
+/// [`ws_table_header`] with the sort direction (`sorted` is `(column, ascending)`: the chevron
+/// points up for ascending) and, when `on_sort` is given, clickable column names.
+pub fn ws_table_header_sort(
+    columns: &[Column],
+    checkbox_col: bool,
+    sorted: Option<(usize, bool)>,
+    on_sort: Option<SortFn>,
+) -> Div {
+    use gpui::{InteractiveElement, StatefulInteractiveElement};
     // Like a plain list row, but the rule under the header is the brighter STATUS_RULE.
     let mut r = div()
         .w_full()
@@ -130,20 +145,37 @@ pub fn ws_table_header(columns: &[Column], checkbox_col: bool, sorted: Option<us
         r = r.child(div().w(u(4.)).flex_none());
     }
     for (i, c) in columns.iter().enumerate() {
-        let on = sorted == Some(i);
+        let on = sorted.map(|s| s.0) == Some(i);
         let mut d = text(TYPE_META, if on { TEXT } else { TEXT_HINT })
             .flex()
             .items_center()
             .gap(u(4.))
             .child(ellipsis(c.name.clone()));
         if on {
-            d = d.child(icon(Icon::ChevronDown, u(12.), color(TEXT)));
+            let chevron = icon(Icon::ChevronDown, u(12.), color(TEXT));
+            d = d.child(if sorted.is_some_and(|s| s.1) {
+                chevron.with_transformation(gpui::Transformation::rotate(gpui::percentage(0.5)))
+            } else {
+                chevron
+            });
         }
         d = match c.width {
             Some(w) => d.w(u(w + if i == 0 { 28. } else { 0. })).flex_none(),
             None => d.flex_1().min_w_0(),
         };
-        r = r.child(d.overflow_hidden());
+        let d = d.overflow_hidden();
+        r = r.child(match &on_sort {
+            Some(f) => {
+                let f = f.clone();
+                // The name brightens on hover; the cell keeps its size.
+                d.id(("sort", i))
+                    .cursor_pointer()
+                    .hover(|s| s.text_color(color(TEXT)))
+                    .on_click(move |_, w, cx| f(i, w, cx))
+                    .into_any_element()
+            }
+            None => d.into_any_element(),
+        });
     }
     r
 }

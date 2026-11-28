@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::icons::{Icon, icon};
+use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, App, ClickEvent, Div, ElementId, InteractiveElement, IntoElement, ParentElement,
     RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, div,
@@ -46,6 +47,7 @@ pub struct Button {
     focused: bool,
     disabled: bool,
     muted: bool,
+    hover: bool,
     on_click: Option<(ElementId, Handler)>,
 }
 
@@ -59,11 +61,18 @@ pub fn button(label: impl Into<SharedString>, kind: ButtonKind) -> Button {
         focused: false,
         disabled: false,
         muted: false,
+        hover: false,
         on_click: None,
     }
 }
 
 impl Button {
+    /// Hover feedback without a click action (a button the mouse does not run, e.g. a decision
+    /// button: the keys answer). A clickable button (`on_click`) always has it.
+    pub fn hover_only(mut self) -> Self {
+        self.hover = true;
+        self
+    }
     /// Keycap shown before the label.
     pub fn key(mut self, k: impl Into<SharedString>) -> Self {
         self.key = Some(k.into());
@@ -159,14 +168,28 @@ impl RenderOnce for Button {
         if let Some(k) = key {
             b = b.child(k);
         }
+        let hid = SharedString::from(format!("hover-{}", self.label));
         let b = b.child(self.label);
+        // One step lighter on hover, from existing tokens; no glow, no second solid accent.
+        let hover_fill = match self.kind {
+            ButtonKind::Primary | ButtonKind::Secondary => TAG_FILL,
+            ButtonKind::Raised => ATTACH_OPEN,
+            ButtonKind::Warm => ACCENT_OUTLINE,
+            ButtonKind::Ghost | ButtonKind::Danger => PILL,
+        };
+        let hoverable = (self.hover || self.on_click.is_some()) && !self.disabled;
         match self.on_click {
-            Some((id, h)) => b
+            Some((id, h)) if !self.disabled => b
                 .id(id)
                 .cursor_pointer()
+                .hover(|s| s.bg(color(hover_fill)))
                 .on_click(move |e, w, cx| h(e, w, cx))
                 .into_any_element(),
-            None => b.into_any_element(),
+            _ if hoverable => b
+                .id(hid)
+                .hover(|s| s.bg(color(hover_fill)))
+                .into_any_element(),
+            _ => b.into_any_element(),
         }
     }
 }
@@ -182,6 +205,7 @@ pub struct Chip {
     selected: bool,
     tall: bool,
     short: bool,
+    on_click: Option<(ElementId, Handler)>,
 }
 
 pub fn chip(label: impl Into<SharedString>) -> Chip {
@@ -194,10 +218,20 @@ pub fn chip(label: impl Into<SharedString>) -> Chip {
         selected: false,
         tall: false,
         short: false,
+        on_click: None,
     }
 }
 
 impl Chip {
+    /// Click handler (a filter dropdown): pointer cursor and a lighter fill on hover.
+    pub fn on_click(
+        mut self,
+        id: impl Into<ElementId>,
+        f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_click = Some((id.into(), Rc::new(f)));
+        self
+    }
     pub fn count(mut self, n: u32) -> Self {
         self.count = Some(n);
         self
@@ -270,7 +304,17 @@ impl RenderOnce for Chip {
         if self.dropdown {
             b = b.child(icon(Icon::ChevronDown, u(13.), color(TEXT_HINT)));
         }
-        b
+        match self.on_click {
+            Some((id, h)) => {
+                let fill = if self.selected { CONTROL_FILL } else { PILL };
+                b.id(id)
+                    .cursor_pointer()
+                    .hover(|s| s.bg(color(fill)))
+                    .on_click(move |e, w, cx| h(e, w, cx))
+                    .into_any_element()
+            }
+            None => b.into_any_element(),
+        }
     }
 }
 
@@ -355,6 +399,7 @@ impl RenderOnce for Segmented {
                     let f = f.clone();
                     s.id(ElementId::NamedInteger(id.clone(), i as u64))
                         .cursor_pointer()
+                        .when(!on, |s| s.hover(|s| s.bg(color(PILL))))
                         .on_click(move |_, w, cx| f(i, w, cx))
                         .into_any_element()
                 }
