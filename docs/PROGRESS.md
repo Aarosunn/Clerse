@@ -185,3 +185,24 @@ Plan: `docs/PLAN.md`. Ratings: 5 = ship as the spec, 4 = one or two real flaws, 
   many branches from one column collapse into one visual lane; long crumb titles overflow the popout; the minimap
   covers a window's composer at the bottom right.
 
+
+## P4 / P5 (in progress — paused by a usage limit, 2026-11-27 late)
+- **P4 Reader, fixtures: built and through one review round.** `reader.rs` (types + `place()` with a 500-case property
+  test), `reader_fixtures.rs`, `views/reader.rs`. Round 1: reading-1 3/5, reading-2 3/5 (glyphs, tab collisions,
+  5–11 px spacings). Fix pass done (all nine must-fix items; 196 tests). **Final reviews were running when the limit
+  hit** (shots: `scratchpad/p4f/`). Not started: Reader step 2 (live data from the Model + the `r` / `c` switch).
+- **P5 menu + overlays, fixtures: built, round-1 reviews partly in.** `menu.rs`, `menu_fixtures.rs`, `views/menu/`
+  (root + shell, home, table, organize, inbox, columns, files, palette, settings). All seven render; accent check 1 on
+  menu-1..4 and misc-6, 2 on misc-5 and 0 on misc-7 (same as the mockups themselves). Round 1 so far: menu-1 3/5,
+  menu-2 3/5, menu-4 3/5, misc-6 3/5; menu-3, misc-5, misc-7 reviews were still running. Punch lists saved in
+  `scratchpad/cards/p5-punch/` (shared causes: wrong folder glyph everywhere, text one tier too bright in the shell,
+  2–6 px drift, numbers not in Geist Mono in the inbox; menu-2's card padding applied to the whole card).
+  Not started: the P5 fix pass, final reviews, and live wiring (menu from `project.list`/`node.list`, palette with
+  real commands, inbox answering real requests incl. deny-with-message, settings editing the two live keys).
+- **Live-mode fix pass (Opus) was mid-flight** (canvas content over the crumb, short forked windows, lanes for many
+  branches, crumb overflow, minimap over a composer, auto-pan to the selected window). Its edits are in the working
+  tree, uncommitted beyond checkpoint 4b6c424; one of its tests was failing mid-edit.
+- **To resume:** resume the live-fix agent; collect the remaining reviews (or re-run them: shots in `scratchpad/p4f/`
+  and `scratchpad/p5r1/`); one P5 fix pass (shell/table owner first), final reviews, then live wiring for Reader and
+  menu, then the final report. The scratchpad may not survive a reboot: punch lists for menu-1/2/4 and misc-6 would
+  need re-reviewing if it is cleared.
