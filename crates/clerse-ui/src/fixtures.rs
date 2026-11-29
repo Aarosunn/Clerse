@@ -486,7 +486,6 @@ pub(crate) fn main_composer() -> Composer {
         branch: "main".into(),
         placeholder: "Reply, or press / for commands".into(),
         mode: "normal".into(),
-        continue_selected: true,
         context_tokens: "11.8k".into(),
         context_fill: 0.1,
         model: "Opus 5.5".into(),

@@ -140,7 +140,6 @@ fn selected_body() -> Div {
                 status: None,
                 branch: "main".into(),
                 mode: "normal".into(),
-                branch_selected: false,
                 context_filled: 1,
                 context_label: "11.8k".into(),
                 model: "Opus 5.5".into(),
@@ -556,12 +555,12 @@ fn menu_page() -> impl IntoElement {
             row()
                 .gap(u(16.))
                 .child(segmented(
-                    vec![seg_text("Continue"), seg_text("Branch")],
+                    vec![seg_text("First"), seg_text("Second")],
                     0,
                     false,
                 ))
                 .child(segmented(
-                    vec![seg_text("Continue"), seg_text("Branch")],
+                    vec![seg_text("First"), seg_text("Second")],
                     1,
                     false,
                 )),

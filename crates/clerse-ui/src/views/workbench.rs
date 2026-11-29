@@ -90,7 +90,7 @@ pub struct Workbench {
     /// Live menu (created the first time `tab` is pressed); draws `menu_live::scene`.
     pub menu_view: Option<Entity<super::menu::MenuView>>,
     pub source: Source,
-    /// UI-only control state (composer popovers, per-thread model label, Continue / Branch).
+    /// UI-only control state (composer popovers, per-thread model label).
     pub controls: Controls,
     /// The input had the focus when the open popover opened: it gets it back on close.
     refocus_input: bool,
@@ -671,14 +671,9 @@ impl Workbench {
             let status = if full { status.clone() } else { None };
             let composer_ui = match &v.win.body {
                 Body::Thread {
-                    composer:
-                        Composer::Full {
-                            model,
-                            continue_selected,
-                            ..
-                        },
+                    composer: Composer::Full { model, .. },
                     ..
-                } if full => Some(self.controls.composer(id, model, !continue_selected)),
+                } if full => Some(self.controls.composer(id, model)),
                 _ => None,
             };
             let anchors = self.anchors.clone();

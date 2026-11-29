@@ -548,15 +548,12 @@ impl ReaderView {
             Composer::Full {
                 branch,
                 mode,
-                continue_selected,
                 context_tokens,
                 context_fill,
                 model,
                 ..
             } => {
-                let view = self
-                    .controls
-                    .composer(self.win.unwrap_or(0), model, !continue_selected);
+                let view = self.controls.composer(self.win.unwrap_or(0), model);
                 let on_hit: ui::HitHandler = match self.on_event.clone() {
                     Some(f) => Rc::new(move |h, w, cx| f(ReaderEvent::Composer(h), w, cx)),
                     None => {
@@ -571,7 +568,6 @@ impl ReaderView {
                     FullComposer {
                         branch: branch.clone().into(),
                         mode: mode.clone().into(),
-                        branch_selected: !continue_selected,
                         context_filled: (context_fill.clamp(0., 1.) * 10.).round() as usize,
                         context_label: context_tokens.clone().into(),
                         model: model.clone().into(),

@@ -224,12 +224,11 @@ pub struct PermOption {
 /// Reply box.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Composer {
-    /// Selected window: mode tag, Continue/Branch, context meter, model.
+    /// Selected window: mode tag, context meter, model.
     Full {
         branch: String,
         placeholder: String,
         mode: String,
-        continue_selected: bool,
         context_tokens: String,
         /// 0.0..=1.0
         context_fill: f32,

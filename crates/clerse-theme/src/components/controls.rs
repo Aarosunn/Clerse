@@ -331,7 +331,7 @@ pub fn seg_text(s: impl Into<SharedString>) -> SegItem {
 type SelectHandler = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
 /// Segmented toggle. `bordered` is the icon view switch (outlined container, 36 x 29 segments);
-/// otherwise the filled track of Continue / Branch. Optional click handler: give an id (segments
+/// otherwise a filled track of text labels. Optional click handler: give an id (segments
 /// get `(id, index)` element ids) and `f(index)`.
 #[derive(IntoElement)]
 pub struct Segmented {

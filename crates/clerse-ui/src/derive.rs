@@ -519,7 +519,6 @@ fn thread_win(
                 Mode::AddProject => "add-project",
             }
             .into(),
-            continue_selected: true,
             context_tokens: tokens.map(format_tokens).unwrap_or_default(),
             context_fill: tokens.map_or(0., |t| (t as f64 / CONTEXT_MAX).min(1.) as f32),
             model: model.model_label().unwrap_or_else(|| "default".into()),

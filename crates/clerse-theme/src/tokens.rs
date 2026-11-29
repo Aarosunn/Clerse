@@ -232,7 +232,7 @@ pub const TYPE_MONO_CODE: f32 = 12.5;
 pub const TYPE_CONTROL: f32 = 12.7;
 /// Large control label ("New").
 pub const TYPE_CONTROL_LARGE: f32 = 14.0;
-/// Segmented toggle label (Continue / Branch).
+/// Segmented toggle label.
 pub const TYPE_SEGMENT: f32 = 12.3;
 /// Keycap label (Geist Mono).
 pub const TYPE_KEYCAP: f32 = 11.0;

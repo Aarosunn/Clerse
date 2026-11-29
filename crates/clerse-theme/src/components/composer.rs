@@ -16,8 +16,6 @@ pub enum ComposerHit {
     Attach,
     /// The model label (model picker).
     Model,
-    /// Continue (0) / Branch (1).
-    Segment(usize),
     /// A row of the open popover.
     Pick(usize),
     /// A click outside the open popover.
@@ -40,8 +38,6 @@ pub struct FullComposer {
     pub branch: SharedString,
     /// Input mode tag ("normal", "insert").
     pub mode: SharedString,
-    /// `true` selects "Branch" instead of "Continue".
-    pub branch_selected: bool,
     /// Context meter: filled bars (of 10).
     pub context_filled: usize,
     /// Context meter text ("11.8k").
@@ -65,7 +61,7 @@ pub struct Composer {
 }
 
 impl Composer {
-    /// Branch tab, text area, then mode tag, `+`, Continue/Branch, context meter, model picker, send.
+    /// Branch tab, text area, then mode tag, `+`, context meter, model picker, send.
     pub fn full(text_area: impl IntoElement, state: FullComposer) -> Self {
         Composer {
             text_area: text_area.into_any_element(),
@@ -98,7 +94,7 @@ impl Composer {
         self.large = true;
         self
     }
-    /// Clicks on send, `+`, Continue / Branch, the model label and the open popover (full only).
+    /// Clicks on send, `+`, the model label and the open popover (full only).
     pub fn on_hit(mut self, f: impl Fn(ComposerHit, &mut Window, &mut App) + 'static) -> Self {
         self.on_hit = Some(Rc::new(f));
         self
@@ -261,20 +257,6 @@ impl RenderOnce for Composer {
             }
             None => (plus, model),
         };
-        let segments = segmented(
-            vec![seg_text("Continue"), seg_text("Branch")],
-            usize::from(st.branch_selected),
-            false,
-        );
-        let segments = match &on {
-            Some(h) => {
-                let h = h.clone();
-                segments.on_select("composer-mode", move |i, w, cx| {
-                    h(ComposerHit::Segment(i), w, cx)
-                })
-            }
-            None => segments,
-        };
         let controls = div()
             .flex()
             .items_center()
@@ -293,8 +275,6 @@ impl RenderOnce for Composer {
             )
             .child(gap(10.))
             .child(plus)
-            .child(gap(10.))
-            .child(div().flex_none().child(segments))
             .child(div().flex_1().min_w_0())
             .child(
                 div()

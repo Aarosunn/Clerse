@@ -33,8 +33,6 @@ pub enum UiAction {
     Choose,
     /// A clicked row.
     Pick(usize),
-    /// The composer's Continue (false) / Branch (true) for thread `win`.
-    Branch(WinId, bool),
 }
 
 /// A click on a composer control (sending is not UI-only: the view handles it as Enter).
@@ -42,8 +40,6 @@ pub enum UiAction {
 pub enum Hit {
     Attach,
     Model,
-    /// Continue (0) / Branch (1).
-    Segment(usize),
     /// A row of the open popover.
     Pick(usize),
     /// A click outside the open popover.
@@ -54,7 +50,6 @@ pub enum Hit {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ComposerView {
     pub model: String,
-    pub branch: bool,
     /// The popover open on it: which one, its rows, the cursor row.
     pub menu: Option<(Menu, Vec<Row>, usize)>,
 }
@@ -75,8 +70,6 @@ pub struct Controls {
     pub cursor: usize,
     /// Index into `MODELS` chosen per thread.
     model: HashMap<WinId, usize>,
-    /// Continue / Branch chosen per thread.
-    branch: HashMap<WinId, bool>,
 }
 
 fn len(m: Menu) -> usize {
@@ -110,9 +103,6 @@ impl Controls {
                 // Attach rows have no backend: choosing one does nothing (it stays open).
                 _ => {}
             },
-            UiAction::Branch(w, on) => {
-                self.branch.insert(w, on);
-            }
         }
     }
 
@@ -129,11 +119,6 @@ impl Controls {
         MODELS.iter().position(|m| *m == label)
     }
 
-    /// Continue / Branch for thread `win`; `default` is what the scene says.
-    pub fn branch(&self, win: WinId, default: bool) -> bool {
-        self.branch.get(&win).copied().unwrap_or(default)
-    }
-
     /// Open the model picker on `win` (cursor on its current model), or close it.
     pub fn toggle_model(&self, win: WinId, default: &str) -> UiAction {
         UiAction::Toggle(Menu::Model, win, self.model_row(win, default).unwrap_or(0))
@@ -144,17 +129,15 @@ impl Controls {
         match h {
             Hit::Attach => UiAction::Toggle(Menu::Attach, win, 0),
             Hit::Model => self.toggle_model(win, default_model),
-            Hit::Segment(i) => UiAction::Branch(win, i == 1),
             Hit::Pick(i) => UiAction::Pick(i),
             Hit::Dismiss => UiAction::Close,
         }
     }
 
-    /// Thread `win`'s composer: `default_model` / `default_branch` are what the scene says.
-    pub fn composer(&self, win: WinId, default_model: &str, default_branch: bool) -> ComposerView {
+    /// Thread `win`'s composer: `default_model` is what the scene says.
+    pub fn composer(&self, win: WinId, default_model: &str) -> ComposerView {
         ComposerView {
             model: self.model_label(win, default_model),
-            branch: self.branch(win, default_branch),
             menu: self.menu(win, default_model),
         }
     }
@@ -265,16 +248,6 @@ mod tests {
     }
 
     #[test]
-    fn continue_or_branch_is_per_thread() {
-        let mut c = Controls::default();
-        assert!(!c.branch(1, false));
-        c.apply(c.hit(Hit::Segment(1), 1, ""));
-        assert!(c.branch(1, false));
-        assert!(!c.branch(2, false));
-        assert!(c.composer(1, "", false).branch);
-    }
-
-    #[test]
     fn clicks_map_to_the_same_actions_as_keys() {
         let mut c = Controls::default();
         assert_eq!(
@@ -282,11 +255,8 @@ mod tests {
             UiAction::Toggle(Menu::Model, 4, 2)
         );
         c.apply(c.hit(Hit::Attach, 4, ""));
-        assert_eq!(
-            c.composer(4, "x", false).menu.map(|m| m.0),
-            Some(Menu::Attach)
-        );
-        assert_eq!(c.composer(5, "x", false).menu, None);
+        assert_eq!(c.composer(4, "x").menu.map(|m| m.0), Some(Menu::Attach));
+        assert_eq!(c.composer(5, "x").menu, None);
         c.apply(c.hit(Hit::Dismiss, 4, ""));
         assert_eq!(c.open, None);
     }

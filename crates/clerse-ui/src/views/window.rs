@@ -83,13 +83,12 @@ pub fn hit(h: ComposerHit) -> Option<Hit> {
         ComposerHit::Send => return None,
         ComposerHit::Attach => Hit::Attach,
         ComposerHit::Model => Hit::Model,
-        ComposerHit::Segment(i) => Hit::Segment(i),
         ComposerHit::Pick(i) => Hit::Pick(i),
         ComposerHit::Dismiss => Hit::Dismiss,
     })
 }
 
-/// The full composer with this thread's UI-only state (model label, Continue / Branch, the open
+/// The full composer with this thread's UI-only state (model label, the open
 /// popover) and its clicks going to `on_hit`. Shared by the canvas windows and the Reader.
 pub fn full_composer(
     slot: AnyElement,
@@ -101,7 +100,6 @@ pub fn full_composer(
         return ui::Composer::full(slot, state).on_hit(on_hit);
     };
     state.model = v.model.clone().into();
-    state.branch_selected = v.branch;
     let c = ui::Composer::full(slot, state).on_hit(on_hit);
     match &v.menu {
         Some((m, rows, cursor)) => c.menu(
@@ -142,7 +140,7 @@ pub struct ThreadWindow {
     pub closed: Vec<WinId>,
     /// Status line on the full composer's mode row (live mode): text, is-error.
     pub status: Option<(String, bool)>,
-    /// UI-only composer state (model label, Continue / Branch, open popover); full composer only.
+    /// UI-only composer state (model label, open popover); full composer only.
     pub composer_ui: Option<ComposerView>,
     on_event: EventHandler,
     pub scroll: ScrollHandle,
@@ -590,7 +588,6 @@ impl ThreadWindow {
                 branch,
                 placeholder,
                 mode,
-                continue_selected,
                 context_tokens,
                 context_fill,
                 model,
@@ -604,7 +601,6 @@ impl ThreadWindow {
                 let state = FullComposer {
                     branch: branch.clone().into(),
                     mode: mode.clone().into(),
-                    branch_selected: !continue_selected,
                     context_filled: (context_fill.clamp(0., 1.) * 10.).round() as usize,
                     context_label: context_tokens.clone().into(),
                     model: model.clone().into(),
