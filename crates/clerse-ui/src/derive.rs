@@ -50,6 +50,10 @@ pub struct UiState {
     pub win_pos: HashMap<WinId, (f32, f32)>,
     /// Viewer windows minimised to tab + base (the fold of a parked chat).
     pub win_min: BTreeSet<WinId>,
+    /// The tab a chat's Viewer shows, by chat window: the attachment's id (the first if unset).
+    pub viewer_tab: HashMap<WinId, WinId>,
+    /// One window per attachment, never tabbed (the Reader reads each tool's window).
+    pub one_window_each: bool,
 }
 
 /// A pinned local file, read once when pinned.
@@ -225,12 +229,21 @@ pub fn derive(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         .collect();
     let heights: Vec<f32> = branch_w.iter().map(branch_height).collect();
 
+    let mut groups: Vec<Vec<(NodeId, usize)>> = vec![];
+    for &(node, tool) in &changes {
+        let chat = d.win_of_node[&node];
+        let same = |g: &&mut Vec<(NodeId, usize)>| d.win_of_node[&g[0].0] == chat;
+        match groups.iter_mut().find(|g| !ui.one_window_each && same(g)) {
+            Some(g) => g.push((node, tool)),
+            None => groups.push(vec![(node, tool)]),
+        }
+    }
     let l = layout::workbench(
         Counts {
             parked: parked.len(),
             main: main.is_some() || empty,
             branches: branches.len(),
-            changes: changes.len() + ui.pinned_files.len(),
+            changes: groups.len() + ui.pinned_files.len(),
         },
         &heights,
     );
@@ -258,45 +271,67 @@ pub fn derive(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
             .map(|(w, r)| placed(w, Some(r))),
     );
 
-    // Attachment windows and their lines; mark the margin icons open.
-    for (&(node, tool), rect) in changes.iter().zip(&l.changes) {
-        let n = &model.nodes[index[&node]];
-        let tc = &n.content.tools[tool];
-        let id = attachment_win(node, tool);
-        let from_win = d.win_of_node[&node];
-        let from_item = d
-            .node_of_item
-            .iter()
-            .filter(|(k, v)| **v == node && k.0 == from_win)
-            .map(|(k, _)| k.1)
-            .min();
-        let slot = n.content.tools[..tool]
-            .iter()
-            .filter(|t| attach_kind(&t.name).is_some())
-            .count();
-        if let Some(from_item) = from_item
-            && let Some(src) = d.scene.windows.iter_mut().find(|w| w.id == from_win)
-            && let Body::Thread { items, .. } = &mut src.body
-            && let Some(Item::Assistant { attachments, .. }) = items.get_mut(from_item)
-            && let Some(a) = attachments.get_mut(slot)
-        {
-            a.opens = Some(id);
-            a.active = true;
-            d.scene.links.push(Link {
-                kind: LinkKind::Attachment,
-                from_win,
-                from_item,
-                from_attachment: Some(slot),
-                to_win: id,
-            });
+    // Attachment windows and their lines; mark the margin icons open. A chat's open attachments
+    // are one tabbed Viewer when there are two or more (window id: its first tab's), else a window each.
+    for (group, rect) in groups.iter().zip(&l.changes) {
+        let id = attachment_win(group[0].0, group[0].1);
+        let chat = d.win_of_node[&group[0].0];
+        let shown = ui
+            .viewer_tab
+            .get(&chat)
+            .and_then(|t| group.iter().find(|&&(n, k)| attachment_win(n, k) == *t))
+            .unwrap_or(&group[0]);
+        for &(node, tool) in group {
+            let n = &model.nodes[index[&node]];
+            let from_item = d
+                .node_of_item
+                .iter()
+                .filter(|(k, v)| **v == node && k.0 == chat)
+                .map(|(k, _)| k.1)
+                .min();
+            let slot = n.content.tools[..tool]
+                .iter()
+                .filter(|t| attach_kind(&t.name).is_some())
+                .count();
+            if let Some(from_item) = from_item
+                && let Some(src) = d.scene.windows.iter_mut().find(|w| w.id == chat)
+                && let Body::Thread { items, .. } = &mut src.body
+                && let Some(Item::Assistant { attachments, .. }) = items.get_mut(from_item)
+                && let Some(a) = attachments.get_mut(slot)
+            {
+                a.opens = Some(id);
+                a.active = true;
+                d.scene.links.push(Link {
+                    kind: LinkKind::Attachment,
+                    from_win: chat,
+                    from_item,
+                    from_attachment: Some(slot),
+                    to_win: id,
+                });
+            }
         }
-        d.scene.windows.push(attachment_window(id, tc, *rect));
+        let tc = &model.nodes[index[&shown.0]].content.tools[shown.1];
+        let mut w = attachment_window(id, tc, *rect);
+        if group.len() > 1 {
+            w.tabs = group
+                .iter()
+                .map(|&(n, k)| {
+                    let t = &model.nodes[index[&n]].content.tools[k];
+                    WinTab {
+                        id: attachment_win(n, k),
+                        title: attachment_window(0, t, ZERO).title,
+                        active: (n, k) == *shown,
+                    }
+                })
+                .collect();
+        }
+        d.scene.windows.push(w);
     }
     // Pinned files follow the attachments in the same column; no chat link (they belong to none).
     for (i, (f, rect)) in ui
         .pinned_files
         .iter()
-        .zip(l.changes.iter().skip(changes.len()))
+        .zip(l.changes.iter().skip(groups.len()))
         .enumerate()
     {
         d.scene.windows.push(Win {
@@ -311,6 +346,7 @@ pub fn derive(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
             stack: None,
             dimmed: false,
             scroll_end: false,
+            tabs: vec![],
             scale: 1.0,
             branch: None,
             rect: *rect,
@@ -652,6 +688,7 @@ fn thread_win(
         dimmed: false,
         // Live threads grow at the bottom: show the newest part.
         scroll_end: true,
+        tabs: vec![],
         scale: 1.0,
         branch: Some(branch),
         rect,
@@ -1073,6 +1110,7 @@ fn attachment_window(id: WinId, t: &ToolCall, rect: Rect) -> Win {
         stack: None,
         dimmed: false,
         scroll_end: false,
+        tabs: vec![],
         scale: 1.0,
         branch: None,
         rect,

@@ -53,6 +53,7 @@ pub fn load(name: &str) -> Option<Scene> {
         "canvas-md" => canvas_md(),
         "canvas-turns" => canvas_turns(),
         "canvas-plan" => canvas_plan(),
+        "canvas-viewer-tabs" => canvas_viewer_tabs(),
         "canvas-diff" => canvas_diff(None),
         "canvas-diff-failed" => canvas_diff(Some("Edit did not apply \u{b7} Nothing changed")),
         "splash" => splash(),
@@ -150,6 +151,28 @@ fn canvas_diff(banner: Option<&str>) -> Scene {
             ),
             banner: banner.map(Into::into),
         };
+    }
+    scene
+}
+
+/// Dev fixture: the changes window as a tabbed Viewer (three tabs, the first shown).
+fn canvas_viewer_tabs() -> Scene {
+    let mut scene = canvas_diff(None);
+    for w in scene.windows.iter_mut().filter(|w| w.kind == WinKind::Diff) {
+        w.tabs = [
+            "settings.rs",
+            "cargo test",
+            "lib.rs",
+            "a-very-long-file-name.rs",
+        ]
+        .iter()
+        .enumerate()
+        .map(|(i, t)| crate::scene::WinTab {
+            id: 100 + i as u64,
+            title: (*t).into(),
+            active: i == 0,
+        })
+        .collect();
     }
     scene
 }
@@ -332,6 +355,7 @@ fn folded(
         stack: None,
         dimmed: false,
         scroll_end: false,
+        tabs: vec![],
         scale: 1.0,
         branch: None,
         rect,
@@ -412,6 +436,7 @@ fn canvas_1() -> Scene {
         dimmed: false,
         // As live: a thread that waits on a card shows the whole card (its four options wrap).
         scroll_end: true,
+        tabs: vec![],
         scale: 1.0,
         branch: None,
         rect: r(382.0, 124.0, 511.0, 773.0),
@@ -433,6 +458,7 @@ fn canvas_1() -> Scene {
         stack: None,
         dimmed: false,
         scroll_end: false,
+        tabs: vec![],
         scale: 1.0,
         branch: None,
         rect: r(960.0, 121.0, 588.0, 186.0),
@@ -463,6 +489,7 @@ fn canvas_1() -> Scene {
         stack: None,
         dimmed: false,
         scroll_end: false,
+        tabs: vec![],
         scale: 1.0,
         branch: None,
         rect: r(960.0, 338.0, 588.0, 187.0),
@@ -504,6 +531,7 @@ fn canvas_1() -> Scene {
         stack: None,
         dimmed: false,
         scroll_end: false,
+        tabs: vec![],
         scale: 1.0,
         branch: None,
         rect: r(960.0, 624.0, 583.0, 171.0),
@@ -735,6 +763,7 @@ fn win(
         stack: None,
         dimmed: false,
         scroll_end: false,
+        tabs: vec![],
         scale: 1.0,
         branch: None,
         rect,
@@ -1242,6 +1271,7 @@ fn canvas_4() -> Scene {
     // The mockup shows this thread scrolled to its last messages, with a scrollbar thumb.
     let main = Win {
         scroll_end: true,
+        tabs: vec![],
         ..main
     };
     let ipc = win(

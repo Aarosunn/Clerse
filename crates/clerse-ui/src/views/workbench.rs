@@ -1207,6 +1207,7 @@ impl Workbench {
             WinEvent::Tool(id, i, c) => self.tool_click(id, i, c, cx),
             WinEvent::Grab(id, at) => self.win_drag = Some((id, at)),
             WinEvent::Minimise(id) => self.minimise(id, cx),
+            WinEvent::ViewerTab(tab) => self.show_tab(tab, cx),
         }
     }
 
@@ -1478,6 +1479,18 @@ impl Workbench {
             if !l.ui.win_min.remove(&id) {
                 l.ui.win_min.insert(id);
             }
+            l.dirty = true;
+            cx.notify();
+        }
+    }
+
+    /// Show attachment `tab` in its chat's tabbed Viewer (live only). Ids: `derive::attachment_win`.
+    fn show_tab(&mut self, tab: WinId, cx: &mut Context<Self>) {
+        let node = ((tab & !(1 << 62)) >> 16) as NodeId;
+        if let Some(l) = self.live_mut()
+            && let Some(&chat) = l.win_of_node.get(&node)
+        {
+            l.ui.viewer_tab.insert(chat, tab);
             l.dirty = true;
             cx.notify();
         }
@@ -2966,6 +2979,56 @@ mod tests {
         click(cx, b.origin + point(px(20. * zoom), px(8. * zoom)));
         assert!(!is_folded(cx));
         assert_eq!(rect_of(&wb, cx, id), before);
+    }
+
+    #[gpui::test]
+    fn two_open_attachments_of_a_chat_are_one_viewer_with_a_tab_strip(cx: &mut TestAppContext) {
+        let (wb, cx) = open_live(cx);
+        wb.update(cx, |t, _| {
+            let l = t.live_mut().unwrap();
+            let call = |id: &str, name: &str, key: &str, v: &str| clerse_protocol::ToolCall {
+                id: id.into(),
+                name: name.into(),
+                input: json!({ key: v }),
+                result: Some("out".into()),
+                is_error: false,
+            };
+            let n = l.model.nodes.iter_mut().find(|n| n.id == 2).unwrap();
+            n.content.tools = vec![
+                call("a", "Read", "file_path", "/w/a.rs"),
+                call("b", "Bash", "command", "ls"),
+            ];
+            l.ui.open_attachments.extend([(2, 0), (2, 1)]);
+            l.dirty = true;
+        });
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+        let (a, b) = (
+            crate::derive::attachment_win(2, 0),
+            crate::derive::attachment_win(2, 1),
+        );
+        let viewer = |cx: &mut VisualTestContext| {
+            wb.read_with(cx, |t, _| {
+                let vs: Vec<_> = t
+                    .scene
+                    .windows
+                    .iter()
+                    .filter(|w| w.kind != crate::scene::WinKind::Thread)
+                    .collect();
+                assert_eq!(vs.len(), 1, "one window, not two");
+                let v = vs[0];
+                assert_eq!(v.id, a, "named by its first tab");
+                let links: Vec<_> = t.scene.links.iter().filter(|l| l.to_win == a).collect();
+                assert_eq!(links.len(), 2, "each tab keeps its chat link");
+                (
+                    v.title.clone(),
+                    v.tabs.iter().map(|t| t.active).collect::<Vec<_>>(),
+                )
+            })
+        };
+        assert_eq!(viewer(cx), ("a.rs".to_string(), vec![true, false]));
+        click_on(cx, Box::leak(format!("viewer-tab-{b}").into_boxed_str()));
+        assert_eq!(viewer(cx), ("ls".to_string(), vec![false, true]));
     }
 
     #[gpui::test]

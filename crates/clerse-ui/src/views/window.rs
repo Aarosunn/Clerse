@@ -91,6 +91,8 @@ pub enum WinEvent {
     Grab(WinId, gpui::Point<gpui::Pixels>),
     /// A Viewer's `-` (fold it to tab + base), or a click on its folded tab (restore).
     Minimise(WinId),
+    /// A tab of a tabbed Viewer (an attachment's window id): show that one.
+    ViewerTab(WinId),
 }
 
 /// What a click on a tool line means.
@@ -1356,7 +1358,61 @@ impl ThreadWindow {
             let off = -f32::from(self.scroll.offset().y);
             frame = frame.scrolled(inset + r * off / content, r * b / content);
         }
+        let body = if w.tabs.is_empty() {
+            body
+        } else {
+            self.with_tab_strip(body)
+        };
         outer.child(scaled(frame.child(body).into_any_element()))
+    }
+
+    /// A tabbed Viewer's body under its strip of tabs; the strip scrolls sideways when long.
+    fn with_tab_strip(&self, body: AnyElement) -> AnyElement {
+        let chips = self.win.tabs.iter().map(|t| {
+            let (fill, ink) = if t.active {
+                (VIEWER, TEXT)
+            } else {
+                (VIEWER_BODY, TEXT_HINT)
+            };
+            div()
+                .id(("viewer-tab", t.id as usize))
+                .debug_selector({
+                    let id = t.id;
+                    move || format!("viewer-tab-{id}")
+                })
+                .flex_none()
+                .h(u(24.))
+                .px(u(10.))
+                .flex()
+                .items_center()
+                .rounded(u(6.))
+                .bg(color(fill))
+                .cursor_pointer()
+                .child(
+                    ui::text(TYPE_LABEL, ink)
+                        .whitespace_nowrap()
+                        .child(SharedString::from(t.title.clone())),
+                )
+                .on_click(self.emit_click(WinEvent::ViewerTab(t.id)))
+        });
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .id(("viewer-tabs", self.win.id as usize))
+                    .flex_none()
+                    .w_full()
+                    .flex()
+                    .gap(u(4.))
+                    .px(u(8.))
+                    .py(u(6.))
+                    .overflow_x_scroll()
+                    .children(chips),
+            )
+            .child(div().flex_1().min_h_0().child(body))
+            .into_any_element()
     }
 }
 

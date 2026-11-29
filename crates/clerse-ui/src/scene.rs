@@ -95,6 +95,17 @@ pub struct Win {
     pub branch: Option<String>,
     pub rect: Rect,
     pub body: Body,
+    /// A Viewer showing several of a chat's attachments as one window: one entry per tab (the
+    /// title and body above are the active one's). Empty: a plain window.
+    pub tabs: Vec<WinTab>,
+}
+
+/// One tab of a Viewer: the attachment it shows (its `derive::attachment_win` id).
+#[derive(Debug, Clone, PartialEq)]
+pub struct WinTab {
+    pub id: WinId,
+    pub title: String,
+    pub active: bool,
 }
 
 /// What a window holds.

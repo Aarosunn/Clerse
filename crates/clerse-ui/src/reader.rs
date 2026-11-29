@@ -596,6 +596,7 @@ pub fn reader_scene(model: &Model, ui: &UiState, now_ms: i64, wide: bool) -> Opt
     // fixtures/tapes/long-stream (42 nodes, 13 tools, debug build): 0.96 ms vs 0.65 ms for the
     // canvas derive. Restrict to the thread's tools if big projects push it past ~2 ms.
     let mut all = ui.clone();
+    all.one_window_each = true;
     for n in &model.nodes {
         all.open_attachments
             .extend((0..n.content.tools.len()).map(|t| (n.id, t)));
