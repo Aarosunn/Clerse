@@ -125,6 +125,26 @@ pub const MODE_INSERT_TEXT: u32 = 0xF7EEEA;
 pub const MODE_REQUEST: u32 = 0xD7754F;
 /// Mode tag "R" letter, dark on the orange.
 pub const MODE_REQUEST_TEXT: u32 = 0x1E1D1C;
+/// Tab status pill, live and stopped: black at 20% over the tab (owner's preview
+/// `#demo-meta[data-s]`; the pill colours are tuned for the brick tab).
+pub const PILL_DARK_A: u32 = 0x00000033;
+/// Live pill text and its breathing dot.
+pub const PILL_LIVE_TEXT: u32 = 0xF7EEEA;
+/// Stopped pill text and its square.
+pub const PILL_STOPPED_TEXT: u32 = 0xD9CBC6;
+/// Waiting: the "waiting for you" pill, and the frame of the window that waits. Brighter than
+/// ACCENT on purpose: it is the one thing on screen that needs the user (owner's preview).
+pub const WAITING: u32 = 0xF0B27A;
+/// Waiting pill text and dot, dark on the orange.
+pub const PILL_WAITING_TEXT: u32 = 0x2A1A12;
+/// The ring that expands from the waiting dot, at its start: rgba(42,26,18,.5).
+pub const PILL_WAITING_RING_A: u32 = 0x2A1A1280;
+/// Failed pill fill: rgba(30,6,4,.38).
+pub const PILL_FAILED_A: u32 = 0x1E060461;
+/// Failed pill text.
+pub const PILL_FAILED_TEXT: u32 = 0xFFC2B5;
+/// Failed pill dot.
+pub const PILL_FAILED_DOT: u32 = 0xFF7B66;
 /// Selection bar in the menu. Sampled from design/menu/menu-4-organize.png at (1220,190); not in the handoff table.
 pub const SELECTION_BAR: u32 = 0x242322;
 /// Marked row tint. Sampled from design/menu/menu-4-organize.png at (1400,975); not in the handoff table.
@@ -202,7 +222,7 @@ pub const DOT_GRID: f32 = 24.0;
 pub const LINE_ATTACHMENT_WIDTH: f32 = 2.5;
 pub const LINE_BRANCH_WIDTH: f32 = 1.75;
 /// Tab heights: selected window, other windows, stacked folders (their step is `STACK_STEP`).
-pub const TAB_SELECTED: f32 = 42.0;
+pub const TAB_SELECTED: f32 = 46.0;
 pub const TAB_WINDOW: f32 = 31.0;
 pub const TAB_STACK: f32 = 34.0;
 pub const STACK_STEP: f32 = 38.0;
@@ -215,8 +235,18 @@ pub const ATTACH_GAP: f32 = 4.0;
 // ---- Type scale (CSS px at 1x), measured from the 2x mockups: cap height / 0.71 (Geist) ----
 /// Top crumb "Permission timeouts" in canvas-1-workbench.png: text width 144 px at 1x (re-measured; the cap-height estimate gave 16). Regular for the path, medium for the current part.
 pub const TYPE_CRUMB: f32 = 15.0;
-/// Window tab title "Permission timeouts" in canvas-1-workbench.png (cap 21 px at 2x). Semibold.
-pub const TYPE_WINDOW_TITLE: f32 = 15.0;
+/// Selected window's tab title. Semibold, the heaviest bundled face (the owner's preview
+/// draws it larger and at 800; the mockups had 15).
+pub const TYPE_WINDOW_TITLE: f32 = 17.0;
+/// Tab status pill on the selected tab: height, corner radius, text (Geist Mono medium) and
+/// the dot before it. Other tabs are lower, so theirs is the `_SMALL` set.
+pub const TAB_PILL: f32 = 23.0;
+pub const TAB_PILL_RADIUS: f32 = 12.0;
+pub const TYPE_TAB_PILL: f32 = 12.0;
+pub const TAB_PILL_DOT: f32 = 6.0;
+pub const TAB_PILL_SMALL: f32 = 19.0;
+pub const TYPE_TAB_PILL_SMALL: f32 = 11.0;
+pub const TAB_PILL_DOT_SMALL: f32 = 5.0;
 /// Message text "Show permission requests..." and replies in canvas-1-workbench.png (cap ~20 px at 2x). Regular.
 pub const TYPE_BODY: f32 = 14.0;
 /// Section label "Main thread", "Context" in canvas-1-workbench.png (cap 18 px at 2x). Regular; also menu rows and "Pick up where you left off" (cap 18).

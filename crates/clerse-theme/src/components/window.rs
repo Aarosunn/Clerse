@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::icons::{Icon, icon};
+use crate::motion;
 use crate::shapes::{self, FadeEdge, TabGeom, TabStyle};
 use gpui::prelude::FluentBuilder;
 use gpui::{
@@ -171,14 +172,99 @@ pub enum TabLead {
     Icon(Icon),
 }
 
+/// A chat's state on its tab, as a pill after the title in place of the plain meta word
+/// (owner's preview). A chat with nothing going on has no pill: its age is the meta word.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pill {
+    /// A turn is running: a dot that breathes.
+    Live,
+    /// A request waits for the user: orange, with a ring pinging from the dot.
+    Waiting,
+    /// The last turn failed.
+    Failed,
+    /// The last turn was stopped by the user: a square, not a dot.
+    Stopped,
+}
+
+/// The pill itself: a mark, then `word` in mono. `big`: the selected tab's size.
+fn status_pill(pill: Pill, word: &str, big: bool) -> Div {
+    let (fill, fg, mark) = match pill {
+        Pill::Live => (color_a(PILL_DARK_A), PILL_LIVE_TEXT, PILL_LIVE_TEXT),
+        Pill::Waiting => (color(WAITING), PILL_WAITING_TEXT, PILL_WAITING_TEXT),
+        Pill::Failed => (color_a(PILL_FAILED_A), PILL_FAILED_TEXT, PILL_FAILED_DOT),
+        Pill::Stopped => (color_a(PILL_DARK_A), PILL_STOPPED_TEXT, PILL_STOPPED_TEXT),
+    };
+    let (h, size, d) = if big {
+        (TAB_PILL, TYPE_TAB_PILL, TAB_PILL_DOT)
+    } else {
+        (TAB_PILL_SMALL, TYPE_TAB_PILL_SMALL, TAB_PILL_DOT_SMALL)
+    };
+    // The mark's box keeps its size while the dot inside it breathes or pings.
+    let slot = div()
+        .relative()
+        .flex_none()
+        .size(u(d))
+        .flex()
+        .items_center()
+        .justify_center();
+    let dot = move |scale: f32| div().flex_none().size(u(d * scale)).bg(color(mark));
+    let mark: AnyElement = match pill {
+        // Halfway through a breath the dot is at 35% opacity and 70% size.
+        Pill::Live => motion::pulse(slot, "pill-breath", motion::BREATH_MS, move |slot, t| {
+            let b = motion::breath(t);
+            slot.child(dot(1. - 0.3 * b).rounded_full().opacity(1. - 0.65 * b))
+        }),
+        // A ring grows 5 px out of the dot and fades, done by 70% of the period.
+        Pill::Waiting => motion::pulse(slot, "pill-ping", motion::PING_MS, move |slot, t| {
+            let p = (t / 0.7).min(1.);
+            slot.child(
+                div()
+                    .absolute()
+                    .top(u(-5. * p))
+                    .left(u(-5. * p))
+                    .size(u(d + 10. * p))
+                    .rounded_full()
+                    .bg(color_a(PILL_WAITING_RING_A))
+                    .opacity(1. - p),
+            )
+            .child(dot(1.).rounded_full())
+        }),
+        Pill::Failed => slot.child(dot(1.).rounded_full()).into_any_element(),
+        Pill::Stopped => slot.child(dot(1.).rounded(u(1.5))).into_any_element(),
+    };
+    div()
+        .flex_none()
+        .h(u(h))
+        .pl(u(if big { 9. } else { 7. }))
+        .pr(u(if big { 10. } else { 8. }))
+        .rounded(u(TAB_PILL_RADIUS))
+        .bg(fill)
+        .flex()
+        .items_center()
+        .gap(u(if big { 7. } else { 6. }))
+        .child(mark)
+        .child(
+            mono(size, fg)
+                .font_weight(WEIGHT_MEDIUM)
+                .child(SharedString::from(word.to_string())),
+        )
+}
+
 /// Tab label parts: lead, title, meta, in the sizes of the selected (main) or other windows.
-fn tab_label(selected: bool, lead: TabLead, title: &str, meta: Option<&str>) -> Vec<AnyElement> {
+/// With `pill` the meta word is drawn as that status pill.
+fn tab_label(
+    selected: bool,
+    lead: TabLead,
+    title: &str,
+    meta: Option<&str>,
+    pill: Option<Pill>,
+) -> Vec<AnyElement> {
     let tsize = if selected {
         TYPE_WINDOW_TITLE
     } else {
         TYPE_LABEL
     };
-    tab_label_at(selected, tsize, lead, title, meta)
+    tab_label_at(selected, tsize, lead, title, meta, pill)
 }
 
 fn tab_label_at(
@@ -187,6 +273,7 @@ fn tab_label_at(
     lead: TabLead,
     title: &str,
     meta: Option<&str>,
+    pill: Option<Pill>,
 ) -> Vec<AnyElement> {
     let mut v: Vec<AnyElement> = vec![];
     let hover = if selected { TEXT } else { TEXT_SECONDARY };
@@ -220,7 +307,9 @@ fn tab_label_at(
             .child(SharedString::from(title.to_string()))
             .into_any_element(),
     );
-    if let Some(m) = meta {
+    if let (Some(p), Some(m)) = (pill, meta) {
+        v.push(status_pill(p, m, selected).into_any_element());
+    } else if let Some(m) = meta {
         v.push(
             text(
                 if selected { TYPE_META } else { TYPE_TAB_META },
@@ -330,6 +419,7 @@ pub struct WindowFrame {
     lead: TabLead,
     title: SharedString,
     meta: Option<SharedString>,
+    pill: Option<Pill>,
     show_controls: bool,
     on_min: Option<ClickHandler>,
     on_max: Option<ClickHandler>,
@@ -347,6 +437,7 @@ pub fn window_frame(selected: bool, title: impl Into<SharedString>) -> WindowFra
         lead: TabLead::Dot(DotState::None),
         title: title.into(),
         meta: None,
+        pill: None,
         show_controls: true,
         on_min: None,
         on_max: None,
@@ -364,17 +455,18 @@ impl WindowFrame {
         self.id = Some(id.into());
         self
     }
-    pub fn dot(mut self, d: DotState) -> Self {
-        self.lead = TabLead::Dot(d);
-        self
-    }
-    /// Kind icon before the title (diff, terminal, PDF) instead of a dot.
+    /// Kind icon before the title (diff, terminal, PDF); chats have none.
     pub fn icon(mut self, i: Icon) -> Self {
         self.lead = TabLead::Icon(i);
         self
     }
     pub fn meta(mut self, m: impl Into<SharedString>) -> Self {
         self.meta = Some(m.into());
+        self
+    }
+    /// Draw the meta word as a status pill (a chat that is live, waiting, failed or stopped).
+    pub fn pill(mut self, p: Pill) -> Self {
+        self.pill = Some(p);
         self
     }
     pub fn controls(mut self, c: bool) -> Self {
@@ -468,6 +560,7 @@ impl RenderOnce for WindowFrame {
             self.lead,
             &self.title,
             self.meta.as_ref().map(|m| m.as_ref()),
+            self.pill,
         ));
         let body = window_body(self.selected)
             .mt(u(th))
@@ -518,11 +611,20 @@ fn folded_pad_right(h: f32) -> f32 {
 /// A folded item (parked or context): a tab that hugs its title and meta, over a thin body
 /// sliver, chevron at the right. `lead` is the dot or icon before the title.
 pub fn folded(lead: TabLead, title: &str, meta: &str) -> Div {
-    folded_pad(lead, title, meta, 0.)
+    folded_tab(lead, title, meta, None, 0.)
 }
 
 /// [`folded`] whose tab reaches `extra` px further right (Reader side columns).
 pub fn folded_pad(lead: TabLead, title: &str, meta: &str, extra: f32) -> Div {
+    folded_tab(lead, title, meta, None, extra)
+}
+
+/// A folded chat that is live, waiting, failed or stopped: `word` in a status pill.
+pub fn folded_pill(title: &str, word: &str, pill: Pill) -> Div {
+    folded_tab(TabLead::Dot(DotState::None), title, word, Some(pill), 0.)
+}
+
+fn folded_tab(lead: TabLead, title: &str, meta: &str, pill: Option<Pill>, extra: f32) -> Div {
     let tab_h = 32.;
     div()
         .relative()
@@ -557,7 +659,7 @@ pub fn folded_pad(lead: TabLead, title: &str, meta: &str, extra: f32) -> Div {
                     } else {
                         9.
                     })
-                    .children(tab_label(false, lead, title, Some(meta))),
+                    .children(tab_label(false, lead, title, Some(meta), pill)),
             ),
         )
         .child(
@@ -578,6 +680,8 @@ pub struct StackTab {
     pub lead: TabLead,
     pub title: SharedString,
     pub meta: Option<SharedString>,
+    /// Draw `meta` as this status pill.
+    pub pill: Option<Pill>,
 }
 
 /// Stack of same-kind windows: folder tabs offset to the right and one step lower each; the last
@@ -668,6 +772,7 @@ impl RenderOnce for TabStack {
                 t.lead,
                 &t.title,
                 t.meta.as_ref().map(|m| m.as_ref()),
+                t.pill,
             ));
             if i < front {
                 // Strip down to where the next folder's body starts.
@@ -740,6 +845,7 @@ impl TabStack {
                     t.lead,
                     &t.title,
                     t.meta.as_ref().map(|m| m.as_ref()),
+                    t.pill,
                 ));
             root = root.child(self.tab_at(i, div().absolute().top_0().left(u(x)).child(tab)));
         }

@@ -7,7 +7,8 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc};
 use clerse_theme::{
     Icon,
     components::{
-        self as ui, AttachKind, ButtonKind, ComposerHit, DotState, FullComposer, StackTab, TabLead,
+        self as ui, AttachKind, ButtonKind, ComposerHit, DotState, FullComposer, Pill, StackTab,
+        TabLead,
     },
     tokens::*,
 };
@@ -287,15 +288,12 @@ fn kind_icon(k: WinKind) -> Option<Icon> {
     }
 }
 
+/// Chats have nothing before their title (their state is the pill after it); every other
+/// window has its kind icon.
 fn lead(w: &Win) -> TabLead {
     match kind_icon(w.kind) {
         Some(i) => TabLead::Icon(i),
-        None => TabLead::Dot(match &w.status {
-            TabStatus::None => DotState::None,
-            TabStatus::Waiting => DotState::Waiting,
-            s if s.live() => DotState::Running,
-            _ => DotState::Idle,
-        }),
+        None => TabLead::Dot(DotState::None),
     }
 }
 
@@ -306,6 +304,19 @@ fn tab_meta(w: &Win) -> Option<String> {
         w.meta.clone()
     } else {
         Some(word.into())
+    }
+}
+
+/// The pill that word is drawn in. An idle chat has none: its age is plain text.
+fn pill(s: &TabStatus) -> Option<Pill> {
+    match s {
+        TabStatus::None | TabStatus::Idle(_) => None,
+        TabStatus::Waiting => Some(Pill::Waiting),
+        TabStatus::Failed => Some(Pill::Failed),
+        TabStatus::Stopped => Some(Pill::Stopped),
+        TabStatus::Thinking | TabStatus::Reading | TabStatus::Running | TabStatus::Writing => {
+            Some(Pill::Live)
+        }
     }
 }
 
@@ -809,11 +820,15 @@ impl ThreadWindow {
         let w = &self.win;
         if w.folded {
             // A parked tab: a click unparks it (p).
-            let tab = ui::folded(lead(w), &w.title, tab_meta(w).as_deref().unwrap_or(""))
-                .id("folded")
-                .group(ui::TAB_GROUP)
-                .cursor_pointer()
-                .on_click(self.emit_click(WinEvent::Park(id)));
+            let word = tab_meta(w).unwrap_or_default();
+            let tab = match pill(&w.status) {
+                Some(p) => ui::folded_pill(&w.title, &word, p),
+                None => ui::folded(lead(w), &w.title, &word),
+            }
+            .id("folded")
+            .group(ui::TAB_GROUP)
+            .cursor_pointer()
+            .on_click(self.emit_click(WinEvent::Park(id)));
             return outer.child(scaled(tab.into_any_element()));
         }
         let body = self.body(lod);
@@ -823,6 +838,7 @@ impl ThreadWindow {
                 lead: lead(w),
                 title: w.title.clone().into(),
                 meta: tab_meta(w).map(Into::into),
+                pill: pill(&w.status),
             };
             let mut tabs: Vec<StackTab> = self.stack_back.iter().map(|b| tab(b)).collect();
             tabs.push(tab(w));
@@ -867,12 +883,14 @@ impl ThreadWindow {
                     }
                 }
             });
-        frame = match lead(w) {
-            TabLead::Icon(i) => frame.icon(i),
-            TabLead::Dot(d) => frame.dot(d),
-        };
+        if let Some(i) = kind_icon(w.kind) {
+            frame = frame.icon(i);
+        }
         if let Some(m) = tab_meta(w) {
             frame = frame.meta(m);
+        }
+        if let Some(p) = pill(&w.status) {
+            frame = frame.pill(p);
         }
         // Scrollbar thumb from the scroll handle (one frame late; fine for a thumb), as fractions
         // of the body under the tab: the scroll viewport's share of it, inset 6 px at each end.

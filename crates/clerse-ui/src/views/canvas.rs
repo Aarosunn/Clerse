@@ -251,8 +251,8 @@ pub struct World<'a> {
 
 /// Height of a section head above its fill: 17 px label row + 9 px gap.
 const SECTION_HEAD: f32 = 26.;
-/// Height above a window body that may hold its tab (the selected tab is the tallest, ~43).
-const TAB_BAND: f32 = 44.;
+/// Height above a window body that may hold its tab (the selected tab is the tallest).
+const TAB_BAND: f32 = clerse_theme::tokens::TAB_SELECTED + 2.;
 /// Dot grid phase: canvas-1 dots sit at world (71.75 + 24n, 17.75 + 24n).
 const GRID_PHASE: (f32, f32) = (71.75, 17.75);
 

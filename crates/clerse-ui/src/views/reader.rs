@@ -955,6 +955,7 @@ impl ReaderView {
                 lead: lead(m),
                 title: m.title.clone().into(),
                 meta: m.meta.clone().map(Into::into),
+                pill: None,
             })
             .collect();
         let xs = members

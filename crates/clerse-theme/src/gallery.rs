@@ -186,6 +186,8 @@ fn legend_row(state: DotState, word: &str) -> Div {
 
 fn canvas_page() -> impl IntoElement {
     let lead_icon = |i: Icon| TabLead::Icon(i);
+    // Chats have no dot: a live, waiting, failed or stopped one gets a pill instead.
+    let no_lead = TabLead::Dot(DotState::None);
     let col = |fill: Div| fill.flex().flex_col().gap(u(10.));
 
     let context = sec(
@@ -201,10 +203,10 @@ fn canvas_page() -> impl IntoElement {
         "Parked",
         4,
         col(section_fill())
-            .child(folded(TabLead::Dot(DotState::Done), ":set modal", "merged"))
-            .child(folded(TabLead::Dot(DotState::Done), "Hot-reload", "merged"))
-            .child(folded(TabLead::Dot(DotState::Done), "Fork storage", "done"))
-            .child(folded(TabLead::Dot(DotState::Idle), "Tidy tree", "idle")),
+            .child(folded(no_lead, ":set modal", "merged"))
+            .child(folded(no_lead, "Hot-reload", "1 h ago"))
+            .child(folded_pill("Fork storage", "running", Pill::Live))
+            .child(folded_pill("Tidy tree", "stopped", Pill::Stopped)),
     );
     let states = sec(
         (96., 604., 250., 144.),
@@ -249,8 +251,8 @@ fn canvas_page() -> impl IntoElement {
     let sel = div().w_full().h_full().child(
         window_frame(true, "Permission timeouts")
             .id("win-main")
-            .dot(DotState::Waiting)
-            .meta("4 min ago")
+            .meta("waiting for you")
+            .pill(Pill::Waiting)
             .child(selected_body()),
     );
     let main = sec(
@@ -262,8 +264,8 @@ fn canvas_page() -> impl IntoElement {
 
     let w1 = window_frame(false, "Survive a daemon restart")
         .id("win-restart")
-        .dot(DotState::Idle)
-        .meta("1 h ago")
+        .meta("failed")
+        .pill(Pill::Failed)
         .child(branch_body(
             vec![
                 bubble("Is that worth doing for v0?", TYPE_SMALL_WINDOW)
@@ -277,8 +279,8 @@ fn canvas_page() -> impl IntoElement {
         ));
     let w2 = window_frame(false, "Per-tool timeouts")
         .id("win-pertool")
-        .dot(DotState::Running)
         .meta("writing")
+        .pill(Pill::Live)
         .scrolled(0.12, 0.5)
         .child(branch_body(
             vec![
@@ -318,11 +320,13 @@ fn canvas_page() -> impl IntoElement {
             lead: TabLead::Icon(Icon::Diff),
             title: "ipc.rs".into(),
             meta: Some("+24 −3".into()),
+            pill: None,
         },
         StackTab {
             lead: TabLead::Icon(Icon::Diff),
             title: "settings.rs".into(),
             meta: Some("+18 −2".into()),
+            pill: None,
         },
     ])
     .child(

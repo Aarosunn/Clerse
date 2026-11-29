@@ -308,7 +308,8 @@ pub fn derive(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
 /// ponytail: a character-count estimate, not a text measurement; off by a line or two only
 /// changes how much scrolls.
 fn branch_height(w: &Win) -> f32 {
-    const TAB: f32 = 44.;
+    // The selected tab (the tallest) plus the body's borders.
+    const TAB: f32 = clerse_theme::tokens::TAB_SELECTED + 2.;
     const PAD: f32 = 27.; // list padding top and bottom
     const LINE: f32 = 18.;
     const CHARS_PER_LINE: usize = 70;

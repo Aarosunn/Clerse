@@ -33,6 +33,16 @@ pub fn bump(t: f32) -> (f32, f32) {
     ((1. - t) * (BUMP_RISE - 24. * t), (t / 0.6).min(1.))
 }
 
+/// One breath of a live status pill's dot (owner's preview `pillBreath`).
+pub const BREATH_MS: u64 = 1400;
+/// One ping of a waiting status pill's ring (owner's preview `pillPing`).
+pub const PING_MS: u64 = 1600;
+
+/// 0 → 1 → 0 over one phase, soft at both ends: how far into a breath phase `t` is.
+pub fn breath(t: f32) -> f32 {
+    (1. - (t * std::f32::consts::TAU).cos()) / 2.
+}
+
 /// The splash fading out once the launch has played and the daemon answers.
 pub const SPLASH_OUT_MS: u64 = SLOW_MS;
 
@@ -81,9 +91,40 @@ pub fn animate<E: IntoElement + 'static>(
         .into_any_element()
 }
 
+/// Repeat `f(element, phase)` for as long as the element is drawn: the phase runs 0..1 every
+/// `period_ms`, linearly (shape it in `f`, e.g. with [`breath`]). Keyed by `id`. With motion
+/// off nothing animates: the element is drawn at phase 0, which must be its rest state.
+///
+/// While one of these is on screen the window repaints every frame (gpui has no cheaper
+/// repeat), so use it only for states that should catch the eye; it never re-derives a scene.
+pub fn pulse<E: IntoElement + 'static>(
+    el: E,
+    id: impl Into<ElementId>,
+    period_ms: u64,
+    f: impl Fn(E, f32) -> E + 'static,
+) -> AnyElement {
+    if disabled() {
+        return f(el, 0.).into_any_element();
+    }
+    el.with_animation(
+        id,
+        Animation::new(Duration::from_millis(period_ms)).repeat(),
+        f,
+    )
+    .into_any_element()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_breath_starts_and_ends_at_rest() {
+        assert_eq!(breath(0.), 0.);
+        assert!((breath(0.5) - 1.).abs() < 1e-6);
+        assert!(breath(1.).abs() < 1e-6);
+        assert!(breath(0.25) > 0.4 && breath(0.25) < 0.6);
+    }
 
     #[test]
     fn a_bump_rises_overshoots_a_little_and_lands() {
