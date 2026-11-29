@@ -6,8 +6,9 @@ use crate::motion;
 use crate::shapes::{self, FadeEdge, TabGeom, TabStyle};
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, App, Bounds, ClickEvent, ElementId, InteractiveElement, IntoElement, ParentElement,
-    Pixels, RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, canvas, div, px,
+    AnyElement, App, Bounds, ClickEvent, ElementId, InteractiveElement, IntoElement, MouseButton,
+    MouseDownEvent, ParentElement, Pixels, RenderOnce, SharedString, StatefulInteractiveElement,
+    Styled, Window, canvas, div, px,
 };
 use std::rc::Rc;
 
@@ -424,20 +425,34 @@ fn tab_slot(tab: AnyElement, keep: f32) -> Div {
 }
 
 type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+type DownHandler = Rc<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
 
 /// Group name of a clickable tab: its meta text and kind icon brighten on hover.
 pub const TAB_GROUP: &str = "clerse-tab";
 
 /// `tab` with a click handler (pointer cursor, hover group), when it has one and an id scope.
-fn clickable_tab(tab: Div, id: &Option<ElementId>, on: &Option<ClickHandler>) -> AnyElement {
+fn clickable_tab(
+    tab: Div,
+    id: &Option<ElementId>,
+    on: &Option<ClickHandler>,
+    down: &Option<DownHandler>,
+) -> AnyElement {
     match (id, on) {
         (Some(_), Some(h)) => {
             let h = h.clone();
-            tab.id("win-tab")
+            let tab = tab
+                .id("win-tab")
                 .group(TAB_GROUP)
                 .cursor_pointer()
-                .on_click(move |e, w, cx| h(e, w, cx))
-                .into_any_element()
+                .on_click(move |e, w, cx| h(e, w, cx));
+            match down {
+                Some(d) => {
+                    let d = d.clone();
+                    tab.on_mouse_down(MouseButton::Left, move |e, w, cx| d(e, w, cx))
+                }
+                None => tab,
+            }
+            .into_any_element()
         }
         _ => tab.into_any_element(),
     }
@@ -522,6 +537,7 @@ pub struct WindowFrame {
     on_min: Option<ClickHandler>,
     on_max: Option<ClickHandler>,
     on_tab: Option<ClickHandler>,
+    on_tab_down: Option<DownHandler>,
     scroll: Option<(f32, f32)>,
     tab_pads: Option<(f32, f32, f32)>,
     big_controls: bool,
@@ -542,6 +558,7 @@ pub fn window_frame(selected: bool, title: impl Into<SharedString>) -> WindowFra
         on_min: None,
         on_max: None,
         on_tab: None,
+        on_tab_down: None,
         scroll: None,
         tab_pads: None,
         big_controls: false,
@@ -598,6 +615,14 @@ impl WindowFrame {
         f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.on_tab = Some(Rc::new(f));
+        self
+    }
+    /// Mouse down on the tab (a window drag starts here). Needs `id`.
+    pub fn on_tab_down(
+        mut self,
+        f: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_tab_down = Some(Rc::new(f));
         self
     }
     /// Tab label padding: `left`, icon-to-title `gap`, and `extra` px added to the right side
@@ -713,7 +738,7 @@ impl RenderOnce for WindowFrame {
             .child(body)
             // Tab last: its fill covers the body's top border under it.
             .child(tab_slot(
-                clickable_tab(div().child(tab), &self.id, &self.on_tab),
+                clickable_tab(div().child(tab), &self.id, &self.on_tab, &self.on_tab_down),
                 // The two control glyphs and their gap, plus a little air.
                 if !self.show_controls {
                     0.

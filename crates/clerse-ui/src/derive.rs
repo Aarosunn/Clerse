@@ -10,6 +10,8 @@ use std::collections::{BTreeSet, HashMap};
 use clerse_protocol::{Node, NodeId, NodeStatus, PermissionRequest, Role, ToolCall};
 use serde_json::Value;
 
+use clerse_theme::tokens::{FOLD_BASE, FOLD_TAB};
+
 use crate::layout::{self, Counts};
 use crate::markdown;
 use crate::scene::*;
@@ -43,6 +45,11 @@ pub struct UiState {
     /// Plan cards the user dismissed, by the reply that carries the list. ponytail: a newer list
     /// lives in a newer reply, so it shows again; per-chat memory if that annoys.
     pub plan_hidden: BTreeSet<NodeId>,
+    /// Viewer windows (attachments, pinned files) the user dragged: top-left in canvas px, by
+    /// window id. In memory only; Tidy and zoom reset clear it. Chats stay derived.
+    pub win_pos: HashMap<WinId, (f32, f32)>,
+    /// Viewer windows minimised to tab + base (the fold of a parked chat).
+    pub win_min: BTreeSet<WinId>,
 }
 
 /// A pinned local file, read once when pinned.
@@ -312,6 +319,21 @@ pub fn derive(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
                 footer: Some(f.path.clone()),
             },
         });
+    }
+
+    // User overrides of Viewer windows (the links below route from the final rects).
+    for w in &mut d.scene.windows {
+        if w.kind == WinKind::Thread {
+            continue;
+        }
+        if let Some(&(x, y)) = ui.win_pos.get(&w.id) {
+            (w.rect.x, w.rect.y) = (x, y);
+        }
+        if ui.win_min.contains(&w.id) {
+            w.folded = true;
+            w.body = Body::Empty;
+            w.rect.h = FOLD_TAB + FOLD_BASE;
+        }
     }
 
     // Branch lines: from the item showing a thread's parent to the thread's window.

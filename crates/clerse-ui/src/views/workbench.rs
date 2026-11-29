@@ -98,6 +98,8 @@ pub struct Workbench {
     /// The marker shows after the first j/k, so a resting fixture matches its mockup.
     cursor_shown: bool,
     drag: Option<Point<Pixels>>,
+    /// A Viewer grabbed by its tab: its id and the last pointer position.
+    win_drag: Option<(WinId, Point<Pixels>)>,
     /// Last pointer position of a middle-button pan (it starts anywhere, also over a window).
     mid_drag: Option<Point<Pixels>>,
     /// The canvas rect of the last frame: a resize keeps the world point at its centre.
@@ -232,6 +234,7 @@ impl Workbench {
             cursor: None,
             cursor_shown: false,
             drag: None,
+            win_drag: None,
             mid_drag: None,
             last_canvas: None,
             camera_auto: false,
@@ -1202,6 +1205,8 @@ impl Workbench {
             WinEvent::Decide(id, i, key) => self.click_decision(id, i, key, window, cx),
             WinEvent::Copy(id, i) => self.copy_message(id, i, cx),
             WinEvent::Tool(id, i, c) => self.tool_click(id, i, c, cx),
+            WinEvent::Grab(id, at) => self.win_drag = Some((id, at)),
+            WinEvent::Minimise(id) => self.minimise(id, cx),
         }
     }
 
@@ -1434,6 +1439,9 @@ impl Workbench {
         if !self.on_canvas() {
             return;
         }
+        if dir == 0. {
+            self.clear_positions();
+        }
         let (w, h) = size_f(window.viewport_size());
         let c = chrome::canvas_rect(w, h);
         let mut t = self.target_camera();
@@ -1464,11 +1472,60 @@ impl Workbench {
         cx.notify();
     }
 
+    /// A Viewer's `-` / its folded tab: fold it to tab + base, or restore it (live only).
+    fn minimise(&mut self, id: WinId, cx: &mut Context<Self>) {
+        if let Some(l) = self.live_mut() {
+            if !l.ui.win_min.remove(&id) {
+                l.ui.win_min.insert(id);
+            }
+            l.dirty = true;
+            cx.notify();
+        }
+    }
+
+    /// Drag the grabbed Viewer to the pointer: the override is its rect's top-left plus the
+    /// pointer's move in canvas px (screen px / zoom).
+    fn drag_window(&mut self, to: Point<Pixels>, cx: &mut Context<Self>) {
+        let Some((id, from)) = self.win_drag else {
+            return;
+        };
+        self.win_drag = Some((id, to));
+        let d = (to - from) / self.camera.zoom;
+        let Some(r) = self
+            .scene
+            .windows
+            .iter()
+            .find(|w| w.id == id)
+            .map(|w| w.rect)
+        else {
+            return;
+        };
+        if let Some(l) = self.live_mut() {
+            let at = l.ui.win_pos.entry(id).or_insert((r.x, r.y));
+            at.0 += f32::from(d.x);
+            at.1 += f32::from(d.y);
+            l.dirty = true;
+            cx.notify();
+        }
+    }
+
+    /// Forget every dragged Viewer position (Tidy, zoom reset): the derived layout again.
+    fn clear_positions(&mut self) {
+        self.win_drag = None;
+        if let Some(l) = self.live_mut()
+            && !l.ui.win_pos.is_empty()
+        {
+            l.ui.win_pos.clear();
+            l.dirty = true;
+        }
+    }
+
     /// Tidy: re-run the auto layout (live: re-derive) and fit the composition again, eased.
     fn tidy(&mut self, window: &Window, cx: &mut Context<Self>) {
         if !self.on_canvas() {
             return;
         }
+        self.clear_positions();
         if let Some(l) = self.live_mut() {
             l.dirty = true;
         }
@@ -2034,6 +2091,7 @@ impl Render for Workbench {
                 MouseButton::Left,
                 cx.listener(|t, _, _, _| {
                     t.drag = None;
+                    t.win_drag = None;
                     t.map_drag = false;
                 }),
             )
@@ -2050,6 +2108,9 @@ impl Render for Workbench {
                 t.stream_move(e.position, w, cx);
                 if t.map_drag && e.dragging() {
                     return t.minimap_to(e.position, w, cx);
+                }
+                if t.win_drag.is_some() && e.pressed_button == Some(MouseButton::Left) {
+                    return t.drag_window(e.position, cx);
                 }
                 // Each drag follows its own button, so a release gpui never saw (outside the
                 // window) cannot turn a later drag with the other button into a pan.
@@ -2812,6 +2873,64 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    /// A live chat with one pinned file (a Viewer window), drawn.
+    fn open_with_viewer(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
+        let (wb, cx) = open_live(cx);
+        wb.update(cx, |t, _| {
+            let l = t.live_mut().unwrap();
+            l.ui.pinned_files.push(crate::derive::PinnedFile {
+                path: "/w/a.txt".into(),
+                lines: vec!["one".into()],
+            });
+            l.dirty = true;
+        });
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+        (wb, cx)
+    }
+
+    fn rect_of(
+        wb: &Entity<Workbench>,
+        cx: &mut VisualTestContext,
+        id: WinId,
+    ) -> crate::scene::Rect {
+        wb.read_with(cx, |t, _| {
+            t.scene.windows.iter().find(|w| w.id == id).unwrap().rect
+        })
+    }
+
+    #[gpui::test]
+    fn dragging_a_viewer_tab_moves_it_and_tidy_puts_it_back(cx: &mut TestAppContext) {
+        let (wb, cx) = open_with_viewer(cx);
+        let id = crate::derive::pinned_win(0);
+        let before = rect_of(&wb, cx, id);
+        let zoom = wb.read_with(cx, |t, _| t.camera.zoom);
+        let grab = cx
+            .debug_bounds(Box::leak(format!("win-{id}").into_boxed_str()))
+            .unwrap()
+            .origin
+            + point(px(20.), px(8.));
+        let m = Modifiers::default();
+        cx.simulate_mouse_move(grab, None, m);
+        cx.simulate_mouse_down(grab, MouseButton::Left, m);
+        cx.simulate_mouse_move(grab + point(px(60.), px(-40.)), Some(MouseButton::Left), m);
+        cx.simulate_mouse_up(grab + point(px(60.), px(-40.)), MouseButton::Left, m);
+        cx.run_until_parked();
+        let after = rect_of(&wb, cx, id);
+        assert!(
+            (after.x - (before.x + 60. / zoom)).abs() < 0.01,
+            "{before:?} {after:?}"
+        );
+        assert!((after.y - (before.y - 40. / zoom)).abs() < 0.01);
+        assert_eq!((after.w, after.h), (before.w, before.h));
+        // The chat did not move, and the camera did not pan.
+        click_on(cx, "bar-Tidy");
+        assert_eq!(rect_of(&wb, cx, id), before, "Tidy clears the override");
+        wb.read_with(cx, |t, _| {
+            assert!(t.live_ref().unwrap().ui.win_pos.is_empty())
+        });
     }
 
     #[gpui::test]

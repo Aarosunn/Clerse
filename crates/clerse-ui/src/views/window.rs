@@ -87,6 +87,10 @@ pub enum WinEvent {
     Copy(WinId, usize),
     /// A click on a tool line of message `item`.
     Tool(WinId, usize, ToolClick),
+    /// Mouse down on a Viewer's tab at this screen point: a drag of the window starts.
+    Grab(WinId, gpui::Point<gpui::Pixels>),
+    /// A Viewer's `-` (fold it to tab + base), or a click on its folded tab (restore).
+    Minimise(WinId),
 }
 
 /// What a click on a tool line means.
@@ -1223,6 +1227,7 @@ impl ThreadWindow {
 
         let outer = div()
             .id(("win", id as usize))
+            .debug_selector(move || format!("win-{id}"))
             .size_full()
             .relative()
             .when(self.win.dimmed, |d| d.opacity(DIM_OPACITY))
@@ -1259,7 +1264,11 @@ impl ThreadWindow {
             .id("folded")
             .group(ui::TAB_GROUP)
             .cursor_pointer()
-            .on_click(self.emit_click(WinEvent::Park(id)));
+            .on_click(self.emit_click(if w.kind == WinKind::Thread {
+                WinEvent::Park(id)
+            } else {
+                WinEvent::Minimise(id)
+            }));
             return outer.child(scaled(tab.into_any_element()));
         }
         let body = self.body(lod);
@@ -1318,7 +1327,14 @@ impl ThreadWindow {
             frame = frame.icon(i);
         }
         if w.kind != WinKind::Thread {
-            frame = frame.viewer();
+            let on = self.on_event.clone();
+            frame = frame
+                .viewer()
+                .on_minimize(self.emit_click(WinEvent::Minimise(id)))
+                .on_tab_down(move |e, w, cx| {
+                    cx.stop_propagation();
+                    on(WinEvent::Grab(id, e.position), w, cx)
+                });
         }
         if let Some(m) = tab_meta(w) {
             frame = frame.meta(m);
