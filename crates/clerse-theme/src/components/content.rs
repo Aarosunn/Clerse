@@ -858,6 +858,23 @@ pub fn diff_split(rows: Vec<DiffLine>) -> Vec<Div> {
         .collect()
 }
 
+
+/// Thin countdown line under a request title: `fraction` of the time is left.
+pub fn countdown_bar(fraction: f32) -> Div {
+    div()
+        .w_full()
+        .h(u(3.))
+        .rounded_full()
+        .bg(color(PILL))
+        .child(
+            div()
+                .h_full()
+                .w(gpui::relative(fraction.clamp(0., 1.)))
+                .rounded_full()
+                .bg(color(COUNTDOWN_FILL)),
+        )
+}
+
 #[cfg(test)]
 mod split_tests {
     use super::*;
@@ -883,20 +900,4 @@ mod split_tests {
         let p = pair_rows(vec![l(1, Added)]);
         assert!(p[0].0.is_none() && p[0].1.is_some());
     }
-}
-
-/// Thin countdown line under a request title: `fraction` of the time is left.
-pub fn countdown_bar(fraction: f32) -> Div {
-    div()
-        .w_full()
-        .h(u(3.))
-        .rounded_full()
-        .bg(color(PILL))
-        .child(
-            div()
-                .h_full()
-                .w(gpui::relative(fraction.clamp(0., 1.)))
-                .rounded_full()
-                .bg(color(COUNTDOWN_FILL)),
-        )
 }
