@@ -737,6 +737,24 @@ pub fn diff_preview(rows: Vec<DiffLine>, more: usize) -> Div {
         }))
 }
 
+/// The file path over a unified diff.
+pub fn diff_path(path: &str) -> Div {
+    mono(TYPE_MONO_TINY, TEXT_FAINT)
+        .h(u(34.))
+        .flex_none()
+        .px(u(10.))
+        .flex()
+        .items_center()
+        .child(SharedString::from(path.to_string()))
+}
+
+/// The rows of a unified diff, full width (canvas gutter).
+pub fn diff_rows(rows: Vec<DiffLine>) -> Vec<Div> {
+    rows.into_iter()
+        .map(|l| diff_line_row(l, 8., 18., 10., false))
+        .collect()
+}
+
 /// Thin countdown line under a request title: `fraction` of the time is left.
 pub fn countdown_bar(fraction: f32) -> Div {
     div()

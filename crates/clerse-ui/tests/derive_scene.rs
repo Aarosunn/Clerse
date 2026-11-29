@@ -287,12 +287,22 @@ fn tools_become_tool_lines_and_attachments_and_open_as_windows() {
         ..Default::default()
     };
     let d = run(&m, &ui);
-    let Body::Diff { before, after } = &win(&d, attachment_win(4, 0)).body else {
+    let Body::Unified { rows, path } = &win(&d, attachment_win(4, 0)).body else {
         panic!()
     };
-    assert_eq!(before.len(), 2);
-    assert_eq!((after[2].number, after[2].kind), (3, DiffKind::Added));
-    assert_eq!(before[1].kind, DiffKind::Removed);
+    assert!(path.ends_with(".rs") || !path.is_empty());
+    let removed: Vec<_> = rows
+        .iter()
+        .filter(|l| l.kind == DiffKind::Removed)
+        .collect();
+    let added: Vec<_> = rows.iter().filter(|l| l.kind == DiffKind::Added).collect();
+    assert_eq!(removed.len(), 2);
+    assert_eq!((added[2].number, added[2].kind), (3, DiffKind::Added));
+    assert_eq!(removed[1].number, 2);
+    assert!(
+        rows[..2].iter().all(|l| l.kind == DiffKind::Removed),
+        "removed first"
+    );
 }
 
 #[test]

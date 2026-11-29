@@ -180,6 +180,9 @@ pub enum Body {
         before: Vec<DiffLine>,
         after: Vec<DiffLine>,
     },
+    /// One edit as a unified diff: path header, removed rows (red) then added rows (green),
+    /// each numbered from 1 in its own text (the file is not read).
+    Unified { path: String, rows: Vec<DiffLine> },
     /// Command output.
     Terminal {
         lines: Vec<String>,

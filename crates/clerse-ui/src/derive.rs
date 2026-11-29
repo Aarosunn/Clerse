@@ -895,22 +895,13 @@ fn attachment_window(id: WinId, t: &ToolCall, rect: Rect) -> Win {
     let lines = |s: &str| s.lines().map(str::to_string).collect::<Vec<_>>();
     let (title, body) = match kind {
         WinKind::Diff => {
-            let numbered = |s: &str, k: DiffKind| {
-                s.lines()
-                    .enumerate()
-                    .map(|(i, l)| DiffLine {
-                        number: i as u32 + 1,
-                        text: l.to_string(),
-                        kind: k,
-                    })
-                    .collect::<Vec<_>>()
-            };
             let (old, new) = edit_strings(t);
+            let path = str_of(&t.input, "file_path");
             (
-                file_name(&str_of(&t.input, "file_path")),
-                Body::Diff {
-                    before: numbered(&old, DiffKind::Removed),
-                    after: numbered(&new, DiffKind::Added),
+                file_name(&path),
+                Body::Unified {
+                    rows: unified(&old, &new),
+                    path,
                 },
             )
         }

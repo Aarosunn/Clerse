@@ -19,7 +19,13 @@ pub fn all_names() -> Vec<&'static str> {
 
 /// Dev-only canvas fixtures (not mockups): `canvas-md` shows Markdown through the real parser;
 /// `splash` is the empty canvas with the launch splash over it (main.rs turns the splash on).
-pub const DEV: [&str; 4] = ["canvas-md", "splash", "canvas-turns", "canvas-plan"];
+pub const DEV: [&str; 5] = [
+    "canvas-md",
+    "splash",
+    "canvas-turns",
+    "canvas-plan",
+    "canvas-diff",
+];
 
 /// Reader-view fixtures: loaded by `reader_fixtures::load`, not [`load`] (they are not a [`Scene`]).
 pub const READER: [&str; 2] = ["reading-1", "reading-2"];
@@ -46,6 +52,7 @@ pub fn load(name: &str) -> Option<Scene> {
         "canvas-md" => canvas_md(),
         "canvas-turns" => canvas_turns(),
         "canvas-plan" => canvas_plan(),
+        "canvas-diff" => canvas_diff(),
         "splash" => splash(),
         _ => return None,
     };
@@ -125,6 +132,21 @@ fn canvas_turns() -> Scene {
                 edit_card(),
             ];
         }
+    }
+    scene
+}
+
+/// Dev fixture: the Changes window of canvas-1 as one edit's unified diff.
+fn canvas_diff() -> Scene {
+    let mut scene = canvas_1();
+    for w in scene.windows.iter_mut().filter(|w| w.kind == WinKind::Diff) {
+        w.body = Body::Unified {
+            path: "crates/clerse-daemon/src/settings.rs".into(),
+            rows: crate::derive::unified(
+                "pub struct PermissionSettings {\n    pub enabled: bool,\n}",
+                "pub struct PermissionSettings {\n    pub enabled: bool,\n    /// Seconds before denying.\n    pub timeout: u64,\n}",
+            ),
+        };
     }
     scene
 }

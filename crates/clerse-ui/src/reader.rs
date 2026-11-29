@@ -832,6 +832,30 @@ fn side_body(b: &Body) -> (SideBody, f32) {
                 44.0 + 34.0 + 22.0 * n + 14.0,
             )
         }
+        // The Reader's side panes stay before / after columns.
+        Body::Unified { rows, .. } => {
+            let col = |k: crate::scene::DiffKind| {
+                rows.iter()
+                    .filter(|l| l.kind == k)
+                    .take(SIDE_ROWS)
+                    .cloned()
+                    .map(DiffRow::Line)
+                    .collect::<Vec<_>>()
+            };
+            let (before, after) = (
+                col(crate::scene::DiffKind::Removed),
+                col(crate::scene::DiffKind::Added),
+            );
+            let n = before.len().max(after.len()) as f32;
+            (
+                SideBody::Diff {
+                    nav: None,
+                    before,
+                    after,
+                },
+                44.0 + 34.0 + 22.0 * n + 14.0,
+            )
+        }
         Body::Terminal { lines, footer } => {
             let lines: Vec<Vec<TermSpan>> = lines
                 .iter()

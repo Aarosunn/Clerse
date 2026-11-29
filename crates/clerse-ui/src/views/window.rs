@@ -1026,6 +1026,24 @@ impl ThreadWindow {
             Body::Diff { before, after } => {
                 ui::diff_block(diff_lines(before), diff_lines(after)).into_any_element()
             }
+            Body::Unified { path, rows } => {
+                let mut v = vec![ui::diff_path(path).into_any_element()];
+                v.extend(
+                    ui::diff_rows(diff_lines(rows))
+                        .into_iter()
+                        .map(IntoElement::into_any_element),
+                );
+                div()
+                    .id(("scroll", self.win.id as usize))
+                    .size_full()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .flex()
+                    .flex_col()
+                    .pb(u(8.))
+                    .children(v)
+                    .into_any_element()
+            }
             Body::Terminal { lines, footer } => {
                 let rows = lines.iter().map(|l| {
                     ui::mono(TYPE_MONO_DIFF, TEXT_SECONDARY)
