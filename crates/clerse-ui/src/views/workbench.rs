@@ -86,6 +86,8 @@ pub struct Workbench {
     /// The marker shows after the first j/k, so a resting fixture matches its mockup.
     cursor_shown: bool,
     drag: Option<Point<Pixels>>,
+    /// Last pointer position of a middle-button pan (it starts anywhere, also over a window).
+    mid_drag: Option<Point<Pixels>>,
     /// The canvas rect of the last frame: a resize keeps the world point at its centre.
     last_canvas: Option<Rect>,
     /// The camera still shows the fitted composition (`fit::initial_camera`): nobody panned or
@@ -215,6 +217,7 @@ impl Workbench {
             cursor: None,
             cursor_shown: false,
             drag: None,
+            mid_drag: None,
             last_canvas: None,
             camera_auto: false,
             reader: None,
@@ -1652,13 +1655,29 @@ impl Render for Workbench {
                     t.map_drag = false;
                 }),
             )
+            // Middle-drag pans from anywhere, windows included: they stop only the left button.
+            .on_mouse_down(
+                MouseButton::Middle,
+                cx.listener(|t, e: &MouseDownEvent, _, _| t.mid_drag = Some(e.position)),
+            )
+            .on_mouse_up(
+                MouseButton::Middle,
+                cx.listener(|t, _, _, _| t.mid_drag = None),
+            )
             .on_mouse_move(cx.listener(|t, e: &MouseMoveEvent, w, cx| {
                 if t.map_drag && e.dragging() {
                     return t.minimap_to(e.position, w, cx);
                 }
-                if let (Some(last), true) = (t.drag, e.dragging()) {
-                    let d = e.position - last;
-                    t.drag = Some(e.position);
+                // Each drag follows its own button, so a release gpui never saw (outside the
+                // window) cannot turn a later drag with the other button into a pan.
+                let last = match e.pressed_button {
+                    Some(MouseButton::Left) => &mut t.drag,
+                    Some(MouseButton::Middle) => &mut t.mid_drag,
+                    _ => return,
+                };
+                if let Some(from) = *last {
+                    *last = Some(e.position);
+                    let d = e.position - from;
                     t.pan_by(d.x.into(), d.y.into(), cx);
                 }
             }))
@@ -1899,6 +1918,38 @@ mod tests {
     }
 
     // ------------------------------------------------------------ mouse
+
+    #[gpui::test]
+    fn middle_drag_pans_from_anywhere_left_drag_only_from_bare_canvas(cx: &mut TestAppContext) {
+        let (wb, cx) = open(fixtures::load("canvas-1").unwrap(), cx);
+        let pan = |cx: &mut VisualTestContext| wb.read_with(cx, |t, _| t.camera.pan);
+        let none = Modifiers::default();
+        let body = wb.read_with(cx, |t, _| t.anchors.borrow()[&Anchor::Body(1)].center());
+        let to = body + point(px(40.), px(-25.));
+        let pan0 = pan(cx);
+        // Over a window: the middle button pans the canvas...
+        cx.simulate_mouse_down(body, MouseButton::Middle, none);
+        cx.simulate_mouse_move(to, MouseButton::Middle, none);
+        assert_eq!(pan(cx), pan0 + point(40., -25.));
+        // ...until it is released.
+        cx.simulate_mouse_up(to, MouseButton::Middle, none);
+        cx.simulate_mouse_move(body, MouseButton::Middle, none);
+        assert_eq!(pan(cx), pan0 + point(40., -25.));
+        // The left button over a window still belongs to the window.
+        cx.simulate_mouse_down(body, MouseButton::Left, none);
+        cx.simulate_mouse_move(to, MouseButton::Left, none);
+        cx.simulate_mouse_up(to, MouseButton::Left, none);
+        assert_eq!(pan(cx), pan0 + point(40., -25.));
+        // On bare canvas (left of the main window) both buttons pan.
+        let bare = point(px(355.), px(700.));
+        for button in [MouseButton::Left, MouseButton::Middle] {
+            let before = pan(cx);
+            cx.simulate_mouse_down(bare, button, none);
+            cx.simulate_mouse_move(bare + point(px(-10.), px(30.)), button, none);
+            cx.simulate_mouse_up(bare + point(px(-10.), px(30.)), button, none);
+            assert_eq!(pan(cx), before + point(-10., 30.), "{button:?}");
+        }
+    }
 
     fn click(cx: &mut VisualTestContext, at: Point<Pixels>) {
         cx.simulate_mouse_move(at, None, Modifiers::default());
