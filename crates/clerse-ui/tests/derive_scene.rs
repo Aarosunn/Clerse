@@ -829,3 +829,30 @@ fn two_hundred_nodes_twenty_forks_derive_fast() {
         .collect();
     assert!(targets.windows(2).all(|p| p[0] < p[1]), "{targets:?}");
 }
+
+#[test]
+fn a_stopped_turn_keeps_its_reply_and_a_failed_one_is_a_quiet_row() {
+    let end = |id, parent, why: &str| {
+        let mut n = a(id, parent);
+        n.status = NodeStatus::Error;
+        n.content.error = Some(why.into());
+        n
+    };
+    let m = model(vec![
+        u(1, None),
+        end(2, 1, "cancelled"),
+        u(3, Some(2)),
+        end(4, 3, "boom"),
+    ]);
+    let mut ui = UiState::default();
+    ui.turn_ms.insert(2, 12_000);
+    let d = run(&m, &ui);
+    let it = items(&d, 1);
+    assert!(
+        matches!(&it[1], Item::Assistant { .. }),
+        "partial reply stays"
+    );
+    assert_eq!(it[2], Item::Stopped(Some("12s".into())));
+    assert_eq!(it[5], Item::Failed("boom".into()));
+    assert_eq!(it.len(), 6, "no \"failed: cancelled\" bubble");
+}

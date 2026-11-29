@@ -237,6 +237,10 @@ pub enum Item {
     ToolGroup(ToolGroup),
     /// The finished tool lines of a reply, folded (`UiState::tools_min`): how many are hidden.
     ToolsFolded(usize),
+    /// A turn the user stopped: the reply above stays; the tag says how long it ran, if known.
+    Stopped(Option<String>),
+    /// A turn that ended in an error: a quiet line with the reason.
+    Failed(String),
     /// An inline approval card.
     Permission(PermissionCard),
 }

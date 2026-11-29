@@ -212,6 +212,7 @@ impl Live {
                 !after.iter().any(|(a, _)| *a == id) && self.model.nodes.iter().any(|n| n.id == id);
             if ended {
                 let ms = (now_ms - started).max(0);
+                self.ui.turn_ms.insert(id, ms as u64);
                 self.turns.insert(
                     id,
                     Turn {
@@ -228,7 +229,10 @@ impl Live {
     pub fn turn_times(&self, win: crate::scene::WinId) -> Vec<TurnTime> {
         let mut last: std::collections::HashMap<NodeId, usize> = Default::default();
         for (&(w, item), &node) in &self.node_of_item {
-            if w == win && self.turns.contains_key(&node) {
+            // A stopped reply shows its time in its own "stopped" line.
+            let stopped =
+                (self.model.nodes.iter()).any(|n| n.id == node && crate::derive::was_cancelled(n));
+            if w == win && self.turns.contains_key(&node) && !stopped {
                 let e = last.entry(node).or_insert(item);
                 *e = (*e).max(item);
             }

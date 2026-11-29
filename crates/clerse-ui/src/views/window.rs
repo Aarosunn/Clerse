@@ -204,6 +204,10 @@ pub fn tool_view(
             });
             div().w_full().child(head).children(rows).into_any_element()
         }
+        Item::Stopped(t) => {
+            ui::quiet_row(size, None, "stopped", t.as_deref().unwrap_or("")).into_any_element()
+        }
+        Item::Failed(why) => ui::quiet_row(size, Some(Icon::X), "Failed", why).into_any_element(),
         Item::ToolsFolded(n) => {
             let chip = ui::tool_folded(size, *n);
             let Some(on) = on else {
@@ -511,7 +515,11 @@ fn bar_rows(items: &[Item], chars_per_line: usize) -> Vec<(usize, bool)> {
         .map(|it| match it {
             Item::User(b) => (text_len(b) / chars_per_line + 1, true),
             Item::Assistant { blocks, .. } => (text_len(blocks) / chars_per_line + 1, false),
-            Item::Tool(_) | Item::ToolGroup(_) | Item::ToolsFolded(_) => (1, false),
+            Item::Tool(_)
+            | Item::ToolGroup(_)
+            | Item::ToolsFolded(_)
+            | Item::Stopped(_)
+            | Item::Failed(_) => (1, false),
             Item::Permission(_) => (4, true),
         })
         .collect()
@@ -683,7 +691,11 @@ impl ThreadWindow {
                     .id(("md", i))
                     .into_any_element()
             }
-            Item::Tool(_) | Item::ToolGroup(_) | Item::ToolsFolded(_) => {
+            Item::Tool(_)
+            | Item::ToolGroup(_)
+            | Item::ToolsFolded(_)
+            | Item::Stopped(_)
+            | Item::Failed(_) => {
                 let on = self.on_event.clone();
                 let handler: ToolHandler =
                     Rc::new(move |c, w, cx| on(WinEvent::Tool(id, i, c), w, cx));

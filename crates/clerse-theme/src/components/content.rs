@@ -399,6 +399,42 @@ pub fn tool_row(
         )
 }
 
+/// A quiet line that is not a tool: "stopped · 12s" under a cut-off reply (no icon, all hint
+/// grey), or an icon in DANGER with "Failed" and the reason.
+pub fn quiet_row(size: f32, mark: Option<Icon>, lead: &str, rest: &str) -> Div {
+    let s = |x: &str| SharedString::from(x.to_string());
+    let failed = mark.is_some();
+    let lead_text = if rest.is_empty() || failed {
+        s(lead)
+    } else {
+        s(&format!("{lead} \u{b7} {rest}"))
+    };
+    div()
+        .w_full()
+        .py(u(size * 0.3))
+        .flex()
+        .items_center()
+        .gap(u(size * 0.7))
+        .children(mark.map(|m| icon(m, u(size), color(DANGER))))
+        .child(
+            mono(size, if failed { TEXT_PROSE } else { TEXT_HINT })
+                .font_weight(if failed {
+                    WEIGHT_MEDIUM
+                } else {
+                    WEIGHT_REGULAR
+                })
+                .flex_none()
+                .child(lead_text),
+        )
+        .children((failed && !rest.is_empty()).then(|| {
+            mono(size, TEXT_SECONDARY)
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .child(s(rest))
+        }))
+}
+
 /// The small minimise dash at the right of a finished tool line.
 pub fn tool_dash(size: f32) -> Div {
     div()

@@ -32,6 +32,8 @@ pub struct UiState {
     /// How long each tool use ran, by tool-use id: only the ones this UI saw start and finish
     /// (the protocol carries no times).
     pub tool_ms: HashMap<String, u64>,
+    /// How long each turn took, by reply node: only the ones this UI saw start and end.
+    pub turn_ms: HashMap<NodeId, u64>,
     /// Summary lines opened with a click: (assistant node, index of its first tool use).
     pub tools_open: BTreeSet<(NodeId, usize)>,
     /// Every finished tool line in every chat folded to one chip per reply.
@@ -337,6 +339,7 @@ fn branch_height(w: &Win) -> f32 {
                     Item::Tool(_) | Item::ToolsFolded(_) => 22.,
                     Item::ToolGroup(g) if g.open => 22. * (1 + g.rows.len()) as f32,
                     Item::ToolGroup(_) => 22.,
+                    Item::Stopped(_) | Item::Failed(_) => 22.,
                     Item::Permission(_) => 170.,
                 }
         })
@@ -469,15 +472,23 @@ fn thread_win(
             }
         }
         if n.status == NodeStatus::Error {
-            let why = n.content.error.as_deref().unwrap_or("turn failed");
-            push(
-                &mut items,
-                Item::Assistant {
-                    blocks: markdown::paragraph(vec![Span::plain(format!("failed: {why}"))]),
-                    attachments: vec![],
-                    streaming: false,
-                },
-            );
+            let it = if was_cancelled(n) {
+                Item::Stopped(
+                    ctx.ui
+                        .turn_ms
+                        .get(&n.id)
+                        .map(|ms| format_duration(*ms as i64)),
+                )
+            } else {
+                Item::Failed(
+                    n.content
+                        .error
+                        .as_deref()
+                        .unwrap_or("turn failed")
+                        .to_string(),
+                )
+            };
+            push(&mut items, it);
         }
     }
     // Pending requests for this thread's nodes (current project only).
@@ -565,8 +576,7 @@ fn tab_status(nodes: &[&Node], waiting: bool, now_ms: i64) -> TabStatus {
     }
     match nodes.last() {
         Some(n) if n.status == NodeStatus::Error => {
-            // The daemon's cancel ends the turn as an error with exactly this text.
-            if n.content.error.as_deref() == Some("cancelled") {
+            if was_cancelled(n) {
                 TabStatus::Stopped
             } else {
                 TabStatus::Failed
@@ -576,6 +586,11 @@ fn tab_status(nodes: &[&Node], waiting: bool, now_ms: i64) -> TabStatus {
         Some(n) => TabStatus::Idle(relative_time(n.created_at, now_ms)),
         None => TabStatus::None,
     }
+}
+
+/// The daemon's cancel ends the turn as an error with exactly this text.
+pub(crate) fn was_cancelled(n: &Node) -> bool {
+    n.status == NodeStatus::Error && n.content.error.as_deref() == Some("cancelled")
 }
 
 fn card(model: &Model, req: &PermissionRequest, front: bool, now_ms: i64) -> PermissionCard {

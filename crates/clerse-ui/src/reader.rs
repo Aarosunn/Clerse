@@ -973,7 +973,11 @@ mod tests {
             .map(|i| match &i.item {
                 Item::User(_) => "user",
                 Item::Assistant { .. } => "reply",
-                Item::Tool(_) | Item::ToolGroup(_) | Item::ToolsFolded(_) => "tool",
+                Item::Tool(_)
+                | Item::ToolGroup(_)
+                | Item::ToolsFolded(_)
+                | Item::Stopped(_)
+                | Item::Failed(_) => "tool",
                 Item::Permission(_) => "card",
             })
             .collect();

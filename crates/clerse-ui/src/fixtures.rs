@@ -19,7 +19,7 @@ pub fn all_names() -> Vec<&'static str> {
 
 /// Dev-only canvas fixtures (not mockups): `canvas-md` shows Markdown through the real parser;
 /// `splash` is the empty canvas with the launch splash over it (main.rs turns the splash on).
-pub const DEV: [&str; 2] = ["canvas-md", "splash"];
+pub const DEV: [&str; 3] = ["canvas-md", "splash", "canvas-turns"];
 
 /// Reader-view fixtures: loaded by `reader_fixtures::load`, not [`load`] (they are not a [`Scene`]).
 pub const READER: [&str; 2] = ["reading-1", "reading-2"];
@@ -44,6 +44,7 @@ pub fn load(name: &str) -> Option<Scene> {
         "canvas-4" => canvas_4(),
         "canvas-5" => canvas_5(),
         "canvas-md" => canvas_md(),
+        "canvas-turns" => canvas_turns(),
         "splash" => splash(),
         _ => return None,
     };
@@ -87,6 +88,26 @@ fn canvas_md() -> Scene {
                     attachments: vec![],
                     streaming: false,
                 },
+            ];
+        }
+    }
+    scene
+}
+
+/// Dev fixture: the main chat of canvas-1 holding the turn endings and the edit/plan lines of run 4.
+fn canvas_turns() -> Scene {
+    let mut scene = canvas_1();
+    scene.links.clear();
+    let main = scene.selected;
+    for w in scene.windows.iter_mut().filter(|w| Some(w.id) == main) {
+        w.scroll_end = false;
+        if let Body::Thread { items, .. } = &mut w.body {
+            *items = vec![
+                user("Rewrite the retry loop"),
+                asst(vec![s("Starting with the loop, then the tests")], vec![]),
+                Item::Stopped(Some("12s".into())),
+                user("Try again"),
+                Item::Failed("claude exited with status 1".into()),
             ];
         }
     }
