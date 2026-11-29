@@ -12,6 +12,8 @@ use std::rc::Rc;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ComposerHit {
     Send,
+    /// The stop square that replaces send while a turn runs.
+    Stop,
     /// The `+` (attach menu).
     Attach,
     /// The model label (model picker).
@@ -45,6 +47,8 @@ pub struct FullComposer {
     pub context_label: SharedString,
     /// Model picker label.
     pub model: SharedString,
+    /// A turn of this chat is running: the send button is a stop square.
+    pub busy: bool,
     /// Status line on the mode-tag row (live data: "streaming…", errors). `true` = error.
     pub status: Option<(SharedString, bool)>,
 }
@@ -131,7 +135,17 @@ fn clickable(
 
 /// The full composer's send: brick, with a chunky cream arrow (owner's preview). The compact
 /// ones in unselected windows stay grey so only the window you are in has a coloured button.
-fn send_button_full() -> Div {
+fn send_button_full(busy: bool) -> Div {
+    let mark = if busy {
+        // The stop square: the same brick button, a filled cream square for the arrow.
+        div()
+            .size(u(12.))
+            .rounded(u(2.5))
+            .bg(color(CREAM))
+            .into_any_element()
+    } else {
+        icon(Icon::ArrowUpBold, u(17.), color(CREAM)).into_any_element()
+    };
     div()
         .size(u(34.))
         .flex_none()
@@ -140,7 +154,7 @@ fn send_button_full() -> Div {
         .justify_center()
         .rounded(u(11.))
         .bg(color(BRICK))
-        .child(icon(Icon::ArrowUpBold, u(17.), color(CREAM)))
+        .child(mark)
 }
 
 fn send_button(size: f32, icon_size: f32, radius: f32) -> Div {
@@ -248,9 +262,17 @@ impl RenderOnce for Composer {
             |s| s.bg(color(hover_fill(PILL))),
         );
         let send = clickable(
-            send_button_full(),
-            "composer-send",
-            ComposerHit::Send,
+            send_button_full(st.busy),
+            if st.busy {
+                "composer-stop"
+            } else {
+                "composer-send"
+            },
+            if st.busy {
+                ComposerHit::Stop
+            } else {
+                ComposerHit::Send
+            },
             &on,
             |s| s.bg(color(SEND_HOVER)),
         );

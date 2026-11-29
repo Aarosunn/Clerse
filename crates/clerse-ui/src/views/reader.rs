@@ -282,6 +282,9 @@ impl ReaderView {
 
     /// Fixture mode: a composer click (send is Enter: the fixture drops the text).
     fn composer_hit(&mut self, h: ComposerHit, window: &mut Window, cx: &mut Context<Self>) {
+        if h == ComposerHit::Stop {
+            return; // fixtures run no turn
+        }
         let Some(h) = super::window::hit(h) else {
             self.input.update(cx, |i, cx| i.submit_now(cx));
             return;
@@ -601,6 +604,7 @@ impl ReaderView {
                 full_composer(
                     self.input.clone().into_any_element(),
                     FullComposer {
+                        busy: matches!(meta.dot, Dot::Running | Dot::Waiting),
                         branch: branch.clone().into(),
                         mode: mode.clone().into(),
                         context_filled: (context_fill.clamp(0., 1.) * 10.).round() as usize,

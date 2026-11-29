@@ -241,7 +241,7 @@ fn decision_key(
 /// The theme's composer click, minus sending, in `ui_state` terms.
 pub fn hit(h: ComposerHit) -> Option<Hit> {
     Some(match h {
-        ComposerHit::Send => return None,
+        ComposerHit::Send | ComposerHit::Stop => return None,
         ComposerHit::Attach => Hit::Attach,
         ComposerHit::Model => Hit::Model,
         ComposerHit::Pick(i) => Hit::Pick(i),
@@ -902,6 +902,7 @@ impl ThreadWindow {
                         .into_any_element(),
                 };
                 let state = FullComposer {
+                    busy: self.win.status.live() || self.win.status == TabStatus::Waiting,
                     branch: branch.clone().into(),
                     mode: mode.clone().into(),
                     context_filled: (context_fill.clamp(0., 1.) * 10.).round() as usize,

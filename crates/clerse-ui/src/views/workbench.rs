@@ -1114,6 +1114,11 @@ impl Workbench {
 
     /// A full-composer click (canvas or live Reader): send is Enter; the rest is UI-only.
     fn composer_hit(&mut self, h: ComposerHit, window: &mut Window, cx: &mut Context<Self>) {
+        if h == ComposerHit::Stop {
+            // The stop square is ctrl-c: the same key, the same `turn.cancel`.
+            self.model_key("ctrl-c", false, window, cx);
+            return;
+        }
         let Some(h) = super::window::hit(h) else {
             self.input.update(cx, |i, cx| i.submit_now(cx));
             return;
@@ -2308,6 +2313,27 @@ mod tests {
                 prompt: "hi".into()
             }]
         );
+    }
+
+    #[gpui::test]
+    fn the_send_button_is_a_stop_square_while_a_turn_runs(cx: &mut TestAppContext) {
+        let (wb, cx) = open_live(cx);
+        cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("composer-stop").is_none());
+        incoming(
+            &wb,
+            cx,
+            Incoming::Msg(ServerMsg::Event(Event::AssistantDelta {
+                node_id: 2,
+                text: "wor".into(),
+            })),
+        );
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+        sent(&wb, cx);
+        click_on(cx, "composer-stop");
+        assert_eq!(sent(&wb, cx), vec![Call::TurnCancel {}]);
     }
 
     #[gpui::test]

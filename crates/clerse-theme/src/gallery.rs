@@ -137,6 +137,7 @@ fn selected_body() -> Div {
         .child(div().mx(u(-5.)).child(Composer::full(
             text(TYPE_BODY, TEXT_PLACEHOLDER).child("Reply, or press / for commands"),
             FullComposer {
+                busy: false,
                 status: None,
                 branch: "main".into(),
                 mode: "normal".into(),
