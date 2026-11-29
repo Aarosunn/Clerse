@@ -124,37 +124,52 @@ impl RenderOnce for FolderTab {
             self.height,
         );
         let slant = TabGeom::for_height(px(h)).slant_width(px(h));
-        let shape = canvas(
-            |_, _, _| {},
-            move |bounds: Bounds<Pixels>, _, window, _| {
-                let k = k(window);
-                let mut style = tab_style(selected, k);
-                if strong {
-                    style.outline = Some(color(ACCENT_OUTLINE));
-                    style.fill = color(TAB_FRONT);
-                }
-                if back {
-                    style.outline = Some(color_a(ACCENT_OUTLINE_BACK_A));
-                }
-                if plain {
-                    style = TabStyle {
-                        fill: color(PILL),
-                        outline: None,
-                        outline_width: px(1.),
+        let tab_shape = move |wait: gpui::Hsla| {
+            canvas(
+                |_, _, _| {},
+                move |bounds: Bounds<Pixels>, _, window, _| {
+                    let k = k(window);
+                    let mut style = tab_style(selected, k);
+                    if strong {
+                        style.outline = Some(color(ACCENT_OUTLINE));
+                        style.fill = color(TAB_FRONT);
+                    }
+                    if back {
+                        style.outline = Some(color_a(ACCENT_OUTLINE_BACK_A));
+                    }
+                    if plain {
+                        style = TabStyle {
+                            fill: color(PILL),
+                            outline: None,
+                            outline_width: px(1.),
+                        };
+                    }
+                    let mut g = if reader {
+                        TabGeom::reader(bounds.size.height)
+                    } else {
+                        TabGeom::for_height(bounds.size.height)
                     };
-                }
-                let mut g = if reader {
-                    TabGeom::reader(bounds.size.height)
-                } else {
-                    TabGeom::for_height(bounds.size.height)
-                };
-                g.two_sided = two_sided;
-                if waiting {
-                    style.outline = Some(color(WAITING));
-                }
-                shapes::paint_tab(window, bounds, &g, &style);
-            },
-        );
+                    g.two_sided = two_sided;
+                    if waiting {
+                        style.outline = Some(wait);
+                    }
+                    shapes::paint_tab(window, bounds, &g, &style);
+                },
+            )
+        };
+        let shape = if waiting {
+            motion::pulse(div(), "wait-tab", WAIT_PULSE_MS, move |_, t| {
+                div()
+                    .absolute()
+                    .size_full()
+                    .child(tab_shape(wait_border(t)).size_full())
+            })
+        } else {
+            tab_shape(color(WAITING))
+                .absolute()
+                .size_full()
+                .into_any_element()
+        };
         // The shape covers the whole box; padding lives on an inner box so it never shifts the shape.
         div()
             .relative()
@@ -162,7 +177,7 @@ impl RenderOnce for FolderTab {
             .flex_none()
             // Never wider than a parent with a set width (`tab_slot`); the label shrinks inside.
             .max_w_full()
-            .child(shape.absolute().size_full())
+            .child(shape)
             .child(
                 div()
                     .h_full()
@@ -175,6 +190,27 @@ impl RenderOnce for FolderTab {
                     .children(self.children),
             )
     }
+}
+
+/// The border colour of a waiting window at pulse phase `t`: `WAIT_PULSE_HI` to `WAIT_PULSE_LO`
+/// and back. With motion off it is the solid `WAITING`.
+fn wait_border(t: f32) -> gpui::Hsla {
+    if motion::disabled() {
+        return color(WAITING);
+    }
+    let (hi, lo, l) = (WAIT_PULSE_HI, WAIT_PULSE_LO, motion::breath(t));
+    let ch = |sh: u32| {
+        let (a, b) = (((hi >> sh) & 0xFF) as f32, ((lo >> sh) & 0xFF) as f32);
+        ((a + (b - a) * l).round() as u32) << sh
+    };
+    color(ch(16) | ch(8) | ch(0))
+}
+
+/// A waiting window's frame: its border pulses (see [`wait_border`]).
+fn waiting_frame(frame: Div, id: &'static str) -> AnyElement {
+    motion::pulse(frame, id, WAIT_PULSE_MS, |f, t| {
+        f.border_color(wait_border(t))
+    })
 }
 
 /// What sits before a tab title.
@@ -637,9 +673,9 @@ impl RenderOnce for WindowFrame {
             )
             .children(self.scroll.map(|(t, h)| scrollbar(t, h)));
         let body = if waiting {
-            body.border_color(color(WAITING))
+            waiting_frame(body, "wait-body")
         } else {
-            body
+            body.into_any_element()
         };
         let big = self.big_controls;
         let ctl = self.show_controls.then(|| {
@@ -717,9 +753,9 @@ fn folded_tab(lead: TabLead, title: &str, meta: &str, pill: Option<Pill>, extra:
         .w_full()
         .h(u(46.))
         .child(if waiting {
-            sliver.border_color(color(WAITING))
+            waiting_frame(sliver, "wait-sliver")
         } else {
-            sliver
+            sliver.into_any_element()
         })
         .child(tab_slot(
             folder_tab(tab_h, false)
@@ -970,4 +1006,19 @@ pub fn section_fill() -> Div {
         .rounded(u(16.))
         .bg(color_a(SECTION_FILL_A))
         .p(u(14.))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_waiting_border_pulses_between_its_two_colours_or_stands_solid() {
+        if motion::disabled() {
+            assert_eq!(wait_border(0.5), color(WAITING));
+        } else {
+            assert_eq!(wait_border(0.), color(WAIT_PULSE_HI));
+            assert_eq!(wait_border(0.5), color(WAIT_PULSE_LO));
+        }
+    }
 }

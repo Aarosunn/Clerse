@@ -145,8 +145,12 @@ pub const PILL_LIVE_TEXT: u32 = 0xF7EEEA;
 pub const PILL_STOPPED_TEXT: u32 = 0xD9CBC6;
 /// Waiting: the "waiting for you" pill and the solid frame of the window that waits (owner's
 /// preview, L2tcXA8W v10). Brighter than ACCENT on purpose: it is the one thing that needs the
-/// user. No glow, no pulse.
+/// user. No glow. With motion off the frame is solid WAITING; otherwise only its border colour
+/// pulses between the two below (owner's preview `attnPulse`, L2tcXA8W v19).
 pub const WAITING: u32 = 0xC27A4E;
+pub const WAIT_PULSE_HI: u32 = 0xD45A46;
+pub const WAIT_PULSE_LO: u32 = 0x5E2C25;
+pub const WAIT_PULSE_MS: u64 = 1800;
 
 /// A streaming chat keeps following its end while the view is within this many px of it;
 /// scrolling further up stops the follow (owner's preview).

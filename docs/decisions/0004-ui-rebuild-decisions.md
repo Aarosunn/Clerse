@@ -59,5 +59,7 @@ thread's head `NodeId`, so window entities survive re-derivation.
 
 ## Addendum (2026-11-29): waiting highlight is solid
 The owner changed the "waiting for you" highlight in the preview (L2tcXA8W v9/v10): a solid frame in `#C27A4E`
-(`tokens::WAITING`) with no glow, no pulse and no tab shadow; the waiting pill uses the same colour. This replaces the
+(`tokens::WAITING`) with no glow and no tab shadow; the waiting pill uses the same colour. Later (v19) the frame got a
+border-colour-only pulse, `#D45A46` <-> `#5E2C25` over 1.8 s, on the window border and the tab outline; with motion
+off it stays solid `#C27A4E`. This replaces the
 run 3 glow (commit 409d155) and removes its deviation from `design/HANDOFF.md` ("avoid soft glowing accents").
