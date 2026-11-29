@@ -220,10 +220,8 @@ impl RenderOnce for Composer {
         };
         let tab = folder_tab(26., false)
             .plain()
-            .pad_left(10.)
+            .pad_left(14.)
             .pad_right(22.)
-            .gap(7.5)
-            .child(icon(Icon::GitBranch, u(12.), color(TEXT_HINT)))
             .child(mono(TYPE_KEYCAP, TEXT).child(st.branch));
         // One flat row: the gaps are shrinkable spacers, so a narrow window (canvas-3) tightens
         // them instead of pushing the send button out of the composer.
