@@ -56,3 +56,8 @@ thread's head `NodeId`, so window entities survive re-derivation.
 - The daemon drops events for a connection whose queue is full; the UI treats `node_updated` as authoritative
   and re-runs `node.list` on reconnect.
 - Mockup data the daemon has no source for (SPEC §7.7) is fixture-only and never wired to invented protocol.
+
+## Addendum (2026-11-29): waiting highlight is solid
+The owner changed the "waiting for you" highlight in the preview (L2tcXA8W v9/v10): a solid frame in `#C27A4E`
+(`tokens::WAITING`) with no glow, no pulse and no tab shadow; the waiting pill uses the same colour. This replaces the
+run 3 glow (commit 409d155) and removes its deviation from `design/HANDOFF.md` ("avoid soft glowing accents").

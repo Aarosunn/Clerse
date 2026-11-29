@@ -38,15 +38,6 @@ pub const BREATH_MS: u64 = 1400;
 /// One ping of a waiting status pill's ring (owner's preview `pillPing`).
 pub const PING_MS: u64 = 1600;
 
-/// One swell of the glow round a window that waits for the user (owner's preview `waitGlow`).
-pub const GLOW_MS: u64 = 2400;
-
-/// 0.5 → 1 → 0 → 0.5 over one phase: a swell that rests in the middle, so with motion off
-/// (phase 0) a glow is drawn halfway.
-pub fn swell(t: f32) -> f32 {
-    0.5 + 0.5 * (t * std::f32::consts::TAU).sin()
-}
-
 /// 0 → 1 → 0 over one phase, soft at both ends: how far into a breath phase `t` is.
 pub fn breath(t: f32) -> f32 {
     (1. - (t * std::f32::consts::TAU).cos()) / 2.
@@ -166,13 +157,6 @@ mod tests {
         assert!((linger_opacity(0.7) - 1.).abs() < 1e-5);
         assert!((linger_opacity(0.85) - 0.5).abs() < 1e-5);
         assert_eq!(linger_opacity(1.), 0.);
-    }
-
-    #[test]
-    fn a_swell_rests_in_the_middle() {
-        assert_eq!(swell(0.), 0.5);
-        assert!((swell(0.25) - 1.).abs() < 1e-6);
-        assert!(swell(0.75).abs() < 1e-6);
     }
 
     #[test]

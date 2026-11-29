@@ -85,8 +85,7 @@ impl FolderTab {
         self.back = on;
         self
     }
-    /// The tab of a window that waits for the user: outlined in the waiting orange, with a
-    /// faint glow of it above and beside the tab.
+    /// The tab of a window that waits for the user: outlined in the waiting orange.
     pub fn waiting(mut self, on: bool) -> Self {
         self.waiting = on;
         self
@@ -152,7 +151,6 @@ impl RenderOnce for FolderTab {
                 g.two_sided = two_sided;
                 if waiting {
                     style.outline = Some(color(WAITING));
-                    paint_tab_glow(window, bounds, &g, k);
                 }
                 shapes::paint_tab(window, bounds, &g, &style);
             },
@@ -177,68 +175,6 @@ impl RenderOnce for FolderTab {
                     .children(self.children),
             )
     }
-}
-
-/// `WAITING` at `alpha`.
-fn waiting_tint(alpha: f32) -> gpui::Hsla {
-    let mut c = color(WAITING);
-    c.a = alpha;
-    c
-}
-
-/// The soft glow behind a waiting tab. It is a rounded-box shadow of the tab's flat part (the
-/// slant gets what spills over), cut off at the tab's foot so it never lies on the body.
-fn paint_tab_glow(window: &mut Window, bounds: Bounds<Pixels>, g: &TabGeom, k: f32) {
-    let blur = px(WAIT_TAB_GLOW_BLUR * k);
-    let reach = blur * 2.;
-    let mut flat = bounds;
-    flat.size.width -= g.slant_width(bounds.size.height);
-    let mut above = bounds;
-    above.origin.x -= reach;
-    above.origin.y -= reach;
-    above.size.width += reach * 2.;
-    above.size.height += reach;
-    window.with_content_mask(Some(gpui::ContentMask { bounds: above }), |window| {
-        window.paint_shadows(
-            flat,
-            gpui::Corners {
-                top_left: g.corner,
-                top_right: g.shoulder,
-                ..Default::default()
-            },
-            &[gpui::BoxShadow {
-                color: waiting_tint(WAIT_TAB_GLOW_ALPHA),
-                offset: gpui::point(px(0.), px(0.)),
-                blur_radius: blur,
-                spread_radius: px(0.),
-            }],
-        );
-    });
-}
-
-/// The frame of a window that waits for the user (owner's preview `waitGlow`): a `WAITING`
-/// border, and over `base` (its usual shadows) a 1 px ring and a soft glow of the same orange
-/// that swell slowly. With motion off they stand still halfway.
-fn waiting_glow(frame: Div, base: Vec<gpui::BoxShadow>) -> AnyElement {
-    motion::pulse(
-        frame.border_color(color(WAITING)),
-        "wait-glow",
-        motion::GLOW_MS,
-        move |frame, t| {
-            let l = motion::swell(t);
-            let at = |(a, b): (f32, f32)| a + (b - a) * l;
-            let around = |alpha, blur, spread| gpui::BoxShadow {
-                color: waiting_tint(alpha),
-                offset: gpui::point(px(0.), px(0.)),
-                blur_radius: px(blur),
-                spread_radius: px(spread),
-            };
-            let mut shadows = base.clone();
-            shadows.push(around(at(WAIT_GLOW_ALPHA), at(WAIT_GLOW_BLUR), 0.));
-            shadows.push(around(at(WAIT_RING_ALPHA), 0., 1.));
-            frame.shadow(shadows)
-        },
-    )
 }
 
 /// What sits before a tab title.
@@ -701,9 +637,9 @@ impl RenderOnce for WindowFrame {
             )
             .children(self.scroll.map(|(t, h)| scrollbar(t, h)));
         let body = if waiting {
-            waiting_glow(body, window_shadow())
+            body.border_color(color(WAITING))
         } else {
-            body.into_any_element()
+            body
         };
         let big = self.big_controls;
         let ctl = self.show_controls.then(|| {
@@ -781,9 +717,9 @@ fn folded_tab(lead: TabLead, title: &str, meta: &str, pill: Option<Pill>, extra:
         .w_full()
         .h(u(46.))
         .child(if waiting {
-            waiting_glow(sliver, vec![])
+            sliver.border_color(color(WAITING))
         } else {
-            sliver.into_any_element()
+            sliver
         })
         .child(tab_slot(
             folder_tab(tab_h, false)
