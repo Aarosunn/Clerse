@@ -976,6 +976,7 @@ mod tests {
                 Item::Tool(_)
                 | Item::ToolGroup(_)
                 | Item::ToolsFolded(_)
+                | Item::Plan(_)
                 | Item::Stopped(_)
                 | Item::Failed(_) => "tool",
                 Item::Permission(_) => "card",

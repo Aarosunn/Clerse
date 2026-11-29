@@ -340,6 +340,7 @@ fn branch_height(w: &Win) -> f32 {
                     Item::ToolGroup(g) if g.open => 22. * (1 + g.rows.len()) as f32,
                     Item::ToolGroup(_) => 22.,
                     Item::Stopped(_) | Item::Failed(_) => 22.,
+                    Item::Plan(p) => 30. + 22. * p.len() as f32,
                     Item::Permission(p) => {
                         170. + 20. * (p.preview.len() + (p.preview_more > 0) as usize) as f32
                     }
@@ -437,6 +438,12 @@ fn thread_win(
     let id = head.map_or(EMPTY_WIN, |h| h as WinId);
     let nodes: Vec<&Node> = chain.iter().map(|&i| &model.nodes[i]).collect();
     let mut items = vec![];
+    // Only the chat's newest TodoWrite is drawn (as the plan card); older lists are not repeated.
+    let latest_todo = nodes
+        .iter()
+        .rev()
+        .find(|n| n.content.tools.iter().any(|t| t.name == "TodoWrite"))
+        .map(|n| n.id);
     for n in &nodes {
         let mut push = |items: &mut Vec<Item>, it: Item| {
             d.node_of_item.insert((id, items.len()), n.id);
@@ -468,7 +475,7 @@ fn thread_win(
                         streaming,
                     },
                 );
-                for it in tool_items(n, ctx.ui) {
+                for it in tool_items(n, ctx.ui, latest_todo == Some(n.id)) {
                     push(&mut items, it);
                 }
             }
@@ -590,6 +597,27 @@ fn tab_status(nodes: &[&Node], waiting: bool, now_ms: i64) -> TabStatus {
     }
 }
 
+/// The steps of a TodoWrite input (`todos: [{content, status}]`); anything else is skipped.
+pub(crate) fn plan_steps(input: &Value) -> Vec<PlanStep> {
+    input
+        .get("todos")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|t| {
+            let text = str_of(t, "content");
+            (!text.is_empty()).then(|| PlanStep {
+                text,
+                state: match str_of(t, "status").as_str() {
+                    "completed" => PlanState::Done,
+                    "in_progress" => PlanState::Doing,
+                    _ => PlanState::Todo,
+                },
+            })
+        })
+        .collect()
+}
+
 /// Rows of an edit's diff a permission card shows.
 const PREVIEW_ROWS: usize = 8;
 
@@ -693,7 +721,7 @@ fn card(model: &Model, req: &PermissionRequest, front: bool, now_ms: i64) -> Per
 /// A reply's tool uses as thread items, in order: reads and searches that follow each other
 /// fold into one summary line, and so do file edits (a lone one stays a plain line); every
 /// other tool is its own line.
-fn tool_items(n: &Node, ui: &UiState) -> Vec<Item> {
+fn tool_items(n: &Node, ui: &UiState, has_plan: bool) -> Vec<Item> {
     // 1: reads and searches, 2: file edits.
     let class = |name: &str| match name {
         "Read" | "Grep" | "Glob" => 1,
@@ -712,7 +740,23 @@ fn tool_items(n: &Node, ui: &UiState) -> Vec<Item> {
             items.push(Item::ToolGroup(g));
         }
     };
+    let last_todo = n.content.tools.iter().rposition(|t| t.name == "TodoWrite");
     for (i, t) in n.content.tools.iter().enumerate() {
+        if t.name == "TodoWrite" {
+            // The newest list of the chat is a card; older ones (and one that does not parse) are
+            // plain lines or nothing.
+            let steps = plan_steps(&t.input);
+            if has_plan && Some(i) == last_todo && !steps.is_empty() {
+                flush(&mut run, &mut items);
+                items.push(Item::Plan(steps));
+                continue;
+            }
+            if steps.is_empty() {
+                flush(&mut run, &mut items);
+                items.push(Item::Tool(tool_row(n, i, t, &ui.tool_ms)));
+            }
+            continue;
+        }
         let row = tool_row(n, i, t, &ui.tool_ms);
         let c = class(&t.name);
         if c == 0 || run.first().is_some_and(|(_, f)| class(&f.name) != c) {

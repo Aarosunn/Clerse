@@ -19,7 +19,7 @@ pub fn all_names() -> Vec<&'static str> {
 
 /// Dev-only canvas fixtures (not mockups): `canvas-md` shows Markdown through the real parser;
 /// `splash` is the empty canvas with the launch splash over it (main.rs turns the splash on).
-pub const DEV: [&str; 3] = ["canvas-md", "splash", "canvas-turns"];
+pub const DEV: [&str; 4] = ["canvas-md", "splash", "canvas-turns", "canvas-plan"];
 
 /// Reader-view fixtures: loaded by `reader_fixtures::load`, not [`load`] (they are not a [`Scene`]).
 pub const READER: [&str; 2] = ["reading-1", "reading-2"];
@@ -45,6 +45,7 @@ pub fn load(name: &str) -> Option<Scene> {
         "canvas-5" => canvas_5(),
         "canvas-md" => canvas_md(),
         "canvas-turns" => canvas_turns(),
+        "canvas-plan" => canvas_plan(),
         "splash" => splash(),
         _ => return None,
     };
@@ -122,6 +123,35 @@ fn canvas_turns() -> Scene {
                     opens: false,
                 }),
                 edit_card(),
+            ];
+        }
+    }
+    scene
+}
+
+/// Dev fixture: Claude's task list as a card in the main chat (a done, a running, a todo step).
+fn canvas_plan() -> Scene {
+    use crate::scene::{PlanState as P, PlanStep};
+    let step = |t: &str, state| PlanStep {
+        text: t.into(),
+        state,
+    };
+    let mut scene = canvas_1();
+    scene.links.clear();
+    let main = scene.selected;
+    for w in scene.windows.iter_mut().filter(|w| Some(w.id) == main) {
+        w.scroll_end = false;
+        if let Body::Thread { items, .. } = &mut w.body {
+            *items = vec![
+                user("Add per-tool timeouts"),
+                asst(vec![s("Here is the plan.")], vec![]),
+                Item::Plan(vec![
+                    step("Read the permission settings", P::Done),
+                    step("Add a per_tool map to PermissionSettings", P::Done),
+                    step("Look up the deadline by tool name", P::Doing),
+                    step("Clamp each value to 10-120 s", P::Todo),
+                    step("Cover it with a test", P::Todo),
+                ]),
             ];
         }
     }

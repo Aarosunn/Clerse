@@ -452,6 +452,83 @@ pub fn quiet_row(size: f32, mark: Option<Icon>, lead: &str, rest: &str) -> Div {
         }))
 }
 
+/// How a step of Claude's task list stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlanMark {
+    Todo,
+    Doing,
+    Done,
+}
+
+/// Claude's task list (TodoWrite) as a card: "Plan  2 of 5", then numbered rows. Done rows are
+/// struck through and dim with a check, the one in progress has a turning ring, the rest are plain.
+/// `key` tells the spinner from other spinners.
+pub fn plan_card(size: f32, steps: Vec<(String, PlanMark)>, key: usize) -> Div {
+    let done = steps.iter().filter(|s| s.1 == PlanMark::Done).count();
+    let glyph = size * 0.95;
+    let head = div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .child(text_w(size, TEXT_PROSE, WEIGHT_MEDIUM).child("Plan"))
+        .child(
+            mono(size * 0.92, TEXT_HINT)
+                .child(SharedString::from(format!("{done} of {}", steps.len()))),
+        );
+    let rows = steps.into_iter().enumerate().map(|(i, (t, m))| {
+        let mark: AnyElement = match m {
+            PlanMark::Done => icon(Icon::Check, u(glyph), color(TOOL_OK)).into_any_element(),
+            PlanMark::Doing => crate::motion::pulse(
+                icon(Icon::LoaderCircle, u(glyph), color(ACCENT_TEXT)),
+                ("plan-spin", key.wrapping_add(i)),
+                750,
+                |i, t| i.with_transformation(gpui::Transformation::rotate(gpui::percentage(t))),
+            ),
+            PlanMark::Todo => div().size(u(glyph)).into_any_element(),
+        };
+        let c = match m {
+            PlanMark::Done => TEXT_HINT,
+            PlanMark::Doing => TEXT,
+            PlanMark::Todo => TEXT_PROSE,
+        };
+        let body = text(size, c)
+            .flex_1()
+            .min_w_0()
+            .child(SharedString::from(t));
+        let body = if m == PlanMark::Done {
+            body.line_through()
+        } else {
+            body
+        };
+        div()
+            .flex()
+            .items_start()
+            .gap(u(size * 0.7))
+            .py(u(size * 0.15))
+            .child(
+                mono(size * 0.92, TEXT_HINT)
+                    .flex_none()
+                    .w(u(size * 1.4))
+                    .child(SharedString::from(format!("{}", i + 1))),
+            )
+            .child(body)
+            .child(div().flex_none().w(u(size * 1.1)).child(mark))
+    });
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(u(size * 0.4))
+        .px(u(size))
+        .py(u(size * 0.7))
+        .rounded(u(10.))
+        .bg(color(RAISED_CARD))
+        .border_1()
+        .border_color(color(KEYCAP_BORDER))
+        .child(head)
+        .children(rows)
+}
+
 /// The small minimise dash at the right of a finished tool line.
 pub fn tool_dash(size: f32) -> Div {
     div()

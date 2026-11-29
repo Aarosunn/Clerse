@@ -924,3 +924,39 @@ fn an_edit_request_card_previews_the_change_and_a_denied_edit_reads_rejected() {
     assert!(matches!(&items(&d, 1)[4], Item::Tool(r)
         if r.stat.as_deref() == Some("rejected") && r.state == ToolState::Failed));
 }
+
+#[test]
+fn only_the_latest_todo_write_of_a_chat_is_a_plan_card() {
+    let todo = |todos: Value| tool("TodoWrite", json!({ "todos": todos }), Some("ok"), false);
+    let mut nodes = chain();
+    nodes[1].content.tools = vec![todo(json!([{"content": "old", "status": "pending"}]))];
+    nodes[3].content.tools = vec![todo(json!([
+        {"content": "a", "status": "completed"},
+        {"content": "b", "status": "in_progress"},
+        {"content": "c", "status": "pending"},
+        {"status": "pending"},
+    ]))];
+    let d = run(&model(nodes), &UiState::default());
+    let plans: Vec<_> = items(&d, 1)
+        .iter()
+        .filter_map(|i| match i {
+            Item::Plan(p) => Some(p),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(plans.len(), 1, "the older list is not repeated");
+    let states: Vec<_> = plans[0].iter().map(|s| s.state).collect();
+    assert_eq!(states, [PlanState::Done, PlanState::Doing, PlanState::Todo]);
+    assert!(!items(&d, 1).iter().any(|i| matches!(i, Item::Tool(_))));
+
+    // A list that does not parse stays a plain tool line.
+    let mut nodes = chain();
+    nodes[3].content.tools = vec![tool(
+        "TodoWrite",
+        json!({"todos": "oops"}),
+        Some("ok"),
+        false,
+    )];
+    let d = run(&model(nodes), &UiState::default());
+    assert!(matches!(items(&d, 1).last(), Some(Item::Tool(r)) if r.verb == "TodoWrite"));
+}
