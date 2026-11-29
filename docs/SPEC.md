@@ -342,6 +342,7 @@ SPEC keys win over the mockups. Every key hint visible in a mockup is listed, wi
 | f | canvas | fork from the selected message (`branch.create`) | SPEC. **Conflict:** palette mockup shows `ctrl b` for "Branch from this message"; we show `f` there |
 | Enter / i | canvas | focus the selected window's composer | SPEC; `i` is v0 |
 | Enter / Esc | insert | send / back to normal | SPEC |
+| Up / Down | insert | older / newer message sent in this session (one list for the app, not persisted); Down past the newest restores the draft being typed | owner's preview (run 3). The input is one line, so the arrows have no other meaning there; they never pan the canvas while typing |
 | g g / G | canvas | first / last node | SPEC. **Conflict:** palette mockup shows `g b` for "Open branch map": not bound (it would shadow `g g`'s prefix handling; the action stays palette-only) |
 | y / n / a / d | visible request card | allow / deny / always / defer | SPEC. **Conflict:** mockups label options 1 / 2 / 3 (and 4 in the inbox). We show y / a / n keycaps. `d` (defer; v0 = deny with a fixed message) works but has no button, as in the mockup |
 | : and ctrl-k | canvas, menu | command palette | SPEC has `:`; mockups show `ctrl k`. Both open it |

@@ -26,7 +26,7 @@ use super::camera::{Glide, Target};
 use super::canvas::{Camera, LastOffsets, RouteCache, World, canvas, size_f};
 use super::chrome;
 use super::fit;
-use super::input::{Submitted, TextInput};
+use super::input::{HistoryStep, Submitted, TextInput};
 use super::live::{self, Live, Splash, SplashPhase, unix_ms};
 use super::reader::ReaderView;
 use super::window::{Anchor, Anchors, EventHandler, ThreadWindow, WinEvent};
@@ -73,6 +73,12 @@ pub struct Workbench {
     drafts: HashMap<WinId, String>,
     /// The window whose draft is in the input now.
     composer_win: Option<WinId>,
+    /// Prompts sent in this session, oldest first: one list for every window (owner's preview).
+    /// View state only: not in the model, not persisted.
+    history: Vec<String>,
+    /// While Up / Down steps through `history`: the entry shown, and the draft that was in the
+    /// input when the stepping began (Down past the newest entry brings it back).
+    recall: Option<(usize, String)>,
     /// Attachment windows closed with `o` (fixture mode).
     pub hidden: HashSet<WinId>,
     /// Message cursor (window, item).
@@ -175,6 +181,10 @@ impl Workbench {
             t.on_submit(e.0.clone(), w, cx)
         })
         .detach();
+        cx.subscribe_in(&input, window, |t, _, e: &HistoryStep, _, cx| {
+            t.recall(e.0, cx)
+        })
+        .detach();
         cx.subscribe_in(&path_input, window, |t, _, e: &Submitted, w, cx| {
             if let Some(l) = t.live_mut() {
                 l.model.path_input.set(&e.0);
@@ -199,6 +209,8 @@ impl Workbench {
             routes: Rc::default(),
             drafts: HashMap::new(),
             composer_win: None,
+            history: Vec::new(),
+            recall: None,
             hidden: HashSet::new(),
             cursor: None,
             cursor_shown: false,
@@ -366,11 +378,48 @@ impl Workbench {
         cx.notify();
     }
 
-    /// Enter in the composer.
+    /// Enter in the composer. A prompt the model sent on joins the history (a refused one comes
+    /// back into the input instead); the same prompt twice in a row is kept once.
     fn on_submit(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        let mut sent = false;
         self.with_live(window, cx, |l| {
             let calls = l.model.submit(&text);
+            sent = !calls.is_empty();
             l.send_all(calls);
+        });
+        self.recall = None;
+        let text = text.trim();
+        if sent && self.history.last().map(String::as_str) != Some(text) {
+            self.history.push(text.into());
+        }
+    }
+
+    /// Up (`step` < 0) / Down in the composer: show the older / newer sent prompt. Up stops on
+    /// the oldest; Down past the newest puts back the draft that was being typed.
+    fn recall(&mut self, step: i32, cx: &mut Context<Self>) {
+        // `at == history.len()` stands for the draft.
+        let (at, draft) = match self.recall.take() {
+            Some(r) => r,
+            None if step < 0 && !self.history.is_empty() => {
+                (self.history.len(), self.input.read(cx).content.to_string())
+            }
+            None => return,
+        };
+        let at = if step < 0 {
+            at.saturating_sub(1)
+        } else {
+            at + 1
+        };
+        let text = match self.history.get(at) {
+            Some(t) => {
+                self.recall = Some((at, draft));
+                t.clone()
+            }
+            None => draft,
+        };
+        self.input.update(cx, |i, cx| {
+            i.set_text(text);
+            cx.notify();
         });
     }
 
@@ -716,6 +765,8 @@ impl Workbench {
         if to == self.composer_win {
             return;
         }
+        // What is in the input (a recalled prompt too) is this window's draft from here on.
+        self.recall = None;
         let text = self.input.read(cx).content.to_string();
         // Live: the model's threads (the canvas scene is stale while the Reader shows).
         let exists = |w: &WinId| match &self.source {
@@ -1364,6 +1415,7 @@ impl Workbench {
                     ("g g", "first message"),
                     ("G", "last message"),
                     ("↵ i", "write in the composer"),
+                    ("↑ ↓", "sent messages, while writing"),
                     ("esc", "back to the canvas"),
                     ("f", "fork from the selected message"),
                     ("ctrl c", "cancel the running turn"),
@@ -2096,6 +2148,51 @@ mod tests {
             Mode::Normal
         );
         assert!(!cx.update(|w, cx| input.read(cx).focus.is_focused(w)));
+    }
+
+    #[gpui::test]
+    fn up_and_down_in_the_composer_step_through_sent_messages(cx: &mut TestAppContext) {
+        let (wb, cx) = open_live(cx);
+        let input = wb.read_with(cx, |t, _| t.input.clone());
+        let text = |cx: &mut VisualTestContext| input.read_with(cx, |i, _| i.content.to_string());
+        // Nothing sent yet: Up has nowhere to go.
+        cx.simulate_keystrokes("enter");
+        cx.simulate_input("draft");
+        cx.simulate_keystrokes("up");
+        assert_eq!(text(cx), "draft");
+        cx.simulate_keystrokes("backspace backspace backspace backspace backspace");
+        // Send "one", "two", and "two" again (kept once).
+        for p in ["one", "two", "two"] {
+            cx.simulate_input(p);
+            cx.simulate_keystrokes("enter enter");
+        }
+        assert_eq!(sent(&wb, cx).len(), 3);
+        let camera = wb.read_with(cx, |t, _| t.camera);
+        cx.simulate_input("half");
+        let mut seen = vec![];
+        for k in ["up", "up", "up", "down", "down", "down"] {
+            cx.simulate_keystrokes(k);
+            seen.push(text(cx));
+        }
+        assert_eq!(seen, ["two", "one", "one", "two", "half", "half"]);
+        assert_eq!(
+            wb.read_with(cx, |t, _| t.camera),
+            camera,
+            "the arrows did not pan the canvas"
+        );
+        // A recalled prompt can be sent again; a refused (empty) one is not remembered.
+        cx.simulate_keystrokes("backspace backspace backspace backspace up up enter");
+        assert_eq!(
+            sent(&wb, cx),
+            vec![Call::TurnSend {
+                node_id: 2,
+                prompt: "one".into()
+            }]
+        );
+        cx.simulate_keystrokes("enter enter");
+        assert!(sent(&wb, cx).is_empty(), "an empty prompt is refused");
+        cx.simulate_keystrokes("up");
+        assert_eq!(text(cx), "one");
     }
 
     #[gpui::test]

@@ -2,7 +2,8 @@
 //! (via `spikes/canvas/src/input.rs`).
 //! gpui ships no input widget; this is the minimum: an `EntityInputHandler` (IME-correct
 //! text entry) plus a custom element that shapes and paints one line and the cursor.
-//! Kept: insert, backspace, left/right, home/end. Dropped: selection by mouse, clipboard.
+//! Kept: insert, backspace, left/right, home/end. Up/down are reported to the owner (one line:
+//! they have no meaning inside it). Dropped: selection by mouse, clipboard.
 //! ponytail: char boundaries instead of graphemes (no unicode-segmentation dep); real impl
 //! should use graphemes.
 
@@ -17,12 +18,21 @@ use gpui::{
 
 use clerse_theme::tokens::{TEXT, TEXT_PLACEHOLDER, color};
 
-actions!(text_input, [Backspace, Left, Right, Home, End, Submit]);
+actions!(
+    text_input,
+    [Backspace, Left, Right, Home, End, Up, Down, Submit]
+);
 
 /// Enter was pressed in the input; carries the text (the input is already cleared).
 pub struct Submitted(pub String);
 
 impl gpui::EventEmitter<Submitted> for TextInput {}
+
+/// Up (-1) / Down (+1) was pressed in the input. The input does nothing with it: its owner may
+/// (the workbench steps through sent messages).
+pub struct HistoryStep(pub i32);
+
+impl gpui::EventEmitter<HistoryStep> for TextInput {}
 
 /// Key context of the input. App-level single-letter bindings must exclude it
 /// (`"Canvas && !TextInput"`), or they would eat typed letters before the IME path sees them.
@@ -92,6 +102,12 @@ impl TextInput {
     fn end(&mut self, _: &End, _: &mut Window, cx: &mut Context<Self>) {
         self.cursor = self.content.len();
         cx.notify();
+    }
+    fn up(&mut self, _: &Up, _: &mut Window, cx: &mut Context<Self>) {
+        cx.emit(HistoryStep(-1));
+    }
+    fn down(&mut self, _: &Down, _: &mut Window, cx: &mut Context<Self>) {
+        cx.emit(HistoryStep(1));
     }
 
     /// Enter: hand the text to whoever owns this input (the workbench sends it through
@@ -344,6 +360,8 @@ impl Render for TextInput {
             .on_action(cx.listener(Self::right))
             .on_action(cx.listener(Self::home))
             .on_action(cx.listener(Self::end))
+            .on_action(cx.listener(Self::up))
+            .on_action(cx.listener(Self::down))
             .on_action(cx.listener(Self::submit))
             .w_full()
             .cursor_text()

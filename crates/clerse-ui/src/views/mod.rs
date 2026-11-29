@@ -85,5 +85,9 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("right", input::Right, text),
         KeyBinding::new("home", input::Home, text),
         KeyBinding::new("end", input::End, text),
+        // The input is one line: up / down step through sent messages (never the canvas pan,
+        // which lives in "Canvas && !TextInput").
+        KeyBinding::new("up", input::Up, text),
+        KeyBinding::new("down", input::Down, text),
     ]);
 }
