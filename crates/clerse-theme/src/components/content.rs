@@ -3,8 +3,8 @@
 use super::*;
 use crate::icons::{Icon, icon};
 use gpui::{
-    AnyElement, App, FontWeight, IntoElement, ParentElement, RenderOnce, SharedString, Styled,
-    StyledText, TextRun, Window, div,
+    AnyElement, App, FontWeight, InteractiveElement, IntoElement, ParentElement, RenderOnce,
+    SharedString, Styled, StyledText, TextRun, Window, div,
 };
 
 /// Assistant message: one flowing paragraph with inline code, built on `StyledText` runs so words
@@ -366,8 +366,10 @@ pub fn tool_row(
             .bg(color(TEXT_HINT))
             .into_any_element(),
     };
+    // No width of its own: the negative margin widens it past the column, the fill (and the
+    // mark) then sit level with the text on both sides.
     div()
-        .w_full()
+        .group("tool-line")
         .px(u(size * 0.6))
         .mx(u(-size * 0.6))
         .py(u(size * 0.3))
@@ -378,7 +380,7 @@ pub fn tool_row(
         .children(wrench.then(|| icon(Icon::Wrench, u(size), color(TEXT_HINT))))
         .child(
             mono(size, TEXT_PROSE)
-                .font_weight(WEIGHT_MEDIUM)
+                .font_weight(WEIGHT_SEMIBOLD)
                 .flex_none()
                 .child(s(lead)),
         )
@@ -531,8 +533,11 @@ pub fn plan_card(size: f32, steps: Vec<(String, PlanMark)>, key: usize) -> Div {
 
 /// The small minimise dash at the right of a finished tool line.
 pub fn tool_dash(size: f32) -> Div {
+    // Faint until the pointer is over its line.
     div()
         .flex_none()
+        .opacity(0.35)
+        .group_hover("tool-line", |s| s.opacity(1.))
         .px(u(size * 0.3))
         .rounded(u(4.))
         .child(icon(Icon::Minus, u(size), color(TEXT_HINT)))
@@ -541,19 +546,17 @@ pub fn tool_dash(size: f32) -> Div {
 /// All the finished tool lines of a reply, folded: one small wrench chip and a "+" that brings
 /// them back (`count` lines hidden).
 pub fn tool_folded(size: f32, count: usize) -> Div {
-    div().flex().items_center().gap(u(size * 0.5)).child(
-        div()
-            .flex()
-            .items_center()
-            .gap(u(size * 0.4))
-            .px(u(size * 0.6))
-            .py(u(size * 0.3))
-            .rounded(u(6.))
-            .bg(color(WINDOW_RAISED))
-            .child(icon(Icon::Wrench, u(size), color(TEXT_HINT)))
-            .child(mono(size * 0.92, TEXT_HINT).child(SharedString::from(count.to_string())))
-            .child(icon(Icon::Plus, u(size), color(TEXT_HINT))),
-    )
+    div()
+        .flex()
+        .items_center()
+        .gap(u(size * 0.4))
+        .px(u(size * 0.6))
+        .py(u(size * 0.3))
+        .rounded(u(6.))
+        .bg(color(WINDOW_RAISED))
+        .child(icon(Icon::Wrench, u(size), color(TEXT_HINT)))
+        .child(mono(size * 0.92, TEXT_HINT).child(SharedString::from(count.to_string())))
+        .child(icon(Icon::Plus, u(size), color(TEXT_HINT)))
 }
 
 /// What an attachment button stands for.

@@ -330,7 +330,7 @@ fn reads_in_a_row_fold_into_one_line_and_keep_item_indices_right() {
         g.rows.iter().map(|r| r.index).collect::<Vec<_>>(),
         [0, 1, 2]
     );
-    assert!(!g.open && g.time.is_none());
+    assert!(!g.open);
     assert!(matches!(&it[5], Item::Tool(r) if r.verb == "$" && r.index == 3));
     assert!(matches!(&it[6], Item::Tool(r) if r.verb == "Read" && r.index == 4));
     // Every item still maps to its node, and the reply keeps its margin icons.
@@ -348,7 +348,12 @@ fn reads_in_a_row_fold_into_one_line_and_keep_item_indices_right() {
         panic!()
     };
     assert!(g.open);
-    assert_eq!(g.time, None, "not every row was clocked");
+    assert_eq!(
+        g.rows[0].time.as_deref(),
+        Some("1.2s"),
+        "a row keeps its own time"
+    );
+    assert_eq!(g.rows[1].time, None, "the group itself has none");
 }
 
 #[test]

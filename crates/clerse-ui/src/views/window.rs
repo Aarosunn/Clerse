@@ -21,9 +21,7 @@ use super::canvas::{ZoomScope, scale_of};
 use super::input::TextInput;
 use super::live::TurnTime;
 use crate::markdown::text_len;
-use crate::scene::{
-    Body, Composer, DiffKind, Dot, Item, Span, TabStatus, ToolState as S, Win, WinId, WinKind,
-};
+use crate::scene::{Body, Composer, DiffKind, Dot, Item, Span, TabStatus, Win, WinId, WinKind};
 use crate::select::{OptionRole, WinView, option_role};
 use crate::ui_state::{ComposerView, Hit, Menu, Row};
 
@@ -106,6 +104,7 @@ fn tool_mark(s: crate::scene::ToolState) -> ui::ToolMark {
     use crate::scene::ToolState as S;
     match s {
         S::Running => ui::ToolMark::Running,
+        S::Waiting => ui::ToolMark::Stopped,
         S::Done => ui::ToolMark::Done,
         S::Failed => ui::ToolMark::Failed,
         S::Stopped => ui::ToolMark::Stopped,
@@ -166,7 +165,7 @@ pub fn tool_view(
             size,
             wrench,
             [&r.verb, &r.target, &note(&r.stat, &r.time)],
-            dash(format!("tool-min-{key}-{}", r.index), r.state != S::Running),
+            dash(format!("tool-min-{key}-{}", r.index), !r.state.busy()),
             tool_mark(r.state),
             n,
         );
@@ -176,19 +175,23 @@ pub fn tool_view(
             (r.opens && can_open).then_some(ToolClick::Open(r.index)),
         )
     };
-    let hash = key
-        .bytes()
-        .fold(0usize, |a, b| a.wrapping_mul(31).wrapping_add(b as usize));
+    // A spinner's id: unique per line (`n` tells the lines of one item apart), whatever `key` is.
+    let spin = |n: usize| {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        (key, n).hash(&mut h);
+        h.finish() as usize
+    };
     match it {
-        Item::Tool(r) => one(r, true, hash.wrapping_add(r.index)),
+        Item::Tool(r) => one(r, true, spin(r.index)),
         Item::ToolGroup(g) => {
             let head = ui::tool_row(
                 size,
                 true,
-                [&g.lead, &g.rest, &note(&g.stat, &g.time)],
-                dash(format!("tools-min-{key}"), g.state != S::Running),
+                [&g.lead, &g.rest, &note(&g.stat, &None)],
+                dash(format!("tools-min-{key}"), !g.state.busy()),
                 tool_mark(g.state),
-                hash,
+                spin(usize::MAX),
             );
             let head = line(
                 head,
@@ -196,19 +199,17 @@ pub fn tool_view(
                 Some(ToolClick::Group(g.rows[0].index)),
             );
             let rows = g.open.then(|| {
-                div().w_full().pl(u(size * 1.7)).flex().flex_col().children(
-                    g.rows
-                        .iter()
-                        .map(|r| one(r, false, hash.wrapping_add(r.index + 1))),
-                )
+                div()
+                    .w_full()
+                    .pl(u(size * 1.7))
+                    .flex()
+                    .flex_col()
+                    .children(g.rows.iter().map(|r| one(r, false, spin(r.index))))
             });
             div().w_full().child(head).children(rows).into_any_element()
         }
         Item::Plan(steps) => {
             use crate::scene::PlanState as P;
-            let hash = key
-                .bytes()
-                .fold(0usize, |a, b| a.wrapping_mul(31).wrapping_add(b as usize));
             let rows = steps
                 .iter()
                 .map(|s| {
@@ -220,7 +221,7 @@ pub fn tool_view(
                     (s.text.clone(), mark)
                 })
                 .collect();
-            ui::plan_card(size, rows, hash).into_any_element()
+            ui::plan_card(size, rows, spin(0)).into_any_element()
         }
         Item::Stopped(t) => {
             ui::quiet_row(size, None, "stopped", t.as_deref().unwrap_or("")).into_any_element()
@@ -228,17 +229,20 @@ pub fn tool_view(
         Item::Failed(why) => ui::quiet_row(size, Some(Icon::X), "Failed", why).into_any_element(),
         Item::ToolsFolded(n) => {
             let chip = ui::tool_folded(size, *n);
+            // The chip alone takes the click (and the hover), not the whole row.
             let Some(on) = on else {
-                return chip.into_any_element();
+                return div().flex().child(chip).into_any_element();
             };
-            chip.id(SharedString::from(format!("tools-folded-{key}")))
+            let chip = chip
+                .id(SharedString::from(format!("tools-folded-{key}")))
                 .debug_selector({
                     let sel = format!("tools-folded-{key}");
                     move || sel.clone()
                 })
                 .cursor_pointer()
-                .on_click(move |_, w, cx| on(ToolClick::Restore, w, cx))
-                .into_any_element()
+                .hover(|s| s.bg(color(ATTACH_OPEN)))
+                .on_click(move |_, w, cx| on(ToolClick::Restore, w, cx));
+            div().flex().child(chip).into_any_element()
         }
         _ => div().into_any_element(),
     }

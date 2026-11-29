@@ -101,8 +101,10 @@ pub struct ReaderView {
     refocus_input: bool,
     /// Live: the daemon socket is down (rail).
     offline: bool,
-    /// Live: the item last scrolled to, and the thread shown (its head).
-    shown: Option<usize>,
+    /// Live: the message to show (its node, and whether it is a request card), set by the
+    /// workbench before `set_live`; `shown` is the one last scrolled to. `win`: the thread shown.
+    pub target: Option<(u64, bool)>,
+    shown: Option<(u64, bool)>,
     win: Option<u64>,
 }
 
@@ -166,6 +168,7 @@ impl ReaderView {
             refocus_input: false,
             offline: false,
             shown: None,
+            target: None,
             win: None,
         }
     }
@@ -193,10 +196,11 @@ impl ReaderView {
         self.scene = scene;
         self.cursor = cursor;
         self.offline = offline;
-        let target = card.or(cursor);
-        if target != self.shown {
-            self.shown = target;
-            if let Some(i) = target {
+        // Scroll when the message to show changes, not when its index does (folding tool
+        // lines shifts indices under a cursor that has not moved).
+        if self.target != self.shown {
+            self.shown = self.target;
+            if let Some(i) = card.or(cursor) {
                 self.thread_scroll.scroll_to_item(i);
             }
         }

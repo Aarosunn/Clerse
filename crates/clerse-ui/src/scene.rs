@@ -268,10 +268,19 @@ pub enum PlanState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolState {
     Running,
+    /// Running, but stopped on an approval card of its reply: no spinner.
+    Waiting,
     Done,
     Failed,
     /// No result, and its turn is over (stopped or failed): it will never finish.
     Stopped,
+}
+
+impl ToolState {
+    /// Not finished: it still runs or waits for the owner.
+    pub fn busy(self) -> bool {
+        matches!(self, ToolState::Running | ToolState::Waiting)
+    }
 }
 
 /// One tool use.
@@ -300,8 +309,6 @@ pub struct ToolGroup {
     pub rest: String,
     /// Lines changed by a group of edits: "+22 \u{2212}4".
     pub stat: Option<String>,
-    /// The rows' times added up, when every row has one.
-    pub time: Option<String>,
     pub state: ToolState,
     /// The uses themselves, shown under the line when it is opened.
     pub rows: Vec<ToolRow>,

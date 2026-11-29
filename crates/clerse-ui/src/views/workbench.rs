@@ -508,7 +508,13 @@ impl Workbench {
             .clone();
         let controls = self.controls.clone();
         let turn_times = l.turn_times(lr.win);
+        let node = |i: usize| l.node_of_item.get(&(lr.win, i)).copied();
+        let target = match (lr.card.and_then(node), lr.cursor.and_then(node)) {
+            (Some(n), _) => Some((n as u64, true)),
+            (None, c) => c.map(|n| (n as u64, false)),
+        };
         reader.update(cx, |r, cx| {
+            r.target = target;
             r.set_live(lr.scene, lr.win, lr.cursor, lr.card, offline);
             r.controls = controls;
             r.turn_times = turn_times;
@@ -590,10 +596,16 @@ impl Workbench {
         l.derive_ms = Some(t.elapsed().as_secs_f64() * 1e3);
         let mut scene = d.scene;
         scene.inbox = l.model.permissions.len() as u32;
+        // "Moved" is a different message, not a different item index: folding tool lines
+        // shifts the indices under a cursor that has not moved.
+        let at = |m: &HashMap<(WinId, usize), NodeId>, c: Option<(WinId, usize)>| {
+            c.map(|c| (c.0, m.get(&c).copied()))
+        };
+        let was = at(&l.node_of_item, self.cursor);
         l.node_of_item = d.node_of_item;
         l.win_of_node = d.win_of_node;
         l.request_of_item = d.request_of_item;
-        let moved = d.cursor != self.cursor;
+        let moved = at(&l.node_of_item, d.cursor) != was;
         self.cursor = d.cursor;
         self.cursor_shown = true;
         self.scene = scene;
@@ -2715,6 +2727,22 @@ mod tests {
         cx.run_until_parked();
         // (debug bounds of lines that left are not cleared: the chip being drawn is the proof.)
         assert!(cx.debug_bounds(chip).is_some());
+        wb.read_with(cx, |t, _| {
+            // The dash stopped at mouse down: the line's own click (open / close its window)
+            // did not also fire, and no tool line is left in the scene.
+            assert!(t.live_ref().unwrap().ui.open_attachments.contains(&(2, 2)));
+            let w = t.scene.windows.iter().find(|w| w.id == win).unwrap();
+            let Body::Thread { items, .. } = &w.body else {
+                panic!()
+            };
+            assert!(
+                !items
+                    .iter()
+                    .any(|i| matches!(i, Item::Tool(_) | Item::ToolGroup(_))),
+                "{items:?}"
+            );
+            assert!(items.iter().any(|i| matches!(i, Item::ToolsFolded(_))));
+        });
         let chip: &'static str =
             Box::leak(format!("tools-folded-{win}-{}", reply + 1).into_boxed_str());
         click_on(cx, chip);

@@ -167,6 +167,13 @@ fn canvas_plan() -> Scene {
             *items = vec![
                 user("Add per-tool timeouts"),
                 asst(vec![s("Here is the plan.")], vec![]),
+                match tool_group() {
+                    Item::ToolGroup(g) => {
+                        Item::ToolGroup(crate::scene::ToolGroup { open: true, ..g })
+                    }
+                    it => it,
+                },
+                Item::ToolsFolded(3),
                 Item::Plan(vec![
                     step("Read the permission settings", P::Done),
                     step("Add a per_tool map to PermissionSettings", P::Done),
@@ -219,7 +226,6 @@ fn edit_group(running: bool, open: bool) -> Item {
             String::new()
         },
         stat: Some("+34 \u{2212}6".into()),
-        time: None,
         state: last,
         rows: vec![
             row("Edit", "src/loop.rs", "+12 \u{2212}6", 0, ToolState::Done),
@@ -764,7 +770,6 @@ fn tool_group() -> Item {
         lead: "Read 2 files".into(),
         rest: "\u{b7} 1 search".into(),
         stat: None,
-        time: Some("0.6s".into()),
         state: crate::scene::ToolState::Done,
         rows: vec![
             row("Read", "src/permissions.rs", 0),
@@ -796,8 +801,9 @@ fn per_tool_items(ask: bool) -> Vec<Item> {
             )],
             vec![],
         ),
-        tool("Edit", "src/settings.rs", Some("+22 −4")),
+        // A reply looks around first, then edits (a node's tools come after its text).
         tool_group(),
+        tool("Edit", "src/settings.rs", Some("+22 −4")),
         streaming(vec![
             s("Adding a "),
             c("per_tool"),

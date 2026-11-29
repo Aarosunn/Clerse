@@ -475,7 +475,12 @@ fn thread_win(
                         streaming,
                     },
                 );
-                for it in tool_items(n, ctx.ui, latest_todo == Some(n.id)) {
+                let mine: Vec<&PermissionRequest> = model
+                    .permissions
+                    .iter()
+                    .filter(|r| Some(r.project_id) == model.project && r.node_id == n.id)
+                    .collect();
+                for it in tool_items(n, ctx.ui, latest_todo == Some(n.id), &mine) {
                     push(&mut items, it);
                 }
             }
@@ -721,7 +726,7 @@ fn card(model: &Model, req: &PermissionRequest, front: bool, now_ms: i64) -> Per
 /// A reply's tool uses as thread items, in order: reads and searches that follow each other
 /// fold into one summary line, and so do file edits (a lone one stays a plain line); every
 /// other tool is its own line.
-fn tool_items(n: &Node, ui: &UiState, has_plan: bool) -> Vec<Item> {
+fn tool_items(n: &Node, ui: &UiState, has_plan: bool, pending: &[&PermissionRequest]) -> Vec<Item> {
     // 1: reads and searches, 2: file edits.
     let class = |name: &str| match name {
         "Read" | "Grep" | "Glob" => 1,
@@ -753,11 +758,11 @@ fn tool_items(n: &Node, ui: &UiState, has_plan: bool) -> Vec<Item> {
             }
             if steps.is_empty() {
                 flush(&mut run, &mut items);
-                items.push(Item::Tool(tool_row(n, i, t, &ui.tool_ms)));
+                items.push(Item::Tool(tool_row(n, i, t, &ui.tool_ms, pending)));
             }
             continue;
         }
-        let row = tool_row(n, i, t, &ui.tool_ms);
+        let row = tool_row(n, i, t, &ui.tool_ms, pending);
         let c = class(&t.name);
         if c == 0 || run.first().is_some_and(|(_, f)| class(&f.name) != c) {
             flush(&mut run, &mut items);
@@ -774,8 +779,8 @@ fn tool_items(n: &Node, ui: &UiState, has_plan: bool) -> Vec<Item> {
     }
     // Folded: only what still runs stays; the rest is one chip at the end of the reply.
     let finished = |it: &Item| match it {
-        Item::Tool(r) => r.state != ToolState::Running,
-        Item::ToolGroup(g) => g.state != ToolState::Running,
+        Item::Tool(r) => !r.state.busy(),
+        Item::ToolGroup(g) => !g.state.busy(),
         _ => false,
     };
     let count = items
@@ -792,9 +797,27 @@ fn tool_items(n: &Node, ui: &UiState, has_plan: bool) -> Vec<Item> {
     items
 }
 
-fn tool_row(n: &Node, index: usize, t: &ToolCall, tool_ms: &HashMap<String, u64>) -> ToolRow {
+fn tool_row(
+    n: &Node,
+    index: usize,
+    t: &ToolCall,
+    tool_ms: &HashMap<String, u64>,
+    pending: &[&PermissionRequest],
+) -> ToolRow {
+    // An approval card for this very use (same tool, same input) is what it waits on.
+    let waits = pending
+        .iter()
+        .any(|r| r.tool_name == t.name && r.input == t.input);
     let (verb, target) = match t.name.as_str() {
-        "Bash" => ("$".to_string(), str_of(&t.input, "command")),
+        // One line only: a heredoc would make the row several lines tall.
+        "Bash" => (
+            "$".to_string(),
+            str_of(&t.input, "command")
+                .lines()
+                .next()
+                .unwrap_or("")
+                .to_string(),
+        ),
         "MultiEdit" => ("Edit".to_string(), str_of(&t.input, "file_path")),
         "Grep" | "Glob" => ("Search".to_string(), str_of(&t.input, "pattern")),
         name => (name.to_string(), target(&t.input)),
@@ -812,6 +835,7 @@ fn tool_row(n: &Node, index: usize, t: &ToolCall, tool_ms: &HashMap<String, u64>
         state: match (&t.result, t.is_error) {
             (_, true) => ToolState::Failed,
             (Some(_), _) => ToolState::Done,
+            (None, _) if n.status == NodeStatus::Streaming && waits => ToolState::Waiting,
             (None, _) if n.status == NodeStatus::Streaming => ToolState::Running,
             (None, _) => ToolState::Stopped,
         },
@@ -828,7 +852,7 @@ fn tool_time(ms: u64) -> String {
 fn tool_group(rows: Vec<ToolRow>, tools: &[&ToolCall]) -> ToolGroup {
     let plural =
         |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
-    let running = rows.iter().find(|r| r.state == ToolState::Running);
+    let running = rows.iter().find(|r| r.state.busy());
     let editing = rows[0].verb != "Read" && rows[0].verb != "Search";
     let (lead, rest, stat) = if editing {
         // Repeat edits of one file are one file.
@@ -865,8 +889,8 @@ fn tool_group(rows: Vec<ToolRow>, tools: &[&ToolCall]) -> ToolGroup {
         (lead, rest, None)
     };
     let has = |s: ToolState| rows.iter().any(|r| r.state == s);
-    let state = if running.is_some() {
-        ToolState::Running
+    let state = if let Some(r) = running {
+        r.state
     } else if has(ToolState::Failed) {
         ToolState::Failed
     } else if has(ToolState::Stopped) {
@@ -874,16 +898,10 @@ fn tool_group(rows: Vec<ToolRow>, tools: &[&ToolCall]) -> ToolGroup {
     } else {
         ToolState::Done
     };
-    // ponytail: the times are kept as text, so the sum parses them back; fine for "1.2s".
-    let secs: Option<f64> = rows
-        .iter()
-        .map(|r| r.time.as_deref()?.trim_end_matches('s').parse::<f64>().ok())
-        .sum();
     ToolGroup {
         lead,
         rest,
         stat,
-        time: secs.map(|s| format!("{s:.1}s")),
         state,
         rows,
         open: false,

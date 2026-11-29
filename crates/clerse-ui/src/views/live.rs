@@ -59,8 +59,8 @@ pub struct Live {
     /// Turns that ended while this UI was running, by reply node. In memory only: the protocol
     /// has no finished-at, so older turns (and every turn after a restart) show no time.
     pub turns: std::collections::HashMap<NodeId, Turn>,
-    /// When each running tool use was seen to start (unix ms), by tool-use id.
-    pub tool_started: std::collections::HashMap<String, i64>,
+    /// When each running tool use was seen to start (unix ms), by tool-use id, with its reply node.
+    pub tool_started: std::collections::HashMap<String, (NodeId, i64)>,
     /// Tests: calls sent while there is no connection land here instead of failing.
     #[cfg(test)]
     pub outbox: Vec<Call>,
@@ -188,11 +188,16 @@ impl Live {
         };
         // A tool's time: ToolUse to ToolResult as this UI saw them (the protocol has none).
         match &ev {
-            Event::ToolUse { id, .. } => {
-                self.tool_started.insert(id.clone(), now_ms);
+            Event::ToolUse { id, node_id, .. } => {
+                self.tool_started.insert(id.clone(), (*node_id, now_ms));
+            }
+            // The daemon sends the tool use before it asks: the owner's wait is not run time,
+            // so a tool of that reply that waited for approval gets no time.
+            Event::ControlRequest(req) => {
+                self.tool_started.retain(|_, (n, _)| *n != req.node_id);
             }
             Event::ToolResult { tool_use_id, .. } => {
-                if let Some(t) = self.tool_started.remove(tool_use_id) {
+                if let Some((_, t)) = self.tool_started.remove(tool_use_id) {
                     self.ui
                         .tool_ms
                         .insert(tool_use_id.clone(), (now_ms - t).max(0) as u64);
@@ -212,6 +217,8 @@ impl Live {
                 !after.iter().any(|(a, _)| *a == id) && self.model.nodes.iter().any(|n| n.id == id);
             if ended {
                 let ms = (now_ms - started).max(0);
+                // A tool that never got its result will not get one now.
+                self.tool_started.retain(|_, (n, _)| *n != id);
                 self.ui.turn_ms.insert(id, ms as u64);
                 self.turns.insert(
                     id,
@@ -482,6 +489,43 @@ mod tests {
         l.apply_event(result("t1"), 11_250);
         assert_eq!(l.ui.tool_ms.get("t1"), Some(&1250));
         assert_eq!(l.ui.tool_ms.get("old"), None);
+    }
+
+    #[test]
+    fn a_tool_that_waited_for_approval_gets_no_time() {
+        use clerse_protocol::PermissionRequest;
+        let mut l = live_with_streaming_reply(0);
+        let tool = |id: &str| Event::ToolUse {
+            node_id: 2,
+            id: id.into(),
+            name: "Bash".into(),
+            input: json!({}),
+        };
+        let result = |id: &str| Event::ToolResult {
+            node_id: 2,
+            tool_use_id: id.into(),
+            content: "ok".into(),
+            is_error: false,
+        };
+        l.apply_event(tool("t1"), 1_000);
+        l.apply_event(
+            Event::ControlRequest(PermissionRequest {
+                request_id: "r".into(),
+                project_id: 1,
+                node_id: 2,
+                tool_name: "Bash".into(),
+                input: json!({}),
+                description: None,
+                decision_reason: None,
+                deadline_ms: 100_000,
+            }),
+            1_100,
+        );
+        l.apply_event(result("t1"), 30_000);
+        assert_eq!(l.ui.tool_ms.get("t1"), None, "the wait is not run time");
+        l.apply_event(tool("t2"), 31_000);
+        l.apply_event(result("t2"), 32_000);
+        assert_eq!(l.ui.tool_ms.get("t2"), Some(&1000));
     }
 
     /// A connected model with one project holding a prompt (1) and its reply (2), which
