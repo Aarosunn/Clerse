@@ -701,15 +701,15 @@ fn parked_threads_fold_and_drop_their_lines() {
 }
 
 #[test]
-fn error_node_shows_failed_line() {
+fn error_node_shows_a_stopped_tag_or_a_failed_row_not_a_bubble() {
     let mut nodes = chain();
     nodes[3].status = NodeStatus::Error;
     nodes[3].content.error = Some("cancelled".into());
+    let d = run(&model(nodes.clone()), &UiState::default());
+    assert_eq!(items(&d, 1).last(), Some(&Item::Stopped(None)));
+    nodes[3].content.error = Some("boom".into());
     let d = run(&model(nodes), &UiState::default());
-    assert!(
-        matches!(items(&d, 1).last(), Some(Item::Assistant { blocks, .. })
-        if blocks == &[Block::Paragraph(vec![Span::plain("failed: cancelled")])])
-    );
+    assert_eq!(items(&d, 1).last(), Some(&Item::Failed("boom".into())));
 }
 
 #[test]
@@ -855,4 +855,40 @@ fn a_stopped_turn_keeps_its_reply_and_a_failed_one_is_a_quiet_row() {
     assert_eq!(it[2], Item::Stopped(Some("12s".into())));
     assert_eq!(it[5], Item::Failed("boom".into()));
     assert_eq!(it.len(), 6, "no \"failed: cancelled\" bubble");
+}
+
+#[test]
+fn consecutive_file_edits_fold_into_one_line_with_summed_counts() {
+    let edit = |f: &str, old: &str, new: &str| {
+        tool(
+            "Edit",
+            json!({"file_path": f, "old_string": old, "new_string": new}),
+            Some("ok"),
+            false,
+        )
+    };
+    let mut nodes = chain();
+    nodes[3].content.tools = vec![
+        edit("a.rs", "x", "x\ny"),
+        edit("a.rs", "p\nq", "r"),
+        tool(
+            "Write",
+            json!({"file_path": "b.rs", "content": "1\n2\n3"}),
+            Some("ok"),
+            false,
+        ),
+        tool("Read", json!({"file_path": "c.rs"}), Some("ok"), false),
+    ];
+    let d = run(&model(nodes), &UiState::default());
+    let it = items(&d, 1);
+    let Item::ToolGroup(g) = &it[4] else {
+        panic!("{it:?}")
+    };
+    assert_eq!(g.lead, "Edited 2 files", "two edits of a.rs are one file");
+    assert_eq!(g.stat.as_deref(), Some("+6 \u{2212}3"));
+    assert_eq!(g.rows.len(), 3);
+    assert!(
+        matches!(&it[5], Item::Tool(r) if r.verb == "Read"),
+        "a read does not join the edits"
+    );
 }

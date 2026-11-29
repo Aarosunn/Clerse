@@ -185,7 +185,7 @@ pub fn tool_view(
             let head = ui::tool_row(
                 size,
                 true,
-                [&g.lead, &g.rest, g.time.as_deref().unwrap_or("")],
+                [&g.lead, &g.rest, &note(&g.stat, &g.time)],
                 dash(format!("tools-min-{key}"), g.state != S::Running),
                 tool_mark(g.state),
                 hash,

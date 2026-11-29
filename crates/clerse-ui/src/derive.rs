@@ -654,29 +654,37 @@ fn card(model: &Model, req: &PermissionRequest, front: bool, now_ms: i64) -> Per
 }
 
 /// A reply's tool uses as thread items, in order: reads and searches that follow each other
-/// fold into one summary line (a lone one stays a plain line); every other tool is its own line.
+/// fold into one summary line, and so do file edits (a lone one stays a plain line); every
+/// other tool is its own line.
 fn tool_items(n: &Node, ui: &UiState) -> Vec<Item> {
-    let reads = |name: &str| matches!(name, "Read" | "Grep" | "Glob");
-    let rows: Vec<ToolRow> = (n.content.tools.iter().enumerate())
-        .map(|(i, t)| tool_row(n, i, t, &ui.tool_ms))
-        .collect();
+    // 1: reads and searches, 2: file edits.
+    let class = |name: &str| match name {
+        "Read" | "Grep" | "Glob" => 1,
+        "Edit" | "Write" | "MultiEdit" => 2,
+        _ => 0,
+    };
     let mut items = vec![];
-    let mut run: Vec<ToolRow> = vec![];
-    let flush = |run: &mut Vec<ToolRow>, items: &mut Vec<Item>| match run.len() {
+    let mut run: Vec<(ToolRow, &ToolCall)> = vec![];
+    let flush = |run: &mut Vec<(ToolRow, &ToolCall)>, items: &mut Vec<Item>| match run.len() {
         0 => {}
-        1 => items.push(Item::Tool(run.remove(0))),
+        1 => items.push(Item::Tool(run.remove(0).0)),
         _ => {
-            let mut g = tool_group(std::mem::take(run));
+            let (rows, tools): (Vec<_>, Vec<_>) = std::mem::take(run).into_iter().unzip();
+            let mut g = tool_group(rows, &tools);
             g.open = ui.tools_open.contains(&(n.id, g.rows[0].index));
             items.push(Item::ToolGroup(g));
         }
     };
-    for (row, t) in rows.into_iter().zip(&n.content.tools) {
-        if reads(&t.name) {
-            run.push(row);
-        } else {
+    for (i, t) in n.content.tools.iter().enumerate() {
+        let row = tool_row(n, i, t, &ui.tool_ms);
+        let c = class(&t.name);
+        if c == 0 || run.first().is_some_and(|(_, f)| class(&f.name) != c) {
             flush(&mut run, &mut items);
+        }
+        if c == 0 {
             items.push(Item::Tool(row));
+        } else {
+            run.push((row, t));
         }
     }
     flush(&mut run, &mut items);
@@ -731,24 +739,44 @@ fn tool_time(ms: u64) -> String {
     format!("{:.1}s", ms as f64 / 1000.)
 }
 
-fn tool_group(rows: Vec<ToolRow>) -> ToolGroup {
+fn tool_group(rows: Vec<ToolRow>, tools: &[&ToolCall]) -> ToolGroup {
     let plural =
         |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
-    let files = rows.iter().filter(|r| r.verb == "Read").count();
-    let searches = rows.len() - files;
     let running = rows.iter().find(|r| r.state == ToolState::Running);
-    let (lead, rest) = match running {
-        Some(r) if r.verb == "Read" => ("Reading".to_string(), file_name(&r.target)),
-        Some(r) => ("Searching".to_string(), r.target.clone()),
-        None if files == 0 => (plural(searches, "search", "searches"), String::new()),
-        None if searches == 0 => (
-            format!("Read {}", plural(files, "file", "files")),
-            String::new(),
-        ),
-        None => (
-            format!("Read {}", plural(files, "file", "files")),
-            format!("\u{b7} {}", plural(searches, "search", "searches")),
-        ),
+    let editing = rows[0].verb != "Read" && rows[0].verb != "Search";
+    let (lead, rest, stat) = if editing {
+        // Repeat edits of one file are one file.
+        let files: BTreeSet<&str> = rows.iter().map(|r| r.target.as_str()).collect();
+        let (add, del) = tools.iter().fold((0, 0), |(a, d), t| {
+            let (x, y) = line_counts(t);
+            (a + x, d + y)
+        });
+        let stat = Some(format!("+{add} \u{2212}{del}"));
+        match running {
+            Some(r) => ("Editing".to_string(), file_name(&r.target), stat),
+            None => (
+                format!("Edited {}", plural(files.len(), "file", "files")),
+                String::new(),
+                stat,
+            ),
+        }
+    } else {
+        let files = rows.iter().filter(|r| r.verb == "Read").count();
+        let searches = rows.len() - files;
+        let (lead, rest) = match running {
+            Some(r) if r.verb == "Read" => ("Reading".to_string(), file_name(&r.target)),
+            Some(r) => ("Searching".to_string(), r.target.clone()),
+            None if files == 0 => (plural(searches, "search", "searches"), String::new()),
+            None if searches == 0 => (
+                format!("Read {}", plural(files, "file", "files")),
+                String::new(),
+            ),
+            None => (
+                format!("Read {}", plural(files, "file", "files")),
+                format!("\u{b7} {}", plural(searches, "search", "searches")),
+            ),
+        };
+        (lead, rest, None)
     };
     let has = |s: ToolState| rows.iter().any(|r| r.state == s);
     let state = if running.is_some() {
@@ -768,6 +796,7 @@ fn tool_group(rows: Vec<ToolRow>) -> ToolGroup {
     ToolGroup {
         lead,
         rest,
+        stat,
         time: secs.map(|s| format!("{s:.1}s")),
         state,
         rows,
@@ -882,12 +911,17 @@ pub(crate) fn target(input: &Value) -> String {
         .unwrap_or_default()
 }
 
-/// Lines an edit adds and removes ("+3 −2"). Failure is the row's state, not a stat.
+/// Lines an edit adds and removes.
+fn line_counts(t: &ToolCall) -> (usize, usize) {
+    let (old, new) = edit_strings(t);
+    (new.lines().count(), old.lines().count())
+}
+
+/// "+3 \u{2212}2" for an edit tool. Failure is the row's state, not a stat.
 fn stat(t: &ToolCall) -> Option<String> {
     match t.name.as_str() {
         "Edit" | "Write" | "MultiEdit" => {
-            let (old, new) = edit_strings(t);
-            let (a, r) = (new.lines().count(), old.lines().count());
+            let (a, r) = line_counts(t);
             Some(if r == 0 {
                 format!("+{a}")
             } else {

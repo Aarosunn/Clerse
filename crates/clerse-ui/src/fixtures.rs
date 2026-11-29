@@ -108,10 +108,49 @@ fn canvas_turns() -> Scene {
                 Item::Stopped(Some("12s".into())),
                 user("Try again"),
                 Item::Failed("claude exited with status 1".into()),
+                user("Now the settings"),
+                asst(vec![s("Editing the settings and the loop")], vec![]),
+                edit_group(false, false),
+                edit_group(true, true),
             ];
         }
     }
     scene
+}
+
+/// A fold of file edits: closed "Edited 2 files +34 −6", or one still running.
+fn edit_group(running: bool, open: bool) -> Item {
+    use crate::scene::{ToolRow, ToolState};
+    let row = |verb: &str, target: &str, stat: &str, index, state| ToolRow {
+        verb: verb.into(),
+        target: target.into(),
+        stat: Some(stat.into()),
+        time: None,
+        state,
+        index,
+        opens: false,
+    };
+    let last = if running {
+        ToolState::Running
+    } else {
+        ToolState::Done
+    };
+    Item::ToolGroup(crate::scene::ToolGroup {
+        lead: if running { "Editing" } else { "Edited 2 files" }.into(),
+        rest: if running {
+            "settings.rs".into()
+        } else {
+            String::new()
+        },
+        stat: Some("+34 \u{2212}6".into()),
+        time: None,
+        state: last,
+        rows: vec![
+            row("Edit", "src/loop.rs", "+12 \u{2212}6", 0, ToolState::Done),
+            row("Write", "src/settings.rs", "+22", 1, last),
+        ],
+        open,
+    })
 }
 
 /// Each thread's branch name, from what its composer shows in the mockups: the full composer's
@@ -646,6 +685,7 @@ fn tool_group() -> Item {
     Item::ToolGroup(crate::scene::ToolGroup {
         lead: "Read 2 files".into(),
         rest: "\u{b7} 1 search".into(),
+        stat: None,
         time: Some("0.6s".into()),
         state: crate::scene::ToolState::Done,
         rows: vec![

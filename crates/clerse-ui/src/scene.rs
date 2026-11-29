@@ -279,6 +279,8 @@ pub struct ToolRow {
 pub struct ToolGroup {
     pub lead: String,
     pub rest: String,
+    /// Lines changed by a group of edits: "+22 \u{2212}4".
+    pub stat: Option<String>,
     /// The rows' times added up, when every row has one.
     pub time: Option<String>,
     pub state: ToolState,

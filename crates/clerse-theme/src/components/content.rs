@@ -386,7 +386,21 @@ pub fn tool_row(
                 .truncate()
                 .child(s(rest)),
         )
-        .child(mono(size * 0.92, TEXT_HINT).flex_none().child(s(note)))
+        .child(
+            // "+22 \u{2212}4" counts are green and red; a time stays hint grey.
+            div()
+                .flex()
+                .flex_none()
+                .gap(u(size * 0.6))
+                .children(note.split_whitespace().map(|w| {
+                    let c = match w.chars().next() {
+                        Some('+') => SUCCESS,
+                        Some('\u{2212}') => DANGER,
+                        _ => TEXT_HINT,
+                    };
+                    mono(size * 0.92, c).child(s(w))
+                })),
+        )
         .children(dash)
         .child(
             div()
