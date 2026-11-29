@@ -41,6 +41,9 @@ use crate::ui_state::{Controls, Menu, UiAction, popover_key};
 /// Screen px a tab chip must travel before its release counts as a drag (else it is a click).
 const TAB_DRAG_SLOP: f32 = 6.;
 
+/// Canvas px between tiles, and between the tiles and the visible edge, in Tidy's tiling.
+const TILE_GAP: f32 = 16.;
+
 /// Camera glides run unless motion is off (`CLERSE_NO_MOTION=1`); unit tests check where the
 /// camera goes, not how (the easing has its own test in `camera`).
 fn glide_ms(ms: u64) -> f64 {
@@ -1619,24 +1622,34 @@ impl Workbench {
     fn clear_positions(&mut self) {
         self.win_drag = None;
         if let Some(l) = self.live_mut()
-            && !l.ui.win_pos.is_empty()
+            && !(l.ui.win_pos.is_empty() && l.ui.win_size.is_empty())
         {
             l.ui.win_pos.clear();
+            l.ui.win_size.clear();
             l.dirty = true;
         }
     }
 
-    /// Tidy: re-run the auto layout (live: re-derive) and fit the composition again, eased.
+    /// Tidy: re-run the auto layout (live: re-derive). When the selected chat has open, unminimised
+    /// Viewers, tile it and them (dwindle) into the visible canvas and leave the camera alone;
+    /// else fit the composition again, eased. Other windows keep their derived places.
     fn tidy(&mut self, window: &Window, cx: &mut Context<Self>) {
         if !self.on_canvas() {
             return;
         }
         self.clear_positions();
+        let (w, h) = size_f(window.viewport_size());
+        let c = chrome::canvas_rect(w, h);
+        let tiled = self.tile_viewers(c);
         if let Some(l) = self.live_mut() {
             l.dirty = true;
         }
-        let (w, h) = size_f(window.viewport_size());
-        let (pan, zoom) = fit::initial_camera(chrome::canvas_rect(w, h));
+        if tiled {
+            self.camera_auto = false;
+            cx.notify();
+            return;
+        }
+        let (pan, zoom) = fit::initial_camera(c);
         let ratio = zoom / self.camera.zoom;
         self.glide_to(pan, zoom, motion::SLOW_MS);
         if self.glide.is_none() {
@@ -1644,6 +1657,49 @@ impl Workbench {
         }
         self.camera_auto = true;
         cx.notify();
+    }
+
+    /// Tile the selected chat and the Viewers linked to it into the canvas `c` (screen px) as the
+    /// camera will show it. Returns false (nothing set) when there is no such Viewer.
+    fn tile_viewers(&mut self, c: Rect) -> bool {
+        let Some(chat) = self.scene.selected else {
+            return false;
+        };
+        let mut ids = vec![chat];
+        for w in &self.scene.windows {
+            let linked = self
+                .scene
+                .links
+                .iter()
+                .any(|l| l.from_win == chat && l.to_win == w.id);
+            if w.kind != WinKind::Thread && !w.folded && linked {
+                ids.push(w.id);
+            }
+        }
+        let cam = self.target_camera();
+        // The clear part of the canvas, as `camera::reveal` sees it: under the crumb, over the
+        // bottom bar (and the minimap), so the camera does not nudge the tiles afterwards.
+        let (top, bottom) = (
+            fit::CRUMB_DEPTH + TILE_GAP,
+            fit::BAR_DEPTH.max(if self.scene.minimap { fit::MAP_H } else { 0. }) + TILE_GAP,
+        );
+        let area = Rect {
+            x: (c.x - cam.pan.x) / cam.zoom + TILE_GAP,
+            y: (c.y + top - cam.pan.y) / cam.zoom,
+            w: c.w / cam.zoom - 2. * TILE_GAP,
+            h: (c.h - top - bottom) / cam.zoom,
+        };
+        let Some(l) = self.live_mut().filter(|_| ids.len() > 1) else {
+            return false;
+        };
+        for (id, r) in ids
+            .iter()
+            .zip(crate::layout::dwindle(area, ids.len(), TILE_GAP))
+        {
+            l.ui.win_pos.insert(*id, (r.x, r.y));
+            l.ui.win_size.insert(*id, (r.w, r.h));
+        }
+        true
     }
 
     /// A click or drag on the minimap: centre the canvas on that point (at once: the user's own).
@@ -3201,6 +3257,39 @@ mod tests {
         let v = viewers(cx);
         assert_eq!(v.len(), 1, "{v:?}");
         assert_eq!((v[0].0, v[0].1), (a, 2));
+    }
+
+    #[gpui::test]
+    fn tidy_tiles_the_chat_and_its_linked_viewers_and_leaves_pinned_ones(cx: &mut TestAppContext) {
+        let (wb, cx) = open_with_tabs(cx);
+        wb.update(cx, |t, _| {
+            let l = t.live_mut().unwrap();
+            l.ui.pinned_files.push(crate::derive::PinnedFile {
+                path: "/w/p.txt".into(),
+                lines: vec!["one".into()],
+            });
+            l.dirty = true;
+        });
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+        let (a, pin) = (
+            crate::derive::attachment_win(2, 0),
+            crate::derive::pinned_win(0),
+        );
+        let chat = wb.read_with(cx, |t, _| t.scene.selected.unwrap());
+        let (chat0, pin0) = (rect_of(&wb, cx, chat), rect_of(&wb, cx, pin));
+        click_on(cx, "bar-Tidy");
+        let (c, v) = (rect_of(&wb, cx, chat), rect_of(&wb, cx, a));
+        assert_eq!(rect_of(&wb, cx, pin), pin0, "the pinned file is untouched");
+        assert_ne!(c, chat0, "the chat was tiled");
+        assert!(c.x + c.w < v.x, "Viewer split to the right of the chat");
+        assert_eq!((c.y, c.h, c.w), (v.y, v.h, v.w));
+        // Tidy again from a dragged state clears it back to the same tiling.
+        wb.update(cx, |t, _| {
+            t.live_mut().unwrap().ui.win_pos.insert(a, (0., 0.));
+        });
+        click_on(cx, "bar-Tidy");
+        assert_eq!(rect_of(&wb, cx, a), v);
     }
 
     #[gpui::test]

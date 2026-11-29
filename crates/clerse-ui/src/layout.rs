@@ -138,6 +138,36 @@ fn section(id: SectionId, label: &str, count: Option<u32>, rect: Rect) -> Sectio
     }
 }
 
+/// Dwindle tiling of `area` into `n` rects, `gap` apart: the first takes the left half, the rest
+/// split the right half top/bottom, then that remainder left/right, and so on; the last takes
+/// whatever remains.
+pub fn dwindle(area: Rect, n: usize, gap: f32) -> Vec<Rect> {
+    let mut rest = area;
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        if i + 1 == n {
+            out.push(rest);
+        } else if i % 2 == 0 {
+            let w = (rest.w - gap) / 2.;
+            out.push(Rect { w, ..rest });
+            rest = Rect {
+                x: rest.x + w + gap,
+                w,
+                ..rest
+            };
+        } else {
+            let h = (rest.h - gap) / 2.;
+            out.push(Rect { h, ..rest });
+            rest = Rect {
+                y: rest.y + h + gap,
+                h,
+                ..rest
+            };
+        }
+    }
+    out
+}
+
 /// `branch_heights[i]`: height of branch window `i` (missing ones get the default 220).
 pub fn workbench(c: Counts, branch_heights: &[f32]) -> Layout {
     let mut out = Layout::default();
@@ -199,6 +229,42 @@ mod tests {
 
     fn overlaps(a: &Rect, b: &Rect) -> bool {
         a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+    }
+
+    #[test]
+    fn dwindle_splits_right_then_down_then_right() {
+        let a = Rect {
+            x: 0.,
+            y: 0.,
+            w: 100.,
+            h: 80.,
+        };
+        let r = |x, y, w, h| Rect { x, y, w, h };
+        assert_eq!(dwindle(a, 1, 10.), vec![a]);
+        assert_eq!(
+            dwindle(a, 2, 10.),
+            vec![r(0., 0., 45., 80.), r(55., 0., 45., 80.)]
+        );
+        assert_eq!(
+            dwindle(a, 4, 10.),
+            vec![
+                r(0., 0., 45., 80.),
+                r(55., 0., 45., 35.),
+                r(55., 45., 17.5, 35.),
+                r(72.5 + 10., 45., 17.5, 35.),
+            ]
+        );
+        // Three or more: no two overlap, all stay inside the area.
+        for n in 1..8 {
+            let t = dwindle(a, n, 4.);
+            assert_eq!(t.len(), n);
+            for (i, x) in t.iter().enumerate() {
+                assert!(x.x >= 0. && x.y >= 0. && x.x + x.w <= 100.01 && x.y + x.h <= 80.01);
+                for y in &t[i + 1..] {
+                    assert!(!overlaps(x, y), "{x:?} {y:?}");
+                }
+            }
+        }
     }
 
     #[test]

@@ -46,8 +46,10 @@ pub struct UiState {
     /// lives in a newer reply, so it shows again; per-chat memory if that annoys.
     pub plan_hidden: BTreeSet<NodeId>,
     /// Viewer windows (attachments, pinned files) the user dragged: top-left in canvas px, by
-    /// window id. In memory only; Tidy and zoom reset clear it. Chats stay derived.
+    /// window id. In memory only; Tidy and zoom reset clear it. Chats stay derived unless Tidy tiled them.
     pub win_pos: HashMap<WinId, (f32, f32)>,
+    /// Sizes Tidy gave tiled windows (the chat too), by window id, beside `win_pos`.
+    pub win_size: HashMap<WinId, (f32, f32)>,
     /// Viewer windows minimised to tab + base (the fold of a parked chat).
     pub win_min: BTreeSet<WinId>,
     /// The tab a Viewer shows, by group key (`tab_group`): the attachment's id (the first if unset).
@@ -378,15 +380,16 @@ pub fn derive(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         });
     }
 
-    // User overrides of Viewer windows (the links below route from the final rects).
+    // User overrides of windows (the links below route from the final rects). Chats only ever get
+    // one from Tidy's tiling; minimise is for Viewers.
     for w in &mut d.scene.windows {
-        if w.kind == WinKind::Thread {
-            continue;
-        }
         if let Some(&(x, y)) = ui.win_pos.get(&w.id) {
             (w.rect.x, w.rect.y) = (x, y);
         }
-        if ui.win_min.contains(&w.id) {
+        if let Some(&(cw, ch)) = ui.win_size.get(&w.id) {
+            (w.rect.w, w.rect.h) = (cw, ch);
+        }
+        if w.kind != WinKind::Thread && ui.win_min.contains(&w.id) {
             w.folded = true;
             w.body = Body::Empty;
             w.rect.h = FOLD_TAB + FOLD_BASE;
