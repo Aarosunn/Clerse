@@ -2934,6 +2934,41 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_viewers_minus_folds_it_to_tab_and_base_and_its_tab_restores_it(cx: &mut TestAppContext) {
+        let (wb, cx) = open_with_viewer(cx);
+        let id = crate::derive::pinned_win(0);
+        let before = rect_of(&wb, cx, id);
+        let zoom = wb.read_with(cx, |t, _| t.camera.zoom);
+        let b = cx
+            .debug_bounds(Box::leak(format!("win-{id}").into_boxed_str()))
+            .unwrap();
+        // The `-` sits 28.5 px in from the right edge, mid-tab (design px).
+        click(
+            cx,
+            b.origin + point(b.size.width - px(28.5 * zoom), px(15.5 * zoom)),
+        );
+        let folded = rect_of(&wb, cx, id);
+        let is_folded = |cx: &mut VisualTestContext| {
+            wb.read_with(cx, |t, _| {
+                t.scene.windows.iter().find(|w| w.id == id).unwrap().folded
+            })
+        };
+        assert!(is_folded(cx));
+        assert_eq!(
+            (folded.x, folded.y, folded.w),
+            (before.x, before.y, before.w)
+        );
+        assert_eq!(
+            folded.h,
+            clerse_theme::tokens::FOLD_TAB + clerse_theme::tokens::FOLD_BASE
+        );
+        // Folded: a click on its tab restores the derived rect.
+        click(cx, b.origin + point(px(20. * zoom), px(8. * zoom)));
+        assert!(!is_folded(cx));
+        assert_eq!(rect_of(&wb, cx, id), before);
+    }
+
+    #[gpui::test]
     fn enter_focuses_the_composer_and_its_text_reaches_submit(cx: &mut TestAppContext) {
         let (wb, cx) = open_live(cx);
         sent(&wb, cx);
