@@ -359,7 +359,7 @@ fn preview(p: &ThreadPreview, tx: &Tx) -> Div {
                 muted: false,
             })
             .collect();
-        permission_card(&perm.title, &perm.command, &perm.left, options)
+        permission_card(&perm.title, &perm.command, &perm.left, options, None)
     });
     div()
         .flex_1()

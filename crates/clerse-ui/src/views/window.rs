@@ -226,6 +226,22 @@ pub fn tool_view(
     }
 }
 
+/// The diff under an edit request's file path (canvas and Reader).
+pub fn perm_preview(p: &crate::scene::PermissionCard) -> Option<AnyElement> {
+    use crate::scene::DiffKind as K;
+    (!p.preview.is_empty()).then(|| {
+        let rows = p.preview.iter().map(|l| {
+            let kind = match l.kind {
+                K::Added => ui::DiffKind::Added,
+                K::Removed => ui::DiffKind::Removed,
+                K::Context => ui::DiffKind::Context,
+            };
+            ui::diff_line(l.number, l.text.clone(), kind)
+        });
+        ui::diff_preview(rows.collect(), p.preview_more).into_any_element()
+    })
+}
+
 /// The key a click on option `o` of card `p` stands for. Only the four decisions of a
 /// permission card (the one that offers `y`): a question card's options stay keys-only.
 fn decision_key(
@@ -738,6 +754,7 @@ impl ThreadWindow {
                     &p.command,
                     &format!("{} s left", p.seconds_left),
                     buttons,
+                    perm_preview(p),
                 )
                 .into_any_element()
             }

@@ -251,12 +251,13 @@ pub fn permission_card(
     command: &str,
     time_left: &str,
     options: Vec<PermOption>,
+    preview: Option<AnyElement>,
 ) -> Div {
     let buttons = options
         .into_iter()
         .map(|o| button(o.label, o.kind).key(o.key).into_any_element())
         .collect();
-    permission_card_with(title, command, time_left, buttons)
+    permission_card_with(title, command, time_left, buttons, preview)
 }
 
 /// [`permission_card`] with the caller's own option buttons (the canvas card's can be clicked).
@@ -265,6 +266,7 @@ pub fn permission_card_with(
     command: &str,
     time_left: &str,
     buttons: Vec<AnyElement>,
+    preview: Option<AnyElement>,
 ) -> Div {
     div()
         .w_full()
@@ -307,6 +309,7 @@ pub fn permission_card_with(
                 .text_ellipsis()
                 .child(SharedString::from(command.to_string())),
         )
+        .children(preview)
         .child(
             div()
                 .flex()
@@ -536,6 +539,35 @@ pub enum DiffRow {
     Section(SharedString),
 }
 
+/// One numbered diff line: tinted when added or removed.
+fn diff_line_row(l: DiffLine, pl: f32, num_w: f32, gap: f32, reader: bool) -> Div {
+    let (bg, c) = match l.kind {
+        DiffKind::Context => (None, TEXT_SECONDARY),
+        DiffKind::Added => (Some(DIFF_ADDED_BG), SUCCESS),
+        DiffKind::Removed => (Some(DIFF_REMOVED_BG), DANGER),
+    };
+    let num = mono(TYPE_MONO_DIFF, TEXT_FAINT).w(u(num_w));
+    let num = if reader {
+        num.flex_none().flex().justify_end()
+    } else {
+        num
+    };
+    let r = mono(TYPE_MONO_DIFF, c)
+        .h(u(20.))
+        .flex_none()
+        .pl(u(pl))
+        .pr(u(8.))
+        .flex()
+        .items_center()
+        .gap(u(gap))
+        .child(num.child(SharedString::from(l.n.to_string())))
+        .child(SharedString::from(l.text.replace(' ', "\u{a0}")));
+    match bg {
+        Some(b) => r.bg(color(b)),
+        None => r,
+    }
+}
+
 /// `reader`: the Reader's gutter (numbers right-aligned in 22 px, 2 px from the edge, code 9 px
 /// after them); otherwise the canvas gutter.
 fn diff_column(head: &str, rows: Vec<DiffRow>, reader: bool) -> Div {
@@ -559,31 +591,7 @@ fn diff_column(head: &str, rows: Vec<DiffRow>, reader: bool) -> Div {
                     .child(t);
             }
         };
-        let (bg, c) = match l.kind {
-            DiffKind::Context => (None, TEXT_SECONDARY),
-            DiffKind::Added => (Some(DIFF_ADDED_BG), SUCCESS),
-            DiffKind::Removed => (Some(DIFF_REMOVED_BG), DANGER),
-        };
-        let num = mono(TYPE_MONO_DIFF, TEXT_FAINT).w(u(num_w));
-        let num = if reader {
-            num.flex_none().flex().justify_end()
-        } else {
-            num
-        };
-        let r = mono(TYPE_MONO_DIFF, c)
-            .h(u(20.))
-            .flex_none()
-            .pl(u(pl))
-            .pr(u(8.))
-            .flex()
-            .items_center()
-            .gap(u(gap))
-            .child(num.child(SharedString::from(l.n.to_string())))
-            .child(SharedString::from(l.text.replace(' ', "\u{a0}")));
-        match bg {
-            Some(b) => r.bg(color(b)),
-            None => r,
-        }
+        diff_line_row(l, pl, num_w, gap, reader)
     });
     div()
         .flex_1()
@@ -623,6 +631,33 @@ fn diff_pair(before: Vec<DiffRow>, after: Vec<DiffRow>, reader: bool) -> Div {
         .child(diff_column("before", before, reader))
         .child(div().w(gpui::px(1.)).bg(color(WINDOW_HAIRLINE)))
         .child(diff_column("after", after, reader))
+}
+
+/// A few diff lines inside a permission card (what the edit would change); `more` lines were
+/// left out.
+pub fn diff_preview(rows: Vec<DiffLine>, more: usize) -> Div {
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .py(u(4.))
+        .rounded(u(8.))
+        .bg(color(WINDOW))
+        .border_1()
+        .border_color(color(KEYCAP_BORDER))
+        .overflow_hidden()
+        .children(
+            rows.into_iter()
+                .map(|l| diff_line_row(l, 8., 18., 10., false)),
+        )
+        .children((more > 0).then(|| {
+            mono(TYPE_MONO_DIFF, TEXT_FAINT)
+                .h(u(20.))
+                .pl(u(8. + 18. + 10.))
+                .flex()
+                .items_center()
+                .child(SharedString::from(format!("\u{2026} {more} more lines")))
+        }))
 }
 
 /// Thin countdown line under a request title: `fraction` of the time is left.

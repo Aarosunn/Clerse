@@ -311,6 +311,10 @@ pub struct PermissionCard {
     pub command: String,
     pub seconds_left: u32,
     pub options: Vec<PermOption>,
+    /// An edit's change as rows (relative line numbers), cut to a few; empty for other tools.
+    pub preview: Vec<DiffLine>,
+    /// Rows left out of `preview`.
+    pub preview_more: usize,
 }
 
 /// One choice on a permission card.

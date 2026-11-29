@@ -340,7 +340,9 @@ fn branch_height(w: &Win) -> f32 {
                     Item::ToolGroup(g) if g.open => 22. * (1 + g.rows.len()) as f32,
                     Item::ToolGroup(_) => 22.,
                     Item::Stopped(_) | Item::Failed(_) => 22.,
-                    Item::Permission(_) => 170.,
+                    Item::Permission(p) => {
+                        170. + 20. * (p.preview.len() + (p.preview_more > 0) as usize) as f32
+                    }
                 }
         })
         .sum();
@@ -588,6 +590,27 @@ fn tab_status(nodes: &[&Node], waiting: bool, now_ms: i64) -> TabStatus {
     }
 }
 
+/// Rows of an edit's diff a permission card shows.
+const PREVIEW_ROWS: usize = 8;
+
+/// An edit as diff rows: the old lines removed, then the new lines added, each numbered from 1
+/// in its own text (the file is not read, so these are relative to the edit, not the file).
+pub(crate) fn unified(old: &str, new: &str) -> Vec<DiffLine> {
+    let rows = |s: &str, kind| {
+        s.lines()
+            .enumerate()
+            .map(|(i, l)| DiffLine {
+                number: i as u32 + 1,
+                text: l.to_string(),
+                kind,
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut v = rows(old, DiffKind::Removed);
+    v.extend(rows(new, DiffKind::Added));
+    v
+}
+
 /// The daemon's cancel ends the turn as an error with exactly this text.
 pub(crate) fn was_cancelled(n: &Node) -> bool {
     n.status == NodeStatus::Error && n.content.error.as_deref() == Some("cancelled")
@@ -622,6 +645,8 @@ fn card(model: &Model, req: &PermissionRequest, front: bool, now_ms: i64) -> Per
             command: q.header.clone(),
             seconds_left,
             options,
+            preview: vec![],
+            preview_more: 0,
         };
     }
     let (title, command) = match req.tool_name.as_str() {
@@ -640,10 +665,22 @@ fn card(model: &Model, req: &PermissionRequest, front: bool, now_ms: i64) -> Per
     } else {
         command
     };
+    // An edit shows what it would change.
+    let mut preview = match req.tool_name.as_str() {
+        "Edit" | "Write" | "MultiEdit" => {
+            let (old, new) = edit_pair(&req.tool_name, &req.input);
+            unified(&old, &new)
+        }
+        _ => vec![],
+    };
+    let preview_more = preview.len().saturating_sub(PREVIEW_ROWS);
+    preview.truncate(PREVIEW_ROWS);
     PermissionCard {
         title,
         command,
         seconds_left,
+        preview,
+        preview_more,
         options: vec![
             opt("y", "Allow once", true),
             opt("a", &format!("Always allow {}", req.tool_name), false),
@@ -721,7 +758,12 @@ fn tool_row(n: &Node, index: usize, t: &ToolCall, tool_ms: &HashMap<String, u64>
     ToolRow {
         verb,
         target,
-        stat: stat(t),
+        // A denied edit says so where its counts were (the daemon's deny text names it).
+        stat: if t.is_error && t.result.as_deref().is_some_and(|r| r.contains("denied")) {
+            Some("rejected".into())
+        } else {
+            stat(t)
+        },
         time: tool_ms.get(&t.id).map(|ms| tool_time(*ms)),
         state: match (&t.result, t.is_error) {
             (_, true) => ToolState::Failed,
@@ -882,10 +924,15 @@ pub(crate) fn str_of(v: &Value, key: &str) -> String {
 /// (old, new) text of an edit tool: Edit's strings, Write's content (all new), MultiEdit's edits
 /// joined.
 pub(crate) fn edit_strings(t: &ToolCall) -> (String, String) {
-    match t.name.as_str() {
-        "Write" => (String::new(), str_of(&t.input, "content")),
+    edit_pair(&t.name, &t.input)
+}
+
+/// [`edit_strings`] for a tool's name and input (a permission request has no `ToolCall`).
+pub(crate) fn edit_pair(name: &str, input: &Value) -> (String, String) {
+    match name {
+        "Write" => (String::new(), str_of(input, "content")),
         "MultiEdit" => {
-            let edits = t.input.get("edits").and_then(Value::as_array);
+            let edits = input.get("edits").and_then(Value::as_array);
             let join = |k: &str| {
                 edits
                     .into_iter()
@@ -896,10 +943,7 @@ pub(crate) fn edit_strings(t: &ToolCall) -> (String, String) {
             };
             (join("old_string"), join("new_string"))
         }
-        _ => (
-            str_of(&t.input, "old_string"),
-            str_of(&t.input, "new_string"),
-        ),
+        _ => (str_of(input, "old_string"), str_of(input, "new_string")),
     }
 }
 

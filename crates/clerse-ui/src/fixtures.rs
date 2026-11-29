@@ -100,7 +100,7 @@ fn canvas_turns() -> Scene {
     scene.links.clear();
     let main = scene.selected;
     for w in scene.windows.iter_mut().filter(|w| Some(w.id) == main) {
-        w.scroll_end = false;
+        w.scroll_end = true;
         if let Body::Thread { items, .. } = &mut w.body {
             *items = vec![
                 user("Rewrite the retry loop"),
@@ -112,10 +112,34 @@ fn canvas_turns() -> Scene {
                 asst(vec![s("Editing the settings and the loop")], vec![]),
                 edit_group(false, false),
                 edit_group(true, true),
+                Item::Tool(crate::scene::ToolRow {
+                    verb: "Edit".into(),
+                    target: "src/store.rs".into(),
+                    stat: Some("rejected".into()),
+                    time: None,
+                    state: crate::scene::ToolState::Failed,
+                    index: 2,
+                    opens: false,
+                }),
+                edit_card(),
             ];
         }
     }
     scene
+}
+
+/// The approval card of an edit: its change as a few rows.
+fn edit_card() -> Item {
+    let Item::Permission(mut p) = perm_card() else {
+        unreachable!()
+    };
+    p.title = "Allow Claude to edit this file?".into();
+    p.command = "src/settings.rs".into();
+    p.preview = crate::derive::unified(
+        "pub timeout: u64,",
+        "/// Seconds before denying.\npub timeout: u64,\npub per_tool: HashMap<String, u64>,",
+    );
+    Item::Permission(p)
 }
 
 /// A fold of file edits: closed "Edited 2 files +34 −6", or one still running.
@@ -561,6 +585,8 @@ pub(crate) fn perm_card() -> Item {
             opt("n", "Deny", false),
             opt("d", "Defer", false),
         ],
+        preview: vec![],
+        preview_more: 0,
     })
 }
 

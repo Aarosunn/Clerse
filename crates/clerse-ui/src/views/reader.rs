@@ -477,6 +477,7 @@ impl ReaderView {
                     &p.command,
                     &format!("{} s left", p.seconds_left),
                     options,
+                    super::window::perm_preview(p),
                 )
                 .into_any_element()
             }

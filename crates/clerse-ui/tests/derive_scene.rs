@@ -892,3 +892,35 @@ fn consecutive_file_edits_fold_into_one_line_with_summed_counts() {
         "a read does not join the edits"
     );
 }
+
+#[test]
+fn an_edit_request_card_previews_the_change_and_a_denied_edit_reads_rejected() {
+    let mut m = model(chain());
+    m.apply(Event::ControlRequest(request(
+        "r1",
+        1,
+        4,
+        "Edit",
+        json!({"file_path": "a.rs", "old_string": "x", "new_string": (0..12).map(|i| i.to_string()).collect::<Vec<_>>().join("\n")}),
+    )));
+    let d = run(&m, &UiState::default());
+    let Some(Item::Permission(card)) = items(&d, 1).last() else {
+        panic!()
+    };
+    assert_eq!(card.command, "a.rs");
+    assert_eq!(card.preview.len(), 8, "cut to a few rows");
+    assert_eq!(card.preview_more, 5);
+    assert_eq!(card.preview[0].kind, DiffKind::Removed);
+    assert_eq!(card.preview[1].kind, DiffKind::Added);
+
+    let mut nodes = chain();
+    nodes[3].content.tools = vec![tool(
+        "Edit",
+        json!({"file_path": "a.rs", "old_string": "x", "new_string": "y"}),
+        Some("User denied in Clerse"),
+        true,
+    )];
+    let d = run(&model(nodes), &UiState::default());
+    assert!(matches!(&items(&d, 1)[4], Item::Tool(r)
+        if r.stat.as_deref() == Some("rejected") && r.state == ToolState::Failed));
+}

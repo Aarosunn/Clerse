@@ -104,6 +104,7 @@ fn selected_body() -> Div {
             "cargo clippy -p clerse-daemon -- -D warnings",
             "41 s left",
             perm_options(),
+            None,
         ));
     div()
         .size_full()
