@@ -79,6 +79,8 @@ pub enum WinEvent {
     Composer(ComposerHit),
     /// An option of the request card at message `item`: its decision key (y / a / n / d).
     Decide(WinId, usize, &'static str),
+    /// The copy button under the user's message `item`.
+    Copy(WinId, usize),
 }
 
 /// The key a click on option `o` of card `p` stands for. Only the four decisions of a
@@ -435,6 +437,45 @@ pub fn turn_time(t: &TurnTime, big: bool) -> AnyElement {
     }
 }
 
+/// Space between two thread items (`big`: main-thread type).
+fn item_gap(big: bool) -> f32 {
+    if big { 17. } else { 12. }
+}
+
+/// Copy button of a message of the user's: at the right end of the gap under its bubble. It
+/// has no layout height and is as tall as that gap (`h`), so it never reaches the next row
+/// (whose mouse-down would take the click). Hidden until the pointer is over the message row
+/// (`TURN_GROUP`) or over the button. Shared by the canvas windows and the Reader.
+pub fn copy_button(
+    h: f32,
+    selector: String,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    div()
+        .id("copy")
+        .debug_selector(move || selector)
+        .absolute()
+        .right_0()
+        .top(gpui::relative(1.))
+        .h(u(h))
+        .w(u(h + 6.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(u(5.))
+        .cursor_pointer()
+        .opacity(0.)
+        .group_hover(TURN_GROUP, |s| s.opacity(1.))
+        .hover(|s| s.opacity(1.).bg(color(WINDOW_RAISED)))
+        .child(clerse_theme::icons::icon(
+            Icon::Copy,
+            u(h - 4.),
+            color(TEXT_HINT),
+        ))
+        .on_click(on_click)
+        .into_any_element()
+}
+
 /// Size of the first-prompt question (the Reader's title size, one step down).
 const FIRST_PROMPT_TYPE: f32 = 24.;
 
@@ -562,6 +603,13 @@ impl ThreadWindow {
         if let Some(t) = self.turn_times.iter().find(|t| t.item == i) {
             main = main.child(turn_time(t, big));
         }
+        if matches!(it, Item::User(_)) {
+            main = main.child(copy_button(
+                item_gap(big),
+                format!("copy-{id}-{i}"),
+                self.emit_click(WinEvent::Copy(id, i)),
+            ));
+        }
         if self.cursor == Some(i) {
             main = main.child(
                 div()
@@ -637,11 +685,12 @@ impl ThreadWindow {
             .track_scroll(&self.scroll)
             .flex()
             .flex_col();
+        let list = list.gap(u(item_gap(big)));
         let list = if big {
-            list.gap(u(17.)).pl(u(20.)).pr(u(18.)).pt(u(17.)).pb(u(4.))
+            list.pl(u(20.)).pr(u(18.)).pt(u(17.)).pb(u(4.))
         } else {
             // Small windows keep a lane free on the right (canvas-1 text stops 44 px short).
-            list.gap(u(12.)).pl(u(15.)).pr(u(44.)).pt(u(12.)).pb(u(12.))
+            list.pl(u(15.)).pr(u(44.)).pt(u(12.)).pb(u(12.))
         };
         div()
             .relative()

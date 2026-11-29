@@ -110,6 +110,8 @@ icons! {
     AppWindow => "app-window",
     // Branch with three nodes (Lucide git-branch plus a node at the top of the stem): palette rows.
     GitBranch3 => "git-branch-3",
+    // Two stacked sheets (Lucide copy): the copy button under a message of yours.
+    Copy => "copy",
 }
 
 impl AssetSource for Assets {

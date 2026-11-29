@@ -112,6 +112,8 @@ pub enum ReaderEvent {
     /// A rail button, or the thread's Canvas control (`Rail(Canvas)`).
     Rail(ui::RailAction),
     Composer(ComposerHit),
+    /// The copy button under the user's message `item` of thread `win`.
+    Copy(u64, usize),
 }
 
 pub type ReaderHandler = Rc<dyn Fn(ReaderEvent, &mut Window, &mut App)>;
@@ -385,7 +387,20 @@ fn probe(tops: &Rc<RefCell<Vec<Option<f32>>>>, i: usize) -> impl IntoElement {
     .size_full()
 }
 
+/// Space between two messages of the thread.
+const MESSAGE_GAP: f32 = 16.;
+
 impl ReaderView {
+    /// The copy button under a message of the user's (live only: `on_event`).
+    fn copy(&self, i: usize, it: &ReaderItem) -> Option<AnyElement> {
+        let (on, win) = (self.on_event.clone()?, self.win?);
+        matches!(it.item, Item::User(_)).then(|| {
+            super::window::copy_button(MESSAGE_GAP, format!("reader-copy-{i}"), move |_, w, cx| {
+                on(ReaderEvent::Copy(win, i), w, cx)
+            })
+        })
+    }
+
     fn message(&self, i: usize, it: &ReaderItem, col_w: f32) -> AnyElement {
         let content: AnyElement = match &it.item {
             // On the right, as wide as its text (as on the canvas: `ui::bubble_with`).
@@ -474,6 +489,7 @@ impl ReaderView {
                 (self.turn_times.iter().find(|t| t.item == i))
                     .map(|t| super::window::turn_time(t, true)),
             )
+            .children(self.copy(i, it))
             .child(probe(&self.tops, i))
             .children((self.cursor == Some(i)).then(|| {
                 div()
@@ -542,7 +558,7 @@ impl ReaderView {
             .track_scroll(&self.thread_scroll)
             .flex()
             .flex_col()
-            .gap(u(16.))
+            .gap(u(MESSAGE_GAP))
             .pl(u(COL_INSET))
             .pt(u(18.))
             .pb(u(24.))

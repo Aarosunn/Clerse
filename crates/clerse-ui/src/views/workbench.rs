@@ -495,6 +495,7 @@ impl Workbench {
                         this.update(cx, |t, cx| match e {
                             super::reader::ReaderEvent::Rail(a) => t.rail(a, w, cx),
                             super::reader::ReaderEvent::Composer(h) => t.composer_hit(h, w, cx),
+                            super::reader::ReaderEvent::Copy(win, i) => t.copy_message(win, i, cx),
                         })
                         .ok();
                     }));
@@ -1011,7 +1012,25 @@ impl Workbench {
             WinEvent::Attachment(id, i) => self.toggle_attachment_at(id, i, cx),
             WinEvent::Composer(h) => self.composer_hit(h, window, cx),
             WinEvent::Decide(id, i, key) => self.click_decision(id, i, key, window, cx),
+            WinEvent::Copy(id, i) => self.copy_message(id, i, cx),
         }
+    }
+
+    /// The copy button under message `item` of thread `win` (canvas or Reader): the message's
+    /// own text, as it was sent, goes to the clipboard. Live threads only: a fixture's sample
+    /// messages are parsed blocks without their source text.
+    fn copy_message(&mut self, win: WinId, item: usize, cx: &mut Context<Self>) {
+        let Source::Live(l) = &mut self.source else {
+            return;
+        };
+        let node = l.node_of_item.get(&(win, item));
+        let Some(n) = node.and_then(|id| l.model.nodes.iter().find(|n| n.id == *id)) else {
+            return;
+        };
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(n.content.text.clone()));
+        l.model.status = "message copied".into();
+        l.dirty = true;
+        cx.notify();
     }
 
     /// A click on a decision of the canvas request card at (`win`, `item`): the same as pressing
@@ -2516,6 +2535,37 @@ mod tests {
             responses(&sent(&wb, cx)),
             vec![("r1".to_string(), Decision::Allow)]
         );
+    }
+
+    #[gpui::test]
+    fn the_copy_button_under_a_message_of_yours_copies_its_text(cx: &mut TestAppContext) {
+        const TEXT: &str = "Make the timeout **configurable**.\n\n- up to 120 s";
+        cx.update(crate::views::bind_keys);
+        let mut m = live_model();
+        m.nodes[0].content.text = TEXT.into();
+        let (wb, cx) = cx.add_window_view(|w, cx| Workbench::with_model(m, w, cx));
+        cx.run_until_parked();
+        let copied = |cx: &mut VisualTestContext| cx.read_from_clipboard().and_then(|c| c.text());
+        // The user's message is node 1; the reply (node 2) has no copy button.
+        let (win, item) = wb.read_with(cx, |t, _| {
+            let l = t.live_ref().unwrap();
+            *l.node_of_item.iter().find(|(_, n)| **n == 1).unwrap().0
+        });
+        assert!(
+            cx.debug_bounds("copy-1-1").is_none(),
+            "only your own messages"
+        );
+        click_on(cx, Box::leak(format!("copy-{win}-{item}").into_boxed_str()));
+        assert_eq!(copied(cx).as_deref(), Some(TEXT), "the text as it was sent");
+        // The Reader's bubble has the same button.
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string("other".into()));
+        cx.simulate_keystrokes("r");
+        cx.run_until_parked();
+        click_on(
+            cx,
+            Box::leak(format!("reader-copy-{item}").into_boxed_str()),
+        );
+        assert_eq!(copied(cx).as_deref(), Some(TEXT));
     }
 
     /// Click decision `key` on the canvas card that shows request `id`.
