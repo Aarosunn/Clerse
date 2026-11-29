@@ -23,6 +23,11 @@ Things the overnight agent could not do or decide alone. Nothing needed sudo.
       keys-only. Tests: `a_decision_click_*` in `views/workbench.rs`.
 
 ## To do yourself
+- [ ] **Run 4 review** (2026-11-29): read `docs/plans/` (audit-backend.md, audit-ui.md, three backend plans) and
+      decide: drop permission-mode bypass; retry = sibling branch?; btw ADR; allow ~10 haiku spike calls the plans
+      ask for; editable Note needs a multi-line editor; a key for New chat (ctrl-n is add-project).
+- [ ] Security findings to decide (audit-backend I3, I4): "always allow" is per tool name (one Bash approves all
+      Bash); `global/claude_bin` can be set by any socket client.
 - [ ] **Use it for three real sessions** (SPEC §8 ship rule): `cargo build --release && target/release/clerse`.
 - [ ] Real quota spent overnight: ~$0.05 total (4 haiku turns to record `fixtures/claude/`, 3 for the
       real-claude smoke test in `docs/PROGRESS.md`). Tests use `clerse-fake-claude` only.

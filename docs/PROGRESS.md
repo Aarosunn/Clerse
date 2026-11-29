@@ -209,3 +209,31 @@ the canvas; wait on contested ones. "Organization view" read as the menu's Home 
 - **Judgement calls to check:** compact send buttons stay grey; the empty-thread mark is grey (board rule); the
   minimise button still shows in focus stage (it does nothing there); the launch plays its full 5.6 s on every
   start before Home shows.
+
+# Run 4: preview port to new link v19, JecGXZwZ v23, L2tcXA8W v31 (2026-11-29, on `main`)
+Owner's ask: port the preview (UI only, no backend/daemon changes) from where run 3 stopped (new link v13)
+through L2tcXA8W v31. Sonnet agents built (worktrees cherry-picked onto main), Fable reviewed. Recon:
+`target/run-notes/port-map-2.md`. Rules: `target/run-notes/run4/RULES.md`.
+
+- **Tool rows** (0a93854, 37e9f38, 585734e): wrench rows with ✓/✗/spinner/still mark, folded reads, global
+  minimise; Fable review fixes (index→node keying 3a612e9, wait time not counted, heredoc first line).
+- **Turn states** (8d9c3e7, 70ac69a): stopped keeps the partial reply + tag; failed is a quiet row (no Retry);
+  stop square on the send button.
+- **Edits** (68f59f3, e4f47e3, be98666, 1283023): "Edited N files +a −r" fold, diff preview on the approval
+  card, side-by-side diff (snippet only: no file context), failed edit row + banner.
+- **Plan card** (966575c, bc51b1a): latest TodoWrite as a plan card; dismiss to a "Plan n/total" note.
+- **Queue tray** (487cf17 + C2): sends during a turn are held, sent on Done, returned to the box on stop/error.
+- **Look** (0887f99, 8982b56, c48d36f, 81608f0, fb17951, 081695f, aea65c3, 5a5a10b): waiting frame solid then
+  border pulse (ADR 0004 addendum), 40 px follow, drop-down unroll, 32 px fold base, model picker one box with
+  Effort column (label only), fork icon gone.
+- **Viewer** (511193b, b36b1fa, 47e53e7, c947db9, df0fdd9, 958a61d, 99a26b7, a74c1e8): attachment windows get the
+  Viewer look + solid link; shift-p pins a reply's file; drag by tab, minimise, tabbed Viewer, tear-off, Tidy tiles.
+- **View** (0415501): 90% standard view, bigger home chat. **Bar** (bc51b1a): New chat button.
+- **Docs** (81071a3): `docs/plans/` backend plans for skipped features + backend and UI design audits (report only).
+- **Verified:** fmt, clippy -D warnings, `cargo test --workspace` 377 passed on final main; headless fixture
+  shots per step under `target/run-notes/run4/`. Not verified live: drag, tear-off, Tidy tiling, queue send,
+  stop click, hover/pulse motion (no pointer headless; gpui tests only).
+- **Skipped (backend):** Retry/edit, link viewer to chat, image attach, btw, context breakdown, permission mode,
+  sending model/effort, btw ticking plan. **Not built:** editable Note (needs a multi-line editor).
+- **Open:** flaky `the_pointer_lights_grid_dots_on_bare_canvas_only` (audit-ui C4: fails under load); audit-ui C1
+  ("denied" substring marks OS errors as rejections); zoom reset also clears dragged Viewer positions.
