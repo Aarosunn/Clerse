@@ -29,7 +29,52 @@ use gpui::{
     SharedString, StatefulInteractiveElement, Styled, Window, anchored, deferred, div,
     prelude::FluentBuilder,
 };
-use std::rc::Rc;
+use std::{rc::Rc, time::Instant};
+
+/// A row's height (design px); the panel's height follows from it.
+const ROW_H: f32 = 30.;
+
+/// The full height of a panel with `n` rows: rows, 1 px gaps, 5 px padding and 1 px border
+/// either side.
+fn panel_h(n: usize) -> f32 {
+    n as f32 * ROW_H + n.saturating_sub(1) as f32 + 12.
+}
+
+/// How far into its fade-out a just-closed popover is (0..1), or `None` when it is open, was
+/// never open, or has finished fading (or motion is off). Remembers the close time per `id`;
+/// asks for a frame while it runs, since nothing else would redraw a fade.
+fn close_fade(id: &ElementId, open: bool, window: &mut Window, cx: &mut App) -> Option<f32> {
+    if crate::motion::disabled() {
+        return None;
+    }
+    let state = window.use_keyed_state(ElementId::from((id.clone(), "closing")), cx, |_, _| {
+        Closing::default()
+    });
+    let now = Instant::now();
+    let t = state.update(cx, |s, _| {
+        if open {
+            s.was_open = true;
+            s.closed_at = None;
+        } else if std::mem::take(&mut s.was_open) {
+            s.closed_at = Some(now);
+        }
+        s.closed_at
+            .map(|at| now.duration_since(at).as_secs_f32() / crate::motion::fast().as_secs_f32())
+    });
+    match t {
+        Some(t) if t < 1. => {
+            window.request_animation_frame();
+            Some(t)
+        }
+        _ => None,
+    }
+}
+
+#[derive(Default)]
+struct Closing {
+    was_open: bool,
+    closed_at: Option<Instant>,
+}
 
 /// One row: a label, optional right-hand text (a key, a hint), a check mark when `selected`.
 /// `disabled` rows are dimmed and never call `on_pick`.
@@ -136,14 +181,17 @@ pub fn hover_fill(base: u32) -> u32 {
 }
 
 impl RenderOnce for Popover {
-    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let wrap = div().relative().flex_none().child(self.anchor);
-        if !self.open {
+        // A popover that just closed stays drawn, fading out and inert, for a moment.
+        let fade = close_fade(&self.id, self.open, window, cx);
+        if !self.open && fade.is_none() {
             return wrap;
         }
+        let rows_n = self.rows.len();
         let cursor = self.cursor;
         let rows = self.rows.into_iter().enumerate().map(|(i, r)| {
-            let on_pick = self.on_pick.clone();
+            let on_pick = self.on_pick.clone().filter(|_| self.open);
             let (fg, right_fg) = if r.disabled {
                 (TEXT_FAINT, TEXT_FAINT)
             } else {
@@ -152,7 +200,8 @@ impl RenderOnce for Popover {
             let mut row = div()
                 .id(i)
                 .debug_selector(move || format!("popover-row-{i}"))
-                .h(u(30.))
+                .h(u(ROW_H))
+                .flex_none()
                 .px(u(10.))
                 .flex()
                 .items_center()
@@ -191,10 +240,10 @@ impl RenderOnce for Popover {
             }
             row
         });
-        let on_dismiss = self.on_dismiss.clone();
+        let on_dismiss = self.on_dismiss.clone().filter(|_| self.open);
         let panel = div()
             .id(self.id)
-            .occlude()
+            .when(self.open, |d| d.occlude())
             .w(u(self.width))
             .p(u(5.))
             .flex()
@@ -206,18 +255,24 @@ impl RenderOnce for Popover {
             .border_color(color(CONTROL_BORDER))
             .shadow(window_shadow())
             .children(rows);
-        // Fade in while rising RISE px into place (opening upward: from lower down).
+        // Opening: the panel unrolls from its top edge (clip height from 0) while fading in.
+        // Closing: it fades out where it is. The rows are a fixed height, so the full height is
+        // known without measuring.
+        let full = panel_h(rows_n);
+        let panel = match fade {
+            Some(t) => panel.opacity(1. - t).into_any_element(),
+            None => {
+                crate::motion::animate(panel, "popover-in", crate::motion::base(), move |d, t| {
+                    let d = d.opacity(t);
+                    if t < 1. {
+                        d.h(u(full * t)).overflow_hidden()
+                    } else {
+                        d
+                    }
+                })
+            }
+        };
         let below = self.below;
-        let panel =
-            crate::motion::animate(panel, "popover-in", crate::motion::fast(), move |d, t| {
-                let rise = crate::motion::RISE * (1. - t);
-                let d = d.opacity(t);
-                if below {
-                    d.mt(u(6. + rise))
-                } else {
-                    d.mb(u(6. - rise))
-                }
-            });
         // A click outside lands on a transparent backdrop under the panel: it closes the popover
         // and goes no further (a click on the anchor closes it too, instead of reopening it).
         let vp = window.viewport_size();
@@ -239,7 +294,7 @@ impl RenderOnce for Popover {
             )
             .with_priority(1)
         });
-        let corner = if self.below {
+        let corner = if below {
             Corner::TopLeft
         } else {
             Corner::BottomLeft
@@ -249,9 +304,21 @@ impl RenderOnce for Popover {
         let marker = div()
             .absolute()
             .left_0()
-            .map(|d| if self.below { d.top_full() } else { d.top_0() });
+            .map(|d| if below { d.top_full() } else { d.top_0() });
         wrap.children(backdrop).child(marker.child(
             deferred(anchored().anchor(corner).snap_to_window().child(panel)).with_priority(2),
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_panel_is_as_tall_as_its_rows_gaps_padding_and_border() {
+        assert_eq!(panel_h(1), 42.);
+        assert_eq!(panel_h(3), 3. * 30. + 2. + 12.);
+        assert_eq!(panel_h(0), 12.);
     }
 }
