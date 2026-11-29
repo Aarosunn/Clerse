@@ -531,7 +531,7 @@ fn canvas_1() -> Scene {
             "design-v0.pdf",
             "p. 4",
             Dot::None,
-            r(110.0, 119.0, 221.0, 44.0),
+            r(110.0, 119.0, 221.0, 64.0),
         ),
         folded(
             5,
@@ -540,7 +540,7 @@ fn canvas_1() -> Scene {
             "Files",
             "3 changed",
             Dot::None,
-            r(110.0, 175.0, 221.0, 44.0),
+            r(110.0, 191.0, 221.0, 64.0),
         ),
         folded(
             8,
@@ -549,7 +549,7 @@ fn canvas_1() -> Scene {
             ":set modal",
             "merged",
             Dot::Done,
-            r(110.0, 324.0, 221.0, 45.0),
+            r(110.0, 324.0, 221.0, 64.0),
         ),
         folded(
             9,
@@ -558,7 +558,7 @@ fn canvas_1() -> Scene {
             "Hot-reload",
             "merged",
             Dot::Done,
-            r(110.0, 380.0, 221.0, 45.0),
+            r(110.0, 396.0, 221.0, 64.0),
         ),
         folded(
             10,
@@ -567,7 +567,7 @@ fn canvas_1() -> Scene {
             "Fork storage",
             "done",
             Dot::Done,
-            r(110.0, 436.0, 221.0, 45.0),
+            r(110.0, 468.0, 221.0, 64.0),
         ),
         folded(
             11,
@@ -576,7 +576,7 @@ fn canvas_1() -> Scene {
             "Tidy tree",
             "idle",
             Dot::Idle,
-            r(110.0, 492.0, 221.0, 45.0),
+            r(110.0, 540.0, 221.0, 64.0),
         ),
         main,
         survive,
@@ -599,8 +599,8 @@ fn canvas_1() -> Scene {
             crumb("main", true, false),
         ],
         sections: vec![
-            sec(1, "Context", Some(2), r(96.0, 104.0, 249.0, 149.0)),
-            sec(2, "Parked", Some(4), r(96.0, 311.0, 249.0, 266.0)),
+            sec(1, "Context", Some(2), r(96.0, 104.0, 249.0, 176.0)),
+            sec(2, "Parked", Some(4), r(96.0, 311.0, 249.0, 304.0)),
             sec(3, "Main thread", None, r(364.0, 104.0, 547.0, 828.0)),
             sec(4, "Branches", Some(2), r(945.0, 104.0, 613.0, 444.0)),
             sec(5, "Changes", Some(1), r(945.0, 600.0, 613.0, 204.0)),
@@ -930,7 +930,7 @@ fn folded_col(
                 title,
                 meta,
                 dot,
-                r(x, y + step * i as f32, w, 45.0),
+                r(x, y + step * i as f32, w, 64.0),
             )
         })
         .collect()
@@ -1019,7 +1019,7 @@ fn canvas_2() -> Scene {
         "Survive a daemon restart",
         "1 h ago",
         Dot::Idle,
-        r(686.0, 846.0, 466.0, 44.0),
+        r(686.0, 846.0, 466.0, 64.0),
     ));
     let ideas = [
         (7, ":set modal", "", Dot::Idle),
@@ -1032,7 +1032,7 @@ fn canvas_2() -> Scene {
         (12, "gix worktrees", "", Dot::Idle),
     ];
     for (rows, x, w) in [(&ideas, 1214.0, 162.0), (&ideas_r, 1386.0, 159.0)] {
-        windows.extend(folded_col(4, WinKind::Thread, x, 118.0, w, 56.0, rows));
+        windows.extend(folded_col(4, WinKind::Thread, x, 118.0, w, 72.0, rows));
     }
     windows.push(folded(
         13,
@@ -1041,7 +1041,7 @@ fn canvas_2() -> Scene {
         "design-v0.pdf",
         "p. 4",
         Dot::None,
-        r(1214.0, 382.0, 331.0, 44.0),
+        r(1214.0, 382.0, 331.0, 64.0),
     ));
     windows.push(folded(
         14,
@@ -1050,7 +1050,7 @@ fn canvas_2() -> Scene {
         "Files",
         "3 changed",
         Dot::None,
-        r(1214.0, 438.0, 331.0, 44.0),
+        r(1214.0, 454.0, 331.0, 64.0),
     ));
     scene(
         crumbs("Permission timeouts", "main"),
@@ -1063,8 +1063,8 @@ fn canvas_2() -> Scene {
                 r(670.0, 104.0, 498.0, 452.0),
             ),
             sec(3, "Branches", Some(2), r(670.0, 602.0, 498.0, 314.0)),
-            sec(4, "Ideas", Some(6), r(1200.0, 104.0, 360.0, 216.0)),
-            sec(5, "Context", Some(2), r(1200.0, 366.0, 360.0, 150.0)),
+            sec(4, "Ideas", Some(6), r(1200.0, 104.0, 360.0, 238.0)),
+            sec(5, "Context", Some(2), r(1200.0, 366.0, 360.0, 160.0)),
         ],
         windows,
         // Lines leave the main window level with the top of these replies.
@@ -1175,7 +1175,7 @@ fn canvas_3() -> Scene {
             "Codex adapter",
             "yesterday",
             Dot::Idle,
-            r(968.0, 498.0, 284.0, 46.0),
+            r(968.0, 498.0, 284.0, 64.0),
         ),
     ];
     windows.extend(folded_col(
@@ -1184,7 +1184,7 @@ fn canvas_3() -> Scene {
         1302.0,
         118.0,
         243.0,
-        56.0,
+        72.0,
         &[
             (7, ":set modal", "merged", Dot::Done),
             (8, "Hot-reload settings", "merged", Dot::Done),
@@ -1325,7 +1325,7 @@ fn canvas_4() -> Scene {
         "Survive a daemon restart",
         "1 h ago",
         Dot::Idle,
-        r(150.0, 852.0, 379.0, 46.0),
+        r(150.0, 852.0, 379.0, 64.0),
     );
     let lane = |id, label: &str, detail: Option<&str>, rect| Section {
         detail: detail.map(Into::into),
@@ -1406,7 +1406,7 @@ fn canvas_5() -> Scene {
             110.0,
             118.0,
             226.0,
-            56.0,
+            72.0,
             &[(4, "design-v0.pdf", "p. 4", Dot::None)],
         )
         .into_iter()
@@ -1414,9 +1414,9 @@ fn canvas_5() -> Scene {
             1,
             WinKind::File,
             110.0,
-            174.0,
+            190.0,
             226.0,
-            56.0,
+            72.0,
             &[(5, "Files", "3 changed", Dot::None)],
         ))
         .chain(folded_col(
@@ -1425,7 +1425,7 @@ fn canvas_5() -> Scene {
             110.0,
             324.0,
             226.0,
-            56.0,
+            72.0,
             &[
                 (6, ":set modal", "merged", Dot::Done),
                 (7, "Hot-reload", "merged", Dot::Done),
@@ -1438,8 +1438,8 @@ fn canvas_5() -> Scene {
     let mut sc = scene(
         crumbs("Permission timeouts", "focus"),
         vec![
-            sec(1, "Context", Some(2), r(96.0, 104.0, 254.0, 150.0)),
-            sec(2, "Parked", Some(4), r(96.0, 310.0, 254.0, 267.0)),
+            sec(1, "Context", Some(2), r(96.0, 104.0, 254.0, 176.0)),
+            sec(2, "Parked", Some(4), r(96.0, 310.0, 254.0, 304.0)),
             sec(3, "Focus", None, r(386.0, 104.0, 815.0, 812.0)),
             sec(4, "Branches", Some(2), r(1236.0, 104.0, 324.0, 600.0)),
         ],

@@ -858,7 +858,6 @@ pub fn diff_split(rows: Vec<DiffLine>) -> Vec<Div> {
         .collect()
 }
 
-
 /// Thin countdown line under a request title: `fraction` of the time is left.
 pub fn countdown_bar(fraction: f32) -> Div {
     div()
