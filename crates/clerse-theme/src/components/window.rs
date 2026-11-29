@@ -37,6 +37,7 @@ pub struct FolderTab {
     strong: bool,
     back: bool,
     waiting: bool,
+    viewer: bool,
     pad_left: f32,
     pad_right: Option<f32>,
     gap: f32,
@@ -53,6 +54,7 @@ pub fn folder_tab(height: f32, selected: bool) -> FolderTab {
         strong: false,
         back: false,
         waiting: false,
+        viewer: false,
         pad_left: 12.,
         pad_right: None,
         gap: 7.,
@@ -90,6 +92,11 @@ impl FolderTab {
         self.waiting = on;
         self
     }
+    /// A viewer's tab: solid muted orange, no outline.
+    pub fn viewer(mut self, on: bool) -> Self {
+        self.viewer = on;
+        self
+    }
     pub fn pad_left(mut self, p: f32) -> Self {
         self.pad_left = p;
         self
@@ -113,7 +120,7 @@ impl ParentElement for FolderTab {
 
 impl RenderOnce for FolderTab {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let (selected, plain, two_sided, reader, strong, back, waiting, h) = (
+        let (selected, plain, two_sided, reader, strong, back, waiting, viewer, h) = (
             self.selected,
             self.plain,
             self.two_sided,
@@ -121,6 +128,7 @@ impl RenderOnce for FolderTab {
             self.strong,
             self.back,
             self.waiting,
+            self.viewer,
             self.height,
         );
         let slant = TabGeom::for_height(px(h)).slant_width(px(h));
@@ -150,6 +158,10 @@ impl RenderOnce for FolderTab {
                         TabGeom::for_height(bounds.size.height)
                     };
                     g.two_sided = two_sided;
+                    if viewer {
+                        style.fill = color(VIEWER);
+                        style.outline = None;
+                    }
                     if waiting {
                         style.outline = Some(wait);
                     }
@@ -513,6 +525,7 @@ pub struct WindowFrame {
     scroll: Option<(f32, f32)>,
     tab_pads: Option<(f32, f32, f32)>,
     big_controls: bool,
+    viewer: bool,
     children: Vec<AnyElement>,
 }
 
@@ -532,11 +545,17 @@ pub fn window_frame(selected: bool, title: impl Into<SharedString>) -> WindowFra
         scroll: None,
         tab_pads: None,
         big_controls: false,
+        viewer: false,
         children: vec![],
     }
 }
 
 impl WindowFrame {
+    /// The Viewer look: orange header tab, dark body in a 2 px orange frame.
+    pub fn viewer(mut self) -> Self {
+        self.viewer = true;
+        self
+    }
     /// Scope for the control handlers; required for `on_minimize` / `on_maximize` to be attached.
     pub fn id(mut self, id: impl Into<ElementId>) -> Self {
         self.id = Some(id.into());
@@ -615,14 +634,16 @@ pub fn window_shadow() -> Vec<gpui::BoxShadow> {
     }]
 }
 
-fn window_body(selected: bool) -> Div {
+fn window_body(selected: bool, viewer: bool) -> Div {
     div()
         .relative()
         .shadow(window_shadow())
         .flex_1()
-        .bg(color(WINDOW))
+        .bg(color(if viewer { VIEWER_BODY } else { WINDOW }))
         .border_2()
-        .border_color(color(if selected {
+        .border_color(color(if viewer {
+            VIEWER
+        } else if selected {
             SELECTED_BODY_BORDER
         } else {
             WINDOW_HAIRLINE
@@ -644,6 +665,7 @@ impl RenderOnce for WindowFrame {
         let waiting = self.pill == Some(Pill::Waiting);
         let mut tab = folder_tab(th, self.selected)
             .waiting(waiting)
+            .viewer(self.viewer)
             .pad_left(pad)
             .gap(if self.selected { 9. } else { 7. });
         if let Some((l, g, extra)) = self.tab_pads {
@@ -659,15 +681,13 @@ impl RenderOnce for WindowFrame {
                 self.pill,
             ))
             .children(self.time.as_ref().map(|t| tab_time(self.selected, t)));
-        let body = window_body(self.selected)
+        let fade = color(if self.viewer { VIEWER_BODY } else { WINDOW });
+        let body = window_body(self.selected, self.viewer)
             .mt(u(th))
             .child(div().size_full().children(self.children))
+            .child(shapes::scroll_fade(FadeEdge::Top, u(14.), fade).rounded_tr(u(WINDOW_RADIUS)))
             .child(
-                shapes::scroll_fade(FadeEdge::Top, u(14.), color(WINDOW))
-                    .rounded_tr(u(WINDOW_RADIUS)),
-            )
-            .child(
-                shapes::scroll_fade(FadeEdge::Bottom, u(14.), color(WINDOW))
+                shapes::scroll_fade(FadeEdge::Bottom, u(14.), fade)
                     .rounded_bl(u(WINDOW_RADIUS))
                     .rounded_br(u(WINDOW_RADIUS)),
             )
@@ -908,7 +928,7 @@ impl RenderOnce for TabStack {
                 );
             } else {
                 root = root.child(
-                    window_body(false)
+                    window_body(false, false)
                         .absolute()
                         .top(u(top + h))
                         .left_0()
@@ -935,7 +955,7 @@ impl TabStack {
     fn render_row(mut self, xs: Vec<f32>, strong: bool) -> Div {
         let h = TAB_STACK;
         let pad_right = f32::from(TabGeom::for_height(px(h)).slant_width(px(h))) + 0.62 * h - 10.;
-        let body = window_body(false)
+        let body = window_body(false, false)
             .absolute()
             .top(u(h))
             .left_0()

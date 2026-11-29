@@ -1254,6 +1254,9 @@ impl ThreadWindow {
         if let Some(i) = kind_icon(w.kind) {
             frame = frame.icon(i);
         }
+        if w.kind != WinKind::Thread {
+            frame = frame.viewer();
+        }
         if let Some(m) = tab_meta(w) {
             frame = frame.meta(m);
         }

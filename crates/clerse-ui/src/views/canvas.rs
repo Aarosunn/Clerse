@@ -222,8 +222,9 @@ fn paint_lines(
             .iter()
             .map(|p| point(px(ox + p.x * z), px(oy + p.y * z)))
             .collect();
+        let viewer = j.kind == LinkKind::Attachment;
         let (w, c) = match j.kind {
-            LinkKind::Attachment => (LINE_ATTACHMENT_WIDTH, LINE_ATTACHMENT),
+            LinkKind::Attachment => (VIEWER_LINK_WIDTH, VIEWER),
             LinkKind::Branch => (LINE_BRANCH_WIDTH, LINE_BRANCH),
         };
         let c = if j.dim {
@@ -231,7 +232,15 @@ fn paint_lines(
         } else {
             color(c)
         };
-        shapes::paint_boxy_line(window, &screen, px(10. * z), px(w * z), c);
+        if viewer {
+            // One solid smooth curve (wide bends) with a dot at each end.
+            shapes::paint_boxy_line(window, &screen, px(VIEWER_LINK_RADIUS * z), px(w * z), c);
+            for end in [screen.first(), screen.last()].into_iter().flatten() {
+                shapes::paint_dot(window, *end, px((VIEWER_LINK_DOT * z).max(2.)), c);
+            }
+        } else {
+            shapes::paint_boxy_line(window, &screen, px(10. * z), px(w * z), c);
+        }
     }
 }
 

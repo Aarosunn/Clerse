@@ -778,6 +778,19 @@ pub fn paint_boxy_line(
     );
 }
 
+/// A solid dot of diameter `d` centred on `at` (the ends of a viewer link).
+pub fn paint_dot(window: &mut Window, at: Point<Pixels>, d: Pixels, c: Hsla) {
+    let half = point(d / 2., d / 2.);
+    window.paint_quad(quad(
+        Bounds::new(at - half, size(d, d)),
+        d / 2.,
+        c,
+        Edges::default(),
+        gpui::transparent_black(),
+        Default::default(),
+    ));
+}
+
 // ---------------------------------------------------------------------------------------------
 // Dot grid.
 // ---------------------------------------------------------------------------------------------
