@@ -100,6 +100,13 @@ pub const LINE_BRANCH: u32 = 0x86503F;
 // ---- Sampled from mockups; not in the handoff table ----
 /// Window outline. Sampled from design/canvas/canvas-1-workbench.png at (1921,1400); not in the handoff table.
 pub const WINDOW_HAIRLINE: u32 = 0x393736;
+/// Side-by-side diff (canvas): line-number column width, padding before the code, and the Changes
+/// window width that fits two such columns (preview v29-v31).
+pub const DIFF_NUM_W: f32 = 40.0;
+pub const DIFF_CODE_PAD: f32 = 10.0;
+pub const DIFF_WIN_W: f32 = 720.0;
+/// Hatch over the side of a diff row that has no line (white at .025 alpha).
+pub const DIFF_NIL_STRIPE: u32 = 0xFFFFFF06;
 /// Diff added-row tint. Sampled from design/canvas/canvas-1-workbench.png at (2800,1498); not in the handoff table.
 pub const DIFF_ADDED_BG: u32 = 0x1F2A21;
 

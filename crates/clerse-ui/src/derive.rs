@@ -890,6 +890,8 @@ fn tool_row(
         // A denied edit says so where its counts were (the daemon's deny text names it).
         stat: if t.is_error && t.result.as_deref().is_some_and(|r| r.contains("denied")) {
             Some("rejected".into())
+        } else if failed_edit(t) {
+            Some(format!("did not apply \u{b7} {}", reason(t)))
         } else {
             stat(t)
         },
@@ -903,6 +905,26 @@ fn tool_row(
         },
         index,
         opens: attach_kind(&t.name).is_some(),
+    }
+}
+
+/// An edit tool that errored for a reason other than the user's denial: it changed nothing.
+fn failed_edit(t: &ToolCall) -> bool {
+    attach_kind(&t.name) == Some(WinKind::Diff)
+        && t.is_error
+        && !t.result.as_deref().is_some_and(|r| r.contains("denied"))
+}
+
+/// The first line of a failed tool's result, cut to fit a row.
+fn reason(t: &ToolCall) -> String {
+    let line = t
+        .result
+        .as_deref()
+        .and_then(|r| r.lines().next())
+        .unwrap_or("");
+    match line.char_indices().nth(40) {
+        Some((i, _)) => format!("{}\u{2026}", &line[..i]),
+        None => line.to_string(),
     }
 }
 
@@ -982,6 +1004,8 @@ fn attachment_window(id: WinId, t: &ToolCall, rect: Rect) -> Win {
                 Body::Unified {
                     rows: unified(&old, &new),
                     path,
+                    banner: failed_edit(t)
+                        .then(|| "Edit did not apply \u{b7} Nothing changed".into()),
                 },
             )
         }

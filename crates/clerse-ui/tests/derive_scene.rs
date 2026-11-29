@@ -290,7 +290,7 @@ fn tools_become_tool_lines_and_attachments_and_open_as_windows() {
         ..Default::default()
     };
     let d = run(&m, &ui);
-    let Body::Unified { rows, path } = &win(&d, attachment_win(4, 0)).body else {
+    let Body::Unified { rows, path, .. } = &win(&d, attachment_win(4, 0)).body else {
         panic!()
     };
     assert!(path.ends_with(".rs") || !path.is_empty());
@@ -1009,4 +1009,40 @@ fn a_pinned_file_is_a_read_only_file_window_after_the_attachments() {
     // No chat link: a pin belongs to no message.
     assert!(d.scene.links.iter().all(|l| l.to_win != pinned_win(0)));
     std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn a_failed_edit_says_so_on_its_row_and_in_its_window_and_nothing_opens_by_itself() {
+    let mut nodes = chain();
+    nodes[3].content.tools = vec![tool(
+        "Edit",
+        json!({"file_path": "src/a.rs", "old_string": "a", "new_string": "b"}),
+        Some("String to replace not found in file.\nmore"),
+        true,
+    )];
+    let m = model(nodes);
+    let d = run(&m, &UiState::default());
+    assert!(
+        d.scene.windows.iter().all(|w| w.kind != WinKind::Diff),
+        "no attachment window opens on its own"
+    );
+    let Item::Tool(r) = &items(&d, 1)[4] else {
+        panic!()
+    };
+    assert_eq!(
+        r.stat.as_deref(),
+        Some("did not apply \u{b7} String to replace not found in file.")
+    );
+    let ui = UiState {
+        open_attachments: [(4, 0)].into(),
+        ..Default::default()
+    };
+    let d = run(&m, &ui);
+    let Body::Unified { banner, .. } = &win(&d, attachment_win(4, 0)).body else {
+        panic!()
+    };
+    assert_eq!(
+        banner.as_deref(),
+        Some("Edit did not apply \u{b7} Nothing changed")
+    );
 }

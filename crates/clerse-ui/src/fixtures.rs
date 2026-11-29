@@ -19,12 +19,13 @@ pub fn all_names() -> Vec<&'static str> {
 
 /// Dev-only canvas fixtures (not mockups): `canvas-md` shows Markdown through the real parser;
 /// `splash` is the empty canvas with the launch splash over it (main.rs turns the splash on).
-pub const DEV: [&str; 5] = [
+pub const DEV: [&str; 6] = [
     "canvas-md",
     "splash",
     "canvas-turns",
     "canvas-plan",
     "canvas-diff",
+    "canvas-diff-failed",
 ];
 
 /// Reader-view fixtures: loaded by `reader_fixtures::load`, not [`load`] (they are not a [`Scene`]).
@@ -52,7 +53,8 @@ pub fn load(name: &str) -> Option<Scene> {
         "canvas-md" => canvas_md(),
         "canvas-turns" => canvas_turns(),
         "canvas-plan" => canvas_plan(),
-        "canvas-diff" => canvas_diff(),
+        "canvas-diff" => canvas_diff(None),
+        "canvas-diff-failed" => canvas_diff(Some("Edit did not apply \u{b7} Nothing changed")),
         "splash" => splash(),
         _ => return None,
     };
@@ -137,7 +139,7 @@ fn canvas_turns() -> Scene {
 }
 
 /// Dev fixture: the Changes window of canvas-1 as one edit's unified diff.
-fn canvas_diff() -> Scene {
+fn canvas_diff(banner: Option<&str>) -> Scene {
     let mut scene = canvas_1();
     for w in scene.windows.iter_mut().filter(|w| w.kind == WinKind::Diff) {
         w.body = Body::Unified {
@@ -146,6 +148,7 @@ fn canvas_diff() -> Scene {
                 "pub struct PermissionSettings {\n    pub enabled: bool,\n}",
                 "pub struct PermissionSettings {\n    pub enabled: bool,\n    /// Seconds before denying.\n    pub timeout: u64,\n}",
             ),
+            banner: banner.map(Into::into),
         };
     }
     scene

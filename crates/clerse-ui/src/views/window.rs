@@ -1042,10 +1042,11 @@ impl ThreadWindow {
             Body::Diff { before, after } => {
                 ui::diff_block(diff_lines(before), diff_lines(after)).into_any_element()
             }
-            Body::Unified { path, rows } => {
+            Body::Unified { path, rows, banner } => {
                 let mut v = vec![ui::diff_path(path).into_any_element()];
+                v.extend(banner.iter().map(|b| ui::diff_banner(b).into_any_element()));
                 v.extend(
-                    ui::diff_rows(diff_lines(rows))
+                    ui::diff_split(diff_lines(rows))
                         .into_iter()
                         .map(IntoElement::into_any_element),
                 );

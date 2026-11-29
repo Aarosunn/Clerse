@@ -11,7 +11,7 @@
 
 use crate::route::{LANE_OFFSET, lane_gap};
 use crate::scene::{Dot, Rect, Section, SectionId};
-use clerse_theme::tokens::{FOLD_BASE, FOLD_TAB};
+use clerse_theme::tokens::{DIFF_WIN_W, FOLD_BASE, FOLD_TAB};
 
 pub const PARKED: SectionId = 1;
 pub const MAIN: SectionId = 2;
@@ -173,6 +173,9 @@ pub fn workbench(c: Counts, branch_heights: &[f32]) -> Layout {
     if c.changes > 0 {
         let mut col = SIDE_COL;
         col.win_h = 200.;
+        // Wide enough for a side-by-side diff.
+        col.win_w = DIFF_WIN_W;
+        col.w = DIFF_WIN_W + SIDE_COL.w - SIDE_COL.win_w;
         // Below Branches while that keeps it beside the main thread, else a further column.
         let n = c.changes as f32;
         let changes_h = col.pad_top + n * col.win_h + (n - 1.) * col.gap + col.pad_bottom;
