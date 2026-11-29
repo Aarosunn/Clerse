@@ -36,6 +36,7 @@ actions!(
         ZoomReset,
         ToggleMinimap,
         ToggleAttachment,
+        PinFile,
         ToggleFocus,
         Park,
         OpenModelPicker,
@@ -73,6 +74,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("0", ZoomReset, canvas),
         KeyBinding::new("m", ToggleMinimap, canvas),
         KeyBinding::new("o", ToggleAttachment, canvas),
+        KeyBinding::new("shift-p", PinFile, canvas),
         KeyBinding::new("z", ToggleFocus, canvas),
         KeyBinding::new("p", Park, canvas),
         // Chords, so they work while typing too (SPEC §7.3).

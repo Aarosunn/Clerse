@@ -3,7 +3,10 @@
 use clerse_protocol::{
     Call, Event, Node, NodeContent, NodeId, NodeStatus, PermissionRequest, Project, Role, ToolCall,
 };
-use clerse_ui::derive::{Derived, UiState, attachment_win, derive, format_duration, relative_time};
+use clerse_ui::derive::{
+    Derived, PinnedFile, UiState, attachment_win, derive, format_duration, pinned_win,
+    relative_time,
+};
 use clerse_ui::scene::*;
 use clerse_ui::state::Model;
 use serde_json::{Value, json};
@@ -974,4 +977,36 @@ fn only_the_latest_todo_write_of_a_chat_is_a_plan_card() {
     )];
     let d = run(&model(nodes), &UiState::default());
     assert!(matches!(items(&d, 1).last(), Some(Item::Tool(r)) if r.verb == "TodoWrite"));
+}
+
+#[test]
+fn a_pinned_file_is_a_read_only_file_window_after_the_attachments() {
+    let m = model(chain());
+    let dir = std::env::temp_dir().join(format!("clerse-pin-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("notes.txt");
+    std::fs::write(&path, "one\ntwo\n").unwrap();
+    let ui = UiState {
+        pinned_files: vec![
+            PinnedFile::read(path.to_str().unwrap()),
+            PinnedFile::read("/no/such/file"),
+        ],
+        ..Default::default()
+    };
+    let d = run(&m, &ui);
+    let w = win(&d, pinned_win(0));
+    assert_eq!((w.kind, w.title.as_str()), (WinKind::File, "notes.txt"));
+    let Body::Terminal { lines, .. } = &w.body else {
+        panic!()
+    };
+    assert_eq!(lines, &["one", "two"]);
+    assert!(w.rect.w > 0. && w.rect.h > 0.);
+    assert_ne!(w.rect, win(&d, pinned_win(1)).rect);
+    let Body::Terminal { lines, .. } = &win(&d, pinned_win(1)).body else {
+        panic!()
+    };
+    assert!(lines[0].starts_with("cannot read"));
+    // No chat link: a pin belongs to no message.
+    assert!(d.scene.links.iter().all(|l| l.to_win != pinned_win(0)));
+    std::fs::remove_dir_all(dir).ok();
 }

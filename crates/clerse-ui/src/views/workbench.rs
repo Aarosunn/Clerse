@@ -1035,6 +1035,39 @@ impl Workbench {
         }
     }
 
+    /// `shift-p` on a reply: pin the first file its tool uses touch that is not pinned yet; when
+    /// all are pinned, unpin them. Reads the file from disk once (read-only viewer window).
+    fn pin_file(&mut self, cx: &mut Context<Self>) {
+        let Some((wid, i)) = self.cursor else { return };
+        if !self.on_canvas() {
+            return;
+        }
+        let Source::Live(l) = &mut self.source else {
+            return;
+        };
+        let Some(node) = l.node_of_item.get(&(wid, i)).copied() else {
+            return;
+        };
+        let Some(n) = l.model.nodes.iter().find(|n| n.id == node) else {
+            return;
+        };
+        let mut paths: Vec<String> = n
+            .content
+            .tools
+            .iter()
+            .map(|t| crate::derive::str_of(&t.input, "file_path"))
+            .filter(|p| !p.is_empty())
+            .collect();
+        paths.dedup();
+        let pinned = &mut l.ui.pinned_files;
+        match paths.iter().find(|p| !pinned.iter().any(|f| &f.path == *p)) {
+            Some(p) => pinned.push(crate::derive::PinnedFile::read(p)),
+            None => pinned.retain(|f| !paths.contains(&f.path)),
+        }
+        l.dirty = true;
+        cx.notify();
+    }
+
     /// `o` on message `i` of window `wid` (also its margin icons' click).
     fn toggle_attachment_at(&mut self, wid: WinId, i: usize, cx: &mut Context<Self>) {
         if !self.on_canvas() {
@@ -1925,6 +1958,7 @@ impl Render for Workbench {
             .on_action(cx.listener(|t, _: &OpenModelPicker, w, cx| t.open_menu(Menu::Model, w, cx)))
             .on_action(cx.listener(|t, _: &OpenAttachMenu, w, cx| t.open_menu(Menu::Attach, w, cx)))
             .on_action(cx.listener(|t, _: &ToggleAttachment, _, cx| t.toggle_attachment(cx)))
+            .on_action(cx.listener(|t, _: &PinFile, _, cx| t.pin_file(cx)))
             .on_key_down(cx.listener(Self::on_key))
             .on_scroll_wheel(cx.listener(Self::on_wheel))
             .on_mouse_down(

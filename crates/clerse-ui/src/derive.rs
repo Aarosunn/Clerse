@@ -24,6 +24,8 @@ pub struct UiState {
     pub parked: BTreeSet<NodeId>,
     /// (assistant node, index into `content.tools`) shown as windows.
     pub open_attachments: BTreeSet<(NodeId, usize)>,
+    /// Local files pinned as read-only viewer windows (`shift-p`): path and its lines as read.
+    pub pinned_files: Vec<PinnedFile>,
     pub minimap: bool,
     pub focus: bool,
     pub zoom_percent: u32,
@@ -38,6 +40,38 @@ pub struct UiState {
     pub tools_open: BTreeSet<(NodeId, usize)>,
     /// Every finished tool line in every chat folded to one chip per reply.
     pub tools_min: bool,
+}
+
+/// A pinned local file, read once when pinned.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PinnedFile {
+    pub path: String,
+    pub lines: Vec<String>,
+}
+
+impl PinnedFile {
+    /// ponytail: one blocking read, capped at 200 KB, no refresh; a read error is shown as the text.
+    pub fn read(path: &str) -> Self {
+        use std::io::Read;
+        let mut buf = vec![];
+        let r = std::fs::File::open(path).and_then(|f| f.take(200_000).read_to_end(&mut buf));
+        let lines = match r {
+            Ok(_) => String::from_utf8_lossy(&buf)
+                .lines()
+                .map(str::to_string)
+                .collect(),
+            Err(e) => vec![format!("cannot read: {e}")],
+        };
+        PinnedFile {
+            path: path.into(),
+            lines,
+        }
+    }
+}
+
+/// Window id of a pinned file: tagged apart from node ids and attachments.
+pub fn pinned_win(i: usize) -> WinId {
+    (1 << 61) | i as u64
 }
 
 /// A scene plus the maps the views need to turn input back into model terms.
@@ -186,7 +220,7 @@ pub fn derive(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
             parked: parked.len(),
             main: main.is_some() || empty,
             branches: branches.len(),
-            changes: changes.len(),
+            changes: changes.len() + ui.pinned_files.len(),
         },
         &heights,
     );
@@ -247,6 +281,34 @@ pub fn derive(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
             });
         }
         d.scene.windows.push(attachment_window(id, tc, *rect));
+    }
+    // Pinned files follow the attachments in the same column; no chat link (they belong to none).
+    for (i, (f, rect)) in ui
+        .pinned_files
+        .iter()
+        .zip(l.changes.iter().skip(changes.len()))
+        .enumerate()
+    {
+        d.scene.windows.push(Win {
+            id: pinned_win(i),
+            section: Some(layout::CHANGES),
+            kind: WinKind::File,
+            title: file_name(&f.path),
+            meta: Some("pinned".into()),
+            status: TabStatus::None,
+            turn_time: None,
+            folded: false,
+            stack: None,
+            dimmed: false,
+            scroll_end: false,
+            scale: 1.0,
+            branch: None,
+            rect: *rect,
+            body: Body::Terminal {
+                lines: f.lines.clone(),
+                footer: Some(f.path.clone()),
+            },
+        });
     }
 
     // Branch lines: from the item showing a thread's parent to the thread's window.
