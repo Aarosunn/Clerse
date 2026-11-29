@@ -291,6 +291,10 @@ pub const TYPE_MONO_TINY: f32 = 10.5;
 /// Tool line in a thread (Geist Mono): canvas-1 "src/settings.rs" is 83.5 px wide.
 pub const TYPE_TOOL_LINE: f32 = 9.4;
 
+/// How long a turn took, under its reply (Geist Mono; owner's preview `.tdur`). Small windows
+/// use TYPE_TOOL_LINE.
+pub const TYPE_TURN_TIME: f32 = 11.5;
+
 /// Diff code and gutter (Geist Mono): 6.5 px per character in canvas-1 / canvas-4.
 pub const TYPE_MONO_DIFF: f32 = 11.0;
 /// Meta text on unselected tabs ("1 h ago", "p. 4").

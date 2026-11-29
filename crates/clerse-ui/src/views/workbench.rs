@@ -486,9 +486,11 @@ impl Workbench {
             })
             .clone();
         let controls = self.controls.clone();
+        let turn_times = l.turn_times(lr.win);
         reader.update(cx, |r, cx| {
             r.set_live(lr.scene, lr.win, lr.cursor, lr.card, offline);
             r.controls = controls;
+            r.turn_times = turn_times;
             cx.notify();
         });
         // The composer follows the selected thread here too; drafts stay per thread.
@@ -725,6 +727,10 @@ impl Workbench {
                 } if full => Some(self.controls.composer(id, model)),
                 _ => None,
             };
+            let turn_times = match &self.source {
+                Source::Live(l) => l.turn_times(id),
+                Source::Fixture { .. } => vec![],
+            };
             let anchors = self.anchors.clone();
             let on = on_event.clone();
             let entity = self
@@ -745,6 +751,10 @@ impl Workbench {
                 }
                 if t.composer_ui != composer_ui {
                     t.composer_ui = composer_ui;
+                    changed = true;
+                }
+                if t.turn_times != turn_times {
+                    t.turn_times = turn_times;
                     changed = true;
                 }
                 if changed {

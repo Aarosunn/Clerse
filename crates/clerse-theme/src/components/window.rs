@@ -342,6 +342,18 @@ fn tab_label(
     tab_label_at(selected, tsize, lead, title, meta, pill)
 }
 
+/// A running turn's time so far, after the status on a tab: quiet mono, no pill.
+fn tab_time(selected: bool, time: &str) -> Div {
+    let (size, c) = if selected {
+        (TYPE_TAB_PILL, TAB_META_ON_ACCENT)
+    } else {
+        (TYPE_TAB_PILL_SMALL, TEXT_HINT)
+    };
+    mono(size, c)
+        .flex_none()
+        .child(SharedString::from(time.to_string()))
+}
+
 fn tab_label_at(
     selected: bool,
     tsize: f32,
@@ -496,6 +508,7 @@ pub struct WindowFrame {
     title: SharedString,
     meta: Option<SharedString>,
     pill: Option<Pill>,
+    time: Option<SharedString>,
     show_controls: bool,
     on_min: Option<ClickHandler>,
     on_max: Option<ClickHandler>,
@@ -514,6 +527,7 @@ pub fn window_frame(selected: bool, title: impl Into<SharedString>) -> WindowFra
         title: title.into(),
         meta: None,
         pill: None,
+        time: None,
         show_controls: true,
         on_min: None,
         on_max: None,
@@ -543,6 +557,11 @@ impl WindowFrame {
     /// Draw the meta word as a status pill (a chat that is live, waiting, failed or stopped).
     pub fn pill(mut self, p: Pill) -> Self {
         self.pill = Some(p);
+        self
+    }
+    /// A running turn's time so far ("12s"), drawn after the status.
+    pub fn time(mut self, t: impl Into<SharedString>) -> Self {
+        self.time = Some(t.into());
         self
     }
     pub fn controls(mut self, c: bool) -> Self {
@@ -634,13 +653,15 @@ impl RenderOnce for WindowFrame {
             let slant = f32::from(TabGeom::for_height(px(th)).slant_width(px(th)));
             tab = tab.pad_left(l).gap(g).pad_right(slant + 0.62 * th + extra);
         }
-        let tab = tab.children(tab_label(
-            self.selected,
-            self.lead,
-            &self.title,
-            self.meta.as_ref().map(|m| m.as_ref()),
-            self.pill,
-        ));
+        let tab = tab
+            .children(tab_label(
+                self.selected,
+                self.lead,
+                &self.title,
+                self.meta.as_ref().map(|m| m.as_ref()),
+                self.pill,
+            ))
+            .children(self.time.as_ref().map(|t| tab_time(self.selected, t)));
         let body = window_body(self.selected)
             .mt(u(th))
             .child(div().size_full().children(self.children))

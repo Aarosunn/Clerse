@@ -3,7 +3,7 @@
 use clerse_protocol::{
     Call, Event, Node, NodeContent, NodeId, NodeStatus, PermissionRequest, Project, Role, ToolCall,
 };
-use clerse_ui::derive::{Derived, UiState, attachment_win, derive, relative_time};
+use clerse_ui::derive::{Derived, UiState, attachment_win, derive, format_duration, relative_time};
 use clerse_ui::scene::*;
 use clerse_ui::state::Model;
 use serde_json::{Value, json};
@@ -437,6 +437,31 @@ fn a_live_tab_says_what_the_turn_is_doing() {
         live_status("text", vec![done("Bash"), out("Read")]),
         TabStatus::Reading
     );
+}
+
+#[test]
+fn durations_read_like_a_shell_timer() {
+    assert_eq!(format_duration(0), "0s");
+    assert_eq!(format_duration(4_999), "4s");
+    assert_eq!(format_duration(59_999), "59s");
+    assert_eq!(format_duration(60_000), "1m 0s");
+    assert_eq!(format_duration(72_300), "1m 12s");
+    assert_eq!(format_duration(3_725_000), "62m 5s");
+    assert_eq!(format_duration(-5), "0s", "a clock that ran backwards");
+}
+
+#[test]
+fn a_running_turn_shows_its_time_so_far_and_a_finished_one_does_not() {
+    let mut nodes = chain();
+    assert_eq!(
+        win(&run(&model(nodes.clone()), &UiState::default()), 1).turn_time,
+        None
+    );
+    // The reply node was created 72 s ago and still streams.
+    nodes[3].status = NodeStatus::Streaming;
+    nodes[3].created_at = NOW - 72_300;
+    let d = run(&model(nodes), &UiState::default());
+    assert_eq!(win(&d, 1).turn_time.as_deref(), Some("1m 12s"));
 }
 
 #[test]

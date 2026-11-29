@@ -52,6 +52,34 @@ pub fn breath(t: f32) -> f32 {
     (1. - (t * std::f32::consts::TAU).cos()) / 2.
 }
 
+/// How long a finished turn's time shows under its reply before it fades (owner's preview
+/// `tdur`).
+pub const LINGER_MS: u64 = 3400;
+
+/// Opacity of something that shows briefly at progress `t`: in by 10%, there until 70%, gone
+/// at the end.
+pub fn linger_opacity(t: f32) -> f32 {
+    (t / 0.1).min((1. - t) / 0.3).clamp(0., 1.)
+}
+
+/// Play `f(element, opacity)` once over [`LINGER_MS`], keyed by `id`: the element appears,
+/// stays and fades out. With motion off it just stays (`f(el, 1.0)`).
+pub fn linger<E: IntoElement + 'static>(
+    el: E,
+    id: impl Into<ElementId>,
+    f: impl Fn(E, f32) -> E + 'static,
+) -> AnyElement {
+    if disabled() {
+        return f(el, 1.).into_any_element();
+    }
+    el.with_animation(
+        id,
+        Animation::new(Duration::from_millis(LINGER_MS)),
+        move |el, t| f(el, linger_opacity(t)),
+    )
+    .into_any_element()
+}
+
 /// The splash fading out once the launch has played and the daemon answers.
 pub const SPLASH_OUT_MS: u64 = SLOW_MS;
 
@@ -126,6 +154,16 @@ pub fn pulse<E: IntoElement + 'static>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_lingering_thing_comes_in_stays_and_goes() {
+        assert_eq!(linger_opacity(0.), 0.);
+        assert_eq!(linger_opacity(0.1), 1.);
+        assert_eq!(linger_opacity(0.5), 1.);
+        assert!((linger_opacity(0.7) - 1.).abs() < 1e-5);
+        assert!((linger_opacity(0.85) - 0.5).abs() < 1e-5);
+        assert_eq!(linger_opacity(1.), 0.);
+    }
 
     #[test]
     fn a_swell_rests_in_the_middle() {

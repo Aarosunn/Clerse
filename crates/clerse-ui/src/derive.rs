@@ -528,6 +528,11 @@ fn thread_win(
         title,
         meta: None,
         status: tab_status(&nodes, waiting, ctx.now_ms),
+        // The daemon creates the reply node when the turn starts, so its age is the turn's.
+        turn_time: nodes
+            .iter()
+            .find(|n| n.status == NodeStatus::Streaming)
+            .map(|n| format_duration(ctx.now_ms - n.created_at)),
         folded: false,
         stack: None,
         dimmed: false,
@@ -680,6 +685,7 @@ fn attachment_window(id: WinId, t: &ToolCall, rect: Rect) -> Win {
         title,
         meta: stat(t),
         status: TabStatus::None,
+        turn_time: None,
         folded: false,
         stack: None,
         dimmed: false,
@@ -823,6 +829,16 @@ pub fn format_tokens(t: u64) -> String {
     }
     let k = format!("{:.1}", t as f64 / 1000.);
     format!("{}k", k.strip_suffix(".0").unwrap_or(&k))
+}
+
+/// How long a turn took or has taken: "4s", "1m 12s" (whole seconds, like a shell prompt timer).
+pub fn format_duration(ms: i64) -> String {
+    let secs = ms.max(0) / 1000;
+    if secs < 60 {
+        format!("{secs}s")
+    } else {
+        format!("{}m {}s", secs / 60, secs % 60)
+    }
 }
 
 /// "just now", "4 min ago", "1 h ago", "yesterday", "Nov 25" (UTC dates).

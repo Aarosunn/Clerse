@@ -78,6 +78,8 @@ pub struct Win {
     pub meta: Option<String>,
     /// What a chat is doing (`TabStatus::None` on every other kind of window).
     pub status: TabStatus,
+    /// How long a chat's running turn has taken so far ("12s", "1m 4s"), drawn after the status.
+    pub turn_time: Option<String>,
     /// Only the tab shows (parked and context items).
     pub folded: bool,
     /// Member of a stack of same-kind windows (experiment folders). Stack order is back to

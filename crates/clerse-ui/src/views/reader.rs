@@ -95,6 +95,8 @@ pub struct ReaderView {
     pub on_event: Option<ReaderHandler>,
     /// UI-only composer state. Live: the workbench's copy, pushed on every change.
     pub controls: Controls,
+    /// Live: finished turns this UI clocked, by the item they are drawn under.
+    pub turn_times: Vec<super::live::TurnTime>,
     /// The input had the focus when the open popover opened (fixture mode).
     refocus_input: bool,
     /// Live: the daemon socket is down (rail).
@@ -156,6 +158,7 @@ impl ReaderView {
             tops: Rc::new(RefCell::new(vec![None; n])),
             on_event: None,
             controls: Controls::default(),
+            turn_times: vec![],
             refocus_input: false,
             offline: false,
             shown: None,
@@ -462,10 +465,15 @@ impl ReaderView {
                     .map(|m| ui::attach_icon(kind_icon(m.kind), self.icon_open(i, m)).w(u(27.5))),
             );
         div()
+            .group(super::window::TURN_GROUP)
             .relative()
             .w(u(col_w))
             .flex_none()
             .child(content)
+            .children(
+                (self.turn_times.iter().find(|t| t.item == i))
+                    .map(|t| super::window::turn_time(t, true)),
+            )
             .child(probe(&self.tops, i))
             .children((self.cursor == Some(i)).then(|| {
                 div()

@@ -19,6 +19,7 @@ use gpui::{
 
 use super::canvas::{ZoomScope, scale_of};
 use super::input::TextInput;
+use super::live::TurnTime;
 use crate::markdown::text_len;
 use crate::scene::{Body, Composer, DiffKind, Dot, Item, Span, TabStatus, Win, WinId, WinKind};
 use crate::select::{OptionRole, WinView, option_role};
@@ -143,6 +144,8 @@ pub struct ThreadWindow {
     pub status: Option<(String, bool)>,
     /// UI-only composer state (model label, open popover); full composer only.
     pub composer_ui: Option<ComposerView>,
+    /// Finished turns this UI clocked, by the item they are drawn under (live mode).
+    pub turn_times: Vec<TurnTime>,
     on_event: EventHandler,
     pub scroll: ScrollHandle,
     anchors: Anchors,
@@ -241,6 +244,7 @@ impl ThreadWindow {
             closed: vec![],
             status: None,
             composer_ui: None,
+            turn_times: vec![],
             on_event,
             scroll: ScrollHandle::new(),
             anchors,
@@ -384,6 +388,39 @@ fn lod_body(rows: Vec<(usize, bool)>) -> impl IntoElement {
     .size_full()
 }
 
+/// Hover group of a message row: a finished turn's time shows again while the pointer is over
+/// its reply. (gpui resolves a group name to the nearest enclosing row, so one name serves all.)
+pub const TURN_GROUP: &str = "clerse-turn";
+
+/// How long a finished turn took, right-aligned in the gap under its reply. It hangs below the
+/// row (no layout height: nothing moves when it appears). It shows for a few seconds after the
+/// turn ends, then only while the pointer is over the row (`TURN_GROUP`); with motion off it
+/// is always shown. Shared by the canvas windows and the Reader.
+pub fn turn_time(t: &TurnTime, big: bool) -> AnyElement {
+    use clerse_theme::motion;
+    let (size, drop) = if big {
+        (TYPE_TURN_TIME, 16.)
+    } else {
+        (TYPE_TOOL_LINE, 12.)
+    };
+    let label = ui::mono(size, TEXT_HINT)
+        .absolute()
+        .right_0()
+        .bottom(u(-drop))
+        .child(SharedString::from(t.text.clone()));
+    if motion::disabled() {
+        return label.into_any_element();
+    }
+    let label = label.opacity(0.).group_hover(TURN_GROUP, |s| s.opacity(1.));
+    // Only a turn that has just ended plays the linger; an older one (a window opened later, a
+    // re-render) stays hidden until hovered.
+    if super::live::unix_ms() - t.ended_ms < motion::LINGER_MS as i64 {
+        motion::linger(label, ("turn-time", t.node as usize), |l, o| l.opacity(o))
+    } else {
+        label.into_any_element()
+    }
+}
+
 /// Size of the first-prompt question (the Reader's title size, one step down).
 const FIRST_PROMPT_TYPE: f32 = 24.;
 
@@ -497,6 +534,9 @@ impl ThreadWindow {
                     .child(probe(&self.anchors, Anchor::Msg(id, i))),
             );
         }
+        if let Some(t) = self.turn_times.iter().find(|t| t.item == i) {
+            main = main.child(turn_time(t, big));
+        }
         if self.cursor == Some(i) {
             main = main.child(
                 div()
@@ -514,6 +554,7 @@ impl ThreadWindow {
         // Mouse down on a message puts the cursor there (it selects the window too).
         let row = div()
             .id(("msg", i))
+            .group(TURN_GROUP)
             .relative()
             .w_full()
             .flex_none()
@@ -893,6 +934,9 @@ impl ThreadWindow {
         }
         if let Some(p) = pill(&w.status) {
             frame = frame.pill(p);
+        }
+        if let Some(t) = &w.turn_time {
+            frame = frame.time(t.clone());
         }
         // Scrollbar thumb from the scroll handle (one frame late; fine for a thumb), as fractions
         // of the body under the tab: the scroll viewport's share of it, inset 6 px at each end.
