@@ -1707,7 +1707,7 @@ const COMMANDS: &[Command] = &[
     ),
     cmd(
         "Settings",
-        Glyph::Sun,
+        Glyph::Gear,
         "Switch model (global)",
         &["ctrl", "m"],
         Cmd::Model,

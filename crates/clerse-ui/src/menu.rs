@@ -47,7 +47,7 @@ pub enum Glyph {
     Workflow,
     FolderTree,
     Refresh,
-    Sun,
+    Gear,
     Server,
     List,
     PanelTop,

@@ -1117,7 +1117,7 @@ fn palette() -> Palette {
             group(
                 "Model",
                 vec![prow(
-                    Glyph::Sun,
+                    Glyph::Gear,
                     "Switch model for this branch",
                     Some("Opus 5.5"),
                     &["ctrl", "m"],
@@ -1348,7 +1348,7 @@ fn settings() -> Settings {
     Settings {
         search_placeholder: s("Search settings"),
         nav: vec![
-            page(Glyph::Sun, "General", false),
+            page(Glyph::Gear, "General", false),
             page(Glyph::Message, "Agents and models", false),
             page(Glyph::Alert, "Permissions", true),
             page(Glyph::List, "Keybinds", false),

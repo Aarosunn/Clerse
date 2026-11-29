@@ -39,7 +39,7 @@ pub fn icon_of(g: Glyph) -> Icon {
         Glyph::Workflow => Icon::Flow,
         Glyph::FolderTree => Icon::ListTree,
         Glyph::Refresh => Icon::RotateCw,
-        Glyph::Sun => Icon::Sun,
+        Glyph::Gear => Icon::Settings,
         Glyph::Server => Icon::Server,
         Glyph::List => Icon::List,
         Glyph::PanelTop => Icon::AppWindow,
@@ -125,7 +125,7 @@ pub fn top_bar(t: &TopBar, icons: bool, tx: &Tx) -> Div {
                 .cursor_pointer()
                 .on_click(tx.on(Click::Settings))
                 .child(
-                    icon(Icon::Sun, u(16.), color(TEXT_HINT))
+                    icon(Icon::Settings, u(16.), color(TEXT_HINT))
                         .group_hover("menu-settings", |s| s.text_color(color(TEXT))),
                 ),
         )
