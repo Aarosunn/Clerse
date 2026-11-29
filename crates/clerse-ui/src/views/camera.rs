@@ -51,6 +51,29 @@ pub fn reveal(
     (dx, fit(y0, y1, top, bottom))
 }
 
+/// The standard view: a little zoomed out, so some canvas shows round the home chat (preview v22).
+pub const ZOOM_HOME: f32 = 0.9;
+/// Home chat top: world px below the canvas top (its bottom then ends 78 above the canvas
+/// bottom: the bar plus a gap).
+const HOME_TOP: f32 = 122.;
+
+/// Size of the home chat in world px, from the canvas `c` seen at `ZOOM_HOME` (preview:
+/// `min(860, v.w-140)` by `min(900, v.h-200)`). Only the empty project's "New thread" window is
+/// sized this way; threads keep their layout size.
+pub fn home_size(c: Rect) -> (f32, f32) {
+    let (w, h) = (c.w / ZOOM_HOME, c.h / ZOOM_HOME);
+    ((w - 140.).min(860.), (h - 200.).min(900.))
+}
+
+/// Pan that puts the home chat `win` (world rect) centred, `HOME_TOP` world px below the
+/// canvas top, at `ZOOM_HOME`.
+pub fn home_pan(win: Rect, c: Rect) -> (f32, f32) {
+    (
+        c.x + c.w / 2. - (win.x + win.w / 2.) * ZOOM_HOME,
+        c.y + (HOME_TOP - win.y) * ZOOM_HOME,
+    )
+}
+
 /// This frame's selected window, as the camera sees it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Target {
@@ -80,7 +103,7 @@ pub struct Follow {
 impl Follow {
     /// The camera (pan, zoom) for this frame, or None to leave it alone.
     /// - A project just opened: the composition fitted to the canvas (`fit::initial_camera`).
-    /// - A fresh project: zoom 1, its "New thread" window centred horizontally (once).
+    /// - A fresh project: zoom `ZOOM_HOME`, its "New thread" window placed by `home_pan` (once).
     /// - The selection or the pending requests changed: pan just enough to show the window.
     /// - Only the window's rect changed (it grew, or one above it did): keep showing it, but
     ///   only if it was fully in view at its old rect, so a manual pan away is not undone.
@@ -106,12 +129,17 @@ impl Follow {
             self.centred = t.project;
             // Its own placement: a resize keeps it centred instead of fitting again.
             self.fitted = false;
-            zoom = 1.;
-            pan.0 = c.x + c.w / 2. - (t.rect.x + t.rect.w / 2.);
+            zoom = ZOOM_HOME;
+            pan = home_pan(t.rect, c);
             moved = true;
         }
         let key = (t.node, t.win, t.requests);
-        let in_view = |r: Rect| reveal(r, pan, zoom, c, minimap, focus) == (0., 0.);
+        // Half a px of slack: a window revealed to the edge must still count as in view after
+        // float rounding at a zoom like 0.9, or the camera stops following it as it grows.
+        let in_view = |r: Rect| {
+            let (dx, dy) = reveal(r, pan, zoom, c, minimap, focus);
+            dx.abs() < 0.5 && dy.abs() < 0.5
+        };
         let reveal_now = if self.key != Some(key) {
             true
         } else if self.rect != Some(t.rect) {
@@ -340,7 +368,7 @@ mod tests {
     }
 
     #[test]
-    fn a_fresh_project_is_centred_at_zoom_1_once() {
+    fn a_fresh_project_is_centred_at_home_zoom_once() {
         let mut f = Follow::default();
         let t = Target {
             node: None,
@@ -349,9 +377,54 @@ mod tests {
             ..target(0, MAIN)
         };
         let (pan, zoom) = f.step(t, (0., 0.), 0.5, C, true, false).unwrap();
-        assert_eq!(zoom, 1.);
-        assert_eq!(pan.0 + MAIN.x + MAIN.w / 2., C.x + C.w / 2.);
+        assert_eq!(zoom, ZOOM_HOME);
+        let k = ZOOM_HOME;
+        assert!((pan.0 + (MAIN.x + MAIN.w / 2.) * k - (C.x + C.w / 2.)).abs() < 1e-3);
+        assert!((pan.1 + MAIN.y * k - (C.y + HOME_TOP * k)).abs() < 1e-3);
         // Panned by hand afterwards: not centred again.
         assert_eq!(f.step(t, (pan.0 - 300., pan.1), 1., C, true, false), None);
+    }
+
+    #[test]
+    fn home_chat_numbers() {
+        // 1510x964 canvas at 90%: 860 wins the width, 871 (= 1071 - 200) the height.
+        let (w, h) = home_size(C);
+        assert_eq!(w, 860.);
+        assert!((h - (964. / 0.9 - 200.)).abs() < 1e-3);
+        let small = Rect {
+            w: 900.,
+            h: 600.,
+            ..C
+        };
+        let (w, h) = home_size(small);
+        assert!((w - (900. / 0.9 - 140.)).abs() < 1e-3 && (h - (600. / 0.9 - 200.)).abs() < 1e-3);
+        // Bottom of the chat (top 122 + h) is 78 world px above the view bottom.
+        let (_, h) = home_size(C);
+        assert!((HOME_TOP + h - (C.h / ZOOM_HOME - 78.)).abs() < 1e-2);
+    }
+
+    #[test]
+    fn a_window_revealed_to_the_edge_still_follows_at_90_percent() {
+        let mut f = Follow::default();
+        let r = Rect {
+            x: 960.,
+            y: 500.,
+            w: 588.,
+            h: 220.,
+        };
+        let (mut pan, z) = ((0., 0.), ZOOM_HOME);
+        if let Some((p, _)) = f.step(target(5, r), pan, z, C, true, false) {
+            pan = p;
+        }
+        for i in 1..6 {
+            let g = Rect {
+                h: r.h + 80. * i as f32,
+                ..r
+            };
+            if let Some((p, _)) = f.step(target(5, g), pan, z, C, true, false) {
+                pan = p;
+            }
+            assert!(reveal(g, pan, z, C, true, false).1.abs() < 0.5, "step {i}");
+        }
     }
 }

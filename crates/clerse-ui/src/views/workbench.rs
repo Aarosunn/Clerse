@@ -22,7 +22,7 @@ use gpui::{
     Window, div, point, prelude::*, px,
 };
 
-use super::camera::{Glide, Target, zoom_snap};
+use super::camera::{Glide, Target, ZOOM_HOME, home_pan, home_size, zoom_snap};
 use super::canvas::{Camera, GRID_PHASE, LastOffsets, RouteCache, World, canvas, size_f};
 use super::chrome;
 use super::fit;
@@ -717,6 +717,7 @@ impl Workbench {
 
     /// Live: keep the selected window in view and centre a fresh project (`camera::Follow`).
     fn follow(&mut self, c: Rect) {
+        self.home_win(c);
         let Source::Live(l) = &mut self.source else {
             return;
         };
@@ -760,6 +761,30 @@ impl Workbench {
             };
             self.glide_to(pan, zoom, ms);
         }
+    }
+
+    /// The empty project's home chat, sized to the canvas (`camera::home_size`); its "Main
+    /// thread" section grows with it. None when the selection is anything else. Idempotent.
+    fn home_win(&mut self, c: Rect) -> Option<Rect> {
+        if self.scene.selected != Some(EMPTY_WIN) {
+            return None;
+        }
+        let w = self.scene.windows.iter_mut().find(|w| w.id == EMPTY_WIN)?;
+        let (hw, hh) = home_size(c);
+        let (dw, dh) = (hw - w.rect.w, hh - w.rect.h);
+        w.rect.w = hw;
+        w.rect.h = hh;
+        let r = w.rect;
+        if let Some(s) = self
+            .scene
+            .sections
+            .iter_mut()
+            .find(|s| s.id == crate::layout::MAIN)
+        {
+            s.rect.w += dw;
+            s.rect.h += dh;
+        }
+        Some(r)
     }
 
     // ---------------------------------------------------------------- camera motion
@@ -1395,12 +1420,21 @@ impl Workbench {
         let mut t = self.target_camera();
         // The label is `zoom_percent * zoom` (`chrome::zoom_label`); 100 in the live app.
         let base = self.scene.zoom_percent as f32 / 100.;
+        let live = self.live_ref().is_some();
         let zoom = if dir == 0. {
-            1.
+            // The standard view: 90% in the live app (fixtures keep their mockup's natural size).
+            if live { ZOOM_HOME } else { 1. }
         } else {
             zoom_snap(t.zoom * base, dir > 0.) / base
         };
         t.zoom_about(zoom, point(c.x + c.w / 2., c.y + c.h / 2.));
+        if dir == 0.
+            && let Some(win) = self.home_win(c)
+        {
+            // On a fresh project the home chat goes back in place too.
+            let (x, y) = home_pan(win, c);
+            t.pan = point(x, y);
+        }
         self.camera_auto = false;
         let ratio = t.zoom / self.camera.zoom;
         self.glide_to((t.pan.x, t.pan.y), t.zoom, motion::BASE_MS);
@@ -3274,10 +3308,24 @@ mod tests {
             t.input.update(cx, |i, _| i.set_text("hello".into()));
         });
         cx.run_until_parked();
+        let (vw, vh) = cx.update(|w, _| size_f(w.viewport_size()));
+        let c = chrome::canvas_rect(vw, vh);
         wb.read_with(cx, |t, cx| {
             assert_eq!(t.composer_win, Some(crate::derive::EMPTY_WIN));
             assert_eq!(t.input.read(cx).content.to_string(), "hello");
+            // The standard view: 90% zoom, home chat sized to the canvas, top 122 below it.
+            let win = t.scene.windows.iter().find(|w| w.id == EMPTY_WIN).unwrap();
+            let (hw, hh) = home_size(c);
+            assert_eq!((win.rect.w, win.rect.h), (hw, hh));
+            assert_eq!(t.target_camera().zoom, ZOOM_HOME);
+            let top = t.target_camera().pan.y + win.rect.y * ZOOM_HOME;
+            assert!((top - (c.y + 122. * ZOOM_HOME)).abs() < 1e-2);
         });
+        // Reset (0) after a manual zoom goes back to the same view.
+        wb.update(cx, |t, cx| t.set_zoom(2., point(400., 300.), cx));
+        cx.simulate_keystrokes("0");
+        cx.run_until_parked();
+        wb.read_with(cx, |t, _| assert_eq!(t.target_camera().zoom, ZOOM_HOME));
     }
 
     #[gpui::test]
