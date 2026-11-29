@@ -21,7 +21,9 @@ use super::canvas::{ZoomScope, scale_of};
 use super::input::TextInput;
 use super::live::TurnTime;
 use crate::markdown::text_len;
-use crate::scene::{Body, Composer, DiffKind, Dot, Item, Span, TabStatus, Win, WinId, WinKind};
+use crate::scene::{
+    Body, Composer, DiffKind, Dot, Item, Span, TabStatus, ToolState as S, Win, WinId, WinKind,
+};
 use crate::select::{OptionRole, WinView, option_role};
 use crate::ui_state::{ComposerView, Hit, Menu, Row};
 
@@ -92,6 +94,10 @@ pub enum ToolClick {
     Group(usize),
     /// A single line: open or close that tool's attachment window (index into the reply's tools).
     Open(usize),
+    /// The dash on a finished line: fold every finished tool line of every chat (D5).
+    Minimise,
+    /// The chip that stands for a reply's folded lines: bring them all back.
+    Restore,
 }
 
 pub type ToolHandler = Rc<dyn Fn(ToolClick, &mut Window, &mut App)>;
@@ -123,6 +129,26 @@ pub fn tool_view(
             .collect::<Vec<_>>()
             .join("  ")
     };
+    // The dash of a finished line. It acts on mouse down and stops there, so the line's own
+    // click (open / unfold) does not also fire.
+    let dash = |id: String, finished: bool| -> Option<AnyElement> {
+        let on = on.clone().filter(|_| finished)?;
+        Some(
+            ui::tool_dash(size)
+                .debug_selector({
+                    let sel = id.clone();
+                    move || sel.clone()
+                })
+                .id(SharedString::from(id))
+                .cursor_pointer()
+                .hover(|s| s.bg(color(WINDOW_RAISED)))
+                .on_mouse_down(MouseButton::Left, move |_, w, cx| {
+                    cx.stop_propagation();
+                    on(ToolClick::Minimise, w, cx)
+                })
+                .into_any_element(),
+        )
+    };
     let line = |row: gpui::Div, id: String, click: Option<ToolClick>| -> AnyElement {
         let (Some(on), Some(click)) = (on.clone(), click) else {
             return row.into_any_element();
@@ -139,9 +165,8 @@ pub fn tool_view(
         let row = ui::tool_row(
             size,
             wrench,
-            &r.verb,
-            &r.target,
-            &note(&r.stat, &r.time),
+            [&r.verb, &r.target, &note(&r.stat, &r.time)],
+            dash(format!("tool-min-{key}-{}", r.index), r.state != S::Running),
             tool_mark(r.state),
             n,
         );
@@ -160,9 +185,8 @@ pub fn tool_view(
             let head = ui::tool_row(
                 size,
                 true,
-                &g.lead,
-                &g.rest,
-                g.time.as_deref().unwrap_or(""),
+                [&g.lead, &g.rest, g.time.as_deref().unwrap_or("")],
+                dash(format!("tools-min-{key}"), g.state != S::Running),
                 tool_mark(g.state),
                 hash,
             );
@@ -179,6 +203,20 @@ pub fn tool_view(
                 )
             });
             div().w_full().child(head).children(rows).into_any_element()
+        }
+        Item::ToolsFolded(n) => {
+            let chip = ui::tool_folded(size, *n);
+            let Some(on) = on else {
+                return chip.into_any_element();
+            };
+            chip.id(SharedString::from(format!("tools-folded-{key}")))
+                .debug_selector({
+                    let sel = format!("tools-folded-{key}");
+                    move || sel.clone()
+                })
+                .cursor_pointer()
+                .on_click(move |_, w, cx| on(ToolClick::Restore, w, cx))
+                .into_any_element()
         }
         _ => div().into_any_element(),
     }
@@ -473,7 +511,7 @@ fn bar_rows(items: &[Item], chars_per_line: usize) -> Vec<(usize, bool)> {
         .map(|it| match it {
             Item::User(b) => (text_len(b) / chars_per_line + 1, true),
             Item::Assistant { blocks, .. } => (text_len(blocks) / chars_per_line + 1, false),
-            Item::Tool(_) | Item::ToolGroup(_) => (1, false),
+            Item::Tool(_) | Item::ToolGroup(_) | Item::ToolsFolded(_) => (1, false),
             Item::Permission(_) => (4, true),
         })
         .collect()
@@ -645,7 +683,7 @@ impl ThreadWindow {
                     .id(("md", i))
                     .into_any_element()
             }
-            Item::Tool(_) | Item::ToolGroup(_) => {
+            Item::Tool(_) | Item::ToolGroup(_) | Item::ToolsFolded(_) => {
                 let on = self.on_event.clone();
                 let handler: ToolHandler =
                     Rc::new(move |c, w, cx| on(WinEvent::Tool(id, i, c), w, cx));

@@ -295,7 +295,7 @@ fn canvas_page() -> impl IntoElement {
                             .text("control_request already carries the tool name, so each pending entry can look up its own deadline. I'd keep one default and let a few tools override it."),
                     )
                     .into_any_element(),
-                tool_row(TYPE_TOOL_LINE, true, "Edit", "src/settings.rs", "+22 \u{2212}4", ToolMark::Done, 0)
+                tool_row(TYPE_TOOL_LINE, true, ["Edit", "src/settings.rs", "+22 \u{2212}4"], None, ToolMark::Done, 0)
                     .into_any_element(),
                 prose(TYPE_SMALL_WINDOW)
                     .text("Adding a ")

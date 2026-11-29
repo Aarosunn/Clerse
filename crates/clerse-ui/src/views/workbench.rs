@@ -1035,13 +1035,18 @@ impl Workbench {
         let Source::Live(l) = &mut self.source else {
             return;
         };
+        if matches!(c, ToolClick::Minimise | ToolClick::Restore) {
+            l.ui.tools_min = c == ToolClick::Minimise;
+            l.dirty = true;
+            return cx.notify();
+        }
         let Some(node) = l.node_of_item.get(&(win, item)).copied() else {
             return;
         };
         let (set, key) = match c {
             ToolClick::Group(k) => (&mut l.ui.tools_open, (node, k)),
             ToolClick::Open(t) if canvas => (&mut l.ui.open_attachments, (node, t)),
-            ToolClick::Open(_) => return,
+            ToolClick::Open(_) | ToolClick::Minimise | ToolClick::Restore => return,
         };
         if !set.remove(&key) {
             set.insert(key);
@@ -2670,6 +2675,26 @@ mod tests {
         wb.read_with(cx, |t, _| {
             assert!(t.live_ref().unwrap().ui.open_attachments.contains(&(2, 2)));
         });
+
+        // The dash on a finished line folds every finished tool line of every chat into one
+        // chip after the reply; the chip's click brings them all back.
+        let min: &'static str =
+            Box::leak(format!("tool-min-{win}-{}-2", reply + 2).into_boxed_str());
+        let chip: &'static str =
+            Box::leak(format!("tools-folded-{win}-{}", reply + 1).into_boxed_str());
+        assert!(cx.debug_bounds(chip).is_none());
+        click_on(cx, min);
+        wb.read_with(cx, |t, _| assert!(t.live_ref().unwrap().ui.tools_min));
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+        // (debug bounds of lines that left are not cleared: the chip being drawn is the proof.)
+        assert!(cx.debug_bounds(chip).is_some());
+        let chip: &'static str =
+            Box::leak(format!("tools-folded-{win}-{}", reply + 1).into_boxed_str());
+        click_on(cx, chip);
+        wb.read_with(cx, |t, _| assert!(!t.live_ref().unwrap().ui.tools_min));
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
     }
 
     /// Click decision `key` on the canvas card that shows request `id`.

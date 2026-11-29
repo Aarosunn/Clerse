@@ -442,7 +442,7 @@ impl ReaderView {
                     )
                     .into_any_element()
             }
-            Item::Tool(_) | Item::ToolGroup(_) => {
+            Item::Tool(_) | Item::ToolGroup(_) | Item::ToolsFolded(_) => {
                 let handler = (self.on_event.clone().zip(self.win)).map(|(on, win)| {
                     let h: super::window::ToolHandler =
                         Rc::new(move |c, w, cx| on(ReaderEvent::Tool(win, i, c), w, cx));

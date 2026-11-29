@@ -331,20 +331,20 @@ pub enum ToolMark {
     Stopped,
 }
 
-/// One tool line of a thread (owner's preview): wrench, a bright `lead` ("Read 3 files", "$",
-/// "Edit"), the quieter `rest` (command, path; cut with an ellipsis), then `note` ("+22 −4",
+/// One tool line of a thread (owner's preview): wrench, a bright `text[0]` ("Read 3 files", "$",
+/// "Edit"), the quieter `text[1]` (command, path; cut with an ellipsis), then `text[2]` ("+22 −4",
 /// "1.2s") and the status mark at the right end. `wrench: false` is a row under a summary
-/// line: no icon, the caller indents it. `key` tells the spinners of sibling lines apart.
+/// line: no icon, the caller indents it. `dash`: the minimise control of a finished line (left of the mark). `key` tells the spinners of sibling lines apart.
 pub fn tool_row(
     size: f32,
     wrench: bool,
-    lead: &str,
-    rest: &str,
-    note: &str,
+    text: [&str; 3],
+    dash: Option<AnyElement>,
     mark: ToolMark,
     key: usize,
 ) -> Div {
     let s = |x: &str| SharedString::from(x.to_string());
+    let [lead, rest, note] = text;
     let glyph = size * 0.95;
     let mark: AnyElement = match mark {
         // The only moving part, and as small as it can be: while it shows, the window repaints
@@ -387,6 +387,7 @@ pub fn tool_row(
                 .child(s(rest)),
         )
         .child(mono(size * 0.92, TEXT_HINT).flex_none().child(s(note)))
+        .children(dash)
         .child(
             div()
                 .w(u(size * 1.1))
@@ -396,6 +397,33 @@ pub fn tool_row(
                 .justify_center()
                 .child(mark),
         )
+}
+
+/// The small minimise dash at the right of a finished tool line.
+pub fn tool_dash(size: f32) -> Div {
+    div()
+        .flex_none()
+        .px(u(size * 0.3))
+        .rounded(u(4.))
+        .child(icon(Icon::Minus, u(size), color(TEXT_HINT)))
+}
+
+/// All the finished tool lines of a reply, folded: one small wrench chip and a "+" that brings
+/// them back (`count` lines hidden).
+pub fn tool_folded(size: f32, count: usize) -> Div {
+    div().flex().items_center().gap(u(size * 0.5)).child(
+        div()
+            .flex()
+            .items_center()
+            .gap(u(size * 0.4))
+            .px(u(size * 0.6))
+            .py(u(size * 0.3))
+            .rounded(u(6.))
+            .bg(color(WINDOW_RAISED))
+            .child(icon(Icon::Wrench, u(size), color(TEXT_HINT)))
+            .child(mono(size * 0.92, TEXT_HINT).child(SharedString::from(count.to_string())))
+            .child(icon(Icon::Plus, u(size), color(TEXT_HINT))),
+    )
 }
 
 /// What an attachment button stands for.

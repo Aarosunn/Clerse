@@ -34,6 +34,8 @@ pub struct UiState {
     pub tool_ms: HashMap<String, u64>,
     /// Summary lines opened with a click: (assistant node, index of its first tool use).
     pub tools_open: BTreeSet<(NodeId, usize)>,
+    /// Every finished tool line in every chat folded to one chip per reply.
+    pub tools_min: bool,
 }
 
 /// A scene plus the maps the views need to turn input back into model terms.
@@ -332,7 +334,7 @@ fn branch_height(w: &Win) -> f32 {
                 + match it {
                     Item::User(s) => lines(s) * LINE + 22.,
                     Item::Assistant { blocks, .. } => lines(blocks) * LINE,
-                    Item::Tool(_) => 22.,
+                    Item::Tool(_) | Item::ToolsFolded(_) => 22.,
                     Item::ToolGroup(g) if g.open => 22. * (1 + g.rows.len()) as f32,
                     Item::ToolGroup(_) => 22.,
                     Item::Permission(_) => 170.,
@@ -663,6 +665,26 @@ fn tool_items(n: &Node, ui: &UiState) -> Vec<Item> {
         }
     }
     flush(&mut run, &mut items);
+    if !ui.tools_min {
+        return items;
+    }
+    // Folded: only what still runs stays; the rest is one chip at the end of the reply.
+    let finished = |it: &Item| match it {
+        Item::Tool(r) => r.state != ToolState::Running,
+        Item::ToolGroup(g) => g.state != ToolState::Running,
+        _ => false,
+    };
+    let count = items
+        .iter()
+        .map(|it| match it {
+            Item::ToolGroup(g) if finished(it) => g.rows.len(),
+            _ => finished(it) as usize,
+        })
+        .sum();
+    items.retain(|it| !finished(it));
+    if count > 0 {
+        items.push(Item::ToolsFolded(count));
+    }
     items
 }
 

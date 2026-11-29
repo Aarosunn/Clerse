@@ -342,6 +342,42 @@ fn reads_in_a_row_fold_into_one_line_and_keep_item_indices_right() {
 }
 
 #[test]
+fn minimised_tools_leave_one_chip_per_reply_and_keep_running_ones() {
+    let mut nodes = chain();
+    nodes[3].content.tools = vec![
+        tool("Read", json!({"file_path": "a.rs"}), Some("x"), false),
+        tool("Read", json!({"file_path": "b.rs"}), Some("x"), false),
+        tool("Bash", json!({"command": "ls"}), Some("z"), true),
+    ];
+    let m = model(nodes);
+    let ui = UiState {
+        tools_min: true,
+        ..Default::default()
+    };
+    let d = run(&m, &ui);
+    let it = items(&d, 1);
+    assert_eq!(it.len(), 4 + 1, "reply, then one chip");
+    assert_eq!(
+        it[4],
+        Item::ToolsFolded(3),
+        "two reads and a failed command"
+    );
+    assert_eq!(d.node_of_item[&(1, 4)], 4);
+
+    // A tool still running stays; a streaming reply's folded count excludes it.
+    let mut nodes = chain();
+    nodes[3].status = NodeStatus::Streaming;
+    nodes[3].content.tools = vec![
+        tool("Bash", json!({"command": "ls"}), Some("z"), false),
+        tool("Bash", json!({"command": "sleep 9"}), None, false),
+    ];
+    let d = run(&model(nodes), &ui);
+    let it = items(&d, 1);
+    assert!(matches!(&it[4], Item::Tool(r) if r.state == ToolState::Running));
+    assert_eq!(it[5], Item::ToolsFolded(1));
+}
+
+#[test]
 fn a_running_read_names_its_file() {
     let mut nodes = chain();
     nodes[3].status = NodeStatus::Streaming;

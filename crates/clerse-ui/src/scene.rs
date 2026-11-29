@@ -235,6 +235,8 @@ pub enum Item {
     Tool(ToolRow),
     /// The reads and searches of a reply that follow each other, as one summary line.
     ToolGroup(ToolGroup),
+    /// The finished tool lines of a reply, folded (`UiState::tools_min`): how many are hidden.
+    ToolsFolded(usize),
     /// An inline approval card.
     Permission(PermissionCard),
 }
