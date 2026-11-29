@@ -345,7 +345,10 @@ impl ThreadWindow {
         let mut changed = false;
         if *self.win != *v.win {
             // A turn that starts in an existing window follows its tail like a new one.
-            if streaming(&v.win.body) && !streaming(&self.win.body) {
+            // Sending re-follows too: a new user message at the end, even before the reply starts.
+            if (streaming(&v.win.body) && !streaming(&self.win.body))
+                || sent(&self.win.body, &v.win.body)
+            {
                 self.follow_tail = true;
             }
             self.win = Rc::new(v.win.clone());
@@ -427,6 +430,22 @@ impl ThreadWindow {
             laid_out_zoom: 0.,
             measure_all: true,
         }
+    }
+}
+
+/// Whether a scroll view (`offset` is 0 at the top and goes negative, `max` is the furthest it
+/// can scroll) sits within `slack` of its end: only then does a streaming chat keep following.
+fn near_end(offset: Pixels, max: Pixels, slack: Pixels) -> bool {
+    offset <= -max + slack
+}
+
+/// `new` ends in a user message that `old` did not have: the user just sent something.
+fn sent(old: &Body, new: &Body) -> bool {
+    match (old, new) {
+        (Body::Thread { items: a, .. }, Body::Thread { items: b, .. }) => {
+            b.len() > a.len() && matches!(b.last(), Some(Item::User(_)))
+        }
+        _ => false,
     }
 }
 
@@ -1095,7 +1114,7 @@ impl ThreadWindow {
             // already scrolled (bubble phase), so back at the bottom re-arms follow-tail.
             .on_scroll_wheel(cx.listener(|t, _, _, cx| {
                 let max = t.scroll.max_offset().height;
-                t.follow_tail = t.scroll.offset().y <= -max + px(1.);
+                t.follow_tail = near_end(t.scroll.offset().y, max, px(FOLLOW_SLACK));
                 cx.stop_propagation();
             }))
             .on_mouse_down(MouseButton::Left, self.emit_down(WinEvent::Select(id)));
@@ -1202,5 +1221,38 @@ impl ThreadWindow {
             frame = frame.scrolled(inset + r * off / content, r * b / content);
         }
         outer.child(scaled(frame.child(body).into_any_element()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_chat_follows_only_within_forty_px_of_the_end() {
+        let (max, slack) = (px(1000.), px(FOLLOW_SLACK));
+        assert!(near_end(px(-1000.), max, slack), "at the end");
+        assert!(near_end(px(-961.), max, slack), "39 px up still follows");
+        assert!(near_end(px(-960.), max, slack), "40 px up is the edge");
+        assert!(!near_end(px(-959.), max, slack), "41 px up stops following");
+        assert!(!near_end(px(0.), max, slack), "at the top");
+        assert!(
+            near_end(px(0.), px(0.), slack),
+            "nothing to scroll: still following"
+        );
+    }
+
+    #[test]
+    fn sending_a_message_refollows() {
+        let thread = |items| Body::Thread {
+            items,
+            composer: Composer::Compact {
+                placeholder: String::new(),
+            },
+        };
+        let (old, new) = (thread(vec![]), thread(vec![Item::User(vec![])]));
+        assert!(sent(&old, &new));
+        assert!(!sent(&new, &new), "nothing new");
+        assert!(!sent(&new, &old));
     }
 }

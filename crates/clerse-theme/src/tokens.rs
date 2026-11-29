@@ -147,6 +147,10 @@ pub const PILL_STOPPED_TEXT: u32 = 0xD9CBC6;
 /// preview, L2tcXA8W v10). Brighter than ACCENT on purpose: it is the one thing that needs the
 /// user. No glow, no pulse.
 pub const WAITING: u32 = 0xC27A4E;
+
+/// A streaming chat keeps following its end while the view is within this many px of it;
+/// scrolling further up stops the follow (owner's preview).
+pub const FOLLOW_SLACK: f32 = 40.;
 /// Waiting pill text and dot, dark on the orange.
 pub const PILL_WAITING_TEXT: u32 = 0x2A1A12;
 /// The ring that expands from the waiting dot, at its start: rgba(42,26,18,.5).
