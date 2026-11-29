@@ -279,7 +279,10 @@ fn decision_key(
 /// The theme's composer click, minus sending, in `ui_state` terms.
 pub fn hit(h: ComposerHit) -> Option<Hit> {
     Some(match h {
-        ComposerHit::Send | ComposerHit::Stop => return None,
+        ComposerHit::Send
+        | ComposerHit::Stop
+        | ComposerHit::QueueEdit
+        | ComposerHit::QueueClear => return None,
         ComposerHit::Attach => Hit::Attach,
         ComposerHit::Model => Hit::Model,
         ComposerHit::Pick(i) => Hit::Pick(i),
@@ -343,6 +346,8 @@ pub struct ThreadWindow {
     pub composer_ui: Option<ComposerView>,
     /// Finished turns this UI clocked, by the item they are drawn under (live mode).
     pub turn_times: Vec<TurnTime>,
+    /// Messages held while this window's turn runs (the tray on the full composer).
+    pub queue: Vec<String>,
     on_event: EventHandler,
     pub scroll: ScrollHandle,
     anchors: Anchors,
@@ -445,6 +450,7 @@ impl ThreadWindow {
             status: None,
             composer_ui: None,
             turn_times: vec![],
+            queue: vec![],
             on_event,
             scroll: ScrollHandle::new(),
             anchors,
@@ -974,7 +980,13 @@ impl ThreadWindow {
                 let composer =
                     full_composer(slot, state, self.composer_ui.as_ref(), move |h, w, cx| {
                         on(WinEvent::Composer(h), w, cx)
-                    });
+                    })
+                    .queue(
+                        self.queue
+                            .iter()
+                            .map(|l| SharedString::from(l.clone()))
+                            .collect(),
+                    );
                 // A thread with nothing in it yet asks what we are working on (owner's preview,
                 // after Claude's first-prompt screen); the composer stays where it will be.
                 let content = if items.is_empty() && !lod {

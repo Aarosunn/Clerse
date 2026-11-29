@@ -14,6 +14,10 @@ pub enum ComposerHit {
     Send,
     /// The stop square that replaces send while a turn runs.
     Stop,
+    /// "edit" on the queue tray: take the held text back into the box.
+    QueueEdit,
+    /// The tray's x: drop the held text.
+    QueueClear,
     /// The `+` (attach menu).
     Attach,
     /// The model label (model picker).
@@ -63,6 +67,7 @@ pub struct Composer {
     side: bool,
     on_hit: Option<HitHandler>,
     menu: Option<(ComposerMenu, Vec<PopoverRow>, usize)>,
+    queue: Vec<SharedString>,
 }
 
 impl Composer {
@@ -75,6 +80,7 @@ impl Composer {
             side: false,
             on_hit: None,
             menu: None,
+            queue: vec![],
         }
     }
     /// One reply box with a send button.
@@ -86,6 +92,7 @@ impl Composer {
             side: false,
             on_hit: None,
             menu: None,
+            queue: vec![],
         }
     }
     /// Compact reply box at main-thread size: 50 px tall, body type, 32 px send (front window of
@@ -102,6 +109,12 @@ impl Composer {
     /// Clicks on send, `+`, the model label and the open popover (full only).
     pub fn on_hit(mut self, f: impl Fn(ComposerHit, &mut Window, &mut App) + 'static) -> Self {
         self.on_hit = Some(Rc::new(f));
+        self
+    }
+    /// Messages held while a turn runs: a tray fused to the top of the box (full only), one
+    /// line per paragraph, three at most then "+N more".
+    pub fn queue(mut self, paragraphs: Vec<SharedString>) -> Self {
+        self.queue = paragraphs;
         self
     }
     /// An open popover under `at` (full only): its rows and cursor row.
@@ -156,6 +169,76 @@ fn send_button_full(busy: bool) -> Div {
         .bg(color(BRICK))
         .child(mark)
 }
+
+/// The queue tray: "Queue", the held paragraphs (ellipsis, 3 lines then "+N more"), edit, x.
+fn queue_tray(lines: Vec<SharedString>, on: &Option<HitHandler>) -> Div {
+    let more = lines.len().saturating_sub(QUEUE_LINES);
+    let rows = div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap(u(2.))
+        .children(lines.into_iter().take(QUEUE_LINES).map(|l| {
+            text(TYPE_BODY, TEXT_PROSE)
+                .overflow_hidden()
+                .text_ellipsis()
+                .child(l)
+        }))
+        .children(
+            (more > 0).then(|| mono(TYPE_META, TEXT_PLACEHOLDER).child(format!("+{more} more"))),
+        );
+    let edit = clickable(
+        text(TYPE_META, TEXT_SECONDARY)
+            .flex_none()
+            .px(u(7.))
+            .py(u(1.))
+            .rounded(u(6.))
+            .child("edit"),
+        "queue-edit",
+        ComposerHit::QueueEdit,
+        on,
+        |s| s.bg(color(RAISED_BUTTON_FILL)),
+    );
+    let clear = clickable(
+        div()
+            .flex_none()
+            .size(u(20.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(u(6.))
+            .child(icon(Icon::X, u(13.), color(TEXT_PLACEHOLDER))),
+        "queue-clear",
+        ComposerHit::QueueClear,
+        on,
+        |s| s.bg(color(RAISED_BUTTON_FILL)),
+    );
+    // Cancels the pill's padding: the tray spans the top edge, a hairline under it.
+    div()
+        .flex()
+        .items_start()
+        .gap(u(10.))
+        .mx(u(-16.))
+        .mt(u(-16.))
+        .pl(u(18.))
+        .pr(u(12.))
+        .py(u(11.))
+        .border_b_1()
+        .border_color(color(WINDOW_HAIRLINE))
+        .rounded_tr(u(14.))
+        .child(
+            mono(TYPE_SMALL_WINDOW, TEXT_PLACEHOLDER)
+                .flex_none()
+                .child("Queue"),
+        )
+        .child(rows)
+        .child(edit)
+        .child(clear)
+}
+
+/// Tray lines shown before "+N more".
+const QUEUE_LINES: usize = 3;
 
 fn send_button(size: f32, icon_size: f32, radius: f32) -> Div {
     div()
@@ -362,6 +445,7 @@ impl RenderOnce for Composer {
                     .rounded_br(u(14.))
                     .rounded_bl(u(14.))
                     .bg(color(if typing { PILL_FOCUS } else { PILL }))
+                    .children((!self.queue.is_empty()).then(|| queue_tray(self.queue, &on)))
                     .child(
                         div()
                             .h(u(20.))

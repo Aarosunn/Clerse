@@ -313,6 +313,24 @@ impl Workbench {
         }
     }
 
+    /// The tray's edit (held text back into the box) or x (dropped).
+    fn queue_back(&mut self, win: WinId, edit: bool, cx: &mut Context<Self>) {
+        if let Some(text) = self.queue.take(win)
+            && edit
+        {
+            self.return_to_box(win, text, cx);
+        }
+        self.redraw_queue(cx);
+    }
+
+    /// The tray shows from the queue: have the next frame derive and sync it.
+    fn redraw_queue(&mut self, cx: &mut Context<Self>) {
+        if let Some(l) = self.live_mut() {
+            l.dirty = true;
+        }
+        cx.notify();
+    }
+
     /// Put `text` in front of whatever is typed for window `win`.
     fn return_to_box(&mut self, win: WinId, text: String, cx: &mut Context<Self>) {
         // The input is one line: paragraphs join with a space (ponytail: no multi-line box yet).
@@ -464,7 +482,7 @@ impl Workbench {
                 self.queue.hold(win, node, &text);
             }
             self.recall = None;
-            cx.notify();
+            self.redraw_queue(cx);
             return;
         }
         let mut sent = false;
@@ -490,7 +508,7 @@ impl Workbench {
             && let Some(text) = self.queue.take(win)
         {
             self.return_to_box(win, text, cx);
-            cx.notify();
+            self.redraw_queue(cx);
             return;
         }
         // `at == history.len()` stands for the draft.
@@ -593,11 +611,13 @@ impl Workbench {
             (Some(n), _) => Some((n as u64, true)),
             (None, c) => c.map(|n| (n as u64, false)),
         };
+        let queue = self.queue.paragraphs(lr.win).to_vec();
         reader.update(cx, |r, cx| {
             r.target = target;
             r.set_live(lr.scene, lr.win, lr.cursor, lr.card, offline);
             r.controls = controls;
             r.turn_times = turn_times;
+            r.queue = queue;
             cx.notify();
         });
         // The composer follows the selected thread here too; drafts stay per thread.
@@ -845,6 +865,7 @@ impl Workbench {
                 Source::Live(l) => l.turn_times(id),
                 Source::Fixture { .. } => vec![],
             };
+            let queue = self.queue.paragraphs(id).to_vec();
             let anchors = self.anchors.clone();
             let on = on_event.clone();
             let entity = self
@@ -869,6 +890,10 @@ impl Workbench {
                 }
                 if t.turn_times != turn_times {
                     t.turn_times = turn_times;
+                    changed = true;
+                }
+                if t.queue != queue {
+                    t.queue = queue;
                     changed = true;
                 }
                 if changed {
@@ -1209,6 +1234,12 @@ impl Workbench {
         if h == ComposerHit::Stop {
             // The stop square is ctrl-c: the same key, the same `turn.cancel`.
             self.model_key("ctrl-c", false, window, cx);
+            return;
+        }
+        if matches!(h, ComposerHit::QueueEdit | ComposerHit::QueueClear) {
+            if let Some(win) = self.composer_win {
+                self.queue_back(win, h == ComposerHit::QueueEdit, cx);
+            }
             return;
         }
         let Some(h) = super::window::hit(h) else {
@@ -2550,6 +2581,35 @@ mod tests {
         );
         assert_eq!(sent(&wb, cx), vec![]);
         assert_eq!(box_text(&wb, cx), "held");
+    }
+
+    #[gpui::test]
+    fn the_tray_shows_held_lines_and_its_buttons_edit_and_clear(cx: &mut TestAppContext) {
+        let (wb, cx) = busy_live(cx);
+        assert!(cx.debug_bounds("queue-edit").is_none());
+        cx.simulate_input("one");
+        cx.simulate_keystrokes("enter");
+        cx.simulate_input("two");
+        cx.simulate_keystrokes("enter");
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+        click_on(cx, "queue-edit");
+        assert_eq!(box_text(&wb, cx), "one two");
+        assert!(held(&wb, cx).is_empty());
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+        assert!(
+            wb.read_with(cx, |t, cx| t.windows[&1].read(cx).queue.is_empty()),
+            "tray is gone"
+        );
+        cx.simulate_input("x");
+        cx.simulate_keystrokes("enter");
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+        click_on(cx, "queue-clear");
+        assert!(held(&wb, cx).is_empty());
+        turn_ends(&wb, cx, done());
+        assert_eq!(sent(&wb, cx), vec![], "a cleared message is never sent");
     }
 
     #[gpui::test]

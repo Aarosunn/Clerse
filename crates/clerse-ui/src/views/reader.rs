@@ -97,6 +97,8 @@ pub struct ReaderView {
     pub controls: Controls,
     /// Live: finished turns this UI clocked, by the item they are drawn under.
     pub turn_times: Vec<super::live::TurnTime>,
+    /// Messages held while this thread's turn runs (the tray on the full composer).
+    pub queue: Vec<String>,
     /// The input had the focus when the open popover opened (fixture mode).
     refocus_input: bool,
     /// Live: the daemon socket is down (rail).
@@ -165,6 +167,7 @@ impl ReaderView {
             on_event: None,
             controls: Controls::default(),
             turn_times: vec![],
+            queue: vec![],
             refocus_input: false,
             offline: false,
             shown: None,
@@ -286,7 +289,10 @@ impl ReaderView {
 
     /// Fixture mode: a composer click (send is Enter: the fixture drops the text).
     fn composer_hit(&mut self, h: ComposerHit, window: &mut Window, cx: &mut Context<Self>) {
-        if h == ComposerHit::Stop {
+        if matches!(
+            h,
+            ComposerHit::Stop | ComposerHit::QueueEdit | ComposerHit::QueueClear
+        ) {
             return; // fixtures run no turn
         }
         let Some(h) = super::window::hit(h) else {
@@ -620,6 +626,12 @@ impl ReaderView {
                     },
                     Some(&view),
                     move |h, w, cx| on_hit(h, w, cx),
+                )
+                .queue(
+                    self.queue
+                        .iter()
+                        .map(|l| SharedString::from(l.clone()))
+                        .collect(),
                 )
             }
             Composer::Compact { .. } => ui::Composer::compact(self.input.clone()),
