@@ -3,8 +3,8 @@
 use super::*;
 use crate::icons::{Icon, icon};
 use gpui::{
-    App, FontWeight, IntoElement, ParentElement, RenderOnce, SharedString, Styled, StyledText,
-    TextRun, Window, div,
+    AnyElement, App, FontWeight, IntoElement, ParentElement, RenderOnce, SharedString, Styled,
+    StyledText, TextRun, Window, div,
 };
 
 /// Assistant message: one flowing paragraph with inline code, built on `StyledText` runs so words
@@ -245,11 +245,26 @@ pub struct PermOption {
 }
 
 /// "Allow Claude to run this command?": title with the time left, the command, then the options.
+/// The options are drawn only: the keys answer.
 pub fn permission_card(
     title: &str,
     command: &str,
     time_left: &str,
     options: Vec<PermOption>,
+) -> Div {
+    let buttons = options
+        .into_iter()
+        .map(|o| button(o.label, o.kind).key(o.key).into_any_element())
+        .collect();
+    permission_card_with(title, command, time_left, buttons)
+}
+
+/// [`permission_card`] with the caller's own option buttons (the canvas card's can be clicked).
+pub fn permission_card_with(
+    title: &str,
+    command: &str,
+    time_left: &str,
+    buttons: Vec<AnyElement>,
 ) -> Div {
     div()
         .w_full()
@@ -301,11 +316,7 @@ pub fn permission_card(
                 .gap_x(u(8.))
                 .gap_y(u(4.))
                 // Every option label reads at TEXT_SECONDARY or brighter (mockup); only the keycap is hint grey.
-                .children(
-                    options
-                        .into_iter()
-                        .map(|o| button(o.label, o.kind).key(o.key)),
-                ),
+                .children(buttons),
         )
 }
 

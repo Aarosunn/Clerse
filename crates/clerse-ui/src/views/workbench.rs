@@ -483,6 +483,7 @@ impl Workbench {
         l.derive_ms = Some(t.elapsed().as_secs_f64() * 1e3);
         l.node_of_item = lr.node_of_item;
         l.win_of_node = lr.win_of_node;
+        l.request_of_item.clear(); // canvas cards only: the Reader's card is keys-only
         let offline = !l.model.connected;
         let this = cx.entity().downgrade();
         let reader = self
@@ -587,6 +588,7 @@ impl Workbench {
         scene.inbox = l.model.permissions.len() as u32;
         l.node_of_item = d.node_of_item;
         l.win_of_node = d.win_of_node;
+        l.request_of_item = d.request_of_item;
         let moved = d.cursor != self.cursor;
         self.cursor = d.cursor;
         self.cursor_shown = true;
@@ -1008,7 +1010,48 @@ impl Workbench {
             WinEvent::Focus(_) => self.toggle(Toggle::Focus, cx),
             WinEvent::Attachment(id, i) => self.toggle_attachment_at(id, i, cx),
             WinEvent::Composer(h) => self.composer_hit(h, window, cx),
+            WinEvent::Decide(id, i, key) => self.click_decision(id, i, key, window, cx),
         }
+    }
+
+    /// A click on a decision of the canvas request card at (`win`, `item`): the same as pressing
+    /// its key, through `model_key` (the `ModalGuard` grace period, then the model's "only the
+    /// card on screen answers" rule). Nothing happens unless that card is the one the keys
+    /// would answer: the front request of this project, on the canvas, with no popover or key
+    /// sheet over it. A queued card and a question card never answer a click.
+    /// One difference from the keys: a click also answers while the composer has the focus
+    /// (there a key is text; a click on the button is not).
+    fn click_decision(
+        &mut self,
+        win: WinId,
+        item: usize,
+        key: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.controls.open.is_some() {
+            return;
+        }
+        let Some(l) = self.live_ref() else {
+            return;
+        };
+        let m = &l.model;
+        let front = m.front_request();
+        let clicked = l.request_of_item.get(&(win, item)).map(String::as_str);
+        let question = m
+            .permissions
+            .iter()
+            .any(|p| Some(p.request_id.as_str()) == front && crate::state::is_question(p));
+        if m.view != View::Canvas
+            || m.mode != Mode::Modal
+            || m.help
+            || front.is_none()
+            || clicked != front
+            || question
+        {
+            return;
+        }
+        self.model_key(key, false, window, cx);
     }
 
     /// A full-composer click (canvas or live Reader): send is Enter; the rest is UI-only.
@@ -2469,6 +2512,111 @@ mod tests {
         // Ten seconds later.
         set_clock(&wb, cx, Instant::now() - Duration::from_secs(10));
         cx.simulate_keystrokes("y");
+        assert_eq!(
+            responses(&sent(&wb, cx)),
+            vec![("r1".to_string(), Decision::Allow)]
+        );
+    }
+
+    /// Click decision `key` on the canvas card that shows request `id`.
+    fn click_decision_of(wb: &Entity<Workbench>, cx: &mut VisualTestContext, id: &str, key: &str) {
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+        let (win, item) = wb.read_with(cx, |t, _| {
+            let l = t.live_ref().unwrap();
+            let at = l.request_of_item.iter().find(|(_, r)| r.as_str() == id);
+            *at.expect("the request has a card on the canvas").0
+        });
+        let sel: &'static str = Box::leak(format!("decide-{win}-{item}-{key}").into_boxed_str());
+        click_on(cx, sel);
+    }
+
+    /// Move the guard's clock: a future origin freezes it at 0, a past one steps it forward.
+    fn set_guard_clock(wb: &Entity<Workbench>, cx: &mut VisualTestContext, secs_ago: i64) {
+        use std::time::{Duration, Instant};
+        let at = if secs_ago < 0 {
+            Instant::now() + Duration::from_secs(-secs_ago as u64)
+        } else {
+            Instant::now() - Duration::from_secs(secs_ago as u64)
+        };
+        wb.update(cx, |t, _| t.live_mut().unwrap().started = at);
+    }
+
+    #[gpui::test]
+    fn a_decision_click_waits_for_the_grace_period_then_sends_what_its_key_sends(
+        cx: &mut TestAppContext,
+    ) {
+        let (wb, cx) = open_live(cx);
+        sent(&wb, cx);
+        set_guard_clock(&wb, cx, -3600);
+        incoming(&wb, cx, request("r1", 1));
+        for key in ["y", "a", "n", "d"] {
+            click_decision_of(&wb, cx, "r1", key);
+        }
+        assert!(
+            responses(&sent(&wb, cx)).is_empty(),
+            "too soon after the card appeared"
+        );
+        // Ten seconds later. The request stays queued until `permission_resolved`, so the
+        // key can be pressed after the click and the two calls compared.
+        set_guard_clock(&wb, cx, 10);
+        for (key, decision) in [
+            ("y", Decision::Allow),
+            ("a", Decision::AllowAlways),
+            ("n", Decision::Deny),
+            ("d", Decision::Defer),
+        ] {
+            click_decision_of(&wb, cx, "r1", key);
+            let by_click = sent(&wb, cx);
+            assert_eq!(
+                responses(&by_click),
+                vec![("r1".to_string(), decision)],
+                "a click on {key}"
+            );
+            cx.simulate_keystrokes(key);
+            assert_eq!(
+                by_click,
+                sent(&wb, cx),
+                "the click on {key} sent what the key sends"
+            );
+        }
+    }
+
+    #[gpui::test]
+    fn a_decision_click_on_a_queued_card_does_nothing(cx: &mut TestAppContext) {
+        let (wb, cx) = open_live(cx);
+        sent(&wb, cx);
+        set_guard_clock(&wb, cx, -3600);
+        incoming(&wb, cx, request("r1", 1));
+        incoming(&wb, cx, request("r2", 1));
+        set_guard_clock(&wb, cx, 10);
+        // r2 waits behind r1: its card is drawn, but the keys (and so the clicks) are r1's.
+        for key in ["y", "a", "n", "d"] {
+            click_decision_of(&wb, cx, "r2", key);
+        }
+        assert!(
+            responses(&sent(&wb, cx)).is_empty(),
+            "only the front request answers"
+        );
+        click_decision_of(&wb, cx, "r1", "n");
+        assert_eq!(
+            responses(&sent(&wb, cx)),
+            vec![("r1".to_string(), Decision::Deny)]
+        );
+    }
+
+    #[gpui::test]
+    fn a_decision_click_answers_while_the_composer_has_the_focus(cx: &mut TestAppContext) {
+        let (wb, cx) = open_live(cx);
+        cx.simulate_keystrokes("enter");
+        set_guard_clock(&wb, cx, -3600);
+        incoming(&wb, cx, request("r1", 1));
+        sent(&wb, cx);
+        click_decision_of(&wb, cx, "r1", "y");
+        assert!(responses(&sent(&wb, cx)).is_empty(), "the grace period");
+        set_guard_clock(&wb, cx, 10);
+        // A typed y is text here (`request_keys_are_ignored_while_typing`); a click is not.
+        click_decision_of(&wb, cx, "r1", "y");
         assert_eq!(
             responses(&sent(&wb, cx)),
             vec![("r1".to_string(), Decision::Allow)]

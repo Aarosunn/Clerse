@@ -77,6 +77,20 @@ pub enum WinEvent {
     Attachment(WinId, usize),
     /// A full-composer control (Enter for send; the rest is UI-only state).
     Composer(ComposerHit),
+    /// An option of the request card at message `item`: its decision key (y / a / n / d).
+    Decide(WinId, usize, &'static str),
+}
+
+/// The key a click on option `o` of card `p` stands for. Only the four decisions of a
+/// permission card (the one that offers `y`): a question card's options stay keys-only.
+fn decision_key(
+    p: &crate::scene::PermissionCard,
+    o: &crate::scene::PermOption,
+) -> Option<&'static str> {
+    let decisions = p.options.iter().any(|o| o.key == "y");
+    ["y", "a", "n", "d"]
+        .into_iter()
+        .find(|k| decisions && *k == o.key)
 }
 
 /// The theme's composer click, minus sending, in `ui_state` terms.
@@ -493,25 +507,36 @@ impl ThreadWindow {
                 ui::tool_line(verb, target, stat.as_deref().unwrap_or("")).into_any_element()
             }
             Item::Permission(p) => {
-                let options = p
+                // A click on a decision is its key (`WinEvent::Decide`): the workbench sends it
+                // through the same grace period and "card on screen" rule as the keyboard.
+                let buttons = p
                     .options
                     .iter()
-                    .map(|o| ui::PermOption {
-                        key: o.key.clone().into(),
-                        label: o.label.clone().into(),
-                        kind: match option_role(o) {
+                    .enumerate()
+                    .map(|(k, o)| {
+                        let kind = match option_role(o) {
                             OptionRole::Primary => ButtonKind::Warm,
                             OptionRole::Secondary => ButtonKind::Secondary,
                             OptionRole::Deny => ButtonKind::Ghost,
-                        },
-                        muted: false,
+                        };
+                        let b = ui::button(o.label.clone(), kind).key(o.key.clone());
+                        let Some(key) = decision_key(p, o) else {
+                            return b.into_any_element();
+                        };
+                        div()
+                            .debug_selector(move || format!("decide-{id}-{i}-{key}"))
+                            .child(b.on_click(
+                                ("decide", k),
+                                self.emit_click(WinEvent::Decide(id, i, key)),
+                            ))
+                            .into_any_element()
                     })
                     .collect();
-                ui::permission_card(
+                ui::permission_card_with(
                     &p.title,
                     &p.command,
                     &format!("{} s left", p.seconds_left),
-                    options,
+                    buttons,
                 )
                 .into_any_element()
             }

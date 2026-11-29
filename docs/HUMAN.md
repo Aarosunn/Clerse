@@ -15,6 +15,13 @@ Things the overnight agent could not do or decide alone. Nothing needed sudo.
 - [ ] **Protocol additions** beyond SPEC §5.2: `turn.cancel`, events `node_created`, `node_updated`,
       `tool_result`, `permission_resolved`; `branch.create` takes `project_id` (+ optional `parent_id`).
 
+- [ ] **Clickable request-card options (run 3, group D).** The canvas card's y / a / n / d options now
+      answer a click. Until now approvals were keys-only on purpose. A click goes through the same
+      `ModalGuard` grace period and `key_modal` path as its key (`Workbench::click_decision`), only on the
+      front request's card; a queued card and a question card do nothing. One difference from the keys:
+      a click also answers while the composer has the focus. The menu / inbox decision buttons stay
+      keys-only. Tests: `a_decision_click_*` in `views/workbench.rs`.
+
 ## To do yourself
 - [ ] **Use it for three real sessions** (SPEC §8 ship rule): `cargo build --release && target/release/clerse`.
 - [ ] Real quota spent overnight: ~$0.05 total (4 haiku turns to record `fixtures/claude/`, 3 for the
