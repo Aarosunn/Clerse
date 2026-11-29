@@ -119,6 +119,12 @@ pub const SEGMENT_TRACK: u32 = 0x222120;
 pub const SEGMENT_SELECTED: u32 = 0x383533;
 /// Mode tag "normal" and context meter empty bars. Sampled from design/canvas/canvas-1-workbench.png at (826,1700); not in the handoff table.
 pub const TAG_FILL: u32 = 0x393735;
+/// Mode tag "I" letter on ACCENT (owner's preview `.cmode[data-mode="insert"]`).
+pub const MODE_INSERT_TEXT: u32 = 0xF7EEEA;
+/// Mode tag "R" fill: a request waits (owner's preview `.cmode[data-mode="request"]`).
+pub const MODE_REQUEST: u32 = 0xD7754F;
+/// Mode tag "R" letter, dark on the orange.
+pub const MODE_REQUEST_TEXT: u32 = 0x1E1D1C;
 /// Selection bar in the menu. Sampled from design/menu/menu-4-organize.png at (1220,190); not in the handoff table.
 pub const SELECTION_BAR: u32 = 0x242322;
 /// Marked row tint. Sampled from design/menu/menu-4-organize.png at (1400,975); not in the handoff table.
@@ -234,6 +240,10 @@ pub const TYPE_CONTROL: f32 = 12.7;
 pub const TYPE_CONTROL_LARGE: f32 = 14.0;
 /// Segmented toggle label.
 pub const TYPE_SEGMENT: f32 = 12.3;
+/// Mode tag letter (Geist Mono), in its MODE_TAG square.
+pub const TYPE_MODE_TAG: f32 = 12.0;
+/// Mode tag square side.
+pub const MODE_TAG: f32 = 22.0;
 /// Keycap label (Geist Mono).
 pub const TYPE_KEYCAP: f32 = 11.0;
 

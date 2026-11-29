@@ -36,7 +36,8 @@ pub type HitHandler = Rc<dyn Fn(ComposerHit, &mut Window, &mut App)>;
 pub struct FullComposer {
     /// Branch named on the tab.
     pub branch: SharedString,
-    /// Input mode tag ("normal", "insert").
+    /// Input mode ("normal", "insert", "request", "add-project"): drawn as one letter, see
+    /// [`mode_tag`].
     pub mode: SharedString,
     /// Context meter: filled bars (of 10).
     pub context_filled: usize,
@@ -154,6 +155,28 @@ fn send_button(size: f32, icon_size: f32, radius: f32) -> Div {
         .child(icon(Icon::ArrowUp, u(icon_size), color(TEXT_HINT)))
 }
 
+/// The mode as one letter in a fixed square (owner's preview): N quiet grey, I (typing: insert,
+/// and the add-workspace sheet) on the tab's brick, R (a request waits for an answer) orange.
+/// The full words are on the `?` sheet. Unknown modes read as N.
+fn mode_tag(mode: &str) -> Div {
+    let (letter, fill, fg) = match mode {
+        "insert" | "add-project" => ("I", ACCENT, MODE_INSERT_TEXT),
+        "request" => ("R", MODE_REQUEST, MODE_REQUEST_TEXT),
+        _ => ("N", TAG_FILL, TEXT_SECONDARY),
+    };
+    // Geist Mono is bundled up to Medium: semibold resolves to the nearest face.
+    mono(TYPE_MODE_TAG, fg)
+        .font_weight(WEIGHT_SEMIBOLD)
+        .flex_none()
+        .size(u(MODE_TAG))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(u(5.))
+        .bg(color(fill))
+        .child(letter)
+}
+
 impl RenderOnce for Composer {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let Some(st) = self.full else {
@@ -262,17 +285,7 @@ impl RenderOnce for Composer {
             .items_center()
             .mr(u(-4.5))
             .min_w_0()
-            .child(
-                mono(TYPE_KEYCAP + 0.5, TEXT_SECONDARY)
-                    .flex_none()
-                    .h(u(19.))
-                    .px(u(7.))
-                    .flex()
-                    .items_center()
-                    .rounded(u(5.))
-                    .bg(color(TAG_FILL))
-                    .child(st.mode),
-            )
+            .child(mode_tag(&st.mode))
             .child(gap(10.))
             .child(plus)
             .child(div().flex_1().min_w_0())

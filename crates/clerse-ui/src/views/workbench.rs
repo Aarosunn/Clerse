@@ -1405,6 +1405,8 @@ impl Workbench {
                 panel = panel.child(ui::help_row(k, what));
             }
         }
+        // The composer's mode tag is one letter; the app has no tooltips, so the words are here.
+        panel = panel.child(ui::sheet_label("Mode tag: N normal · I insert · R request"));
         centred(h, panel, 90.)
     }
 }
