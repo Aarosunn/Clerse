@@ -40,6 +40,8 @@ pub const CONTEXT: &str = "TextInput";
 
 pub struct TextInput {
     pub focus: FocusHandle,
+    /// Where it was last painted (window space), for hit tests that must skip text fields.
+    pub bounds: Bounds<Pixels>,
     pub content: SharedString,
     pub placeholder: SharedString,
     cursor: usize,
@@ -62,6 +64,7 @@ impl TextInput {
         ];
         Self {
             focus,
+            bounds: Bounds::default(),
             content: SharedString::default(),
             placeholder: placeholder.to_string().into(),
             cursor: 0,
@@ -334,6 +337,7 @@ impl Element for TextLine {
         window: &mut Window,
         cx: &mut App,
     ) {
+        self.0.update(cx, |i, _| i.bounds = bounds);
         let focus = self.0.read(cx).focus.clone();
         window.handle_input(&focus, ElementInputHandler::new(bounds, self.0.clone()), cx);
         let origin = point(bounds.left() - *shift, bounds.top());

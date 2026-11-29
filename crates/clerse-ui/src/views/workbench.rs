@@ -2263,6 +2263,25 @@ impl Render for Workbench {
                     t.map_drag = false;
                 }),
             )
+            // Shift + left-drag pans from anywhere too, unless it starts in a text field. Capture
+            // phase, so windows never see the press; it reuses the left-drag pan below.
+            .capture_any_mouse_down(cx.listener(|t, e: &MouseDownEvent, _, cx| {
+                if e.button == MouseButton::Left
+                    && e.modifiers.shift
+                    && ![&t.input, &t.path_input]
+                        .iter()
+                        .any(|i| i.read(cx).bounds.contains(&e.position))
+                {
+                    t.drag = Some(e.position);
+                    cx.stop_propagation();
+                }
+            }))
+            // Windows stop the bubbling release, so a shift-drag over one would leave `drag` set.
+            .capture_any_mouse_up(cx.listener(|t, e: &MouseUpEvent, _, _| {
+                if e.button == MouseButton::Left {
+                    t.drag = None;
+                }
+            }))
             // Middle-drag pans from anywhere, windows included: they stop only the left button.
             .on_mouse_down(
                 MouseButton::Middle,
@@ -2561,6 +2580,35 @@ mod tests {
             cx.simulate_mouse_up(bare + point(px(-10.), px(30.)), button, none);
             assert_eq!(pan(cx), before + point(-10., 30.), "{button:?}");
         }
+    }
+
+    #[gpui::test]
+    fn shift_left_drag_pans_from_anywhere_but_a_text_field(cx: &mut TestAppContext) {
+        let (wb, cx) = open(fixtures::load("canvas-1").unwrap(), cx);
+        let pan = |cx: &mut VisualTestContext| wb.read_with(cx, |t, _| t.camera.pan);
+        let none = Modifiers::default();
+        let shift = Modifiers::shift();
+        let by = point(px(40.), px(-25.));
+        let drag = |cx: &mut VisualTestContext, from: Point<Pixels>, m: Modifiers| {
+            cx.simulate_mouse_down(from, MouseButton::Left, m);
+            cx.simulate_mouse_move(from + by, MouseButton::Left, m);
+            cx.simulate_mouse_up(from + by, MouseButton::Left, m);
+        };
+        let body = wb.read_with(cx, |t, _| t.anchors.borrow()[&Anchor::Body(1)].center());
+        let pan0 = pan(cx);
+        // Plain left-drag over a window stays the window's.
+        drag(cx, body, none);
+        assert_eq!(pan(cx), pan0);
+        // Shift pans over it, and the release is not left armed for a later plain drag.
+        drag(cx, body, shift);
+        assert_eq!(pan(cx), pan0 + point(40., -25.));
+        drag(cx, body, none);
+        assert_eq!(pan(cx), pan0 + point(40., -25.));
+        // A press in the composer is a text press, not a pan.
+        let field = wb.read_with(cx, |t, cx| t.input.read(cx).bounds);
+        assert!(field.size.width > px(0.), "composer was painted");
+        drag(cx, field.center(), shift);
+        assert_eq!(pan(cx), pan0 + point(40., -25.));
     }
 
     /// The dot stream through real mouse events. What it looks like is not checked here (nor in
