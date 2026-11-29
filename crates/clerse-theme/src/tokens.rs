@@ -28,6 +28,15 @@ pub const FRAME: u32 = 0x2F221E;
 pub const CANVAS: u32 = 0x141313;
 /// Faint dots on the canvas (24 px grid).
 pub const CANVAS_DOT: u32 = 0x222120;
+/// Dot stream (the cursor effect on the canvas dots; owner's preview): a freshly lit dot. It
+/// ages to `ACCENT`, the tab's dark brick.
+pub const STREAM_FRESH: u32 = 0xD7754F;
+/// Opacity of a fresh dot on the stroke's centre line; weaker and older dots are fainter.
+pub const STREAM_ALPHA: f32 = 0.9;
+/// Diameter of a lit dot (design px): a faded one is the size of a grid dot, a fresh one on the
+/// centre line is the largest (the preview's radii 1.3 and 3.5).
+pub const STREAM_DOT_MIN: f32 = 2.6;
+pub const STREAM_DOT_MAX: f32 = 7.0;
 /// Window body.
 pub const WINDOW: u32 = 0x201F1E;
 /// Raised parts of a window.

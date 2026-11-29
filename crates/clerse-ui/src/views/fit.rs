@@ -105,6 +105,19 @@ pub fn popout_start(c: Rect, len: f32) -> f32 {
     c.w / 2. - len / 2.
 }
 
+/// Whether the window point (x, y) is on a popout (crumb, bottom bar, minimap): chrome, not
+/// canvas, although it lies inside the canvas rect.
+pub fn on_popout(c: Rect, p: Popouts, x: f32, y: f32) -> bool {
+    let across = |len: f32| {
+        let x0 = c.x + popout_start(c, len);
+        x0 <= x && x < x0 + len
+    };
+    let (top, bottom) = (y - c.y, c.y + c.h - y);
+    (top < CRUMB_DEPTH && across(p.crumb_len))
+        || (bottom <= BAR_DEPTH && across(p.bar_len))
+        || (p.minimap && bottom <= MAP_H && x >= c.x + c.w - MAP_W)
+}
+
 // ---------------------------------------------------------------- menu
 
 /// Sidebar width with labels, and as icons.
@@ -294,6 +307,19 @@ mod tests {
         w: 1510.,
         h: 964.,
     };
+
+    #[test]
+    fn popouts_are_chrome_not_canvas() {
+        let p = popouts(DESIGN, false, true);
+        let on = |x, y| on_popout(DESIGN, p, x, y);
+        // The crumb, the bottom bar's zoom label and the map (canvas-1).
+        assert!(on(830., 43.) && on(930., 955.) && on(1435., 905.));
+        // Bare canvas beside each of them, and the middle.
+        assert!(!on(400., 43.) && !on(400., 955.) && !on(1200., 905.) && !on(800., 500.));
+        // No map drawn: its corner is canvas again.
+        let p = popouts(DESIGN, false, false);
+        assert!(!on_popout(DESIGN, p, 1435., 905.));
+    }
 
     #[test]
     fn the_canvas_fits_and_centres_the_composition() {

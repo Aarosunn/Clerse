@@ -23,12 +23,13 @@ use gpui::{
 };
 
 use super::camera::{Glide, Target, zoom_snap};
-use super::canvas::{Camera, LastOffsets, RouteCache, World, canvas, size_f};
+use super::canvas::{Camera, GRID_PHASE, LastOffsets, RouteCache, World, canvas, size_f};
 use super::chrome;
 use super::fit;
 use super::input::{HistoryStep, Submitted, TextInput};
 use super::live::{self, Live, Splash, SplashPhase, unix_ms};
 use super::reader::ReaderView;
+use super::stream::Stream;
 use super::window::{Anchor, Anchors, EventHandler, ThreadWindow, WinEvent};
 use super::*;
 use crate::derive::{EMPTY_WIN, derive};
@@ -45,6 +46,15 @@ fn glide_ms(ms: u64) -> f64 {
     } else {
         ms as f64
     }
+}
+
+/// The dot stream (the canvas's cursor effect) plays unless motion is off (`CLERSE_NO_MOTION=1`:
+/// shots stay still) or it is switched off with `CLERSE_CURSOR=off`. Read once.
+fn stream_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        !motion::disabled() && !std::env::var("CLERSE_CURSOR").is_ok_and(|v| v == "off")
+    })
 }
 
 /// Where the scene comes from.
@@ -106,6 +116,8 @@ pub struct Workbench {
     map_drag: bool,
     /// The camera move the app is making by itself (`camera::Glide`), if any.
     glide: Option<Glide>,
+    /// The cursor's dot stream on the canvas grid (`stream`); empty and idle at rest.
+    stream: Stream,
     clock: std::time::Instant,
     /// The launch splash over the canvas (live mode, once per launch; `--fixture splash`).
     splash: Option<Splash>,
@@ -227,6 +239,7 @@ impl Workbench {
             refocus_input: false,
             map_drag: false,
             glide: None,
+            stream: Stream::default(),
             clock: std::time::Instant::now(),
             splash: None,
             _tasks: vec![],
@@ -1177,6 +1190,43 @@ impl Workbench {
         cx.notify();
     }
 
+    // ---------------------------------------------------------------- dot stream
+
+    /// The pointer at `at` (window px) as the dot stream sees it, in grid space: None when the
+    /// effect is off, another view is shown, or the pointer is not on bare canvas (outside the
+    /// canvas, on a popout, or over a window: the stream never plays there).
+    fn stream_point(&self, at: Point<Pixels>, window: &Window) -> Option<(f32, f32)> {
+        if !stream_on() || !self.on_canvas() {
+            return None;
+        }
+        let inside =
+            |r: Rect, x: f32, y: f32| r.x <= x && x < r.x + r.w && r.y <= y && y < r.y + r.h;
+        let (w, h) = size_f(window.viewport_size());
+        let c = chrome::canvas_rect(w, h);
+        let pop = fit::popouts(c, self.scene.focus, self.scene.minimap);
+        let (x, y) = (f32::from(at.x), f32::from(at.y));
+        let cam = self.camera;
+        let (wx, wy) = ((x - cam.pan.x) / cam.zoom, (y - cam.pan.y) / cam.zoom);
+        let bare = inside(c, x, y)
+            && !fit::on_popout(c, pop, x, y)
+            && !drawn_rects(&self.scene, &self.hidden)
+                .iter()
+                .any(|(_, r)| inside(*r, wx, wy));
+        bare.then_some((wx - GRID_PHASE.0, wy - GRID_PHASE.1))
+    }
+
+    /// The pointer moved: the stream follows it on bare canvas and lets go elsewhere. The notify
+    /// starts the frames; `canvas_frame` keeps them coming only while a dot is lit.
+    fn stream_move(&mut self, at: Point<Pixels>, window: &Window, cx: &mut Context<Self>) {
+        match self.stream_point(at, window) {
+            Some(p) => {
+                self.stream.aim(p, self.now_ms() / 1e3);
+                cx.notify();
+            }
+            None => self.stream.leave(),
+        }
+    }
+
     /// Enter / i on the canvas: live mode asks the model (it may answer a question card instead).
     fn focus_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.live_ref().is_some() {
@@ -1285,6 +1335,12 @@ impl Workbench {
             self.follow(c);
         }
         self.step_glide(window, cx);
+        // The dot stream advances once per frame and asks for the next frame only while a dot is
+        // lit or its nozzle is still catching up: at rest it costs nothing.
+        let now = self.now_ms() / 1e3;
+        if self.stream.step(now) {
+            window.request_animation_frame();
+        }
         let rects = drawn_rects(&self.scene, &self.hidden);
         let world = canvas(
             World {
@@ -1295,6 +1351,7 @@ impl Workbench {
                 routes: &self.routes,
                 rects: &rects,
                 screen: c,
+                stream: self.stream.lit(now),
             },
             self.camera,
         );
@@ -1643,9 +1700,14 @@ impl Render for Workbench {
             .on_scroll_wheel(cx.listener(Self::on_wheel))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|t, e: &MouseDownEvent, w, _| {
+                cx.listener(|t, e: &MouseDownEvent, w, cx| {
                     t.drag = Some(e.position);
                     w.focus(&t.focus);
+                    // Windows stop this event, so here the click is on bare canvas: a splash.
+                    if let Some(p) = t.stream_point(e.position, w) {
+                        t.stream.splash(p, t.now_ms() / 1e3);
+                        cx.notify();
+                    }
                 }),
             )
             .on_mouse_up(
@@ -1665,6 +1727,7 @@ impl Render for Workbench {
                 cx.listener(|t, _, _, _| t.mid_drag = None),
             )
             .on_mouse_move(cx.listener(|t, e: &MouseMoveEvent, w, cx| {
+                t.stream_move(e.position, w, cx);
                 if t.map_drag && e.dragging() {
                     return t.minimap_to(e.position, w, cx);
                 }
@@ -1949,6 +2012,73 @@ mod tests {
             cx.simulate_mouse_up(bare + point(px(-10.), px(30.)), button, none);
             assert_eq!(pan(cx), before + point(-10., 30.), "{button:?}");
         }
+    }
+
+    /// The dot stream through real mouse events. What it looks like is not checked here (nor in
+    /// the headless shots, which have no pointer): only which dots are lit, and when.
+    #[gpui::test]
+    fn the_pointer_lights_grid_dots_on_bare_canvas_only(cx: &mut TestAppContext) {
+        use std::time::{Duration, Instant};
+        let (wb, cx) = open(fixtures::load("canvas-1").unwrap(), cx);
+        cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+        cx.run_until_parked();
+        let none = Modifiers::default();
+        let lit = |cx: &mut VisualTestContext| {
+            wb.read_with(cx, |t, _| t.stream.lit(t.now_ms() / 1e3).len())
+        };
+        // The stream reads the workbench clock. Hold it at 0 (elapsed() of a future instant
+        // saturates to 0), so a slow test run cannot look like a pointer that paused.
+        let hold_clock = |cx: &mut VisualTestContext| {
+            wb.update(cx, |t, _| {
+                t.clock = Instant::now() + Duration::from_secs(3600)
+            });
+        };
+        // A frame at `d` on the clock: the window draws again.
+        let frame_at = |cx: &mut VisualTestContext, d: Duration| {
+            wb.update(cx, |t, _| t.clock = Instant::now() - d);
+            cx.update(|w, _| w.refresh());
+            cx.run_until_parked();
+        };
+        let seen =
+            |cx: &mut VisualTestContext, at| cx.update(|w, cx| wb.read(cx).stream_point(at, w));
+        hold_clock(cx);
+        assert_eq!(lit(cx), 0, "nothing at rest");
+
+        // A stroke down the bare canvas left of the main window lights dots behind the pointer.
+        let a = point(px(355.), px(640.));
+        cx.simulate_mouse_move(a, None, none);
+        cx.simulate_mouse_move(a + point(px(0.), px(200.)), None, none);
+        frame_at(cx, Duration::from_millis(30));
+        assert!(lit(cx) > 0, "dots are lit");
+
+        // Over a window, or on the bottom bar, the stream lets go...
+        let body = wb.read_with(cx, |t, _| t.anchors.borrow()[&Anchor::Body(1)].center());
+        cx.simulate_mouse_move(body, None, none);
+        assert!(seen(cx, body).is_none(), "not over a window");
+        assert!(
+            seen(cx, point(px(930.), px(955.))).is_none(),
+            "not on the bar"
+        );
+        assert!(seen(cx, a).is_some());
+        // ...what was lit fades out, and then no more frames are asked for.
+        frame_at(cx, Duration::from_secs(5));
+        assert_eq!(lit(cx), 0);
+        assert!(!wb.update(cx, |t, _| t.stream.step(t.now_ms() / 1e3)));
+
+        // A click on bare canvas splashes at once; a click on a window does not.
+        hold_clock(cx);
+        cx.simulate_mouse_down(body, MouseButton::Left, none);
+        cx.simulate_mouse_up(body, MouseButton::Left, none);
+        assert_eq!(lit(cx), 0);
+        cx.simulate_mouse_down(a, MouseButton::Left, none);
+        cx.simulate_mouse_up(a, MouseButton::Left, none);
+        assert!(lit(cx) > 12, "a splash");
+
+        // World space: zooming about the pointer leaves it on the same grid dot.
+        let before = seen(cx, a).unwrap();
+        wb.update(cx, |t, cx| t.set_zoom(0.5, point(355., 640.), cx));
+        let after = seen(cx, a).unwrap();
+        assert!((before.0 - after.0).abs() < 0.01 && (before.1 - after.1).abs() < 0.01);
     }
 
     fn click(cx: &mut VisualTestContext, at: Point<Pixels>) {

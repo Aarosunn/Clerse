@@ -12,6 +12,7 @@ use gpui::{
     px,
 };
 
+use super::stream::Lit;
 use super::window::{Anchor, Anchors, ThreadWindow, dot_state};
 use crate::route::{LinkSpec, Point as RPoint, exits_left, route};
 use crate::scene::{LinkKind, Rect, Scene, WinId};
@@ -247,6 +248,8 @@ pub struct World<'a> {
     pub rects: &'a [(WinId, Rect)],
     /// The canvas area on screen (window px), for culling.
     pub screen: Rect,
+    /// The dot stream's lit dots this frame (empty at rest).
+    pub stream: Vec<Lit>,
 }
 
 /// Height of a section head above its fill: 17 px label row + 9 px gap.
@@ -254,7 +257,45 @@ const SECTION_HEAD: f32 = 26.;
 /// Height above a window body that may hold its tab (the selected tab is the tallest).
 const TAB_BAND: f32 = clerse_theme::tokens::TAB_SELECTED + 2.;
 /// Dot grid phase: canvas-1 dots sit at world (71.75 + 24n, 17.75 + 24n).
-const GRID_PHASE: (f32, f32) = (71.75, 17.75);
+pub const GRID_PHASE: (f32, f32) = (71.75, 17.75);
+
+/// Paint the dot stream's lit dots on top of their grid dots. `origin` is where grid cell (0, 0)
+/// is on screen. Only these few quads: the grid itself is not touched.
+fn paint_stream(window: &mut Window, origin: Point<Pixels>, zoom: f32, lit: &[Lit]) {
+    let step = DOT_GRID * zoom;
+    if step <= 0. || !step.is_finite() {
+        return;
+    }
+    // Zoomed far out the grid thins (`shapes::paint_dot_grid_around` doubles its spacing below
+    // 8 px): light only the dots it still draws.
+    let mut thin = 1;
+    while step * (thin as f32) < 8. {
+        thin *= 2;
+    }
+    let (fresh, old) = (gpui::rgb(STREAM_FRESH), gpui::rgb(ACCENT));
+    for c in lit.iter().filter(|c| c.i % thin == 0 && c.j % thin == 0) {
+        let d = ((STREAM_DOT_MIN + (STREAM_DOT_MAX - STREAM_DOT_MIN) * c.glow) * zoom).max(1.);
+        let mix = |a: f32, b: f32| a + (b - a) * c.age;
+        let colour = gpui::Rgba {
+            r: mix(fresh.r, old.r),
+            g: mix(fresh.g, old.g),
+            b: mix(fresh.b, old.b),
+            a: STREAM_ALPHA * c.glow.powf(0.7),
+        };
+        let corner = point(
+            px(c.i as f32 * step - d / 2.),
+            px(c.j as f32 * step - d / 2.),
+        );
+        window.paint_quad(gpui::quad(
+            Bounds::new(origin + corner, gpui::size(px(d), px(d))),
+            px(d / 2.),
+            colour,
+            px(0.),
+            gpui::transparent_black(),
+            Default::default(),
+        ));
+    }
+}
 
 /// Absolute box at a world rect, in rems (so it zooms).
 fn at(r: Rect) -> gpui::Div {
@@ -276,6 +317,7 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
         routes,
         rects,
         screen,
+        stream,
     } = world;
     let visible = camera.visible(screen);
 
@@ -386,6 +428,26 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
     .top_0()
     .left_0()
     .size_full();
+    // The dot stream: its own layer over the grid and under the world, so windows cover it. No
+    // element at all while nothing is lit.
+    // ponytail: lit dots under a window are painted and then covered; reuse `holes` if a profile
+    // ever shows them.
+    let stream = (!stream.is_empty()).then(|| {
+        paint_canvas(
+            |_, _, _| {},
+            move |b, _, w, _| {
+                let origin = point(
+                    px(pan.x + GRID_PHASE.0 * zoom),
+                    px(pan.y + GRID_PHASE.1 * zoom),
+                );
+                paint_stream(w, b.origin + origin, zoom, &stream);
+            },
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+    });
     let world = div()
         .absolute()
         .left(px(camera.pan.x))
@@ -402,6 +464,7 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
         .w(px(screen.x + screen.w))
         .h(px(screen.y + screen.h))
         .child(grid)
+        .children(stream)
         .child(ZoomScope {
             scale: camera.zoom,
             child: Some(world.into_any_element()),

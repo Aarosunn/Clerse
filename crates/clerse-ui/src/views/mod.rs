@@ -11,6 +11,7 @@ pub mod live;
 pub mod menu;
 pub mod reader;
 pub mod stats;
+pub mod stream;
 pub mod window;
 pub mod workbench;
 

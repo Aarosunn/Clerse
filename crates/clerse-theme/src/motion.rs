@@ -83,6 +83,9 @@ pub fn linger<E: IntoElement + 'static>(
 /// The splash fading out once the launch has played and the daemon answers.
 pub const SPLASH_OUT_MS: u64 = SLOW_MS;
 
+/// Dot stream (cursor effect on the canvas dots): how long a lit dot takes to fade.
+pub const STREAM_LIFE_MS: u64 = 700;
+
 /// `CLERSE_NO_MOTION=1` (read once).
 pub fn disabled() -> bool {
     static OFF: OnceLock<bool> = OnceLock::new();
