@@ -898,8 +898,18 @@ impl Workbench {
                 .entry(id)
                 .or_insert_with(|| cx.new(|_| ThreadWindow::new(v.win.clone(), anchors, on)))
                 .clone();
+            let nodes: Vec<_> = match (&self.source, &v.win.body) {
+                (Source::Live(l), Body::Thread { items, .. }) => (0..items.len())
+                    .map(|i| l.node_of_item.get(&(id, i)).copied())
+                    .collect(),
+                _ => vec![],
+            };
             entity.update(cx, |t, cx| {
                 let mut changed = t.apply(v, selected, cursor);
+                if t.nodes != nodes {
+                    t.nodes = nodes;
+                    changed = true;
+                }
                 if t.input.as_ref().map(Entity::entity_id) != input.as_ref().map(Entity::entity_id)
                 {
                     t.input = input;

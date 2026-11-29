@@ -2,7 +2,11 @@
 //! scroll state survives scene changes. Draws the scene's `Win` with the theme components and
 //! records line anchors (probes) during prepaint.
 
-use std::{cell::RefCell, collections::HashMap, rc::Rc};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+    rc::Rc,
+};
 
 use clerse_theme::{
     Icon,
@@ -357,9 +361,38 @@ pub struct ThreadWindow {
     /// px from the previous layout).
     laid_out_zoom: f32,
     measure_all: bool,
-    /// Items from this index on arrived while the window was open: they bump in once. Those it
-    /// opened with stay still (opening a project must not animate every message).
-    arrived_from: usize,
+    /// Node id of each thread item (live; empty in fixtures), set by the workbench.
+    pub nodes: Vec<Option<clerse_protocol::NodeId>>,
+    /// Identity of each item as of the last draw ([`item_keys`]): bump animations and spacer
+    /// heights follow items, not indices (folding tool lines shifts indices).
+    keys: Vec<ItemKey>,
+    /// Keys present at the first draw. Items not in it arrived while the window was open: they
+    /// bump in once. Those it opened with stay still (opening a project must not animate every
+    /// message).
+    settled: Option<HashSet<ItemKey>>,
+}
+
+/// (node id, or `-(index + 1)` without one; kind tag; nth item of that kind in the node).
+type ItemKey = (i64, u8, usize);
+
+/// Stable identity per item: the same reply keeps its key when tool lines fold or unfold.
+fn item_keys(items: &[Item], nodes: &[Option<clerse_protocol::NodeId>]) -> Vec<ItemKey> {
+    let mut seen: HashMap<(i64, u8), usize> = HashMap::new();
+    items
+        .iter()
+        .enumerate()
+        .map(|(i, it)| {
+            let node = nodes.get(i).copied().flatten().unwrap_or(-(i as i64) - 1);
+            let tag = match it {
+                Item::User(_) => 0,
+                Item::Assistant { .. } => 1,
+                _ => 2,
+            };
+            let n = seen.entry((node, tag)).or_default();
+            *n += 1;
+            (node, tag, *n - 1)
+        })
+        .collect()
 }
 
 /// Where a window's clicks go (the workbench), with the window for focus changes.
@@ -434,12 +467,10 @@ impl ThreadWindow {
 impl ThreadWindow {
     pub fn new(win: Win, anchors: Anchors, on_event: EventHandler) -> Self {
         let follow_tail = streaming(&win.body) || win.scroll_end;
-        let arrived_from = match &win.body {
-            Body::Thread { items, .. } => items.len(),
-            _ => 0,
-        };
         ThreadWindow {
-            arrived_from,
+            nodes: vec![],
+            keys: vec![],
+            settled: None,
             win: Rc::new(win),
             selected: false,
             cursor: None,
@@ -713,10 +744,12 @@ impl ThreadWindow {
     /// re-render never restarts it): a message you sent rises into place, a reply fades in.
     fn arriving(&self, i: usize, it: &Item, el: AnyElement) -> AnyElement {
         use clerse_theme::motion;
-        if i < self.arrived_from {
+        let Some(k) = self.keys.get(i) else { return el };
+        if self.settled.as_ref().is_none_or(|s| s.contains(k)) {
             return el;
         }
-        let key = gpui::ElementId::Name(format!("bump-{}-{i}", self.win.id).into());
+        let key =
+            gpui::ElementId::Name(format!("bump-{}-{}-{}-{}", self.win.id, k.0, k.1, k.2).into());
         let rises = matches!(it, Item::User(_));
         motion::animate(
             div().relative().child(el),
@@ -1150,8 +1183,17 @@ impl ThreadWindow {
         let lod = self.lod(zoom);
         let id = self.win.id;
         let k = zoom * self.win.scale;
-        self.measure_all = self.laid_out_zoom != k;
+        let keys = match &self.win.body {
+            Body::Thread { items, .. } => item_keys(items, &self.nodes),
+            _ => vec![],
+        };
+        // A changed item list (tool lines folded) invalidates the index-keyed spacer heights too.
+        self.measure_all = self.laid_out_zoom != k || self.keys != keys;
         self.laid_out_zoom = k;
+        if self.settled.is_none() {
+            self.settled = Some(keys.iter().copied().collect());
+        }
+        self.keys = keys;
 
         // Follow the tail: applied during this frame's layout, so no frame lags behind.
         if self.follow_tail {
@@ -1285,6 +1327,25 @@ impl ThreadWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn item_keys_survive_folding_tool_lines() {
+        let reply = || Item::Assistant {
+            blocks: vec![],
+            attachments: vec![],
+            streaming: false,
+        };
+        let tool = || Item::ToolsFolded(2);
+        let open = vec![Item::User(vec![]), tool(), reply(), tool()];
+        let folded = vec![Item::User(vec![]), reply(), tool()];
+        let a = item_keys(&open, &[Some(1), Some(1), Some(1), Some(1)]);
+        let b = item_keys(&folded, &[Some(1), Some(1), Some(1)]);
+        assert_eq!(a[2], b[1], "the reply keeps its key");
+        assert_eq!(a[0], b[0]);
+        // Without node ids (fixtures) each index is its own key.
+        let c = item_keys(&open, &[]);
+        assert_eq!(c.iter().collect::<HashSet<_>>().len(), 4);
+    }
 
     #[test]
     fn a_chat_follows_only_within_forty_px_of_the_end() {

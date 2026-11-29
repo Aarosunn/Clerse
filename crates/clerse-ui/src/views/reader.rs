@@ -73,7 +73,9 @@ pub enum Side {
 }
 
 /// Identity of a side item across frames: column, title, anchor (unique in both mockups).
-type ItemKey = (Side, String, Option<usize>);
+/// Side, title, anchor id: the anchor message's node id, or `-(index + 1)` when it has none
+/// (fixtures). Indices shift when tool lines fold; node ids do not.
+type ItemKey = (Side, String, Option<i64>);
 
 pub struct ReaderView {
     pub scene: ReaderScene,
@@ -237,7 +239,7 @@ impl ReaderView {
                 .iter()
                 .flat_map(|g| &g.items)
                 .find(|i| i.stack.is_none() && i.anchor == Some(c))
-                .map(|it| (side, it.title.clone(), it.anchor))
+                .map(|it| self.item_key(side, it))
         });
         if let Some(key) = key {
             self.flip(key, cx);
@@ -322,8 +324,23 @@ impl ReaderView {
         }
     }
 
+    fn anchor_id(&self, anchor: Option<usize>) -> Option<i64> {
+        anchor.map(|a| {
+            self.scene
+                .thread
+                .items
+                .get(a)
+                .and_then(|i| i.node)
+                .unwrap_or(-(a as i64) - 1)
+        })
+    }
+
+    fn item_key(&self, side: Side, it: &SideItem) -> ItemKey {
+        (side, it.title.clone(), self.anchor_id(it.anchor))
+    }
+
     fn is_open(&self, side: Side, it: &SideItem) -> bool {
-        it.open != self.flipped.contains(&(side, it.title.clone(), it.anchor))
+        it.open != self.flipped.contains(&self.item_key(side, it))
     }
 
     fn height(&self, side: Side, e: &Entry) -> f32 {
@@ -339,8 +356,9 @@ impl ReaderView {
 
     /// Margin icon lit: the scene's state, flipped when `o` flipped an item of that kind there.
     fn icon_open(&self, msg: usize, m: &MarginIcon) -> bool {
+        let id = self.anchor_id(Some(msg));
         let flipped = self.flipped.iter().any(|(s, t, a)| {
-            *a == Some(msg)
+            *a == id
                 && self
                     .col(*s)
                     .groups
@@ -970,7 +988,7 @@ impl ReaderView {
         w: f32,
         this: &gpui::WeakEntity<Self>,
     ) -> AnyElement {
-        let key: ItemKey = (side, it.title.clone(), it.anchor);
+        let key = self.item_key(side, it);
         let id = ElementId::Name(format!("side-{side:?}-{}-{:?}", it.title, it.anchor).into());
         let flip = || {
             let (key, this) = (key.clone(), this.clone());
@@ -1385,5 +1403,40 @@ mod tests {
             t.is_open(Side::Left, it)
         });
         assert!(!open);
+    }
+    #[gpui::test]
+    fn a_fold_follows_its_message_when_indices_shift(cx: &mut TestAppContext) {
+        let (v, cx) = open("reading-1", cx);
+        let mut scene = reader_fixtures::load("reading-1").unwrap();
+        for (i, it) in scene.thread.items.iter_mut().enumerate() {
+            it.node = Some(100 + i as i64);
+        }
+        let item = scene.left.groups[0].items[2].clone();
+        let anchor = item.anchor.unwrap();
+        v.update(cx, |t, cx| {
+            t.set_live(scene.clone(), 1, Some(anchor), None, false);
+            t.toggle_side(cx);
+        });
+        assert!(!v.read_with(cx, |t, _| {
+            t.is_open(Side::Left, &t.scene.left.groups[0].items[2])
+        }));
+        // A message appears above (as Restore adds tool lines): every anchor moves down one.
+        let mut moved = scene.clone();
+        let mut extra = moved.thread.items[0].clone();
+        extra.node = Some(99);
+        moved.thread.items.insert(0, extra);
+        for col in [&mut moved.left, &mut moved.right] {
+            for g in &mut col.groups {
+                for it in &mut g.items {
+                    it.anchor = it.anchor.map(|a| a + 1);
+                }
+            }
+        }
+        v.update(cx, |t, _| t.set_live(moved, 1, None, None, false));
+        assert!(
+            !v.read_with(cx, |t, _| t
+                .is_open(Side::Left, &t.scene.left.groups[0].items[2])),
+            "the fold stayed with its message"
+        );
     }
 }

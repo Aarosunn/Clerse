@@ -50,6 +50,8 @@ pub struct MarginIcon {
 pub struct ReaderItem {
     /// `Item::Assistant::attachments` stays empty; the icons live in `icons`.
     pub item: Item,
+    /// The node this message belongs to (live). Keys UI state that must survive index shifts.
+    pub node: Option<clerse_protocol::NodeId>,
     /// Measured text/bubble rect; its `y` is the anchor side items line up with.
     pub rect: Rect,
     pub icons: Vec<MarginIcon>,
@@ -697,6 +699,7 @@ pub fn reader_scene(model: &Model, ui: &UiState, now_ms: i64, wide: bool) -> Opt
         .iter()
         .enumerate()
         .map(|(i, it)| ReaderItem {
+            node: d.node_of_item.get(&(win, i)).copied(),
             item: match it {
                 Item::Assistant {
                     blocks, streaming, ..
