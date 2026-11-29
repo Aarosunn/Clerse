@@ -249,11 +249,15 @@ fn canvas_page() -> impl IntoElement {
     );
 
     let sel = div().w_full().h_full().child(
-        window_frame(true, "Permission timeouts")
-            .id("win-main")
-            .meta("waiting for you")
-            .pill(Pill::Waiting)
-            .child(selected_body()),
+        // Longer than the tab has room for: the title gives way, the pill and controls stay.
+        window_frame(
+            true,
+            "Permission timeouts on the canvas, per tool, with a countdown",
+        )
+        .id("win-main")
+        .meta("waiting for you")
+        .pill(Pill::Waiting)
+        .child(selected_body()),
     );
     let main = sec(
         (364., 78., 548., 856.),

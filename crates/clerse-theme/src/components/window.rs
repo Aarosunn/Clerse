@@ -162,10 +162,13 @@ impl RenderOnce for FolderTab {
             .relative()
             .h(u(h))
             .flex_none()
+            // Never wider than a parent with a set width (`tab_slot`); the label shrinks inside.
+            .max_w_full()
             .child(shape.absolute().size_full())
             .child(
                 div()
                     .h_full()
+                    .min_w_0()
                     .pl(u(self.pad_left))
                     .pr(u(self.pad_right.unwrap_or(f32::from(slant) + 0.62 * h)))
                     .flex()
@@ -389,8 +392,12 @@ fn tab_label_at(
             .into_any_element(),
         ),
     }
+    // The title is the one part that gives way when the tab runs out of room (see `tab_slot`).
     v.push(
         text_w(tsize, TEXT, WEIGHT_SEMIBOLD)
+            .min_w_0()
+            .overflow_hidden()
+            .text_ellipsis()
             .child(SharedString::from(title.to_string()))
             .into_any_element(),
     );
@@ -406,12 +413,30 @@ fn tab_label_at(
                     TEXT_HINT
                 },
             )
+            .flex_none()
             .group_hover(TAB_GROUP, move |s| s.text_color(color(hover)))
             .child(SharedString::from(m.to_string()))
             .into_any_element(),
         );
     }
     v
+}
+
+/// Where a tab sits on a window's top edge: from the left, hugging its label, but never
+/// reaching into the last `keep` px (the window controls). `tab` is the tab's own box (it may
+/// carry the click handler); when the label is too long the title is cut short, so the status
+/// pill and the controls always show.
+/// ponytail: the cut is a hard clip. gpui 0.2.2 only draws the ellipsis for text it shaped at
+/// the narrow width, and a flex-shrunk title was shaped at its natural one; measuring the
+/// title (as `Crumb` does) would give a real ellipsis.
+fn tab_slot(tab: AnyElement, keep: f32) -> Div {
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .right(u(keep))
+        .flex()
+        .child(div().min_w_0().child(tab))
 }
 
 type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
@@ -695,10 +720,16 @@ impl RenderOnce for WindowFrame {
             .flex_col()
             .child(body)
             // Tab last: its fill covers the body's top border under it.
-            .child(clickable_tab(
-                div().absolute().top_0().left_0().child(tab),
-                &self.id,
-                &self.on_tab,
+            .child(tab_slot(
+                clickable_tab(div().child(tab), &self.id, &self.on_tab),
+                // The two control glyphs and their gap, plus a little air.
+                if !self.show_controls {
+                    0.
+                } else if self.selected || big {
+                    58.
+                } else {
+                    44.
+                },
             ))
             .children(ctl);
         match self.id {
@@ -754,24 +785,25 @@ fn folded_tab(lead: TabLead, title: &str, meta: &str, pill: Option<Pill>, extra:
         } else {
             sliver.into_any_element()
         })
-        .child(
-            div().absolute().top_0().left_0().child(
-                folder_tab(tab_h, false)
-                    .waiting(waiting)
-                    .pad_right(folded_pad_right(tab_h) + extra)
-                    .pad_left(if matches!(lead, TabLead::Icon(_)) {
-                        19.
-                    } else {
-                        17.
-                    })
-                    .gap(if matches!(lead, TabLead::Icon(_)) {
-                        7.
-                    } else {
-                        9.
-                    })
-                    .children(tab_label(false, lead, title, Some(meta), pill)),
-            ),
-        )
+        .child(tab_slot(
+            folder_tab(tab_h, false)
+                .waiting(waiting)
+                .pad_right(folded_pad_right(tab_h) + extra)
+                .pad_left(if matches!(lead, TabLead::Icon(_)) {
+                    19.
+                } else {
+                    17.
+                })
+                .gap(if matches!(lead, TabLead::Icon(_)) {
+                    7.
+                } else {
+                    9.
+                })
+                .children(tab_label(false, lead, title, Some(meta), pill))
+                .into_any_element(),
+            // As wide as the item at most; a long tab may still run under the plus, as before.
+            0.,
+        ))
         .child(
             div()
                 .absolute()
