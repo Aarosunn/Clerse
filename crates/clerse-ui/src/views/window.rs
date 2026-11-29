@@ -100,6 +100,8 @@ pub enum ToolClick {
     Minimise,
     /// The chip that stands for a reply's folded lines: bring them all back.
     Restore,
+    /// The plan card's x, or the note that stands for it: hide / show the card.
+    Plan,
 }
 
 pub type ToolHandler = Rc<dyn Fn(ToolClick, &mut Window, &mut App)>;
@@ -225,7 +227,23 @@ pub fn tool_view(
                     (s.text.clone(), mark)
                 })
                 .collect();
-            ui::plan_card(size, rows, spin(0)).into_any_element()
+            let x = on.clone().map(|on| {
+                Rc::new(move |w: &mut Window, cx: &mut App| on(ToolClick::Plan, w, cx)) as _
+            });
+            ui::plan_card(size, rows, spin(0), x).into_any_element()
+        }
+        Item::PlanNote { done, total } => {
+            let note = ui::plan_note(size, *done, *total);
+            let Some(on) = on else {
+                return div().flex().child(note).into_any_element();
+            };
+            let note = note
+                .id(SharedString::from(format!("plan-note-{key}")))
+                .debug_selector(|| "plan-note".to_string())
+                .cursor_pointer()
+                .hover(|s| s.bg(color(ATTACH_OPEN)))
+                .on_click(move |_, w, cx| on(ToolClick::Plan, w, cx));
+            div().flex().child(note).into_any_element()
         }
         Item::Stopped(t) => {
             ui::quiet_row(size, None, "stopped", t.as_deref().unwrap_or("")).into_any_element()
@@ -612,6 +630,7 @@ fn bar_rows(items: &[Item], chars_per_line: usize) -> Vec<(usize, bool)> {
             Item::Tool(_)
             | Item::ToolGroup(_)
             | Item::ToolsFolded(_)
+            | Item::PlanNote { .. }
             | Item::Stopped(_)
             | Item::Failed(_) => (1, false),
             Item::Plan(p) => (p.len() + 2, false),
@@ -792,6 +811,7 @@ impl ThreadWindow {
             | Item::ToolGroup(_)
             | Item::ToolsFolded(_)
             | Item::Plan(_)
+            | Item::PlanNote { .. }
             | Item::Stopped(_)
             | Item::Failed(_) => {
                 let on = self.on_event.clone();

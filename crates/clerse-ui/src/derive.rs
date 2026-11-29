@@ -40,6 +40,9 @@ pub struct UiState {
     pub tools_open: BTreeSet<(NodeId, usize)>,
     /// Every finished tool line in every chat folded to one chip per reply.
     pub tools_min: bool,
+    /// Plan cards the user dismissed, by the reply that carries the list. ponytail: a newer list
+    /// lives in a newer reply, so it shows again; per-chat memory if that annoys.
+    pub plan_hidden: BTreeSet<NodeId>,
 }
 
 /// A pinned local file, read once when pinned.
@@ -401,7 +404,7 @@ fn branch_height(w: &Win) -> f32 {
                     Item::Tool(_) | Item::ToolsFolded(_) => 22.,
                     Item::ToolGroup(g) if g.open => 22. * (1 + g.rows.len()) as f32,
                     Item::ToolGroup(_) => 22.,
-                    Item::Stopped(_) | Item::Failed(_) => 22.,
+                    Item::Stopped(_) | Item::Failed(_) | Item::PlanNote { .. } => 22.,
                     Item::Plan(p) => 30. + 22. * p.len() as f32,
                     Item::Permission(p) => {
                         170. + 20. * (p.preview.len() + (p.preview_more > 0) as usize) as f32
@@ -815,7 +818,15 @@ fn tool_items(n: &Node, ui: &UiState, has_plan: bool, pending: &[&PermissionRequ
             let steps = plan_steps(&t.input);
             if has_plan && Some(i) == last_todo && !steps.is_empty() {
                 flush(&mut run, &mut items);
-                items.push(Item::Plan(steps));
+                items.push(if ui.plan_hidden.contains(&n.id) {
+                    let done = steps.iter().filter(|s| s.state == PlanState::Done).count();
+                    Item::PlanNote {
+                        done,
+                        total: steps.len(),
+                    }
+                } else {
+                    Item::Plan(steps)
+                });
                 continue;
             }
             if steps.is_empty() {

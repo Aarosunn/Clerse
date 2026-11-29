@@ -247,6 +247,8 @@ pub enum Item {
     ToolsFolded(usize),
     /// The chat's latest TodoWrite list (`derive::plan_steps`), drawn as a card in place of the tool line.
     Plan(Vec<PlanStep>),
+    /// The same list after its card was dismissed: `done` of `total`, one line that reopens it.
+    PlanNote { done: usize, total: usize },
     /// A turn the user stopped: the reply above stays; the tag says how long it ran, if known.
     Stopped(Option<String>),
     /// A turn that ended in an error: a quiet line with the reason.

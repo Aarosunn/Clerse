@@ -1228,10 +1228,19 @@ impl Workbench {
         let Some(node) = l.node_of_item.get(&(win, item)).copied() else {
             return;
         };
+        if c == ToolClick::Plan {
+            if !l.ui.plan_hidden.remove(&node) {
+                l.ui.plan_hidden.insert(node);
+            }
+            l.dirty = true;
+            return cx.notify();
+        }
         let (set, key) = match c {
             ToolClick::Group(k) => (&mut l.ui.tools_open, (node, k)),
             ToolClick::Open(t) if canvas => (&mut l.ui.open_attachments, (node, t)),
-            ToolClick::Open(_) | ToolClick::Minimise | ToolClick::Restore => return,
+            ToolClick::Open(_) | ToolClick::Minimise | ToolClick::Restore | ToolClick::Plan => {
+                return;
+            }
         };
         if !set.remove(&key) {
             set.insert(key);
@@ -1669,6 +1678,10 @@ impl Workbench {
                 BarAction::ZoomReset => t.zoom_step(0., window, cx),
                 BarAction::Focus => t.toggle(Toggle::Focus, cx),
                 BarAction::Tidy => t.tidy(window, cx),
+                BarAction::Add => t.with_live(window, cx, |l| {
+                    let calls = l.model.new_root_chat();
+                    l.send_all(calls);
+                }),
                 // Section has no behaviour (SPEC §7.7): hover only.
                 BarAction::Section => {}
             })
@@ -3091,6 +3104,59 @@ mod tests {
         wb.read_with(cx, |t, _| assert!(!t.live_ref().unwrap().ui.tools_min));
         cx.update(|w, _| w.refresh());
         cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn the_plan_card_dismisses_to_a_note_and_the_note_reopens_it(cx: &mut TestAppContext) {
+        let (wb, cx) = open_live(cx);
+        incoming(
+            &wb,
+            cx,
+            Incoming::Msg(ServerMsg::Event(Event::ToolUse {
+                node_id: 2,
+                id: "p".into(),
+                name: "TodoWrite".into(),
+                input: json!({"todos": [
+                    {"content": "a", "status": "completed"},
+                    {"content": "b", "status": "pending"}]}),
+            })),
+        );
+        let has = |wb: &Entity<Workbench>, cx: &mut VisualTestContext, plan: bool| {
+            wb.read_with(cx, |t, _| {
+                t.scene.windows.iter().any(|w| match &w.body {
+                    Body::Thread { items, .. } => items.iter().any(|i| match i {
+                        Item::Plan(_) => plan,
+                        Item::PlanNote { done: 1, total: 2 } => !plan,
+                        _ => false,
+                    }),
+                    _ => false,
+                })
+            })
+        };
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+        assert!(has(&wb, cx, true));
+        click_on(cx, "plan-dismiss");
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+        assert!(has(&wb, cx, false), "the card became the note");
+        click_on(cx, "plan-note");
+        assert!(has(&wb, cx, true), "the note brought the card back");
+    }
+
+    #[gpui::test]
+    fn the_new_chat_button_makes_a_root_branch(cx: &mut TestAppContext) {
+        let (wb, cx) = open_live(cx);
+        cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+        sent(&wb, cx);
+        click_on(cx, "bar-Add");
+        assert_eq!(
+            sent(&wb, cx),
+            vec![Call::BranchCreate {
+                project_id: 1,
+                parent_id: None
+            }]
+        );
     }
 
     /// Click decision `key` on the canvas card that shows request `id`.

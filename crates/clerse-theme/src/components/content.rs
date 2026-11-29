@@ -4,7 +4,7 @@ use super::*;
 use crate::icons::{Icon, icon};
 use gpui::{
     AnyElement, App, FontWeight, InteractiveElement, IntoElement, ParentElement, RenderOnce,
-    SharedString, Styled, StyledText, TextRun, Window, div,
+    SharedString, StatefulInteractiveElement, Styled, StyledText, TextRun, Window, div,
 };
 
 /// Assistant message: one flowing paragraph with inline code, built on `StyledText` runs so words
@@ -462,10 +462,18 @@ pub enum PlanMark {
     Done,
 }
 
+/// Click handler of the plan card's x.
+pub type PlanDismiss = std::rc::Rc<dyn Fn(&mut Window, &mut App)>;
+
 /// Claude's task list (TodoWrite) as a card: "Plan  2 of 5", then numbered rows. Done rows are
 /// struck through and dim with a check, the one in progress has a turning ring, the rest are plain.
 /// `key` tells the spinner from other spinners.
-pub fn plan_card(size: f32, steps: Vec<(String, PlanMark)>, key: usize) -> Div {
+pub fn plan_card(
+    size: f32,
+    steps: Vec<(String, PlanMark)>,
+    key: usize,
+    dismiss: Option<PlanDismiss>,
+) -> Div {
     let done = steps.iter().filter(|s| s.1 == PlanMark::Done).count();
     let glyph = size * 0.95;
     let head = div()
@@ -474,8 +482,25 @@ pub fn plan_card(size: f32, steps: Vec<(String, PlanMark)>, key: usize) -> Div {
         .justify_between()
         .child(text_w(size, TEXT_PROSE, WEIGHT_MEDIUM).child("Plan"))
         .child(
-            mono(size * 0.92, TEXT_HINT)
-                .child(SharedString::from(format!("{done} of {}", steps.len()))),
+            div()
+                .flex()
+                .items_center()
+                .gap(u(size * 0.6))
+                .child(
+                    mono(size * 0.92, TEXT_HINT)
+                        .child(SharedString::from(format!("{done} of {}", steps.len()))),
+                )
+                .children(dismiss.map(|f| {
+                    div()
+                        .id(("plan-dismiss", key))
+                        .debug_selector(|| "plan-dismiss".to_string())
+                        .cursor_pointer()
+                        .px(u(size * 0.3))
+                        .rounded(u(4.))
+                        .hover(|s| s.bg(color(ATTACH_OPEN)))
+                        .child(icon(Icon::X, u(size), color(TEXT_HINT)))
+                        .on_click(move |_, w, cx| f(w, cx))
+                })),
         );
     let rows = steps.into_iter().enumerate().map(|(i, (t, m))| {
         let mark: AnyElement = match m {
@@ -529,6 +554,21 @@ pub fn plan_card(size: f32, steps: Vec<(String, PlanMark)>, key: usize) -> Div {
         .border_color(color(KEYCAP_BORDER))
         .child(head)
         .children(rows)
+}
+
+/// The quiet "Plan  2/5" line that stands for a dismissed plan card. It is the whole click target.
+pub fn plan_note(size: f32, done: usize, total: usize) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(u(size * 0.5))
+        .px(u(size * 0.6))
+        .py(u(size * 0.3))
+        .rounded(u(6.))
+        .bg(color(WINDOW_RAISED))
+        .child(
+            mono(size * 0.92, TEXT_HINT).child(SharedString::from(format!("Plan {done}/{total}"))),
+        )
 }
 
 /// The small minimise dash at the right of a finished tool line.

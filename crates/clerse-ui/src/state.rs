@@ -1285,6 +1285,18 @@ impl Model {
             .max()
     }
 
+    /// A new root chat in this project (the bar's "New chat"): a root draft, then Insert mode.
+    pub fn new_root_chat(&mut self) -> Vec<Call> {
+        let Some(project_id) = self.project else {
+            self.status = "add a project first: ctrl-n".into();
+            return vec![];
+        };
+        vec![Call::BranchCreate {
+            project_id,
+            parent_id: None,
+        }]
+    }
+
     fn fork(&mut self) -> Vec<Call> {
         let Some(project_id) = self.project else {
             self.status = "add a project first: ctrl-n".into();
