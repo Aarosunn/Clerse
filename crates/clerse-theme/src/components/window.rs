@@ -733,7 +733,7 @@ pub fn folded_pill(title: &str, word: &str, pill: Pill) -> Div {
 }
 
 fn folded_tab(lead: TabLead, title: &str, meta: &str, pill: Option<Pill>, extra: f32) -> Div {
-    let tab_h = 32.;
+    let tab_h = FOLD_TAB;
     let waiting = pill == Some(Pill::Waiting);
     // Body sliver, rounded 0 / 6 / 6 / 6; the tab's fill covers its top border.
     let sliver = div()
@@ -751,7 +751,10 @@ fn folded_tab(lead: TabLead, title: &str, meta: &str, pill: Option<Pill>, extra:
     div()
         .relative()
         .w_full()
-        .h(u(46.))
+        // The base is whatever the rect leaves under the tab (FOLD_BASE in a live layout); never
+        // thinner than the old 14 px sliver, for a parent without a height.
+        .h_full()
+        .min_h(u(tab_h + 14.))
         .child(if waiting {
             waiting_frame(sliver, "wait-sliver")
         } else {

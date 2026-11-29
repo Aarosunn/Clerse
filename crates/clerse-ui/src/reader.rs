@@ -327,8 +327,8 @@ impl ReaderScene {
 pub const LABEL_H: f32 = 14.0;
 /// Where the first entry starts below a column's top edge (both mockups: 132 → 148).
 pub const COLUMN_PAD: f32 = 16.0;
-/// Height of a folded side item (tab plus body sliver).
-pub const FOLDED_H: f32 = 46.0;
+/// Height of a folded side item (tab plus base).
+pub const FOLDED_H: f32 = clerse_theme::tokens::FOLD_TAB + clerse_theme::tokens::FOLD_BASE;
 
 /// One thing a side column lays out top to bottom.
 #[derive(Debug, Clone, Copy, PartialEq)]

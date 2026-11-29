@@ -151,6 +151,10 @@ pub const WAITING: u32 = 0xC27A4E;
 pub const WAIT_PULSE_HI: u32 = 0xD45A46;
 pub const WAIT_PULSE_LO: u32 = 0x5E2C25;
 pub const WAIT_PULSE_MS: u64 = 1800;
+/// A folded window: its tab, then a base (the body's border strip, contents hidden), design px
+/// (owner's preview `FOLD_STRIP`). The window's rect is tab + base tall.
+pub const FOLD_TAB: f32 = 32.0;
+pub const FOLD_BASE: f32 = 32.0;
 
 /// A streaming chat keeps following its end while the view is within this many px of it;
 /// scrolling further up stops the follow (owner's preview).

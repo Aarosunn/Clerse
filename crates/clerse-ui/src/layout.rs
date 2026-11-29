@@ -11,6 +11,7 @@
 
 use crate::route::{LANE_OFFSET, lane_gap};
 use crate::scene::{Dot, Rect, Section, SectionId};
+use clerse_theme::tokens::{FOLD_BASE, FOLD_TAB};
 
 pub const PARKED: SectionId = 1;
 pub const MAIN: SectionId = 2;
@@ -41,7 +42,7 @@ const PARKED_COL: Col = Col {
     w: 249.,
     inset: 14.,
     win_w: 221.,
-    win_h: 45.,
+    win_h: FOLD_TAB + FOLD_BASE,
     gap: 11.,
     pad_top: 13.,
     pad_bottom: 40.,

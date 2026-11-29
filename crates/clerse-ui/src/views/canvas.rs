@@ -355,6 +355,21 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
 
     let rect_of: HashMap<WinId, Rect> = rects.iter().copied().collect();
     let dimmed = |id: WinId| scene.windows.iter().any(|w| w.id == id && w.dimmed);
+    // A folded window is its tab on a base: lines meet it at the base (the routing's "tab height"
+    // and "middle of the rect" then land mid-base). Only the routed rect shrinks, not the obstacle.
+    let routed = |id: WinId| -> Option<Rect> {
+        let r = *rect_of.get(&id)?;
+        let folded = scene.windows.iter().any(|w| w.id == id && w.folded);
+        Some(if folded {
+            Rect {
+                y: r.y + FOLD_TAB,
+                h: (r.h - FOLD_TAB).max(1.),
+                ..r
+            }
+        } else {
+            r
+        })
+    };
     let jobs: Vec<LineJob> = scene
         .links
         .iter()
@@ -364,8 +379,8 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
                 from_win: l.from_win,
                 from_item: l.from_item,
                 from_att: l.from_attachment,
-                from_rect: *rect_of.get(&l.from_win)?,
-                to_rect: *rect_of.get(&l.to_win)?,
+                from_rect: routed(l.from_win)?,
+                to_rect: routed(l.to_win)?,
                 dim: dimmed(l.from_win) || dimmed(l.to_win),
             })
         })
