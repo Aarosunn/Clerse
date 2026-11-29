@@ -296,7 +296,10 @@ pub fn permission_card(
             div()
                 .flex()
                 .items_center()
-                .gap(u(8.))
+                // Four options do not fit a narrow window on one line: they wrap (as in the preview).
+                .flex_wrap()
+                .gap_x(u(8.))
+                .gap_y(u(4.))
                 // Every option label reads at TEXT_SECONDARY or brighter (mockup); only the keycap is hint grey.
                 .children(
                     options

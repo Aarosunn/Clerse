@@ -265,7 +265,8 @@ fn canvas_1() -> Scene {
         folded: false,
         stack: None,
         dimmed: false,
-        scroll_end: false,
+        // As live: a thread that waits on a card shows the whole card (its four options wrap).
+        scroll_end: true,
         scale: 1.0,
         branch: None,
         rect: r(382.0, 124.0, 511.0, 773.0),
@@ -502,6 +503,7 @@ pub(crate) fn perm_card() -> Item {
             opt("y", "Allow once", true),
             opt("a", "Always allow clippy", false),
             opt("n", "Deny", false),
+            opt("d", "Defer", false),
         ],
     })
 }

@@ -631,6 +631,7 @@ fn card(model: &Model, req: &PermissionRequest, front: bool, now_ms: i64) -> Per
             opt("y", "Allow once", true),
             opt("a", &format!("Always allow {}", req.tool_name), false),
             opt("n", "Deny", false),
+            opt("d", "Defer", false),
         ],
     }
 }

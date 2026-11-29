@@ -323,7 +323,8 @@ fn pending_request_is_a_card_in_its_thread() {
         [
             ("y", "Allow once"),
             ("a", "Always allow Bash"),
-            ("n", "Deny")
+            ("n", "Deny"),
+            ("d", "Defer")
         ]
     );
     assert_eq!(d.request_of_item[&(5, it.len() - 1)], "r1");
