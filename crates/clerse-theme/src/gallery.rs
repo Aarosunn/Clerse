@@ -204,7 +204,7 @@ fn canvas_page() -> impl IntoElement {
         4,
         col(section_fill())
             .child(folded(no_lead, ":set modal", "merged"))
-            .child(folded(no_lead, "Hot-reload", "1 h ago"))
+            .child(folded_pill("Codex", "waiting for you", Pill::Waiting))
             .child(folded_pill("Fork storage", "running", Pill::Live))
             .child(folded_pill("Tidy tree", "stopped", Pill::Stopped)),
     );

@@ -135,6 +135,15 @@ pub const PILL_STOPPED_TEXT: u32 = 0xD9CBC6;
 /// Waiting: the "waiting for you" pill, and the frame of the window that waits. Brighter than
 /// ACCENT on purpose: it is the one thing on screen that needs the user (owner's preview).
 pub const WAITING: u32 = 0xF0B27A;
+/// The glow round a waiting window swells between these (owner's preview `waitGlow`): the
+/// alpha of a 1 px WAITING ring outside the border, and the alpha and blur (px) of a soft
+/// WAITING shadow behind it. Deviates from design/HANDOFF.md ("avoid soft glowing accents").
+pub const WAIT_RING_ALPHA: (f32, f32) = (0.35, 0.60);
+pub const WAIT_GLOW_ALPHA: (f32, f32) = (0.22, 0.42);
+pub const WAIT_GLOW_BLUR: (f32, f32) = (16., 26.);
+/// The still glow behind a waiting window's tab: alpha and blur (design px).
+pub const WAIT_TAB_GLOW_ALPHA: f32 = 0.45;
+pub const WAIT_TAB_GLOW_BLUR: f32 = 10.;
 /// Waiting pill text and dot, dark on the orange.
 pub const PILL_WAITING_TEXT: u32 = 0x2A1A12;
 /// The ring that expands from the waiting dot, at its start: rgba(42,26,18,.5).
