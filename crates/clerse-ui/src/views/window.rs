@@ -81,6 +81,107 @@ pub enum WinEvent {
     Decide(WinId, usize, &'static str),
     /// The copy button under the user's message `item`.
     Copy(WinId, usize),
+    /// A click on a tool line of message `item`.
+    Tool(WinId, usize, ToolClick),
+}
+
+/// What a click on a tool line means.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ToolClick {
+    /// A summary line: fold or unfold its rows (the index of its first tool use names it).
+    Group(usize),
+    /// A single line: open or close that tool's attachment window (index into the reply's tools).
+    Open(usize),
+}
+
+pub type ToolHandler = Rc<dyn Fn(ToolClick, &mut Window, &mut App)>;
+
+fn tool_mark(s: crate::scene::ToolState) -> ui::ToolMark {
+    use crate::scene::ToolState as S;
+    match s {
+        S::Running => ui::ToolMark::Running,
+        S::Done => ui::ToolMark::Done,
+        S::Failed => ui::ToolMark::Failed,
+        S::Stopped => ui::ToolMark::Stopped,
+    }
+}
+
+/// The tool lines of a thread item, for the canvas and the Reader alike. `key` tells this item's
+/// lines apart from the others'; `on` is the live click handler (none: lines are plain);
+/// `can_open`: a single line may open its attachment window (canvas only).
+pub fn tool_view(
+    it: &Item,
+    size: f32,
+    key: &str,
+    on: Option<ToolHandler>,
+    can_open: bool,
+) -> AnyElement {
+    let note = |stat: &Option<String>, time: &Option<String>| {
+        [stat.as_deref(), time.as_deref()]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join("  ")
+    };
+    let line = |row: gpui::Div, id: String, click: Option<ToolClick>| -> AnyElement {
+        let (Some(on), Some(click)) = (on.clone(), click) else {
+            return row.into_any_element();
+        };
+        let sel = id.clone();
+        row.debug_selector(move || sel.clone())
+            .id(SharedString::from(id))
+            .cursor_pointer()
+            .hover(|s| s.bg(color(WINDOW_RAISED)))
+            .on_click(move |_, w, cx| on(click, w, cx))
+            .into_any_element()
+    };
+    let one = |r: &crate::scene::ToolRow, wrench: bool, n: usize| {
+        let row = ui::tool_row(
+            size,
+            wrench,
+            &r.verb,
+            &r.target,
+            &note(&r.stat, &r.time),
+            tool_mark(r.state),
+            n,
+        );
+        line(
+            row,
+            format!("tool-{key}-{}", r.index),
+            (r.opens && can_open).then_some(ToolClick::Open(r.index)),
+        )
+    };
+    let hash = key
+        .bytes()
+        .fold(0usize, |a, b| a.wrapping_mul(31).wrapping_add(b as usize));
+    match it {
+        Item::Tool(r) => one(r, true, hash.wrapping_add(r.index)),
+        Item::ToolGroup(g) => {
+            let head = ui::tool_row(
+                size,
+                true,
+                &g.lead,
+                &g.rest,
+                g.time.as_deref().unwrap_or(""),
+                tool_mark(g.state),
+                hash,
+            );
+            let head = line(
+                head,
+                format!("tools-{key}"),
+                Some(ToolClick::Group(g.rows[0].index)),
+            );
+            let rows = g.open.then(|| {
+                div().w_full().pl(u(size * 1.7)).flex().flex_col().children(
+                    g.rows
+                        .iter()
+                        .map(|r| one(r, false, hash.wrapping_add(r.index + 1))),
+                )
+            });
+            div().w_full().child(head).children(rows).into_any_element()
+        }
+        _ => div().into_any_element(),
+    }
 }
 
 /// The key a click on option `o` of card `p` stands for. Only the four decisions of a
@@ -372,7 +473,7 @@ fn bar_rows(items: &[Item], chars_per_line: usize) -> Vec<(usize, bool)> {
         .map(|it| match it {
             Item::User(b) => (text_len(b) / chars_per_line + 1, true),
             Item::Assistant { blocks, .. } => (text_len(blocks) / chars_per_line + 1, false),
-            Item::ToolLine { .. } => (1, false),
+            Item::Tool(_) | Item::ToolGroup(_) => (1, false),
             Item::Permission(_) => (4, true),
         })
         .collect()
@@ -544,8 +645,17 @@ impl ThreadWindow {
                     .id(("md", i))
                     .into_any_element()
             }
-            Item::ToolLine { verb, target, stat } => {
-                ui::tool_line(verb, target, stat.as_deref().unwrap_or("")).into_any_element()
+            Item::Tool(_) | Item::ToolGroup(_) => {
+                let on = self.on_event.clone();
+                let handler: ToolHandler =
+                    Rc::new(move |c, w, cx| on(WinEvent::Tool(id, i, c), w, cx));
+                tool_view(
+                    it,
+                    if big { TYPE_TOOL_ROW } else { TYPE_TOOL_LINE },
+                    &format!("{id}-{i}"),
+                    Some(handler),
+                    true,
+                )
             }
             Item::Permission(p) => {
                 // A click on a decision is its key (`WinEvent::Decide`): the workbench sends it

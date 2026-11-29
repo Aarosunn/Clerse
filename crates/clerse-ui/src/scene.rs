@@ -231,14 +231,55 @@ pub enum Item {
         /// Text cursor shown at the end (still writing).
         streaming: bool,
     },
-    /// A one-line tool use: Edit · src/settings.rs · +22 −4.
-    ToolLine {
-        verb: String,
-        target: String,
-        stat: Option<String>,
-    },
+    /// One tool use on its own line: `$ cargo test`, `Edit src/settings.rs +22 −4`.
+    Tool(ToolRow),
+    /// The reads and searches of a reply that follow each other, as one summary line.
+    ToolGroup(ToolGroup),
     /// An inline approval card.
     Permission(PermissionCard),
+}
+
+/// How a tool use stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolState {
+    Running,
+    Done,
+    Failed,
+    /// No result, and its turn is over (stopped or failed): it will never finish.
+    Stopped,
+}
+
+/// One tool use.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ToolRow {
+    /// Bright lead: "$", "Edit", "Read", "Search", or the tool's name.
+    pub verb: String,
+    /// Command, path or pattern.
+    pub target: String,
+    /// Lines changed by an edit: "+22 −4".
+    pub stat: Option<String>,
+    /// How long it ran ("1.2s"): only for a tool this UI saw start and finish.
+    pub time: Option<String>,
+    pub state: ToolState,
+    /// Position among its reply's tool uses (`NodeContent::tools`): which attachment it is.
+    pub index: usize,
+    /// A click opens its attachment window (an edit, a command, a read; live threads only).
+    pub opens: bool,
+}
+
+/// "Read 3 files · 1 search": a run of reads and searches. While one of them runs the line
+/// names it instead ("Reading store.rs").
+#[derive(Debug, Clone, PartialEq)]
+pub struct ToolGroup {
+    pub lead: String,
+    pub rest: String,
+    /// The rows' times added up, when every row has one.
+    pub time: Option<String>,
+    pub state: ToolState,
+    /// The uses themselves, shown under the line when it is opened.
+    pub rows: Vec<ToolRow>,
+    /// Opened by a click (view state: `UiState::tools_open`).
+    pub open: bool,
 }
 
 pub use crate::markdown::Block;

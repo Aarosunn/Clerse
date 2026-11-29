@@ -973,21 +973,21 @@ mod tests {
             .map(|i| match &i.item {
                 Item::User(_) => "user",
                 Item::Assistant { .. } => "reply",
-                Item::ToolLine { .. } => "tool",
+                Item::Tool(_) | Item::ToolGroup(_) => "tool",
                 Item::Permission(_) => "card",
             })
             .collect();
-        // The chain 1 → 2 → 3 → 4 with its tool lines and the card; the fork 5 is not in it.
+        // The chain 1 → 2 → 3 → 4 with its tool lines (Read and Grep fold into one) and the card; the fork 5 is not in it.
         assert_eq!(
             kinds,
             [
-                "user", "reply", "tool", "tool", "tool", "tool", "user", "reply", "card"
+                "user", "reply", "tool", "tool", "tool", "user", "reply", "card"
             ]
         );
-        assert_eq!(r.cursor, Some(7), "node 4's reply");
+        assert_eq!(r.cursor, Some(6), "node 4's reply");
         assert_eq!(
             r.card,
-            Some(8),
+            Some(7),
             "the front request's card is in this thread"
         );
         assert_eq!(r.scene.thread.meta.files_changed, "1 file changed");

@@ -222,16 +222,31 @@ fn tools_become_tool_lines_and_attachments_and_open_as_windows() {
     };
     let kinds: Vec<_> = attachments.iter().map(|a| a.kind).collect();
     assert_eq!(kinds, [WinKind::Diff, WinKind::Terminal]);
+    let Item::Tool(edit) = &it[4] else { panic!() };
     assert_eq!(
-        it[4],
-        Item::ToolLine {
-            verb: "Edit".into(),
-            target: "src/a.rs".into(),
-            stat: Some("+3 \u{2212}2".into())
-        }
+        (
+            edit.verb.as_str(),
+            edit.target.as_str(),
+            edit.stat.as_deref()
+        ),
+        ("Edit", "src/a.rs", Some("+3 \u{2212}2"))
     );
-    assert!(matches!(&it[5], Item::ToolLine { target, stat: None, .. } if target == "foo"));
-    assert!(matches!(&it[6], Item::ToolLine { stat: Some(s), .. } if s == "failed"));
+    assert_eq!(
+        (edit.state, edit.index, edit.opens),
+        (ToolState::Done, 0, true)
+    );
+    // A lone search stays a plain line; it has no result and its reply is done: stopped.
+    let Item::Tool(grep) = &it[5] else { panic!() };
+    assert_eq!(
+        (grep.verb.as_str(), grep.target.as_str()),
+        ("Search", "foo")
+    );
+    assert_eq!((grep.state, grep.opens), (ToolState::Stopped, false));
+    let Item::Tool(bash) = &it[6] else { panic!() };
+    assert_eq!(
+        (bash.verb.as_str(), bash.state, bash.index),
+        ("$", ToolState::Failed, 2)
+    );
 
     // Open the Bash terminal (tool 2 = second attachment).
     let ui = UiState {
@@ -278,6 +293,68 @@ fn tools_become_tool_lines_and_attachments_and_open_as_windows() {
     assert_eq!(before.len(), 2);
     assert_eq!((after[2].number, after[2].kind), (3, DiffKind::Added));
     assert_eq!(before[1].kind, DiffKind::Removed);
+}
+
+#[test]
+fn reads_in_a_row_fold_into_one_line_and_keep_item_indices_right() {
+    let mut nodes = chain();
+    nodes[3].content.tools = vec![
+        tool("Read", json!({"file_path": "src/a.rs"}), Some("x"), false),
+        tool("Grep", json!({"pattern": "foo"}), Some("y"), false),
+        tool("Read", json!({"file_path": "src/b.rs"}), Some("x"), false),
+        tool("Bash", json!({"command": "ls"}), Some("z"), false),
+        tool("Read", json!({"file_path": "src/c.rs"}), Some("x"), false),
+    ];
+    let m = model(nodes);
+    let d = run(&m, &UiState::default());
+    let it = items(&d, 1);
+    // user, reply, user, reply, then: group(3), Bash, lone Read.
+    assert_eq!(it.len(), 4 + 3);
+    let Item::ToolGroup(g) = &it[4] else { panic!() };
+    assert_eq!(
+        (g.lead.as_str(), g.rest.as_str()),
+        ("Read 2 files", "\u{b7} 1 search")
+    );
+    assert_eq!(g.state, ToolState::Done);
+    assert_eq!(
+        g.rows.iter().map(|r| r.index).collect::<Vec<_>>(),
+        [0, 1, 2]
+    );
+    assert!(!g.open && g.time.is_none());
+    assert!(matches!(&it[5], Item::Tool(r) if r.verb == "$" && r.index == 3));
+    assert!(matches!(&it[6], Item::Tool(r) if r.verb == "Read" && r.index == 4));
+    // Every item still maps to its node, and the reply keeps its margin icons.
+    for i in 0..it.len() {
+        assert!(d.node_of_item.contains_key(&(1, i)), "item {i}");
+    }
+    assert_eq!(d.node_of_item[&(1, 6)], 4);
+
+    // Opened by view state; times only where this UI watched.
+    let mut ui = UiState::default();
+    ui.tools_open.insert((4, 0));
+    ui.tool_ms.insert("t-Read".into(), 1200);
+    let d = run(&m, &ui);
+    let Item::ToolGroup(g) = &items(&d, 1)[4] else {
+        panic!()
+    };
+    assert!(g.open);
+    assert_eq!(g.time, None, "not every row was clocked");
+}
+
+#[test]
+fn a_running_read_names_its_file() {
+    let mut nodes = chain();
+    nodes[3].status = NodeStatus::Streaming;
+    nodes[3].content.tools = vec![
+        tool("Read", json!({"file_path": "src/a.rs"}), Some("x"), false),
+        tool("Read", json!({"file_path": "/w/src/store.rs"}), None, false),
+    ];
+    let d = run(&model(nodes), &UiState::default());
+    let Item::ToolGroup(g) = &items(&d, 1)[4] else {
+        panic!()
+    };
+    assert_eq!((g.lead.as_str(), g.rest.as_str()), ("Reading", "store.rs"));
+    assert_eq!(g.state, ToolState::Running);
 }
 
 fn request(id: &str, project: i64, node: NodeId, tool: &str, input: Value) -> PermissionRequest {

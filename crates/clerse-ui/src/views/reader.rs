@@ -114,6 +114,8 @@ pub enum ReaderEvent {
     Composer(ComposerHit),
     /// The copy button under the user's message `item` of thread `win`.
     Copy(u64, usize),
+    /// A click on a tool line of message `item` of thread `win`.
+    Tool(u64, usize, super::window::ToolClick),
 }
 
 pub type ReaderHandler = Rc<dyn Fn(ReaderEvent, &mut Window, &mut App)>;
@@ -440,8 +442,13 @@ impl ReaderView {
                     )
                     .into_any_element()
             }
-            Item::ToolLine { verb, target, stat } => {
-                ui::tool_line(verb, target, stat.as_deref().unwrap_or("")).into_any_element()
+            Item::Tool(_) | Item::ToolGroup(_) => {
+                let handler = (self.on_event.clone().zip(self.win)).map(|(on, win)| {
+                    let h: super::window::ToolHandler =
+                        Rc::new(move |c, w, cx| on(ReaderEvent::Tool(win, i, c), w, cx));
+                    h
+                });
+                super::window::tool_view(&it.item, TYPE_TOOL_ROW, &format!("r{i}"), handler, false)
             }
             Item::Permission(p) => {
                 let options = p

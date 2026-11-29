@@ -112,6 +112,9 @@ icons! {
     GitBranch3 => "git-branch-3",
     // Two stacked sheets (Lucide copy): the copy button under a message of yours.
     Copy => "copy",
+    // Tool lines of a thread (owner's preview): the wrench before each, the ring that turns while one runs.
+    Wrench => "wrench",
+    LoaderCircle => "loader-circle",
 }
 
 impl AssetSource for Assets {

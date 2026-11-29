@@ -29,6 +29,11 @@ pub struct UiState {
     pub zoom_percent: u32,
     /// Last known usage per thread head, from live `result` events.
     pub context_tokens: HashMap<NodeId, u64>,
+    /// How long each tool use ran, by tool-use id: only the ones this UI saw start and finish
+    /// (the protocol carries no times).
+    pub tool_ms: HashMap<String, u64>,
+    /// Summary lines opened with a click: (assistant node, index of its first tool use).
+    pub tools_open: BTreeSet<(NodeId, usize)>,
 }
 
 /// A scene plus the maps the views need to turn input back into model terms.
@@ -327,7 +332,9 @@ fn branch_height(w: &Win) -> f32 {
                 + match it {
                     Item::User(s) => lines(s) * LINE + 22.,
                     Item::Assistant { blocks, .. } => lines(blocks) * LINE,
-                    Item::ToolLine { .. } => 22.,
+                    Item::Tool(_) => 22.,
+                    Item::ToolGroup(g) if g.open => 22. * (1 + g.rows.len()) as f32,
+                    Item::ToolGroup(_) => 22.,
                     Item::Permission(_) => 170.,
                 }
         })
@@ -454,15 +461,8 @@ fn thread_win(
                         streaming,
                     },
                 );
-                for t in &n.content.tools {
-                    push(
-                        &mut items,
-                        Item::ToolLine {
-                            verb: t.name.clone(),
-                            target: target(&t.input),
-                            stat: stat(t),
-                        },
-                    );
+                for it in tool_items(n, ctx.ui) {
+                    push(&mut items, it);
                 }
             }
         }
@@ -636,6 +636,108 @@ fn card(model: &Model, req: &PermissionRequest, front: bool, now_ms: i64) -> Per
     }
 }
 
+/// A reply's tool uses as thread items, in order: reads and searches that follow each other
+/// fold into one summary line (a lone one stays a plain line); every other tool is its own line.
+fn tool_items(n: &Node, ui: &UiState) -> Vec<Item> {
+    let reads = |name: &str| matches!(name, "Read" | "Grep" | "Glob");
+    let rows: Vec<ToolRow> = (n.content.tools.iter().enumerate())
+        .map(|(i, t)| tool_row(n, i, t, &ui.tool_ms))
+        .collect();
+    let mut items = vec![];
+    let mut run: Vec<ToolRow> = vec![];
+    let flush = |run: &mut Vec<ToolRow>, items: &mut Vec<Item>| match run.len() {
+        0 => {}
+        1 => items.push(Item::Tool(run.remove(0))),
+        _ => {
+            let mut g = tool_group(std::mem::take(run));
+            g.open = ui.tools_open.contains(&(n.id, g.rows[0].index));
+            items.push(Item::ToolGroup(g));
+        }
+    };
+    for (row, t) in rows.into_iter().zip(&n.content.tools) {
+        if reads(&t.name) {
+            run.push(row);
+        } else {
+            flush(&mut run, &mut items);
+            items.push(Item::Tool(row));
+        }
+    }
+    flush(&mut run, &mut items);
+    items
+}
+
+fn tool_row(n: &Node, index: usize, t: &ToolCall, tool_ms: &HashMap<String, u64>) -> ToolRow {
+    let (verb, target) = match t.name.as_str() {
+        "Bash" => ("$".to_string(), str_of(&t.input, "command")),
+        "MultiEdit" => ("Edit".to_string(), str_of(&t.input, "file_path")),
+        "Grep" | "Glob" => ("Search".to_string(), str_of(&t.input, "pattern")),
+        name => (name.to_string(), target(&t.input)),
+    };
+    ToolRow {
+        verb,
+        target,
+        stat: stat(t),
+        time: tool_ms.get(&t.id).map(|ms| tool_time(*ms)),
+        state: match (&t.result, t.is_error) {
+            (_, true) => ToolState::Failed,
+            (Some(_), _) => ToolState::Done,
+            (None, _) if n.status == NodeStatus::Streaming => ToolState::Running,
+            (None, _) => ToolState::Stopped,
+        },
+        index,
+        opens: attach_kind(&t.name).is_some(),
+    }
+}
+
+/// "1.2s", as the owner's preview writes a tool's time.
+fn tool_time(ms: u64) -> String {
+    format!("{:.1}s", ms as f64 / 1000.)
+}
+
+fn tool_group(rows: Vec<ToolRow>) -> ToolGroup {
+    let plural =
+        |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+    let files = rows.iter().filter(|r| r.verb == "Read").count();
+    let searches = rows.len() - files;
+    let running = rows.iter().find(|r| r.state == ToolState::Running);
+    let (lead, rest) = match running {
+        Some(r) if r.verb == "Read" => ("Reading".to_string(), file_name(&r.target)),
+        Some(r) => ("Searching".to_string(), r.target.clone()),
+        None if files == 0 => (plural(searches, "search", "searches"), String::new()),
+        None if searches == 0 => (
+            format!("Read {}", plural(files, "file", "files")),
+            String::new(),
+        ),
+        None => (
+            format!("Read {}", plural(files, "file", "files")),
+            format!("\u{b7} {}", plural(searches, "search", "searches")),
+        ),
+    };
+    let has = |s: ToolState| rows.iter().any(|r| r.state == s);
+    let state = if running.is_some() {
+        ToolState::Running
+    } else if has(ToolState::Failed) {
+        ToolState::Failed
+    } else if has(ToolState::Stopped) {
+        ToolState::Stopped
+    } else {
+        ToolState::Done
+    };
+    // ponytail: the times are kept as text, so the sum parses them back; fine for "1.2s".
+    let secs: Option<f64> = rows
+        .iter()
+        .map(|r| r.time.as_deref()?.trim_end_matches('s').parse::<f64>().ok())
+        .sum();
+    ToolGroup {
+        lead,
+        rest,
+        time: secs.map(|s| format!("{s:.1}s")),
+        state,
+        rows,
+        open: false,
+    }
+}
+
 fn attachment_window(id: WinId, t: &ToolCall, rect: Rect) -> Win {
     let kind = attach_kind(&t.name).unwrap_or(WinKind::File);
     let lines = |s: &str| s.lines().map(str::to_string).collect::<Vec<_>>();
@@ -743,10 +845,8 @@ pub(crate) fn target(input: &Value) -> String {
         .unwrap_or_default()
 }
 
+/// Lines an edit adds and removes ("+3 −2"). Failure is the row's state, not a stat.
 fn stat(t: &ToolCall) -> Option<String> {
-    if t.is_error {
-        return Some("failed".into());
-    }
     match t.name.as_str() {
         "Edit" | "Write" | "MultiEdit" => {
             let (old, new) = edit_strings(t);

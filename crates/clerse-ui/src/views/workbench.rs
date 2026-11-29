@@ -496,6 +496,9 @@ impl Workbench {
                             super::reader::ReaderEvent::Rail(a) => t.rail(a, w, cx),
                             super::reader::ReaderEvent::Composer(h) => t.composer_hit(h, w, cx),
                             super::reader::ReaderEvent::Copy(win, i) => t.copy_message(win, i, cx),
+                            super::reader::ReaderEvent::Tool(win, i, c) => {
+                                t.tool_click(win, i, c, cx)
+                            }
                         })
                         .ok();
                     }));
@@ -1013,7 +1016,38 @@ impl Workbench {
             WinEvent::Composer(h) => self.composer_hit(h, window, cx),
             WinEvent::Decide(id, i, key) => self.click_decision(id, i, key, window, cx),
             WinEvent::Copy(id, i) => self.copy_message(id, i, cx),
+            WinEvent::Tool(id, i, c) => self.tool_click(id, i, c, cx),
         }
+    }
+
+    /// A click on a tool line of message `item` of thread `win` (live threads; the Reader only
+    /// folds summary lines). A single line does what `o` does for that one tool: its attachment
+    /// window opens or closes.
+    fn tool_click(
+        &mut self,
+        win: WinId,
+        item: usize,
+        c: super::window::ToolClick,
+        cx: &mut Context<Self>,
+    ) {
+        use super::window::ToolClick;
+        let canvas = self.on_canvas();
+        let Source::Live(l) = &mut self.source else {
+            return;
+        };
+        let Some(node) = l.node_of_item.get(&(win, item)).copied() else {
+            return;
+        };
+        let (set, key) = match c {
+            ToolClick::Group(k) => (&mut l.ui.tools_open, (node, k)),
+            ToolClick::Open(t) if canvas => (&mut l.ui.open_attachments, (node, t)),
+            ToolClick::Open(_) => return,
+        };
+        if !set.remove(&key) {
+            set.insert(key);
+        }
+        l.dirty = true;
+        cx.notify();
     }
 
     /// The copy button under message `item` of thread `win` (canvas or Reader): the message's
@@ -2566,6 +2600,76 @@ mod tests {
             Box::leak(format!("reader-copy-{item}").into_boxed_str()),
         );
         assert_eq!(copied(cx).as_deref(), Some(TEXT));
+    }
+
+    /// Reads and searches fold into one line that a click opens; a single line's click opens
+    /// that tool's attachment window, as `o` does.
+    #[gpui::test]
+    fn a_tool_summary_line_unfolds_and_a_single_line_opens_its_window(cx: &mut TestAppContext) {
+        let (wb, cx) = open_live(cx);
+        let ev = |e| Incoming::Msg(ServerMsg::Event(e));
+        for (id, name, input) in [
+            ("t0", "Read", json!({"file_path": "a.rs"})),
+            ("t1", "Grep", json!({"pattern": "x"})),
+            (
+                "t2",
+                "Edit",
+                json!({"file_path": "b.rs", "old_string": "a", "new_string": "b"}),
+            ),
+        ] {
+            incoming(
+                &wb,
+                cx,
+                ev(Event::ToolUse {
+                    node_id: 2,
+                    id: id.into(),
+                    name: name.into(),
+                    input,
+                }),
+            );
+            incoming(
+                &wb,
+                cx,
+                ev(Event::ToolResult {
+                    node_id: 2,
+                    tool_use_id: id.into(),
+                    content: "ok".into(),
+                    is_error: false,
+                }),
+            );
+        }
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+        // Items of node 2: the reply, then the summary line, then the edit.
+        let (win, reply) = wb.read_with(cx, |t, _| {
+            let l = t.live_ref().unwrap();
+            let at = l
+                .node_of_item
+                .iter()
+                .filter(|(_, n)| **n == 2)
+                .map(|(k, _)| *k);
+            at.min_by_key(|k| k.1).unwrap()
+        });
+        let group: &'static str = Box::leak(format!("tools-{win}-{}", reply + 1).into_boxed_str());
+        let edit: &'static str = Box::leak(format!("tool-{win}-{}-2", reply + 2).into_boxed_str());
+        click_on(cx, group);
+        wb.read_with(cx, |t, _| {
+            assert!(t.live_ref().unwrap().ui.tools_open.contains(&(2, 0)));
+        });
+        let row: &'static str = Box::leak(format!("tool-{win}-{}-0", reply + 1).into_boxed_str());
+        // Its rows are drawn now, and a read row opens its file window.
+        click_on(cx, row);
+        wb.read_with(cx, |t, _| {
+            assert!(t.live_ref().unwrap().ui.open_attachments.contains(&(2, 0)));
+        });
+        click_on(cx, group);
+        wb.read_with(cx, |t, _| {
+            assert!(t.live_ref().unwrap().ui.tools_open.is_empty())
+        });
+        click_on(cx, edit);
+        wb.read_with(cx, |t, _| {
+            assert!(t.live_ref().unwrap().ui.open_attachments.contains(&(2, 2)));
+        });
     }
 
     /// Click decision `key` on the canvas card that shows request `id`.

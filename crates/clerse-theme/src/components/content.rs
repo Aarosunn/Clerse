@@ -320,18 +320,82 @@ pub fn permission_card_with(
         )
 }
 
-/// Tool line in a thread: verb, target and a right-aligned stat (`Edit  src/settings.rs  +22 -4`).
-pub fn tool_line(verb: &str, target: &str, stat: &str) -> Div {
+/// How a tool use stands: the mark at the right end of its line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToolMark {
+    /// Still going: a small ring that turns (still with motion off).
+    Running,
+    Done,
+    Failed,
+    /// Never finished: its turn was stopped.
+    Stopped,
+}
+
+/// One tool line of a thread (owner's preview): wrench, a bright `lead` ("Read 3 files", "$",
+/// "Edit"), the quieter `rest` (command, path; cut with an ellipsis), then `note` ("+22 −4",
+/// "1.2s") and the status mark at the right end. `wrench: false` is a row under a summary
+/// line: no icon, the caller indents it. `key` tells the spinners of sibling lines apart.
+pub fn tool_row(
+    size: f32,
+    wrench: bool,
+    lead: &str,
+    rest: &str,
+    note: &str,
+    mark: ToolMark,
+    key: usize,
+) -> Div {
+    let s = |x: &str| SharedString::from(x.to_string());
+    let glyph = size * 0.95;
+    let mark: AnyElement = match mark {
+        // The only moving part, and as small as it can be: while it shows, the window repaints
+        // every frame (`motion::pulse`).
+        ToolMark::Running => crate::motion::pulse(
+            icon(Icon::LoaderCircle, u(glyph), color(ACCENT_TEXT)),
+            ("tool-spin", key),
+            750,
+            |i, t| i.with_transformation(gpui::Transformation::rotate(gpui::percentage(t))),
+        ),
+        ToolMark::Done => icon(Icon::Check, u(glyph), color(TOOL_OK)).into_any_element(),
+        ToolMark::Failed => icon(Icon::X, u(glyph), color(DANGER)).into_any_element(),
+        ToolMark::Stopped => div()
+            .size(u(size * 0.5))
+            .rounded(u(1.))
+            .bg(color(TEXT_HINT))
+            .into_any_element(),
+    };
     div()
         .w_full()
-        .px(u(2.))
+        .px(u(size * 0.6))
+        .mx(u(-size * 0.6))
+        .py(u(size * 0.3))
+        .rounded(u(6.))
         .flex()
         .items_center()
-        .gap(u(14.))
-        .child(mono(TYPE_TOOL_LINE, TEXT_HINT).child(SharedString::from(verb.to_string())))
-        .child(mono(TYPE_TOOL_LINE, TEXT_SECONDARY).child(SharedString::from(target.to_string())))
-        .child(div().flex_1())
-        .child(mono(TYPE_TOOL_LINE, TEXT_HINT).child(SharedString::from(stat.to_string())))
+        .gap(u(size * 0.7))
+        .children(wrench.then(|| icon(Icon::Wrench, u(size), color(TEXT_HINT))))
+        .child(
+            mono(size, TEXT_PROSE)
+                .font_weight(WEIGHT_MEDIUM)
+                .flex_none()
+                .child(s(lead)),
+        )
+        .child(
+            mono(size, TEXT_SECONDARY)
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .child(s(rest)),
+        )
+        .child(mono(size * 0.92, TEXT_HINT).flex_none().child(s(note)))
+        .child(
+            div()
+                .w(u(size * 1.1))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(mark),
+        )
 }
 
 /// What an attachment button stands for.

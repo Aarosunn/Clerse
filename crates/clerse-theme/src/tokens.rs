@@ -107,6 +107,8 @@ pub const FRAME_DIVIDER: u32 = 0x443631;
 /// "Allow once" button fill, inbox badge, waiting dot: a lighter orange than ACCENT, never a selection.
 /// Sampled from design/canvas/canvas-1-workbench.png at (850,1460) and design/menu/menu-4-organize.png at (2102,574); not in the handoff table.
 pub const PRIMARY_WARM: u32 = 0x9C5040;
+/// The check at the end of a finished tool line: a quiet green (owner's preview `.tst.ok`).
+pub const TOOL_OK: u32 = 0x9DB38C;
 /// Raised card (permission card, "New" button). Sampled from design/canvas/canvas-1-workbench.png at (820,1360); not in the handoff table.
 pub const RAISED_CARD: u32 = 0x272625;
 /// Composer body, compact reply box, current sidebar pill, selected chip. Sampled from design/canvas/canvas-1-workbench.png at (900,1640) and design/menu/menu-1-home.png; not in the handoff table.
@@ -299,6 +301,10 @@ pub const TYPE_KEYCAP: f32 = 11.0;
 pub const TYPE_MONO_TINY: f32 = 10.5;
 /// Tool line in a thread (Geist Mono): canvas-1 "src/settings.rs" is 83.5 px wide.
 pub const TYPE_TOOL_LINE: f32 = 9.4;
+
+/// Tool line in a main-thread window and the Reader (Geist Mono; owner's preview: 13 px beside
+/// 15 px prose). Small windows use TYPE_TOOL_LINE.
+pub const TYPE_TOOL_ROW: f32 = 12.0;
 
 /// How long a turn took, under its reply (Geist Mono; owner's preview `.tdur`). Small windows
 /// use TYPE_TOOL_LINE.

@@ -59,6 +59,8 @@ pub struct Live {
     /// Turns that ended while this UI was running, by reply node. In memory only: the protocol
     /// has no finished-at, so older turns (and every turn after a restart) show no time.
     pub turns: std::collections::HashMap<NodeId, Turn>,
+    /// When each running tool use was seen to start (unix ms), by tool-use id.
+    pub tool_started: std::collections::HashMap<String, i64>,
     /// Tests: calls sent while there is no connection land here instead of failing.
     #[cfg(test)]
     pub outbox: Vec<Call>,
@@ -85,6 +87,7 @@ impl Live {
             derive_ms: None,
             follow: Default::default(),
             turns: Default::default(),
+            tool_started: Default::default(),
             stats: FrameStats::from_env(),
             #[cfg(test)]
             outbox: vec![],
@@ -183,6 +186,20 @@ impl Live {
                 .map(|n| (n.id, n.created_at))
                 .collect()
         };
+        // A tool's time: ToolUse to ToolResult as this UI saw them (the protocol has none).
+        match &ev {
+            Event::ToolUse { id, .. } => {
+                self.tool_started.insert(id.clone(), now_ms);
+            }
+            Event::ToolResult { tool_use_id, .. } => {
+                if let Some(t) = self.tool_started.remove(tool_use_id) {
+                    self.ui
+                        .tool_ms
+                        .insert(tool_use_id.clone(), (now_ms - t).max(0) as u64);
+                }
+            }
+            _ => {}
+        }
         let before = streaming(&self.model);
         self.model.apply(ev);
         if before.is_empty() {
@@ -440,6 +457,28 @@ pub fn key_name(ks: &Keystroke) -> Option<String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_tool_is_timed_from_use_to_result_as_this_ui_saw_them() {
+        let mut l = live_with_streaming_reply(0);
+        let result = |id: &str| Event::ToolResult {
+            node_id: 2,
+            tool_use_id: id.into(),
+            content: "ok".into(),
+            is_error: false,
+        };
+        let r#use = Event::ToolUse {
+            node_id: 2,
+            id: "t1".into(),
+            name: "Bash".into(),
+            input: json!({}),
+        };
+        l.apply_event(result("old"), 5_000); // started before this UI: no time
+        l.apply_event(r#use, 10_000);
+        l.apply_event(result("t1"), 11_250);
+        assert_eq!(l.ui.tool_ms.get("t1"), Some(&1250));
+        assert_eq!(l.ui.tool_ms.get("old"), None);
+    }
 
     /// A connected model with one project holding a prompt (1) and its reply (2), which
     /// started streaming at `started`.

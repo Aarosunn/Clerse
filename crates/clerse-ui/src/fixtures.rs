@@ -330,11 +330,7 @@ fn canvas_1() -> Scene {
                     )],
                     vec![],
                 ),
-                Item::ToolLine {
-                    verb: "Edit".into(),
-                    target: "src/settings.rs".into(),
-                    stat: Some("+22 −4".into()),
-                },
+                tool("Edit", "src/settings.rs", Some("+22 −4")),
                 Item::Assistant {
                     blocks: paragraph(vec![
                         s("Adding a "),
@@ -604,11 +600,40 @@ fn thread(items: Vec<Item>, composer: Composer) -> Body {
 }
 
 fn tool(verb: &str, target: &str, stat: Option<&str>) -> Item {
-    Item::ToolLine {
+    Item::Tool(crate::scene::ToolRow {
         verb: verb.into(),
         target: target.into(),
         stat: stat.map(Into::into),
-    }
+        time: None,
+        state: crate::scene::ToolState::Done,
+        index: 0,
+        opens: false,
+    })
+}
+
+/// "Read 2 files · 1 search": a folded run of reads, as under a reply that looked around first.
+fn tool_group() -> Item {
+    let row = |verb: &str, target: &str, index| crate::scene::ToolRow {
+        verb: verb.into(),
+        target: target.into(),
+        stat: None,
+        time: Some("0.2s".into()),
+        state: crate::scene::ToolState::Done,
+        index,
+        opens: false,
+    };
+    Item::ToolGroup(crate::scene::ToolGroup {
+        lead: "Read 2 files".into(),
+        rest: "\u{b7} 1 search".into(),
+        time: Some("0.6s".into()),
+        state: crate::scene::ToolState::Done,
+        rows: vec![
+            row("Read", "src/permissions.rs", 0),
+            row("Search", "per_tool", 1),
+            row("Read", "src/settings.rs", 2),
+        ],
+        open: false,
+    })
 }
 
 fn streaming(spans: Vec<Span>) -> Item {
@@ -633,6 +658,7 @@ fn per_tool_items(ask: bool) -> Vec<Item> {
             vec![],
         ),
         tool("Edit", "src/settings.rs", Some("+22 −4")),
+        tool_group(),
         streaming(vec![
             s("Adding a "),
             c("per_tool"),
