@@ -54,6 +54,7 @@ pub fn load(name: &str) -> Option<Scene> {
         "canvas-turns" => canvas_turns(),
         "canvas-plan" => canvas_plan(),
         "canvas-viewer-tabs" => canvas_viewer_tabs(),
+        "canvas-viewer-min" => canvas_viewer_min(),
         "canvas-diff" => canvas_diff(None),
         "canvas-diff-failed" => canvas_diff(Some("Edit did not apply \u{b7} Nothing changed")),
         "splash" => splash(),
@@ -173,6 +174,17 @@ fn canvas_viewer_tabs() -> Scene {
             active: i == 0,
         })
         .collect();
+    }
+    scene
+}
+
+/// Dev fixture: the changes window minimised to its tab and base.
+fn canvas_viewer_min() -> Scene {
+    let mut scene = canvas_diff(None);
+    for w in scene.windows.iter_mut().filter(|w| w.kind == WinKind::Diff) {
+        w.folded = true;
+        w.body = Body::Empty;
+        w.rect.h = clerse_theme::tokens::FOLD_TAB + clerse_theme::tokens::FOLD_BASE;
     }
     scene
 }

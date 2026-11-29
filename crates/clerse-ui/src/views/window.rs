@@ -1261,6 +1261,7 @@ impl ThreadWindow {
             let word = tab_meta(w).unwrap_or_default();
             let tab = match pill(&w.status) {
                 Some(p) => ui::folded_pill(&w.title, &word, p),
+                None if w.kind != WinKind::Thread => ui::folded_viewer(lead(w), &w.title, &word),
                 None => ui::folded(lead(w), &w.title, &word),
             }
             .id("folded")

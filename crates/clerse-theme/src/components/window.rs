@@ -764,20 +764,39 @@ fn folded_pad_right(h: f32) -> f32 {
 /// A folded item (parked or context): a tab that hugs its title and meta, over a thin body
 /// sliver, chevron at the right. `lead` is the dot or icon before the title.
 pub fn folded(lead: TabLead, title: &str, meta: &str) -> Div {
-    folded_tab(lead, title, meta, None, 0.)
+    folded_tab(lead, title, meta, None, 0., false)
+}
+
+/// [`folded`] for a minimised Viewer: it keeps the Viewer's orange tab and tinted base.
+pub fn folded_viewer(lead: TabLead, title: &str, meta: &str) -> Div {
+    folded_tab(lead, title, meta, None, 0., true)
 }
 
 /// [`folded`] whose tab reaches `extra` px further right (Reader side columns).
 pub fn folded_pad(lead: TabLead, title: &str, meta: &str, extra: f32) -> Div {
-    folded_tab(lead, title, meta, None, extra)
+    folded_tab(lead, title, meta, None, extra, false)
 }
 
 /// A folded chat that is live, waiting, failed or stopped: `word` in a status pill.
 pub fn folded_pill(title: &str, word: &str, pill: Pill) -> Div {
-    folded_tab(TabLead::Dot(DotState::None), title, word, Some(pill), 0.)
+    folded_tab(
+        TabLead::Dot(DotState::None),
+        title,
+        word,
+        Some(pill),
+        0.,
+        false,
+    )
 }
 
-fn folded_tab(lead: TabLead, title: &str, meta: &str, pill: Option<Pill>, extra: f32) -> Div {
+fn folded_tab(
+    lead: TabLead,
+    title: &str,
+    meta: &str,
+    pill: Option<Pill>,
+    extra: f32,
+    viewer: bool,
+) -> Div {
     let tab_h = FOLD_TAB;
     let waiting = pill == Some(Pill::Waiting);
     // Body sliver, rounded 0 / 6 / 6 / 6; the tab's fill covers its top border.
@@ -787,7 +806,7 @@ fn folded_tab(lead: TabLead, title: &str, meta: &str, pill: Option<Pill>, extra:
         .left_0()
         .right_0()
         .bottom_0()
-        .bg(color(WINDOW))
+        .bg(color(if viewer { VIEWER_BODY } else { WINDOW }))
         .border_1()
         .border_color(color(WINDOW_HAIRLINE))
         .rounded_tr(u(6.))
@@ -808,6 +827,7 @@ fn folded_tab(lead: TabLead, title: &str, meta: &str, pill: Option<Pill>, extra:
         .child(tab_slot(
             folder_tab(tab_h, false)
                 .waiting(waiting)
+                .viewer(viewer)
                 .pad_right(folded_pad_right(tab_h) + extra)
                 .pad_left(if matches!(lead, TabLead::Icon(_)) {
                     19.
