@@ -474,10 +474,11 @@ fn controls_sized(
 }
 
 /// Thin scrollbar thumb for a scrolled body: `top` and `height` are fractions of the body.
+/// On the left (owner's preview), in the 2..6 px lane before the message cursor marker.
 fn scrollbar(top: f32, height: f32) -> Div {
     div()
         .absolute()
-        .right(u(3.))
+        .left(u(2.))
         .top(gpui::relative(top))
         .h(gpui::relative(height))
         .w(u(4.))
@@ -485,8 +486,8 @@ fn scrollbar(top: f32, height: f32) -> Div {
         .bg(color(CHECKBOX_BORDER))
 }
 
-/// Window: tab on the top-left, body below with radius 0 / 14 / 14 / 14, a hairline border and
-/// scroll fades at both ends. Fill the parent; children are the body content.
+/// Window: tab on the top-left, body below with radius 0 / 14 / 14 / 14, a 2 px border and a
+/// 14 px scroll fade at both ends (messages fade out under the top one). Fill the parent; children are the body content.
 #[derive(IntoElement)]
 pub struct WindowFrame {
     id: Option<ElementId>,
@@ -604,7 +605,7 @@ fn window_body(selected: bool) -> Div {
         .shadow(window_shadow())
         .flex_1()
         .bg(color(WINDOW))
-        .border_1()
+        .border_2()
         .border_color(color(if selected {
             SELECTED_BODY_BORDER
         } else {
@@ -644,7 +645,7 @@ impl RenderOnce for WindowFrame {
             .mt(u(th))
             .child(div().size_full().children(self.children))
             .child(
-                shapes::scroll_fade(FadeEdge::Top, u(10.), color(WINDOW))
+                shapes::scroll_fade(FadeEdge::Top, u(14.), color(WINDOW))
                     .rounded_tr(u(WINDOW_RADIUS)),
             )
             .child(

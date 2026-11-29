@@ -329,7 +329,8 @@ impl TabGeom {
             corner: px(h * 0.19),
             shoulder: px(h * 0.36),
             foot: px(h * 0.32),
-            cover: px(2. * h / 42.),
+            // At least the 2 px border of the body it sits on, at any zoom.
+            cover: px((2. * h / 42.).max(2.)),
             two_sided: false,
         }
     }

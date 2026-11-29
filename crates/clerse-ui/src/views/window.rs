@@ -501,7 +501,9 @@ impl ThreadWindow {
             main = main.child(
                 div()
                     .absolute()
-                    .left(u(if big { -11. } else { -9. }))
+                    // Clear of the scrollbar thumb, which runs at 2..6 px from the body's edge
+                    // (the list pads 20 / 15 px): 9..11 px in a big window, 8..10 in a small one.
+                    .left(u(if big { -11. } else { -7. }))
                     .top(u(3.))
                     .bottom(u(3.))
                     .w(u(2.))
