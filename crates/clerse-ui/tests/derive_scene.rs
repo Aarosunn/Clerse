@@ -91,7 +91,12 @@ fn single_chain_is_one_window() {
     assert_eq!(items(&d, 1).len(), 4);
     assert_eq!(win(&d, 1).title, "prompt 1");
     assert_eq!(win(&d, 1).branch.as_deref(), Some("main"));
-    assert_eq!(win(&d, 1).meta.as_deref(), Some("4 min ago"));
+    assert_eq!(win(&d, 1).status, TabStatus::Idle("4 min ago".into()));
+    assert_eq!(
+        win(&d, 1).meta,
+        None,
+        "meta is for windows that are not chats"
+    );
     assert_eq!(d.node_of_item[&(1, 2)], 3);
     let labels: Vec<_> = d.scene.sections.iter().map(|s| s.label.as_str()).collect();
     assert_eq!(labels, ["Main thread"]);
@@ -322,8 +327,8 @@ fn pending_request_is_a_card_in_its_thread() {
         ]
     );
     assert_eq!(d.request_of_item[&(5, it.len() - 1)], "r1");
-    assert_eq!(win(&d, 5).dot, Dot::Waiting);
-    assert_eq!(win(&d, 1).dot, Dot::Idle);
+    assert_eq!(win(&d, 5).status, TabStatus::Waiting);
+    assert_eq!(win(&d, 1).status, TabStatus::Idle("4 min ago".into()));
     assert_eq!(d.scene.inbox, 1);
 }
 
@@ -398,8 +403,85 @@ fn streaming_marks_the_last_reply_and_writes_writing() {
             ..
         }
     ));
-    assert_eq!(win(&d, 1).meta.as_deref(), Some("writing"));
-    assert_eq!(win(&d, 1).dot, Dot::Running);
+    assert_eq!(win(&d, 1).status, TabStatus::Writing);
+}
+
+/// The tab status of `chain()` with its last reply (node 4) streaming `text` and `tools`.
+fn live_status(text: &str, tools: Vec<ToolCall>) -> TabStatus {
+    let mut nodes = chain();
+    nodes[3].status = NodeStatus::Streaming;
+    nodes[3].content.text = text.into();
+    nodes[3].content.tools = tools;
+    win(&run(&model(nodes), &UiState::default()), 1)
+        .status
+        .clone()
+}
+
+#[test]
+fn a_live_tab_says_what_the_turn_is_doing() {
+    let out = |name: &str| tool(name, json!({}), None, false);
+    let done = |name: &str| tool(name, json!({}), Some("ok"), false);
+    assert_eq!(live_status("", vec![]), TabStatus::Thinking);
+    assert_eq!(live_status("Let me look.", vec![]), TabStatus::Writing);
+    for name in ["Read", "Grep", "Glob"] {
+        assert_eq!(live_status("", vec![out(name)]), TabStatus::Reading);
+    }
+    assert_eq!(live_status("", vec![out("Bash")]), TabStatus::Running);
+    assert_eq!(live_status("", vec![out("WebFetch")]), TabStatus::Running);
+    // Only the last tool counts, and only while its result is out.
+    assert_eq!(
+        live_status("", vec![out("Read"), done("Bash")]),
+        TabStatus::Writing
+    );
+    assert_eq!(
+        live_status("text", vec![done("Bash"), out("Read")]),
+        TabStatus::Reading
+    );
+}
+
+#[test]
+fn a_finished_tab_says_how_the_turn_ended() {
+    let ended = |error: &str| {
+        let mut m = model(chain());
+        m.apply(Event::Error {
+            node_id: Some(4),
+            message: error.into(),
+        });
+        win(&run(&m, &UiState::default()), 1).status.clone()
+    };
+    // `turn.cancel` ends the turn as an error with exactly this message.
+    assert_eq!(ended("cancelled"), TabStatus::Stopped);
+    assert_eq!(ended("claude exited 1"), TabStatus::Failed);
+}
+
+#[test]
+fn a_pending_request_outranks_a_live_turn_and_only_chats_have_a_status() {
+    let mut nodes = chain();
+    nodes[3].status = NodeStatus::Streaming;
+    nodes[3].content.tools = vec![tool("Bash", json!({"command": "ls"}), None, false)];
+    let mut m = model(nodes);
+    let ui = UiState {
+        open_attachments: [(4, 0)].into(),
+        ..Default::default()
+    };
+    assert_eq!(win(&run(&m, &ui), 1).status, TabStatus::Running);
+    m.apply(Event::ControlRequest(request(
+        "r1",
+        1,
+        4,
+        "Bash",
+        json!({"command": "ls"}),
+    )));
+    let d = run(&m, &ui);
+    assert_eq!(win(&d, 1).status, TabStatus::Waiting);
+    assert_eq!(win(&d, attachment_win(4, 0)).status, TabStatus::None);
+    // Answered: back to what the turn is doing.
+    m.apply(Event::PermissionResolved {
+        request_id: "r1".into(),
+        allowed: true,
+        reason: String::new(),
+    });
+    assert_eq!(win(&run(&m, &ui), 1).status, TabStatus::Running);
 }
 
 #[test]

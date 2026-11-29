@@ -6,7 +6,9 @@ use std::collections::HashMap;
 use clerse_protocol::NodeId;
 
 use crate::derive::{UiState, attachment_win, derive};
-use crate::scene::{Body, Composer, Crumb, DiffLine, Dot, Item, Rect, StackId, WinId, WinKind};
+use crate::scene::{
+    Body, Composer, Crumb, DiffLine, Dot, Item, Rect, StackId, TabStatus, WinId, WinKind,
+};
 use crate::state::Model;
 
 /// Gap between stacked side items (measured: 16 px in both mockups).
@@ -745,17 +747,29 @@ pub fn reader_scene(model: &Model, ui: &UiState, now_ms: i64, wide: bool) -> Opt
         meta_y: 159.0,
         meta: ThreadMeta {
             branch: w.branch.clone().unwrap_or_default(),
-            // The tab meta: last activity ("4 min ago", "writing"); the daemon keeps no start.
-            started: w.meta.clone().unwrap_or_default(),
+            // Last activity ("4 min ago"), or how the last turn ended; the daemon keeps no
+            // start. A live or waiting chat says so in `status` below instead.
+            started: match &w.status {
+                TabStatus::Idle(_) | TabStatus::Failed | TabStatus::Stopped => w.status.word(),
+                _ => "",
+            }
+            .into(),
             files_changed: match files {
                 0 => String::new(),
                 1 => "1 file changed".into(),
                 n => format!("{n} files changed"),
             },
-            dot: w.dot,
-            status: match w.dot {
-                Dot::Waiting => "Waiting on you",
-                Dot::Running => "Writing",
+            dot: match &w.status {
+                TabStatus::Waiting => Dot::Waiting,
+                s if s.live() => Dot::Running,
+                _ => Dot::Idle,
+            },
+            status: match &w.status {
+                TabStatus::Waiting => "Waiting on you",
+                TabStatus::Thinking => "Thinking",
+                TabStatus::Reading => "Reading",
+                TabStatus::Running => "Running",
+                TabStatus::Writing => "Writing",
                 _ => "",
             }
             .into(),

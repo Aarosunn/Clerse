@@ -19,7 +19,7 @@ use gpui::{
 use super::canvas::{ZoomScope, scale_of};
 use super::input::TextInput;
 use crate::markdown::text_len;
-use crate::scene::{Body, Composer, DiffKind, Dot, Item, Span, Win, WinId, WinKind};
+use crate::scene::{Body, Composer, DiffKind, Dot, Item, Span, TabStatus, Win, WinId, WinKind};
 use crate::select::{OptionRole, WinView, option_role};
 use crate::ui_state::{ComposerView, Hit, Menu, Row};
 
@@ -290,7 +290,22 @@ fn kind_icon(k: WinKind) -> Option<Icon> {
 fn lead(w: &Win) -> TabLead {
     match kind_icon(w.kind) {
         Some(i) => TabLead::Icon(i),
-        None => TabLead::Dot(dot_state(w.dot)),
+        None => TabLead::Dot(match &w.status {
+            TabStatus::None => DotState::None,
+            TabStatus::Waiting => DotState::Waiting,
+            s if s.live() => DotState::Running,
+            _ => DotState::Idle,
+        }),
+    }
+}
+
+/// The small word beside a tab title: a chat's status, any other window's meta.
+fn tab_meta(w: &Win) -> Option<String> {
+    let word = w.status.word();
+    if word.is_empty() {
+        w.meta.clone()
+    } else {
+        Some(word.into())
     }
 }
 
@@ -794,7 +809,7 @@ impl ThreadWindow {
         let w = &self.win;
         if w.folded {
             // A parked tab: a click unparks it (p).
-            let tab = ui::folded(lead(w), &w.title, w.meta.as_deref().unwrap_or(""))
+            let tab = ui::folded(lead(w), &w.title, tab_meta(w).as_deref().unwrap_or(""))
                 .id("folded")
                 .group(ui::TAB_GROUP)
                 .cursor_pointer()
@@ -807,7 +822,7 @@ impl ThreadWindow {
             let tab = |w: &Win| StackTab {
                 lead: lead(w),
                 title: w.title.clone().into(),
-                meta: w.meta.clone().map(Into::into),
+                meta: tab_meta(w).map(Into::into),
             };
             let mut tabs: Vec<StackTab> = self.stack_back.iter().map(|b| tab(b)).collect();
             tabs.push(tab(w));
@@ -856,8 +871,8 @@ impl ThreadWindow {
             TabLead::Icon(i) => frame.icon(i),
             TabLead::Dot(d) => frame.dot(d),
         };
-        if let Some(m) = &w.meta {
-            frame = frame.meta(m.clone());
+        if let Some(m) = tab_meta(w) {
+            frame = frame.meta(m);
         }
         // Scrollbar thumb from the scroll handle (one frame late; fine for a thumb), as fractions
         // of the body under the tab: the scroll viewport's share of it, inset 6 px at each end.

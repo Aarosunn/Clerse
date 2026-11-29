@@ -490,7 +490,6 @@ fn thread_win(
         items.push(Item::Permission(card(model, req, qi == 0, ctx.now_ms)));
     }
 
-    let streaming = nodes.iter().any(|n| n.status == NodeStatus::Streaming);
     let title = nodes
         .iter()
         .find(|n| n.role == Role::User && !n.content.text.trim().is_empty())
@@ -499,13 +498,6 @@ fn thread_win(
         "main".to_string()
     } else {
         slug(&title)
-    };
-    let meta = match nodes.last() {
-        _ if streaming => Some("writing".into()),
-        Some(n) if n.status == NodeStatus::Error => Some("failed".into()),
-        Some(n) if n.status == NodeStatus::Draft && nodes.len() == 1 => None,
-        Some(n) => Some(relative_time(n.created_at, ctx.now_ms)),
-        None => None,
     };
     let composer = if ctx.selected_win == Some(id) {
         let tokens = head.and_then(|h| ctx.ui.context_tokens.get(&h)).copied();
@@ -533,14 +525,8 @@ fn thread_win(
         section: Some(layout::MAIN),
         kind: WinKind::Thread,
         title,
-        meta,
-        dot: if waiting {
-            Dot::Waiting
-        } else if streaming {
-            Dot::Running
-        } else {
-            Dot::Idle
-        },
+        meta: None,
+        status: tab_status(&nodes, waiting, ctx.now_ms),
         folded: false,
         stack: None,
         dimmed: false,
@@ -550,6 +536,37 @@ fn thread_win(
         branch: Some(branch),
         rect,
         body: Body::Thread { items, composer },
+    }
+}
+
+/// What a chat's tab says. A pending request wins; a streaming node is one of the four live
+/// states, guessed from what it holds so far; otherwise how the last node ended, or its age.
+fn tab_status(nodes: &[&Node], waiting: bool, now_ms: i64) -> TabStatus {
+    if waiting {
+        return TabStatus::Waiting;
+    }
+    if let Some(n) = nodes.iter().find(|n| n.status == NodeStatus::Streaming) {
+        return match n.content.tools.last() {
+            None if n.content.text.is_empty() => TabStatus::Thinking,
+            Some(t) if t.result.is_none() => match t.name.as_str() {
+                "Read" | "Grep" | "Glob" => TabStatus::Reading,
+                _ => TabStatus::Running,
+            },
+            _ => TabStatus::Writing,
+        };
+    }
+    match nodes.last() {
+        Some(n) if n.status == NodeStatus::Error => {
+            // The daemon's cancel ends the turn as an error with exactly this text.
+            if n.content.error.as_deref() == Some("cancelled") {
+                TabStatus::Stopped
+            } else {
+                TabStatus::Failed
+            }
+        }
+        Some(n) if n.status == NodeStatus::Draft && nodes.len() == 1 => TabStatus::None,
+        Some(n) => TabStatus::Idle(relative_time(n.created_at, now_ms)),
+        None => TabStatus::None,
     }
 }
 
@@ -661,7 +678,7 @@ fn attachment_window(id: WinId, t: &ToolCall, rect: Rect) -> Win {
         kind,
         title,
         meta: stat(t),
-        dot: Dot::None,
+        status: TabStatus::None,
         folded: false,
         stack: None,
         dimmed: false,

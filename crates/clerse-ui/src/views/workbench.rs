@@ -2331,11 +2331,7 @@ mod tests {
         wb.read_with(cx, |t, _| {
             let sel = t.scene.selected.expect("a selected window");
             let win = t.scene.windows.iter().find(|w| w.id == sel).unwrap();
-            assert_eq!(
-                win.dot,
-                crate::scene::Dot::Running,
-                "the streaming window is selected"
-            );
+            assert!(win.status.live(), "the streaming window is selected");
             let pan = (t.camera.pan.x, t.camera.pan.y);
             assert_eq!(
                 reveal(

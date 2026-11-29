@@ -147,6 +147,24 @@ fn compact(p: &str) -> Composer {
     }
 }
 
+/// The mockups give a tab a word and a dot; the scene wants a typed status for chats and a
+/// plain word for everything else. Returns (meta, status). A chat whose mockup tab has a dot
+/// but no word (board cards, the front tab of the canvas-2 stack, Ideas) gets no status: its
+/// tab has no room for one, and a board card says it in its footer.
+fn tab(kind: WinKind, meta: Option<&str>, dot: Dot) -> (Option<String>, TabStatus) {
+    if kind != WinKind::Thread {
+        return (meta.map(Into::into), TabStatus::None);
+    }
+    let status = match (dot, meta.filter(|m| !m.is_empty())) {
+        (Dot::Waiting, _) => TabStatus::Waiting,
+        (_, None) => TabStatus::None,
+        (Dot::Running, Some("writing")) => TabStatus::Writing,
+        (Dot::Running, Some(_)) => TabStatus::Running,
+        (_, Some(m)) => TabStatus::Idle(m.into()),
+    };
+    (None, status)
+}
+
 fn folded(
     id: WinId,
     section: SectionId,
@@ -156,13 +174,14 @@ fn folded(
     dot: Dot,
     rect: Rect,
 ) -> Win {
+    let (meta, status) = tab(kind, Some(meta), dot);
     Win {
         id,
         section: Some(section),
         kind,
         title: title.into(),
-        meta: Some(meta.into()),
-        dot,
+        meta,
+        status,
         folded: true,
         stack: None,
         dimmed: false,
@@ -239,8 +258,8 @@ fn canvas_1() -> Scene {
         section: Some(3),
         kind: WinKind::Thread,
         title: "Permission timeouts".into(),
-        meta: Some("4 min ago".into()),
-        dot: Dot::Waiting,
+        meta: None,
+        status: TabStatus::Waiting,
         folded: false,
         stack: None,
         dimmed: false,
@@ -259,8 +278,8 @@ fn canvas_1() -> Scene {
         section: Some(4),
         kind: WinKind::Thread,
         title: "Survive a daemon restart".into(),
-        meta: Some("1 h ago".into()),
-        dot: Dot::Idle,
+        meta: None,
+        status: TabStatus::Idle("1 h ago".into()),
         folded: false,
         stack: None,
         dimmed: false,
@@ -287,8 +306,8 @@ fn canvas_1() -> Scene {
         section: Some(4),
         kind: WinKind::Thread,
         title: "Per-tool timeouts".into(),
-        meta: Some("writing".into()),
-        dot: Dot::Running,
+        meta: None,
+        status: TabStatus::Writing,
         folded: false,
         stack: None,
         dimmed: false,
@@ -332,7 +351,7 @@ fn canvas_1() -> Scene {
         kind: WinKind::Diff,
         title: "settings.rs".into(),
         meta: Some("+18 −2".into()),
-        dot: Dot::None,
+        status: TabStatus::None,
         folded: false,
         stack: None,
         dimmed: false,
@@ -552,13 +571,14 @@ fn win(
     rect: Rect,
     body: Body,
 ) -> Win {
+    let (meta, status) = tab(kind, meta, dot);
     Win {
         id,
         section: Some(section),
         kind,
         title: title.into(),
-        meta: meta.map(Into::into),
-        dot,
+        meta,
+        status,
         folded: false,
         stack: None,
         dimmed: false,
@@ -830,11 +850,6 @@ fn canvas_2() -> Scene {
     ];
     for (rows, x, w) in [(&ideas, 1214.0, 162.0), (&ideas_r, 1386.0, 159.0)] {
         windows.extend(folded_col(4, WinKind::Thread, x, 118.0, w, 56.0, rows));
-    }
-    for w in &mut windows {
-        if w.section == Some(4) {
-            w.meta = None; // Ideas show the title only
-        }
     }
     windows.push(folded(
         13,

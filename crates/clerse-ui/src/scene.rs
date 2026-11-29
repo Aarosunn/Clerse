@@ -74,9 +74,10 @@ pub struct Win {
     pub section: Option<SectionId>,
     pub kind: WinKind,
     pub title: String,
-    /// Small word beside the title: "4 min ago", "writing", "p. 4", "+18 −2".
+    /// Small word beside the title of a window that is not a chat: "p. 4", "+18 −2".
     pub meta: Option<String>,
-    pub dot: Dot,
+    /// What a chat is doing (`TabStatus::None` on every other kind of window).
+    pub status: TabStatus,
     /// Only the tab shows (parked and context items).
     pub folded: bool,
     /// Member of a stack of same-kind windows (experiment folders). Stack order is back to
@@ -105,7 +106,56 @@ pub enum WinKind {
     Note,
 }
 
-/// Status dot on the tab.
+/// What a chat is doing, shown on its tab. Derived from the nodes (`derive::tab_status`); the
+/// four live ones are a guess from what has streamed so far (the protocol has no "phase").
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TabStatus {
+    /// Not a chat, or a chat with nothing sent yet: nothing is shown.
+    None,
+    /// Live: nothing has streamed yet.
+    Thinking,
+    /// Live: a Read / Grep / Glob is out.
+    Reading,
+    /// Live: a Bash (or any other tool) is out.
+    Running,
+    /// Live: text is streaming.
+    Writing,
+    /// A permission request or question of this chat waits for the user.
+    Waiting,
+    /// The last turn ended in an error.
+    Failed,
+    /// The last turn was cancelled by the user.
+    Stopped,
+    /// Nothing is running: when the last message was ("4 min ago"), or a fixture's word ("merged").
+    Idle(String),
+}
+
+impl TabStatus {
+    /// A turn is running.
+    pub fn live(&self) -> bool {
+        matches!(
+            self,
+            TabStatus::Thinking | TabStatus::Reading | TabStatus::Running | TabStatus::Writing
+        )
+    }
+
+    /// The words on the tab ("" shows nothing).
+    pub fn word(&self) -> &str {
+        match self {
+            TabStatus::None => "",
+            TabStatus::Thinking => "thinking",
+            TabStatus::Reading => "reading",
+            TabStatus::Running => "running",
+            TabStatus::Writing => "writing",
+            TabStatus::Waiting => "waiting for you",
+            TabStatus::Failed => "failed",
+            TabStatus::Stopped => "stopped",
+            TabStatus::Idle(aged) => aged,
+        }
+    }
+}
+
+/// Status dot before a section label (and, in the menu, a row).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Dot {
     None,
