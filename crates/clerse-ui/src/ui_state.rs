@@ -11,6 +11,14 @@ use crate::scene::WinId;
 
 /// The model picker's rows (owner's list; the daemon has no model list, SPEC §7.7).
 pub const MODELS: [&str; 4] = ["Fable 5.2", "Opus 5.5", "Sonnet 5.5", "Haiku 5.5"];
+/// The effort levels (owner's list). Like the model they are a label only: nothing is sent.
+pub const EFFORTS: [&str; 5] = ["Low", "Medium", "High", "Extra high", "Max"];
+const DEFAULT_EFFORT: usize = 2;
+/// The model picker is one flat list of rows, drawn as two columns: the models then the "Effort"
+/// row (the left column, `LEFT` rows), then the levels (the right column). The cursor and `Pick`
+/// index that flat list.
+pub const LEFT: usize = MODELS.len() + 1;
+const EFFORT_ROW: usize = MODELS.len();
 /// The attach menu's rows: none has a backend yet (SPEC §7.7), so all are disabled.
 pub const ATTACH: [&str; 3] = ["Attach a file", "Add a note", "Side question"];
 pub const NOT_YET: &str = "not available yet";
@@ -27,8 +35,12 @@ pub enum UiAction {
     /// Open `menu` on thread `win` with the cursor on row `start`; the same one again closes it.
     Toggle(Menu, WinId, usize),
     Close,
-    /// Cursor down (+) / up (-), clamped.
+    /// Cursor down (+) / up (-), clamped to its column.
     Move(i32),
+    /// Model picker: l (+1) from the Effort row steps into the levels, h (-1) back out.
+    Side(i32),
+    /// Esc: out of the levels back to the Effort row, else close.
+    Back,
     /// Enter: choose the cursor row.
     Choose,
     /// A clicked row.
@@ -70,11 +82,13 @@ pub struct Controls {
     pub cursor: usize,
     /// Index into `MODELS` chosen per thread.
     model: HashMap<WinId, usize>,
+    /// Index into `EFFORTS` chosen per thread (default High).
+    effort: HashMap<WinId, usize>,
 }
 
 fn len(m: Menu) -> usize {
     match m {
-        Menu::Model => MODELS.len(),
+        Menu::Model => LEFT + EFFORTS.len(),
         Menu::Attach => ATTACH.len(),
     }
 }
@@ -90,14 +104,41 @@ impl Controls {
             UiAction::Close => self.open = None,
             UiAction::Move(d) => {
                 if let Some((m, _)) = self.open {
-                    let last = len(m) as i32 - 1;
-                    self.cursor = (self.cursor as i32 + d).clamp(0, last) as usize;
+                    // The picker's two columns are separate lists for j / k.
+                    let (first, end) = match m {
+                        Menu::Model if self.cursor >= LEFT => (LEFT, len(m)),
+                        Menu::Model => (0, LEFT),
+                        Menu::Attach => (0, len(m)),
+                    };
+                    self.cursor =
+                        (self.cursor as i32 + d).clamp(first as i32, end as i32 - 1) as usize;
                 }
             }
+            UiAction::Side(d) => {
+                if let Some((Menu::Model, w)) = self.open {
+                    if d > 0 && self.cursor == EFFORT_ROW {
+                        self.cursor = LEFT + self.effort_row(w);
+                    } else if d < 0 && self.cursor >= LEFT {
+                        self.cursor = EFFORT_ROW;
+                    }
+                }
+            }
+            UiAction::Back => match self.open {
+                Some((Menu::Model, _)) if self.cursor >= LEFT => self.cursor = EFFORT_ROW,
+                _ => self.open = None,
+            },
             UiAction::Choose => self.apply(UiAction::Pick(self.cursor)),
             UiAction::Pick(i) => match self.open {
                 Some((Menu::Model, w)) if i < MODELS.len() => {
                     self.model.insert(w, i);
+                    self.open = None;
+                }
+                // The Effort row opens its levels; a level is chosen.
+                Some((Menu::Model, w)) if i == EFFORT_ROW => {
+                    self.cursor = LEFT + self.effort_row(w)
+                }
+                Some((Menu::Model, w)) if i < LEFT + EFFORTS.len() => {
+                    self.effort.insert(w, i - LEFT);
                     self.open = None;
                 }
                 // Attach rows have no backend: choosing one does nothing (it stays open).
@@ -111,6 +152,11 @@ impl Controls {
         self.model
             .get(&win)
             .map_or_else(|| default.to_string(), |&i| MODELS[i].to_string())
+    }
+
+    /// Index into `EFFORTS` that thread `win` shows as chosen.
+    pub fn effort_row(&self, win: WinId) -> usize {
+        self.effort.get(&win).copied().unwrap_or(DEFAULT_EFFORT)
     }
 
     /// Row of `MODELS` that thread `win` shows as chosen, if its label is one of them.
@@ -151,16 +197,26 @@ impl Controls {
         let rows = match m {
             Menu::Model => {
                 let chosen = self.model_row(win, default_model);
-                MODELS
+                let effort = self.effort_row(win);
+                let row = |label, hint, selected| Row {
+                    label,
+                    hint,
+                    selected,
+                    disabled: false,
+                };
+                let mut rows: Vec<Row> = MODELS
                     .iter()
                     .enumerate()
-                    .map(|(i, &label)| Row {
-                        label,
-                        hint: None,
-                        selected: chosen == Some(i),
-                        disabled: false,
-                    })
-                    .collect()
+                    .map(|(i, &label)| row(label, None, chosen == Some(i)))
+                    .collect();
+                rows.push(row("Effort", Some(EFFORTS[effort]), false));
+                rows.extend(
+                    EFFORTS
+                        .iter()
+                        .enumerate()
+                        .map(|(i, &label)| row(label, None, i == effort)),
+                );
+                rows
             }
             Menu::Attach => ATTACH
                 .iter()
@@ -182,8 +238,10 @@ pub fn popover_key(key: &str) -> Option<UiAction> {
     match key {
         "j" | "down" => Some(UiAction::Move(1)),
         "k" | "up" => Some(UiAction::Move(-1)),
+        "l" | "right" => Some(UiAction::Side(1)),
+        "h" | "left" => Some(UiAction::Side(-1)),
         "enter" => Some(UiAction::Choose),
-        "escape" => Some(UiAction::Close),
+        "escape" => Some(UiAction::Back),
         _ => None,
     }
 }
@@ -204,21 +262,65 @@ mod tests {
         assert!(rows[1].selected && !rows[0].selected);
         assert_eq!(c.menu(2, "Opus 5.5"), None, "only on its own thread");
         // j j Enter: Haiku for thread 1 only; the popover closes.
-        for k in ["j", "j", "j", "enter"] {
+        for k in ["j", "j", "enter"] {
             c.apply(popover_key(k).unwrap());
         }
         assert_eq!(c.open, None);
-        assert_eq!(
-            c.model_label(1, "Opus 5.5"),
-            "Haiku 5.5",
-            "clamped at the last row"
-        );
+        assert_eq!(c.model_label(1, "Opus 5.5"), "Haiku 5.5");
         assert_eq!(c.model_label(2, "Opus 5.5"), "Opus 5.5");
         // A click picks too.
         c.apply(c.toggle_model(2, "default"));
         assert_eq!(c.cursor, 0, "an unknown default starts at the top");
         c.apply(UiAction::Pick(2));
         assert_eq!(c.model_label(2, "default"), "Sonnet 5.5");
+    }
+
+    #[test]
+    fn the_effort_levels_are_a_second_column_h_and_l_move_between() {
+        let mut c = Controls::default();
+        c.apply(c.toggle_model(1, "Opus 5.5"));
+        let (_, rows, _) = c.menu(1, "Opus 5.5").unwrap();
+        assert_eq!(rows.len(), LEFT + EFFORTS.len());
+        assert_eq!(
+            (rows[EFFORT_ROW].label, rows[EFFORT_ROW].hint),
+            ("Effort", Some("High"))
+        );
+        assert!(rows[LEFT + 2].selected, "High is checked");
+        let key = |c: &mut Controls, k| c.apply(popover_key(k).unwrap());
+        // j stops at the Effort row; l there steps in on the chosen level, and j / k stay in it.
+        for _ in 0..9 {
+            key(&mut c, "j");
+        }
+        assert_eq!(c.cursor, EFFORT_ROW);
+        key(&mut c, "h");
+        assert_eq!(c.cursor, EFFORT_ROW, "h in the left column does nothing");
+        key(&mut c, "l");
+        assert_eq!(c.cursor, LEFT + 2);
+        for _ in 0..9 {
+            key(&mut c, "k");
+        }
+        assert_eq!(c.cursor, LEFT, "k stays in the levels");
+        // Esc steps back out first, then closes.
+        key(&mut c, "escape");
+        assert_eq!((c.open.is_some(), c.cursor), (true, EFFORT_ROW));
+        // Enter on Effort steps in too; Enter on a level picks it for this thread only.
+        key(&mut c, "enter");
+        key(&mut c, "j");
+        key(&mut c, "j");
+        key(&mut c, "enter");
+        assert_eq!((c.open, c.effort_row(1), c.effort_row(2)), (None, 4, 2));
+        assert_eq!(
+            c.model_label(1, "Opus 5.5"),
+            "Opus 5.5",
+            "the model is untouched"
+        );
+        // A click on a level picks it; Esc with the picker on its models closes it.
+        c.apply(c.toggle_model(1, "Opus 5.5"));
+        c.apply(UiAction::Pick(LEFT));
+        assert_eq!((c.open, c.effort_row(1)), (None, 0));
+        c.apply(c.toggle_model(1, "Opus 5.5"));
+        key(&mut c, "escape");
+        assert_eq!(c.open, None);
     }
 
     #[test]
@@ -244,7 +346,7 @@ mod tests {
         c.apply(UiAction::Toggle(Menu::Attach, 1, 0));
         c.apply(UiAction::Toggle(Menu::Model, 1, 3));
         assert_eq!((c.open, c.cursor), (Some((Menu::Model, 1)), 3));
-        assert_eq!(popover_key("h"), None, "other keys are swallowed");
+        assert_eq!(popover_key("x"), None, "other keys are swallowed");
     }
 
     #[test]

@@ -12,11 +12,16 @@
 //!     pub fn open(self, open: bool) -> Self;      // closed: renders only the anchor (default open)
 //!     pub fn below(self) -> Self;                 // default opens upward, left edges aligned
 //!     pub fn width(self, design_px: f32) -> Self; // default 200
+//!     pub fn columns(self, left: usize) -> Self;  // two columns, side by side (the model picker)
 //!     pub fn on_pick(self, f: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self;
 //!     pub fn on_dismiss(self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self; // click outside
 //!     // (outside clicks land on a transparent backdrop: they close it and reach nothing else)
 //! }
 //! ```
+//!
+//! `columns(n)`: the first `n` rows are the left column (a divider above its last row, the one that
+//! leads into the right column), the rest the right one. The right column is dim until the cursor
+//! is on that last left row or in it. `width` is then the left column's; the right one has its own.
 //!
 //! The popover only draws: which row is the cursor, which is selected and whether it is open all
 //! come in as arguments, and clicks are reported through the callbacks. Keyboard handling (arrows,
@@ -39,6 +44,11 @@ const ROW_H: f32 = 30.;
 fn panel_h(n: usize) -> f32 {
     n as f32 * ROW_H + n.saturating_sub(1) as f32 + 12.
 }
+
+/// The width of the right column of a two-column popover (design px).
+const RIGHT_W: f32 = 150.;
+/// A divider row of the left column: 1 px line, 4 px air above and below, in design px.
+const DIVIDER_H: f32 = 9.;
 
 /// How far into its fade-out a just-closed popover is (0..1), or `None` when it is open, was
 /// never open, or has finished fading (or motion is off). Remembers the close time per `id`;
@@ -121,6 +131,7 @@ pub struct Popover {
     open: bool,
     below: bool,
     width: f32,
+    columns: Option<usize>,
     on_pick: Option<PickFn>,
     on_dismiss: Option<DismissFn>,
 }
@@ -139,6 +150,7 @@ pub fn popover(
         open: true,
         below: false,
         width: 200.,
+        columns: None,
         on_pick: None,
         on_dismiss: None,
     }
@@ -155,6 +167,10 @@ impl Popover {
     }
     pub fn width(mut self, design_px: f32) -> Self {
         self.width = design_px;
+        self
+    }
+    pub fn columns(mut self, left: usize) -> Self {
+        self.columns = Some(left);
         self
     }
     pub fn on_pick(mut self, f: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
@@ -188,8 +204,11 @@ impl RenderOnce for Popover {
         if !self.open && fade.is_none() {
             return wrap;
         }
-        let rows_n = self.rows.len();
+        let rows_n = self.columns.unwrap_or(self.rows.len());
         let cursor = self.cursor;
+        let cols = self.columns;
+        // The last left row leads into the right column: lit while the cursor is in there.
+        let leads = |i: usize| cols == Some(i + 1) && cursor > i;
         let rows = self.rows.into_iter().enumerate().map(|(i, r)| {
             let on_pick = self.on_pick.clone().filter(|_| self.open);
             let (fg, right_fg) = if r.disabled {
@@ -229,6 +248,8 @@ impl RenderOnce for Popover {
             // holds the screen's one solid orange.
             if i == cursor {
                 row = row.bg(color(CONTROL_FILL));
+            } else if leads(i) {
+                row = row.bg(color(hover_fill(RAISED_CARD)));
             }
             if !r.disabled {
                 row = row
@@ -244,21 +265,40 @@ impl RenderOnce for Popover {
         let panel = div()
             .id(self.id)
             .when(self.open, |d| d.occlude())
-            .w(u(self.width))
-            .p(u(5.))
             .flex()
-            .flex_col()
-            .gap(u(1.))
             .rounded(u(10.))
             .bg(color(RAISED_CARD))
             .border_1()
             .border_color(color(CONTROL_BORDER))
-            .shadow(window_shadow())
-            .children(rows);
+            .shadow(window_shadow());
+        let column = |w: f32| div().w(u(w)).p(u(5.)).flex().flex_col().gap(u(1.));
+        let panel = match cols {
+            None => panel.child(column(self.width).children(rows)),
+            Some(n) => {
+                let mut rows: Vec<_> = rows.collect();
+                let right = rows.split_off(n);
+                let last = rows.pop();
+                panel
+                    .child(
+                        column(self.width)
+                            .children(rows)
+                            .child(divider())
+                            .children(last),
+                    )
+                    .child(
+                        column(RIGHT_W)
+                            .border_l_1()
+                            .border_color(color(CONTROL_BORDER))
+                            // Dim until the cursor is on Effort or in the levels.
+                            .when(cursor + 1 < n, |d| d.opacity(0.4))
+                            .children(right),
+                    )
+            }
+        };
         // Opening: the panel unrolls from its top edge (clip height from 0) while fading in.
         // Closing: it fades out where it is. The rows are a fixed height, so the full height is
         // known without measuring.
-        let full = panel_h(rows_n);
+        let full = panel_h(rows_n) + if cols.is_some() { DIVIDER_H + 1. } else { 0. };
         let panel = match fade {
             Some(t) => panel.opacity(1. - t).into_any_element(),
             None => {
@@ -309,6 +349,14 @@ impl RenderOnce for Popover {
             deferred(anchored().anchor(corner).snap_to_window().child(panel)).with_priority(2),
         ))
     }
+}
+
+fn divider() -> gpui::Div {
+    div()
+        .h(u(DIVIDER_H))
+        .flex_none()
+        .py(u(4.))
+        .child(div().h(gpui::px(1.)).w_full().bg(color(CONTROL_BORDER)))
 }
 
 #[cfg(test)]

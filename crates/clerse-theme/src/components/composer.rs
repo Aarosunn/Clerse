@@ -368,6 +368,10 @@ impl RenderOnce for Composer {
                         200.
                     };
                     let mut p = popover(id, anchor, rows.clone(), cursor).width(w);
+                    if at == ComposerMenu::Model {
+                        // Models and Effort, then the levels beside them.
+                        p = p.columns(rows.len() - 5).width(186.);
+                    }
                     if let Some(h) = &on {
                         let (a, b) = (h.clone(), h.clone());
                         p = p
