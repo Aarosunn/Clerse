@@ -93,6 +93,8 @@ pub enum WinEvent {
     Minimise(WinId),
     /// A tab of a tabbed Viewer (an attachment's window id): show that one.
     ViewerTab(WinId),
+    /// Mouse down on a Viewer's tab chip (attachment id) at this screen point: a tab drag may start.
+    TabGrab(WinId, gpui::Point<gpui::Pixels>),
 }
 
 /// What a click on a tool line means.
@@ -1370,6 +1372,7 @@ impl ThreadWindow {
     /// A tabbed Viewer's body under its strip of tabs; the strip scrolls sideways when long.
     fn with_tab_strip(&self, body: AnyElement) -> AnyElement {
         let chips = self.win.tabs.iter().map(|t| {
+            let (on, tab) = (self.on_event.clone(), t.id);
             let (fill, ink) = if t.active {
                 (VIEWER, TEXT)
             } else {
@@ -1394,6 +1397,10 @@ impl ThreadWindow {
                         .whitespace_nowrap()
                         .child(SharedString::from(t.title.clone())),
                 )
+                .on_mouse_down(MouseButton::Left, move |e, w, cx| {
+                    cx.stop_propagation();
+                    on(WinEvent::TabGrab(tab, e.position), w, cx)
+                })
                 .on_click(self.emit_click(WinEvent::ViewerTab(t.id)))
         });
         div()

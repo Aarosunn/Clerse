@@ -50,8 +50,11 @@ pub struct UiState {
     pub win_pos: HashMap<WinId, (f32, f32)>,
     /// Viewer windows minimised to tab + base (the fold of a parked chat).
     pub win_min: BTreeSet<WinId>,
-    /// The tab a chat's Viewer shows, by chat window: the attachment's id (the first if unset).
+    /// The tab a Viewer shows, by group key (`tab_group`): the attachment's id (the first if unset).
     pub viewer_tab: HashMap<WinId, WinId>,
+    /// Attachments the user moved out of their chat's default Viewer: tab id -> group key. A torn-off
+    /// tab keys itself (a Viewer of its own); a dropped one takes the target Viewer's key.
+    pub tab_home: HashMap<WinId, WinId>,
     /// One window per attachment, never tabbed (the Reader reads each tool's window).
     pub one_window_each: bool,
 }
@@ -108,6 +111,19 @@ pub const EMPTY_WIN: WinId = 0;
 /// Window id of an open attachment: tagged so it never equals a node id. Stable per tool call.
 pub fn attachment_win(node: NodeId, tool: usize) -> WinId {
     (1 << 62) | ((node as u64) << 16) | tool as u64
+}
+
+/// The node an attachment window id belongs to (inverse of `attachment_win`).
+pub fn attachment_node(tab: WinId) -> NodeId {
+    ((tab & !(1 << 62)) >> 16) as NodeId
+}
+
+/// The Viewer an attachment tab belongs to, as a group key: its chat's window unless the user moved it.
+pub fn tab_group(ui: &UiState, win_of_node: &HashMap<NodeId, WinId>, tab: WinId) -> Option<WinId> {
+    ui.tab_home
+        .get(&tab)
+        .copied()
+        .or_else(|| win_of_node.get(&attachment_node(tab)).copied())
 }
 
 /// Context meter scale.
@@ -229,13 +245,18 @@ pub fn derive(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         .collect();
     let heights: Vec<f32> = branch_w.iter().map(branch_height).collect();
 
-    let mut groups: Vec<Vec<(NodeId, usize)>> = vec![];
+    // Open attachments grouped into Viewers by group key (the chat unless a tab was moved).
+    let mut groups: Vec<(WinId, Vec<(NodeId, usize)>)> = vec![];
     for &(node, tool) in &changes {
-        let chat = d.win_of_node[&node];
-        let same = |g: &&mut Vec<(NodeId, usize)>| d.win_of_node[&g[0].0] == chat;
-        match groups.iter_mut().find(|g| !ui.one_window_each && same(g)) {
-            Some(g) => g.push((node, tool)),
-            None => groups.push(vec![(node, tool)]),
+        let tab = attachment_win(node, tool);
+        let key = if ui.one_window_each {
+            tab
+        } else {
+            tab_group(ui, &d.win_of_node, tab).unwrap_or(tab)
+        };
+        match groups.iter_mut().find(|g| g.0 == key) {
+            Some(g) => g.1.push((node, tool)),
+            None => groups.push((key, vec![(node, tool)])),
         }
     }
     let l = layout::workbench(
@@ -273,16 +294,16 @@ pub fn derive(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
 
     // Attachment windows and their lines; mark the margin icons open. A chat's open attachments
     // are one tabbed Viewer when there are two or more (window id: its first tab's), else a window each.
-    for (group, rect) in groups.iter().zip(&l.changes) {
+    for ((key, group), rect) in groups.iter().zip(&l.changes) {
         let id = attachment_win(group[0].0, group[0].1);
-        let chat = d.win_of_node[&group[0].0];
         let shown = ui
             .viewer_tab
-            .get(&chat)
+            .get(key)
             .and_then(|t| group.iter().find(|&&(n, k)| attachment_win(n, k) == *t))
             .unwrap_or(&group[0]);
         for &(node, tool) in group {
             let n = &model.nodes[index[&node]];
+            let chat = d.win_of_node[&node];
             let from_item = d
                 .node_of_item
                 .iter()

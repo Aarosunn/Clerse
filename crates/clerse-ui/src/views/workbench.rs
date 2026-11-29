@@ -18,8 +18,8 @@ use clerse_theme::{
 };
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, Focusable, IntoElement, KeyDownEvent,
-    MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, Render, ScrollWheelEvent, Task,
-    Window, div, point, prelude::*, px,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render,
+    ScrollWheelEvent, Task, Window, div, point, prelude::*, px,
 };
 
 use super::camera::{Glide, Target, ZOOM_HOME, home_pan, home_size, zoom_snap};
@@ -33,10 +33,13 @@ use super::stream::Stream;
 use super::window::{Anchor, Anchors, EventHandler, ThreadWindow, WinEvent};
 use super::*;
 use crate::derive::{EMPTY_WIN, derive};
-use crate::scene::{Body, Composer, Item, Rect, Scene, WinId};
+use crate::scene::{Body, Composer, Item, Rect, Scene, WinId, WinKind};
 use crate::select::{drawn_rects, message_order, select_window, window_views};
 use crate::state::{Mode, Model, View};
 use crate::ui_state::{Controls, Menu, UiAction, popover_key};
+
+/// Screen px a tab chip must travel before its release counts as a drag (else it is a click).
+const TAB_DRAG_SLOP: f32 = 6.;
 
 /// Camera glides run unless motion is off (`CLERSE_NO_MOTION=1`); unit tests check where the
 /// camera goes, not how (the easing has its own test in `camera`).
@@ -100,6 +103,9 @@ pub struct Workbench {
     drag: Option<Point<Pixels>>,
     /// A Viewer grabbed by its tab: its id and the last pointer position.
     win_drag: Option<(WinId, Point<Pixels>)>,
+    /// A Viewer's tab chip (attachment id) grabbed at this screen point: released elsewhere, it
+    /// moves or tears off (`drop_tab`).
+    tab_drag: Option<(WinId, Point<Pixels>)>,
     /// Last pointer position of a middle-button pan (it starts anywhere, also over a window).
     mid_drag: Option<Point<Pixels>>,
     /// The canvas rect of the last frame: a resize keeps the world point at its centre.
@@ -235,6 +241,7 @@ impl Workbench {
             cursor_shown: false,
             drag: None,
             win_drag: None,
+            tab_drag: None,
             mid_drag: None,
             last_canvas: None,
             camera_auto: false,
@@ -1208,6 +1215,7 @@ impl Workbench {
             WinEvent::Grab(id, at) => self.win_drag = Some((id, at)),
             WinEvent::Minimise(id) => self.minimise(id, cx),
             WinEvent::ViewerTab(tab) => self.show_tab(tab, cx),
+            WinEvent::TabGrab(tab, at) => self.tab_drag = Some((tab, at)),
         }
     }
 
@@ -1484,16 +1492,101 @@ impl Workbench {
         }
     }
 
-    /// Show attachment `tab` in its chat's tabbed Viewer (live only). Ids: `derive::attachment_win`.
+    /// Show attachment `tab` in its Viewer (live only). Ids: `derive::attachment_win`.
     fn show_tab(&mut self, tab: WinId, cx: &mut Context<Self>) {
-        let node = ((tab & !(1 << 62)) >> 16) as NodeId;
         if let Some(l) = self.live_mut()
-            && let Some(&chat) = l.win_of_node.get(&node)
+            && let Some(key) = crate::derive::tab_group(&l.ui, &l.win_of_node, tab)
         {
-            l.ui.viewer_tab.insert(chat, tab);
+            l.ui.viewer_tab.insert(key, tab);
             l.dirty = true;
             cx.notify();
         }
+    }
+
+    /// A Viewer's tab chip released at screen point `to`: over another Viewer of the same chat it
+    /// moves there; over its own Viewer nothing; anywhere else it tears off into a Viewer of its own
+    /// with its top-left near the drop point. The last tab of a Viewer cannot be torn off.
+    fn drop_tab(&mut self, tab: WinId, to: Point<Pixels>, cx: &mut Context<Self>) {
+        use crate::derive::{attachment_node, tab_group};
+        let cam = self.camera;
+        let (x, y) = (
+            (f32::from(to.x) - cam.pan.x) / cam.zoom,
+            (f32::from(to.y) - cam.pan.y) / cam.zoom,
+        );
+        let Some(l) = self.live_ref() else {
+            return;
+        };
+        let chat = l.win_of_node.get(&attachment_node(tab));
+        let viewers = || {
+            self.scene
+                .windows
+                .iter()
+                .filter(|w| w.kind != WinKind::Thread && w.id & (1 << 62) != 0)
+        };
+        let Some(src) = viewers().find(|w| w.id == tab || w.tabs.iter().any(|t| t.id == tab))
+        else {
+            return;
+        };
+        let at = |w: &&crate::scene::Win| {
+            let r = w.rect;
+            r.x <= x && x < r.x + r.w && r.y <= y && y < r.y + r.h
+        };
+        let target = viewers()
+            .filter(at)
+            .find(|w| w.id != src.id && l.win_of_node.get(&attachment_node(w.id)) == chat);
+        let ids = |w: &crate::scene::Win| -> Vec<WinId> {
+            if w.tabs.is_empty() {
+                vec![w.id]
+            } else {
+                w.tabs.iter().map(|t| t.id).collect()
+            }
+        };
+        let rest: Vec<WinId> = ids(src).into_iter().filter(|&i| i != tab).collect();
+        // (new group key, where the dragged tab's Viewer sits after, target Viewer's old/new id)
+        let (key, pos, moved) = match target {
+            Some(t) => (
+                tab_group(&l.ui, &l.win_of_node, t.id),
+                None,
+                Some((t.id, t.id.min(tab))),
+            ),
+            None if viewers().filter(at).any(|w| w.id == src.id) => return,
+            None if rest.is_empty() => return,
+            None => (Some(tab), Some((x - 20., y - 8.)), None),
+        };
+        let Some(key) = key else {
+            return;
+        };
+        let src_id = src.id;
+        let Some(l) = self.live_mut() else {
+            return;
+        };
+        l.ui.tab_home.insert(tab, key);
+        l.ui.viewer_tab.insert(key, tab);
+        // Overrides follow a Viewer whose id (its first tab's) changes.
+        let rekey = |ui: &mut crate::derive::UiState, old: WinId, new: WinId| {
+            if old == new {
+                return;
+            }
+            if let Some(p) = ui.win_pos.remove(&old) {
+                ui.win_pos.insert(new, p);
+            }
+            if ui.win_min.remove(&old) {
+                ui.win_min.insert(new);
+            }
+        };
+        if let Some(&first) = rest.iter().min() {
+            rekey(&mut l.ui, src_id, first);
+        }
+        l.ui.win_pos.remove(&tab);
+        l.ui.win_min.remove(&tab);
+        if let Some((old, new)) = moved {
+            rekey(&mut l.ui, old, new);
+        }
+        if let Some(p) = pos {
+            l.ui.win_pos.insert(tab, p);
+        }
+        l.dirty = true;
+        cx.notify();
     }
 
     /// Drag the grabbed Viewer to the pointer: the override is its rect's top-left plus the
@@ -2102,9 +2195,15 @@ impl Render for Workbench {
             )
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|t, _, _, _| {
+                cx.listener(|t, e: &MouseUpEvent, _, cx| {
                     t.drag = None;
                     t.win_drag = None;
+                    if let Some((tab, from)) = t.tab_drag.take() {
+                        let d = e.position - from;
+                        if f32::from(d.x).hypot(f32::from(d.y)) > TAB_DRAG_SLOP {
+                            t.drop_tab(tab, e.position, cx);
+                        }
+                    }
                     t.map_drag = false;
                 }),
             )
@@ -2981,8 +3080,8 @@ mod tests {
         assert_eq!(rect_of(&wb, cx, id), before);
     }
 
-    #[gpui::test]
-    fn two_open_attachments_of_a_chat_are_one_viewer_with_a_tab_strip(cx: &mut TestAppContext) {
+    /// A live chat whose node 2 has two open attachments (a Read and a Bash): one tabbed Viewer.
+    fn open_with_tabs(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
         let (wb, cx) = open_live(cx);
         wb.update(cx, |t, _| {
             let l = t.live_mut().unwrap();
@@ -3003,6 +3102,12 @@ mod tests {
         });
         cx.update(|w, _| w.refresh());
         cx.run_until_parked();
+        (wb, cx)
+    }
+
+    #[gpui::test]
+    fn two_open_attachments_of_a_chat_are_one_viewer_with_a_tab_strip(cx: &mut TestAppContext) {
+        let (wb, cx) = open_with_tabs(cx);
         let (a, b) = (
             crate::derive::attachment_win(2, 0),
             crate::derive::attachment_win(2, 1),
@@ -3029,6 +3134,73 @@ mod tests {
         assert_eq!(viewer(cx), ("a.rs".to_string(), vec![true, false]));
         click_on(cx, Box::leak(format!("viewer-tab-{b}").into_boxed_str()));
         assert_eq!(viewer(cx), ("ls".to_string(), vec![false, true]));
+    }
+
+    #[gpui::test]
+    fn a_tab_dragged_out_of_a_viewer_tears_off_and_dropped_on_one_moves_back(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::scene::WinKind;
+        let (wb, cx) = open_with_tabs(cx);
+        let (a, b) = (
+            crate::derive::attachment_win(2, 0),
+            crate::derive::attachment_win(2, 1),
+        );
+        let viewers = |cx: &mut VisualTestContext| {
+            wb.read_with(cx, |t, _| {
+                t.scene
+                    .windows
+                    .iter()
+                    .filter(|w| w.kind != WinKind::Thread)
+                    .map(|w| (w.id, w.tabs.len(), w.rect, w.title.clone()))
+                    .collect::<Vec<_>>()
+            })
+        };
+        let drag = |cx: &mut VisualTestContext, from: Point<Pixels>, to: Point<Pixels>| {
+            let m = Modifiers::default();
+            cx.simulate_mouse_move(from, None, m);
+            cx.simulate_mouse_down(from, MouseButton::Left, m);
+            cx.simulate_mouse_move(to, Some(MouseButton::Left), m);
+            cx.simulate_mouse_up(to, MouseButton::Left, m);
+            cx.run_until_parked();
+        };
+        let chip = |cx: &mut VisualTestContext, id: WinId| {
+            cx.debug_bounds(Box::leak(format!("viewer-tab-{id}").into_boxed_str()))
+                .unwrap()
+                .center()
+        };
+        assert_eq!(viewers(cx).len(), 1);
+        // Tear tab b out onto bare canvas, below the Viewer.
+        let zoom = wb.read_with(cx, |t, _| t.camera.zoom);
+        let pan = wb.read_with(cx, |t, _| t.camera.pan);
+        let from = chip(cx, b);
+        let to = point(from.x - px(300.), from.y + px(250.));
+        drag(cx, from, to);
+        let v = viewers(cx);
+        assert_eq!(v.len(), 2, "{v:?}");
+        let (torn, kept) = (
+            v.iter().find(|w| w.0 == b).unwrap(),
+            v.iter().find(|w| w.0 == a).unwrap(),
+        );
+        assert_eq!((torn.1, kept.1), (0, 0), "each is a plain window now");
+        assert!((torn.2.x - ((f32::from(to.x) - pan.x) / zoom - 20.)).abs() < 0.01);
+        assert!((torn.2.y - ((f32::from(to.y) - pan.y) / zoom - 8.)).abs() < 0.01);
+        wb.read_with(cx, |t, _| {
+            let links = |w| t.scene.links.iter().filter(|l| l.to_win == w).count();
+            assert_eq!((links(a), links(b)), (1, 1), "each has its own line");
+        });
+        // A lone Viewer's tab cannot be torn off (here: called directly, it has no strip).
+        wb.update(cx, |t, cx| t.drop_tab(b, point(px(5.), px(5.)), cx));
+        assert_eq!(viewers(cx).len(), 2, "the last tab is refused");
+        // Drop b's tab onto a's Viewer: one tabbed Viewer again.
+        let on_a = cx
+            .debug_bounds(Box::leak(format!("win-{a}").into_boxed_str()))
+            .unwrap()
+            .center();
+        wb.update(cx, |t, cx| t.drop_tab(b, on_a, cx));
+        let v = viewers(cx);
+        assert_eq!(v.len(), 1, "{v:?}");
+        assert_eq!((v[0].0, v[0].1), (a, 2));
     }
 
     #[gpui::test]
