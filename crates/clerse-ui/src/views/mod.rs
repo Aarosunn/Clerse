@@ -9,6 +9,7 @@ pub mod fit;
 pub mod input;
 pub mod live;
 pub mod menu;
+pub mod queue;
 pub mod reader;
 pub mod stats;
 pub mod stream;

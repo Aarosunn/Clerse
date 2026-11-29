@@ -1082,6 +1082,19 @@ impl Model {
         self.send()
     }
 
+    /// Send `text` as a turn on `node`, not on the selection (a held message, once the reply
+    /// it waited for is done). Offline, the text comes back as the prompt.
+    pub fn submit_to(&mut self, node: NodeId, text: &str) -> Vec<Call> {
+        if !self.connected {
+            self.restore_prompt(text);
+            return vec![];
+        }
+        vec![Call::TurnSend {
+            node_id: node,
+            prompt: text.into(),
+        }]
+    }
+
     fn key_add_project(&mut self, key: &str) -> Vec<Call> {
         match key {
             "escape" => self.set_mode(Mode::Normal),

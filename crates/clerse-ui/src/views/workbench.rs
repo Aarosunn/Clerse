@@ -86,6 +86,8 @@ pub struct Workbench {
     /// Prompts sent in this session, oldest first: one list for every window (owner's preview).
     /// View state only: not in the model, not persisted.
     history: Vec<String>,
+    /// Messages sent while their window's turn runs: held until it ends (see `queue`).
+    queue: super::queue::Queue,
     /// While Up / Down steps through `history`: the entry shown, and the draft that was in the
     /// input when the stepping began (Down past the newest entry brings it back).
     recall: Option<(usize, String)>,
@@ -222,6 +224,7 @@ impl Workbench {
             last: Rc::new(RefCell::new(HashMap::new())),
             routes: Rc::default(),
             drafts: HashMap::new(),
+            queue: Default::default(),
             composer_win: None,
             history: Vec::new(),
             recall: None,
@@ -271,7 +274,63 @@ impl Workbench {
     ) {
         if let Some(l) = self.live_mut() {
             f(l);
+            self.pump_queue(cx);
             self.after_model(window, cx);
+        }
+    }
+
+    /// The streaming reply of window `win`: its turn is running (live only).
+    fn running_reply(&self, win: WinId) -> Option<clerse_protocol::NodeId> {
+        let l = self.live_ref()?;
+        (l.model.nodes.iter())
+            .filter(|n| n.status == clerse_protocol::NodeStatus::Streaming)
+            .filter(|n| l.win_of_node.get(&n.id) == Some(&win))
+            .map(|n| n.id)
+            .max()
+    }
+
+    /// Held messages whose turn ended: a normal finish sends them to that reply (the window's
+    /// tail) through the model; a stop or failure puts them back in the text box, never sent.
+    fn pump_queue(&mut self, cx: &mut Context<Self>) {
+        let Source::Live(l) = &mut self.source else {
+            return;
+        };
+        let nodes = &l.model.nodes;
+        let ended = self
+            .queue
+            .ended(|id| nodes.iter().find(|n| n.id == id).map(|n| n.status));
+        let mut back = vec![];
+        for (win, node, text, done) in ended {
+            if done {
+                let calls = l.model.submit_to(node, &text);
+                l.send_all(calls);
+            } else {
+                back.push((win, text));
+            }
+        }
+        for (win, text) in back {
+            self.return_to_box(win, text, cx);
+        }
+    }
+
+    /// Put `text` in front of whatever is typed for window `win`.
+    fn return_to_box(&mut self, win: WinId, text: String, cx: &mut Context<Self>) {
+        // The input is one line: paragraphs join with a space (ponytail: no multi-line box yet).
+        let text = text.replace("\n\n", " ");
+        let join = |typed: &str| match typed.is_empty() {
+            true => text.clone(),
+            false => format!("{text} {typed}"),
+        };
+        if self.composer_win == Some(win) {
+            let typed = self.input.read(cx).content.to_string();
+            let all = join(&typed);
+            self.input.update(cx, |i, cx| {
+                i.set_text(all);
+                cx.notify();
+            });
+        } else {
+            let all = join(self.drafts.get(&win).map_or("", String::as_str));
+            self.drafts.insert(win, all);
         }
     }
 
@@ -397,6 +456,17 @@ impl Workbench {
     /// Enter in the composer. A prompt the model sent on joins the history (a refused one comes
     /// back into the input instead); the same prompt twice in a row is kept once.
     fn on_submit(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        // A turn is running in this window: hold the message instead of sending.
+        if let Some(win) = self.composer_win
+            && let Some(node) = self.running_reply(win)
+        {
+            if !text.trim().is_empty() {
+                self.queue.hold(win, node, &text);
+            }
+            self.recall = None;
+            cx.notify();
+            return;
+        }
         let mut sent = false;
         self.with_live(window, cx, |l| {
             let calls = l.model.submit(&text);
@@ -413,6 +483,16 @@ impl Workbench {
     /// Up (`step` < 0) / Down in the composer: show the older / newer sent prompt. Up stops on
     /// the oldest; Down past the newest puts back the draft that was being typed.
     fn recall(&mut self, step: i32, cx: &mut Context<Self>) {
+        // Up with messages held: take them back into the box to edit.
+        if step < 0
+            && self.recall.is_none()
+            && let Some(win) = self.composer_win
+            && let Some(text) = self.queue.take(win)
+        {
+            self.return_to_box(win, text, cx);
+            cx.notify();
+            return;
+        }
         // `at == history.len()` stands for the draft.
         let (at, draft) = match self.recall.take() {
             Some(r) => r,
@@ -2346,6 +2426,130 @@ mod tests {
         sent(&wb, cx);
         click_on(cx, "composer-stop");
         assert_eq!(sent(&wb, cx), vec![Call::TurnCancel {}]);
+    }
+
+    /// A live workbench with window 1's reply (node 2) streaming and the composer open.
+    fn busy_live(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
+        let (wb, cx) = open_live(cx);
+        cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+        cx.simulate_keystrokes("enter");
+        incoming(
+            &wb,
+            cx,
+            Incoming::Msg(ServerMsg::Event(Event::AssistantDelta {
+                node_id: 2,
+                text: "wor".into(),
+            })),
+        );
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+        sent(&wb, cx);
+        (wb, cx)
+    }
+
+    fn turn_ends(wb: &Entity<Workbench>, cx: &mut VisualTestContext, ev: Event) {
+        incoming(wb, cx, Incoming::Msg(ServerMsg::Event(ev)));
+    }
+
+    fn done() -> Event {
+        Event::Result {
+            node_id: 2,
+            text: "ok".into(),
+            cost_usd: None,
+            session_id: None,
+            usage: json!(null),
+            is_error: false,
+        }
+    }
+
+    fn held(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<String> {
+        wb.read_with(cx, |t, _| t.queue.paragraphs(1).to_vec())
+    }
+
+    fn box_text(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> String {
+        let input = wb.read_with(cx, |t, _| t.input.clone());
+        input.read_with(cx, |i, _| i.content.to_string())
+    }
+
+    #[gpui::test]
+    fn enter_during_a_turn_holds_and_more_sends_append(cx: &mut TestAppContext) {
+        let (wb, cx) = busy_live(cx);
+        cx.simulate_input("one");
+        cx.simulate_keystrokes("enter");
+        cx.simulate_input("two");
+        cx.simulate_keystrokes("enter");
+        assert_eq!(sent(&wb, cx), vec![], "nothing sent while the turn runs");
+        assert_eq!(held(&wb, cx), ["one", "two"]);
+        assert_eq!(box_text(&wb, cx), "");
+    }
+
+    #[gpui::test]
+    fn the_held_text_is_sent_to_the_tail_when_the_turn_is_done(cx: &mut TestAppContext) {
+        let (wb, cx) = busy_live(cx);
+        cx.simulate_input("one");
+        cx.simulate_keystrokes("enter");
+        cx.simulate_input("two");
+        cx.simulate_keystrokes("enter");
+        turn_ends(&wb, cx, done());
+        assert_eq!(
+            sent(&wb, cx),
+            vec![Call::TurnSend {
+                node_id: 2,
+                prompt: "one\n\ntwo".into()
+            }]
+        );
+        assert!(held(&wb, cx).is_empty());
+    }
+
+    #[gpui::test]
+    fn up_takes_the_held_text_back_into_the_box(cx: &mut TestAppContext) {
+        let (wb, cx) = busy_live(cx);
+        cx.simulate_input("one");
+        cx.simulate_keystrokes("enter");
+        cx.simulate_input("two");
+        cx.simulate_keystrokes("enter");
+        cx.simulate_keystrokes("up");
+        assert_eq!(box_text(&wb, cx), "one two");
+        assert!(held(&wb, cx).is_empty());
+        turn_ends(&wb, cx, done());
+        assert_eq!(sent(&wb, cx), vec![], "edited text is not sent by itself");
+    }
+
+    #[gpui::test]
+    fn a_failed_turn_returns_the_held_text_and_keeps_what_is_typed(cx: &mut TestAppContext) {
+        let (wb, cx) = busy_live(cx);
+        cx.simulate_input("held");
+        cx.simulate_keystrokes("enter");
+        cx.simulate_input("typed");
+        turn_ends(
+            &wb,
+            cx,
+            Event::Error {
+                node_id: Some(2),
+                message: "boom".into(),
+            },
+        );
+        assert_eq!(sent(&wb, cx), vec![]);
+        assert_eq!(box_text(&wb, cx), "held typed");
+        assert!(held(&wb, cx).is_empty());
+    }
+
+    #[gpui::test]
+    fn a_stopped_turn_returns_the_held_text_unsent(cx: &mut TestAppContext) {
+        let (wb, cx) = busy_live(cx);
+        cx.simulate_input("held");
+        cx.simulate_keystrokes("enter");
+        // The daemon's cancel ends the turn as the error "cancelled".
+        turn_ends(
+            &wb,
+            cx,
+            Event::Error {
+                node_id: Some(2),
+                message: "cancelled".into(),
+            },
+        );
+        assert_eq!(sent(&wb, cx), vec![]);
+        assert_eq!(box_text(&wb, cx), "held");
     }
 
     #[gpui::test]
