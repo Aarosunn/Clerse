@@ -22,7 +22,7 @@ use gpui::{
     Window, div, point, prelude::*, px,
 };
 
-use super::camera::{Glide, Target};
+use super::camera::{Glide, Target, zoom_snap};
 use super::canvas::{Camera, LastOffsets, RouteCache, World, canvas, size_f};
 use super::chrome;
 use super::fit;
@@ -333,8 +333,8 @@ impl Workbench {
             "z" => self.toggle(Toggle::Focus, cx),
             "p" => self.toggle(Toggle::Park(None), cx),
             "o" => self.toggle_attachment(cx),
-            "+" => self.zoom_step(1.2, window, cx),
-            "-" => self.zoom_step(1. / 1.2, window, cx),
+            "+" => self.zoom_step(1., window, cx),
+            "-" => self.zoom_step(-1., window, cx),
             "0" => self.zoom_step(0., window, cx),
             _ => {}
         }
@@ -1106,15 +1106,22 @@ impl Workbench {
     }
 
     /// Zoom keys `+` / `-` / `0` (and the bottom bar): zoom about the canvas centre, eased;
-    /// repeated presses compound on where the camera is going.
-    fn zoom_step(&mut self, factor: f32, window: &Window, cx: &mut Context<Self>) {
+    /// repeated presses compound on where the camera is going. `dir` > 0 is in, < 0 out, 0 resets.
+    /// In and out go to the next multiple of 10% of the bottom bar's label (87% → 90% or 80%).
+    fn zoom_step(&mut self, dir: f32, window: &Window, cx: &mut Context<Self>) {
         if !self.on_canvas() {
             return;
         }
         let (w, h) = size_f(window.viewport_size());
         let c = chrome::canvas_rect(w, h);
         let mut t = self.target_camera();
-        let zoom = if factor == 0. { 1. } else { t.zoom * factor };
+        // The label is `zoom_percent * zoom` (`chrome::zoom_label`); 100 in the live app.
+        let base = self.scene.zoom_percent as f32 / 100.;
+        let zoom = if dir == 0. {
+            1.
+        } else {
+            zoom_snap(t.zoom * base, dir > 0.) / base
+        };
         t.zoom_about(zoom, point(c.x + c.w / 2., c.y + c.h / 2.));
         self.camera_auto = false;
         let ratio = t.zoom / self.camera.zoom;
@@ -1291,8 +1298,8 @@ impl Workbench {
         let this = cx.entity().downgrade();
         let on_bar = move |a: BarAction, window: &mut Window, cx: &mut App| {
             this.update(cx, |t, cx| match a {
-                BarAction::ZoomIn => t.zoom_step(1.2, window, cx),
-                BarAction::ZoomOut => t.zoom_step(1. / 1.2, window, cx),
+                BarAction::ZoomIn => t.zoom_step(1., window, cx),
+                BarAction::ZoomOut => t.zoom_step(-1., window, cx),
                 BarAction::ZoomReset => t.zoom_step(0., window, cx),
                 BarAction::Focus => t.toggle(Toggle::Focus, cx),
                 BarAction::Tidy => t.tidy(window, cx),
@@ -1620,8 +1627,8 @@ impl Render for Workbench {
             .on_action(cx.listener(|t, _: &PanRight, _, cx| t.pan_by(-80., 0., cx)))
             .on_action(cx.listener(|t, _: &PanUp, _, cx| t.pan_by(0., 80., cx)))
             .on_action(cx.listener(|t, _: &PanDown, _, cx| t.pan_by(0., -80., cx)))
-            .on_action(cx.listener(|t, _: &ZoomIn, w, cx| t.zoom_step(1.2, w, cx)))
-            .on_action(cx.listener(|t, _: &ZoomOut, w, cx| t.zoom_step(1. / 1.2, w, cx)))
+            .on_action(cx.listener(|t, _: &ZoomIn, w, cx| t.zoom_step(1., w, cx)))
+            .on_action(cx.listener(|t, _: &ZoomOut, w, cx| t.zoom_step(-1., w, cx)))
             .on_action(cx.listener(|t, _: &ZoomReset, w, cx| t.zoom_step(0., w, cx)))
             .on_action(cx.listener(|t, _: &ToggleMinimap, _, cx| t.toggle(Toggle::Minimap, cx)))
             .on_action(cx.listener(|t, _: &ToggleFocus, _, cx| t.toggle(Toggle::Focus, cx)))
@@ -1843,12 +1850,31 @@ mod tests {
     #[gpui::test]
     fn zoom_keys(cx: &mut TestAppContext) {
         let (wb, cx) = open(fixtures::load("canvas-1").unwrap(), cx);
-        cx.simulate_keystrokes("-");
-        assert!(wb.read_with(cx, |t, _| t.camera.zoom) < 1.);
+        // What the bottom bar shows. canvas-1's mockup labels its natural size 72%.
+        let label = |cx: &mut VisualTestContext| {
+            wb.read_with(cx, |t, _| chrome::zoom_label(&t.scene, t.camera))
+        };
         cx.simulate_keystrokes("0");
         assert_eq!(wb.read_with(cx, |t, _| t.camera.zoom), 1.);
+        assert_eq!(label(cx), 72);
+        // From in between, a key lands on the next multiple of 10; from there, 10% steps.
+        cx.simulate_keystrokes("-");
+        assert_eq!(label(cx), 70);
+        cx.simulate_keystrokes("-");
+        assert_eq!(label(cx), 60);
+        cx.simulate_keystrokes("+ +");
+        assert_eq!(label(cx), 80);
+        // Ctrl-wheel stays smooth (87%); the keys snap from wherever it left the zoom.
+        let at = point(400., 300.);
+        wb.update(cx, |t, cx| t.set_zoom(0.87 / 0.72, at, cx));
+        assert_eq!(label(cx), 87);
+        cx.simulate_keystrokes("-");
+        assert_eq!(label(cx), 80);
+        wb.update(cx, |t, cx| t.set_zoom(0.87 / 0.72, at, cx));
         cx.simulate_keystrokes("+");
-        assert!(wb.read_with(cx, |t, _| t.camera.zoom) > 1.);
+        assert_eq!(label(cx), 90);
+        cx.simulate_keystrokes("0");
+        assert_eq!(wb.read_with(cx, |t, _| t.camera.zoom), 1.);
     }
 
     #[gpui::test]

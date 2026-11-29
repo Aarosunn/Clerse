@@ -130,6 +130,20 @@ impl Follow {
     }
 }
 
+/// The zoom one `+` (`up`) or `-` press away: the next multiple of 10% above or below (0.87 →
+/// 0.9 or 0.8; 0.9 → 1.0 or 0.8). Not clamped: `Camera::zoom_about` does that.
+pub fn zoom_snap(zoom: f32, up: bool) -> f32 {
+    // In tenths. The nudge makes a zoom that already sits on a multiple (0.8 is not exact in
+    // f32) step a whole 10% instead of "snapping" to itself.
+    let t = zoom * 10.;
+    let n = if up {
+        (t + 1e-3).floor() + 1.
+    } else {
+        (t - 1e-3).ceil() - 1.
+    };
+    n / 10.
+}
+
 /// An eased camera move the app makes by itself (follow, fit on open, zoom keys, Tidy). The view
 /// draws `at(now)` each frame until `done`; a new target starts a new glide from wherever the
 /// camera is drawn now, so a retarget never jumps. User drags and wheels cancel it instead.
@@ -177,6 +191,25 @@ impl Glide {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn zoom_keys_snap_to_the_next_multiple_of_ten_percent() {
+        assert_eq!(zoom_snap(0.87, false), 0.8);
+        assert_eq!(zoom_snap(0.87, true), 0.9);
+        // On a multiple: a whole step, both ways, all along the clamp range.
+        let mut z = 0.3_f32;
+        for i in 4..=30 {
+            z = zoom_snap(z, true);
+            assert_eq!(z, i as f32 / 10.);
+        }
+        for i in (3..30).rev() {
+            z = zoom_snap(z, false);
+            assert_eq!(z, i as f32 / 10.);
+        }
+        // The clamp floor (0.25) is not a multiple: up leaves it for 0.3.
+        assert_eq!(zoom_snap(0.25, true), 0.3);
+        assert_eq!(zoom_snap(0.25, false), 0.2);
+    }
 
     #[test]
     fn a_glide_eases_from_start_to_end_and_retargets_from_where_it_is() {
