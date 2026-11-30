@@ -377,7 +377,7 @@ impl Run {
                                     && self.retry.is_some()
                                     && streamed.is_empty()
                                     && self.aside.content.tools.is_empty()
-                                    && text.contains("No conversation found")
+                                    && crate::claude::is_resume_miss(&text)
                                 {
                                     resume_miss = true;
                                     outcome = Some((EndReason::CliError, None));

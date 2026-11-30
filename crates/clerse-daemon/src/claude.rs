@@ -247,6 +247,12 @@ pub struct AskLine {
     pub requires_user_interaction: bool,
 }
 
+/// The CLI's texts for a `--resume` / `--resume-session-at` it cannot satisfy: the session is gone,
+/// or the uuid is not in it (the second is from the 2.1.332 binary's strings, not recorded).
+pub(crate) fn is_resume_miss(text: &str) -> bool {
+    text.contains("No conversation found") || text.contains("No message found with message.uuid")
+}
+
 /// One stdout line → the events we care about. Unknown types/fields are ignored, never fatal.
 pub fn parse_line(line: &str) -> Vec<CliEvent> {
     let Ok(v) = serde_json::from_str::<Value>(line) else {
@@ -1312,7 +1318,7 @@ impl Turn {
                     && self.retry.is_some()
                     && self.node.content.text.is_empty()
                     && self.node.content.tools.is_empty()
-                    && text.contains("No conversation found")
+                    && is_resume_miss(&text)
                 {
                     self.resume_miss = true;
                     return true;

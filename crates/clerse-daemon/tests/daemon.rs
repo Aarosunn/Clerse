@@ -1558,6 +1558,44 @@ async fn a_missing_resume_session_reruns_once_with_the_history_as_text() {
 }
 
 #[tokio::test]
+async fn a_missing_resume_message_uuid_reruns_once_with_the_history_as_text() {
+    // `gone_uuid.ndjson`: NOT recorded. `gone` with the text the 2.1.332 binary prints for a
+    // `--resume-session-at` uuid that is not in the session (taken from its strings, review-7 #1).
+    let env = Env::with_resumed("allow", "gone_uuid").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    // A resume miss only happens to a spawned `--resume`; this test needs the second turn to spawn.
+    setting(&mut c, "max_live_processes", json!(0)).await;
+    let a1 = c.turn(root, "remember 42").await;
+    let a2 = c.turn(a1, "and then?").await;
+    let nodes = c.nodes(pid).await;
+    let n = nodes.iter().find(|n| n.id == a2).unwrap();
+    assert_eq!(n.status, NodeStatus::Done, "{n:?}");
+    assert!(n.content.resume_fallback, "marked on the node");
+    assert!(
+        !nodes
+            .iter()
+            .find(|n| n.id == a1)
+            .unwrap()
+            .content
+            .resume_fallback
+    );
+    assert_eq!(n.content.text, "clerse-ok");
+    assert_eq!(n.content.end, Some(EndReason::Completed));
+    // Cost is this turn's alone (base 0: no session was resumed).
+    assert_eq!(n.content.cost_usd, n.content.session_cost_usd);
+    // Spawn 0: first turn. Spawn 1: `--resume` (missed). Spawn 2: no `--resume`, history replayed.
+    assert!(env.argv(1).contains("--resume"), "{}", env.argv(1));
+    assert!(!env.argv(2).contains("--resume"), "{}", env.argv(2));
+    let prompt = last_stdin(&env);
+    assert!(
+        prompt.contains("Earlier conversation") && prompt.contains("remember 42"),
+        "{prompt}"
+    );
+    assert_eq!(env.log().matches("argv ").count(), 3);
+}
+
+#[tokio::test]
 async fn a_failed_result_without_resume_is_not_retried_and_keeps_its_reason() {
     // The same recording as a FIRST turn: nothing to fall back from. The reason is in `errors[]`.
     let env = Env::new("gone").await;
@@ -2794,6 +2832,41 @@ async fn an_aside_whose_session_is_gone_is_rerun_once_with_the_history_as_text()
     // Review-5 #5: the CLI's transcript cache is disposable; a btw falls back like a turn does.
     let gone = format!(
         "{}/../../fixtures/claude/gone.ndjson",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let env = Env::with_aside(
+        "allow",
+        "aside_A",
+        &format!("FAKE_CLAUDE_ASIDE_RESUMED_FIXTURE='{gone}'"),
+    )
+    .await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "hi").await;
+    let a = c
+        .call("aside.ask", json!({"node_id": a1, "prompt": "quick"}))
+        .await;
+    let done = c.aside_done(a["id"].as_i64().unwrap()).await;
+    assert_eq!(done["status"], "done", "{done}");
+    assert!(done["content"].get("error").is_none());
+    let (first, second) = (env.argv(1), env.argv(2));
+    assert!(first.contains("--resume"), "{first}");
+    assert!(!second.contains("--resume"), "{second}");
+    assert!(second.contains("--permission-prompts none"), "{second}");
+    assert!(
+        last_stdin(&env).contains("replayed by Clerse"),
+        "{}",
+        last_stdin(&env)
+    );
+    let list = c.call("aside.list", json!({"project_id": pid})).await;
+    assert_eq!(list.as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn an_aside_whose_message_uuid_is_gone_is_rerun_once_with_the_history_as_text() {
+    // Review-7 #1 (gone_uuid.ndjson is not a recording, see the turn test). Review-5 #5: the CLI's transcript cache is disposable; a btw falls back like a turn does.
+    let gone = format!(
+        "{}/../../fixtures/claude/gone_uuid.ndjson",
         env!("CARGO_MANIFEST_DIR")
     );
     let env = Env::with_aside(
