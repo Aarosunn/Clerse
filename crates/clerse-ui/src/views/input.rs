@@ -232,15 +232,10 @@ impl EntityInputHandler for TextInput {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // With no range the preedit replaces the current marked text, so it starts where that
-        // starts (not at the cursor, which sits after it).
-        let start = r
-            .as_ref()
-            .map(|r| self.range8(r).start)
-            .or(self.marked.as_ref().map(|m| m.start))
-            .unwrap_or(self.cursor);
         self.replace_text_in_range(r, text, w, cx);
-        self.marked = (!text.is_empty()).then(|| start..start + text.len());
+        // The preedit sits where the replaced range started: just before the cursor it left.
+        let start = self.cursor - text.len();
+        self.marked = (!text.is_empty()).then_some(start..self.cursor);
     }
     fn bounds_for_range(
         &mut self,
@@ -432,6 +427,21 @@ mod tests {
                     .as_deref(),
                 Some("a")
             );
+        });
+    }
+
+    #[gpui::test]
+    fn ime_over_a_select_all_replaces_everything(cx: &mut TestAppContext) {
+        let (input, cx) = cx.add_window_view(|w, cx| TextInput::new("", w, cx));
+        input.update_in(cx, |i, w, cx| {
+            i.set_text("Old name".into());
+            i.select_all();
+            i.replace_and_mark_text_in_range(None, "k", None, w, cx);
+            i.replace_and_mark_text_in_range(None, "ka", None, w, cx);
+            assert_eq!(i.content.as_ref(), "ka");
+            assert_eq!(i.marked, Some(0..2));
+            // Would panic if the marked range lay past the text.
+            assert_eq!(i.marked_text_range(w, cx), Some(0..2));
         });
     }
 }
