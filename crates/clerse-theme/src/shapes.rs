@@ -886,6 +886,66 @@ pub fn scroll_fade(edge: FadeEdge, height: Rems, color: Hsla) -> Div {
     }
 }
 
+// ---------------------------------------------------------------------------------------------
+// Rail drawer.
+// ---------------------------------------------------------------------------------------------
+
+/// The rail's Add drawer: `panel` is its rectangle, whose left edge sits on the rail's right edge.
+/// Right corners are convex (`radius`); at the left the clay flares `fillet` px above and below
+/// the panel along the rail edge with concave arcs, so the drawer reads as growing out of the
+/// rail. Closed, clockwise; the flares make it `2 * fillet` taller than `panel`.
+pub fn rail_drawer(panel: Bounds<Pixels>, radius: Pixels, fillet: Pixels) -> Outline {
+    let b = bf(panel);
+    let (x0, y0, x1, y1) = (
+        b.origin.x,
+        b.origin.y,
+        b.origin.x + b.size.width,
+        b.origin.y + b.size.height,
+    );
+    let (r, fl) = (f(radius), f(fillet));
+    Outline {
+        start: point(x0, y0 - fl),
+        segs: vec![
+            Seg::Arc {
+                to: point(x0 + fl, y0),
+                radius: fl,
+                sweep: false,
+            },
+            Seg::Line(point(x1 - r, y0)),
+            Seg::Arc {
+                to: point(x1, y0 + r),
+                radius: r,
+                sweep: true,
+            },
+            Seg::Line(point(x1, y1 - r)),
+            Seg::Arc {
+                to: point(x1 - r, y1),
+                radius: r,
+                sweep: true,
+            },
+            Seg::Line(point(x0 + fl, y1)),
+            Seg::Arc {
+                to: point(x0, y1 + fl),
+                radius: fl,
+                sweep: false,
+            },
+            Seg::Line(point(x0, y0 - fl)),
+        ],
+        closed: true,
+    }
+}
+
+/// Fill [`rail_drawer`].
+pub fn paint_rail_drawer(
+    window: &mut Window,
+    panel: Bounds<Pixels>,
+    radius: Pixels,
+    fillet: Pixels,
+    c: Hsla,
+) {
+    paint_outline(window, Some(rail_drawer(panel, radius, fillet)), None, c);
+}
+
 fn bf(b: Bounds<Pixels>) -> Bounds<f32> {
     Bounds::new(
         point(f(b.origin.x), f(b.origin.y)),
@@ -964,6 +1024,32 @@ mod tests {
                 .iter()
                 .any(|p| (p.y - 68.).abs() < 1e-3 && p.x > 577. && p.x < 1077.)
         );
+    }
+
+    #[test]
+    fn rail_drawer_flares_into_the_rail_edge_with_concave_joins() {
+        let o = rail_drawer(bx(72., 300., 168., 190.), px(16.), px(16.));
+        assert!(o.closed && near(o.start, o.end()));
+        let (lo, hi) = o.extent();
+        // Flares reach 16 px above and below the panel, all on the rail's side of x = 72..240.
+        assert!(
+            near(lo, point(72., 284.)) && near(hi, point(240., 506.)),
+            "{lo:?} {hi:?}"
+        );
+        // The top flare is concave: its midpoint lies on the circle centred (88, 284), r 16,
+        // i.e. pulled toward the panel's corner (72, 300), not away from it.
+        let mid = o
+            .flatten()
+            .into_iter()
+            .find(|p| (p.x - (88. - 16. * 0.5f32.sqrt())).abs() < 0.5 && p.y > 284. && p.y < 300.)
+            .expect("a point on the top flare");
+        let d = ((mid.x - 88.).powi(2) + (mid.y - 284.).powi(2)).sqrt();
+        assert!((d - 16.).abs() < 0.1, "{d}");
+        assert!(
+            mid.y > 284. + 16. * (1. - 0.5f32.sqrt()) - 0.6,
+            "concave: {mid:?}"
+        );
+        assert_eq!(arcs(&o), vec![16., 16., 16., 16.]);
     }
 
     #[test]

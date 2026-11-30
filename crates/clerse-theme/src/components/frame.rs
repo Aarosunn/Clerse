@@ -668,6 +668,9 @@ impl DrawerRow {
     }
 }
 
+/// Corner radius of the drawer's right side, and the size of its flares into the rail.
+const DRAWER_RADIUS: f32 = 16.;
+
 type DrawerPick = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 type DrawerDismiss = Rc<dyn Fn(&mut Window, &mut App)>;
 
@@ -766,8 +769,27 @@ fn drawer_element(d: AddDrawer, window: &Window) -> AnyElement {
         .py(u(8.))
         .pl(u(4.))
         .pr(u(8.))
-        .bg(color(FRAME))
-        .rounded_r(u(16.))
+        .relative()
+        // The clay, painted under the rows: the panel plus concave flares into the rail edge.
+        .child(
+            canvas(
+                |_, _, _| {},
+                |bounds, _, window, _| {
+                    let k = f32::from(window.rem_size()) / 16.;
+                    let (r, fl) = (px(DRAWER_RADIUS * k), px(DRAWER_RADIUS * k));
+                    let panel = Bounds::new(
+                        bounds.origin + point(px(0.), fl),
+                        size(bounds.size.width, bounds.size.height - fl * 2.),
+                    );
+                    shapes::paint_rail_drawer(window, panel, r, fl, color(FRAME));
+                },
+            )
+            .absolute()
+            .top(u(-DRAWER_RADIUS))
+            .bottom(u(-DRAWER_RADIUS))
+            .left_0()
+            .right_0(),
+        )
         .children(rows);
     // The button's left edge is 16 px from the rail's right edge; the panel starts 8 px above it.
     let marker = div()

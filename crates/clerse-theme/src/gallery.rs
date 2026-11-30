@@ -441,14 +441,14 @@ fn canvas_page() -> impl IntoElement {
         ),
         vec![
             top_popout(505., 500., 50.),
-            bottom_popout(505., 500., 54.),
+            bottom_popout(562.5, 385., 54.),
             corner_popout(250., 148.),
         ],
     )
     .on_canvas(world)
     .overlay(rail(false, Some(1)))
     .overlay(popout((577., 18., 500., 50.)).child(crumb("clerse", "Permission timeouts", "main")))
-    .overlay(popout((577., 928., 500., 54.)).child(bottom_bar(72)))
+    .overlay(popout((634.5, 928., 385., 54.)).child(bottom_bar(72)))
     .overlay(
         popout((1350., 844., 212., 22.))
             .justify_between()
