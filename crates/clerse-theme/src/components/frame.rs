@@ -327,8 +327,6 @@ impl RenderOnce for Crumb {
 /// What a bottom-bar control does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BarAction {
-    /// New chat: a fresh root conversation in this project.
-    Add,
     Section,
     Tidy,
     ZoomOut,
@@ -466,12 +464,7 @@ impl RenderOnce for BottomBar {
         div()
             .flex()
             .items_center()
-            .child(tool(BarAction::Add, Icon::Plus, "New chat"))
-            .child(
-                div()
-                    .ml(u(31.))
-                    .child(tool(BarAction::Section, Icon::PanelTop, "Section")),
-            )
+            .child(tool(BarAction::Section, Icon::PanelTop, "Section"))
             .child(
                 div()
                     .ml(u(31.))

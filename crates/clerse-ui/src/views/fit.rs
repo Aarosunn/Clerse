@@ -54,10 +54,12 @@ pub fn recentre(pan: (f32, f32), old: Rect, new: Rect) -> (f32, f32) {
 
 /// Measured from canvas-1 (see `clerse_theme::shapes` header).
 pub const POPOUT_LEN: f32 = 500.;
+/// The bottom bar (Section, Tidy, zoom): about as wide as its content, so the notch hugs it.
+pub const BAR_LEN: f32 = 385.;
 /// The bottom bar in the focus stage: one Focus control instead of Section and Tidy (canvas-5).
 pub const FOCUS_BAR_LEN: f32 = 420.;
 /// The bottom bar with Section and Tidy as bare icons.
-pub const ICON_BAR_LEN: f32 = 330.;
+pub const ICON_BAR_LEN: f32 = 285.;
 pub const CRUMB_DEPTH: f32 = 50.;
 pub const BAR_DEPTH: f32 = 54.;
 pub const MAP_W: f32 = 250.;
@@ -84,8 +86,8 @@ pub fn popouts(c: Rect, focus: bool, minimap: bool) -> Popouts {
     let crumb_len = POPOUT_LEN.min(room);
     let (bar_len, bar_icons) = if focus {
         (FOCUS_BAR_LEN.min(room), false)
-    } else if POPOUT_LEN <= room {
-        (POPOUT_LEN, false)
+    } else if BAR_LEN <= room {
+        (BAR_LEN, false)
     } else {
         (ICON_BAR_LEN.min(room), true)
     };
@@ -364,7 +366,7 @@ mod tests {
             d,
             Popouts {
                 crumb_len: 500.,
-                bar_len: 500.,
+                bar_len: BAR_LEN,
                 bar_icons: false,
                 minimap: true
             }
@@ -374,12 +376,12 @@ mod tests {
         // 1000 x 640: the map would touch the bottom bar, so it goes; the rest keep their size.
         let small = popouts(canvas_rect(1000., 640.), false, true);
         assert!(!small.minimap);
-        assert_eq!((small.crumb_len, small.bar_len), (500., 500.));
+        assert_eq!((small.crumb_len, small.bar_len), (500., BAR_LEN));
         assert!(popouts(canvas_rect(1280., 800.), false, true).minimap);
         // Narrower than any real window: the bar goes to icons, the crumb to the canvas.
-        let tiny = popouts(canvas_rect(560., 400.), false, true);
+        let tiny = popouts(canvas_rect(500., 400.), false, true);
         assert!(tiny.bar_icons && tiny.bar_len <= ICON_BAR_LEN);
-        assert_eq!(tiny.crumb_len, canvas_rect(560., 400.).w - 2. * POPOUT_GAP);
+        assert_eq!(tiny.crumb_len, canvas_rect(500., 400.).w - 2. * POPOUT_GAP);
         // Nothing overlaps at the smallest window.
         let m = canvas_rect(MIN_W, MIN_H);
         let p = popouts(m, false, true);
