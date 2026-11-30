@@ -94,7 +94,7 @@ after the user turn), so the marker moves each turn; none on tools. Plain resume
 Haiku, one-request parent: the first fork rewrites ≈4.6k tokens (the environment block is written as a text block,
 replayed as a string); a two-request parent or sonnet avoids it.
 **Exp 4, plain resume + fork.** Each forked turn reads the whole prefix (sonnet 18,836 read / 16 written per fork).
-**E-A extras.** A repo `CLAUDE.md` never loads under `--setting-sources project` (tried root, `.claude/`,
+**E-A extras (CORRECTED below).** A repo `CLAUDE.md` seemed never to load under `--setting-sources project` (tried root, `.claude/`,
 `CLAUDE.local.md`, `--add-dir`); only `--append-system-prompt-file` puts text in the prompt. The system prompt is
 snapshotted at the first request: later forks keep it even with a different append file.
 
@@ -114,3 +114,18 @@ resumed requests (haiku: a trailing system message). No auth values in bodies; b
 system blocks are identical; all the extra is first-message context: skills list ≈30k chars, session-start hook output
 ≈13k, MCP text ≈11k, deferred-tool names ≈6k. So trimming skills/MCP/hooks for Clerse turns roughly halves the
 fixed prefix; that beats transcript cleaning. Not tested: whether a repo CLAUDE.md loads with the `user` source on.
+
+## Untested-items pass (2026-11-30, ≈ $0.25)
+- **Correction:** a repo `CLAUDE.md` (or `.claude/CLAUDE.md`) DOES load under `--setting-sources project`, `user,project`,
+  `project,local` and the default; `CLAUDE.local.md` only with `local` or the default; `--strict-mcp-config` has no
+  effect. The earlier "never loads" came from running inside the Claude Code session scratchpad, where project
+  CLAUDE.md does not load whatever the source (cause not found). Exp 1, E-B and exp 4 ran there, so their prefixes
+  had no CLAUDE.md; the conclusions (relative costs) still hold.
+- **PreCompact:** exit 2 or `{"decision":"block"}` blocks. Manual `/compact` blocked: `compact_result:"failed"` +
+  `compact_error` with the hook's reason, turn `result` success. Auto blocked: silent (no boundary, context grows, hook
+  fires each turn). `{"continue":false}` and exit 1 do NOT block. stdout instructions reach the summary on both triggers.
+- **Plan mode:** ExitPlanMode is asked through `can_use_tool`; after approval the mode becomes `default` and every later
+  Write asks again. Only the CLI's own plan-file write and ToolSearch run unasked.
+- **Cache after 6 min idle:** no miss (1h TTL confirmed).
+- **Release rebuild of `pulldown-cmark` in exp 6:** not a reflink effect; the main `target/release` predated that
+  dependency.
