@@ -744,6 +744,8 @@ impl RenderOnce for Rail {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let on = self.on_action;
         let logo = div()
+            .id("rail-Home")
+            .debug_selector(|| "rail-Home".into())
             .size(u(40.))
             .flex()
             .items_center()
@@ -752,6 +754,15 @@ impl RenderOnce for Rail {
             .bg(color(RAIL_BUTTON))
             // Grey in the rail (brand board).
             .child(mark(u(24.)).mono(color(TEXT_SECONDARY)));
+        let logo = match &on {
+            Some(h) => {
+                let h = h.clone();
+                logo.cursor_pointer()
+                    .on_click(move |_: &ClickEvent, w, cx| h(RailAction::Home, w, cx))
+                    .into_any_element()
+            }
+            None => logo.into_any_element(),
+        };
         let label = svg()
             .path(WORDMARK_PATH)
             .w(u(14.))

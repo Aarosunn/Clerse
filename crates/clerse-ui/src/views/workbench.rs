@@ -650,7 +650,9 @@ impl Workbench {
             R::New => &["ctrl-n"],
             R::Search => &["tab", "ctrl-k"],
             R::Inbox | R::Settings => &["tab"],
-            R::Home | R::Daemon => return,
+            // The logo is the crumb's workspace name: one path to the menu home.
+            R::Home => return self.crumb_home(window, cx),
+            R::Daemon => return,
         };
         // A click must not switch views (and move the composer) under the user's cursor.
         if self.input.read(cx).focus.is_focused(window) {
@@ -2367,6 +2369,14 @@ mod tests {
             v.sort();
             v
         })
+    }
+
+    #[gpui::test]
+    fn the_rail_logo_opens_the_menu_like_tab(cx: &mut TestAppContext) {
+        let (wb, cx) = open_live(cx);
+        let b = cx.debug_bounds("rail-Home").expect("the rail logo");
+        cx.simulate_click(b.center(), gpui::Modifiers::none());
+        assert_eq!(view_of(&wb, cx), View::Menu);
     }
 
     #[gpui::test]
