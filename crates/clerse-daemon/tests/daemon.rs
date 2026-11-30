@@ -193,6 +193,20 @@ impl Client {
         aid
     }
 
+    /// `turn.send` with extra params (`model`, `effort`), then wait for its Result.
+    async fn turn_with(&mut self, node_id: i64, prompt: &str, extra: Value) -> (i64, i64) {
+        let mut params = json!({"node_id": node_id, "prompt": prompt});
+        params
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        let started = self.call("turn.send", params).await;
+        let aid = started["assistant_node"]["id"].as_i64().unwrap();
+        self.wait_event(|e| matches!(e, Event::Result { node_id, .. } if *node_id == aid))
+            .await;
+        (started["user_node"]["id"].as_i64().unwrap(), aid)
+    }
+
     async fn nodes(&mut self, pid: i64) -> Vec<Node> {
         serde_json::from_value(self.call("node.list", json!({"project_id": pid})).await).unwrap()
     }
@@ -217,6 +231,18 @@ impl Client {
             } => (allowed, reason),
             _ => unreachable!(),
         }
+    }
+}
+
+impl Env {
+    /// The argv line of the n-th `claude` process this env started (0-based).
+    fn argv(&self, n: usize) -> String {
+        self.log()
+            .lines()
+            .filter(|l| l.starts_with("argv "))
+            .nth(n)
+            .unwrap_or_else(|| panic!("no argv line {n}:\n{}", self.log()))
+            .to_owned()
     }
 }
 
@@ -1168,6 +1194,114 @@ async fn error_result_with_api_status_is_typed() {
     assert_eq!(a.content.end, Some(EndReason::Overloaded));
     assert_eq!(a.content.api_status, Some(529));
     assert_eq!(a.content.error.as_deref(), Some("Overloaded"));
+}
+
+#[tokio::test]
+async fn model_and_effort_ride_the_turn_and_are_kept_on_the_user_node() {
+    let mut env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "first").await;
+    let (u2, a2) = c
+        .turn_with(a1, "second", json!({"model": "opus", "effort": "high"}))
+        .await;
+    // One argv line holds the fork and both choices.
+    let line = env.argv(1);
+    for want in [
+        "--resume",
+        "--fork-session",
+        "--model opus",
+        "--effort high",
+    ] {
+        assert!(line.contains(want), "{want} missing in {line}");
+    }
+    assert!(!env.argv(0).contains("--effort"), "no choice, no flag");
+    let check = |nodes: &[Node]| {
+        let u = nodes.iter().find(|n| n.id == u2).unwrap();
+        assert_eq!(u.content.model.as_deref(), Some("opus"));
+        assert_eq!(u.content.effort, Some(clerse_protocol::Effort::High));
+        let a = nodes.iter().find(|n| n.id == a2).unwrap();
+        assert_ne!(
+            a.content.model.as_deref(),
+            Some("opus"),
+            "assistant keeps what the CLI reported"
+        );
+        assert_eq!(a.content.effort, None);
+    };
+    check(&c.nodes(pid).await);
+    drop(c);
+    env.restart().await;
+    let mut c = env.client().await;
+    check(&c.nodes(pid).await);
+
+    // A retry asks again with the original's choices.
+    c.call("events.subscribe", json!({"project_id": pid})).await;
+    let started = c.call("turn.resend", json!({"node_id": u2})).await;
+    assert_eq!(started["user_node"]["content"]["model"], "opus");
+    assert_eq!(started["user_node"]["content"]["effort"], "high");
+    c.wait_event(|e| matches!(e, Event::Result { .. })).await;
+    let line = env.argv(2);
+    assert!(
+        line.contains("--model opus") && line.contains("--effort high"),
+        "{line}"
+    );
+}
+
+#[tokio::test]
+async fn the_turns_model_beats_the_global_setting_which_beats_the_cli_default() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "none").await; // no setting, no field
+    c.call(
+        "settings.set",
+        json!({"scope":"global","key":"model","value":"sonnet"}),
+    )
+    .await;
+    let (_, a2) = c.turn_with(a1, "setting", json!({})).await;
+    let _ = c.turn_with(a2, "field", json!({"model": "opus"})).await;
+    assert!(!env.argv(0).contains("--model"), "{}", env.argv(0));
+    assert!(env.argv(1).contains("--model sonnet"), "{}", env.argv(1));
+    let third = env.argv(2);
+    assert!(
+        third.contains("--model opus") && !third.contains("sonnet"),
+        "{third}"
+    );
+}
+
+#[tokio::test]
+async fn a_bad_model_is_refused_before_any_node_is_made() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    for bad in ["-p", "a b", ""] {
+        let r = c
+            .try_call(
+                "turn.send",
+                json!({"node_id": root, "prompt": "x", "model": bad}),
+            )
+            .await;
+        assert_eq!(r.unwrap_err().0, "bad_request", "{bad:?}");
+    }
+    // `global/model` reaches argv too: same check on the way in.
+    let r = c
+        .try_call(
+            "settings.set",
+            json!({"scope":"global","key":"model","value":"--help"}),
+        )
+        .await;
+    assert_eq!(r.unwrap_err().0, "bad_request");
+    assert_eq!(
+        c.call("settings.get", json!({"scope":"global","key":"model"}))
+            .await,
+        Value::Null
+    );
+    let nodes = c.nodes(pid).await;
+    assert_eq!(nodes.len(), 1, "only the draft: {nodes:?}");
+    assert_eq!(nodes[0].status, NodeStatus::Draft);
+    // Not busy afterwards, and the draft still works.
+    c.turn(root, "ok").await;
+    assert!(env.log().matches("argv ").count() == 1);
 }
 
 #[tokio::test]

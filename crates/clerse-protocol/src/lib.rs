@@ -101,6 +101,47 @@ pub struct NodeContent {
     /// Set by `turn.resend`; absent on ordinary messages and deliberate forks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resend_of: Option<NodeId>,
+    /// User node only: the effort level the turn asked for (`TurnOptions.effort`); absent when the
+    /// client sent none. `model` on a user node likewise holds the model asked for, on an
+    /// assistant node the model the CLI reported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<Effort>,
+}
+
+/// The CLI's `--effort` levels, in its own words.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Effort {
+    Low,
+    Medium,
+    High,
+    Xhigh,
+    Max,
+}
+
+impl Effort {
+    /// The value `claude --effort` takes.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Effort::Low => "low",
+            Effort::Medium => "medium",
+            Effort::High => "high",
+            Effort::Xhigh => "xhigh",
+            Effort::Max => "max",
+        }
+    }
+}
+
+/// What the user chose for one turn. Every field is optional: a client that sends none gets the
+/// old behaviour. Sits flat beside `node_id` and `prompt` in `turn.send`'s params.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+pub struct TurnOptions {
+    /// Model alias or full name for this turn. Overrides the `global/model` setting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// Passed as `--effort`; absent = the CLI and the user's own settings decide.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<Effort>,
 }
 
 /// Why a turn ended. `content.error` keeps human-readable text for display only.
@@ -250,7 +291,13 @@ pub enum Call {
     /// → [`TurnStarted`]. Fills `node_id` if it is a draft, else adds a user child to it.
     /// Progress arrives as events on `events.subscribe`. One turn at a time (v0).
     #[serde(rename = "turn.send")]
-    TurnSend { node_id: NodeId, prompt: String },
+    /// `model` / `effort` (all optional, see [`TurnOptions`]) ride beside `prompt`.
+    TurnSend {
+        node_id: NodeId,
+        prompt: String,
+        #[serde(flatten)]
+        options: TurnOptions,
+    },
     /// → [`TurnStarted`]. Asks the sent user message `node_id` again as a NEW SIBLING turn: a new
     /// user node under the same parent (a new root if `node_id` is a root) with
     /// `content.resend_of = node_id` and the text `prompt` (default: the original text, i.e. a
@@ -507,6 +554,7 @@ mod tests {
             call: Call::TurnSend {
                 node_id: 3,
                 prompt: "hi".into(),
+                options: TurnOptions::default(),
             },
         };
         let line = encode(&r);
@@ -710,5 +758,47 @@ mod tests {
         assert!(!line.contains("prompt"), "{line}");
         let c: NodeContent = serde_json::from_str(r#"{"text":"x","resend_of":7}"#).unwrap();
         assert_eq!(c.resend_of, Some(7));
+    }
+
+    #[test]
+    fn turn_send_options_are_flat_optional_and_closed() {
+        // Without options (the old socat line) it still parses, with defaults.
+        let r = parse(json!({"id": 1, "method": "turn.send",
+            "params": {"node_id": 1, "prompt": "hi"}}));
+        assert_eq!(
+            r.call,
+            Call::TurnSend {
+                node_id: 1,
+                prompt: "hi".into(),
+                options: TurnOptions::default()
+            }
+        );
+        // With options they sit beside node_id/prompt and round-trip.
+        let call = Call::TurnSend {
+            node_id: 1,
+            prompt: "hi".into(),
+            options: TurnOptions {
+                model: Some("opus".into()),
+                effort: Some(Effort::Xhigh),
+            },
+        };
+        let req = Request { id: 4, call };
+        let line = encode(&req);
+        let v: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(
+            v["params"],
+            json!({"node_id": 1, "prompt": "hi", "model": "opus", "effort": "xhigh"})
+        );
+        assert_eq!(serde_json::from_str::<Request>(&line).unwrap(), req);
+        // The effort list is closed: an unknown level is a parse error, not a CLI argument.
+        let bad: Result<Request, _> =
+            serde_json::from_value(json!({"id": 1, "method": "turn.send",
+            "params": {"node_id": 1, "prompt": "x", "effort": "ultra"}}));
+        assert!(bad.is_err());
+        // Effort on a node row.
+        let c: NodeContent = serde_json::from_str(r#"{"effort":"max"}"#).unwrap();
+        assert_eq!(c.effort, Some(Effort::Max));
+        let empty = serde_json::to_string(&NodeContent::default()).unwrap();
+        assert!(!empty.contains("effort"));
     }
 }

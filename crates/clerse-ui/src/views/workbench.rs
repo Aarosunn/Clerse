@@ -3143,7 +3143,8 @@ mod tests {
             sent(&wb, cx),
             vec![Call::TurnSend {
                 node_id: 2,
-                prompt: "hi".into()
+                prompt: "hi".into(),
+                options: Default::default()
             }]
         );
     }
@@ -3237,7 +3238,8 @@ mod tests {
             sent(&wb, cx),
             vec![Call::TurnSend {
                 node_id: 2,
-                prompt: "one\n\ntwo".into()
+                prompt: "one\n\ntwo".into(),
+                options: Default::default()
             }]
         );
         assert!(held(&wb, cx).is_empty());
@@ -3986,7 +3988,8 @@ mod tests {
             sent(&wb, cx),
             vec![Call::TurnSend {
                 node_id: 2,
-                prompt: "hello".into()
+                prompt: "hello".into(),
+                options: Default::default()
             }]
         );
         assert_eq!(input.read_with(cx, |i, _| i.content.to_string()), "");
@@ -3994,6 +3997,7 @@ mod tests {
         let call = Call::TurnSend {
             node_id: 2,
             prompt: "hello".into(),
+            options: Default::default(),
         };
         wb.update_in(cx, |t, w, cx| {
             t.with_live(w, cx, |l| {
@@ -4052,7 +4056,8 @@ mod tests {
             sent(&wb, cx),
             vec![Call::TurnSend {
                 node_id: 2,
-                prompt: "one".into()
+                prompt: "one".into(),
+                options: Default::default()
             }]
         );
         cx.simulate_keystrokes("enter enter");
@@ -4784,7 +4789,8 @@ mod tests {
             sent(&wb, cx),
             vec![Call::TurnSend {
                 node_id: 2,
-                prompt: "hello".into()
+                prompt: "hello".into(),
+                options: Default::default()
             }]
         );
         incoming(&wb, cx, request("r1", 1));

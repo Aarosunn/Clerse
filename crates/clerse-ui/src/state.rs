@@ -688,6 +688,7 @@ impl Model {
                     calls.push(Call::TurnSend {
                         node_id: id,
                         prompt,
+                        options: Default::default(),
                     });
                 } else {
                     self.enter_mode(Mode::Insert);
@@ -1160,6 +1161,7 @@ impl Model {
         vec![Call::TurnSend {
             node_id: node,
             prompt: text.into(),
+            options: Default::default(),
         }]
     }
 
@@ -1328,7 +1330,11 @@ impl Model {
         let prompt = self.prompt.take();
         self.enter_mode(Mode::Normal);
         match target.flatten() {
-            Some(node_id) => vec![Call::TurnSend { node_id, prompt }],
+            Some(node_id) => vec![Call::TurnSend {
+                node_id,
+                prompt,
+                options: Default::default(),
+            }],
             None => {
                 // Empty project: make a root first, send when it exists.
                 let Some(project_id) = self.project else {
@@ -1741,7 +1747,8 @@ mod tests {
             calls,
             vec![Call::TurnSend {
                 node_id: 2,
-                prompt: "hi".into()
+                prompt: "hi".into(),
+                options: Default::default()
             }]
         );
         assert_eq!(m.mode, Mode::Normal);
@@ -1757,7 +1764,8 @@ mod tests {
             calls,
             vec![Call::TurnSend {
                 node_id: 2,
-                prompt: "x".into()
+                prompt: "x".into(),
+                options: Default::default()
             }]
         );
         press(&mut m, &["G", "enter"]); // 4: user node without a reply
@@ -1825,7 +1833,8 @@ mod tests {
             next,
             vec![Call::TurnSend {
                 node_id: 1,
-                prompt: "hi".into()
+                prompt: "hi".into(),
+                options: Default::default()
             }]
         );
     }
@@ -2251,6 +2260,7 @@ mod tests {
         let call = Call::TurnSend {
             node_id: 2,
             prompt: "old".into(),
+            options: Default::default(),
         };
         m.on_send_failed(&call);
         assert_eq!(m.prompt.text, "old");

@@ -242,7 +242,11 @@ fn dispatch(
             app.emit(project_id, Event::NodeCreated { node: node.clone() });
             to_value(node)
         }
-        Call::TurnSend { node_id, prompt } => to_value(claude::start_turn(app, node_id, prompt)?),
+        Call::TurnSend {
+            node_id,
+            prompt,
+            options,
+        } => to_value(claude::start_turn(app, node_id, prompt, options)?),
         Call::TurnResend { node_id, prompt } => {
             to_value(claude::resend_turn(app, node_id, prompt)?)
         }
@@ -270,6 +274,10 @@ fn dispatch(
             .map_err(internal)?
             .unwrap_or(json!(null))),
         Call::SettingsSet { scope, key, value } => {
+            // `global/model` goes straight to `--model`: same check as a turn's own model.
+            if scope == "global" && key == "model" {
+                claude::check_model(value.as_str().unwrap_or(""))?;
+            }
             store.set_setting(&scope, &key, &value).map_err(internal)?;
             Ok(Value::Null)
         }

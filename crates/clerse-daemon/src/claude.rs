@@ -6,8 +6,8 @@ use crate::App;
 use crate::permissions::{self, Ask, PermUpdate};
 use crate::store::{cancel_pending, now_ms};
 use clerse_protocol::{
-    EndReason, Event, Node, NodeContent, NodeId, NodeStatus, PermissionOutcome, ProjectId, Role,
-    RpcError, ToolCall, ToolPermission, TurnStarted,
+    Effort, EndReason, Event, Node, NodeContent, NodeId, NodeStatus, PermissionOutcome, ProjectId,
+    Role, RpcError, ToolCall, ToolPermission, TurnOptions, TurnStarted,
 };
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -35,7 +35,13 @@ const SCRUBBED_ENV_PREFIXES: &[&str] = &["CLAUDE_CODE_USE_", "CLERSE_"];
 
 // ---------- command ----------
 
-pub fn command(bin: &Path, cwd: &Path, model: Option<&str>, resume: Option<&str>) -> Command {
+pub fn command(
+    bin: &Path,
+    cwd: &Path,
+    model: Option<&str>,
+    effort: Option<Effort>,
+    resume: Option<&str>,
+) -> Command {
     let mut cmd = Command::new(bin);
     cmd.args([
         "-p",
@@ -55,6 +61,9 @@ pub fn command(bin: &Path, cwd: &Path, model: Option<&str>, resume: Option<&str>
     ]);
     if let Some(m) = model {
         cmd.args(["--model", m]);
+    }
+    if let Some(e) = effort {
+        cmd.args(["--effort", e.as_str()]);
     }
     if let Some(sid) = resume {
         // Always fork: two branches resuming one session would share a transcript (ADR 0001 #2).
@@ -148,7 +157,7 @@ pub enum CliEvent {
         session_id: Option<String>,
         cost_usd: Option<f64>,
         usage: Value,
-        /// The CLI's `api_error_status` when it is a number (unverified shape: no fixture has one).
+        /// The CLI's `api_error_status` when it is a number (recorded: `api_error.ndjson`, 404).
         api_status: Option<u16>,
     },
 }
@@ -298,8 +307,8 @@ fn per_turn_cost(total: Option<f64>, base: f64) -> Option<f64> {
     total.map(|t| (t - base).max(0.0))
 }
 
-/// Why a `result` line ended the turn. Unverified against the real CLI: no fixture has an error
-/// result, so an overload that arrives some other way is `CliError` and its text is still shown.
+/// Why a `result` line ended the turn. Shape verified for a 404 (`api_error.ndjson`); an overload
+/// that arrives some other way is `CliError` and its text is still shown.
 fn classify(is_error: bool, api_status: Option<u16>) -> EndReason {
     match (is_error, api_status) {
         (false, _) => EndReason::Completed,
@@ -349,14 +358,32 @@ fn check_prompt(prompt: &str) -> Result<(), RpcError> {
     Ok(())
 }
 
+/// A model name is its own argv element (no shell), but it still comes from the socket: keep it to
+/// one plain token, and never something `claude` could read as a flag.
+pub fn check_model(m: &str) -> Result<(), RpcError> {
+    if m.is_empty() || m.chars().count() > 100 {
+        return Err(bad_request("model must be 1-100 characters"));
+    }
+    if m.starts_with('-') || m.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err(bad_request(
+            "model must not start with '-' or contain whitespace or control characters",
+        ));
+    }
+    Ok(())
+}
+
 /// `turn.send`: validate, create the user + assistant nodes, start the turn in the background.
 pub fn start_turn(
     app: &Arc<App>,
     node_id: NodeId,
     prompt: String,
+    options: TurnOptions,
 ) -> Result<TurnStarted, RpcError> {
     check_prompt(&prompt)?;
-    begin_turn(app, node_id, Some(prompt), false)
+    if let Some(m) = &options.model {
+        check_model(m)?;
+    }
+    begin_turn(app, node_id, Some(prompt), false, options)
 }
 
 /// `turn.resend`: ask the sent user node `node_id` again as a new sibling turn (ADR 0005).
@@ -368,7 +395,8 @@ pub fn resend_turn(
     if let Some(p) = &prompt {
         check_prompt(p)?;
     }
-    begin_turn(app, node_id, prompt, true)
+    // A retry or edit asks again with what the original asked with (set in `begin_turn`).
+    begin_turn(app, node_id, prompt, true, TurnOptions::default())
 }
 
 /// Shared by send and resend. `resend`: `node_id` is a sent user node and `prompt` defaults to its
@@ -378,6 +406,7 @@ fn begin_turn(
     node_id: NodeId,
     prompt: Option<String>,
     resend: bool,
+    mut options: TurnOptions,
 ) -> Result<TurnStarted, RpcError> {
     if app
         .busy
@@ -413,6 +442,10 @@ fn begin_turn(
         }
         let prompt = prompt.unwrap_or_else(|| target.content.text.clone());
         check_prompt(&prompt)?;
+        options = TurnOptions {
+            model: target.content.model.clone(),
+            effort: target.content.effort,
+        };
         (prompt, target.parent_id, Some(target.id), false)
     } else {
         if target.role == Role::User && target.status != NodeStatus::Draft {
@@ -426,6 +459,12 @@ fn begin_turn(
     let mut chain = app.store.ancestors(target.id).map_err(internal)?;
     if !resend && !is_draft {
         chain.push(target.clone());
+    }
+    // Precedence: this turn's choice, then the `global/model` setting, then the CLI's own default.
+    // The setting is checked here too (before any node exists): it was stored before `settings.set` validated it.
+    let model = options.model.clone().or_else(|| setting_str(app, "model"));
+    if let Some(m) = &model {
+        check_model(m)?;
     }
     let (resume, prompt_to_send) = plan_resume(&chain, &prompt);
     // The parent's cumulative total (rows from before the fix kept it in `cost_usd`).
@@ -441,6 +480,8 @@ fn begin_turn(
     let user = if is_draft {
         let mut n = target;
         n.content.text = prompt.clone();
+        n.content.model = options.model.clone();
+        n.content.effort = options.effort;
         n.status = NodeStatus::Done;
         app.store.save_node(&n).map_err(internal)?;
         app.emit(project.id, Event::NodeUpdated { node: n.clone() });
@@ -449,6 +490,8 @@ fn begin_turn(
         let content = NodeContent {
             text: prompt.clone(),
             resend_of,
+            model: options.model.clone(),
+            effort: options.effort,
             ..Default::default()
         };
         let n = app
@@ -475,7 +518,6 @@ fn begin_turn(
         },
     );
 
-    let model = setting_str(app, "model");
     let bin = setting_str(app, "claude_bin")
         .map(PathBuf::from)
         .unwrap_or_else(|| app.claude_bin.clone());
@@ -483,6 +525,7 @@ fn begin_turn(
         &bin,
         Path::new(&project.path),
         model.as_deref(),
+        options.effort,
         resume.as_deref(),
     );
 
@@ -1151,6 +1194,7 @@ mod tests {
             Path::new("claude"),
             Path::new("/"),
             Some("haiku"),
+            None,
             Some("S"),
         );
         let cmd = cmd.as_std();
@@ -1172,6 +1216,10 @@ mod tests {
             "the user's default permission mode must not bypass the bridge"
         );
         assert!(args.windows(2).any(|w| w == ["--model", "haiku"]));
+        assert!(
+            !args.iter().any(|a| a == "--effort"),
+            "no effort unless asked"
+        );
         let removed: Vec<_> = cmd
             .get_envs()
             .filter(|(_, v)| v.is_none())
@@ -1200,6 +1248,40 @@ mod tests {
             assert!(removed.contains(&k.to_string()), "{k} not scrubbed");
         }
         assert!(!removed.contains(&"PATH".to_string()));
+    }
+
+    #[test]
+    fn effort_and_model_are_separate_argv_elements() {
+        let args = |model: Option<&str>, effort| -> Vec<String> {
+            command(Path::new("claude"), Path::new("/"), model, effort, None)
+                .as_std()
+                .get_args()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect()
+        };
+        let a = args(Some("opus"), Some(Effort::Xhigh));
+        assert!(a.windows(2).any(|w| w == ["--model", "opus"]));
+        assert!(a.windows(2).any(|w| w == ["--effort", "xhigh"]));
+        let a = args(None, None);
+        assert!(!a.iter().any(|x| x == "--model" || x == "--effort"));
+    }
+
+    #[test]
+    fn model_names_are_one_plain_token() {
+        for ok in ["opus", "claude-haiku-5-5", "a".repeat(100).as_str()] {
+            assert!(check_model(ok).is_ok(), "{ok}");
+        }
+        for bad in [
+            "",
+            "-p",
+            "--help",
+            "a b",
+            "a\nb",
+            "a\tb",
+            "a".repeat(101).as_str(),
+        ] {
+            assert_eq!(check_model(bad).unwrap_err().code, "bad_request", "{bad:?}");
+        }
     }
 
     #[test]

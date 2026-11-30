@@ -299,6 +299,7 @@ pub fn synth(n_deltas: usize, threads: usize, gap_ms: u64) -> Tape {
         Call::TurnSend {
             node_id: parent_id,
             prompt: prompt.into(),
+            options: Default::default(),
         },
         serde_json::to_value(&started).unwrap(),
     );
