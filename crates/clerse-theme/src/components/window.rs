@@ -249,15 +249,34 @@ pub enum Pill {
     Stopped,
 }
 
-/// The pill itself: a mark, then `word` in mono. `big`: the selected tab's size.
-fn status_pill(pill: Pill, word: &str, big: bool) -> Div {
+/// Where a pill sits, which sets its size.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PillSize {
+    /// The selected tab.
+    Tab,
+    TabSmall,
+    /// A menu table row: 20 px, radius 5, 11.5 px mono.
+    Row,
+    /// Row on the cursor row's accent fill: a dark tint stands in for the brick fill.
+    RowCursor,
+}
+
+/// The pill itself: a mark, then `word` in mono.
+pub(super) fn status_pill(pill: Pill, word: &str, size: PillSize) -> Div {
+    let big = size == PillSize::Tab;
+    let row = matches!(size, PillSize::Row | PillSize::RowCursor);
     let (fill, fg, mark) = match pill {
         Pill::Live => (color_a(PILL_DARK_A), PILL_LIVE_TEXT, PILL_LIVE_TEXT),
+        Pill::Waiting if size == PillSize::RowCursor => {
+            (color_a(PILL_DARK_A), PILL_LIVE_TEXT, PILL_LIVE_TEXT)
+        }
         Pill::Waiting => (color(WAITING), PILL_WAITING_TEXT, PILL_WAITING_TEXT),
         Pill::Failed => (color_a(PILL_FAILED_A), PILL_FAILED_TEXT, PILL_FAILED_DOT),
         Pill::Stopped => (color_a(PILL_DARK_A), PILL_STOPPED_TEXT, PILL_STOPPED_TEXT),
     };
-    let (h, size, d) = if big {
+    let (h, size, d) = if row {
+        (ROW_PILL, TYPE_ROW_PILL, TAB_PILL_DOT)
+    } else if big {
         (TAB_PILL, TYPE_TAB_PILL, TAB_PILL_DOT)
     } else {
         (TAB_PILL_SMALL, TYPE_TAB_PILL_SMALL, TAB_PILL_DOT_SMALL)
@@ -300,7 +319,11 @@ fn status_pill(pill: Pill, word: &str, big: bool) -> Div {
         .h(u(h))
         .pl(u(if big { 9. } else { 7. }))
         .pr(u(if big { 10. } else { 8. }))
-        .rounded(u(TAB_PILL_RADIUS))
+        .rounded(u(if row {
+            ROW_PILL_RADIUS
+        } else {
+            TAB_PILL_RADIUS
+        }))
         .bg(fill)
         .flex()
         .items_center()
@@ -387,7 +410,18 @@ fn tab_label_at(
             .into_any_element(),
     );
     if let (Some(p), Some(m)) = (pill, meta) {
-        v.push(status_pill(p, m, selected).into_any_element());
+        v.push(
+            status_pill(
+                p,
+                m,
+                if selected {
+                    PillSize::Tab
+                } else {
+                    PillSize::TabSmall
+                },
+            )
+            .into_any_element(),
+        );
     } else if let Some(m) = meta {
         v.push(
             text(

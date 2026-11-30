@@ -70,6 +70,22 @@ pub fn ws_table_row(
                 .flex()
                 .items_center()
                 .child(ellipsis(t)),
+            // Running and waiting rows get the compact pill; any other state keeps dot + word.
+            Cell::Status(d @ (DotState::Running | DotState::Waiting), t) => {
+                div().flex().child(status_pill(
+                    if d == DotState::Waiting {
+                        Pill::Waiting
+                    } else {
+                        Pill::Live
+                    },
+                    &t,
+                    if cursor {
+                        PillSize::RowCursor
+                    } else {
+                        PillSize::Row
+                    },
+                ))
+            }
             Cell::Status(d, t) => text(
                 TYPE_META,
                 if cursor {

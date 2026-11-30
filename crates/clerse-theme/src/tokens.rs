@@ -293,6 +293,10 @@ pub const TAB_PILL_DOT: f32 = 6.0;
 pub const TAB_PILL_SMALL: f32 = 19.0;
 pub const TYPE_TAB_PILL_SMALL: f32 = 11.0;
 pub const TAB_PILL_DOT_SMALL: f32 = 5.0;
+/// Status pill in a menu table row (preview `.cm-pill` 5KNw: 20 px, radius 5, 11.5 px mono).
+pub const ROW_PILL: f32 = 20.0;
+pub const ROW_PILL_RADIUS: f32 = 5.0;
+pub const TYPE_ROW_PILL: f32 = 11.5;
 /// Message text "Show permission requests..." and replies in canvas-1-workbench.png (cap ~20 px at 2x). Regular.
 pub const TYPE_BODY: f32 = 14.0;
 /// Section label "Main thread", "Context" in canvas-1-workbench.png (cap 18 px at 2x). Regular; also menu rows and "Pick up where you left off" (cap 18).
