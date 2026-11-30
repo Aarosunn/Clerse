@@ -1983,6 +1983,33 @@ async fn a_resumed_turn_shows_only_its_own_cost() {
 
 // ---------- attachments ----------
 
+#[tokio::test]
+async fn a_request_line_over_32_mb_is_refused_and_the_connection_closed() {
+    // Review-5 #7: no newline for 33 MB used to be buffered whole.
+    let env = Env::new("allow").await;
+    let s = UnixStream::connect(env.dir.path().join("run/clerse.sock"))
+        .await
+        .unwrap();
+    let (rd, mut wr) = s.into_split();
+    let chunk = vec![b'x'; 1 << 20];
+    for _ in 0..33 {
+        if wr.write_all(&chunk).await.is_err() {
+            break; // the daemon already closed
+        }
+    }
+    let _ = wr.shutdown().await;
+    let mut lines = BufReader::new(rd).lines();
+    let answer = lines.next_line().await.unwrap().expect("an error line");
+    assert!(
+        answer.contains("bad_request") && answer.contains("32 MB"),
+        "{answer}"
+    );
+    assert!(
+        lines.next_line().await.unwrap().is_none(),
+        "connection closed"
+    );
+}
+
 /// 8 bytes of a PNG header: valid base64, not a real picture (the fake CLI does not decode it).
 const PNG_B64: &str = "iVBORw0KGgo=";
 

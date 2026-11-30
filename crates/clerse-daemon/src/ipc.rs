@@ -86,7 +86,8 @@ pub async fn accept_loop(app: Arc<App>, listener: UnixListener) {
 /// events it caused, before anything about its next request.
 async fn serve(app: Arc<App>, stream: UnixStream) {
     let (rd, mut wr) = stream.into_split();
-    let mut lines = BufReader::new(rd).lines();
+    let mut rd = BufReader::new(rd);
+    let mut buf = Vec::new();
     let mut sub: Option<(ProjectId, broadcast::Receiver<(ProjectId, Event)>)> = None;
     loop {
         let out = tokio::select! {
@@ -95,14 +96,67 @@ async fn serve(app: Arc<App>, stream: UnixStream) {
                 Some(ev) => encode(&ev),
                 None => { sub = None; continue } // channel closed; don't spin on it
             },
-            line = lines.next_line() => match line {
-                Ok(Some(line)) if line.trim().is_empty() => continue,
-                Ok(Some(line)) => encode(&handle_line(&app, &line, &mut sub)),
-                _ => break, // EOF or read error: client gone
+            line = read_line(&mut rd, &mut buf) => match line {
+                Line::Got(line) if line.trim().is_empty() => continue,
+                Line::Got(line) => encode(&handle_line(&app, &line, &mut sub)),
+                Line::TooLong => {
+                    // Answer, then drop the connection: the rest of the line cannot be trusted.
+                    let r = Response {
+                        id: 0,
+                        outcome: Outcome::Error(err(
+                            "bad_request",
+                            format!("request line over {} MB", MAX_LINE >> 20),
+                        )),
+                    };
+                    let _ = wr.write_all(encode(&r).as_bytes()).await;
+                    // Discard what is still coming (not buffered), or closing with unread data
+                    // resets the connection and the client never sees the answer.
+                    let _ = tokio::time::timeout(
+                        std::time::Duration::from_secs(5),
+                        tokio::io::copy(&mut rd, &mut tokio::io::sink()),
+                    )
+                    .await;
+                    break;
+                }
+                Line::Eof => break, // EOF or read error: client gone
             },
         };
         if wr.write_all(out.as_bytes()).await.is_err() {
             break;
+        }
+    }
+}
+
+/// Longest request line: 20 MB of images as base64 plus slack (review-5 #7).
+const MAX_LINE: usize = 32 * 1024 * 1024;
+
+enum Line {
+    Got(String),
+    TooLong,
+    Eof,
+}
+
+/// One `\n`-terminated line, never buffering more than `MAX_LINE`. `buf` keeps a partial line
+/// between calls, so a `select!` that drops this future loses nothing.
+async fn read_line(rd: &mut BufReader<tokio::net::unix::OwnedReadHalf>, buf: &mut Vec<u8>) -> Line {
+    loop {
+        let chunk = match rd.fill_buf().await {
+            Ok(c) if !c.is_empty() => c,
+            _ => return Line::Eof,
+        };
+        let (take, done) = match chunk.iter().position(|&b| b == b'\n') {
+            Some(i) => (i + 1, true),
+            None => (chunk.len(), false),
+        };
+        if buf.len() + take > MAX_LINE {
+            return Line::TooLong;
+        }
+        buf.extend_from_slice(&chunk[..take]);
+        rd.consume(take);
+        if done {
+            let mut s = std::mem::take(buf);
+            s.pop();
+            return Line::Got(String::from_utf8_lossy(&s).into_owned());
         }
     }
 }
