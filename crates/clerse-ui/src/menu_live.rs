@@ -121,6 +121,8 @@ pub struct MenuState {
     pub sidebar_collapsed: bool,
     /// The side card is a 40 px strip (`i`, its chevron). A UI pref, persisted like the sidebar's.
     pub details_collapsed: bool,
+    /// The suggested cards on Home are hidden (`p`, the label). A UI pref.
+    pub suggested_collapsed: bool,
     /// UI-only controls: sort, filter dropdowns, side-card tab, model pick (see `ui`).
     pub ui: MenuUi,
 }
@@ -966,8 +968,9 @@ fn home(cx: &Ctx, cur: bool) -> Home {
             })
             .collect(),
         menu,
-        pickup_label: s("Pick up where you left off"),
+        pickup_label: s("Suggested"),
         pickups: pickups(cx),
+        pickups_open: !cx.s.suggested_collapsed,
         table_head: head("All workspaces", rows.len()),
         table: WsTable {
             columns: ["Name", "Collection", "Chats", "Last active", "Status"]
@@ -995,16 +998,21 @@ fn drop_menu(ui: &MenuUi, kind: MenuKind, cursor: usize) -> DropMenu {
 }
 
 /// The three most recent threads, those waiting on you or running first.
-fn pickups(cx: &Ctx) -> Vec<Pickup> {
-    let now = cx.live.now_ms;
+fn pickup_picks<'a>(cx: &'a Ctx) -> Vec<(&'a Ws<'a>, &'a Th<'a>)> {
     let mut all: Vec<(&Ws, &Th)> = cx
         .all
         .iter()
         .flat_map(|w| w.threads.iter().map(move |t| (w, t)))
         .collect();
     all.sort_by_key(|(w, t)| (t.dot == Dot::Idle, -t.last, w.p.id, t.head));
-    all.into_iter()
-        .take(3)
+    all.truncate(3);
+    all
+}
+
+fn pickups(cx: &Ctx) -> Vec<Pickup> {
+    let now = cx.live.now_ms;
+    pickup_picks(cx)
+        .into_iter()
         .map(|(w, th)| {
             let body = match th.request {
                 Some(r) => vec![t("Waiting for approval: "), c(&ask(r).command)],
@@ -1944,6 +1952,10 @@ pub fn key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
             None
         }
         // Only the screens with a collapsible side card (not the inbox's request pane).
+        "p" if st.screen == MenuScreen::Home => {
+            st.suggested_collapsed = !st.suggested_collapsed;
+            None
+        }
         "i" if matches!(st.screen, MenuScreen::Home | MenuScreen::Files) => {
             st.details_collapsed = !st.details_collapsed;
             None

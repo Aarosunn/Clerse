@@ -969,6 +969,7 @@ impl Model {
         let p = crate::prefs::UiPrefs::load(&path);
         self.menu.sidebar_collapsed = p.sidebar_collapsed;
         self.menu.details_collapsed = p.details_collapsed;
+        self.menu.suggested_collapsed = p.suggested_collapsed;
         self.prefs = Some((path, p));
     }
 
@@ -976,6 +977,7 @@ impl Model {
         let now = crate::prefs::UiPrefs {
             sidebar_collapsed: self.menu.sidebar_collapsed,
             details_collapsed: self.menu.details_collapsed,
+            suggested_collapsed: self.menu.suggested_collapsed,
         };
         if let Some((path, saved)) = &mut self.prefs
             && now != *saved

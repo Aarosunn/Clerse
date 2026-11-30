@@ -227,6 +227,36 @@ fn pickups_put_waiting_and_running_first_then_recent() {
 }
 
 #[test]
+fn suggested_cards_open_their_chat_and_fold_with_p_or_the_label() {
+    let mut ns = turn(1, None, "older", NOW - 10 * MIN);
+    ns.extend(turn(3, None, "newest", NOW - MIN));
+    let l = live(vec![(project(1, "p", 0), ns)]);
+    let mut st = MenuState::default();
+    assert_eq!(home_of(&l, &st).pickup_label, "Suggested");
+    // Card 0 is the newest chat: a click opens it on the canvas, on its leaf.
+    let Some(Action::Open {
+        project,
+        node: Some(node),
+        reader: false,
+    }) = click(&mut st, &l, Click::Pickup(0))
+    else {
+        panic!("a card click opens its chat")
+    };
+    assert_eq!(project, 1);
+    assert_eq!(node, 4);
+    assert_eq!(click(&mut st, &l, Click::Pickup(9)), None);
+    // `p` and the label fold the cards; typing `p` into the filter is text.
+    let open = |st: &MenuState| home_of(&l, st).pickups_open;
+    assert!(open(&st));
+    assert_eq!(key(&mut st, &l, "p"), None);
+    assert!(!open(&st));
+    assert_eq!(click(&mut st, &l, Click::Suggested), None);
+    assert!(open(&st));
+    keys(&mut st, &l, &["/", "p"]);
+    assert!(open(&st) && st.filter == "p");
+}
+
+#[test]
 fn unicode_titles_truncate_by_char_and_filter() {
     let long = "Привет, мир 🌍 — это очень длинный заголовок для проверки";
     let l = live(vec![

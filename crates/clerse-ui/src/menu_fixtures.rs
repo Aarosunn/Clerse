@@ -437,7 +437,8 @@ fn home() -> Home {
         title: s("Home"),
         filters: ["Status", "Agent"].iter().map(|n| dropdown(n)).collect(),
         menu: None,
-        pickup_label: s("Pick up where you left off"),
+        pickup_label: s("Suggested"),
+        pickups_open: true,
         pickups: vec![
             pickup(
                 "clerse",

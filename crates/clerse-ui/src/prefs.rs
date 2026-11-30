@@ -11,6 +11,8 @@ pub struct UiPrefs {
     pub sidebar_collapsed: bool,
     /// The menu's side card is a strip (`i`, its chevron).
     pub details_collapsed: bool,
+    /// Home's suggested cards are hidden (`p`).
+    pub suggested_collapsed: bool,
 }
 
 /// Where the file lives.
@@ -59,6 +61,7 @@ mod tests {
         let p = UiPrefs {
             sidebar_collapsed: true,
             details_collapsed: true,
+            suggested_collapsed: true,
         };
         p.save(&file);
         assert_eq!(UiPrefs::load(&file), p);

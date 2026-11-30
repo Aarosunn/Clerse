@@ -229,6 +229,10 @@ pub enum Click {
     Sidebar,
     /// The side card's chevron and its strip's open button: collapse or open it, like `i`.
     Details,
+    /// The "Suggested" label: show or hide the cards, like `p`.
+    Suggested,
+    /// Suggested card `i`: open its chat on the canvas.
+    Pickup(usize),
     /// The pinned "Waiting on you" row.
     Waiting,
     /// The "Canvas" row and the top-bar logo: back to the canvas.
@@ -302,6 +306,22 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
         Click::Sidebar => {
             st.sidebar_collapsed = !st.sidebar_collapsed;
             None
+        }
+        Click::Suggested => {
+            st.suggested_collapsed = !st.suggested_collapsed;
+            None
+        }
+        Click::Pickup(i) => {
+            if st.layer != Layer::None {
+                return None;
+            }
+            let cx = Ctx::new(live, st);
+            let (w, th) = *pickup_picks(&cx).get(i)?;
+            Some(Action::Open {
+                project: w.p.id,
+                node: Some(th.leaf()),
+                reader: false,
+            })
         }
         Click::Details => {
             st.details_collapsed = !st.details_collapsed;

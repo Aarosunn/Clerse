@@ -250,7 +250,6 @@ pub fn menu_pickup_card(
                 .flex()
                 .items_center()
                 .gap(u(9.))
-                .child(icon(Icon::FolderClosed, u(14.), color(TEXT_HINT)))
                 .child(
                     text(TYPE_LABEL, TEXT_SECONDARY)
                         .min_w_0()

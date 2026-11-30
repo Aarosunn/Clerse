@@ -309,7 +309,7 @@ impl WsTable {
 
 // ---- main bodies ------------------------------------------------------------------------------
 
-/// "Pick up where you left off" card.
+/// A suggested card: a chat to pick up (a click opens it).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Pickup {
     pub workspace: String,
@@ -329,6 +329,8 @@ pub struct Home {
     pub menu: Option<(usize, DropMenu)>,
     pub pickup_label: String,
     pub pickups: Vec<Pickup>,
+    /// The suggested cards are shown (`p`, the label's chevron).
+    pub pickups_open: bool,
     /// "All workspaces 13".
     pub table_head: Head,
     pub table: WsTable,

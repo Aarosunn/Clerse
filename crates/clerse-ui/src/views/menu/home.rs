@@ -34,7 +34,7 @@ pub fn head(h: &Head) -> Div {
     d
 }
 
-fn pickup(p: &Pickup) -> Div {
+fn pickup(i: usize, p: &Pickup, tx: &Tx) -> impl IntoElement {
     let mut body = prose(TYPE_PICKUP_BODY).color(TEXT_SECONDARY).plain_code();
     for s in &p.body {
         body = if s.code {
@@ -43,15 +43,21 @@ fn pickup(p: &Pickup) -> Div {
             body.text(s.text.clone())
         };
     }
-    div().flex_1().min_w_0().child(menu_pickup_card(
-        &p.workspace,
-        &p.collection,
-        dot_state(p.dot),
-        &p.title,
-        body,
-        &p.status,
-        &p.time,
-    ))
+    div()
+        .id(("menu-pickup", i))
+        .cursor_pointer()
+        .on_click(tx.on(Click::Pickup(i)))
+        .flex_1()
+        .min_w_0()
+        .child(menu_pickup_card(
+            &p.workspace,
+            &p.collection,
+            dot_state(p.dot),
+            &p.title,
+            body,
+            &p.status,
+            &p.time,
+        ))
 }
 
 /// Narrowest pick-up card; fewer cards show rather than squash.
@@ -76,17 +82,37 @@ pub fn main(h: &Home, w: f32, tx: &Tx) -> AnyElement {
             ),
         )
         .children((!h.pickups.is_empty()).then(|| {
-            div()
-                .mt(u(22.))
-                .mb(u(10.))
-                .child(text(13.2, TEXT_HINT).child(sh(&h.pickup_label)))
+            // The label folds the cards (`p`).
+            div().mt(u(22.)).mb(u(10.)).flex().child(
+                text(13.2, TEXT_HINT)
+                    .id("menu-suggested")
+                    .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .gap(u(6.))
+                    .hover(|s| s.text_color(color(TEXT_SECONDARY)))
+                    .on_click(tx.on(Click::Suggested))
+                    .child(sh(&h.pickup_label))
+                    .child(icon(
+                        if h.pickups_open {
+                            Icon::ChevronDown
+                        } else {
+                            Icon::ChevronRight
+                        },
+                        u(13.),
+                        color(TEXT_HINT),
+                    )),
+            )
         }))
-        .child(
-            div()
-                .flex()
-                .gap(u(PICKUP_GAP))
-                .children(h.pickups.iter().take(cards).map(pickup)),
-        )
+        .children((h.pickups_open && !h.pickups.is_empty()).then(|| {
+            div().flex().gap(u(PICKUP_GAP)).children(
+                h.pickups
+                    .iter()
+                    .take(cards)
+                    .enumerate()
+                    .map(|(i, p)| pickup(i, p, tx)),
+            )
+        }))
         .child(div().mt(u(24.)).mb(u(5.)).child(head(&h.table_head)))
         .child(ws_table(&h.table, h.table.checkbox, w, Some(tx)))
         .into_any_element()
