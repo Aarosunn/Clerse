@@ -1397,3 +1397,50 @@ async fn resend_rejects_assistant_draft_unknown_and_busy() {
     );
     assert_eq!(c.nodes(pid).await.len(), n, "rejections create nothing");
 }
+
+#[tokio::test]
+async fn a_resumed_turn_shows_only_its_own_cost() {
+    // The fake replays the same result (total 0.01) for every spawn, as a resumed session that
+    // inherits its source's total would report it: the second turn cost nothing new.
+    let r = json!({"type":"result","is_error":false,"result":"ok","session_id":"s",
+        "total_cost_usd":0.01})
+    .to_string();
+    let env = Env::synthetic(&[init_line(), r]).await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "one").await;
+    let a2 = c.turn(a1, "two").await;
+    let nodes = c.nodes(pid).await;
+    let cost = |id| {
+        let n = nodes.iter().find(|n| n.id == id).unwrap();
+        (n.content.cost_usd, n.content.session_cost_usd)
+    };
+    assert_eq!(cost(a1), (Some(0.01), Some(0.01)), "fresh session: base 0");
+    assert_eq!(
+        cost(a2),
+        (Some(0.0), Some(0.01)),
+        "resume: minus the source total"
+    );
+    // A turn that cannot resume (parent errored, history replayed) starts a fresh session: base 0.
+    let bogus = env.dir.path().join("no-such-claude");
+    c.call(
+        "settings.set",
+        json!({"scope": "global", "key": "claude_bin", "value": bogus}),
+    )
+    .await;
+    let started = c
+        .call("turn.send", json!({"node_id": a2, "prompt": "three"}))
+        .await;
+    let bad = started["assistant_node"]["id"].as_i64().unwrap();
+    c.wait_event(|e| matches!(e, Event::Error { node_id: Some(n), .. } if *n == bad))
+        .await;
+    c.call(
+        "settings.set",
+        json!({"scope": "global", "key": "claude_bin", "value": ""}),
+    )
+    .await;
+    let a4 = c.turn(bad, "four").await;
+    let nodes = c.nodes(pid).await;
+    let n = nodes.iter().find(|n| n.id == a4).unwrap();
+    assert_eq!(n.content.cost_usd, Some(0.01));
+}

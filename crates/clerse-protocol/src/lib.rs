@@ -71,8 +71,15 @@ pub struct NodeContent {
     pub text: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tools: Vec<ToolCall>,
+    /// Cost of THIS turn in USD: the CLI's `total_cost_usd` (cumulative per session, and a resumed
+    /// session inherits its source's total) minus the total last seen for the source session.
+    /// Rows written before the per-turn fix hold the cumulative total here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cost_usd: Option<f64>,
+    /// Assistant node: the CLI's cumulative `total_cost_usd` for the session at the end of this
+    /// turn, as reported. The next turn that resumes from this node subtracts it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_cost_usd: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -362,6 +369,7 @@ pub enum Event {
     Result {
         node_id: NodeId,
         text: String,
+        /// This turn's cost (see `NodeContent.cost_usd`).
         cost_usd: Option<f64>,
         session_id: Option<String>,
         #[serde(default)]

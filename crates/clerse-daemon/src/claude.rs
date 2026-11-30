@@ -291,6 +291,13 @@ fn truncate(mut s: String, max: usize) -> String {
     s
 }
 
+/// The CLI's `total_cost_usd` is cumulative per session, and a resumed session inherits the whole
+/// source session's total (even past the fork point). This turn cost `total - base`, where `base`
+/// is the total last seen for the session we resumed (0 for a fresh one). Never negative.
+fn per_turn_cost(total: Option<f64>, base: f64) -> Option<f64> {
+    total.map(|t| (t - base).max(0.0))
+}
+
 /// Why a `result` line ended the turn. Unverified against the real CLI: no fixture has an error
 /// result, so an overload that arrives some other way is `CliError` and its text is still shown.
 fn classify(is_error: bool, api_status: Option<u16>) -> EndReason {
@@ -421,6 +428,15 @@ fn begin_turn(
         chain.push(target.clone());
     }
     let (resume, prompt_to_send) = plan_resume(&chain, &prompt);
+    // The parent's cumulative total (rows from before the fix kept it in `cost_usd`).
+    let cost_base = match (&resume, chain.last()) {
+        (Some(_), Some(p)) => p
+            .content
+            .session_cost_usd
+            .or(p.content.cost_usd)
+            .unwrap_or(0.0),
+        _ => 0.0,
+    };
 
     let user = if is_draft {
         let mut n = target;
@@ -472,6 +488,7 @@ fn begin_turn(
 
     let (perm_tx, perm_rx) = mpsc::unbounded_channel();
     let turn = Turn {
+        cost_base,
         perm_tx,
         perm_rx,
         app: app.clone(),
@@ -565,6 +582,8 @@ fn plan_resume(chain: &[Node], prompt: &str) -> (Option<String>, String) {
 // ---------- turn runner ----------
 
 struct Turn {
+    /// Cumulative session total the resumed session started from; see `per_turn_cost`.
+    cost_base: f64,
     app: Arc<App>,
     project_id: ProjectId,
     /// The assistant node being filled.
@@ -827,6 +846,9 @@ impl Turn {
                 if c.text.is_empty() {
                     c.text = text.clone();
                 }
+                c.session_cost_usd = cost_usd;
+                let cost_usd = per_turn_cost(cost_usd, self.cost_base);
+                let c = &mut self.node.content;
                 c.cost_usd = cost_usd;
                 if is_error {
                     c.error = Some(if text.is_empty() {
@@ -1023,6 +1045,41 @@ mod tests {
         assert_eq!(ask.tool_name, "AskUserQuestion");
         assert!(ask.input["questions"].is_array());
         assert_eq!(result_text(&evs), "Blue");
+    }
+
+    fn costs(evs: &[CliEvent]) -> Vec<f64> {
+        evs.iter()
+            .filter_map(|e| match e {
+                CliEvent::Result { cost_usd, .. } => *cost_usd,
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn per_turn_cost_subtracts_the_source_sessions_total() {
+        // multiturn.ndjson: two turns in ONE live session, so the totals are cumulative.
+        let totals = costs(&fixture("multiturn"));
+        assert_eq!(totals.len(), 2);
+        let first = per_turn_cost(Some(totals[0]), 0.0).unwrap();
+        let second = per_turn_cost(Some(totals[1]), totals[0]).unwrap();
+        assert_eq!(first, totals[0]);
+        assert!((second - (totals[1] - totals[0])).abs() < 1e-12 && second > 0.0 && second < first);
+        assert!(
+            (first + second - totals[1]).abs() < 1e-12,
+            "turns add up to the session total"
+        );
+
+        // resume.ndjson: a resumed session reports the source's total plus its own turn. The base
+        // here is invented (the fixture does not record its source): the fix is just the subtraction.
+        let resumed = costs(&fixture("resume"))[0];
+        let base = 0.005;
+        let turn = per_turn_cost(Some(resumed), base).unwrap();
+        assert!(turn > 0.0 && turn < resumed);
+        assert!((turn + base - resumed).abs() < 1e-12);
+
+        assert_eq!(per_turn_cost(None, 1.0), None);
+        assert_eq!(per_turn_cost(Some(1.0), 2.0), Some(0.0), "never negative");
     }
 
     #[test]
