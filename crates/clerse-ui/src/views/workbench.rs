@@ -3406,7 +3406,7 @@ mod tests {
         cx.run_until_parked();
         sent(&wb, cx);
         click_on(cx, "composer-stop");
-        assert_eq!(sent(&wb, cx), vec![Call::TurnCancel {}]);
+        assert_eq!(sent(&wb, cx), vec![Call::TurnCancel { node_id: Some(2) }]);
     }
 
     /// A live workbench with window 1's reply (node 2) streaming and the composer open.

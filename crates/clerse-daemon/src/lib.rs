@@ -14,7 +14,6 @@ mod store;
 use clerse_protocol::{Event, ProjectId};
 use std::io;
 use std::path::PathBuf;
-use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use tokio::sync::{Notify, broadcast};
 use tokio::task::JoinSet;
@@ -32,11 +31,10 @@ pub(crate) struct App {
     pub perms: permissions::Permissions,
     /// Every emitted event, tagged with its project; each connection filters by subscription.
     pub events: broadcast::Sender<(ProjectId, Event)>,
-    /// v0 runs one turn at a time across all projects (ADR 0001 #5).
-    pub busy: AtomicBool,
-    /// Wakes the running turn's reader on `turn.cancel`; set while `busy`.
-    cancel: Mutex<Option<Arc<Notify>>>,
-    /// Running side questions (ADR 0007): wakes one to kill it. Independent of `busy`.
+    /// Running turns by chat root (ADR 0008): at most one per chat, at most `max_turns` in all.
+    /// The `Notify` wakes that turn's reader on `turn.cancel`.
+    turns: Mutex<std::collections::HashMap<clerse_protocol::NodeId, Arc<Notify>>>,
+    /// Running side questions (ADR 0007): wakes one to kill it. Independent of `turns`.
     pub(crate) asides: Mutex<std::collections::HashMap<clerse_protocol::AsideId, Arc<Notify>>>,
     pub claude_bin: PathBuf,
     /// Connections, turns and timers, so shutdown can stop them all (and kill `claude`).
@@ -60,21 +58,46 @@ impl App {
         let _ = self.events.send((project_id, event));
     }
 
-    pub(crate) fn install_cancel(&self) -> Arc<Notify> {
+    /// Claim the turn slot of chat `root`: `busy` if that chat already runs a turn, or if `max`
+    /// turns run. The slot is released by [`Self::release_turn`] (the `Busy` guard).
+    pub(crate) fn claim_turn(
+        &self,
+        root: clerse_protocol::NodeId,
+        max: usize,
+    ) -> Result<Arc<Notify>, clerse_protocol::RpcError> {
+        let busy = |m: String| clerse_protocol::RpcError {
+            code: "busy".into(),
+            message: m,
+        };
+        let mut turns = self.turns.lock().unwrap_or_else(|e| e.into_inner());
+        if turns.contains_key(&root) {
+            return Err(busy("this chat already has a turn running".into()));
+        }
+        if turns.len() >= max {
+            return Err(busy(format!(
+                "{max} turns are already running (setting global/max_concurrent_turns)"
+            )));
+        }
         let n = Arc::new(Notify::new());
-        *self.cancel.lock().unwrap_or_else(|e| e.into_inner()) = Some(n.clone());
-        n
+        turns.insert(root, n.clone());
+        Ok(n)
     }
 
-    pub(crate) fn clear_cancel(&self) {
-        *self.cancel.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    pub(crate) fn release_turn(&self, root: clerse_protocol::NodeId) {
+        self.turns
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&root);
     }
 
-    /// Kill the running turn, if any. Always succeeds; the turn task does the cleanup.
-    pub(crate) fn cancel_turn(&self) {
-        let n = self.cancel.lock().unwrap_or_else(|e| e.into_inner()).take();
-        if let Some(n) = n {
-            n.notify_one(); // stores a permit, so it works even if the reader isn't waiting yet
+    /// Stop the turn of chat `root`, or every running turn when `None`. Always succeeds; the turn
+    /// task does the cleanup. The slot stays taken until the turn's `Busy` guard drops.
+    pub(crate) fn cancel_turns(&self, root: Option<clerse_protocol::NodeId>) {
+        let turns = self.turns.lock().unwrap_or_else(|e| e.into_inner());
+        for (r, n) in turns.iter() {
+            if root.is_none_or(|want| want == *r) {
+                n.notify_one(); // stores a permit, so it works even if the reader isn't waiting yet
+            }
         }
     }
 
@@ -118,8 +141,7 @@ pub async fn start(config: Config) -> io::Result<Handle> {
                 store,
                 perms: permissions::Permissions::default(),
                 events: broadcast::channel(4096).0,
-                busy: AtomicBool::new(false),
-                cancel: Mutex::new(None),
+                turns: Mutex::new(Default::default()),
                 asides: Mutex::new(Default::default()),
                 claude_bin: config.claude_bin,
                 tasks: Mutex::new(JoinSet::new()),

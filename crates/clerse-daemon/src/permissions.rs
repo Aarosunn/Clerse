@@ -39,6 +39,9 @@ struct Inner {
 
 struct Pending {
     req: PermissionRequest,
+    /// The CLI's own id for the request: the one its process expects back on stdin.
+    /// `req.request_id` (what clients see and answer with) is namespaced per turn.
+    cli_id: String,
     stdin: UnboundedSender<String>,
     /// The owning turn's channel for `PermUpdate`s.
     turn: UnboundedSender<PermUpdate>,
@@ -141,8 +144,11 @@ pub fn on_request(
             .ok()
             .flatten(),
     );
+    // Each `claude` process numbers its requests on its own, so two live turns can send the same
+    // id: clients see it prefixed with the node, and `Pending` keeps the CLI's id (ADR 0008).
+    let public_id = format!("{node_id}:{}", ask.request_id);
     let req = PermissionRequest {
-        request_id: ask.request_id.clone(),
+        request_id: public_id.clone(),
         project_id,
         node_id,
         tool_name: ask.tool_name,
@@ -156,6 +162,7 @@ pub fn on_request(
         req.request_id.clone(),
         Pending {
             req: req.clone(),
+            cli_id: ask.request_id.clone(),
             stdin,
             turn,
             interactive,
@@ -170,7 +177,7 @@ pub fn on_request(
         let msg = "Timed out waiting for approval in Clerse";
         resolve(
             &timer_app,
-            &ask.request_id,
+            &public_id,
             Decision::Deny,
             None,
             Some(msg.into()),
@@ -222,13 +229,13 @@ fn resolve(
                     .always
                     .insert((p.req.project_id, p.req.tool_name.clone()));
             }
-            allow_line(request_id, updated_input.unwrap_or(p.req.input.clone()))
+            allow_line(&p.cli_id, updated_input.unwrap_or(p.req.input.clone()))
         }
         Decision::Deny => deny_line(
-            request_id,
+            &p.cli_id,
             &message.unwrap_or("User denied in Clerse".into()),
         ),
-        Decision::Defer => deny_line(request_id, "Deferred (not supported in v0)"),
+        Decision::Defer => deny_line(&p.cli_id, "Deferred (not supported in v0)"),
     };
     let reason = match (outcome, decision) {
         (PermissionOutcome::TimedOut, _) => "timed out",

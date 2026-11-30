@@ -26,7 +26,7 @@ const SENTENCES: &[&str] = &[
     "A slow client must not block the driver, so each subscriber gets a bounded queue and is dropped when it overflows.",
     "The stream-json parser ignores message types it does not recognise instead of failing the turn.",
     "Tool results are truncated before they are stored, which keeps `node.list` small enough to send in one line.",
-    "Only one turn runs at a time in v0, so a second `turn.send` gets a `busy` error rather than a queue slot.",
+    "Only one turn runs per chat, so a second `turn.send` into it gets a `busy` error rather than a queue slot.",
     "Cancelling a turn kills the whole process group, otherwise a hung `bash` tool would hold the slot forever.",
     "Timestamps are unix milliseconds in UTC and ids are SQLite integers, so ordering by id is ordering by creation.",
     "The tree layout is computed by the client from `preorder`, which sorts siblings by id.",

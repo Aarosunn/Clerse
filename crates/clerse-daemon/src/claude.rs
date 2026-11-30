@@ -14,7 +14,6 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -424,14 +423,39 @@ pub fn internal(e: impl std::fmt::Display) -> RpcError {
     }
 }
 
-/// Releases the global one-turn-at-a-time flag when dropped (turn finished, failed, or aborted).
-struct Busy(Arc<App>);
+/// Releases a chat's turn slot when dropped (turn finished, failed, or aborted).
+struct Busy {
+    app: Arc<App>,
+    root: NodeId,
+}
 impl Drop for Busy {
     fn drop(&mut self) {
-        // Clear the cancel slot first: once `busy` is false a new turn may install its own.
-        self.0.clear_cancel();
-        self.0.busy.store(false, Ordering::SeqCst);
+        self.app.release_turn(self.root);
     }
+}
+
+/// The chat a node belongs to: its root node (the node itself when it has no parent).
+pub(crate) fn root_of(app: &App, id: NodeId) -> Result<NodeId, RpcError> {
+    let node = app
+        .store
+        .get_node(id)
+        .map_err(internal)?
+        .ok_or_else(|| RpcError {
+            code: "not_found".into(),
+            message: format!("no node {id}"),
+        })?;
+    let ancestors = app.store.ancestors(node.id).map_err(internal)?;
+    Ok(ancestors.first().map_or(node.id, |n| n.id))
+}
+
+/// `global/max_concurrent_turns`: 1-8, default 2 (the quota guard, ADR 0008).
+fn max_turns(app: &App) -> usize {
+    app.store
+        .get_setting("global", "max_concurrent_turns")
+        .ok()
+        .flatten()
+        .and_then(|v| v.as_u64())
+        .map_or(2, |n| n.clamp(1, 8) as usize)
 }
 
 pub(crate) fn check_prompt(prompt: &str) -> Result<(), RpcError> {
@@ -611,18 +635,6 @@ fn begin_turn(
     // New attachments with their decoded sizes; a resend ignores them and reuses the original's.
     new_atts: Vec<(AttachmentInput, u64)>,
 ) -> Result<TurnStarted, RpcError> {
-    if app
-        .busy
-        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-        .is_err()
-    {
-        return Err(RpcError {
-            code: "busy".into(),
-            message: "a turn is already running (v0 runs one at a time)".into(),
-        });
-    }
-    let busy = Busy(app.clone()); // from here, any early return releases the flag
-    let cancel = app.install_cancel();
     let target = app
         .store
         .get_node(node_id)
@@ -636,6 +648,14 @@ fn begin_turn(
         .get_project(target.project_id)
         .map_err(internal)?
         .ok_or_else(|| internal("node's project is missing"))?;
+    // One turn per chat (its root), a few chats at once (ADR 0008).
+    let mut chain = app.store.ancestors(target.id).map_err(internal)?;
+    let root = chain.first().map_or(target.id, |n| n.id);
+    let cancel = app.claim_turn(root, max_turns(app))?;
+    let busy = Busy {
+        app: app.clone(),
+        root,
+    }; // from here, any early return releases the slot
 
     // `resend` = the user message is re-asked: the new user node takes the original's place under
     // its parent, so the chain it continues is the original's ancestors (empty for a root).
@@ -660,7 +680,6 @@ fn begin_turn(
         (prompt, Some(target.id), None, is_draft)
     };
     // Plan before touching the DB, so a failure here can't leave a node stuck `streaming`.
-    let mut chain = app.store.ancestors(target.id).map_err(internal)?;
     if !resend && !is_draft {
         chain.push(target.clone());
     }

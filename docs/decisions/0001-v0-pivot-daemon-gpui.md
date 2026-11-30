@@ -21,7 +21,7 @@ a local daemon that owns a conversation DAG in SQLite and drives `claude -p`, pl
 3. **Node `status` column** (`draft|streaming|done|error`) added to `nodes`, so a crash mid-turn
    is visible after restart (streaming → error on startup).
 4. **Integer ids, unix-ms UTC timestamps** (SPEC schema) replace the old UUIDv7 guardrail.
-5. **One turn at a time** is enforced by rejecting a second `turn.send` with `busy`, not by queuing.
+5. **One turn at a time** is enforced by rejecting a second `turn.send` with `busy`, not by queuing. (Amended by ADR 0008: one turn per chat, a few chats at once; still `busy`, never queued.)
 6. **GPUI flavour:** if `bezel-canvas` is used it brings its own GPUI fork (`bezel-gpui`), so the
    UI depends on that instead of upstream `gpui`. See ADR 0002 if the UI agent swaps libraries.
 7. **Platforms:** Unix socket ⇒ Linux + macOS in v0. Windows (named pipe) deferred.

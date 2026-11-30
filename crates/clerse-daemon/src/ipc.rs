@@ -341,8 +341,9 @@ fn dispatch(
                 None => Ok(Value::Null),
             }
         }
-        Call::TurnCancel {} => {
-            app.cancel_turn();
+        Call::TurnCancel { node_id } => {
+            let root = node_id.map(|id| claude::root_of(app, id)).transpose()?;
+            app.cancel_turns(root);
             Ok(Value::Null)
         }
         Call::EventsSubscribe { project_id } => {
@@ -373,6 +374,19 @@ fn dispatch(
                     Value::String(m) if m.is_empty() => {}
                     Value::String(m) => claude::check_model(m)?,
                     _ => return Err(err("bad_request", "model must be a string or null")),
+                }
+            }
+            // How many chats may run a turn at once (ADR 0008): a whole number 1-8, or null for 2.
+            if scope == "global" && key == "max_concurrent_turns" {
+                match value.as_u64() {
+                    Some(1..=8) => {}
+                    _ if value.is_null() => {}
+                    _ => {
+                        return Err(err(
+                            "bad_request",
+                            "max_concurrent_turns must be 1-8 or null",
+                        ));
+                    }
                 }
             }
             store.set_setting(&scope, &key, &value).map_err(internal)?;

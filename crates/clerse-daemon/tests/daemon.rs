@@ -739,13 +739,13 @@ async fn allow_always_auto_allows_next_request() {
 async fn second_turn_while_running_is_busy() {
     let env = Env::new("deny").await;
     let mut c = env.client().await;
-    let (pid, root) = c.setup(&env.proj()).await;
+    let (_, root) = c.setup(&env.proj()).await;
     c.call("turn.send", json!({"node_id": root, "prompt": "write"}))
         .await;
     let req = c.control_request().await;
-    let other = c.call("branch.create", json!({"project_id": pid})).await;
+    // The same chat (the running reply): busy. Another chat is allowed (see the ADR 0008 tests).
     let busy = c
-        .try_call("turn.send", json!({"node_id": other["id"], "prompt": "hi"}))
+        .try_call("turn.send", json!({"node_id": req.node_id, "prompt": "hi"}))
         .await;
     assert_eq!(busy.unwrap_err().0, "busy");
     c.call(
@@ -1185,7 +1185,7 @@ async fn permission_events_cross_projects_and_node_list_is_live() {
     a.call("turn.send", json!({"node_id": root, "prompt": "hi"}))
         .await;
     let req = b.control_request().await;
-    assert_eq!(req.request_id, "r1");
+    assert_eq!(req.request_id, format!("{}:r1", req.node_id));
 
     // Mid-turn, mid-block: node.list text is the deltas so far.
     let nodes = a.nodes(pid_a).await;
@@ -1195,12 +1195,12 @@ async fn permission_events_cross_projects_and_node_list_is_live() {
     let pending = b
         .call("events.subscribe", json!({"project_id": pid_b}))
         .await;
-    assert_eq!(pending[0]["request_id"], json!("r1"));
+    assert_eq!(pending[0]["request_id"], json!(req.request_id));
 
     // B answers A's request; both see it resolved.
     b.call(
         "permission.respond",
-        json!({"request_id": "r1", "decision": "deny"}),
+        json!({"request_id": req.request_id, "decision": "deny"}),
     )
     .await;
     assert!(!b.resolved().await.0);
@@ -1979,6 +1979,195 @@ async fn a_resumed_turn_shows_only_its_own_cost() {
     let nodes = c.nodes(pid).await;
     let n = nodes.iter().find(|n| n.id == a4).unwrap();
     assert_eq!(n.content.cost_usd, Some(0.01));
+}
+
+// ---------- concurrent turns (ADR 0008) ----------
+
+impl Client {
+    /// A new empty chat (root draft) in project `pid`.
+    async fn new_chat(&mut self, pid: i64) -> i64 {
+        let n = self.call("branch.create", json!({"project_id": pid})).await;
+        n["id"].as_i64().unwrap()
+    }
+
+    async fn start(&mut self, node: i64, prompt: &str) -> Result<Value, (String, String)> {
+        self.try_call("turn.send", json!({"node_id": node, "prompt": prompt}))
+            .await
+    }
+
+    async fn finished(&mut self, aid: i64) -> Event {
+        self.wait_event(|e| match e {
+            Event::Result { node_id, .. }
+            | Event::Error {
+                node_id: Some(node_id),
+                ..
+            } => *node_id == aid,
+            _ => false,
+        })
+        .await
+    }
+}
+
+#[tokio::test]
+async fn two_chats_stream_at_once_and_one_chat_twice_is_busy() {
+    let env = Env::with_aside("allow", "aside_A", "FAKE_CLAUDE_DELAY_MS='100'").await;
+    let mut c = env.client().await;
+    let (pid, a) = c.setup(&env.proj()).await;
+    let b = c.new_chat(pid).await;
+    let first = c.start(a, "one").await.expect("chat A starts");
+    let second = c
+        .start(b, "two")
+        .await
+        .expect("chat B starts at the same time");
+    // The same chat again (its draft root, then the running reply): busy.
+    let again = c.start(a, "more").await;
+    assert_eq!(again.unwrap_err().0, "busy");
+    let reply = first["assistant_node"]["id"].as_i64().unwrap();
+    let again = c.start(reply, "more").await;
+    assert_eq!(again.unwrap_err().0, "busy");
+    // Both finish with their own result; the slot comes back.
+    for s in [&first, &second] {
+        let id = s["assistant_node"]["id"].as_i64().unwrap();
+        assert!(matches!(c.finished(id).await, Event::Result { .. }));
+    }
+    assert!(c.start(reply, "after").await.is_ok());
+}
+
+#[tokio::test]
+async fn cancelling_one_chat_leaves_the_other_running() {
+    let env = Env::with_aside("allow", "aside_A", "FAKE_CLAUDE_DELAY_MS='100'").await;
+    let mut c = env.client().await;
+    let (pid, a) = c.setup(&env.proj()).await;
+    let b = c.new_chat(pid).await;
+    let sa = c.start(a, "one").await.unwrap();
+    let sb = c.start(b, "two").await.unwrap();
+    let (aa, ab) = (
+        sa["assistant_node"]["id"].as_i64().unwrap(),
+        sb["assistant_node"]["id"].as_i64().unwrap(),
+    );
+    // Any node of the chat names it.
+    c.call("turn.cancel", json!({"node_id": aa})).await;
+    assert!(matches!(
+        c.finished(aa).await,
+        Event::Error {
+            reason: Some(clerse_protocol::EndReason::Cancelled),
+            ..
+        }
+    ));
+    assert!(matches!(c.finished(ab).await, Event::Result { .. }));
+}
+
+#[tokio::test]
+async fn turn_cancel_without_a_node_stops_every_turn() {
+    let env = Env::with_aside("allow", "aside_A", "FAKE_CLAUDE_DELAY_MS='100'").await;
+    let mut c = env.client().await;
+    let (pid, a) = c.setup(&env.proj()).await;
+    let b = c.new_chat(pid).await;
+    let ids: Vec<i64> = {
+        let sa = c.start(a, "one").await.unwrap();
+        let sb = c.start(b, "two").await.unwrap();
+        [sa, sb]
+            .iter()
+            .map(|s| s["assistant_node"]["id"].as_i64().unwrap())
+            .collect()
+    };
+    c.call("turn.cancel", json!({})).await;
+    let mut left = ids;
+    while !left.is_empty() {
+        let e = c
+            .wait_event(|e| {
+                matches!(
+                    e,
+                    Event::Error {
+                        reason: Some(clerse_protocol::EndReason::Cancelled),
+                        ..
+                    }
+                )
+            })
+            .await;
+        let Event::Error {
+            node_id: Some(n), ..
+        } = e
+        else {
+            unreachable!()
+        };
+        left.retain(|id| *id != n);
+    }
+    let unknown = c.try_call("turn.cancel", json!({"node_id": 9999})).await;
+    assert_eq!(unknown.unwrap_err().0, "not_found");
+}
+
+#[tokio::test]
+async fn the_concurrent_turn_cap_is_a_setting_defaulting_to_two() {
+    // `deny` parks every turn on a permission, so all of them stay running.
+    let env = Env::new("deny").await;
+    let mut c = env.client().await;
+    let (pid, a) = c.setup(&env.proj()).await;
+    let (b, d) = (c.new_chat(pid).await, c.new_chat(pid).await);
+    c.start(a, "1").await.unwrap();
+    c.start(b, "2").await.unwrap();
+    let third = c.start(d, "3").await.unwrap_err();
+    assert_eq!(third.0, "busy");
+    assert!(third.1.contains("max_concurrent_turns"), "{third:?}");
+    // Out-of-range values are refused; raised to 3, the third chat fits and a fourth does not.
+    let bad = c
+        .try_call(
+            "settings.set",
+            json!({"scope": "global", "key": "max_concurrent_turns", "value": 0}),
+        )
+        .await;
+    assert_eq!(bad.unwrap_err().0, "bad_request");
+    c.call(
+        "settings.set",
+        json!({"scope": "global", "key": "max_concurrent_turns", "value": 3}),
+    )
+    .await;
+    c.start(d, "3").await.expect("the third chat fits");
+    let e = c.new_chat(pid).await;
+    assert_eq!(c.start(e, "4").await.unwrap_err().0, "busy");
+}
+
+#[tokio::test]
+async fn two_live_turns_each_park_their_own_permission_request() {
+    // The recorded `deny` stream asks to Write with the same CLI request id every time: two live
+    // processes send the same id, and the daemon must tell them apart (ADR 0008).
+    let env = Env::new("deny").await;
+    let mut c = env.client().await;
+    let (pid, a) = c.setup(&env.proj()).await;
+    let b = c.new_chat(pid).await;
+    let sa = c.start(a, "one").await.unwrap();
+    let sb = c.start(b, "two").await.unwrap();
+    let (aa, ab) = (
+        sa["assistant_node"]["id"].as_i64().unwrap(),
+        sb["assistant_node"]["id"].as_i64().unwrap(),
+    );
+    let r1 = c.control_request().await;
+    let r2 = c.control_request().await;
+    assert_ne!(r1.request_id, r2.request_id, "ids collide across turns");
+    let mut nodes = [r1.node_id, r2.node_id];
+    nodes.sort();
+    assert_eq!(nodes, [aa.min(ab), aa.max(ab)]);
+    // Answering one resumes only its turn; the other stays parked on its own request.
+    c.call(
+        "permission.respond",
+        json!({"request_id": r1.request_id, "decision": "deny"}),
+    )
+    .await;
+    c.finished(r1.node_id).await;
+    let pending = c.call("events.subscribe", json!({"project_id": pid})).await;
+    let ids: Vec<_> = pending
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["request_id"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(ids, std::slice::from_ref(&r2.request_id));
+    c.call(
+        "permission.respond",
+        json!({"request_id": r2.request_id, "decision": "deny"}),
+    )
+    .await;
+    c.finished(r2.node_id).await;
 }
 
 // ---------- attachments ----------

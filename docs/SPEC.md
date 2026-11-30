@@ -452,14 +452,14 @@ Nothing below needs a protocol change.
 | Context meter (11.8k) | `usage` is on the live `result` event only; not persisted on the node. Shown after a turn, hidden after restart |
 | Collections, Starred, Archive, Trash, Recent | `collection.*`, flags on `Project` |
 | Agent column (Claude Code / Codex CLI) | a provider field (SPEC §9.4, Phase 2); we show "Claude Code" for all |
-| Live-session chip ("4 live"), Running across workspaces | the daemon runs one turn at a time; cross-project events are permission-only |
+| Live-session chip ("4 live"), Running across workspaces | the daemon runs one turn per chat, 2 chats at once by default (ADR 0008); cross-project events are permission-only |
 | Decision history, per-tool timeouts, allow rules | `permission.history`, `permission.rules.*`; settings keys exist only for `permission_timeout_secs` and `model` |
 | Slash-command list, model list | `system:init` data the daemon drops today. The model picker shows the current `global/model` value and edits it as text; the setting is global, not per branch as the palette mockup words it |
 | "Deny and tell Claude why" | exists: `permission.respond` `deny` + `message`. Built in the inbox detail (menu) |
 | Composer `+` (attach), rail New and Search, bottom-bar Section and Tidy | no backend and no behaviour in the SPEC. Drawn as in the mockups; Tidy re-runs the auto layout; the others are inert and listed here |
 | Window `–` and `⤢` | UI state only: fold to tab (park) and focus stage |
 | Branch names ("main", "per-tool") | none in the daemon. "main" for the first root's chain, else the thread title |
-| Several threads "writing" at once | one turn at a time in the daemon; fixture-only |
+| Several threads "writing" at once | one turn per chat, several chats at once (ADR 0008) |
 | Terminal footer (exit code, duration, Rerun) | `ToolCall.result` is text only. Footer shows what is known (error or ok); Rerun is fixture-only |
 | Tool position inside the reply text | tools are a list beside the text, not interleaved. Tool lines are drawn after the text |
 | Diff line numbers | Edit input has old/new strings, no line numbers. Real diffs number from 1; fixture diffs use the mockup's |

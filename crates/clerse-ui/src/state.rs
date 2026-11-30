@@ -1213,10 +1213,13 @@ impl Model {
             "]" => return self.switch_project(1),
             ":" => self.status = "command palette: not in v0".into(),
             "ctrl-c" => {
-                // The daemon's cancel is idempotent, and the turn may belong to
-                // another project or be one this window hasn't seen stream yet.
+                // Stops the selected chat's turn (several chats may run at once, ADR 0008); with
+                // nothing selected, every turn. The daemon's cancel is idempotent, and the turn
+                // may be one this window hasn't seen stream yet.
                 self.status = "cancelling turn…".into();
-                return vec![Call::TurnCancel {}];
+                return vec![Call::TurnCancel {
+                    node_id: self.selected,
+                }];
             }
             "?" => self.help = true,
             _ => {}
@@ -2160,13 +2163,20 @@ mod tests {
     #[test]
     fn ctrl_c_always_sends_cancel() {
         let mut m = model();
-        // The turn may be in another project or not streamed here yet.
-        assert_eq!(m.key("ctrl-c"), vec![Call::TurnCancel {}]);
+        // The turn may be in another project or not streamed here yet; it names the selected chat.
+        assert!(m.selected.is_some());
+        let cancel = Call::TurnCancel {
+            node_id: m.selected,
+        };
+        assert_eq!(m.key("ctrl-c"), vec![cancel.clone()]);
         m.apply(Event::AssistantDelta {
             node_id: 2,
             text: "…".into(),
         });
-        assert_eq!(m.key("ctrl-c"), vec![Call::TurnCancel {}]);
+        assert_eq!(m.key("ctrl-c"), vec![cancel]);
+        // Nothing selected: every turn.
+        m.selected = None;
+        assert_eq!(m.key("ctrl-c"), vec![Call::TurnCancel { node_id: None }]);
     }
 
     #[test]
@@ -3193,7 +3203,10 @@ mod tests {
             }))
             .is_empty()
         );
-        assert!(m.perform(Action::Send(Call::TurnCancel {})).is_empty());
+        assert!(
+            m.perform(Action::Send(Call::TurnCancel { node_id: None }))
+                .is_empty()
+        );
     }
 
     #[test]

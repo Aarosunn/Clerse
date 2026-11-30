@@ -442,7 +442,8 @@ pub enum Call {
         parent_id: Option<NodeId>,
     },
     /// → [`TurnStarted`]. Fills `node_id` if it is a draft, else adds a user child to it.
-    /// Progress arrives as events on `events.subscribe`. One turn at a time (v0).
+    /// Progress arrives as events on `events.subscribe`. One turn per chat (root), at most
+    /// `global/max_concurrent_turns` (default 2) across chats; otherwise `busy` (ADR 0008).
     #[serde(rename = "turn.send")]
     /// `model` / `effort` (all optional, see [`TurnOptions`]) ride beside `prompt`.
     TurnSend {
@@ -486,11 +487,15 @@ pub enum Call {
     /// or not an assistant node). `not_found` for an unknown node.
     #[serde(rename = "context.usage")]
     ContextUsage { node_id: NodeId },
-    /// → `null`. Stops the running turn, if any (kills the `claude` process group);
-    /// its assistant node ends as Error "cancelled". Needed because a hung tool would
-    /// otherwise hold the one-turn slot until the daemon restarts.
+    /// → `null`. Stops the running turn of the chat `node_id` belongs to (kills the `claude`
+    /// process group); its assistant node ends as Error "cancelled". Without `node_id`: every
+    /// running turn (the old meaning, for clients that predate several chats). A chat with no
+    /// running turn is a no-op; `not_found` for an unknown node.
     #[serde(rename = "turn.cancel")]
-    TurnCancel {},
+    TurnCancel {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        node_id: Option<NodeId>,
+    },
     /// → `PermissionRequest[]` still pending. Afterwards this connection receives the
     /// project's events. Replaces any earlier subscription on the same connection.
     #[serde(rename = "events.subscribe")]
