@@ -47,6 +47,7 @@ fn tool(name: &str, input: Value, result: Option<&str>) -> ToolCall {
         input,
         result: result.map(str::to_string),
         is_error: false,
+        ..Default::default()
     }
 }
 

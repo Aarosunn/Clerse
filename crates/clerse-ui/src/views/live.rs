@@ -480,12 +480,14 @@ mod tests {
             tool_use_id: id.into(),
             content: "ok".into(),
             is_error: false,
+            finished_at: None,
         };
         let r#use = Event::ToolUse {
             node_id: 2,
             id: "t1".into(),
             name: "Bash".into(),
             input: json!({}),
+            started_at: None,
         };
         l.apply_event(result("old"), 5_000); // started before this UI: no time
         l.apply_event(r#use, 10_000);
@@ -503,12 +505,14 @@ mod tests {
             id: id.into(),
             name: "Bash".into(),
             input: json!({}),
+            started_at: None,
         };
         let result = |id: &str| Event::ToolResult {
             node_id: 2,
             tool_use_id: id.into(),
             content: "ok".into(),
             is_error: false,
+            finished_at: None,
         };
         l.apply_event(tool("t1"), 1_000);
         l.apply_event(

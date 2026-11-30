@@ -77,9 +77,14 @@ pub struct NodeContent {
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// Assistant node: unix ms (daemon clock) when the turn left `streaming`, whatever the reason.
+    /// Turn duration = `finished_at - created_at`. `None` while running, after a daemon restart
+    /// (end time unknown), and for nodes that never ran.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finished_at: Option<i64>,
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
 pub struct ToolCall {
     pub id: String,
     pub name: String,
@@ -89,6 +94,13 @@ pub struct ToolCall {
     pub result: Option<String>,
     #[serde(default)]
     pub is_error: bool,
+    /// Unix ms (daemon clock): when the `tool_use` arrived.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_at: Option<i64>,
+    /// Unix ms (daemon clock): when the `tool_result` arrived. `None` while running or if the
+    /// turn ended first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finished_at: Option<i64>,
 }
 
 /// A pending tool approval. `AskUserQuestion` arrives here too: `input.questions`
@@ -231,12 +243,16 @@ pub enum Event {
         id: String,
         name: String,
         input: Value,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        started_at: Option<i64>,
     },
     ToolResult {
         node_id: NodeId,
         tool_use_id: String,
         content: String,
         is_error: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        finished_at: Option<i64>,
     },
     ControlRequest(PermissionRequest),
     /// A pending request was answered (by any client) or timed out.
@@ -467,5 +483,40 @@ mod tests {
             .map(|(i, d)| (nodes[i].id, d))
             .collect();
         assert_eq!(order, vec![(1, 0), (2, 1), (3, 2), (4, 2), (5, 0), (9, 0)]);
+    }
+
+    #[test]
+    fn timing_fields_are_optional_and_omitted_when_unset() {
+        // Rows and tapes written before the fields existed still parse...
+        let old: NodeContent = serde_json::from_str(
+            r#"{"text":"a","tools":[{"id":"t","name":"Bash","input":{},"is_error":false}]}"#,
+        )
+        .unwrap();
+        assert_eq!(old.finished_at, None);
+        assert_eq!(old.tools[0].started_at, None);
+        // ...and unset times never appear on the wire.
+        let v = serde_json::to_value(&old).unwrap();
+        assert!(v.get("finished_at").is_none() && v["tools"][0].get("started_at").is_none());
+        let t = ToolCall {
+            started_at: Some(5),
+            finished_at: Some(9),
+            ..Default::default()
+        };
+        let v = serde_json::to_value(&t).unwrap();
+        assert_eq!(
+            (v["started_at"].as_i64(), v["finished_at"].as_i64()),
+            (Some(5), Some(9))
+        );
+        let ev: Event = serde_json::from_str(
+            r#"{"event":"tool_result","node_id":1,"tool_use_id":"t","content":"","is_error":false}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            ev,
+            Event::ToolResult {
+                finished_at: None,
+                ..
+            }
+        ));
     }
 }

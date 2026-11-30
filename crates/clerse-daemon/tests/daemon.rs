@@ -312,10 +312,17 @@ async fn turn_streams_deltas_and_persists_done_node() {
     let aid = started["assistant_node"]["id"].as_i64().unwrap();
 
     let mut text = String::new();
+    let (mut ev_started, mut ev_finished) = (None, None);
     loop {
         match c.wait_event(|_| true).await {
             Event::AssistantDelta { node_id, text: t } if node_id == aid => text.push_str(&t),
-            Event::ToolUse { name, .. } => assert_eq!(name, "Bash"),
+            Event::ToolUse {
+                name, started_at, ..
+            } => {
+                assert_eq!(name, "Bash");
+                ev_started = started_at;
+            }
+            Event::ToolResult { finished_at, .. } => ev_finished = finished_at,
             Event::Result { node_id, .. } if node_id == aid => break,
             _ => {}
         }
@@ -338,6 +345,21 @@ async fn turn_streams_deltas_and_persists_done_node() {
     assert_eq!(a.content.model.as_deref(), Some("claude-haiku-5-5"));
     assert!(a.content.cost_usd.unwrap() > 0.0);
     assert_eq!(a.content.tools[0].result.as_deref(), Some("clerse-ok"));
+    // Timing comes from the daemon clock: tool started <= finished, turn ended after it began.
+    let t = &a.content.tools[0];
+    let (ts, tf) = (t.started_at.unwrap(), t.finished_at.unwrap());
+    let end = a.content.finished_at.unwrap();
+    assert!(a.created_at <= ts && ts <= tf && tf <= end, "{a:?}");
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64;
+    assert!(end <= now);
+    assert_eq!(
+        (ev_started, ev_finished),
+        (Some(ts), Some(tf)),
+        "events carry the stored times"
+    );
     let first_stdin = env
         .log()
         .lines()
@@ -428,6 +450,10 @@ async fn restart_mid_turn_marks_node_error() {
     assert_eq!(
         a.content.error.as_deref(),
         Some("daemon restarted mid-turn")
+    );
+    assert_eq!(
+        a.content.finished_at, None,
+        "end time of a lost turn is unknown"
     );
 }
 
@@ -691,6 +717,7 @@ async fn spawn_failure_errors_node_and_next_turn_replays_history() {
         .find(|n| n.id == bad)
         .unwrap();
     assert_eq!(n.status, NodeStatus::Error);
+    assert!(n.content.finished_at.unwrap() >= n.created_at);
 
     // Continuing from the errored node: no session to resume, so the history is replayed as text.
     c.call(
@@ -908,6 +935,7 @@ async fn crash_without_result_errors_the_node_with_stderr_tail() {
     assert_eq!(a.status, NodeStatus::Error);
     assert_eq!(a.content.error.as_deref(), Some(message.as_str()));
     assert_eq!(a.content.text, "partial");
+    assert!(a.content.finished_at.unwrap() >= a.created_at);
 }
 
 #[tokio::test]
@@ -939,6 +967,7 @@ async fn cancel_during_pending_permission_then_new_turn_works() {
         .unwrap();
     assert_eq!(a.status, NodeStatus::Error);
     assert_eq!(a.content.error.as_deref(), Some("cancelled"));
+    assert!(a.content.finished_at.unwrap() >= a.created_at);
     assert_eq!(c.call("turn.cancel", json!({})).await, Value::Null);
 
     // Busy was released before the error event, so a new turn starts at once.

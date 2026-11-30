@@ -200,6 +200,7 @@ fn tool(name: &str, input: Value, result: Option<&str>, is_error: bool) -> ToolC
         input,
         result: result.map(str::to_string),
         is_error,
+        ..Default::default()
     }
 }
 

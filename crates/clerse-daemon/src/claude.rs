@@ -4,6 +4,7 @@
 
 use crate::App;
 use crate::permissions::{self, Ask};
+use crate::store::now_ms;
 use clerse_protocol::{
     Event, Node, NodeContent, NodeId, NodeStatus, ProjectId, Role, RpcError, ToolCall, TurnStarted,
 };
@@ -443,6 +444,7 @@ async fn supervise(app: Arc<App>, project_id: ProjectId, node_id: NodeId, mut ru
     let msg = format!("turn task failed: {e}");
     n.status = NodeStatus::Error;
     n.content.error = Some(msg.clone());
+    n.content.finished_at = Some(now_ms().max(n.created_at));
     if let Err(e) = app.store.save_node(&n) {
         eprintln!("clerse-daemon: could not save node {node_id}: {e}");
     }
@@ -650,12 +652,13 @@ impl Turn {
                 name,
                 input,
             } => {
+                let started_at = Some(now_ms());
                 self.node.content.tools.push(ToolCall {
                     id: tid.clone(),
                     name: name.clone(),
                     input: input.clone(),
-                    result: None,
-                    is_error: false,
+                    started_at,
+                    ..Default::default()
                 });
                 self.save();
                 self.emit(Event::ToolUse {
@@ -663,6 +666,7 @@ impl Turn {
                     id: tid,
                     name,
                     input,
+                    started_at,
                 });
             }
             CliEvent::ToolResult {
@@ -670,6 +674,8 @@ impl Turn {
                 content,
                 is_error,
             } => {
+                let now = now_ms();
+                let mut finished_at = Some(now);
                 if let Some(t) = self
                     .node
                     .content
@@ -677,8 +683,12 @@ impl Turn {
                     .iter_mut()
                     .find(|t| t.id == tool_use_id)
                 {
+                    // now_ms is wall-clock and can step back; never show a negative duration.
+                    let done = now.max(t.started_at.unwrap_or(now));
+                    finished_at = Some(done);
                     t.result = Some(content.clone());
                     t.is_error = is_error;
+                    t.finished_at = finished_at;
                 }
                 self.save();
                 self.emit(Event::ToolResult {
@@ -686,6 +696,7 @@ impl Turn {
                     tool_use_id,
                     content,
                     is_error,
+                    finished_at,
                 });
             }
             CliEvent::CanUseTool(a) => {
@@ -729,6 +740,7 @@ impl Turn {
                 } else {
                     NodeStatus::Done
                 };
+                self.stamp_finished();
                 self.save();
                 self.busy = None;
                 self.emit(Event::Result {
@@ -766,6 +778,7 @@ impl Turn {
         );
         self.node.status = NodeStatus::Error;
         self.node.content.error = Some(msg.clone());
+        self.stamp_finished();
         self.save();
         // Before the events: a client reacting to `error` must not be told `busy`.
         self.busy = None;
@@ -776,6 +789,11 @@ impl Turn {
         self.emit(Event::NodeUpdated {
             node: self.node.clone(),
         });
+    }
+
+    /// Daemon clock, clamped so `finished_at >= created_at` even if the wall clock stepped back.
+    fn stamp_finished(&mut self) {
+        self.node.content.finished_at = Some(now_ms().max(self.node.created_at));
     }
 
     fn save(&self) {

@@ -7,7 +7,10 @@ use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
 /// Applied in order; `PRAGMA user_version` records how many have run. Append only.
-const MIGRATIONS: &[&str] = &[include_str!("../migrations/0001_init.sql")];
+const MIGRATIONS: &[&str] = &[
+    include_str!("../migrations/0001_init.sql"),
+    include_str!("../migrations/0002_finished_at.sql"),
+];
 
 pub type DbResult<T> = rusqlite::Result<T>;
 
@@ -287,5 +290,40 @@ mod tests {
         assert_eq!(a2.status, NodeStatus::Error);
         assert_eq!(a2.content.text, "hi");
         assert_eq!(s.ancestors(a.id).unwrap(), vec![root]);
+    }
+
+    #[test]
+    fn migration_2_backfills_finished_at_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v1.db");
+        // A version-1 database, built by hand: only migration 0001 has run.
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(MIGRATIONS[0]).unwrap();
+        conn.pragma_update(None, "user_version", 1).unwrap();
+        conn.execute("INSERT INTO projects VALUES (1, '/x', 'x', 0)", [])
+            .unwrap();
+        let row = |id: i64, status: &str, content: &str, updated: i64| {
+            conn.execute(
+                "INSERT INTO nodes (id, project_id, role, status, content_json, created_at, updated_at)
+                 VALUES (?1, 1, 'assistant', ?2, ?3, 1, ?4)",
+                params![id, status, content, updated],
+            )
+            .unwrap();
+        };
+        row(1, "done", r#"{"text":"a"}"#, 500);
+        row(2, "error", r#"{"error":"cancelled"}"#, 600);
+        row(3, "error", r#"{"error":"daemon restarted mid-turn"}"#, 700);
+        row(4, "streaming", r#"{}"#, 800);
+        drop(conn);
+
+        let finished = |s: &Store, id| s.get_node(id).unwrap().unwrap().content.finished_at;
+        let s = Store::open(&path).unwrap();
+        assert_eq!(finished(&s, 1), Some(500));
+        assert_eq!(finished(&s, 2), Some(600));
+        assert_eq!(finished(&s, 3), None, "restart: end time unknown");
+        assert_eq!(finished(&s, 4), None, "still running");
+        drop(s);
+        let s = Store::open(&path).unwrap(); // a second open changes nothing
+        assert_eq!(finished(&s, 1), Some(500));
     }
 }

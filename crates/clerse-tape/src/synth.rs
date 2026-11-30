@@ -144,6 +144,7 @@ fn node(id: NodeId, parent: Option<NodeId>, role: Role, text: &str, tools: Vec<T
             cost_usd: assistant.then_some((40 + id) as f64 / 10_000.0),
             model: assistant.then(|| MODEL.to_owned()),
             error: None,
+            finished_at: None,
         },
         claude_session_id: assistant.then(|| format!("synth-session-{id}")),
         x: 0.0,
@@ -163,6 +164,7 @@ fn edit_tool(id: NodeId) -> ToolCall {
         }),
         result: Some("The file /home/user/code/demo/src/permissions.rs has been updated.".into()),
         is_error: false,
+        ..Default::default()
     }
 }
 
@@ -173,6 +175,7 @@ fn bash_tool(id: NodeId) -> ToolCall {
         input: json!({"command": "cargo test -p clerse-daemon permissions"}),
         result: Some("running 6 tests\ntest result: ok. 6 passed; 0 failed".into()),
         is_error: false,
+        ..Default::default()
     }
 }
 
@@ -317,6 +320,7 @@ pub fn synth(n_deltas: usize, threads: usize, gap_ms: u64) -> Tape {
                 id: tool_id.clone(),
                 name: tool.name.clone(),
                 input: tool.input.clone(),
+                started_at: None,
             });
             b.t += gap_ms * 4;
             b.event(Event::ToolResult {
@@ -324,6 +328,7 @@ pub fn synth(n_deltas: usize, threads: usize, gap_ms: u64) -> Tape {
                 tool_use_id: tool_id.clone(),
                 content: tool.result.clone().unwrap_or_default(),
                 is_error: false,
+                finished_at: None,
             });
             b.t += gap_ms;
         }
@@ -359,6 +364,7 @@ pub fn synth(n_deltas: usize, threads: usize, gap_ms: u64) -> Tape {
         cost_usd: Some(cost),
         model: Some(MODEL.into()),
         error: None,
+        finished_at: None,
     };
     b.t += 3;
     b.event(Event::NodeUpdated { node: asst });

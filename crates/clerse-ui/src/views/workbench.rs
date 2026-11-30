@@ -3748,6 +3748,7 @@ mod tests {
                 input: json!({ key: v }),
                 result: Some("out".into()),
                 is_error: false,
+                ..Default::default()
             };
             let n = l.model.nodes.iter_mut().find(|n| n.id == 2).unwrap();
             n.content.tools = vec![
@@ -4122,6 +4123,7 @@ mod tests {
                     id: id.into(),
                     name: name.into(),
                     input,
+                    started_at: None,
                 }),
             );
             incoming(
@@ -4132,6 +4134,7 @@ mod tests {
                     tool_use_id: id.into(),
                     content: "ok".into(),
                     is_error: false,
+                    finished_at: None,
                 }),
             );
         }
@@ -4218,6 +4221,7 @@ mod tests {
                 input: json!({"todos": [
                     {"content": "a", "status": "completed"},
                     {"content": "b", "status": "pending"}]}),
+                started_at: None,
             })),
         );
         let has = |wb: &Entity<Workbench>, cx: &mut VisualTestContext, plan: bool| {

@@ -57,8 +57,8 @@ Delivered only to connections subscribed to the node's project, except `control_
 | `node_created` | `node` | a node is created (e.g. the assistant node at turn start) |
 | `node_updated` | `node` | status or content changed: draft filled, turn finished or failed |
 | `assistant_delta` | `node_id, text` | a chunk of assistant text streams in (append to `content.text`) |
-| `tool_use` | `node_id, id, name, input` | the assistant calls a tool |
-| `tool_result` | `node_id, tool_use_id, content, is_error` | a tool call finishes (content truncated) |
+| `tool_use` | `node_id, id, name, input, started_at?` | the assistant calls a tool |
+| `tool_result` | `node_id, tool_use_id, content, is_error, finished_at?` | a tool call finishes (content truncated) |
 | `control_request` | the `PermissionRequest` fields, flat | a tool needs approval (includes `AskUserQuestion`) |
 | `permission_resolved` | `request_id, allowed, reason` | a request was answered by any client, or timed out; also with reason "turn ended" / "turn cancelled" when its turn ends first; also for requests auto-allowed by `allow_always` (reason "... is always allowed for this project"), which were never announced by a `control_request`. Clients must ignore unknown `request_id`s |
 | `result` | `node_id, text, cost_usd?, session_id?, usage, is_error` | the turn's final result |
@@ -68,8 +68,10 @@ Delivered only to connections subscribed to the node's project, except `control_
 
 - **Project**: `id, path, name, created_at`.
 - **Node**: `id, project_id, parent_id (null = root), role ("user"|"assistant"), status ("draft"|"streaming"|"done"|"error"), content (NodeContent), claude_session_id (null until known), x, y (reserved, ignore), created_at`. A turn is a user node plus its assistant child.
-- **NodeContent**: `text` (default `""`); optional, omitted when empty: `tools` (ToolCall[]), `cost_usd`, `model`, `error` (set when status is `error`).
-- **ToolCall**: `id, name, input (any JSON), result` (omitted while running), `is_error` (default false).
+- **NodeContent**: `text` (default `""`); optional, omitted when empty: `tools` (ToolCall[]), `cost_usd`, `model`, `error` (set when status is `error`), `finished_at` (assistant node: unix ms when the turn left `streaming`, whatever the reason; turn duration = `finished_at - created_at`; absent while running and after a daemon restart, when the end is unknown).
+- **ToolCall**: `id, name, input (any JSON), result` (omitted while running), `is_error` (default false), `started_at` / `finished_at` (unix ms: when the daemon saw the `tool_use` / `tool_result`; `finished_at` absent while running or if the turn ended first).
+
+All times come from the daemon's clock, the same as `created_at` (`finished_at` is clamped to never precede its start). A client on another machine must not compare them with its own clock. Old rows get `finished_at` backfilled by migration 0002; tool times are not backfilled.
 - **PermissionRequest**: `request_id, project_id, node_id, tool_name, input, description?, decision_reason?, deadline_ms`.
 - **Decision**: see above.
 

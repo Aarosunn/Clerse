@@ -928,6 +928,7 @@ mod tests {
             input,
             result: result.map(Into::into),
             is_error: false,
+            ..Default::default()
         }
     }
 
@@ -1069,6 +1070,7 @@ mod tests {
             id: id.into(),
             name: "Write".into(),
             input: json!({"file_path": path, "content": "x"}),
+            started_at: None,
         };
         m.apply(edit("w1", "/w/pending.rs"));
         m.apply(edit("w2", "/w/failed.rs"));
@@ -1077,18 +1079,21 @@ mod tests {
             tool_use_id: "w2".into(),
             content: "denied".into(),
             is_error: true,
+            finished_at: None,
         });
         m.apply(Event::ToolUse {
             node_id: 4,
             id: "w3".into(),
             name: "Edit".into(),
             input: json!({}),
+            started_at: None,
         });
         m.apply(Event::ToolResult {
             node_id: 4,
             tool_use_id: "w3".into(),
             content: "ok".into(),
             is_error: false,
+            finished_at: None,
         });
         let r = reader_scene(&m, &UiState::default(), 0, false).unwrap();
         assert_eq!(

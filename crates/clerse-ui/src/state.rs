@@ -775,14 +775,15 @@ impl Model {
                 id,
                 name,
                 input,
+                started_at,
             } => {
                 if let Some(n) = self.node_mut(node_id) {
                     n.content.tools.push(ToolCall {
                         id,
                         name,
                         input,
-                        result: None,
-                        is_error: false,
+                        started_at,
+                        ..Default::default()
                     });
                 }
             }
@@ -791,6 +792,7 @@ impl Model {
                 tool_use_id,
                 content,
                 is_error,
+                finished_at,
             } => {
                 let tool = self
                     .node_mut(node_id)
@@ -798,6 +800,7 @@ impl Model {
                 if let Some(t) = tool {
                     t.result = Some(content);
                     t.is_error = is_error;
+                    t.finished_at = finished_at;
                 }
             }
             Event::ControlRequest(req) => {
@@ -1944,12 +1947,14 @@ mod tests {
             id: "t1".into(),
             name: "Write".into(),
             input: json!({}),
+            started_at: None,
         });
         m.apply(Event::ToolResult {
             node_id: 2,
             tool_use_id: "t1".into(),
             content: "ok".into(),
             is_error: false,
+            finished_at: None,
         });
         assert_eq!(m.nodes[1].content.tools[0].result.as_deref(), Some("ok"));
     }
