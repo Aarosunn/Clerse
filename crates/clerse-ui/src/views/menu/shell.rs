@@ -52,7 +52,13 @@ pub fn icon_of(g: Glyph) -> Icon {
 /// `m`: the sidebar's width and icon state; `ctl_w`: the right block's width when a side card is
 /// shown (see `fit::top_ctl_w`). The brand block is exactly the sidebar's width in both states
 /// (the toggle hangs out past it), so the search bar centres over the main card.
-pub fn top_bar(t: &TopBar, m: &fit::MenuFit, ctl_w: Option<f32>, tx: &Tx) -> Div {
+pub fn top_bar(
+    t: &TopBar,
+    m: &fit::MenuFit,
+    ctl_w: Option<f32>,
+    brand_from: Option<f32>,
+    tx: &Tx,
+) -> Div {
     let icons = m.icons;
     let view_tx = tx.clone();
     let seg = segmented(
@@ -71,39 +77,52 @@ pub fn top_bar(t: &TopBar, m: &fit::MenuFit, ctl_w: Option<f32>, tx: &Tx) -> Div
     .on_select("menu-view", move |i, w, cx| {
         view_tx.send(Click::View(i), w, cx)
     });
+    let brand = div()
+        .relative()
+        .w_full()
+        .pl(u(if icons { 24. } else { 26. }))
+        .flex()
+        .items_center()
+        .gap(u(10.))
+        .child(
+            // The box is the old glyph's footprint, so the wordmark stays put.
+            div()
+                .id("menu-logo")
+                .cursor_pointer()
+                .on_click(tx.on(Click::Canvas))
+                .w(u(20.5))
+                .flex_none()
+                .flex()
+                .justify_center()
+                .child(clerse_theme::mark::mark(u(24.)).mono(color(TEXT_SECONDARY))),
+        )
+        .children((!icons).then(|| text_w(16.4, TEXT_SECONDARY, WEIGHT_SEMIBOLD).child("clerse")))
+        // A narrow window forces the icons whatever was chosen: nothing to toggle.
+        .children((!m.forced).then(|| sidebar_toggle(icons, tx)));
+    // The brand block follows the sidebar's slide (same curve and time), so the chevron and the
+    // search bar move with it instead of snapping.
+    let to = m.sidebar_w;
+    let slot = div()
+        .flex_none()
+        .h_full()
+        .flex()
+        .items_center()
+        .child(brand);
+    let slot = match brand_from {
+        Some(from) if from != to => super::tween_eased(
+            slot,
+            ("menu-brand-slide", tx.slide.unwrap_or(0) as usize),
+            move |d, k| d.w(u(from + (to - from) * k)),
+        ),
+        _ => slot.w(u(to)).into_any_element(),
+    };
     div()
         .w_full()
         .h(u(64.))
         .flex_none()
         .flex()
         .items_center()
-        .child(
-            div()
-                .relative()
-                .w(u(m.sidebar_w))
-                .flex_none()
-                .pl(u(if icons { 24. } else { 26. }))
-                .flex()
-                .items_center()
-                .gap(u(10.))
-                .child(
-                    // The box is the old glyph's footprint, so the wordmark stays put.
-                    div()
-                        .id("menu-logo")
-                        .cursor_pointer()
-                        .on_click(tx.on(Click::Canvas))
-                        .w(u(20.5))
-                        .flex_none()
-                        .flex()
-                        .justify_center()
-                        .child(clerse_theme::mark::mark(u(24.)).mono(color(TEXT_SECONDARY))),
-                )
-                .children(
-                    (!icons).then(|| text_w(16.4, TEXT_SECONDARY, WEIGHT_SEMIBOLD).child("clerse")),
-                )
-                // A narrow window forces the icons whatever was chosen: nothing to toggle.
-                .children((!m.forced).then(|| sidebar_toggle(icons, tx))),
-        )
+        .child(slot)
         .child(
             // Centred in the space between the brand block and the controls, 560 at most. The
             // text field keeps its I-beam; a click focuses the filter like `/`.
@@ -113,7 +132,9 @@ pub fn top_bar(t: &TopBar, m: &fit::MenuFit, ctl_w: Option<f32>, tx: &Tx) -> Div
                 .min_w_0()
                 .flex()
                 .justify_center()
-                .px(u(8.))
+                // The collapsed sidebar's chevron hangs out past the brand block (30 px wide at
+                // +8): keep the bar clear of it, on both sides so the bar stays centred.
+                .px(u(if icons && !m.forced { 42. } else { 8. }))
                 .child(
                     top_search(&t.search_placeholder, Some(&t.search_key))
                         .id("menu-search")
@@ -382,15 +403,26 @@ fn bulge_at(
     let hover = tx.clone();
     gpui::deferred(
         div()
-            .id(("menu-bulge", i))
             .debug_selector(|| "menu-bulge".into())
             .absolute()
             .left(u(fit::SIDEBAR_ICONS_W - 12. - BULGE_LEAD))
             .top(u(top + (ROW_H - BULGE_H) / 2. - BULGE_FILLET))
-            .cursor_pointer()
-            .on_hover(move |on, _, cx| hover.hover(i, *on, true, cx))
-            .on_click(tx.on(click))
-            .child(menu_bulge(label, count, alert)),
+            .child(menu_bulge(label, count, alert))
+            .child(
+                // The 52 px body only (not the transparent fillet bands): hover, click, and
+                // `occlude` so a click here never also reaches the table row underneath.
+                div()
+                    .id(("menu-bulge", i))
+                    .absolute()
+                    .top(u(BULGE_FILLET))
+                    .left_0()
+                    .right_0()
+                    .h(u(BULGE_H))
+                    .occlude()
+                    .cursor_pointer()
+                    .on_hover(move |on, _, cx| hover.hover(i, *on, true, cx))
+                    .on_click(tx.on(click)),
+            ),
     )
     .with_priority(1)
     .into_any_element()
@@ -420,8 +452,15 @@ fn icon_sidebar(s: &Sidebar, tx: &Tx) -> Div {
             } else {
                 n as f32 * ROW_H + DIVIDER_H + (h - n) as f32 * ROW_H
             } + f32::from(tx.scroll.offset().y);
-            bulge_at(&r.label, r.count, r.alert, top, h, Click::Nav(h), tx)
-        });
+            (top, h, r)
+        })
+        // Hover only updates when the pointer moves, so a wheel scroll can carry the row out of
+        // the list: no bulge then (it is not clipped and would float over New or the pinned rows).
+        .filter(|&(top, ..)| {
+            let list_h = f32::from(tx.scroll.bounds().size.height);
+            list_h <= 0. || (top >= 0. && top + ROW_H <= list_h)
+        })
+        .map(|(top, h, r)| bulge_at(&r.label, r.count, r.alert, top, h, Click::Nav(h), tx));
     div()
         .w(u(fit::SIDEBAR_ICONS_W))
         .h_full()

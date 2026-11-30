@@ -41,9 +41,16 @@ pub struct MenuView {
     side_on: (Option<usize>, Option<usize>),
     side_scroll: gpui::ScrollHandle,
     /// Counts collapse/expand toggles; `None` until the first, so a fresh menu does not animate.
-    side_slide: Option<u64>,
+    side_slide: Option<(u64, std::time::Instant)>,
     /// The same for the side card (`i`, its chevron).
-    details_slide: Option<u64>,
+    details_slide: Option<(u64, std::time::Instant)>,
+}
+
+/// A toggle's serial while its slide can still be playing: the animation's state is dropped when
+/// its element is not drawn, so an old serial would replay on reopen or resize. Afterwards `None`.
+fn playing(s: Option<(u64, std::time::Instant)>) -> Option<u64> {
+    s.filter(|(_, at)| at.elapsed() < std::time::Duration::from_millis(motion::SIDEBAR_MS + 50))
+        .map(|(n, _)| n)
 }
 
 /// How the screens report a mouse click. A click for the model (`Click`) is emitted as an event;
@@ -170,12 +177,20 @@ impl MenuView {
                 && collapsed(&self.scene).is_some()
                 && collapsed(&scene) != collapsed(&self.scene)
             {
-                self.side_slide = Some(self.side_slide.map_or(0, |n| n + 1));
+                self.side_slide = Some((
+                    self.side_slide.map_or(0, |(n, _)| n + 1),
+                    std::time::Instant::now(),
+                ));
+                // The row under the pointer is not the one it was.
+                self.side_on = (None, None);
             }
             let open = |s: &MenuScene| s.screen.as_ref().map(|s| s.side_open);
             let has_side = |s: &MenuScene| s.screen.as_ref().is_some_and(|s| s.side.is_some());
             if has_side(&scene) && has_side(&self.scene) && open(&scene) != open(&self.scene) {
-                self.details_slide = Some(self.details_slide.map_or(0, |n| n + 1));
+                self.details_slide = Some((
+                    self.details_slide.map_or(0, |(n, _)| n + 1),
+                    std::time::Instant::now(),
+                ));
             } else if !has_side(&scene) {
                 // Gone for good: a card that comes back later must not replay the last slide.
                 self.details_slide = None;
@@ -258,6 +273,10 @@ fn side_w(s: &Screen) -> Option<f32> {
     })
 }
 
+fn side_w_opt(s: &Screen) -> Option<f32> {
+    side_w(s)
+}
+
 /// A request pane cannot be collapsed.
 fn side_open(s: &Screen) -> bool {
     s.side_open || matches!(s.side, Some(Side::Request(_)))
@@ -304,6 +323,10 @@ fn screen(s: &Screen, w: f32, tx: &Tx) -> AnyElement {
             &s.shell.top,
             &m,
             fit::top_ctl_w(&m, side_w),
+            tx.slide.map(|_| {
+                let open = side_open(s);
+                fit::menu_with(w, side_w_opt(s), !s.shell.sidebar.collapsed, open).sidebar_w
+            }),
             tx,
         ))
         .child(
@@ -370,6 +393,15 @@ fn sidebar_slid(
         ),
         _ => side.into_any_element(),
     }
+}
+
+/// Play `f(el, k)` over the sidebar's time on its curve (`k` is the eased progress).
+pub(super) fn tween_eased(
+    el: gpui::Div,
+    id: (&'static str, usize),
+    f: impl Fn(gpui::Div, f32) -> gpui::Div + 'static,
+) -> AnyElement {
+    motion::animate_eased(el, id, motion::sidebar(), motion::ease_in_out, f)
 }
 
 /// Play `f(el, t)` over the sidebar's 280 ms (linear `t`; `f` shapes it) when `slide` is set,
@@ -456,12 +488,26 @@ impl NoSide for gpui::Div {
 impl Render for MenuView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let size = size_f(window.viewport_size());
+        // gpui sends no "left" for an element that stops being drawn (the menu closed under the
+        // pointer), so a stale hot row is dropped when the pointer is nowhere near the sidebar
+        // strip (a bulge reaches 400 px at most) or the sidebar is not collapsed at all.
+        if self.side_hot().is_some() {
+            let near = f32::from(window.mouse_position().x) < fit::SIDEBAR_ICONS_W + 400.;
+            let icons = self
+                .scene
+                .screen
+                .as_ref()
+                .is_some_and(|s| fit_of(s, size.0).icons);
+            if !(near && icons) {
+                self.side_on = (None, None);
+            }
+        }
         let tx = Tx {
             me: cx.entity().downgrade(),
             hot: self.side_hot(),
             scroll: self.side_scroll.clone(),
-            slide: self.side_slide,
-            details_slide: self.details_slide,
+            slide: playing(self.side_slide),
+            details_slide: playing(self.details_slide),
         };
         let local = self.local.clone();
         // The screen behind an overlay, for the palette's drop.
@@ -667,7 +713,11 @@ mod tests {
         cx.simulate_keystrokes("b");
         assert_eq!(width(cx), px(fit::SIDEBAR_ICONS_W));
         assert!(saved());
-        // The chevron sits past the icon column and expands it again.
+        // The chevron sits past the icon column and expands it again. (The brand block slides
+        // with the sidebar: let it land first, animations run on the real clock.)
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
         let at = center(cx, "menu-sidebar-toggle");
         cx.simulate_click(at, Modifiers::default());
         assert_eq!(width(cx), px(fit::SIDEBAR_W));
@@ -764,14 +814,83 @@ mod tests {
         let onto = gpui::point(px(fit::SIDEBAR_ICONS_W + 20.), row.y);
         cx.simulate_mouse_move(onto, None, Modifiers::default());
         cx.run_until_parked();
-        assert!(cx.debug_bounds("menu-bulge").is_some());
+        // (`debug_bounds` keeps the last drawn box, so it cannot show the bulge is still there:
+        // ask the view whose row is open.)
+        let hot = |wb: &Entity<Workbench>, cx: &mut gpui::VisualTestContext| {
+            wb.read_with(cx, |t, cx| {
+                t.menu_view.as_ref().unwrap().read(cx).side_hot()
+            })
+        };
+        assert_eq!(hot(&wb, cx), Some(1));
         // Out over the main card: closed.
         let away = gpui::point(px(700.), px(500.));
         cx.simulate_mouse_move(away, None, Modifiers::default());
-        // (`debug_bounds` keeps the last drawn bulge's box, so ask the view.)
-        let hot = wb.read_with(cx, |t, cx| {
-            t.menu_view.as_ref().unwrap().read(cx).side_hot()
+        assert_eq!(hot(&wb, cx), None);
+    }
+
+    #[gpui::test]
+    fn a_finished_slide_does_not_replay_and_a_stale_hot_row_is_dropped(cx: &mut TestAppContext) {
+        let (wb, cx) = open_menu(cx);
+        cx.simulate_keystrokes("b");
+        std::thread::sleep(std::time::Duration::from_millis(450));
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+        // Any later redraw (reopen, resize) draws the settled layout at once, not from 240 again.
+        cx.simulate_resize(size(px(1500.), px(900.)));
+        cx.run_until_parked();
+        let card = cx.debug_bounds("menu-main-card").expect("card");
+        assert_eq!(card.origin.x, px(fit::SIDEBAR_ICONS_W));
+        // A hot row left over from before the menu closed is dropped when the pointer is far away.
+        cx.simulate_mouse_move(gpui::point(px(900.), px(500.)), None, Modifiers::default());
+        let view = wb.read_with(cx, |t, _| t.menu_view.clone().unwrap());
+        view.update(cx, |v, cx| {
+            v.side_on = (Some(1), None);
+            cx.notify();
         });
-        assert_eq!(hot, None);
+        cx.run_until_parked();
+        assert_eq!(view.read_with(cx, |v, _| v.side_hot()), None);
+    }
+
+    #[gpui::test]
+    fn a_click_on_the_bulge_does_not_also_click_the_table_row_under_it(cx: &mut TestAppContext) {
+        let (wb, cx) = open_menu(cx);
+        cx.simulate_keystrokes("b");
+        // Let the collapse slide end first (its wrapper leaves the tree when it does, which
+        // would swallow a click that straddles it).
+        std::thread::sleep(std::time::Duration::from_millis(450));
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+        let mut seen = vec![];
+        for row in [1, 2] {
+            // Back to Home (the table), then hover sidebar row `row` and click its bulge.
+            wb.update(cx, |t, _| {
+                let l = t.live_mut().unwrap();
+                l.model.menu.screen = crate::menu_live::MenuScreen::Home;
+            });
+            cx.run_until_parked();
+            let at = cx
+                .debug_bounds(["menu-icon-row-1", "menu-icon-row-2"][row - 1])
+                .expect("row")
+                .center();
+            cx.simulate_mouse_move(at, None, Modifiers::default());
+            cx.run_until_parked();
+            let b = cx.debug_bounds("menu-bulge").expect("bulge open");
+            // Over the bulge's body, to the right of the label's start: inside the main card,
+            // where the workspace table's rows are.
+            // (Row 2's bulge body overlaps the first table row from its middle down.)
+            let on = gpui::point(b.origin.x + px(BULGE_LEAD + 30.), b.center().y + px(15.));
+            cx.simulate_click(on, Modifiers::default());
+            cx.run_until_parked();
+            let (ws, col) = wb.read_with(cx, |t, _| {
+                let m = &t.live_ref().unwrap().model.menu;
+                (m.ws, m.col)
+            });
+            // The sidebar row opens that workspace's chats (column 2). Had the click fallen
+            // through to the table row beneath, `Click::Row` would have moved focus to column 0.
+            assert_eq!(col, 2, "row {row}");
+            seen.push(ws);
+        }
+        assert_ne!(seen[0], seen[1], "{seen:?}");
+        assert!(seen.iter().all(Option::is_some));
     }
 }
