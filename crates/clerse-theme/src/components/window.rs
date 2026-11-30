@@ -257,7 +257,7 @@ pub(super) enum PillSize {
     TabSmall,
     /// A menu table row: 20 px, radius 5, 11.5 px mono.
     Row,
-    /// Row on the cursor row's accent fill: a dark tint stands in for the brick fill.
+    /// Row on the cursor row's accent fill.
     RowCursor,
 }
 
@@ -267,9 +267,11 @@ pub(super) fn status_pill(pill: Pill, word: &str, size: PillSize) -> Div {
     let row = matches!(size, PillSize::Row | PillSize::RowCursor);
     let (fill, fg, mark) = match pill {
         Pill::Live => (color_a(PILL_DARK_A), PILL_LIVE_TEXT, PILL_LIVE_TEXT),
+        // Menu rows: brick, and a lighter brick on the cursor row (the preview's old colouring).
         Pill::Waiting if size == PillSize::RowCursor => {
-            (color_a(PILL_DARK_A), PILL_LIVE_TEXT, PILL_LIVE_TEXT)
+            (color(PILL_ROW_WAITING_CURSOR), CREAM, CREAM)
         }
+        Pill::Waiting if size == PillSize::Row => (color(BRICK), CREAM, CREAM),
         Pill::Waiting => (color(WAITING), PILL_WAITING_TEXT, PILL_WAITING_TEXT),
         Pill::Failed => (color_a(PILL_FAILED_A), PILL_FAILED_TEXT, PILL_FAILED_DOT),
         Pill::Stopped => (color_a(PILL_DARK_A), PILL_STOPPED_TEXT, PILL_STOPPED_TEXT),
