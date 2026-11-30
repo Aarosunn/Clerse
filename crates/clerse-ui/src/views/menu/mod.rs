@@ -309,6 +309,14 @@ fn fit_of(s: &Screen, w: f32) -> MenuFit {
 /// `s` in a window `w` px wide.
 fn screen(s: &Screen, w: f32, tx: &Tx) -> AnyElement {
     let m: MenuFit = fit_of(s, w);
+    // The card's slide starts from what the opposite state drew; if that was never on screen
+    // (too narrow for the card) there is nothing to slide from.
+    let before = fit::menu_with(w, side_w_opt(s), s.shell.sidebar.collapsed, !side_open(s));
+    let mut tx = tx.clone();
+    if !(before.side || before.strip) {
+        tx.details_slide = None;
+    }
+    let tx = &tx;
     // Columns is full-bleed: it pads its own header.
     let bleed = matches!(s.main, Main::Columns(_));
     let inner = if bleed {
@@ -862,6 +870,21 @@ mod tests {
         cx.simulate_mouse_move(gpui::point(px(200.), px(300.)), None, Modifiers::default());
         cx.simulate_keystrokes("tab");
         assert_eq!(view.read_with(cx, |v, _| v.side_hot()), None);
+    }
+
+    #[gpui::test]
+    fn the_details_card_does_not_slide_from_a_card_that_was_never_drawn(cx: &mut TestAppContext) {
+        let (_, cx) = open_menu(cx);
+        cx.simulate_resize(size(px(1000.), px(800.)));
+        cx.run_until_parked();
+        // 1000 px with the full sidebar: the card does not fit, the strip does.
+        cx.simulate_keystrokes("i");
+        let w = cx.debug_bounds("menu-side-card").expect("card").size.width;
+        assert!(w <= px(352.), "{w:?}");
+        assert!(
+            cx.debug_bounds("menu-main-card").expect("main").size.width >= px(560.),
+            "the main card is never squeezed below its minimum"
+        );
     }
 
     #[gpui::test]
