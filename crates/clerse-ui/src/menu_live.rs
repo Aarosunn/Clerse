@@ -20,7 +20,8 @@ use clerse_protocol::{
 use serde_json::{Value, json};
 
 use crate::derive::{
-    attach_kind, edit_strings, file_name, relative_time, str_of, target, threads, title_of,
+    attach_kind, edit_strings, file_name, format_duration, relative_time, str_of, target, threads,
+    title_of,
 };
 use crate::markdown;
 use crate::menu::*;
@@ -177,20 +178,25 @@ impl Th<'_> {
             .is_some_and(|n| n.status == NodeStatus::Error)
     }
 
-    fn streaming(&self) -> bool {
-        self.nodes.iter().any(|n| n.status == NodeStatus::Streaming)
-    }
-
     fn leaf(&self) -> NodeId {
         self.nodes.last().map_or(self.head, |n| n.id)
     }
 
-    /// "waiting", "writing", "failed", or "4 min".
+    /// How long the running reply has been going ("12s", "1m 5s"): the daemon creates the reply
+    /// node when the turn starts, so its age is the turn's. `None` when nothing streams.
+    fn running_for(&self, now: i64) -> Option<String> {
+        self.nodes
+            .iter()
+            .find(|n| n.status == NodeStatus::Streaming)
+            .map(|n| format_duration(now - n.created_at))
+    }
+
+    /// "waiting", the running time ("12s"), "failed", or "4 min".
     fn right(&self, now: i64) -> String {
         if self.request.is_some() {
             "waiting".into()
-        } else if self.streaming() {
-            "writing".into()
+        } else if let Some(t) = self.running_for(now) {
+            t
         } else if self.failed() {
             "failed".into()
         } else {
@@ -1030,7 +1036,7 @@ fn pickups(cx: &Ctx) -> Vec<Pickup> {
                 status: s(status_word(th.dot)),
                 time: match th.request {
                     Some(r) => format!("{} s left", secs_left(r, now)),
-                    None => short(th.last, now),
+                    None => th.running_for(now).unwrap_or_else(|| short(th.last, now)),
                 },
             }
         })
@@ -1151,7 +1157,12 @@ fn columns(cx: &Ctx, cur: bool) -> Columns {
                     elbow: th.depth > 0,
                     cursor: Some(i) == sel_t && st.col == 2 && cur,
                     dim: th.failed(),
-                    ..mrow(None, th.dot, &th.title, short(th.last, now))
+                    ..mrow(
+                        None,
+                        th.dot,
+                        &th.title,
+                        th.running_for(now).unwrap_or_else(|| short(th.last, now)),
+                    )
                 }
             })
             .collect()

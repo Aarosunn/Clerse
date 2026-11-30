@@ -222,6 +222,10 @@ fn pickups_put_waiting_and_running_first_then_recent() {
     let h = home_of(&l, &MenuState::default());
     let titles: Vec<_> = h.pickups.iter().map(|p| p.title.as_str()).collect();
     assert_eq!(titles, ["running", "waiting", "idle newest"]);
+    // A running chat shows how long its reply has run (ticks with the clock), not "now".
+    assert_eq!(h.pickups[0].time, "60m 0s");
+    l.now_ms += 5000;
+    assert_eq!(home_of(&l, &MenuState::default()).pickups[0].time, "60m 5s");
     let w = &h.pickups[1];
     assert_eq!((w.dot, w.time.as_str()), (Dot::Waiting, "41 s left"));
     assert_eq!(w.body[1], c("cargo clippy"));
