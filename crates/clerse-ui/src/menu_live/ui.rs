@@ -227,6 +227,8 @@ pub enum Click {
     Nav(usize),
     /// The top-bar chevron: collapse or expand the sidebar, like `b`.
     Sidebar,
+    /// The side card's chevron and its strip's open button: collapse or open it, like `i`.
+    Details,
     /// The pinned "Waiting on you" row.
     Waiting,
     /// The "Canvas" row and the top-bar logo: back to the canvas.
@@ -299,6 +301,10 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
         }
         Click::Sidebar => {
             st.sidebar_collapsed = !st.sidebar_collapsed;
+            None
+        }
+        Click::Details => {
+            st.details_collapsed = !st.details_collapsed;
             None
         }
         Click::Canvas => (st.layer == Layer::None).then_some(Action::Close),

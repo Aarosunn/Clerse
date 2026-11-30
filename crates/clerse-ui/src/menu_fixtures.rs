@@ -8,6 +8,12 @@ use crate::scene::{Dot, Span};
 
 pub fn load(name: &str) -> Option<MenuScene> {
     // "<name>-collapsed": the same screen with the sidebar collapsed (shots; not in the gallery).
+    // "<name>-details-closed": the side card collapsed to its strip.
+    if let Some(base) = name.strip_suffix("-details-closed") {
+        let mut sc = load(base)?;
+        sc.screen.as_mut()?.side_open = false;
+        return Some(sc);
+    }
     if let Some(base) = name.strip_suffix("-collapsed") {
         let mut sc = load(base)?;
         sc.screen.as_mut()?.shell.sidebar.collapsed = true;
@@ -15,7 +21,12 @@ pub fn load(name: &str) -> Option<MenuScene> {
     }
     let screen = |shell, main, side| MenuScene {
         backdrop: Backdrop::None,
-        screen: Some(Screen { shell, main, side }),
+        screen: Some(Screen {
+            shell,
+            main,
+            side,
+            side_open: true,
+        }),
         overlay: None,
     };
     let overlay = |backdrop, o| MenuScene {

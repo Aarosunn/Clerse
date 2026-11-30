@@ -42,6 +42,8 @@ pub struct MenuView {
     side_scroll: gpui::ScrollHandle,
     /// Counts collapse/expand toggles; `None` until the first, so a fresh menu does not animate.
     side_slide: Option<u64>,
+    /// The same for the side card (`i`, its chevron).
+    details_slide: Option<u64>,
 }
 
 /// How the screens report a mouse click. A click for the model (`Click`) is emitted as an event;
@@ -58,6 +60,8 @@ pub struct Tx {
     pub scroll: gpui::ScrollHandle,
     /// The sidebar was just collapsed or expanded: animate its width (the serial restarts it).
     pub slide: Option<u64>,
+    /// The side card was just collapsed or opened: animate it.
+    pub details_slide: Option<u64>,
 }
 
 impl Tx {
@@ -126,6 +130,7 @@ impl MenuView {
             ),
             side_scroll: Default::default(),
             side_slide: None,
+            details_slide: None,
         }
     }
 
@@ -140,6 +145,7 @@ impl MenuView {
             side_on: (None, None),
             side_scroll: Default::default(),
             side_slide: None,
+            details_slide: None,
         }
     }
 
@@ -165,6 +171,14 @@ impl MenuView {
                 && collapsed(&scene) != collapsed(&self.scene)
             {
                 self.side_slide = Some(self.side_slide.map_or(0, |n| n + 1));
+            }
+            let open = |s: &MenuScene| s.screen.as_ref().map(|s| s.side_open);
+            let has_side = |s: &MenuScene| s.screen.as_ref().is_some_and(|s| s.side.is_some());
+            if has_side(&scene) && has_side(&self.scene) && open(&scene) != open(&self.scene) {
+                self.details_slide = Some(self.details_slide.map_or(0, |n| n + 1));
+            } else if !has_side(&scene) {
+                // Gone for good: a card that comes back later must not replay the last slide.
+                self.details_slide = None;
             }
             self.scene = scene;
             cx.notify();
@@ -219,9 +233,18 @@ fn side_w(s: &Screen) -> Option<f32> {
     })
 }
 
+/// A request pane cannot be collapsed.
+fn side_open(s: &Screen) -> bool {
+    s.side_open || matches!(s.side, Some(Side::Request(_)))
+}
+
+fn fit_of(s: &Screen, w: f32) -> MenuFit {
+    fit::menu_with(w, side_w(s), s.shell.sidebar.collapsed, side_open(s))
+}
+
 /// `s` in a window `w` px wide.
 fn screen(s: &Screen, w: f32, tx: &Tx) -> AnyElement {
-    let m: MenuFit = fit::menu_with(w, side_w(s), s.shell.sidebar.collapsed);
+    let m: MenuFit = fit_of(s, w);
     // Columns is full-bleed: it pads its own header.
     let bleed = matches!(s.main, Main::Columns(_));
     let inner = if bleed {
@@ -236,12 +259,16 @@ fn screen(s: &Screen, w: f32, tx: &Tx) -> AnyElement {
         Main::Organize(o) => organize::main(o, inner),
         Main::Inbox(i) => inbox::main(i, tx),
     };
-    let side = s.side.as_ref().filter(|_| m.side).map(|side| match side {
-        Side::Workspace(w) => home::side(w, tx),
-        Side::File(f) => files::side(f, tx),
-        Side::Move(m) => organize::side(m),
-        Side::Request(r) => inbox::side(r, tx),
-    });
+    let side = s
+        .side
+        .as_ref()
+        .filter(|_| m.side || m.strip)
+        .map(|side| match side {
+            Side::Workspace(w) => home::side(w, tx),
+            Side::File(f) => files::side(f, tx),
+            Side::Move(m) => organize::side(m),
+            Side::Request(r) => inbox::side(r, tx),
+        });
     let side_w = side_w(s).unwrap_or(0.);
     div()
         .size_full()
@@ -266,6 +293,7 @@ fn screen(s: &Screen, w: f32, tx: &Tx) -> AnyElement {
                         w,
                         s.side.as_ref().map(|_| side_w),
                         s.shell.sidebar.collapsed,
+                        side_open(s),
                     ),
                     m.sidebar_w,
                     tx,
@@ -288,15 +316,10 @@ fn screen(s: &Screen, w: f32, tx: &Tx) -> AnyElement {
                         .child(shell::status(&s.shell.status, m.main_w)),
                 )
                 .children(side.map(|side| {
-                    card()
-                        .w(u(side_w))
-                        .debug_selector(|| "menu-side-card".into())
-                        .flex_none()
-                        .ml(u(12.))
-                        .mr(u(16.))
-                        .child(side)
+                    let can_toggle = !matches!(s.side, Some(Side::Request(_)));
+                    side_card(side, side_w, m.side, can_toggle, tx)
                 }))
-                .when_no_side(side_w == 0. || !m.side),
+                .when_no_side(side_w == 0. || !(m.side || m.strip)),
         )
         .into_any_element()
 }
@@ -307,11 +330,11 @@ fn screen(s: &Screen, w: f32, tx: &Tx) -> AnyElement {
 /// the old width is what the opposite state would have been.
 fn sidebar_slid(
     side: gpui::Div,
-    (w, side_w, collapsed): (f32, Option<f32>, bool),
+    (w, side_w, collapsed, side_open): (f32, Option<f32>, bool, bool),
     to: f32,
     tx: &Tx,
 ) -> AnyElement {
-    let from = fit::menu_with(w, side_w, !collapsed).sidebar_w;
+    let from = fit::menu_with(w, side_w, !collapsed, side_open).sidebar_w;
     match tx.slide {
         Some(n) if from != to => motion::animate_eased(
             div().h_full().flex_none().overflow_hidden().child(side),
@@ -322,6 +345,77 @@ fn sidebar_slid(
         ),
         _ => side.into_any_element(),
     }
+}
+
+/// Play `f(el, t)` over the sidebar's 280 ms (linear `t`; `f` shapes it) when `slide` is set,
+/// else draw `f(el, 1.)`.
+fn tween(
+    el: gpui::Div,
+    id: &'static str,
+    slide: Option<u64>,
+    f: impl Fn(gpui::Div, f32) -> gpui::Div + 'static,
+) -> AnyElement {
+    match slide {
+        Some(n) => motion::animate_eased(el, (id, n as usize), motion::sidebar(), |t| t, f),
+        None => f(el, 1.).into_any_element(),
+    }
+}
+
+/// The side card: `open` at its width, or the 40 px strip with an open button. Opening and
+/// closing tween the width and margins (280 ms, the sidebar's curve) while the card keeps its
+/// surface and only its contents fade: out in the first 110 ms of a close, in during the last
+/// 120 ms of an open. The contents keep their final width inside a clipping box (never reflowed).
+fn side_card(
+    content: AnyElement,
+    side_w: f32,
+    open: bool,
+    can_toggle: bool,
+    tx: &Tx,
+) -> AnyElement {
+    let slide = tx.details_slide.filter(|_| can_toggle);
+    let ms = motion::SIDEBAR_MS as f32;
+    // Opacity of the contents at progress `t`; the strip's button is the other way round.
+    let body = move |t: f32| {
+        if open {
+            ((t * ms - (ms - 120.)) / 140.).clamp(0., 1.)
+        } else {
+            (1. - t * ms / 110.).clamp(0., 1.)
+        }
+    };
+    let mut card = card()
+        .debug_selector(|| "menu-side-card".into())
+        .flex_none();
+    if open || slide.is_some() {
+        let inner = div()
+            .relative()
+            .w(u(side_w))
+            .h_full()
+            .flex_none()
+            .child(content)
+            .children(can_toggle.then(|| shell::details_toggle(true, tx)));
+        card = card.child(tween(inner, "menu-details-body", slide, move |d, t| {
+            d.opacity(body(t))
+        }));
+    }
+    if !open {
+        let button = div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .child(shell::details_toggle(false, tx));
+        card = card.child(tween(button, "menu-details-open", slide, move |d, t| {
+            d.opacity(1. - body(t))
+        }));
+    }
+    let strip = (fit::STRIP_W, 8., 8.);
+    let full = (side_w, 12., 16.);
+    let (from, to) = if open { (strip, full) } else { (full, strip) };
+    tween(card, "menu-details-slide", slide, move |d, t| {
+        let k = motion::ease_in_out(t);
+        let l = |a: f32, b: f32| u(a + (b - a) * k);
+        d.w(l(from.0, to.0)).ml(l(from.1, to.1)).mr(l(from.2, to.2))
+    })
 }
 
 /// Right margin when there is no side card.
@@ -342,6 +436,7 @@ impl Render for MenuView {
             hot: self.side_hot(),
             scroll: self.side_scroll.clone(),
             slide: self.side_slide,
+            details_slide: self.details_slide,
         };
         let local = self.local.clone();
         let root = div().size_full().relative();
@@ -445,7 +540,7 @@ mod tests {
             ] {
                 cx.simulate_resize(size(px(w), px(h)));
                 cx.run_until_parked();
-                let m = fit::menu_with(w, Some(352.), fixture.ends_with("collapsed"));
+                let m = fit::menu_with(w, Some(352.), fixture.ends_with("collapsed"), true);
                 let bar = cx.debug_bounds("menu-search").expect("search bar");
                 assert!(bar.size.width <= px(560.), "{fixture} {w}");
                 if m.side {
@@ -540,6 +635,61 @@ mod tests {
         cx.simulate_click(at, Modifiers::default());
         assert_eq!(width(cx), px(fit::SIDEBAR_W));
         assert!(!saved());
+        let _ = std::fs::remove_file(&file);
+    }
+
+    #[gpui::test]
+    fn i_and_the_chevrons_collapse_the_side_card_to_a_strip_and_the_choice_is_saved(
+        cx: &mut TestAppContext,
+    ) {
+        let (wb, cx) = open_menu(cx);
+        let file =
+            std::env::temp_dir().join(format!("clerse-ui-details-{}.json", std::process::id()));
+        let _ = std::fs::remove_file(&file);
+        wb.update(cx, |t, _| {
+            t.live_mut().unwrap().model.load_prefs(file.clone())
+        });
+        let saved = || crate::prefs::UiPrefs::load(&file).details_collapsed;
+        // Let a slide finish: the card's width is at its end only once the clock has run.
+        let settle = |cx: &mut gpui::VisualTestContext| {
+            // (gpui animations run on the real clock, not the executor's.)
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            cx.update(|w, _| w.refresh());
+            cx.run_until_parked();
+        };
+        let width = |cx: &mut gpui::VisualTestContext| {
+            cx.debug_bounds("menu-side-card").expect("card").size.width
+        };
+        // Home has a side card once a workspace is under the cursor (alpha, from the model).
+        assert_eq!(width(cx), px(352.));
+        assert!(
+            cx.debug_bounds("menu-details-toggle").is_some(),
+            "hide button"
+        );
+        cx.simulate_keystrokes("i");
+        settle(cx);
+        assert_eq!(width(cx), px(fit::STRIP_W));
+        assert!(saved());
+        // The strip's button opens it again.
+        let at = center(cx, "menu-details-toggle");
+        cx.simulate_click(at, Modifiers::default());
+        settle(cx);
+        assert_eq!(width(cx), px(352.));
+        assert!(!saved());
+        // The card's own chevron closes it; typing `i` into the filter is text, not the toggle.
+        let at = center(cx, "menu-details-toggle");
+        cx.simulate_click(at, Modifiers::default());
+        settle(cx);
+        assert_eq!(width(cx), px(fit::STRIP_W));
+        cx.simulate_keystrokes("i");
+        settle(cx);
+        cx.simulate_keystrokes("/ i");
+        settle(cx);
+        assert_eq!(
+            width(cx),
+            px(352.),
+            "the first i opened it; the typed one did not close it"
+        );
         let _ = std::fs::remove_file(&file);
     }
 

@@ -968,12 +968,14 @@ impl Model {
     pub fn load_prefs(&mut self, path: std::path::PathBuf) {
         let p = crate::prefs::UiPrefs::load(&path);
         self.menu.sidebar_collapsed = p.sidebar_collapsed;
+        self.menu.details_collapsed = p.details_collapsed;
         self.prefs = Some((path, p));
     }
 
     fn save_prefs(&mut self) {
         let now = crate::prefs::UiPrefs {
             sidebar_collapsed: self.menu.sidebar_collapsed,
+            details_collapsed: self.menu.details_collapsed,
         };
         if let Some((path, saved)) = &mut self.prefs
             && now != *saved

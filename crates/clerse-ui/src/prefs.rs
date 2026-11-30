@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 pub struct UiPrefs {
     /// The menu sidebar shows icons only (`b`, the top-bar chevron).
     pub sidebar_collapsed: bool,
+    /// The menu's side card is a strip (`i`, its chevron).
+    pub details_collapsed: bool,
 }
 
 /// Where the file lives.
@@ -56,6 +58,7 @@ mod tests {
         // Save creates the directory; load reads it back.
         let p = UiPrefs {
             sidebar_collapsed: true,
+            details_collapsed: true,
         };
         p.save(&file);
         assert_eq!(UiPrefs::load(&file), p);

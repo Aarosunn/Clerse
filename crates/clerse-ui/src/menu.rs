@@ -781,6 +781,9 @@ pub struct Screen {
     pub shell: Shell,
     pub main: Main,
     pub side: Option<Side>,
+    /// The user's choice to show the side card (`i`, its chevron); false leaves a 40 px strip with
+    /// an open button. A request pane (the inbox) cannot be collapsed and ignores it.
+    pub side_open: bool,
 }
 
 /// Everything one menu or overlay screen shows. A full screen has `screen` and no overlay; an

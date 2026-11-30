@@ -143,32 +143,43 @@ pub struct MenuFit {
     pub icons: bool,
     /// The side card is drawn (one was asked for, and the main card keeps [`MAIN_MIN`]).
     pub side: bool,
+    /// The side card was collapsed by the user and its 40 px strip is drawn instead.
+    pub strip: bool,
     /// The window is narrow enough to force the icon sidebar (the collapse toggle does nothing).
     pub forced: bool,
     /// The main card's outer width.
     pub main_w: f32,
 }
 
+/// The collapsed side card: a 40 px strip with 8 px on each side.
+pub const STRIP_W: f32 = 40.;
+const STRIP_MARGINS: f32 = 16.;
+
 /// `side_w`: the side card the screen asks for (352, or 692 for a request), if any.
 pub fn menu(w: f32, side_w: Option<f32>) -> MenuFit {
-    menu_with(w, side_w, false)
+    menu_with(w, side_w, false, true)
 }
 
-/// [`menu`] with the user's collapse choice: icons when asked for, and a narrow window collapses
-/// regardless (the forced collapse always wins).
-pub fn menu_with(w: f32, side_w: Option<f32>, collapsed: bool) -> MenuFit {
+/// [`menu`] with the user's choices: icons when `collapsed`, and a narrow window collapses
+/// regardless (the forced collapse always wins). `side_open` false: the side card is a strip
+/// when the main card then keeps [`MAIN_MIN`], otherwise nothing is drawn (as when it does not fit).
+pub fn menu_with(w: f32, side_w: Option<f32>, collapsed: bool, side_open: bool) -> MenuFit {
     let icons = collapsed || w < SIDEBAR_BREAK;
     let sidebar_w = if icons { SIDEBAR_ICONS_W } else { SIDEBAR_W };
     let with_side = side_w.map(|s| w - sidebar_w - s - SIDE_MARGINS);
-    let side = with_side.is_some_and(|m| m >= MAIN_MIN);
+    let side = side_open && with_side.is_some_and(|m| m >= MAIN_MIN);
+    let strip =
+        side_w.is_some() && !side_open && w - sidebar_w - STRIP_W - STRIP_MARGINS >= MAIN_MIN;
     let main_w = match with_side {
         Some(m) if side => m,
+        _ if strip => w - sidebar_w - STRIP_W - STRIP_MARGINS,
         _ => w - sidebar_w - NO_SIDE_MARGIN,
     };
     MenuFit {
         sidebar_w,
         icons,
         side,
+        strip,
         forced: w < SIDEBAR_BREAK,
         main_w,
     }
@@ -412,7 +423,7 @@ mod tests {
             (1280., true),
             (1000., false),
         ] {
-            let m = menu_with(w, Some(352.), collapsed);
+            let m = menu_with(w, Some(352.), collapsed, true);
             match top_ctl_w(&m, 352.) {
                 // Sidebar + main card + this block fill the window: the search bar's space
                 // (between brand and block) is the main card.
@@ -421,6 +432,23 @@ mod tests {
             }
         }
         assert!(menu(959., None).forced && !menu(960., None).forced);
+    }
+
+    #[test]
+    fn a_collapsed_side_card_leaves_a_strip_while_the_main_card_keeps_its_minimum() {
+        // 1600: the strip is 40 + 16, the main card takes the rest.
+        let m = menu_with(1600., Some(352.), false, false);
+        assert!(m.strip && !m.side);
+        assert_eq!(m.main_w, 1600. - 240. - STRIP_W - 16.);
+        // The top bar's block is then the controls' own width.
+        assert_eq!(top_ctl_w(&m, 352.), None);
+        // The smallest window still has room for it (icon sidebar).
+        let n = menu_with(MIN_W, Some(352.), false, false);
+        assert!(n.strip && !n.side);
+        assert_eq!(n.main_w, MIN_W - SIDEBAR_ICONS_W - STRIP_W - 16.);
+        // No side card asked for: no strip either; a request pane never collapses (the caller
+        // passes side_open = true for it).
+        assert!(!menu_with(1600., None, false, false).strip);
     }
 
     #[test]

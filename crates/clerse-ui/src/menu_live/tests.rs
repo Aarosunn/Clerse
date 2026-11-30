@@ -1064,6 +1064,27 @@ fn sidebar_rows_route_home_workspaces_waiting_and_canvas() {
 }
 
 #[test]
+fn i_and_the_chevron_collapse_the_details_only_where_a_side_card_can() {
+    let l = three();
+    let mut st = MenuState::default();
+    let open = |st: &MenuState| scene(&l, st).screen.unwrap().side_open;
+    assert!(open(&st));
+    assert_eq!(key(&mut st, &l, "i"), None);
+    assert!(!open(&st));
+    assert_eq!(click(&mut st, &l, Click::Details), None);
+    assert!(open(&st));
+    // Typing `i` into the filter is text.
+    keys(&mut st, &l, &["/", "i"]);
+    assert!(open(&st) && st.filter == "i");
+    // Not a screen with a collapsible card (the inbox's request pane): the key does nothing.
+    st.filter.clear();
+    st.editing = Editing::None;
+    go(&mut st, MenuScreen::Inbox);
+    assert_eq!(key(&mut st, &l, "i"), None);
+    assert!(!st.details_collapsed);
+}
+
+#[test]
 fn b_and_the_chevron_collapse_the_sidebar() {
     let l = three();
     let mut st = MenuState::default();

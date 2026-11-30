@@ -119,6 +119,8 @@ pub struct MenuState {
     pub text: String,
     /// The sidebar shows icons only (`b`, the chevron). A UI pref: persisted by the caller.
     pub sidebar_collapsed: bool,
+    /// The side card is a 40 px strip (`i`, its chevron). A UI pref, persisted like the sidebar's.
+    pub details_collapsed: bool,
     /// UI-only controls: sort, filter dropdowns, side-card tab, model pick (see `ui`).
     pub ui: MenuUi,
 }
@@ -839,6 +841,7 @@ fn screen(cx: &Ctx, cur: bool) -> Screen {
         shell: shell(cx, view, current, status),
         main,
         side,
+        side_open: !cx.s.details_collapsed,
     }
 }
 
@@ -1938,6 +1941,11 @@ pub fn key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
         "ctrl-n" => Some(Action::Run(&["ctrl-n"])),
         "b" => {
             st.sidebar_collapsed = !st.sidebar_collapsed;
+            None
+        }
+        // Only the screens with a collapsible side card (not the inbox's request pane).
+        "i" if matches!(st.screen, MenuScreen::Home | MenuScreen::Files) => {
+            st.details_collapsed = !st.details_collapsed;
             None
         }
         // Home's list: sort by the next column, reverse, open the Status filter.
