@@ -1158,6 +1158,26 @@ mod tests {
     }
 
     #[test]
+    fn api_error_fixture_maps_to_the_api_error_end() {
+        // Real bad-model recording: `subtype:"success"` but `is_error:true`, `api_error_status` 404.
+        let evs = fixture("api_error");
+        let Some(CliEvent::Result {
+            is_error: true,
+            api_status: Some(404),
+            text,
+            ..
+        }) = evs.last()
+        else {
+            panic!(
+                "last event should be the 404 error result, got {:?}",
+                evs.last()
+            );
+        };
+        assert!(text.contains("no-such-model"));
+        assert_eq!(classify(true, Some(404)), EndReason::ApiError);
+    }
+
+    #[test]
     fn resume_fixture_is_plain_text() {
         let evs = fixture("resume");
         assert_eq!(deltas(&evs), "note.txt");

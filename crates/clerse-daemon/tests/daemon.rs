@@ -1197,6 +1197,34 @@ async fn error_result_with_api_status_is_typed() {
 }
 
 #[tokio::test]
+async fn recorded_bad_model_result_is_an_api_error() {
+    // Real recording (`--model no-such-model`): result `subtype:"success"` yet `is_error:true`,
+    // `api_error_status` 404. Only the status, not the subtype, decides the end reason.
+    let env = Env::new("api_error").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    c.call("turn.send", json!({"node_id": root, "prompt": "go"}))
+        .await;
+    let ev = c.wait_event(|e| matches!(e, Event::Result { .. })).await;
+    assert!(
+        matches!(
+            ev,
+            Event::Result {
+                is_error: true,
+                reason: Some(EndReason::ApiError),
+                ..
+            }
+        ),
+        "{ev:?}"
+    );
+    let a = c.nodes(pid).await.pop().unwrap();
+    assert_eq!(a.status, NodeStatus::Error);
+    assert_eq!(a.content.end, Some(EndReason::ApiError));
+    assert_eq!(a.content.api_status, Some(404));
+    assert!(a.content.error.unwrap().contains("no-such-model"));
+}
+
+#[tokio::test]
 async fn model_and_effort_ride_the_turn_and_are_kept_on_the_user_node() {
     let mut env = Env::new("allow").await;
     let mut c = env.client().await;
