@@ -375,6 +375,27 @@ fn tab_label_at(
     meta: Option<&str>,
     pill: Option<Pill>,
 ) -> Vec<AnyElement> {
+    let t = title_text(tsize, title).into_any_element();
+    tab_label_with(selected, lead, t, meta, pill)
+}
+
+/// The tab's title text; it gives way when the tab runs out of room (see `tab_slot`).
+fn title_text(tsize: f32, title: &str) -> Div {
+    text_w(tsize, TEXT, WEIGHT_SEMIBOLD)
+        .min_w_0()
+        .overflow_hidden()
+        .text_ellipsis()
+        .child(SharedString::from(title.to_string()))
+}
+
+/// [`tab_label_at`] with the title element given (an inline rename field replaces the text).
+fn tab_label_with(
+    selected: bool,
+    lead: TabLead,
+    title: AnyElement,
+    meta: Option<&str>,
+    pill: Option<Pill>,
+) -> Vec<AnyElement> {
     let mut v: Vec<AnyElement> = vec![];
     let hover = if selected { TEXT } else { TEXT_SECONDARY };
     match lead {
@@ -402,15 +423,7 @@ fn tab_label_at(
             .into_any_element(),
         ),
     }
-    // The title is the one part that gives way when the tab runs out of room (see `tab_slot`).
-    v.push(
-        text_w(tsize, TEXT, WEIGHT_SEMIBOLD)
-            .min_w_0()
-            .overflow_hidden()
-            .text_ellipsis()
-            .child(SharedString::from(title.to_string()))
-            .into_any_element(),
-    );
+    v.push(title);
     if let (Some(p), Some(m)) = (pill, meta) {
         v.push(
             status_pill(
@@ -574,6 +587,8 @@ pub struct WindowFrame {
     on_max: Option<ClickHandler>,
     on_tab: Option<ClickHandler>,
     on_tab_down: Option<DownHandler>,
+    on_title_dbl: Option<ClickHandler>,
+    title_field: Option<AnyElement>,
     scroll: Option<(f32, f32)>,
     tab_pads: Option<(f32, f32, f32)>,
     big_controls: bool,
@@ -595,6 +610,8 @@ pub fn window_frame(selected: bool, title: impl Into<SharedString>) -> WindowFra
         on_max: None,
         on_tab: None,
         on_tab_down: None,
+        on_title_dbl: None,
+        title_field: None,
         scroll: None,
         tab_pads: None,
         big_controls: false,
@@ -651,6 +668,42 @@ impl WindowFrame {
         f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.on_tab = Some(Rc::new(f));
+        self
+    }
+    /// A double click on the title text (not the rest of the tab; it is not passed on to
+    /// `on_tab_click`). Needs `id`.
+    pub fn on_title_double_click(
+        mut self,
+        f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_title_dbl = Some(Rc::new(f));
+        self
+    }
+    /// Draw `field` (an inline text field) in place of the title text, `width` design px wide.
+    /// Pointer presses in it stop here, so they never start a window drag.
+    pub fn title_field(mut self, field: impl IntoElement, width: f32) -> Self {
+        let tsize = if self.selected {
+            TYPE_WINDOW_TITLE
+        } else {
+            TYPE_LABEL
+        };
+        self.title_field = Some(
+            text_w(tsize, TEXT, WEIGHT_SEMIBOLD)
+                .w(u(width))
+                .flex_none()
+                .h(u(if self.selected { 28. } else { 22. }))
+                .px(u(6.))
+                .mx(u(-6.))
+                .flex()
+                .items_center()
+                .rounded(u(6.))
+                .bg(color_a(TITLE_FIELD_FILL_A))
+                .id("win-title-field")
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(|_, _, cx| cx.stop_propagation())
+                .child(field)
+                .into_any_element(),
+        );
         self
     }
     /// Mouse down on the tab (a window drag starts here). Needs `id`.
@@ -737,11 +790,33 @@ impl RenderOnce for WindowFrame {
             let slant = f32::from(TabGeom::for_height(px(th)).slant_width(px(th)));
             tab = tab.pad_left(l).gap(g).pad_right(slant + 0.62 * th + extra);
         }
+        let tsize = if self.selected {
+            TYPE_WINDOW_TITLE
+        } else {
+            TYPE_LABEL
+        };
+        let title = match (self.title_field, self.id.is_some(), &self.on_title_dbl) {
+            (Some(f), _, _) => f,
+            (None, true, Some(h)) => {
+                let h = h.clone();
+                title_text(tsize, &self.title)
+                    .id("win-title")
+                    .debug_selector(|| "win-title".to_string())
+                    .on_click(move |e, w, cx| {
+                        if e.click_count() == 2 {
+                            cx.stop_propagation();
+                            h(e, w, cx);
+                        }
+                    })
+                    .into_any_element()
+            }
+            _ => title_text(tsize, &self.title).into_any_element(),
+        };
         let tab = tab
-            .children(tab_label(
+            .children(tab_label_with(
                 self.selected,
                 self.lead,
-                &self.title,
+                title,
                 self.meta.as_ref().map(|m| m.as_ref()),
                 self.pill,
             ))

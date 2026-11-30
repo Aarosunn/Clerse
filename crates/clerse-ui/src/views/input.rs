@@ -2,7 +2,8 @@
 //! (via `spikes/canvas/src/input.rs`).
 //! gpui ships no input widget; this is the minimum: an `EntityInputHandler` (IME-correct
 //! text entry) plus a custom element that shapes and paints one line and the cursor.
-//! Kept: insert, backspace, left/right, home/end. Up/down are reported to the owner (one line:
+//! Kept: insert, backspace, left/right, home/end, and select-all (set by `select_all`; the next
+//! typed text or Backspace replaces everything, any cursor key drops it: the rename field). Up/down are reported to the owner (one line:
 //! they have no meaning inside it). Dropped: selection by mouse, clipboard.
 //! ponytail: char boundaries instead of graphemes (no unicode-segmentation dep); real impl
 //! should use graphemes.
@@ -16,7 +17,7 @@ use gpui::{
     relative, size,
 };
 
-use clerse_theme::tokens::{TEXT, TEXT_PLACEHOLDER, color};
+use clerse_theme::tokens::{TEXT, TEXT_PLACEHOLDER, TITLE_SELECTION_A, color, color_a};
 
 actions!(
     text_input,
@@ -46,6 +47,8 @@ pub struct TextInput {
     pub placeholder: SharedString,
     cursor: usize,
     marked: Option<Range<usize>>,
+    /// The whole text is selected (see `select_all`).
+    all: bool,
     last_layout: Option<ShapedLine>,
     _focus_watch: [Subscription; 2],
 }
@@ -69,6 +72,7 @@ impl TextInput {
             placeholder: placeholder.to_string().into(),
             cursor: 0,
             marked: None,
+            all: false,
             last_layout: None,
             _focus_watch,
         }
@@ -87,22 +91,29 @@ impl TextInput {
             .map_or(i, |c| i + c.len_utf8())
     }
     fn backspace(&mut self, _: &Backspace, w: &mut Window, cx: &mut Context<Self>) {
-        let start = self.prev(self.cursor);
+        let start = if self.all { 0 } else { self.prev(self.cursor) };
+        if self.all {
+            self.cursor = self.content.len();
+        }
         self.replace_text_in_range(Some(self.utf16(start)..self.utf16(self.cursor)), "", w, cx);
     }
     fn left(&mut self, _: &Left, _: &mut Window, cx: &mut Context<Self>) {
+        self.all = false;
         self.cursor = self.prev(self.cursor);
         cx.notify();
     }
     fn right(&mut self, _: &Right, _: &mut Window, cx: &mut Context<Self>) {
+        self.all = false;
         self.cursor = self.next(self.cursor);
         cx.notify();
     }
     fn home(&mut self, _: &Home, _: &mut Window, cx: &mut Context<Self>) {
+        self.all = false;
         self.cursor = 0;
         cx.notify();
     }
     fn end(&mut self, _: &End, _: &mut Window, cx: &mut Context<Self>) {
+        self.all = false;
         self.cursor = self.content.len();
         cx.notify();
     }
@@ -151,6 +162,11 @@ impl TextInput {
         self.cursor = text.len();
         self.content = text.into();
         self.marked = None;
+        self.all = false;
+    }
+    /// Select the whole text: the next typed text or Backspace replaces it.
+    pub fn select_all(&mut self) {
+        self.all = !self.content.is_empty();
     }
 }
 
@@ -193,8 +209,10 @@ impl EntityInputHandler for TextInput {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let all = std::mem::take(&mut self.all);
         let r = r
             .map(|r| self.range8(&r))
+            .or(all.then_some(0..self.content.len()))
             .or(self.marked.take().filter(|m| m.end <= self.content.len()))
             .unwrap_or(self.cursor..self.cursor);
         self.content = format!(
@@ -260,7 +278,7 @@ impl IntoElement for TextLine {
 
 impl Element for TextLine {
     type RequestLayoutState = ();
-    type PrepaintState = (ShapedLine, Option<PaintQuad>, Pixels);
+    type PrepaintState = (ShapedLine, Option<PaintQuad>, Pixels, Option<PaintQuad>);
 
     fn id(&self) -> Option<ElementId> {
         None
@@ -325,7 +343,16 @@ impl Element for TextLine {
             ),
             color(TEXT),
         );
-        (line, Some(cursor), shift)
+        let selection = input.all.then(|| {
+            fill(
+                Bounds::new(
+                    point(bounds.left() - shift, bounds.top()),
+                    size(line.x_for_index(input.content.len()), bounds.size.height),
+                ),
+                color_a(TITLE_SELECTION_A),
+            )
+        });
+        (line, Some(cursor), shift, selection)
     }
     fn paint(
         &mut self,
@@ -333,13 +360,16 @@ impl Element for TextLine {
         _: Option<&gpui::InspectorElementId>,
         bounds: Bounds<Pixels>,
         _: &mut (),
-        (line, cursor, shift): &mut Self::PrepaintState,
+        (line, cursor, shift, selection): &mut Self::PrepaintState,
         window: &mut Window,
         cx: &mut App,
     ) {
         self.0.update(cx, |i, _| i.bounds = bounds);
         let focus = self.0.read(cx).focus.clone();
         window.handle_input(&focus, ElementInputHandler::new(bounds, self.0.clone()), cx);
+        if let Some(q) = selection.take() {
+            window.paint_quad(q);
+        }
         let origin = point(bounds.left() - *shift, bounds.top());
         window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
             line.paint(origin, window.line_height(), window, cx).ok();

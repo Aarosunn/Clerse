@@ -199,6 +199,10 @@ pub const PILL_FAILED_A: u32 = 0x1E060461;
 pub const PILL_FAILED_TEXT: u32 = 0xFFC2B5;
 /// Failed pill dot.
 pub const PILL_FAILED_DOT: u32 = 0xFF7B66;
+/// Fill of the inline title field in a tab (preview `.tt-in`: rgba(0,0,0,.22)).
+pub const TITLE_FIELD_FILL_A: u32 = 0x00000038;
+/// Selected text in the title field (preview `.tt-in::selection`: rgba(241,227,200,.35)).
+pub const TITLE_SELECTION_A: u32 = 0xF1E3C859;
 /// Selection bar in the menu. Sampled from design/menu/menu-4-organize.png at (1220,190); not in the handoff table.
 pub const SELECTION_BAR: u32 = 0x242322;
 /// Marked row tint. Sampled from design/menu/menu-4-organize.png at (1400,975); not in the handoff table.
