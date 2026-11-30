@@ -640,6 +640,12 @@ impl Workbench {
                         this.update(cx, |t, cx| match e {
                             super::reader::ReaderEvent::Rail(a) => t.rail(a, w, cx),
                             super::reader::ReaderEvent::Composer(h) => t.composer_hit(h, w, cx),
+                            super::reader::ReaderEvent::Ui(a) => {
+                                if let UiAction::Toggle(Menu::Context, win, _) = a {
+                                    t.fetch_context(win);
+                                }
+                                t.ui_action(a, w, cx)
+                            }
                             super::reader::ReaderEvent::Copy(win, i) => t.copy_message(win, i, cx),
                             super::reader::ReaderEvent::Edit(win, i) => {
                                 t.edit_message(win, i, w, cx)
@@ -5014,6 +5020,25 @@ mod tests {
         assert_eq!(view_of(&wb, cx), View::Menu);
         cx.simulate_keystrokes("tab");
         assert_eq!(view_of(&wb, cx), View::Canvas);
+    }
+
+    #[gpui::test]
+    fn ctrl_l_in_the_live_reader_composer_changes_the_mode_that_is_sent(cx: &mut TestAppContext) {
+        // Review-4 #2: the Reader had its own pill state, so the pill said "plan" and the turn
+        // went out without `permission_mode`.
+        let (wb, cx) = open_live(cx);
+        sent(&wb, cx);
+        cx.simulate_keystrokes("r enter");
+        cx.simulate_input("plan it");
+        cx.simulate_keystrokes("ctrl-l enter");
+        let calls = sent(&wb, cx);
+        let [Call::TurnSend { options, .. }] = &calls[..] else {
+            panic!("{calls:?}")
+        };
+        assert_eq!(
+            options.permission_mode,
+            Some(clerse_protocol::PermissionMode::Plan)
+        );
     }
 
     #[gpui::test]

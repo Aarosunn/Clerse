@@ -118,6 +118,8 @@ pub enum ReaderEvent {
     /// A rail button, or the thread's Canvas control (`Rail(Canvas)`).
     Rail(ui::RailAction),
     Composer(ComposerHit),
+    /// A composer chord (ctrl-m / u / g / l): the workbench owns the controls that are sent.
+    Ui(UiAction),
     /// The copy button under the user's message `item` of thread `win`.
     Copy(u64, usize),
     /// The edit button under the user's message `item` of thread `win` (resend as a new turn).
@@ -258,6 +260,13 @@ impl ReaderView {
 
     /// Fixture mode's own popover state change (live mode goes through the workbench).
     fn ui(&mut self, a: UiAction, window: &mut Window, cx: &mut Context<Self>) {
+        // Live: the workbench's controls are the ones a send reads; a local copy would only
+        // change the pill (review-4 #2). It pushes the result back into `controls`.
+        if let Some(h) = self.on_event.clone() {
+            // Deferred: the workbench updates this view, which is being updated now.
+            window.defer(cx, move |w, cx| h(ReaderEvent::Ui(a), w, cx));
+            return;
+        }
         let was_open = self.controls.open.is_some();
         if !was_open {
             self.refocus_input = self.input.read(cx).focus.is_focused(window);
