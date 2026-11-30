@@ -273,3 +273,41 @@ and `port-map-3-menu.md` (menu). Rules: `target/run-notes/run5/RULES.md`. Previe
   during the sidebar slide, drawer reveal animation, top-bar controls tween.
 - **Blocked on protocol:** chat titles + descriptions; stars, collections, Archive/Trash; agent field (Codex mark
   shows only in fixtures). Plan: `docs/plans/backend-run5-ports.md` (the ticking pill turned out UI-only).
+
+# Run 6: app port, preview designs, experiments, backend v0.1 (2026-11-30, `main` + branch `v0.1`)
+Owner's plan (via side, approved 00:50): port Dsov v6, Before/After, 7 preview designs, 8 experiments ($25 cap),
+backend on a new branch `v0.1` (nothing merges until owner review). Rules: `target/run-notes/run6/RULES.md`; walk-through:
+`target/run-notes/run6/TOUR.md`; log: `target/run-notes/live-progress.md`. Sonnet builders in worktrees, 9 Fable reviews
+(`run6/review-1..7*.md`, `run6/exp-interpretation.md`). One usage-limit pause, resumed after reset.
+
+- **Step 1, app port (main 05380bf..1748f7b):** rename branch and Viewer windows by double-clicking the title (titles in
+  `UiState`, UI-only). Review 1: keys typed in the field reached the canvas keymap (with a pending request "y" approved
+  it) and IME over select-all panicked: fixed with 9 more; 1 cosmetic low left. 422 tests.
+- **Step 2:** Dsov v7 Before/After (Before = Dsov v6).
+- **Step 3, preview designs (Dsov v8..v15, fake data, not ported):** Branching, Multiple chats, btw history, hover
+  radials, Artifacts space, subagent directory, Read mode on live state. Each: demo button + "Decisions to review".
+  Review 2: 2 high, 7 medium fixed (v15); lows 13, 16, 17, 19 left.
+- **Step 4, experiments (b5b74d3; real cost ≈ $2.9, weekly usage 2% → 11%, stopped under the 12% line):** official
+  inputs only (no session-file writer); base session + forks for shared prefixes; cache marker layout; reflink
+  `target/`; resume works from another folder; rewind covers Write; PreCompact fires on auto. Results in
+  `docs/plans/transcript-rewrite-experiment.md` and `docs/POST-V0.md`. Skipped: sonnet E-B, owner-run real-prefix probe.
+- **Step 5, backend on `v0.1` (50 commits on main, tip 0fe105b, rebased on main; NOT merged):**
+  retry/edit as sibling turns, daemon timing, typed ends, per-turn cost fix (ADR 0005); context breakdown, ask/plan
+  mode, model+effort per turn (ADR 0006); attachments, btw as daemon asides (ADR 0007); concurrent turns per chat,
+  `chat.update` / `project.update`, chat titles/descriptions/stars/collections/archive/trash, ticking pills (ADR 0008);
+  persistent stream-json sessions (ADR 0009). Migrations 0002-0008. Reviews 3-7 fixed except lows noted in each file.
+- **Real CLI facts recorded** (`target/run-notes/run6/recordings/`): bad model = `result` `is_error` +
+  `api_error_status` 404; missing session / missing uuid = `error_during_execution` + `errors[]` text (both now trigger a
+  replay fallback); `get_context_usage` answers after `result`; image blocks on stdin work; no task-list tool in `-p`;
+  btw with the chat's own tool list keeps the cache and `--permission-prompts none` denies Write/Bash; a parked process
+  starts an unsolicited paid turn when a background shell finishes (now killed); `task_started` / `task_notification`
+  exist (P2 mapping not built).
+- **Verified:** `v0.1`: 554 tests, clippy, fmt; `scripts/smoke-real.sh` passed twice (haiku). main: 422 tests.
+- **Owner decisions before merging v0.1** (details `run6/review-7-branch.md`, `docs/HUMAN.md`): btw relies on the CLI's
+  own deny (not our bridge); plan mode's unasked plan-file write; ADR 0005-0009; live process defaults (3, 10 min) and
+  background shells dying with them; 3 s settle wait; two chats sharing one working tree; agent-written titles; trash
+  not stopping turns; `cost_usd` meaning; one-way migrations (back up `~/.local/share/clerse/clerse.db`).
+- **Open:** item 6 of review 7 (unknown `ItemState` erased on save); P2 task-event mapping; real per-turn overhead
+  measurement for P1; editable description is one line; Organize/Collections views not on live data; UI of v0.1 not
+  checked by eye beyond the smoke shots. Two `clerse-daemon` processes from before this run (pids 1070404, 1073220,
+  started ~1 day earlier) were left running.
