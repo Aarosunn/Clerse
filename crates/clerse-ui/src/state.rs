@@ -508,10 +508,16 @@ impl Model {
     pub fn on_send_failed(&mut self, call: &Call) {
         match call {
             Call::TurnSend { prompt, .. } => self.restore_prompt(prompt),
+            // An edit the daemon refused (`busy`) or never got stays an edit: the next Enter must
+            // resend it, not send it as a follow-up at the end of the thread.
             Call::TurnResend {
+                node_id,
                 prompt: Some(prompt),
-                ..
-            } => self.restore_prompt(prompt),
+            } => {
+                self.restore_prompt(prompt);
+                self.resend = Some(*node_id);
+                self.enter_mode(Mode::Insert);
+            }
             Call::BranchCreate { .. } => {
                 if let Some(p) = self.queued_prompt.take() {
                     self.restore_prompt(&p);
@@ -1492,10 +1498,36 @@ impl Model {
 
     /// Move the selection (keys, clicks on a window, a request's owning thread).
     pub fn select(&mut self, id: Option<NodeId>) {
-        if id.is_some() {
-            self.selected = id;
+        if let Some(id) = id {
+            // An armed edit belongs to its thread: another branch's click must not receive it.
+            if let Some(edited) = self.resend
+                && !self.on_one_chain(edited, id)
+            {
+                self.resend = None;
+                self.status = "edit cancelled: you moved to another thread".into();
+            }
+            self.selected = Some(id);
             self.follow_pending = true;
         }
+    }
+
+    /// `a` is `b` or an ancestor of it, or the other way round.
+    fn on_one_chain(&self, a: NodeId, b: NodeId) -> bool {
+        let above = |from: NodeId, target: NodeId| {
+            let mut cur = Some(from);
+            while let Some(id) = cur {
+                if id == target {
+                    return true;
+                }
+                cur = self
+                    .nodes
+                    .iter()
+                    .find(|n| n.id == id)
+                    .and_then(|n| n.parent_id);
+            }
+            false
+        };
+        above(a, b) || above(b, a)
     }
 
     fn set_mode(&mut self, mode: Mode) {
@@ -2985,5 +3017,51 @@ mod tests {
         assert_eq!(got.permission_mode, Some(PermissionMode::Plan));
         assert_eq!(m.inherited_options(3).model.as_deref(), Some("opus"));
         assert_eq!(m.inherited_options(999), TurnOptions::default());
+    }
+
+    #[test]
+    fn a_refused_edit_stays_an_edit() {
+        // Review-3 #2: `busy` (or a dropped socket) must not turn the edit into a continuation.
+        let mut m = model();
+        m.edit_resend(1).unwrap();
+        let calls = m.submit("edited");
+        let [call @ Call::TurnResend { .. }] = calls.as_slice() else {
+            panic!("{calls:?}")
+        };
+        m.on_response(
+            call,
+            Err(RpcError {
+                code: "busy".into(),
+                message: "a turn is already running".into(),
+            }),
+        );
+        assert_eq!(m.prompt.text, "edited", "the text is back");
+        assert_eq!(
+            (m.resend, m.mode),
+            (Some(1), Mode::Insert),
+            "and so is the edit"
+        );
+        assert_eq!(
+            m.submit("edited"),
+            vec![Call::TurnResend {
+                node_id: 1,
+                prompt: Some("edited".into())
+            }]
+        );
+    }
+
+    #[test]
+    fn an_armed_edit_does_not_follow_a_click_to_another_thread() {
+        // Review-3 #4: node 4 is on another branch than the edited message 3's chain? Use the
+        // fixture tree: 1 -> 2 -> {3, 4}. Editing 3, then selecting 4 (a sibling) drops the edit;
+        // selecting its own reply chain keeps it.
+        let mut m = model();
+        m.edit_resend(3).unwrap();
+        m.select(Some(2)); // an ancestor: same thread
+        assert_eq!(m.resend, Some(3));
+        m.select(Some(4)); // a sibling branch: another thread
+        assert_eq!(m.resend, None);
+        // The text box stays (the user may still send it as an ordinary message there).
+        assert_eq!(m.mode, Mode::Insert);
     }
 }
