@@ -107,6 +107,33 @@ pub fn ease(t: f32) -> f32 {
     1. - (1. - t.clamp(0., 1.)).powi(5)
 }
 
+/// The sidebar's collapse and expand (preview `280ms cubic-bezier(.4,0,.2,1)`).
+pub const SIDEBAR_MS: u64 = 280;
+
+pub fn sidebar() -> Duration {
+    dur(SIDEBAR_MS)
+}
+
+/// CSS `cubic-bezier(.4, 0, .2, 1)` (the standard in-out curve): eased progress for time `t`.
+pub fn ease_in_out(t: f32) -> f32 {
+    let (x1, y1, x2, y2) = (0.4_f32, 0., 0.2_f32, 1.);
+    let b = |a: f32, b: f32, s: f32| {
+        3. * a * (1. - s).powi(2) * s + 3. * b * (1. - s) * s * s + s.powi(3)
+    };
+    let t = t.clamp(0., 1.);
+    // Solve x(s) = t by bisection (x is monotonic for these control points), then read y(s).
+    let (mut lo, mut hi) = (0_f32, 1_f32);
+    for _ in 0..24 {
+        let mid = (lo + hi) / 2.;
+        if b(x1, x2, mid) < t {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    b(y1, y2, (lo + hi) / 2.)
+}
+
 /// Play `f(element, eased 0..1)` once over `d`, keyed by `id` (a new id restarts it). With `d`
 /// zero the element is drawn at its end state (`f(el, 1.0)`) and nothing animates.
 pub fn animate<E: IntoElement + 'static>(
@@ -115,10 +142,21 @@ pub fn animate<E: IntoElement + 'static>(
     d: Duration,
     f: impl Fn(E, f32) -> E + 'static,
 ) -> AnyElement {
+    animate_eased(el, id, d, ease, f)
+}
+
+/// [`animate`] with another easing curve.
+pub fn animate_eased<E: IntoElement + 'static>(
+    el: E,
+    id: impl Into<ElementId>,
+    d: Duration,
+    easing: fn(f32) -> f32,
+    f: impl Fn(E, f32) -> E + 'static,
+) -> AnyElement {
     if d.is_zero() {
         return f(el, 1.).into_any_element();
     }
-    el.with_animation(id, Animation::new(d).with_easing(ease), f)
+    el.with_animation(id, Animation::new(d).with_easing(easing), f)
         .into_any_element()
 }
 
@@ -148,6 +186,23 @@ pub fn pulse<E: IntoElement + 'static>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_sidebar_curve_starts_at_0_ends_at_1_and_only_climbs() {
+        assert!(ease_in_out(0.).abs() < 1e-3 && (ease_in_out(1.) - 1.).abs() < 1e-3);
+        // cubic-bezier(.4,0,.2,1) at t=.5 is about .8 (CSS reference value).
+        assert!(
+            (ease_in_out(0.5) - 0.8).abs() < 0.03,
+            "{}",
+            ease_in_out(0.5)
+        );
+        let mut last = 0.;
+        for i in 0..=20 {
+            let y = ease_in_out(i as f32 / 20.);
+            assert!(y >= last - 1e-4);
+            last = y;
+        }
+    }
 
     #[test]
     fn a_lingering_thing_comes_in_stays_and_goes() {

@@ -40,6 +40,8 @@ pub struct MenuView {
     /// Collapsed sidebar: the row under the pointer, and its list's scroll.
     side_on: (Option<usize>, Option<usize>),
     side_scroll: gpui::ScrollHandle,
+    /// Counts collapse/expand toggles; `None` until the first, so a fresh menu does not animate.
+    side_slide: Option<u64>,
 }
 
 /// How the screens report a mouse click. A click for the model (`Click`) is emitted as an event;
@@ -54,6 +56,8 @@ pub struct Tx {
     pub hot: Option<usize>,
     /// The collapsed sidebar list's scroll, so the bulge follows its row.
     pub scroll: gpui::ScrollHandle,
+    /// The sidebar was just collapsed or expanded: animate its width (the serial restarts it).
+    pub slide: Option<u64>,
 }
 
 impl Tx {
@@ -121,6 +125,7 @@ impl MenuView {
                 None,
             ),
             side_scroll: Default::default(),
+            side_slide: None,
         }
     }
 
@@ -134,6 +139,7 @@ impl MenuView {
             local: SheetUi::default(),
             side_on: (None, None),
             side_scroll: Default::default(),
+            side_slide: None,
         }
     }
 
@@ -152,6 +158,13 @@ impl MenuView {
                 (Some(now), Some(before)) => self.local.scene_changed(now, before),
                 (None, _) => self.local = SheetUi::default(),
                 _ => {}
+            }
+            let collapsed = |s: &MenuScene| s.screen.as_ref().map(|s| s.shell.sidebar.collapsed);
+            if collapsed(&scene).is_some()
+                && collapsed(&self.scene).is_some()
+                && collapsed(&scene) != collapsed(&self.scene)
+            {
+                self.side_slide = Some(self.side_slide.map_or(0, |n| n + 1));
             }
             self.scene = scene;
             cx.notify();
@@ -241,10 +254,17 @@ fn screen(s: &Screen, w: f32, tx: &Tx) -> AnyElement {
                 .flex_1()
                 .min_h_0()
                 .flex()
-                .child(
+                .child(sidebar_slid(
                     shell::sidebar(&s.shell.sidebar, m.icons, tx)
                         .debug_selector(|| "menu-sidebar".into()),
-                )
+                    (
+                        w,
+                        s.side.as_ref().map(|_| side_w),
+                        s.shell.sidebar.collapsed,
+                    ),
+                    m.sidebar_w,
+                    tx,
+                ))
                 .child(
                     card()
                         .debug_selector(|| "menu-main-card".into())
@@ -276,6 +296,29 @@ fn screen(s: &Screen, w: f32, tx: &Tx) -> AnyElement {
         .into_any_element()
 }
 
+/// While the sidebar collapses or expands, a clipping box whose width tweens from the old width
+/// to the new one; the sidebar inside keeps its final layout and width (labels are clipped away or
+/// revealed, never reflowed mid-slide). `(w, side, collapsed)` is the window and the new state:
+/// the old width is what the opposite state would have been.
+fn sidebar_slid(
+    side: gpui::Div,
+    (w, side_w, collapsed): (f32, Option<f32>, bool),
+    to: f32,
+    tx: &Tx,
+) -> AnyElement {
+    let from = fit::menu_with(w, side_w, !collapsed).sidebar_w;
+    match tx.slide {
+        Some(n) if from != to => motion::animate_eased(
+            div().h_full().flex_none().overflow_hidden().child(side),
+            ("menu-sidebar-slide", n as usize),
+            motion::sidebar(),
+            motion::ease_in_out,
+            move |d, t| d.w(u(from + (to - from) * t)),
+        ),
+        _ => side.into_any_element(),
+    }
+}
+
 /// Right margin when there is no side card.
 trait NoSide {
     fn when_no_side(self, none: bool) -> Self;
@@ -293,6 +336,7 @@ impl Render for MenuView {
             me: cx.entity().downgrade(),
             hot: self.side_hot(),
             scroll: self.side_scroll.clone(),
+            slide: self.side_slide,
         };
         let local = self.local.clone();
         let root = div().size_full().relative();
