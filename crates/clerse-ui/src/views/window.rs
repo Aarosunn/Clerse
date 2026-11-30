@@ -85,6 +85,9 @@ pub enum WinEvent {
     Decide(WinId, usize, &'static str),
     /// The copy button under the user's message `item`.
     Copy(WinId, usize),
+    /// The edit button under the user's message `item`: its text goes back to the box and the
+    /// next send is a `turn.resend` (a new sibling turn).
+    Edit(WinId, usize),
     /// A click on a tool line of message `item`.
     Tool(WinId, usize, ToolClick),
     /// Mouse down on a Viewer's tab at this screen point: a drag of the window starts.
@@ -112,6 +115,8 @@ pub enum ToolClick {
     Restore,
     /// The plan card's x, or the note that stands for it: hide / show the card.
     Plan,
+    /// The Retry button of a failed reply: `turn.resend` of its prompt (a new sibling turn).
+    Retry,
 }
 
 pub type ToolHandler = Rc<dyn Fn(ToolClick, &mut Window, &mut App)>;
@@ -258,7 +263,39 @@ pub fn tool_view(
         Item::Stopped(t) => {
             ui::quiet_row(size, None, "stopped", t.as_deref().unwrap_or("")).into_any_element()
         }
-        Item::Failed(why) => ui::quiet_row(size, Some(Icon::X), "Failed", why).into_any_element(),
+        Item::Failed(why) => {
+            let row = ui::quiet_row(size, Some(Icon::X), "Failed", why);
+            let Some(on) = on else {
+                return row.into_any_element();
+            };
+            let retry = div()
+                .id(SharedString::from(format!("retry-{key}")))
+                .debug_selector(|| "retry".to_string())
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(u(size * 0.5))
+                .px(u(size * 0.6))
+                .py(u(size * 0.2))
+                .rounded(u(5.))
+                .cursor_pointer()
+                .hover(|s| s.bg(color(WINDOW_RAISED)))
+                .child(clerse_theme::icons::icon(
+                    Icon::RotateCw,
+                    u(size),
+                    color(TEXT_HINT),
+                ))
+                .child(ui::mono(size, TEXT_SECONDARY).child("Retry"))
+                .on_click(move |_, w, cx| on(ToolClick::Retry, w, cx));
+            div()
+                .w_full()
+                .flex()
+                .items_center()
+                .gap(u(size))
+                .child(row.min_w_0())
+                .child(retry)
+                .into_any_element()
+        }
         Item::ToolsFolded(n) => {
             let chip = ui::tool_folded(size, *n);
             // The chip alone takes the click (and the hover), not the whole row.
@@ -725,11 +762,32 @@ pub fn copy_button(
     selector: String,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
+    message_button(Icon::Copy, "copy", 0., h, selector, on_click)
+}
+
+/// Edit button, left of the copy button (same hover rules): the sent message goes back into the
+/// box to be sent again as a new sibling turn.
+pub fn edit_button(
+    h: f32,
+    selector: String,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    message_button(Icon::Pencil, "edit", h + 6., h, selector, on_click)
+}
+
+fn message_button(
+    glyph: Icon,
+    id: &'static str,
+    right: f32,
+    h: f32,
+    selector: String,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
     div()
-        .id("copy")
+        .id(id)
         .debug_selector(move || selector)
         .absolute()
-        .right_0()
+        .right(u(right))
         .top(gpui::relative(1.))
         .h(u(h))
         .w(u(h + 6.))
@@ -742,7 +800,7 @@ pub fn copy_button(
         .group_hover(TURN_GROUP, |s| s.opacity(1.))
         .hover(|s| s.opacity(1.).bg(color(WINDOW_RAISED)))
         .child(clerse_theme::icons::icon(
-            Icon::Copy,
+            glyph,
             u(h - 4.),
             color(TEXT_HINT),
         ))
@@ -900,6 +958,11 @@ impl ThreadWindow {
                 item_gap(big),
                 format!("copy-{id}-{i}"),
                 self.emit_click(WinEvent::Copy(id, i)),
+            ));
+            main = main.child(edit_button(
+                item_gap(big),
+                format!("edit-{id}-{i}"),
+                self.emit_click(WinEvent::Edit(id, i)),
             ));
         }
         if self.cursor == Some(i) {

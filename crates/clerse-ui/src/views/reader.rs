@@ -120,6 +120,8 @@ pub enum ReaderEvent {
     Composer(ComposerHit),
     /// The copy button under the user's message `item` of thread `win`.
     Copy(u64, usize),
+    /// The edit button under the user's message `item` of thread `win` (resend as a new turn).
+    Edit(u64, usize),
     /// A click on a tool line of message `item` of thread `win`.
     Tool(u64, usize, super::window::ToolClick),
 }
@@ -434,6 +436,16 @@ impl ReaderView {
         })
     }
 
+    /// The edit button, left of the copy button (live only).
+    fn edit(&self, i: usize, it: &ReaderItem) -> Option<AnyElement> {
+        let (on, win) = (self.on_event.clone()?, self.win?);
+        matches!(it.item, Item::User(_)).then(|| {
+            super::window::edit_button(MESSAGE_GAP, format!("reader-edit-{i}"), move |_, w, cx| {
+                on(ReaderEvent::Edit(win, i), w, cx)
+            })
+        })
+    }
+
     fn message(&self, i: usize, it: &ReaderItem, col_w: f32) -> AnyElement {
         let content: AnyElement = match &it.item {
             // On the right, as wide as its text (as on the canvas: `ui::bubble_with`).
@@ -535,6 +547,7 @@ impl ReaderView {
                     .map(|t| super::window::turn_time(t, true)),
             )
             .children(self.copy(i, it))
+            .children(self.edit(i, it))
             .child(probe(&self.tops, i))
             .children((self.cursor == Some(i)).then(|| {
                 div()

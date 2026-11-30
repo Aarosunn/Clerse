@@ -307,6 +307,9 @@ pub struct Model {
     pending_g: bool,
     /// Prompt typed in an empty project: sent once `branch.create` answers.
     queued_prompt: Option<String>,
+    /// Editing a sent user message: the next send is `turn.resend` of it, not a continuation.
+    /// Dropped when the editor closes (back to Normal).
+    pub resend: Option<NodeId>,
     cwd: String,
     /// For expanding `~` in the add-project path.
     pub home: Option<String>,
@@ -368,6 +371,7 @@ impl Model {
             connected: false,
             pending_g: false,
             queued_prompt: None,
+            resend: None,
             cwd: cwd.to_string(),
             home: directories::BaseDirs::new().map(|d| d.home_dir().display().to_string()),
             error_status: None,
@@ -496,6 +500,10 @@ impl Model {
     pub fn on_send_failed(&mut self, call: &Call) {
         match call {
             Call::TurnSend { prompt, .. } => self.restore_prompt(prompt),
+            Call::TurnResend {
+                prompt: Some(prompt),
+                ..
+            } => self.restore_prompt(prompt),
             Call::BranchCreate { .. } => {
                 if let Some(p) = self.queued_prompt.take() {
                     self.restore_prompt(&p);
@@ -687,7 +695,7 @@ impl Model {
                 }
                 calls
             }
-            Call::TurnSend { .. } => {
+            Call::TurnSend { .. } | Call::TurnResend { .. } => {
                 if let Some(t) = parse::<TurnStarted>(value) {
                     let id = t.assistant_node.id;
                     self.upsert(t.user_node);
@@ -1305,6 +1313,12 @@ impl Model {
             self.status = "empty prompt — type something, or Esc".into();
             return vec![];
         }
+        // Editing a sent message: the text goes as a new sibling turn of it (ADR 0005).
+        if let Some(node_id) = self.resend.take() {
+            let prompt = Some(self.prompt.take());
+            self.enter_mode(Mode::Normal);
+            return vec![Call::TurnResend { node_id, prompt }];
+        }
         // The daemon only continues from an assistant node or fills a draft.
         let target = self.selected.map(|id| self.send_target(id));
         if let Some(None) = target {
@@ -1343,6 +1357,34 @@ impl Model {
             .filter(|n| n.parent_id == Some(id) && n.role == Role::Assistant)
             .map(|n| n.id)
             .max()
+    }
+
+    /// Retry: ask the sent user message `user_node` again, unchanged, as a new sibling turn.
+    pub fn retry(&mut self, user_node: NodeId) -> Vec<Call> {
+        if !self.connected {
+            self.status = "not connected".into();
+            return vec![];
+        }
+        self.status = "retrying…".into();
+        vec![Call::TurnResend {
+            node_id: user_node,
+            prompt: None,
+        }]
+    }
+
+    /// Edit-and-resend: returns the sent message's text for the box and arms `resend`, so the
+    /// next Enter sends the edited text as a new sibling turn (the original stays). Esc drops it.
+    /// None (and nothing armed) unless `id` is a sent user message.
+    pub fn edit_resend(&mut self, id: NodeId) -> Option<String> {
+        let n = self.nodes.iter().find(|n| n.id == id)?;
+        if n.role != Role::User || n.status == NodeStatus::Draft {
+            return None;
+        }
+        let text = n.content.text.clone();
+        self.resend = Some(id);
+        self.enter_mode(Mode::Insert);
+        self.status = "editing: Enter sends it as a new branch, Esc cancels".into();
+        Some(text)
     }
 
     /// A new root chat in this project (the bar's "New chat"): a root draft, then Insert mode.
@@ -1415,11 +1457,17 @@ impl Model {
     }
 
     fn set_mode(&mut self, mode: Mode) {
+        if mode == Mode::Normal {
+            self.resend = None;
+        }
         self.mode = mode;
     }
 
     /// Like `set_mode`, but while a modal is up the mode takes effect when it closes.
     fn enter_mode(&mut self, mode: Mode) {
+        if mode == Mode::Normal {
+            self.resend = None;
+        }
         if self.mode == Mode::Modal {
             self.prev_mode = mode;
         } else {
@@ -2132,6 +2180,58 @@ mod tests {
         assert!(g.blocks(6100));
         g.sync(None, 7000);
         assert!(!g.blocks(7001));
+    }
+
+    #[test]
+    fn retry_and_edit_resend_go_to_the_daemon_as_turn_resend() {
+        let mut m = model();
+        // Retry: the same message again, no text of ours.
+        assert_eq!(
+            m.retry(1),
+            vec![Call::TurnResend {
+                node_id: 1,
+                prompt: None
+            }]
+        );
+        // Edit: the box gets the sent text, and the next Enter resends with the edited text.
+        let text = m.edit_resend(1).unwrap();
+        assert_eq!(
+            text,
+            m.nodes.iter().find(|n| n.id == 1).unwrap().content.text
+        );
+        assert_eq!(m.mode, Mode::Insert);
+        assert_eq!(
+            m.submit("edited"),
+            vec![Call::TurnResend {
+                node_id: 1,
+                prompt: Some("edited".into())
+            }]
+        );
+        assert!(m.resend.is_none() && m.mode == Mode::Normal);
+        // Esc drops the edit: the next send is an ordinary one again.
+        m.edit_resend(1).unwrap();
+        press(&mut m, &["escape"]);
+        assert!(m.resend.is_none());
+        // Only a sent user message can be edited.
+        assert_eq!(m.edit_resend(2), None);
+        assert!(m.resend.is_none());
+        // A resend that never reached the daemon gives the text back.
+        m.on_send_failed(&Call::TurnResend {
+            node_id: 1,
+            prompt: Some("x".into()),
+        });
+        assert_eq!(m.prompt.text, "x");
+        // Its reply lands like any turn's.
+        let started = json!({"user_node": node(5, Some(2), Role::User),
+            "assistant_node": node(6, Some(5), Role::Assistant)});
+        m.on_response(
+            &Call::TurnResend {
+                node_id: 3,
+                prompt: None,
+            },
+            Ok(started),
+        );
+        assert_eq!(m.selected, Some(6));
     }
 
     #[test]

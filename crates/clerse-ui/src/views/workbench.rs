@@ -512,8 +512,11 @@ impl Workbench {
     /// Enter in the composer. A prompt the model sent on joins the history (a refused one comes
     /// back into the input instead); the same prompt twice in a row is kept once.
     fn on_submit(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
-        // A turn is running in this window: hold the message instead of sending.
-        if let Some(win) = self.composer_win
+        // A turn is running in this window: hold the message instead of sending (an edit-and-resend
+        // is not a continuation of the running turn: it goes to the daemon, which says `busy`).
+        let resending = self.live_ref().is_some_and(|l| l.model.resend.is_some());
+        if !resending
+            && let Some(win) = self.composer_win
             && let Some(node) = self.running_reply(win)
         {
             if !text.trim().is_empty() {
@@ -632,6 +635,9 @@ impl Workbench {
                             super::reader::ReaderEvent::Rail(a) => t.rail(a, w, cx),
                             super::reader::ReaderEvent::Composer(h) => t.composer_hit(h, w, cx),
                             super::reader::ReaderEvent::Copy(win, i) => t.copy_message(win, i, cx),
+                            super::reader::ReaderEvent::Edit(win, i) => {
+                                t.edit_message(win, i, w, cx)
+                            }
                             super::reader::ReaderEvent::Tool(win, i, c) => {
                                 t.tool_click(win, i, c, cx)
                             }
@@ -1283,6 +1289,7 @@ impl Workbench {
             WinEvent::Composer(h) => self.composer_hit(h, window, cx),
             WinEvent::Decide(id, i, key) => self.click_decision(id, i, key, window, cx),
             WinEvent::Copy(id, i) => self.copy_message(id, i, cx),
+            WinEvent::Edit(id, i) => self.edit_message(id, i, window, cx),
             WinEvent::Tool(id, i, c) => self.tool_click(id, i, c, cx),
             WinEvent::Grab(id, at) => self.win_drag = Some((id, at)),
             WinEvent::Minimise(id) => self.minimise(id, cx),
@@ -1418,10 +1425,26 @@ impl Workbench {
             l.dirty = true;
             return cx.notify();
         }
+        if c == ToolClick::Retry {
+            // The failed reply's prompt, asked again as a new sibling turn.
+            let prompt = l
+                .model
+                .nodes
+                .iter()
+                .find(|n| n.id == node)
+                .and_then(|n| n.parent_id);
+            let calls = prompt.map(|p| l.model.retry(p)).unwrap_or_default();
+            l.send_all(calls);
+            return cx.notify();
+        }
         let (set, key) = match c {
             ToolClick::Group(k) => (&mut l.ui.tools_open, (node, k)),
             ToolClick::Open(t) if canvas => (&mut l.ui.open_attachments, (node, t)),
-            ToolClick::Open(_) | ToolClick::Minimise | ToolClick::Restore | ToolClick::Plan => {
+            ToolClick::Open(_)
+            | ToolClick::Minimise
+            | ToolClick::Restore
+            | ToolClick::Plan
+            | ToolClick::Retry => {
                 return;
             }
         };
@@ -1447,6 +1470,34 @@ impl Workbench {
         l.model.status = "message copied".into();
         l.dirty = true;
         cx.notify();
+    }
+
+    /// The edit button under the user's message `item` of thread `win`: its text goes into the
+    /// box, and the next send is `turn.resend` of that message with the edited text (a new
+    /// sibling turn; the original stays). Live threads only.
+    fn edit_message(
+        &mut self,
+        win: WinId,
+        item: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let input = self.input.clone();
+        let Source::Live(l) = &mut self.source else {
+            return;
+        };
+        let Some(id) = l.node_of_item.get(&(win, item)).copied() else {
+            return;
+        };
+        let Some(text) = l.model.edit_resend(id) else {
+            return cx.notify();
+        };
+        l.dirty = true;
+        input.update(cx, |i, cx| {
+            i.set_text(text);
+            cx.notify();
+        });
+        self.after_model(window, cx);
     }
 
     /// A click on a decision of the canvas request card at (`win`, `item`): the same as pressing
@@ -4105,6 +4156,69 @@ mod tests {
             Box::leak(format!("reader-copy-{item}").into_boxed_str()),
         );
         assert_eq!(copied(cx).as_deref(), Some(TEXT));
+    }
+
+    #[gpui::test]
+    fn edit_puts_the_message_back_in_the_box_and_enter_resends_it(cx: &mut TestAppContext) {
+        cx.update(crate::views::bind_keys);
+        let mut m = live_model();
+        m.nodes[0].content.text = "Make the timeout configurable".into();
+        let (wb, cx) = cx.add_window_view(|w, cx| Workbench::with_model(m, w, cx));
+        cx.run_until_parked();
+        let original = wb.read_with(cx, |t, _| {
+            t.live_ref().unwrap().model.nodes[0].content.text.clone()
+        });
+        let (win, item) = wb.read_with(cx, |t, _| {
+            *t.live_ref()
+                .unwrap()
+                .node_of_item
+                .iter()
+                .find(|(_, n)| **n == 1)
+                .unwrap()
+                .0
+        });
+        click_on(cx, Box::leak(format!("edit-{win}-{item}").into_boxed_str()));
+        assert_eq!(box_text(&wb, cx), original);
+        cx.simulate_keystrokes("enter");
+        assert_eq!(
+            sent(&wb, cx),
+            vec![Call::TurnResend {
+                node_id: 1,
+                prompt: Some(original)
+            }]
+        );
+        // The Reader's bubble has the same button.
+        cx.simulate_keystrokes("r");
+        cx.run_until_parked();
+        click_on(
+            cx,
+            Box::leak(format!("reader-edit-{item}").into_boxed_str()),
+        );
+        assert!(wb.read_with(cx, |t, _| t.live_ref().unwrap().model.resend == Some(1)));
+    }
+
+    #[gpui::test]
+    fn a_failed_reply_has_a_retry_button_that_resends_its_prompt(cx: &mut TestAppContext) {
+        let (wb, cx) = open_live(cx);
+        cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+        turn_ends(
+            &wb,
+            cx,
+            Event::Error {
+                node_id: Some(2),
+                message: "API Error: 529".into(),
+                reason: Some(clerse_protocol::EndReason::Overloaded),
+            },
+        );
+        sent(&wb, cx);
+        click_on(cx, "retry");
+        assert_eq!(
+            sent(&wb, cx),
+            vec![Call::TurnResend {
+                node_id: 1,
+                prompt: None
+            }]
+        );
     }
 
     /// Reads and searches fold into one line that a click opens; a single line's click opens

@@ -1255,3 +1255,36 @@ fn a_viewers_title_stays_with_its_group_when_a_tab_is_torn_off() {
     assert_eq!(win(&d, attachment_win(4, 1)).title, "Refactor");
     assert_eq!(win(&d, attachment_win(4, 0)).title, "a.rs");
 }
+
+#[test]
+fn a_retry_takes_the_failed_attempts_place_and_the_old_one_becomes_a_branch() {
+    // 1 -> 2 -> 3 -> 4 (failed). Retry of 3 is 5 -> 6; a second retry (of 5) is 7 -> 8.
+    let mut nodes = chain();
+    nodes[3].status = NodeStatus::Error;
+    let mut retry = |id, of, parent| {
+        let mut n = u(id, Some(parent));
+        n.content.resend_of = Some(of);
+        nodes.push(n);
+        nodes.push(a(id + 1, id));
+    };
+    retry(5, 3, 2);
+    retry(7, 5, 2);
+    let d = run(&model(nodes.clone()), &UiState::default());
+    // The newest attempt continues the main chain.
+    let main: Vec<_> = d
+        .node_of_item
+        .iter()
+        .filter(|(k, _)| k.0 == 1)
+        .map(|(_, v)| *v)
+        .collect();
+    assert!(main.contains(&7) && main.contains(&8), "{main:?}");
+    assert!(!main.contains(&3) && !main.contains(&5), "{main:?}");
+    // The replaced attempts are kept, each as its own branch.
+    assert_eq!(threads(&d), [1, 3, 5]);
+    // A re-ask of a fork head is itself a fork: it never takes over its parent's chain.
+    let mut ui = UiState::default();
+    ui.fork_heads.insert(5);
+    let d = run(&model(nodes), &ui);
+    assert_eq!(threads(&d)[0], 1);
+    assert!(threads(&d).contains(&7), "{:?}", threads(&d));
+}

@@ -93,6 +93,8 @@ icons! {
     FileLines => "file-lines",
     // Single-arrow rerun (Lucide rotate-cw).
     RotateCw => "rotate-cw",
+    // Edit a sent message (Lucide pencil).
+    Pencil => "pencil",
     // Terminal as a wide rounded rectangle (reading-1 tabs and margin).
     TerminalWide => "terminal-wide",
     // Open-topped inbox tray (the rail).

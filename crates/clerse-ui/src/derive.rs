@@ -1,8 +1,10 @@
 //! The live `Model` as a `Scene` (SPEC §7.7 is the spec). Pure: no gpui.
 //!
 //! A thread is a chain of nodes from a head to a leaf. Heads: every root, every fork head (made
-//! with `f`), and any child that is neither a fork head nor its parent's lowest-id non-fork child.
-//! A chain continues through the lowest-id child that is not a fork head. One window per thread,
+//! with `f`), and any child that is neither a fork head nor its parent's continuation.
+//! A chain continues through the lowest-id child that is not a fork head, except that a retry or
+//! edit-and-resend (`content.resend_of`) replaces the message it re-asks: the newest attempt
+//! continues the chain and the replaced ones become branches. One window per thread,
 //! keyed by its head id, so window ids survive re-derivation.
 
 use std::collections::{BTreeSet, HashMap};
@@ -546,18 +548,46 @@ pub(crate) struct Thread {
 /// Threads in tree order (see below).
 pub(crate) fn threads(nodes: &[Node], fork_heads: &BTreeSet<NodeId>) -> Vec<Thread> {
     let index: HashMap<NodeId, usize> = nodes.iter().enumerate().map(|(i, n)| (n.id, i)).collect();
+    // A fork head, or a re-ask (`resend_of`) of one: it starts a thread of its own.
+    let is_fork = |n: &Node| {
+        let mut cur = n;
+        loop {
+            if fork_heads.contains(&cur.id) {
+                return true;
+            }
+            match cur.content.resend_of.and_then(|r| index.get(&r)) {
+                Some(&i) => cur = &nodes[i],
+                None => return false,
+            }
+        }
+    };
     // The lowest-id non-fork child of each node: its continuation.
     let mut next: HashMap<NodeId, usize> = HashMap::new();
+    // Re-asks of a node (retry, edit-and-resend), by the node they re-ask.
+    let mut resends: HashMap<NodeId, Vec<usize>> = HashMap::new();
     for (i, n) in nodes.iter().enumerate() {
         let Some(p) = n.parent_id.filter(|p| index.contains_key(p)) else {
             continue;
         };
-        if fork_heads.contains(&n.id) {
+        if is_fork(n) {
             continue;
+        }
+        if let Some(r) = n.content.resend_of {
+            resends.entry(r).or_default().push(i);
         }
         let e = next.entry(p).or_insert(i);
         if nodes[*e].id > n.id {
             *e = i;
+        }
+    }
+    // The newest attempt takes the old one's place in the chain (ADR 0005). The replaced
+    // attempts stay on the canvas as branches, not hidden: they ran tools.
+    for e in next.values_mut() {
+        while let Some(&j) = resends
+            .get(&nodes[*e].id)
+            .and_then(|v| v.iter().max_by_key(|&&j| nodes[j].id))
+        {
+            *e = j;
         }
     }
     // Heads that hang off each node (roots under None), lowest id first: `nodes` is preorder,
