@@ -225,6 +225,8 @@ impl KeyBtn {
 pub enum Click {
     /// Sidebar row (or collapsed icon): 0 Home, 1.. the workspaces.
     Nav(usize),
+    /// The top-bar chevron: collapse or expand the sidebar, like `b`.
+    Sidebar,
     /// The pinned "Waiting on you" row.
     Waiting,
     /// The "Canvas" row and the top-bar logo: back to the canvas.
@@ -293,6 +295,10 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
                 go(st, MenuScreen::Inbox);
                 pin(st, live);
             }
+            None
+        }
+        Click::Sidebar => {
+            st.sidebar_collapsed = !st.sidebar_collapsed;
             None
         }
         Click::Canvas => (st.layer == Layer::None).then_some(Action::Close),

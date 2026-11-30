@@ -117,6 +117,8 @@ pub struct MenuState {
     pub from: MenuScreen,
     /// Palette, deny-reason or model text.
     pub text: String,
+    /// The sidebar shows icons only (`b`, the chevron). A UI pref: persisted by the caller.
+    pub sidebar_collapsed: bool,
     /// UI-only controls: sort, filter dropdowns, side-card tab, model pick (see `ui`).
     pub ui: MenuUi,
 }
@@ -902,7 +904,7 @@ fn shell(cx: &Ctx, view: ViewMode, current: Current, status: StatusLine) -> Shel
                 current == Current::Inbox,
             ),
             canvas_label: s("Canvas"),
-            collapsed: false,
+            collapsed: cx.s.sidebar_collapsed,
             daemon: s(if live.connected {
                 "Daemon running"
             } else {
@@ -1934,6 +1936,10 @@ pub fn key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
         }
         "escape" | "tab" => Some(Action::Close),
         "ctrl-n" => Some(Action::Run(&["ctrl-n"])),
+        "b" => {
+            st.sidebar_collapsed = !st.sidebar_collapsed;
+            None
+        }
         // Home's list: sort by the next column, reverse, open the Status filter.
         "s" if home_list(st) => {
             st.ui.apply(UiAction::SortNext);

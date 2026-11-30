@@ -7,6 +7,12 @@ use crate::reader::{TermSpan, TermStyle};
 use crate::scene::{Dot, Span};
 
 pub fn load(name: &str) -> Option<MenuScene> {
+    // "<name>-collapsed": the same screen with the sidebar collapsed (shots; not in the gallery).
+    if let Some(base) = name.strip_suffix("-collapsed") {
+        let mut sc = load(base)?;
+        sc.screen.as_mut()?.shell.sidebar.collapsed = true;
+        return Some(sc);
+    }
     let screen = |shell, main, side| MenuScene {
         backdrop: Backdrop::None,
         screen: Some(Screen { shell, main, side }),

@@ -51,6 +51,7 @@ icons! {
     Diff => "diff",
     FileDiff => "file-diff",
     SquareTerminal => "square-terminal",
+    ChevronLeft => "chevron-left",
     ChevronRight => "chevron-right",
     ChevronDown => "chevron-down",
     Minus => "minus",

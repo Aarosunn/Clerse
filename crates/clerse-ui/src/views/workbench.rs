@@ -177,6 +177,7 @@ impl Workbench {
         let mut model = Model::new(&cwd);
         // Launch → Home → a project: the splash plays over the menu's Home.
         model.start_in_menu();
+        model.load_prefs(crate::prefs::path());
         let mut this = Self::with_model(model, window, cx);
         this._tasks = vec![
             live::run_connection(window, cx),

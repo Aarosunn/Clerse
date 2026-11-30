@@ -162,7 +162,7 @@ fn side_w(s: &Screen) -> Option<f32> {
 
 /// `s` in a window `w` px wide.
 fn screen(s: &Screen, w: f32, tx: &Tx) -> AnyElement {
-    let m: MenuFit = fit::menu(w, side_w(s));
+    let m: MenuFit = fit::menu_with(w, side_w(s), s.shell.sidebar.collapsed);
     // Columns is full-bleed: it pads its own header.
     let bleed = matches!(s.main, Main::Columns(_));
     let inner = if bleed {
@@ -393,5 +393,30 @@ mod tests {
         let at = center(cx, "ws-row-1");
         cx.simulate_click(at, Modifiers::default());
         assert_eq!(wb.read_with(cx, |t, _| t.view()), View::Canvas);
+    }
+
+    #[gpui::test]
+    fn b_and_the_chevron_collapse_the_sidebar_and_the_choice_is_saved(cx: &mut TestAppContext) {
+        let (wb, cx) = open_menu(cx);
+        let file =
+            std::env::temp_dir().join(format!("clerse-ui-prefs-{}.json", std::process::id()));
+        let _ = std::fs::remove_file(&file);
+        wb.update(cx, |t, _| {
+            t.live_mut().unwrap().model.load_prefs(file.clone())
+        });
+        let width = |cx: &mut gpui::VisualTestContext| {
+            cx.debug_bounds("menu-sidebar").expect("sidebar").size.width
+        };
+        let saved = || crate::prefs::UiPrefs::load(&file).sidebar_collapsed;
+        assert_eq!(width(cx), px(fit::SIDEBAR_W));
+        cx.simulate_keystrokes("b");
+        assert_eq!(width(cx), px(fit::SIDEBAR_ICONS_W));
+        assert!(saved());
+        // The chevron sits past the icon column and expands it again.
+        let at = center(cx, "menu-sidebar-toggle");
+        cx.simulate_click(at, Modifiers::default());
+        assert_eq!(width(cx), px(fit::SIDEBAR_W));
+        assert!(!saved());
+        let _ = std::fs::remove_file(&file);
     }
 }

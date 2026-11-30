@@ -317,6 +317,9 @@ pub struct Model {
     pub fork_heads: BTreeSet<NodeId>,
     /// The menu's cursor, screen and text fields (`menu_live`).
     pub menu: MenuState,
+    /// UI prefs and the file they persist to; `None` until the real app calls `load_prefs`
+    /// (tests never touch the data dir).
+    prefs: Option<(std::path::PathBuf, crate::prefs::UiPrefs)>,
     /// The last `node.list` of every other project and their fork heads, for the menu; refreshed
     /// each time it opens (events arrive for the current project only).
     pub menu_nodes: HashMap<ProjectId, Vec<Node>>,
@@ -370,6 +373,7 @@ impl Model {
             error_status: None,
             fork_heads: BTreeSet::new(),
             menu: MenuState::default(),
+            prefs: None,
             menu_nodes: HashMap::new(),
             menu_forks: HashMap::new(),
             timeout_secs: None,
@@ -951,19 +955,43 @@ impl Model {
 
     fn menu_key(&mut self, key: &str) -> Vec<Call> {
         let live = self.menu_live(0);
-        match menu_live::key(&mut self.menu, &live, key) {
+        let calls = match menu_live::key(&mut self.menu, &live, key) {
             Some(a) => self.perform(a),
             None => vec![],
+        };
+        self.save_prefs();
+        calls
+    }
+
+    /// The real app's start: restore the UI prefs from `path` (missing or broken = defaults) and
+    /// write them back there when the menu changes one.
+    pub fn load_prefs(&mut self, path: std::path::PathBuf) {
+        let p = crate::prefs::UiPrefs::load(&path);
+        self.menu.sidebar_collapsed = p.sidebar_collapsed;
+        self.prefs = Some((path, p));
+    }
+
+    fn save_prefs(&mut self) {
+        let now = crate::prefs::UiPrefs {
+            sidebar_collapsed: self.menu.sidebar_collapsed,
+        };
+        if let Some((path, saved)) = &mut self.prefs
+            && now != *saved
+        {
+            now.save(path);
+            *saved = now;
         }
     }
 
     /// A mouse click in the menu: the same state changes and `Action`s the keys make.
     pub fn menu_click(&mut self, click: menu_live::Click) -> Vec<Call> {
         let live = self.menu_live(0);
-        match menu_live::click(&mut self.menu, &live, click) {
+        let calls = match menu_live::click(&mut self.menu, &live, click) {
             Some(a) => self.perform(a),
             None => vec![],
-        }
+        };
+        self.save_prefs();
+        calls
     }
 
     /// Carry out a menu `Action`; returns the calls to send.

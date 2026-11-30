@@ -73,8 +73,9 @@ pub fn top_bar(t: &TopBar, icons: bool, tx: &Tx) -> Div {
         .items_center()
         .child(
             div()
+                .relative()
                 .w(u(if icons {
-                    fit::SIDEBAR_ICONS_W + 14.
+                    fit::SIDEBAR_ICONS_W + 14. + TOGGLE_OUT
                 } else {
                     254.
                 }))
@@ -97,7 +98,8 @@ pub fn top_bar(t: &TopBar, icons: bool, tx: &Tx) -> Div {
                 )
                 .children(
                     (!icons).then(|| text_w(16.4, TEXT_SECONDARY, WEIGHT_SEMIBOLD).child("clerse")),
-                ),
+                )
+                .child(sidebar_toggle(icons, tx)),
         )
         .child(
             // The text field keeps its I-beam; a click focuses the filter like `/`.
@@ -133,6 +135,40 @@ pub fn top_bar(t: &TopBar, icons: bool, tx: &Tx) -> Div {
                 ),
         )
         .child(div().w(u(25.)).flex_none())
+}
+
+/// The icon sidebar's brand block grows by this, so the toggle sits just past the icon column.
+const TOGGLE_OUT: f32 = 34.;
+
+/// Panel button, 30 x 30: a chevron toward where the sidebar goes. Lives in the brand block in
+/// both states.
+fn sidebar_toggle(icons: bool, tx: &Tx) -> gpui::Stateful<Div> {
+    div()
+        .id("menu-sidebar-toggle")
+        .group("menu-sidebar-toggle")
+        .absolute()
+        .right(u(6.))
+        .size(u(30.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(u(8.))
+        .cursor_pointer()
+        .hover(|s| s.bg(color(PILL)))
+        .on_click(tx.on(Click::Sidebar))
+        .debug_selector(|| "menu-sidebar-toggle".into())
+        .child(
+            icon(
+                if icons {
+                    Icon::ChevronRight
+                } else {
+                    Icon::ChevronLeft
+                },
+                u(16.),
+                color(TEXT_SECONDARY),
+            )
+            .group_hover("menu-sidebar-toggle", |s| s.text_color(color(TEXT))),
+        )
 }
 
 /// `icons`: a narrow window; rows show their icon only (the counts go, an alert keeps a dot).

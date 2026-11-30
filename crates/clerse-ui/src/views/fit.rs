@@ -149,7 +149,13 @@ pub struct MenuFit {
 
 /// `side_w`: the side card the screen asks for (352, or 692 for a request), if any.
 pub fn menu(w: f32, side_w: Option<f32>) -> MenuFit {
-    let icons = w < SIDEBAR_BREAK;
+    menu_with(w, side_w, false)
+}
+
+/// [`menu`] with the user's collapse choice: icons when asked for, and a narrow window collapses
+/// regardless (the forced collapse always wins).
+pub fn menu_with(w: f32, side_w: Option<f32>, collapsed: bool) -> MenuFit {
+    let icons = collapsed || w < SIDEBAR_BREAK;
     let sidebar_w = if icons { SIDEBAR_ICONS_W } else { SIDEBAR_W };
     let with_side = side_w.map(|s| w - sidebar_w - s - SIDE_MARGINS);
     let side = with_side.is_some_and(|m| m >= MAIN_MIN);

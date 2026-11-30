@@ -1062,3 +1062,18 @@ fn sidebar_rows_route_home_workspaces_waiting_and_canvas() {
     assert_eq!(st.screen, MenuScreen::Home);
     assert_eq!(click(&mut st, &l, Click::Canvas), Some(Action::Close));
 }
+
+#[test]
+fn b_and_the_chevron_collapse_the_sidebar() {
+    let l = three();
+    let mut st = MenuState::default();
+    let collapsed = |st: &MenuState| scene(&l, st).screen.unwrap().shell.sidebar.collapsed;
+    assert!(!collapsed(&st));
+    assert_eq!(key(&mut st, &l, "b"), None);
+    assert!(collapsed(&st));
+    assert_eq!(click(&mut st, &l, Click::Sidebar), None);
+    assert!(!collapsed(&st));
+    // Typing `b` into the filter is text, not the toggle.
+    keys(&mut st, &l, &["/", "b"]);
+    assert!(!collapsed(&st) && st.filter == "b");
+}
