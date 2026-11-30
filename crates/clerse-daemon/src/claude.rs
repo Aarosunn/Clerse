@@ -86,7 +86,7 @@ pub fn command(
 
 /// A side question's process (ADR 0007). No permission bridge by design: the CLI denies anything
 /// that would prompt (`--permission-prompts none`) and the daemon denies any control request it
-/// still gets, so a btw can never be granted a tool. Nothing is saved to disk. The tool list is
+/// still gets, so a btw is never given an approval (tools that need none still run; ADR 0007). Nothing is saved to disk. The tool list is
 /// deliberately the chat's own (plan option A): any `--tools`/`--disallowedTools` changes the
 /// prompt prefix and loses the cache (recorded: cache_read 25k -> 0).
 pub(crate) fn aside_command(

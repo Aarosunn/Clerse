@@ -1,5 +1,5 @@
 //! Side questions ("btw", ADR 0007): a second, short-lived `claude -p` that forks the chat's last
-//! finished session, cannot be granted any tool, and whose question and answer live in the
+//! finished session, is never given an approval (tools the CLI runs without asking still run, ADR 0007), and whose question and answer live in the
 //! `asides` table, not in the DAG. It never touches `App.busy`, so it runs while a turn runs.
 
 use crate::claude::{
@@ -327,7 +327,7 @@ impl Run {
                                     t.finished_at = Some(now_ms());
                                 }
                             }
-                            // A btw can never be granted a tool: nothing reaches the bridge.
+                            // No approval is ever given to a btw: nothing reaches the bridge.
                             CliEvent::CanUseTool(a) => {
                                 let line = permissions::deny_line(
                                     &a.request_id,

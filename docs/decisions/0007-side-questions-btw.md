@@ -10,7 +10,7 @@ permission bridge") for one narrow case. No other SPEC §4 decision changes.
 - It forks the chat's last finished assistant session (`--resume <sid> --fork-session`); the running turn's prompt and
   text so far are added as plain text. No finished session: the chain is replayed as text. The framing sits in the user
   message, not `--append-system-prompt`, so the cached prefix is unchanged.
-- **A btw can never be granted a permission.** Two layers: the CLI runs with `--permission-prompts none` (anything that
+- **No approval is ever given to a btw.** Two layers: the CLI runs with `--permission-prompts none` (anything that
   would prompt is denied by the CLI itself) and without `--permission-prompt-tool`, and if a `control_request` still
   arrives the daemon answers `deny` (or "unsupported") at once. Nothing from a btw reaches `permissions::on_request`, so
   no permission card can come from one. `--permission-mode manual`, never `--dangerously-skip-permissions`.
