@@ -110,3 +110,11 @@ but it is a second home next to `settings.set`. Optional UI-only follow-up: stor
 - That the canvas tab timer already uses `created_at` (item 1). Check: `derive.rs` turn time.
 - Whether `turn.cancel {}` callers exist outside the UI (tape replays?) before adding a required `node_id` (item 3); make it
   optional to stay compatible.
+
+## Built on `v0.1` (run 6)
+
+Items 1, 2, 3, 4 done; 7 skipped (owner call, no behaviour change); 5 and 6 as planned (nothing). Calls made on the open questions:
+- 1: the menu ticks (running time in thread rows, pickups); the canvas tab already did. UI only.
+- 3: busy per root, cap `global/max_concurrent_turns` default 2 (1-8); `turn.cancel {node_id?}` (none = all); ADR 0008; request ids namespaced `"<node_id>:<cli id>"` (the CLI's ids collide across processes). `allow_always` is per (project, tool), not daemon-wide as this plan said: an "always" in one chat approves that tool in every chat of the workspace (HUMAN.md Known gaps).
+- 2 + 4: one op `chat.update` and one `project.update`; migration 0006; agent text = first sentence of the first reply (option b), owner beats agent per field; branch windows keep UI-only titles (ADR 0004 D6), chat windows use the root's; collections are free text; no auto-empty trash; trash is soft.
+- Not built on live data: the Organize screen (several marked workspaces, "Move to"), the Collections sidebar/view, the preview's Recent/Running views, a multi-line description editor (`E` edits one line in the composer).
