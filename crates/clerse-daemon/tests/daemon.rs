@@ -3505,4 +3505,106 @@ async fn stop_during_the_settle_wait_is_honoured_at_once() {
     let n = c.nodes(pid).await.into_iter().find(|n| n.id == a2).unwrap();
     assert_eq!(n.content.end, Some(EndReason::Cancelled), "{n:?}");
     assert!(!env.log().contains("two"), "never written:\n{}", env.log());
+    // Nothing is left busy: the chat takes the next turn.
+    c.turn(a1, "three").await;
+}
+
+/// Pids of the fake `claude` processes this env started, in order.
+fn fake_pids(env: &Env) -> Vec<u32> {
+    env.log()
+        .lines()
+        .filter_map(|l| l.strip_prefix("pid ")?.parse().ok())
+        .collect()
+}
+
+/// The process is gone (or a zombie waiting to be reaped).
+fn is_dead(pid: u32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat")).map_or(true, |s| s.contains(") Z "))
+}
+
+#[tokio::test]
+async fn a_parked_process_that_died_is_replaced_by_a_fork_at_the_saved_cut() {
+    // Review-7 #7: the pool entry is stale (the CLI crashed or was killed while idle).
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "one").await;
+    tokio::time::sleep(Duration::from_millis(500)).await; // parked
+    let victim = fake_pids(&env)[0];
+    // SIGKILL by pid (the daemon only ever kills its own process groups).
+    let st = std::process::Command::new("kill")
+        .args(["-9", &victim.to_string()])
+        .status()
+        .unwrap();
+    assert!(st.success());
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let a2 = c.turn(a1, "two").await;
+    assert_eq!(spawns(&env), 2, "{}", env.log());
+    assert!(
+        env.argv(1).contains("--resume-session-at"),
+        "{}",
+        env.argv(1)
+    );
+    let n = c.nodes(pid).await.into_iter().find(|n| n.id == a2).unwrap();
+    assert_eq!(n.status, NodeStatus::Done, "{n:?}");
+}
+
+#[tokio::test]
+async fn a_continued_process_still_asks_through_the_permission_bridge() {
+    // Review-7 #7: the second turn runs in the parked process; its tool request reaches the user,
+    // is tied to the second node, and the answer lands on that node's tool.
+    let env = Env::new("deny").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let first = c
+        .call("turn.send", json!({"node_id": root, "prompt": "write"}))
+        .await;
+    let a1 = first["assistant_node"]["id"].as_i64().unwrap();
+    let req = c.control_request().await;
+    c.call(
+        "permission.respond",
+        json!({"request_id": req.request_id, "decision": "deny"}),
+    )
+    .await;
+    c.wait_event(|e| matches!(e, Event::Result { node_id, .. } if *node_id == a1))
+        .await;
+    tokio::time::sleep(Duration::from_millis(500)).await; // parked
+    let second = c
+        .call("turn.send", json!({"node_id": a1, "prompt": "again"}))
+        .await;
+    let a2 = second["assistant_node"]["id"].as_i64().unwrap();
+    let req2 = c.control_request().await;
+    assert_eq!(req2.node_id, a2, "asked for the second turn's node");
+    assert_ne!(req2.request_id, req.request_id);
+    c.call(
+        "permission.respond",
+        json!({"request_id": req2.request_id, "decision": "deny"}),
+    )
+    .await;
+    c.wait_event(|e| matches!(e, Event::Result { node_id, .. } if *node_id == a2))
+        .await;
+    assert_eq!(spawns(&env), 1, "continued, not respawned: {}", env.log());
+    let nodes = c.nodes(pid).await;
+    let n = nodes.iter().find(|n| n.id == a2).unwrap();
+    let outcome = n.content.tools[0].permission.as_ref().unwrap().outcome;
+    assert_eq!(outcome, PermissionOutcome::Denied);
+}
+
+#[tokio::test]
+async fn shutdown_kills_a_parked_process() {
+    let mut env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    c.turn(root, "one").await;
+    tokio::time::sleep(Duration::from_millis(500)).await; // parked
+    let victim = fake_pids(&env)[0];
+    assert!(!is_dead(victim));
+    env.daemon.take().unwrap().shutdown().await;
+    for _ in 0..50 {
+        if is_dead(victim) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(40)).await;
+    }
+    panic!("pid {victim} survived the shutdown");
 }
