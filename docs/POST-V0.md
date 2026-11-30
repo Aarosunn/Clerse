@@ -182,6 +182,19 @@ Measure first (ccusage, then Clerse's own cache meter); change one thing at a ti
   - Resume from another folder: does `claude -p --resume <id> --fork-session` find the session when run from a new
     worktree folder (sessions are stored per folder)? Decides whether a branch can move into a worktree mid-life.
 
+- Results (run 6, 2026-11-30; details `docs/plans/transcript-rewrite-experiment.md` and `target/run-notes/run6/exp/`):
+  - Copy-on-write `target/`: reflink copy is instant and free (same btrfs; /tmp is tmpfs and fails). Build after: 530
+    dependency crates fresh, all 5 own crates recompile (absolute paths in fingerprints), 44 s debug. Worth it.
+  - Resume from another folder works (session found by id, any cwd, also from a git worktree); the fork's file lands
+    in the calling folder's project dir. So a branch can move into a worktree mid-life.
+  - Risk found: after the move, a fork still edited the OLD folder's file by its absolute path from history, with no
+    denial. One prompt line naming the new folder fixed it; the permission bridge needs a guard for edits outside the
+    branch's folder. Needs an ADR (changes SPEC §4.3 "fork shares the working directory").
+  - Rewind (`CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING=1`, `--rewind-files <uuid>`) also undoes Write (new file
+    deleted, overwritten file restored); run from a fork it undid both turns' edits. Bash changes are not covered.
+  - `PreCompact` fires on the auto trigger (`trigger:"auto"`, forced with `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=1`, an
+    undocumented knob). Blocking or adding instructions on auto: not verified.
+
 ## Pre-queued messages (2026-11-30 idea, owner; nothing built)
 - Queue messages even when Claude is idle, not only during a turn: write several prompts ahead, they wait in the
   queue tray instead of sending.

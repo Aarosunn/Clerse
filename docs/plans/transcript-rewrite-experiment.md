@@ -1,6 +1,6 @@
 # Experiment to run: native resume vs pasted transcript vs compact (noted 2026-11-29)
 
-Status: not run. Post-v0 idea from the owner: let Clerse "modify" a chat's history (drop redundant tool calls,
+Status: run 2026-11-30 (run 6), results at the end. Raw data: `target/run-notes/run6/exp/`, interpretation: `target/run-notes/run6/exp-interpretation.md`. Post-v0 idea from the owner: let Clerse "modify" a chat's history (drop redundant tool calls,
 status lines, unused skills/MCP; apply owner edits to replies) and send the cleaned history at the next cache
 miss, when the full history is paid at full price anyway.
 
@@ -67,3 +67,36 @@ blocks, which TTL) in each arm, and after a resume + fork.
 - A `PreCompact` hook can block compaction (exit 2) or add instructions (stdout, exit 0). Only the manual trigger
   was run; `auto` is not verified. A blocked compaction still ends with `result` `is_error: false`: read
   `compact_result` / `compact_error` on the `system` `status` event.
+
+## Results (run 6, 2026-11-30, claude 2.1.332; real cost ≈ $2.9 total incl. follow-ups)
+Flags for every run: `-p --output-format stream-json --verbose --setting-sources project --strict-mcp-config`,
+env scrubbed. Cache TTL on this account is 1h, so costs are warm-cache figures unless stated.
+
+**Exp 1, resume vs paste vs compact (haiku + sonnet, 5 runs per arm).** Easy 4-step task: 30/30 passed in every arm,
+planted rules kept in every arm, so quality did not separate. Cost per continuation: haiku Native $0.0042 / Pasted
+$0.0074 / Compact $0.0078; sonnet $0.055 / $0.115 / $0.141. Pasted re-read files (haiku 10.0, sonnet 6.6 per run vs
+≈1.5 Native), mostly because Edit needs a Read in the same session.
+**Hard exp 1 (E-B, haiku, 4 arms × 5, ~75k history, 6 traps).** Native 6.0/6, Pasted with 4 KB tool-output tails
+6.0, Compact 6.0, Pasted with 300-char tails 5.0 (lost a value that only lived in a tool result; it said "missing",
+never invented one). Warm cost Native $0.0054 < Pasted $0.0066-0.0072 < Compact $0.0133. Sonnet E-B not run
+(usage stop); harness ready in `run6/exp/EB`.
+**Decides:** rule 1. Build history control on official inputs only; no session-file writer (exp 5 not run, its
+condition was not met). Confidence: high that a session-file writer is not needed, medium-low on quality (the traps
+were mostly too easy). Cleaning saves little: Native stays cheapest even at a cold miss in our numbers, because the
+fixed prefix (≈19.6k tokens: system prompt, tools, environment block) dwarfs the trimmed history.
+
+**Exp 2, branches sharing a cleaned prefix (haiku, 5 runs).** Paste per branch: the second branch reads 0% of the
+shared part from cache. Base session + forks: reads 100%. Native forks: 99.8%. Use base + forks.
+**Exp 3, cache markers (raw bodies via `CLAUDE_CODE_ENABLE_TELEMETRY=1 OTEL_LOGS_EXPORTER=console
+OTEL_LOG_RAW_API_BODIES=file:<dir>`; no auth values found in kept files; all body files deleted).** Every request has
+`cache_control` (ttl 1h) on system blocks 2 and 3 and one marker on the last message (a small system-role message
+after the user turn), so the marker moves each turn; none on tools. Plain resume + fork reads the full cache.
+Haiku, one-request parent: the first fork rewrites ≈4.6k tokens (the environment block is written as a text block,
+replayed as a string); a two-request parent or sonnet avoids it.
+**Exp 4, plain resume + fork.** Each forked turn reads the whole prefix (sonnet 18,836 read / 16 written per fork).
+**E-A extras.** A repo `CLAUDE.md` never loads under `--setting-sources project` (tried root, `.claude/`,
+`CLAUDE.local.md`, `--add-dir`); only `--append-system-prompt-file` puts text in the prompt. The system prompt is
+snapshotted at the first request: later forks keep it even with a different append file.
+
+**Next if wanted:** sonnet E-B (~$2.5, after the weekly window rolls); the owner-run real-prefix probe (loads the
+owner's hooks and plugins, so not run unattended; command in `run6/exp/EA/RESULTS.md`).
