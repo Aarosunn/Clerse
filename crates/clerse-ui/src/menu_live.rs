@@ -113,6 +113,8 @@ pub struct MenuState {
     /// Cursor in the file cards, the palette, or the settings sheet (0 timeout, 1 model).
     pub row: usize,
     pub filter: String,
+    /// The screen Files was entered from, so `h` at its left edge goes back there.
+    pub from: MenuScreen,
     /// Palette, deny-reason or model text.
     pub text: String,
     /// UI-only controls: sort, filter dropdowns, side-card tab, model pick (see `ui`).
@@ -1981,6 +1983,9 @@ pub fn pin(st: &mut MenuState, live: &Live) {
 }
 
 fn go(st: &mut MenuState, screen: MenuScreen) {
+    if screen == MenuScreen::Files && st.screen != MenuScreen::Files {
+        st.from = st.screen;
+    }
     st.screen = screen;
     st.filter.clear();
     st.row = 0;
@@ -2032,7 +2037,7 @@ fn step(st: &mut MenuState, live: &Live, d: isize) {
     }
 }
 
-/// `h`: one column out; out of the workspace column goes Home.
+/// `h`: one column out; out of the workspace column goes Home; out of Files goes back where it came from.
 fn out(st: &mut MenuState) {
     match st.screen {
         MenuScreen::Columns if st.col > 0 => {
@@ -2040,6 +2045,15 @@ fn out(st: &mut MenuState) {
             st.filter.clear();
         }
         MenuScreen::Columns => go(st, MenuScreen::Home),
+        MenuScreen::Files => {
+            let from = st.from;
+            go(st, from);
+            if from == MenuScreen::Columns {
+                // Back on the Files folder row it came from.
+                st.col = 1;
+                st.folder = 1;
+            }
+        }
         _ => {}
     }
 }

@@ -643,6 +643,10 @@ fn h_j_k_l_and_enter_walk_workspaces_threads_and_files() {
     assert_eq!(scene(&l, &st).cursors(), ["Files"]);
     key(&mut st, &l, "l");
     assert_eq!(st.screen, MenuScreen::Files);
+    // h at Files' left edge returns to the Files row of the folders column.
+    key(&mut st, &l, "h");
+    assert_eq!((st.screen, st.col, st.folder), (MenuScreen::Columns, 1, 1));
+    key(&mut st, &l, "l");
     // esc goes home, then leaves the menu.
     assert_eq!(keys(&mut st, &l, &["escape", "escape"]), [Action::Close]);
     assert_eq!(st.screen, MenuScreen::Home);
