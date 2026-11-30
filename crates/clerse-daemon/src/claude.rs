@@ -6,9 +6,9 @@ use crate::permissions::{self, Ask, PermUpdate};
 use crate::store::{cancel_pending, now_ms};
 use crate::{App, context};
 use clerse_protocol::{
-    Effort, EndReason, Event, Node, NodeContent, NodeId, NodeStatus, PermissionMode,
-    PermissionOutcome, ProjectId, Role, RpcError, ToolCall, ToolPermission, TurnOptions,
-    TurnStarted,
+    AttachmentInput, AttachmentKind, AttachmentRef, Effort, EndReason, Event, Node, NodeContent,
+    NodeId, NodeStatus, PermissionMode, PermissionOutcome, ProjectId, Role, RpcError, ToolCall,
+    ToolPermission, TurnOptions, TurnStarted,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -23,6 +23,12 @@ use tokio::sync::{Notify, mpsc};
 use tokio::task::JoinHandle;
 
 const MAX_PROMPT_CHARS: usize = 1_000_000;
+/// Attachment limits (docs/plans/backend-attach-btw.md section 1). Sizes are decoded bytes.
+const MAX_ATTACHMENTS: usize = 20;
+const MAX_IMAGE_BYTES: u64 = 5 * 1024 * 1024;
+const MAX_TEXT_BYTES: u64 = 256 * 1024;
+const MAX_ATTACHMENT_TOTAL: u64 = 20 * 1024 * 1024;
+const IMAGE_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 const MAX_TOOL_RESULT_BYTES: usize = 4096;
 const STDERR_TAIL_BYTES: usize = 2048;
 
@@ -388,6 +394,101 @@ fn check_prompt(prompt: &str) -> Result<(), RpcError> {
     Ok(())
 }
 
+/// Decoded size of standard padded base64, or `None` if it is not that.
+fn base64_len(s: &str) -> Option<u64> {
+    let b = s.as_bytes();
+    if !b.len().is_multiple_of(4) {
+        return None;
+    }
+    let pad = b.iter().rev().take(2).take_while(|&&c| c == b'=').count();
+    let body = &b[..b.len() - pad];
+    if !body
+        .iter()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'+' | b'/'))
+    {
+        return None;
+    }
+    Some((b.len() / 4 * 3 - pad) as u64)
+}
+
+/// Validate before anything is stored or taken: the decoded size of each attachment, in order.
+/// Every failure is a `bad_request` naming the attachment.
+fn check_attachments(atts: &[AttachmentInput]) -> Result<Vec<u64>, RpcError> {
+    if atts.len() > MAX_ATTACHMENTS {
+        return Err(bad_request(format!(
+            "at most {MAX_ATTACHMENTS} attachments per message"
+        )));
+    }
+    let mut total = 0;
+    let mut sizes = Vec::with_capacity(atts.len());
+    for a in atts {
+        let n = &a.name;
+        if n.trim().is_empty() || n.chars().count() > 200 {
+            return Err(bad_request("attachment name must be 1-200 characters"));
+        }
+        let size = if a.kind == AttachmentKind::Image {
+            if !a
+                .media_type
+                .as_deref()
+                .is_some_and(|m| IMAGE_TYPES.contains(&m))
+            {
+                return Err(bad_request(format!(
+                    "{n}: media_type must be one of {}",
+                    IMAGE_TYPES.join(", ")
+                )));
+            }
+            let size = base64_len(&a.data)
+                .filter(|&s| s > 0)
+                .ok_or_else(|| bad_request(format!("{n}: image data is not base64")))?;
+            if size > MAX_IMAGE_BYTES {
+                return Err(bad_request(format!(
+                    "{n}: image over {MAX_IMAGE_BYTES} bytes"
+                )));
+            }
+            size
+        } else {
+            let size = a.data.len() as u64;
+            if size > MAX_TEXT_BYTES {
+                return Err(bad_request(format!(
+                    "{n}: text over {MAX_TEXT_BYTES} bytes; reference large files with @path instead"
+                )));
+            }
+            size
+        };
+        total += size;
+        sizes.push(size);
+    }
+    if total > MAX_ATTACHMENT_TOTAL {
+        return Err(bad_request(format!(
+            "attachments total over {MAX_ATTACHMENT_TOTAL} bytes"
+        )));
+    }
+    Ok(sizes)
+}
+
+/// The `content` of the stdin user message. No attachments: the plain string, exactly as before.
+/// Otherwise blocks: images first, then one text block per text attachment, then the prompt.
+/// UNVERIFIED against the real CLI: image blocks on stream-json stdin (plan U1).
+fn user_content(prompt: &str, atts: &[AttachmentInput]) -> Value {
+    if atts.is_empty() {
+        return json!(prompt);
+    }
+    let mut blocks = vec![];
+    for a in atts.iter().filter(|a| a.kind == AttachmentKind::Image) {
+        blocks.push(json!({"type": "image", "source": {"type": "base64",
+            "media_type": a.media_type, "data": a.data}}));
+    }
+    for a in atts.iter().filter(|a| a.kind != AttachmentKind::Image) {
+        let kind = serde_json::to_value(a.kind).unwrap_or_default();
+        // ponytail: a file containing `</attachment>` can close its own wrapper; harmless here.
+        blocks.push(json!({"type": "text", "text": format!(
+            "<attachment kind=\"{}\" name=\"{}\">\n{}\n</attachment>",
+            kind.as_str().unwrap_or("file"), a.name.replace('"', "'"), a.data)}));
+    }
+    blocks.push(json!({"type": "text", "text": prompt}));
+    Value::Array(blocks)
+}
+
 /// A model name is its own argv element (no shell), but it still comes from the socket: keep it to
 /// one plain token, and never something `claude` could read as a flag.
 pub fn check_model(m: &str) -> Result<(), RpcError> {
@@ -408,12 +509,21 @@ pub fn start_turn(
     node_id: NodeId,
     prompt: String,
     options: TurnOptions,
+    attachments: Vec<AttachmentInput>,
 ) -> Result<TurnStarted, RpcError> {
     check_prompt(&prompt)?;
     if let Some(m) = &options.model {
         check_model(m)?;
     }
-    begin_turn(app, node_id, Some(prompt), false, options)
+    let sizes = check_attachments(&attachments)?;
+    begin_turn(
+        app,
+        node_id,
+        Some(prompt),
+        false,
+        options,
+        attachments.into_iter().zip(sizes).collect(),
+    )
 }
 
 /// `turn.resend`: ask the sent user node `node_id` again as a new sibling turn (ADR 0005).
@@ -426,7 +536,7 @@ pub fn resend_turn(
         check_prompt(p)?;
     }
     // A retry or edit asks again with what the original asked with (set in `begin_turn`).
-    begin_turn(app, node_id, prompt, true, TurnOptions::default())
+    begin_turn(app, node_id, prompt, true, TurnOptions::default(), vec![])
 }
 
 /// Shared by send and resend. `resend`: `node_id` is a sent user node and `prompt` defaults to its
@@ -437,6 +547,8 @@ fn begin_turn(
     prompt: Option<String>,
     resend: bool,
     mut options: TurnOptions,
+    // New attachments with their decoded sizes; a resend ignores them and reuses the original's.
+    new_atts: Vec<(AttachmentInput, u64)>,
 ) -> Result<TurnStarted, RpcError> {
     if app
         .busy
@@ -508,9 +620,41 @@ fn begin_turn(
         _ => 0.0,
     };
 
+    // Attachments: a resend re-sends the original's (same rows, new node); otherwise store the new ones.
+    let (atts, refs): (Vec<AttachmentInput>, Vec<AttachmentRef>) = if resend {
+        let mut pairs = vec![];
+        for r in &target.content.attachments {
+            if let Some(a) = app.store.get_attachment(r.id).map_err(internal)? {
+                pairs.push((
+                    AttachmentInput {
+                        kind: a.attachment.kind,
+                        name: a.attachment.name,
+                        media_type: a.attachment.media_type,
+                        data: a.data,
+                    },
+                    r.clone(),
+                ));
+            }
+        }
+        pairs.into_iter().unzip()
+    } else {
+        let mut atts = vec![];
+        let mut refs = vec![];
+        for (a, size) in new_atts {
+            refs.push(
+                app.store
+                    .insert_attachment(project.id, &a, size)
+                    .map_err(internal)?,
+            );
+            atts.push(a);
+        }
+        (atts, refs)
+    };
+    let content = user_content(&prompt_to_send, &atts);
     let user = if is_draft {
         let mut n = target;
         n.content.text = prompt.clone();
+        n.content.attachments = refs;
         n.content.model = options.model.clone();
         n.content.effort = options.effort;
         n.content.permission_mode = options.permission_mode;
@@ -522,6 +666,7 @@ fn begin_turn(
         let content = NodeContent {
             text: prompt.clone(),
             resend_of,
+            attachments: refs,
             model: options.model.clone(),
             effort: options.effort,
             permission_mode: options.permission_mode,
@@ -571,7 +716,7 @@ fn begin_turn(
             options.permission_mode.unwrap_or_default(),
             None,
         );
-        (cmd, replay_text(&chain, &prompt))
+        (cmd, user_content(&replay_text(&chain, &prompt), &atts))
     });
 
     let (perm_tx, perm_rx) = mpsc::unbounded_channel();
@@ -591,7 +736,7 @@ fn begin_turn(
         busy: Some(busy),
         cancel,
     };
-    let run = AbortOnDrop(tokio::spawn(turn.run(cmd, bin, prompt_to_send)));
+    let run = AbortOnDrop(tokio::spawn(turn.run(cmd, bin, content)));
     app.spawn(supervise(app.clone(), project.id, assistant.id, run));
     Ok(TurnStarted {
         user_node: user,
@@ -654,6 +799,15 @@ fn plan_resume(chain: &[Node], prompt: &str) -> (Option<String>, String) {
     (None, replay_text(chain, &prompt))
 }
 
+fn kind_word(a: &AttachmentRef) -> &'static str {
+    match a.kind {
+        AttachmentKind::Image => "image",
+        AttachmentKind::File => "file",
+        AttachmentKind::Diff => "diff",
+        AttachmentKind::Note => "note",
+    }
+}
+
 /// The chain as plain text before `prompt`, for a process that cannot resume the session.
 fn replay_text(chain: &[Node], prompt: &str) -> String {
     // ponytail: replays the whole chain uncompressed; a long history can blow the context
@@ -671,6 +825,10 @@ fn replay_text(chain: &[Node], prompt: &str) -> String {
             "Assistant"
         };
         text.push_str(&format!("{who}: {}\n\n", n.content.text));
+        // ponytail: names only; the bytes are not replayed. Upgrade: re-send them as blocks.
+        for a in &n.content.attachments {
+            text.push_str(&format!("[attached {}: {}]\n", kind_word(a), a.name));
+        }
     }
     text.push_str("[End of earlier conversation]\n\n");
     text.push_str(prompt);
@@ -703,7 +861,7 @@ struct Turn {
     ctx_deadline: Option<tokio::time::Instant>,
     /// Set when the turn resumed a session: the same turn without `--resume` (history replayed as
     /// text), run once if the CLI says that session is gone.
-    retry: Option<(Command, String)>,
+    retry: Option<(Command, Value)>,
     resume_miss: bool,
     /// Requests whose `tool_use` has not arrived yet, by `tool_use_id`: (requested_at, answer).
     /// Attached to the tool when it does (the CLI may ask first; parallel calls are unrecorded).
@@ -711,12 +869,12 @@ struct Turn {
 }
 
 impl Turn {
-    async fn run(mut self, cmd: Command, bin: PathBuf, prompt: String) {
-        self.run_once(cmd, &bin, prompt).await;
+    async fn run(mut self, cmd: Command, bin: PathBuf, content: Value) {
+        self.run_once(cmd, &bin, content).await;
         // The parent's session is gone from the CLI's cache (our database is the source of truth):
         // ask again once with the history as text, and mark the node.
         if self.resume_miss
-            && let Some((cmd, prompt)) = self.retry.take()
+            && let Some((cmd, content)) = self.retry.take()
         {
             self.resume_miss = false;
             self.cost_base = 0.0;
@@ -725,11 +883,11 @@ impl Turn {
             self.emit(Event::NodeUpdated {
                 node: self.node.clone(),
             });
-            self.run_once(cmd, &bin, prompt).await;
+            self.run_once(cmd, &bin, content).await;
         }
     }
 
-    async fn run_once(&mut self, mut cmd: Command, bin: &Path, prompt: String) {
+    async fn run_once(&mut self, mut cmd: Command, bin: &Path, content: Value) {
         let mut child = match cmd.spawn() {
             Ok(c) => c,
             Err(e) => {
@@ -775,7 +933,7 @@ impl Turn {
                 }
             }
         };
-        let first = json!({"type": "user", "message": {"role": "user", "content": prompt}});
+        let first = json!({"type": "user", "message": {"role": "user", "content": content}});
         let _ = tx.send(format!("{first}\n"));
 
         let cancel = self.cancel.clone();

@@ -14,6 +14,7 @@ use std::path::PathBuf;
 
 pub type ProjectId = i64;
 pub type NodeId = i64;
+pub type AttachmentId = i64;
 
 // ---------- records ----------
 
@@ -113,6 +114,52 @@ pub struct NodeContent {
     /// the daemon ran the turn again once without `--resume`, replaying the history as text.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub resume_fallback: bool,
+    /// User node only: what was attached to the message (refs, never the bytes; fetch with
+    /// `attachment.get`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<AttachmentRef>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum AttachmentKind {
+    Image,
+    File,
+    Diff,
+    Note,
+}
+
+/// What a client sends with `turn.send`. `data` is standard padded base64 for `image`, UTF-8 text
+/// for every other kind. The client reads the bytes itself; the daemon never opens a user path.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct AttachmentInput {
+    pub kind: AttachmentKind,
+    /// Display name: "shot.png", "src/store.rs", "Note: retry idea".
+    pub name: String,
+    /// Required for `image`: `image/png`, `image/jpeg`, `image/gif` or `image/webp`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media_type: Option<String>,
+    pub data: String,
+}
+
+/// What the DAG records on the user node: small, never the bytes.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct AttachmentRef {
+    pub id: AttachmentId,
+    pub kind: AttachmentKind,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media_type: Option<String>,
+    /// Decoded bytes (images) or UTF-8 bytes (text).
+    pub size: u64,
+}
+
+/// `attachment.get` result: the ref's fields plus `data`, encoded as in [`AttachmentInput`].
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct Attachment {
+    #[serde(flatten)]
+    pub attachment: AttachmentRef,
+    pub data: String,
 }
 
 /// The CLI's `--effort` levels, in its own words.
@@ -382,7 +429,13 @@ pub enum Call {
         prompt: String,
         #[serde(flatten)]
         options: TurnOptions,
+        /// Images and text the message carries (see [`AttachmentInput`]); limits in PROTOCOL.md.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        attachments: Vec<AttachmentInput>,
     },
+    /// → [`Attachment`]. `not_found` for an unknown id.
+    #[serde(rename = "attachment.get")]
+    AttachmentGet { id: AttachmentId },
     /// → [`TurnStarted`]. Asks the sent user message `node_id` again as a NEW SIBLING turn: a new
     /// user node under the same parent (a new root if `node_id` is a root) with
     /// `content.resend_of = node_id` and the text `prompt` (default: the original text, i.e. a
@@ -537,7 +590,14 @@ pub enum Event {
 #[serde(untagged)]
 pub enum ServerMsg {
     Response(Response),
-    Event(Event),
+    /// Boxed: `Event` is much bigger than `Response` (clippy `large_enum_variant`).
+    Event(Box<Event>),
+}
+
+impl ServerMsg {
+    pub fn event(e: Event) -> Self {
+        ServerMsg::Event(Box::new(e))
+    }
 }
 
 /// Serialize one message as a single NDJSON line (trailing `\n` included).
@@ -652,6 +712,7 @@ mod tests {
                 node_id: 3,
                 prompt: "hi".into(),
                 options: TurnOptions::default(),
+                attachments: vec![],
             },
         };
         let line = encode(&r);
@@ -683,7 +744,7 @@ mod tests {
             serde_json::from_str(r#"{"event":"assistant_delta","node_id":4,"text":"hi"}"#).unwrap();
         assert_eq!(
             ev,
-            ServerMsg::Event(Event::AssistantDelta {
+            ServerMsg::event(Event::AssistantDelta {
                 node_id: 4,
                 text: "hi".into()
             })
@@ -867,7 +928,8 @@ mod tests {
             Call::TurnSend {
                 node_id: 1,
                 prompt: "hi".into(),
-                options: TurnOptions::default()
+                options: TurnOptions::default(),
+                attachments: vec![],
             }
         );
         // With options they sit beside node_id/prompt and round-trip.
@@ -879,6 +941,7 @@ mod tests {
                 effort: Some(Effort::Xhigh),
                 permission_mode: Some(PermissionMode::Plan),
             },
+            attachments: vec![],
         };
         let req = Request { id: 4, call };
         let line = encode(&req);
@@ -921,6 +984,63 @@ mod tests {
         );
         let c: NodeContent = serde_json::from_str(r#"{"resume_fallback":true}"#).unwrap();
         assert!(c.resume_fallback);
+    }
+
+    #[test]
+    fn attachments_ride_on_turn_send_and_refs_on_the_node() {
+        // Without the field (an old client) it parses to empty and is not written back.
+        let r =
+            parse(json!({"id": 1, "method": "turn.send", "params": {"node_id": 1, "prompt": "x"}}));
+        let Call::TurnSend { attachments, .. } = &r.call else {
+            panic!()
+        };
+        assert!(attachments.is_empty());
+        assert!(!encode(&r).contains("attachments"));
+        // With attachments: flat beside the options, round-trips.
+        let r = parse(
+            json!({"id": 2, "method": "turn.send", "params": {"node_id": 1, "prompt": "x",
+            "model": "haiku", "attachments": [
+              {"kind": "image", "name": "a.png", "media_type": "image/png", "data": "AAAA"},
+              {"kind": "note", "name": "Note: n", "data": "hello"}]}}),
+        );
+        let Call::TurnSend {
+            attachments,
+            options,
+            ..
+        } = &r.call
+        else {
+            panic!()
+        };
+        assert_eq!(
+            (attachments.len(), attachments[1].media_type.clone()),
+            (2, None)
+        );
+        assert_eq!(options.model.as_deref(), Some("haiku"));
+        assert_eq!(serde_json::from_str::<Request>(&encode(&r)).unwrap(), r);
+        assert!(serde_json::from_value::<Request>(json!({"id": 1, "method": "turn.send",
+            "params": {"node_id": 1, "prompt": "x", "attachments": [{"kind": "video", "name": "n", "data": ""}]}})).is_err());
+        let g = parse(json!({"id": 3, "method": "attachment.get", "params": {"id": 9}}));
+        assert_eq!(g.call, Call::AttachmentGet { id: 9 });
+        // An old node row has no `attachments`; refs round-trip and an empty list is not written.
+        let c: NodeContent = serde_json::from_str(r#"{"text":"a"}"#).unwrap();
+        assert!(c.attachments.is_empty());
+        assert!(!serde_json::to_string(&c).unwrap().contains("attachments"));
+        let a = Attachment {
+            attachment: AttachmentRef {
+                id: 1,
+                kind: AttachmentKind::File,
+                name: "f".into(),
+                media_type: None,
+                size: 3,
+            },
+            data: "abc".into(),
+        };
+        let v = serde_json::to_value(&a).unwrap();
+        assert_eq!(
+            v,
+            json!({"id": 1, "kind": "file", "name": "f", "size": 3, "data": "abc"})
+        );
+        assert_eq!(serde_json::from_value::<Attachment>(v).unwrap(), a);
     }
 
     #[test]

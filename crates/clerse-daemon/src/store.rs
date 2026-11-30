@@ -1,7 +1,8 @@
 //! SQLite persistence: projects, the node DAG, the event log, settings.
 
 use clerse_protocol::{
-    Node, NodeContent, NodeId, NodeStatus, PermissionOutcome, Project, ProjectId, Role,
+    Attachment, AttachmentId, AttachmentInput, AttachmentRef, Node, NodeContent, NodeId,
+    NodeStatus, PermissionOutcome, Project, ProjectId, Role,
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::Value;
@@ -13,6 +14,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0001_init.sql"),
     include_str!("../migrations/0002_finished_at.sql"),
     include_str!("../migrations/0003_end_reason.sql"),
+    include_str!("../migrations/0004_attachments.sql"),
 ];
 
 pub type DbResult<T> = rusqlite::Result<T>;
@@ -178,6 +180,67 @@ impl Store {
             self.save_node(&n)?;
         }
         Ok(stuck.len())
+    }
+
+    // ---------- attachments ----------
+
+    /// Stores `a` as received; `size` is its decoded size (checked by the caller).
+    pub fn insert_attachment(
+        &self,
+        project_id: ProjectId,
+        a: &AttachmentInput,
+        size: u64,
+    ) -> DbResult<AttachmentRef> {
+        let db = self.db();
+        db.execute(
+            "INSERT INTO attachments (project_id, kind, name, media_type, size, data, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                project_id,
+                enum_str(&a.kind),
+                a.name,
+                a.media_type,
+                size as i64,
+                a.data,
+                now_ms()
+            ],
+        )?;
+        Ok(AttachmentRef {
+            id: db.last_insert_rowid(),
+            kind: a.kind,
+            name: a.name.clone(),
+            media_type: a.media_type.clone(),
+            size,
+        })
+    }
+
+    pub fn get_attachment(&self, id: AttachmentId) -> DbResult<Option<Attachment>> {
+        self.db()
+            .query_row(
+                "SELECT id, kind, name, media_type, size, data FROM attachments WHERE id = ?1",
+                [id],
+                |r| {
+                    let kind: String = r.get(1)?;
+                    let kind = serde_json::from_value(Value::String(kind)).map_err(|e| {
+                        rusqlite::Error::FromSqlConversionFailure(
+                            1,
+                            rusqlite::types::Type::Text,
+                            Box::new(e),
+                        )
+                    })?;
+                    Ok(Attachment {
+                        attachment: AttachmentRef {
+                            id: r.get(0)?,
+                            kind,
+                            name: r.get(2)?,
+                            media_type: r.get(3)?,
+                            size: r.get::<_, i64>(4)? as u64,
+                        },
+                        data: r.get(5)?,
+                    })
+                },
+            )
+            .optional()
     }
 
     // ---------- events & settings ----------

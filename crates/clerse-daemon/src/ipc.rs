@@ -246,7 +246,18 @@ fn dispatch(
             node_id,
             prompt,
             options,
-        } => to_value(claude::start_turn(app, node_id, prompt, options)?),
+            attachments,
+        } => to_value(claude::start_turn(
+            app,
+            node_id,
+            prompt,
+            options,
+            attachments,
+        )?),
+        Call::AttachmentGet { id } => match store.get_attachment(id).map_err(internal)? {
+            Some(a) => to_value(a),
+            None => Err(err("not_found", format!("no attachment {id}"))),
+        },
         Call::TurnResend { node_id, prompt } => {
             to_value(claude::resend_turn(app, node_id, prompt)?)
         }

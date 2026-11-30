@@ -119,6 +119,7 @@ impl Live {
         match msg {
             Incoming::Msg(m) => match *m {
                 ServerMsg::Event(ev) => {
+                    let ev = *ev;
                     if let Some(s) = &mut self.stats {
                         s.event(
                             matches!(ev, Event::AssistantDelta { .. }),

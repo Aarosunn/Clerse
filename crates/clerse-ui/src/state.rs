@@ -703,6 +703,7 @@ impl Model {
                         node_id: id,
                         prompt,
                         options: self.turn_options.clone(),
+                        attachments: vec![],
                     });
                 } else {
                     self.enter_mode(Mode::Insert);
@@ -1204,6 +1205,7 @@ impl Model {
             node_id: node,
             prompt: text.into(),
             options: self.turn_options.clone(),
+            attachments: vec![],
         }]
     }
 
@@ -1376,6 +1378,7 @@ impl Model {
                 node_id,
                 prompt,
                 options: self.turn_options.clone(),
+                attachments: vec![],
             }],
             None => {
                 // Empty project: make a root first, send when it exists.
@@ -1816,7 +1819,8 @@ mod tests {
             vec![Call::TurnSend {
                 node_id: 2,
                 prompt: "hi".into(),
-                options: Default::default()
+                options: Default::default(),
+                attachments: vec![],
             }]
         );
         assert_eq!(m.mode, Mode::Normal);
@@ -1833,7 +1837,8 @@ mod tests {
             vec![Call::TurnSend {
                 node_id: 2,
                 prompt: "x".into(),
-                options: Default::default()
+                options: Default::default(),
+                attachments: vec![],
             }]
         );
         press(&mut m, &["G", "enter"]); // 4: user node without a reply
@@ -1902,7 +1907,8 @@ mod tests {
             vec![Call::TurnSend {
                 node_id: 1,
                 prompt: "hi".into(),
-                options: Default::default()
+                options: Default::default(),
+                attachments: vec![],
             }]
         );
     }
@@ -2329,6 +2335,7 @@ mod tests {
             node_id: 2,
             prompt: "old".into(),
             options: Default::default(),
+            attachments: vec![],
         };
         m.on_send_failed(&call);
         assert_eq!(m.prompt.text, "old");

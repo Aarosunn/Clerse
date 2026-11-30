@@ -3196,7 +3196,8 @@ mod tests {
                 options: clerse_protocol::TurnOptions {
                     model: Some("fable".into()),
                     ..Default::default()
-                }
+                },
+                attachments: vec![],
             }]
         );
     }
@@ -3210,7 +3211,7 @@ mod tests {
         incoming(
             &wb,
             cx,
-            Incoming::msg(ServerMsg::Event(Event::AssistantDelta {
+            Incoming::msg(ServerMsg::event(Event::AssistantDelta {
                 node_id: 2,
                 text: "wor".into(),
             })),
@@ -3230,7 +3231,7 @@ mod tests {
         incoming(
             &wb,
             cx,
-            Incoming::msg(ServerMsg::Event(Event::AssistantDelta {
+            Incoming::msg(ServerMsg::event(Event::AssistantDelta {
                 node_id: 2,
                 text: "wor".into(),
             })),
@@ -3242,7 +3243,7 @@ mod tests {
     }
 
     fn turn_ends(wb: &Entity<Workbench>, cx: &mut VisualTestContext, ev: Event) {
-        incoming(wb, cx, Incoming::msg(ServerMsg::Event(ev)));
+        incoming(wb, cx, Incoming::msg(ServerMsg::event(ev)));
     }
 
     fn done() -> Event {
@@ -3291,7 +3292,8 @@ mod tests {
             vec![Call::TurnSend {
                 node_id: 2,
                 prompt: "one\n\ntwo".into(),
-                options: Default::default()
+                options: Default::default(),
+                attachments: vec![],
             }]
         );
         assert!(held(&wb, cx).is_empty());
@@ -3455,7 +3457,7 @@ mod tests {
     }
 
     fn request(id: &str, project: i64) -> Incoming {
-        Incoming::msg(ServerMsg::Event(Event::ControlRequest(PermissionRequest {
+        Incoming::msg(ServerMsg::event(Event::ControlRequest(PermissionRequest {
             request_id: id.into(),
             project_id: project,
             node_id: 2,
@@ -3789,7 +3791,7 @@ mod tests {
         incoming(
             &wb,
             cx,
-            Incoming::msg(ServerMsg::Event(Event::AssistantDelta {
+            Incoming::msg(ServerMsg::event(Event::AssistantDelta {
                 node_id: 2,
                 text: "x".into(),
             })),
@@ -4041,7 +4043,8 @@ mod tests {
             vec![Call::TurnSend {
                 node_id: 2,
                 prompt: "hello".into(),
-                options: Default::default()
+                options: Default::default(),
+                attachments: vec![],
             }]
         );
         assert_eq!(input.read_with(cx, |i, _| i.content.to_string()), "");
@@ -4050,6 +4053,7 @@ mod tests {
             node_id: 2,
             prompt: "hello".into(),
             options: Default::default(),
+            attachments: vec![],
         };
         wb.update_in(cx, |t, w, cx| {
             t.with_live(w, cx, |l| {
@@ -4109,7 +4113,8 @@ mod tests {
             vec![Call::TurnSend {
                 node_id: 2,
                 prompt: "one".into(),
-                options: Default::default()
+                options: Default::default(),
+                attachments: vec![],
             }]
         );
         cx.simulate_keystrokes("enter enter");
@@ -4143,7 +4148,7 @@ mod tests {
         incoming(
             &wb,
             cx,
-            Incoming::msg(ServerMsg::Event(Event::PermissionResolved {
+            Incoming::msg(ServerMsg::event(Event::PermissionResolved {
                 request_id: "r1".into(),
                 allowed: true,
                 reason: String::new(),
@@ -4283,7 +4288,7 @@ mod tests {
     #[gpui::test]
     fn a_tool_summary_line_unfolds_and_a_single_line_opens_its_window(cx: &mut TestAppContext) {
         let (wb, cx) = open_live(cx);
-        let ev = |e| Incoming::msg(ServerMsg::Event(e));
+        let ev = |e| Incoming::msg(ServerMsg::event(e));
         for (id, name, input) in [
             ("t0", "Read", json!({"file_path": "a.rs"})),
             ("t1", "Grep", json!({"pattern": "x"})),
@@ -4392,7 +4397,7 @@ mod tests {
         incoming(
             &wb,
             cx,
-            Incoming::msg(ServerMsg::Event(Event::ToolUse {
+            Incoming::msg(ServerMsg::event(Event::ToolUse {
                 node_id: 2,
                 id: "p".into(),
                 name: "TodoWrite".into(),
@@ -4657,7 +4662,7 @@ mod tests {
             let msg: ServerMsg = serde_json::from_value(v["msg"].clone()).unwrap();
             wb.update_in(cx, |t, w, cx| {
                 t.with_live(w, cx, |l| match msg {
-                    ServerMsg::Event(e) => l.model.apply(e),
+                    ServerMsg::Event(e) => l.model.apply(*e),
                     ServerMsg::Response(r) => {
                         let res = match r.outcome {
                             clerse_protocol::Outcome::Result(v) => Ok(v),
@@ -4769,7 +4774,7 @@ mod tests {
         // 50 deltas arrive between two frames (one update, no frame in between).
         wb.update_in(cx, |t, w, cx| {
             for i in 0..50 {
-                let msg = Incoming::msg(ServerMsg::Event(Event::AssistantDelta {
+                let msg = Incoming::msg(ServerMsg::event(Event::AssistantDelta {
                     node_id: 2,
                     text: format!("w{i} "),
                 }));
@@ -4842,7 +4847,8 @@ mod tests {
             vec![Call::TurnSend {
                 node_id: 2,
                 prompt: "hello".into(),
-                options: Default::default()
+                options: Default::default(),
+                attachments: vec![],
             }]
         );
         incoming(&wb, cx, request("r1", 1));
@@ -4872,7 +4878,7 @@ mod tests {
         let before = wb.read_with(cx, |t, _| t.live_ref().unwrap().derives);
         wb.update_in(cx, |t, w, cx| {
             for i in 0..50 {
-                let msg = Incoming::msg(ServerMsg::Event(Event::AssistantDelta {
+                let msg = Incoming::msg(ServerMsg::event(Event::AssistantDelta {
                     node_id: 2,
                     text: format!("w{i} "),
                 }));
