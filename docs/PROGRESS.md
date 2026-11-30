@@ -237,3 +237,39 @@ through L2tcXA8W v31. Sonnet agents built (worktrees cherry-picked onto main), F
   sending model/effort, btw ticking plan. **Not built:** editable Note (needs a multi-line editor).
 - **Open:** flaky `the_pointer_lights_grid_dots_on_bare_canvas_only` (audit-ui C4: fails under load); audit-ui C1
   ("denied" substring marks OS errors as rejections); zoom reset also clears dragged Viewer positions.
+
+# Run 5: preview port to L2tcXA8W v46, 5KNwcSaE v16, Dsov v4 (2026-11-29, on `main`)
+Owner's ask: port the preview UI changes since run 4 to the app (UI only), then design new features in the preview.
+Changed mid-run by the owner: stop after the port (Phase A); Phase B (preview design) not started. Sonnet builders
+in worktrees cherry-picked onto main, two batched Fable reviews. Recon: `target/run-notes/run5/port-map-3.md` (canvas)
+and `port-map-3-menu.md` (menu). Rules: `target/run-notes/run5/RULES.md`. Preview Dsov v5 has a Before/After switch
+(Before = the preview as run 5 found it).
+
+- **Canvas:** Shift + left-drag pans from anywhere on the canvas (49fc0f7; scoped to the canvas, 6111021); rail: gear
+  for Settings, "!" for Waiting on you, spacing 18/24/16, logo opens the menu home (6b89061..0195e85); bottom bar
+  loses Add, rail `+` opens an Add drawer with concave joins, Chat live, Note/Image/File/Progress disabled
+  (186c0f3..5876631); Viewer: orange header tab only, grey frame, lighter surface (8ab8ef4, fade fix 9f396ac).
+- **Menu:** agent marks lead workspace and recent-chat rows (Agent column gone), "chats" not "threads", filter chips
+  Status + Agent, compact status pills (waiting = brick), details panel tidy, `h` at the left edge of Files goes back,
+  gear everywhere (M1, to 4ba283f); Waiting on you + Canvas pinned at the sidebar bottom, orange New button (cursor-row
+  colour), collapsible sidebar (`b`/chevron) with hover bulge and 280 ms slide (M2, to 99701af); search bar centred
+  over the main card, collapsible details card (`i`/chevron, 40 px strip), palette drops from the top bar, Suggested
+  cards open their chat and fold with `p` (M3, to 99360bb). Collapse states persist in `data_dir()/ui-prefs.json`
+  (UI-only file; missing/broken = defaults).
+- **Review fixes:** review A (`run5/review-A.md`, 14 findings) all fixed: bulge click fell through to the table row,
+  slide replayed on every reopen, stale hover bulge, shift held swallowed rail/bar/Reader clicks, dead shift-pan zone
+  after `ctrl-n`, drawer opened while typing left Insert mode, plus colours and three tests that asserted nothing.
+  Review M3 (`run5/review-M3.md`, 7 findings): the 3 medium fixed (first click after a slide was lost, stale bulge
+  after reopen, details slide from a never-drawn card) plus a no-op test (1f639df..fb3557d); 3 low left open.
+- **Verified:** fmt, clippy -D warnings, `cargo test --workspace` 405 passed on final main; headless shots per batch
+  under `target/run-notes/run5/{A,B,V,M1,M2,M3,fix}/`. Not verified live (no pointer headless): hover bulge feel,
+  slide/collapse animations, drawer open, shift-drag on a real mouse; gpui tests cover clicks and state only.
+- **Lead calls (check):** daemon button kept, no house button; `[`/`]` stay workspace switch; multi-chat not ported
+  (to be designed first); Add drawer shows disabled rows; New button exempt from accent-once; shift+click on a button
+  inside a window pans instead of clicking; collapse chevron hidden below 960 px.
+- **Skipped:** Settings (post-v0), Waiting-on-you content (being redesigned, see `run5/LEFT-OFF.md`), file-popup
+  outline (app has no floating file popup), multiple chats / "selected chat is main". Not ported (motion polish):
+  logo press scale/turn, bulge glide between rows, Suggested fold height tween, search focus ring, label fade
+  during the sidebar slide, drawer reveal animation, top-bar controls tween.
+- **Blocked on protocol:** chat titles + descriptions; stars, collections, Archive/Trash; agent field (Codex mark
+  shows only in fixtures); turn start time for a ticking pill.
