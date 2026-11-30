@@ -856,11 +856,23 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(450));
         cx.update(|w, _| w.refresh());
         cx.run_until_parked();
-        // Any later redraw (reopen, resize) draws the settled layout at once, not from 240 again.
-        cx.simulate_resize(size(px(1500.), px(900.)));
+        // Any later redraw (reopen, a resize that un-draws the animated element) draws the settled
+        // layout at once, not from 240 again.
+        cx.simulate_resize(size(px(1600.), px(900.)));
+        cx.simulate_keystrokes("tab tab");
         cx.run_until_parked();
         let card = cx.debug_bounds("menu-main-card").expect("card");
-        assert_eq!(card.origin.x, px(fit::SIDEBAR_ICONS_W));
+        assert_eq!(card.origin.x, px(fit::SIDEBAR_ICONS_W), "reopened");
+        cx.simulate_resize(size(px(900.), px(900.)));
+        cx.run_until_parked();
+        cx.simulate_resize(size(px(1600.), px(900.)));
+        cx.run_until_parked();
+        let card = cx.debug_bounds("menu-main-card").expect("card");
+        assert_eq!(
+            card.origin.x,
+            px(fit::SIDEBAR_ICONS_W),
+            "resized across 960"
+        );
         // A hot row left over from before the menu closed is dropped, wherever the pointer is.
         let row = cx.debug_bounds("menu-icon-row-1").expect("row").center();
         cx.simulate_mouse_move(row, None, Modifiers::default());
