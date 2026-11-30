@@ -1764,6 +1764,15 @@ impl Workbench {
     /// The pointer at `at` (window px) as the dot stream sees it, in grid space: None when the
     /// effect is off, another view is shown, or the pointer is not on bare canvas (outside the
     /// canvas, on a popout, or over a window: the stream never plays there).
+    /// A point where a shift-press may start a pan: inside the canvas, off the popouts.
+    fn pan_zone(&self, at: Point<Pixels>, window: &Window) -> bool {
+        let (w, h) = size_f(window.viewport_size());
+        let c = chrome::canvas_rect(w, h);
+        let pop = fit::popouts(c, self.scene.focus, self.scene.minimap);
+        let (x, y) = (f32::from(at.x), f32::from(at.y));
+        c.x <= x && x < c.x + c.w && c.y <= y && y < c.y + c.h && !fit::on_popout(c, pop, x, y)
+    }
+
     fn stream_point(&self, at: Point<Pixels>, window: &Window) -> Option<(f32, f32)> {
         if !stream_on() || !self.on_canvas() {
             return None;
@@ -2321,11 +2330,15 @@ impl Render for Workbench {
                     t.map_drag = false;
                 }),
             )
-            // Shift + left-drag pans from anywhere too, unless it starts in a text field. Capture
-            // phase, so windows never see the press; it reuses the left-drag pan below.
-            .capture_any_mouse_down(cx.listener(|t, e: &MouseDownEvent, _, cx| {
+            // Shift + left-drag pans from anywhere on the canvas (not its chrome, popouts or the
+            // Reader), unless it starts in a text field. Capture phase, so windows never see the
+            // press; it reuses the left-drag pan below. ponytail: a shift+click on a button inside
+            // a window is swallowed too; add a few-px slop before arming if that matters.
+            .capture_any_mouse_down(cx.listener(|t, e: &MouseDownEvent, w, cx| {
                 if e.button == MouseButton::Left
                     && e.modifiers.shift
+                    && t.on_canvas()
+                    && t.pan_zone(e.position, w)
                     && ![&t.input, &t.path_input]
                         .iter()
                         .any(|i| i.read(cx).bounds.contains(&e.position))
@@ -2675,6 +2688,40 @@ mod tests {
         assert!(field.size.width > px(0.), "composer was painted");
         drag(cx, field.center(), shift);
         assert_eq!(pan(cx), pan0 + point(40., -25.));
+    }
+
+    /// Shift is only a pan key on the canvas itself: a shift+click on the bar, the rail or the
+    /// Reader's chrome is still a click.
+    fn shift_click(cx: &mut VisualTestContext, sel: &'static str) {
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+        let at = cx
+            .debug_bounds(sel)
+            .unwrap_or_else(|| panic!("{sel}"))
+            .center();
+        cx.simulate_mouse_move(at, None, Modifiers::shift());
+        cx.simulate_click(at, Modifiers::shift());
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn shift_click_reaches_the_bar(cx: &mut TestAppContext) {
+        let (wb, cx) = open(fixtures::load("canvas-1").unwrap(), cx);
+        cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+        cx.run_until_parked();
+        let z0 = wb.read_with(cx, |t, _| t.camera.zoom);
+        shift_click(cx, "bar-ZoomIn");
+        assert!(wb.read_with(cx, |t, _| t.camera.zoom) > z0);
+    }
+
+    #[gpui::test]
+    fn shift_click_works_in_the_reader(cx: &mut TestAppContext) {
+        let (wb, cx) = open_live(cx);
+        cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+        cx.simulate_keystrokes("r");
+        assert_eq!(view_of(&wb, cx), View::Reader);
+        shift_click(cx, "rail-Canvas");
+        assert_eq!(view_of(&wb, cx), View::Canvas);
     }
 
     /// The dot stream through real mouse events. What it looks like is not checked here (nor in
