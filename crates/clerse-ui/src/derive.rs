@@ -59,6 +59,18 @@ pub struct UiState {
     pub tab_home: HashMap<WinId, WinId>,
     /// One window per attachment, never tabbed (the Reader reads each tool's window).
     pub one_window_each: bool,
+    /// Names the user gave renamable windows, by a key that outlives window ids (`TitleKey`).
+    /// In memory only: the DAG holds no titles. Applied in `derive`, so every view shows them.
+    pub titles: HashMap<TitleKey, String>,
+}
+
+/// What a renamed title belongs to: a branch (its head's window id), a Viewer (its group key,
+/// `tab_group`) or a pinned file (its path). Never a position, so closing others cannot move it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum TitleKey {
+    Branch(WinId),
+    Viewer(WinId),
+    File(String),
 }
 
 /// A pinned local file, read once when pinned.
@@ -104,6 +116,8 @@ pub struct Derived {
     pub cursor: Option<(WinId, usize)>,
     /// Permission card item → request_id.
     pub request_of_item: HashMap<(WinId, usize), String>,
+    /// Renamable windows (branches, Viewers, pinned files) and the key their title is stored by.
+    pub title_key: HashMap<WinId, TitleKey>,
 }
 
 /// Window of an empty project: a "New thread" whose composer sends the first prompt (the model
@@ -149,6 +163,7 @@ pub fn derive(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         win_of_node: HashMap::new(),
         cursor: None,
         request_of_item: HashMap::new(),
+        title_key: HashMap::new(),
     };
     let Some(project) = model.current_project() else {
         return d;
@@ -335,6 +350,10 @@ pub fn derive(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         }
         let tc = &model.nodes[index[&shown.0]].content.tools[shown.1];
         let mut w = attachment_window(id, tc, *rect);
+        d.title_key.insert(id, TitleKey::Viewer(*key));
+        if let Some(t) = ui.titles.get(&TitleKey::Viewer(*key)) {
+            w.title.clone_from(t);
+        }
         if group.len() > 1 {
             w.tabs = group
                 .iter()
@@ -357,11 +376,17 @@ pub fn derive(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         .zip(l.changes.iter().skip(groups.len()))
         .enumerate()
     {
+        let key = TitleKey::File(f.path.clone());
+        d.title_key.insert(pinned_win(i), key.clone());
         d.scene.windows.push(Win {
             id: pinned_win(i),
             section: Some(layout::CHANGES),
             kind: WinKind::File,
-            title: file_name(&f.path),
+            title: ui
+                .titles
+                .get(&key)
+                .cloned()
+                .unwrap_or_else(|| file_name(&f.path)),
             meta: Some("pinned".into()),
             status: TabStatus::None,
             turn_time: None,
@@ -665,10 +690,20 @@ fn thread_win(
         items.push(Item::Permission(card(model, req, qi == 0, ctx.now_ms)));
     }
 
-    let title = nodes
-        .iter()
-        .find(|n| n.role == Role::User && !n.content.text.trim().is_empty())
-        .map_or_else(|| "New thread".to_string(), |n| title_of(&n.content.text));
+    // A branch (a thread forked from another) can be renamed; a root chat cannot.
+    let key = TitleKey::Branch(id);
+    if chain
+        .first()
+        .is_some_and(|&i| model.nodes[i].parent_id.is_some())
+    {
+        d.title_key.insert(id, key.clone());
+    }
+    let title = ctx.ui.titles.get(&key).cloned().unwrap_or_else(|| {
+        nodes
+            .iter()
+            .find(|n| n.role == Role::User && !n.content.text.trim().is_empty())
+            .map_or_else(|| "New thread".to_string(), |n| title_of(&n.content.text))
+    });
     let branch = if head.is_none() || head == model.nodes.first().map(|n| n.id) {
         "main".to_string()
     } else {

@@ -85,6 +85,7 @@ const ADD_ROWS: [ui::DrawerRow; 5] = [
 /// An open rename field: the rules (`Rename`), the text input, and the blur watch that saves it.
 struct RenameField {
     r: Rename,
+    key: crate::derive::TitleKey,
     input: Entity<TextInput>,
     _subs: [gpui::Subscription; 2],
 }
@@ -100,10 +101,6 @@ pub struct Workbench {
     add_open: bool,
     /// The rename field of a branch or Viewer tab, while one is open.
     renaming: Option<RenameField>,
-    /// New titles of renamed branch and Viewer windows, by window id. In memory only: the DAG
-    /// does not hold titles, and a settings key would need ids that outlive the session (Viewer
-    /// ids are derived). Applied to the scene in `sync`.
-    titles: HashMap<WinId, String>,
     /// The add-project field (ctrl-n).
     pub path_input: Entity<TextInput>,
     anchors: Anchors,
@@ -257,7 +254,6 @@ impl Workbench {
             windows: HashMap::new(),
             input,
             renaming: None,
-            titles: HashMap::new(),
             path_input,
             anchors: Rc::default(),
             last: Rc::new(RefCell::new(HashMap::new())),
@@ -773,6 +769,7 @@ impl Workbench {
         l.node_of_item = d.node_of_item;
         l.win_of_node = d.win_of_node;
         l.request_of_item = d.request_of_item;
+        l.title_key = d.title_key;
         let moved = at(&l.node_of_item, d.cursor) != was;
         self.cursor = d.cursor;
         self.cursor_shown = true;
@@ -907,17 +904,6 @@ impl Workbench {
     /// Push scene state into the window entities (creating missing ones, dropping stale ones);
     /// only windows whose view changed are notified. Then move the drafts with the composer.
     fn sync(&mut self, cx: &mut Context<Self>) {
-        for w in &mut self.scene.windows {
-            if let Some(t) = self.titles.get(&w.id) {
-                w.title.clone_from(t);
-                // The breadcrumb's window segment (project, window, branch) shows it too.
-                if self.scene.selected == Some(w.id)
-                    && let Some(c) = self.scene.crumb.get_mut(1)
-                {
-                    c.text.clone_from(t);
-                }
-            }
-        }
         let ids: HashSet<WinId> = self.scene.windows.iter().map(|w| w.id).collect();
         self.windows.retain(|id, _| ids.contains(id));
         self.hidden.retain(|id| ids.contains(id));
@@ -1189,6 +1175,9 @@ impl Workbench {
             Some(p) => pinned.push(crate::derive::PinnedFile::read(p)),
             None => pinned.retain(|f| !paths.contains(&f.path)),
         }
+        l.ui.titles.retain(|k, _| {
+            !matches!(k, crate::derive::TitleKey::File(p) if !l.ui.pinned_files.iter().any(|f| &f.path == p))
+        });
         l.dirty = true;
         cx.notify();
     }
@@ -1305,6 +1294,10 @@ impl Workbench {
     /// blank or unchanged text).
     fn start_rename(&mut self, id: WinId, window: &mut Window, cx: &mut Context<Self>) {
         self.finish_rename(None, window, cx);
+        // Only windows derive marked renamable (branches, Viewers, pinned files) have a key.
+        let Some(key) = self.live_ref().and_then(|l| l.title_key.get(&id).cloned()) else {
+            return;
+        };
         let Some(r) = self
             .scene
             .windows
@@ -1335,6 +1328,7 @@ impl Workbench {
         window.focus(&focus);
         self.renaming = Some(RenameField {
             r,
+            key,
             input,
             _subs: subs,
         });
@@ -1360,9 +1354,14 @@ impl Workbench {
         let Some(f) = self.renaming.take() else {
             return;
         };
-        let win = f.r.win;
-        if let Some(t) = f.r.finish(typed.as_deref()) {
-            self.titles.insert(win, t);
+        // A window closed under the field no longer has the key: nothing to name.
+        let key = f.key;
+        if let Some(t) = f.r.finish(typed.as_deref())
+            && let Some(l) = self.live_mut()
+            && l.title_key.values().any(|k| *k == key)
+        {
+            l.ui.titles.insert(key, t);
+            l.dirty = true;
         }
         window.focus(&self.focus);
         self.sync(cx);

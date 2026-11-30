@@ -48,6 +48,8 @@ pub struct Live {
     pub win_of_node: std::collections::HashMap<NodeId, crate::scene::WinId>,
     /// Which pending request each canvas card shows (from the last canvas derive).
     pub request_of_item: std::collections::HashMap<(crate::scene::WinId, usize), String>,
+    /// Which windows can be renamed, and the key their title is kept under (from the last derive).
+    pub title_key: std::collections::HashMap<crate::scene::WinId, crate::derive::TitleKey>,
     /// Scene derives so far (one per frame at most, however many events arrived).
     pub derives: u64,
     /// Time of the derive in the frame being built, for the frame stats.
@@ -83,6 +85,7 @@ impl Live {
             node_of_item: Default::default(),
             win_of_node: Default::default(),
             request_of_item: Default::default(),
+            title_key: Default::default(),
             derives: 0,
             derive_ms: None,
             follow: Default::default(),

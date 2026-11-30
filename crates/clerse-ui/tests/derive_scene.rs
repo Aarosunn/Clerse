@@ -1046,3 +1046,78 @@ fn a_failed_edit_says_so_on_its_row_and_in_its_window_and_nothing_opens_by_itsel
         Some("Edit did not apply \u{b7} Nothing changed")
     );
 }
+
+#[test]
+fn a_renamed_branch_shows_everywhere_and_a_root_chat_is_not_renamable() {
+    use clerse_ui::derive::TitleKey;
+    let mut nodes = chain();
+    nodes.extend([u(5, Some(2)), a(6, 5), u(7, None), a(8, 7)]);
+    let m = model(nodes);
+    let mut ui = UiState::default();
+    ui.titles.insert(TitleKey::Branch(5), "Per tool".into());
+    let d = run(&m, &ui);
+    let w = win(&d, 5);
+    assert_eq!(w.title, "Per tool");
+    assert_eq!(
+        w.branch.as_deref(),
+        Some("per-tool"),
+        "the composer tab follows"
+    );
+    // Main and a second root chat have no key (chats wait for the titles backend).
+    let mut keys: Vec<_> = d.title_key.keys().copied().collect();
+    keys.sort();
+    assert_eq!(keys, [5]);
+}
+
+#[test]
+fn a_pinned_files_title_follows_its_path_not_its_position() {
+    use clerse_ui::derive::TitleKey;
+    let pin = |p: &str| PinnedFile {
+        path: p.into(),
+        lines: vec![],
+    };
+    let m = model(chain());
+    let mut ui = UiState {
+        pinned_files: vec![pin("/w/a.txt"), pin("/w/b.txt")],
+        ..Default::default()
+    };
+    ui.titles
+        .insert(TitleKey::File("/w/a.txt".into()), "Spec".into());
+    let d = run(&m, &ui);
+    assert_eq!(win(&d, pinned_win(0)).title, "Spec");
+    assert_eq!(win(&d, pinned_win(1)).title, "b.txt");
+    // a.txt unpinned: b.txt is index 0 now and keeps its own name.
+    ui.pinned_files.remove(0);
+    let d = run(&m, &ui);
+    assert_eq!(win(&d, pinned_win(0)).title, "b.txt");
+}
+
+#[test]
+fn a_viewers_title_stays_with_its_group_when_a_tab_is_torn_off() {
+    use clerse_ui::derive::TitleKey;
+    let mut nodes = chain();
+    nodes[3].content.tools = vec![
+        tool(
+            "Edit",
+            json!({"file_path": "a.rs", "old_string": "x", "new_string": "y"}),
+            Some("ok"),
+            false,
+        ),
+        tool("Bash", json!({"command": "ls"}), Some("ok"), false),
+    ];
+    let m = model(nodes);
+    let mut ui = UiState {
+        open_attachments: [(4, 0), (4, 1)].into(),
+        ..Default::default()
+    };
+    // The chat's Viewer (group key 1, window id of its first tab) is renamed.
+    ui.titles.insert(TitleKey::Viewer(1), "Refactor".into());
+    let d = run(&m, &ui);
+    assert_eq!(win(&d, attachment_win(4, 0)).title, "Refactor");
+    // Tear tab 0 off: it is a Viewer of its own, the rest keep the name under a new window id.
+    ui.tab_home
+        .insert(attachment_win(4, 0), attachment_win(4, 0));
+    let d = run(&m, &ui);
+    assert_eq!(win(&d, attachment_win(4, 1)).title, "Refactor");
+    assert_eq!(win(&d, attachment_win(4, 0)).title, "a.rs");
+}

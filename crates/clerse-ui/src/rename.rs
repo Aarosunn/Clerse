@@ -1,9 +1,9 @@
 //! Inline rename of a branch window's or Viewer window's tab title (preview Dsov v6). Pure: the
-//! workbench owns the text field and the map of new titles; this is only the rules.
+//! workbench owns the text field and `UiState::titles` holds the new names; this is only the rules.
 //!
 //! Chats keep their derived title: renaming one waits for a daemon-side titles op.
 
-use crate::scene::{Win, WinId, WinKind};
+use crate::scene::{Win, WinId};
 
 /// A rename in progress on window `win`, started when its title was `old`.
 #[derive(Debug, Clone, PartialEq)]
@@ -29,14 +29,10 @@ impl Rename {
     }
 }
 
-/// Branch windows (a thread that is not main) and Viewer windows; not folded tabs or stack members.
+/// Not folded tabs or stack members. Which windows are branches or Viewers (and not chats) is
+/// decided by `derive`, which gives only those a title key.
 pub fn can_rename(w: &Win) -> bool {
-    !w.folded
-        && w.stack.is_none()
-        && match w.kind {
-            WinKind::Thread => w.branch.as_deref().is_some_and(|b| b != "main"),
-            _ => true,
-        }
+    !w.folded && w.stack.is_none()
 }
 
 /// Design-px width of the field: the title's width, at least 90 (the preview's `.tt-in`).
@@ -47,7 +43,7 @@ pub fn field_width(title: &str) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scene::{Body, Rect, TabStatus};
+    use crate::scene::{Body, Rect, TabStatus, WinKind};
 
     fn win(kind: WinKind, branch: Option<&str>) -> Win {
         Win {
@@ -79,11 +75,12 @@ mod tests {
     fn only_branches_and_viewers_open_a_field() {
         assert!(Rename::start(&win(WinKind::Thread, Some("per-tool"))).is_some());
         assert!(Rename::start(&win(WinKind::Diff, None)).is_some());
-        let chat = win(WinKind::Thread, Some("main"));
-        assert!(Rename::start(&chat).is_none(), "chats wait for titles");
         let mut f = win(WinKind::Note, None);
         f.folded = true;
         assert!(Rename::start(&f).is_none());
+        let mut s = win(WinKind::Note, None);
+        s.stack = Some(1);
+        assert!(Rename::start(&s).is_none(), "stack members stay put");
     }
 
     #[test]
