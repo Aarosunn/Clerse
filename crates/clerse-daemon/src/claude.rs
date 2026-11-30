@@ -388,6 +388,12 @@ pub(crate) fn per_turn_cost(total: Option<f64>, base: f64) -> Option<f64> {
     total.map(|t| (t - base).max(0.0))
 }
 
+/// A stop that arrives after the turn's `result` (the loop is only waiting for the context answer)
+/// must not rewrite a finished, saved turn as cancelled; it still kills the process.
+fn cancel_cancels(finished: bool) -> bool {
+    !finished
+}
+
 /// Why a `result` line ended the turn. Shape verified for a 404 (`api_error.ndjson`); an overload
 /// that arrives some other way is `CliError` and its text is still shown.
 pub(crate) fn classify(is_error: bool, api_status: Option<u16>) -> EndReason {
@@ -989,7 +995,7 @@ impl Turn {
                 tokio::select! {
                     biased;
                     _ = cancel.notified() => {
-                        cancelled = true;
+                        cancelled = cancel_cancels(finished);
                         group.kill(); // the whole tree, so a hung tool can't linger
                         break;
                     }
@@ -1374,6 +1380,17 @@ impl Turn {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stop_that_lands_after_the_result_does_not_turn_a_done_turn_into_cancelled() {
+        // Review-4 #3: after `result` the loop keeps waiting for the context answer, so a
+        // `turn.cancel` that took the Notify just before `Busy` dropped is seen by the cancel arm.
+        assert!(cancel_cancels(false), "a stop before the result cancels");
+        assert!(
+            !cancel_cancels(true),
+            "a stop after the result is only a kill"
+        );
+    }
 
     fn fixture(name: &str) -> Vec<CliEvent> {
         let path = format!(
