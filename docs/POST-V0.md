@@ -213,3 +213,32 @@ Measure first (ccusage, then Clerse's own cache meter); change one thing at a ti
 - Builds on the run 4 queue tray (sends during a turn are held, sent on Done). Backend: none for idle queueing
   (UI-held); fast multi-send relies on the existing hold-until-Done, or on concurrent turns per chat
   (`docs/plans/backend-run5-ports.md` item 3) if sends should go to different chats at once.
+
+## Prefix and token savings (2026-11-30 discussion; nothing built, test after Clerse is in daily use)
+Measured (details: docs/plans/transcript-rewrite-experiment.md):
+- Owner's real first-call prefix 39.4k tokens vs ≈20k stripped (`--setting-sources project --strict-mcp-config`; repo
+  CLAUDE.md still loads). Extra = skills catalogue (~30k chars of names+descriptions), session-start hook output
+  (~13k), MCP server text (~11k), deferred-tool names (~6k). Lazy loading is per item, but the catalogue is paid always.
+- Stripped breakdown: system prompt ≈3.5k, built-in tools ≈8.3k, environment block ≈4.5k. Realistic floor ≈12-15k
+  without touching the system prompt.
+- Changing tools / system prompt mid-chat loses the cache; appending at the end does not.
+Ideas (owner, to test later with self-improving tests once Clerse is used daily):
+- Per-project profiles: Clerse picks skills / plugins / MCP / tools at chat start; Claude picks within them.
+- Missing skill mid-chat: append its full text (+ its folder path) as a message (cache-safe); fallback = fork with a
+  new profile (one cache miss).
+- Shortened copies of skill descriptions, MCP instructions, hook output instead of dropping them; test that Claude
+  still picks the right skill.
+- Count tool use per project/global in the daemon; profile = core tools + tools used in the last N chats; re-add a
+  trimmed tool at the next fork or cache miss; one prompt line saying more tools exist.
+- Short custom system prompt (`--system-prompt`) vs default, scored on our tasks.
+- Seamless compaction: small icon "compacted X→Y" on the turn, PreCompact hook keeps pins/plan, branch back from the
+  turn before to recover full context (Clerse's DAG keeps everything).
+- Untested: a history with calls to a tool no longer in the list; whether the CLI can load a chosen skill subset.
+Outside evidence (blogs/vendor posts, not controlled studies): Pi (Mario Zechner) runs a <1k-token system prompt and
+4-5 tools; reports that halving prompts lost nothing on Terminal-Bench; Microsoft Research "tool-space interference"
+(more tools can lower performance; OpenAI advises <20 tools); RAG-MCP tool selection 13.6% all tools → 43.1% narrowed;
+ComplexMCP: success drops with distractor tools. Sources:
+https://www.mariozechner.at/posts/2025-11-30-pi-coding-agent/ · https://lucumr.pocoo.org/2026/1/31/pi/ ·
+https://c-daniele.github.io/en/posts/2026-05-18-coding-harness-comparison/ ·
+https://www.microsoft.com/en-us/research/video/tool-space-interference-an-emerging-problem-for-llm-agents/ ·
+https://arxiv.org/pdf/2605.10787 · https://dev.to/tridaai/too-many-tools-hurt-agents-5bii
