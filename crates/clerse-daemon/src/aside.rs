@@ -83,18 +83,27 @@ pub fn ask(app: &Arc<App>, node_id: NodeId, prompt: String) -> Result<Aside, Rpc
     let bin = setting_str(app, "claude_bin")
         .map(PathBuf::from)
         .unwrap_or_else(|| app.claude_bin.clone());
-    let cmd = aside_command(
-        &bin,
-        Path::new(&project.path),
-        model.as_deref(),
-        effort,
-        plan.resume.as_deref(),
-    );
+    let cmd_for = |resume: Option<&str>| {
+        aside_command(
+            &bin,
+            Path::new(&project.path),
+            model.as_deref(),
+            effort,
+            resume,
+        )
+    };
+    let cmd = cmd_for(plan.resume.as_deref());
+    // A forked session the CLI no longer has: run once more without it, history as text.
+    let retry = plan
+        .resume
+        .is_some()
+        .then(|| (cmd_for(None), plan.fallback.clone()));
     let run = Run {
         app: app.clone(),
         aside: aside.clone(),
         cost_base: plan.cost_base,
         cancel,
+        retry,
     };
     app.spawn(run.run(cmd, bin, plan.text));
     Ok(aside)
@@ -137,6 +146,8 @@ struct Plan {
     text: String,
     /// The forked session's cumulative cost, to subtract (see `per_turn_cost`).
     cost_base: f64,
+    /// The whole chain as text, for the rerun when `resume` is gone.
+    fallback: String,
 }
 
 /// What the btw process is told. Resume the last finished assistant turn and add what came after
@@ -161,6 +172,7 @@ fn plan_for(chain: &[Node], question: &str) -> Plan {
                     format!("{who}: {}\n\n", n.content.text)
                 })
                 .collect();
+            let fallback = replay_text(chain, &ask);
             let text = if tail.is_empty() {
                 ask
             } else {
@@ -169,12 +181,14 @@ fn plan_for(chain: &[Node], question: &str) -> Plan {
             let base = &chain[i].content;
             Plan {
                 resume: chain[i].claude_session_id.clone(),
+                fallback,
                 text,
                 cost_base: base.session_cost_usd.or(base.cost_usd).unwrap_or(0.0),
             }
         }
         None => Plan {
             resume: None,
+            fallback: String::new(),
             text: if chain.iter().any(|n| !n.content.text.trim().is_empty()) {
                 replay_text(chain, &ask)
             } else {
@@ -202,22 +216,42 @@ struct Run {
     aside: Aside,
     cost_base: f64,
     cancel: Arc<Notify>,
+    /// The command and text for one rerun without `--resume`; taken when the session is gone.
+    retry: Option<(tokio::process::Command, String)>,
 }
 
 impl Run {
-    async fn run(mut self, mut cmd: tokio::process::Command, bin: PathBuf, text: String) {
+    async fn run(mut self, cmd: tokio::process::Command, bin: PathBuf, text: String) {
         let _slot = Slot(self.app.clone(), self.aside.id);
+        if self.attempt(cmd, &bin, text).await
+            && let Some((cmd, text)) = self.retry.take()
+        {
+            self.aside.content = Default::default();
+            self.cost_base = 0.0;
+            self.attempt(cmd, &bin, text).await;
+        }
+    }
+
+    /// One process. Returns true when `--resume` found no session and nothing was shown or saved:
+    /// the caller reruns; nothing was finished.
+    async fn attempt(
+        &mut self,
+        mut cmd: tokio::process::Command,
+        bin: &Path,
+        text: String,
+    ) -> bool {
         let mut child = match cmd.spawn() {
             Ok(c) => c,
             Err(e) => {
-                return self.finish(
+                self.finish(
                     EndReason::SpawnFailed,
                     Some(format!("failed to start {}: {e}", bin.display())),
                 );
+                return false;
             }
         };
         let group = KillGroup(child.id());
-        let mut stdin = child.stdin.take().expect("piped");
+        let stdin = child.stdin.take().expect("piped");
         let stdout = child.stdout.take().expect("piped");
         let mut stderr = child.stderr.take().expect("piped");
         let tail = Arc::new(Mutex::new(Vec::<u8>::new()));
@@ -234,20 +268,26 @@ impl Run {
                 t.drain(..excess);
             }
         }));
+        // Writes go through a task, so a process that does not read stdin cannot stall the loop
+        // below: cancel and the 120 s limit still fire (review-5 #6).
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+        let _writer = AbortOnDrop(tokio::spawn(async move {
+            let mut stdin = stdin;
+            while let Some(line) = rx.recv().await {
+                if stdin.write_all(line.as_bytes()).await.is_err() {
+                    break;
+                }
+            }
+        }));
         let first = json!({"type": "user", "message": {"role": "user", "content": text}});
-        if stdin
-            .write_all(format!("{first}\n").as_bytes())
-            .await
-            .is_err()
-        {
-            return self.finish(EndReason::Crashed, Some("claude closed its input".into()));
-        }
+        let _ = tx.send(format!("{first}\n"));
 
         let deadline = tokio::time::Instant::now() + TIMEOUT;
         let mut lines = BufReader::new(stdout).lines();
         let mut streamed = String::new();
         // Why the loop ended: None = the process ended without a `result`.
         let mut outcome: Option<(EndReason, Option<String>)> = None;
+        let mut resume_miss = false;
         loop {
             tokio::select! {
                 biased;
@@ -292,15 +332,25 @@ impl Run {
                                     &a.request_id,
                                     "side questions cannot use tools that need permission",
                                 );
-                                let _ = stdin.write_all(line.as_bytes()).await;
+                                let _ = tx.send(line);
                             }
                             CliEvent::OtherControl { request_id } => {
-                                let _ = stdin
-                                    .write_all(permissions::unsupported_line(&request_id).as_bytes())
-                                    .await;
+                                let _ = tx.send(permissions::unsupported_line(&request_id));
                             }
                             CliEvent::AssistantText(_) | CliEvent::ControlResponse { .. } => {}
                             CliEvent::Result { text, is_error, cost_usd, api_status, .. } => {
+                                // `--resume` of a session the CLI no longer has fails before any
+                                // output (review-5 #5): not the aside's end; the caller reruns.
+                                if is_error
+                                    && self.retry.is_some()
+                                    && streamed.is_empty()
+                                    && self.aside.content.tools.is_empty()
+                                    && text.contains("No conversation found")
+                                {
+                                    resume_miss = true;
+                                    outcome = Some((EndReason::CliError, None));
+                                    break;
+                                }
                                 let c = &mut self.aside.content;
                                 // The result's text is authoritative; the deltas were only for display.
                                 c.text = if text.is_empty() { streamed.clone() } else { text.clone() };
@@ -320,7 +370,7 @@ impl Run {
                 }
             }
         }
-        drop(stdin);
+        drop(tx);
         group.kill(); // the answer is in (or we gave up): nothing more is needed from the process
         let _ = tokio::time::timeout(Duration::from_secs(10), child.wait()).await;
         let (end, error) = match outcome {
@@ -337,10 +387,14 @@ impl Run {
                 )
             }
         };
+        if resume_miss {
+            return true;
+        }
         if self.aside.content.text.is_empty() {
             self.aside.content.text = streamed;
         }
         self.finish(end, error);
+        false
     }
 
     fn delta(&self, t: String, streamed: &mut String) {

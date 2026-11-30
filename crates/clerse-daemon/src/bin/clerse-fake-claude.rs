@@ -7,6 +7,8 @@
 //! `result`): a path to a `control_response` JSON file (its `request_id` is replaced by the
 //! request's), `silent` (never answer), or unset (answer `subtype: "error"`).
 //! `FAKE_CLAUDE_ASIDE_FIXTURE` (ndjson used instead when argv has `--permission-prompts`: a btw).
+//! `FAKE_CLAUDE_ASIDE_RESUMED_FIXTURE` (a btw's fixture when argv also has `--resume`: a resume miss).
+//! `FAKE_CLAUDE_NO_READ` (set: never read stdin, just sleep: a process that stalls its writer).
 //! Protocol: read the prompt line, replay the fixture; after each `control_request` block until
 //! the matching `control_response` arrives; after `result` answer context requests until stdin
 //! EOF, then exit 0.
@@ -35,7 +37,10 @@ fn main() {
     let resumed = argv.iter().any(|a| a == "--resume");
     // A side question (btw) is the one spawn with `--permission-prompts`: its own fixture.
     let aside = argv.iter().any(|a| a == "--permission-prompts");
-    let var = if aside && std::env::var_os("FAKE_CLAUDE_ASIDE_FIXTURE").is_some() {
+    let var = if aside && resumed && std::env::var_os("FAKE_CLAUDE_ASIDE_RESUMED_FIXTURE").is_some()
+    {
+        "FAKE_CLAUDE_ASIDE_RESUMED_FIXTURE"
+    } else if aside && std::env::var_os("FAKE_CLAUDE_ASIDE_FIXTURE").is_some() {
         "FAKE_CLAUDE_ASIDE_FIXTURE"
     } else if resumed && std::env::var_os("FAKE_CLAUDE_RESUMED_FIXTURE").is_some() {
         "FAKE_CLAUDE_RESUMED_FIXTURE"
@@ -56,6 +61,10 @@ fn main() {
         .as_nanos();
     let session_id = format!("fake-{}-{nanos}", std::process::id());
 
+    if std::env::var_os("FAKE_CLAUDE_NO_READ").is_some() {
+        std::thread::sleep(Duration::from_secs(600));
+        return;
+    }
     let stdin = std::io::stdin();
     let mut input = stdin.lock().lines();
     let mut next_stdin = || {

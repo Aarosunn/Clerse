@@ -2291,6 +2291,60 @@ async fn an_aside_runs_on_the_model_and_effort_the_chat_was_sent_with() {
 }
 
 #[tokio::test]
+async fn an_aside_whose_session_is_gone_is_rerun_once_with_the_history_as_text() {
+    // Review-5 #5: the CLI's transcript cache is disposable; a btw falls back like a turn does.
+    let gone = format!(
+        "{}/../../fixtures/claude/gone.ndjson",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let env = Env::with_aside(
+        "allow",
+        "aside_A",
+        &format!("FAKE_CLAUDE_ASIDE_RESUMED_FIXTURE='{gone}'"),
+    )
+    .await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "hi").await;
+    let a = c
+        .call("aside.ask", json!({"node_id": a1, "prompt": "quick"}))
+        .await;
+    let done = c.aside_done(a["id"].as_i64().unwrap()).await;
+    assert_eq!(done["status"], "done", "{done}");
+    assert!(done["content"].get("error").is_none());
+    let (first, second) = (env.argv(1), env.argv(2));
+    assert!(first.contains("--resume"), "{first}");
+    assert!(!second.contains("--resume"), "{second}");
+    assert!(second.contains("--permission-prompts none"), "{second}");
+    assert!(
+        last_stdin(&env).contains("replayed by Clerse"),
+        "{}",
+        last_stdin(&env)
+    );
+    let list = c.call("aside.list", json!({"project_id": pid})).await;
+    assert_eq!(list.as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn aside_cancel_works_while_the_process_does_not_read_its_stdin() {
+    // Review-5 #6: a text over the pipe buffer used to block the stdin write before the select.
+    let env = Env::with_aside("allow", "aside_A", "FAKE_CLAUDE_NO_READ=1").await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    let big = "x".repeat(300_000);
+    let a = c
+        .call("aside.ask", json!({"node_id": root, "prompt": big}))
+        .await;
+    let id = a["id"].as_i64().unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    c.call("aside.cancel", json!({"aside_id": id})).await;
+    let done = tokio::time::timeout(std::time::Duration::from_secs(10), c.aside_done(id))
+        .await
+        .expect("cancel is honoured");
+    assert_eq!(done["content"]["end"], "cancelled");
+}
+
+#[tokio::test]
 async fn an_aside_denies_any_control_request_itself() {
     // The btw's recording asks to write (`deny`): the daemon answers deny, no card reaches clients.
     let env = Env::with_aside("allow", "deny", "").await;
