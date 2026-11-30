@@ -11,6 +11,7 @@ use clerse_protocol::{
     TurnStarted,
 };
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::Ordering;
@@ -582,6 +583,7 @@ fn begin_turn(
         ctx_deadline: None,
         retry,
         resume_miss: false,
+        early: HashMap::new(),
         app: app.clone(),
         project_id: project.id,
         node: assistant.clone(),
@@ -703,6 +705,9 @@ struct Turn {
     /// text), run once if the CLI says that session is gone.
     retry: Option<(Command, String)>,
     resume_miss: bool,
+    /// Requests whose `tool_use` has not arrived yet, by `tool_use_id`: (requested_at, answer).
+    /// Attached to the tool when it does (the CLI may ask first; parallel calls are unrecorded).
+    early: HashMap<String, (i64, Option<PermUpdate>)>,
 }
 
 impl Turn {
@@ -878,11 +883,23 @@ impl Turn {
                 input,
             } => {
                 let started_at = Some(now_ms());
+                // A request that came before this tool_use: record it (and its answer) now.
+                let permission =
+                    self.early
+                        .remove(&tid)
+                        .map(|(requested_at, answer)| ToolPermission {
+                            outcome: answer
+                                .as_ref()
+                                .map_or(PermissionOutcome::Pending, |u| u.outcome),
+                            requested_at,
+                            resolved_at: answer.map(|u| u.resolved_at.max(requested_at)),
+                        });
                 self.node.content.tools.push(ToolCall {
                     id: tid.clone(),
                     name: name.clone(),
                     input: input.clone(),
                     started_at,
+                    permission,
                     ..Default::default()
                 });
                 self.save();
@@ -946,6 +963,8 @@ impl Turn {
                         resolved_at: None,
                     });
                     self.save();
+                } else if let Some(tid) = a.tool_use_id.clone() {
+                    self.early.insert(tid, (now_ms(), None));
                 }
                 let perm_tx = self.perm_tx.clone();
                 permissions::on_request(
@@ -1118,6 +1137,8 @@ impl Turn {
             p.outcome = u.outcome;
             p.resolved_at = Some(u.resolved_at.max(p.requested_at));
             self.save();
+        } else if let Some(e) = self.early.get_mut(&u.tool_use_id) {
+            e.1 = Some(u);
         }
     }
 
