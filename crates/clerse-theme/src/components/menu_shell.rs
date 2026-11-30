@@ -339,6 +339,40 @@ pub fn menu_group_header(label: &str, count: u32) -> Div {
 /// Sidebar item: [`side_row`] with the menu mockups' text offset, count position and
 /// the folder-closed glyph left to the caller.
 pub fn menu_side_row(i: Icon, label: &str, count: Option<u32>, alert: bool, current: bool) -> Div {
+    menu_side_row_lead(
+        icon(i, u(15.), color(if current { TEXT } else { TEXT_HINT })),
+        label,
+        count,
+        alert,
+        current,
+    )
+}
+
+/// A 16 px pill with the count: the sidebar's "needs you" badge (a warm orange, never the accent).
+pub fn side_badge(n: u32) -> Div {
+    let digits = n.to_string();
+    div()
+        .h(u(16.))
+        .min_w(u(16.))
+        .px(u(if digits.len() == 1 { 0. } else { 4.5 }))
+        .flex()
+        .items_center()
+        .justify_center()
+        .flex_none()
+        .rounded(u(8.))
+        .bg(color(PRIMARY_WARM))
+        .child(text_w(10., BADGE_TEXT, WEIGHT_SEMIBOLD).child(SharedString::from(digits)))
+}
+
+/// [`menu_side_row`] with any leading element (the Canvas row leads with the clerse mark). A
+/// count on an `alert` row is the [`side_badge`]; otherwise grey mono text.
+pub fn menu_side_row_lead(
+    lead: impl IntoElement,
+    label: &str,
+    count: Option<u32>,
+    alert: bool,
+    current: bool,
+) -> Div {
     let sh = |s: &str| SharedString::from(s.to_string());
     let mut r = div()
         .w_full()
@@ -348,11 +382,7 @@ pub fn menu_side_row(i: Icon, label: &str, count: Option<u32>, alert: bool, curr
         .flex()
         .items_center()
         .rounded(u(8.))
-        .child(icon(
-            i,
-            u(15.),
-            color(if current { TEXT } else { TEXT_HINT }),
-        ))
+        .child(lead)
         .child(
             text(TYPE_BODY, if current { TEXT } else { TEXT_SECONDARY })
                 .ml(u(13.))
@@ -363,12 +393,15 @@ pub fn menu_side_row(i: Icon, label: &str, count: Option<u32>, alert: bool, curr
         r = r.bg(color(PILL));
     }
     if let Some(n) = count {
-        r = r.child(
-            mono(TYPE_META, if alert { ACCENT_TEXT } else { TEXT_HINT })
+        r = r.child(if alert {
+            side_badge(n).into_any_element()
+        } else {
+            mono(TYPE_META, TEXT_HINT)
                 .relative()
                 .top(u(1.5))
-                .child(sh(&n.to_string())),
-        );
+                .child(sh(&n.to_string()))
+                .into_any_element()
+        });
     }
     div().w_full().h(u(38.)).flex().items_center().child(r)
 }
@@ -393,7 +426,23 @@ pub fn menu_sidebar_header(label: &str, add: bool) -> Div {
 
 /// Sidebar item as an icon only (a narrow window): the row's pill when current, a small accent
 /// dot when it needs you.
-pub fn menu_side_icon(i: Icon, alert: bool, current: bool) -> Div {
+pub fn menu_side_icon(i: Icon, count: Option<u32>, alert: bool, current: bool) -> Div {
+    menu_side_icon_lead(
+        icon(i, u(15.), color(if current { TEXT } else { TEXT_HINT })),
+        count,
+        alert,
+        current,
+    )
+}
+
+/// [`menu_side_icon`] with any leading element. An `alert` with a count is the badge at the
+/// icon's top right; without a count, the small dot.
+pub fn menu_side_icon_lead(
+    lead: impl IntoElement,
+    count: Option<u32>,
+    alert: bool,
+    current: bool,
+) -> Div {
     let r = div()
         .relative()
         .size(u(44.))
@@ -402,19 +451,22 @@ pub fn menu_side_icon(i: Icon, alert: bool, current: bool) -> Div {
         .items_center()
         .justify_center()
         .rounded(u(8.))
-        .child(icon(
-            i,
-            u(15.),
-            color(if current { TEXT } else { TEXT_HINT }),
-        ))
+        .child(lead)
         .children(alert.then(|| {
-            div()
-                .absolute()
-                .top(u(7.))
-                .right(u(9.))
-                .size(u(5.))
-                .rounded_full()
-                .bg(color(ACCENT_TEXT))
+            match count {
+                Some(n) => div()
+                    .absolute()
+                    .top(u(2.))
+                    .left(u(21.))
+                    .child(side_badge(n)),
+                None => div()
+                    .absolute()
+                    .top(u(7.))
+                    .right(u(9.))
+                    .size(u(5.))
+                    .rounded_full()
+                    .bg(color(ACCENT_TEXT)),
+            }
         }));
     let r = if current { r.bg(color(PILL)) } else { r };
     div().w_full().h(u(38.)).flex().items_center().child(r)

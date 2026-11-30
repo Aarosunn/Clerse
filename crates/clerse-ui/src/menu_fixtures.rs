@@ -267,7 +267,6 @@ fn shell(view: ViewMode, current: Option<&str>, status: StatusLine) -> Shell {
             nav(Glyph::Clock, "Recent", None),
             nav(Glyph::Star, "Starred", Some(3)),
             nav(Glyph::Running, "Running", Some(3)),
-            waiting,
             nav(Glyph::Archive, "Archive", Some(4)),
             nav(Glyph::Trash, "Trash", None),
         ],
@@ -283,11 +282,19 @@ fn shell(view: ViewMode, current: Option<&str>, status: StatusLine) -> Shell {
         .iter()
         .map(|(n, k)| nav(Glyph::Folder, n, Some(*k)))
         .collect(),
+        waiting,
+        canvas_label: s("Canvas"),
+        collapsed: false,
         daemon: s("Daemon running"),
         daemon_detail: s("13 workspaces, 81 chats"),
         note: s("sample data"),
     };
-    for n in sidebar.nav.iter_mut().chain(sidebar.collections.iter_mut()) {
+    for n in sidebar
+        .nav
+        .iter_mut()
+        .chain(sidebar.collections.iter_mut())
+        .chain(std::iter::once(&mut sidebar.waiting))
+    {
         n.current = Some(n.label.as_str()) == current;
     }
     // The current collection's folder is drawn open.

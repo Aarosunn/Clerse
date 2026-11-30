@@ -129,6 +129,8 @@ pub const FRAME_DIVIDER: u32 = 0x443631;
 /// "Allow once" button fill, inbox badge, waiting dot: a lighter orange than ACCENT, never a selection.
 /// Sampled from design/canvas/canvas-1-workbench.png at (850,1460) and design/menu/menu-4-organize.png at (2102,574); not in the handoff table.
 pub const PRIMARY_WARM: u32 = 0x9C5040;
+/// Count on the sidebar badge (preview `.cm-badge`).
+pub const BADGE_TEXT: u32 = 0xECEBE7;
 /// The check at the end of a finished tool line: a quiet green (owner's preview `.tst.ok`).
 pub const TOOL_OK: u32 = 0x9DB38C;
 /// Raised card (permission card, "New" button). Sampled from design/canvas/canvas-1-workbench.png at (820,1360); not in the handoff table.

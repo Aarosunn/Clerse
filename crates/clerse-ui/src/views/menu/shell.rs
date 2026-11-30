@@ -86,6 +86,9 @@ pub fn top_bar(t: &TopBar, icons: bool, tx: &Tx) -> Div {
                 .child(
                     // The box is the old glyph's footprint, so the wordmark stays put.
                     div()
+                        .id("menu-logo")
+                        .cursor_pointer()
+                        .on_click(tx.on(Click::Canvas))
                         .w(u(20.5))
                         .flex_none()
                         .flex()
@@ -138,7 +141,8 @@ pub fn sidebar(s: &Sidebar, icons: bool, tx: &Tx) -> Div {
     if icons {
         return icon_sidebar(s, tx);
     }
-    // Rows are numbered Home, Waiting on you, then the workspaces (`Click::Nav`).
+    // Rows are numbered Home (and its siblings), then the workspaces (`Click::Nav`); Waiting on
+    // you and Canvas are pinned under the scrolling list.
     let row = |(i, r): (usize, &NavRow)| {
         hit(("menu-nav", i))
             .on_click(tx.on(Click::Nav(i)))
@@ -199,14 +203,51 @@ pub fn sidebar(s: &Sidebar, icons: bool, tx: &Tx) -> Div {
                         .map(|(j, r)| row((n + j, r))),
                 ),
         )
+        .child(pinned(s, tx, false))
         .child(daemon(s))
+}
+
+/// The two rows under the list: "Waiting on you" (count as a badge) and "Canvas" (the clerse mark).
+fn pinned(s: &Sidebar, tx: &Tx, icons: bool) -> Div {
+    let w = &s.waiting;
+    let mark = || clerse_theme::mark::mark(u(15.));
+    let (waiting, canvas) = if icons {
+        (
+            menu_side_icon(icon_of(w.glyph), w.count, w.alert, w.current),
+            menu_side_icon_lead(mark(), None, false, false),
+        )
+    } else {
+        (
+            menu_side_row(icon_of(w.glyph), &w.label, w.count, w.alert, w.current),
+            menu_side_row_lead(mark(), &s.canvas_label, None, false, false),
+        )
+    };
+    div()
+        .w_full()
+        .flex_none()
+        .pb(u(8.))
+        .child(
+            hit("menu-waiting")
+                .on_click(tx.on(Click::Waiting))
+                .child(waiting),
+        )
+        .child(
+            hit("menu-canvas")
+                .on_click(tx.on(Click::Canvas))
+                .child(canvas),
+        )
 }
 
 fn icon_sidebar(s: &Sidebar, tx: &Tx) -> Div {
     let row = |(i, r): (usize, &NavRow)| {
         hit(("menu-nav", i))
             .on_click(tx.on(Click::Nav(i)))
-            .child(menu_side_icon(icon_of(r.glyph), r.alert, r.current))
+            .child(menu_side_icon(
+                icon_of(r.glyph),
+                r.count,
+                r.alert,
+                r.current,
+            ))
     };
     let n = s.nav.len();
     div()
@@ -261,6 +302,7 @@ fn icon_sidebar(s: &Sidebar, tx: &Tx) -> Div {
                         .map(|(j, r)| row((n + j, r))),
                 ),
         )
+        .child(pinned(s, tx, true))
         .child(
             div()
                 .w_full()

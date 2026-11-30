@@ -223,8 +223,12 @@ impl KeyBtn {
 /// What a click asks for.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Click {
-    /// Sidebar row (or collapsed icon): 0 Home, 1 Waiting on you, 2.. the workspaces.
+    /// Sidebar row (or collapsed icon): 0 Home, 1.. the workspaces.
     Nav(usize),
+    /// The pinned "Waiting on you" row.
+    Waiting,
+    /// The "Canvas" row and the top-bar logo: back to the canvas.
+    Canvas,
     /// "New": the add-project key.
     New,
     /// The top search field: `/`.
@@ -284,6 +288,14 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
             }
         }
         Click::Nav(i) => nav(st, live, i),
+        Click::Waiting => {
+            if st.layer == Layer::None {
+                go(st, MenuScreen::Inbox);
+                pin(st, live);
+            }
+            None
+        }
+        Click::Canvas => (st.layer == Layer::None).then_some(Action::Close),
         Click::New => Some(Action::Run(&["ctrl-n"])),
         Click::Search => {
             if st.layer == Layer::None {
@@ -350,12 +362,8 @@ fn nav(st: &mut MenuState, live: &Live, i: usize) -> Option<Action> {
     }
     match i {
         0 => go(st, MenuScreen::Home),
-        1 => {
-            go(st, MenuScreen::Inbox);
-            pin(st, live);
-        }
         n => {
-            let id = workspaces(live).get(n - 2).map(|w| w.p.id)?;
+            let id = workspaces(live).get(n - 1).map(|w| w.p.id)?;
             go(st, MenuScreen::Columns);
             st.ws = Some(id);
             st.thread = None;

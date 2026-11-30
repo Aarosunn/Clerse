@@ -872,16 +872,13 @@ fn shell(cx: &Ctx, view: ViewMode, current: Current, status: StatusLine) -> Shel
         },
         sidebar: Sidebar {
             new_label: s("New"),
-            nav: vec![
-                nav(Glyph::Home, "Home", None, false, current == Current::Home),
-                nav(
-                    Glyph::Alert,
-                    "Waiting on you",
-                    Some(live.pending.len() as u32),
-                    !live.pending.is_empty(),
-                    current == Current::Inbox,
-                ),
-            ],
+            nav: vec![nav(
+                Glyph::Home,
+                "Home",
+                None,
+                false,
+                current == Current::Home,
+            )],
             collections_header: s("Workspaces"),
             collections: cx
                 .all
@@ -897,6 +894,15 @@ fn shell(cx: &Ctx, view: ViewMode, current: Current, status: StatusLine) -> Shel
                     )
                 })
                 .collect(),
+            waiting: nav(
+                Glyph::Alert,
+                "Waiting on you",
+                (!live.pending.is_empty()).then_some(live.pending.len() as u32),
+                !live.pending.is_empty(),
+                current == Current::Inbox,
+            ),
+            canvas_label: s("Canvas"),
+            collapsed: false,
             daemon: s(if live.connected {
                 "Daemon running"
             } else {

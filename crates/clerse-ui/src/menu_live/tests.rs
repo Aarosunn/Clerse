@@ -486,7 +486,7 @@ fn inbox_lists_requests_across_projects_by_time_left() {
     let h = home_of(&l, &MenuState::default());
     let st: Vec<_> = h.table.rows().map(|r| r.status.is_some()).collect();
     assert_eq!(st, [true, true, false]);
-    assert_eq!(s.shell.sidebar.nav[1].count, Some(3));
+    assert_eq!(s.shell.sidebar.waiting.count, Some(3));
 }
 
 #[test]
@@ -1040,4 +1040,25 @@ fn slider_and_sheet_state() {
     ui.apply(SheetAction::DragEnd);
     ui.scene_changed(30, 60);
     assert_eq!(ui.drag, None);
+}
+
+#[test]
+fn sidebar_rows_route_home_workspaces_waiting_and_canvas() {
+    let mut l = three();
+    l.pending
+        .push(req("r1", 2, 3, "Bash", json!({"command": "ls"})));
+    let mut st = MenuState::default();
+    // Waiting on you is pinned under the list, with its count as the badge.
+    let sb = scene(&l, &st).screen.unwrap().shell.sidebar;
+    assert_eq!(sb.nav.len(), 1);
+    assert_eq!((sb.waiting.count, sb.waiting.alert), (Some(1), true));
+    assert_eq!(sb.canvas_label, "Canvas");
+    assert_eq!(click(&mut st, &l, Click::Waiting), None);
+    assert_eq!(st.screen, MenuScreen::Inbox);
+    // Nav(1) is the first workspace, no longer "Waiting".
+    assert_eq!(click(&mut st, &l, Click::Nav(1)), None);
+    assert_eq!(st.screen, MenuScreen::Columns);
+    assert_eq!(click(&mut st, &l, Click::Nav(0)), None);
+    assert_eq!(st.screen, MenuScreen::Home);
+    assert_eq!(click(&mut st, &l, Click::Canvas), Some(Action::Close));
 }

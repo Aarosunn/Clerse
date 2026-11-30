@@ -198,6 +198,12 @@ pub struct Sidebar {
     /// "Collections" (drawn with a + at the right).
     pub collections_header: String,
     pub collections: Vec<NavRow>,
+    /// "Waiting on you": pinned under the scrolling rows; its count is a badge, not text.
+    pub waiting: NavRow,
+    /// "Canvas": the row under it, back to the canvas.
+    pub canvas_label: String,
+    /// The user's collapse choice (`b` / the chevron); a narrow window collapses regardless.
+    pub collapsed: bool,
     /// Daemon footer: "Daemon running" / "13 workspaces, 81 chats" / "sample data".
     pub daemon: String,
     pub daemon_detail: String,
@@ -1109,16 +1115,17 @@ impl MenuScene {
         if let Some(s) = &self.screen {
             let sh = &s.shell;
             filled("search placeholder", &sh.top.search_placeholder)?;
-            for n in sh.sidebar.nav.iter().chain(&sh.sidebar.collections) {
+            let rows = || {
+                let sb = &sh.sidebar;
+                sb.nav
+                    .iter()
+                    .chain(&sb.collections)
+                    .chain(std::iter::once(&sb.waiting))
+            };
+            for n in rows() {
                 filled("sidebar label", &n.label)?;
             }
-            let current = sh
-                .sidebar
-                .nav
-                .iter()
-                .chain(&sh.sidebar.collections)
-                .filter(|n| n.current)
-                .count();
+            let current = rows().filter(|n| n.current).count();
             if current != 1 {
                 return Err(format!("sidebar needs one current row, found {current}"));
             }
