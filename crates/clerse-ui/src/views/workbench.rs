@@ -72,6 +72,15 @@ pub enum Source {
     Live(Box<Live>),
 }
 
+/// The rail Add drawer's rows. Only Chat has a backend; the others wait for the Viewer.
+const ADD_ROWS: [ui::DrawerRow; 5] = [
+    ui::DrawerRow::new("Chat", Icon::MessageSquare, false),
+    ui::DrawerRow::new("Note", Icon::Note, true),
+    ui::DrawerRow::new("Image", Icon::Image, true),
+    ui::DrawerRow::new("File", Icon::File, true),
+    ui::DrawerRow::new("Progress", Icon::Check, true),
+];
+
 pub struct Workbench {
     pub scene: Scene,
     focus: FocusHandle,
@@ -79,6 +88,8 @@ pub struct Workbench {
     pub windows: HashMap<WinId, Entity<ThreadWindow>>,
     /// The composer's text input (one live input; it is drawn in the full composer's window).
     pub input: Entity<TextInput>,
+    /// The rail's Add drawer is open (rail `+`).
+    add_open: bool,
     /// The add-project field (ctrl-n).
     pub path_input: Entity<TextInput>,
     anchors: Anchors,
@@ -252,6 +263,7 @@ impl Workbench {
             menu_view: None,
             source,
             controls: Controls::default(),
+            add_open: false,
             refocus_input: false,
             map_drag: false,
             glide: None,
@@ -639,7 +651,7 @@ impl Workbench {
     }
 
     /// Rail buttons: the keys they stand for (same rules: never while typing). Canvas / Reader
-    /// are `c` / `r`, New is ctrl-n, Search is the palette (`tab` then ctrl-k), Inbox and Settings
+    /// are `c` / `r`, New opens the Add drawer, Search is the palette (`tab` then ctrl-k), Inbox and Settings
     /// open the menu (`tab`) on that screen / sheet, as the palette's commands do.
     fn rail(&mut self, a: ui::RailAction, window: &mut Window, cx: &mut Context<Self>) {
         use crate::menu_live::{Layer, MenuScreen};
@@ -647,7 +659,14 @@ impl Workbench {
         let keys: &[&str] = match a {
             R::Canvas => &["c"],
             R::Reader => &["r"],
-            R::New => &["ctrl-n"],
+            // `+` opens the Add drawer (ctrl-n and the menu's "Add a workspace" still add one).
+            R::New => {
+                if self.on_canvas() {
+                    self.add_open = !self.add_open;
+                    cx.notify();
+                }
+                return;
+            }
             R::Search => &["tab", "ctrl-k"],
             R::Inbox | R::Settings => &["tab"],
             // The logo is the crumb's workspace name: one path to the menu home.
@@ -678,6 +697,19 @@ impl Workbench {
             }
             cx.notify();
         }
+    }
+
+    /// A row of the Add drawer: Chat starts a new root chat; the rest are disabled (no Viewer yet).
+    fn add_pick(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if ADD_ROWS.get(row).is_none_or(|r| r.disabled) {
+            return;
+        }
+        self.add_open = false;
+        self.with_live(window, cx, |l| {
+            let calls = l.model.new_root_chat();
+            l.send_all(calls);
+        });
+        cx.notify();
     }
 
     /// Crumb workspace name: the menu's home (`tab`).
@@ -1784,6 +1816,15 @@ impl Workbench {
     /// Keys with no canvas binding (g, G, f, ctrl-n, [ ], ctrl-c, ?, :, y a n d …) go to the
     /// model in live mode. Keys typed into an input belong to that input.
     fn on_key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // The open Add drawer owns the keys: Esc closes it, nothing else gets through.
+        if self.add_open {
+            cx.stop_propagation();
+            if e.keystroke.key == "escape" {
+                self.add_open = false;
+                cx.notify();
+            }
+            return;
+        }
         if self.controls.open.is_some() {
             return self.popover_key(e, window, cx);
         }
@@ -1913,6 +1954,24 @@ impl Workbench {
             .overlay({
                 let rail = ui::rail(false, (self.scene.inbox > 0).then_some(self.scene.inbox))
                     .disconnected(offline);
+                let rail = if self.add_open {
+                    let (a, b) = (cx.entity().downgrade(), cx.entity().downgrade());
+                    rail.add_drawer(
+                        ADD_ROWS.to_vec(),
+                        move |i, w, cx| {
+                            a.update(cx, |t, cx| t.add_pick(i, w, cx)).ok();
+                        },
+                        move |_, cx| {
+                            b.update(cx, |t, cx| {
+                                t.add_open = false;
+                                cx.notify();
+                            })
+                            .ok();
+                        },
+                    )
+                } else {
+                    rail
+                };
                 if self.live_ref().is_some() {
                     let this = cx.entity().downgrade();
                     rail.on_action(move |a, w, cx| {
@@ -2205,7 +2264,7 @@ impl Render for Workbench {
             .id("workbench")
             // In the menu no canvas binding fires: every key reaches `on_key` and the model.
             // An open popover likewise owns the keys (`popover_key`).
-            .key_context(if self.controls.open.is_some() {
+            .key_context(if self.controls.open.is_some() || self.add_open {
                 POPOVER
             } else if menu.is_some() {
                 "Menu"
@@ -3674,6 +3733,85 @@ mod tests {
         assert!(has(&wb, cx, false), "the card became the note");
         click_on(cx, "plan-note");
         assert!(has(&wb, cx, true), "the note brought the card back");
+    }
+
+    /// Redraw, so `debug_bounds` reflects what the last click changed.
+    fn drawn(cx: &mut VisualTestContext, sel: &'static str) -> bool {
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+        cx.debug_bounds(sel).is_some()
+    }
+
+    fn open_drawer(cx: &mut VisualTestContext) {
+        cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+        click_on(cx, "rail-New");
+    }
+
+    #[gpui::test]
+    fn the_rail_plus_opens_the_add_drawer_not_add_workspace(cx: &mut TestAppContext) {
+        let (wb, cx) = open_live(cx);
+        cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+        assert!(!wb.read_with(cx, |t, _| t.add_open));
+        click_on(cx, "rail-New");
+        assert!(
+            cx.debug_bounds("add-drawer").is_some(),
+            "the drawer is open"
+        );
+        assert!(wb.read_with(cx, |t, _| t.live_ref().unwrap().model.mode
+            != Mode::AddProject));
+        // The same button again closes it (the click lands on the backdrop).
+        click_on(cx, "rail-New");
+        assert!(!wb.read_with(cx, |t, _| t.add_open));
+    }
+
+    #[gpui::test]
+    fn the_drawers_chat_row_makes_a_root_branch(cx: &mut TestAppContext) {
+        let (wb, cx) = open_live(cx);
+        open_drawer(cx);
+        sent(&wb, cx);
+        click_on(cx, "add-row-0");
+        assert_eq!(
+            sent(&wb, cx),
+            vec![Call::BranchCreate {
+                project_id: 1,
+                parent_id: None
+            }]
+        );
+        assert!(!wb.read_with(cx, |t, _| t.add_open), "picking closes it");
+    }
+
+    #[gpui::test]
+    fn the_drawers_disabled_rows_do_nothing(cx: &mut TestAppContext) {
+        let (wb, cx) = open_live(cx);
+        open_drawer(cx);
+        sent(&wb, cx);
+        for row in ["add-row-1", "add-row-2", "add-row-3", "add-row-4"] {
+            click_on(cx, row);
+            assert!(sent(&wb, cx).is_empty(), "{row} sends nothing");
+            assert!(
+                cx.debug_bounds("add-drawer").is_some(),
+                "{row} keeps it open"
+            );
+        }
+    }
+
+    #[gpui::test]
+    fn esc_or_a_click_outside_closes_the_drawer(cx: &mut TestAppContext) {
+        let (wb, cx) = open_live(cx);
+        open_drawer(cx);
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(!wb.read_with(cx, |t, _| t.add_open), "esc closes it");
+        open_drawer(cx);
+        sent(&wb, cx);
+        assert!(wb.read_with(cx, |t, _| t.add_open), "reopened");
+        assert!(drawn(cx, "add-drawer"));
+        click(cx, point(px(1300.), px(100.)));
+        assert!(
+            !wb.read_with(cx, |t, _| t.add_open),
+            "a click outside closes it"
+        );
+        assert!(sent(&wb, cx).is_empty());
     }
 
     /// Click decision `key` on the canvas card that shows request `id`.
