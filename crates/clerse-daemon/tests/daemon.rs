@@ -1236,6 +1236,7 @@ async fn recorded_bad_model_result_is_an_api_error() {
     assert_eq!(a.content.end, Some(EndReason::ApiError));
     assert_eq!(a.content.api_status, Some(404));
     assert!(a.content.error.unwrap().contains("no-such-model"));
+    assert_eq!(a.content.text, "", "the error is not also the reply text");
 }
 
 #[tokio::test]

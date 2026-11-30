@@ -191,6 +191,11 @@ pub fn parse_line(line: &str) -> Vec<CliEvent> {
     if matches!(ty, "assistant" | "user" | "stream_event") && !v["parent_tool_use_id"].is_null() {
         return out;
     }
+    // On an API error the CLI writes a synthetic assistant line holding the error text, then the
+    // error `result` with the same text. The text belongs in `content.error`, not the reply.
+    if ty == "assistant" && v["is_api_error_message"] == true {
+        return out;
+    }
     match ty {
         "system" if v["subtype"] == "init" => {
             if let Some(session_id) = s(&v["session_id"]) {
@@ -923,7 +928,7 @@ impl Turn {
                 let c = &mut self.node.content;
                 c.end = Some(reason);
                 c.api_status = api_status.filter(|_| is_error);
-                if c.text.is_empty() {
+                if c.text.is_empty() && !is_error {
                     c.text = text.clone();
                 }
                 c.session_cost_usd = cost_usd;
@@ -1246,6 +1251,11 @@ mod tests {
         };
         assert!(text.contains("no-such-model"));
         assert_eq!(classify(true, Some(404)), EndReason::ApiError);
+        // The synthetic assistant line carries the same text: it is not reply text.
+        assert!(
+            !evs.iter()
+                .any(|e| matches!(e, CliEvent::AssistantText(_) | CliEvent::TextDelta(_)))
+        );
     }
 
     #[test]
