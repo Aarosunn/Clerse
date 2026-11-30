@@ -664,6 +664,10 @@ impl Workbench {
             R::New => {
                 if self.on_canvas() {
                     self.add_open = !self.add_open;
+                    if self.add_open {
+                        // The rail click already blurred the composer: leave Insert with it.
+                        self.focus_canvas(window, cx);
+                    }
                     cx.notify();
                 }
                 return;
@@ -3849,6 +3853,22 @@ mod tests {
             }]
         );
         assert!(!wb.read_with(cx, |t, _| t.add_open), "picking closes it");
+    }
+
+    #[gpui::test]
+    fn opening_the_drawer_while_typing_leaves_insert(cx: &mut TestAppContext) {
+        let (wb, cx) = open_live(cx);
+        cx.simulate_keystrokes("enter");
+        assert_eq!(
+            wb.read_with(cx, |t, _| t.live_ref().unwrap().model.mode),
+            Mode::Insert
+        );
+        open_drawer(cx);
+        assert!(wb.read_with(cx, |t, _| t.add_open));
+        assert_eq!(
+            wb.read_with(cx, |t, _| t.live_ref().unwrap().model.mode),
+            Mode::Normal
+        );
     }
 
     #[gpui::test]
