@@ -1175,8 +1175,11 @@ impl Workbench {
             Some(p) => pinned.push(crate::derive::PinnedFile::read(p)),
             None => pinned.retain(|f| !paths.contains(&f.path)),
         }
-        l.ui.titles.retain(|k, _| {
-            !matches!(k, crate::derive::TitleKey::File(p) if !l.ui.pinned_files.iter().any(|f| &f.path == p))
+        // An unpinned file's name goes with it.
+        let ui = &mut l.ui;
+        ui.titles.retain(|k, _| match k {
+            crate::derive::TitleKey::File(p) => ui.pinned_files.iter().any(|f| &f.path == p),
+            _ => true,
         });
         l.dirty = true;
         cx.notify();
@@ -3855,6 +3858,26 @@ mod tests {
         let v = viewers(cx);
         assert_eq!(v.len(), 1, "{v:?}");
         assert_eq!((v[0].0, v[0].1), (a, 2));
+    }
+
+    #[gpui::test]
+    fn unpinning_a_file_drops_its_title(cx: &mut TestAppContext) {
+        let (wb, cx) = open_with_tabs(cx);
+        wb.update(cx, |t, cx| {
+            let l = t.live_ref().unwrap();
+            let (&at, _) = l.node_of_item.iter().find(|(_, n)| **n == 2).unwrap();
+            t.cursor = Some(at);
+            t.pin_file(cx);
+            let l = t.live_mut().unwrap();
+            assert_eq!(l.ui.pinned_files.len(), 1, "pinned");
+            let path = l.ui.pinned_files[0].path.clone();
+            l.ui.titles
+                .insert(crate::derive::TitleKey::File(path), "Spec".into());
+            t.pin_file(cx);
+            let l = t.live_ref().unwrap();
+            assert!(l.ui.pinned_files.is_empty(), "unpinned");
+            assert!(l.ui.titles.is_empty(), "its name went with it");
+        });
     }
 
     #[gpui::test]

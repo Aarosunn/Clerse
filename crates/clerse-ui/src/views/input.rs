@@ -444,4 +444,33 @@ mod tests {
             assert_eq!(i.marked_text_range(w, cx), Some(0..2));
         });
     }
+
+    #[gpui::test]
+    fn select_all_is_replaced_by_typing_or_backspace_and_dropped_by_cursor_keys(
+        cx: &mut TestAppContext,
+    ) {
+        let (input, cx) = cx.add_window_view(|w, cx| TextInput::new("", w, cx));
+        input.update_in(cx, |i, w, cx| {
+            i.set_text("Old".into());
+            i.select_all();
+            i.backspace(&Backspace, w, cx);
+            assert_eq!(i.content.as_ref(), "");
+            i.set_text("Old".into());
+            i.select_all();
+            i.replace_text_in_range(None, "New", w, cx);
+            assert_eq!(i.content.as_ref(), "New");
+            for key in 0..4 {
+                i.set_text("Old".into());
+                i.select_all();
+                match key {
+                    0 => i.left(&Left, w, cx),
+                    1 => i.right(&Right, w, cx),
+                    2 => i.home(&Home, w, cx),
+                    _ => i.end(&End, w, cx),
+                }
+                i.replace_text_in_range(None, "x", w, cx);
+                assert_eq!(i.content.len(), 4, "key {key} inserted, not replaced");
+            }
+        });
+    }
 }
