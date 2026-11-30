@@ -480,7 +480,7 @@ impl Workbench {
             self.focus.clone(),
         );
         // An open popover keeps the keys (Enter there must not send the composer's text).
-        let popover = self.controls.open.is_some();
+        let popover = self.controls.open.is_some() || self.renaming.is_some();
         let Some(l) = self.live_mut() else { return };
         l.dirty = true;
         if !l.model.prompt.text.is_empty() && input.read(cx).content.is_empty() {
@@ -1294,6 +1294,9 @@ impl Workbench {
     /// blank or unchanged text).
     fn start_rename(&mut self, id: WinId, window: &mut Window, cx: &mut Context<Self>) {
         self.finish_rename(None, window, cx);
+        // The press that began this double click armed a drag; its release was stopped.
+        self.win_drag = None;
+        self.tab_drag = None;
         // Only windows derive marked renamable (branches, Viewers, pinned files) have a key.
         let Some(key) = self.live_ref().and_then(|l| l.title_key.get(&id).cloned()) else {
             return;
@@ -1335,6 +1338,13 @@ impl Workbench {
         self.sync(cx);
     }
 
+    /// `at` is on the rename field's box: its text line plus the field's side and vertical padding
+    /// (about 8 design px, at the canvas zoom).
+    fn in_rename_box(&self, input: &Entity<TextInput>, at: Point<Pixels>, cx: &App) -> bool {
+        let pad = px(8. * self.camera.zoom);
+        input.read(cx).bounds.dilate(pad).contains(&at)
+    }
+
     /// Close the open field with what is typed in it (a click away, a lost focus).
     fn save_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let typed = self
@@ -1363,7 +1373,15 @@ impl Workbench {
             l.ui.titles.insert(key, t);
             l.dirty = true;
         }
-        window.focus(&self.focus);
+        // Focus goes where the mode says (the composer in Insert), not always the canvas.
+        let insert = self
+            .live_ref()
+            .is_some_and(|l| l.model.mode == Mode::Insert);
+        window.focus(&if insert {
+            self.input.read(cx).focus.clone()
+        } else {
+            self.focus.clone()
+        });
         self.sync(cx);
     }
 
@@ -2455,6 +2473,16 @@ impl Render for Workbench {
                     t.map_drag = false;
                 }),
             )
+            // A press outside the rename field's box saves it (the press itself goes on). First,
+            // so a shift-press below cannot stop the event before it.
+            .capture_any_mouse_down(cx.listener(|t, e: &MouseDownEvent, w, cx| {
+                if t.renaming
+                    .as_ref()
+                    .is_some_and(|f| !t.in_rename_box(&f.input, e.position, cx))
+                {
+                    t.save_rename(w, cx);
+                }
+            }))
             // Shift + left-drag pans from anywhere on the canvas (not its chrome, popouts or the
             // Reader), unless it starts in a text field. Capture phase, so windows never see the
             // press; it reuses the left-drag pan below. ponytail: a shift+click on a button inside
@@ -2467,18 +2495,13 @@ impl Render for Workbench {
                     && ![&t.input, &t.path_input]
                         .iter()
                         .any(|i| i.read(cx).bounds.contains(&e.position))
+                    && !t
+                        .renaming
+                        .as_ref()
+                        .is_some_and(|f| t.in_rename_box(&f.input, e.position, cx))
                 {
                     t.drag = Some(e.position);
                     cx.stop_propagation();
-                }
-            }))
-            // A press outside the rename field saves it (the press itself goes on).
-            .capture_any_mouse_down(cx.listener(|t, e: &MouseDownEvent, w, cx| {
-                if t.renaming
-                    .as_ref()
-                    .is_some_and(|f| !f.input.read(cx).bounds.contains(&e.position))
-                {
-                    t.save_rename(w, cx);
                 }
             }))
             // Windows stop the bubbling release, so a shift-drag over one would leave `drag` set.
@@ -3523,6 +3546,157 @@ mod tests {
                 .clone()
         });
         assert_eq!(title, "fry i");
+    }
+
+    /// A Viewer with its title field open (double click); the field's selector bounds.
+    fn open_field(
+        cx: &mut TestAppContext,
+    ) -> (
+        Entity<Workbench>,
+        &mut VisualTestContext,
+        WinId,
+        gpui::Bounds<Pixels>,
+    ) {
+        let (wb, cx) = open_with_viewer(cx);
+        let id = crate::derive::pinned_win(0);
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+        let p = cx.debug_bounds("win-title").unwrap().center();
+        double_click(cx, p);
+        assert!(wb.read_with(cx, |t, _| t.renaming.is_some()));
+        let b = cx
+            .debug_bounds(Box::leak(format!("rename-{id}").into_boxed_str()))
+            .unwrap();
+        (wb, cx, id, b)
+    }
+
+    fn title_of(wb: &Entity<Workbench>, cx: &mut VisualTestContext, id: WinId) -> String {
+        wb.read_with(cx, |t, _| {
+            t.scene
+                .windows
+                .iter()
+                .find(|w| w.id == id)
+                .unwrap()
+                .title
+                .clone()
+        })
+    }
+
+    #[gpui::test]
+    fn pressing_inside_the_field_after_a_double_click_does_not_drag_the_window(
+        cx: &mut TestAppContext,
+    ) {
+        let (wb, cx, id, b) = open_field(cx);
+        assert!(
+            wb.read_with(cx, |t, _| t.win_drag.is_none()
+                && !t.live_ref().unwrap().ui.focus),
+            "no drag armed, no focus mode"
+        );
+        let before = rect_of(&wb, cx, id);
+        let m = Modifiers::default();
+        let at = b.center();
+        cx.simulate_mouse_down(at, MouseButton::Left, m);
+        cx.simulate_mouse_move(at + point(px(60.), px(-40.)), Some(MouseButton::Left), m);
+        cx.simulate_mouse_up(at + point(px(60.), px(-40.)), MouseButton::Left, m);
+        cx.run_until_parked();
+        assert_eq!(rect_of(&wb, cx, id), before, "the Viewer did not move");
+    }
+
+    #[gpui::test]
+    fn a_name_typed_then_a_click_away_is_saved(cx: &mut TestAppContext) {
+        let (wb, cx, id, _) = open_field(cx);
+        cx.simulate_input("Kept");
+        click(cx, point(px(5.), px(700.)));
+        assert!(wb.read_with(cx, |t, _| t.renaming.is_none()));
+        assert_eq!(title_of(&wb, cx, id), "Kept", "a click away saves");
+    }
+
+    #[gpui::test]
+    fn losing_focus_saves_the_name(cx: &mut TestAppContext) {
+        let (wb, cx, id, _) = open_field(cx);
+        cx.simulate_input("Blurred");
+        cx.update(|w, _| w.activate_window());
+        cx.run_until_parked();
+        assert!(
+            wb.read_with(cx, |t, _| t.renaming.is_some()),
+            "activating the window keeps the field"
+        );
+        wb.update_in(cx, |t, w, _| w.focus(&t.focus));
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+        assert!(wb.read_with(cx, |t, _| t.renaming.is_none()));
+        assert_eq!(title_of(&wb, cx, id), "Blurred");
+    }
+
+    #[gpui::test]
+    fn the_field_padding_is_inside_the_field_and_shift_press_in_it_does_not_pan(
+        cx: &mut TestAppContext,
+    ) {
+        let (wb, cx, _, b) = open_field(cx);
+        let pad = b.origin + point(px(-3.), b.size.height / 2.);
+        click(cx, pad);
+        assert!(
+            wb.read_with(cx, |t, _| t.renaming.is_some()),
+            "a press on the padding keeps it open"
+        );
+        let shift = Modifiers::shift();
+        cx.simulate_event(gpui::MouseDownEvent {
+            button: MouseButton::Left,
+            position: b.center(),
+            modifiers: shift,
+            click_count: 1,
+            first_mouse: false,
+        });
+        assert!(
+            wb.read_with(cx, |t, _| t.drag.is_none() && t.renaming.is_some()),
+            "no pan starts in the field"
+        );
+        // Shift-press on bare canvas saves it (the pan starts too).
+        cx.simulate_event(gpui::MouseDownEvent {
+            button: MouseButton::Left,
+            position: point(px(5.), px(700.)),
+            modifiers: shift,
+            click_count: 1,
+            first_mouse: false,
+        });
+        assert!(wb.read_with(cx, |t, _| t.renaming.is_none()));
+    }
+
+    #[gpui::test]
+    fn a_daemon_message_does_not_steal_focus_from_the_field_in_insert(cx: &mut TestAppContext) {
+        let (wb, cx) = open_with_viewer(cx);
+        cx.simulate_keystrokes("i");
+        assert!(wb.read_with(cx, |t, _| t.live_ref().unwrap().model.mode == Mode::Insert));
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+        let p = cx.debug_bounds("win-title").unwrap().center();
+        double_click(cx, p);
+        assert!(wb.read_with(cx, |t, _| t.renaming.is_some()));
+        // (Blur only fires in an active window.)
+        cx.update(|w, _| w.activate_window());
+        incoming(
+            &wb,
+            cx,
+            Incoming::Msg(ServerMsg::Event(Event::AssistantDelta {
+                node_id: 2,
+                text: "x".into(),
+            })),
+        );
+        let field_focused = wb.update_in(cx, |t, w, cx| {
+            t.renaming
+                .as_ref()
+                .is_some_and(|f| f.input.read(cx).focus.is_focused(w))
+        });
+        assert!(field_focused, "the field keeps the focus");
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+        assert!(
+            wb.read_with(cx, |t, _| t.renaming.is_some()),
+            "the field stays open"
+        );
+        cx.simulate_keystrokes("enter");
+        let in_composer = wb.update_in(cx, |t, w, cx| t.input.read(cx).focus.is_focused(w));
+        assert!(in_composer, "focus returns to the composer in Insert");
     }
 
     #[gpui::test]
