@@ -25,6 +25,9 @@ pub type AsideId = i64;
 pub enum Author {
     Owner,
     Agent,
+    /// A value this build does not know (a newer daemon): read as "not the owner".
+    #[serde(other)]
+    Unknown,
 }
 
 /// Where a workspace or chat lives in the lists. Trash is soft: nothing is ever deleted.
@@ -35,11 +38,14 @@ pub enum ItemState {
     Active,
     Archived,
     Trashed,
+    /// A value this build does not know (a newer daemon): listed like `Active`.
+    #[serde(other)]
+    Unknown,
 }
 
 impl ItemState {
     pub fn is_active(&self) -> bool {
-        *self == ItemState::Active
+        matches!(self, ItemState::Active | ItemState::Unknown)
     }
 }
 
@@ -218,7 +224,7 @@ pub struct Attachment {
 }
 
 /// A side question ("btw") and its answer. Not a DAG node: it never appears in `node.list`, never
-/// takes the one-turn slot, and Claude's main session never sees it (ADR 0007).
+/// takes a turn slot, and Claude's main session never sees it (ADR 0007).
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct Aside {
     pub id: AsideId,
@@ -820,6 +826,29 @@ mod tests {
 
     fn parse(v: Value) -> Request {
         serde_json::from_value(v).unwrap()
+    }
+
+    #[test]
+    fn an_unknown_state_or_author_reads_instead_of_failing() {
+        // Review-6 #7: a newer daemon's value must not fail a whole list.
+        let s: ItemState = serde_json::from_value(json!("pinned")).unwrap();
+        assert_eq!(s, ItemState::Unknown);
+        assert!(s.is_active(), "listed like active");
+        let a: Author = serde_json::from_value(json!("robot")).unwrap();
+        assert_eq!(a, Author::Unknown);
+        let p: Project = serde_json::from_value(
+            json!({"id": 1, "path": "/p", "name": "p", "created_at": 1, "state": "pinned"}),
+        )
+        .unwrap();
+        assert_eq!(p.state, ItemState::Unknown);
+    }
+
+    #[test]
+    fn turn_cancel_with_and_without_a_node_round_trips() {
+        let r = parse(json!({"id": 1, "method": "turn.cancel", "params": {"node_id": 7}}));
+        assert!(matches!(r.call, Call::TurnCancel { node_id: Some(7) }));
+        let r = parse(json!({"id": 2, "method": "turn.cancel", "params": {}}));
+        assert!(matches!(r.call, Call::TurnCancel { node_id: None }));
     }
 
     #[test]
