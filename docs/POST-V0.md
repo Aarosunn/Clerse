@@ -60,3 +60,133 @@ Add as soon as real use runs into them.
 - Long or still-running command output (tail, "N more lines", exit code, live lines).
 - Plan approval card for plan mode.
 - Plan auto-update (read Claude's todo list, then per-item checks, then a cheap model judge).
+
+## History control (2026-11-29, owner ideas; nothing decided, needs an ADR: it touches the claude driver)
+Clerse owns the history (SQLite), so it can clean, edit and rewind what Claude sees. Experiments and verified
+facts: [plans/transcript-rewrite-experiment.md](plans/transcript-rewrite-experiment.md). Run them before building.
+
+- **Cleaning at a cache miss.** Drop redundant tool calls, status lines, unused skills/MCP. Show the change in the
+  UI at once; send the cleaned history only when a cache miss is due anyway (idle past the cache time, model
+  switch, compaction), so it costs nothing extra.
+- **Two ways to send it.** Paste into a fresh session (official inputs only) or transform the session file
+  (keeps tool structure; undocumented format: transform, never author; self-test per `claude` version; fall back).
+- **Branches.** Clean from the first cold point down: shared part still warm = clean only the branch's own turns.
+  Clean once, store, reuse the identical text. Likely shape: one cleaned base session, branches fork it.
+- **Editing a reply.** UI shows the edit with an "edited" tag; the correction rides on the next real message;
+  the cleaned history carries it at the next miss. No separate "no reply" turn.
+- **Rewind.** Editing an earlier message = fork (conversation only). Code rewind: `claude -p` can restore
+  Edit-tool changes (off by default, one env var); shell changes need a git snapshot per turn.
+- **Clean before compact.** Clerse watches context size and cleans below Claude's auto-compact point; if still
+  too big, compact the cleaned version with our instructions. Full history stays in Clerse; lost detail can be
+  re-sent.
+- **Pins.** Owner pins a message or passage (agent may suggest, owner approves). The compact prompt is written
+  in code: template + pinned text quoted + chat description. After compaction, check the summary and re-send
+  any missing pin. Keep pins short. Later, maybe: Claude marks `PIN:` lines (driver change, needs review).
+- **Session-file editing would also allow:** cut out a derailed middle, graft turns between branches, import
+  chats (Claude web, other agents), stubs for stale tool output, our own in-place summaries, redaction.
+- **Project primer.** One curated session per project (stable docs, architecture, conventions) that new chats
+  fork, so they start oriented on a warm cache. Works with plain forks. Rebuild when its files change; keep it small.
+- **Cache view.** Show cache read / written per turn; flag a miss where a hit was expected (same model, inside
+  the cache time).
+- **Branch window.** Shows only its own turns under a "from turn N" header that jumps to the parent; the context
+  meter still counts inherited history. Forked session files are full copies on disk: clean up old ones later.
+- **Primed clear.** Clearing a chat = a new chat that forks the project primer and gets one first message
+  written in code: pins quoted, chat description, open plan items, files changed so far. No model turn, no
+  exploring. Unlike compact there is no model summary: it carries only pins and facts Clerse tracks.
+
+## Layer benefits (2026-11-29; ideas, nothing decided)
+Clerse controls every prompt in, every event out, every approval and the process itself.
+- **Parallel attempts:** same prompt on 2-3 branches (differ by approach, effort or model), compare, keep one.
+  For hard calls only; code attempts need a worktree each; another model shares no cache.
+- **Loop / stall flag:** repeated failing command, edit-revert ping-pong, re-reading, hung command, subagent that
+  never returns. Never auto-kill; owner picks: kill the hung command, stop + nudge, rewind to before the loop and
+  retry with a hint (usually best), or clear and restart (last resort).
+- **Checks after "done":** Clerse runs the project's check command itself; green/red on the turn; only trimmed
+  failures go back; skip if Claude already ran them after its last edit. Opt-in per project.
+- **Approvals:** suggest a rule after repeated allows (never automatic); one searchable audit log.
+- **Scheduling:** start queued turns when a usage limit resets; cap concurrent chats; stagger sends so two
+  branches do not both miss the cache.
+- **Cost per branch and subagent.**
+- **"Already answered":** a new prompt similar to one in another chat shows a link first. Needs search; low priority.
+
+## Repeatable results (2026-11-29)
+The model cannot be made deterministic; the results can be made repeatable. Model proposes, Clerse code decides.
+1. Same inputs: primer, pins, cleaned history, pinned model / effort / skills / MCP per workspace.
+2. Recipes: steps live in Clerse (e.g. reproduce -> fix -> checks -> review); Claude works inside a step.
+3. Gates in code: a step ends only when its check passes; fixed retry / stop behaviour.
+4. Code, not the model, wherever code can decide (compact prompt, pins, cleaning rules).
+5. Measure: run a recipe N times, show the pass rate; re-run after changing a prompt or skill.
+Build first: recipes with gates.
+
+## Roadmap lists (2026-11-29 discussion; estimates are guesses, nothing measured)
+Goal (owner): do everything in Clerse; never open Claude web, desktop or Code directly.
+
+**Feature areas (non-v0)**
+| Area | Features |
+|---|---|
+| Quickshell workspace | Owner's own client on Super binds (Hyprland submap); open plain terminals, Neovim, browser as tiled windows; web / mobile clients later |
+| Dev workspace | Terminal key, run panel, real terminal, Neovim |
+| Parallel agents | Worktree per branch, long-lived `claude` process per chat, agent-to-agent messages, subagent progress |
+| Worktree view | Card per worktree (agent, branch, +/-, status), overlap warning, compare, merge queue, cleanup, usage each |
+| Other agents | Codex CLI, OpenCode, Pi, Gemini CLI; agent handoff |
+| Finding old work | Search all chats (text first, meaning search, then RAG), titles + descriptions per chat and canvas section, import Claude Code and Claude web chats (export file only) |
+| Context | Context picker (start a chat from chosen messages), pin / exclude / compress per branch |
+| Review and control | Comment on diffs, compare / merge branches, checkpoints, second-agent review, saved workflows, scheduled agents |
+| Output views | Web-style HTML artifacts, click UI elements as context |
+| Memory and meta | Swappable memory backend, stale flags, meta Clerse |
+| Code graph | tree-sitter map in SQLite: files Claude touched light up, impact view, click node as context; start with changed functions + callers |
+| Canvas | Infinite canvas, better auto-layout, several workspaces on one canvas (default: own canvas), Obsidian-compatible format |
+| Extending | Plugins, Code Mode (agent scripts its tool calls), per-workspace skill / MCP toggles with token cost |
+| Claude web parity | Chats without a project, connectors, skills, web research, scheduled runs |
+| Project side | Final name, Windows support, C++ learning ports (own RTK-like output trimmer) |
+
+**Usage: rough share saved (not additive)**
+Clear per task 20-40% · cheaper model where fine, incl. Haiku `Explore` override 15-35% · Code Mode 10-30% ·
+trim tool output 5-20% · code graph 5-20% · rewind instead of correcting 5-15% · Ponytail ~10% · lower effort 0-15% ·
+cache keep-warm -5 to 15% · memory -5 to 15% · RAG -5 to 10% · disable unused MCP / skills 2-10% ·
+earlier autocompact -5 to 10% · Concise style 2-8%.
+Can hurt: early autocompact (skip), output trimming without a raw fallback, keep-warm if you do not return, stale
+memory, bad RAG matches, too-weak model. Safe: rewind, disabling unused MCP / skills, Concise.
+Measure first (ccusage, then Clerse's own cache meter); change one thing at a time.
+
+**Speed**
+- Biggest: less waiting on the owner (pings, "needs you" queue), clear task + plan first, fast checks.
+- Then: parallel independent tasks (costs usage), approved allow rules, queue / btw during long runs, fewer tool
+  round trips, per-chat model / effort.
+- External: language server plugin, one `check` command per project, auto-format hooks, short project map in
+  `CLAUDE.md`, `ast-grep`, shared dependency cache, `ntfy` pings. Rust: `mold`, `cargo-nextest`, `sccache`, `bacon`.
+- Clerse's own: new `claude` process every turn; daemon rewrote the whole message per streamed chunk (check if fixed).
+- Cache: same model and tool set per chat, reply inside the cache time, stable `CLAUDE.md`.
+
+**Multiplayer (no server; each person runs their own daemon and login)**
+- Messages never change: merge = keep all, dedupe by id. A CRDT (Loro / Automerge) only for titles, notes, layout.
+- Needs globally unique ids (ULIDs) and a SPEC §4.6 change: ADR.
+- Cheapest first: static HTML snapshot -> git sync -> Tailscale -> iroh peer-to-peer. No hosted server.
+- Git sync: private chat-only GitHub repo made with the owner's `gh`; push after each turn, fetch on a timer,
+  `ntfy` doorbell for near-live; one file per message; secret scan before push; share off by default.
+- iroh: one code path for same network (local discovery) and remote (hole punching, relay fallback); show the route.
+- Audience idea: hackathon teams.
+
+## Branch files and worktrees (2026-11-30 discussion; phase 2, nothing built)
+- Overwrite detection is Clerse's own: the daemon sees every Edit/Write (and subagent edits) in the stream and the
+  permission bridge; Bash edits are caught by comparing `git status` before and after each turn. v0 = warning only
+  ("also edited in <branch>" on the edit row + a mark on the branch tab), fake data in the preview.
+- Lazy worktree: a branch shares the main folder until its first edit, then gets its own `git worktree`. Clerse logic,
+  not a git feature. Skip sparse checkout (repo files are 12 MB) and overlay folders (special mounts).
+- Build output is the cost (`target/` here is 25 GB). Disk is btrfs: copy `target/` with `cp --reflink` (copy-on-write,
+  instant, no extra space). sccache caches downloaded libraries across folders, not our own crates (incremental) or
+  linking; owner may install it now for the main chat's worktree builders.
+- Experiments (local, no quota):
+  - Copy-on-write `target/`: reflink-copy it into a new worktree, `cargo build`, count which crates recompile
+    (Cargo stores absolute paths, so our own crates may rebuild).
+  - Resume from another folder: does `claude -p --resume <id> --fork-session` find the session when run from a new
+    worktree folder (sessions are stored per folder)? Decides whether a branch can move into a worktree mid-life.
+
+## Pre-queued messages (2026-11-30 idea, owner; nothing built)
+- Queue messages even when Claude is idle, not only during a turn: write several prompts ahead, they wait in the
+  queue tray instead of sending.
+- Send one by clicking it; clicking them fast in a row sends them in that order (each click queues the send if a
+  turn is running, so the order holds).
+- Builds on the run 4 queue tray (sends during a turn are held, sent on Done). Backend: none for idle queueing
+  (UI-held); fast multi-send relies on the existing hold-until-Done, or on concurrent turns per chat
+  (`docs/plans/backend-run5-ports.md` item 3) if sends should go to different chats at once.
