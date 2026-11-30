@@ -2,17 +2,30 @@
 //! choices they make. Pure (no gpui): the views keep one `Controls` and change it only through
 //! `apply`, from keys and clicks alike.
 //!
-//! Nothing here reaches the daemon or is persisted. The model a thread "uses" is a label until
-//! the picker is wired to `settings.set` (SPEC §7.7: today the model is one global setting).
+//! Nothing here is persisted. A thread's choices (model, effort, permission mode) leave through
+//! `Controls::options`, which the workbench hands to the model at send time: they ride the
+//! turn (`turn.send`), and the daemon keeps them on the user node (ADR 0006).
 
 use std::collections::HashMap;
+
+use clerse_protocol::{Effort, PermissionMode, TurnOptions};
 
 use crate::scene::WinId;
 
 /// The model picker's rows (owner's list; the daemon has no model list, SPEC §7.7).
 pub const MODELS: [&str; 4] = ["Fable 5.2", "Opus 5.5", "Sonnet 5.5", "Haiku 5.5"];
-/// The effort levels (owner's list). Like the model they are a label only: nothing is sent.
+/// What `--model` gets for each row of `MODELS`. UNVERIFIED: that every alias is one the CLI knows
+/// ("fable" especially); an unknown one comes back as a typed API error on the turn.
+pub const MODEL_ALIASES: [&str; 4] = ["fable", "opus", "sonnet", "haiku"];
+/// The effort levels (owner's list), one `--effort` level each (`EFFORT_LEVELS`).
 pub const EFFORTS: [&str; 5] = ["Low", "Medium", "High", "Extra high", "Max"];
+pub const EFFORT_LEVELS: [Effort; 5] = [
+    Effort::Low,
+    Effort::Medium,
+    Effort::High,
+    Effort::Xhigh,
+    Effort::Max,
+];
 const DEFAULT_EFFORT: usize = 2;
 /// The model picker is one flat list of rows, drawn as two columns: the models then the "Effort"
 /// row (the left column, `LEFT` rows), then the levels (the right column). The cursor and `Pick`
@@ -28,6 +41,8 @@ pub const NOT_YET: &str = "not available yet";
 pub enum Menu {
     Model,
     Attach,
+    /// The context breakdown (the meter's panel); its rows come from the scene.
+    Context,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,6 +60,8 @@ pub enum UiAction {
     Choose,
     /// A clicked row.
     Pick(usize),
+    /// The permission pill on thread `win`: ask <-> plan.
+    ToggleMode(WinId),
 }
 
 /// A click on a composer control (sending is not UI-only: the view handles it as Enter).
@@ -52,6 +69,10 @@ pub enum UiAction {
 pub enum Hit {
     Attach,
     Model,
+    /// The permission pill.
+    Mode,
+    /// The context meter.
+    Context,
     /// A row of the open popover.
     Pick(usize),
     /// A click outside the open popover.
@@ -62,6 +83,8 @@ pub enum Hit {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ComposerView {
     pub model: String,
+    /// The permission pill: "ask" or "plan".
+    pub permission: String,
     /// The popover open on it: which one, its rows, the cursor row.
     pub menu: Option<(Menu, Vec<Row>, usize)>,
 }
@@ -84,12 +107,15 @@ pub struct Controls {
     model: HashMap<WinId, usize>,
     /// Index into `EFFORTS` chosen per thread (default High).
     effort: HashMap<WinId, usize>,
+    /// Permission mode chosen per thread (absent = ask).
+    mode: HashMap<WinId, PermissionMode>,
 }
 
 fn len(m: Menu) -> usize {
     match m {
         Menu::Model => LEFT + EFFORTS.len(),
         Menu::Attach => ATTACH.len(),
+        Menu::Context => 1,
     }
 }
 
@@ -108,7 +134,7 @@ impl Controls {
                     let (first, end) = match m {
                         Menu::Model if self.cursor >= LEFT => (LEFT, len(m)),
                         Menu::Model => (0, LEFT),
-                        Menu::Attach => (0, len(m)),
+                        Menu::Attach | Menu::Context => (0, len(m)),
                     };
                     self.cursor =
                         (self.cursor as i32 + d).clamp(first as i32, end as i32 - 1) as usize;
@@ -127,6 +153,13 @@ impl Controls {
                 Some((Menu::Model, _)) if self.cursor >= LEFT => self.cursor = EFFORT_ROW,
                 _ => self.open = None,
             },
+            UiAction::ToggleMode(w) => {
+                let next = match self.permission(w) {
+                    PermissionMode::Ask => PermissionMode::Plan,
+                    PermissionMode::Plan => PermissionMode::Ask,
+                };
+                self.mode.insert(w, next);
+            }
             UiAction::Choose => self.apply(UiAction::Pick(self.cursor)),
             UiAction::Pick(i) => match self.open {
                 Some((Menu::Model, w)) if i < MODELS.len() => {
@@ -144,6 +177,48 @@ impl Controls {
                 // Attach rows have no backend: choosing one does nothing (it stays open).
                 _ => {}
             },
+        }
+    }
+
+    /// Thread `win`'s permission mode (the pill).
+    pub fn permission(&self, win: WinId) -> PermissionMode {
+        self.mode.get(&win).copied().unwrap_or_default()
+    }
+
+    /// What thread `win` sends with its next turn: only what the user (or `seed`) chose, so an
+    /// untouched thread sends nothing and the daemon's defaults apply.
+    pub fn options(&self, win: WinId) -> TurnOptions {
+        TurnOptions {
+            model: self.model.get(&win).map(|&i| MODEL_ALIASES[i].to_string()),
+            effort: self.effort.get(&win).map(|&i| EFFORT_LEVELS[i]),
+            permission_mode: self.mode.get(&win).copied(),
+        }
+    }
+
+    /// First sight of thread `win`: show (and so resend) the choice its nearest ancestor turn
+    /// carried (ADR 0006: a fork inherits). A thread that already has a choice is left alone.
+    pub fn seed(&mut self, win: WinId, inherited: &TurnOptions) {
+        if self.model.contains_key(&win)
+            || self.effort.contains_key(&win)
+            || self.mode.contains_key(&win)
+        {
+            return;
+        }
+        if let Some(i) = inherited
+            .model
+            .as_deref()
+            .and_then(|m| MODEL_ALIASES.iter().position(|a| *a == m))
+        {
+            self.model.insert(win, i);
+        }
+        if let Some(i) = inherited
+            .effort
+            .and_then(|e| EFFORT_LEVELS.iter().position(|l| *l == e))
+        {
+            self.effort.insert(win, i);
+        }
+        if let Some(m) = inherited.permission_mode {
+            self.mode.insert(win, m);
         }
     }
 
@@ -175,6 +250,8 @@ impl Controls {
         match h {
             Hit::Attach => UiAction::Toggle(Menu::Attach, win, 0),
             Hit::Model => self.toggle_model(win, default_model),
+            Hit::Mode => UiAction::ToggleMode(win),
+            Hit::Context => UiAction::Toggle(Menu::Context, win, 0),
             Hit::Pick(i) => UiAction::Pick(i),
             Hit::Dismiss => UiAction::Close,
         }
@@ -184,6 +261,11 @@ impl Controls {
     pub fn composer(&self, win: WinId, default_model: &str) -> ComposerView {
         ComposerView {
             model: self.model_label(win, default_model),
+            permission: match self.permission(win) {
+                PermissionMode::Ask => "ask",
+                PermissionMode::Plan => "plan",
+            }
+            .into(),
             menu: self.menu(win, default_model),
         }
     }
@@ -218,6 +300,8 @@ impl Controls {
                 );
                 rows
             }
+            // Display-only: the view fills the rows from the scene's breakdown.
+            Menu::Context => vec![],
             Menu::Attach => ATTACH
                 .iter()
                 .map(|&label| Row {
@@ -321,6 +405,72 @@ mod tests {
         c.apply(c.toggle_model(1, "Opus 5.5"));
         key(&mut c, "escape");
         assert_eq!(c.open, None);
+    }
+
+    #[test]
+    fn choices_leave_as_turn_options_only_once_made_and_forks_are_seeded() {
+        let mut c = Controls::default();
+        assert_eq!(
+            c.options(1),
+            TurnOptions::default(),
+            "untouched sends nothing"
+        );
+        // Haiku (row 3), Max (level 4), plan.
+        c.apply(c.toggle_model(1, "x"));
+        c.apply(UiAction::Pick(3));
+        c.apply(c.toggle_model(1, "x"));
+        c.apply(UiAction::Pick(LEFT + 4));
+        c.apply(UiAction::ToggleMode(1));
+        assert_eq!(
+            c.options(1),
+            TurnOptions {
+                model: Some("haiku".into()),
+                effort: Some(Effort::Max),
+                permission_mode: Some(PermissionMode::Plan),
+            }
+        );
+        assert_eq!(c.composer(1, "x").permission, "plan");
+        c.apply(UiAction::ToggleMode(1));
+        assert_eq!(
+            c.options(1).permission_mode,
+            Some(PermissionMode::Ask),
+            "explicit ask"
+        );
+        assert_eq!(c.composer(1, "x").permission, "ask");
+        // Another thread is untouched, then seeded from an ancestor's turn; a chosen one is not.
+        assert_eq!(c.options(2), TurnOptions::default());
+        let inherited = TurnOptions {
+            model: Some("opus".into()),
+            effort: Some(Effort::Low),
+            permission_mode: Some(PermissionMode::Plan),
+        };
+        c.seed(2, &inherited);
+        assert_eq!(c.options(2), inherited);
+        assert_eq!(c.model_label(2, "x"), "Opus 5.5");
+        assert_eq!(c.effort_row(2), 0);
+        c.seed(1, &inherited);
+        assert_eq!(c.options(1).model.as_deref(), Some("haiku"));
+        // A model the picker has no row for seeds nothing.
+        c.seed(
+            3,
+            &TurnOptions {
+                model: Some("claude-x".into()),
+                ..Default::default()
+            },
+        );
+        assert_eq!(c.options(3), TurnOptions::default());
+    }
+
+    #[test]
+    fn the_context_panel_is_one_display_row_popover() {
+        let mut c = Controls::default();
+        c.apply(c.hit(Hit::Context, 1, "x"));
+        assert_eq!(c.open, Some((Menu::Context, 1)));
+        let (m, rows, _) = c.menu(1, "x").unwrap();
+        assert!(m == Menu::Context && rows.is_empty());
+        c.apply(popover_key("escape").unwrap());
+        assert_eq!(c.open, None);
+        assert_eq!(c.hit(Hit::Mode, 1, "x"), UiAction::ToggleMode(1));
     }
 
     #[test]

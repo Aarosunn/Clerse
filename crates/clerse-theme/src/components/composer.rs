@@ -22,6 +22,10 @@ pub enum ComposerHit {
     Attach,
     /// The model label (model picker).
     Model,
+    /// The permission-mode pill (ask / plan): toggles it.
+    Mode,
+    /// The context meter (context breakdown panel).
+    Context,
     /// A row of the open popover.
     Pick(usize),
     /// A click outside the open popover.
@@ -33,6 +37,7 @@ pub enum ComposerHit {
 pub enum ComposerMenu {
     Attach,
     Model,
+    Context,
 }
 
 pub type HitHandler = Rc<dyn Fn(ComposerHit, &mut Window, &mut App)>;
@@ -51,6 +56,8 @@ pub struct FullComposer {
     pub context_label: SharedString,
     /// Model picker label.
     pub model: SharedString,
+    /// Permission-mode pill text: "ask" or "plan" (plan is drawn lit).
+    pub permission: SharedString,
     /// A turn of this chat is running: the send button is a stop square.
     pub busy: bool,
     /// Status line on the mode-tag row (live data: "streaming…", errors). `true` = error.
@@ -342,6 +349,42 @@ impl RenderOnce for Composer {
             &on,
             |s| s.bg(color(hover_fill(PILL))),
         );
+        let plan = st.permission.as_ref() == "plan";
+        let pill = clickable(
+            div()
+                .flex_none()
+                .px(u(7.))
+                .py(u(2.))
+                .rounded(u(5.))
+                .bg(color(if plan { ACCENT } else { TAG_FILL }))
+                .child(
+                    mono(
+                        TYPE_MODE_TAG,
+                        if plan {
+                            MODE_INSERT_TEXT
+                        } else {
+                            TEXT_SECONDARY
+                        },
+                    )
+                    .child(st.permission.clone()),
+                ),
+            "composer-permission",
+            ComposerHit::Mode,
+            &on,
+            |s| s.bg(color(hover_fill(if plan { ACCENT } else { TAG_FILL }))),
+        );
+        let meter = clickable(
+            div()
+                .flex_none()
+                .p(u(3.))
+                .m(u(-3.))
+                .rounded(u(5.))
+                .child(context_meter(st.context_filled, &st.context_label)),
+            "composer-context",
+            ComposerHit::Context,
+            &on,
+            |s| s.bg(color(hover_fill(PILL))),
+        );
         let send = clickable(
             send_button_full(st.busy),
             if st.busy {
@@ -358,14 +401,14 @@ impl RenderOnce for Composer {
             |s| s.bg(color(SEND_HOVER)),
         );
         let typing = st.mode.as_ref() == "insert";
-        let (plus, model) = match self.menu {
+        let (plus, meter, model) = match self.menu {
             Some((at, rows, cursor)) => {
                 let pop = |anchor: AnyElement, id: &'static str| {
                     // The attach rows carry a "not available yet" hint: wider.
-                    let w = if at == ComposerMenu::Attach {
-                        290.
-                    } else {
-                        200.
+                    let w = match at {
+                        ComposerMenu::Attach => 290.,
+                        ComposerMenu::Context => 300.,
+                        ComposerMenu::Model => 200.,
                     };
                     let mut p = popover(id, anchor, rows.clone(), cursor).width(w);
                     if at == ComposerMenu::Model {
@@ -381,11 +424,12 @@ impl RenderOnce for Composer {
                     p.into_any_element()
                 };
                 match at {
-                    ComposerMenu::Attach => (pop(plus, "composer-attach-menu"), model),
-                    ComposerMenu::Model => (plus, pop(model, "composer-model-menu")),
+                    ComposerMenu::Attach => (pop(plus, "composer-attach-menu"), meter, model),
+                    ComposerMenu::Model => (plus, meter, pop(model, "composer-model-menu")),
+                    ComposerMenu::Context => (plus, pop(meter, "composer-context-menu"), model),
                 }
             }
-            None => (plus, model),
+            None => (plus, meter, model),
         };
         let controls = div()
             .flex()
@@ -395,12 +439,10 @@ impl RenderOnce for Composer {
             .child(mode_tag(&st.mode))
             .child(gap(10.))
             .child(plus)
+            .child(gap(8.))
+            .child(pill)
             .child(div().flex_1().min_w_0())
-            .child(
-                div()
-                    .flex_none()
-                    .child(context_meter(st.context_filled, &st.context_label)),
-            )
+            .child(div().flex_none().child(meter))
             .child(gap(12.))
             .child(model)
             .child(gap(12.))

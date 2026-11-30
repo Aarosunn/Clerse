@@ -698,6 +698,7 @@ pub(crate) fn main_composer() -> Composer {
         mode: "normal".into(),
         context_tokens: "11.8k".into(),
         context_fill: 0.1,
+        context_rows: vec![("Context".into(), "11.8k".into())],
         model: "Opus 5.5".into(),
     }
 }

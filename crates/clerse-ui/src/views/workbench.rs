@@ -340,6 +340,7 @@ impl Workbench {
         let mut back = vec![];
         for (win, node, text, done) in ended {
             if done {
+                l.model.turn_options = self.controls.options(win);
                 let calls = l.model.submit_to(node, &text);
                 l.send_all(calls);
             } else {
@@ -527,7 +528,12 @@ impl Workbench {
             return;
         }
         let mut sent = false;
+        let options = self
+            .composer_win
+            .map(|w| self.controls.options(w))
+            .unwrap_or_default();
         self.with_live(window, cx, |l| {
+            l.model.turn_options = options;
             let calls = l.model.submit(&text);
             sent = !calls.is_empty();
             l.send_all(calls);
@@ -959,7 +965,15 @@ impl Workbench {
                 Body::Thread {
                     composer: Composer::Full { model, .. },
                     ..
-                } if full => Some(self.controls.composer(id, model)),
+                } if full => {
+                    if let Source::Live(l) = &self.source {
+                        self.controls.seed(
+                            id,
+                            &l.model.inherited_options(id as clerse_protocol::NodeId),
+                        );
+                    }
+                    Some(self.controls.composer(id, model))
+                }
                 _ => None,
             };
             let turn_times = match &self.source {
@@ -1570,9 +1584,38 @@ impl Workbench {
         };
         let a = match m {
             Menu::Model => self.controls.toggle_model(win, &model),
-            Menu::Attach => UiAction::Toggle(Menu::Attach, win, 0),
+            Menu::Attach | Menu::Context => UiAction::Toggle(m, win, 0),
         };
+        if m == Menu::Context {
+            self.fetch_context(win);
+        }
         self.ui_action(a, window, cx);
+    }
+
+    /// ctrl-l: the permission pill, ask <-> plan, on the composer that is showing.
+    fn toggle_plan(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((win, _)) = self.composer_now(cx) {
+            self.ui_action(UiAction::ToggleMode(win), window, cx);
+        }
+    }
+
+    /// Opening the context panel: if the daemon's snapshot for this thread's last finished reply
+    /// is not here yet (older than this session), ask for it.
+    fn fetch_context(&mut self, win: WinId) {
+        let Source::Live(l) = &mut self.source else {
+            return;
+        };
+        let last = (l.model.nodes.iter())
+            .filter(|n| n.status == clerse_protocol::NodeStatus::Done)
+            .filter(|n| n.role == clerse_protocol::Role::Assistant)
+            .filter(|n| l.win_of_node.get(&n.id) == Some(&win))
+            .map(|n| n.id)
+            .max();
+        if let Some(node_id) = last
+            && !l.model.context.contains_key(&node_id)
+        {
+            l.send_all(vec![clerse_protocol::Call::ContextUsage { node_id }]);
+        }
     }
 
     /// The full composer on screen: its window and the scene's model label.
@@ -1638,6 +1681,7 @@ impl Workbench {
         match live::key_name(&e.keystroke).as_deref() {
             Some("ctrl-m") => self.open_menu(Menu::Model, window, cx),
             Some("ctrl-u") => self.open_menu(Menu::Attach, window, cx),
+            Some("ctrl-g") => self.open_menu(Menu::Context, window, cx),
             Some(k) => {
                 if let Some(a) = popover_key(k) {
                     self.ui_action(a, window, cx);
@@ -2497,6 +2541,10 @@ impl Render for Workbench {
             .on_action(cx.listener(|t, _: &Park, _, cx| t.toggle(Toggle::Park(None), cx)))
             .on_action(cx.listener(|t, _: &OpenModelPicker, w, cx| t.open_menu(Menu::Model, w, cx)))
             .on_action(cx.listener(|t, _: &OpenAttachMenu, w, cx| t.open_menu(Menu::Attach, w, cx)))
+            .on_action(
+                cx.listener(|t, _: &OpenContextPanel, w, cx| t.open_menu(Menu::Context, w, cx)),
+            )
+            .on_action(cx.listener(|t, _: &TogglePlanMode, w, cx| t.toggle_plan(w, cx)))
             .on_action(cx.listener(|t, _: &ToggleAttachment, _, cx| t.toggle_attachment(cx)))
             .on_action(cx.listener(|t, _: &PinFile, _, cx| t.pin_file(cx)))
             .on_key_down(cx.listener(Self::on_key))
@@ -3144,7 +3192,11 @@ mod tests {
             vec![Call::TurnSend {
                 node_id: 2,
                 prompt: "hi".into(),
-                options: Default::default()
+                // The picker choice (Fable, row 0) now rides the turn.
+                options: clerse_protocol::TurnOptions {
+                    model: Some("fable".into()),
+                    ..Default::default()
+                }
             }]
         );
     }

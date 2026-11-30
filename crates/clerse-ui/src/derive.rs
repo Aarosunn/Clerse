@@ -726,7 +726,13 @@ fn thread_win(
         slug(&title)
     };
     let composer = if ctx.selected_win == Some(id) {
-        let tokens = head.and_then(|h| ctx.ui.context_tokens.get(&h)).copied();
+        // The daemon's snapshot at the end of the thread's last finished turn (exact total and
+        // window); without one, the header-only meter from the last `result` event.
+        let snapshot = nodes.iter().rev().find_map(|n| model.context.get(&n.id));
+        let tokens = snapshot
+            .map(|u| u.total_tokens)
+            .or_else(|| head.and_then(|h| ctx.ui.context_tokens.get(&h)).copied());
+        let window = snapshot.map_or(CONTEXT_MAX, |u| u.max_tokens as f64);
         Composer::Full {
             branch: branch.clone(),
             placeholder: "Reply, or press / for commands".into(),
@@ -738,7 +744,8 @@ fn thread_win(
             }
             .into(),
             context_tokens: tokens.map(format_tokens).unwrap_or_default(),
-            context_fill: tokens.map_or(0., |t| (t as f64 / CONTEXT_MAX).min(1.) as f32),
+            context_fill: tokens.map_or(0., |t| (t as f64 / window).min(1.) as f32),
+            context_rows: context_rows(snapshot, tokens),
             model: model.model_label().unwrap_or_else(|| "default".into()),
         }
     } else {
@@ -1376,6 +1383,59 @@ fn slug(title: &str) -> String {
 const SLUG_MAX: usize = 24;
 
 /// "11.8k" for 11 800 tokens.
+/// The context panel's rows. With a snapshot: a header ("42.3k of 1M · 4%"), then its categories,
+/// used ones biggest first, the auto-compact buffer and free space last. Without: the header-only
+/// view (whatever the last `result` gave) and a line saying the breakdown is missing.
+pub fn context_rows(
+    snapshot: Option<&clerse_protocol::ContextUsage>,
+    tokens: Option<u64>,
+) -> Vec<(String, String)> {
+    use clerse_protocol::ContextKind;
+    let Some(u) = snapshot else {
+        return match tokens {
+            Some(t) => vec![
+                ("Context".into(), format_tokens(t)),
+                ("Breakdown".into(), "not available".into()),
+            ],
+            None => vec![("Context".into(), "no turn yet".into())],
+        };
+    };
+    let pct = (u.total_tokens as f64 * 100. / u.max_tokens.max(1) as f64).round();
+    let mut rows = vec![
+        (
+            "Context".to_string(),
+            format!(
+                "{} of {} · {pct}%",
+                format_tokens(u.total_tokens),
+                format_window(u.max_tokens)
+            ),
+        ),
+        ("As of the last finished turn".into(), String::new()),
+    ];
+    let rank = |k: ContextKind| match k {
+        ContextKind::Buffer => 1,
+        ContextKind::Free => 2,
+        _ => 0,
+    };
+    let mut cats: Vec<_> = u.categories.iter().collect();
+    cats.sort_by_key(|c| (rank(c.kind), std::cmp::Reverse(c.tokens)));
+    rows.extend(
+        cats.into_iter()
+            .map(|c| (c.name.clone(), format_tokens(c.tokens))),
+    );
+    rows
+}
+
+/// A context window: "1M", "200k".
+fn format_window(t: u64) -> String {
+    if t >= 1_000_000 {
+        let m = format!("{:.1}", t as f64 / 1_000_000.);
+        format!("{}M", m.strip_suffix(".0").unwrap_or(&m))
+    } else {
+        format_tokens(t)
+    }
+}
+
 pub fn format_tokens(t: u64) -> String {
     if t < 1000 {
         return t.to_string();

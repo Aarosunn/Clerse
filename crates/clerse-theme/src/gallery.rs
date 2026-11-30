@@ -145,6 +145,7 @@ fn selected_body() -> Div {
                 context_filled: 1,
                 context_label: "11.8k".into(),
                 model: "Opus 5.5".into(),
+                permission: "ask".into(),
             },
         )))
 }

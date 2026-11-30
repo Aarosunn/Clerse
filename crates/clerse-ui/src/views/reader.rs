@@ -24,7 +24,7 @@ use super::chrome;
 use super::fit;
 use super::input::{Submitted, TextInput};
 use super::window::{dot_state, full_composer};
-use super::{OpenAttachMenu, OpenModelPicker, POPOVER};
+use super::{OpenAttachMenu, OpenContextPanel, OpenModelPicker, POPOVER, TogglePlanMode};
 use crate::reader::{self, *};
 use crate::scene::{Composer, DiffKind, Dot, Item, Rect};
 use crate::select::{OptionRole, option_role};
@@ -280,13 +280,20 @@ impl ReaderView {
         }
     }
 
+    /// ctrl-l: the permission pill, ask <-> plan.
+    fn toggle_plan(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((win, _)) = self.composer_model() {
+            self.ui(UiAction::ToggleMode(win), window, cx);
+        }
+    }
+
     fn open_menu(&mut self, m: Menu, window: &mut Window, cx: &mut Context<Self>) {
         let Some((win, model)) = self.composer_model() else {
             return;
         };
         let a = match m {
             Menu::Model => self.controls.toggle_model(win, &model),
-            Menu::Attach => UiAction::Toggle(Menu::Attach, win, 0),
+            Menu::Attach | Menu::Context => UiAction::Toggle(m, win, 0),
         };
         self.ui(a, window, cx);
     }
@@ -317,6 +324,7 @@ impl ReaderView {
         match super::live::key_name(&e.keystroke).as_deref() {
             Some("ctrl-m") => self.open_menu(Menu::Model, window, cx),
             Some("ctrl-u") => self.open_menu(Menu::Attach, window, cx),
+            Some("ctrl-g") => self.open_menu(Menu::Context, window, cx),
             Some(k) => {
                 if let Some(a) = popover_key(k) {
                     self.ui(a, window, cx);
@@ -632,6 +640,7 @@ impl ReaderView {
                 mode,
                 context_tokens,
                 context_fill,
+                context_rows,
                 model,
                 ..
             } => {
@@ -654,9 +663,11 @@ impl ReaderView {
                         context_filled: (context_fill.clamp(0., 1.) * 10.).round() as usize,
                         context_label: context_tokens.clone().into(),
                         model: model.clone().into(),
+                        permission: "ask".into(),
                         status: None,
                     },
                     Some(&view),
+                    context_rows,
                     move |h, w, cx| on_hit(h, w, cx),
                 )
                 .queue(
@@ -1280,6 +1291,10 @@ impl Render for ReaderView {
             .on_key_down(cx.listener(Self::on_key))
             .on_action(cx.listener(|t, _: &OpenModelPicker, w, cx| t.open_menu(Menu::Model, w, cx)))
             .on_action(cx.listener(|t, _: &OpenAttachMenu, w, cx| t.open_menu(Menu::Attach, w, cx)))
+            .on_action(
+                cx.listener(|t, _: &OpenContextPanel, w, cx| t.open_menu(Menu::Context, w, cx)),
+            )
+            .on_action(cx.listener(|t, _: &TogglePlanMode, w, cx| t.toggle_plan(w, cx)))
             .size_full()
             .on_action(cx.listener(|t, _: &NextMessage, _, cx| t.move_cursor(1, cx)))
             .on_action(cx.listener(|t, _: &PrevMessage, _, cx| t.move_cursor(-1, cx)))

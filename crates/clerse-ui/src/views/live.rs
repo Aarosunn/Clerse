@@ -137,7 +137,15 @@ impl Live {
                             .map_or(node_id, |&w| w as NodeId);
                         self.ui.context_tokens.insert(head, n);
                     }
+                    let fetch = match &ev {
+                        // The breakdown behind a stored snapshot: one small call.
+                        Event::ContextUsage { node_id, .. } => Some(*node_id),
+                        _ => None,
+                    };
                     self.model.apply(ev);
+                    if let Some(node_id) = fetch {
+                        self.send_all(vec![Call::ContextUsage { node_id }]);
+                    }
                 }
                 ServerMsg::Response(r) => {
                     let Some(call) = self.conn.as_mut().and_then(|c| c.take(r.id)) else {
@@ -268,8 +276,17 @@ impl Default for Splash {
     }
 }
 
-/// Tokens in the context after a turn: everything claude read plus what it wrote.
+/// Tokens in the context after a turn: everything the LAST API call read plus what it wrote.
+/// `usage` itself sums every call of the turn (a tool call makes two), so it over-counts; its
+/// `iterations` list has one entry per call. Header-only fallback for when the daemon has no
+/// `context.usage` snapshot.
 fn context_tokens(usage: &Value) -> Option<u64> {
+    let usage = usage
+        .get("iterations")
+        .and_then(Value::as_array)
+        .and_then(|a| a.last())
+        .filter(|l| l.is_object())
+        .unwrap_or(usage);
     let n = |k: &str| usage.get(k).and_then(Value::as_u64).unwrap_or(0);
     let total = n("input_tokens")
         + n("cache_read_input_tokens")
@@ -489,6 +506,19 @@ mod tests {
         });
         l.model.nodes[1].content.finished_at = Some(2_500);
         assert!(l.turn_times(1).is_empty());
+    }
+
+    #[test]
+    fn context_tokens_use_the_last_api_call_when_the_result_lists_them() {
+        // allow.ndjson shape: the totals sum two calls, the single iteration is the last one.
+        let u = serde_json::json!({"input_tokens": 4, "cache_read_input_tokens": 52299,
+            "cache_creation_input_tokens": 28759, "output_tokens": 198,
+            "iterations": [{"input_tokens": 2, "output_tokens": 115,
+                "cache_read_input_tokens": 38912, "cache_creation_input_tokens": 3234}]});
+        assert_eq!(context_tokens(&u), Some(42_263));
+        // Empty or missing iterations: the totals.
+        let u = serde_json::json!({"input_tokens": 5, "iterations": []});
+        assert_eq!(context_tokens(&u), Some(5));
     }
 
     #[test]

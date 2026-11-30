@@ -1288,3 +1288,85 @@ fn a_retry_takes_the_failed_attempts_place_and_the_old_one_becomes_a_branch() {
     assert_eq!(threads(&d)[0], 1);
     assert!(threads(&d).contains(&7), "{:?}", threads(&d));
 }
+
+#[test]
+fn the_context_meter_and_panel_follow_the_daemons_snapshot() {
+    use clerse_protocol::{ContextCategory, ContextKind, ContextUsage};
+    let cat = |name: &str, tokens, kind| ContextCategory {
+        id: None,
+        name: name.into(),
+        tokens,
+        kind,
+        items: vec![],
+    };
+    let mut nodes = chain();
+    nodes.extend([u(5, Some(2)), a(6, 5)]);
+    let mut m = model(nodes);
+    m.selected = Some(5);
+    // Header-only first: the old meter from the last `result`, and a line saying so.
+    let ui = UiState {
+        context_tokens: [(5, 11_800)].into(),
+        ..Default::default()
+    };
+    let rows = |d: &clerse_ui::derive::Derived| match &win(d, 5).body {
+        Body::Thread {
+            composer: Composer::Full { context_rows, .. },
+            ..
+        } => context_rows.clone(),
+        other => panic!("{other:?}"),
+    };
+    let d = run(&m, &ui);
+    assert_eq!(
+        rows(&d),
+        [
+            ("Context".to_string(), "11.8k".to_string()),
+            ("Breakdown".into(), "not available".into())
+        ]
+    );
+    // With the daemon's snapshot of reply 6: exact total over the model's own window.
+    m.context.insert(
+        6,
+        ContextUsage {
+            node_id: 6,
+            captured_at: 0,
+            model: "m".into(),
+            total_tokens: 42_263,
+            max_tokens: 1_000_000,
+            auto_compact_threshold: None,
+            categories: vec![
+                cat("Free space", 900_000, ContextKind::Free),
+                cat("Skills", 4_100, ContextKind::Used),
+                cat("Messages", 21_363, ContextKind::Used),
+                cat("Reserved", 50_000, ContextKind::Buffer),
+            ],
+        },
+    );
+    let d = run(&m, &ui);
+    let Body::Thread {
+        composer:
+            Composer::Full {
+                context_tokens,
+                context_fill,
+                ..
+            },
+        ..
+    } = &win(&d, 5).body
+    else {
+        panic!()
+    };
+    assert_eq!(context_tokens, "42.3k");
+    assert!((context_fill - 0.042).abs() < 1e-3, "{context_fill}");
+    let names: Vec<_> = rows(&d).into_iter().map(|r| r.0).collect();
+    assert_eq!(
+        names,
+        [
+            "Context",
+            "As of the last finished turn",
+            "Messages",
+            "Skills",
+            "Reserved",
+            "Free space"
+        ]
+    );
+    assert_eq!(rows(&d)[0].1, "42.3k of 1M · 4%");
+}

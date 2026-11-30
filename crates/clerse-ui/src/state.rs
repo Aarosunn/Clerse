@@ -296,6 +296,9 @@ pub struct Model {
     pub status: String,
     /// The configured model (`settings.get global/model`), if any.
     pub model_name: Option<String>,
+    /// The composer's model / effort / permission choices for the next send, set by the view from
+    /// its per-thread controls just before it submits. Empty = send nothing, daemon defaults.
+    pub turn_options: clerse_protocol::TurnOptions,
     /// Context snapshots by assistant node: the breakdown fetched with `context.usage` after the
     /// daemon's `context_usage` event. Absent = the daemon has none (header-only meter).
     pub context: std::collections::HashMap<NodeId, clerse_protocol::ContextUsage>,
@@ -368,6 +371,7 @@ impl Model {
             status: "connecting to daemon…".into(),
             model_name: None,
             context: Default::default(),
+            turn_options: Default::default(),
             camera: (-40.0, -40.0),
             zoom: 1.0,
             follow_pending: false,
@@ -692,7 +696,7 @@ impl Model {
                     calls.push(Call::TurnSend {
                         node_id: id,
                         prompt,
-                        options: Default::default(),
+                        options: self.turn_options.clone(),
                     });
                 } else {
                     self.enter_mode(Mode::Insert);
@@ -1156,6 +1160,26 @@ impl Model {
         vec![]
     }
 
+    /// The model, effort and permission mode the nearest user turn at or above `from` asked for,
+    /// per field: what a thread (a fork head especially) shows and resends (ADR 0006).
+    pub fn inherited_options(&self, from: NodeId) -> clerse_protocol::TurnOptions {
+        let mut out = clerse_protocol::TurnOptions::default();
+        let mut cur = Some(from);
+        while let Some(id) = cur {
+            let Some(n) = self.nodes.iter().find(|n| n.id == id) else {
+                break;
+            };
+            if n.role == Role::User {
+                let c = &n.content;
+                out.model = out.model.or_else(|| c.model.clone());
+                out.effort = out.effort.or(c.effort);
+                out.permission_mode = out.permission_mode.or(c.permission_mode);
+            }
+            cur = n.parent_id;
+        }
+        out
+    }
+
     /// The composer's Enter: send `text` to the selected thread (Continue), or start a root in an
     /// empty project. A refused prompt stays in `prompt` for the view to put back.
     pub fn submit(&mut self, text: &str) -> Vec<Call> {
@@ -1173,7 +1197,7 @@ impl Model {
         vec![Call::TurnSend {
             node_id: node,
             prompt: text.into(),
-            options: Default::default(),
+            options: self.turn_options.clone(),
         }]
     }
 
@@ -1345,7 +1369,7 @@ impl Model {
             Some(node_id) => vec![Call::TurnSend {
                 node_id,
                 prompt,
-                options: Default::default(),
+                options: self.turn_options.clone(),
             }],
             None => {
                 // Empty project: make a root first, send when it exists.
@@ -2921,5 +2945,45 @@ mod tests {
             Some(11),
             "the card's node, so y answers what is shown"
         );
+    }
+
+    #[test]
+    fn sends_carry_the_composers_choices_and_forks_inherit_per_field() {
+        use clerse_protocol::{Effort, PermissionMode, TurnOptions};
+        let mut m = model();
+        m.select(Some(2));
+        m.turn_options = TurnOptions {
+            model: Some("opus".into()),
+            effort: Some(Effort::High),
+            permission_mode: Some(PermissionMode::Plan),
+        };
+        let want = m.turn_options.clone();
+        match m.submit("hi").as_slice() {
+            [Call::TurnSend { options, .. }] => assert_eq!(options, &want),
+            other => panic!("{other:?}"),
+        }
+        match m.submit_to(2, "held").as_slice() {
+            [Call::TurnSend { options, .. }] => assert_eq!(options, &want),
+            other => panic!("{other:?}"),
+        }
+        // Nearest user node wins per field: root 1 asked for opus + high, its grandchild 4 for
+        // haiku + plan.
+        let mut m = model();
+        for n in &mut m.nodes {
+            if n.id == 1 {
+                n.content.model = Some("opus".into());
+                n.content.effort = Some(Effort::High);
+            }
+            if n.id == 4 {
+                n.content.model = Some("haiku".into());
+                n.content.permission_mode = Some(PermissionMode::Plan);
+            }
+        }
+        let got = m.inherited_options(4);
+        assert_eq!(got.model.as_deref(), Some("haiku"));
+        assert_eq!(got.effort, Some(Effort::High));
+        assert_eq!(got.permission_mode, Some(PermissionMode::Plan));
+        assert_eq!(m.inherited_options(3).model.as_deref(), Some("opus"));
+        assert_eq!(m.inherited_options(999), TurnOptions::default());
     }
 }

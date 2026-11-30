@@ -354,6 +354,8 @@ pub fn hit(h: ComposerHit) -> Option<Hit> {
         | ComposerHit::QueueClear => return None,
         ComposerHit::Attach => Hit::Attach,
         ComposerHit::Model => Hit::Model,
+        ComposerHit::Mode => Hit::Mode,
+        ComposerHit::Context => Hit::Context,
         ComposerHit::Pick(i) => Hit::Pick(i),
         ComposerHit::Dismiss => Hit::Dismiss,
     })
@@ -365,20 +367,30 @@ pub fn full_composer(
     slot: AnyElement,
     mut state: FullComposer,
     view: Option<&ComposerView>,
+    context_rows: &[(String, String)],
     on_hit: impl Fn(ComposerHit, &mut Window, &mut App) + 'static,
 ) -> ui::Composer {
     let Some(v) = view else {
         return ui::Composer::full(slot, state).on_hit(on_hit);
     };
     state.model = v.model.clone().into();
+    state.permission = v.permission.clone().into();
     let c = ui::Composer::full(slot, state).on_hit(on_hit);
     match &v.menu {
         Some((m, rows, cursor)) => c.menu(
             match m {
                 Menu::Model => ui::ComposerMenu::Model,
                 Menu::Attach => ui::ComposerMenu::Attach,
+                Menu::Context => ui::ComposerMenu::Context,
             },
-            rows.iter().map(popover_row).collect(),
+            match m {
+                // Display-only rows from the scene: the header, then the categories.
+                Menu::Context => context_rows
+                    .iter()
+                    .map(|(k, v)| ui::popover_row(k.clone()).right(v.clone()).disabled(true))
+                    .collect(),
+                _ => rows.iter().map(popover_row).collect(),
+            },
             *cursor,
         ),
         None => c,
@@ -1088,6 +1100,7 @@ impl ThreadWindow {
                 mode,
                 context_tokens,
                 context_fill,
+                context_rows,
                 model,
             } => {
                 let slot: AnyElement = match &self.input {
@@ -1103,19 +1116,23 @@ impl ThreadWindow {
                     context_filled: (context_fill.clamp(0., 1.) * 10.).round() as usize,
                     context_label: context_tokens.clone().into(),
                     model: model.clone().into(),
+                    permission: "ask".into(),
                     status: self.status.clone().map(|(s, e)| (s.into(), e)),
                 };
                 let on = self.on_event.clone();
-                let composer =
-                    full_composer(slot, state, self.composer_ui.as_ref(), move |h, w, cx| {
-                        on(WinEvent::Composer(h), w, cx)
-                    })
-                    .queue(
-                        self.queue
-                            .iter()
-                            .map(|l| SharedString::from(l.clone()))
-                            .collect(),
-                    );
+                let composer = full_composer(
+                    slot,
+                    state,
+                    self.composer_ui.as_ref(),
+                    context_rows,
+                    move |h, w, cx| on(WinEvent::Composer(h), w, cx),
+                )
+                .queue(
+                    self.queue
+                        .iter()
+                        .map(|l| SharedString::from(l.clone()))
+                        .collect(),
+                );
                 // A thread with nothing in it yet asks what we are working on (owner's preview,
                 // after Claude's first-prompt screen); the composer stays where it will be.
                 let content = if items.is_empty() && !lod {
