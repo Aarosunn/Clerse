@@ -19,7 +19,31 @@ pub type AsideId = i64;
 
 // ---------- records ----------
 
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+/// Who wrote a title or description. The owner's text is never replaced by the agent's.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Author {
+    Owner,
+    Agent,
+}
+
+/// Where a workspace or chat lives in the lists. Trash is soft: nothing is ever deleted.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ItemState {
+    #[default]
+    Active,
+    Archived,
+    Trashed,
+}
+
+impl ItemState {
+    pub fn is_active(&self) -> bool {
+        *self == ItemState::Active
+    }
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
 pub struct Project {
     pub id: ProjectId,
     /// Absolute path of the working directory `claude` runs in.
@@ -27,6 +51,17 @@ pub struct Project {
     pub name: String,
     /// Unix milliseconds, UTC.
     pub created_at: i64,
+    /// Starred by the owner. Old daemons omit the field (false).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub starred: bool,
+    /// A free-text collection name (see `project.update`); `None` = no collection.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub collection: Option<String>,
+    #[serde(default, skip_serializing_if = "ItemState::is_active")]
+    pub state: ItemState,
+    /// Unix ms when `state` became `trashed`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trashed_at: Option<i64>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
@@ -119,6 +154,25 @@ pub struct NodeContent {
     /// `attachment.get`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<AttachmentRef>,
+    // Chat metadata. Only the chat's ROOT node carries it (`chat.update`); a chat is the tree
+    // under its root. Absent on every other node.
+    /// The chat's title; `None` = the client derives one from the first message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title_by: Option<Author>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub described_by: Option<Author>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub starred: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub collection: Option<String>,
+    #[serde(default, skip_serializing_if = "ItemState::is_active")]
+    pub state: ItemState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trashed_at: Option<i64>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
@@ -425,9 +479,46 @@ pub struct Request {
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(tag = "method", content = "params")]
 pub enum Call {
-    /// → `Project[]`
+    /// → `Project[]`, trashed ones left out unless `include_trashed`.
     #[serde(rename = "project.list")]
-    ProjectList {},
+    ProjectList {
+        #[serde(default)]
+        include_trashed: bool,
+    },
+    /// → `Project`. Sets what is given: `starred`, `collection` (`""` clears it), `state`
+    /// (`trashed` is soft: it stamps `trashed_at`, nothing is deleted). Emits `project_updated`.
+    /// `not_found`; `bad_request` for a collection over 60 characters.
+    #[serde(rename = "project.update")]
+    ProjectUpdate {
+        project_id: ProjectId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        starred: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        collection: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        state: Option<ItemState>,
+    },
+    /// → the chat's root `Node`. Sets what is given on the ROOT node's content (`not_found`;
+    /// `bad_request` when `node_id` is not a root). `by` says who writes `title` / `description`:
+    /// an `agent` write never replaces an `owner` one (it succeeds and changes nothing); an
+    /// `owner` write replaces anything; `""` clears (a cleared title falls back to the client's
+    /// derived one). Only the owner may set `starred`, `collection` (`""` clears) or `state`.
+    /// Emits `node_updated` when something changed.
+    #[serde(rename = "chat.update")]
+    ChatUpdate {
+        node_id: NodeId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        description: Option<String>,
+        by: Author,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        starred: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        collection: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        state: Option<ItemState>,
+    },
     /// → `Project`. Adding an existing path returns the existing project.
     #[serde(rename = "project.add")]
     ProjectAdd { path: String },
@@ -617,6 +708,11 @@ pub enum Event {
     AsideUpdated {
         aside: Aside,
     },
+    /// A workspace changed (`project.update`). Sent to every connection, like permission events,
+    /// because every window lists all workspaces.
+    ProjectUpdated {
+        project: Project,
+    },
     /// `aside.delete` removed this aside; every connection drops it (not only the caller).
     AsideDeleted {
         aside_id: AsideId,
@@ -730,7 +826,12 @@ mod tests {
     fn requests_parse_from_hand_written_json() {
         // What a human types into socat must work, with or without empty params.
         let r = parse(json!({"id": 1, "method": "project.list", "params": {}}));
-        assert_eq!(r.call, Call::ProjectList {});
+        assert_eq!(
+            r.call,
+            Call::ProjectList {
+                include_trashed: false
+            }
+        );
         let r = parse(json!({"id": 2, "method": "branch.create", "params": {"project_id": 1}}));
         assert_eq!(
             r.call,
@@ -1186,5 +1287,65 @@ mod tests {
         let c: ContextCategory =
             serde_json::from_str(r#"{"name":"n","tokens":1,"kind":"someday"}"#).unwrap();
         assert_eq!((c.kind, c.id, c.items.len()), (ContextKind::Other, None, 0));
+    }
+
+    #[test]
+    fn chat_and_project_updates_round_trip_and_old_rows_read() {
+        let r = parse(json!({"id": 1, "method": "chat.update",
+            "params": {"node_id": 3, "title": "T", "by": "owner", "state": "trashed"}}));
+        assert_eq!(
+            r.call,
+            Call::ChatUpdate {
+                node_id: 3,
+                title: Some("T".into()),
+                description: None,
+                by: Author::Owner,
+                starred: None,
+                collection: None,
+                state: Some(ItemState::Trashed),
+            }
+        );
+        let r = parse(json!({"id": 2, "method": "project.update",
+            "params": {"project_id": 1, "starred": true, "collection": ""}}));
+        assert_eq!(
+            r.call,
+            Call::ProjectUpdate {
+                project_id: 1,
+                starred: Some(true),
+                collection: Some(String::new()),
+                state: None,
+            }
+        );
+        // `include_trashed` defaults to false.
+        let r = parse(json!({"id": 3, "method": "project.list", "params": {}}));
+        assert_eq!(
+            r.call,
+            Call::ProjectList {
+                include_trashed: false
+            }
+        );
+        // A project from an old daemon (four fields) reads as active, unstarred.
+        let p: Project =
+            serde_json::from_value(json!({"id": 1, "path": "/p", "name": "p", "created_at": 5}))
+                .unwrap();
+        assert_eq!(
+            (p.starred, p.state, p.collection.clone()),
+            (false, ItemState::Active, None)
+        );
+        // New fields are omitted while default, so old clients see the old shape.
+        assert_eq!(
+            serde_json::to_value(&p).unwrap(),
+            json!({"id": 1, "path": "/p", "name": "p", "created_at": 5})
+        );
+        let ev = Event::ProjectUpdated {
+            project: Project {
+                starred: true,
+                state: ItemState::Archived,
+                ..p
+            },
+        };
+        let v: Value = serde_json::from_str(&encode(&ev)).unwrap();
+        assert_eq!(v["event"], "project_updated");
+        assert_eq!(serde_json::from_value::<Event>(v).unwrap(), ev);
     }
 }

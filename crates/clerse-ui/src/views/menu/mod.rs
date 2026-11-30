@@ -666,9 +666,15 @@ mod tests {
                 path: format!("/{name}"),
                 name: name.into(),
                 created_at: id,
+                ..Default::default()
             })
             .collect();
-        m.on_response(&Call::ProjectList {}, Ok(json!(ps)));
+        m.on_response(
+            &Call::ProjectList {
+                include_trashed: true,
+            },
+            Ok(json!(ps)),
+        );
         let (wb, cx) = cx.add_window_view(|w, cx| Workbench::with_model(m, w, cx));
         cx.run_until_parked();
         cx.simulate_keystrokes("tab");

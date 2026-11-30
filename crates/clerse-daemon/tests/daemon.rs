@@ -2170,6 +2170,252 @@ async fn two_live_turns_each_park_their_own_permission_request() {
     c.finished(r2.node_id).await;
 }
 
+// ---------- chat and workspace metadata (run5-ports items 2 and 4) ----------
+
+fn chat(node_id: i64, extra: Value) -> Value {
+    let mut p = json!({"node_id": node_id, "by": "owner"});
+    p.as_object_mut()
+        .unwrap()
+        .extend(extra.as_object().unwrap().clone());
+    p
+}
+
+#[tokio::test]
+async fn owner_text_beats_the_agent_and_the_agent_never_fails() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    // Agent writes first; the owner replaces it; a later agent write changes nothing.
+    let n = c
+        .call(
+            "chat.update",
+            chat(
+                root,
+                json!({"by": "agent", "title": "Agent title", "description": "Agent text"}),
+            ),
+        )
+        .await;
+    assert_eq!(n["content"]["title"], "Agent title");
+    assert_eq!(n["content"]["title_by"], "agent");
+    c.call(
+        "chat.update",
+        chat(root, json!({"title": " Mine ", "description": "My text"})),
+    )
+    .await;
+    let n = c
+        .call(
+            "chat.update",
+            chat(
+                root,
+                json!({"by": "agent", "title": "Again", "description": "Again"}),
+            ),
+        )
+        .await;
+    assert_eq!(n["content"]["title"], "Mine");
+    assert_eq!(n["content"]["description"], "My text");
+    assert_eq!(n["content"]["described_by"], "owner");
+    // The owner clearing the title hands it back: the agent may write again.
+    c.call("chat.update", chat(root, json!({"title": ""})))
+        .await;
+    let n = c
+        .call(
+            "chat.update",
+            chat(root, json!({"by": "agent", "title": "Later"})),
+        )
+        .await;
+    assert_eq!(
+        (
+            n["content"]["title"].as_str(),
+            n["content"]["title_by"].as_str()
+        ),
+        (Some("Later"), Some("agent"))
+    );
+    // It is stored on the root node: node.list shows it.
+    let nodes = c.nodes(pid).await;
+    assert_eq!(nodes[0].content.description.as_deref(), Some("My text"));
+}
+
+#[tokio::test]
+async fn chat_update_checks_its_input_and_announces_changes() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "hi").await;
+    let unknown = c
+        .try_call("chat.update", chat(999, json!({"title": "x"})))
+        .await;
+    assert_eq!(unknown.unwrap_err().0, "not_found");
+    let not_root = c
+        .try_call("chat.update", chat(a1, json!({"title": "x"})))
+        .await;
+    assert_eq!(not_root.unwrap_err().0, "bad_request");
+    let long = "x".repeat(121);
+    let too_long = c
+        .try_call("chat.update", chat(root, json!({"title": long})))
+        .await;
+    assert_eq!(too_long.unwrap_err().0, "bad_request");
+    let agent_star = c
+        .try_call(
+            "chat.update",
+            chat(root, json!({"by": "agent", "starred": true})),
+        )
+        .await;
+    assert_eq!(agent_star.unwrap_err().0, "bad_request");
+    // A change emits node_updated; the same change again emits nothing.
+    c.call(
+        "chat.update",
+        chat(root, json!({"starred": true, "collection": " Work "})),
+    )
+    .await;
+    let e = c
+        .wait_event(
+            |e| matches!(e, Event::NodeUpdated { node } if node.id == root && node.content.starred),
+        )
+        .await;
+    let Event::NodeUpdated { node } = e else {
+        unreachable!()
+    };
+    assert_eq!(node.content.collection.as_deref(), Some("Work"));
+    c.events.clear();
+    c.call("chat.update", chat(root, json!({"starred": true})))
+        .await;
+    c.call("settings.get", json!({"scope": "global", "key": "x"}))
+        .await;
+    assert!(
+        !c.events
+            .iter()
+            .any(|e| matches!(e, Event::NodeUpdated { node } if node.id == root)),
+        "no change, no event"
+    );
+}
+
+#[tokio::test]
+async fn trashing_a_chat_is_soft_and_stamps_the_time() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    c.turn(root, "hi").await;
+    let n = c
+        .call("chat.update", chat(root, json!({"state": "trashed"})))
+        .await;
+    assert_eq!(n["content"]["state"], "trashed");
+    assert!(n["content"]["trashed_at"].as_i64().unwrap() > 0);
+    // Nothing is removed from the DAG; restoring clears the stamp.
+    assert_eq!(c.nodes(pid).await.len(), 2);
+    let n = c
+        .call("chat.update", chat(root, json!({"state": "active"})))
+        .await;
+    assert!(n["content"].get("trashed_at").is_none() && n["content"].get("state").is_none());
+}
+
+#[tokio::test]
+async fn the_agent_describes_a_chat_after_its_first_reply_and_never_over_the_owner() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "hi").await;
+    let nodes = c.nodes(pid).await;
+    let reply = nodes.iter().find(|n| n.id == a1).unwrap();
+    let want = reply
+        .content
+        .text
+        .split(['.', '!', '?', '\n'])
+        .next()
+        .unwrap()
+        .trim();
+    let r = &nodes[0].content;
+    assert_eq!(
+        r.described_by,
+        Some(clerse_protocol::Author::Agent),
+        "{r:?}"
+    );
+    assert!(
+        r.description
+            .as_deref()
+            .unwrap()
+            .starts_with(want.chars().take(20).collect::<String>().as_str())
+    );
+    assert!(r.title.is_some());
+    // A second reply does not rewrite it.
+    let before = r.clone();
+    c.turn(a1, "more").await;
+    assert_eq!(c.nodes(pid).await[0].content, before);
+    // An owner title set before the first reply stays.
+    let b = c.call("branch.create", json!({"project_id": pid})).await["id"]
+        .as_i64()
+        .unwrap();
+    c.call("chat.update", chat(b, json!({"title": "Mine"})))
+        .await;
+    c.turn(b, "hi").await;
+    let nodes = c.nodes(pid).await;
+    let root_b = nodes.iter().find(|n| n.id == b).unwrap();
+    assert_eq!(root_b.content.title.as_deref(), Some("Mine"));
+}
+
+#[tokio::test]
+async fn project_update_stars_collects_and_trashes_softly() {
+    let mut env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, _) = c.setup(&env.proj()).await;
+    let p = c
+        .call(
+            "project.update",
+            json!({"project_id": pid, "starred": true, "collection": " Side "}),
+        )
+        .await;
+    assert_eq!(
+        (p["starred"].as_bool(), p["collection"].as_str()),
+        (Some(true), Some("Side"))
+    );
+    c.wait_event(
+        |e| matches!(e, Event::ProjectUpdated { project } if project.id == pid && project.starred),
+    )
+    .await;
+    let p = c
+        .call(
+            "project.update",
+            json!({"project_id": pid, "state": "trashed"}),
+        )
+        .await;
+    assert!(p["trashed_at"].as_i64().unwrap() > 0);
+    // Hidden from the list unless asked; the row (and its chats) is still there.
+    let hidden = c.call("project.list", json!({})).await;
+    assert!(hidden.as_array().unwrap().is_empty());
+    let shown = c
+        .call("project.list", json!({"include_trashed": true}))
+        .await;
+    assert_eq!(shown.as_array().unwrap().len(), 1);
+    assert_eq!(c.nodes(pid).await.len(), 1);
+    // Survives a restart (migration 0006 columns); restoring clears the stamp.
+    drop(c);
+    env.restart().await;
+    let mut c = env.client().await;
+    let shown = c
+        .call("project.list", json!({"include_trashed": true}))
+        .await;
+    assert_eq!(shown[0]["state"], "trashed");
+    assert_eq!(shown[0]["starred"], true);
+    let p = c
+        .call(
+            "project.update",
+            json!({"project_id": pid, "state": "active", "collection": ""}),
+        )
+        .await;
+    assert!(p.get("trashed_at").is_none() && p.get("collection").is_none());
+    assert_eq!(
+        c.call("project.list", json!({}))
+            .await
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let unknown = c
+        .try_call("project.update", json!({"project_id": 99, "starred": true}))
+        .await;
+    assert_eq!(unknown.unwrap_err().0, "not_found");
+}
+
 // ---------- attachments ----------
 
 #[tokio::test]

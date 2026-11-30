@@ -1024,8 +1024,14 @@ mod tests {
             path: "/w".into(),
             name: "w".into(),
             created_at: 0,
+            ..Default::default()
         };
-        m.on_response(&Call::ProjectList {}, Ok(json!([p])));
+        m.on_response(
+            &Call::ProjectList {
+                include_trashed: true,
+            },
+            Ok(json!([p])),
+        );
         let tools = vec![
             tool(
                 "Edit",

@@ -3628,8 +3628,14 @@ mod tests {
             path: "/w".into(),
             name: "w".into(),
             created_at: 0,
+            ..Default::default()
         };
-        m.on_response(&Call::ProjectList {}, Ok(json!([p])));
+        m.on_response(
+            &Call::ProjectList {
+                include_trashed: true,
+            },
+            Ok(json!([p])),
+        );
         let nodes = vec![node(1, None, Role::User), node(2, Some(1), Role::Assistant)];
         m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
         m
@@ -4911,7 +4917,12 @@ mod tests {
         // A connected model with no project yet: no window, no composer.
         let mut m = Model::new("/w");
         m.on_connected();
-        m.on_response(&Call::ProjectList {}, Ok(json!([])));
+        m.on_response(
+            &Call::ProjectList {
+                include_trashed: true,
+            },
+            Ok(json!([])),
+        );
         cx.update(crate::views::bind_keys);
         let (wb, cx) = cx.add_window_view(|w, cx| Workbench::with_model(m, w, cx));
         cx.run_until_parked();
@@ -4924,6 +4935,7 @@ mod tests {
                     path: "/w".into(),
                     name: "w".into(),
                     created_at: 0,
+                    ..Default::default()
                 };
                 l.model
                     .on_response(&Call::ProjectAdd { path: "/w".into() }, Ok(json!(p)));

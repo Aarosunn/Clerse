@@ -11,6 +11,7 @@ fn project(id: ProjectId, name: &str, created_at: i64) -> Project {
         path: format!("/home/me/code/{name}"),
         name: name.into(),
         created_at,
+        ..Default::default()
     }
 }
 

@@ -269,6 +269,7 @@ pub fn synth(n_deltas: usize, threads: usize, gap_ms: u64) -> Tape {
         path: PATH.into(),
         name: "demo".into(),
         created_at: T0_MS,
+        ..Default::default()
     };
     b.call(
         Call::ProjectAdd { path: PATH.into() },

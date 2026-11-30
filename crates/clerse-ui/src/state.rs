@@ -275,7 +275,10 @@ pub fn follow(camera: (f32, f32), card: Rect, vw: f32, vh: f32, margin: f32) -> 
 }
 
 pub struct Model {
+    /// Workspaces not in the trash (archived ones included: the lists filter them).
     pub projects: Vec<Project>,
+    /// Trashed workspaces (the Trash view); `project.list { include_trashed }` brings them.
+    pub trashed_projects: Vec<Project>,
     pub project: Option<ProjectId>,
     /// Current project's nodes in tree preorder; `depth[i]` belongs to `nodes[i]`.
     pub nodes: Vec<Node>,
@@ -364,6 +367,7 @@ impl Model {
     pub fn new(cwd: &str) -> Self {
         Model {
             projects: vec![],
+            trashed_projects: vec![],
             project: None,
             nodes: vec![],
             depth: vec![],
@@ -487,7 +491,9 @@ impl Model {
         self.connected = true;
         self.status = "connected".into();
         let mut calls = vec![
-            Call::ProjectList {},
+            Call::ProjectList {
+                include_trashed: true,
+            },
             Call::SettingsGet {
                 scope: "global".into(),
                 key: "model".into(),
@@ -638,8 +644,11 @@ impl Model {
             }
         };
         match call {
-            Call::ProjectList {} => {
-                self.projects = parse(value).unwrap_or_default();
+            Call::ProjectList { .. } => {
+                let all: Vec<Project> = parse(value).unwrap_or_default();
+                (self.trashed_projects, self.projects) = all
+                    .into_iter()
+                    .partition(|p| p.state == clerse_protocol::ItemState::Trashed);
                 let keep = self
                     .project
                     .filter(|id| self.projects.iter().any(|p| p.id == *id));
@@ -965,6 +974,18 @@ impl Model {
                     self.upsert_aside(aside);
                 }
             }
+            Event::ProjectUpdated { project } => {
+                // A workspace moves between the lists (trash) or changes in place (star, ...).
+                self.projects.retain(|p| p.id != project.id);
+                self.trashed_projects.retain(|p| p.id != project.id);
+                let list = if project.state == clerse_protocol::ItemState::Trashed {
+                    &mut self.trashed_projects
+                } else {
+                    &mut self.projects
+                };
+                list.push(project);
+                list.sort_by_key(|p| p.id);
+            }
             Event::AsideDeleted { aside_id } => self.asides.retain(|a| a.id != aside_id),
             Event::AsideDelta { aside_id, text } => {
                 if let Some(a) = self.asides.iter_mut().find(|a| a.id == aside_id) {
@@ -1046,7 +1067,9 @@ impl Model {
     pub fn menu_refresh(&mut self) -> Vec<Call> {
         self.menu_list_pending = true;
         vec![
-            Call::ProjectList {},
+            Call::ProjectList {
+                include_trashed: true,
+            },
             Call::SettingsGet {
                 scope: "global".into(),
                 key: MENU_SETTINGS[0].into(),
@@ -1886,6 +1909,7 @@ mod tests {
             path: format!("/tmp/{name}"),
             name: name.into(),
             created_at: 0,
+            ..Default::default()
         }
     }
 
@@ -1894,7 +1918,12 @@ mod tests {
     fn model() -> Model {
         let mut m = Model::new("/home/me");
         m.on_connected();
-        let calls = m.on_response(&Call::ProjectList {}, Ok(json!([project(1, "a")])));
+        let calls = m.on_response(
+            &Call::ProjectList {
+                include_trashed: true,
+            },
+            Ok(json!([project(1, "a")])),
+        );
         assert_eq!(
             calls,
             vec![
@@ -2209,7 +2238,12 @@ mod tests {
     fn prompt_in_empty_project_creates_a_root_then_sends() {
         let mut m = Model::new("/");
         m.on_connected();
-        m.on_response(&Call::ProjectList {}, Ok(json!([project(1, "a")])));
+        m.on_response(
+            &Call::ProjectList {
+                include_trashed: true,
+            },
+            Ok(json!([project(1, "a")])),
+        );
         m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!([])));
         press(&mut m, &["enter"]);
         let calls = m.submit("hi");
@@ -2504,7 +2538,12 @@ mod tests {
     #[test]
     fn add_project_flow_prefills_cwd_and_opens_it() {
         let mut m = Model::new("/home/me/code");
-        m.on_response(&Call::ProjectList {}, Ok(json!([])));
+        m.on_response(
+            &Call::ProjectList {
+                include_trashed: true,
+            },
+            Ok(json!([])),
+        );
         press(&mut m, &["ctrl-n"]);
         assert_eq!(m.mode, Mode::AddProject);
         assert_eq!(m.path_input.text, "/home/me/code");
@@ -2524,7 +2563,9 @@ mod tests {
     fn brackets_cycle_projects() {
         let mut m = Model::new("/");
         m.on_response(
-            &Call::ProjectList {},
+            &Call::ProjectList {
+                include_trashed: true,
+            },
             Ok(json!([project(1, "a"), project(2, "b")])),
         );
         assert_eq!(m.project, Some(1));
@@ -2671,7 +2712,12 @@ mod tests {
     fn disconnect_returns_queued_prompt_and_it_never_auto_sends() {
         let mut m = Model::new("/");
         m.on_connected();
-        m.on_response(&Call::ProjectList {}, Ok(json!([project(1, "a")])));
+        m.on_response(
+            &Call::ProjectList {
+                include_trashed: true,
+            },
+            Ok(json!([project(1, "a")])),
+        );
         m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!([])));
         press(&mut m, &["enter"]);
         m.submit("hi");
@@ -2901,7 +2947,12 @@ mod tests {
     #[test]
     fn status_error_flag_and_turn_outcomes() {
         let mut m = model();
-        m.on_response(&Call::ProjectList {}, Err(rpc("internal")));
+        m.on_response(
+            &Call::ProjectList {
+                include_trashed: true,
+            },
+            Err(rpc("internal")),
+        );
         assert!(m.status_is_error());
         m.status = "ok".into();
         assert!(!m.status_is_error());
@@ -3027,7 +3078,9 @@ mod tests {
         assert_eq!(
             m.menu_refresh(),
             vec![
-                Call::ProjectList {},
+                Call::ProjectList {
+                    include_trashed: true
+                },
                 Call::SettingsGet {
                     scope: "global".into(),
                     key: "permission_timeout_secs".into()
@@ -3036,7 +3089,9 @@ mod tests {
         );
         // The list answer asks only for the other project; no re-subscribe.
         let calls = m.on_response(
-            &Call::ProjectList {},
+            &Call::ProjectList {
+                include_trashed: true,
+            },
             Ok(json!([project(1, "a"), project(2, "b")])),
         );
         assert_eq!(
@@ -3094,7 +3149,9 @@ mod tests {
             key: "permission_timeout_secs".into(),
         }));
         let calls = m.on_response(
-            &Call::ProjectList {},
+            &Call::ProjectList {
+                include_trashed: true,
+            },
             Ok(json!([project(1, "a"), project(2, "b")])),
         );
         // The first project is live underneath; the other is loaded for the menu.
@@ -3114,7 +3171,9 @@ mod tests {
         m.on_disconnected("test");
         m.on_connected();
         let calls = m.on_response(
-            &Call::ProjectList {},
+            &Call::ProjectList {
+                include_trashed: true,
+            },
             Ok(json!([project(1, "a"), project(2, "b")])),
         );
         assert!(!calls.contains(&Call::NodeList { project_id: 1 }));
@@ -3125,7 +3184,12 @@ mod tests {
         let mut m = Model::new("/w");
         m.start_in_menu();
         m.on_connected();
-        m.on_response(&Call::ProjectList {}, Ok(json!([])));
+        m.on_response(
+            &Call::ProjectList {
+                include_trashed: true,
+            },
+            Ok(json!([])),
+        );
         assert_eq!(m.view, View::Canvas);
     }
 
@@ -3262,7 +3326,9 @@ mod tests {
         m.on_disconnected("gone");
         let mut calls = m.on_connected();
         calls.extend(m.on_response(
-            &Call::ProjectList {},
+            &Call::ProjectList {
+                include_trashed: true,
+            },
             Ok(json!([project(1, "a"), project(2, "b")])),
         ));
         assert!(

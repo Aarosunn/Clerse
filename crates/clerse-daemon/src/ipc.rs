@@ -1,7 +1,7 @@
 //! Unix-socket server: NDJSON requests in, responses + subscribed events out.
 
 use crate::claude::{self, internal};
-use crate::{App, context, permissions};
+use crate::{App, chat, context, permissions};
 use clerse_protocol::{
     Call, Event, NodeContent, NodeStatus, Outcome, ProjectId, Request, Response, Role, RpcError,
     encode, preorder,
@@ -176,7 +176,9 @@ async fn next_event(
                 if pid == *want
                     || matches!(
                         ev,
-                        Event::ControlRequest(_) | Event::PermissionResolved { .. }
+                        Event::ControlRequest(_)
+                            | Event::PermissionResolved { .. }
+                            | Event::ProjectUpdated { .. }
                     ) =>
             {
                 return Some(ev);
@@ -245,7 +247,37 @@ fn dispatch(
         }
     };
     match call {
-        Call::ProjectList {} => to_value(store.list_projects().map_err(internal)?),
+        Call::ProjectList { include_trashed } => {
+            to_value(store.list_projects(include_trashed).map_err(internal)?)
+        }
+        Call::ProjectUpdate {
+            project_id,
+            starred,
+            collection,
+            state,
+        } => to_value(chat::update_project(
+            app, project_id, starred, collection, state,
+        )?),
+        Call::ChatUpdate {
+            node_id,
+            title,
+            description,
+            by,
+            starred,
+            collection,
+            state,
+        } => to_value(chat::update_chat(
+            app,
+            node_id,
+            chat::ChatPatch {
+                title,
+                description,
+                by,
+                starred,
+                collection,
+                state,
+            },
+        )?),
         Call::ProjectAdd { path } => {
             let canon = std::fs::canonicalize(&path)
                 .map_err(|e| err("bad_request", format!("{path}: {e}")))?;

@@ -48,9 +48,12 @@ fn model(nodes: Vec<Node>) -> Model {
         path: format!("/tmp/{name}"),
         name: name.into(),
         created_at: 0,
+        ..Default::default()
     };
     m.on_response(
-        &Call::ProjectList {},
+        &Call::ProjectList {
+            include_trashed: true,
+        },
         Ok(json!([p(1, "clerse"), p(2, "other")])),
     );
     m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));

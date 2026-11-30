@@ -16,6 +16,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0003_end_reason.sql"),
     include_str!("../migrations/0004_attachments.sql"),
     include_str!("../migrations/0005_asides.sql"),
+    include_str!("../migrations/0006_project_flags.sql"),
 ];
 
 pub type DbResult<T> = rusqlite::Result<T>;
@@ -61,16 +62,28 @@ impl Store {
 
     // ---------- projects ----------
 
-    pub fn list_projects(&self) -> DbResult<Vec<Project>> {
+    pub fn list_projects(&self, include_trashed: bool) -> DbResult<Vec<Project>> {
         let db = self.db();
-        let mut stmt = db.prepare("SELECT id, path, name, created_at FROM projects ORDER BY id")?;
-        stmt.query_map([], project_from_row)?.collect()
+        let mut stmt = db.prepare(&format!(
+            "SELECT {PROJECT_COLS} FROM projects WHERE ?1 OR state != 'trashed' ORDER BY id"
+        ))?;
+        stmt.query_map([include_trashed], project_from_row)?
+            .collect()
+    }
+
+    /// Writes the owner-set fields (star, collection, state) of `p`.
+    pub fn save_project(&self, p: &Project) -> DbResult<()> {
+        self.db().execute(
+            "UPDATE projects SET starred = ?2, collection = ?3, state = ?4, trashed_at = ?5 WHERE id = ?1",
+            params![p.id, p.starred, p.collection, enum_str(&p.state), p.trashed_at],
+        )?;
+        Ok(())
     }
 
     pub fn get_project(&self, id: ProjectId) -> DbResult<Option<Project>> {
         self.db()
             .query_row(
-                "SELECT id, path, name, created_at FROM projects WHERE id = ?1",
+                &format!("SELECT {PROJECT_COLS} FROM projects WHERE id = ?1"),
                 [id],
                 project_from_row,
             )
@@ -85,7 +98,7 @@ impl Store {
             params![path, name, now_ms()],
         )?;
         db.query_row(
-            "SELECT id, path, name, created_at FROM projects WHERE path = ?1",
+            &format!("SELECT {PROJECT_COLS} FROM projects WHERE path = ?1"),
             [path],
             project_from_row,
         )
@@ -393,12 +406,21 @@ pub fn cancel_pending(c: &mut NodeContent) {
     }
 }
 
+const PROJECT_COLS: &str = "id, path, name, created_at, starred, collection, state, trashed_at";
+
 fn project_from_row(r: &Row) -> DbResult<Project> {
+    let state: String = r.get(6)?;
     Ok(Project {
         id: r.get(0)?,
         path: r.get(1)?,
         name: r.get(2)?,
         created_at: r.get(3)?,
+        starred: r.get(4)?,
+        collection: r.get(5)?,
+        state: serde_json::from_value(Value::String(state)).map_err(|e| {
+            rusqlite::Error::FromSqlConversionFailure(6, rusqlite::types::Type::Text, Box::new(e))
+        })?,
+        trashed_at: r.get(7)?,
     })
 }
 

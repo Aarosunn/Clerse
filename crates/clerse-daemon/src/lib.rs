@@ -5,6 +5,7 @@
 //! `permissions` (pending approvals) · `ipc` (socket server, request dispatch).
 
 mod aside;
+mod chat;
 mod claude;
 mod context;
 mod ipc;
