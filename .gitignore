@@ -4,3 +4,4 @@ target-*
 .DS_Store
 .idea
 .claude/scheduled_tasks.lock
+.claude/settings.local.json
