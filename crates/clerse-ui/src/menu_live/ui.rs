@@ -387,15 +387,31 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
     }
 }
 
-/// Sidebar row `i`: Home, the inbox, or a workspace's threads.
+/// The sidebar's nav rows before the workspaces: Home, Starred, Archive, Trash.
+const NAV_ROWS: usize = 4;
+
+/// Sidebar row `i`: a Home view, or an active workspace's threads (the rows `shell` draws).
 fn nav(st: &mut MenuState, live: &Live, i: usize) -> Option<Action> {
     if st.layer != Layer::None {
         return None;
     }
     match i {
-        0 => go(st, MenuScreen::Home),
+        0..NAV_ROWS => {
+            st.home_view = [
+                HomeView::All,
+                HomeView::Starred,
+                HomeView::Archive,
+                HomeView::Trash,
+            ][i];
+            st.ws = None;
+            go(st, MenuScreen::Home);
+        }
         n => {
-            let id = workspaces(live).get(n - 1).map(|w| w.p.id)?;
+            let id = workspaces(live)
+                .iter()
+                .filter(|w| w.p.state == ItemState::Active)
+                .nth(n - NAV_ROWS)
+                .map(|w| w.p.id)?;
             go(st, MenuScreen::Columns);
             st.ws = Some(id);
             st.thread = None;

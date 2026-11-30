@@ -915,6 +915,8 @@ mod tests {
         cx.update(|w, _| w.refresh());
         cx.run_until_parked();
         let mut seen = vec![];
+        // Rewritten: the sidebar has four nav rows (Home, Starred, Archive, Trash), so the
+        // first two workspaces are rows 4 and 5.
         for row in [1, 2] {
             // Back to Home (the table), then hover sidebar row `row` and click its bulge.
             wb.update(cx, |t, _| {
@@ -923,7 +925,7 @@ mod tests {
             });
             cx.run_until_parked();
             let at = cx
-                .debug_bounds(["menu-icon-row-1", "menu-icon-row-2"][row - 1])
+                .debug_bounds(["menu-icon-row-4", "menu-icon-row-5"][row - 1])
                 .expect("row")
                 .center();
             cx.simulate_mouse_move(at, None, Modifiers::default());

@@ -1087,16 +1087,24 @@ fn sidebar_rows_route_home_workspaces_waiting_and_canvas() {
     let mut st = MenuState::default();
     // Waiting on you is pinned under the list, with its count as the badge.
     let sb = scene(&l, &st).screen.unwrap().shell.sidebar;
-    assert_eq!(sb.nav.len(), 1);
+    assert_eq!(sb.nav.len(), 4, "Home, Starred, Archive, Trash");
     assert_eq!((sb.waiting.count, sb.waiting.alert), (Some(1), true));
     assert_eq!(sb.canvas_label, "Canvas");
     assert_eq!(click(&mut st, &l, Click::Waiting), None);
     assert_eq!(st.screen, MenuScreen::Inbox);
-    // Nav(1) is the first workspace, no longer "Waiting".
-    assert_eq!(click(&mut st, &l, Click::Nav(1)), None);
+    // Nav(4) is the first workspace, after the four nav rows.
+    assert_eq!(click(&mut st, &l, Click::Nav(4)), None);
     assert_eq!(st.screen, MenuScreen::Columns);
     assert_eq!(click(&mut st, &l, Click::Nav(0)), None);
     assert_eq!(st.screen, MenuScreen::Home);
+    // Starred is a Home view.
+    assert_eq!(click(&mut st, &l, Click::Nav(1)), None);
+    assert_eq!(
+        (st.screen, st.home_view),
+        (MenuScreen::Home, HomeView::Starred)
+    );
+    click(&mut st, &l, Click::Nav(0));
+    assert_eq!(st.home_view, HomeView::All);
     assert_eq!(click(&mut st, &l, Click::Canvas), Some(Action::Close));
 }
 
@@ -1134,4 +1142,152 @@ fn b_and_the_chevron_collapse_the_sidebar() {
     // Typing `b` into the filter is text, not the toggle.
     keys(&mut st, &l, &["/", "b"]);
     assert!(!collapsed(&st) && st.filter == "b");
+}
+
+// ---- star, collection, archive, trash (run5-ports item 4) --------------------------------------
+
+fn update(
+    a: &Action,
+) -> (
+    &ProjectId,
+    &Option<bool>,
+    &Option<String>,
+    &Option<ItemState>,
+) {
+    match a {
+        Action::Send(Call::ProjectUpdate {
+            project_id,
+            starred,
+            collection,
+            state,
+        }) => (project_id, starred, collection, state),
+        a => panic!("{a:?}"),
+    }
+}
+
+#[test]
+fn star_archive_and_trash_ask_the_daemon_and_pressing_again_restores() {
+    let mut l = live(vec![
+        (project(1, "alpha", 0), turn(1, None, "a", NOW - MIN)),
+        (project(2, "beta", 0), turn(3, None, "b", NOW - 2 * MIN)),
+    ]);
+    let mut st = MenuState::default();
+    let a = keys(&mut st, &l, &["*"]);
+    assert_eq!(update(&a[0]), (&1, &Some(true), &None, &None));
+    let a = keys(&mut st, &l, &["z"]);
+    assert_eq!(
+        update(&a[0]),
+        (&1, &None, &None, &Some(ItemState::Archived))
+    );
+    let a = keys(&mut st, &l, &["D"]);
+    assert_eq!(update(&a[0]), (&1, &None, &None, &Some(ItemState::Trashed)));
+    // The daemon's answer: alpha is starred and trashed. Home hides it; Trash lists it and `D`
+    // there restores it.
+    l.projects[0].starred = true;
+    l.projects[0].state = ItemState::Trashed;
+    assert_eq!(names(&home_of(&l, &st)), ["beta"]);
+    keys(&mut st, &l, &["v", "v", "v"]);
+    assert_eq!(st.home_view, HomeView::Trash);
+    assert_eq!(names(&home_of(&l, &st)), ["★ alpha"]);
+    let a = keys(&mut st, &l, &["D"]);
+    assert_eq!(update(&a[0]), (&1, &None, &None, &Some(ItemState::Active)));
+    // Back to Home, then Starred lists the starred workspace once it is restored.
+    keys(&mut st, &l, &["v"]);
+    assert_eq!(st.home_view, HomeView::All);
+    l.projects[0].state = ItemState::Active;
+    keys(&mut st, &l, &["v"]);
+    assert_eq!(st.home_view, HomeView::Starred);
+    assert_eq!(names(&home_of(&l, &st)), ["★ alpha"]);
+}
+
+#[test]
+fn the_sidebar_counts_starred_archived_and_trashed_workspaces() {
+    let mut l = live(vec![
+        (project(1, "a", 0), turn(1, None, "a", NOW)),
+        (project(2, "b", 0), turn(3, None, "b", NOW)),
+        (project(3, "c", 0), turn(5, None, "c", NOW)),
+    ]);
+    l.projects[0].starred = true;
+    l.projects[1].state = ItemState::Archived;
+    l.projects[2].state = ItemState::Trashed;
+    let sc = screen_of(&l, &MenuState::default());
+    let nav: Vec<_> = sc
+        .shell
+        .sidebar
+        .nav
+        .iter()
+        .map(|r| (r.label.as_str(), r.count, r.current))
+        .collect();
+    assert_eq!(
+        nav,
+        [
+            ("Home", None, true),
+            ("Starred", Some(1), false),
+            ("Archive", Some(1), false),
+            ("Trash", Some(1), false)
+        ]
+    );
+    // Only active workspaces are listed in the sidebar's workspace rows.
+    assert_eq!(sc.shell.sidebar.collections.len(), 1);
+}
+
+#[test]
+fn m_types_a_collection_and_the_table_shows_it() {
+    let mut l = live(vec![(project(1, "alpha", 0), turn(1, None, "a", NOW))]);
+    let mut st = MenuState::default();
+    keys(&mut st, &l, &["m"]);
+    assert_eq!(st.editing, Editing::Collection);
+    let a = keys(&mut st, &l, &["W", "o", "r", "k", "enter"]);
+    assert_eq!(update(&a[0]), (&1, &None, &Some("Work".into()), &None));
+    // Esc cancels.
+    keys(&mut st, &l, &["m", "x", "escape"]);
+    assert_eq!(st.editing, Editing::None);
+    l.projects[0].collection = Some("Work".into());
+    let row = home_of(&l, &st)
+        .table
+        .rows()
+        .next()
+        .unwrap()
+        .collection
+        .clone();
+    assert_eq!(row, "Work");
+}
+
+#[test]
+fn in_the_chats_column_the_keys_act_on_the_chat_and_a_branch_has_none() {
+    // Chat 1 -> 2 -> 3 -> 4, and a branch 5 -> 6 off reply 2.
+    let mut ns = turn(1, None, "root chat", NOW - 5 * MIN);
+    ns.extend(turn(3, Some(2), "next", NOW - 4 * MIN));
+    ns.extend([
+        user(5, Some(2), "side", NOW - MIN),
+        reply(6, 5, "ok", NOW - MIN),
+    ]);
+    let mut l = live(vec![(project(1, "p", 0), ns)]);
+    let mut st = MenuState::new(MenuScreen::Columns);
+    st.col = 2;
+    // The cursor starts on the chat (first thread).
+    let a = keys(&mut st, &l, &["D"]);
+    match &a[..] {
+        [
+            Action::Send(Call::ChatUpdate {
+                node_id: 1,
+                by: Author::Owner,
+                state: Some(ItemState::Trashed),
+                ..
+            }),
+        ] => {}
+        a => panic!("{a:?}"),
+    }
+    // Stored flags show in the row (meta), and the stored title replaces the first message.
+    l.nodes.get_mut(&1).unwrap()[0].content.state = ItemState::Trashed;
+    l.nodes.get_mut(&1).unwrap()[0].content.title = Some("Parser work".into());
+    let c = columns_of(&l, &st);
+    let row = &c.columns[2].rows[0];
+    assert_eq!(
+        (row.label.as_str(), row.meta.as_str()),
+        ("Parser work", "trashed")
+    );
+    // On the branch row: nothing to send.
+    keys(&mut st, &l, &["j"]);
+    assert!(keys(&mut st, &l, &["D"]).is_empty());
 }

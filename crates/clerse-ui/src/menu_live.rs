@@ -3,9 +3,12 @@
 //! from the daemon (`project.list`, one `node.list` per project, `events.subscribe` +
 //! `control_request`s, `settings.get`) and performs the [`Action`] a key returns.
 //!
-//! SPEC §7.7 "Missing from the backend", here: collections → "—" in the table's Collection column
-//! and no sidebar collections (the sidebar lists workspaces instead); Starred, Recent, Running,
-//! Archive, Trash → not in the sidebar; agent → "Claude Code" for every row; "N live" chip →
+//! SPEC §7.7 "Missing from the backend", here: collections → the table's Collection column shows
+//! the workspace's free-text collection (`m` sets it) and the sidebar lists workspaces, not
+//! collections; Starred, Archive and Trash are sidebar rows that filter Home (`v` cycles the view;
+//! `*` stars, `z` archives, `D` trashes the cursor workspace, or the chat under the cursor in the
+//! chats column; `m` sets a workspace's collection; trash is soft); Recent, Running → not in the
+//! sidebar; agent → "Claude Code" for every row; "N live" chip →
 //! hidden (0); decision history ("Decided today", "Earlier in this thread") → empty; allow rules
 //! → only the timeout rule, which is real; notes, PDFs, diagrams, Notes/Archive folders,
 //! CLAUDE.md rows → omitted; home filter chips → omitted (no behaviour); settings sheet → the
@@ -15,7 +18,8 @@
 use std::collections::{BTreeSet, HashMap};
 
 use clerse_protocol::{
-    Call, Decision, Node, NodeId, NodeStatus, PermissionRequest, Project, ProjectId, Role, ToolCall,
+    Author, Call, Decision, ItemState, Node, NodeId, NodeStatus, PermissionRequest, Project,
+    ProjectId, Role, ToolCall,
 };
 use serde_json::{Value, json};
 
@@ -49,6 +53,7 @@ const EXCERPT: usize = 160;
 /// Everything the menu shows, as the daemon reported it. The caller keeps it current.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Live {
+    /// Every workspace, trashed ones included (the Home views filter on `state`).
     pub projects: Vec<Project>,
     /// The last `node.list` of each project (ADR 0004 "Known limits": other projects are a snapshot refreshed
     /// when the menu opens). A missing entry reads as a project with no nodes.
@@ -74,6 +79,45 @@ pub enum MenuScreen {
     Inbox,
 }
 
+/// Which workspaces Home lists: the sidebar's Home, Starred, Archive and Trash rows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum HomeView {
+    #[default]
+    All,
+    Starred,
+    Archive,
+    Trash,
+}
+
+impl HomeView {
+    fn next(self) -> Self {
+        match self {
+            HomeView::All => HomeView::Starred,
+            HomeView::Starred => HomeView::Archive,
+            HomeView::Archive => HomeView::Trash,
+            HomeView::Trash => HomeView::All,
+        }
+    }
+
+    fn passes(self, p: &Project) -> bool {
+        match self {
+            HomeView::All => p.state == ItemState::Active,
+            HomeView::Starred => p.starred && p.state != ItemState::Trashed,
+            HomeView::Archive => p.state == ItemState::Archived,
+            HomeView::Trash => p.state == ItemState::Trashed,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            HomeView::All => "Home",
+            HomeView::Starred => "Starred",
+            HomeView::Archive => "Archive",
+            HomeView::Trash => "Trash",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Layer {
     #[default]
@@ -95,6 +139,8 @@ pub enum Editing {
     Why,
     /// Enter on the model row of the settings sheet.
     Model,
+    /// `m` on a workspace: its collection (free text; empty clears).
+    Collection,
 }
 
 /// Where the menu cursor is. Workspaces, threads and requests are held by id, so a row stays
@@ -102,6 +148,8 @@ pub enum Editing {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MenuState {
     pub screen: MenuScreen,
+    /// Which workspaces Home and the workspace column list (`v`).
+    pub home_view: HomeView,
     pub layer: Layer,
     pub editing: Editing,
     pub ws: Option<ProjectId>,
@@ -165,6 +213,9 @@ struct Th<'a> {
     /// Index of the thread this one forked from.
     parent: Option<usize>,
     title: String,
+    /// The chat's own flags (its root node's content); a branch has none.
+    starred: bool,
+    state: ItemState,
     last: i64,
     dot: Dot,
     /// The thread's request with the nearest deadline.
@@ -197,6 +248,11 @@ impl Th<'_> {
             "waiting".into()
         } else if let Some(t) = self.running_for(now) {
             t
+        } else if self.state != ItemState::Active {
+            match self.state {
+                ItemState::Trashed => "trashed".into(),
+                _ => "archived".into(),
+            }
         } else if self.failed() {
             "failed".into()
         } else {
@@ -249,10 +305,20 @@ fn ws_of<'a>(live: &'a Live, p: &'a Project) -> Ws<'a> {
             .filter(|r| r.project_id == p.id && ids.contains(&r.node_id))
             .min_by_key(|r| r.deadline_ms);
         let streaming = chain.iter().any(|n| n.status == NodeStatus::Streaming);
-        let title = chain
-            .iter()
-            .find(|n| n.role == Role::User && !n.content.text.trim().is_empty())
-            .map_or_else(|| "New chat".into(), |n| title_of(&n.content.text));
+        // A chat's stored title (on its root node) beats the first message.
+        let root = chain.first().copied().filter(|n| n.parent_id.is_none());
+        let title = root
+            .and_then(|n| n.content.title.clone())
+            .or_else(|| {
+                chain
+                    .iter()
+                    .find(|n| n.role == Role::User && !n.content.text.trim().is_empty())
+                    .map(|n| title_of(&n.content.text))
+            })
+            .unwrap_or_else(|| "New chat".into());
+        let (starred, state) = root.map_or((false, ItemState::Active), |n| {
+            (n.content.starred, n.content.state)
+        });
         for n in &chain {
             owner.insert(n.id, out.len());
         }
@@ -261,6 +327,8 @@ fn ws_of<'a>(live: &'a Live, p: &'a Project) -> Ws<'a> {
             depth: parent.map_or(0, |i| out[i].depth + 1),
             parent,
             title,
+            starred,
+            state,
             last: chain
                 .iter()
                 .map(|n| n.created_at)
@@ -362,6 +430,7 @@ impl<'a> Ctx<'a> {
         let on_home = s.screen == MenuScreen::Home;
         let mut shown: Vec<usize> = (0..all.len())
             .filter(|&i| hit(&all[i].p.name, ws_filter))
+            .filter(|&i| s.home_view.passes(all[i].p))
             .filter(|&i| !on_home || s.ui.passes(all[i].dot))
             .collect();
         sort_shown(&all, &mut shown, s.ui.sort);
@@ -757,15 +826,15 @@ fn screen(cx: &Ctx, cur: bool) -> Screen {
                 ViewMode::List,
                 Current::Home,
                 StatusLine {
-                    location: s("Home"),
+                    location: s(cx.s.home_view.label()),
                     position: n(cx.shown.len(), pos),
                     extra: cx.s.ui.sort_label(),
                     hints: vec![
                         hint("j k", "move"),
                         hint("l", "chats"),
                         hint("↵", "open"),
-                        hint("r", "reader"),
-                        hint("/", "filter"),
+                        hint("* z D m", "star archive trash collection"),
+                        hint("v", "view"),
                         hint(":", "commands"),
                     ],
                 },
@@ -874,7 +943,9 @@ fn shell(cx: &Ctx, view: ViewMode, current: Current, status: StatusLine) -> Shel
     let filtering = cx.s.editing == Editing::Filter || !cx.s.filter.is_empty();
     Shell {
         top: TopBar {
-            search_placeholder: if filtering {
+            search_placeholder: if cx.s.editing == Editing::Collection {
+                format!("collection: {}", cx.s.text)
+            } else if filtering {
                 format!("/{}", cx.s.filter)
             } else {
                 s("Filter this list")
@@ -885,17 +956,43 @@ fn shell(cx: &Ctx, view: ViewMode, current: Current, status: StatusLine) -> Shel
         },
         sidebar: Sidebar {
             new_label: s("New"),
-            nav: vec![nav(
-                Glyph::Home,
-                "Home",
-                None,
-                false,
-                current == Current::Home,
-            )],
+            nav: {
+                let view = cx.s.home_view;
+                let count = |v: HomeView| {
+                    let n = live.projects.iter().filter(|p| v.passes(p)).count() as u32;
+                    (n > 0).then_some(n)
+                };
+                let here = |v: HomeView| current == Current::Home && view == v;
+                vec![
+                    nav(Glyph::Home, "Home", None, false, here(HomeView::All)),
+                    nav(
+                        Glyph::Star,
+                        "Starred",
+                        count(HomeView::Starred),
+                        false,
+                        here(HomeView::Starred),
+                    ),
+                    nav(
+                        Glyph::Archive,
+                        "Archive",
+                        count(HomeView::Archive),
+                        false,
+                        here(HomeView::Archive),
+                    ),
+                    nav(
+                        Glyph::Trash,
+                        "Trash",
+                        count(HomeView::Trash),
+                        false,
+                        here(HomeView::Trash),
+                    ),
+                ]
+            },
             collections_header: s("Workspaces"),
             collections: cx
                 .all
                 .iter()
+                .filter(|w| w.p.state == ItemState::Active)
                 .map(|w| {
                     let on = current == Current::Ws(w.p.id);
                     nav(
@@ -934,8 +1031,12 @@ fn shell(cx: &Ctx, view: ViewMode, current: Current, status: StatusLine) -> Shel
 
 fn ws_row(cx: &Ctx, w: &Ws, cursor: bool) -> WsRow {
     WsRow {
-        name: w.p.name.clone(),
-        collection: s("—"),
+        name: if w.p.starred {
+            format!("★ {}", w.p.name)
+        } else {
+            w.p.name.clone()
+        },
+        collection: w.p.collection.clone().unwrap_or_else(|| s("—")),
         threads: w.threads.len() as u32,
         agent: s(AGENT),
         last_active: relative_time(w.last, cx.live.now_ms),
@@ -1160,8 +1261,17 @@ fn columns(cx: &Ctx, cur: bool) -> Columns {
                     ..mrow(
                         None,
                         th.dot,
-                        &th.title,
-                        th.running_for(now).unwrap_or_else(|| short(th.last, now)),
+                        &if th.starred {
+                            format!("★ {}", th.title)
+                        } else {
+                            th.title.clone()
+                        },
+                        match (th.running_for(now), th.state) {
+                            (Some(t), _) => t,
+                            (None, ItemState::Trashed) => s("trashed"),
+                            (None, ItemState::Archived) => s("archived"),
+                            _ => short(th.last, now),
+                        },
                     )
                 }
             })
@@ -1992,6 +2102,26 @@ pub fn key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
             st.details_collapsed = !st.details_collapsed;
             None
         }
+        // Star, archive, trash (soft), collection: the workspace under the cursor, or in the chats
+        // column the chat under it. Pressing archive or trash again restores.
+        "*" if flaggable(st) => flag(st, live, Flag::Star),
+        "z" if flaggable(st) => flag(st, live, Flag::Archive),
+        "D" if flaggable(st) => flag(st, live, Flag::Trash),
+        "m" if flaggable(st) => {
+            let cx = Ctx::new(live, st);
+            let (id, current) = cx.ws().map(|w| (w.p.id, w.p.collection.clone()))?;
+            drop(cx);
+            st.ws = Some(id);
+            st.editing = Editing::Collection;
+            st.text = current.unwrap_or_default();
+            None
+        }
+        "v" if st.screen == MenuScreen::Home => {
+            st.home_view = st.home_view.next();
+            st.ws = None;
+            st.row = 0;
+            None
+        }
         // Home's list: sort by the next column, reverse, open the Status filter.
         "s" if home_list(st) => {
             st.ui.apply(UiAction::SortNext);
@@ -2026,6 +2156,56 @@ pub fn key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
         "y" | "a" | "n" | "N" if st.screen == MenuScreen::Inbox => decide(st, live, key),
         _ => None,
     }
+}
+
+#[derive(Clone, Copy)]
+enum Flag {
+    Star,
+    Archive,
+    Trash,
+}
+
+/// Where `*`, `z`, `D` and `m` act: Home's table, and the workspace and chat columns.
+fn flaggable(st: &MenuState) -> bool {
+    st.screen == MenuScreen::Home || (st.screen == MenuScreen::Columns && st.col != 1)
+}
+
+/// What toggling `f` sets: star flips; archive and trash go to that state, or back to active
+/// when already there.
+fn toggled(f: Flag, starred: bool, state: ItemState) -> (Option<bool>, Option<ItemState>) {
+    let flip = |to| Some(if state == to { ItemState::Active } else { to });
+    match f {
+        Flag::Star => (Some(!starred), None),
+        Flag::Archive => (None, flip(ItemState::Archived)),
+        Flag::Trash => (None, flip(ItemState::Trashed)),
+    }
+}
+
+fn flag(st: &MenuState, live: &Live, f: Flag) -> Option<Action> {
+    let cx = Ctx::new(live, st);
+    let w = cx.ws()?;
+    if st.screen == MenuScreen::Columns && st.col == 2 {
+        // A branch has no flags of its own: only a chat (a thread that starts at a root).
+        let th = &w.threads[cx.thread()?];
+        let root = th.nodes.first().filter(|n| n.parent_id.is_none())?;
+        let (starred, state) = toggled(f, root.content.starred, root.content.state);
+        return Some(Action::Send(Call::ChatUpdate {
+            node_id: root.id,
+            title: None,
+            description: None,
+            by: Author::Owner,
+            starred,
+            collection: None,
+            state,
+        }));
+    }
+    let (starred, state) = toggled(f, w.p.starred, w.p.state);
+    Some(Action::Send(Call::ProjectUpdate {
+        project_id: w.p.id,
+        starred,
+        collection: None,
+        state,
+    }))
 }
 
 /// The workspace table is what `s` / `S` sort.
@@ -2241,6 +2421,16 @@ fn edit_key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
                         scope: s("global"),
                         key: s("model"),
                         value: if m.is_empty() { Value::Null } else { json!(m) },
+                    }))
+                }
+                Editing::Collection => {
+                    let c = std::mem::take(&mut st.text).trim().to_string();
+                    let id = st.ws?;
+                    Some(Action::Send(Call::ProjectUpdate {
+                        project_id: id,
+                        starred: None,
+                        collection: Some(c),
+                        state: None,
                     }))
                 }
                 Editing::None => None,

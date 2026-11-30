@@ -680,6 +680,19 @@ impl Model {
                     }
                 }
             }
+            // The updated chat root: shown at once (current project) or in the menu's snapshot.
+            Call::ChatUpdate { .. } => {
+                if let Some(node) = parse::<Node>(value) {
+                    if Some(node.project_id) == self.project {
+                        self.upsert(node);
+                    } else if let Some(list) = self.menu_nodes.get_mut(&node.project_id)
+                        && let Some(n) = list.iter_mut().find(|n| n.id == node.id)
+                    {
+                        *n = node;
+                    }
+                }
+                vec![]
+            }
             Call::ProjectAdd { .. } => {
                 let Some(project) = parse::<Project>(value) else {
                     return vec![];
@@ -1092,7 +1105,12 @@ impl Model {
             fork_heads.insert(p, self.fork_heads.clone());
         }
         menu_live::Live {
-            projects: self.projects.clone(),
+            projects: self
+                .projects
+                .iter()
+                .chain(&self.trashed_projects)
+                .cloned()
+                .collect(),
             nodes,
             fork_heads,
             pending: self.permissions.clone(),
@@ -1180,6 +1198,12 @@ impl Model {
             }
             Action::Send(call) => match &call {
                 Call::PermissionRespond { .. } => vec![call],
+                // Star, collection, archive, trash: the owner's own writes (never the agent's).
+                Call::ProjectUpdate { .. } => vec![call],
+                Call::ChatUpdate {
+                    by: clerse_protocol::Author::Owner,
+                    ..
+                } => vec![call],
                 Call::SettingsSet { scope, key, .. }
                     if scope == "global" && MENU_SETTINGS.contains(&key.as_str()) =>
                 {
@@ -3355,6 +3379,54 @@ mod tests {
             m.perform(Action::Send(Call::TurnCancel { node_id: None }))
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn the_menu_sends_project_and_owner_chat_updates_and_keeps_trashed_apart() {
+        use clerse_protocol::{Author, ItemState};
+        let mut m = menu_model();
+        let up = Call::ProjectUpdate {
+            project_id: 1,
+            starred: Some(true),
+            collection: None,
+            state: None,
+        };
+        assert_eq!(m.perform(Action::Send(up.clone())), vec![up]);
+        let chat = |by| Call::ChatUpdate {
+            node_id: 1,
+            title: None,
+            description: None,
+            by,
+            starred: Some(true),
+            collection: None,
+            state: None,
+        };
+        assert_eq!(
+            m.perform(Action::Send(chat(Author::Owner))),
+            vec![chat(Author::Owner)]
+        );
+        assert!(m.perform(Action::Send(chat(Author::Agent))).is_empty());
+        // The daemon's `project_updated` moves a workspace to the trash list and back.
+        let mut p = m.projects[0].clone();
+        let id = p.id;
+        p.state = ItemState::Trashed;
+        m.apply(Event::ProjectUpdated { project: p.clone() });
+        assert!(m.projects.iter().all(|x| x.id != id));
+        assert_eq!(m.trashed_projects.len(), 1);
+        assert_eq!(m.menu_live(0).projects.len(), m.projects.len() + 1);
+        p.state = ItemState::Active;
+        m.apply(Event::ProjectUpdated { project: p });
+        assert!(m.trashed_projects.is_empty() && m.projects.iter().any(|x| x.id == id));
+        // A project.list answer with a trashed row keeps it out of `projects`.
+        let mut gone = m.projects[0].clone();
+        gone.state = ItemState::Trashed;
+        m.on_response(
+            &Call::ProjectList {
+                include_trashed: true,
+            },
+            Ok(json!([gone])),
+        );
+        assert_eq!((m.projects.len(), m.trashed_projects.len()), (0, 1));
     }
 
     #[test]
