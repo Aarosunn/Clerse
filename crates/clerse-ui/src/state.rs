@@ -10,8 +10,9 @@
 //! `"end"`; control chords are `"ctrl-n"` etc.
 
 use clerse_protocol::{
-    Call, Decision, EndReason, Event, Node, NodeId, NodeStatus, PermissionRequest, Project,
-    ProjectId, Role, RpcError, ToolCall, ToolPermission, TurnStarted, preorder,
+    Aside, AttachmentInput, Call, Decision, EndReason, Event, Node, NodeId, NodeStatus,
+    PermissionRequest, Project, ProjectId, Role, RpcError, ToolCall, ToolPermission, TurnStarted,
+    preorder,
 };
 use serde_json::{Map, Value};
 use std::collections::{BTreeSet, HashMap};
@@ -302,6 +303,14 @@ pub struct Model {
     /// Context snapshots by assistant node: the breakdown fetched with `context.usage` after the
     /// daemon's `context_usage` event. Absent = the daemon has none (header-only meter).
     pub context: std::collections::HashMap<NodeId, clerse_protocol::ContextUsage>,
+    /// Side questions of the open project, newest first (`aside.list`, then events). The daemon
+    /// keeps them across restarts; they are not nodes.
+    pub asides: Vec<Aside>,
+    /// The next Enter asks a side question (`b`, or the attach menu) instead of sending a turn.
+    pub btw_armed: bool,
+    /// Chips above the text box: what the next turn carries (`attach`).
+    pub attachments: Vec<AttachmentInput>,
+    queued_attachments: Vec<AttachmentInput>,
     /// Canvas camera, screen pixels; set by panning and by `follow`.
     pub camera: (f32, f32),
     pub zoom: f32,
@@ -371,6 +380,10 @@ impl Model {
             status: "connecting to daemon…".into(),
             model_name: None,
             context: Default::default(),
+            asides: vec![],
+            btw_armed: false,
+            attachments: vec![],
+            queued_attachments: vec![],
             turn_options: Default::default(),
             camera: (-40.0, -40.0),
             zoom: 1.0,
@@ -500,6 +513,7 @@ impl Model {
         // A prompt waiting for its root node must not auto-send after reconnect.
         if let Some(p) = self.queued_prompt.take() {
             self.restore_prompt(&p);
+            self.attachments = std::mem::take(&mut self.queued_attachments);
         }
     }
 
@@ -507,7 +521,17 @@ impl Model {
     /// the call in flight): give a prompt back.
     pub fn on_send_failed(&mut self, call: &Call) {
         match call {
-            Call::TurnSend { prompt, .. } => self.restore_prompt(prompt),
+            Call::TurnSend {
+                prompt,
+                attachments,
+                ..
+            } => {
+                self.restore_prompt(prompt);
+                if self.attachments.is_empty() {
+                    self.attachments = attachments.clone();
+                }
+            }
+            Call::AsideAsk { prompt, .. } => self.restore_prompt(prompt),
             // An edit the daemon refused (`busy`) or never got stays an edit: the next Enter must
             // resend it, not send it as a follow-up at the end of the thread.
             Call::TurnResend {
@@ -544,6 +568,7 @@ impl Model {
                     .insert(old, std::mem::take(&mut self.fork_heads));
             }
             self.nodes.clear();
+            self.asides.clear();
             self.depth.clear();
             self.selected = None;
             self.camera = (-40.0, -40.0);
@@ -561,6 +586,7 @@ impl Model {
         vec![
             Call::EventsSubscribe { project_id: id },
             Call::NodeList { project_id: id },
+            Call::AsideList { project_id: id },
             Call::SettingsGet {
                 scope: format!("project:{id}"),
                 key: FORK_HEADS_KEY.into(),
@@ -668,6 +694,21 @@ impl Model {
                 }
                 vec![]
             }
+            Call::AsideList { project_id } if Some(*project_id) == self.project => {
+                self.asides = parse(value).unwrap_or_default();
+                vec![]
+            }
+            Call::AsideAsk { .. } => {
+                if let Some(a) = parse::<Aside>(value) {
+                    self.upsert_aside(a);
+                    self.status = "side question asked".into();
+                }
+                vec![]
+            }
+            Call::AsideDelete { aside_id } => {
+                self.asides.retain(|a| a.id != *aside_id);
+                vec![]
+            }
             Call::EventsSubscribe { .. } => {
                 for req in parse::<Vec<PermissionRequest>>(value).unwrap_or_default() {
                     self.push_permission(req);
@@ -703,7 +744,7 @@ impl Model {
                         node_id: id,
                         prompt,
                         options: self.turn_options.clone(),
-                        attachments: vec![],
+                        attachments: std::mem::take(&mut self.queued_attachments),
                     });
                 } else {
                     self.enter_mode(Mode::Insert);
@@ -907,6 +948,16 @@ impl Model {
             }
             // The breakdown is fetched by the view layer (`live.rs`) with `context.usage`.
             Event::ContextUsage { .. } => {}
+            Event::AsideUpdated { aside } => {
+                if Some(aside.project_id) == self.project {
+                    self.upsert_aside(aside);
+                }
+            }
+            Event::AsideDelta { aside_id, text } => {
+                if let Some(a) = self.asides.iter_mut().find(|a| a.id == aside_id) {
+                    a.content.text.push_str(&text);
+                }
+            }
             Event::Error {
                 node_id,
                 message,
@@ -1131,6 +1182,9 @@ impl Model {
                 self.follow_pending = true; // keep the selection on screen
             }
             "f" => return self.fork(),
+            "b" => self.arm_btw(),
+            "D" => return self.delete_newest_aside(),
+            "B" => return self.branch_from_newest_aside(),
             "enter" | "i" => {
                 if self.project.is_none() {
                     self.status = "add a project first: ctrl-n".into();
@@ -1185,6 +1239,111 @@ impl Model {
             cur = n.parent_id;
         }
         out
+    }
+
+    // ---------- side questions and attachments ----------
+
+    fn upsert_aside(&mut self, a: Aside) {
+        match self.asides.iter_mut().find(|x| x.id == a.id) {
+            Some(x) => *x = a,
+            None => {
+                self.asides.push(a);
+                self.asides.sort_by_key(|x| std::cmp::Reverse(x.id));
+            }
+        }
+    }
+
+    /// `b`, or "Side question" in the attach menu: the next Enter asks about the selected message.
+    pub fn arm_btw(&mut self) {
+        if self.project.is_none() || self.selected.is_none() {
+            self.status = "select a message to ask about".into();
+        } else {
+            self.set_mode(Mode::Insert);
+            self.btw_armed = true;
+            self.status = "side question: type it, Enter asks, Esc cancels".into();
+        }
+    }
+
+    /// The side questions asked from the selected message or anything above it, oldest first.
+    pub fn thread_asides(&self) -> Vec<&Aside> {
+        let mut chain = BTreeSet::new();
+        let mut cur = self.selected;
+        while let Some(id) = cur {
+            chain.insert(id);
+            cur = self
+                .nodes
+                .iter()
+                .find(|n| n.id == id)
+                .and_then(|n| n.parent_id);
+        }
+        let mut v: Vec<&Aside> = self
+            .asides
+            .iter()
+            .filter(|a| a.node_id.is_some_and(|n| chain.contains(&n)))
+            .collect();
+        v.sort_by_key(|a| a.id);
+        v
+    }
+
+    /// `D`: delete the newest finished side question of this thread.
+    pub fn delete_newest_aside(&mut self) -> Vec<Call> {
+        let found = self
+            .thread_asides()
+            .into_iter()
+            .rfind(|a| a.status != NodeStatus::Streaming)
+            .map(|a| a.id);
+        match found {
+            Some(aside_id) => vec![Call::AsideDelete { aside_id }],
+            None => {
+                self.status = "no finished side question to delete".into();
+                vec![]
+            }
+        }
+    }
+
+    /// `B`: ask the newest side question of this thread again as a real chat: a new branch from
+    /// the message it was asked on, carrying the question as its first turn.
+    pub fn branch_from_newest_aside(&mut self) -> Vec<Call> {
+        let found = self
+            .thread_asides()
+            .into_iter()
+            .next_back()
+            .map(|a| (a.node_id, a.question.clone()));
+        let (Some((parent_id, question)), Some(project_id)) = (found, self.project) else {
+            self.status = "no side question here".into();
+            return vec![];
+        };
+        if !self.connected {
+            self.status = "not connected".into();
+            return vec![];
+        }
+        self.queued_prompt = Some(question);
+        vec![Call::BranchCreate {
+            project_id,
+            parent_id,
+        }]
+    }
+
+    /// Put one more chip above the text box; the next turn carries it.
+    pub fn attach(&mut self, a: AttachmentInput) {
+        let name = a.name.clone();
+        match crate::attach::push(&mut self.attachments, a) {
+            Ok(()) => self.status = format!("attached {name}"),
+            Err(e) => self.set_error(e),
+        }
+    }
+
+    pub fn attach_path(&mut self, path: &std::path::Path) {
+        match crate::attach::read_file(path) {
+            Ok(a) => self.attach(a),
+            Err(e) => self.set_error(e),
+        }
+    }
+
+    pub fn remove_attachment(&mut self, i: usize) {
+        if i < self.attachments.len() {
+            self.attachments.remove(i);
+        }
     }
 
     /// The composer's Enter: send `text` to the selected thread (Continue), or start a root in an
@@ -1359,6 +1518,16 @@ impl Model {
             self.status = "empty prompt — type something, or Esc".into();
             return vec![];
         }
+        // A side question: not a turn, not in the chat (ADR 0007).
+        if self.btw_armed {
+            let Some(node_id) = self.selected else {
+                self.status = "select a message to ask about".into();
+                return vec![];
+            };
+            let prompt = self.prompt.take();
+            self.enter_mode(Mode::Normal);
+            return vec![Call::AsideAsk { node_id, prompt }];
+        }
         // Editing a sent message: the text goes as a new sibling turn of it (ADR 0005).
         if let Some(node_id) = self.resend.take() {
             let prompt = Some(self.prompt.take());
@@ -1378,7 +1547,7 @@ impl Model {
                 node_id,
                 prompt,
                 options: self.turn_options.clone(),
-                attachments: vec![],
+                attachments: std::mem::take(&mut self.attachments),
             }],
             None => {
                 // Empty project: make a root first, send when it exists.
@@ -1388,6 +1557,7 @@ impl Model {
                     return vec![];
                 };
                 self.queued_prompt = Some(prompt);
+                self.queued_attachments = std::mem::take(&mut self.attachments);
                 vec![Call::BranchCreate {
                     project_id,
                     parent_id: None,
@@ -1536,6 +1706,7 @@ impl Model {
     fn set_mode(&mut self, mode: Mode) {
         if mode == Mode::Normal {
             self.resend = None;
+            self.btw_armed = false;
         }
         self.mode = mode;
     }
@@ -1544,6 +1715,7 @@ impl Model {
     fn enter_mode(&mut self, mode: Mode) {
         if mode == Mode::Normal {
             self.resend = None;
+            self.btw_armed = false;
         }
         if self.mode == Mode::Modal {
             self.prev_mode = mode;
@@ -1703,6 +1875,7 @@ mod tests {
             vec![
                 Call::EventsSubscribe { project_id: 1 },
                 Call::NodeList { project_id: 1 },
+                Call::AsideList { project_id: 1 },
                 Call::SettingsGet {
                     scope: "project:1".into(),
                     key: FORK_HEADS_KEY.into()
@@ -1717,6 +1890,116 @@ mod tests {
         ];
         m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
         m
+    }
+
+    fn aside(id: i64, node: Option<NodeId>, status: NodeStatus) -> Aside {
+        Aside {
+            id,
+            project_id: 1,
+            node_id: node,
+            question: format!("q{id}"),
+            status,
+            content: Default::default(),
+            plan_base: None,
+            created_at: id,
+        }
+    }
+
+    fn att(name: &str) -> AttachmentInput {
+        AttachmentInput {
+            kind: clerse_protocol::AttachmentKind::File,
+            name: name.into(),
+            media_type: None,
+            data: "x".into(),
+        }
+    }
+
+    #[test]
+    fn chips_ride_the_next_send_and_come_back_when_it_fails() {
+        let mut m = model();
+        m.select(Some(2));
+        m.attach(att("a.rs"));
+        m.attach(att("b.rs"));
+        m.remove_attachment(0);
+        let calls = m.submit("hi");
+        let [Call::TurnSend { attachments, .. }] = &calls[..] else {
+            panic!("{calls:?}")
+        };
+        assert_eq!(attachments, &vec![att("b.rs")]);
+        assert!(m.attachments.is_empty(), "taken by the send");
+        // The daemon refused: prompt and chips are back for another try.
+        m.on_send_failed(&calls[0]);
+        assert_eq!((m.prompt.text.as_str(), m.attachments.len()), ("hi", 1));
+    }
+
+    #[test]
+    fn side_questions_arm_ask_list_delete_and_branch() {
+        let mut m = model();
+        m.select(Some(2));
+        // `b` arms; Enter asks about the selected message instead of sending a turn.
+        press(&mut m, &["b"]);
+        assert!(m.btw_armed && m.mode == Mode::Insert);
+        assert_eq!(
+            m.submit("why?"),
+            vec![Call::AsideAsk {
+                node_id: 2,
+                prompt: "why?".into()
+            }]
+        );
+        assert!(!m.btw_armed && m.mode == Mode::Normal);
+        // Esc disarms.
+        press(&mut m, &["b", "escape"]);
+        assert!(!m.btw_armed);
+        // The answer streams in by event and the list reply fills the history.
+        m.apply(Event::AsideUpdated {
+            aside: aside(5, Some(2), NodeStatus::Streaming),
+        });
+        m.apply(Event::AsideDelta {
+            aside_id: 5,
+            text: "ab".into(),
+        });
+        m.apply(Event::AsideDelta {
+            aside_id: 5,
+            text: "c".into(),
+        });
+        assert_eq!(m.asides[0].content.text, "abc");
+        m.on_response(
+            &Call::AsideList { project_id: 1 },
+            Ok(json!([
+                aside(7, Some(2), NodeStatus::Done),
+                aside(5, Some(2), NodeStatus::Done),
+                aside(6, Some(3), NodeStatus::Done)
+            ])),
+        );
+        // From message 2 only the asides on it and above it show; node 3 is a sibling branch.
+        let ids: Vec<_> = m.thread_asides().iter().map(|a| a.id).collect();
+        assert_eq!(ids, [5, 7]);
+        // D deletes the newest finished one.
+        assert_eq!(
+            press(&mut m, &["D"]),
+            vec![Call::AsideDelete { aside_id: 7 }]
+        );
+        m.on_response(&Call::AsideDelete { aside_id: 7 }, Ok(Value::Null));
+        assert!(m.asides.iter().all(|a| a.id != 7));
+        // B: a branch from the message it was asked on, the question as its first turn.
+        let calls = press(&mut m, &["B"]);
+        assert_eq!(
+            calls,
+            vec![Call::BranchCreate {
+                project_id: 1,
+                parent_id: Some(2)
+            }]
+        );
+        let next = m.on_response(&calls[0], Ok(json!(node(9, Some(2), Role::User))));
+        assert!(
+            matches!(&next[..], [Call::SettingsSet { .. }, Call::TurnSend { node_id: 9, prompt, .. }] if prompt == "q5"),
+            "{next:?}"
+        );
+        // Another project's asides never show.
+        let mut other = aside(8, Some(2), NodeStatus::Done);
+        other.project_id = 2;
+        m.apply(Event::AsideUpdated { aside: other });
+        assert!(m.asides.iter().all(|a| a.id != 8));
     }
 
     fn ids(m: &Model) -> Vec<NodeId> {

@@ -43,6 +43,7 @@ actions!(
         OpenAttachMenu,
         OpenContextPanel,
         TogglePlanMode,
+        PasteAttach,
     ]
 );
 
@@ -89,6 +90,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-l", TogglePlanMode, Some(CONTEXT)),
         KeyBinding::new("ctrl-g", OpenContextPanel, Some(reader::CONTEXT)),
         KeyBinding::new("ctrl-l", TogglePlanMode, Some(reader::CONTEXT)),
+        KeyBinding::new("ctrl-v", PasteAttach, Some(CONTEXT)),
+        KeyBinding::new("ctrl-v", PasteAttach, Some(reader::CONTEXT)),
         KeyBinding::new("escape", FocusCanvas, Some(CONTEXT)),
         KeyBinding::new("enter", input::Submit, text),
         KeyBinding::new("backspace", input::Backspace, text),

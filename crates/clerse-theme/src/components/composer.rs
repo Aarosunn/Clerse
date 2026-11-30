@@ -18,6 +18,8 @@ pub enum ComposerHit {
     QueueEdit,
     /// The tray's x: drop the held text.
     QueueClear,
+    /// The x on attachment chip `i`: remove it.
+    Chip(usize),
     /// The `+` (attach menu).
     Attach,
     /// The model label (model picker).
@@ -75,6 +77,7 @@ pub struct Composer {
     on_hit: Option<HitHandler>,
     menu: Option<(ComposerMenu, Vec<PopoverRow>, usize)>,
     queue: Vec<SharedString>,
+    chips: Vec<SharedString>,
 }
 
 impl Composer {
@@ -88,6 +91,7 @@ impl Composer {
             on_hit: None,
             menu: None,
             queue: vec![],
+            chips: vec![],
         }
     }
     /// One reply box with a send button.
@@ -100,6 +104,7 @@ impl Composer {
             on_hit: None,
             menu: None,
             queue: vec![],
+            chips: vec![],
         }
     }
     /// Compact reply box at main-thread size: 50 px tall, body type, 32 px send (front window of
@@ -122,6 +127,11 @@ impl Composer {
     /// line per paragraph, three at most then "+N more".
     pub fn queue(mut self, paragraphs: Vec<SharedString>) -> Self {
         self.queue = paragraphs;
+        self
+    }
+    /// Chips above the text box (full only): what the next message carries, each with an x.
+    pub fn chips(mut self, names: Vec<SharedString>) -> Self {
+        self.chips = names;
         self
     }
     /// An open popover under `at` (full only): its rows and cursor row.
@@ -175,6 +185,53 @@ fn send_button_full(busy: bool) -> Div {
         .rounded(u(11.))
         .bg(color(BRICK))
         .child(mark)
+}
+
+/// The attachment chips: a name and an x each, wrapping.
+fn chip_row(names: Vec<SharedString>, on: &Option<HitHandler>) -> Div {
+    div()
+        .flex()
+        .flex_wrap()
+        .gap(u(6.))
+        .children(names.into_iter().enumerate().map(|(i, name)| {
+            let x = div()
+                .flex_none()
+                .size(u(16.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(u(5.))
+                .child(icon(Icon::X, u(11.), color(TEXT_PLACEHOLDER)));
+            let x = match on {
+                Some(h) => {
+                    let h = h.clone();
+                    x.id(("composer-chip-x", i))
+                        .debug_selector(move || format!("composer-chip-x-{i}"))
+                        .cursor_pointer()
+                        .hover(|s| s.bg(color(RAISED_BUTTON_FILL)))
+                        .on_click(move |_, w, cx| h(ComposerHit::Chip(i), w, cx))
+                        .into_any_element()
+                }
+                None => x.into_any_element(),
+            };
+            div()
+                .flex()
+                .items_center()
+                .gap(u(4.))
+                .pl(u(8.))
+                .pr(u(3.))
+                .py(u(2.))
+                .rounded(u(8.))
+                .bg(color(RAISED_BUTTON_FILL))
+                .child(
+                    text(TYPE_META, TEXT_SECONDARY)
+                        .max_w(u(220.))
+                        .overflow_hidden()
+                        .text_ellipsis()
+                        .child(name),
+                )
+                .child(x)
+        }))
 }
 
 /// The queue tray: "Queue", the held paragraphs (ellipsis, 3 lines then "+N more"), edit, x.
@@ -492,6 +549,7 @@ impl RenderOnce for Composer {
                     .rounded_bl(u(14.))
                     .bg(color(if typing { PILL_FOCUS } else { PILL }))
                     .children((!self.queue.is_empty()).then(|| queue_tray(self.queue, &on)))
+                    .children((!self.chips.is_empty()).then(|| chip_row(self.chips, &on)))
                     .child(
                         div()
                             .h(u(20.))

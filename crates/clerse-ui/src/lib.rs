@@ -1,6 +1,7 @@
 //! Clerse UI library: the pure model (`state`), pure scene data (`scene`, `fixtures`, `route`,
 //! `select`; no gpui), the daemon socket client (`client`) and the gpui `views`.
 
+pub mod attach;
 pub mod client;
 pub mod derive;
 pub mod fixtures;

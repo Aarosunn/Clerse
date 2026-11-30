@@ -32,9 +32,19 @@ const DEFAULT_EFFORT: usize = 2;
 /// index that flat list.
 pub const LEFT: usize = MODELS.len() + 1;
 const EFFORT_ROW: usize = MODELS.len();
-/// The attach menu's rows: none has a backend yet (SPEC §7.7), so all are disabled.
-pub const ATTACH: [&str; 3] = ["Attach a file", "Add a note", "Side question"];
-pub const NOT_YET: &str = "not available yet";
+/// The attach menu's rows, in order: `AttachRow` is what the workbench does for each.
+pub const ATTACH: [&str; 3] = ["Attach a file", "Link open viewers", "Side question"];
+/// What picking an attach row does (the workbench runs it: it needs the model and the window).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AttachRow {
+    /// A file picker; images and text files become chips.
+    File,
+    /// The chat's open Viewer windows (read files, diffs) become chips.
+    Viewers,
+    /// The next Enter asks a side question (btw) instead of sending a turn.
+    SideQuestion,
+}
+const ATTACH_ROWS: [AttachRow; 3] = [AttachRow::File, AttachRow::Viewers, AttachRow::SideQuestion];
 
 /// Which popover.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,6 +97,8 @@ pub struct ComposerView {
     pub permission: String,
     /// The popover open on it: which one, its rows, the cursor row.
     pub menu: Option<(Menu, Vec<Row>, usize)>,
+    /// Names of the attachments the next message carries (mirrors `Model::attachments`).
+    pub chips: Vec<String>,
 }
 
 /// One popover row, as the view draws it.
@@ -109,6 +121,8 @@ pub struct Controls {
     effort: HashMap<WinId, usize>,
     /// Permission mode chosen per thread (absent = ask).
     mode: HashMap<WinId, PermissionMode>,
+    /// Attachment chip names, set by the workbench from the model before it draws.
+    pub chips: Vec<String>,
 }
 
 fn len(m: Menu) -> usize {
@@ -174,10 +188,24 @@ impl Controls {
                     self.effort.insert(w, i - LEFT);
                     self.open = None;
                 }
-                // Attach rows have no backend: choosing one does nothing (it stays open).
+                // Attach rows are run by the workbench (`attach_pick`), not here.
                 _ => {}
             },
         }
+    }
+
+    /// The attach row action `a` picks, if the attach menu is open and `a` picks a row. The caller
+    /// closes the menu and runs the row.
+    pub fn attach_pick(&self, a: UiAction) -> Option<AttachRow> {
+        let (Menu::Attach, _) = self.open? else {
+            return None;
+        };
+        let i = match a {
+            UiAction::Pick(i) => i,
+            UiAction::Choose => self.cursor,
+            _ => return None,
+        };
+        ATTACH_ROWS.get(i).copied()
     }
 
     /// Thread `win`'s permission mode (the pill).
@@ -267,6 +295,7 @@ impl Controls {
             }
             .into(),
             menu: self.menu(win, default_model),
+            chips: self.chips.clone(),
         }
     }
 
@@ -306,9 +335,9 @@ impl Controls {
                 .iter()
                 .map(|&label| Row {
                     label,
-                    hint: Some(NOT_YET),
+                    hint: None,
                     selected: false,
-                    disabled: true,
+                    disabled: false,
                 })
                 .collect(),
         };
@@ -474,15 +503,23 @@ mod tests {
     }
 
     #[test]
-    fn attach_rows_are_disabled_and_choosing_one_does_nothing() {
+    fn attach_rows_are_enabled_and_picking_one_names_its_action() {
         let mut c = Controls::default();
         c.apply(UiAction::Toggle(Menu::Attach, 1, 0));
         let (m, rows, _) = c.menu(1, "").unwrap();
         assert_eq!(m, Menu::Attach);
-        assert!(rows.iter().all(|r| r.disabled && r.hint == Some(NOT_YET)));
-        c.apply(UiAction::Move(1));
-        c.apply(UiAction::Choose);
-        assert_eq!(c.open, Some((Menu::Attach, 1)), "still open");
+        assert!(rows.iter().all(|r| !r.disabled && r.hint.is_none()));
+        assert_eq!(c.attach_pick(UiAction::Pick(1)), Some(AttachRow::Viewers));
+        assert_eq!(c.attach_pick(UiAction::Pick(9)), None);
+        c.apply(UiAction::Move(2));
+        assert_eq!(
+            c.attach_pick(UiAction::Choose),
+            Some(AttachRow::SideQuestion)
+        );
+        assert_eq!(c.attach_pick(UiAction::Move(1)), None);
+        // Not while another popover is open.
+        c.apply(UiAction::Toggle(Menu::Model, 1, 0));
+        assert_eq!(c.attach_pick(UiAction::Pick(0)), None);
         c.apply(popover_key("escape").unwrap());
         assert_eq!(c.open, None);
     }

@@ -37,7 +37,7 @@ use crate::rename::Rename;
 use crate::scene::{Body, Composer, Item, Rect, Scene, WinId, WinKind};
 use crate::select::{drawn_rects, message_order, select_window, window_views};
 use crate::state::{Mode, Model, View};
-use crate::ui_state::{Controls, Menu, UiAction, popover_key};
+use crate::ui_state::{AttachRow, Controls, Menu, UiAction, popover_key};
 
 /// Screen px a tab chip must travel before its release counts as a drag (else it is a click).
 const TAB_DRAG_SLOP: f32 = 6.;
@@ -942,6 +942,9 @@ impl Workbench {
             Source::Fixture { .. } => None,
         };
         let shown = self.cursor_shown;
+        if let Source::Live(l) = &self.source {
+            self.controls.chips = l.model.attachments.iter().map(|a| a.name.clone()).collect();
+        }
         let this = cx.entity().downgrade();
         let on_event: EventHandler = Rc::new(move |ev, w, cx| {
             this.update(cx, |t, cx| t.win_event(ev, w, cx)).ok();
@@ -1561,6 +1564,10 @@ impl Workbench {
             self.model_key("ctrl-c", false, window, cx);
             return;
         }
+        if let ComposerHit::Chip(i) = h {
+            self.with_live(window, cx, |l| l.model.remove_attachment(i));
+            return;
+        }
         if matches!(h, ComposerHit::QueueEdit | ComposerHit::QueueClear) {
             if let Some(win) = self.composer_win {
                 self.queue_back(win, h == ComposerHit::QueueEdit, cx);
@@ -1650,6 +1657,9 @@ impl Workbench {
     /// Change the UI-only state; the open popover takes the keys, and on close they go back to
     /// the input if it had them. Sends nothing.
     pub fn ui_action(&mut self, a: UiAction, window: &mut Window, cx: &mut Context<Self>) {
+        // An attach row closes the menu, then does its thing.
+        let pick = self.controls.attach_pick(a);
+        let a = if pick.is_some() { UiAction::Close } else { a };
         let was_open = self.controls.open.is_some();
         if !was_open {
             if matches!(a, UiAction::Toggle(..)) && !self.can_open_popover() {
@@ -1671,6 +1681,113 @@ impl Workbench {
                 r.controls = c;
                 cx.notify();
             });
+        }
+        if let Some(row) = pick {
+            self.attach_row(row, window, cx);
+        }
+    }
+
+    /// An attach menu row (composer `+`, ctrl-u).
+    fn attach_row(&mut self, row: AttachRow, window: &mut Window, cx: &mut Context<Self>) {
+        match row {
+            AttachRow::File => {
+                let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
+                    files: true,
+                    directories: false,
+                    multiple: true,
+                    prompt: None,
+                });
+                cx.spawn_in(window, async move |this, cx| {
+                    let picked = rx.await;
+                    this.update_in(cx, |t, w, cx| match picked {
+                        Ok(Ok(Some(paths))) => t.attach_paths(&paths, w, cx),
+                        Ok(Err(e)) => t.attach_note(format!("file picker: {e}"), w, cx),
+                        _ => {} // cancelled
+                    })
+                    .ok();
+                })
+                .detach();
+            }
+            AttachRow::Viewers => {
+                let win = self.composer_win;
+                let found = match self.live_ref() {
+                    Some(l) => {
+                        let mut v = vec![];
+                        for &(node, t) in &l.ui.open_attachments {
+                            let Some(n) = l.model.nodes.iter().find(|n| n.id == node) else {
+                                continue;
+                            };
+                            if l.win_of_node.get(&node).copied() == win
+                                && let Some(a) =
+                                    n.content.tools.get(t).and_then(crate::attach::viewer_input)
+                            {
+                                v.push(a);
+                            }
+                        }
+                        v
+                    }
+                    None => vec![],
+                };
+                let msg = if found.is_empty() {
+                    Some("no open viewer to link: open one with o".to_string())
+                } else {
+                    None
+                };
+                self.with_live(window, cx, |l| {
+                    for a in found {
+                        l.model.attach(a);
+                    }
+                    if let Some(m) = msg {
+                        l.model.status = m;
+                    }
+                });
+            }
+            AttachRow::SideQuestion => self.with_live(window, cx, |l| l.model.arm_btw()),
+        }
+    }
+
+    fn attach_note(&mut self, msg: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.with_live(window, cx, |l| l.model.set_error(msg));
+    }
+
+    /// Files picked or dropped: each becomes a chip (or an error on the status line).
+    pub fn attach_paths(
+        &mut self,
+        paths: &[std::path::PathBuf],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.with_live(window, cx, |l| {
+            for p in paths {
+                l.model.attach_path(p);
+            }
+        });
+    }
+
+    /// ctrl-v: an image on the clipboard becomes a chip. (Text paste is not built.)
+    fn paste_attach(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let img = cx.read_from_clipboard().and_then(|c| {
+            c.entries().iter().find_map(|e| match e {
+                gpui::ClipboardEntry::Image(i) => Some(i.clone()),
+                _ => None,
+            })
+        });
+        let Some(img) = img else {
+            return self.attach_note("no image on the clipboard".into(), window, cx);
+        };
+        let (ext, mt) = match img.format {
+            gpui::ImageFormat::Png => ("png", "image/png"),
+            gpui::ImageFormat::Jpeg => ("jpg", "image/jpeg"),
+            gpui::ImageFormat::Webp => ("webp", "image/webp"),
+            gpui::ImageFormat::Gif => ("gif", "image/gif"),
+            _ => {
+                return self.attach_note("clipboard image format not supported".into(), window, cx);
+            }
+        };
+        let name = format!("pasted.{ext}");
+        match crate::attach::image_input(&name, mt, &img.bytes) {
+            Ok(a) => self.with_live(window, cx, |l| l.model.attach(a)),
+            Err(e) => self.attach_note(e, window, cx),
         }
     }
 
@@ -2545,6 +2662,10 @@ impl Render for Workbench {
                 cx.listener(|t, _: &OpenContextPanel, w, cx| t.open_menu(Menu::Context, w, cx)),
             )
             .on_action(cx.listener(|t, _: &TogglePlanMode, w, cx| t.toggle_plan(w, cx)))
+            .on_action(cx.listener(|t, _: &PasteAttach, w, cx| t.paste_attach(w, cx)))
+            .on_drop(
+                cx.listener(|t, p: &gpui::ExternalPaths, w, cx| t.attach_paths(p.paths(), w, cx)),
+            )
             .on_action(cx.listener(|t, _: &ToggleAttachment, _, cx| t.toggle_attachment(cx)))
             .on_action(cx.listener(|t, _: &PinFile, _, cx| t.pin_file(cx)))
             .on_key_down(cx.listener(Self::on_key))
@@ -3198,6 +3319,65 @@ mod tests {
                     ..Default::default()
                 },
                 attachments: vec![],
+            }]
+        );
+    }
+
+    #[gpui::test]
+    fn picked_files_show_as_chips_that_can_be_removed_and_ride_the_send(cx: &mut TestAppContext) {
+        let (wb, cx) = open_live(cx);
+        cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+        cx.run_until_parked();
+        sent(&wb, cx);
+        let dir = std::env::temp_dir().join(format!("clerse-chip-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (a, b) = (dir.join("a.txt"), dir.join("b.txt"));
+        std::fs::write(&a, "one").unwrap();
+        std::fs::write(&b, "two").unwrap();
+        wb.update_in(cx, |t, w, cx| t.attach_paths(&[a, b], w, cx));
+        cx.run_until_parked();
+        cx.simulate_resize(gpui::size(px(1601.), px(1000.)));
+        assert!(cx.debug_bounds("composer-chip-x-1").is_some(), "two chips");
+        click_on(cx, "composer-chip-x-0");
+        cx.run_until_parked();
+        cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+        let shown = |t: &Workbench, cx: &App| {
+            let win = t.composer_win.unwrap();
+            t.windows[&win].read(cx).composer_ui.clone().unwrap().chips
+        };
+        assert_eq!(wb.read_with(cx, shown), ["b.txt"], "one left");
+        cx.simulate_keystrokes("enter");
+        cx.simulate_input("look");
+        click_on(cx, "composer-send");
+        let calls = sent(&wb, cx);
+        let [Call::TurnSend { attachments, .. }] = &calls[..] else {
+            panic!("{calls:?}")
+        };
+        assert_eq!(
+            attachments
+                .iter()
+                .map(|a| (a.name.as_str(), a.data.as_str()))
+                .collect::<Vec<_>>(),
+            [("b.txt", "two")]
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[gpui::test]
+    fn the_attach_menu_arms_a_side_question_that_goes_out_as_aside_ask(cx: &mut TestAppContext) {
+        let (wb, cx) = open_live(cx);
+        cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+        cx.run_until_parked();
+        sent(&wb, cx);
+        click_on(cx, "composer-attach");
+        click_on(cx, "popover-row-2");
+        cx.simulate_input("why?");
+        cx.simulate_keystrokes("enter");
+        assert_eq!(
+            sent(&wb, cx),
+            vec![Call::AsideAsk {
+                node_id: 2,
+                prompt: "why?".into()
             }]
         );
     }

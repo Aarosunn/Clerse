@@ -696,6 +696,79 @@ pub fn reader_scene(model: &Model, ui: &UiState, now_ms: i64, wide: bool) -> Opt
         }
     }
 
+    // Side questions of this thread (the daemon's `aside.*`, ADR 0007), beside the message they
+    // were asked on. Newest last, like the chat. Keys: b asks, D deletes the newest, B branches.
+    let in_thread: std::collections::HashSet<NodeId> = model
+        .nodes
+        .iter()
+        .filter(|n| d.win_of_node.get(&n.id) == Some(&win))
+        .map(|n| n.id)
+        .collect();
+    let mut asides: Vec<_> = model
+        .asides
+        .iter()
+        .filter(|a| a.node_id.is_some_and(|n| in_thread.contains(&n)))
+        .collect();
+    asides.sort_by_key(|a| a.id);
+    for a in asides {
+        let node = a.node_id.expect("filtered");
+        let Some(anchor) = (0..items.len()).find(|&i| d.node_of_item.get(&(win, i)) == Some(&node))
+        else {
+            continue;
+        };
+        let streaming = a.status == clerse_protocol::NodeStatus::Streaming;
+        let answer = match (&a.content.error, a.content.text.is_empty()) {
+            (Some(e), true) => e.clone(),
+            (_, true) => "…".into(),
+            _ => a.content.text.clone(),
+        };
+        let lines = (a.question.len() + answer.len()) as f32 / 36.0 + 3.0;
+        let (x, w) = item_x_w(g.left);
+        let at = icons.entry(anchor).or_default();
+        at.push(MarginIcon {
+            kind: SideKind::Btw,
+            open: true,
+            y: fallback(anchor).y + 14.0 + 29.0 * at.len() as f32,
+        });
+        left.push(SideItem {
+            kind: SideKind::Btw,
+            title: a.question.clone(),
+            meta: Some(
+                match a.status {
+                    clerse_protocol::NodeStatus::Streaming => "answering",
+                    clerse_protocol::NodeStatus::Error => "failed",
+                    _ => "side question",
+                }
+                .into(),
+            ),
+            dot: if streaming { Dot::Running } else { Dot::None },
+            open: true,
+            rect: Rect {
+                x,
+                y: g.left.y + COLUMN_PAD,
+                w,
+                h: (44.0 + 19.0 * lines).min(g.left.h - 2.0 * COLUMN_PAD),
+            },
+            anchor: Some(anchor),
+            stack: None,
+            front: true,
+            tab: None,
+            body: SideBody::Chat {
+                bubbles: vec![
+                    Bubble {
+                        from_user: true,
+                        text: a.question.clone(),
+                    },
+                    Bubble {
+                        from_user: false,
+                        text: answer,
+                    },
+                ],
+                placeholder: "b asks · D deletes · B makes a branch".into(),
+            },
+        });
+    }
+
     let reader_items = items
         .iter()
         .enumerate()
@@ -801,7 +874,16 @@ pub fn reader_scene(model: &Model, ui: &UiState, now_ms: i64, wide: bool) -> Opt
             inbox: model.permissions.len() as u32,
             view: RailView::Reader,
             thread,
-            left: column("Files read", g.left, left, false),
+            left: column(
+                if model.asides.is_empty() {
+                    "Files read"
+                } else {
+                    "Files and side questions"
+                },
+                g.left,
+                left,
+                false,
+            ),
             right: column("From this conversation", g.right, right, true),
         },
         win,
@@ -1101,6 +1183,64 @@ mod tests {
             r.scene.thread.meta.files_changed, "1 file changed",
             "a.rs only"
         );
+    }
+
+    #[test]
+    fn live_reader_shows_this_threads_side_questions_beside_their_message() {
+        let mut m = live_model();
+        let aside = |id: i64, node: i64, text: &str| clerse_protocol::Aside {
+            id,
+            project_id: 1,
+            node_id: Some(node),
+            question: format!("q{id}"),
+            status: clerse_protocol::NodeStatus::Done,
+            content: clerse_protocol::NodeContent {
+                text: text.into(),
+                ..Default::default()
+            },
+            plan_base: None,
+            created_at: id,
+        };
+        // 2 is in the shown chain 1-2-3-4; 5 is the other fork.
+        m.asides = vec![
+            aside(9, 5, "elsewhere"),
+            aside(8, 4, "last"),
+            aside(7, 2, "first"),
+        ];
+        let r = reader_scene(&m, &UiState::default(), 0, false).unwrap();
+        assert_eq!(r.scene.validate(), Ok(()));
+        let btw: Vec<_> = r
+            .scene
+            .left
+            .groups
+            .iter()
+            .flat_map(|g| &g.items)
+            .filter(|i| i.kind == SideKind::Btw)
+            .collect();
+        assert_eq!(
+            btw.iter().map(|i| i.title.as_str()).collect::<Vec<_>>(),
+            ["q7", "q8"],
+            "oldest first, not the other fork's"
+        );
+        let SideBody::Chat { bubbles, .. } = &btw[0].body else {
+            panic!()
+        };
+        assert_eq!(
+            (bubbles[0].from_user, bubbles[1].text.as_str()),
+            (true, "first")
+        );
+        assert!(btw[0].anchor.is_some());
+        assert!(
+            r.scene
+                .thread
+                .items
+                .iter()
+                .any(|i| i.icons.iter().any(|m| m.kind == SideKind::Btw))
+        );
+        // Still in the fork the other way round.
+        m.select(Some(5));
+        let r = reader_scene(&m, &UiState::default(), 0, false).unwrap();
+        assert_eq!(side_items(&r.scene.left).len(), 1);
     }
 
     #[test]

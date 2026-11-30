@@ -1593,6 +1593,27 @@ const COMMANDS: &[Command] = &[
     ),
     cmd(
         "Chat",
+        Glyph::Info,
+        "Ask a side question about the selected message",
+        &["b"],
+        Cmd::Canvas(&["b"]),
+    ),
+    cmd(
+        "Chat",
+        Glyph::Branch,
+        "Turn the newest side question into a branch",
+        &["B"],
+        Cmd::Canvas(&["B"]),
+    ),
+    cmd(
+        "Chat",
+        Glyph::X,
+        "Delete the newest side question",
+        &["D"],
+        Cmd::Canvas(&["D"]),
+    ),
+    cmd(
+        "Chat",
         Glyph::X,
         "Cancel the running turn",
         &["ctrl", "c"],
