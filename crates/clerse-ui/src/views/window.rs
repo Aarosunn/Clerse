@@ -95,6 +95,8 @@ pub enum WinEvent {
     ViewerTab(WinId),
     /// Mouse down on a Viewer's tab chip (attachment id) at this screen point: a tab drag may start.
     TabGrab(WinId, gpui::Point<gpui::Pixels>),
+    /// A double click on a branch or Viewer window's title text: open its rename field.
+    Rename(WinId),
 }
 
 /// What a click on a tool line means.
@@ -364,6 +366,8 @@ pub struct ThreadWindow {
     pub cursor: Option<usize>,
     /// The live text input, only on the window with the full composer.
     pub input: Option<Entity<TextInput>>,
+    /// The rename field, only on the window being renamed (drawn in place of its title).
+    pub rename: Option<Entity<TextInput>>,
     /// Items a line leaves from without a margin icon (they get a probe).
     pub anchored: Vec<usize>,
     /// Other members of this window's stack, back to front (only their tabs show).
@@ -501,6 +505,7 @@ impl ThreadWindow {
             selected: false,
             cursor: None,
             input: None,
+            rename: None,
             anchored: vec![],
             stack_back: vec![],
             closed: vec![],
@@ -1328,6 +1333,17 @@ impl ThreadWindow {
                     }
                 }
             });
+        if crate::rename::can_rename(w) {
+            let on = self.on_event.clone();
+            frame = frame.on_title_double_click(move |_, w, cx| on(WinEvent::Rename(id), w, cx));
+        }
+        if let Some(input) = &self.rename {
+            let field = div()
+                .w_full()
+                .debug_selector(move || format!("rename-{id}"))
+                .child(input.clone());
+            frame = frame.title_field(field, crate::rename::field_width(&w.title));
+        }
         if let Some(i) = kind_icon(w.kind) {
             frame = frame.icon(i);
         }

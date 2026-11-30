@@ -33,6 +33,7 @@ use super::stream::Stream;
 use super::window::{Anchor, Anchors, EventHandler, ThreadWindow, WinEvent};
 use super::*;
 use crate::derive::{EMPTY_WIN, derive};
+use crate::rename::Rename;
 use crate::scene::{Body, Composer, Item, Rect, Scene, WinId, WinKind};
 use crate::select::{drawn_rects, message_order, select_window, window_views};
 use crate::state::{Mode, Model, View};
@@ -81,6 +82,13 @@ const ADD_ROWS: [ui::DrawerRow; 5] = [
     ui::DrawerRow::new("Progress", Icon::Check, true),
 ];
 
+/// An open rename field: the rules (`Rename`), the text input, and the blur watch that saves it.
+struct RenameField {
+    r: Rename,
+    input: Entity<TextInput>,
+    _subs: [gpui::Subscription; 2],
+}
+
 pub struct Workbench {
     pub scene: Scene,
     focus: FocusHandle,
@@ -90,6 +98,12 @@ pub struct Workbench {
     pub input: Entity<TextInput>,
     /// The rail's Add drawer is open (rail `+`).
     add_open: bool,
+    /// The rename field of a branch or Viewer tab, while one is open.
+    renaming: Option<RenameField>,
+    /// New titles of renamed branch and Viewer windows, by window id. In memory only: the DAG
+    /// does not hold titles, and a settings key would need ids that outlive the session (Viewer
+    /// ids are derived). Applied to the scene in `sync`.
+    titles: HashMap<WinId, String>,
     /// The add-project field (ctrl-n).
     pub path_input: Entity<TextInput>,
     anchors: Anchors,
@@ -242,6 +256,8 @@ impl Workbench {
             },
             windows: HashMap::new(),
             input,
+            renaming: None,
+            titles: HashMap::new(),
             path_input,
             anchors: Rc::default(),
             last: Rc::new(RefCell::new(HashMap::new())),
@@ -891,6 +907,17 @@ impl Workbench {
     /// Push scene state into the window entities (creating missing ones, dropping stale ones);
     /// only windows whose view changed are notified. Then move the drafts with the composer.
     fn sync(&mut self, cx: &mut Context<Self>) {
+        for w in &mut self.scene.windows {
+            if let Some(t) = self.titles.get(&w.id) {
+                w.title.clone_from(t);
+                // The breadcrumb's window segment (project, window, branch) shows it too.
+                if self.scene.selected == Some(w.id)
+                    && let Some(c) = self.scene.crumb.get_mut(1)
+                {
+                    c.text.clone_from(t);
+                }
+            }
+        }
         let ids: HashSet<WinId> = self.scene.windows.iter().map(|w| w.id).collect();
         self.windows.retain(|id, _| ids.contains(id));
         self.hidden.retain(|id| ids.contains(id));
@@ -930,6 +957,11 @@ impl Workbench {
                 .filter(|(cw, _)| shown && *cw == id)
                 .map(|(_, i)| i);
             let input = full.then(|| self.input.clone());
+            let rename = self
+                .renaming
+                .as_ref()
+                .filter(|f| f.r.win == id)
+                .map(|f| f.input.clone());
             let status = if full { status.clone() } else { None };
             let composer_ui = match &v.win.body {
                 Body::Thread {
@@ -965,6 +997,12 @@ impl Workbench {
                 if t.input.as_ref().map(Entity::entity_id) != input.as_ref().map(Entity::entity_id)
                 {
                     t.input = input;
+                    changed = true;
+                }
+                if t.rename.as_ref().map(Entity::entity_id)
+                    != rename.as_ref().map(Entity::entity_id)
+                {
+                    t.rename = rename;
                     changed = true;
                 }
                 if t.status != status {
@@ -1258,7 +1296,76 @@ impl Workbench {
             WinEvent::Minimise(id) => self.minimise(id, cx),
             WinEvent::ViewerTab(tab) => self.show_tab(tab, cx),
             WinEvent::TabGrab(tab, at) => self.tab_drag = Some((tab, at)),
+            WinEvent::Rename(id) => self.start_rename(id, window, cx),
         }
+    }
+
+    /// Double click on a branch or Viewer title: its text becomes a selected field. Enter saves,
+    /// Esc cancels, a click away or focus loss saves (`Rename::finish` keeps the old name for
+    /// blank or unchanged text).
+    fn start_rename(&mut self, id: WinId, window: &mut Window, cx: &mut Context<Self>) {
+        self.finish_rename(None, window, cx);
+        let Some(r) = self
+            .scene
+            .windows
+            .iter()
+            .find(|w| w.id == id)
+            .and_then(Rename::start)
+        else {
+            return;
+        };
+        let title = self
+            .scene
+            .windows
+            .iter()
+            .find(|w| w.id == id)
+            .map(|w| w.title.clone());
+        let input = cx.new(|cx| TextInput::new("", window, cx));
+        input.update(cx, |i, _| {
+            i.set_text(title.unwrap_or_default());
+            i.select_all();
+        });
+        let focus = input.read(cx).focus.clone();
+        let subs = [
+            cx.subscribe_in(&input, window, |t, _, e: &Submitted, w, cx| {
+                t.finish_rename(Some(e.0.clone()), w, cx)
+            }),
+            cx.on_blur(&focus, window, |t, w, cx| t.save_rename(w, cx)),
+        ];
+        window.focus(&focus);
+        self.renaming = Some(RenameField {
+            r,
+            input,
+            _subs: subs,
+        });
+        self.sync(cx);
+    }
+
+    /// Close the open field with what is typed in it (a click away, a lost focus).
+    fn save_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let typed = self
+            .renaming
+            .as_ref()
+            .map(|f| f.input.read(cx).content.to_string());
+        self.finish_rename(typed, window, cx);
+    }
+
+    /// Close the open field: `typed` is the text to save, `None` cancels (Esc).
+    fn finish_rename(
+        &mut self,
+        typed: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(f) = self.renaming.take() else {
+            return;
+        };
+        let win = f.r.win;
+        if let Some(t) = f.r.finish(typed.as_deref()) {
+            self.titles.insert(win, t);
+        }
+        window.focus(&self.focus);
+        self.sync(cx);
     }
 
     /// A click on a tool line of message `item` of thread `win` (live threads; the Reader only
@@ -1821,6 +1928,10 @@ impl Workbench {
 
     /// Esc: back to normal mode; the canvas takes the keys.
     fn focus_canvas(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Esc in the rename field cancels it and nothing else.
+        if self.renaming.is_some() {
+            return self.finish_rename(None, window, cx);
+        }
         // A dropped Esc (the request card's grace period) leaves the focus in the composer too.
         if self.model_key("escape", false, window, cx) {
             window.focus(&self.focus);
@@ -2359,6 +2470,15 @@ impl Render for Workbench {
                 {
                     t.drag = Some(e.position);
                     cx.stop_propagation();
+                }
+            }))
+            // A press outside the rename field saves it (the press itself goes on).
+            .capture_any_mouse_down(cx.listener(|t, e: &MouseDownEvent, w, cx| {
+                if t.renaming
+                    .as_ref()
+                    .is_some_and(|f| !f.input.read(cx).bounds.contains(&e.position))
+                {
+                    t.save_rename(w, cx);
                 }
             }))
             // Windows stop the bubbling release, so a shift-drag over one would leave `drag` set.
@@ -3292,6 +3412,82 @@ mod tests {
         wb.read_with(cx, |t, _| {
             assert!(t.live_ref().unwrap().ui.win_pos.is_empty())
         });
+    }
+
+    fn double_click(cx: &mut VisualTestContext, at: Point<Pixels>) {
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+        let m = Modifiers::default();
+        cx.simulate_mouse_move(at, None, m);
+        for click_count in [1, 2] {
+            cx.simulate_event(gpui::MouseDownEvent {
+                button: MouseButton::Left,
+                position: at,
+                modifiers: m,
+                click_count,
+                first_mouse: false,
+            });
+            cx.simulate_event(gpui::MouseUpEvent {
+                button: MouseButton::Left,
+                position: at,
+                modifiers: m,
+                click_count,
+            });
+        }
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn double_clicking_a_viewer_title_renames_it(cx: &mut TestAppContext) {
+        let (wb, cx) = open_with_viewer(cx);
+        let id = crate::derive::pinned_win(0);
+        let title = |cx: &mut VisualTestContext| {
+            wb.read_with(cx, |t, _| {
+                t.scene
+                    .windows
+                    .iter()
+                    .find(|w| w.id == id)
+                    .unwrap()
+                    .title
+                    .clone()
+            })
+        };
+        let old = title(cx);
+        let at = |cx: &mut VisualTestContext| {
+            cx.update(|w, _| w.refresh());
+            cx.run_until_parked();
+            cx.debug_bounds("win-title")
+                .expect("the title is drawn")
+                .center()
+        };
+        let p = at(cx);
+        double_click(cx, p);
+        assert!(
+            wb.read_with(cx, |t, _| t.renaming.is_some()),
+            "the field opens"
+        );
+        assert!(
+            cx.debug_bounds(Box::leak(format!("rename-{id}").into_boxed_str()))
+                .is_some()
+        );
+        // The text is selected: typing replaces it. Esc cancels.
+        cx.simulate_input("Esc me");
+        cx.simulate_keystrokes("escape");
+        assert!(wb.read_with(cx, |t, _| t.renaming.is_none()));
+        assert_eq!(title(cx), old, "Esc keeps the old name");
+        // Again: Enter saves.
+        let p = at(cx);
+        double_click(cx, p);
+        cx.simulate_input("Spec notes");
+        cx.simulate_keystrokes("enter");
+        assert_eq!(title(cx), "Spec notes");
+        // Again, blank, then a click away: the name stays.
+        let p = at(cx);
+        double_click(cx, p);
+        cx.simulate_keystrokes("backspace");
+        click(cx, point(px(5.), px(700.)));
+        assert!(wb.read_with(cx, |t, _| t.renaming.is_none()));
+        assert_eq!(title(cx), "Spec notes", "blank keeps the old name");
     }
 
     #[gpui::test]
