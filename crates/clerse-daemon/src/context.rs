@@ -98,8 +98,8 @@ fn category(c: &Value, raw: &Value) -> Option<ContextCategory> {
         Some("custom_agents") => items(&raw["agents"], "agentType"),
         Some("mcp_tools") => items(&raw["mcpTools"], "name"),
         Some("system_tools") => items(&raw["systemTools"], "name"),
-        // Recorded: an object of counters (plus arrays, which are skipped); zero rows are noise.
-        Some("messages") => counters(&raw["messageBreakdown"]),
+        // No `messages` items: the recorded `messageBreakdown` counters (attachments 21k under a
+        // 5k Messages row) are not parts of that row. `systemTools` is absent in `summary`.
         _ => vec![],
     };
     Some(ContextCategory {
@@ -119,20 +119,6 @@ fn items(list: &Value, name_key: &str) -> Vec<ContextItem> {
             Some(ContextItem {
                 name: i[name_key].as_str()?.to_owned(),
                 tokens: i["tokens"].as_u64()?,
-            })
-        })
-        .collect()
-}
-
-fn counters(o: &Value) -> Vec<ContextItem> {
-    o.as_object()
-        .into_iter()
-        .flatten()
-        .filter_map(|(k, v)| {
-            let tokens = v.as_u64().filter(|&t| t > 0)?;
-            Some(ContextItem {
-                name: k.clone(),
-                tokens,
             })
         })
         .collect()
@@ -166,9 +152,8 @@ mod tests {
         let by = |id: &str| u.categories.iter().find(|c| c.id.as_deref() == Some(id));
         assert_eq!(by("skills").unwrap().items.len(), 15);
         assert_eq!(by("skills").unwrap().items[0].name, "dataviz");
-        // Zero counters and array fields of `messageBreakdown` are not rows.
-        let m = &by("messages").unwrap().items;
-        assert!(m.iter().all(|i| i.tokens > 0) && m.iter().any(|i| i.name == "attachmentTokens"));
+        // The recorded `messageBreakdown` is not parts of the Messages row: no items.
+        assert!(by("messages").unwrap().items.is_empty());
         assert_eq!(
             by("system_tools_deferred").unwrap().kind,
             ContextKind::Deferred
