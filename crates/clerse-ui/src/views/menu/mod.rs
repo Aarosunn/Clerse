@@ -188,7 +188,32 @@ impl MenuView {
 
 /// An overlay in a `w` x `h` window: at its mockup place at 1600 x 1000 (palette 360,132;
 /// settings 240,84), centred and at most the window minus margins otherwise (`fit::overlay`).
-fn overlay_at(o: &Overlay, (w, h): (f32, f32), tx: &Tx, local: &SheetUi) -> AnyElement {
+///
+/// `behind`: the menu screen's layout when one is drawn behind. The palette then drops from the
+/// top bar (`fit::palette_drop`) with a reveal from the top instead of the centred rise.
+fn overlay_at(
+    o: &Overlay,
+    (w, h): (f32, f32),
+    behind: Option<&MenuFit>,
+    tx: &Tx,
+    local: &SheetUi,
+) -> AnyElement {
+    if let (Overlay::Palette(p), Some(m)) = (o, behind) {
+        let r = fit::palette_drop(h, m);
+        let panel = div()
+            .absolute()
+            .left(u(r.x))
+            .top(u(r.y))
+            .w(u(r.w))
+            .overflow_hidden()
+            .occlude()
+            .debug_selector(|| "menu-palette-drop".into())
+            .child(palette::overlay(p, (r.w, r.h), tx));
+        // 200 ms: the clip grows from the top edge while it fades from .4 to 1.
+        return motion::animate(panel, "menu-palette-drop", motion::dur(200), move |d, t| {
+            d.h(u(r.h * t)).opacity(0.4 + 0.6 * t)
+        });
+    }
     let (r, el) = match o {
         Overlay::Palette(p) => {
             let r = fit::overlay(w, h, palette::SIZE, 132.);
@@ -439,6 +464,14 @@ impl Render for MenuView {
             details_slide: self.details_slide,
         };
         let local = self.local.clone();
+        // The screen behind an overlay, for the palette's drop.
+        let behind = match (&self.scene.screen, self.scene.backdrop) {
+            (Some(s), _) => Some(fit_of(s, size.0)),
+            (None, Backdrop::Menu1) => menu_fixtures::load("menu-1")
+                .and_then(|m| m.screen)
+                .map(|s| fit_of(&s, size.0)),
+            _ => None,
+        };
         let root = div().size_full().relative();
         if self.scene.backdrop == Backdrop::Live {
             // Over a live screen, or (no screen) over whatever the caller draws behind: the
@@ -469,7 +502,7 @@ impl Render for MenuView {
                 self.scene
                     .overlay
                     .as_ref()
-                    .map(|o| overlay_at(o, size, &tx, &local)),
+                    .map(|o| overlay_at(o, size, behind.as_ref(), &tx, &local)),
             );
         }
         let root = root.bg(color(MENU_APP));
@@ -489,7 +522,11 @@ impl Render for MenuView {
                     } else {
                         menu_scrim()
                     })
-                    .children(overlay.as_ref().map(|o| overlay_at(o, size, &tx, &local)))
+                    .children(
+                        overlay
+                            .as_ref()
+                            .map(|o| overlay_at(o, size, behind.as_ref(), &tx, &local)),
+                    )
             }
         }
     }
@@ -691,6 +728,23 @@ mod tests {
             "the first i opened it; the typed one did not close it"
         );
         let _ = std::fs::remove_file(&file);
+    }
+
+    #[gpui::test]
+    fn the_palette_drops_from_the_top_bar_over_a_live_screen(cx: &mut TestAppContext) {
+        let (_, cx) = open_menu(cx);
+        cx.simulate_resize(size(px(1600.), px(1000.)));
+        cx.simulate_keystrokes("ctrl-k");
+        // (gpui animations run on the real clock: let the 200 ms reveal finish.)
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+        let want = fit::palette_drop(1000., &fit::menu(1600., Some(352.)));
+        let b = cx.debug_bounds("menu-palette-drop").expect("palette");
+        assert_eq!(
+            (b.origin.x, b.origin.y, b.size.width, b.size.height),
+            (px(want.x), px(want.y), px(want.w), px(want.h))
+        );
     }
 
     #[gpui::test]
