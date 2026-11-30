@@ -1360,10 +1360,10 @@ async fn a_bad_model_is_refused_before_any_node_is_made() {
     assert!(env.log().matches("argv ").count() == 1);
 }
 
-/// UNVERIFIED shape (no real recording yet): the plan's quoted `get_context_usage` answer.
+/// Real recording: a `get_context_usage` `control_response` sent after a turn's `result`.
 const CONTEXT_SAMPLE: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/tests/unverified/get_context_usage.json"
+    "/../../fixtures/claude/context_usage.json"
 );
 
 #[tokio::test]
@@ -1379,7 +1379,7 @@ async fn a_finished_turn_stores_its_context_usage_and_clients_are_told() {
         ev,
         Event::ContextUsage {
             node_id: aid,
-            total_tokens: 42_263,
+            total_tokens: 19_538,
             max_tokens: 1_000_000
         }
     );
@@ -1411,7 +1411,7 @@ async fn a_finished_turn_stores_its_context_usage_and_clients_are_told() {
     env.restart().await;
     let mut c = env.client().await;
     let again = c.call("context.usage", json!({"node_id": aid})).await;
-    assert_eq!(again["total_tokens"], 42_263);
+    assert_eq!(again["total_tokens"], 19_538);
     assert_eq!(c.nodes(pid).await.len(), 2);
 }
 

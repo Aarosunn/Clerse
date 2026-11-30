@@ -30,10 +30,9 @@ No SPEC §4 decision changes.
   (children fork the session), so a snapshot is never invalidated. `context.usage` normalises it into `ContextUsage`
   on every read, so the normaliser can improve without re-recording. Upgrade path: a table, if pruning is ever needed.
 - Calls made on the plan's owner questions: `summary` precision is enough; an idle process lingering up to 3 s is
-  acceptable; settings-table storage now. The zero-prompt probe and one haiku recording are the lead's (see the run
-  report): until then **everything about the CLI side is UNVERIFIED** (that `-p` answers after `result`, the envelope,
-  the inner field names, the messages row id) and the daemon tests run on a plan-quoted fake shape
-  (`crates/clerse-daemon/tests/unverified/get_context_usage.json`), not a recording.
+  acceptable; settings-table storage now. The run-6 recording (`fixtures/claude/context_usage.json`)
+  settled the CLI side: `-p` answers after `result`, the envelope and inner field names are as parsed, `messages` is
+  the row id. Not settled: that the recorded request used `detail: "summary"`, and non-empty `mcpTools`/`agents` rows.
 - If the CLI never answers: `context.usage` returns `null` and the UI keeps its header-only meter.
 - Test change: tests that read "the last stdin line" as the prompt now skip the context request line.
 

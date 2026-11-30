@@ -151,7 +151,7 @@ pub enum CliEvent {
     },
     CanUseTool(AskLine),
     /// The CLI's answer to a control request WE sent (`response` is `None` for `subtype: "error"`).
-    /// UNVERIFIED shape: no recording yet (see `context.rs`).
+    /// Recorded: `fixtures/claude/context_usage.json` (see `context.rs`).
     ControlResponse {
         request_id: String,
         response: Option<Value>,

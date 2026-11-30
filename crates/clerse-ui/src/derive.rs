@@ -1384,7 +1384,7 @@ const SLUG_MAX: usize = 24;
 
 /// "11.8k" for 11 800 tokens.
 /// The context panel's rows. With a snapshot: a header ("42.3k of 1M · 4%"), then its categories,
-/// used ones biggest first, the auto-compact buffer and free space last. Without: the header-only
+/// used ones biggest first, then deferred, the auto-compact buffer and free space last. Without: the header-only
 /// view (whatever the last `result` gave) and a line saying the breakdown is missing.
 pub fn context_rows(
     snapshot: Option<&clerse_protocol::ContextUsage>,
@@ -1413,8 +1413,9 @@ pub fn context_rows(
         ("As of the last finished turn".into(), String::new()),
     ];
     let rank = |k: ContextKind| match k {
-        ContextKind::Buffer => 1,
-        ContextKind::Free => 2,
+        ContextKind::Deferred => 1, // listed, but not part of the total
+        ContextKind::Buffer => 2,
+        ContextKind::Free => 3,
         _ => 0,
     };
     let mut cats: Vec<_> = u.categories.iter().collect();

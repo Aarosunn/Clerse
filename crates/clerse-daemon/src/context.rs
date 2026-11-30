@@ -1,11 +1,12 @@
 //! Context usage: asking the turn's own `claude` process what fills its window, keeping the
 //! answer per assistant node, and normalising it for clients (ADR 0006).
 //!
-//! UNVERIFIED against a real CLI: the `control_response` envelope, and that `claude -p` answers
-//! a host control request after `result`. The inner field names come from the schema text in the
-//! 2.1.332 binary (plan `docs/plans/backend-context-mode-model.md` A.7). No recording exists yet;
-//! tests use `tests/unverified/get_context_usage.json`. Everything here is defensive: a missing
-//! field skips that piece, an unknown value becomes `Other`, nothing is an error.
+//! Recorded against the real CLI (`fixtures/claude/context_usage.json`, run 6): `claude -p` answers
+//! a host `get_context_usage` request sent after `result`. Real answers include
+//! `system_tools_deferred` (kind `deferred`, NOT part of `totalTokens`) and `autocompact_buffer`
+//! (kind `buffer`). Still UNVERIFIED: the shape of `mcpTools` / `agents` / `memoryFiles` rows when
+//! non-empty (the recording had none). Everything here is defensive: a missing field skips that
+//! piece, an unknown value becomes `Other`, nothing is an error.
 
 use clerse_protocol::{ContextCategory, ContextItem, ContextKind, ContextUsage, NodeId};
 use serde_json::{Value, json};
@@ -97,7 +98,7 @@ fn category(c: &Value, raw: &Value) -> Option<ContextCategory> {
         Some("custom_agents") => items(&raw["agents"], "agentType"),
         Some("mcp_tools") => items(&raw["mcpTools"], "name"),
         Some("system_tools") => items(&raw["systemTools"], "name"),
-        // UNVERIFIED shape and row id: an object of counters, e.g. {"toolCallTokens": 12}.
+        // Recorded: an object of counters (plus arrays, which are skipped); zero rows are noise.
         Some("messages") => counters(&raw["messageBreakdown"]),
         _ => vec![],
     };
@@ -128,9 +129,10 @@ fn counters(o: &Value) -> Vec<ContextItem> {
         .into_iter()
         .flatten()
         .filter_map(|(k, v)| {
+            let tokens = v.as_u64().filter(|&t| t > 0)?;
             Some(ContextItem {
                 name: k.clone(),
-                tokens: v.as_u64()?,
+                tokens,
             })
         })
         .collect()
@@ -140,9 +142,9 @@ fn counters(o: &Value) -> Vec<ContextItem> {
 mod tests {
     use super::*;
 
-    const FAKE: &str = include_str!("../tests/unverified/get_context_usage.json");
+    const FAKE: &str = include_str!("../../../fixtures/claude/context_usage.json");
 
-    /// The inner `response.response` of the UNVERIFIED sample.
+    /// The inner `response.response` of the recorded answer.
     fn sample() -> Value {
         serde_json::from_str::<Value>(FAKE).unwrap()["response"]["response"].clone()
     }
@@ -156,21 +158,42 @@ mod tests {
     }
 
     #[test]
-    fn sample_normalises_to_kinds_and_attached_items() {
+    fn recording_normalises_to_kinds_and_attached_items() {
         let u = normalise(&raw_to_store(sample(), 5), 3).unwrap();
         assert_eq!((u.node_id, u.captured_at), (3, 5));
-        assert_eq!((u.total_tokens, u.max_tokens), (42_263, 1_000_000));
-        assert_eq!(u.auto_compact_threshold, Some(950_000));
+        assert_eq!((u.total_tokens, u.max_tokens), (19_538, 1_000_000));
+        assert_eq!(u.auto_compact_threshold, Some(967_000));
         let by = |id: &str| u.categories.iter().find(|c| c.id.as_deref() == Some(id));
-        assert_eq!(by("memory_files").unwrap().items.len(), 2);
-        assert_eq!(by("skills").unwrap().items[0].name, "debug");
-        assert_eq!(by("custom_agents").unwrap().items[0].tokens, 90);
-        assert!(by("messages").unwrap().items.iter().any(|i| i.tokens > 0));
+        assert_eq!(by("skills").unwrap().items.len(), 15);
+        assert_eq!(by("skills").unwrap().items[0].name, "dataviz");
+        // Zero counters and array fields of `messageBreakdown` are not rows.
+        let m = &by("messages").unwrap().items;
+        assert!(m.iter().all(|i| i.tokens > 0) && m.iter().any(|i| i.name == "attachmentTokens"));
+        assert_eq!(
+            by("system_tools_deferred").unwrap().kind,
+            ContextKind::Deferred
+        );
         assert_eq!(by("free_space").unwrap().kind, ContextKind::Free);
         assert_eq!(by("autocompact_buffer").unwrap().kind, ContextKind::Buffer);
-        assert_eq!(by("system_prompt").unwrap().items.len(), 0);
-        // The unknown kind in the sample is `Other`, not an error.
-        assert!(u.categories.iter().any(|c| c.kind == ContextKind::Other));
+        assert!(by("system_prompt").unwrap().items.is_empty());
+        // Deferred tools are listed but not counted in the total.
+        let used: u64 = u
+            .categories
+            .iter()
+            .filter(|c| c.kind == ContextKind::Used)
+            .map(|c| c.tokens)
+            .sum();
+        assert_eq!(used, u.total_tokens);
+    }
+
+    #[test]
+    fn an_unknown_kind_is_other_not_an_error() {
+        let v = json!({"raw": {"totalTokens": 5, "maxTokens": 9, "categories": [
+            {"id": "x", "name": "New", "tokens": 1, "kind": "someday"}]}});
+        assert_eq!(
+            normalise(&v, 1).unwrap().categories[0].kind,
+            ContextKind::Other
+        );
     }
 
     #[test]
@@ -187,7 +210,7 @@ mod tests {
         let stored = raw_to_store(raw, 0);
         assert!(stored["raw"].get("skills").is_none());
         let u = normalise(&stored, 1).unwrap();
-        assert_eq!(u.total_tokens, 42_263);
+        assert_eq!(u.total_tokens, 19_538);
         assert!(u.categories.iter().all(|c| c.items.is_empty()));
     }
 
