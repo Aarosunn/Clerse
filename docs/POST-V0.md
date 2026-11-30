@@ -165,7 +165,10 @@ Measure first (ccusage, then Clerse's own cache meter); change one thing at a ti
 - Git sync: private chat-only GitHub repo made with the owner's `gh`; push after each turn, fetch on a timer,
   `ntfy` doorbell for near-live; one file per message; secret scan before push; share off by default.
 - iroh: one code path for same network (local discovery) and remote (hole punching, relay fallback); show the route.
-- Audience idea: hackathon teams.
+- Audience idea: hackathon teams. Catches: everyone needs a Claude plan, venue Wi-Fi may block peers (relay
+  fallback), no Windows yet.
+- iroh free plan: public relays, rate-limited (shared across all users), no uptime guarantee. Direct links skip it.
+- Others (cloud-hosted, unverified): Multipeer, Agor, Murmell, Conductor, AQ, Zed Delta (beta). Edge: no server.
 
 ## Branch files and worktrees (2026-11-30 discussion; phase 2, nothing built)
 - Overwrite detection is Clerse's own: the daemon sees every Edit/Write (and subagent edits) in the stream and the
@@ -194,6 +197,13 @@ Measure first (ccusage, then Clerse's own cache meter); change one thing at a ti
     deleted, overwritten file restored); run from a fork it undid both turns' edits. Bash changes are not covered.
   - `PreCompact` fires on the auto trigger (`trigger:"auto"`, forced with `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=1`, an
     undocumented knob). Blocking or adding instructions on auto: not verified.
+  - Finishing pass: on auto, a `PreCompact` hook that exits 2 blocks compaction silently (no `compact_boundary`,
+    turns still succeed, context keeps growing); instructions printed on stdout (exit 0) reach the summary (a planted
+    code word survived). So Clerse can steer or veto auto-compaction with a hook.
+  - Reflink worktree, extended: first release build 565 s, first debug 41 s, then a 1-line edit 4 s (daemon) / 12 s
+    (protocol). The one first build is the whole extra cost of a new worktree.
+  - Persistent sessions (branch v0.1, haiku, trivial turns): a live process answers chained turns in 2.54 s vs 4.19 s
+    when spawning per turn (about 1.65 s, 40% faster); turn 1 is 4.5-5.1 s either way.
 
 ## Pre-queued messages (2026-11-30 idea, owner; nothing built)
 - Queue messages even when Claude is idle, not only during a turn: write several prompts ahead, they wait in the

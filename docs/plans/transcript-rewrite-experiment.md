@@ -100,3 +100,17 @@ snapshotted at the first request: later forks keep it even with a different appe
 
 **Next if wanted:** sonnet E-B (~$2.5, after the weekly window rolls); the owner-run real-prefix probe (loads the
 owner's hooks and plugins, so not run unattended; command in `run6/exp/EA/RESULTS.md`).
+
+## Results, finishing pass (2026-11-30 afternoon; real cost this pass ≈ $4.2, all experiments ≈ $7.1)
+**Hard exp 1 (E-B) on sonnet, 5 runs per arm** (score of 6 / value from a tool result kept / warm cost):
+Native 6.0, 5/5, $0.063 · Pasted 4 KB tails 6.0, 5/5, $0.108 · Pasted 300-char tails 5.0, 0/5, $0.089 ·
+Compact 5.8, 4/5, $0.226. Same ranking as haiku; compact costs 3.6x native on sonnet (2.5x on haiku) and lost the
+tool-result value once. Verdict unchanged: official inputs only; a cleaner must keep ~4 KB of tool-output tail.
+**Exp 2 on sonnet (3 runs):** base session + forks: second branch reads 99.8% from cache (22,884 read / 54 written);
+paste per branch writes 9,174. Sonnet has no 4.6k first-fork rewrite (haiku-only quirk).
+**Exp 3 on sonnet:** same 1h global-scope markers on system blocks; the last-block marker sits on the user message in
+resumed requests (haiku: a trailing system message). No auth values in bodies; bodies deleted.
+**Real prefix (owner's own setup, hooks/plugins on):** 39.4k tokens on the first call vs ≈19.6k stripped. Tools and
+system blocks are identical; all the extra is first-message context: skills list ≈30k chars, session-start hook output
+≈13k, MCP text ≈11k, deferred-tool names ≈6k. So trimming skills/MCP/hooks for Clerse turns roughly halves the
+fixed prefix; that beats transcript cleaning. Not tested: whether a repo CLAUDE.md loads with the `user` source on.
