@@ -84,9 +84,9 @@ pub fn command(
 
 /// A side question's process (ADR 0007). No permission bridge by design: the CLI denies anything
 /// that would prompt (`--permission-prompts none`) and the daemon denies any control request it
-/// still gets, so a btw can never be granted a tool. Writing tools are also removed, and nothing is
-/// saved to disk. UNVERIFIED against the real CLI (plan U3-U5): that these flags combine with
-/// `--resume --fork-session`, and whether `--disallowedTools` keeps the prompt cache.
+/// still gets, so a btw can never be granted a tool. Nothing is saved to disk. The tool list is
+/// deliberately the chat's own (plan option A): any `--tools`/`--disallowedTools` changes the
+/// prompt prefix and loses the cache (recorded: cache_read 25k -> 0).
 pub(crate) fn aside_command(
     bin: &Path,
     cwd: &Path,
@@ -107,8 +107,6 @@ pub(crate) fn aside_command(
         "--permission-prompts",
         "none",
         "--no-session-persistence",
-        "--disallowedTools",
-        ASIDE_DENIED_TOOLS,
     ]);
     if let Some(m) = model {
         cmd.args(["--model", m]);
@@ -118,9 +116,6 @@ pub(crate) fn aside_command(
     }
     finish_command(cmd, cwd)
 }
-
-/// Tools a btw may not have. `TodoWrite` stays available (btw ticking the plan, plan section 4).
-const ASIDE_DENIED_TOOLS: &str = "Bash,Edit,Write,NotebookEdit,Agent";
 
 fn finish_command(mut cmd: Command, cwd: &Path) -> Command {
     scrub_env(&mut cmd, std::env::vars_os().map(|(k, _)| k));
@@ -519,7 +514,7 @@ fn check_attachments(atts: &[AttachmentInput]) -> Result<Vec<u64>, RpcError> {
 
 /// The `content` of the stdin user message. No attachments: the plain string, exactly as before.
 /// Otherwise blocks: images first, then one text block per text attachment, then the prompt.
-/// UNVERIFIED against the real CLI: image blocks on stream-json stdin (plan U1).
+/// Verified against the real CLI: image blocks on stream-json stdin (`fixtures/claude/attach.ndjson`).
 fn user_content(prompt: &str, atts: &[AttachmentInput]) -> Value {
     if atts.is_empty() {
         return json!(prompt);

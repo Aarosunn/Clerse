@@ -14,20 +14,21 @@ permission bridge") for one narrow case. No other SPEC §4 decision changes.
   would prompt is denied by the CLI itself) and without `--permission-prompt-tool`, and if a `control_request` still
   arrives the daemon answers `deny` (or "unsupported") at once. Nothing from a btw reaches `permissions::on_request`, so
   no permission card can come from one. `--permission-mode manual`, never `--dangerously-skip-permissions`.
-- Tool restriction: `--disallowedTools Bash,Edit,Write,NotebookEdit,Agent` (plan option B). `TodoWrite` is the one tool
-  left available, for btw ticking the plan (plan section 4, step 2); it is still denied if the CLI asks to prompt.
+- Tools: the chat's own list, no `--tools` / `--disallowedTools` (plan option A; was option B, amended 2026-11-30 after
+  the real recording). Any tool flag changes the prompt prefix: B read 0 cached tokens and wrote 23,291, A read 25,244
+  and wrote 337. Safety rests on `--permission-prompts none` (nothing that would prompt runs; no `control_request`
+  appeared) plus the daemon's own deny. Read-only tools may still run, in the chat's working tree.
 - `--no-session-persistence`: no transcript on disk.
 - Storage: an `asides` table (migration 0005), not a "side" flag on `nodes`: every reader of `node.list` would
   otherwise have to filter it out. Question and answer are never in the DAG and never in the main session.
 - Same model as the chat (`global/model`): a different model misses the prompt cache.
 - `aside.delete` exists (a finished aside only); the plan listed it as "not now", the UI's btw history needs it.
 
-## UNVERIFIED (needs a real run; recording commands are in the run report)
-- That `--permission-prompts none`, `--no-session-persistence` and `--disallowedTools` work together with
-  `--resume --fork-session` (plan U3, U4).
-- Whether `--disallowedTools` keeps the prompt cache (U5): compare `usage.cache_read_input_tokens` for options A, B, C.
-  If B loses the cache, switch to C (`--tools TodoWrite`) or accept the cost.
-- The plan tool's name in `-p` (`TodoWrite` vs `Task*`, U6).
+## Verified against the real CLI (2.1.332, haiku, 2026-11-30; `fixtures/claude/aside_A.ndjson`)
+- `--permission-prompts none --no-session-persistence --resume <sid> --fork-session` work together (U3, U4).
+- Option A keeps the cache (U5). Options B and C lose it.
+- No task-list tool (`TodoWrite` or `Task*`) exists in a `-p` session under these flags (U6): the model searched for it
+  and found nothing. A btw cannot tick the plan through a tool; the UI's display overlay is all that works.
 
 ## Costs and limits
 - A btw costs about one cache read of the chat plus a short answer. `cost_usd` inherits the same cumulative-total

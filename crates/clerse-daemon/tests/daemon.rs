@@ -2007,7 +2007,7 @@ fn first_stdin(env: &Env) -> Value {
 
 #[tokio::test]
 async fn attachments_become_blocks_refs_and_survive_a_restart() {
-    let mut env = Env::new("allow").await;
+    let mut env = Env::new("attach").await;
     let mut c = env.client().await;
     let (pid, root) = c.setup(&env.proj()).await;
     let (uid, _) = c
@@ -2064,7 +2064,7 @@ async fn attachments_become_blocks_refs_and_survive_a_restart() {
 
 #[tokio::test]
 async fn without_attachments_stdin_content_is_still_a_string() {
-    let env = Env::new("allow").await;
+    let env = Env::new("attach").await;
     let mut c = env.client().await;
     let (_, root) = c.setup(&env.proj()).await;
     c.turn(root, "plain").await;
@@ -2073,7 +2073,7 @@ async fn without_attachments_stdin_content_is_still_a_string() {
 
 #[tokio::test]
 async fn bad_attachments_are_refused_before_anything_is_stored() {
-    let env = Env::new("allow").await;
+    let env = Env::new("attach").await;
     let mut c = env.client().await;
     let (pid, root) = c.setup(&env.proj()).await;
     let big = "x".repeat(256 * 1024 + 1);
@@ -2164,8 +2164,8 @@ impl Client {
 
 #[tokio::test]
 async fn an_aside_answers_while_a_turn_waits_on_a_permission() {
-    // The main turn parks on a permission (recorded `deny`); the btw replays the text-only `resume`.
-    let env = Env::with_aside("deny", "resume", "").await;
+    // The main turn parks on a permission (recorded `deny`); the btw replays the recorded `aside_A`.
+    let env = Env::with_aside("deny", "aside_A", "").await;
     let mut c = env.client().await;
     let (pid, root) = c.setup(&env.proj()).await;
     let started = c
@@ -2199,15 +2199,14 @@ async fn an_aside_answers_while_a_turn_waits_on_a_permission() {
     );
     // The argv: no bridge, no disk, no writing tools, a fresh session (the turn has none yet).
     let argv = env.argv(1);
-    for want in [
-        "--permission-prompts none",
-        "--no-session-persistence",
-        "--disallowedTools",
-    ] {
+    for want in ["--permission-prompts none", "--no-session-persistence"] {
         assert!(argv.contains(want), "{argv}");
     }
     assert!(
-        !argv.contains("--permission-prompt-tool") && !argv.contains("--resume"),
+        !argv.contains("--permission-prompt-tool")
+            && !argv.contains("--resume")
+            && !argv.contains("--disallowedTools")
+            && !argv.contains("--tools"),
         "{argv}"
     );
     // The main turn finishes as usual.
@@ -2222,7 +2221,7 @@ async fn an_aside_answers_while_a_turn_waits_on_a_permission() {
 
 #[tokio::test]
 async fn an_aside_forks_the_last_finished_session_and_is_saved() {
-    let mut env = Env::with_aside("allow", "resume", "").await;
+    let mut env = Env::with_aside("allow", "aside_A", "").await;
     let mut c = env.client().await;
     let (pid, root) = c.setup(&env.proj()).await;
     let a1 = c.turn(root, "hi").await;
@@ -2294,7 +2293,7 @@ async fn an_aside_denies_any_control_request_itself() {
 
 #[tokio::test]
 async fn aside_cancel_restart_and_the_running_limit() {
-    let mut env = Env::with_aside("allow", "resume", "FAKE_CLAUDE_DELAY_MS='2000'").await;
+    let mut env = Env::with_aside("allow", "aside_A", "FAKE_CLAUDE_DELAY_MS='2000'").await;
     let mut c = env.client().await;
     let (pid, root) = c.setup(&env.proj()).await;
     let ask = |q: &'static str| json!({"node_id": root, "prompt": q});
@@ -2336,7 +2335,7 @@ fn todo_line(id: &str, status: &str) -> String {
 
 #[tokio::test]
 async fn an_aside_records_its_plan_call_and_the_plan_it_was_asked_under() {
-    // SYNTHETIC (no plan.ndjson recording yet, plan U6): the main turn writes a plan, a btw
+    // SYNTHETIC (the CLI has no plan tool in -p sessions, plan U6): the main turn writes a plan, a btw
     // asked afterwards calls the plan tool itself.
     let dir = tempfile::tempdir().unwrap();
     let main = dir.path().join("main.ndjson");

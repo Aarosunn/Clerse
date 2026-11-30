@@ -509,3 +509,12 @@ other fixtures are (paths, ids) and never hand-edit.
 When 1 and 3 are recorded, replace the synthetic fixtures in `tests/daemon.rs` (`todo_line` test) and the `resume`/`deny`
 stand-ins used as btw fixtures with the recordings, and drop the UNVERIFIED marks in `PROTOCOL.md`, ADR 0007 and
 `claude.rs`.
+
+## Recorded 2026-11-30 (run 6, haiku, ~$0.03; findings in `target/run-notes/run6/recordings/ATTACH-BTW-FINDINGS.md`)
+- U1 true: an image block plus a text block on stdin work (`fixtures/claude/attach.ndjson`).
+- U3, U4 true; U5: option A keeps the cache (read 25,244 / write 337), B and C lose it (read 0 / 649). Daemon switched to A.
+- U6: **no task-list tool exists in a `-p` session** (no `TodoWrite`, and `TaskCreate/Update/List` found nothing via
+  ToolSearch). Plan ticks by a btw through a tool are unverifiable and cannot work under these flags; step 4 of section 4
+  is the display overlay only. Check whether the daemon's normal turn flags expose a plan tool before relying on one.
+- Fixtures: `attach.ndjson` and `aside_A.ndjson` replace the stand-ins in the attachment and btw daemon tests. The
+  synthetic plan-call test (`an_aside_records_its_plan_call...`) stays synthetic: nothing real can be recorded.
