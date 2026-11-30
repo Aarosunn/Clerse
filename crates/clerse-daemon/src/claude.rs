@@ -6,7 +6,8 @@ use crate::App;
 use crate::permissions::{self, Ask};
 use crate::store::now_ms;
 use clerse_protocol::{
-    Event, Node, NodeContent, NodeId, NodeStatus, ProjectId, Role, RpcError, ToolCall, TurnStarted,
+    EndReason, Event, Node, NodeContent, NodeId, NodeStatus, ProjectId, Role, RpcError, ToolCall,
+    TurnStarted,
 };
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -147,6 +148,8 @@ pub enum CliEvent {
         session_id: Option<String>,
         cost_usd: Option<f64>,
         usage: Value,
+        /// The CLI's `api_error_status` when it is a number (unverified shape: no fixture has one).
+        api_status: Option<u16>,
     },
 }
 
@@ -247,6 +250,9 @@ pub fn parse_line(line: &str) -> Vec<CliEvent> {
             session_id: s(&v["session_id"]),
             cost_usd: v["total_cost_usd"].as_f64(),
             usage: v["usage"].clone(),
+            api_status: v["api_error_status"]
+                .as_u64()
+                .and_then(|n| u16::try_from(n).ok()),
         }),
         _ => {}
     }
@@ -281,6 +287,19 @@ fn truncate(mut s: String, max: usize) -> String {
         s.push_str("\n[truncated by clerse]");
     }
     s
+}
+
+/// Why a `result` line ended the turn. Unverified against the real CLI: no fixture has an error
+/// result, so an overload that arrives some other way is `CliError` and its text is still shown.
+fn classify(is_error: bool, api_status: Option<u16>) -> EndReason {
+    match (is_error, api_status) {
+        (false, _) => EndReason::Completed,
+        (true, Some(529)) => EndReason::Overloaded,
+        (true, Some(429)) => EndReason::RateLimited,
+        (true, Some(401 | 403)) => EndReason::Auth,
+        (true, Some(_)) => EndReason::ApiError,
+        (true, None) => EndReason::CliError,
+    }
 }
 
 // ---------- turn.send ----------
@@ -444,6 +463,7 @@ async fn supervise(app: Arc<App>, project_id: ProjectId, node_id: NodeId, mut ru
     let msg = format!("turn task failed: {e}");
     n.status = NodeStatus::Error;
     n.content.error = Some(msg.clone());
+    n.content.end = Some(EndReason::Internal);
     n.content.finished_at = Some(now_ms().max(n.created_at));
     if let Err(e) = app.store.save_node(&n) {
         eprintln!("clerse-daemon: could not save node {node_id}: {e}");
@@ -453,6 +473,7 @@ async fn supervise(app: Arc<App>, project_id: ProjectId, node_id: NodeId, mut ru
         Event::Error {
             node_id: Some(node_id),
             message: msg,
+            reason: Some(EndReason::Internal),
         },
     );
     app.emit(project_id, Event::NodeUpdated { node: n });
@@ -518,7 +539,12 @@ impl Turn {
     async fn run(mut self, mut cmd: Command, bin: PathBuf, prompt: String) {
         let mut child = match cmd.spawn() {
             Ok(c) => c,
-            Err(e) => return self.fail(format!("failed to start {}: {e}", bin.display())),
+            Err(e) => {
+                return self.fail(
+                    EndReason::SpawnFailed,
+                    format!("failed to start {}: {e}", bin.display()),
+                );
+            }
         };
         eprintln!(
             "clerse-daemon: turn for node {} started (pid {:?})",
@@ -602,16 +628,19 @@ impl Turn {
             }
         };
         if cancelled {
-            self.fail("cancelled".into());
+            self.fail(EndReason::Cancelled, "cancelled".into());
         } else if !finished {
             // The process is gone, so stderr hits EOF; give the reader task a moment to drain it.
             let _ = tokio::time::timeout(Duration::from_secs(1), &mut stderr_task.0).await;
             let t = tail.lock().unwrap_or_else(|e| e.into_inner());
             let tail = String::from_utf8_lossy(&t);
-            self.fail(format!(
-                "claude exited without a result ({status}). stderr: {}",
-                tail.trim()
-            ));
+            self.fail(
+                EndReason::Crashed,
+                format!(
+                    "claude exited without a result ({status}). stderr: {}",
+                    tail.trim()
+                ),
+            );
         }
     }
 
@@ -719,8 +748,12 @@ impl Turn {
                 session_id,
                 cost_usd,
                 usage,
+                api_status,
             } => {
+                let reason = classify(is_error, api_status);
                 let c = &mut self.node.content;
+                c.end = Some(reason);
+                c.api_status = api_status.filter(|_| is_error);
                 if c.text.is_empty() {
                     c.text = text.clone();
                 }
@@ -750,6 +783,7 @@ impl Turn {
                     session_id,
                     usage,
                     is_error,
+                    reason: Some(reason),
                 });
                 self.emit(Event::NodeUpdated {
                     node: self.node.clone(),
@@ -771,13 +805,14 @@ impl Turn {
         self.save();
     }
 
-    fn fail(&mut self, msg: String) {
+    fn fail(&mut self, reason: EndReason, msg: String) {
         eprintln!(
             "clerse-daemon: turn for node {} failed: {msg}",
             self.node.id
         );
         self.node.status = NodeStatus::Error;
         self.node.content.error = Some(msg.clone());
+        self.node.content.end = Some(reason);
         self.stamp_finished();
         self.save();
         // Before the events: a client reacting to `error` must not be told `busy`.
@@ -785,6 +820,7 @@ impl Turn {
         self.emit(Event::Error {
             node_id: Some(self.node.id),
             message: msg,
+            reason: Some(reason),
         });
         self.emit(Event::NodeUpdated {
             node: self.node.clone(),
@@ -890,6 +926,38 @@ mod tests {
         assert_eq!(ask.tool_name, "AskUserQuestion");
         assert!(ask.input["questions"].is_array());
         assert_eq!(result_text(&evs), "Blue");
+    }
+
+    #[test]
+    fn classify_covers_every_result_shape() {
+        use EndReason::*;
+        for (err, st, want) in [
+            (false, None, Completed),
+            (false, Some(529), Completed),
+            (true, Some(529), Overloaded),
+            (true, Some(429), RateLimited),
+            (true, Some(401), Auth),
+            (true, Some(403), Auth),
+            (true, Some(500), ApiError),
+            (true, None, CliError),
+        ] {
+            assert_eq!(classify(err, st), want, "{err} {st:?}");
+        }
+    }
+
+    #[test]
+    fn result_line_api_status_is_read_only_when_a_number() {
+        let status = |extra: &str| {
+            let l = format!(r#"{{"type":"result","is_error":true,"result":"x"{extra}}}"#);
+            match parse_line(&l).pop() {
+                Some(CliEvent::Result { api_status, .. }) => api_status,
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(status(r#","api_error_status":529"#), Some(529));
+        assert_eq!(status(r#","api_error_status":"overloaded""#), None);
+        assert_eq!(status(r#","api_error_status":null"#), None);
+        assert_eq!(status(""), None);
     }
 
     #[test]

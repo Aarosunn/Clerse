@@ -855,7 +855,9 @@ impl Model {
                     };
                 }
             }
-            Event::Error { node_id, message } => {
+            Event::Error {
+                node_id, message, ..
+            } => {
                 if let Some(n) = node_id.and_then(|id| self.node_mut(id)) {
                     n.status = NodeStatus::Error;
                     n.content.error = Some(message.clone());
@@ -2370,12 +2372,14 @@ mod tests {
             is_error: true,
             session_id: None,
             usage: Value::Null,
+            reason: None,
         });
         assert_eq!(m.status, "turn failed: it broke");
         assert!(m.status_is_error());
         m.apply(Event::Error {
             node_id: Some(2),
             message: "cancelled".into(),
+            reason: None,
         });
         assert_eq!(m.status, "turn cancelled");
         assert!(!m.status_is_error());

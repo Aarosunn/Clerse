@@ -10,6 +10,7 @@ use std::sync::{Mutex, MutexGuard};
 const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0001_init.sql"),
     include_str!("../migrations/0002_finished_at.sql"),
+    include_str!("../migrations/0003_end_reason.sql"),
 ];
 
 pub type DbResult<T> = rusqlite::Result<T>;
@@ -169,6 +170,7 @@ impl Store {
         for mut n in stuck.iter().cloned() {
             n.status = NodeStatus::Error;
             n.content.error = Some("daemon restarted mid-turn".into());
+            n.content.end = Some(clerse_protocol::EndReason::DaemonRestarted);
             self.save_node(&n)?;
         }
         Ok(stuck.len())
@@ -314,6 +316,15 @@ mod tests {
         row(2, "error", r#"{"error":"cancelled"}"#, 600);
         row(3, "error", r#"{"error":"daemon restarted mid-turn"}"#, 700);
         row(4, "streaming", r#"{}"#, 800);
+        row(5, "error", r#"{"error":"failed to start /x: nope"}"#, 900);
+        row(
+            6,
+            "error",
+            r#"{"error":"claude exited without a result (1)"}"#,
+            900,
+        );
+        row(7, "error", r#"{"error":"turn task failed: panic"}"#, 900);
+        row(8, "error", r#"{"error":"max turns reached"}"#, 900);
         drop(conn);
 
         let finished = |s: &Store, id| s.get_node(id).unwrap().unwrap().content.finished_at;
@@ -322,6 +333,18 @@ mod tests {
         assert_eq!(finished(&s, 2), Some(600));
         assert_eq!(finished(&s, 3), None, "restart: end time unknown");
         assert_eq!(finished(&s, 4), None, "still running");
+        // Migration 0003: old error text becomes a typed reason once.
+        let end = |id| s.get_node(id).unwrap().unwrap().content.end;
+        use clerse_protocol::EndReason::*;
+        let want = [Completed, Cancelled, DaemonRestarted];
+        for (i, w) in want.into_iter().enumerate() {
+            assert_eq!(end(i as i64 + 1), Some(w));
+        }
+        assert_eq!(end(4), None, "still running");
+        let want = [SpawnFailed, Crashed, Internal, CliError];
+        for (i, w) in want.into_iter().enumerate() {
+            assert_eq!(end(i as i64 + 5), Some(w));
+        }
         drop(s);
         let s = Store::open(&path).unwrap(); // a second open changes nothing
         assert_eq!(finished(&s, 1), Some(500));

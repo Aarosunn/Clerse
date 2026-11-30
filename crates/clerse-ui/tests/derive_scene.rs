@@ -604,6 +604,7 @@ fn a_finished_tab_says_how_the_turn_ended() {
         m.apply(Event::Error {
             node_id: Some(4),
             message: error.into(),
+            reason: None,
         });
         win(&run(&m, &UiState::default()), 1).status.clone()
     };

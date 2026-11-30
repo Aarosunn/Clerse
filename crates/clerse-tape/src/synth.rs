@@ -145,6 +145,7 @@ fn node(id: NodeId, parent: Option<NodeId>, role: Role, text: &str, tools: Vec<T
             model: assistant.then(|| MODEL.to_owned()),
             error: None,
             finished_at: None,
+            ..Default::default()
         },
         claude_session_id: assistant.then(|| format!("synth-session-{id}")),
         x: 0.0,
@@ -354,6 +355,7 @@ pub fn synth(n_deltas: usize, threads: usize, gap_ms: u64) -> Tape {
             "cache_creation_input_tokens": 3506,
         }),
         is_error: false,
+        reason: None,
     });
     tool.id = tool_id;
     asst.status = NodeStatus::Done;
@@ -365,6 +367,7 @@ pub fn synth(n_deltas: usize, threads: usize, gap_ms: u64) -> Tape {
         model: Some(MODEL.into()),
         error: None,
         finished_at: None,
+        ..Default::default()
     };
     b.t += 3;
     b.event(Event::NodeUpdated { node: asst });

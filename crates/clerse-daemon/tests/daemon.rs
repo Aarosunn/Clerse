@@ -2,7 +2,7 @@
 
 use clerse_daemon::{Config, Handle, start};
 use clerse_protocol::{
-    Event, Node, NodeStatus, Outcome, Request, Response, Role, ServerMsg, encode,
+    EndReason, Event, Node, NodeStatus, Outcome, Request, Response, Role, ServerMsg, encode,
 };
 use serde_json::{Value, json};
 use std::collections::VecDeque;
@@ -341,6 +341,7 @@ async fn turn_streams_deltas_and_persists_done_node() {
         (Role::Assistant, NodeStatus::Done, Some(root))
     );
     assert_eq!(a.content.text, "clerse-ok");
+    assert_eq!(a.content.end, Some(EndReason::Completed));
     assert!(a.claude_session_id.as_deref().unwrap().starts_with("fake-"));
     assert_eq!(a.content.model.as_deref(), Some("claude-haiku-5-5"));
     assert!(a.content.cost_usd.unwrap() > 0.0);
@@ -455,6 +456,7 @@ async fn restart_mid_turn_marks_node_error() {
         a.content.finished_at, None,
         "end time of a lost turn is unknown"
     );
+    assert_eq!(a.content.end, Some(EndReason::DaemonRestarted));
 }
 
 #[tokio::test]
@@ -707,7 +709,7 @@ async fn spawn_failure_errors_node_and_next_turn_replays_history() {
     let bad = started["assistant_node"]["id"].as_i64().unwrap();
     let ev = c.wait_event(|e| matches!(e, Event::Error { .. })).await;
     assert!(
-        matches!(&ev, Event::Error { node_id: Some(n), message } if *n == bad && message.contains("failed to start")),
+        matches!(&ev, Event::Error { node_id: Some(n), message, .. } if *n == bad && message.contains("failed to start")),
         "{ev:?}"
     );
     let n = c
@@ -718,6 +720,14 @@ async fn spawn_failure_errors_node_and_next_turn_replays_history() {
         .unwrap();
     assert_eq!(n.status, NodeStatus::Error);
     assert!(n.content.finished_at.unwrap() >= n.created_at);
+    assert_eq!(n.content.end, Some(EndReason::SpawnFailed));
+    assert!(matches!(
+        ev,
+        Event::Error {
+            reason: Some(EndReason::SpawnFailed),
+            ..
+        }
+    ));
 
     // Continuing from the errored node: no session to resume, so the history is replayed as text.
     c.call(
@@ -923,7 +933,12 @@ async fn crash_without_result_errors_the_node_with_stderr_tail() {
         .await;
     let aid = started["assistant_node"]["id"].as_i64().unwrap();
     let ev = c.wait_event(|e| matches!(e, Event::Error { .. })).await;
-    let Event::Error { node_id, message } = ev else {
+    let Event::Error {
+        node_id,
+        message,
+        reason,
+    } = ev
+    else {
         unreachable!()
     };
     assert_eq!(node_id, Some(aid));
@@ -936,6 +951,8 @@ async fn crash_without_result_errors_the_node_with_stderr_tail() {
     assert_eq!(a.content.error.as_deref(), Some(message.as_str()));
     assert_eq!(a.content.text, "partial");
     assert!(a.content.finished_at.unwrap() >= a.created_at);
+    assert_eq!(a.content.end, Some(EndReason::Crashed));
+    assert_eq!(reason, Some(EndReason::Crashed));
 }
 
 #[tokio::test]
@@ -957,7 +974,7 @@ async fn cancel_during_pending_permission_then_new_turn_works() {
     assert!(!allowed && reason == "turn cancelled", "{reason}");
     let ev = c.wait_event(|e| matches!(e, Event::Error { .. })).await;
     assert!(
-        matches!(&ev, Event::Error { node_id: Some(n), message } if *n == aid && message == "cancelled")
+        matches!(&ev, Event::Error { node_id: Some(n), message, .. } if *n == aid && message == "cancelled")
     );
     let a = c
         .nodes(pid)
@@ -968,6 +985,14 @@ async fn cancel_during_pending_permission_then_new_turn_works() {
     assert_eq!(a.status, NodeStatus::Error);
     assert_eq!(a.content.error.as_deref(), Some("cancelled"));
     assert!(a.content.finished_at.unwrap() >= a.created_at);
+    assert_eq!(a.content.end, Some(EndReason::Cancelled));
+    assert!(matches!(
+        ev,
+        Event::Error {
+            reason: Some(EndReason::Cancelled),
+            ..
+        }
+    ));
     assert_eq!(c.call("turn.cancel", json!({})).await, Value::Null);
 
     // Busy was released before the error event, so a new turn starts at once.
@@ -1048,4 +1073,34 @@ async fn permission_events_cross_projects_and_node_list_is_live() {
     .await;
     assert!(!b.resolved().await.0);
     assert!(!a.resolved().await.0);
+}
+
+#[tokio::test]
+async fn error_result_with_api_status_is_typed() {
+    // Synthetic: no recorded fixture has an error result yet (shape UNVERIFIED against the real CLI).
+    let err = json!({"type":"result","is_error":true,"result":"Overloaded","session_id":"s",
+        "api_error_status":529})
+    .to_string();
+    let env = Env::synthetic(&[init_line(), err]).await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    c.call("turn.send", json!({"node_id": root, "prompt": "go"}))
+        .await;
+    let ev = c.wait_event(|e| matches!(e, Event::Result { .. })).await;
+    assert!(
+        matches!(
+            ev,
+            Event::Result {
+                is_error: true,
+                reason: Some(EndReason::Overloaded),
+                ..
+            }
+        ),
+        "{ev:?}"
+    );
+    let a = c.nodes(pid).await.pop().unwrap();
+    assert_eq!(a.status, NodeStatus::Error);
+    assert_eq!(a.content.end, Some(EndReason::Overloaded));
+    assert_eq!(a.content.api_status, Some(529));
+    assert_eq!(a.content.error.as_deref(), Some("Overloaded"));
 }

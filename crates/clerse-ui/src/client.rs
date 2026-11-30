@@ -18,9 +18,16 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 pub enum Incoming {
-    Msg(ServerMsg),
+    /// Boxed: a `Node` inside an event made `ServerMsg` much larger than `Closed`.
+    Msg(Box<ServerMsg>),
     /// The reader hit EOF or an error; the connection is gone.
     Closed(String),
+}
+
+impl Incoming {
+    pub fn msg(m: ServerMsg) -> Incoming {
+        Incoming::Msg(Box::new(m))
+    }
 }
 
 pub struct Conn {
@@ -80,7 +87,7 @@ pub fn connect(socket: &Path) -> std::io::Result<(Conn, UnboundedReceiver<Incomi
     let writer = stream.try_clone()?;
     let (tx, rx) = unbounded();
     std::thread::spawn(move || {
-        let reason = read_loop(stream, |msg| tx.unbounded_send(Incoming::Msg(msg)).is_ok());
+        let reason = read_loop(stream, |msg| tx.unbounded_send(Incoming::msg(msg)).is_ok());
         let _ = tx.unbounded_send(Incoming::Closed(reason));
     });
     let conn = Conn {
@@ -188,16 +195,17 @@ mod tests {
             futures::executor::block_on(futures::StreamExt::next(rx))
         };
         match next(&mut rx) {
-            Some(Incoming::Msg(ServerMsg::Response(r))) => {
-                assert_eq!(conn.take(r.id), Some(Call::ProjectList {}));
-            }
-            _ => panic!("expected a response"),
+            Some(Incoming::Msg(m)) => match *m {
+                ServerMsg::Response(r) => {
+                    assert_eq!(conn.take(r.id), Some(Call::ProjectList {}));
+                }
+                _ => panic!("expected a response"),
+            },
+            _ => panic!("expected a message"),
         }
         assert!(matches!(
             next(&mut rx),
-            Some(Incoming::Msg(ServerMsg::Event(
-                Event::AssistantDelta { .. }
-            )))
+            Some(Incoming::Msg(m)) if matches!(*m, ServerMsg::Event(Event::AssistantDelta { .. }))
         ));
         assert!(matches!(next(&mut rx), Some(Incoming::Closed(_))));
         server.join().unwrap();

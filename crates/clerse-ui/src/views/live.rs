@@ -131,38 +131,40 @@ impl Live {
 
     pub fn on_incoming(&mut self, msg: Incoming) {
         match msg {
-            Incoming::Msg(ServerMsg::Event(ev)) => {
-                if let Some(s) = &mut self.stats {
-                    s.event(
-                        matches!(ev, Event::AssistantDelta { .. }),
-                        matches!(ev, Event::Result { .. }),
-                    );
+            Incoming::Msg(m) => match *m {
+                ServerMsg::Event(ev) => {
+                    if let Some(s) = &mut self.stats {
+                        s.event(
+                            matches!(ev, Event::AssistantDelta { .. }),
+                            matches!(ev, Event::Result { .. }),
+                        );
+                    }
+                    if let Event::Result {
+                        node_id, ref usage, ..
+                    } = ev
+                        && let Some(n) = context_tokens(usage)
+                    {
+                        // Keyed by the thread's head node (WinId = head NodeId).
+                        let head = self
+                            .win_of_node
+                            .get(&node_id)
+                            .map_or(node_id, |&w| w as NodeId);
+                        self.ui.context_tokens.insert(head, n);
+                    }
+                    self.apply_event(ev, unix_ms());
                 }
-                if let Event::Result {
-                    node_id, ref usage, ..
-                } = ev
-                    && let Some(n) = context_tokens(usage)
-                {
-                    // Keyed by the thread's head node (WinId = head NodeId).
-                    let head = self
-                        .win_of_node
-                        .get(&node_id)
-                        .map_or(node_id, |&w| w as NodeId);
-                    self.ui.context_tokens.insert(head, n);
+                ServerMsg::Response(r) => {
+                    let Some(call) = self.conn.as_mut().and_then(|c| c.take(r.id)) else {
+                        return;
+                    };
+                    let result = match r.outcome {
+                        Outcome::Result(v) => Ok(v),
+                        Outcome::Error(e) => Err(e),
+                    };
+                    let next = self.model.on_response(&call, result);
+                    self.send_all(next);
                 }
-                self.apply_event(ev, unix_ms());
-            }
-            Incoming::Msg(ServerMsg::Response(r)) => {
-                let Some(call) = self.conn.as_mut().and_then(|c| c.take(r.id)) else {
-                    return;
-                };
-                let result = match r.outcome {
-                    Outcome::Result(v) => Ok(v),
-                    Outcome::Error(e) => Err(e),
-                };
-                let next = self.model.on_response(&call, result);
-                self.send_all(next);
-            }
+            },
             Incoming::Closed(why) => {
                 if let Some(mut conn) = self.conn.take() {
                     for call in conn.drain() {
@@ -575,6 +577,7 @@ mod tests {
             session_id: None,
             usage: Value::Null,
             is_error: false,
+            reason: None,
         }
     }
 
@@ -622,6 +625,7 @@ mod tests {
             Event::Error {
                 node_id: Some(2),
                 message: "cancelled".into(),
+                reason: None,
             },
             2_500,
         );

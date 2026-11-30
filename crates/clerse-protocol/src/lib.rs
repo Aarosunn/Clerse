@@ -82,6 +82,46 @@ pub struct NodeContent {
     /// (end time unknown), and for nodes that never ran.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub finished_at: Option<i64>,
+    /// Assistant node: why the turn ended. `status` stays `done` / `error`; clients branch on this,
+    /// never on `error` text. `None` while running and on rows older than the field (migration 0003
+    /// backfills finished turns).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end: Option<EndReason>,
+    /// HTTP status the CLI reported for a failed API call, for example 529.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_status: Option<u16>,
+}
+
+/// Why a turn ended. `content.error` keeps human-readable text for display only.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum EndReason {
+    /// `result` with `is_error: false`. The only reason with status `done`.
+    Completed,
+    /// `turn.cancel`.
+    Cancelled,
+    /// Error result, `api_error_status` 529.
+    Overloaded,
+    /// Error result, `api_error_status` 429.
+    RateLimited,
+    /// Error result, `api_error_status` 401 or 403.
+    Auth,
+    /// Error result, any other `api_error_status`.
+    ApiError,
+    /// Error result with no API status (for example max turns).
+    CliError,
+    /// The `claude` binary did not start.
+    SpawnFailed,
+    /// The process exited without a `result`.
+    Crashed,
+    /// Found `streaming` at daemon startup.
+    DaemonRestarted,
+    /// The turn task panicked.
+    Internal,
+    /// Never written. What a client reads for a value added after it was built; without this,
+    /// a new reason would make an older client fail to parse the whole Node.
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
@@ -269,10 +309,16 @@ pub enum Event {
         #[serde(default)]
         usage: Value,
         is_error: bool,
+        /// Same as the node's `content.end`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<EndReason>,
     },
     Error {
         node_id: Option<NodeId>,
         message: String,
+        /// Same as the node's `content.end`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<EndReason>,
     },
 }
 
@@ -518,5 +564,25 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn end_reason_unknown_values_do_not_break_a_node() {
+        let c: NodeContent = serde_json::from_str(r#"{"end":"some_future_reason"}"#).unwrap();
+        assert_eq!(c.end, Some(EndReason::Unknown));
+        let c: NodeContent =
+            serde_json::from_str(r#"{"end":"rate_limited","api_status":429}"#).unwrap();
+        assert_eq!(
+            (c.end, c.api_status),
+            (Some(EndReason::RateLimited), Some(429))
+        );
+        assert!(
+            !serde_json::to_string(&NodeContent::default())
+                .unwrap()
+                .contains("end")
+        );
+        let ev: Event =
+            serde_json::from_str(r#"{"event":"error","node_id":1,"message":"x"}"#).unwrap();
+        assert!(matches!(ev, Event::Error { reason: None, .. }));
     }
 }

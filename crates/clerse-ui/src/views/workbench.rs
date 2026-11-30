@@ -3106,7 +3106,7 @@ mod tests {
         incoming(
             &wb,
             cx,
-            Incoming::Msg(ServerMsg::Event(Event::AssistantDelta {
+            Incoming::msg(ServerMsg::Event(Event::AssistantDelta {
                 node_id: 2,
                 text: "wor".into(),
             })),
@@ -3126,7 +3126,7 @@ mod tests {
         incoming(
             &wb,
             cx,
-            Incoming::Msg(ServerMsg::Event(Event::AssistantDelta {
+            Incoming::msg(ServerMsg::Event(Event::AssistantDelta {
                 node_id: 2,
                 text: "wor".into(),
             })),
@@ -3138,7 +3138,7 @@ mod tests {
     }
 
     fn turn_ends(wb: &Entity<Workbench>, cx: &mut VisualTestContext, ev: Event) {
-        incoming(wb, cx, Incoming::Msg(ServerMsg::Event(ev)));
+        incoming(wb, cx, Incoming::msg(ServerMsg::Event(ev)));
     }
 
     fn done() -> Event {
@@ -3149,6 +3149,7 @@ mod tests {
             session_id: None,
             usage: json!(null),
             is_error: false,
+            reason: None,
         }
     }
 
@@ -3217,6 +3218,7 @@ mod tests {
             Event::Error {
                 node_id: Some(2),
                 message: "boom".into(),
+                reason: None,
             },
         );
         assert_eq!(sent(&wb, cx), vec![]);
@@ -3236,6 +3238,7 @@ mod tests {
             Event::Error {
                 node_id: Some(2),
                 message: "cancelled".into(),
+                reason: None,
             },
         );
         assert_eq!(sent(&wb, cx), vec![]);
@@ -3347,7 +3350,7 @@ mod tests {
     }
 
     fn request(id: &str, project: i64) -> Incoming {
-        Incoming::Msg(ServerMsg::Event(Event::ControlRequest(PermissionRequest {
+        Incoming::msg(ServerMsg::Event(Event::ControlRequest(PermissionRequest {
             request_id: id.into(),
             project_id: project,
             node_id: 2,
@@ -3680,7 +3683,7 @@ mod tests {
         incoming(
             &wb,
             cx,
-            Incoming::Msg(ServerMsg::Event(Event::AssistantDelta {
+            Incoming::msg(ServerMsg::Event(Event::AssistantDelta {
                 node_id: 2,
                 text: "x".into(),
             })),
@@ -4031,7 +4034,7 @@ mod tests {
         incoming(
             &wb,
             cx,
-            Incoming::Msg(ServerMsg::Event(Event::PermissionResolved {
+            Incoming::msg(ServerMsg::Event(Event::PermissionResolved {
                 request_id: "r1".into(),
                 allowed: true,
                 reason: String::new(),
@@ -4105,7 +4108,7 @@ mod tests {
     #[gpui::test]
     fn a_tool_summary_line_unfolds_and_a_single_line_opens_its_window(cx: &mut TestAppContext) {
         let (wb, cx) = open_live(cx);
-        let ev = |e| Incoming::Msg(ServerMsg::Event(e));
+        let ev = |e| Incoming::msg(ServerMsg::Event(e));
         for (id, name, input) in [
             ("t0", "Read", json!({"file_path": "a.rs"})),
             ("t1", "Grep", json!({"pattern": "x"})),
@@ -4214,7 +4217,7 @@ mod tests {
         incoming(
             &wb,
             cx,
-            Incoming::Msg(ServerMsg::Event(Event::ToolUse {
+            Incoming::msg(ServerMsg::Event(Event::ToolUse {
                 node_id: 2,
                 id: "p".into(),
                 name: "TodoWrite".into(),
@@ -4591,7 +4594,7 @@ mod tests {
         // 50 deltas arrive between two frames (one update, no frame in between).
         wb.update_in(cx, |t, w, cx| {
             for i in 0..50 {
-                let msg = Incoming::Msg(ServerMsg::Event(Event::AssistantDelta {
+                let msg = Incoming::msg(ServerMsg::Event(Event::AssistantDelta {
                     node_id: 2,
                     text: format!("w{i} "),
                 }));
@@ -4693,7 +4696,7 @@ mod tests {
         let before = wb.read_with(cx, |t, _| t.live_ref().unwrap().derives);
         wb.update_in(cx, |t, w, cx| {
             for i in 0..50 {
-                let msg = Incoming::Msg(ServerMsg::Event(Event::AssistantDelta {
+                let msg = Incoming::msg(ServerMsg::Event(Event::AssistantDelta {
                     node_id: 2,
                     text: format!("w{i} "),
                 }));
