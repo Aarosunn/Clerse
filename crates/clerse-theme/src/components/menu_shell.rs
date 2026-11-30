@@ -3,7 +3,10 @@
 
 use super::*;
 use crate::icons::{Icon, icon};
-use gpui::{AnyElement, IntoElement, ParentElement, SharedString, Styled, div};
+use gpui::{
+    AnyElement, Bounds, IntoElement, ParentElement, PathBuilder, Pixels, SharedString, Styled,
+    canvas, div, point, px,
+};
 
 /// Text on the cursor row (menu-1: #F7EEEA, a warm near-white).
 pub const CURSOR_TEXT: u32 = 0xF7EEEA;
@@ -426,12 +429,19 @@ pub fn menu_sidebar_header(label: &str, add: bool) -> Div {
 
 /// Sidebar item as an icon only (a narrow window): the row's pill when current, a small accent
 /// dot when it needs you.
-pub fn menu_side_icon(i: Icon, count: Option<u32>, alert: bool, current: bool) -> Div {
+/// `hot`: the pointer is on it and its bulge is open: the icon grows (x1.18) and brightens, the
+/// badge hides (the bulge carries it).
+pub fn menu_side_icon(i: Icon, count: Option<u32>, alert: bool, current: bool, hot: bool) -> Div {
     menu_side_icon_lead(
-        icon(i, u(15.), color(if current { TEXT } else { TEXT_HINT })),
+        icon(
+            i,
+            u(if hot { 15. * 1.18 } else { 15. }),
+            color(if current || hot { TEXT } else { TEXT_HINT }),
+        ),
         count,
         alert,
         current,
+        hot,
     )
 }
 
@@ -442,6 +452,7 @@ pub fn menu_side_icon_lead(
     count: Option<u32>,
     alert: bool,
     current: bool,
+    hot: bool,
 ) -> Div {
     let r = div()
         .relative()
@@ -452,7 +463,7 @@ pub fn menu_side_icon_lead(
         .justify_center()
         .rounded(u(8.))
         .child(lead)
-        .children(alert.then(|| {
+        .children((alert && !hot).then(|| {
             match count {
                 Some(n) => div()
                     .absolute()
@@ -528,5 +539,76 @@ pub fn menu_status_line(location: &str, position: &str, sort: &str, hints: &[(&s
                 .items_center()
                 .gap(u(22.))
                 .children(hints.iter().map(hint)),
+        )
+}
+
+/// Bulge body height and fillet radius (design px).
+pub const BULGE_H: f32 = 52.;
+pub const BULGE_FILLET: f32 = 12.;
+/// Transparent strip left of the body, as wide as the sidebar's side padding: the element reaches
+/// back to the icon's edge, so the pointer never crosses a gap from the icon onto the bulge.
+pub const BULGE_LEAD: f32 = 12.;
+
+/// The collapsed sidebar's hover bulge: the sidebar's own dark swelling out over the card from its
+/// right edge (x = `BULGE_LEAD` here), `BULGE_H` tall, convex 12 px right corners and concave 12 px fillets
+/// where it leaves the edge. The element is `BULGE_H + 2 * BULGE_FILLET` tall: the fillets stick
+/// out above and below the body. Shows the label and the count; the caller places it.
+pub fn menu_bulge(label: &str, count: Option<u32>, alert: bool) -> Div {
+    let shape = canvas(
+        |_, _, _| {},
+        |b: Bounds<Pixels>, _, window, _| {
+            let k = b.size.height / (BULGE_H + 2. * BULGE_FILLET);
+            let (f, r) = (BULGE_FILLET * k, BULGE_FILLET * k);
+            let (x0, x1) = (b.origin.x, b.origin.x + b.size.width);
+            let (y0, y1) = (b.origin.y + f, b.origin.y + b.size.height - f);
+            let mut p = PathBuilder::fill();
+            let rad = point(f, f);
+            // Left edge up to the top fillet, the fillet, along the top, the convex corner,
+            // down the right side, back along the bottom, the lower fillet, and shut.
+            p.move_to(point(x0, y0 - f));
+            p.arc_to(rad, px(0.), false, false, point(x0 + f, y0));
+            p.line_to(point(x1 - r, y0));
+            p.arc_to(point(r, r), px(0.), false, true, point(x1, y0 + r));
+            p.line_to(point(x1, y1 - r));
+            p.arc_to(point(r, r), px(0.), false, true, point(x1 - r, y1));
+            p.line_to(point(x0 + f, y1));
+            p.arc_to(rad, px(0.), false, false, point(x0, y1 + f));
+            p.close();
+            if let Ok(path) = p.build() {
+                window.paint_path(path, color(MENU_APP));
+            }
+        },
+    )
+    .absolute()
+    .top_0()
+    .bottom_0()
+    .right_0()
+    .left(u(BULGE_LEAD));
+    let sh = |s: &str| SharedString::from(s.to_string());
+    div()
+        .relative()
+        .pl(u(BULGE_LEAD))
+        .h(u(BULGE_H + 2. * BULGE_FILLET))
+        .flex()
+        .items_center()
+        .child(shape)
+        .child(
+            div()
+                .relative()
+                .pl(u(6.))
+                .pr(u(18.))
+                .flex()
+                .items_center()
+                .gap(u(12.))
+                .child(text(TYPE_BODY, TEXT).child(sh(label)))
+                .children(count.map(|n| {
+                    if alert {
+                        side_badge(n).into_any_element()
+                    } else {
+                        mono(TYPE_META, TEXT_HINT)
+                            .child(sh(&n.to_string()))
+                            .into_any_element()
+                    }
+                })),
         )
 }

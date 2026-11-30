@@ -8,7 +8,10 @@ use clerse_theme::components::*;
 use clerse_theme::tokens::*;
 use clerse_theme::{Icon, icon};
 use gpui::SharedString;
-use gpui::{Div, InteractiveElement, ParentElement, StatefulInteractiveElement, Styled, div};
+use gpui::{
+    AnyElement, Div, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement,
+    Styled, div,
+};
 
 /// Menu glyph to theme icon. `Info`, `Filter` and `Terminal`-like extras without a theme icon
 /// borrow the nearest one.
@@ -249,10 +252,11 @@ pub fn sidebar(s: &Sidebar, icons: bool, tx: &Tx) -> Div {
 fn pinned(s: &Sidebar, tx: &Tx, icons: bool) -> Div {
     let w = &s.waiting;
     let mark = || clerse_theme::mark::mark(u(15.));
+    let hot = |i| tx.hot == Some(i);
     let (waiting, canvas) = if icons {
         (
-            menu_side_icon(icon_of(w.glyph), w.count, w.alert, w.current),
-            menu_side_icon_lead(mark(), None, false, false),
+            menu_side_icon(icon_of(w.glyph), w.count, w.alert, w.current, hot(WAITING)),
+            menu_side_icon_lead(mark(), None, false, false, hot(CANVAS)),
         )
     } else {
         (
@@ -260,34 +264,109 @@ fn pinned(s: &Sidebar, tx: &Tx, icons: bool) -> Div {
             menu_side_row_lead(mark(), &s.canvas_label, None, false, false),
         )
     };
+    let row = |id: &'static str, i: usize, click: Click, el: Div| {
+        if icons {
+            icon_row(id, i, tx).on_click(tx.on(click)).child(el)
+        } else {
+            hit(id).on_click(tx.on(click)).child(el)
+        }
+    };
+    let bulge = |i: usize, k: f32| {
+        let (label, count, alert, click) = if i == WAITING {
+            (w.label.as_str(), w.count, w.alert, Click::Waiting)
+        } else {
+            (s.canvas_label.as_str(), None, false, Click::Canvas)
+        };
+        tx.hot
+            .filter(|&h| icons && h == i)
+            .map(|_| bulge_at(label, count, alert, k * ROW_H, i, click, tx))
+    };
     div()
+        .relative()
         .w_full()
         .flex_none()
         .pb(u(8.))
-        .child(
-            hit("menu-waiting")
-                .on_click(tx.on(Click::Waiting))
-                .child(waiting),
-        )
-        .child(
-            hit("menu-canvas")
-                .on_click(tx.on(Click::Canvas))
-                .child(canvas),
-        )
+        .child(row("menu-waiting", WAITING, Click::Waiting, waiting))
+        .child(row("menu-canvas", CANVAS, Click::Canvas, canvas))
+        .children(bulge(WAITING, 0.))
+        .children(bulge(CANVAS, 1.))
+}
+
+/// Sidebar row height, and the rows the pointer can be on that are not workspace indices.
+const ROW_H: f32 = 38.;
+/// The divider between the nav rows and the workspaces: 12 + 1 + 12.
+const DIVIDER_H: f32 = 25.;
+const WAITING: usize = usize::MAX - 1;
+const CANVAS: usize = usize::MAX;
+
+/// A collapsed-sidebar row: no hover fill of its own (the bulge is the hover), reports the pointer both ways.
+fn icon_row(id: impl Into<gpui::ElementId>, i: usize, tx: &Tx) -> gpui::Stateful<Div> {
+    let tx = tx.clone();
+    div()
+        .id(id)
+        .debug_selector(move || format!("menu-icon-row-{i}"))
+        .w_full()
+        .flex_none()
+        .rounded(u(8.))
+        .cursor_pointer()
+        .on_hover(move |on, _, cx| tx.hover(i, *on, false, cx))
+}
+
+/// The hover bulge for row `i`, whose top is `top` px below its (relatively placed) parent's. It
+/// starts at the sidebar's right edge, is itself hoverable and clickable (the pointer moves onto it
+/// from the icon), and is deferred so it paints over the card beside the sidebar.
+fn bulge_at(
+    label: &str,
+    count: Option<u32>,
+    alert: bool,
+    top: f32,
+    i: usize,
+    click: Click,
+    tx: &Tx,
+) -> AnyElement {
+    let hover = tx.clone();
+    gpui::deferred(
+        div()
+            .id(("menu-bulge", i))
+            .debug_selector(|| "menu-bulge".into())
+            .absolute()
+            .left(u(fit::SIDEBAR_ICONS_W - 12. - BULGE_LEAD))
+            .top(u(top + (ROW_H - BULGE_H) / 2. - BULGE_FILLET))
+            .cursor_pointer()
+            .on_hover(move |on, _, cx| hover.hover(i, *on, true, cx))
+            .on_click(tx.on(click))
+            .child(menu_bulge(label, count, alert)),
+    )
+    .with_priority(1)
+    .into_any_element()
 }
 
 fn icon_sidebar(s: &Sidebar, tx: &Tx) -> Div {
     let row = |(i, r): (usize, &NavRow)| {
-        hit(("menu-nav", i))
+        icon_row(("menu-nav", i), i, tx)
             .on_click(tx.on(Click::Nav(i)))
             .child(menu_side_icon(
                 icon_of(r.glyph),
                 r.count,
                 r.alert,
                 r.current,
+                tx.hot == Some(i),
             ))
     };
+    // The hot row's bulge: rows sit 38 px apart, then the divider before the workspaces; the
+    // list's scroll moves it with the row.
     let n = s.nav.len();
+    let bulge = tx
+        .hot
+        .and_then(|h| Some((h, s.nav.iter().chain(&s.collections).nth(h)?)))
+        .map(|(h, r)| {
+            let top = if h < n {
+                h as f32 * ROW_H
+            } else {
+                n as f32 * ROW_H + DIVIDER_H + (h - n) as f32 * ROW_H
+            } + f32::from(tx.scroll.offset().y);
+            bulge_at(&r.label, r.count, r.alert, top, h, Click::Nav(h), tx)
+        });
     div()
         .w(u(fit::SIDEBAR_ICONS_W))
         .h_full()
@@ -317,29 +396,37 @@ fn icon_sidebar(s: &Sidebar, tx: &Tx) -> Div {
             ),
         )
         .child(
+            // The bulge is a sibling of the scrolling list: the list clips, this does not.
             div()
-                .id("menu-sidebar-icons")
+                .relative()
                 .w_full()
                 .flex_1()
                 .min_h_0()
-                .overflow_y_scroll()
-                .flex()
-                .flex_col()
-                .children(s.nav.iter().enumerate().map(row))
                 .child(
                     div()
-                        .my(u(12.))
-                        .mx(u(8.))
-                        .h(gpui::px(1.))
-                        .flex_none()
-                        .bg(color(ROW_DIVIDER)),
+                        .id("menu-sidebar-icons")
+                        .track_scroll(&tx.scroll)
+                        .size_full()
+                        .overflow_y_scroll()
+                        .flex()
+                        .flex_col()
+                        .children(s.nav.iter().enumerate().map(row))
+                        .child(
+                            div()
+                                .my(u(12.))
+                                .mx(u(8.))
+                                .h(gpui::px(1.))
+                                .flex_none()
+                                .bg(color(ROW_DIVIDER)),
+                        )
+                        .children(
+                            s.collections
+                                .iter()
+                                .enumerate()
+                                .map(|(j, r)| row((n + j, r))),
+                        ),
                 )
-                .children(
-                    s.collections
-                        .iter()
-                        .enumerate()
-                        .map(|(j, r)| row((n + j, r))),
-                ),
+                .children(bulge),
         )
         .child(pinned(s, tx, true))
         .child(

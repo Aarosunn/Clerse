@@ -37,6 +37,9 @@ pub struct MenuView {
     canvas: Option<Entity<Workbench>>,
     /// What the settings sheet keeps by itself (fixture controls, the slider while dragged).
     local: SheetUi,
+    /// Collapsed sidebar: the row under the pointer, and its list's scroll.
+    side_on: (Option<usize>, Option<usize>),
+    side_scroll: gpui::ScrollHandle,
 }
 
 /// How the screens report a mouse click. A click for the model (`Click`) is emitted as an event;
@@ -47,6 +50,10 @@ pub struct MenuView {
 #[derive(Clone)]
 pub struct Tx {
     me: WeakEntity<MenuView>,
+    /// The collapsed sidebar row the pointer is on (its bulge shows), see `shell::icon_sidebar`.
+    pub hot: Option<usize>,
+    /// The collapsed sidebar list's scroll, so the bulge follows its row.
+    pub scroll: gpui::ScrollHandle,
 }
 
 impl Tx {
@@ -59,6 +66,30 @@ impl Tx {
     pub fn on(&self, c: Click) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
         let tx = self.clone();
         move |_, w, cx| tx.send(c.clone(), w, cx)
+    }
+
+    /// The pointer entered or left sidebar row `i` (`on_bulge`: its bulge rather than its icon).
+    /// The row is open while the pointer is on either, tracked apart so the order two hover events
+    /// arrive in (leave the icon, enter the bulge) does not matter.
+    pub fn hover(&self, i: usize, on: bool, on_bulge: bool, cx: &mut App) {
+        self.me
+            .update(cx, |v, cx| {
+                let was = v.side_hot();
+                let slot = if on_bulge {
+                    &mut v.side_on.1
+                } else {
+                    &mut v.side_on.0
+                };
+                match (on, *slot) {
+                    (true, _) => *slot = Some(i),
+                    (false, Some(h)) if h == i => *slot = None,
+                    _ => {}
+                }
+                if v.side_hot() != was {
+                    cx.notify();
+                }
+            })
+            .ok();
     }
 
     /// Change the sheet's own state.
@@ -82,6 +113,14 @@ impl MenuView {
             scene,
             canvas,
             local: SheetUi::default(),
+            // Shots have no pointer: `CLERSE_SHOT_HOT=<row>` (fixtures only) opens that row's bulge.
+            side_on: (
+                std::env::var("CLERSE_SHOT_HOT")
+                    .ok()
+                    .and_then(|v| v.parse().ok()),
+                None,
+            ),
+            side_scroll: Default::default(),
         }
     }
 
@@ -93,7 +132,14 @@ impl MenuView {
             scene,
             canvas: None,
             local: SheetUi::default(),
+            side_on: (None, None),
+            side_scroll: Default::default(),
         }
+    }
+
+    /// The sidebar row whose bulge shows.
+    pub(crate) fn side_hot(&self) -> Option<usize> {
+        self.side_on.0.or(self.side_on.1)
     }
 
     pub fn set_scene(&mut self, scene: MenuScene, cx: &mut Context<Self>) {
@@ -245,6 +291,8 @@ impl Render for MenuView {
         let size = size_f(window.viewport_size());
         let tx = Tx {
             me: cx.entity().downgrade(),
+            hot: self.side_hot(),
+            scroll: self.side_scroll.clone(),
         };
         let local = self.local.clone();
         let root = div().size_full().relative();
@@ -418,5 +466,33 @@ mod tests {
         assert_eq!(width(cx), px(fit::SIDEBAR_W));
         assert!(!saved());
         let _ = std::fs::remove_file(&file);
+    }
+
+    #[gpui::test]
+    fn hovering_a_collapsed_row_opens_its_bulge_and_leaving_closes_it(cx: &mut TestAppContext) {
+        let (wb, cx) = open_menu(cx);
+        cx.simulate_keystrokes("b");
+        assert!(cx.debug_bounds("menu-bulge").is_none());
+        // Row 1 is the first workspace.
+        let row = cx.debug_bounds("menu-icon-row-1").expect("row").center();
+        cx.simulate_mouse_move(row, None, Modifiers::default());
+        let b = cx.debug_bounds("menu-bulge").expect("bulge open");
+        // Its body starts at the sidebar's right edge (after the 12 px lead) and is 52 px tall
+        // plus the two fillets.
+        assert_eq!(b.origin.x + px(BULGE_LEAD), px(fit::SIDEBAR_ICONS_W));
+        assert_eq!(b.size.height, px(BULGE_H + 2. * BULGE_FILLET));
+        // The pointer can walk from the icon onto the bulge without it closing.
+        let onto = gpui::point(px(fit::SIDEBAR_ICONS_W + 20.), row.y);
+        cx.simulate_mouse_move(onto, None, Modifiers::default());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("menu-bulge").is_some());
+        // Out over the main card: closed.
+        let away = gpui::point(px(700.), px(500.));
+        cx.simulate_mouse_move(away, None, Modifiers::default());
+        // (`debug_bounds` keeps the last drawn bulge's box, so ask the view.)
+        let hot = wb.read_with(cx, |t, cx| {
+            t.menu_view.as_ref().unwrap().read(cx).side_hot()
+        });
+        assert_eq!(hot, None);
     }
 }
