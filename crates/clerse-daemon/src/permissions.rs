@@ -76,9 +76,12 @@ pub struct Ask {
     pub requires_user_interaction: bool,
 }
 
-/// An answer here is the user's input, not a policy: it must be asked every time.
+/// An answer here is the user's input, not a policy: it must be asked every time. A plan is
+/// approved plan by plan: "allow always" on one must not approve every later plan unseen.
 fn is_interactive(ask: &Ask) -> bool {
-    ask.requires_user_interaction || ask.tool_name == "AskUserQuestion"
+    ask.requires_user_interaction
+        || ask.tool_name == "AskUserQuestion"
+        || ask.tool_name == "ExitPlanMode"
 }
 
 const MAX_TIMEOUT_SECS: f64 = 86_400.0;

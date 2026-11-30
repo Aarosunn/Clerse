@@ -106,6 +106,9 @@ pub struct NodeContent {
     /// assistant node the model the CLI reported.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<Effort>,
+    /// User node only: the permission mode the turn ran in; absent when the client sent none (`ask`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission_mode: Option<PermissionMode>,
     /// Assistant node: the CLI could not resume the parent's session ("No conversation found"), so
     /// the daemon ran the turn again once without `--resume`, replaying the history as text.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -136,6 +139,29 @@ impl Effort {
     }
 }
 
+/// How tool approvals work for one turn. A closed list on purpose: no client string ever reaches
+/// `--permission-mode`, and the CLI's own `auto`, `acceptEdits`, `dontAsk` and `bypassPermissions`
+/// (which skip the permission bridge) are not representable (ADR 0006).
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum PermissionMode {
+    /// Every tool the user's own allow rules do not cover asks (CLI `manual`). The default.
+    #[default]
+    Ask,
+    /// The CLI plans without running tools (CLI `plan`); the plan arrives as an `ExitPlanMode` request.
+    Plan,
+}
+
+impl PermissionMode {
+    /// The value `claude --permission-mode` takes.
+    pub fn cli_flag(self) -> &'static str {
+        match self {
+            PermissionMode::Ask => "manual",
+            PermissionMode::Plan => "plan",
+        }
+    }
+}
+
 /// What the user chose for one turn. Every field is optional: a client that sends none gets the
 /// old behaviour. Sits flat beside `node_id` and `prompt` in `turn.send`'s params.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
@@ -146,6 +172,9 @@ pub struct TurnOptions {
     /// Passed as `--effort`; absent = the CLI and the user's own settings decide.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<Effort>,
+    /// `ask` (default) or `plan`; any other value (`bypass`, `auto`, ...) fails to parse.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission_mode: Option<PermissionMode>,
 }
 
 /// Why a turn ended. `content.error` keeps human-readable text for display only.
@@ -848,6 +877,7 @@ mod tests {
             options: TurnOptions {
                 model: Some("opus".into()),
                 effort: Some(Effort::Xhigh),
+                permission_mode: Some(PermissionMode::Plan),
             },
         };
         let req = Request { id: 4, call };
@@ -855,7 +885,7 @@ mod tests {
         let v: Value = serde_json::from_str(&line).unwrap();
         assert_eq!(
             v["params"],
-            json!({"node_id": 1, "prompt": "hi", "model": "opus", "effort": "xhigh"})
+            json!({"node_id": 1, "prompt": "hi", "model": "opus", "effort": "xhigh", "permission_mode": "plan"})
         );
         assert_eq!(serde_json::from_str::<Request>(&line).unwrap(), req);
         // The effort list is closed: an unknown level is a parse error, not a CLI argument.
@@ -863,11 +893,32 @@ mod tests {
             serde_json::from_value(json!({"id": 1, "method": "turn.send",
             "params": {"node_id": 1, "prompt": "x", "effort": "ultra"}}));
         assert!(bad.is_err());
+        // The mode list is closed too: plan parses, anything that skips the bridge does not.
+        for (mode, ok) in [
+            ("ask", true),
+            ("plan", true),
+            ("bypass", false),
+            ("auto", false),
+            ("bypassPermissions", false),
+            ("acceptEdits", false),
+            ("manual", false),
+        ] {
+            let r: Result<Request, _> = serde_json::from_value(json!({"id": 1,
+                "method": "turn.send",
+                "params": {"node_id": 1, "prompt": "x", "permission_mode": mode}}));
+            assert_eq!(r.is_ok(), ok, "{mode}");
+        }
+        assert_eq!(PermissionMode::default().cli_flag(), "manual");
+        assert_eq!(PermissionMode::Plan.cli_flag(), "plan");
         // Effort on a node row.
         let c: NodeContent = serde_json::from_str(r#"{"effort":"max"}"#).unwrap();
         assert_eq!(c.effort, Some(Effort::Max));
         let empty = serde_json::to_string(&NodeContent::default()).unwrap();
-        assert!(!empty.contains("effort") && !empty.contains("resume_fallback"));
+        assert!(
+            !empty.contains("effort")
+                && !empty.contains("resume_fallback")
+                && !empty.contains("permission_mode")
+        );
         let c: NodeContent = serde_json::from_str(r#"{"resume_fallback":true}"#).unwrap();
         assert!(c.resume_fallback);
     }

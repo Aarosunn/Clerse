@@ -1515,6 +1515,83 @@ async fn a_failed_result_without_resume_is_not_retried_and_keeps_its_reason() {
 }
 
 #[tokio::test]
+async fn plan_mode_is_a_per_turn_flag_kept_on_the_user_node() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let (u1, a1) = c
+        .turn_with(root, "plan it", json!({"permission_mode": "plan"}))
+        .await;
+    let (_, a2) = c.turn_with(a1, "now do it", json!({})).await;
+    assert!(
+        env.argv(0).contains("--permission-mode plan"),
+        "{}",
+        env.argv(0)
+    );
+    let second = env.argv(1);
+    assert!(
+        second.contains("--permission-mode manual"),
+        "absent = ask: {second}"
+    );
+    assert!(!second.contains("plan"));
+    let nodes = c.nodes(pid).await;
+    let mode = |id| {
+        nodes
+            .iter()
+            .find(|n| n.id == id)
+            .unwrap()
+            .content
+            .permission_mode
+    };
+    assert_eq!(mode(u1), Some(clerse_protocol::PermissionMode::Plan));
+    assert_eq!(mode(a2), None);
+    // A retry of the plan turn plans again.
+    c.call("events.subscribe", json!({"project_id": pid})).await;
+    let started = c.call("turn.resend", json!({"node_id": u1})).await;
+    assert_eq!(started["user_node"]["content"]["permission_mode"], "plan");
+    c.wait_event(|e| matches!(e, Event::Result { .. })).await;
+    assert!(
+        env.argv(2).contains("--permission-mode plan"),
+        "{}",
+        env.argv(2)
+    );
+}
+
+#[tokio::test]
+async fn allow_always_is_never_remembered_for_plan_approval() {
+    // Synthetic (UNVERIFIED shape: no plan.ndjson recording yet): an `ExitPlanMode` request
+    // carrying the plan text, as the plan expects the CLI to send it.
+    let ask = json!({"type":"control_request","request_id":"r1","request":{
+        "subtype":"can_use_tool","tool_name":"ExitPlanMode","input":{"plan":"1. do x"}}})
+    .to_string();
+    let env = Env::synthetic(&[init_line(), ask, result_line("planned")]).await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    let mut parent = root;
+    for _ in 0..2 {
+        c.call(
+            "turn.send",
+            json!({"node_id": parent, "prompt": "plan", "permission_mode": "plan"}),
+        )
+        .await;
+        // Both turns must ask: the first answer said allow_always, which must not stick.
+        let req = c.control_request().await;
+        assert_eq!(req.tool_name, "ExitPlanMode");
+        c.call(
+            "permission.respond",
+            json!({"request_id": req.request_id, "decision": "allow_always"}),
+        )
+        .await;
+        let Event::Result { node_id, .. } =
+            c.wait_event(|e| matches!(e, Event::Result { .. })).await
+        else {
+            unreachable!()
+        };
+        parent = node_id;
+    }
+}
+
+#[tokio::test]
 async fn a_request_without_tool_use_id_still_works() {
     // Synthetic: a can_use_tool line the CLI sent without `tool_use_id` (or for an unknown tool,
     // as a subagent's would be). Nothing is annotated; the turn still completes.

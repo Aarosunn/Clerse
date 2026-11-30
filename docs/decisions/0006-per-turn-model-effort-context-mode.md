@@ -36,3 +36,22 @@ No SPEC §4 decision changes.
   (`crates/clerse-daemon/tests/unverified/get_context_usage.json`), not a recording.
 - If the CLI never answers: `context.usage` returns `null` and the UI keeps its header-only meter.
 - Test change: tests that read "the last stdin line" as the prompt now skip the context request line.
+
+## 3. Per-turn permission mode (changes ADR 0004 B1: "always `manual`")
+- `turn.send` takes optional `permission_mode`: a closed enum `ask | plan`, mapped to the CLI's `manual | plan`,
+  per turn, stored on the user node (`content.permission_mode`), default `ask`. A client shows the thread's mode from
+  the nearest ancestor user node and resends it. B1's sentence becomes "`manual` unless the user chose `plan`".
+- Never passed: `auto`, `acceptEdits`, `dontAsk`, `bypassPermissions`, `--dangerously-skip-permissions`. They are not
+  representable in the enum (`bypass`/`auto` fail to parse, `bad_request`), and the command-line unit test is now an
+  allow-list (flag value in {manual, plan}; none of the banned flags or values in argv). That edits a safety
+  assertion: it got stricter, not looser (owner: please look at the diff).
+- The daemon never sends `updatedPermissions` and never uses `set_permission_mode`; it never asks the CLI to change
+  mode. `ExitPlanMode` is interactive: "allow always" on it is never remembered (`permissions::is_interactive`).
+- **Bypass rejected** (plan B.3): the pill has `ask` and `plan` only. "Allow all" answered by the bridge would need the
+  owner to reword the CLAUDE.md hard rule; not built. The pill's old "auto" label is "ask".
+- Calls made on the plan's owner questions: drop `bypass` yes; the thread's pill does NOT reset itself after a plan is
+  approved (the UI keeps what the user chose; it resends it); rename "auto" to "ask" yes.
+- UNVERIFIED, plan B.6 checks (1)-(3): in plan mode no write runs before approval; the plan approval arrives as
+  `can_use_tool` with `tool_name: "ExitPlanMode"`; after we answer `allow`, later writes in the same process still ask.
+  If (3) fails, do not ship plan mode. No `plan.ndjson` recording exists; the daemon test uses a synthetic request.
+  Plan card timeout is the usual `permission_timeout_secs`.

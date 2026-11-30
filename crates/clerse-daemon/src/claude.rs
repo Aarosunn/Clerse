@@ -6,8 +6,9 @@ use crate::permissions::{self, Ask, PermUpdate};
 use crate::store::{cancel_pending, now_ms};
 use crate::{App, context};
 use clerse_protocol::{
-    Effort, EndReason, Event, Node, NodeContent, NodeId, NodeStatus, PermissionOutcome, ProjectId,
-    Role, RpcError, ToolCall, ToolPermission, TurnOptions, TurnStarted,
+    Effort, EndReason, Event, Node, NodeContent, NodeId, NodeStatus, PermissionMode,
+    PermissionOutcome, ProjectId, Role, RpcError, ToolCall, ToolPermission, TurnOptions,
+    TurnStarted,
 };
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -40,6 +41,7 @@ pub fn command(
     cwd: &Path,
     model: Option<&str>,
     effort: Option<Effort>,
+    mode: PermissionMode,
     resume: Option<&str>,
 ) -> Command {
     let mut cmd = Command::new(bin);
@@ -53,12 +55,12 @@ pub fn command(
         "--include-partial-messages",
         "--permission-prompt-tool",
         "stdio",
-        // The user's own settings may set a default mode that approves tools without asking
-        // (`auto`, `acceptEdits`, `bypassPermissions`); then the request never reaches our
-        // bridge. `manual` makes claude ask for every tool its allow rules do not cover.
-        "--permission-mode",
-        "manual",
     ]);
+    // The user's own settings may set a default mode that approves tools without asking
+    // (`auto`, `acceptEdits`, `bypassPermissions`); then the request never reaches our bridge.
+    // `manual` makes claude ask for every tool its allow rules do not cover; `plan` asks too and
+    // runs no tools. `PermissionMode` has no other value, so nothing here can skip the bridge.
+    cmd.args(["--permission-mode", mode.cli_flag()]);
     if let Some(m) = model {
         cmd.args(["--model", m]);
     }
@@ -472,6 +474,7 @@ fn begin_turn(
         options = TurnOptions {
             model: target.content.model.clone(),
             effort: target.content.effort,
+            permission_mode: target.content.permission_mode,
         };
         (prompt, target.parent_id, Some(target.id), false)
     } else {
@@ -509,6 +512,7 @@ fn begin_turn(
         n.content.text = prompt.clone();
         n.content.model = options.model.clone();
         n.content.effort = options.effort;
+        n.content.permission_mode = options.permission_mode;
         n.status = NodeStatus::Done;
         app.store.save_node(&n).map_err(internal)?;
         app.emit(project.id, Event::NodeUpdated { node: n.clone() });
@@ -519,6 +523,7 @@ fn begin_turn(
             resend_of,
             model: options.model.clone(),
             effort: options.effort,
+            permission_mode: options.permission_mode,
             ..Default::default()
         };
         let n = app
@@ -553,6 +558,7 @@ fn begin_turn(
         Path::new(&project.path),
         model.as_deref(),
         options.effort,
+        options.permission_mode.unwrap_or_default(),
         resume.as_deref(),
     );
     let retry = resume.as_ref().map(|_| {
@@ -561,6 +567,7 @@ fn begin_turn(
             Path::new(&project.path),
             model.as_deref(),
             options.effort,
+            options.permission_mode.unwrap_or_default(),
             None,
         );
         (cmd, replay_text(&chain, &prompt))
@@ -1393,6 +1400,7 @@ mod tests {
             Path::new("/"),
             Some("haiku"),
             None,
+            PermissionMode::Ask,
             Some("S"),
         );
         let cmd = cmd.as_std();
@@ -1413,6 +1421,7 @@ mod tests {
                 .any(|w| w == ["--permission-mode", "manual"]),
             "the user's default permission mode must not bypass the bridge"
         );
+        assert_modes_never_skip_the_bridge();
         assert!(args.windows(2).any(|w| w == ["--model", "haiku"]));
         assert!(
             !args.iter().any(|a| a == "--effort"),
@@ -1451,17 +1460,80 @@ mod tests {
     #[test]
     fn effort_and_model_are_separate_argv_elements() {
         let args = |model: Option<&str>, effort| -> Vec<String> {
-            command(Path::new("claude"), Path::new("/"), model, effort, None)
-                .as_std()
-                .get_args()
-                .map(|a| a.to_string_lossy().into_owned())
-                .collect()
+            command(
+                Path::new("claude"),
+                Path::new("/"),
+                model,
+                effort,
+                PermissionMode::Ask,
+                None,
+            )
+            .as_std()
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect()
         };
         let a = args(Some("opus"), Some(Effort::Xhigh));
         assert!(a.windows(2).any(|w| w == ["--model", "opus"]));
         assert!(a.windows(2).any(|w| w == ["--effort", "xhigh"]));
         let a = args(None, None);
         assert!(!a.iter().any(|x| x == "--model" || x == "--effort"));
+    }
+
+    /// An allow-list, not a deny-list: for every mode the flag value is `manual` or `plan`, and
+    /// the argv holds none of the flags or modes that would skip the permission bridge.
+    fn assert_modes_never_skip_the_bridge() {
+        for mode in [PermissionMode::Ask, PermissionMode::Plan] {
+            let cmd = command(
+                Path::new("claude"),
+                Path::new("/"),
+                None,
+                None,
+                mode,
+                Some("S"),
+            );
+            let args: Vec<String> = cmd
+                .as_std()
+                .get_args()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect();
+            let i = args.iter().position(|a| a == "--permission-mode").unwrap();
+            assert!(
+                ["manual", "plan"].contains(&args[i + 1].as_str()),
+                "{args:?}"
+            );
+            for banned in [
+                "--dangerously-skip-permissions",
+                "--allow-dangerously-skip-permissions",
+                "bypassPermissions",
+                "auto",
+                "acceptEdits",
+                "dontAsk",
+            ] {
+                assert!(!args.iter().any(|a| a == banned), "{banned} in {args:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn plan_mode_is_the_only_other_flag_value() {
+        let flag = |m| {
+            command(Path::new("claude"), Path::new("/"), None, None, m, None)
+                .as_std()
+                .get_args()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+        };
+        assert!(
+            flag(PermissionMode::Plan)
+                .windows(2)
+                .any(|w| w == ["--permission-mode", "plan"])
+        );
+        assert!(
+            flag(PermissionMode::Ask)
+                .windows(2)
+                .any(|w| w == ["--permission-mode", "manual"])
+        );
     }
 
     #[test]
