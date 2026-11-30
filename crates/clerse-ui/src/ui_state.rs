@@ -308,7 +308,6 @@ impl Controls {
         let rows = match m {
             Menu::Model => {
                 let chosen = self.model_row(win, default_model);
-                let effort = self.effort_row(win);
                 let row = |label, hint, selected| Row {
                     label,
                     hint,
@@ -320,12 +319,19 @@ impl Controls {
                     .enumerate()
                     .map(|(i, &label)| row(label, None, chosen == Some(i)))
                     .collect();
-                rows.push(row("Effort", Some(EFFORTS[effort]), false));
+                // Only what was chosen (or inherited) is shown as set: an untouched thread sends no
+                // `--effort`, so the CLI's own default runs.
+                let set = self.effort.get(&win).copied();
+                rows.push(row(
+                    "Effort",
+                    Some(set.map_or("default", |i| EFFORTS[i])),
+                    false,
+                ));
                 rows.extend(
                     EFFORTS
                         .iter()
                         .enumerate()
-                        .map(|(i, &label)| row(label, None, i == effort)),
+                        .map(|(i, &label)| row(label, None, set == Some(i))),
                 );
                 rows
             }
@@ -396,9 +402,10 @@ mod tests {
         assert_eq!(rows.len(), LEFT + EFFORTS.len());
         assert_eq!(
             (rows[EFFORT_ROW].label, rows[EFFORT_ROW].hint),
-            ("Effort", Some("High"))
+            ("Effort", Some("default"))
         );
-        assert!(rows[LEFT + 2].selected, "High is checked");
+        // The cursor still lands on High when stepping in (the usual level), but none is lit.
+        assert!(!rows[LEFT + 2].selected);
         let key = |c: &mut Controls, k| c.apply(popover_key(k).unwrap());
         // j stops at the Effort row; l there steps in on the chosen level, and j / k stay in it.
         for _ in 0..9 {
@@ -500,6 +507,24 @@ mod tests {
         c.apply(popover_key("escape").unwrap());
         assert_eq!(c.open, None);
         assert_eq!(c.hit(Hit::Mode, 1, "x"), UiAction::ToggleMode(1));
+    }
+
+    #[test]
+    fn effort_says_default_until_one_is_chosen() {
+        // Review-4 #9: an untouched thread sends no --effort, so it must not show "High".
+        let mut c = Controls::default();
+        c.apply(UiAction::Toggle(Menu::Model, 1, 0));
+        let (_, rows, _) = c.menu(1, "").unwrap();
+        assert_eq!(rows[EFFORT_ROW].hint, Some("default"));
+        assert!(rows[LEFT..].iter().all(|r| !r.selected), "no level lit");
+        assert_eq!(c.options(1).effort, None);
+        // Choosing a level shows it and sends it.
+        c.apply(UiAction::Pick(LEFT + 3));
+        c.apply(UiAction::Toggle(Menu::Model, 1, 0));
+        let (_, rows, _) = c.menu(1, "").unwrap();
+        assert_eq!(rows[EFFORT_ROW].hint, Some("Extra high"));
+        assert!(rows[LEFT + 3].selected);
+        assert_eq!(c.options(1).effort, Some(Effort::Xhigh));
     }
 
     #[test]
