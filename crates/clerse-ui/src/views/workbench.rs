@@ -515,7 +515,11 @@ impl Workbench {
     fn on_submit(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
         // A turn is running in this window: hold the message instead of sending (an edit-and-resend
         // is not a continuation of the running turn: it goes to the daemon, which says `busy`).
-        let resending = self.live_ref().is_some_and(|l| l.model.resend.is_some());
+        // A description (`E`) or a side question (`b`) is not a prompt at all: never held, never
+        // sent as a turn later (review-6 #3).
+        let resending = self.live_ref().is_some_and(|l| {
+            l.model.resend.is_some() || l.model.desc_armed.is_some() || l.model.btw_armed
+        });
         if !resending
             && let Some(win) = self.composer_win
             && let Some(node) = self.running_reply(win)
@@ -3494,6 +3498,32 @@ mod tests {
         assert_eq!(sent(&wb, cx), vec![], "nothing sent while the turn runs");
         assert_eq!(held(&wb, cx), ["one", "two"]);
         assert_eq!(box_text(&wb, cx), "");
+    }
+
+    #[gpui::test]
+    fn a_description_and_a_side_question_are_not_held_while_the_turn_runs(cx: &mut TestAppContext) {
+        // Review-6 #3: both used to land in the held tray and go out later as a paid turn.
+        let (wb, cx) = busy_live(cx);
+        wb.update(cx, |t, _| t.live_mut().unwrap().model.arm_description());
+        cx.simulate_input("what this chat is");
+        cx.simulate_keystrokes("enter");
+        let calls = sent(&wb, cx);
+        assert!(
+            matches!(&calls[..], [Call::ChatUpdate { description: Some(d), .. }] if d == "what this chat is"),
+            "{calls:?}"
+        );
+        assert!(held(&wb, cx).is_empty());
+        // The composer is open again for a side question while the reply still streams.
+        cx.simulate_keystrokes("enter");
+        wb.update(cx, |t, _| t.live_mut().unwrap().model.arm_btw());
+        cx.simulate_input("why?");
+        cx.simulate_keystrokes("enter");
+        let calls = sent(&wb, cx);
+        assert!(
+            matches!(&calls[..], [Call::AsideAsk { prompt, .. }] if prompt == "why?"),
+            "{calls:?}"
+        );
+        assert!(held(&wb, cx).is_empty());
     }
 
     #[gpui::test]

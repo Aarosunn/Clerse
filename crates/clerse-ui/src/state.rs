@@ -1264,12 +1264,18 @@ impl Model {
             "]" => return self.switch_project(1),
             ":" => self.status = "command palette: not in v0".into(),
             "ctrl-c" => {
-                // Stops the selected chat's turn (several chats may run at once, ADR 0008); with
-                // nothing selected, every turn. The daemon's cancel is idempotent, and the turn
-                // may be one this window hasn't seen stream yet.
+                // Stops the selected chat's turn (several chats may run at once, ADR 0008). With
+                // nothing selected it sends nothing: `turn.cancel {}` stops every turn in every
+                // workspace and window (the daemon keeps that for old clients; review-6 #6). The
+                // daemon's cancel is idempotent, and the turn may be one this window hasn't seen
+                // stream yet.
+                let Some(node_id) = self.selected else {
+                    self.status = "no chat selected".into();
+                    return vec![];
+                };
                 self.status = "cancelling turn…".into();
                 return vec![Call::TurnCancel {
-                    node_id: self.selected,
+                    node_id: Some(node_id),
                 }];
             }
             "?" => self.help = true,
@@ -1814,11 +1820,19 @@ impl Model {
         above(a, b) || above(b, a)
     }
 
+    /// Leaving the composer: drop what it was armed for. A description loaded by `E` is cleared
+    /// from the box too, so Esc does not leave it behind as a draft prompt (review-6 #3).
+    fn disarm(&mut self) {
+        self.resend = None;
+        self.btw_armed = false;
+        if self.desc_armed.take().is_some() {
+            self.prompt.take();
+        }
+    }
+
     fn set_mode(&mut self, mode: Mode) {
         if mode == Mode::Normal {
-            self.resend = None;
-            self.btw_armed = false;
-            self.desc_armed = None;
+            self.disarm();
         }
         self.mode = mode;
     }
@@ -1826,9 +1840,7 @@ impl Model {
     /// Like `set_mode`, but while a modal is up the mode takes effect when it closes.
     fn enter_mode(&mut self, mode: Mode) {
         if mode == Mode::Normal {
-            self.resend = None;
-            self.btw_armed = false;
-            self.desc_armed = None;
+            self.disarm();
         }
         if self.mode == Mode::Modal {
             self.prev_mode = mode;
@@ -2298,7 +2310,7 @@ mod tests {
     }
 
     #[test]
-    fn ctrl_c_always_sends_cancel() {
+    fn ctrl_c_cancels_the_selected_chat_and_sends_nothing_without_one() {
         let mut m = model();
         // The turn may be in another project or not streamed here yet; it names the selected chat.
         assert!(m.selected.is_some());
@@ -2311,9 +2323,11 @@ mod tests {
             text: "…".into(),
         });
         assert_eq!(m.key("ctrl-c"), vec![cancel]);
-        // Nothing selected: every turn.
+        // Nothing selected: nothing is sent (the old `{}` meant every turn in every workspace;
+        // review-6 #6 changed this test on purpose).
         m.selected = None;
-        assert_eq!(m.key("ctrl-c"), vec![Call::TurnCancel { node_id: None }]);
+        assert!(m.key("ctrl-c").is_empty());
+        assert_eq!(m.status, "no chat selected");
     }
 
     #[test]
