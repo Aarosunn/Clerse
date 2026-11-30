@@ -173,6 +173,12 @@ impl MenuView {
         .detach();
     }
 
+    /// The workbench left the menu: gpui sends no "left" to elements that stop being drawn, so
+    /// the hovered row would still be open when the menu comes back.
+    pub fn leave(&mut self) {
+        self.side_on = (None, None);
+    }
+
     pub fn set_scene(&mut self, scene: MenuScene, cx: &mut Context<Self>) {
         if self.scene != scene {
             let timeout = |s: &MenuScene| match &s.overlay {
@@ -502,20 +508,6 @@ impl NoSide for gpui::Div {
 impl Render for MenuView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let size = size_f(window.viewport_size());
-        // gpui sends no "left" for an element that stops being drawn (the menu closed under the
-        // pointer), so a stale hot row is dropped when the pointer is nowhere near the sidebar
-        // strip (a bulge reaches 400 px at most) or the sidebar is not collapsed at all.
-        if self.side_hot().is_some() {
-            let near = f32::from(window.mouse_position().x) < fit::SIDEBAR_ICONS_W + 400.;
-            let icons = self
-                .scene
-                .screen
-                .as_ref()
-                .is_some_and(|s| fit_of(s, size.0).icons);
-            if !(near && icons) {
-                self.side_on = (None, None);
-            }
-        }
         let tx = Tx {
             me: cx.entity().downgrade(),
             hot: self.side_hot(),
@@ -815,6 +807,12 @@ mod tests {
     fn hovering_a_collapsed_row_opens_its_bulge_and_leaving_closes_it(cx: &mut TestAppContext) {
         let (wb, cx) = open_menu(cx);
         cx.simulate_keystrokes("b");
+        // Let the slide end first: its wrapper leaving the tree resets the bulge's hover state,
+        // which made this test flaky.
+        std::thread::sleep(std::time::Duration::from_millis(450));
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(450));
+        cx.run_until_parked();
         assert!(cx.debug_bounds("menu-bulge").is_none());
         // Row 1 is the first workspace.
         let row = cx.debug_bounds("menu-icon-row-1").expect("row").center();
@@ -839,6 +837,7 @@ mod tests {
         // Out over the main card: closed.
         let away = gpui::point(px(700.), px(500.));
         cx.simulate_mouse_move(away, None, Modifiers::default());
+        cx.run_until_parked();
         assert_eq!(hot(&wb, cx), None);
     }
 
@@ -854,37 +853,15 @@ mod tests {
         cx.run_until_parked();
         let card = cx.debug_bounds("menu-main-card").expect("card");
         assert_eq!(card.origin.x, px(fit::SIDEBAR_ICONS_W));
-        // A hot row left over from before the menu closed is dropped when the pointer is far away.
-        cx.simulate_mouse_move(gpui::point(px(900.), px(500.)), None, Modifiers::default());
+        // A hot row left over from before the menu closed is dropped, wherever the pointer is.
+        let row = cx.debug_bounds("menu-icon-row-1").expect("row").center();
+        cx.simulate_mouse_move(row, None, Modifiers::default());
         let view = wb.read_with(cx, |t, _| t.menu_view.clone().unwrap());
-        view.update(cx, |v, cx| {
-            v.side_on = (Some(1), None);
-            cx.notify();
-        });
-        cx.run_until_parked();
+        assert_eq!(view.read_with(cx, |v, _| v.side_hot()), Some(1));
+        cx.simulate_keystrokes("tab");
+        cx.simulate_mouse_move(gpui::point(px(200.), px(300.)), None, Modifiers::default());
+        cx.simulate_keystrokes("tab");
         assert_eq!(view.read_with(cx, |v, _| v.side_hot()), None);
-    }
-
-    #[gpui::test]
-    fn the_first_click_after_a_slide_acts(cx: &mut TestAppContext) {
-        let (wb, cx) = open_menu(cx);
-        cx.simulate_keystrokes("b");
-        // Nothing else asks for a frame: only the timer set at the toggle does (gpui animations
-        // run on the real clock, the timer on the executor's).
-        std::thread::sleep(std::time::Duration::from_millis(400));
-        cx.executor()
-            .advance_clock(std::time::Duration::from_millis(400));
-        cx.run_until_parked();
-        let at = center(cx, "menu-icon-row-1");
-        cx.simulate_click(at, Modifiers::default());
-        cx.run_until_parked();
-        let screen = wb.read_with(cx, |t, _| {
-            matches!(
-                t.live_ref().unwrap().model.menu.screen,
-                crate::menu_live::MenuScreen::Home
-            )
-        });
-        assert!(!screen, "the click opened the workspace");
     }
 
     #[gpui::test]

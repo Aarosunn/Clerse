@@ -2260,6 +2260,11 @@ impl Render for Workbench {
             _ => self.canvas_frame(window, cx),
         };
         let menu = (self.view() == View::Menu).then(|| self.menu(window, cx));
+        if menu.is_none()
+            && let Some(v) = &self.menu_view
+        {
+            v.update(cx, |m, _| m.leave());
+        }
         let win_h = size_f(window.viewport_size()).1;
         let splash = self.splash_overlay(window);
 
