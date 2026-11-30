@@ -666,9 +666,7 @@ fn window_body(selected: bool, viewer: bool) -> Div {
         .flex_1()
         .bg(color(if viewer { VIEWER_BODY } else { WINDOW }))
         .border_2()
-        .border_color(color(if viewer {
-            VIEWER
-        } else if selected {
+        .border_color(color(if selected {
             SELECTED_BODY_BORDER
         } else {
             WINDOW_HAIRLINE

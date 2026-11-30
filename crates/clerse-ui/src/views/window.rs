@@ -1361,6 +1361,15 @@ impl ThreadWindow {
             let off = -f32::from(self.scroll.offset().y);
             frame = frame.scrolled(inset + r * off / content, r * b / content);
         }
+        let body = if w.kind == WinKind::Thread {
+            body
+        } else {
+            div()
+                .size_full()
+                .bg(color(VIEWER_SURFACE))
+                .child(body)
+                .into_any_element()
+        };
         let body = if w.tabs.is_empty() {
             body
         } else {
@@ -1374,9 +1383,9 @@ impl ThreadWindow {
         let chips = self.win.tabs.iter().map(|t| {
             let (on, tab) = (self.on_event.clone(), t.id);
             let (fill, ink) = if t.active {
-                (VIEWER, TEXT)
+                (VIEWER_SURFACE, TEXT)
             } else {
-                (VIEWER_BODY, TEXT_HINT)
+                (VIEWER_TAB_IDLE, TEXT_HINT)
             };
             div()
                 .id(("viewer-tab", t.id as usize))
