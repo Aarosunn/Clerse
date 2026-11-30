@@ -16,10 +16,11 @@ use serde::{Deserialize, Serialize};
 /// nothing; `global/model` is written only by the text edit on the settings sheet.
 pub const MODELS: [&str; 4] = ["Fable 5.2", "Opus 5.5", "Sonnet 5.5", "Haiku 5.5"];
 
-/// The Home filter chips, in the order they are drawn.
-pub const FILTERS: [&str; 4] = ["Type", "Collection", "Status", "Agent"];
-/// Index of the Status chip: the only one that filters (SPEC §7.7: no source for the others).
-pub const STATUS: usize = 2;
+/// The Home filter chips, in the order they are drawn. Type and Collection are gone (the daemon
+/// has neither); Agent is drawn but all rows are Claude Code today.
+pub const FILTERS: [&str; 2] = ["Status", "Agent"];
+/// Index of the Status chip: the only one that filters.
+pub const STATUS: usize = 0;
 
 /// Columns of the workspace table: Name, Collection, Threads, Agent, Last active, Status.
 pub const COLUMNS: [&str; 6] = [
@@ -43,9 +44,7 @@ pub enum MenuKind {
 pub fn options(kind: MenuKind) -> Vec<&'static str> {
     match kind {
         MenuKind::Model => MODELS.to_vec(),
-        MenuKind::Filter(0) => vec!["All", "Workspace"],
-        MenuKind::Filter(1) => vec!["All", "No collection"],
-        MenuKind::Filter(2) => vec!["All", "Waiting on you", "Running", "Idle"],
+        MenuKind::Filter(0) => vec!["All", "Waiting on you", "Running", "Idle"],
         MenuKind::Filter(_) => vec!["All", AGENT],
     }
 }
@@ -78,7 +77,7 @@ pub struct MenuUi {
     /// (column, ascending). Default: last active, newest first.
     pub sort: (usize, bool),
     /// The chosen row of each filter chip; 0 is "All".
-    pub filters: [usize; 4],
+    pub filters: [usize; 2],
     /// The open dropdown and its cursor row.
     pub open: Option<(MenuKind, usize)>,
     pub tab: usize,
@@ -90,7 +89,7 @@ impl Default for MenuUi {
     fn default() -> Self {
         Self {
             sort: (LAST_ACTIVE, false),
-            filters: [0; 4],
+            filters: [0; 2],
             open: None,
             tab: 0,
             model: None,

@@ -377,7 +377,7 @@ mod tests {
         assert_eq!(ws(&wb, cx), Some(1), "first click: the cursor");
         assert_eq!(wb.read_with(cx, |t, _| t.view()), View::Menu);
         // A filter chip opens its dropdown; nothing goes to the daemon.
-        let chip = center(cx, "filter-chip-2");
+        let chip = center(cx, "filter-chip-0");
         cx.simulate_click(chip, Modifiers::default());
         let (open, sent) = wb.update(cx, |t, _| {
             let l = t.live_mut().unwrap();

@@ -418,10 +418,7 @@ fn home() -> Home {
     rows[0].cursor = true;
     Home {
         title: s("Home"),
-        filters: ["Type", "Collection", "Status", "Agent", "Last active"]
-            .iter()
-            .map(|n| dropdown(n))
-            .collect(),
+        filters: ["Status", "Agent"].iter().map(|n| dropdown(n)).collect(),
         menu: None,
         pickup_label: s("Pick up where you left off"),
         pickups: vec![
