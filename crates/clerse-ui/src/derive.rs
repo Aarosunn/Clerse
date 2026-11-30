@@ -41,10 +41,6 @@ pub struct UiState {
     pub tools_open: BTreeSet<(NodeId, usize)>,
     /// Every finished tool line in every chat folded to one chip per reply.
     pub tools_min: bool,
-    /// Steps a side question (btw) ticked, by the id of the plan tool call it was asked under:
-    /// `plan_ticks` of the model's asides. A newer plan call has a new id, so Claude's own list
-    /// wins again without any cleanup.
-    pub plan_ticks: HashMap<String, BTreeSet<String>>,
     /// Plan cards the user dismissed, by the reply that carries the list. ponytail: a newer list
     /// lives in a newer reply, so it shows again; per-chat memory if that annoys.
     pub plan_hidden: BTreeSet<NodeId>,
@@ -826,28 +822,6 @@ fn tab_status(nodes: &[&Node], waiting: bool, now_ms: i64) -> TabStatus {
     }
 }
 
-/// What finished side questions ticked: for each plan call id (an aside's `plan_base`), the text
-/// of every step the aside's own plan call marked completed. Display only: it never adds, removes
-/// or un-ticks a step, and Claude's next plan update replaces it (plan section 4, step 2).
-pub fn plan_ticks(asides: &[clerse_protocol::Aside]) -> HashMap<String, BTreeSet<String>> {
-    let mut out: HashMap<String, BTreeSet<String>> = HashMap::new();
-    for a in asides.iter().filter(|a| a.status == NodeStatus::Done) {
-        let (Some(base), Some(call)) = (
-            &a.plan_base,
-            a.content.tools.iter().rfind(|t| t.name == "TodoWrite"),
-        ) else {
-            continue;
-        };
-        out.entry(base.clone()).or_default().extend(
-            plan_steps(&call.input)
-                .into_iter()
-                .filter(|s| s.state == PlanState::Done)
-                .map(|s| s.text),
-        );
-    }
-    out
-}
-
 /// The steps of a TodoWrite input (`todos: [{content, status}]`); anything else is skipped.
 pub(crate) fn plan_steps(input: &Value) -> Vec<PlanStep> {
     input
@@ -1026,12 +1000,7 @@ fn tool_items(
         if t.name == "TodoWrite" {
             // The newest list of the chat is a card; older ones (and one that does not parse) are
             // plain lines or nothing.
-            let mut steps = plan_steps(&t.input);
-            if let Some(ticked) = ui.plan_ticks.get(&t.id) {
-                for s in steps.iter_mut().filter(|s| ticked.contains(&s.text)) {
-                    s.state = PlanState::Done;
-                }
-            }
+            let steps = plan_steps(&t.input);
             if has_plan && Some(i) == last_todo && !steps.is_empty() {
                 flush(&mut run, &mut items);
                 items.push(if ui.plan_hidden.contains(&n.id) {

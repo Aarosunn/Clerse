@@ -177,9 +177,6 @@ pub struct Aside {
     pub status: NodeStatus,
     /// `text` = the answer; also `tools`, `cost_usd`, `model`, `error`, `end`.
     pub content: NodeContent,
-    /// Id of the chat's newest plan tool call (`TodoWrite`) when this was asked.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub plan_base: Option<String>,
     pub created_at: i64,
 }
 
@@ -1125,11 +1122,9 @@ mod tests {
                 text: "a".into(),
                 ..Default::default()
             },
-            plan_base: None,
             created_at: 7,
         };
         let v = serde_json::to_value(&aside).unwrap();
-        assert!(v.get("plan_base").is_none());
         assert_eq!(serde_json::from_value::<Aside>(v).unwrap(), aside);
         for ev in [
             Event::AsideDelta {

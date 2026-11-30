@@ -1198,7 +1198,6 @@ mod tests {
                 text: text.into(),
                 ..Default::default()
             },
-            plan_base: None,
             created_at: id,
         };
         // 2 is in the shown chain 1-2-3-4; 5 is the other fork.

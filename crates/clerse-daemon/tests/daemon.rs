@@ -2356,65 +2356,6 @@ async fn aside_cancel_restart_and_the_running_limit() {
     assert_eq!(list.as_array().unwrap().len(), 3);
 }
 
-fn todo_line(id: &str, status: &str) -> String {
-    json!({"type":"assistant","parent_tool_use_id":null,
-        "message":{"content":[{"type":"tool_use","id":id,"name":"TodoWrite",
-            "input":{"todos":[{"content":"step one","status":status}]}}]}})
-    .to_string()
-}
-
-#[tokio::test]
-async fn an_aside_records_its_plan_call_and_the_plan_it_was_asked_under() {
-    // SYNTHETIC (the CLI has no plan tool in -p sessions, plan U6): the main turn writes a plan, a btw
-    // asked afterwards calls the plan tool itself.
-    let dir = tempfile::tempdir().unwrap();
-    let main = dir.path().join("main.ndjson");
-    let side = dir.path().join("side.ndjson");
-    std::fs::write(
-        &main,
-        [
-            init_line(),
-            todo_line("plan-1", "in_progress"),
-            result_line("ok"),
-        ]
-        .join("\n"),
-    )
-    .unwrap();
-    std::fs::write(
-        &side,
-        [
-            init_line(),
-            todo_line("side-1", "completed"),
-            result_line("ticked"),
-        ]
-        .join("\n"),
-    )
-    .unwrap();
-    let extra = format!("FAKE_CLAUDE_ASIDE_FIXTURE='{}'", side.display());
-    let env = Env::build(dir, main.to_str().unwrap(), &extra).await;
-    let mut c = env.client().await;
-    let (_, root) = c.setup(&env.proj()).await;
-    let a1 = c.turn(root, "plan it").await;
-    let a = c
-        .call(
-            "aside.ask",
-            json!({"node_id": a1, "prompt": "step one is done"}),
-        )
-        .await;
-    assert_eq!(a["plan_base"], "plan-1");
-    let done = c.aside_done(a["id"].as_i64().unwrap()).await;
-    assert_eq!(done["status"], "done");
-    let tools = done["content"]["tools"].as_array().unwrap();
-    assert_eq!(tools[0]["name"], "TodoWrite");
-    assert_eq!(tools[0]["input"]["todos"][0]["status"], "completed");
-    // The plan hint is in what the btw was told; a chat without a plan gets none.
-    assert!(
-        last_stdin(&env).contains("plan tool"),
-        "{}",
-        last_stdin(&env)
-    );
-}
-
 #[tokio::test]
 async fn recorded_plan_mode_writes_its_own_plan_file_without_asking_and_returns_text() {
     // Real recording `plan.ndjson` (review-4 #1): the CLI wrote ~/.claude/plans/... with no

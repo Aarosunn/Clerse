@@ -26,10 +26,6 @@ const TIMEOUT: Duration = Duration::from_secs(120);
 const FRAMING: &str = "[Side question from the user while the main chat continues. \
 Answer briefly. Do not continue or change the main task.]";
 
-/// Added when the chat has a plan: lets a btw tick steps (display only on the client).
-const PLAN_HINT: &str = "\n\n[If the user says plan steps are done, call the plan tool with the full list \
-and only change statuses. Never add or remove steps.]";
-
 /// `aside.ask`: validate, record the aside, start the process in the background.
 pub fn ask(app: &Arc<App>, node_id: NodeId, prompt: String) -> Result<Aside, RpcError> {
     check_prompt(&prompt)?;
@@ -53,17 +49,7 @@ pub fn ask(app: &Arc<App>, node_id: NodeId, prompt: String) -> Result<Aside, Rpc
     let mut chain = app.store.ancestors(node.id).map_err(internal)?;
     chain.push(node);
 
-    let mut plan = plan_for(&chain, &prompt);
-    let plan_base = chain
-        .iter()
-        .rev()
-        .flat_map(|n| n.content.tools.iter().rev())
-        .find(|t| t.name == "TodoWrite")
-        .map(|t| t.id.clone());
-
-    if plan_base.is_some() {
-        plan.text.push_str(PLAN_HINT);
-    }
+    let plan = plan_for(&chain, &prompt);
 
     // Take a slot (a mutex, not `busy`: a btw never waits for a turn).
     let cancel = Arc::new(Notify::new());
@@ -76,12 +62,7 @@ pub fn ask(app: &Arc<App>, node_id: NodeId, prompt: String) -> Result<Aside, Rpc
     }
     let aside = app
         .store
-        .insert_aside(
-            project.id,
-            Some(chain.last().expect("pushed").id),
-            &prompt,
-            plan_base,
-        )
+        .insert_aside(project.id, Some(chain.last().expect("pushed").id), &prompt)
         .map_err(internal)?;
     running.insert(aside.id, cancel.clone());
     drop(running);

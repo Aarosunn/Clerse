@@ -1900,7 +1900,6 @@ mod tests {
             question: format!("q{id}"),
             status,
             content: Default::default(),
-            plan_base: None,
             created_at: id,
         }
     }

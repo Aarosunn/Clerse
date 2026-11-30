@@ -251,15 +251,14 @@ impl Store {
         project_id: ProjectId,
         node_id: Option<NodeId>,
         question: &str,
-        plan_base: Option<String>,
     ) -> DbResult<Aside> {
         let now = now_ms();
         let content = NodeContent::default();
         let db = self.db();
         db.execute(
-            "INSERT INTO asides (project_id, node_id, status, question, content_json, plan_base, created_at, updated_at)
-             VALUES (?1, ?2, 'streaming', ?3, ?4, ?5, ?6, ?6)",
-            params![project_id, node_id, question, to_json(&content), plan_base, now],
+            "INSERT INTO asides (project_id, node_id, status, question, content_json, created_at, updated_at)
+             VALUES (?1, ?2, 'streaming', ?3, ?4, ?5, ?5)",
+            params![project_id, node_id, question, to_json(&content), now],
         )?;
         Ok(Aside {
             id: db.last_insert_rowid(),
@@ -268,7 +267,6 @@ impl Store {
             question: question.into(),
             status: NodeStatus::Streaming,
             content,
-            plan_base,
             created_at: now,
         })
     }
@@ -361,7 +359,7 @@ const NODE_SELECT: &str = "SELECT id, project_id, parent_id, role, status, conte
     claude_session_id, x, y, created_at FROM nodes";
 
 const ASIDE_SELECT: &str = "SELECT id, project_id, node_id, status, question, content_json,
-    plan_base, created_at FROM asides";
+    created_at FROM asides";
 
 fn aside_from_row(r: &Row) -> DbResult<Aside> {
     let bad = |i: usize, e: serde_json::Error| {
@@ -376,8 +374,7 @@ fn aside_from_row(r: &Row) -> DbResult<Aside> {
         status: serde_json::from_value(Value::String(status)).map_err(|e| bad(3, e))?,
         question: r.get(4)?,
         content: serde_json::from_str(&content).map_err(|e| bad(5, e))?,
-        plan_base: r.get(6)?,
-        created_at: r.get(7)?,
+        created_at: r.get(6)?,
     })
 }
 
