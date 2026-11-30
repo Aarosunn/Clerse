@@ -51,6 +51,15 @@ Things the overnight agent could not do or decide alone. Nothing needed sudo.
       keys-only. Tests: `a_decision_click_*` in `views/workbench.rs`.
 
 ## To do yourself
+- [ ] **Persistent processes (ADR 0009), run 6 / review-7:** (1) background shells now die with their parked process
+      (killed, evicted, idle timeout, daemon stop): wanted? Recorded trigger: `fixtures/claude/bg_idle.ndjson`, a finished
+      shell wakes the CLI into a paid, unseen turn; the daemon kills such a process at once and logs it. (2) The default
+      `max_live_processes` stays 3 and is not backed by a memory measurement; set 0 to turn the pool off. (3) The
+      `No message found with message.uuid` text comes from the binary's strings, not a recording
+      (`fixtures/claude/gone_uuid.ndjson` is built from `gone.ndjson`). (4) Migration 0008 drops `asides.plan_base`
+      (database goes to user_version 8; back it up first). (5) A state string this build does not know (`ItemState::Unknown`)
+      is still written back as `active`/`unknown` on save: keeping the raw string needs a protocol change (a data-carrying
+      variant), not built.
 - [ ] **Run 5 review** (2026-11-29): try the menu (sidebar `b`, details `i`, hover bulge, Suggested `p`) and the rail
       Add drawer live; check lead calls in the run 5 record (`docs/PROGRESS.md`). Phase B (preview design) was stopped
       before it started; recon for it is in `target/run-notes/run5/preview-map.md`.

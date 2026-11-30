@@ -17,10 +17,12 @@ several nodes. No SPEC §4 decision changes.
   a spawn), (c) it is not a `turn.resend` (always a fork, ADR 0005) and (d) it is still alive.
 - **Otherwise spawn** `--resume SID --resume-session-at UUID --fork-session` (the `--resume-session-at` part only when A
   has a uuid). The new process has a fresh session id, so spawned branches still never share a transcript. Recorded:
-  `fixtures/claude/fork_at.ndjson`. UNVERIFIED: the text the CLI prints when the uuid is not in the session; the
-  resume-miss fallback (rerun with the history as text) only matches "No conversation found".
+  `fixtures/claude/fork_at.ndjson`. The text the CLI prints when the uuid is not in the
+  session is `No message found with message.uuid of: <uuid>` (taken from the 2.1.332 binary's strings, NOT recorded;
+  `fixtures/claude/gone_uuid.ndjson` is `gone.ndjson` with that text). The resume-miss fallback (rerun with the history
+  as text) matches it and "No conversation found", for turns and btws (review-7 #1).
 - **Lifetime:** a turn that ended `done` parks its process in the pool under its node (the tip). At most
-  `global/max_live_processes` idle processes (0-8, default 3; 0 = never keep one), least recently used killed first;
+  `global/max_live_processes` idle processes (0-8, default 3; 0 = never keep one; the default is not backed by a measurement of memory use), least recently used killed first;
   an idle process is killed after `global/live_idle_secs` (1-86400, default 600). An error result, a cancel, a crash or
   a resume miss kills the process (SIGKILL of its group, as before). Daemon shutdown kills idle ones too.
 - **Concurrency (ADR 0008) unchanged:** a turn holds its process while it runs, so it is neither idle nor evictable. An
@@ -36,8 +38,16 @@ several nodes. No SPEC §4 decision changes.
 - **Side questions (ADR 0007):** unchanged except the fork is cut with `--resume-session-at` at the node it resumes, so a
   btw does not see turns a live process appended later. They never touch the pool and run while a process is live.
 - A user message can arrive while the previous turn's process is still answering its context request (up to 3 s): the
-  process is not idle yet, so that turn spawns a fork (correct, one spawn more). It is parked afterwards under its old
-  tip and may serve a later turn from that node.
+  turn waits for that process (`live::Settling`, `Pool::take_wait`) and continues in it, so no second spawn. A Stop
+  during the wait ends the turn at once, without touching the process (review-7 #3). (Earlier drafts spawned a fork;
+  the code does not.)
+- **Unsolicited output while parked (recorded, `fixtures/claude/bg_idle.ndjson`, from `bg.ndjson`):** when a background
+  shell ends, the CLI wakes by itself (task_notification, a new `init`, an `assistant`, a `result`): a paid turn nobody
+  sent. A parked process that prints any of `assistant`, `result`, `control_request`, `system:init` or
+  `system:task_notification` is killed at once (logged), so the next send spawns with `--resume-session-at`. Background
+  shells therefore die with their process (when it is killed, evicted, idles out or the daemon stops); owner decision
+  in `docs/HUMAN.md`.
+- Lowering `max_live_processes` kills the extra idle processes at once (`Pool::trim`, review-7 #4).
 
 ## Costs and risks
 - A live process holds memory and its tool subprocesses (background shells) until it is evicted or times out.

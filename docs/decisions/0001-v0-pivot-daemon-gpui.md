@@ -17,7 +17,7 @@ a local daemon that owns a conversation DAG in SQLite and drives `claude -p`, pl
 1. **AskUserQuestion** arrives as an ordinary `can_use_tool` control request; answering
    `allow` with `updatedInput.answers = {question: label}` works. No PreToolUse hook needed (SPEC §5.2).
 2. **Resume always adds `--fork-session`.** Two branches resuming the same session id would append
-   to one transcript and see each other's turns. Forking gives every assistant node its own session id.
+   to one transcript and see each other's turns. Forking gives every assistant node its own session id. (Amended by ADR 0009: a turn that continues a live process shares that process's session id; every spawned process still forks.)
 3. **Node `status` column** (`draft|streaming|done|error`) added to `nodes`, so a crash mid-turn
    is visible after restart (streaming → error on startup).
 4. **Integer ids, unix-ms UTC timestamps** (SPEC schema) replace the old UUIDv7 guardrail.

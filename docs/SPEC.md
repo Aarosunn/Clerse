@@ -86,7 +86,7 @@ These are the load-bearing decisions. Revisit only with strong evidence.
 
 - Consumer OAuth is explicitly restricted for SDK use in third-party products. The CLI is Claude Code itself, so subscription usage stays intact for personal use.
 
-- Keeps provider stateless: we own the session graph, the CLI executes one turn.
+- Keeps provider stateless: we own the session graph, the CLI executes the turns it is sent (v0.1: it may keep a session process alive, ADR 0009).
 
 - SDK is not forbidden — it's just not needed and adds an unnecessary abstraction layer over the same binary.
 
@@ -185,7 +185,7 @@ claude
 
 - Spawns claude -p --input-format stream-json --output-format stream-json --permission-prompt-tool stdio --resume <sid>? per turn.
 
-- One process per active turn (v0); persistent session processes are a Phase 2 optimization.
+- One process per active turn; an idle process may be kept for the next turn from its node (v0.1, ADR 0009).
 
 - Parses NDJSON lines into typed events:
 
@@ -427,7 +427,7 @@ Nothing below needs a protocol change.
 | Branch line | the message a thread forked from (its parent node, in another window) → the top of the new window |
 | Sections | derived: Main thread (the chain from the first root), Branches (other threads), Changes (open attachments) |
 | Full composer | selected window only. Enter always continues: `turn.send` on the thread's last assistant node, or on the draft itself when the thread ends in a draft. There is no Continue / Branch switch in the composer (removed 2026-11: it was a label that changed nothing); branching is `f` on a selected message = `branch.create` under the selected assistant message, then `turn.send` on the draft. Branching from a user message is not offered: the daemon would chain user→user and lose resume, so `f` on a user message forks from its parent reply (v0 `send_target` rule kept). Empty project: `branch.create` with no parent, then send (v0 `queued_prompt` kept) |
-| Busy | one turn runs at a time, daemon-wide. A send while busy gets `busy`; the text goes back into the composer and the status line says so (v0 `on_send_failed` kept) |
+| Busy | one turn runs at a time per chat, a few chats at once (ADR 0008). A send while busy gets `busy`; the text goes back into the composer and the status line says so (v0 `on_send_failed` kept) |
 | Cancel | `ctrl-c` → `turn.cancel` (v0) |
 | AskUserQuestion | a `control_request` with `tool_name == "AskUserQuestion"`: same inline card, options listed, j/k + Enter choose (v0 logic kept); answered with `allow` + `updated_input.answers` |
 | Mode tag | `Model.mode` (normal / insert) |
@@ -623,7 +623,7 @@ Each of these is deferred, but v0 has a seam so it can be added later without re
 
 - No live Bash output streaming → show "running" state; stream result on completion.
 
-- Foreground process must stay alive for multi-turn sessions → persistent session process is a Phase 2 optimization; v0 spawns per-turn with --resume.
+- Multi-turn sessions: v0.1 keeps a finished turn's process parked and writes the next message to it (ADR 0009); otherwise it spawns with --resume --resume-session-at.
 
 - Whitespace-only prompts rejected → validate in UI.
 
@@ -787,3 +787,4 @@ Clerse's competitive advantage is not any single feature. It is the combination 
 
 The MVP is small on purpose. If it works and you use it every day for a week, you will know exactly what v0.5 should be — and the answer will probably not be what this document predicts. That's fine. Ship v0, use it, revise this document, ship v0.5.
 
+> v0.1 note (run 6): the four lines on one-process-per-turn / persistent processes / daemon-wide busy (sections 4.1, 5.2, 10.3 area) were edited to match ADR 0008 and ADR 0009. Nothing else in this file changed.
