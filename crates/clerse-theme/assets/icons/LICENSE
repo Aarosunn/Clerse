@@ -21,3 +21,9 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 Local modification: stroke-width was changed from 2 to 2.5 in every SVG here so small glyphs render
 close to the 2 px strokes of the design mockups. Geometry is otherwise unchanged.
+
+---
+agent-claude.svg: Claude mark from simple-icons (https://simpleicons.org), CC0 1.0 (public domain dedication).
+agent-codex.svg: OpenAI/Codex mark from lobehub icons (github.com/lobehub/lobe-icons), MIT License.
+  Both are filled (fill="currentColor"), unlike the stroked Lucide icons above. Trademarks belong to their owners.
+chat-bubble.svg: drawn for Clerse (squarish bubble, curled tail); Clerse's own, not Lucide.

@@ -115,6 +115,23 @@ icons! {
     // Tool lines of a thread (owner's preview): the wrench before each, the ring that turns while one runs.
     Wrench => "wrench",
     LoaderCircle => "loader-circle",
+    // Agent marks: filled, not stroked (licences in assets/icons/LICENSE). Tint with the text colour.
+    AgentClaude => "agent-claude",
+    AgentCodex => "agent-codex",
+    // Chat row icon: squarish bubble with a curled tail (the preview's own drawing).
+    ChatBubble => "chat-bubble",
+}
+
+impl Icon {
+    /// The mark of an agent by its display name ("Claude Code", "Codex CLI"); unknown names get
+    /// the Claude mark (the daemon only drives `claude`).
+    pub fn agent(name: &str) -> Icon {
+        if name.starts_with("Codex") {
+            Icon::AgentCodex
+        } else {
+            Icon::AgentClaude
+        }
+    }
 }
 
 impl AssetSource for Assets {

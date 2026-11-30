@@ -75,6 +75,8 @@ pub const ACCENT_OUTLINE_FAINT_A: u32 = 0xB0624A57;
 pub const ACCENT_OUTLINE: u32 = 0xB0614C;
 /// Waiting state (countdowns, "waiting on you").
 pub const ACCENT_TEXT: u32 = 0xE0A08C;
+/// Agent mark on the cursor row's accent fill (preview `.cm-tr.cur .cm-ag`).
+pub const AGENT_MARK_ON_ACCENT: u32 = 0xF7EEEA;
 
 // ---- Status (always with a word beside it) ----
 /// Diff additions, done.

@@ -219,7 +219,14 @@ pub fn table_row(
         .flex()
         .justify_center()
         .children(lead.map(|i| {
-            icon(i, u(14.), color(if cursor { TEXT } else { TEXT_HINT }))
+            let mark = matches!(i, Icon::AgentClaude | Icon::AgentCodex);
+            let c = match (mark, cursor) {
+                (true, true) => AGENT_MARK_ON_ACCENT,
+                (true, false) => TEXT_SECONDARY,
+                (false, true) => TEXT,
+                (false, false) => TEXT_HINT,
+            };
+            icon(i, u(14.), color(c))
         }))));
     for (c, cell) in columns.iter().zip(cells) {
         let body = match cell {
