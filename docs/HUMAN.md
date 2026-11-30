@@ -14,6 +14,14 @@ Things the overnight agent could not do or decide alone. Nothing needed sudo.
       `--permission-mode manual` so a global `defaultMode: auto` can't bypass the permission bridge.
 - [ ] **Protocol additions** beyond SPEC §5.2: `turn.cancel`, events `node_created`, `node_updated`,
       `tool_result`, `permission_resolved`; `branch.create` takes `project_id` (+ optional `parent_id`).
+      Run 6 (all on `v0.1`, see `docs/PROTOCOL.md` and ADRs 0005, 0006): `turn.resend`; `turn.send`
+      options `model`, `effort`, `permission_mode`; `context.usage` and the `context_usage` event;
+      node fields `finished_at`, `end` (EndReason), `api_status`, `resend_of`, `effort`,
+      `permission_mode`, `resume_fallback`; `ToolCall.started_at` / `finished_at` / `permission`;
+      `tool_use_id` on permission requests; `outcome` on `permission_resolved`. Changed meaning:
+      `cost_usd` on a node and on the `result` event is now THIS turn's cost (the CLI's total minus the
+      resumed session's), with the cumulative total in `session_cost_usd`; rows from before keep the
+      cumulative number. Also: `settings.set global/model` is now validated.
 
 - [ ] **Clickable request-card options (run 3, group D).** The canvas card's y / a / n / d options now
       answer a click. Until now approvals were keys-only on purpose. A click goes through the same

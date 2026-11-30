@@ -415,7 +415,7 @@ Nothing below needs a protocol change.
 | UI thing | Comes from |
 |---|---|
 | Workspace (one canvas) | `Project` (`project.list`, `project.add`) |
-| Thread window | a chain of nodes from a **head** to a leaf. Heads: every root, every fork head (below), and any child that is neither a fork head nor its parent's lowest-id non-fork child. A chain continues through the lowest-id child that is not a fork head |
+| Thread window | a chain of nodes from a **head** to a leaf. Heads: every root, every fork head (below), and any child that is neither a fork head nor its parent's lowest-id non-fork child. A chain continues through the lowest-id child that is not a fork head, except that a retried or edited message (`content.resend_of`, ADR 0005) is replaced in the chain by its newest attempt |
 | Fork heads | the node ids `branch.create` returned for `f`, stored per project with `settings.set` (scope `project:<id>`, key `ui.fork_heads`; existing verb, free-form keys). Needed because a draft made by `f` on a leaf is that node's only child and would otherwise read as a continuation; and a later Continue adds a higher-id child that would read as the branch. Forks made by another client fall back to the lowest-id rule |
 | Window title | first line of the thread's first user prompt, truncated (the daemon has no titles) |
 | Tab meta ("4 min ago", "writing") | `created_at` of the last node; `status == streaming` → "writing" |
