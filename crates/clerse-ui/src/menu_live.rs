@@ -240,7 +240,7 @@ fn ws_of<'a>(live: &'a Live, p: &'a Project) -> Ws<'a> {
         let title = chain
             .iter()
             .find(|n| n.role == Role::User && !n.content.text.trim().is_empty())
-            .map_or_else(|| "New thread".into(), |n| title_of(&n.content.text));
+            .map_or_else(|| "New chat".into(), |n| title_of(&n.content.text));
         for n in &chain {
             owner.insert(n.id, out.len());
         }
@@ -750,7 +750,7 @@ fn screen(cx: &Ctx, cur: bool) -> Screen {
                     extra: cx.s.ui.sort_label(),
                     hints: vec![
                         hint("j k", "move"),
-                        hint("l", "threads"),
+                        hint("l", "chats"),
                         hint("↵", "open"),
                         hint("r", "reader"),
                         hint("/", "filter"),
@@ -771,7 +771,7 @@ fn screen(cx: &Ctx, cur: bool) -> Screen {
                 ViewMode::Columns,
                 cx.ws().map_or(Current::Home, |w| Current::Ws(w.p.id)),
                 StatusLine {
-                    location: s("Threads"),
+                    location: s("Chats"),
                     position: n(shown.len(), pos),
                     extra: format!(
                         "{branches} {} under cursor",
@@ -798,10 +798,10 @@ fn screen(cx: &Ctx, cur: bool) -> Screen {
                 StatusLine {
                     location: s("Files"),
                     position: n(files.len(), i),
-                    extra: s("Grouped by thread"),
+                    extra: s("Grouped by chat"),
                     hints: vec![
                         hint("j k", "move"),
-                        hint("↵", "show in thread"),
+                        hint("↵", "show in chat"),
                         hint("r", "reader"),
                         hint("/", "filter"),
                         hint("esc", "home"),
@@ -905,7 +905,7 @@ fn shell(cx: &Ctx, view: ViewMode, current: Current, status: StatusLine) -> Shel
             daemon_detail: format!(
                 "{}, {}",
                 plural(cx.all.len(), "workspace"),
-                plural(threads, "thread")
+                plural(threads, "chat")
             ),
             note: String::new(),
         },
@@ -962,7 +962,7 @@ fn home(cx: &Ctx, cur: bool) -> Home {
             columns: [
                 "Name",
                 "Collection",
-                "Threads",
+                "Chats",
                 "Agent",
                 "Last active",
                 "Status",
@@ -1047,7 +1047,7 @@ fn workspace_card(cx: &Ctx, w: &Ws) -> WorkspaceCard {
             items: vec![s("Details"), s("Activity")],
             selected: cx.s.ui.tab,
         },
-        recent_head: head("Recent threads", w.threads.len()),
+        recent_head: head("Recent chats", w.threads.len()),
         recent: recent
             .iter()
             .take(5)
@@ -1060,7 +1060,7 @@ fn workspace_card(cx: &Ctx, w: &Ws) -> WorkspaceCard {
             .collect(),
         details: vec![
             kv("Agent", agent, false),
-            kv("Threads", w.threads.len().to_string(), false),
+            kv("Chats", w.threads.len().to_string(), false),
             kv("Files", format!("{} attached", files.len()), false),
             kv("Location", w.p.path.clone(), true),
             kv("Last active", relative_time(w.last, now), false),
@@ -1117,7 +1117,7 @@ fn columns(cx: &Ctx, cur: bool) -> Columns {
     let shown = cx.threads();
     let sel_t = cx.thread();
     let files = cx.files().len();
-    let col1 = [("Threads", shown.len()), ("Files", files)]
+    let col1 = [("Chats", shown.len()), ("Files", files)]
         .iter()
         .enumerate()
         .map(|(i, (label, count))| {
@@ -1147,7 +1147,7 @@ fn columns(cx: &Ctx, cur: bool) -> Columns {
     let preview = match cx.ws().zip(sel_t) {
         Some((w, i)) => thread_preview(cx, w, i),
         None => ThreadPreview {
-            title: s("No threads yet"),
+            title: s("No chats yet"),
             tags: vec![],
             you: String::new(),
             claude: vec![],
@@ -1163,7 +1163,7 @@ fn columns(cx: &Ctx, cur: bool) -> Columns {
         path: vec![
             cx.ws()
                 .map_or_else(|| s("Workspaces"), |w| w.p.name.clone()),
-            s("Threads"),
+            s("Chats"),
         ],
         chips: vec![],
         columns: vec![
@@ -1180,7 +1180,7 @@ fn thread_preview(cx: &Ctx, w: &Ws, i: usize) -> ThreadPreview {
     let th = &w.threads[i];
     let tag = |text: String, delta| Tag { text, delta };
     let mut tags = vec![
-        tag(s(if i == 0 { "main thread" } else { "branch" }), false),
+        tag(s(if i == 0 { "main chat" } else { "branch" }), false),
         tag(s(AGENT), false),
     ];
     if let Some(m) = th
@@ -1310,7 +1310,7 @@ fn files_main(cx: &Ctx, files: &[FileItem], sel: Option<usize>, cur: bool) -> Fi
             s("Files"),
         ],
         group: Chip {
-            label: s("Grouped by thread"),
+            label: s("Grouped by chat"),
             count: None,
             glyph: None,
             dropdown: false,
@@ -1351,12 +1351,12 @@ fn file_pane(cx: &Ctx, f: &FileItem) -> Option<FilePane> {
         },
         details: vec![
             kv("Type", s("Diff")),
-            kv("Thread", thread),
+            kv("Chat", thread),
             kv("Made", relative_time(f.node.created_at, cx.live.now_ms)),
             kv("Size", format!("+{a} \u{2212}{r} lines")),
         ],
         footer: vec![
-            btn("↵", "Show in thread", BtnStyle::Raised),
+            btn("↵", "Show in chat", BtnStyle::Raised),
             btn("r", "Reader", BtnStyle::Ghost),
         ],
     })
@@ -1475,7 +1475,7 @@ fn request_pane(cx: &Ctx, r: &PermissionRequest) -> RequestPane {
     if question {
         rules.push(RuleRow {
             glyph: Glyph::Info,
-            spans: vec![t("Pick an answer on the canvas: ↵ opens the thread")],
+            spans: vec![t("Pick an answer on the canvas: ↵ opens the chat")],
         });
     }
     RequestPane {
@@ -1484,7 +1484,7 @@ fn request_pane(cx: &Ctx, r: &PermissionRequest) -> RequestPane {
                 || format!("workspace {}", r.project_id),
                 |w| w.p.name.clone(),
             ),
-            th.map_or_else(|| s("thread"), |t| t.title.clone()),
+            th.map_or_else(|| s("chat"), |t| t.title.clone()),
         ],
         left: format!("{left} s left"),
         title: a.title,
@@ -1493,7 +1493,7 @@ fn request_pane(cx: &Ctx, r: &PermissionRequest) -> RequestPane {
         said_label: s("Claude said"),
         said,
         changes_head: Head {
-            label: s("Changes in this thread"),
+            label: s("Changes in this chat"),
             count: Some(changes.len() as u32),
             unit: Some(s(if changes.len() == 1 { "file" } else { "files" })),
         },
@@ -1504,10 +1504,10 @@ fn request_pane(cx: &Ctx, r: &PermissionRequest) -> RequestPane {
             first,
             vec![
                 btn("N", "Deny and tell Claude why", BtnStyle::Ghost),
-                btn("↵", "Open thread", BtnStyle::Ghost),
+                btn("↵", "Open chat", BtnStyle::Ghost),
             ],
         ],
-        earlier_head: head("Earlier in this thread", 0),
+        earlier_head: head("Earlier in this chat", 0),
         earlier: vec![],
         why: (cx.s.editing == Editing::Why).then(|| cx.s.text.clone()),
     }
@@ -1559,42 +1559,42 @@ const fn cmd(
 /// settings sheet. Nothing here lacks a handler.
 const COMMANDS: &[Command] = &[
     cmd(
-        "Thread",
+        "Chat",
         Glyph::Branch,
         "Fork from the selected message",
         &["f"],
         Cmd::Canvas(&["f"]),
     ),
     cmd(
-        "Thread",
+        "Chat",
         Glyph::ChevronDown,
         "Park or unpark the selected window",
         &["p"],
         Cmd::Canvas(&["p"]),
     ),
     cmd(
-        "Thread",
+        "Chat",
         Glyph::Diff,
         "Open or close the attachment",
         &["o"],
         Cmd::Canvas(&["o"]),
     ),
     cmd(
-        "Thread",
+        "Chat",
         Glyph::X,
         "Cancel the running turn",
         &["ctrl", "c"],
         Cmd::Canvas(&["ctrl-c"]),
     ),
     cmd(
-        "Thread",
+        "Chat",
         Glyph::List,
         "First message",
         &["g", "g"],
         Cmd::Canvas(&["g", "g"]),
     ),
     cmd(
-        "Thread",
+        "Chat",
         Glyph::List,
         "Last message",
         &["G"],
@@ -1654,7 +1654,7 @@ const COMMANDS: &[Command] = &[
     cmd(
         "Go to",
         Glyph::FolderTree,
-        "Threads",
+        "Chats",
         &[],
         Cmd::Screen(MenuScreen::Columns),
     ),

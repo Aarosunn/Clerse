@@ -37,7 +37,7 @@ pub enum Glyph {
     Plus,
     /// Circle with "i" (rules, About). No theme icon yet.
     Info,
-    /// Funnel ("All threads"). No theme icon yet.
+    /// Funnel ("All chats"). No theme icon yet.
     Filter,
     Message,
     Note,
@@ -98,7 +98,7 @@ pub struct Hint {
     pub label: String,
 }
 
-/// A filter or sort chip, also the kind filters and the "Group by thread" dropdown.
+/// A filter or sort chip, also the kind filters and the "Group by chat" dropdown.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Chip {
     pub label: String,
@@ -122,8 +122,8 @@ pub struct DropMenu {
     pub cursor: usize,
 }
 
-/// A section label with an optional count and unit: "Recent threads 16", "Changes in this
-/// thread 2 files".
+/// A section label with an optional count and unit: "Recent chats 16", "Changes in this
+/// chat 2 files".
 #[derive(Debug, Clone, PartialEq)]
 pub struct Head {
     pub label: String,
@@ -196,7 +196,7 @@ pub struct Sidebar {
     /// "Collections" (drawn with a + at the right).
     pub collections_header: String,
     pub collections: Vec<NavRow>,
-    /// Daemon footer: "Daemon running" / "13 workspaces, 81 threads" / "sample data".
+    /// Daemon footer: "Daemon running" / "13 workspaces, 81 chats" / "sample data".
     pub daemon: String,
     pub daemon_detail: String,
     pub note: String,
@@ -387,7 +387,7 @@ pub struct ThreadPreview {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Columns {
-    /// "Clerse / clerse / Threads": the last segment is the bright one.
+    /// "Clerse / clerse / Chats": the last segment is the bright one.
     pub path: Vec<String>,
     pub chips: Vec<Chip>,
     pub columns: Vec<MillerColumn>,
@@ -448,7 +448,7 @@ pub struct FileGroup {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Files {
     pub path: Vec<String>,
-    /// "Group by thread".
+    /// "Group by chat".
     pub group: Chip,
     /// All 23, Diffs 9, Terminal 6, PDFs 2, Diagrams 3, Notes 3.
     pub kinds: Vec<Chip>,
@@ -495,7 +495,7 @@ pub enum Verdict {
     Denied,
 }
 
-/// A decided request: the "Decided today" rows (`workspace` set) and "Earlier in this thread"
+/// A decided request: the "Decided today" rows (`workspace` set) and "Earlier in this chat"
 /// rows (`workspace` None, word after the command).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Decided {
@@ -538,7 +538,7 @@ pub struct WorkspaceCard {
     pub title: String,
     pub path: String,
     pub tabs: Tabs,
-    /// "Recent threads 16": more than the rows shown.
+    /// "Recent chats 16": more than the rows shown.
     pub recent_head: Head,
     pub recent: Vec<ThreadRow>,
     pub details: Vec<Kv>,
@@ -625,14 +625,14 @@ pub struct RequestPane {
     pub command: String,
     pub said_label: String,
     pub said: Vec<Span>,
-    /// "Changes in this thread 2 files".
+    /// "Changes in this chat 2 files".
     pub changes_head: Head,
     pub changes: Vec<FileRow>,
     pub rules_label: String,
     pub rules: Vec<RuleRow>,
     /// Decision buttons, one inner vec per line.
     pub buttons: Vec<Vec<Btn>>,
-    /// "Earlier in this thread 3".
+    /// "Earlier in this chat 3".
     pub earlier_head: Head,
     pub earlier: Vec<Decided>,
     /// "Deny and tell Claude why": the message being typed (`N`), None when not typing.
@@ -1005,8 +1005,8 @@ impl Side {
                 if !(0.0..=1.0).contains(&r.fraction) {
                     return Err("countdown fraction outside 0..1".into());
                 }
-                head_is("Changes in this thread", &r.changes_head, r.changes.len())?;
-                head_is("Earlier in this thread", &r.earlier_head, r.earlier.len())?;
+                head_is("Changes in this chat", &r.changes_head, r.changes.len())?;
+                head_is("Earlier in this chat", &r.earlier_head, r.earlier.len())?;
                 for row in &r.buttons {
                     btns("decision buttons", row)?;
                 }

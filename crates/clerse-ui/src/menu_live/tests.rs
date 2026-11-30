@@ -129,7 +129,7 @@ fn no_projects_is_an_empty_home_without_a_cursor() {
     assert_eq!(h.table_head.count, Some(0));
     assert!(h.pickups.is_empty());
     assert!(s.side.is_none());
-    assert_eq!(s.shell.sidebar.daemon_detail, "0 workspaces, 0 threads");
+    assert_eq!(s.shell.sidebar.daemon_detail, "0 workspaces, 0 chats");
     assert_eq!(s.shell.top.live, 0);
 }
 
@@ -146,7 +146,7 @@ fn a_project_with_no_nodes_has_zero_threads_and_its_add_time() {
     assert!(r.cursor);
     // Its columns and files screens still draw.
     let c = columns_of(&l, &MenuState::new(MenuScreen::Columns));
-    assert_eq!(c.preview.title, "No threads yet");
+    assert_eq!(c.preview.title, "No chats yet");
     assert!(c.columns[2].rows.is_empty());
     let sc = scene(&l, &MenuState::new(MenuScreen::Files));
     let Main::Files(f) = sc.screen.unwrap().main else {
@@ -302,7 +302,7 @@ fn branches_nest_under_their_parent_and_show_in_the_preview() {
     let tags: Vec<_> = p.tags.iter().map(|t| t.text.as_str()).collect();
     assert_eq!(
         tags,
-        ["main thread", AGENT, "opus", "2 turns", "+2 \u{2212}1"]
+        ["main chat", AGENT, "opus", "2 turns", "+2 \u{2212}1"]
     );
     assert_eq!(p.branches.len(), 1);
     assert_eq!(p.branches[0].name, "branch");

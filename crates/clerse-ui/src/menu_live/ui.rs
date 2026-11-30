@@ -25,7 +25,7 @@ pub const STATUS: usize = 2;
 pub const COLUMNS: [&str; 6] = [
     "Name",
     "Collection",
-    "Threads",
+    "Chats",
     "Agent",
     "Last active",
     "Status",

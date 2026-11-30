@@ -32,7 +32,7 @@ pub fn load(name: &str) -> Option<MenuScene> {
                 ViewMode::Columns,
                 Some("Clerse"),
                 status(
-                    "Threads",
+                    "Chats",
                     "1 of 16",
                     "2 branches under cursor",
                     &[
@@ -55,11 +55,11 @@ pub fn load(name: &str) -> Option<MenuScene> {
                 status(
                     "Files",
                     "1 of 23",
-                    "Grouped by thread",
+                    "Grouped by chat",
                     &[
                         ("h j k l", "move"),
                         ("↵", "open"),
-                        ("o", "show in thread"),
+                        ("o", "show in chat"),
                         ("space", "mark"),
                         ("y", "yank"),
                     ],
@@ -284,7 +284,7 @@ fn shell(view: ViewMode, current: Option<&str>, status: StatusLine) -> Shell {
         .map(|(n, k)| nav(Glyph::Folder, n, Some(*k)))
         .collect(),
         daemon: s("Daemon running"),
-        daemon_detail: s("13 workspaces, 81 threads"),
+        daemon_detail: s("13 workspaces, 81 chats"),
         note: s("sample data"),
     };
     for n in sidebar.nav.iter_mut().chain(sidebar.collections.iter_mut()) {
@@ -296,7 +296,7 @@ fn shell(view: ViewMode, current: Option<&str>, status: StatusLine) -> Shell {
     }
     Shell {
         top: TopBar {
-            search_placeholder: s("Search workspaces, threads and files"),
+            search_placeholder: s("Search workspaces, chats and files"),
             search_key: s("ctrl k"),
             live: 4,
             view,
@@ -378,7 +378,7 @@ fn table(checkbox: bool, groups: Vec<WsGroup>) -> WsTable {
         columns: [
             "Name",
             "Collection",
-            "Threads",
+            "Chats",
             "Agent",
             "Last active",
             "Status",
@@ -480,7 +480,7 @@ fn workspace_card() -> WorkspaceCard {
         title: s("clerse"),
         path: s("~/code/clerse"),
         tabs: tabs(&["Details", "Activity"]),
-        recent_head: head("Recent threads", 16),
+        recent_head: head("Recent chats", 16),
         recent: vec![
             thread(Dot::Waiting, "Permission timeouts", "waiting"),
             thread(Dot::Running, "Per-tool timeouts", "writing"),
@@ -491,7 +491,7 @@ fn workspace_card() -> WorkspaceCard {
         details: vec![
             kv("Collection", "Clerse", false),
             kv("Agent", "Claude Code, Opus 5.5", false),
-            kv("Threads", "16, with 3 branches open", false),
+            kv("Chats", "16, with 3 branches open", false),
             kv("Files", "23 attached", false),
             kv("Location", "~/code/clerse", true),
             kv("Last opened", "4 min ago", false),
@@ -559,7 +559,7 @@ fn columns() -> Columns {
     let mut clerse = folder("clerse", "");
     clerse.glyph = Some(Glyph::FolderOpen);
     clerse.current = true;
-    let mut threads = folder("Threads", "16");
+    let mut threads = folder("Chats", "16");
     threads.glyph = Some(Glyph::FolderOpen);
     threads.current = true;
     let mut claude_md = mrow(Some(Glyph::FileText), Dot::None, "CLAUDE.md", "2.1k");
@@ -569,11 +569,11 @@ fn columns() -> Columns {
     let mut refinery = branch(Dot::Idle, "Try refinery", "denied");
     refinery.dim = true;
     Columns {
-        path: vec![s("Clerse"), s("clerse"), s("Threads")],
+        path: vec![s("Clerse"), s("clerse"), s("Chats")],
         chips: vec![
             Chip {
                 glyph: Some(Glyph::Filter),
-                ..dropdown("All threads")
+                ..dropdown("All chats")
             },
             dropdown("Last active"),
         ],
@@ -620,7 +620,7 @@ fn columns() -> Columns {
             title: s("Permission timeouts"),
             tags: vec![
                 Tag {
-                    text: s("main thread"),
+                    text: s("main chat"),
                     delta: false,
                 },
                 Tag {
@@ -647,7 +647,7 @@ fn columns() -> Columns {
                 t("Added "),
                 c("permission.timeout"),
                 t(
-                    " to settings, clamped to 10–120 s. A pending request is denied when its deadline passes, and the thread shows the countdown.",
+                    " to settings, clamped to 10–120 s. A pending request is denied when its deadline passes, and the chat shows the countdown.",
                 ),
             ],
             permission: Some(PermCard {
@@ -753,7 +753,7 @@ fn files() -> Files {
     ipc.cursor = true;
     Files {
         path: vec![s("Clerse"), s("clerse"), s("Files")],
-        group: dropdown("Group by thread"),
+        group: dropdown("Group by chat"),
         kinds: vec![
             counted("All", 23, None, true),
             counted("Diffs", 9, Some(Glyph::Diff), false),
@@ -863,7 +863,7 @@ fn files() -> Files {
                     card(
                         note(
                             "Replay notes",
-                            "Child gets the ancestor transcript replayed, not copied. Measured 2.4 MB for 16 threads versus 23 MB of copies.",
+                            "Child gets the ancestor transcript replayed, not copied. Measured 2.4 MB for 16 chats versus 23 MB of copies.",
                         ),
                         Glyph::Note,
                         "Replay notes",
@@ -925,14 +925,14 @@ fn file_pane() -> FilePane {
         },
         details: vec![
             kv("Type", "Diff", false),
-            kv("Thread", "Permission timeouts", false),
+            kv("Chat", "Permission timeouts", false),
             kv("Made in", "Turn 7, today 10:21", false),
             kv("Also in", "Per-tool timeouts", false),
             kv("Size", "212 lines, 3 hunks", false),
         ],
         footer: vec![
             btn("↵", "Open", BtnStyle::Raised),
-            btn("o", "Show in thread", BtnStyle::Ghost),
+            btn("o", "Show in chat", BtnStyle::Ghost),
         ],
     }
 }
@@ -1057,7 +1057,7 @@ fn palette() -> Palette {
         esc: s("esc"),
         groups: vec![
             group(
-                "Thread",
+                "Chat",
                 vec![
                     first,
                     prow(
@@ -1075,7 +1075,7 @@ fn palette() -> Palette {
                     prow(
                         Glyph::Workflow,
                         "Open branch map",
-                        Some("16 threads"),
+                        Some("16 chats"),
                         &["g", "b"],
                     ),
                 ],
@@ -1266,7 +1266,7 @@ fn request() -> RequestPane {
                 " to settings, clamped to 10–120 s. Pending requests are denied when the deadline passes. I'd like to run clippy before finishing.",
             ),
         ],
-        changes_head: head_unit("Changes in this thread", 2, "files"),
+        changes_head: head_unit("Changes in this chat", 2, "files"),
         changes: vec![
             file(
                 Glyph::Diff,
@@ -1304,10 +1304,10 @@ fn request() -> RequestPane {
             ],
             vec![
                 btn("N", "Deny and tell Claude why", BtnStyle::Ghost),
-                btn("↵", "Open thread", BtnStyle::Ghost),
+                btn("↵", "Open chat", BtnStyle::Ghost),
             ],
         ],
-        earlier_head: head("Earlier in this thread", 3),
+        earlier_head: head("Earlier in this chat", 3),
         earlier: vec![
             decided(
                 Allowed,

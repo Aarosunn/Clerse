@@ -578,7 +578,7 @@ fn menu_page() -> impl IntoElement {
         )
         .child(row().gap(u(16.)).child(seg_icons(0)).child(seg_icons(2)))
         .child(search_field(
-            "Search workspaces, threads and files",
+            "Search workspaces, chats and files",
             Some("ctrl k"),
             400.,
         ));
@@ -656,7 +656,7 @@ fn menu_page() -> impl IntoElement {
         .child(side_row(Icon::Trash2, "Trash", None, false, false))
         .child(sidebar_header("Collections", true))
         .child(side_row(Icon::Folder, "Clerse", Some(3), false, false))
-        .child(daemon_footer("Daemon running", "13 workspaces, 81 threads"));
+        .child(daemon_footer("Daemon running", "13 workspaces, 81 chats"));
     let details = group("underline tabs, key/value rows, countdown bar", 300.)
         .child(underline_tabs(&["Details", "Activity"], 0))
         .child(div().h(u(8.)))
@@ -674,7 +674,7 @@ fn menu_page() -> impl IntoElement {
     let cols = [
         column("Name").strong(),
         column("Collection").width(100.),
-        column("Threads").width(64.),
+        column("Chats").width(64.),
         column("Last active").width(100.),
         column("Status").width(106.),
     ];
