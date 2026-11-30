@@ -2426,3 +2426,52 @@ async fn recorded_plan_mode_writes_its_own_plan_file_without_asking_and_returns_
     );
     assert_eq!(write.permission, None, "it never reached the bridge");
 }
+
+#[tokio::test]
+async fn a_remembered_allow_always_is_not_applied_in_a_plan_turn() {
+    // Review-4 #6: "allow always" on a Bash card in an ask turn must not answer the same tool
+    // unseen in a plan turn (the mode the UI calls read-only).
+    let env = Env::synthetic(&[
+        init_line(),
+        tool_use_line("t1"),
+        ask_line("r1"),
+        tool_result_line("t1"),
+        result_line("done"),
+    ])
+    .await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    // Ask turn: approve with allow_always.
+    let started = c
+        .call("turn.send", json!({"node_id": root, "prompt": "run it"}))
+        .await;
+    let a1 = started["assistant_node"]["id"].as_i64().unwrap();
+    let req = c.control_request().await;
+    c.call(
+        "permission.respond",
+        json!({"request_id": req.request_id, "decision": "allow_always"}),
+    )
+    .await;
+    c.wait_event(|e| matches!(e, Event::Result { node_id, .. } if *node_id == a1))
+        .await;
+    // Same tool again in an ask turn: remembered, no card (the existing behaviour).
+    let started = c
+        .call("turn.send", json!({"node_id": a1, "prompt": "again"}))
+        .await;
+    let a2 = started["assistant_node"]["id"].as_i64().unwrap();
+    let first = c
+        .wait_event(|e| {
+            matches!(e, Event::ControlRequest(_))
+                || matches!(e, Event::Result { node_id, .. } if *node_id == a2)
+        })
+        .await;
+    assert!(matches!(first, Event::Result { .. }), "no card: {first:?}");
+    // In a plan turn it asks again.
+    c.call(
+        "turn.send",
+        json!({"node_id": a2, "prompt": "plan it", "permission_mode": "plan"}),
+    )
+    .await;
+    let again = c.control_request().await;
+    assert_eq!(again.tool_name, "Bash");
+}

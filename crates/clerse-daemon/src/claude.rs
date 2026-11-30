@@ -785,6 +785,7 @@ fn begin_turn(
         ctx_deadline: None,
         retry,
         resume_miss: false,
+        plan_mode: options.permission_mode == Some(PermissionMode::Plan),
         early: HashMap::new(),
         app: app.clone(),
         project_id: project.id,
@@ -920,6 +921,8 @@ struct Turn {
     /// text), run once if the CLI says that session is gone.
     retry: Option<(Command, Value)>,
     resume_miss: bool,
+    /// This turn runs with `--permission-mode plan`.
+    plan_mode: bool,
     /// Requests whose `tool_use` has not arrived yet, by `tool_use_id`: (requested_at, answer).
     /// Attached to the tool when it does (the CLI may ask first; parallel calls are unrecorded).
     early: HashMap<String, (i64, Option<PermUpdate>)>,
@@ -1165,6 +1168,7 @@ impl Turn {
                     description: a.description,
                     decision_reason: a.decision_reason,
                     requires_user_interaction: a.requires_user_interaction,
+                    plan_mode: self.plan_mode,
                 };
                 // Mark the tool pending before the bridge can answer, so updates arrive in order.
                 if let Some(t) = a

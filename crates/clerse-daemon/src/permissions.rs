@@ -74,6 +74,8 @@ pub struct Ask {
     pub decision_reason: Option<String>,
     /// The CLI's `requires_user_interaction` flag on the raw request.
     pub requires_user_interaction: bool,
+    /// The turn runs in plan mode: a remembered "allow always" is not applied (review-4 #6).
+    pub plan_mode: bool,
 }
 
 /// An answer here is the user's input, not a policy: it must be asked every time. A plan is
@@ -104,6 +106,7 @@ pub fn on_request(
 ) {
     let interactive = is_interactive(&ask);
     let remembered = !interactive
+        && !ask.plan_mode
         && app
             .perms
             .lock()
