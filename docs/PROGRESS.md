@@ -52,6 +52,11 @@ Spike 2026-11-26 (3 haiku calls, $0.019; fixtures `multiturn.ndjson`, `fork_at.n
 - `total_cost_usd` is cumulative per session and a resume inherits the whole source session's total (even
   past the fork point). v0 bug: resumed nodes show cumulative cost. Fix: per-turn = total − last total seen
   for that source session.
+P1 built on `v0.1` (run 6, ADR 0009): migration 0007 `nodes.last_message_uuid`; `live.rs`; settings
+`global/max_live_processes` (default 3) and `global/live_idle_secs` (default 600); fake-claude is multi-turn;
+per-turn cost = total - largest total of the session. Fake-claude timing (6 chained turns, `measure_turn_overhead`,
+ignored test): 16.9 ms/turn spawning each turn, 14.5 ms/turn continuing (the fake spawns in ~2 ms, so this only shows
+the daemon adds nothing). Real numbers: see the "Lead: real runs" command in the run-6 report.
 **P2** map `system:task_started` / `task_notification` → "tool running Ns" on cards.
 **P3** UI: split `main.rs` into sidebar/canvas/modal/status, then restyle — done as the UI rebuild below.
 **Option** Clerse-only Claude profile: daemon passes env through, so `CLAUDE_CONFIG_DIR=~/.claude-clerse`

@@ -17,6 +17,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0004_attachments.sql"),
     include_str!("../migrations/0005_asides.sql"),
     include_str!("../migrations/0006_project_flags.sql"),
+    include_str!("../migrations/0007_resume_point.sql"),
 ];
 
 pub type DbResult<T> = rusqlite::Result<T>;
@@ -149,6 +150,43 @@ impl Store {
             ],
         )?;
         Ok(())
+    }
+
+    /// Remember the uuid of the last assistant message of `id`'s turn (the `--resume-session-at` point).
+    pub fn set_resume_point(&self, id: NodeId, uuid: &str) -> DbResult<()> {
+        self.db().execute(
+            "UPDATE nodes SET last_message_uuid = ?2 WHERE id = ?1",
+            params![id, uuid],
+        )?;
+        Ok(())
+    }
+
+    pub fn resume_point(&self, id: NodeId) -> DbResult<Option<String>> {
+        Ok(self
+            .db()
+            .query_row(
+                "SELECT last_message_uuid FROM nodes WHERE id = ?1",
+                [id],
+                |r| r.get(0),
+            )
+            .optional()?
+            .flatten())
+    }
+
+    /// The largest cumulative `total_cost_usd` any node of session `sid` recorded. A session
+    /// continued by a live process, or forked from one, carries the whole session's total (spike:
+    /// even past a `--resume-session-at` cut), so a turn's own cost is its total minus this.
+    pub fn session_cost_base(&self, sid: &str) -> DbResult<f64> {
+        Ok(self
+            .db()
+            .query_row(
+                "SELECT MAX(COALESCE(json_extract(content_json, '$.session_cost_usd'),
+                                     json_extract(content_json, '$.cost_usd')))
+                 FROM nodes WHERE claude_session_id = ?1",
+                [sid],
+                |r| r.get::<_, Option<f64>>(0),
+            )?
+            .unwrap_or(0.0))
     }
 
     pub fn get_node(&self, id: NodeId) -> DbResult<Option<Node>> {

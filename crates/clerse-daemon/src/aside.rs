@@ -56,7 +56,18 @@ pub fn ask(app: &Arc<App>, node_id: NodeId, prompt: String) -> Result<Aside, Rpc
     }
     let effort = asked.clone().find_map(|n| n.content.effort);
 
-    let plan = plan_for(&chain, &prompt);
+    let mut plan = plan_for(&chain, &prompt);
+    // A session a live process kept appending to holds later turns too: cut the fork at the node
+    // it resumes (ADR 0009), and subtract the whole session's total (the fork inherits it).
+    let resume_at = match plan.resume_node {
+        Some(n) => app.store.resume_point(n).map_err(internal)?,
+        None => None,
+    };
+    if let Some(sid) = &plan.resume {
+        plan.cost_base = plan
+            .cost_base
+            .max(app.store.session_cost_base(sid).unwrap_or(0.0));
+    }
 
     // Take a slot (a mutex, not `busy`: a btw never waits for a turn).
     let cancel = Arc::new(Notify::new());
@@ -83,21 +94,22 @@ pub fn ask(app: &Arc<App>, node_id: NodeId, prompt: String) -> Result<Aside, Rpc
     let bin = setting_str(app, "claude_bin")
         .map(PathBuf::from)
         .unwrap_or_else(|| app.claude_bin.clone());
-    let cmd_for = |resume: Option<&str>| {
+    let cmd_for = |resume: Option<&str>, at: Option<&str>| {
         aside_command(
             &bin,
             Path::new(&project.path),
             model.as_deref(),
             effort,
             resume,
+            at,
         )
     };
-    let cmd = cmd_for(plan.resume.as_deref());
+    let cmd = cmd_for(plan.resume.as_deref(), resume_at.as_deref());
     // A forked session the CLI no longer has: run once more without it, history as text.
     let retry = plan
         .resume
         .is_some()
-        .then(|| (cmd_for(None), plan.fallback.clone()));
+        .then(|| (cmd_for(None, None), plan.fallback.clone()));
     let run = Run {
         app: app.clone(),
         aside: aside.clone(),
@@ -143,6 +155,8 @@ pub fn delete(app: &App, id: AsideId) -> Result<(), RpcError> {
 struct Plan {
     /// Session to fork, when the chain has a finished assistant turn.
     resume: Option<String>,
+    /// The node whose turn `resume` is (its resume point is looked up in the store).
+    resume_node: Option<NodeId>,
     /// The one stdin line's text.
     text: String,
     /// The forked session's cumulative cost, to subtract (see `per_turn_cost`).
@@ -182,6 +196,7 @@ fn plan_for(chain: &[Node], question: &str) -> Plan {
             let base = &chain[i].content;
             Plan {
                 resume: chain[i].claude_session_id.clone(),
+                resume_node: Some(chain[i].id),
                 fallback,
                 text,
                 cost_base: base.session_cost_usd.or(base.cost_usd).unwrap_or(0.0),
@@ -189,6 +204,7 @@ fn plan_for(chain: &[Node], question: &str) -> Plan {
         }
         None => Plan {
             resume: None,
+            resume_node: None,
             fallback: String::new(),
             text: if chain.iter().any(|n| !n.content.text.trim().is_empty()) {
                 replay_text(chain, &ask)
@@ -338,7 +354,9 @@ impl Run {
                             CliEvent::OtherControl { request_id } => {
                                 let _ = tx.send(permissions::unsupported_line(&request_id));
                             }
-                            CliEvent::AssistantText(_) | CliEvent::ControlResponse { .. } => {}
+                            CliEvent::AssistantText(_)
+                            | CliEvent::MessageUuid(_)
+                            | CliEvent::ControlResponse { .. } => {}
                             CliEvent::Result { text, is_error, cost_usd, api_status, .. } => {
                                 // `--resume` of a session the CLI no longer has fails before any
                                 // output (review-5 #5): not the aside's end; the caller reruns.

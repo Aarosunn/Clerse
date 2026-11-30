@@ -10,8 +10,11 @@
 //! `FAKE_CLAUDE_ASIDE_RESUMED_FIXTURE` (a btw's fixture when argv also has `--resume`: a resume miss).
 //! `FAKE_CLAUDE_NO_READ` (set: never read stdin, just sleep: a process that stalls its writer).
 //! Protocol: read the prompt line, replay the fixture; after each `control_request` block until
-//! the matching `control_response` arrives; after `result` answer context requests until stdin
-//! EOF, then exit 0.
+//! the matching `control_response` arrives; after `result` answer context requests and, like the
+//! real CLI (recorded: `multiturn.ndjson`), replay the fixture again for every further `user`
+//! line on stdin, in the same session (same `session_id`) until stdin EOF, then exit 0.
+//! Every `assistant` line gets `uuid` = `u-<session_id>-<turn number, from 1>` (the real CLI
+//! always writes one; a fork resumes at it with `--resume-session-at`).
 
 use serde_json::Value;
 use std::io::{BufRead, Write};
@@ -78,62 +81,75 @@ fn main() {
     }
 
     let mut out = std::io::stdout().lock();
-    for raw in fixture.lines().filter(|l| !l.trim().is_empty()) {
-        if let Some(d) = delay {
-            std::thread::sleep(d);
-        }
-        let mut v: Value = serde_json::from_str(raw).expect("fixture lines are JSON");
-        if v.get("session_id").is_some() {
-            v["session_id"] = session_id.clone().into();
-        }
-        writeln!(out, "{v}")
-            .and_then(|_| out.flush())
-            .expect("stdout");
-        match v["type"].as_str() {
-            Some("control_request") => {
-                let want = v["request_id"].clone();
-                loop {
-                    let Some(line) = next_stdin() else {
-                        eprintln!("fake-claude: stdin closed while waiting for a control_response");
-                        std::process::exit(1);
-                    };
-                    let r: Value = serde_json::from_str(&line).unwrap_or_default();
-                    if r["type"] == "control_response" && r["response"]["request_id"] == want {
-                        break;
-                    }
-                }
+    let mut turn_no = 0;
+    'turns: loop {
+        turn_no += 1;
+        for raw in fixture.lines().filter(|l| !l.trim().is_empty()) {
+            if let Some(d) = delay {
+                std::thread::sleep(d);
             }
-            Some("result") => {
-                let ctx = std::env::var("FAKE_CLAUDE_CONTEXT").ok();
-                while let Some(line) = next_stdin() {
-                    let r: Value = serde_json::from_str(&line).unwrap_or_default();
-                    if r["request"]["subtype"] != "get_context_usage"
-                        || ctx.as_deref() == Some("silent")
-                    {
-                        continue;
-                    }
-                    let reply = match &ctx {
-                        Some(path) => {
-                            let text =
-                                std::fs::read_to_string(path).expect("read FAKE_CLAUDE_CONTEXT");
-                            let mut v: Value = serde_json::from_str(&text).expect("context JSON");
-                            v["response"]["request_id"] = r["request_id"].clone();
-                            v
+            let mut v: Value = serde_json::from_str(raw).expect("fixture lines are JSON");
+            if v.get("session_id").is_some() {
+                v["session_id"] = session_id.clone().into();
+            }
+            if v["type"] == "assistant" {
+                v["uuid"] = format!("u-{session_id}-{turn_no}").into();
+            }
+            writeln!(out, "{v}")
+                .and_then(|_| out.flush())
+                .expect("stdout");
+            match v["type"].as_str() {
+                Some("control_request") => {
+                    let want = v["request_id"].clone();
+                    loop {
+                        let Some(line) = next_stdin() else {
+                            eprintln!(
+                                "fake-claude: stdin closed while waiting for a control_response"
+                            );
+                            std::process::exit(1);
+                        };
+                        let r: Value = serde_json::from_str(&line).unwrap_or_default();
+                        if r["type"] == "control_response" && r["response"]["request_id"] == want {
+                            break;
                         }
-                        None => serde_json::json!({"type": "control_response", "response": {
-                            "request_id": r["request_id"], "subtype": "error", "error": "fake: no context"}}),
-                    };
-                    writeln!(out, "{reply}")
-                        .and_then(|_| out.flush())
-                        .expect("stdout");
+                    }
                 }
-                log("exit"); // stdin closed: the daemon is done with this process
-                return;
+                Some("result") => {
+                    let ctx = std::env::var("FAKE_CLAUDE_CONTEXT").ok();
+                    while let Some(line) = next_stdin() {
+                        let r: Value = serde_json::from_str(&line).unwrap_or_default();
+                        if r["type"] == "user" {
+                            continue 'turns; // the next message of this session
+                        }
+                        if r["request"]["subtype"] != "get_context_usage"
+                            || ctx.as_deref() == Some("silent")
+                        {
+                            continue;
+                        }
+                        let reply = match &ctx {
+                            Some(path) => {
+                                let text = std::fs::read_to_string(path)
+                                    .expect("read FAKE_CLAUDE_CONTEXT");
+                                let mut v: Value =
+                                    serde_json::from_str(&text).expect("context JSON");
+                                v["response"]["request_id"] = r["request_id"].clone();
+                                v
+                            }
+                            None => serde_json::json!({"type": "control_response", "response": {
+                            "request_id": r["request_id"], "subtype": "error", "error": "fake: no context"}}),
+                        };
+                        writeln!(out, "{reply}")
+                            .and_then(|_| out.flush())
+                            .expect("stdout");
+                    }
+                    log("exit"); // stdin closed: the daemon is done with this process
+                    return;
+                }
+                _ => {}
             }
-            _ => {}
         }
+        // Fixture without a result line: exit like a crashed CLI would.
+        eprintln!("fake-claude: fixture ended without a result");
+        std::process::exit(2);
     }
-    // Fixture without a result line: exit like a crashed CLI would.
-    eprintln!("fake-claude: fixture ended without a result");
-    std::process::exit(2);
 }

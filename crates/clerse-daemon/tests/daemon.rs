@@ -467,11 +467,15 @@ async fn branches_resume_parent_session_with_fork() {
 
     let nodes = c.nodes(pid).await;
     let parent_sid = sid_of(&nodes, a1);
-    let resume = format!("--resume {parent_sid} --fork-session");
-    assert_eq!(env.log().matches(&resume).count(), 2, "log:\n{}", env.log());
-    // Each branch got its own session: they can't see each other's turns.
-    assert_ne!(sid_of(&nodes, a2), sid_of(&nodes, a3));
-    assert_ne!(sid_of(&nodes, a2), parent_sid);
+    // ADR 0009: the first branch continued the live process (same session, no spawn); the second
+    // is a fork of the parent's session cut at the parent's last message.
+    let resume =
+        format!("--resume {parent_sid} --resume-session-at u-{parent_sid}-1 --fork-session");
+    assert_eq!(env.log().matches(&resume).count(), 1, "log:\n{}", env.log());
+    assert_eq!(env.log().matches("argv ").count(), 2, "log:\n{}", env.log());
+    assert_eq!(sid_of(&nodes, a2), parent_sid);
+    // The forked branch has its own session: it can't see the other branch's turn.
+    assert_ne!(sid_of(&nodes, a3), parent_sid);
     let order: Vec<i64> = nodes.iter().map(|n| n.id).collect();
     assert_eq!(
         order,
@@ -1476,15 +1480,16 @@ async fn a_cli_that_never_answers_neither_blocks_the_next_turn_nor_hangs() {
     let mut c = env.client().await;
     let (_, root) = c.setup(&env.proj()).await;
     let a1 = c.turn(root, "one").await;
-    // The old process is still waiting for its answer, yet a new turn is not `busy`.
+    // The old process is still waiting for its answer (3 s): the new turn is not `busy`, it waits
+    // for that process to settle (within the test's 10 s) and continues in it: no second spawn.
+    let t = std::time::Instant::now();
     let a2 = c.turn(a1, "two").await;
     assert_ne!(a1, a2);
-    // After the 3 s wait both processes are closed (the fake logs `exit` when stdin closes).
-    let t = std::time::Instant::now();
-    while env.log().matches("exit").count() < 2 {
-        assert!(t.elapsed() < Duration::from_secs(8), "log:\n{}", env.log());
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
+    assert!(
+        t.elapsed() >= Duration::from_secs(2),
+        "it waited for the settle"
+    );
+    assert_eq!(env.log().matches("argv ").count(), 1, "log:\n{}", env.log());
     assert_eq!(
         c.call("context.usage", json!({"node_id": a1})).await,
         Value::Null
@@ -1511,6 +1516,8 @@ async fn a_missing_resume_session_reruns_once_with_the_history_as_text() {
     let env = Env::with_resumed("allow", "gone").await;
     let mut c = env.client().await;
     let (pid, root) = c.setup(&env.proj()).await;
+    // A resume miss only happens to a spawned `--resume`; this test needs the second turn to spawn.
+    setting(&mut c, "max_live_processes", json!(0)).await;
     let a1 = c.turn(root, "remember 42").await;
     let a2 = c.turn(a1, "and then?").await;
     let nodes = c.nodes(pid).await;
@@ -1754,7 +1761,9 @@ async fn resend_makes_a_sibling_and_resumes_the_parent_session() {
     // The new turn forked the PARENT's session, not the first attempt's.
     let parent_sid = sid_of(&after, a1);
     assert!(
-        last_argv(&env).contains(&format!("--resume {parent_sid} --fork-session")),
+        last_argv(&env).contains(&format!(
+            "--resume {parent_sid} --resume-session-at u-{parent_sid}-1 --fork-session"
+        )),
         "{}",
         last_argv(&env)
     );
@@ -2579,6 +2588,8 @@ async fn a_replayed_history_names_earlier_attachments_and_a_resend_reuses_them()
     let env = Env::with_resumed("allow", "gone").await;
     let mut c = env.client().await;
     let (pid, root) = c.setup(&env.proj()).await;
+    // A resume miss only happens to a spawned `--resume`; this test needs the second turn to spawn.
+    setting(&mut c, "max_live_processes", json!(0)).await;
     let (u1, a1) = c
         .turn_with(root, "look", json!({"attachments": [image("shot.png")]}))
         .await;
@@ -2704,7 +2715,9 @@ async fn an_aside_forks_the_last_finished_session_and_is_saved() {
     c.aside_done(id).await;
     let argv = env.argv(1);
     assert!(
-        argv.contains(&format!("--resume {sid} --fork-session")),
+        argv.contains(&format!(
+            "--resume {sid} --resume-session-at u-{sid}-1 --fork-session"
+        )),
         "{argv}"
     );
     assert!(!argv.contains("--permission-prompt-tool"), "{argv}");
@@ -2991,4 +3004,241 @@ async fn a_remembered_allow_always_is_not_applied_in_a_plan_turn() {
     .await;
     let again = c.control_request().await;
     assert_eq!(again.tool_name, "Bash");
+}
+
+// ---------- persistent sessions (ADR 0009) ----------
+
+async fn setting(c: &mut Client, key: &str, value: Value) {
+    c.call(
+        "settings.set",
+        json!({"scope": "global", "key": key, "value": value}),
+    )
+    .await;
+}
+
+fn spawns(env: &Env) -> usize {
+    env.log().matches("argv ").count()
+}
+
+#[tokio::test]
+async fn continuing_from_the_tip_writes_to_the_live_process_without_a_spawn() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "one").await;
+    let a2 = c.turn(a1, "two").await;
+    let a3 = c.turn(a2, "three").await;
+    assert_eq!(spawns(&env), 1, "log:\n{}", env.log());
+    let user_lines = env
+        .log()
+        .lines()
+        .filter(|l| l.starts_with("stdin ") && l.contains(r#""type":"user""#))
+        .count();
+    assert_eq!(user_lines, 3);
+    // One session holds all three nodes.
+    let nodes = c.nodes(pid).await;
+    assert_eq!(sid_of(&nodes, a1), sid_of(&nodes, a3));
+    assert_eq!(sid_of(&nodes, a2), sid_of(&nodes, a3));
+}
+
+#[tokio::test]
+async fn a_fork_from_an_older_node_respawns_cut_at_that_nodes_message() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "one").await;
+    c.turn(a1, "two").await; // the live process now holds turn 2 as well
+    let a3 = c.turn(a1, "fork").await; // not the tip: a fork
+    assert_eq!(spawns(&env), 2, "log:\n{}", env.log());
+    let nodes = c.nodes(pid).await;
+    let sid = sid_of(&nodes, a1);
+    // Cut at turn 1's message, not turn 2's: the fork must not see "two".
+    assert!(
+        env.argv(1).ends_with(&format!(
+            "--resume {sid} --resume-session-at u-{sid}-1 --fork-session"
+        )),
+        "{}",
+        env.argv(1)
+    );
+    assert_ne!(sid_of(&nodes, a3), sid);
+}
+
+#[tokio::test]
+async fn a_different_model_effort_or_mode_spawns_instead_of_reusing() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "one").await;
+    let (_, a2) = c.turn_with(a1, "two", json!({"model": "opus"})).await;
+    assert_eq!(spawns(&env), 2, "model change: {}", env.log());
+    assert!(env.argv(1).contains("--model opus"));
+    let (_, a3) = c.turn_with(a2, "three", json!({"model": "opus"})).await;
+    assert_eq!(spawns(&env), 2, "same model reuses: {}", env.log());
+    let (_, a4) = c
+        .turn_with(a3, "four", json!({"model": "opus", "effort": "low"}))
+        .await;
+    assert_eq!(spawns(&env), 3, "effort change: {}", env.log());
+    c.turn_with(
+        a4,
+        "five",
+        json!({"model": "opus", "effort": "low", "permission_mode": "plan"}),
+    )
+    .await;
+    assert_eq!(spawns(&env), 4, "mode change: {}", env.log());
+}
+
+#[tokio::test]
+async fn resend_always_forks_even_when_the_parent_process_is_idle() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "one").await;
+    let started = c.call("turn.resend", json!({"node_id": root})).await;
+    let a2 = started["assistant_node"]["id"].as_i64().unwrap();
+    c.wait_event(|e| matches!(e, Event::Result { node_id, .. } if *node_id == a2))
+        .await;
+    assert_ne!(a1, a2);
+    assert_eq!(spawns(&env), 2, "log:\n{}", env.log());
+}
+
+#[tokio::test]
+async fn the_least_recently_used_idle_process_is_killed_beyond_the_cap() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root1) = c.setup(&env.proj()).await;
+    setting(&mut c, "max_live_processes", json!(1)).await;
+    let root2 = c.call("branch.create", json!({"project_id": pid})).await["id"]
+        .as_i64()
+        .unwrap();
+    let a1 = c.turn(root1, "chat one").await;
+    let b1 = c.turn(root2, "chat two").await; // parks, evicting chat one's process
+    assert_eq!(spawns(&env), 2);
+    c.turn(b1, "chat two again").await;
+    assert_eq!(spawns(&env), 2, "the kept process is reused: {}", env.log());
+    c.turn(a1, "chat one again").await;
+    assert_eq!(spawns(&env), 3, "the evicted one respawns: {}", env.log());
+    assert!(env.argv(2).contains("--resume "));
+}
+
+#[tokio::test]
+async fn an_idle_process_is_killed_after_the_idle_timeout() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    setting(&mut c, "live_idle_secs", json!(1)).await;
+    let a1 = c.turn(root, "one").await;
+    tokio::time::sleep(Duration::from_millis(1600)).await;
+    c.turn(a1, "two").await;
+    assert_eq!(spawns(&env), 2, "log:\n{}", env.log());
+    assert!(env.argv(1).contains("--resume "));
+}
+
+#[tokio::test]
+async fn the_live_settings_are_checked() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    for (key, bad) in [
+        ("max_live_processes", json!(9)),
+        ("max_live_processes", json!("3")),
+        ("live_idle_secs", json!(0)),
+        ("live_idle_secs", json!(86_401)),
+    ] {
+        let e = c
+            .try_call(
+                "settings.set",
+                json!({"scope": "global", "key": key, "value": bad}),
+            )
+            .await;
+        assert_eq!(e.unwrap_err().0, "bad_request", "{key} {bad}");
+    }
+    setting(&mut c, "max_live_processes", json!(0)).await;
+    setting(&mut c, "live_idle_secs", Value::Null).await;
+}
+
+#[tokio::test]
+async fn cap_zero_keeps_nothing_alive_and_every_turn_forks() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    setting(&mut c, "max_live_processes", json!(0)).await;
+    let a1 = c.turn(root, "one").await;
+    c.turn(a1, "two").await;
+    assert_eq!(spawns(&env), 2, "log:\n{}", env.log());
+}
+
+#[tokio::test]
+async fn a_continued_turn_costs_only_its_own_total() {
+    // The fake replays the same cumulative total every turn: the second turn adds nothing.
+    let env = Env::synthetic(&[
+        init_line(),
+        assistant_text_line("ok"),
+        json!({"type":"result","is_error":false,"result":"ok","session_id":"s",
+               "total_cost_usd": 0.5})
+        .to_string(),
+    ])
+    .await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "one").await;
+    let a2 = c.turn(a1, "two").await;
+    assert_eq!(spawns(&env), 1);
+    let nodes = c.nodes(pid).await;
+    let cost = |id| {
+        nodes
+            .iter()
+            .find(|n| n.id == id)
+            .unwrap()
+            .content
+            .cost_usd
+            .unwrap()
+    };
+    assert_eq!(cost(a1), 0.5);
+    assert_eq!(cost(a2), 0.0);
+}
+
+#[tokio::test]
+async fn an_aside_forks_at_its_node_while_a_live_process_holds_later_turns() {
+    let env = Env::with_aside("allow", "aside_A", "").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "one").await;
+    c.turn(a1, "two").await;
+    let sid = sid_of(&c.nodes(pid).await, a1);
+    let a = c
+        .call("aside.ask", json!({"node_id": a1, "prompt": "btw"}))
+        .await;
+    c.aside_done(a["id"].as_i64().unwrap()).await;
+    assert!(
+        env.argv(1).contains(&format!(
+            "--resume {sid} --resume-session-at u-{sid}-1 --fork-session"
+        )),
+        "{}",
+        env.argv(1)
+    );
+}
+
+/// `cargo test -p clerse-daemon --test daemon measure_turn_overhead -- --ignored --nocapture`
+/// Fake-claude timing only: wall time of 6 chained turns when every turn spawns (cap 0) and when
+/// they continue one live process. The fake replays instantly, so the difference is the daemon's
+/// plus the process's spawn cost; the real CLI's spawn and resume cost is on top (see PROGRESS.md
+/// "Lead: real runs").
+#[tokio::test]
+#[ignore]
+async fn measure_turn_overhead() {
+    for (label, cap) in [("spawn every turn", 0), ("continue live process", 3)] {
+        let env = Env::new("allow").await;
+        let mut c = env.client().await;
+        let (_, root) = c.setup(&env.proj()).await;
+        setting(&mut c, "max_live_processes", json!(cap)).await;
+        let mut at = root;
+        let t = std::time::Instant::now();
+        for i in 0..6 {
+            at = c.turn(at, &format!("turn {i}")).await;
+        }
+        eprintln!(
+            "{label}: {:?} per turn, {} spawns",
+            t.elapsed() / 6,
+            spawns(&env)
+        );
+    }
 }

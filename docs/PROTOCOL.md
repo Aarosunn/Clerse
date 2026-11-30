@@ -53,7 +53,7 @@ IDs are integers (`ProjectId`, `NodeId` = i64). Timestamps are unix milliseconds
 | `events.subscribe` | `{project_id}` | `PermissionRequest[]` still pending, across all projects. Then this connection receives that project's events, plus every project's `control_request` / `permission_resolved`. Replaces any earlier subscription on the connection |
 | `permission.respond` | `{request_id, decision, updated_input?, message?}` | `null` |
 | `settings.get` | `{scope, key}` | stored JSON value or `null` |
-| `settings.set` | `{scope, key, value}` | `null`. `global/max_concurrent_turns` is a whole number 1-8 or `null` (default 2; `bad_request` otherwise). `global/model` gets the same check as a turn's `model` (`bad_request`); `null` or `""` clears it (back to the CLI default) |
+| `settings.set` | `{scope, key, value}` | `null`. `global/max_concurrent_turns` is a whole number 1-8 or `null` (default 2; `bad_request` otherwise). `global/model` gets the same check as a turn's `model` (`bad_request`); `null` or `""` clears it (back to the CLI default). `global/max_live_processes` (0-8 or `null`, default 3) is how many idle `claude` processes the daemon keeps for the next message of a chat; `global/live_idle_secs` (1-86400 or `null`, default 600) is how long an idle one lives; `bad_request` otherwise (ADR 0009; no wire change otherwise: `turn.send` from the node a live process produced just writes to it) |
 
 `decision` is one of `allow`, `deny`, `allow_always` (allow, and auto-allow this tool in this project until the daemon restarts), `defer` (Phase 2; v0 treats it as deny with a message).
 

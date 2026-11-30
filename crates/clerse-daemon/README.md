@@ -8,6 +8,7 @@ prompts, and serves the `clerse-protocol` API as NDJSON on a Unix socket.
 |---|---|
 | `lib.rs` | `Config`, `start`/`run`/`Handle::shutdown`, shared `App` state, `emit` (persist + broadcast) |
 | `ipc.rs` | socket bind (`<socket>.lock` flock, stale-socket check), one task per connection, request → handler dispatch |
+| `live.rs` | persistent `claude` processes (ADR 0009): `Live` (child + stdin/stdout tasks), `Pool` (idle, LRU cap, idle timer, settle wait) |
 | `claude.rs` | command builder + env scrub, `parse_line` (stdout → `CliEvent`), `start_turn`, `Turn` runner |
 | `permissions.rs` | pending approvals, deadline timer, allow-always memory, control_response lines |
 | `store.rs` | rusqlite: migrations (`migrations/*.sql`, `PRAGMA user_version`), nodes, events, settings |
@@ -17,7 +18,8 @@ prompts, and serves the `clerse-protocol` API as NDJSON on a Unix socket.
 1. `turn.send` → `claude::start_turn`: validate prompt, take the global `busy` flag, reject a
    non-draft user node, run `plan_resume` (before any DB write), fill the draft user node (or add a
    user child), insert the assistant node (`streaming`), return `TurnStarted`.
-2. `plan_resume`: parent assistant `done` with a session id → `--resume SID --fork-session`;
+2. `plan_resume`: parent assistant `done` with a session id → `--resume SID [--resume-session-at UUID] --fork-session`,
+   unless an idle process that produced the parent exists with the same model/effort/mode (ADR 0009): then the prompt is written to it, no spawn;
    no assistant ancestor → fresh; otherwise fresh with the ancestor chain replayed as text.
 3. `Turn::run` (background task, supervised so a panic marks the node `error`): spawn `claude` in its
    own process group (`KillGroup` SIGKILLs the whole group on turn end/cancel/shutdown/panic), write the prompt line, keep stdin open via an mpsc channel.
@@ -26,8 +28,8 @@ prompts, and serves the `clerse-protocol` API as NDJSON on a Unix socket.
    emit `control_request`, arm a timer. `permission.respond` / the timer → `resolve` writes the
    control_response to that turn's stdin and emits `permission_resolved`.
    The node is saved to the DB on every delta, tool event and result, so `node.list` is live.
-5. `result` → node `done`/`error` with text, cost, model, session id; `busy` released; stdin closed;
-   child reaped (killed after 10 s).
+5. `result` → node `done`/`error` with text, cost, model, session id, resume point (last assistant uuid); `busy` released;
+   a `done` turn's process is parked in the pool after the context answer (ADR 0009), anything else is killed.
 6. `turn.cancel` → `App::cancel_turn` notifies the turn's reader: kill the group, pending permissions
    resolve ("turn cancelled"), node `error` "cancelled", `busy` released before the events go out.
 7. Each connection loop forwards broadcast events for the project it subscribed to, plus all `control_request`/`permission_resolved` events (any project).

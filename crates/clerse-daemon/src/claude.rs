@@ -2,6 +2,7 @@
 //!
 //! Wire format verified against claude 2.1.332; see `fixtures/claude/` and ADR 0001.
 
+use crate::live::{self, Key, Live};
 use crate::permissions::{self, Ask, PermUpdate};
 use crate::store::{cancel_pending, now_ms};
 use crate::{App, context};
@@ -14,9 +15,8 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 use tokio::sync::{Notify, mpsc};
 use tokio::task::JoinHandle;
@@ -51,6 +51,7 @@ pub fn command(
     effort: Option<Effort>,
     mode: PermissionMode,
     resume: Option<&str>,
+    resume_at: Option<&str>,
 ) -> Command {
     let mut cmd = Command::new(bin);
     cmd.args([
@@ -76,11 +77,22 @@ pub fn command(
     if let Some(e) = effort {
         cmd.args(["--effort", e.as_str()]);
     }
-    if let Some(sid) = resume {
-        // Always fork: two branches resuming one session would share a transcript (ADR 0001 #2).
-        cmd.args(["--resume", sid, "--fork-session"]);
-    }
+    resume_args(&mut cmd, resume, resume_at);
     finish_command(cmd, cwd)
+}
+
+/// A spawned process always forks: two branches resuming one session would share a transcript
+/// (ADR 0001 #2, still true for spawns; ADR 0009). `resume_at` cuts the history at the node's last
+/// assistant message: a session continued by a live process holds later turns too (recorded:
+/// `fork_at.ndjson`).
+fn resume_args(cmd: &mut Command, resume: Option<&str>, resume_at: Option<&str>) {
+    if let Some(sid) = resume {
+        cmd.args(["--resume", sid]);
+        if let Some(uuid) = resume_at {
+            cmd.args(["--resume-session-at", uuid]);
+        }
+        cmd.arg("--fork-session");
+    }
 }
 
 /// A side question's process (ADR 0007). No permission bridge by design: the CLI denies anything
@@ -94,6 +106,7 @@ pub(crate) fn aside_command(
     model: Option<&str>,
     effort: Option<Effort>,
     resume: Option<&str>,
+    resume_at: Option<&str>,
 ) -> Command {
     let mut cmd = Command::new(bin);
     cmd.args([
@@ -116,9 +129,7 @@ pub(crate) fn aside_command(
     if let Some(e) = effort {
         cmd.args(["--effort", e.as_str()]);
     }
-    if let Some(sid) = resume {
-        cmd.args(["--resume", sid, "--fork-session"]);
-    }
+    resume_args(&mut cmd, resume, resume_at);
     finish_command(cmd, cwd)
 }
 
@@ -190,6 +201,9 @@ pub enum CliEvent {
     TextDelta(String),
     /// Full text block from an `assistant` message; usually already seen as deltas.
     AssistantText(String),
+    /// The `uuid` of a top-level `assistant` line: the last one of a turn is the point a fork
+    /// resumes at (`--resume-session-at`).
+    MessageUuid(String),
     ToolUse {
         id: String,
         name: String,
@@ -288,6 +302,9 @@ pub fn parse_line(line: &str) -> Vec<CliEvent> {
                     }),
                     _ => {}
                 }
+            }
+            if let Some(u) = s(&v["uuid"]) {
+                out.push(CliEvent::MessageUuid(u));
             }
         }
         "user" => {
@@ -696,15 +713,15 @@ fn begin_turn(
         check_model(m).map_err(|e| bad_request(format!("{from}{}", e.message)))?;
     }
     let (resume, prompt_to_send) = plan_resume(&chain, &prompt);
-    // The parent's cumulative total (rows from before the fix kept it in `cost_usd`).
-    let cost_base = match (&resume, chain.last()) {
-        (Some(_), Some(p)) => p
-            .content
-            .session_cost_usd
-            .or(p.content.cost_usd)
-            .unwrap_or(0.0),
-        _ => 0.0,
+    // Where in that session the parent's turn ended (None for rows from before ADR 0009).
+    let resume_at = match (&resume, chain.last()) {
+        (Some(_), Some(p)) => app.store.resume_point(p.id).map_err(internal)?,
+        _ => None,
     };
+    // The resumed session's cumulative total (rows from before the fix kept it in `cost_usd`).
+    let cost_base = resume
+        .as_deref()
+        .map_or(0.0, |sid| app.store.session_cost_base(sid).unwrap_or(0.0));
 
     // Attachments: a resend re-sends the original's (same rows, new node); otherwise store the new ones.
     let (atts, refs): (Vec<AttachmentInput>, Vec<AttachmentRef>) = if resend {
@@ -785,21 +802,39 @@ fn begin_turn(
     let bin = setting_str(app, "claude_bin")
         .map(PathBuf::from)
         .unwrap_or_else(|| app.claude_bin.clone());
+    let mode = options.permission_mode.unwrap_or_default();
+    let key = Key {
+        bin: bin.clone(),
+        cwd: PathBuf::from(&project.path),
+        model: model.clone(),
+        effort: options.effort,
+        mode,
+    };
+    // The process that produced the parent, if still idle with the same settings, is written to
+    // instead of spawning (ADR 0009; the turn task looks, so it can wait out a finishing turn).
+    // Never for a resend (always a fork) nor without a resume point (a later fork from this node
+    // could not cut the session there).
+    let reuse_tip = match (chain.last(), resume_at.is_some() && !resend) {
+        (Some(p), true) => Some(p.id),
+        _ => None,
+    };
     let cmd = command(
         &bin,
         Path::new(&project.path),
         model.as_deref(),
         options.effort,
-        options.permission_mode.unwrap_or_default(),
+        mode,
         resume.as_deref(),
+        resume_at.as_deref(),
     );
-    let retry = resume.as_ref().map(|_| {
+    let retry = resume.is_some().then(|| {
         let cmd = command(
             &bin,
             Path::new(&project.path),
             model.as_deref(),
             options.effort,
-            options.permission_mode.unwrap_or_default(),
+            mode,
+            None,
             None,
         );
         (cmd, user_content(&replay_text(&chain, &prompt), &atts))
@@ -808,6 +843,10 @@ fn begin_turn(
     let (perm_tx, perm_rx) = mpsc::unbounded_channel();
     let turn = Turn {
         cost_base,
+        key,
+        reuse_tip,
+        settling: None,
+        last_uuid: None,
         perm_tx,
         perm_rx,
         ctx_req: None,
@@ -927,6 +966,14 @@ pub(crate) fn replay_text(chain: &[Node], prompt: &str) -> String {
 struct Turn {
     /// Cumulative session total the resumed session started from; see `per_turn_cost`.
     cost_base: f64,
+    /// What the process was started with; a finished turn parks it in the pool under this.
+    key: Key,
+    /// The idle process that produced the parent node, to continue in if it is still there.
+    reuse_tip: Option<NodeId>,
+    /// Held from the `result` until the process is parked or killed (see `live::Pool::take_wait`).
+    settling: Option<live::Settling>,
+    /// Uuid of the last top-level assistant line seen: the node's resume point.
+    last_uuid: Option<String>,
     app: Arc<App>,
     project_id: ProjectId,
     /// The assistant node being filled.
@@ -958,8 +1005,13 @@ struct Turn {
 }
 
 impl Turn {
+    /// Continues in the idle process of `reuse_tip` if there is one; otherwise `cmd` is spawned.
     async fn run(mut self, cmd: Command, bin: PathBuf, content: Value) {
-        self.run_once(cmd, &bin, content).await;
+        let live = match self.reuse_tip {
+            Some(tip) => self.app.live.take_wait(tip, &self.key).await,
+            None => None,
+        };
+        self.run_once(live, cmd, &bin, content).await;
         // The parent's session is gone from the CLI's cache (our database is the source of truth):
         // ask again once with the history as text, and mark the node.
         if self.resume_miss
@@ -972,124 +1024,92 @@ impl Turn {
             self.emit(Event::NodeUpdated {
                 node: self.node.clone(),
             });
-            self.run_once(cmd, &bin, content).await;
+            self.run_once(None, cmd, &bin, content).await;
         }
     }
 
-    async fn run_once(&mut self, mut cmd: Command, bin: &Path, content: Value) {
-        let mut child = match cmd.spawn() {
-            Ok(c) => c,
-            Err(e) => {
-                return self.fail(
-                    EndReason::SpawnFailed,
-                    format!("failed to start {}: {e}", bin.display()),
-                );
-            }
+    async fn run_once(&mut self, live: Option<Live>, mut cmd: Command, bin: &Path, content: Value) {
+        let reused = live.is_some();
+        let mut live = match live {
+            Some(l) => l,
+            None => match Live::spawn(&mut cmd) {
+                Ok(l) => l,
+                Err(e) => {
+                    return self.fail(
+                        EndReason::SpawnFailed,
+                        format!("failed to start {}: {e}", bin.display()),
+                    );
+                }
+            },
         };
         eprintln!(
-            "clerse-daemon: turn for node {} started (pid {:?})",
+            "clerse-daemon: turn for node {} {} (pid {:?})",
             self.node.id,
-            child.id()
+            if reused {
+                "continues a live process"
+            } else {
+                "started"
+            },
+            live.pid()
         );
-        let group = KillGroup(child.id());
-        let mut stdin = child.stdin.take().expect("piped");
-        let stdout = child.stdout.take().expect("piped");
-        let mut stderr = child.stderr.take().expect("piped");
-
-        // Keep the last few KB of stderr for the error message if the turn dies.
-        let tail = Arc::new(Mutex::new(Vec::<u8>::new()));
-        let tail_w = tail.clone();
-        let mut stderr_task = AbortOnDrop(tokio::spawn(async move {
-            let mut buf = [0u8; 1024];
-            while let Ok(n) = stderr.read(&mut buf).await {
-                if n == 0 {
-                    break;
-                }
-                let mut t = tail_w.lock().unwrap_or_else(|e| e.into_inner());
-                t.extend_from_slice(&buf[..n]);
-                let excess = t.len().saturating_sub(STDERR_TAIL_BYTES);
-                t.drain(..excess);
-            }
-        }));
-
-        // stdin stays open for control responses; it closes once every sender is gone
-        // (ours at turn end, plus pending permission entries, which the turn end cancels).
-        let (tx, mut rx) = mpsc::unbounded_channel::<String>();
-        let writer = async move {
-            while let Some(line) = rx.recv().await {
-                if stdin.write_all(line.as_bytes()).await.is_err() {
-                    break;
-                }
-            }
-        };
         let first = json!({"type": "user", "message": {"role": "user", "content": content}});
-        let _ = tx.send(format!("{first}\n"));
+        let _ = live.tx.send(format!("{first}\n"));
 
         let cancel = self.cancel.clone();
-        let reader = async {
-            let mut lines = BufReader::new(stdout).lines();
-            let (mut finished, mut cancelled) = (false, false);
-            loop {
-                tokio::select! {
-                    biased;
-                    _ = cancel.notified() => {
-                        cancelled = cancel_cancels(finished);
-                        group.kill(); // the whole tree, so a hung tool can't linger
-                        break;
+        let (mut finished, mut cancelled, mut killed, mut eof) = (false, false, false, false);
+        loop {
+            tokio::select! {
+                biased;
+                _ = cancel.notified() => {
+                    cancelled = cancel_cancels(finished);
+                    killed = true;
+                    live.kill();
+                    break;
+                }
+                // Before stdout, so a user's answer is on the node before the tool_result.
+                Some(u) = self.perm_rx.recv() => self.apply_permission(u),
+                // The CLI did not answer the context request in time: the turn is saved already.
+                _ = tokio::time::sleep_until(
+                    self.ctx_deadline.unwrap_or_else(tokio::time::Instant::now)
+                ), if self.ctx_req.is_some() => break,
+                line = live.lines.recv() => {
+                    let Some(line) = line else { eof = true; break };
+                    for ev in parse_line(&line) {
+                        finished |= self.handle(ev, &live.tx);
                     }
-                    // Before stdout, so a user's answer is on the node before the tool_result.
-                    Some(u) = self.perm_rx.recv() => self.apply_permission(u),
-                    // The CLI did not answer the context request in time: the turn is saved already.
-                    _ = tokio::time::sleep_until(
-                        self.ctx_deadline.unwrap_or_else(tokio::time::Instant::now)
-                    ), if self.ctx_req.is_some() => break,
-                    line = lines.next_line() => {
-                        let Ok(Some(line)) = line else { break };
-                        for ev in parse_line(&line) {
-                            finished |= self.handle(ev, &tx);
-                        }
-                        // Don't wait for stdout EOF (a lingering grandchild could hold it), but keep
-                        // reading until the context answer arrives (or its deadline, above).
-                        if finished && self.ctx_req.is_none() {
-                            break;
-                        }
+                    // Don't wait for stdout EOF (the process now stays alive), but keep reading
+                    // until the context answer arrives (or its deadline, above).
+                    if finished && self.ctx_req.is_none() {
+                        break;
                     }
                 }
             }
-            drop(tx);
-            let why = if cancelled {
-                "turn cancelled"
-            } else {
-                "turn ended"
-            };
-            permissions::cancel_node(&self.app, self.node.id, why);
-            (finished, cancelled)
+        }
+        let why = if cancelled {
+            "turn cancelled"
+        } else {
+            "turn ended"
         };
-        let ((), (finished, cancelled)) = tokio::join!(writer, reader);
+        permissions::cancel_node(&self.app, self.node.id, why);
 
-        let status = match tokio::time::timeout(Duration::from_secs(10), child.wait()).await {
-            Ok(s) => s.map(|s| s.to_string()).unwrap_or_else(|e| e.to_string()),
-            Err(_) => {
-                group.kill();
-                let _ = child.wait().await;
-                "killed after not exiting within 10s".into()
-            }
-        };
         if cancelled {
+            live.reap().await;
             self.fail(EndReason::Cancelled, "cancelled".into());
         } else if !finished {
-            // The process is gone, so stderr hits EOF; give the reader task a moment to drain it.
-            let _ = tokio::time::timeout(Duration::from_secs(1), &mut stderr_task.0).await;
-            let t = tail.lock().unwrap_or_else(|e| e.into_inner());
-            let tail = String::from_utf8_lossy(&t);
+            let status = live.reap().await;
+            let tail = live.stderr_tail().await;
             self.fail(
                 EndReason::Crashed,
-                format!(
-                    "claude exited without a result ({status}). stderr: {}",
-                    tail.trim()
-                ),
+                format!("claude exited without a result ({status}). stderr: {tail}"),
             );
+        } else if self.node.status == NodeStatus::Done && !killed && !eof {
+            // The process stays up for the next message from this node (idle timer, LRU cap).
+            live::park(&self.app, self.node.id, self.key.clone(), live);
+        } else {
+            drop(live);
         }
+        self.settling = None; // after the park, so a waiting turn finds the process
+        // Anything else (an error result, a resume miss, a kill) drops `live`: SIGKILL of its group.
     }
 
     /// Returns true when the turn's `result` arrived.
@@ -1100,6 +1120,7 @@ impl Turn {
                 self.node.claude_session_id = Some(session_id);
                 self.node.content.model = model;
             }
+            CliEvent::MessageUuid(u) => self.last_uuid = Some(u),
             CliEvent::TextStart => {
                 // Separate text blocks (e.g. before and after a tool call), in the stream too.
                 if !self.node.content.text.is_empty() {
@@ -1285,6 +1306,13 @@ impl Turn {
                 };
                 self.stamp_finished();
                 self.save();
+                // Before `busy` is released: the next turn from this node reads it.
+                if !is_error
+                    && let Some(u) = &self.last_uuid
+                    && let Err(e) = self.app.store.set_resume_point(id, u)
+                {
+                    eprintln!("clerse-daemon: could not save resume point for node {id}: {e}");
+                }
                 self.busy = None;
                 self.emit(Event::Result {
                     node_id: id,
@@ -1304,6 +1332,7 @@ impl Turn {
                 // Ask the same process what fills its window; the turn is already saved, so a
                 // missing answer costs only the snapshot. The CLI is still open for input here.
                 if !is_error {
+                    self.settling = Some(live::Pool::settling(&self.app, id));
                     let _ = stdin.send(context::request_line(id));
                     self.ctx_req = Some(context::request_id(id));
                     self.ctx_deadline = Some(
@@ -1685,16 +1714,21 @@ mod tests {
             None,
             PermissionMode::Ask,
             Some("S"),
+            Some("U"),
         );
         let cmd = cmd.as_std();
         let args: Vec<_> = cmd
             .get_args()
             .map(|a| a.to_string_lossy().into_owned())
             .collect();
-        assert!(
-            args.windows(3)
-                .any(|w| w == ["--resume", "S", "--fork-session"])
-        );
+        assert!(args.windows(5).any(|w| w
+            == [
+                "--resume",
+                "S",
+                "--resume-session-at",
+                "U",
+                "--fork-session"
+            ]));
         assert!(
             args.windows(2)
                 .any(|w| w == ["--permission-prompt-tool", "stdio"])
@@ -1750,6 +1784,7 @@ mod tests {
                 effort,
                 PermissionMode::Ask,
                 None,
+                None,
             )
             .as_std()
             .get_args()
@@ -1774,6 +1809,7 @@ mod tests {
                 None,
                 mode,
                 Some("S"),
+                None,
             );
             let args: Vec<String> = cmd
                 .as_std()
@@ -1801,11 +1837,19 @@ mod tests {
     #[test]
     fn plan_mode_is_the_only_other_flag_value() {
         let flag = |m| {
-            command(Path::new("claude"), Path::new("/"), None, None, m, None)
-                .as_std()
-                .get_args()
-                .map(|a| a.to_string_lossy().into_owned())
-                .collect::<Vec<_>>()
+            command(
+                Path::new("claude"),
+                Path::new("/"),
+                None,
+                None,
+                m,
+                None,
+                None,
+            )
+            .as_std()
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
         };
         assert!(
             flag(PermissionMode::Plan)

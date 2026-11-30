@@ -1,7 +1,7 @@
 //! Clerse daemon: owns the conversation DAG in SQLite, drives `claude -p` one turn at a time,
 //! bridges permission prompts, and serves the `clerse_protocol` API on a Unix socket.
 //!
-//! Module map: `store` (SQLite) · `aside` (side questions) · `claude` (CLI process + line parser + turn runner) · `context` (context-usage snapshots) ·
+//! Module map: `store` (SQLite) · `aside` (side questions) · `claude` (command builder + line parser + turn runner) · `live` (persistent processes) · `context` (context-usage snapshots) ·
 //! `permissions` (pending approvals) · `ipc` (socket server, request dispatch).
 
 mod aside;
@@ -9,6 +9,7 @@ mod chat;
 mod claude;
 mod context;
 mod ipc;
+mod live;
 mod permissions;
 mod store;
 
@@ -37,6 +38,8 @@ pub(crate) struct App {
     turns: Mutex<std::collections::HashMap<clerse_protocol::NodeId, Arc<Notify>>>,
     /// Running side questions (ADR 0007): wakes one to kill it. Independent of `turns`.
     pub(crate) asides: Mutex<std::collections::HashMap<clerse_protocol::AsideId, Arc<Notify>>>,
+    /// Idle persistent `claude` processes (P1, ADR 0009); running turns hold theirs themselves.
+    pub(crate) live: live::Pool,
     pub claude_bin: PathBuf,
     /// Connections, turns and timers, so shutdown can stop them all (and kill `claude`).
     tasks: Mutex<JoinSet<()>>,
@@ -127,6 +130,7 @@ impl Handle {
         let mut tasks =
             std::mem::take(&mut *self.app.tasks.lock().unwrap_or_else(|e| e.into_inner()));
         tasks.shutdown().await;
+        self.app.live.clear(); // idle processes belong to no task
         let _ = std::fs::remove_file(&self.socket);
     }
 }
@@ -144,6 +148,7 @@ pub async fn start(config: Config) -> io::Result<Handle> {
                 events: broadcast::channel(4096).0,
                 turns: Mutex::new(Default::default()),
                 asides: Mutex::new(Default::default()),
+                live: Default::default(),
                 claude_bin: config.claude_bin,
                 tasks: Mutex::new(JoinSet::new()),
             });

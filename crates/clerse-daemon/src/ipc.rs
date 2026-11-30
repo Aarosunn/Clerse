@@ -421,6 +421,21 @@ fn dispatch(
                     }
                 }
             }
+            // Persistent processes (ADR 0009): idle ones kept (0-8) and how long (seconds).
+            let live_range = match (scope.as_str(), key.as_str()) {
+                ("global", "max_live_processes") => Some(0..=8),
+                ("global", "live_idle_secs") => Some(1..=86_400),
+                _ => None,
+            };
+            if let Some(range) = live_range
+                && !value.is_null()
+                && !value.as_u64().is_some_and(|n| range.contains(&n))
+            {
+                return Err(err(
+                    "bad_request",
+                    format!("{key} must be {}-{} or null", range.start(), range.end()),
+                ));
+            }
             store.set_setting(&scope, &key, &value).map_err(internal)?;
             Ok(Value::Null)
         }
