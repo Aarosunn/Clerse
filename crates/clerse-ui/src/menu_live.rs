@@ -1046,6 +1046,7 @@ fn workspace_card(cx: &Ctx, w: &Ws) -> WorkspaceCard {
             .take(5)
             .map(|th| ThreadRow {
                 dot: th.dot,
+                agent: s(AGENT),
                 name: th.title.clone(),
                 note: None,
                 right: th.right(now),
@@ -1055,7 +1056,6 @@ fn workspace_card(cx: &Ctx, w: &Ws) -> WorkspaceCard {
             kv("Agent", agent, false),
             kv("Chats", w.threads.len().to_string(), false),
             kv("Files", format!("{} attached", files.len()), false),
-            kv("Location", w.p.path.clone(), true),
             kv("Last active", relative_time(w.last, now), false),
             kv("Created", relative_time(w.p.created_at, now), false),
         ],

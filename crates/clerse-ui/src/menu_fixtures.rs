@@ -459,6 +459,7 @@ fn home() -> Home {
 fn thread(dot: Dot, name: &str, right: &str) -> ThreadRow {
     ThreadRow {
         dot,
+        agent: s("Claude Code"),
         name: s(name),
         note: None,
         right: s(right),
@@ -483,7 +484,6 @@ fn workspace_card() -> WorkspaceCard {
             kv("Agent", "Claude Code, Opus 5.5", false),
             kv("Chats", "16, with 3 branches open", false),
             kv("Files", "23 attached", false),
-            kv("Location", "~/code/clerse", true),
             kv("Last opened", "4 min ago", false),
             kv("Created", "Nov 2", false),
         ],

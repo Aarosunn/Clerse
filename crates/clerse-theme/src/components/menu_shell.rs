@@ -257,11 +257,23 @@ pub fn menu_pickup_card(
                 .flex()
                 .items_center()
                 .justify_between()
-                .child(
-                    text(TYPE_META, if waiting { ACCENT_TEXT } else { TEXT_HINT }).child(s(status)),
-                )
+                .child(status_text(
+                    status,
+                    if waiting { ACCENT_TEXT } else { TEXT_HINT },
+                ))
                 .child(mono(TYPE_META, TEXT_FAINT).child(s(time))),
         )
+}
+
+/// "Running in Codex CLI": a trailing " in <agent>" draws the agent's mark instead of its name.
+fn status_text(status: &str, c: u32) -> Div {
+    let row = text(TYPE_META, c).flex().items_center().gap(u(5.));
+    match status.rsplit_once(" in ") {
+        Some((head, agent)) if agent == "Claude Code" || agent == "Codex CLI" => row
+            .child(SharedString::from(format!("{head} in")))
+            .child(icon(Icon::agent(agent), u(13.), color(TEXT_SECONDARY))),
+        _ => row.child(SharedString::from(status.to_string())),
+    }
 }
 
 /// Dim over the canvas behind the palette (misc-5: canvas #141313 lands on #0F0E0D).

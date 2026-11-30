@@ -32,7 +32,7 @@ pub fn icon_of(g: Glyph) -> Icon {
         Glyph::Check => Icon::Check,
         Glyph::X => Icon::X,
         Glyph::Plus => Icon::Plus,
-        Glyph::Message => Icon::MessageSquare,
+        Glyph::Message => Icon::ChatBubble,
         Glyph::Note => Icon::Note,
         Glyph::Branch => Icon::GitBranch,
         Glyph::ChevronDown => Icon::ChevronDown,

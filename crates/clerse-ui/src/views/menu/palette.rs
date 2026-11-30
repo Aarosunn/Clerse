@@ -150,7 +150,7 @@ pub fn overlay(p: &Palette, (w, h): (f32, f32), tx: &Tx) -> AnyElement {
         .child(caret);
     palette_panel_m(w)
         .h(u(h))
-        .child(palette_input_row_m(Icon::MessageSquare, &p.scope, typed))
+        .child(palette_input_row_m(Icon::ChatBubble, &p.scope, typed))
         .child(
             div()
                 .id("palette-rows")

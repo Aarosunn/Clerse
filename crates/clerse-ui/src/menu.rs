@@ -165,11 +165,13 @@ pub struct FileRow {
     pub meta: RowMeta,
 }
 
-/// A thread in a list: state dot, name, optional dim note, mono right-hand text ("waiting",
+/// A chat in a list: agent mark, name, optional dim note, mono right-hand text ("waiting",
 /// "1 h", "4 min").
 #[derive(Debug, Clone, PartialEq)]
 pub struct ThreadRow {
+    /// Drives the waiting colour of `right`; the row itself leads with the agent's mark.
     pub dot: Dot,
+    pub agent: String,
     pub name: String,
     pub note: Option<String>,
     pub right: String,

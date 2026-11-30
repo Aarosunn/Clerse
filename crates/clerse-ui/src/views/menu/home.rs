@@ -142,10 +142,8 @@ fn thread(t: &ThreadRow, last: bool) -> Div {
     side_row_box(last)
         .child(
             div()
-                .w(u(10.))
-                .flex()
-                .justify_center()
-                .child(dot(dot_state(t.dot))),
+                .mr(u(2.))
+                .child(icon(Icon::agent(&t.agent), u(14.), color(TEXT_SECONDARY))),
         )
         .child(text_w(TYPE_LABEL, TEXT, WEIGHT_MEDIUM).child(sh(&t.name)))
         .child(div().flex_1())
@@ -189,25 +187,14 @@ pub fn side(w: &WorkspaceCard, tx: &Tx) -> AnyElement {
         .flex()
         .flex_col()
         .child(
-            div()
-                .px(u(24.))
-                .pt(u(21.))
-                .pb(u(10.))
-                .flex()
-                .gap(u(12.))
-                .child(div().pt(u(3.)).child(icon(
-                    Icon::FolderClosed,
-                    u(18.),
-                    color(TEXT_SECONDARY),
-                )))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(u(6.))
-                        .child(text_w(20., TEXT, WEIGHT_SEMIBOLD).child(sh(&w.title)))
-                        .child(mono(TYPE_MONO_SMALL, TEXT_HINT).child(sh(&w.path))),
-                ),
+            div().px(u(24.)).pt(u(21.)).pb(u(10.)).flex().child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(u(6.))
+                    .child(text_w(20., TEXT, WEIGHT_SEMIBOLD).child(sh(&w.title)))
+                    .child(mono(TYPE_MONO_SMALL, TEXT_HINT).child(sh(&w.path))),
+            ),
         )
         .child(tabs_row(&tabs, w.tabs.selected, tx).px(u(24.)))
         .child(if w.tabs.selected == 1 {
@@ -268,6 +255,12 @@ fn kv(key: &str, value: &str, mono_value: bool) -> Div {
         .flex()
         .items_center()
         .child(text(TYPE_LABEL, TEXT_HINT).w(u(104.)).child(sh(key)))
+        .children((key == "Agent").then(|| {
+            // The value starts with the agent's name ("Claude Code, Opus 5.5").
+            div()
+                .mr(u(8.))
+                .child(icon(Icon::agent(value), u(14.), color(TEXT_SECONDARY)))
+        }))
         .child(v.child(sh(value)))
 }
 
