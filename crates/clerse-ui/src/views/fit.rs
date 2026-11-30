@@ -143,6 +143,8 @@ pub struct MenuFit {
     pub icons: bool,
     /// The side card is drawn (one was asked for, and the main card keeps [`MAIN_MIN`]).
     pub side: bool,
+    /// The window is narrow enough to force the icon sidebar (the collapse toggle does nothing).
+    pub forced: bool,
     /// The main card's outer width.
     pub main_w: f32,
 }
@@ -167,8 +169,16 @@ pub fn menu_with(w: f32, side_w: Option<f32>, collapsed: bool) -> MenuFit {
         sidebar_w,
         icons,
         side,
+        forced: w < SIDEBAR_BREAK,
         main_w,
     }
+}
+
+/// The top bar's right block when the side card is shown: as wide as the card plus its margins,
+/// so the search bar's space is exactly the main card's. Without a side card the controls take
+/// their own width and the search bar centres in what is left.
+pub fn top_ctl_w(m: &MenuFit, side_w: f32) -> Option<f32> {
+    m.side.then_some(side_w + SIDE_MARGINS)
 }
 
 /// Rough width of `s` in a UI font of `size` px: Geist averages ~0.475 em on the menus' labels
@@ -392,6 +402,25 @@ mod tests {
         let m = canvas_rect(MIN_W, MIN_H);
         let p = popouts(m, false, true);
         assert!(p.crumb_len <= m.w && p.bar_len <= m.w);
+    }
+
+    #[test]
+    fn the_top_bars_right_block_is_exactly_the_side_card_and_its_margins() {
+        for (w, collapsed) in [
+            (2240., false),
+            (1600., false),
+            (1280., true),
+            (1000., false),
+        ] {
+            let m = menu_with(w, Some(352.), collapsed);
+            match top_ctl_w(&m, 352.) {
+                // Sidebar + main card + this block fill the window: the search bar's space
+                // (between brand and block) is the main card.
+                Some(c) => assert_eq!(m.sidebar_w + m.main_w + c, w, "{w}"),
+                None => assert!(!m.side, "{w}"),
+            }
+        }
+        assert!(menu(959., None).forced && !menu(960., None).forced);
     }
 
     #[test]

@@ -207,11 +207,15 @@ fn ellipsis(t: impl Into<SharedString>) -> Div {
 /// Pick-up card body size (menu-1).
 pub const TYPE_PICKUP_BODY: f32 = 12.1;
 
-/// Top-bar search field: like [`search_field`] but on the `WINDOW` fill (menu-1 top bar).
-pub fn top_search(placeholder: &str, key: Option<&str>, width: f32) -> Div {
-    // Narrow windows: it gives up width (clipping the placeholder) instead of pushing the bar.
-    search_field(placeholder, key, width)
-        .bg(color(WINDOW))
+/// Top-bar search field: 36 px grey pill, as wide as its box up to 560 (menu top bar).
+pub fn top_search(placeholder: &str, key: Option<&str>) -> Div {
+    search_field(placeholder, key, 560.)
+        .w_full()
+        .max_w(u(560.))
+        .h(u(36.))
+        .px(u(12.))
+        .gap(u(10.))
+        .border_color(gpui::transparent_black())
         .min_w_0()
         .overflow_hidden()
 }

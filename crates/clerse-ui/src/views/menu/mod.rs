@@ -248,7 +248,12 @@ fn screen(s: &Screen, w: f32, tx: &Tx) -> AnyElement {
         .flex()
         .flex_col()
         .bg(color(MENU_APP))
-        .child(shell::top_bar(&s.shell.top, m.icons, tx))
+        .child(shell::top_bar(
+            &s.shell.top,
+            &m,
+            fit::top_ctl_w(&m, side_w),
+            tx,
+        ))
         .child(
             div()
                 .flex_1()
@@ -424,6 +429,32 @@ mod tests {
             }
             let b = cx.debug_bounds("menu-sidebar").expect("sidebar");
             assert_eq!(b.size.width, px(sidebar_w), "{w}");
+        }
+    }
+
+    #[gpui::test]
+    fn the_search_bar_centres_over_the_main_card_in_both_sidebar_states(cx: &mut TestAppContext) {
+        for fixture in ["menu-1", "menu-1-collapsed"] {
+            let scene = menu_fixtures::load(fixture).unwrap();
+            let (_, cx) = cx.add_window_view(|w, cx| MenuView::new(scene, w, cx));
+            for (w, h) in [
+                (2240., 1300.),
+                (1600., 1000.),
+                (1280., 800.),
+                (fit::MIN_W, fit::MIN_H),
+            ] {
+                cx.simulate_resize(size(px(w), px(h)));
+                cx.run_until_parked();
+                let m = fit::menu_with(w, Some(352.), fixture.ends_with("collapsed"));
+                let bar = cx.debug_bounds("menu-search").expect("search bar");
+                assert!(bar.size.width <= px(560.), "{fixture} {w}");
+                if m.side {
+                    let main = cx.debug_bounds("menu-main-card").expect("main card");
+                    let (a, b) = (bar.center().x, main.center().x);
+                    assert!((a - b).abs() < px(0.5), "{fixture} {w}: {a:?} vs {b:?}");
+                    assert_eq!(bar.size.width, px(560.), "{fixture} {w}");
+                }
+            }
         }
     }
 

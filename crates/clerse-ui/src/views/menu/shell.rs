@@ -49,8 +49,11 @@ pub fn icon_of(g: Glyph) -> Icon {
     }
 }
 
-/// `icons`: the sidebar below shows icons only, so the brand block narrows to the mark.
-pub fn top_bar(t: &TopBar, icons: bool, tx: &Tx) -> Div {
+/// `m`: the sidebar's width and icon state; `ctl_w`: the right block's width when a side card is
+/// shown (see `fit::top_ctl_w`). The brand block is exactly the sidebar's width in both states
+/// (the toggle hangs out past it), so the search bar centres over the main card.
+pub fn top_bar(t: &TopBar, m: &fit::MenuFit, ctl_w: Option<f32>, tx: &Tx) -> Div {
+    let icons = m.icons;
     let view_tx = tx.clone();
     let seg = segmented(
         vec![
@@ -77,13 +80,9 @@ pub fn top_bar(t: &TopBar, icons: bool, tx: &Tx) -> Div {
         .child(
             div()
                 .relative()
-                .w(u(if icons {
-                    fit::SIDEBAR_ICONS_W + 14. + TOGGLE_OUT
-                } else {
-                    254.
-                }))
+                .w(u(m.sidebar_w))
                 .flex_none()
-                .pl(u(26.))
+                .pl(u(if icons { 24. } else { 26. }))
                 .flex()
                 .items_center()
                 .gap(u(10.))
@@ -102,46 +101,63 @@ pub fn top_bar(t: &TopBar, icons: bool, tx: &Tx) -> Div {
                 .children(
                     (!icons).then(|| text_w(16.4, TEXT_SECONDARY, WEIGHT_SEMIBOLD).child("clerse")),
                 )
-                .child(sidebar_toggle(icons, tx)),
+                // A narrow window forces the icons whatever was chosen: nothing to toggle.
+                .children((!m.forced).then(|| sidebar_toggle(icons, tx))),
         )
         .child(
-            // The text field keeps its I-beam; a click focuses the filter like `/`.
-            top_search(&t.search_placeholder, Some(&t.search_key), 640.)
-                .id("menu-search")
-                .on_click(tx.on(Click::Search)),
-        )
-        .child(div().flex_1().min_w(u(12.)))
-        // Live data has no session count (SPEC §7.7): 0 hides the chip.
-        .children((t.live > 0).then(|| {
-            div().flex_none().child(
-                chip(format!("{} live", t.live))
-                    .dot(DotState::Running)
-                    .tall(),
-            )
-        }))
-        .child(div().w(u(15.)).flex_none())
-        .child(div().flex_none().child(seg))
-        .child(
+            // Centred in the space between the brand block and the controls, 560 at most. The
+            // text field keeps its I-beam; a click focuses the filter like `/`.
             div()
-                .id("menu-settings")
-                .group("menu-settings")
-                .w(u(43.))
-                .flex_none()
+                .debug_selector(|| "menu-search-area".into())
+                .flex_1()
+                .min_w_0()
                 .flex()
-                .justify_end()
-                .pr(u(2.))
-                .cursor_pointer()
-                .on_click(tx.on(Click::Settings))
+                .justify_center()
+                .px(u(8.))
                 .child(
-                    icon(Icon::Settings, u(16.), color(TEXT_HINT))
-                        .group_hover("menu-settings", |s| s.text_color(color(TEXT))),
+                    top_search(&t.search_placeholder, Some(&t.search_key))
+                        .id("menu-search")
+                        .debug_selector(|| "menu-search".into())
+                        .on_click(tx.on(Click::Search)),
                 ),
         )
-        .child(div().w(u(25.)).flex_none())
+        .child({
+            // The controls keep their real width (the search bar never slides under them); with
+            // a side card the block is as wide as the card so the bar spans the main card.
+            let ctl = div().flex_none().h(u(36.)).flex().items_center();
+            match ctl_w {
+                Some(w) => ctl.w(u(w)).justify_end(),
+                None => ctl,
+            }
+            // Live data has no session count (SPEC §7.7): 0 hides the chip.
+            .children((t.live > 0).then(|| {
+                div().flex_none().child(
+                    chip(format!("{} live", t.live))
+                        .dot(DotState::Running)
+                        .tall(),
+                )
+            }))
+            .child(div().w(u(15.)).flex_none())
+            .child(div().flex_none().child(seg))
+            .child(
+                div()
+                    .id("menu-settings")
+                    .group("menu-settings")
+                    .w(u(43.))
+                    .flex_none()
+                    .flex()
+                    .justify_end()
+                    .pr(u(2.))
+                    .cursor_pointer()
+                    .on_click(tx.on(Click::Settings))
+                    .child(
+                        icon(Icon::Settings, u(16.), color(TEXT_HINT))
+                            .group_hover("menu-settings", |s| s.text_color(color(TEXT))),
+                    ),
+            )
+            .child(div().w(u(25.)).flex_none())
+        })
 }
-
-/// The icon sidebar's brand block grows by this, so the toggle sits just past the icon column.
-const TOGGLE_OUT: f32 = 34.;
 
 /// Panel button, 30 x 30: a chevron toward where the sidebar goes. Lives in the brand block in
 /// both states.
@@ -150,7 +166,7 @@ fn sidebar_toggle(icons: bool, tx: &Tx) -> gpui::Stateful<Div> {
         .id("menu-sidebar-toggle")
         .group("menu-sidebar-toggle")
         .absolute()
-        .right(u(6.))
+        .right(u(if icons { -38. } else { 6. }))
         .size(u(30.))
         .flex()
         .items_center()
