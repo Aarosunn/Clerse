@@ -139,3 +139,9 @@ cut (pasted history without the derail), pasted-full (control). Score /4 (pytest
   re-read on every tool call of the continuation, so cutting a long derail pays back even though native is warm.
 - Verdict: no quality gain from cutting an explicitly retracted derail (ceiling); a cost gain when the cut part is
   large relative to the continuation's tool calls. Not tested: subtle, uncorrected derails; partial reverts.
+
+## Native `/btw` in `claude -p` (2026-11-30, 2 haiku calls)
+Sent `/btw <question>` as a stream-json user message, idle and mid-turn: both times the CLI answered
+"/btw isn't available in this environment." and the attempt (with its `<local-command-stdout>`) went INTO the main
+history (the next turn listed it as message 2). Mid-turn it was queued and only handled after the turn ended.
+So native btw is not usable from `-p`; Clerse's own forked btw (ADR 0007) stays. Data: run6/exp/btw-native/.
