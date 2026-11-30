@@ -451,18 +451,30 @@ impl Drop for Busy {
     }
 }
 
-/// The chat a node belongs to: its root node (the node itself when it has no parent).
+/// The chat a node belongs to, as ONE key for the turn slot (`begin_turn`) and `turn.cancel`: the
+/// node's top ancestor, and while that root is itself a re-ask of another root (`resend_of`, ADR
+/// 0005: a resend of a chat's first message makes a new root), the chat of the root it re-asks.
+/// So the original and every attempt share a slot, and Stop by any node's id finds it.
 pub(crate) fn root_of(app: &App, id: NodeId) -> Result<NodeId, RpcError> {
-    let node = app
-        .store
-        .get_node(id)
-        .map_err(internal)?
-        .ok_or_else(|| RpcError {
-            code: "not_found".into(),
-            message: format!("no node {id}"),
-        })?;
-    let ancestors = app.store.ancestors(node.id).map_err(internal)?;
-    Ok(ancestors.first().map_or(node.id, |n| n.id))
+    let mut id = id;
+    // `resend_of` always names an older node, so this ends; the bound is only a seatbelt.
+    for _ in 0..10_000 {
+        let node = app
+            .store
+            .get_node(id)
+            .map_err(internal)?
+            .ok_or_else(|| RpcError {
+                code: "not_found".into(),
+                message: format!("no node {id}"),
+            })?;
+        let ancestors = app.store.ancestors(node.id).map_err(internal)?;
+        let root = ancestors.first().unwrap_or(&node);
+        match root.content.resend_of {
+            Some(orig) => id = orig,
+            None => return Ok(root.id),
+        }
+    }
+    Err(internal("resend chain too long"))
 }
 
 /// `global/max_concurrent_turns`: 1-8, default 2 (the quota guard, ADR 0008).
@@ -667,7 +679,7 @@ fn begin_turn(
         .ok_or_else(|| internal("node's project is missing"))?;
     // One turn per chat (its root), a few chats at once (ADR 0008).
     let mut chain = app.store.ancestors(target.id).map_err(internal)?;
-    let root = chain.first().map_or(target.id, |n| n.id);
+    let root = root_of(app, target.id)?;
     let cancel = app.claim_turn(root, max_turns(app))?;
     let busy = Busy {
         app: app.clone(),
@@ -691,6 +703,13 @@ fn begin_turn(
     } else {
         if target.role == Role::User && target.status != NodeStatus::Draft {
             return Err(bad_request("send from the assistant reply or a draft"));
+        }
+        // A reply still being written has nothing to continue from (and its chat is busy).
+        if target.status == NodeStatus::Streaming {
+            return Err(RpcError {
+                code: "busy".into(),
+                message: "that reply is still being written".into(),
+            });
         }
         let is_draft = target.role == Role::User; // (non-draft users were rejected above)
         let prompt = prompt.expect("send always has a prompt");
@@ -755,18 +774,25 @@ fn begin_turn(
     };
     let content = user_content(&prompt_to_send, &atts);
     let user = if is_draft {
-        let mut n = target;
-        n.content.text = prompt.clone();
-        n.content.attachments = refs;
-        n.content.model = options.model.clone();
-        n.content.effort = options.effort;
-        n.content.permission_mode = options.permission_mode;
-        n.status = NodeStatus::Done;
-        app.store.save_node(&n).map_err(internal)?;
+        // Under the store lock, on the row as it is now: a `chat.update` that landed since
+        // `target` was read keeps its fields.
+        let n = app
+            .store
+            .patch_node(target.id, |n| {
+                n.content.text = prompt.clone();
+                n.content.attachments = refs;
+                n.content.model = options.model.clone();
+                n.content.effort = options.effort;
+                n.content.permission_mode = options.permission_mode;
+                n.status = NodeStatus::Done;
+                Ok::<(), RpcError>(())
+            })
+            .map_err(internal)?
+            .ok_or_else(|| internal("draft node vanished"))??;
         app.emit(project.id, Event::NodeUpdated { node: n.clone() });
         n
     } else {
-        let content = NodeContent {
+        let mut content = NodeContent {
             text: prompt.clone(),
             resend_of,
             attachments: refs,
@@ -775,6 +801,19 @@ fn begin_turn(
             permission_mode: options.permission_mode,
             ..Default::default()
         };
+        // A re-asked first message makes a new root: the chat keeps its name, star, collection
+        // and state (the old root keeps them too; it is the same chat).
+        if resend && target.parent_id.is_none() {
+            let t = &target.content;
+            content.title = t.title.clone();
+            content.title_by = t.title_by;
+            content.description = t.description.clone();
+            content.described_by = t.described_by;
+            content.starred = t.starred;
+            content.collection = t.collection.clone();
+            content.state = t.state;
+            content.trashed_at = t.trashed_at;
+        }
         let n = app
             .store
             .insert_node(project.id, parent, Role::User, NodeStatus::Done, content)

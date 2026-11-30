@@ -452,7 +452,7 @@ Nothing below needs a protocol change.
 | Context meter (11.8k) | `usage` is on the live `result` event only; not persisted on the node. Shown after a turn, hidden after restart |
 | Collections, Starred, Archive, Trash, Recent | `collection.*`, flags on `Project` |
 | Agent column (Claude Code / Codex CLI) | a provider field (SPEC §9.4, Phase 2); we show "Claude Code" for all |
-| Live-session chip ("4 live"), Running across workspaces | the daemon runs one turn per chat, 2 chats at once by default (ADR 0008); cross-project events are permission-only |
+| Live-session chip ("4 live"), Running across workspaces | the daemon runs one turn per chat, 2 chats at once by default (ADR 0008); cross-project events are permission and workspace-list only |
 | Decision history, per-tool timeouts, allow rules | `permission.history`, `permission.rules.*`; settings keys exist only for `permission_timeout_secs` and `model` |
 | Slash-command list, model list | `system:init` data the daemon drops today. The model picker shows the current `global/model` value and edits it as text; the setting is global, not per branch as the palette mockup words it |
 | "Deny and tell Claude why" | exists: `permission.respond` `deny` + `message`. Built in the inbox detail (menu) |

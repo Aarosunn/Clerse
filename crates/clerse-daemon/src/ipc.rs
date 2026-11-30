@@ -291,7 +291,20 @@ fn dispatch(
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_else(|| path.to_owned());
-            to_value(store.add_project(path, &name).map_err(internal)?)
+            let p = store.add_project(path, &name).map_err(internal)?;
+            // Adding a workspace you trashed brings it back (else it would answer "trashed" and
+            // never show in any list).
+            if p.state == clerse_protocol::ItemState::Trashed {
+                let p = chat::update_project(
+                    app,
+                    p.id,
+                    None,
+                    None,
+                    Some(clerse_protocol::ItemState::Active),
+                )?;
+                return to_value(p);
+            }
+            to_value(p)
         }
         Call::NodeList { project_id } => {
             project_exists(project_id)?;

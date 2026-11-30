@@ -725,6 +725,16 @@ async fn allow_always_auto_allows_next_request() {
         ),
         "should not ask again: {ev:?}"
     );
+    // Review-6 #8: the auto-allowed path publishes the same namespaced id as an asked one.
+    let Event::PermissionResolved { request_id, .. } = &ev else {
+        unreachable!()
+    };
+    assert!(
+        request_id
+            .split_once(':')
+            .is_some_and(|(n, _)| n.parse::<i64>().is_ok()),
+        "node-prefixed id expected, got {request_id}"
+    );
     c.wait_event(|e| matches!(e, Event::Result { .. })).await;
     // The auto-allowed call (second turn) is `allowed` on its own node.
     let nodes = c.nodes(pid).await;
@@ -2771,6 +2781,9 @@ async fn an_aside_runs_on_the_model_and_effort_the_chat_was_sent_with() {
     c.aside_done(a["id"].as_i64().unwrap()).await;
     let argv = env.argv(1);
     assert!(argv.contains("--permission-prompts none"), "{argv}");
+    // With no bridge these two flags are the whole guard: a user `defaultMode` of `auto` must not
+    // reach a btw (review-6 #12).
+    assert!(argv.contains("--permission-mode manual"), "{argv}");
     for want in ["--model opus", "--effort high"] {
         assert!(argv.contains(want), "{want} missing in {argv}");
     }
@@ -3241,4 +3254,119 @@ async fn measure_turn_overhead() {
             spawns(&env)
         );
     }
+}
+
+// ---------- review 6 ----------
+
+/// Root 1 answered; `turn.resend` of it makes a new root whose reply waits on a permission.
+async fn resent_root_waiting_on_a_permission(env: &Env, c: &mut Client) -> (i64, i64, i64) {
+    let (pid, root) = c.setup(&env.proj()).await;
+    c.call("turn.send", json!({"node_id": root, "prompt": "write"}))
+        .await;
+    let req = c.control_request().await;
+    c.call(
+        "permission.respond",
+        json!({"request_id": req.request_id, "decision": "deny"}),
+    )
+    .await;
+    c.wait_event(|e| matches!(e, Event::Result { .. })).await;
+    let started = c.call("turn.resend", json!({"node_id": root})).await;
+    let reply = started["assistant_node"]["id"].as_i64().unwrap();
+    assert_ne!(
+        started["user_node"]["id"], root,
+        "a root resend makes a new root"
+    );
+    c.control_request().await; // the new reply is running, parked on its permission
+    (pid, root, reply)
+}
+
+#[tokio::test]
+async fn a_resent_first_message_stays_in_its_chats_slot_cancel_and_send_find_it() {
+    let env = Env::new("deny").await;
+    let mut c = env.client().await;
+    let (_, root, reply) = resent_root_waiting_on_a_permission(&env, &mut c).await;
+    // Review-6 #1: a second turn from the running reply is refused...
+    let busy = c
+        .try_call("turn.send", json!({"node_id": reply, "prompt": "again"}))
+        .await;
+    assert_eq!(busy.unwrap_err().0, "busy");
+    // ...and the old root is the same chat, so it is busy too.
+    let busy = c.try_call("turn.resend", json!({"node_id": root})).await;
+    assert_eq!(busy.unwrap_err().0, "busy");
+    // Stop by the new reply's id reaches the turn.
+    c.call("turn.cancel", json!({"node_id": reply})).await;
+    c.wait_event(|e| matches!(e, Event::Error { node_id: Some(n), .. } if *n == reply))
+        .await;
+}
+
+#[tokio::test]
+async fn a_resent_first_message_keeps_the_chats_title_star_and_state() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "hi").await;
+    let _ = a1;
+    c.call(
+        "chat.update",
+        json!({"node_id": root, "title": "Mine", "by": "owner", "starred": true,
+               "collection": "Work", "state": "archived"}),
+    )
+    .await;
+    let started = c.call("turn.resend", json!({"node_id": root})).await;
+    let new_root = started["user_node"]["id"].as_i64().unwrap();
+    let a2 = started["assistant_node"]["id"].as_i64().unwrap();
+    c.wait_event(|e| matches!(e, Event::Result { node_id, .. } if *node_id == a2))
+        .await;
+    let nodes = c.nodes(pid).await;
+    let n = nodes.iter().find(|n| n.id == new_root).unwrap();
+    assert_eq!(n.content.title.as_deref(), Some("Mine"));
+    assert_eq!(n.content.title_by, Some(clerse_protocol::Author::Owner));
+    assert!(n.content.starred);
+    assert_eq!(n.content.collection.as_deref(), Some("Work"));
+    assert_eq!(n.content.state, clerse_protocol::ItemState::Archived);
+}
+
+#[tokio::test]
+async fn adding_a_trashed_workspace_again_restores_it() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let p = c.call("project.add", json!({"path": env.proj()})).await;
+    let id = p["id"].as_i64().unwrap();
+    c.call(
+        "project.update",
+        json!({"project_id": id, "state": "trashed"}),
+    )
+    .await;
+    assert_eq!(c.call("project.list", json!({})).await, json!([]));
+    let again = c.call("project.add", json!({"path": env.proj()})).await;
+    assert_eq!(again["id"], id);
+    assert!(again.get("state").is_none_or(|s| s == "active"), "{again}");
+    assert!(again.get("trashed_at").is_none_or(Value::is_null));
+    assert_eq!(
+        c.call("project.list", json!({}))
+            .await
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn an_aside_takes_the_model_of_the_turn_it_forks_not_an_older_one() {
+    let env = Env::with_aside("allow", "aside_A", "").await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    setting(&mut c, "model", json!("sonnet")).await;
+    let (_, a1) = c.turn_with(root, "one", json!({"model": "opus"})).await;
+    // Turn 2 names no model, so it ran on the setting: that is what the btw must use.
+    let (_, a2) = c.turn_with(a1, "two", json!({})).await;
+    assert!(env.argv(1).contains("--model sonnet"), "{}", env.argv(1));
+    let a = c
+        .call("aside.ask", json!({"node_id": a2, "prompt": "quick"}))
+        .await;
+    c.aside_done(a["id"].as_i64().unwrap()).await;
+    let argv = env.argv(2);
+    assert!(argv.contains("--model sonnet"), "{argv}");
+    assert!(!argv.contains("opus"), "{argv}");
 }

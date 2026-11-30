@@ -1,4 +1,4 @@
-//! Clerse daemon: owns the conversation DAG in SQLite, drives `claude -p` one turn at a time,
+//! Clerse daemon: owns the conversation DAG in SQLite, drives `claude -p` (one turn per chat, ADR 0008),
 //! bridges permission prompts, and serves the `clerse_protocol` API on a Unix socket.
 //!
 //! Module map: `store` (SQLite) · `aside` (side questions) · `claude` (command builder + line parser + turn runner) · `live` (persistent processes) · `context` (context-usage snapshots) ·

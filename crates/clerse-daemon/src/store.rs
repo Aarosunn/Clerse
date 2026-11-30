@@ -73,14 +73,6 @@ impl Store {
     }
 
     /// Writes the owner-set fields (star, collection, state) of `p`.
-    pub fn save_project(&self, p: &Project) -> DbResult<()> {
-        self.db().execute(
-            "UPDATE projects SET starred = ?2, collection = ?3, state = ?4, trashed_at = ?5 WHERE id = ?1",
-            params![p.id, p.starred, p.collection, enum_str(&p.state), p.trashed_at],
-        )?;
-        Ok(())
-    }
-
     pub fn get_project(&self, id: ProjectId) -> DbResult<Option<Project>> {
         self.db()
             .query_row(
@@ -138,18 +130,73 @@ impl Store {
 
     /// Writes the mutable fields (status, content, session id) of `node`.
     pub fn save_node(&self, node: &Node) -> DbResult<()> {
-        self.db().execute(
-            "UPDATE nodes SET status = ?2, content_json = ?3, claude_session_id = ?4, updated_at = ?5
-             WHERE id = ?1",
-            params![
-                node.id,
-                enum_str(&node.status),
-                to_json(&node.content),
-                node.claude_session_id,
-                now_ms()
-            ],
-        )?;
-        Ok(())
+        save_node_on(&self.db(), node)
+    }
+
+    /// Read, change and write node `id` under ONE hold of the store lock, so two writers (the
+    /// agent's title and an owner's edit, a draft being sent) cannot overwrite each other's field.
+    /// `Ok(None)`: no such node. The closure's `Err` leaves the row untouched. A row is written
+    /// only if the closure changed it.
+    pub fn patch_node<E>(
+        &self,
+        id: NodeId,
+        f: impl FnOnce(&mut Node) -> Result<(), E>,
+    ) -> DbResult<Option<Result<Node, E>>> {
+        let db = self.db();
+        let Some(mut node) = db
+            .query_row(&format!("{NODE_SELECT} WHERE id = ?1"), [id], node_from_row)
+            .optional()?
+        else {
+            return Ok(None);
+        };
+        let before = (
+            node.status,
+            node.content.clone(),
+            node.claude_session_id.clone(),
+        );
+        if let Err(e) = f(&mut node) {
+            return Ok(Some(Err(e)));
+        }
+        if before
+            != (
+                node.status,
+                node.content.clone(),
+                node.claude_session_id.clone(),
+            )
+        {
+            save_node_on(&db, &node)?;
+        }
+        Ok(Some(Ok(node)))
+    }
+
+    /// Same for a project row.
+    pub fn patch_project<E>(
+        &self,
+        id: ProjectId,
+        f: impl FnOnce(&mut Project) -> Result<(), E>,
+    ) -> DbResult<Option<Result<Project, E>>> {
+        let db = self.db();
+        let Some(mut p) = db
+            .query_row(
+                &format!("SELECT {PROJECT_COLS} FROM projects WHERE id = ?1"),
+                [id],
+                project_from_row,
+            )
+            .optional()?
+        else {
+            return Ok(None);
+        };
+        let before = p.clone();
+        if let Err(e) = f(&mut p) {
+            return Ok(Some(Err(e)));
+        }
+        if p != before {
+            db.execute(
+                "UPDATE projects SET starred = ?2, collection = ?3, state = ?4, trashed_at = ?5 WHERE id = ?1",
+                params![p.id, p.starred, p.collection, enum_str(&p.state), p.trashed_at],
+            )?;
+        }
+        Ok(Some(Ok(p)))
     }
 
     /// Remember the uuid of the last assistant message of `id`'s turn (the `--resume-session-at` point).
@@ -446,6 +493,21 @@ pub fn cancel_pending(c: &mut NodeContent) {
 
 const PROJECT_COLS: &str = "id, path, name, created_at, starred, collection, state, trashed_at";
 
+fn save_node_on(db: &Connection, node: &Node) -> DbResult<()> {
+    db.execute(
+        "UPDATE nodes SET status = ?2, content_json = ?3, claude_session_id = ?4, updated_at = ?5
+         WHERE id = ?1",
+        params![
+            node.id,
+            enum_str(&node.status),
+            to_json(&node.content),
+            node.claude_session_id,
+            now_ms()
+        ],
+    )?;
+    Ok(())
+}
+
 fn project_from_row(r: &Row) -> DbResult<Project> {
     let state: String = r.get(6)?;
     Ok(Project {
@@ -498,6 +560,59 @@ fn to_json<T: serde::Serialize>(v: &T) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn patch_node_edits_on_the_row_as_it_is_so_two_writers_keep_both_fields() {
+        // Review-6 #2: each writer used to save its own stale copy of the whole row.
+        let dir = tempfile::tempdir().unwrap();
+        let s = std::sync::Arc::new(Store::open(&dir.path().join("t.db")).unwrap());
+        let p = s.add_project("/x", "x").unwrap();
+        let n = s
+            .insert_node(
+                p.id,
+                None,
+                Role::User,
+                NodeStatus::Done,
+                NodeContent::default(),
+            )
+            .unwrap();
+        let (a, b) = (s.clone(), s.clone());
+        let id = n.id;
+        let t1 = std::thread::spawn(move || {
+            for i in 0..200 {
+                let _ = a.patch_node(id, |n| {
+                    n.content.title = Some(format!("t{i}"));
+                    Ok::<(), ()>(())
+                });
+            }
+        });
+        let t2 = std::thread::spawn(move || {
+            for i in 0..200 {
+                let _ = b.patch_node(id, |n| {
+                    n.content.collection = Some(format!("c{i}"));
+                    Ok::<(), ()>(())
+                });
+            }
+        });
+        t1.join().unwrap();
+        t2.join().unwrap();
+        let got = s.get_node(id).unwrap().unwrap();
+        assert_eq!(got.content.title.as_deref(), Some("t199"));
+        assert_eq!(got.content.collection.as_deref(), Some("c199"));
+        // A closure error writes nothing; a missing row is None.
+        let r = s
+            .patch_node(id, |n| {
+                n.content.title = Some("never".into());
+                Err("no")
+            })
+            .unwrap();
+        assert_eq!(r.unwrap().unwrap_err(), "no");
+        assert_eq!(
+            s.get_node(id).unwrap().unwrap().content.title.as_deref(),
+            Some("t199")
+        );
+        assert!(s.patch_node(999, |_| Ok::<(), ()>(())).unwrap().is_none());
+    }
 
     #[test]
     fn migrations_run_once_and_nodes_round_trip() {

@@ -108,6 +108,10 @@ pub fn on_request(
     ask: Ask,
 ) {
     let interactive = is_interactive(&ask);
+    // Each `claude` process numbers its requests on its own (the fake does; the real CLI uses
+    // UUIDs), so two live turns could send the same id: clients see it prefixed with the node, and
+    // `Pending` keeps the CLI's id (ADR 0008). Also on the auto-allowed path.
+    let public_id = format!("{node_id}:{}", ask.request_id);
     let remembered = !interactive
         && !ask.plan_mode
         && app
@@ -127,7 +131,7 @@ pub fn on_request(
         app.emit(
             project_id,
             Event::PermissionResolved {
-                request_id: ask.request_id,
+                request_id: public_id,
                 allowed: true,
                 reason: format!("{} is always allowed for this project", ask.tool_name),
                 tool_use_id: ask.tool_use_id,
@@ -144,9 +148,6 @@ pub fn on_request(
             .ok()
             .flatten(),
     );
-    // Each `claude` process numbers its requests on its own, so two live turns can send the same
-    // id: clients see it prefixed with the node, and `Pending` keeps the CLI's id (ADR 0008).
-    let public_id = format!("{node_id}:{}", ask.request_id);
     let req = PermissionRequest {
         request_id: public_id.clone(),
         project_id,

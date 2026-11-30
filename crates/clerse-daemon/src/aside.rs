@@ -1,6 +1,6 @@
 //! Side questions ("btw", ADR 0007): a second, short-lived `claude -p` that forks the chat's last
 //! finished session, is never given an approval (tools the CLI runs without asking still run, ADR 0007), and whose question and answer live in the
-//! `asides` table, not in the DAG. It never touches `App.busy`, so it runs while a turn runs.
+//! `asides` table, not in the DAG. It never takes a turn slot (`App::claim_turn`), so it runs while a turn runs.
 
 use crate::claude::{
     AbortOnDrop, CliEvent, KillGroup, STDERR_TAIL_BYTES, aside_command, bad_request, check_model,
@@ -44,19 +44,32 @@ pub fn ask(app: &Arc<App>, node_id: NodeId, prompt: String) -> Result<Aside, Rpc
         .ok_or_else(|| internal("node's project is missing"))?;
     let mut chain = app.store.ancestors(node.id).map_err(internal)?;
     chain.push(node);
-    // The chat's own model and effort (what its newest turn asked for), then the setting: a btw on
-    // another model misses the prompt cache and answers from a model the user did not pick.
-    let asked = chain.iter().rev().filter(|n| n.role == Role::User);
+    let mut plan = plan_for(&chain, &prompt);
+    // The model and effort of the turn whose session is forked (the user node above that reply),
+    // then the setting: another model than the session's would miss its prompt cache. With
+    // nothing to fork, the newest user node that named one.
+    let forked_user = plan
+        .resume_node
+        .and_then(|n| chain.iter().position(|c| c.id == n))
+        .and_then(|i| i.checked_sub(1))
+        .map(|i| &chain[i])
+        .filter(|u| u.role == Role::User);
+    let asked: Vec<&Node> = match forked_user {
+        Some(u) => vec![u],
+        None => chain
+            .iter()
+            .rev()
+            .filter(|n| n.role == Role::User)
+            .collect(),
+    };
     let model = asked
-        .clone()
+        .iter()
         .find_map(|n| n.content.model.clone())
         .or_else(|| setting_str(app, "model"));
     if let Some(m) = &model {
         check_model(m)?;
     }
-    let effort = asked.clone().find_map(|n| n.content.effort);
-
-    let mut plan = plan_for(&chain, &prompt);
+    let effort = asked.iter().find_map(|n| n.content.effort);
     // A session a live process kept appending to holds later turns too: cut the fork at the node
     // it resumes (ADR 0009), and subtract the whole session's total (the fork inherits it).
     let resume_at = match plan.resume_node {

@@ -36,7 +36,7 @@ pub fn update_chat(
     node_id: clerse_protocol::NodeId,
     p: ChatPatch,
 ) -> Result<Node, RpcError> {
-    let mut node = app
+    let node = app
         .store
         .get_node(node_id)
         .map_err(internal)?
@@ -50,34 +50,44 @@ pub fn update_chat(
             "the agent may only write title and description",
         ));
     }
-    let before = node.content.clone();
-    let c = &mut node.content;
-    if let Some(t) = p.title {
-        set_text(&mut c.title, &mut c.title_by, t, p.by, MAX_TITLE)?;
-    }
-    if let Some(d) = p.description {
-        set_text(
-            &mut c.description,
-            &mut c.described_by,
-            d,
-            p.by,
-            MAX_DESCRIPTION,
-        )?;
-    }
-    if let Some(s) = p.starred {
-        c.starred = s;
-    }
-    if let Some(col) = p.collection {
-        c.collection = check_collection(col)?;
-    }
-    if let Some(st) = p.state {
-        if st != c.state {
-            c.trashed_at = (st == ItemState::Trashed).then(now_ms);
-        }
-        c.state = st;
-    }
-    if node.content != before {
-        app.store.save_node(&node).map_err(internal)?;
+    // Read, patch and write under one store lock: the agent's title (a turn task) and an owner's
+    // edit (a connection task) must not overwrite each other's field.
+    let mut changed = false;
+    let node = app
+        .store
+        .patch_node(node_id, |node| {
+            let before = node.content.clone();
+            let c = &mut node.content;
+            if let Some(t) = p.title {
+                set_text(&mut c.title, &mut c.title_by, t, p.by, MAX_TITLE)?;
+            }
+            if let Some(d) = p.description {
+                set_text(
+                    &mut c.description,
+                    &mut c.described_by,
+                    d,
+                    p.by,
+                    MAX_DESCRIPTION,
+                )?;
+            }
+            if let Some(s) = p.starred {
+                c.starred = s;
+            }
+            if let Some(col) = p.collection {
+                c.collection = check_collection(col)?;
+            }
+            if let Some(st) = p.state {
+                if st != c.state {
+                    c.trashed_at = (st == ItemState::Trashed).then(now_ms);
+                }
+                c.state = st;
+            }
+            changed = node.content != before;
+            Ok::<(), RpcError>(())
+        })
+        .map_err(internal)?
+        .ok_or_else(|| not_found("node", node_id))??;
+    if changed {
         app.emit(node.project_id, Event::NodeUpdated { node: node.clone() });
     }
     Ok(node)
@@ -131,26 +141,29 @@ pub fn update_project(
     collection: Option<String>,
     state: Option<ItemState>,
 ) -> Result<Project, RpcError> {
-    let mut p = app
+    let mut changed = false;
+    let p = app
         .store
-        .get_project(id)
+        .patch_project(id, |p| {
+            let before = p.clone();
+            if let Some(s) = starred {
+                p.starred = s;
+            }
+            if let Some(c) = collection {
+                p.collection = check_collection(c)?;
+            }
+            if let Some(st) = state {
+                if st != p.state {
+                    p.trashed_at = (st == ItemState::Trashed).then(now_ms);
+                }
+                p.state = st;
+            }
+            changed = *p != before;
+            Ok::<(), RpcError>(())
+        })
         .map_err(internal)?
-        .ok_or_else(|| not_found("project", id))?;
-    let before = p.clone();
-    if let Some(s) = starred {
-        p.starred = s;
-    }
-    if let Some(c) = collection {
-        p.collection = check_collection(c)?;
-    }
-    if let Some(st) = state {
-        if st != p.state {
-            p.trashed_at = (st == ItemState::Trashed).then(now_ms);
-        }
-        p.state = st;
-    }
-    if p != before {
-        app.store.save_project(&p).map_err(internal)?;
+        .ok_or_else(|| not_found("project", id))??;
+    if changed {
         app.emit(p.id, Event::ProjectUpdated { project: p.clone() });
     }
     Ok(p)
@@ -194,20 +207,60 @@ pub fn agent_describe(app: &Arc<App>, reply: &Node) {
     }
 }
 
-/// The first sentence of the first non-empty line, markdown markers stripped.
+/// Openers that say nothing about the chat ("Sure!", "Of course."): skipped for the next sentence.
+const FILLER: &[&str] = &[
+    "sure",
+    "okay",
+    "ok",
+    "certainly",
+    "of course",
+    "absolutely",
+    "alright",
+    "great",
+    "got it",
+    "yes",
+    "right",
+    "understood",
+    "happy to help",
+    "no problem",
+];
+
+/// The first real sentence of the reply: code fences (and what is inside them) are skipped, so
+/// are lines that are only markdown markers, and a sentence that is only filler ("Sure.") gives
+/// way to the next one. Markdown markers are stripped.
 pub(crate) fn first_sentence(text: &str) -> Option<String> {
-    let line = text.lines().map(str::trim).find(|l| !l.is_empty())?;
-    let line = line.trim_start_matches(['#', '>', '-', '*', ' ']);
-    let mut end = line.len();
-    let mut chars = line.char_indices().peekable();
-    while let Some((i, ch)) = chars.next() {
-        if matches!(ch, '.' | '!' | '?') && chars.peek().is_none_or(|(_, n)| n.is_whitespace()) {
-            end = i + ch.len_utf8();
-            break;
+    let mut in_fence = false;
+    for line in text.lines().map(str::trim) {
+        if line.starts_with("```") || line.starts_with("~~~") {
+            in_fence = !in_fence;
+            continue;
+        }
+        if in_fence {
+            continue;
+        }
+        let mut rest = line.trim_start_matches(['#', '>', '-', '*', ' ']);
+        while !rest.is_empty() {
+            let mut end = rest.len();
+            let mut chars = rest.char_indices().peekable();
+            while let Some((i, ch)) = chars.next() {
+                if matches!(ch, '.' | '!' | '?')
+                    && chars.peek().is_none_or(|(_, n)| n.is_whitespace())
+                {
+                    end = i + ch.len_utf8();
+                    break;
+                }
+            }
+            let s = rest[..end].trim();
+            let bare = s
+                .trim_end_matches(['.', '!', '?', ',', ':', ' '])
+                .to_lowercase();
+            if !s.is_empty() && !FILLER.contains(&bare.as_str()) {
+                return Some(s.to_owned());
+            }
+            rest = rest[end..].trim_start();
         }
     }
-    let s = line[..end].trim();
-    (!s.is_empty()).then(|| s.to_owned())
+    None
 }
 
 /// At most `max` characters, cut at a word and ended with "…".
@@ -243,6 +296,23 @@ mod tests {
             Some("no end here")
         );
         assert_eq!(first_sentence("  \n \n"), None);
+    }
+
+    #[test]
+    fn the_first_sentence_skips_code_fences_and_filler() {
+        assert_eq!(
+            first_sentence("```rust\nfn main() {}\n```\nThat prints nothing.").as_deref(),
+            Some("That prints nothing.")
+        );
+        assert_eq!(
+            first_sentence("Sure! I'll rename the flag. Then test.").as_deref(),
+            Some("I'll rename the flag.")
+        );
+        assert_eq!(
+            first_sentence("Sure.\n\nOf course, the parser lives in src.").as_deref(),
+            Some("Of course, the parser lives in src.")
+        );
+        assert_eq!(first_sentence("```\nonly code\n```"), None);
     }
 
     #[test]

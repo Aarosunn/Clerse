@@ -28,6 +28,13 @@ Things the overnight agent could not do or decide alone. Nothing needed sudo.
       `touch` was denied by the CLI itself (`fixtures/claude/aside_deny.ndjson`), but the bridge is never involved, and
       tools needing no approval (read-only, or covered by your own allow rules) run unseen in the working tree.
       Sign-off needed: this relaxes SPEC §4.4 for btw only.
+- [ ] **Protocol additions, run5-ports (run 6, `v0.1`):** `chat.update`, `project.update`, `project.list {include_trashed}`, event
+      `project_updated` (crosses projects), `aside_deleted`, `turn.cancel {node_id?}` (`{}` still stops every turn), the
+      namespaced permission `request_id` (`<node_id>:<cli id>`), `Project` fields `starred` / `collection` / `state` /
+      `trashed_at`, node chat-metadata fields, settings `global/max_concurrent_turns`, `global/max_live_processes`,
+      `global/live_idle_secs`; `Author` / `ItemState` gained an `unknown` value for newer daemons. `project.add` of a
+      trashed path restores it. ADRs 0008, 0009 (persistent sessions: `--resume-session-at`, one live `claude` per
+      branch tip).
 - [ ] **Protocol additions, attach/btw (run 6):** `turn.send.attachments`, `attachment.get`, `content.attachments`;
       `aside.ask/list/cancel/delete` and events `aside_updated`, `aside_delta`.
 
