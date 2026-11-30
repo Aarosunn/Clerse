@@ -782,12 +782,12 @@ impl RenderOnce for Rail {
             .pt(u(20.))
             .pb(u(18.))
             .child(logo)
-            .child(div().mt(u(19.)).child(label))
-            .child(div().mt(u(16.)).child(rail_group(vec![
+            .child(div().mt(u(18.)).child(label))
+            .child(div().mt(u(24.)).child(rail_group(vec![
                 rail_button(RailAction::Canvas, Icon::Flow, !self.reader, &on),
                 rail_button(RailAction::Reader, Icon::BookOpen, self.reader, &on),
             ])))
-            .child(div().mt(u(12.)).child(rail_group(vec![
+            .child(div().mt(u(16.)).child(rail_group(vec![
                 rail_button(RailAction::New, Icon::Plus, false, &on),
                 rail_button(RailAction::Search, Icon::Search, false, &on),
             ])))
