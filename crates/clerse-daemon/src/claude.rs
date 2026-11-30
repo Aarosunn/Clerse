@@ -65,8 +65,9 @@ pub fn command(
     ]);
     // The user's own settings may set a default mode that approves tools without asking
     // (`auto`, `acceptEdits`, `bypassPermissions`); then the request never reaches our bridge.
-    // `manual` makes claude ask for every tool its allow rules do not cover; `plan` asks too and
-    // runs no tools. `PermissionMode` has no other value, so nothing here can skip the bridge.
+    // `manual` makes claude ask for every tool its allow rules do not cover. `plan` runs no
+    // project tools, but (recorded, `plan.ndjson`) the CLI writes its own plan file under
+    // `~/.claude/plans/` with no permission request: that write never reaches the bridge. `PermissionMode` has no other value, so nothing here can skip the bridge.
     cmd.args(["--permission-mode", mode.cli_flag()]);
     if let Some(m) = model {
         cmd.args(["--model", m]);

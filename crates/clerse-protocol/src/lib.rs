@@ -216,7 +216,10 @@ pub enum PermissionMode {
     /// Every tool the user's own allow rules do not cover asks (CLI `manual`). The default.
     #[default]
     Ask,
-    /// The CLI plans without running tools (CLI `plan`); the plan arrives as an `ExitPlanMode` request.
+    /// The CLI plans (CLI `plan`). Recorded (`fixtures/claude/plan.ndjson`): it runs no project tools, but
+    /// writes its own plan file under `~/.claude/plans/` without any permission request (no card, no
+    /// `permission` on that tool row), and the plan comes back as reply text, not as an
+    /// `ExitPlanMode` request.
     Plan,
 }
 

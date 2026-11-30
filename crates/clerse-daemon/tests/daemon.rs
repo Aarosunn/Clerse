@@ -1573,8 +1573,8 @@ async fn plan_mode_is_a_per_turn_flag_kept_on_the_user_node() {
 
 #[tokio::test]
 async fn allow_always_is_never_remembered_for_plan_approval() {
-    // Synthetic (UNVERIFIED shape: no plan.ndjson recording yet): an `ExitPlanMode` request
-    // carrying the plan text, as the plan expects the CLI to send it.
+    // Synthetic guard (the recorded CLI never sends this, see plan.ndjson): an `ExitPlanMode` request
+    // carrying the plan text.
     let ask = json!({"type":"control_request","request_id":"r1","request":{
         "subtype":"can_use_tool","tool_name":"ExitPlanMode","input":{"plan":"1. do x"}}})
     .to_string();
@@ -2357,4 +2357,45 @@ async fn an_aside_records_its_plan_call_and_the_plan_it_was_asked_under() {
         "{}",
         last_stdin(&env)
     );
+}
+
+#[tokio::test]
+async fn recorded_plan_mode_writes_its_own_plan_file_without_asking_and_returns_text() {
+    // Real recording `plan.ndjson` (review-4 #1): the CLI wrote ~/.claude/plans/... with no
+    // `can_use_tool`, then looked for ExitPlanMode and found none. The daemon must record that
+    // as it happened: a Write with no permission, no card, a done turn with the plan as text.
+    let env = Env::new("plan").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let (_, aid) = c
+        .turn_with(root, "plan a note", json!({"permission_mode": "plan"}))
+        .await;
+    assert!(
+        env.argv(0).contains("--permission-mode plan"),
+        "{}",
+        env.argv(0)
+    );
+    assert!(
+        !c.events
+            .iter()
+            .any(|e| matches!(e, Event::ControlRequest(_)))
+    );
+    let nodes = c.nodes(pid).await;
+    let n = nodes.iter().find(|n| n.id == aid).unwrap();
+    assert_eq!(n.status, NodeStatus::Done);
+    assert!(!n.content.text.is_empty());
+    let write = n
+        .content
+        .tools
+        .iter()
+        .find(|t| t.name == "Write")
+        .expect("the plan-file write");
+    assert!(
+        write.input["file_path"]
+            .as_str()
+            .unwrap()
+            .contains("/.claude/plans/"),
+        "{write:?}"
+    );
+    assert_eq!(write.permission, None, "it never reached the bridge");
 }

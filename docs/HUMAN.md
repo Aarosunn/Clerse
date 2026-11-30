@@ -23,6 +23,11 @@ Things the overnight agent could not do or decide alone. Nothing needed sudo.
       resumed session's), with the cumulative total in `session_cost_usd`; rows from before keep the
       cumulative number. Also: `settings.set global/model` is now validated.
 
+- [ ] **Plan mode writes a file without asking (review-4 #1, recorded in `fixtures/claude/plan.ndjson`).** In
+      `--permission-mode plan` the CLI wrote `~/.claude/plans/plan-<name>.md` itself, with no `can_use_tool`
+      request, so the write never reached the permission bridge; the plan came back as reply text (no
+      `ExitPlanMode` card). Is that unasked plan-file write acceptable under "every tool approval goes through the
+      bridge", or should plan mode be removed from the pill until the CLI asks? Clerse does not stop it today.
 - [ ] **Clickable request-card options (run 3, group D).** The canvas card's y / a / n / d options now
       answer a click. Until now approvals were keys-only on purpose. A click goes through the same
       `ModalGuard` grace period and `key_modal` path as its key (`Workbench::click_decision`), only on the

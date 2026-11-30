@@ -50,7 +50,12 @@ No SPEC §4 decision changes.
   owner to reword the CLAUDE.md hard rule; not built. The pill's old "auto" label is "ask".
 - Calls made on the plan's owner questions: drop `bypass` yes; the thread's pill does NOT reset itself after a plan is
   approved (the UI keeps what the user chose; it resends it); rename "auto" to "ask" yes.
-- UNVERIFIED, plan B.6 checks (1)-(3): in plan mode no write runs before approval; the plan approval arrives as
-  `can_use_tool` with `tool_name: "ExitPlanMode"`; after we answer `allow`, later writes in the same process still ask.
-  If (3) fails, do not ship plan mode. No `plan.ndjson` recording exists; the daemon test uses a synthetic request.
-  Plan card timeout is the usual `permission_timeout_secs`.
+- **Recorded (run 6, `fixtures/claude/plan.ndjson`), and it differs from the plan's expectation** (review-4 #1):
+  (1) is false in one respect: in plan mode the CLI ran `Write` to `~/.claude/plans/plan-<name>.md` with
+  `permission_decision: {decision: "accept", source: "config"}` and NO `can_use_tool`, so a file outside the project is
+  written without passing the bridge (a `Write` on the node with no `permission`, which PROTOCOL.md defines as "the
+  user's own allow rules covered it"). (2) is false: `ToolSearch select:ExitPlanMode` found nothing (the init tools have
+  no `ExitPlanMode`); the plan came back as plain text, so the `ExitPlanMode` card never arrives in `-p`. (3) is not
+  recorded. The `ExitPlanMode` arm in `is_interactive` and its synthetic test cover a request this CLI does not send;
+  they stay as a harmless guard. Whether the unasked plan-file write is acceptable under "every tool approval goes
+  through the bridge" is an owner decision: asked in `docs/HUMAN.md`.
