@@ -767,6 +767,7 @@ impl Workbench {
         let t = std::time::Instant::now();
         // Fork heads live in the Model (persisted per project); UiState gets a copy per derive.
         l.ui.fork_heads = l.model.fork_heads.clone();
+        l.ui.plan_ticks = crate::derive::plan_ticks(&l.model.asides);
         let d = derive(&l.model, &l.ui, unix_ms());
         l.derives += 1;
         l.derive_ms = Some(t.elapsed().as_secs_f64() * 1e3);

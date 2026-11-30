@@ -1,6 +1,6 @@
 # Backend plan: attach, link viewer to chat, side question (btw), btw ticking the plan
 
-Date: 2026-11-29 · Status: proposal, nothing built · Scope: `clerse-protocol`, `clerse-daemon` (UI only where it sets the contract).
+Date: 2026-11-29 · Status: built on `v0.1` (run 6; see "Built" at the end) · Scope: `clerse-protocol`, `clerse-daemon` (UI only where it sets the contract).
 Unblocks port-map-2 rows 10d, 11, 12 and the "btw ticking plan" item in its §6.
 
 Everything here is hands-on work under CLAUDE.md (protocol, claude driver, permission posture): protocol type → test →
@@ -459,3 +459,53 @@ For 3 to 5 note `usage.cache_read_input_tokens`, `cache_creation_input_tokens`, 
 | (b) link viewer | none beyond (a) | none | none | no | S |
 | (c) btw | `aside.ask/list/cancel`, `aside_delta`, `aside_updated` | `asides` table | `--permission-prompts none`, `--no-session-persistence`, `--tools` or `--disallowedTools` (U3–U5) | **required** | L |
 | (d) plan ticks | none (step 1), none beyond (c) (step 2) | none | plan tool name and shape (U6) | no | S + S |
+
+## 8. Built (run 6, branch `v0.1`)
+
+| Item | Where | Notes |
+|---|---|---|
+| (a) attach on `turn.send`, `attachment.get`, limits | protocol, `claude.rs` (`check_attachments`, `user_content`), migration 0004, `PROTOCOL.md` | resend reuses the original's rows; replay lists names only |
+| (b) link a Viewer to its chat | UI only: `attach::viewer_input`, attach menu "Link open viewers" | each pick resends the text; "only when changed" is not built |
+| (c) btw | `aside.rs`, `claude::aside_command`, migration 0005, ADR 0007 | tool restriction B chosen without measuring (see U5 below); `aside.delete` added |
+| (d) step 2, btw ticks the plan | `derive::plan_ticks` (display overlay), `aside::PLAN_HINT`, `plan_base` | step 1 (local ticks without a btw) is not built; synthetic test only (no `plan.ndjson`) |
+| UI | composer chips, drop, ctrl-v image, attach menu rows, `b` / `D` / `B`, Reader btw items | |
+
+Owner questions, the plan's recommended answers (all taken): (a) no image-only message; limits 20 / 5 MB / 256 KB / 20 MB; no
+PDFs; data kept forever. (b) text snapshot, capped. (c) option B after the spike (spike not run: B is the default and marked
+UNVERIFIED); chat context only; same model; 2 at once; tied to `node_id`, listed per project. (d) step 2 built, step 1 skipped.
+
+### Lead: real runs (exact commands; never in tests)
+
+Run in a scratch dir (not the repo) with the user's own login, model `haiku`, about $0.05 in all. Sanitize the way the
+other fixtures are (paths, ids) and never hand-edit.
+
+1. **`attach.ndjson` (settles U1: image blocks on stdin).** The base64 is a 1x1 PNG.
+   ```
+   printf '%s\n' '{"type":"user","message":{"role":"user","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg=="}},{"type":"text","text":"<attachment kind=\"file\" name=\"note.txt\">\nhello world\n</attachment>"},{"type":"text","text":"What colour is the image (one word)? Then repeat the attachment text."}]}}' \
+     | claude -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages \
+         --permission-prompt-tool stdio --permission-mode manual --model haiku > attach.ndjson
+   ```
+   Expect a normal turn whose answer mentions the colour and "hello world". An API error about the block shape means U1 is
+   false: then `claude::user_content` needs another shape.
+2. **`plan.ndjson` (settles U6: plan tool name and permission).** Same flags, one prompt: `Use your task list tool to write a
+   3-step plan for adding a README, then mark step 1 done and update the list. Do not run anything else.` Note the tool name
+   (`TodoWrite` or `TaskCreate`/`TaskUpdate`) and whether any `control_request` appears.
+3. **btw options (settles U3, U4, U5).** Take `session_id` (`SID`) of the main turn in 2 (or any finished haiku turn), then three
+   forked runs, same question each, same `SID`:
+   ```
+   ASK='{"type":"user","message":{"role":"user","content":"[Side question] In one line, what was my first message?"}}'
+   COMMON="-p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --permission-mode manual --permission-prompts none --no-session-persistence --model haiku --resume $SID --fork-session"
+   echo "$ASK" | claude $COMMON > aside_A.ndjson                                              # A: nothing removed
+   echo "$ASK" | claude $COMMON --disallowedTools Bash,Edit,Write,NotebookEdit,Agent > aside_B.ndjson   # B: what the daemon sends
+   echo "$ASK" | claude $COMMON --tools "" > aside_C.ndjson                                  # C: no tools at all
+   ```
+   For each, read from the `result` line: `usage.cache_read_input_tokens`, `usage.cache_creation_input_tokens`, wall time, and
+   whether any `control_request` line appears. If a flag combination is rejected, note the error text (U3/U4). Keep B as
+   `aside.ndjson` if it keeps the cache; otherwise switch `ASIDE_DENIED_TOOLS` to C (`--tools TodoWrite`).
+4. **`aside_plan.ndjson` (U6 in a btw).** After 2, with option B: ask `Step 1 of the plan is done. Update the plan.` and
+   record; check that the plan tool ran without a permission prompt.
+5. Optional, later: a PDF `document` block (U2).
+
+When 1 and 3 are recorded, replace the synthetic fixtures in `tests/daemon.rs` (`todo_line` test) and the `resume`/`deny`
+stand-ins used as btw fixtures with the recordings, and drop the UNVERIFIED marks in `PROTOCOL.md`, ADR 0007 and
+`claude.rs`.
