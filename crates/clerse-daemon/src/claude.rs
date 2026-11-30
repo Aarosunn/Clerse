@@ -2,9 +2,9 @@
 //!
 //! Wire format verified against claude 2.1.332; see `fixtures/claude/` and ADR 0001.
 
-use crate::App;
 use crate::permissions::{self, Ask, PermUpdate};
 use crate::store::{cancel_pending, now_ms};
+use crate::{App, context};
 use clerse_protocol::{
     Effort, EndReason, Event, Node, NodeContent, NodeId, NodeStatus, PermissionOutcome, ProjectId,
     Role, RpcError, ToolCall, ToolPermission, TurnOptions, TurnStarted,
@@ -147,6 +147,12 @@ pub enum CliEvent {
         is_error: bool,
     },
     CanUseTool(AskLine),
+    /// The CLI's answer to a control request WE sent (`response` is `None` for `subtype: "error"`).
+    /// UNVERIFIED shape: no recording yet (see `context.rs`).
+    ControlResponse {
+        request_id: String,
+        response: Option<Value>,
+    },
     /// Any other control request subtype; must still be answered or claude waits forever.
     OtherControl {
         request_id: String,
@@ -254,6 +260,13 @@ pub fn parse_line(line: &str) -> Vec<CliEvent> {
             } else {
                 out.push(CliEvent::OtherControl { request_id });
             }
+        }
+        "control_response" => {
+            let r = &v["response"];
+            out.push(CliEvent::ControlResponse {
+                request_id: s(&r["request_id"]).unwrap_or_default(),
+                response: (r["subtype"] == "success").then(|| r["response"].clone()),
+            });
         }
         "result" => out.push(CliEvent::Result {
             text: s(&v["result"]).unwrap_or_default(),
@@ -534,6 +547,8 @@ fn begin_turn(
         cost_base,
         perm_tx,
         perm_rx,
+        ctx_req: None,
+        ctx_deadline: None,
         app: app.clone(),
         project_id: project.id,
         node: assistant.clone(),
@@ -641,6 +656,11 @@ struct Turn {
     /// cloned into each request; the turn keeps one so the channel never closes under `select!`.
     perm_tx: mpsc::UnboundedSender<PermUpdate>,
     perm_rx: mpsc::UnboundedReceiver<PermUpdate>,
+    /// After a successful `result`: the id of the `get_context_usage` request we sent and are
+    /// waiting on, and when to give up. The process is kept open until it is answered or the
+    /// deadline passes (`context::ANSWER_WAIT_SECS`).
+    ctx_req: Option<String>,
+    ctx_deadline: Option<tokio::time::Instant>,
 }
 
 impl Turn {
@@ -707,13 +727,19 @@ impl Turn {
                     }
                     // Before stdout, so a user's answer is on the node before the tool_result.
                     Some(u) = self.perm_rx.recv() => self.apply_permission(u),
+                    // The CLI did not answer the context request in time: the turn is saved already.
+                    _ = tokio::time::sleep_until(
+                        self.ctx_deadline.unwrap_or_else(tokio::time::Instant::now)
+                    ), if self.ctx_req.is_some() => break,
                     line = lines.next_line() => {
                         let Ok(Some(line)) = line else { break };
                         for ev in parse_line(&line) {
                             finished |= self.handle(ev, &tx);
                         }
-                        if finished {
-                            break; // don't wait for stdout EOF; a lingering grandchild could hold it
+                        // Don't wait for stdout EOF (a lingering grandchild could hold it), but keep
+                        // reading until the context answer arrives (or its deadline, above).
+                        if finished && self.ctx_req.is_none() {
+                            break;
                         }
                     }
                 }
@@ -871,6 +897,17 @@ impl Turn {
                     ask,
                 );
             }
+            CliEvent::ControlResponse {
+                request_id,
+                response,
+            } => {
+                if self.ctx_req.as_deref() == Some(request_id.as_str()) {
+                    self.ctx_req = None;
+                    if let Some(raw) = response {
+                        self.store_context(raw);
+                    }
+                }
+            }
             CliEvent::OtherControl { request_id } => {
                 let _ = stdin.send(permissions::unsupported_line(&request_id));
             }
@@ -923,10 +960,44 @@ impl Turn {
                 self.emit(Event::NodeUpdated {
                     node: self.node.clone(),
                 });
+                // Ask the same process what fills its window; the turn is already saved, so a
+                // missing answer costs only the snapshot. The CLI is still open for input here.
+                if !is_error {
+                    let _ = stdin.send(context::request_line(id));
+                    self.ctx_req = Some(context::request_id(id));
+                    self.ctx_deadline = Some(
+                        tokio::time::Instant::now()
+                            + Duration::from_secs(context::ANSWER_WAIT_SECS),
+                    );
+                }
                 return true;
             }
         }
         false
+    }
+
+    /// Keep the CLI's `get_context_usage` answer for this node and tell clients.
+    fn store_context(&self, raw: Value) {
+        let id = self.node.id;
+        let stored = context::raw_to_store(raw, now_ms());
+        // Only keep what a client can use; anything else is dropped (shape drift).
+        let Some(u) = context::normalise(&stored, id) else {
+            eprintln!("clerse-daemon: context answer for node {id} had no usable totals");
+            return;
+        };
+        if let Err(e) =
+            self.app
+                .store
+                .set_setting(&context::setting_scope(id), context::SETTING_KEY, &stored)
+        {
+            eprintln!("clerse-daemon: could not save context usage for node {id}: {e}");
+            return;
+        }
+        self.emit(Event::ContextUsage {
+            node_id: id,
+            total_tokens: u.total_tokens,
+            max_tokens: u.max_tokens,
+        });
     }
 
     fn push_text(&mut self, t: String) {
@@ -1175,6 +1246,30 @@ mod tests {
         };
         assert!(text.contains("no-such-model"));
         assert_eq!(classify(true, Some(404)), EndReason::ApiError);
+    }
+
+    #[test]
+    fn control_response_parses_success_and_error() {
+        let ok = parse_line(
+            r#"{"type":"control_response","response":{"request_id":"r1","subtype":"success","response":{"totalTokens":5}}}"#,
+        );
+        assert_eq!(
+            ok,
+            vec![CliEvent::ControlResponse {
+                request_id: "r1".into(),
+                response: Some(json!({"totalTokens": 5}))
+            }]
+        );
+        let bad = parse_line(
+            r#"{"type":"control_response","response":{"request_id":"r2","subtype":"error","error":"nope"}}"#,
+        );
+        assert_eq!(
+            bad,
+            vec![CliEvent::ControlResponse {
+                request_id: "r2".into(),
+                response: None
+            }]
+        );
     }
 
     #[test]

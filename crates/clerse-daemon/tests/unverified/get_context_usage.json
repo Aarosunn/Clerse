@@ -1,0 +1,39 @@
+{
+  "type": "control_response",
+  "response": {
+    "request_id": "REPLACED-BY-FAKE-CLAUDE",
+    "subtype": "success",
+    "response": {
+      "categories": [
+        {"id": "system_prompt", "name": "System prompt", "tokens": 3200, "color": "promptBorder", "kind": "used"},
+        {"id": "system_tools", "name": "System tools", "tokens": 11800, "color": "inactive", "kind": "used"},
+        {"id": "memory_files", "name": "Memory files", "tokens": 1500, "color": "claude", "kind": "used"},
+        {"id": "skills", "name": "Skills", "tokens": 4100, "color": "warning", "kind": "used"},
+        {"id": "custom_agents", "name": "Custom agents", "tokens": 300, "color": "permission", "kind": "used"},
+        {"id": "mcp_tools_deferred", "name": "MCP tools (deferred)", "tokens": 900, "color": "inactive", "isDeferred": true, "kind": "deferred"},
+        {"id": "messages", "name": "Messages", "tokens": 21363, "color": "purple_FOR_SUBAGENTS_ONLY", "kind": "used"},
+        {"id": "free_space", "name": "Free space", "tokens": 957737, "color": "promptBorder", "kind": "free"},
+        {"id": "autocompact_buffer", "name": "Reserved for auto-compact", "tokens": 50000, "color": "inactive", "kind": "buffer"},
+        {"id": "from_a_newer_cli", "name": "Something new", "tokens": 1, "color": "x", "kind": "someday"}
+      ],
+      "totalTokens": 42263,
+      "maxTokens": 1000000,
+      "rawMaxTokens": 1000000,
+      "percentage": 4.2,
+      "gridRows": [[{"color": "claude", "squareFullness": 1}]],
+      "model": "claude-haiku-5-5",
+      "memoryFiles": [
+        {"path": "/home/user/proj/CLAUDE.md", "type": "Project", "tokens": 900},
+        {"path": "/home/user/.claude/CLAUDE.md", "type": "User", "tokens": 600}
+      ],
+      "mcpTools": [{"name": "search", "serverName": "docs", "tokens": 900, "isLoaded": false}],
+      "agents": [{"agentType": "Explore", "source": "built-in", "tokens": 90}],
+      "isAutoCompactEnabled": true,
+      "apiUsage": null,
+      "autoCompactThreshold": 950000,
+      "skills": {"skillFrontmatter": [{"name": "debug", "source": "user", "tokens": 120}]},
+      "systemTools": [{"name": "Bash", "tokens": 1200}],
+      "messageBreakdown": {"toolCallTokens": 4000, "assistantMessageTokens": 9000, "userMessageTokens": 8363}
+    }
+  }
+}

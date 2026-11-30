@@ -259,6 +259,58 @@ pub enum Decision {
     Defer,
 }
 
+/// What fills a thread's context window at the end of a turn, as the CLI reported it
+/// (`get_context_usage`, asked of the turn's own process; see ADR 0006). The daemon normalises the
+/// CLI's answer into this so a client never depends on CLI field names.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct ContextUsage {
+    /// The assistant node whose turn end this describes.
+    pub node_id: NodeId,
+    /// Unix ms (daemon clock).
+    pub captured_at: i64,
+    pub model: String,
+    pub total_tokens: u64,
+    pub max_tokens: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_compact_threshold: Option<u64>,
+    /// In the CLI's order; a client sorts.
+    pub categories: Vec<ContextCategory>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct ContextCategory {
+    /// The CLI's row id, passed through ("memory_files", "skills", ...). Classify on `kind` and `id`,
+    /// never on `name`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// The CLI's English label, for display only.
+    pub name: String,
+    pub tokens: u64,
+    pub kind: ContextKind,
+    /// The rows under this category (files, skills, tools), when the CLI listed them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub items: Vec<ContextItem>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ContextKind {
+    Used,
+    Free,
+    /// Reserved for auto-compact.
+    Buffer,
+    Deferred,
+    /// A kind a newer CLI added.
+    #[serde(other)]
+    Other,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct ContextItem {
+    pub name: String,
+    pub tokens: u64,
+}
+
 // ---------- requests ----------
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -309,6 +361,11 @@ pub enum Call {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         prompt: Option<String>,
     },
+    /// → [`ContextUsage`] snapshot taken when assistant node `node_id`'s turn ended, or `null` when
+    /// it has none (turn failed or cancelled, the CLI did not answer, node older than the feature,
+    /// or not an assistant node). `not_found` for an unknown node.
+    #[serde(rename = "context.usage")]
+    ContextUsage { node_id: NodeId },
     /// → `null`. Stops the running turn, if any (kills the `claude` process group);
     /// its assistant node ends as Error "cancelled". Needed because a hung tool would
     /// otherwise hold the one-turn slot until the daemon restarts.
@@ -425,6 +482,13 @@ pub enum Event {
         /// Same as the node's `content.end`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reason: Option<EndReason>,
+    },
+    /// A finished turn's context snapshot is stored; fetch the breakdown with `context.usage`.
+    /// Small on purpose: every event is also a database row.
+    ContextUsage {
+        node_id: NodeId,
+        total_tokens: u64,
+        max_tokens: u64,
     },
     Error {
         node_id: Option<NodeId>,
@@ -800,5 +864,45 @@ mod tests {
         assert_eq!(c.effort, Some(Effort::Max));
         let empty = serde_json::to_string(&NodeContent::default()).unwrap();
         assert!(!empty.contains("effort"));
+    }
+
+    #[test]
+    fn context_usage_call_event_and_record_round_trip() {
+        let r = parse(json!({"id": 1, "method": "context.usage", "params": {"node_id": 5}}));
+        assert_eq!(r.call, Call::ContextUsage { node_id: 5 });
+        let ev = Event::ContextUsage {
+            node_id: 5,
+            total_tokens: 42_000,
+            max_tokens: 1_000_000,
+        };
+        let v: Value = serde_json::from_str(&encode(&ev)).unwrap();
+        assert_eq!(v["event"], "context_usage");
+        assert_eq!(serde_json::from_value::<Event>(v).unwrap(), ev);
+
+        let u = ContextUsage {
+            node_id: 5,
+            captured_at: 9,
+            model: "m".into(),
+            total_tokens: 10,
+            max_tokens: 100,
+            auto_compact_threshold: None,
+            categories: vec![ContextCategory {
+                id: Some("skills".into()),
+                name: "Skills".into(),
+                tokens: 4,
+                kind: ContextKind::Used,
+                items: vec![ContextItem {
+                    name: "x".into(),
+                    tokens: 4,
+                }],
+            }],
+        };
+        let v = serde_json::to_value(&u).unwrap();
+        assert!(v.get("auto_compact_threshold").is_none());
+        assert_eq!(serde_json::from_value::<ContextUsage>(v).unwrap(), u);
+        // A kind a newer CLI adds is `other`, not a parse failure.
+        let c: ContextCategory =
+            serde_json::from_str(r#"{"name":"n","tokens":1,"kind":"someday"}"#).unwrap();
+        assert_eq!((c.kind, c.id, c.items.len()), (ContextKind::Other, None, 0));
     }
 }

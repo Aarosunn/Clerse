@@ -18,3 +18,21 @@ No SPEC §4 decision changes.
   inherit: yes. (3) global default effort: no. (4) fixed model aliases in the UI, no `list_models`: yes.
 - UNVERIFIED (needs a real run): that `--model` on `--resume --fork-session` switches the model; that `--effort` is
   honoured on a resumed session; that every model accepts every level.
+
+## 2. Context usage (first host to CLI control request)
+- After a **successful** `result` the daemon writes `{"type":"control_request","request_id":"clerse-ctx-<node>",
+  "request":{"subtype":"get_context_usage","detail":"summary"}}` to the turn's own `claude` process and keeps it open
+  for up to 3 s (`context::ANSWER_WAIT_SECS`). `summary` because the CLI's default `full` makes token-count API calls on
+  every turn end. The turn is already saved and the one-turn slot already free, so a slow or missing answer costs only
+  the snapshot; two `claude` processes may overlap briefly (the old one is idle).
+- The raw answer (minus `gridRows`, capped at 256 KB) is stored per assistant node in the existing `settings` table
+  (scope `node:<id>`, key `context_usage`): no migration, primary-key lookup. A finished node's context never changes
+  (children fork the session), so a snapshot is never invalidated. `context.usage` normalises it into `ContextUsage`
+  on every read, so the normaliser can improve without re-recording. Upgrade path: a table, if pruning is ever needed.
+- Calls made on the plan's owner questions: `summary` precision is enough; an idle process lingering up to 3 s is
+  acceptable; settings-table storage now. The zero-prompt probe and one haiku recording are the lead's (see the run
+  report): until then **everything about the CLI side is UNVERIFIED** (that `-p` answers after `result`, the envelope,
+  the inner field names, the messages row id) and the daemon tests run on a plan-quoted fake shape
+  (`crates/clerse-daemon/tests/unverified/get_context_usage.json`), not a recording.
+- If the CLI never answers: `context.usage` returns `null` and the UI keeps its header-only meter.
+- Test change: tests that read "the last stdin line" as the prompt now skip the context request line.

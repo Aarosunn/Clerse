@@ -1,7 +1,7 @@
 //! Unix-socket server: NDJSON requests in, responses + subscribed events out.
 
 use crate::claude::{self, internal};
-use crate::{App, permissions};
+use crate::{App, context, permissions};
 use clerse_protocol::{
     Call, Event, NodeContent, NodeStatus, Outcome, ProjectId, Request, Response, Role, RpcError,
     encode, preorder,
@@ -249,6 +249,19 @@ fn dispatch(
         } => to_value(claude::start_turn(app, node_id, prompt, options)?),
         Call::TurnResend { node_id, prompt } => {
             to_value(claude::resend_turn(app, node_id, prompt)?)
+        }
+        Call::ContextUsage { node_id } => {
+            let node = store
+                .get_node(node_id)
+                .map_err(internal)?
+                .ok_or_else(|| err("not_found", format!("no node {node_id}")))?;
+            let stored = store
+                .get_setting(&context::setting_scope(node.id), context::SETTING_KEY)
+                .map_err(internal)?;
+            match stored.and_then(|v| context::normalise(&v, node.id)) {
+                Some(u) => to_value(u),
+                None => Ok(Value::Null),
+            }
         }
         Call::TurnCancel {} => {
             app.cancel_turn();

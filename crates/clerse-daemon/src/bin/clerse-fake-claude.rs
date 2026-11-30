@@ -2,8 +2,12 @@
 //!
 //! Env: `FAKE_CLAUDE_FIXTURE` (ndjson to replay; default: the embedded deny fixture),
 //! `FAKE_CLAUDE_DELAY_MS` (pause between lines), `FAKE_CLAUDE_LOG` (append argv + every stdin line).
+//! `FAKE_CLAUDE_CONTEXT` (answer to the daemon's `get_context_usage` request, which arrives after
+//! `result`): a path to a `control_response` JSON file (its `request_id` is replaced by the
+//! request's), `silent` (never answer), or unset (answer `subtype: "error"`).
 //! Protocol: read the prompt line, replay the fixture; after each `control_request` block until
-//! the matching `control_response` arrives; after `result` wait for stdin EOF, then exit 0.
+//! the matching `control_response` arrives; after `result` answer context requests until stdin
+//! EOF, then exit 0.
 
 use serde_json::Value;
 use std::io::{BufRead, Write};
@@ -79,7 +83,30 @@ fn main() {
                 }
             }
             Some("result") => {
-                while next_stdin().is_some() {}
+                let ctx = std::env::var("FAKE_CLAUDE_CONTEXT").ok();
+                while let Some(line) = next_stdin() {
+                    let r: Value = serde_json::from_str(&line).unwrap_or_default();
+                    if r["request"]["subtype"] != "get_context_usage"
+                        || ctx.as_deref() == Some("silent")
+                    {
+                        continue;
+                    }
+                    let reply = match &ctx {
+                        Some(path) => {
+                            let text =
+                                std::fs::read_to_string(path).expect("read FAKE_CLAUDE_CONTEXT");
+                            let mut v: Value = serde_json::from_str(&text).expect("context JSON");
+                            v["response"]["request_id"] = r["request_id"].clone();
+                            v
+                        }
+                        None => serde_json::json!({"type": "control_response", "response": {
+                            "request_id": r["request_id"], "subtype": "error", "error": "fake: no context"}}),
+                    };
+                    writeln!(out, "{reply}")
+                        .and_then(|_| out.flush())
+                        .expect("stdout");
+                }
+                log("exit"); // stdin closed: the daemon is done with this process
                 return;
             }
             _ => {}

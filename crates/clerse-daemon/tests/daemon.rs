@@ -32,7 +32,17 @@ impl Env {
             "{}/../../fixtures/claude/{fixture}.ndjson",
             env!("CARGO_MANIFEST_DIR")
         );
-        Env::build(dir, &path).await
+        Env::build(dir, &path, None).await
+    }
+
+    /// Same, with `FAKE_CLAUDE_CONTEXT` set: the answer to `get_context_usage` (a path, or `silent`).
+    async fn with_context(fixture: &str, context: &str) -> Env {
+        let dir = tempfile::tempdir().unwrap();
+        let path = format!(
+            "{}/../../fixtures/claude/{fixture}.ndjson",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        Env::build(dir, &path, Some(context)).await
     }
 
     /// Same, replaying NDJSON lines written for this test (see `text_line` & co).
@@ -40,16 +50,17 @@ impl Env {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("fixture.ndjson");
         std::fs::write(&path, lines.join("\n")).unwrap();
-        Env::build(dir, path.to_str().unwrap()).await
+        Env::build(dir, path.to_str().unwrap(), None).await
     }
 
-    async fn build(dir: tempfile::TempDir, fixture: &str) -> Env {
+    async fn build(dir: tempfile::TempDir, fixture: &str, context: Option<&str>) -> Env {
         let script = dir.path().join("claude.sh");
         std::fs::write(
             &script,
             format!(
-                "#!/bin/sh\nFAKE_CLAUDE_LOG='{}' FAKE_CLAUDE_FIXTURE='{fixture}' exec '{}' \"$@\"\n",
+                "#!/bin/sh\nFAKE_CLAUDE_LOG='{}' FAKE_CLAUDE_FIXTURE='{fixture}' {} exec '{}' \"$@\"\n",
                 dir.path().join("fake.log").display(),
+                context.map_or(String::new(), |c| format!("FAKE_CLAUDE_CONTEXT='{c}'")),
                 env!("CARGO_BIN_EXE_clerse-fake-claude"),
             ),
         )
@@ -823,7 +834,10 @@ async fn spawn_failure_errors_node_and_next_turn_replays_history() {
     let log = env.log();
     let argv = log.lines().rfind(|l| l.starts_with("argv ")).unwrap();
     assert!(!argv.contains("--resume"), "{argv}");
-    let prompt = log.lines().rfind(|l| l.starts_with("stdin ")).unwrap();
+    let prompt = log
+        .lines()
+        .rfind(|l| l.starts_with("stdin ") && !l.contains("get_context_usage"))
+        .unwrap();
     for part in [
         "Earlier conversation",
         "User: remember 42",
@@ -1332,6 +1346,110 @@ async fn a_bad_model_is_refused_before_any_node_is_made() {
     assert!(env.log().matches("argv ").count() == 1);
 }
 
+/// UNVERIFIED shape (no real recording yet): the plan's quoted `get_context_usage` answer.
+const CONTEXT_SAMPLE: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/unverified/get_context_usage.json"
+);
+
+#[tokio::test]
+async fn a_finished_turn_stores_its_context_usage_and_clients_are_told() {
+    let mut env = Env::with_context("allow", CONTEXT_SAMPLE).await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let aid = c.turn(root, "hi").await;
+    let ev = c
+        .wait_event(|e| matches!(e, Event::ContextUsage { .. }))
+        .await;
+    assert_eq!(
+        ev,
+        Event::ContextUsage {
+            node_id: aid,
+            total_tokens: 42_263,
+            max_tokens: 1_000_000
+        }
+    );
+    let u: clerse_protocol::ContextUsage =
+        serde_json::from_value(c.call("context.usage", json!({"node_id": aid})).await).unwrap();
+    assert_eq!((u.node_id, u.model.as_str()), (aid, "claude-haiku-5-5"));
+    assert!(
+        u.categories
+            .iter()
+            .any(|c| c.id.as_deref() == Some("skills"))
+    );
+    // The request went to the same process, after the prompt, asking for the summary.
+    let log = env.log();
+    let (prompt, req) = (
+        log.find("stdin {\"message\"")
+            .or(log.find("\"role\":\"user\"")),
+        log.find("get_context_usage"),
+    );
+    assert!(prompt.unwrap() < req.unwrap(), "{log}");
+    assert!(log.contains(r#""detail":"summary""#), "{log}");
+    // The user node and an unknown node have none; unknown is not_found.
+    assert_eq!(
+        c.call("context.usage", json!({"node_id": root})).await,
+        Value::Null
+    );
+    let missing = c.try_call("context.usage", json!({"node_id": 9999})).await;
+    assert_eq!(missing.unwrap_err().0, "not_found");
+    drop(c);
+    env.restart().await;
+    let mut c = env.client().await;
+    let again = c.call("context.usage", json!({"node_id": aid})).await;
+    assert_eq!(again["total_tokens"], 42_263);
+    assert_eq!(c.nodes(pid).await.len(), 2);
+}
+
+#[tokio::test]
+async fn an_error_answer_means_no_snapshot_and_a_done_node() {
+    // Default fake answer is `subtype: "error"`.
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let aid = c.turn(root, "hi").await;
+    assert_eq!(
+        c.call("context.usage", json!({"node_id": aid})).await,
+        Value::Null
+    );
+    assert_eq!(c.nodes(pid).await.pop().unwrap().status, NodeStatus::Done);
+}
+
+#[tokio::test]
+async fn a_cli_that_never_answers_neither_blocks_the_next_turn_nor_hangs() {
+    let env = Env::with_context("allow", "silent").await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "one").await;
+    // The old process is still waiting for its answer, yet a new turn is not `busy`.
+    let a2 = c.turn(a1, "two").await;
+    assert_ne!(a1, a2);
+    // After the 3 s wait both processes are closed (the fake logs `exit` when stdin closes).
+    let t = std::time::Instant::now();
+    while env.log().matches("exit").count() < 2 {
+        assert!(t.elapsed() < Duration::from_secs(8), "log:\n{}", env.log());
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(
+        c.call("context.usage", json!({"node_id": a1})).await,
+        Value::Null
+    );
+}
+
+#[tokio::test]
+async fn a_failed_turn_asks_nothing() {
+    let env = Env::synthetic(&[
+        init_line(),
+        json!({"type":"result","is_error":true,"result":"x","session_id":"s"}).to_string(),
+    ])
+    .await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    c.turn(root, "go").await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!env.log().contains("get_context_usage"), "{}", env.log());
+}
+
 #[tokio::test]
 async fn a_request_without_tool_use_id_still_works() {
     // Synthetic: a can_use_tool line the CLI sent without `tool_use_id` (or for an unknown tool,
@@ -1370,7 +1488,7 @@ fn last_argv(env: &Env) -> String {
 fn last_stdin(env: &Env) -> String {
     env.log()
         .lines()
-        .rfind(|l| l.starts_with("stdin "))
+        .rfind(|l| l.starts_with("stdin ") && !l.contains("get_context_usage"))
         .unwrap()
         .to_owned()
 }

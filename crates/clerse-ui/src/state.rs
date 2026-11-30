@@ -296,6 +296,9 @@ pub struct Model {
     pub status: String,
     /// The configured model (`settings.get global/model`), if any.
     pub model_name: Option<String>,
+    /// Context snapshots by assistant node: the breakdown fetched with `context.usage` after the
+    /// daemon's `context_usage` event. Absent = the daemon has none (header-only meter).
+    pub context: std::collections::HashMap<NodeId, clerse_protocol::ContextUsage>,
     /// Canvas camera, screen pixels; set by panning and by `follow`.
     pub camera: (f32, f32),
     pub zoom: f32,
@@ -364,6 +367,7 @@ impl Model {
             answers: Map::new(),
             status: "connecting to daemon…".into(),
             model_name: None,
+            context: Default::default(),
             camera: (-40.0, -40.0),
             zoom: 1.0,
             follow_pending: false,
@@ -706,6 +710,12 @@ impl Model {
                 }
                 vec![]
             }
+            Call::ContextUsage { .. } => {
+                if let Some(u) = parse::<clerse_protocol::ContextUsage>(value) {
+                    self.context.insert(u.node_id, u);
+                }
+                vec![]
+            }
             Call::SettingsGet { key, .. } if key == "model" => {
                 self.model_name = value.as_str().map(str::to_string);
                 vec![]
@@ -884,6 +894,8 @@ impl Model {
                     };
                 }
             }
+            // The breakdown is fetched by the view layer (`live.rs`) with `context.usage`.
+            Event::ContextUsage { .. } => {}
             Event::Error {
                 node_id,
                 message,

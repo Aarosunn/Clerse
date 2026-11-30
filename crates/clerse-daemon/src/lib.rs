@@ -1,10 +1,11 @@
 //! Clerse daemon: owns the conversation DAG in SQLite, drives `claude -p` one turn at a time,
 //! bridges permission prompts, and serves the `clerse_protocol` API on a Unix socket.
 //!
-//! Module map: `store` (SQLite) · `claude` (CLI process + line parser + turn runner) ·
+//! Module map: `store` (SQLite) · `claude` (CLI process + line parser + turn runner) · `context` (context-usage snapshots) ·
 //! `permissions` (pending approvals) · `ipc` (socket server, request dispatch).
 
 mod claude;
+mod context;
 mod ipc;
 mod permissions;
 mod store;
