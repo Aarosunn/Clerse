@@ -693,6 +693,12 @@ pub fn window_shadow() -> Vec<gpui::BoxShadow> {
     }]
 }
 
+/// What the body's scroll fades blend into: a Viewer's content sits on `VIEWER_SURFACE`
+/// (the window's own fill, `VIEWER_BODY`, is only the margin around it).
+fn scroll_fade_base(viewer: bool) -> u32 {
+    if viewer { VIEWER_SURFACE } else { WINDOW }
+}
+
 fn window_body(selected: bool, viewer: bool) -> Div {
     div()
         .relative()
@@ -738,7 +744,7 @@ impl RenderOnce for WindowFrame {
                 self.pill,
             ))
             .children(self.time.as_ref().map(|t| tab_time(self.selected, t)));
-        let fade = color(if self.viewer { VIEWER_BODY } else { WINDOW });
+        let fade = color(scroll_fade_base(self.viewer));
         let body = window_body(self.selected, self.viewer)
             .mt(u(th))
             .child(div().size_full().children(self.children))
@@ -1111,6 +1117,12 @@ pub fn section_fill() -> Div {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_viewers_scroll_fades_blend_into_its_content_surface() {
+        assert_eq!(scroll_fade_base(true), VIEWER_SURFACE);
+        assert_eq!(scroll_fade_base(false), WINDOW);
+    }
 
     #[test]
     fn the_waiting_border_pulses_between_its_two_colours_or_stands_solid() {
