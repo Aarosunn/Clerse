@@ -2271,6 +2271,26 @@ async fn an_aside_forks_the_last_finished_session_and_is_saved() {
 }
 
 #[tokio::test]
+async fn an_aside_runs_on_the_model_and_effort_the_chat_was_sent_with() {
+    // Review-5 #3: the picker's choice rides `turn.send`, not `global/model`.
+    let env = Env::with_aside("allow", "aside_A", "").await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    let (_, a1) = c
+        .turn_with(root, "hi", json!({"model": "opus", "effort": "high"}))
+        .await;
+    let a = c
+        .call("aside.ask", json!({"node_id": a1, "prompt": "quick"}))
+        .await;
+    c.aside_done(a["id"].as_i64().unwrap()).await;
+    let argv = env.argv(1);
+    assert!(argv.contains("--permission-prompts none"), "{argv}");
+    for want in ["--model opus", "--effort high"] {
+        assert!(argv.contains(want), "{want} missing in {argv}");
+    }
+}
+
+#[tokio::test]
 async fn an_aside_denies_any_control_request_itself() {
     // The btw's recording asks to write (`deny`): the daemon answers deny, no card reaches clients.
     let env = Env::with_aside("allow", "deny", "").await;

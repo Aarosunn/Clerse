@@ -21,7 +21,7 @@ permission bridge") for one narrow case. No other SPEC §4 decision changes.
 - `--no-session-persistence`: no transcript on disk.
 - Storage: an `asides` table (migration 0005), not a "side" flag on `nodes`: every reader of `node.list` would
   otherwise have to filter it out. Question and answer are never in the DAG and never in the main session.
-- Same model as the chat (`global/model`): a different model misses the prompt cache.
+- Same model and effort as the chat (its newest turn's choice, then `global/model`): a different model misses the prompt cache.
 - `aside.delete` exists (a finished aside only); the plan listed it as "not now", the UI's btw history needs it.
 
 ## What "cannot be granted a tool" means (corrected after review-5)

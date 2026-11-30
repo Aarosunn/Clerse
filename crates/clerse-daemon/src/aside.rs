@@ -42,12 +42,19 @@ pub fn ask(app: &Arc<App>, node_id: NodeId, prompt: String) -> Result<Aside, Rpc
         .get_project(node.project_id)
         .map_err(internal)?
         .ok_or_else(|| internal("node's project is missing"))?;
-    let model = setting_str(app, "model");
+    let mut chain = app.store.ancestors(node.id).map_err(internal)?;
+    chain.push(node);
+    // The chat's own model and effort (what its newest turn asked for), then the setting: a btw on
+    // another model misses the prompt cache and answers from a model the user did not pick.
+    let asked = chain.iter().rev().filter(|n| n.role == Role::User);
+    let model = asked
+        .clone()
+        .find_map(|n| n.content.model.clone())
+        .or_else(|| setting_str(app, "model"));
     if let Some(m) = &model {
         check_model(m)?;
     }
-    let mut chain = app.store.ancestors(node.id).map_err(internal)?;
-    chain.push(node);
+    let effort = asked.clone().find_map(|n| n.content.effort);
 
     let plan = plan_for(&chain, &prompt);
 
@@ -80,6 +87,7 @@ pub fn ask(app: &Arc<App>, node_id: NodeId, prompt: String) -> Result<Aside, Rpc
         &bin,
         Path::new(&project.path),
         model.as_deref(),
+        effort,
         plan.resume.as_deref(),
     );
     let run = Run {

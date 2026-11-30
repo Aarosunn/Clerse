@@ -91,6 +91,7 @@ pub(crate) fn aside_command(
     bin: &Path,
     cwd: &Path,
     model: Option<&str>,
+    effort: Option<Effort>,
     resume: Option<&str>,
 ) -> Command {
     let mut cmd = Command::new(bin);
@@ -110,6 +111,9 @@ pub(crate) fn aside_command(
     ]);
     if let Some(m) = model {
         cmd.args(["--model", m]);
+    }
+    if let Some(e) = effort {
+        cmd.args(["--effort", e.as_str()]);
     }
     if let Some(sid) = resume {
         cmd.args(["--resume", sid, "--fork-session"]);
