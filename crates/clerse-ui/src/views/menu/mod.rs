@@ -161,6 +161,18 @@ impl MenuView {
         self.side_on.0.or(self.side_on.1)
     }
 
+    /// Redraw once the slide window ends: `playing` stops answering then, and the wrapper only
+    /// leaves the tree (changing every id under it, which loses a pending press) on a render.
+    /// An idle menu would not render until the next press.
+    fn redraw_after_slide(cx: &mut Context<Self>) {
+        let wait = std::time::Duration::from_millis(motion::SIDEBAR_MS + 60);
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            this.update(cx, |_, cx| cx.notify()).ok();
+        })
+        .detach();
+    }
+
     pub fn set_scene(&mut self, scene: MenuScene, cx: &mut Context<Self>) {
         if self.scene != scene {
             let timeout = |s: &MenuScene| match &s.overlay {
@@ -181,6 +193,7 @@ impl MenuView {
                     self.side_slide.map_or(0, |(n, _)| n + 1),
                     std::time::Instant::now(),
                 ));
+                Self::redraw_after_slide(cx);
                 // The row under the pointer is not the one it was.
                 self.side_on = (None, None);
             }
@@ -191,6 +204,7 @@ impl MenuView {
                     self.details_slide.map_or(0, |(n, _)| n + 1),
                     std::time::Instant::now(),
                 ));
+                Self::redraw_after_slide(cx);
             } else if !has_side(&scene) {
                 // Gone for good: a card that comes back later must not replay the last slide.
                 self.details_slide = None;
@@ -849,6 +863,28 @@ mod tests {
         });
         cx.run_until_parked();
         assert_eq!(view.read_with(cx, |v, _| v.side_hot()), None);
+    }
+
+    #[gpui::test]
+    fn the_first_click_after_a_slide_acts(cx: &mut TestAppContext) {
+        let (wb, cx) = open_menu(cx);
+        cx.simulate_keystrokes("b");
+        // Nothing else asks for a frame: only the timer set at the toggle does (gpui animations
+        // run on the real clock, the timer on the executor's).
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(400));
+        cx.run_until_parked();
+        let at = center(cx, "menu-icon-row-1");
+        cx.simulate_click(at, Modifiers::default());
+        cx.run_until_parked();
+        let screen = wb.read_with(cx, |t, _| {
+            matches!(
+                t.live_ref().unwrap().model.menu.screen,
+                crate::menu_live::MenuScreen::Home
+            )
+        });
+        assert!(!screen, "the click opened the workspace");
     }
 
     #[gpui::test]
