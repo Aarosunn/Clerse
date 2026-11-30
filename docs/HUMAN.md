@@ -23,6 +23,14 @@ Things the overnight agent could not do or decide alone. Nothing needed sudo.
       resumed session's), with the cumulative total in `session_cost_usd`; rows from before keep the
       cumulative number. Also: `settings.set global/model` is now validated.
 
+- [ ] **ADR 0007 (btw): a side question relies on the CLI's own deny, and read-only tools may run.** Option A flags
+      (the chat's tool list, `--permission-prompts none`) keep the prompt cache; a recorded btw told to Write and
+      `touch` was denied by the CLI itself (`fixtures/claude/aside_deny.ndjson`), but the bridge is never involved, and
+      tools needing no approval (read-only, or covered by your own allow rules) run unseen in the working tree.
+      Sign-off needed: this relaxes SPEC §4.4 for btw only.
+- [ ] **Protocol additions, attach/btw (run 6):** `turn.send.attachments`, `attachment.get`, `content.attachments`;
+      `aside.ask/list/cancel/delete` and events `aside_updated`, `aside_delta`.
+
 - [ ] **Plan mode writes a file without asking (review-4 #1, recorded in `fixtures/claude/plan.ndjson`).** In
       `--permission-mode plan` the CLI wrote `~/.claude/plans/plan-<name>.md` itself, with no `can_use_tool`
       request, so the write never reached the permission bridge; the plan came back as reply text (no
@@ -56,5 +64,6 @@ Things the overnight agent could not do or decide alone. Nothing needed sudo.
 ## Known gaps (v0.5 candidates, not bugs)
 - No IME composition; multi-select AskUserQuestion takes one answer.
 - No canvas culling (every card drawn each frame); camera doesn't refit on resize.
-- Fork shares the working directory (SPEC §4.3); one turn at a time globally.
+- Fork shares the working directory (SPEC §4.3); one turn per chat, `global/max_concurrent_turns` (default 2) across chats (ADR 0008): two chats of one workspace can edit the same files at once.
+- "Allow always" is per (project, tool): approving a tool in chat A also approves it in chat B of the same workspace (ADR 0001 #8, ADR 0008).
 - The fake-claude replays a Write-deny fixture regardless of the decision; it proves wiring, not semantics.

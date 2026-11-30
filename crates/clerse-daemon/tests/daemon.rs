@@ -2292,6 +2292,36 @@ async fn an_aside_denies_any_control_request_itself() {
 }
 
 #[tokio::test]
+async fn a_recorded_btw_that_tries_to_write_is_denied_by_the_cli_and_shows_it() {
+    // Real recording (`aside_deny`): a btw with these flags asked to Write and run `touch`. The CLI
+    // itself denied both (no approval surface); no control request exists, nothing reaches clients.
+    let env = Env::with_aside("allow", "aside_deny", "").await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    let a = c
+        .call(
+            "aside.ask",
+            json!({"node_id": root, "prompt": "write a file"}),
+        )
+        .await;
+    let done = c.aside_done(a["id"].as_i64().unwrap()).await;
+    assert_eq!(done["status"], "done");
+    let tools = done["content"]["tools"].as_array().unwrap();
+    let names: Vec<_> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["Write", "Bash"]);
+    for t in tools {
+        assert_eq!(t["is_error"], true);
+        assert!(t["result"].as_str().unwrap().contains("denied"), "{t}");
+    }
+    assert!(
+        !c.events
+            .iter()
+            .any(|e| matches!(e, Event::ControlRequest(_)))
+    );
+    assert!(!env.log().contains("control_response"), "{}", env.log());
+}
+
+#[tokio::test]
 async fn aside_cancel_restart_and_the_running_limit() {
     let mut env = Env::with_aside("allow", "aside_A", "FAKE_CLAUDE_DELAY_MS='2000'").await;
     let mut c = env.client().await;
