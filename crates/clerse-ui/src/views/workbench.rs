@@ -1956,6 +1956,7 @@ impl Workbench {
         if self.live_ref().is_none()
             || self.input.read(cx).focus.is_focused(window)
             || self.path_input.read(cx).focus.is_focused(window)
+            || self.renaming.is_some()
         {
             return;
         }
@@ -3488,6 +3489,41 @@ mod tests {
         click(cx, point(px(5.), px(700.)));
         assert!(wb.read_with(cx, |t, _| t.renaming.is_none()));
         assert_eq!(title(cx), "Spec notes", "blank keeps the old name");
+    }
+
+    #[gpui::test]
+    fn typing_in_the_rename_field_never_reaches_the_model(cx: &mut TestAppContext) {
+        let (wb, cx) = open_with_viewer(cx);
+        incoming(&wb, cx, request("r1", 1));
+        sent(&wb, cx);
+        let id = crate::derive::pinned_win(0);
+        let state = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
+            wb.read_with(cx, |t, _| {
+                let m = &t.live_ref().unwrap().model;
+                (m.mode, m.view)
+            })
+        };
+        let before = state(&wb, cx);
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+        let p = cx.debug_bounds("win-title").unwrap().center();
+        double_click(cx, p);
+        assert!(wb.read_with(cx, |t, _| t.renaming.is_some()));
+        // y answers a request, f forks, r opens the Reader, i enters Insert.
+        cx.simulate_input("fry i");
+        assert!(sent(&wb, cx).is_empty(), "no Call from typing a name");
+        assert_eq!(state(&wb, cx), before, "mode and view unchanged");
+        cx.simulate_keystrokes("enter");
+        let title = wb.read_with(cx, |t, _| {
+            t.scene
+                .windows
+                .iter()
+                .find(|w| w.id == id)
+                .unwrap()
+                .title
+                .clone()
+        });
+        assert_eq!(title, "fry i");
     }
 
     #[gpui::test]
