@@ -760,7 +760,12 @@ impl RenderOnce for Rail {
             .text_color(color(TEXT_SECONDARY));
         let inbox = div()
             .relative()
-            .child(rail_button(RailAction::Inbox, Icon::Tray, false, &on))
+            .child(rail_button(
+                RailAction::Inbox,
+                Icon::CircleAlert,
+                false,
+                &on,
+            ))
             .children(
                 self.inbox
                     .map(|n| badge(n).absolute().top(u(2.)).left(u(21.))),
@@ -808,7 +813,7 @@ impl RenderOnce for Rail {
                     self.disconnected,
                     on.is_some(),
                 ),
-                rail_button(RailAction::Settings, Icon::Sun, false, &on),
+                rail_button(RailAction::Settings, Icon::Settings, false, &on),
             ]))
     }
 }
