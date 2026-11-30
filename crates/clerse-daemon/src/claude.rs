@@ -1053,7 +1053,19 @@ impl Turn {
     /// Continues in the idle process of `reuse_tip` if there is one; otherwise `cmd` is spawned.
     async fn run(mut self, cmd: Command, bin: PathBuf, content: Value) {
         let live = match self.reuse_tip {
-            Some(tip) => self.app.live.take_wait(tip, &self.key).await,
+            // A Stop during the wait (up to 3 s for the previous turn's context answer) ends the
+            // turn at once, without touching the process (review-7 #3).
+            Some(tip) => {
+                let cancel = self.cancel.clone();
+                tokio::select! {
+                    l = self.app.live.take_wait(tip, &self.key) => l,
+                    _ = cancel.notified() => {
+                        permissions::cancel_node(&self.app, self.node.id, "turn cancelled");
+                        self.fail(EndReason::Cancelled, "cancelled".into());
+                        return;
+                    }
+                }
+            }
             None => None,
         };
         self.run_once(live, cmd, &bin, content).await;

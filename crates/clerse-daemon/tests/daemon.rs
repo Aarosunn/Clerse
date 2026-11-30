@@ -3242,6 +3242,19 @@ async fn the_live_settings_are_checked() {
 }
 
 #[tokio::test]
+async fn lowering_the_cap_kills_the_extra_idle_processes_at_once() {
+    // Review-7 #4: the cap used to apply only on the next park.
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "one").await;
+    tokio::time::sleep(Duration::from_millis(500)).await; // parked (after the context answer)
+    setting(&mut c, "max_live_processes", json!(0)).await;
+    c.turn(a1, "two").await;
+    assert_eq!(spawns(&env), 2, "the parked one was killed: {}", env.log());
+}
+
+#[tokio::test]
 async fn cap_zero_keeps_nothing_alive_and_every_turn_forks() {
     let env = Env::new("allow").await;
     let mut c = env.client().await;
@@ -3469,4 +3482,27 @@ async fn a_parked_process_that_starts_a_turn_on_its_own_is_killed_and_not_reused
         "{}",
         env.argv(1)
     );
+}
+
+#[tokio::test]
+async fn stop_during_the_settle_wait_is_honoured_at_once() {
+    // Review-7 #3: the previous turn's context request is never answered (3 s settle). Stop for the
+    // next turn took effect only after the wait, after the message had been written to the process.
+    let env = Env::with_context("allow", "silent").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "one").await;
+    let started = c
+        .call("turn.send", json!({"node_id": a1, "prompt": "two"}))
+        .await;
+    let a2 = started["assistant_node"]["id"].as_i64().unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let t = std::time::Instant::now();
+    c.call("turn.cancel", json!({})).await;
+    c.wait_event(|e| matches!(e, Event::Error { node_id: Some(n), .. } if *n == a2))
+        .await;
+    assert!(t.elapsed() < Duration::from_secs(1), "{:?}", t.elapsed());
+    let n = c.nodes(pid).await.into_iter().find(|n| n.id == a2).unwrap();
+    assert_eq!(n.content.end, Some(EndReason::Cancelled), "{n:?}");
+    assert!(!env.log().contains("two"), "never written:\n{}", env.log());
 }

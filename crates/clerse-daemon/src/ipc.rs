@@ -450,6 +450,9 @@ fn dispatch(
                 ));
             }
             store.set_setting(&scope, &key, &value).map_err(internal)?;
+            if key == "max_live_processes" {
+                app.live.trim(crate::live::max_live(app));
+            }
             Ok(Value::Null)
         }
     }

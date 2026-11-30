@@ -272,6 +272,16 @@ impl Pool {
         id
     }
 
+    /// Kill the least recently used idle processes beyond `cap` (the cap was lowered).
+    pub(crate) fn trim(&self, cap: usize) {
+        let evicted: Vec<Idle> = {
+            let mut idle = self.idle.lock().unwrap_or_else(|e| e.into_inner());
+            let over = idle.len().saturating_sub(cap);
+            idle.drain(..over).collect()
+        };
+        drop(evicted);
+    }
+
     /// Kill entry `id` if it is still idle (the idle timer).
     pub(crate) fn expire(&self, id: u64) {
         let gone = {
