@@ -1,9 +1,10 @@
 //! Clerse daemon: owns the conversation DAG in SQLite, drives `claude -p` one turn at a time,
 //! bridges permission prompts, and serves the `clerse_protocol` API on a Unix socket.
 //!
-//! Module map: `store` (SQLite) · `claude` (CLI process + line parser + turn runner) · `context` (context-usage snapshots) ·
+//! Module map: `store` (SQLite) · `aside` (side questions) · `claude` (CLI process + line parser + turn runner) · `context` (context-usage snapshots) ·
 //! `permissions` (pending approvals) · `ipc` (socket server, request dispatch).
 
+mod aside;
 mod claude;
 mod context;
 mod ipc;
@@ -35,6 +36,8 @@ pub(crate) struct App {
     pub busy: AtomicBool,
     /// Wakes the running turn's reader on `turn.cancel`; set while `busy`.
     cancel: Mutex<Option<Arc<Notify>>>,
+    /// Running side questions (ADR 0007): wakes one to kill it. Independent of `busy`.
+    pub(crate) asides: Mutex<std::collections::HashMap<clerse_protocol::AsideId, Arc<Notify>>>,
     pub claude_bin: PathBuf,
     /// Connections, turns and timers, so shutdown can stop them all (and kill `claude`).
     tasks: Mutex<JoinSet<()>>,
@@ -117,6 +120,7 @@ pub async fn start(config: Config) -> io::Result<Handle> {
                 events: broadcast::channel(4096).0,
                 busy: AtomicBool::new(false),
                 cancel: Mutex::new(None),
+                asides: Mutex::new(Default::default()),
                 claude_bin: config.claude_bin,
                 tasks: Mutex::new(JoinSet::new()),
             });
@@ -161,6 +165,10 @@ fn open_store(config: &Config) -> io::Result<store::Store> {
     let failed = store.fail_streaming_nodes().map_err(io::Error::other)?;
     if failed > 0 {
         eprintln!("clerse-daemon: marked {failed} interrupted turn(s) as error");
+    }
+    let failed = store.fail_streaming_asides().map_err(io::Error::other)?;
+    if failed > 0 {
+        eprintln!("clerse-daemon: marked {failed} interrupted side question(s) as error");
     }
     Ok(store)
 }

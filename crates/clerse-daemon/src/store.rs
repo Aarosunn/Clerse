@@ -1,8 +1,8 @@
 //! SQLite persistence: projects, the node DAG, the event log, settings.
 
 use clerse_protocol::{
-    Attachment, AttachmentId, AttachmentInput, AttachmentRef, Node, NodeContent, NodeId,
-    NodeStatus, PermissionOutcome, Project, ProjectId, Role,
+    Aside, AsideId, Attachment, AttachmentId, AttachmentInput, AttachmentRef, Node, NodeContent,
+    NodeId, NodeStatus, PermissionOutcome, Project, ProjectId, Role,
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::Value;
@@ -15,6 +15,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0002_finished_at.sql"),
     include_str!("../migrations/0003_end_reason.sql"),
     include_str!("../migrations/0004_attachments.sql"),
+    include_str!("../migrations/0005_asides.sql"),
 ];
 
 pub type DbResult<T> = rusqlite::Result<T>;
@@ -243,6 +244,87 @@ impl Store {
             .optional()
     }
 
+    // ---------- asides ----------
+
+    pub fn insert_aside(
+        &self,
+        project_id: ProjectId,
+        node_id: Option<NodeId>,
+        question: &str,
+        plan_base: Option<String>,
+    ) -> DbResult<Aside> {
+        let now = now_ms();
+        let content = NodeContent::default();
+        let db = self.db();
+        db.execute(
+            "INSERT INTO asides (project_id, node_id, status, question, content_json, plan_base, created_at, updated_at)
+             VALUES (?1, ?2, 'streaming', ?3, ?4, ?5, ?6, ?6)",
+            params![project_id, node_id, question, to_json(&content), plan_base, now],
+        )?;
+        Ok(Aside {
+            id: db.last_insert_rowid(),
+            project_id,
+            node_id,
+            question: question.into(),
+            status: NodeStatus::Streaming,
+            content,
+            plan_base,
+            created_at: now,
+        })
+    }
+
+    /// Writes the mutable fields (status, content) of `a`.
+    pub fn save_aside(&self, a: &Aside) -> DbResult<()> {
+        self.db().execute(
+            "UPDATE asides SET status = ?2, content_json = ?3, updated_at = ?4 WHERE id = ?1",
+            params![a.id, enum_str(&a.status), to_json(&a.content), now_ms()],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_aside(&self, id: AsideId) -> DbResult<Option<Aside>> {
+        self.db()
+            .query_row(
+                &format!("{ASIDE_SELECT} WHERE id = ?1"),
+                [id],
+                aside_from_row,
+            )
+            .optional()
+    }
+
+    /// Newest first.
+    pub fn list_asides(&self, project_id: ProjectId) -> DbResult<Vec<Aside>> {
+        let db = self.db();
+        let mut stmt = db.prepare(&format!(
+            "{ASIDE_SELECT} WHERE project_id = ?1 ORDER BY id DESC"
+        ))?;
+        stmt.query_map([project_id], aside_from_row)?.collect()
+    }
+
+    pub fn delete_aside(&self, id: AsideId) -> DbResult<bool> {
+        Ok(self
+            .db()
+            .execute("DELETE FROM asides WHERE id = ?1", [id])?
+            > 0)
+    }
+
+    /// Startup recovery, like nodes: an aside still `streaming` lost its process with the daemon.
+    pub fn fail_streaming_asides(&self) -> DbResult<usize> {
+        let stuck: Vec<Aside> = {
+            let db = self.db();
+            let mut stmt = db.prepare(&format!("{ASIDE_SELECT} WHERE status = 'streaming'"))?;
+            stmt.query_map([], aside_from_row)?
+                .collect::<DbResult<_>>()?
+        };
+        for mut a in stuck.iter().cloned() {
+            a.status = NodeStatus::Error;
+            a.content.error = Some("daemon restarted mid-answer".into());
+            a.content.end = Some(clerse_protocol::EndReason::DaemonRestarted);
+            self.save_aside(&a)?;
+        }
+        Ok(stuck.len())
+    }
+
     // ---------- events & settings ----------
 
     pub fn insert_event(&self, node_id: Option<NodeId>, kind: &str, payload: &str) -> DbResult<()> {
@@ -277,6 +359,27 @@ impl Store {
 
 const NODE_SELECT: &str = "SELECT id, project_id, parent_id, role, status, content_json,
     claude_session_id, x, y, created_at FROM nodes";
+
+const ASIDE_SELECT: &str = "SELECT id, project_id, node_id, status, question, content_json,
+    plan_base, created_at FROM asides";
+
+fn aside_from_row(r: &Row) -> DbResult<Aside> {
+    let bad = |i: usize, e: serde_json::Error| {
+        rusqlite::Error::FromSqlConversionFailure(i, rusqlite::types::Type::Text, Box::new(e))
+    };
+    let status: String = r.get(3)?;
+    let content: String = r.get(5)?;
+    Ok(Aside {
+        id: r.get(0)?,
+        project_id: r.get(1)?,
+        node_id: r.get(2)?,
+        status: serde_json::from_value(Value::String(status)).map_err(|e| bad(3, e))?,
+        question: r.get(4)?,
+        content: serde_json::from_str(&content).map_err(|e| bad(5, e))?,
+        plan_base: r.get(6)?,
+        created_at: r.get(7)?,
+    })
+}
 
 /// A turn ended with approvals nobody answered: they become `cancelled`. Resolved at the
 /// time of the call (daemon clock), never before the request.

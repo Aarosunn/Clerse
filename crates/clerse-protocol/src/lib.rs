@@ -15,6 +15,7 @@ use std::path::PathBuf;
 pub type ProjectId = i64;
 pub type NodeId = i64;
 pub type AttachmentId = i64;
+pub type AsideId = i64;
 
 // ---------- records ----------
 
@@ -160,6 +161,26 @@ pub struct Attachment {
     #[serde(flatten)]
     pub attachment: AttachmentRef,
     pub data: String,
+}
+
+/// A side question ("btw") and its answer. Not a DAG node: it never appears in `node.list`, never
+/// takes the one-turn slot, and Claude's main session never sees it (ADR 0007).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct Aside {
+    pub id: AsideId,
+    pub project_id: ProjectId,
+    /// The chat node it was asked from (the context is that node's chain).
+    #[serde(default)]
+    pub node_id: Option<NodeId>,
+    pub question: String,
+    /// `streaming`, `done` or `error` (never `draft`).
+    pub status: NodeStatus,
+    /// `text` = the answer; also `tools`, `cost_usd`, `model`, `error`, `end`.
+    pub content: NodeContent,
+    /// Id of the chat's newest plan tool call (`TodoWrite`) when this was asked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan_base: Option<String>,
+    pub created_at: i64,
 }
 
 /// The CLI's `--effort` levels, in its own words.
@@ -433,6 +454,19 @@ pub enum Call {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         attachments: Vec<AttachmentInput>,
     },
+    /// → [`Aside`] (status `streaming`). Never `busy` because a turn runs; `busy` when two asides
+    /// already run. `not_found` for an unknown node.
+    #[serde(rename = "aside.ask")]
+    AsideAsk { node_id: NodeId, prompt: String },
+    /// → `Aside[]` of the project, newest first.
+    #[serde(rename = "aside.list")]
+    AsideList { project_id: ProjectId },
+    /// → `null`. Kills that aside's process; it ends `error` "cancelled". No-op when not running.
+    #[serde(rename = "aside.cancel")]
+    AsideCancel { aside_id: AsideId },
+    /// → `null`. Removes a finished aside. `bad_request` while it streams, `not_found` if unknown.
+    #[serde(rename = "aside.delete")]
+    AsideDelete { aside_id: AsideId },
     /// → [`Attachment`]. `not_found` for an unknown id.
     #[serde(rename = "attachment.get")]
     AttachmentGet { id: AttachmentId },
@@ -568,6 +602,16 @@ pub enum Event {
         /// Same as the node's `content.end`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reason: Option<EndReason>,
+    },
+    /// A streamed piece of an aside's answer (not persisted into the aside until it finishes).
+    AsideDelta {
+        aside_id: AsideId,
+        text: String,
+    },
+    /// An aside was created, finished, failed or deleted (`status`; a deleted one is not sent:
+    /// clients drop it on their own `aside.delete` response).
+    AsideUpdated {
+        aside: Aside,
     },
     /// A finished turn's context snapshot is stored; fetch the breakdown with `context.usage`.
     /// Small on purpose: every event is also a database row.
@@ -1041,6 +1085,60 @@ mod tests {
             json!({"id": 1, "kind": "file", "name": "f", "size": 3, "data": "abc"})
         );
         assert_eq!(serde_json::from_value::<Attachment>(v).unwrap(), a);
+    }
+
+    #[test]
+    fn aside_calls_and_events_round_trip() {
+        for (v, want) in [
+            (
+                json!({"id": 1, "method": "aside.ask", "params": {"node_id": 3, "prompt": "why?"}}),
+                Call::AsideAsk {
+                    node_id: 3,
+                    prompt: "why?".into(),
+                },
+            ),
+            (
+                json!({"id": 2, "method": "aside.list", "params": {"project_id": 1}}),
+                Call::AsideList { project_id: 1 },
+            ),
+            (
+                json!({"id": 3, "method": "aside.cancel", "params": {"aside_id": 4}}),
+                Call::AsideCancel { aside_id: 4 },
+            ),
+            (
+                json!({"id": 4, "method": "aside.delete", "params": {"aside_id": 4}}),
+                Call::AsideDelete { aside_id: 4 },
+            ),
+        ] {
+            assert_eq!(parse(v).call, want);
+        }
+        let aside = Aside {
+            id: 4,
+            project_id: 1,
+            node_id: Some(3),
+            question: "q".into(),
+            status: NodeStatus::Done,
+            content: NodeContent {
+                text: "a".into(),
+                ..Default::default()
+            },
+            plan_base: None,
+            created_at: 7,
+        };
+        let v = serde_json::to_value(&aside).unwrap();
+        assert!(v.get("plan_base").is_none());
+        assert_eq!(serde_json::from_value::<Aside>(v).unwrap(), aside);
+        for ev in [
+            Event::AsideDelta {
+                aside_id: 4,
+                text: "x".into(),
+            },
+            Event::AsideUpdated { aside },
+        ] {
+            let v: Value = serde_json::from_str(&encode(&ev)).unwrap();
+            assert!(v["event"].as_str().unwrap().starts_with("aside_"));
+            assert_eq!(serde_json::from_value::<Event>(v).unwrap(), ev);
+        }
     }
 
     #[test]

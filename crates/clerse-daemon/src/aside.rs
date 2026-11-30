@@ -1,0 +1,379 @@
+//! Side questions ("btw", ADR 0007): a second, short-lived `claude -p` that forks the chat's last
+//! finished session, cannot be granted any tool, and whose question and answer live in the
+//! `asides` table, not in the DAG. It never touches `App.busy`, so it runs while a turn runs.
+
+use crate::claude::{
+    AbortOnDrop, CliEvent, KillGroup, STDERR_TAIL_BYTES, aside_command, bad_request, check_model,
+    check_prompt, classify, internal, parse_line, per_turn_cost, replay_text, setting_str,
+};
+use crate::permissions;
+use crate::{App, store::now_ms};
+use clerse_protocol::{
+    Aside, AsideId, EndReason, Event, Node, NodeId, NodeStatus, Role, RpcError, ToolCall,
+};
+use serde_json::json;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::sync::Notify;
+
+/// At most this many side questions run at once.
+const MAX_RUNNING: usize = 2;
+/// A btw that has not answered by then is killed and ends `error`.
+const TIMEOUT: Duration = Duration::from_secs(120);
+
+const FRAMING: &str = "[Side question from the user while the main chat continues. \
+Answer briefly. Do not continue or change the main task.]";
+
+/// `aside.ask`: validate, record the aside, start the process in the background.
+pub fn ask(app: &Arc<App>, node_id: NodeId, prompt: String) -> Result<Aside, RpcError> {
+    check_prompt(&prompt)?;
+    let node = app
+        .store
+        .get_node(node_id)
+        .map_err(internal)?
+        .ok_or_else(|| RpcError {
+            code: "not_found".into(),
+            message: format!("no node {node_id}"),
+        })?;
+    let project = app
+        .store
+        .get_project(node.project_id)
+        .map_err(internal)?
+        .ok_or_else(|| internal("node's project is missing"))?;
+    let model = setting_str(app, "model");
+    if let Some(m) = &model {
+        check_model(m)?;
+    }
+    let mut chain = app.store.ancestors(node.id).map_err(internal)?;
+    chain.push(node);
+
+    let plan = plan_for(&chain, &prompt);
+    let plan_base = chain
+        .iter()
+        .rev()
+        .flat_map(|n| n.content.tools.iter().rev())
+        .find(|t| t.name == "TodoWrite")
+        .map(|t| t.id.clone());
+
+    // Take a slot (a mutex, not `busy`: a btw never waits for a turn).
+    let cancel = Arc::new(Notify::new());
+    let mut running = app.asides.lock().unwrap_or_else(|e| e.into_inner());
+    if running.len() >= MAX_RUNNING {
+        return Err(RpcError {
+            code: "busy".into(),
+            message: format!("{MAX_RUNNING} side questions are already running"),
+        });
+    }
+    let aside = app
+        .store
+        .insert_aside(
+            project.id,
+            Some(chain.last().expect("pushed").id),
+            &prompt,
+            plan_base,
+        )
+        .map_err(internal)?;
+    running.insert(aside.id, cancel.clone());
+    drop(running);
+    app.emit(
+        project.id,
+        Event::AsideUpdated {
+            aside: aside.clone(),
+        },
+    );
+
+    let bin = setting_str(app, "claude_bin")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| app.claude_bin.clone());
+    let cmd = aside_command(
+        &bin,
+        Path::new(&project.path),
+        model.as_deref(),
+        plan.resume.as_deref(),
+    );
+    let run = Run {
+        app: app.clone(),
+        aside: aside.clone(),
+        cost_base: plan.cost_base,
+        cancel,
+    };
+    app.spawn(run.run(cmd, bin, plan.text));
+    Ok(aside)
+}
+
+/// `aside.cancel`: wake the running aside's reader (no-op when it is not running).
+pub fn cancel(app: &App, id: AsideId) {
+    let n = app
+        .asides
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&id)
+        .cloned();
+    if let Some(n) = n {
+        n.notify_one(); // stores a permit, so it works even before the reader waits
+    }
+}
+
+/// `aside.delete`: a finished aside only.
+pub fn delete(app: &App, id: AsideId) -> Result<(), RpcError> {
+    let a = app
+        .store
+        .get_aside(id)
+        .map_err(internal)?
+        .ok_or_else(|| RpcError {
+            code: "not_found".into(),
+            message: format!("no aside {id}"),
+        })?;
+    if a.status == NodeStatus::Streaming {
+        return Err(bad_request("cancel the aside before deleting it"));
+    }
+    app.store.delete_aside(id).map_err(internal)?;
+    Ok(())
+}
+
+struct Plan {
+    /// Session to fork, when the chain has a finished assistant turn.
+    resume: Option<String>,
+    /// The one stdin line's text.
+    text: String,
+    /// The forked session's cumulative cost, to subtract (see `per_turn_cost`).
+    cost_base: f64,
+}
+
+/// What the btw process is told. Resume the last finished assistant turn and add what came after
+/// it (the running turn's prompt and its text so far) as text; with nothing to resume, replay the
+/// chain as text. Never changes what main turns send.
+fn plan_for(chain: &[Node], question: &str) -> Plan {
+    let last_done = chain.iter().rposition(|n| {
+        n.role == Role::Assistant && n.status == NodeStatus::Done && n.claude_session_id.is_some()
+    });
+    let ask = format!("{FRAMING}\n\n{question}");
+    match last_done {
+        Some(i) => {
+            let tail: String = chain[i + 1..]
+                .iter()
+                .filter(|n| !n.content.text.trim().is_empty())
+                .map(|n| {
+                    let who = if n.role == Role::User {
+                        "User"
+                    } else {
+                        "Assistant"
+                    };
+                    format!("{who}: {}\n\n", n.content.text)
+                })
+                .collect();
+            let text = if tail.is_empty() {
+                ask
+            } else {
+                format!("[The main chat has continued since your last reply]\n\n{tail}{ask}")
+            };
+            let base = &chain[i].content;
+            Plan {
+                resume: chain[i].claude_session_id.clone(),
+                text,
+                cost_base: base.session_cost_usd.or(base.cost_usd).unwrap_or(0.0),
+            }
+        }
+        None => Plan {
+            resume: None,
+            text: if chain.iter().any(|n| !n.content.text.trim().is_empty()) {
+                replay_text(chain, &ask)
+            } else {
+                ask
+            },
+            cost_base: 0.0,
+        },
+    }
+}
+
+/// Frees the running slot however the task ends.
+struct Slot(Arc<App>, AsideId);
+impl Drop for Slot {
+    fn drop(&mut self) {
+        self.0
+            .asides
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.1);
+    }
+}
+
+struct Run {
+    app: Arc<App>,
+    aside: Aside,
+    cost_base: f64,
+    cancel: Arc<Notify>,
+}
+
+impl Run {
+    async fn run(mut self, mut cmd: tokio::process::Command, bin: PathBuf, text: String) {
+        let _slot = Slot(self.app.clone(), self.aside.id);
+        let mut child = match cmd.spawn() {
+            Ok(c) => c,
+            Err(e) => {
+                return self.finish(
+                    EndReason::SpawnFailed,
+                    Some(format!("failed to start {}: {e}", bin.display())),
+                );
+            }
+        };
+        let group = KillGroup(child.id());
+        let mut stdin = child.stdin.take().expect("piped");
+        let stdout = child.stdout.take().expect("piped");
+        let mut stderr = child.stderr.take().expect("piped");
+        let tail = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let tail_w = tail.clone();
+        let mut stderr_task = AbortOnDrop(tokio::spawn(async move {
+            let mut buf = [0u8; 1024];
+            while let Ok(n) = stderr.read(&mut buf).await {
+                if n == 0 {
+                    break;
+                }
+                let mut t = tail_w.lock().unwrap_or_else(|e| e.into_inner());
+                t.extend_from_slice(&buf[..n]);
+                let excess = t.len().saturating_sub(STDERR_TAIL_BYTES);
+                t.drain(..excess);
+            }
+        }));
+        let first = json!({"type": "user", "message": {"role": "user", "content": text}});
+        if stdin
+            .write_all(format!("{first}\n").as_bytes())
+            .await
+            .is_err()
+        {
+            return self.finish(EndReason::Crashed, Some("claude closed its input".into()));
+        }
+
+        let deadline = tokio::time::Instant::now() + TIMEOUT;
+        let mut lines = BufReader::new(stdout).lines();
+        let mut streamed = String::new();
+        // Why the loop ended: None = the process ended without a `result`.
+        let mut outcome: Option<(EndReason, Option<String>)> = None;
+        loop {
+            tokio::select! {
+                biased;
+                _ = self.cancel.notified() => {
+                    outcome = Some((EndReason::Cancelled, Some("cancelled".into())));
+                    break;
+                }
+                _ = tokio::time::sleep_until(deadline) => {
+                    outcome = Some((EndReason::CliError, Some("timed out".into())));
+                    break;
+                }
+                line = lines.next_line() => {
+                    let Ok(Some(line)) = line else { break };
+                    for ev in parse_line(&line) {
+                        match ev {
+                            CliEvent::Init { model, .. } => self.aside.content.model = model,
+                            CliEvent::TextStart => {
+                                if !streamed.is_empty() {
+                                    self.delta("\n\n".into(), &mut streamed);
+                                }
+                            }
+                            CliEvent::TextDelta(t) => self.delta(t, &mut streamed),
+                            CliEvent::ToolUse { id, name, input } => {
+                                self.aside.content.tools.push(ToolCall {
+                                    id,
+                                    name,
+                                    input,
+                                    started_at: Some(now_ms()),
+                                    ..Default::default()
+                                });
+                            }
+                            CliEvent::ToolResult { tool_use_id, content, is_error } => {
+                                if let Some(t) = self.aside.content.tools.iter_mut().find(|t| t.id == tool_use_id) {
+                                    t.result = Some(content);
+                                    t.is_error = is_error;
+                                    t.finished_at = Some(now_ms());
+                                }
+                            }
+                            // A btw can never be granted a tool: nothing reaches the bridge.
+                            CliEvent::CanUseTool(a) => {
+                                let line = permissions::deny_line(
+                                    &a.request_id,
+                                    "side questions cannot use tools that need permission",
+                                );
+                                let _ = stdin.write_all(line.as_bytes()).await;
+                            }
+                            CliEvent::OtherControl { request_id } => {
+                                let _ = stdin
+                                    .write_all(permissions::unsupported_line(&request_id).as_bytes())
+                                    .await;
+                            }
+                            CliEvent::AssistantText(_) | CliEvent::ControlResponse { .. } => {}
+                            CliEvent::Result { text, is_error, cost_usd, api_status, .. } => {
+                                let c = &mut self.aside.content;
+                                // The result's text is authoritative; the deltas were only for display.
+                                c.text = if text.is_empty() { streamed.clone() } else { text.clone() };
+                                c.session_cost_usd = cost_usd;
+                                c.cost_usd = per_turn_cost(cost_usd, self.cost_base);
+                                c.api_status = api_status.filter(|_| is_error);
+                                outcome = Some((
+                                    classify(is_error, api_status),
+                                    is_error.then(|| if text.is_empty() { "claude reported an error".into() } else { text }),
+                                ));
+                            }
+                        }
+                    }
+                    if outcome.is_some() {
+                        break;
+                    }
+                }
+            }
+        }
+        drop(stdin);
+        group.kill(); // the answer is in (or we gave up): nothing more is needed from the process
+        let _ = tokio::time::timeout(Duration::from_secs(10), child.wait()).await;
+        let (end, error) = match outcome {
+            Some(o) => o,
+            None => {
+                let _ = tokio::time::timeout(Duration::from_secs(1), &mut stderr_task.0).await;
+                let t = tail.lock().unwrap_or_else(|e| e.into_inner());
+                (
+                    EndReason::Crashed,
+                    Some(format!(
+                        "claude exited without a result. stderr: {}",
+                        String::from_utf8_lossy(&t).trim()
+                    )),
+                )
+            }
+        };
+        if self.aside.content.text.is_empty() {
+            self.aside.content.text = streamed;
+        }
+        self.finish(end, error);
+    }
+
+    fn delta(&self, t: String, streamed: &mut String) {
+        streamed.push_str(&t);
+        self.app.emit(
+            self.aside.project_id,
+            Event::AsideDelta {
+                aside_id: self.aside.id,
+                text: t,
+            },
+        );
+    }
+
+    /// Save the final state and tell clients.
+    fn finish(&mut self, end: EndReason, error: Option<String>) {
+        let a = &mut self.aside;
+        a.content.end = Some(end);
+        a.content.finished_at = Some(now_ms().max(a.created_at));
+        a.status = if end == EndReason::Completed {
+            NodeStatus::Done
+        } else {
+            NodeStatus::Error
+        };
+        if a.status == NodeStatus::Error {
+            a.content.error = Some(error.unwrap_or_else(|| "side question failed".into()));
+        }
+        if let Err(e) = self.app.store.save_aside(a) {
+            eprintln!("clerse-daemon: could not save aside {}: {e}", a.id);
+        }
+        self.app
+            .emit(a.project_id, Event::AsideUpdated { aside: a.clone() });
+    }
+}

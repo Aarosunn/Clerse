@@ -6,6 +6,7 @@
 //! `FAKE_CLAUDE_CONTEXT` (answer to the daemon's `get_context_usage` request, which arrives after
 //! `result`): a path to a `control_response` JSON file (its `request_id` is replaced by the
 //! request's), `silent` (never answer), or unset (answer `subtype: "error"`).
+//! `FAKE_CLAUDE_ASIDE_FIXTURE` (ndjson used instead when argv has `--permission-prompts`: a btw).
 //! Protocol: read the prompt line, replay the fixture; after each `control_request` block until
 //! the matching `control_response` arrives; after `result` answer context requests until stdin
 //! EOF, then exit 0.
@@ -32,7 +33,11 @@ fn main() {
     log(&format!("argv {}", argv.join(" ")));
 
     let resumed = argv.iter().any(|a| a == "--resume");
-    let var = if resumed && std::env::var_os("FAKE_CLAUDE_RESUMED_FIXTURE").is_some() {
+    // A side question (btw) is the one spawn with `--permission-prompts`: its own fixture.
+    let aside = argv.iter().any(|a| a == "--permission-prompts");
+    let var = if aside && std::env::var_os("FAKE_CLAUDE_ASIDE_FIXTURE").is_some() {
+        "FAKE_CLAUDE_ASIDE_FIXTURE"
+    } else if resumed && std::env::var_os("FAKE_CLAUDE_RESUMED_FIXTURE").is_some() {
         "FAKE_CLAUDE_RESUMED_FIXTURE"
     } else {
         "FAKE_CLAUDE_FIXTURE"

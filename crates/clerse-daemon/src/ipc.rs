@@ -254,6 +254,19 @@ fn dispatch(
             options,
             attachments,
         )?),
+        Call::AsideAsk { node_id, prompt } => to_value(crate::aside::ask(app, node_id, prompt)?),
+        Call::AsideList { project_id } => {
+            project_exists(project_id)?;
+            to_value(store.list_asides(project_id).map_err(internal)?)
+        }
+        Call::AsideCancel { aside_id } => {
+            crate::aside::cancel(app, aside_id);
+            Ok(Value::Null)
+        }
+        Call::AsideDelete { aside_id } => {
+            crate::aside::delete(app, aside_id)?;
+            Ok(Value::Null)
+        }
         Call::AttachmentGet { id } => match store.get_attachment(id).map_err(internal)? {
             Some(a) => to_value(a),
             None => Err(err("not_found", format!("no attachment {id}"))),

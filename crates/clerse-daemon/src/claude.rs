@@ -30,7 +30,7 @@ const MAX_TEXT_BYTES: u64 = 256 * 1024;
 const MAX_ATTACHMENT_TOTAL: u64 = 20 * 1024 * 1024;
 const IMAGE_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 const MAX_TOOL_RESULT_BYTES: usize = 4096;
-const STDERR_TAIL_BYTES: usize = 2048;
+pub(crate) const STDERR_TAIL_BYTES: usize = 2048;
 
 /// Credentials `claude` must find on its own (keychain / its config), never inherited from us.
 const SCRUBBED_ENV: &[&str] = &[
@@ -78,6 +78,50 @@ pub fn command(
         // Always fork: two branches resuming one session would share a transcript (ADR 0001 #2).
         cmd.args(["--resume", sid, "--fork-session"]);
     }
+    finish_command(cmd, cwd)
+}
+
+/// A side question's process (ADR 0007). No permission bridge by design: the CLI denies anything
+/// that would prompt (`--permission-prompts none`) and the daemon denies any control request it
+/// still gets, so a btw can never be granted a tool. Writing tools are also removed, and nothing is
+/// saved to disk. UNVERIFIED against the real CLI (plan U3-U5): that these flags combine with
+/// `--resume --fork-session`, and whether `--disallowedTools` keeps the prompt cache.
+pub(crate) fn aside_command(
+    bin: &Path,
+    cwd: &Path,
+    model: Option<&str>,
+    resume: Option<&str>,
+) -> Command {
+    let mut cmd = Command::new(bin);
+    cmd.args([
+        "-p",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--include-partial-messages",
+        "--permission-mode",
+        "manual",
+        "--permission-prompts",
+        "none",
+        "--no-session-persistence",
+        "--disallowedTools",
+        ASIDE_DENIED_TOOLS,
+    ]);
+    if let Some(m) = model {
+        cmd.args(["--model", m]);
+    }
+    if let Some(sid) = resume {
+        cmd.args(["--resume", sid, "--fork-session"]);
+    }
+    finish_command(cmd, cwd)
+}
+
+/// Tools a btw may not have. `TodoWrite` stays available (btw ticking the plan, plan section 4).
+const ASIDE_DENIED_TOOLS: &str = "Bash,Edit,Write,NotebookEdit,Agent";
+
+fn finish_command(mut cmd: Command, cwd: &Path) -> Command {
     scrub_env(&mut cmd, std::env::vars_os().map(|(k, _)| k));
     // Own process group, so a turn's whole process tree can be killed at once (`KillGroup`).
     #[cfg(unix)]
@@ -108,9 +152,9 @@ fn scrub_env(cmd: &mut Command, inherited: impl Iterator<Item = std::ffi::OsStri
 /// (`process_group(0)`), so pgid == pid.
 // ponytail: after the child is reaped its pid could in theory be reused by an unrelated group
 // before this drop; the window is microseconds. Upgrade path: pidfd, or kill before reaping.
-struct KillGroup(Option<u32>);
+pub(crate) struct KillGroup(pub(crate) Option<u32>);
 impl KillGroup {
-    fn kill(&self) {
+    pub(crate) fn kill(&self) {
         #[cfg(unix)]
         if let Some(pid) = self.0 {
             // SAFETY: plain syscall; a stale/missing group just returns ESRCH.
@@ -125,7 +169,7 @@ impl Drop for KillGroup {
 }
 
 /// Aborts the task when dropped, so nothing we spawn outlives the turn that owns it.
-struct AbortOnDrop(JoinHandle<()>);
+pub(crate) struct AbortOnDrop(pub(crate) JoinHandle<()>);
 impl Drop for AbortOnDrop {
     fn drop(&mut self) {
         self.0.abort();
@@ -339,13 +383,13 @@ fn truncate(mut s: String, max: usize) -> String {
 /// The CLI's `total_cost_usd` is cumulative per session, and a resumed session inherits the whole
 /// source session's total (even past the fork point). This turn cost `total - base`, where `base`
 /// is the total last seen for the session we resumed (0 for a fresh one). Never negative.
-fn per_turn_cost(total: Option<f64>, base: f64) -> Option<f64> {
+pub(crate) fn per_turn_cost(total: Option<f64>, base: f64) -> Option<f64> {
     total.map(|t| (t - base).max(0.0))
 }
 
 /// Why a `result` line ended the turn. Shape verified for a 404 (`api_error.ndjson`); an overload
 /// that arrives some other way is `CliError` and its text is still shown.
-fn classify(is_error: bool, api_status: Option<u16>) -> EndReason {
+pub(crate) fn classify(is_error: bool, api_status: Option<u16>) -> EndReason {
     match (is_error, api_status) {
         (false, _) => EndReason::Completed,
         (true, Some(529)) => EndReason::Overloaded,
@@ -358,7 +402,7 @@ fn classify(is_error: bool, api_status: Option<u16>) -> EndReason {
 
 // ---------- turn.send ----------
 
-fn bad_request(msg: impl Into<String>) -> RpcError {
+pub(crate) fn bad_request(msg: impl Into<String>) -> RpcError {
     RpcError {
         code: "bad_request".into(),
         message: msg.into(),
@@ -382,7 +426,7 @@ impl Drop for Busy {
     }
 }
 
-fn check_prompt(prompt: &str) -> Result<(), RpcError> {
+pub(crate) fn check_prompt(prompt: &str) -> Result<(), RpcError> {
     if prompt.trim().is_empty() {
         return Err(bad_request("prompt is empty or whitespace-only"));
     }
@@ -776,7 +820,7 @@ async fn supervise(app: Arc<App>, project_id: ProjectId, node_id: NodeId, mut ru
     app.emit(project_id, Event::NodeUpdated { node: n });
 }
 
-fn setting_str(app: &App, key: &str) -> Option<String> {
+pub(crate) fn setting_str(app: &App, key: &str) -> Option<String> {
     let v = app.store.get_setting("global", key).ok().flatten()?;
     v.as_str().filter(|s| !s.is_empty()).map(str::to_owned)
 }
@@ -809,7 +853,7 @@ fn kind_word(a: &AttachmentRef) -> &'static str {
 }
 
 /// The chain as plain text before `prompt`, for a process that cannot resume the session.
-fn replay_text(chain: &[Node], prompt: &str) -> String {
+pub(crate) fn replay_text(chain: &[Node], prompt: &str) -> String {
     // ponytail: replays the whole chain uncompressed; a long history can blow the context
     // window. Upgrade path: summarise or trim old turns (SPEC §4.2 "prompt assembly").
     let mut text = String::from(

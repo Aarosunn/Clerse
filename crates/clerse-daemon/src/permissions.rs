@@ -306,7 +306,7 @@ pub fn allow_line(request_id: &str, updated_input: Value) -> String {
     }))
 }
 
-fn deny_line(request_id: &str, message: &str) -> String {
+pub(crate) fn deny_line(request_id: &str, message: &str) -> String {
     control_response(json!({
         "subtype": "success",
         "request_id": request_id,

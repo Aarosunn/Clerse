@@ -58,6 +58,20 @@ impl Env {
         Env::build(dir, &path(fixture), &extra).await
     }
 
+    /// `fixture` for turns, `aside` for side questions (spawns with `--permission-prompts`);
+    /// `extra` is more env for the fake (for example `FAKE_CLAUDE_DELAY_MS='400'`).
+    async fn with_aside(fixture: &str, aside: &str, extra: &str) -> Env {
+        let dir = tempfile::tempdir().unwrap();
+        let path = |f: &str| {
+            format!(
+                "{}/../../fixtures/claude/{f}.ndjson",
+                env!("CARGO_MANIFEST_DIR")
+            )
+        };
+        let extra = format!("FAKE_CLAUDE_ASIDE_FIXTURE='{}' {extra}", path(aside));
+        Env::build(dir, &path(fixture), &extra).await
+    }
+
     /// Same, replaying NDJSON lines written for this test (see `text_line` & co).
     async fn synthetic(lines: &[String]) -> Env {
         let dir = tempfile::tempdir().unwrap();
@@ -2102,4 +2116,186 @@ async fn a_replayed_history_names_earlier_attachments_and_a_resend_reuses_them()
     c.wait_event(|e| matches!(e, Event::Result { node_id, .. } if *node_id == aid))
         .await;
     assert!(last_stdin(&env).contains(PNG_B64), "{}", last_stdin(&env));
+}
+
+// ---------- side questions (btw) ----------
+
+impl Client {
+    async fn aside_done(&mut self, id: i64) -> Value {
+        match self
+            .wait_event(|e| {
+                matches!(e, Event::AsideUpdated { aside }
+                    if aside.id == id && aside.status != NodeStatus::Streaming)
+            })
+            .await
+        {
+            Event::AsideUpdated { aside } => serde_json::to_value(aside).unwrap(),
+            _ => unreachable!(),
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_aside_answers_while_a_turn_waits_on_a_permission() {
+    // The main turn parks on a permission (recorded `deny`); the btw replays the text-only `resume`.
+    let env = Env::with_aside("deny", "resume", "").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let started = c
+        .call("turn.send", json!({"node_id": root, "prompt": "write it"}))
+        .await;
+    let aid = started["assistant_node"]["id"].as_i64().unwrap();
+    let req = c.control_request().await;
+    let before = c.nodes(pid).await;
+
+    let a = c
+        .call(
+            "aside.ask",
+            json!({"node_id": aid, "prompt": "what is 2+2?"}),
+        )
+        .await;
+    assert_eq!(a["status"], "streaming");
+    assert_eq!(a["question"], "what is 2+2?");
+    let done = c.aside_done(a["id"].as_i64().unwrap()).await;
+    assert_eq!(done["status"], "done");
+    assert!(!done["content"]["text"].as_str().unwrap().is_empty());
+    // The turn slot is still taken, the DAG did not change, and no permission card came from the btw.
+    let busy = c
+        .try_call("turn.send", json!({"node_id": aid, "prompt": "x"}))
+        .await;
+    assert_eq!(busy.unwrap_err().0, "busy");
+    assert_eq!(c.nodes(pid).await, before);
+    assert!(
+        !c.events
+            .iter()
+            .any(|e| matches!(e, Event::ControlRequest(r) if r.request_id != req.request_id))
+    );
+    // The argv: no bridge, no disk, no writing tools, a fresh session (the turn has none yet).
+    let argv = env.argv(1);
+    for want in [
+        "--permission-prompts none",
+        "--no-session-persistence",
+        "--disallowedTools",
+    ] {
+        assert!(argv.contains(want), "{argv}");
+    }
+    assert!(
+        !argv.contains("--permission-prompt-tool") && !argv.contains("--resume"),
+        "{argv}"
+    );
+    // The main turn finishes as usual.
+    c.call(
+        "permission.respond",
+        json!({"request_id": req.request_id, "decision": "deny"}),
+    )
+    .await;
+    c.wait_event(|e| matches!(e, Event::Result { node_id, .. } if *node_id == aid))
+        .await;
+}
+
+#[tokio::test]
+async fn an_aside_forks_the_last_finished_session_and_is_saved() {
+    let mut env = Env::with_aside("allow", "resume", "").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "hi").await;
+    let sid = sid_of(&c.nodes(pid).await, a1);
+    let a = c
+        .call("aside.ask", json!({"node_id": a1, "prompt": "quick one"}))
+        .await;
+    let id = a["id"].as_i64().unwrap();
+    assert_eq!(a["node_id"], a1);
+    c.aside_done(id).await;
+    let argv = env.argv(1);
+    assert!(
+        argv.contains(&format!("--resume {sid} --fork-session")),
+        "{argv}"
+    );
+    assert!(!argv.contains("--permission-prompt-tool"), "{argv}");
+    // The question is the last thing on stdin, behind the framing.
+    let line = last_stdin(&env);
+    assert!(
+        line.contains("quick one") && line.contains("Side question"),
+        "{line}"
+    );
+    // Newest first; survives a restart; deletable once finished.
+    let second = c
+        .call("aside.ask", json!({"node_id": a1, "prompt": "again"}))
+        .await;
+    c.aside_done(second["id"].as_i64().unwrap()).await;
+    drop(c);
+    env.restart().await;
+    let mut c = env.client().await;
+    let list = c.call("aside.list", json!({"project_id": pid})).await;
+    let qs: Vec<_> = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["question"].as_str().unwrap())
+        .collect();
+    assert_eq!(qs, ["again", "quick one"]);
+    assert_eq!(list[0]["status"], "done");
+    c.call("aside.delete", json!({"aside_id": id})).await;
+    let list = c.call("aside.list", json!({"project_id": pid})).await;
+    assert_eq!(list.as_array().unwrap().len(), 1);
+    let gone = c.try_call("aside.delete", json!({"aside_id": id})).await;
+    assert_eq!(gone.unwrap_err().0, "not_found");
+    // Nodes: only the turn's.
+    assert_eq!(c.nodes(pid).await.len(), 2);
+}
+
+#[tokio::test]
+async fn an_aside_denies_any_control_request_itself() {
+    // The btw's recording asks to write (`deny`): the daemon answers deny, no card reaches clients.
+    let env = Env::with_aside("allow", "deny", "").await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    let a = c
+        .call(
+            "aside.ask",
+            json!({"node_id": root, "prompt": "write a file"}),
+        )
+        .await;
+    c.aside_done(a["id"].as_i64().unwrap()).await;
+    assert!(env.log().contains(r#""behavior":"deny""#), "{}", env.log());
+    assert!(
+        !c.events
+            .iter()
+            .any(|e| matches!(e, Event::ControlRequest(_)))
+    );
+}
+
+#[tokio::test]
+async fn aside_cancel_restart_and_the_running_limit() {
+    let mut env = Env::with_aside("allow", "resume", "FAKE_CLAUDE_DELAY_MS='2000'").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let ask = |q: &'static str| json!({"node_id": root, "prompt": q});
+    let a = c.call("aside.ask", ask("one")).await;
+    let b = c.call("aside.ask", ask("two")).await;
+    let third = c.try_call("aside.ask", ask("three")).await;
+    assert_eq!(third.unwrap_err().0, "busy");
+    // Cancel kills only that aside.
+    c.call("aside.cancel", json!({"aside_id": a["id"]})).await;
+    let done = c.aside_done(a["id"].as_i64().unwrap()).await;
+    assert_eq!(
+        (done["status"].as_str(), done["content"]["end"].as_str()),
+        (Some("error"), Some("cancelled"))
+    );
+    // Deleting a running one is refused.
+    let running = c
+        .try_call("aside.delete", json!({"aside_id": b["id"]}))
+        .await;
+    assert_eq!(running.unwrap_err().0, "bad_request");
+    // A slot is free again.
+    c.call("aside.ask", ask("four")).await;
+    // Restart mid-answer: what was streaming becomes an error.
+    drop(c);
+    env.restart().await;
+    let mut c = env.client().await;
+    let list = c.call("aside.list", json!({"project_id": pid})).await;
+    for a in list.as_array().unwrap() {
+        assert_eq!(a["status"], "error", "{a}");
+    }
+    assert_eq!(list.as_array().unwrap().len(), 3);
 }
