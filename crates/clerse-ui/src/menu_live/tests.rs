@@ -61,6 +61,7 @@ fn req(id: &str, project: ProjectId, node: NodeId, tool: &str, input: Value) -> 
         description: None,
         decision_reason: None,
         deadline_ms: NOW + 41_000,
+        tool_use_id: None,
     }
 }
 

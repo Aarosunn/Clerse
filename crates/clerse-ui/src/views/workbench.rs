@@ -3359,6 +3359,7 @@ mod tests {
             description: None,
             decision_reason: None,
             deadline_ms: 0,
+            tool_use_id: None,
         })))
     }
 
@@ -4038,6 +4039,9 @@ mod tests {
                 request_id: "r1".into(),
                 allowed: true,
                 reason: String::new(),
+                outcome: None,
+                resolved_at: None,
+                tool_use_id: None,
             })),
         );
         wb.read_with(cx, |t, _| {

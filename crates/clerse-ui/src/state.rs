@@ -811,6 +811,7 @@ impl Model {
                 request_id,
                 allowed,
                 reason,
+                ..
             } => {
                 let Some(req) = self.drop_permission(&request_id) else {
                     return;
@@ -1589,6 +1590,7 @@ mod tests {
             description: None,
             decision_reason: None,
             deadline_ms: 0,
+            tool_use_id: None,
         }
     }
 
@@ -1798,6 +1800,9 @@ mod tests {
                 request_id: "r1".into(),
                 allowed: decision == Decision::Allow,
                 reason: String::new(),
+                outcome: None,
+                resolved_at: None,
+                tool_use_id: None,
             });
             assert_eq!(m.mode, Mode::Normal);
             assert!(m.permissions.is_empty());
@@ -1818,6 +1823,9 @@ mod tests {
             request_id: "r1".into(),
             allowed: false,
             reason: "timed out".into(),
+            outcome: None,
+            resolved_at: None,
+            tool_use_id: None,
         });
         assert_eq!(m.mode, Mode::Insert);
         assert_eq!(
@@ -2164,6 +2172,9 @@ mod tests {
             request_id: "r1".into(),
             allowed: true,
             reason: String::new(),
+            outcome: None,
+            resolved_at: None,
+            tool_use_id: None,
         });
         assert_eq!(m.mode, Mode::Insert);
     }
@@ -2203,6 +2214,9 @@ mod tests {
             request_id: "r1".into(),
             allowed: true,
             reason: String::new(),
+            outcome: None,
+            resolved_at: None,
+            tool_use_id: None,
         });
         assert_eq!(m.mode, Mode::Normal);
     }

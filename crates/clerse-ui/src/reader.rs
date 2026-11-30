@@ -976,6 +976,7 @@ mod tests {
             description: None,
             decision_reason: None,
             deadline_ms: 0,
+            tool_use_id: None,
         }));
         m
     }

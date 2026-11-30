@@ -59,8 +59,8 @@ Delivered only to connections subscribed to the node's project, except `control_
 | `assistant_delta` | `node_id, text` | a chunk of assistant text streams in (append to `content.text`) |
 | `tool_use` | `node_id, id, name, input, started_at?` | the assistant calls a tool |
 | `tool_result` | `node_id, tool_use_id, content, is_error, finished_at?` | a tool call finishes (content truncated) |
-| `control_request` | the `PermissionRequest` fields, flat | a tool needs approval (includes `AskUserQuestion`) |
-| `permission_resolved` | `request_id, allowed, reason` | a request was answered by any client, or timed out; also with reason "turn ended" / "turn cancelled" when its turn ends first; also for requests auto-allowed by `allow_always` (reason "... is always allowed for this project"), which were never announced by a `control_request`. Clients must ignore unknown `request_id`s |
+| `control_request` | the `PermissionRequest` fields, flat (incl. `tool_use_id?`) | a tool needs approval (includes `AskUserQuestion`) |
+| `permission_resolved` | `request_id, allowed, reason, tool_use_id?, outcome?, resolved_at?` | (`reason` is display text; branch on `outcome`) a request was answered by any client, or timed out; also with reason "turn ended" / "turn cancelled" when its turn ends first; also for requests auto-allowed by `allow_always` (reason "... is always allowed for this project"), which were never announced by a `control_request`. Clients must ignore unknown `request_id`s |
 | `result` | `node_id, text, cost_usd?, session_id?, usage, is_error, reason?` | the turn's final result |
 | `error` | `node_id?, message, reason?` | a turn-level failure |
 
@@ -74,7 +74,8 @@ Delivered only to connections subscribed to the node's project, except `control_
 - **EndReason** (`content.end`, and `reason` on the `result` / `error` events): why a turn ended. Status stays `done` / `error`; clients branch on `end`, never on `content.error` text, which is for display. Values: `completed` (the only one with status `done`), `cancelled` (`turn.cancel`), `overloaded` (API status 529), `rate_limited` (429), `auth` (401/403), `api_error` (any other API status), `cli_error` (error result with no API status, e.g. max turns), `spawn_failed`, `crashed` (process exited without a result), `daemon_restarted`, `internal` (turn task panicked). Clients must treat an unknown value as `unknown` (serde `other`) and show the `error` text. `api_status` is the HTTP status the CLI reported, when it was a number. The shape of the CLI's error `result` line is UNVERIFIED (no recorded fixture has one); an unrecognised error is `cli_error`. Migration 0003 backfills `end` for old finished turns from the old error text, once.
 
 All times come from the daemon's clock, the same as `created_at` (`finished_at` is clamped to never precede its start). A client on another machine must not compare them with its own clock. Old rows get `finished_at` backfilled by migration 0002; tool times are not backfilled.
-- **PermissionRequest**: `request_id, project_id, node_id, tool_name, input, description?, decision_reason?, deadline_ms`.
+- **PermissionRequest**: `request_id, project_id, node_id, tool_name, input, tool_use_id?` (the `ToolCall.id` it is for, when the CLI said), `description?, decision_reason?, deadline_ms`.
+- **ToolPermission** (`ToolCall.permission`): what the permission bridge did for that call: `outcome` (`pending` | `allowed` (allow, allow_always, or auto-allowed) | `denied` (deny or defer) | `timed_out` | `cancelled` (the turn ended or was stopped first, or the daemon restarted) | `unknown` for values a client does not know), `requested_at`, `resolved_at?` (absent while pending). Absent on a tool that never asked (the user's own Claude allow rules covered it) and on old rows; a deny from the user's own Claude deny rules never reaches the bridge, so it is absent too. The turn writes it, the bridge only reports: it is on the node by the time the `tool_result` is. Run time of a tool that waited = `finished_at - permission.resolved_at`.
 - **Decision**: see above.
 
 After a daemon crash mid-turn, `streaming` nodes become `error` on restart.

@@ -5,12 +5,23 @@
 
 use crate::App;
 use crate::store::now_ms;
-use clerse_protocol::{Decision, Event, NodeId, PermissionRequest, ProjectId, RpcError};
+use clerse_protocol::{
+    Decision, Event, NodeId, PermissionOutcome, PermissionRequest, ProjectId, RpcError,
+};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::mpsc::UnboundedSender;
+
+/// What the bridge tells the turn that owns the node, so the turn writes it onto the `ToolCall`
+/// itself (the turn rewrites all of `content_json` on every save; the bridge must not write it).
+#[derive(Debug, PartialEq)]
+pub struct PermUpdate {
+    pub tool_use_id: String,
+    pub outcome: PermissionOutcome,
+    pub resolved_at: i64,
+}
 
 const DEFAULT_TIMEOUT_SECS: f64 = 60.0;
 
@@ -29,6 +40,8 @@ struct Inner {
 struct Pending {
     req: PermissionRequest,
     stdin: UnboundedSender<String>,
+    /// The owning turn's channel for `PermUpdate`s.
+    turn: UnboundedSender<PermUpdate>,
     /// Questions and other must-ask requests: "allow always" is never remembered for them.
     interactive: bool,
 }
@@ -54,6 +67,7 @@ impl Permissions {
 /// What the turn runner got from a `can_use_tool` control request.
 pub struct Ask {
     pub request_id: String,
+    pub tool_use_id: Option<String>,
     pub tool_name: String,
     pub input: Value,
     pub description: Option<String>,
@@ -82,6 +96,7 @@ pub fn on_request(
     project_id: ProjectId,
     node_id: NodeId,
     stdin: UnboundedSender<String>,
+    turn: UnboundedSender<PermUpdate>,
     ask: Ask,
 ) {
     let interactive = is_interactive(&ask);
@@ -92,13 +107,23 @@ pub fn on_request(
             .always
             .contains(&(project_id, ask.tool_name.clone()));
     if remembered {
+        let now = now_ms();
         let _ = stdin.send(allow_line(&ask.request_id, ask.input));
+        notify_turn(
+            &turn,
+            ask.tool_use_id.clone(),
+            PermissionOutcome::Allowed,
+            now,
+        );
         app.emit(
             project_id,
             Event::PermissionResolved {
                 request_id: ask.request_id,
                 allowed: true,
                 reason: format!("{} is always allowed for this project", ask.tool_name),
+                tool_use_id: ask.tool_use_id,
+                outcome: Some(PermissionOutcome::Allowed),
+                resolved_at: Some(now),
             },
         );
         return;
@@ -116,6 +141,7 @@ pub fn on_request(
         node_id,
         tool_name: ask.tool_name,
         input: ask.input,
+        tool_use_id: ask.tool_use_id,
         description: ask.description,
         decision_reason: ask.decision_reason,
         deadline_ms: now_ms() + (secs * 1000.0) as i64,
@@ -125,6 +151,7 @@ pub fn on_request(
         Pending {
             req: req.clone(),
             stdin,
+            turn,
             interactive,
         },
     );
@@ -141,7 +168,7 @@ pub fn on_request(
             Decision::Deny,
             None,
             Some(msg.into()),
-            "timed out",
+            PermissionOutcome::TimedOut,
         );
     });
 }
@@ -154,13 +181,11 @@ pub fn respond(
     updated_input: Option<Value>,
     message: Option<String>,
 ) -> Result<(), RpcError> {
-    let reason = match decision {
-        Decision::Allow => "allowed",
-        Decision::AllowAlways => "allowed always",
-        Decision::Deny => "denied",
-        Decision::Defer => "deferred",
+    let outcome = match decision {
+        Decision::Allow | Decision::AllowAlways => PermissionOutcome::Allowed,
+        Decision::Deny | Decision::Defer => PermissionOutcome::Denied,
     };
-    if resolve(app, request_id, decision, updated_input, message, reason) {
+    if resolve(app, request_id, decision, updated_input, message, outcome) {
         Ok(())
     } else {
         Err(RpcError {
@@ -177,7 +202,7 @@ fn resolve(
     decision: Decision,
     updated_input: Option<Value>,
     message: Option<String>,
-    reason: &str,
+    outcome: PermissionOutcome,
 ) -> bool {
     let Some(p) = app.perms.lock().pending.remove(request_id) else {
         return false;
@@ -199,6 +224,16 @@ fn resolve(
         ),
         Decision::Defer => deny_line(request_id, "Deferred (not supported in v0)"),
     };
+    let reason = match (outcome, decision) {
+        (PermissionOutcome::TimedOut, _) => "timed out",
+        (_, Decision::Allow) => "allowed",
+        (_, Decision::AllowAlways) => "allowed always",
+        (_, Decision::Deny) => "denied",
+        (_, Decision::Defer) => "deferred",
+    };
+    let now = now_ms();
+    // The turn hears first, so its node shows the outcome before the CLI's tool_result lands.
+    notify_turn(&p.turn, p.req.tool_use_id.clone(), outcome, now);
     // Err means the process already exited; nothing left to tell it.
     let _ = p.stdin.send(line);
     app.emit(
@@ -207,9 +242,28 @@ fn resolve(
             request_id: request_id.into(),
             allowed,
             reason: reason.into(),
+            tool_use_id: p.req.tool_use_id,
+            outcome: Some(outcome),
+            resolved_at: Some(now),
         },
     );
     true
+}
+
+fn notify_turn(
+    turn: &UnboundedSender<PermUpdate>,
+    tool_use_id: Option<String>,
+    outcome: PermissionOutcome,
+    resolved_at: i64,
+) {
+    if let Some(tool_use_id) = tool_use_id {
+        // Err: the turn is over; its end-of-turn sweep already marked the tool cancelled.
+        let _ = turn.send(PermUpdate {
+            tool_use_id,
+            outcome,
+            resolved_at,
+        });
+    }
 }
 
 /// Turn over or cancelled: drop its pending requests (their stdin is closing) and tell clients.
@@ -233,6 +287,9 @@ pub fn cancel_node(app: &Arc<App>, node_id: NodeId, reason: &str) {
                 request_id: p.req.request_id,
                 allowed: false,
                 reason: reason.into(),
+                tool_use_id: p.req.tool_use_id,
+                outcome: Some(PermissionOutcome::Cancelled),
+                resolved_at: Some(now_ms()),
             },
         );
     }

@@ -422,6 +422,7 @@ fn request(id: &str, project: i64, node: NodeId, tool: &str, input: Value) -> Pe
         description: None,
         decision_reason: None,
         deadline_ms: NOW + 41_000,
+        tool_use_id: None,
     }
 }
 
@@ -639,6 +640,9 @@ fn a_pending_request_outranks_a_live_turn_and_only_chats_have_a_status() {
         request_id: "r1".into(),
         allowed: true,
         reason: String::new(),
+        outcome: None,
+        resolved_at: None,
+        tool_use_id: None,
     });
     assert_eq!(win(&run(&m, &ui), 1).status, TabStatus::Running);
 }

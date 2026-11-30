@@ -2,7 +2,8 @@
 
 use clerse_daemon::{Config, Handle, start};
 use clerse_protocol::{
-    EndReason, Event, Node, NodeStatus, Outcome, Request, Response, Role, ServerMsg, encode,
+    EndReason, Event, Node, NodeStatus, Outcome, PermissionOutcome, Request, Response, Role,
+    ServerMsg, ToolPermission, encode,
 };
 use serde_json::{Value, json};
 use std::collections::VecDeque;
@@ -263,6 +264,16 @@ fn result_line(t: &str) -> String {
     json!({"type":"result","is_error":false,"result":t,"session_id":"s"}).to_string()
 }
 
+/// The permission of the (single) tool of the last node that has one.
+fn perm_of(nodes: &[Node]) -> ToolPermission {
+    nodes
+        .iter()
+        .rev()
+        .flat_map(|n| n.content.tools.iter())
+        .find_map(|t| t.permission.clone())
+        .expect("a tool with a permission")
+}
+
 fn sid_of(nodes: &[Node], id: i64) -> String {
     nodes
         .iter()
@@ -457,6 +468,7 @@ async fn restart_mid_turn_marks_node_error() {
         "end time of a lost turn is unknown"
     );
     assert_eq!(a.content.end, Some(EndReason::DaemonRestarted));
+    assert_eq!(perm_of(&[a]).outcome, PermissionOutcome::Cancelled);
 }
 
 #[tokio::test]
@@ -478,13 +490,35 @@ async fn deny_ends_turn_gracefully() {
         .call("events.subscribe", json!({"project_id": pid}))
         .await;
     assert_eq!(pending[0]["request_id"], json!(req.request_id));
+    // Mid-wait, node.list shows the tool as pending, linked to the request by tool_use_id.
+    let mid = c.nodes(pid).await;
+    assert_eq!(perm_of(&mid).outcome, PermissionOutcome::Pending);
+    let tid = req.tool_use_id.clone().expect("request names its tool");
+    assert!(mid[1].content.tools.iter().any(|t| t.id == tid));
 
     c.call(
         "permission.respond",
         json!({"request_id": req.request_id, "decision": "deny"}),
     )
     .await;
-    assert!(!c.resolved().await.0);
+    let resolved = c
+        .wait_event(|e| matches!(e, Event::PermissionResolved { .. }))
+        .await;
+    let Event::PermissionResolved {
+        allowed,
+        tool_use_id,
+        outcome,
+        resolved_at,
+        ..
+    } = resolved
+    else {
+        unreachable!()
+    };
+    assert!(!allowed);
+    assert_eq!(
+        (tool_use_id.as_deref(), outcome),
+        (Some(tid.as_str()), Some(PermissionOutcome::Denied))
+    );
     c.wait_event(|e| {
         matches!(
             e,
@@ -500,7 +534,12 @@ async fn deny_ends_turn_gracefully() {
         "log:\n{}",
         env.log()
     );
-    assert_eq!(c.nodes(pid).await[1].status, NodeStatus::Done);
+    let nodes = c.nodes(pid).await;
+    assert_eq!(nodes[1].status, NodeStatus::Done);
+    let p = perm_of(&nodes);
+    assert_eq!(p.outcome, PermissionOutcome::Denied);
+    assert_eq!(p.resolved_at, resolved_at);
+    assert!(p.resolved_at.unwrap() >= p.requested_at);
     let again = c
         .try_call(
             "permission.respond",
@@ -514,7 +553,7 @@ async fn deny_ends_turn_gracefully() {
 async fn ask_user_question_answers_pass_through() {
     let env = Env::new("ask").await;
     let mut c = env.client().await;
-    let (_, root) = c.setup(&env.proj()).await;
+    let (pid, root) = c.setup(&env.proj()).await;
     c.call("turn.send", json!({"node_id": root, "prompt": "ask me"}))
         .await;
     let req = c.control_request().await;
@@ -528,6 +567,10 @@ async fn ask_user_question_answers_pass_through() {
     .await;
     assert!(c.resolved().await.0);
     c.wait_event(|e| matches!(e, Event::Result { .. })).await;
+    assert_eq!(
+        perm_of(&c.nodes(pid).await).outcome,
+        PermissionOutcome::Allowed
+    );
     let log = env.log();
     let resp = log
         .lines()
@@ -544,7 +587,7 @@ async fn ask_user_question_answers_pass_through() {
 async fn unanswered_request_is_denied_after_timeout() {
     let env = Env::new("deny").await;
     let mut c = env.client().await;
-    let (_, root) = c.setup(&env.proj()).await;
+    let (pid, root) = c.setup(&env.proj()).await;
     c.call(
         "settings.set",
         json!({"scope": "global", "key": "permission_timeout_secs", "value": 1}),
@@ -565,6 +608,10 @@ async fn unanswered_request_is_denied_after_timeout() {
     let (allowed, reason) = c.resolved().await;
     assert!(!allowed && reason.contains("timed out"), "{reason}");
     c.wait_event(|e| matches!(e, Event::Result { .. })).await;
+    assert_eq!(
+        perm_of(&c.nodes(pid).await).outcome,
+        PermissionOutcome::TimedOut
+    );
     assert!(
         env.log().contains("Timed out waiting for approval"),
         "log:\n{}",
@@ -576,7 +623,7 @@ async fn unanswered_request_is_denied_after_timeout() {
 async fn allow_always_auto_allows_next_request() {
     let env = Env::new("deny").await;
     let mut c = env.client().await;
-    let (_, root) = c.setup(&env.proj()).await;
+    let (pid, root) = c.setup(&env.proj()).await;
     c.call("turn.send", json!({"node_id": root, "prompt": "write"}))
         .await;
     let req = c.control_request().await;
@@ -601,10 +648,21 @@ async fn allow_always_auto_allows_next_request() {
         })
         .await;
     assert!(
-        matches!(ev, Event::PermissionResolved { .. }),
+        matches!(
+            ev,
+            Event::PermissionResolved {
+                outcome: Some(PermissionOutcome::Allowed),
+                ..
+            }
+        ),
         "should not ask again: {ev:?}"
     );
     c.wait_event(|e| matches!(e, Event::Result { .. })).await;
+    // The auto-allowed call (second turn) is `allowed` on its own node.
+    let nodes = c.nodes(pid).await;
+    let second = nodes.last().unwrap();
+    let p = second.content.tools[0].permission.as_ref().unwrap();
+    assert_eq!(p.outcome, PermissionOutcome::Allowed);
     assert_eq!(
         env.log().matches(r#""behavior":"allow""#).count(),
         2,
@@ -986,6 +1044,13 @@ async fn cancel_during_pending_permission_then_new_turn_works() {
     assert_eq!(a.content.error.as_deref(), Some("cancelled"));
     assert!(a.content.finished_at.unwrap() >= a.created_at);
     assert_eq!(a.content.end, Some(EndReason::Cancelled));
+    let p = a.content.tools[0].permission.as_ref().unwrap();
+    assert_eq!(
+        p.outcome,
+        PermissionOutcome::Cancelled,
+        "asked, never answered"
+    );
+    assert!(p.resolved_at.unwrap() >= p.requested_at);
     assert!(matches!(
         ev,
         Event::Error {
@@ -1103,4 +1168,29 @@ async fn error_result_with_api_status_is_typed() {
     assert_eq!(a.content.end, Some(EndReason::Overloaded));
     assert_eq!(a.content.api_status, Some(529));
     assert_eq!(a.content.error.as_deref(), Some("Overloaded"));
+}
+
+#[tokio::test]
+async fn a_request_without_tool_use_id_still_works() {
+    // Synthetic: a can_use_tool line the CLI sent without `tool_use_id` (or for an unknown tool,
+    // as a subagent's would be). Nothing is annotated; the turn still completes.
+    let ask = json!({"type":"control_request","request_id":"r1","request":{
+        "subtype":"can_use_tool","tool_name":"Bash","input":{"command":"x"}}})
+    .to_string();
+    let env = Env::synthetic(&[init_line(), tool_use_line("t1"), ask, result_line("done")]).await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    c.call("turn.send", json!({"node_id": root, "prompt": "go"}))
+        .await;
+    let req = c.control_request().await;
+    assert_eq!(req.tool_use_id, None);
+    c.call(
+        "permission.respond",
+        json!({"request_id": req.request_id, "decision": "allow"}),
+    )
+    .await;
+    c.wait_event(|e| matches!(e, Event::Result { .. })).await;
+    let a = c.nodes(pid).await.pop().unwrap();
+    assert_eq!(a.status, NodeStatus::Done);
+    assert!(a.content.tools.iter().all(|t| t.permission.is_none()));
 }

@@ -141,6 +141,39 @@ pub struct ToolCall {
     /// turn ended first.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub finished_at: Option<i64>,
+    /// What the permission bridge did for this call. `None` if it never asked (the user's own
+    /// Claude allow rules covered it), and for rows older than the field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission: Option<ToolPermission>,
+}
+
+/// What happened to a tool's approval request.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum PermissionOutcome {
+    /// The CLI asked, nobody has answered.
+    Pending,
+    /// `allow`, `allow_always`, or auto-allowed from "allow always" memory.
+    Allowed,
+    /// `deny`, or `defer` (v0 treats it as deny).
+    Denied,
+    /// The deadline denied it.
+    TimedOut,
+    /// The turn ended or was stopped first.
+    Cancelled,
+    /// What a client reads for a value added after it was built.
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct ToolPermission {
+    pub outcome: PermissionOutcome,
+    /// Unix ms (daemon clock): when the CLI asked.
+    pub requested_at: i64,
+    /// Unix ms: when it was answered. `None` while pending.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolved_at: Option<i64>,
 }
 
 /// A pending tool approval. `AskUserQuestion` arrives here too: `input.questions`
@@ -152,6 +185,9 @@ pub struct PermissionRequest {
     pub node_id: NodeId,
     pub tool_name: String,
     pub input: Value,
+    /// The `ToolCall.id` this request is for, when the CLI said (links the card to the tool row).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_use_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -299,7 +335,14 @@ pub enum Event {
     PermissionResolved {
         request_id: String,
         allowed: bool,
+        /// Display text only; clients branch on `outcome`.
         reason: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tool_use_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outcome: Option<PermissionOutcome>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        resolved_at: Option<i64>,
     },
     Result {
         node_id: NodeId,
@@ -490,6 +533,7 @@ mod tests {
             description: None,
             decision_reason: None,
             deadline_ms: 5,
+            tool_use_id: None,
         });
         let v: Value = serde_json::from_str(&encode(&ev)).unwrap();
         assert_eq!(v["event"], "control_request");
@@ -584,5 +628,33 @@ mod tests {
         let ev: Event =
             serde_json::from_str(r#"{"event":"error","node_id":1,"message":"x"}"#).unwrap();
         assert!(matches!(ev, Event::Error { reason: None, .. }));
+    }
+
+    #[test]
+    fn permission_fields_are_optional_and_unknown_outcomes_parse() {
+        let t: ToolCall = serde_json::from_str(r#"{"id":"t","name":"X","input":{}}"#).unwrap();
+        assert_eq!(t.permission, None);
+        let t: ToolCall = serde_json::from_str(
+            r#"{"id":"t","name":"X","input":{},"permission":{"outcome":"timed_out","requested_at":1,"resolved_at":2}}"#,
+        )
+        .unwrap();
+        assert_eq!(t.permission.unwrap().outcome, PermissionOutcome::TimedOut);
+        let t: ToolCall = serde_json::from_str(
+            r#"{"id":"t","name":"X","input":{},"permission":{"outcome":"later","requested_at":1}}"#,
+        )
+        .unwrap();
+        assert_eq!(t.permission.unwrap().outcome, PermissionOutcome::Unknown);
+        let ev: Event = serde_json::from_str(
+            r#"{"event":"permission_resolved","request_id":"r","allowed":true,"reason":"x"}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            ev,
+            Event::PermissionResolved {
+                outcome: None,
+                tool_use_id: None,
+                ..
+            }
+        ));
     }
 }

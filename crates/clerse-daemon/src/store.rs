@@ -1,6 +1,8 @@
 //! SQLite persistence: projects, the node DAG, the event log, settings.
 
-use clerse_protocol::{Node, NodeContent, NodeId, NodeStatus, Project, ProjectId, Role};
+use clerse_protocol::{
+    Node, NodeContent, NodeId, NodeStatus, PermissionOutcome, Project, ProjectId, Role,
+};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::Value;
 use std::path::Path;
@@ -171,6 +173,8 @@ impl Store {
             n.status = NodeStatus::Error;
             n.content.error = Some("daemon restarted mid-turn".into());
             n.content.end = Some(clerse_protocol::EndReason::DaemonRestarted);
+            cancel_pending(&mut n.content); // whoever was being asked died with us
+
             self.save_node(&n)?;
         }
         Ok(stuck.len())
@@ -210,6 +214,21 @@ impl Store {
 
 const NODE_SELECT: &str = "SELECT id, project_id, parent_id, role, status, content_json,
     claude_session_id, x, y, created_at FROM nodes";
+
+/// A turn ended with approvals nobody answered: they become `cancelled`. Resolved at the
+/// time of the call (daemon clock), never before the request.
+pub fn cancel_pending(c: &mut NodeContent) {
+    let now = now_ms();
+    for p in c
+        .tools
+        .iter_mut()
+        .filter_map(|t| t.permission.as_mut())
+        .filter(|p| p.outcome == PermissionOutcome::Pending)
+    {
+        p.outcome = PermissionOutcome::Cancelled;
+        p.resolved_at = Some(now.max(p.requested_at));
+    }
+}
 
 fn project_from_row(r: &Row) -> DbResult<Project> {
     Ok(Project {

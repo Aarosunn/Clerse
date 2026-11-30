@@ -527,6 +527,7 @@ mod tests {
                 description: None,
                 decision_reason: None,
                 deadline_ms: 100_000,
+                tool_use_id: None,
             }),
             1_100,
         );

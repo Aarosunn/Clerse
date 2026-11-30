@@ -3,11 +3,11 @@
 //! Wire format verified against claude 2.1.332; see `fixtures/claude/` and ADR 0001.
 
 use crate::App;
-use crate::permissions::{self, Ask};
-use crate::store::now_ms;
+use crate::permissions::{self, Ask, PermUpdate};
+use crate::store::{cancel_pending, now_ms};
 use clerse_protocol::{
-    EndReason, Event, Node, NodeContent, NodeId, NodeStatus, ProjectId, Role, RpcError, ToolCall,
-    TurnStarted,
+    EndReason, Event, Node, NodeContent, NodeId, NodeStatus, PermissionOutcome, ProjectId, Role,
+    RpcError, ToolCall, ToolPermission, TurnStarted,
 };
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -156,6 +156,7 @@ pub enum CliEvent {
 #[derive(Debug, PartialEq)]
 pub struct AskLine {
     pub request_id: String,
+    pub tool_use_id: Option<String>,
     pub tool_name: String,
     pub input: Value,
     pub description: Option<String>,
@@ -232,6 +233,7 @@ pub fn parse_line(line: &str) -> Vec<CliEvent> {
             if r["subtype"] == "can_use_tool" {
                 out.push(CliEvent::CanUseTool(AskLine {
                     request_id,
+                    tool_use_id: s(&r["tool_use_id"]),
                     tool_name: s(&r["tool_name"]).unwrap_or_default(),
                     input: r["input"].clone(),
                     description: s(&r["description"]),
@@ -432,7 +434,10 @@ pub fn start_turn(
         resume.as_deref(),
     );
 
+    let (perm_tx, perm_rx) = mpsc::unbounded_channel();
     let turn = Turn {
+        perm_tx,
+        perm_rx,
         app: app.clone(),
         project_id: project.id,
         node: assistant.clone(),
@@ -464,6 +469,7 @@ async fn supervise(app: Arc<App>, project_id: ProjectId, node_id: NodeId, mut ru
     n.status = NodeStatus::Error;
     n.content.error = Some(msg.clone());
     n.content.end = Some(EndReason::Internal);
+    cancel_pending(&mut n.content);
     n.content.finished_at = Some(now_ms().max(n.created_at));
     if let Err(e) = app.store.save_node(&n) {
         eprintln!("clerse-daemon: could not save node {node_id}: {e}");
@@ -533,6 +539,10 @@ struct Turn {
     busy: Option<Busy>,
     /// Notified by `turn.cancel`.
     cancel: Arc<Notify>,
+    /// Permission outcomes from the bridge (`permissions.rs`) for this turn's tools. `perm_tx` is
+    /// cloned into each request; the turn keeps one so the channel never closes under `select!`.
+    perm_tx: mpsc::UnboundedSender<PermUpdate>,
+    perm_rx: mpsc::UnboundedReceiver<PermUpdate>,
 }
 
 impl Turn {
@@ -597,6 +607,8 @@ impl Turn {
                         group.kill(); // the whole tree, so a hung tool can't linger
                         break;
                     }
+                    // Before stdout, so a user's answer is on the node before the tool_result.
+                    Some(u) = self.perm_rx.recv() => self.apply_permission(u),
                     line = lines.next_line() => {
                         let Ok(Some(line)) = line else { break };
                         for ev in parse_line(&line) {
@@ -731,13 +743,35 @@ impl Turn {
             CliEvent::CanUseTool(a) => {
                 let ask = Ask {
                     request_id: a.request_id,
+                    tool_use_id: a.tool_use_id.clone(),
                     tool_name: a.tool_name,
                     input: a.input,
                     description: a.description,
                     decision_reason: a.decision_reason,
                     requires_user_interaction: a.requires_user_interaction,
                 };
-                permissions::on_request(&self.app, self.project_id, id, stdin.clone(), ask);
+                // Mark the tool pending before the bridge can answer, so updates arrive in order.
+                if let Some(t) = a
+                    .tool_use_id
+                    .as_deref()
+                    .and_then(|tid| self.node.content.tools.iter_mut().find(|t| t.id == tid))
+                {
+                    t.permission = Some(ToolPermission {
+                        outcome: PermissionOutcome::Pending,
+                        requested_at: now_ms(),
+                        resolved_at: None,
+                    });
+                    self.save();
+                }
+                let perm_tx = self.perm_tx.clone();
+                permissions::on_request(
+                    &self.app,
+                    self.project_id,
+                    id,
+                    stdin.clone(),
+                    perm_tx,
+                    ask,
+                );
             }
             CliEvent::OtherControl { request_id } => {
                 let _ = stdin.send(permissions::unsupported_line(&request_id));
@@ -827,8 +861,35 @@ impl Turn {
         });
     }
 
+    /// The bridge answered a request for one of this turn's tools. A tool the node does not have
+    /// (a subagent's) is ignored: the request itself still worked as before.
+    fn apply_permission(&mut self, u: PermUpdate) {
+        if let Some(t) = self
+            .node
+            .content
+            .tools
+            .iter_mut()
+            .find(|t| t.id == u.tool_use_id)
+            && let Some(p) = &mut t.permission
+        {
+            p.outcome = u.outcome;
+            p.resolved_at = Some(u.resolved_at.max(p.requested_at));
+            self.save();
+        }
+    }
+
+    /// Turn over: answers already sent but not yet applied land first, then anything still
+    /// pending was never answered and becomes `cancelled`.
+    fn settle_permissions(&mut self) {
+        while let Ok(u) = self.perm_rx.try_recv() {
+            self.apply_permission(u);
+        }
+        cancel_pending(&mut self.node.content);
+    }
+
     /// Daemon clock, clamped so `finished_at >= created_at` even if the wall clock stepped back.
     fn stamp_finished(&mut self) {
+        self.settle_permissions();
         self.node.content.finished_at = Some(now_ms().max(self.node.created_at));
     }
 
