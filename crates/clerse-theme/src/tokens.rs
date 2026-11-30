@@ -131,10 +131,12 @@ pub const FRAME_DIVIDER: u32 = 0x443631;
 pub const PRIMARY_WARM: u32 = 0x9C5040;
 /// Count on the sidebar badge (preview `.cm-badge`).
 pub const BADGE_TEXT: u32 = 0xECEBE7;
-/// The sidebar's "New" button (preview `.cm-new`): BRICK at rest, these on hover, press and for its text.
-pub const NEW_HOVER: u32 = 0xC2553F;
-pub const NEW_PRESS: u32 = 0xA63F33;
-pub const NEW_TEXT: u32 = 0xF1E3C8;
+/// The sidebar's "New" button (preview `.cm-new`, later rule): the cursor row's colour (ACCENT, text
+/// CURSOR_TEXT) at rest, these on hover and press.
+pub const NEW_HOVER: u32 = 0x9A5545;
+pub const NEW_PRESS: u32 = 0x7F4132;
+/// A waiting pill in a menu table row (preview `.cm-pill.ask`): brick, and this on the cursor row.
+pub const PILL_ROW_WAITING_CURSOR: u32 = 0xC9553F;
 /// The check at the end of a finished tool line: a quiet green (owner's preview `.tst.ok`).
 pub const TOOL_OK: u32 = 0x9DB38C;
 /// Raised card (permission card, "New" button). Sampled from design/canvas/canvas-1-workbench.png at (820,1360); not in the handoff table.

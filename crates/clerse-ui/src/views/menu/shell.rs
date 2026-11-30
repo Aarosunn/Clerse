@@ -263,7 +263,7 @@ pub fn sidebar(s: &Sidebar, icons: bool, tx: &Tx) -> Div {
                 text_w(TYPE_CONTROL_LARGE, TEXT, WEIGHT_MEDIUM)
                     .id("menu-new")
                     .cursor_pointer()
-                    .text_color(color(NEW_TEXT))
+                    .text_color(color(CURSOR_TEXT))
                     .hover(|s| s.bg(color(NEW_HOVER)))
                     .active(|s| s.bg(color(NEW_PRESS)))
                     .on_click(tx.on(Click::New))
@@ -274,10 +274,10 @@ pub fn sidebar(s: &Sidebar, icons: bool, tx: &Tx) -> Div {
                     .items_center()
                     .gap(u(11.))
                     .rounded(u(10.))
-                    .bg(color(BRICK))
+                    .bg(color(ACCENT))
                     .border_1()
-                    .border_color(color(BRICK))
-                    .child(icon(Icon::Plus, u(16.), color(NEW_TEXT)))
+                    .border_color(color(ACCENT))
+                    .child(icon(Icon::Plus, u(16.), color(CURSOR_TEXT)))
                     .child(s.new_label.clone()),
             ),
         )
@@ -444,10 +444,10 @@ fn icon_sidebar(s: &Sidebar, tx: &Tx) -> Div {
                     .items_center()
                     .justify_center()
                     .rounded(u(10.))
-                    .bg(color(BRICK))
+                    .bg(color(ACCENT))
                     .border_1()
-                    .border_color(color(BRICK))
-                    .child(icon(Icon::Plus, u(16.), color(NEW_TEXT))),
+                    .border_color(color(ACCENT))
+                    .child(icon(Icon::Plus, u(16.), color(CURSOR_TEXT))),
             ),
         )
         .child(
