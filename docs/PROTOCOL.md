@@ -51,7 +51,7 @@ IDs are integers (`ProjectId`, `NodeId` = i64). Timestamps are unix milliseconds
 | `events.subscribe` | `{project_id}` | `PermissionRequest[]` still pending, across all projects. Then this connection receives that project's events, plus every project's `control_request` / `permission_resolved`. Replaces any earlier subscription on the connection |
 | `permission.respond` | `{request_id, decision, updated_input?, message?}` | `null` |
 | `settings.get` | `{scope, key}` | stored JSON value or `null` |
-| `settings.set` | `{scope, key, value}` | `null`. `global/model` gets the same check as a turn's `model` (`bad_request`) |
+| `settings.set` | `{scope, key, value}` | `null`. `global/model` gets the same check as a turn's `model` (`bad_request`); `null` or `""` clears it (back to the CLI default) |
 
 `decision` is one of `allow`, `deny`, `allow_always` (allow, and auto-allow this tool in this project until the daemon restarts), `defer` (Phase 2; v0 treats it as deny with a message).
 
