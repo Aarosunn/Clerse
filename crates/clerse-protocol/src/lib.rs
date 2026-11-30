@@ -608,10 +608,13 @@ pub enum Event {
         aside_id: AsideId,
         text: String,
     },
-    /// An aside was created, finished, failed or deleted (`status`; a deleted one is not sent:
-    /// clients drop it on their own `aside.delete` response).
+    /// An aside was created, finished or failed (`status`).
     AsideUpdated {
         aside: Aside,
+    },
+    /// `aside.delete` removed this aside; every connection drops it (not only the caller).
+    AsideDeleted {
+        aside_id: AsideId,
     },
     /// A finished turn's context snapshot is stored; fetch the breakdown with `context.usage`.
     /// Small on purpose: every event is also a database row.
@@ -1132,6 +1135,7 @@ mod tests {
                 text: "x".into(),
             },
             Event::AsideUpdated { aside },
+            Event::AsideDeleted { aside_id: 4 },
         ] {
             let v: Value = serde_json::from_str(&encode(&ev)).unwrap();
             assert!(v["event"].as_str().unwrap().starts_with("aside_"));

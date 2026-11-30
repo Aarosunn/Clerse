@@ -2296,7 +2296,10 @@ async fn an_aside_forks_the_last_finished_session_and_is_saved() {
         .collect();
     assert_eq!(qs, ["again", "quick one"]);
     assert_eq!(list[0]["status"], "done");
+    c.call("events.subscribe", json!({"project_id": pid})).await;
     c.call("aside.delete", json!({"aside_id": id})).await;
+    c.wait_event(|e| matches!(e, Event::AsideDeleted { aside_id } if *aside_id == id))
+        .await;
     let list = c.call("aside.list", json!({"project_id": pid})).await;
     assert_eq!(list.as_array().unwrap().len(), 1);
     let gone = c.try_call("aside.delete", json!({"aside_id": id})).await;

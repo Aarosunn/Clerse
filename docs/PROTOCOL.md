@@ -70,6 +70,7 @@ Delivered only to connections subscribed to the node's project, except `control_
 | `permission_resolved` | `request_id, allowed, reason, tool_use_id?, outcome?, resolved_at?` | (`reason` is display text; branch on `outcome`) a request was answered by any client, or timed out; also with reason "turn ended" / "turn cancelled" when its turn ends first; also for requests auto-allowed by `allow_always` (reason "... is always allowed for this project"), which were never announced by a `control_request`. Clients must ignore unknown `request_id`s |
 | `result` | `node_id, text, cost_usd? (this turn's), session_id?, usage, is_error, reason?` | the turn's final result |
 | `aside_delta` | `aside_id, text` | a piece of a side question's answer streams in (append) |
+| `aside_deleted` | `aside_id` | `aside.delete` removed an aside; sent to every connection of the project (clients drop it) |
 | `aside_updated` | `aside` | an aside was created (`streaming`), finished (`done`) or failed (`error`); carries the whole `Aside` |
 | `context_usage` | `node_id, total_tokens, max_tokens` | after a successful turn, the daemon stored its context snapshot; fetch the breakdown with `context.usage`. Small on purpose (every event is a database row) |
 | `error` | `node_id?, message, reason?` | a turn-level failure |

@@ -136,6 +136,7 @@ pub fn delete(app: &App, id: AsideId) -> Result<(), RpcError> {
         return Err(bad_request("cancel the aside before deleting it"));
     }
     app.store.delete_aside(id).map_err(internal)?;
+    app.emit(a.project_id, Event::AsideDeleted { aside_id: id });
     Ok(())
 }
 

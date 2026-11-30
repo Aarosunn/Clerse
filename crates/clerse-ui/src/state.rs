@@ -950,9 +950,22 @@ impl Model {
             Event::ContextUsage { .. } => {}
             Event::AsideUpdated { aside } => {
                 if Some(aside.project_id) == self.project {
+                    // The canvas has no Reader pane for btw: a finished answer shows on the
+                    // status line (review-5 #11). Only the streaming -> finished step says it.
+                    let was_streaming = self
+                        .asides
+                        .iter()
+                        .any(|a| a.id == aside.id && a.status == NodeStatus::Streaming);
+                    if was_streaming && aside.status != NodeStatus::Streaming {
+                        self.status = match (&aside.status, &aside.content.error) {
+                            (NodeStatus::Error, Some(e)) => format!("side question failed: {e}"),
+                            _ => format!("btw: {}", one_line(&aside.content.text, 160)),
+                        };
+                    }
                     self.upsert_aside(aside);
                 }
             }
+            Event::AsideDeleted { aside_id } => self.asides.retain(|a| a.id != aside_id),
             Event::AsideDelta { aside_id, text } => {
                 if let Some(a) = self.asides.iter_mut().find(|a| a.id == aside_id) {
                     a.content.text.push_str(&text);
@@ -1818,6 +1831,15 @@ impl Model {
 /// Settings key holding a project's fork heads (scope `project:<id>`).
 pub const FORK_HEADS_KEY: &str = "ui.fork_heads";
 
+/// `text` on one line, at most `max` characters, "…" when cut.
+fn one_line(text: &str, max: usize) -> String {
+    let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    match flat.char_indices().nth(max) {
+        Some((i, _)) => format!("{}…", &flat[..i]),
+        None => flat,
+    }
+}
+
 fn parse<T: serde::de::DeserializeOwned>(v: Value) -> Option<T> {
     serde_json::from_value(v).ok()
 }
@@ -1962,6 +1984,11 @@ mod tests {
             text: "c".into(),
         });
         assert_eq!(m.asides[0].content.text, "abc");
+        // Finishing shows the answer on the status line once.
+        let mut done = aside(5, Some(2), NodeStatus::Done);
+        done.content.text = "It is\nfour.".into();
+        m.apply(Event::AsideUpdated { aside: done });
+        assert_eq!(m.status, "btw: It is four.");
         m.on_response(
             &Call::AsideList { project_id: 1 },
             Ok(json!([
