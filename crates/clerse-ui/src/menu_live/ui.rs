@@ -22,16 +22,9 @@ pub const FILTERS: [&str; 2] = ["Status", "Agent"];
 /// Index of the Status chip: the only one that filters.
 pub const STATUS: usize = 0;
 
-/// Columns of the workspace table: Name, Collection, Threads, Agent, Last active, Status.
-pub const COLUMNS: [&str; 6] = [
-    "Name",
-    "Collection",
-    "Chats",
-    "Agent",
-    "Last active",
-    "Status",
-];
-const LAST_ACTIVE: usize = 4;
+/// Columns of the workspace table. The agent is a mark before the name, not a column.
+pub const COLUMNS: [&str; 5] = ["Name", "Collection", "Chats", "Last active", "Status"];
+const LAST_ACTIVE: usize = 3;
 
 /// A dropdown: one of the Home filter chips (by index in [`FILTERS`]), or the settings model row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -199,7 +192,7 @@ pub(super) fn sort_shown(all: &[Ws], shown: &mut [usize], (col, asc): (usize, bo
             0 => x.p.name.to_lowercase().cmp(&y.p.name.to_lowercase()),
             2 => x.threads.len().cmp(&y.threads.len()),
             LAST_ACTIVE => x.last.cmp(&y.last),
-            5 => rank(x.dot).cmp(&rank(y.dot)),
+            4 => rank(x.dot).cmp(&rank(y.dot)),
             _ => std::cmp::Ordering::Equal,
         };
         if asc { o } else { o.reverse() }

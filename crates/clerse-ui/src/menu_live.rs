@@ -959,17 +959,10 @@ fn home(cx: &Ctx, cur: bool) -> Home {
         pickups: pickups(cx),
         table_head: head("All workspaces", rows.len()),
         table: WsTable {
-            columns: [
-                "Name",
-                "Collection",
-                "Chats",
-                "Agent",
-                "Last active",
-                "Status",
-            ]
-            .iter()
-            .map(|n| Column { name: s(n) })
-            .collect(),
+            columns: ["Name", "Collection", "Chats", "Last active", "Status"]
+                .iter()
+                .map(|n| Column { name: s(n) })
+                .collect(),
             sorted: ui.sort.0,
             asc: ui.sort.1,
             checkbox: false,

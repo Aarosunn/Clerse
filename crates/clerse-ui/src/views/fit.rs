@@ -434,27 +434,20 @@ mod tests {
 
     #[test]
     fn table_columns_shrink_then_hide_in_order() {
-        let design = [
-            Some(236.),
-            Some(124.),
-            Some(78.),
-            Some(124.),
-            Some(115.),
-            None,
-        ];
-        let min = [140., 90., 50., 90., 80., 90.];
-        let drop = [2, 3, 1, 5, 4];
+        let design = [Some(236.), Some(124.), Some(78.), Some(115.), None];
+        let min = [140., 90., 50., 80., 90.];
+        let drop = [2, 1, 4, 3];
         let at = |w| table_columns(w, &design, &min, &drop, 44., 12.);
         // Design (924): every column at its mockup width.
         let d = at(924.);
         assert_eq!(d[0], ColFit::Fixed(236.));
-        assert_eq!(d[5], ColFit::Flex);
+        assert_eq!(d[4], ColFit::Flex);
         assert!(d.iter().all(|c| *c != ColFit::Hidden));
-        // Narrower: threads go first, then agent; the name shrinks before anything else hides.
-        let n = at(560.);
+        // Narrower: chats go first, then collection; the name shrinks before anything else hides.
+        let n = at(480.);
         assert_eq!(n[2], ColFit::Hidden);
-        assert_eq!(n[3], ColFit::Hidden);
-        assert_ne!(n[1], ColFit::Hidden);
+        assert_eq!(n[1], ColFit::Hidden);
+        assert_ne!(n[3], ColFit::Hidden);
         // Whatever stays fits.
         for w in [300., 450., 600., 760., 924., 1500.] {
             let cols = at(w);

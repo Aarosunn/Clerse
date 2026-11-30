@@ -949,7 +949,7 @@ fn clicking_a_column_sorts_and_the_same_column_again_reverses() {
     assert_eq!(names(&home_of(&l, &st)), ["gamma", "beta", "alpha"]);
     assert!(!home_of(&l, &st).table.asc);
     // Back on Last active: newest first, the default.
-    click(&mut st, &l, Click::Ui(UiAction::Sort(4)));
+    click(&mut st, &l, Click::Ui(UiAction::Sort(3)));
     assert_eq!(st.ui.sort, MenuUi::default().sort);
 }
 

@@ -260,12 +260,11 @@ pub struct WsRow {
 }
 
 impl WsRow {
-    /// The cells after the name, in column order: collection, threads, agent, last active, status.
+    /// The cells after the name, in column order: collection, chats, last active, status.
     pub fn cells(&self) -> Vec<Cell> {
         vec![
             Cell::Text(self.collection.clone()),
             Cell::Mono(self.threads.to_string()),
-            Cell::Text(self.agent.clone()),
             Cell::Mono(self.last_active.clone()),
             match &self.status {
                 Some((d, w)) => Cell::Status(*d, w.clone()),

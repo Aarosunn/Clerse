@@ -375,18 +375,11 @@ fn workspaces() -> Vec<WsRow> {
 fn table(checkbox: bool, groups: Vec<WsGroup>) -> WsTable {
     let col = |n: &str| Column { name: s(n) };
     WsTable {
-        columns: [
-            "Name",
-            "Collection",
-            "Chats",
-            "Agent",
-            "Last active",
-            "Status",
-        ]
-        .iter()
-        .map(|n| col(n))
-        .collect(),
-        sorted: 4,
+        columns: ["Name", "Collection", "Chats", "Last active", "Status"]
+            .iter()
+            .map(|n| col(n))
+            .collect(),
+        sorted: 3,
         asc: false,
         checkbox,
         groups,

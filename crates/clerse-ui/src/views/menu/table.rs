@@ -14,19 +14,12 @@ use std::rc::Rc;
 
 /// Name column width; the others follow the mockup's x positions (menu-1). None: the flexible
 /// last column.
-const WIDTHS: [Option<f32>; 6] = [
-    Some(236.),
-    Some(124.),
-    Some(78.),
-    Some(124.),
-    Some(115.),
-    None,
-];
+const WIDTHS: [Option<f32>; 5] = [Some(236.), Some(124.), Some(78.), Some(115.), None];
 /// Narrowest each column gets before columns start to hide.
-const MIN: [f32; 6] = [140., 90., 50., 90., 84., 96.];
-/// Hide order on a narrow table: threads, agent, collection, status, last active; the name stays.
-const DROP: [usize; 5] = [2, 3, 1, 5, 4];
-/// Row padding (14 + 14) and the folder icon (16); a checkbox adds 16 + 4 + a 12 gap.
+const MIN: [f32; 5] = [140., 90., 50., 84., 96.];
+/// Hide order on a narrow table: chats, collection, status, last active; the name stays.
+const DROP: [usize; 4] = [2, 1, 4, 3];
+/// Row padding (14 + 14) and the agent mark (16); a checkbox adds 16 + 4 + a 12 gap.
 const LEAD: f32 = 44.;
 const CHECKBOX_LEAD: f32 = 32.;
 const GAP: f32 = 12.;
@@ -124,7 +117,7 @@ pub fn ws_table(t: &WsTable, checkbox: bool, w: f32, tx: Option<&Tx>) -> AnyElem
             let row = ui::ws_table_row(
                 kind,
                 checkbox.then_some(r.marked),
-                Some(Icon::FolderClosed),
+                Some(Icon::agent(&r.agent)),
                 &cols,
                 cells,
             );
