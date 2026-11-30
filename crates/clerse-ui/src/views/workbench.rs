@@ -2240,6 +2240,11 @@ impl Render for Workbench {
             .and_then(|l| l.stats.as_ref())
             .map(|_| std::time::Instant::now());
         self.refresh(cx);
+        // Painted fields rewrite their bounds below; one not drawn this frame keeps no dead
+        // rectangle for the shift-pan test.
+        for i in [&self.input, &self.path_input] {
+            i.update(cx, |i, _| i.bounds = gpui::Bounds::default());
+        }
         let reading = self.view() == View::Reader;
         let (adding, help) = match self.live_ref() {
             Some(l) => (l.model.mode == Mode::AddProject, l.model.help),
@@ -2722,6 +2727,24 @@ mod tests {
         assert_eq!(view_of(&wb, cx), View::Reader);
         shift_click(cx, "rail-Canvas");
         assert_eq!(view_of(&wb, cx), View::Canvas);
+    }
+
+    #[gpui::test]
+    fn a_closed_path_field_leaves_no_dead_shift_pan_zone(cx: &mut TestAppContext) {
+        let (wb, cx) = open_live(cx);
+        cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+        cx.simulate_keystrokes("ctrl-n");
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+        let at = wb.read_with(cx, |t, cx| t.path_input.read(cx).bounds);
+        assert!(at.size.width > px(0.), "the path field was painted");
+        cx.simulate_keystrokes("escape");
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+        assert_eq!(
+            wb.read_with(cx, |t, cx| t.path_input.read(cx).bounds.size.width),
+            px(0.)
+        );
     }
 
     /// The dot stream through real mouse events. What it looks like is not checked here (nor in
