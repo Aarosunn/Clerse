@@ -7,7 +7,9 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use clerse_protocol::{Node, NodeId, NodeStatus, PermissionRequest, Role, ToolCall};
+use clerse_protocol::{
+    EndReason, Node, NodeId, NodeStatus, PermissionOutcome, PermissionRequest, Role, ToolCall,
+};
 use serde_json::Value;
 
 use clerse_theme::tokens::{FOLD_BASE, FOLD_TAB};
@@ -33,11 +35,6 @@ pub struct UiState {
     pub zoom_percent: u32,
     /// Last known usage per thread head, from live `result` events.
     pub context_tokens: HashMap<NodeId, u64>,
-    /// How long each tool use ran, by tool-use id: only the ones this UI saw start and finish
-    /// (the protocol carries no times).
-    pub tool_ms: HashMap<String, u64>,
-    /// How long each turn took, by reply node: only the ones this UI saw start and end.
-    pub turn_ms: HashMap<NodeId, u64>,
     /// Summary lines opened with a click: (assistant node, index of its first tool use).
     pub tools_open: BTreeSet<(NodeId, usize)>,
     /// Every finished tool line in every chat folded to one chip per reply.
@@ -652,27 +649,16 @@ fn thread_win(
                     .iter()
                     .filter(|r| Some(r.project_id) == model.project && r.node_id == n.id)
                     .collect();
-                for it in tool_items(n, ctx.ui, latest_todo == Some(n.id), &mine) {
+                for it in tool_items(n, ctx.ui, latest_todo == Some(n.id), &mine, ctx.now_ms) {
                     push(&mut items, it);
                 }
             }
         }
         if n.status == NodeStatus::Error {
             let it = if was_cancelled(n) {
-                Item::Stopped(
-                    ctx.ui
-                        .turn_ms
-                        .get(&n.id)
-                        .map(|ms| format_duration(*ms as i64)),
-                )
+                Item::Stopped(turn_ms(n).map(format_duration))
             } else {
-                Item::Failed(
-                    n.content
-                        .error
-                        .as_deref()
-                        .unwrap_or("turn failed")
-                        .to_string(),
-                )
+                Item::Failed(failure_text(n))
             };
             push(&mut items, it);
         }
@@ -827,9 +813,33 @@ pub(crate) fn unified(old: &str, new: &str) -> Vec<DiffLine> {
     v
 }
 
-/// The daemon's cancel ends the turn as an error with exactly this text.
+/// `turn.cancel` ends the turn as an error whose typed end reason is `cancelled`.
 pub(crate) fn was_cancelled(n: &Node) -> bool {
-    n.status == NodeStatus::Error && n.content.error.as_deref() == Some("cancelled")
+    n.status == NodeStatus::Error && n.content.end == Some(EndReason::Cancelled)
+}
+
+/// How long a finished turn took (daemon clock), when the daemon recorded its end.
+pub(crate) fn turn_ms(n: &Node) -> Option<i64> {
+    n.content.finished_at.map(|f| (f - n.created_at).max(0))
+}
+
+/// The failed row's text: the typed end reason picks the wording; the CLI's own text is the detail.
+fn failure_text(n: &Node) -> String {
+    let detail = n.content.error.as_deref().unwrap_or("turn failed");
+    let detail = detail.lines().next().unwrap_or(detail);
+    let label = match n.content.end {
+        Some(EndReason::Overloaded) => "Overloaded",
+        Some(EndReason::RateLimited) => "Rate limited",
+        Some(EndReason::Auth) => "Not signed in",
+        Some(EndReason::ApiError) => "API error",
+        Some(EndReason::SpawnFailed) => "Could not start claude",
+        Some(EndReason::Crashed) => "claude exited early",
+        Some(EndReason::DaemonRestarted) => "Daemon restarted",
+        Some(EndReason::Internal) => "Internal error",
+        // cli_error, unknown, completed, cancelled and rows with no reason: the text alone.
+        _ => return detail.to_string(),
+    };
+    format!("{label} \u{b7} {detail}")
 }
 
 fn card(model: &Model, req: &PermissionRequest, front: bool, now_ms: i64) -> PermissionCard {
@@ -909,7 +919,13 @@ fn card(model: &Model, req: &PermissionRequest, front: bool, now_ms: i64) -> Per
 /// A reply's tool uses as thread items, in order: reads and searches that follow each other
 /// fold into one summary line, and so do file edits (a lone one stays a plain line); every
 /// other tool is its own line.
-fn tool_items(n: &Node, ui: &UiState, has_plan: bool, pending: &[&PermissionRequest]) -> Vec<Item> {
+fn tool_items(
+    n: &Node,
+    ui: &UiState,
+    has_plan: bool,
+    pending: &[&PermissionRequest],
+    now_ms: i64,
+) -> Vec<Item> {
     // 1: reads and searches, 2: file edits.
     let class = |name: &str| match name {
         "Read" | "Grep" | "Glob" => 1,
@@ -949,11 +965,11 @@ fn tool_items(n: &Node, ui: &UiState, has_plan: bool, pending: &[&PermissionRequ
             }
             if steps.is_empty() {
                 flush(&mut run, &mut items);
-                items.push(Item::Tool(tool_row(n, i, t, &ui.tool_ms, pending)));
+                items.push(Item::Tool(tool_row(n, i, t, pending, now_ms)));
             }
             continue;
         }
-        let row = tool_row(n, i, t, &ui.tool_ms, pending);
+        let row = tool_row(n, i, t, pending, now_ms);
         let c = class(&t.name);
         if c == 0 || run.first().is_some_and(|(_, f)| class(&f.name) != c) {
             flush(&mut run, &mut items);
@@ -992,13 +1008,17 @@ fn tool_row(
     n: &Node,
     index: usize,
     t: &ToolCall,
-    tool_ms: &HashMap<String, u64>,
     pending: &[&PermissionRequest],
+    now_ms: i64,
 ) -> ToolRow {
-    // An approval card for this very use (same tool, same input) is what it waits on.
+    // It waits while an approval card names this tool use, or the node says it is still asking.
     let waits = pending
         .iter()
-        .any(|r| r.tool_name == t.name && r.input == t.input);
+        .any(|r| r.tool_use_id.as_deref() == Some(t.id.as_str()))
+        || t.permission
+            .as_ref()
+            .is_some_and(|p| p.outcome == PermissionOutcome::Pending);
+    let running = t.result.is_none() && n.status == NodeStatus::Streaming && !waits;
     let (verb, target) = match t.name.as_str() {
         // One line only: a heredoc would make the row several lines tall.
         "Bash" => (
@@ -1016,15 +1036,15 @@ fn tool_row(
     ToolRow {
         verb,
         target,
-        // A denied edit says so where its counts were (the daemon's deny text names it).
-        stat: if t.is_error && t.result.as_deref().is_some_and(|r| r.contains("denied")) {
+        // A denied edit says so where its counts were.
+        stat: if rejected(t) {
             Some("rejected".into())
         } else if failed_edit(t) {
             Some(format!("did not apply \u{b7} {}", reason(t)))
         } else {
             stat(t)
         },
-        time: tool_ms.get(&t.id).map(|ms| tool_time(*ms)),
+        time: tool_time(t, running, now_ms),
         state: match (&t.result, t.is_error) {
             (_, true) => ToolState::Failed,
             (Some(_), _) => ToolState::Done,
@@ -1037,11 +1057,17 @@ fn tool_row(
     }
 }
 
+/// The user denied the tool, or the approval timed out (the daemon's typed outcome).
+fn rejected(t: &ToolCall) -> bool {
+    matches!(
+        t.permission.as_ref().map(|p| p.outcome),
+        Some(PermissionOutcome::Denied | PermissionOutcome::TimedOut)
+    )
+}
+
 /// An edit tool that errored for a reason other than the user's denial: it changed nothing.
 fn failed_edit(t: &ToolCall) -> bool {
-    attach_kind(&t.name) == Some(WinKind::Diff)
-        && t.is_error
-        && !t.result.as_deref().is_some_and(|r| r.contains("denied"))
+    attach_kind(&t.name) == Some(WinKind::Diff) && t.is_error && !rejected(t)
 }
 
 /// The first line of a failed tool's result, cut to fit a row.
@@ -1057,9 +1083,21 @@ fn reason(t: &ToolCall) -> String {
     }
 }
 
-/// "1.2s", as the owner's preview writes a tool's time.
-fn tool_time(ms: u64) -> String {
-    format!("{:.1}s", ms as f64 / 1000.)
+/// A tool's time as its row shows it: "1.2s" once it ended, "running 12s" while it runs. Run time
+/// starts when the owner answered the approval (waiting is not running), else at `tool_use`.
+fn tool_time(t: &ToolCall, running: bool, now_ms: i64) -> Option<String> {
+    let start = t
+        .permission
+        .as_ref()
+        .and_then(|p| p.resolved_at)
+        .or(t.started_at)?;
+    match t.finished_at {
+        Some(end) => Some(format!("{:.1}s", (end - start).max(0) as f64 / 1000.)),
+        // UNVERIFIED against the real CLI: the system:task_started / task_notification lines that
+        // might report subagent progress are in no recorded fixture; this is the daemon's own clock.
+        None if running => Some(format!("running {}", format_duration(now_ms - start))),
+        None => None,
+    }
 }
 
 fn tool_group(rows: Vec<ToolRow>, tools: &[&ToolCall]) -> ToolGroup {

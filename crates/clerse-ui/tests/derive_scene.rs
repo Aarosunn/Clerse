@@ -1,7 +1,8 @@
 //! `derive` on small hand-built models: threads, links, cards, selection (SPEC §7.7).
 
 use clerse_protocol::{
-    Call, Event, Node, NodeContent, NodeId, NodeStatus, PermissionRequest, Project, Role, ToolCall,
+    Call, Event, Node, NodeContent, NodeId, NodeStatus, PermissionOutcome, PermissionRequest,
+    Project, Role, ToolCall, ToolPermission,
 };
 use clerse_ui::derive::{
     Derived, PinnedFile, UiState, attachment_win, derive, format_duration, pinned_win,
@@ -57,7 +58,11 @@ fn model(nodes: Vec<Node>) -> Model {
 }
 
 fn run(m: &Model, ui: &UiState) -> Derived {
-    let d = derive(m, ui, NOW);
+    run_at(m, ui, NOW)
+}
+
+fn run_at(m: &Model, ui: &UiState, now: i64) -> Derived {
+    let d = derive(m, ui, now);
     d.scene.validate().unwrap();
     d
 }
@@ -343,10 +348,18 @@ fn reads_in_a_row_fold_into_one_line_and_keep_item_indices_right() {
     }
     assert_eq!(d.node_of_item[&(1, 6)], 4);
 
-    // Opened by view state; times only where this UI watched.
+    // Opened by view state; a row's time is the daemon's (finished_at - started_at).
     let mut ui = UiState::default();
     ui.tools_open.insert((4, 0));
-    ui.tool_ms.insert("t-Read".into(), 1200);
+    let mut m = m;
+    let read = m
+        .nodes
+        .iter_mut()
+        .flat_map(|n| n.content.tools.iter_mut())
+        .find(|t| t.id == "t-Read")
+        .unwrap();
+    read.started_at = Some(10_000);
+    read.finished_at = Some(11_200);
     let d = run(&m, &ui);
     let Item::ToolGroup(g) = &items(&d, 1)[4] else {
         panic!()
@@ -600,18 +613,25 @@ fn a_running_turn_shows_its_time_so_far_and_a_finished_one_does_not() {
 
 #[test]
 fn a_finished_tab_says_how_the_turn_ended() {
-    let ended = |error: &str| {
+    let ended = |error: &str, reason| {
         let mut m = model(chain());
         m.apply(Event::Error {
             node_id: Some(4),
             message: error.into(),
-            reason: None,
+            reason,
         });
         win(&run(&m, &UiState::default()), 1).status.clone()
     };
-    // `turn.cancel` ends the turn as an error with exactly this message.
-    assert_eq!(ended("cancelled"), TabStatus::Stopped);
-    assert_eq!(ended("claude exited 1"), TabStatus::Failed);
+    // `turn.cancel` ends the turn as an error with the typed reason, whatever the text says.
+    assert_eq!(
+        ended("whatever", Some(clerse_protocol::EndReason::Cancelled)),
+        TabStatus::Stopped
+    );
+    assert_eq!(ended("cancelled", None), TabStatus::Failed);
+    assert_eq!(
+        ended("claude exited 1", Some(clerse_protocol::EndReason::Crashed)),
+        TabStatus::Failed
+    );
 }
 
 #[test]
@@ -729,11 +749,21 @@ fn error_node_shows_a_stopped_tag_or_a_failed_row_not_a_bubble() {
     let mut nodes = chain();
     nodes[3].status = NodeStatus::Error;
     nodes[3].content.error = Some("cancelled".into());
+    nodes[3].content.end = Some(clerse_protocol::EndReason::Cancelled);
     let d = run(&model(nodes.clone()), &UiState::default());
     assert_eq!(items(&d, 1).last(), Some(&Item::Stopped(None)));
     nodes[3].content.error = Some("boom".into());
-    let d = run(&model(nodes), &UiState::default());
+    nodes[3].content.end = None;
+    let d = run(&model(nodes.clone()), &UiState::default());
     assert_eq!(items(&d, 1).last(), Some(&Item::Failed("boom".into())));
+    // The typed reason picks the wording; the CLI's text is the detail.
+    nodes[3].content.end = Some(clerse_protocol::EndReason::Overloaded);
+    nodes[3].content.error = Some("API Error: 529\nmore".into());
+    let d = run(&model(nodes), &UiState::default());
+    assert_eq!(
+        items(&d, 1).last(),
+        Some(&Item::Failed("Overloaded \u{b7} API Error: 529".into()))
+    );
 }
 
 #[test]
@@ -868,8 +898,10 @@ fn a_stopped_turn_keeps_its_reply_and_a_failed_one_is_a_quiet_row() {
         u(3, Some(2)),
         end(4, 3, "boom"),
     ]);
-    let mut ui = UiState::default();
-    ui.turn_ms.insert(2, 12_000);
+    let mut m = m;
+    m.nodes[1].content.end = Some(clerse_protocol::EndReason::Cancelled);
+    m.nodes[1].content.finished_at = Some(m.nodes[1].created_at + 12_000);
+    let ui = UiState::default();
     let d = run(&m, &ui);
     let it = items(&d, 1);
     assert!(
@@ -944,9 +976,105 @@ fn an_edit_request_card_previews_the_change_and_a_denied_edit_reads_rejected() {
         Some("User denied in Clerse"),
         true,
     )];
-    let d = run(&model(nodes), &UiState::default());
+    // The text says nothing: only the daemon's typed outcome makes it "rejected".
+    let d = run(&model(nodes.clone()), &UiState::default());
     assert!(matches!(&items(&d, 1)[4], Item::Tool(r)
-        if r.stat.as_deref() == Some("rejected") && r.state == ToolState::Failed));
+        if r.stat.as_deref() != Some("rejected") && r.state == ToolState::Failed));
+    for outcome in [PermissionOutcome::Denied, PermissionOutcome::TimedOut] {
+        nodes[3].content.tools[0].permission = Some(ToolPermission {
+            outcome,
+            requested_at: 1,
+            resolved_at: Some(2),
+        });
+        let d = run(&model(nodes.clone()), &UiState::default());
+        assert!(matches!(&items(&d, 1)[4], Item::Tool(r)
+            if r.stat.as_deref() == Some("rejected") && r.state == ToolState::Failed));
+    }
+}
+
+#[test]
+fn a_tool_row_shows_its_run_time_and_a_live_running_time() {
+    let row = |tools: Vec<ToolCall>, status: NodeStatus, now: i64| {
+        let mut nodes = chain();
+        nodes[3].status = status;
+        nodes[3].content.tools = tools;
+        let d = run_at(&model(nodes), &UiState::default(), now);
+        match items(&d, 1)[4].clone() {
+            Item::Tool(r) => r,
+            other => panic!("{other:?}"),
+        }
+    };
+    let mut t = tool("Bash", json!({"command": "ls"}), None, false);
+    t.started_at = Some(10_000);
+    // Running: "running Ns" from the daemon's started_at, ticking with `now`.
+    let r = row(vec![t.clone()], NodeStatus::Streaming, 22_300);
+    assert_eq!(
+        (r.state, r.time.as_deref()),
+        (ToolState::Running, Some("running 12s"))
+    );
+    // Finished: its time is finished_at - started_at.
+    t.result = Some("ok".into());
+    t.finished_at = Some(11_250);
+    let r = row(vec![t.clone()], NodeStatus::Streaming, 99_000);
+    assert_eq!(
+        (r.state, r.time.as_deref()),
+        (ToolState::Done, Some("1.2s"))
+    );
+    // A tool that waited for approval is timed from the owner's answer, not from tool_use.
+    t.permission = Some(ToolPermission {
+        outcome: PermissionOutcome::Allowed,
+        requested_at: 10_100,
+        resolved_at: Some(10_750),
+    });
+    let r = row(vec![t.clone()], NodeStatus::Streaming, 99_000);
+    assert_eq!(r.time.as_deref(), Some("0.5s"));
+    // Still pending: no run time at all, and the row waits.
+    let mut w = tool("Bash", json!({"command": "ls"}), None, false);
+    w.started_at = Some(10_000);
+    w.permission = Some(ToolPermission {
+        outcome: PermissionOutcome::Pending,
+        requested_at: 10_100,
+        resolved_at: None,
+    });
+    let r = row(vec![w], NodeStatus::Streaming, 30_000);
+    assert_eq!((r.state, r.time), (ToolState::Waiting, None));
+    // A row from before the daemon recorded times shows none.
+    let r = row(
+        vec![tool("Bash", json!({"command": "ls"}), Some("ok"), false)],
+        NodeStatus::Done,
+        30_000,
+    );
+    assert_eq!(r.time, None);
+}
+
+#[test]
+fn a_request_waits_the_tool_it_names_by_id_not_by_looks() {
+    let mut nodes = chain();
+    nodes[3].status = NodeStatus::Streaming;
+    nodes[3].content.tools = vec![
+        // Same name and input as the request's, but not the tool it is for.
+        ToolCall {
+            id: "other".into(),
+            ..tool("Bash", json!({"command": "ls"}), None, false)
+        },
+        ToolCall {
+            id: "mine".into(),
+            ..tool("Bash", json!({"command": "ls"}), None, false)
+        },
+    ];
+    let mut m = model(nodes);
+    let mut req = request("r1", 1, 4, "Bash", json!({"command": "ls"}));
+    req.tool_use_id = Some("mine".into());
+    m.apply(Event::ControlRequest(req));
+    let d = run(&m, &UiState::default());
+    let states: Vec<_> = items(&d, 1)
+        .iter()
+        .filter_map(|i| match i {
+            Item::Tool(r) => Some(r.state),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(states, [ToolState::Running, ToolState::Waiting]);
 }
 
 #[test]

@@ -17,13 +17,6 @@ use crate::client::{self, Conn, Incoming};
 use crate::derive::UiState;
 use crate::state::{ModalGuard, Model};
 
-/// A turn this UI watched end: how long it took, and when it ended (unix ms).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Turn {
-    pub ms: i64,
-    pub ended_ms: i64,
-}
-
 /// A finished turn's time as a window draws it: under item `item`, the last one of the reply.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TurnTime {
@@ -58,11 +51,6 @@ pub struct Live {
     pub stats: Option<FrameStats>,
     /// What the camera last followed (see `camera::Follow`).
     pub follow: super::camera::Follow,
-    /// Turns that ended while this UI was running, by reply node. In memory only: the protocol
-    /// has no finished-at, so older turns (and every turn after a restart) show no time.
-    pub turns: std::collections::HashMap<NodeId, Turn>,
-    /// When each running tool use was seen to start (unix ms), by tool-use id, with its reply node.
-    pub tool_started: std::collections::HashMap<String, (NodeId, i64)>,
     /// Tests: calls sent while there is no connection land here instead of failing.
     #[cfg(test)]
     pub outbox: Vec<Call>,
@@ -89,8 +77,6 @@ impl Live {
             derives: 0,
             derive_ms: None,
             follow: Default::default(),
-            turns: Default::default(),
-            tool_started: Default::default(),
             stats: FrameStats::from_env(),
             #[cfg(test)]
             outbox: vec![],
@@ -151,7 +137,7 @@ impl Live {
                             .map_or(node_id, |&w| w as NodeId);
                         self.ui.context_tokens.insert(head, n);
                     }
-                    self.apply_event(ev, unix_ms());
+                    self.model.apply(ev);
                 }
                 ServerMsg::Response(r) => {
                     let Some(call) = self.conn.as_mut().and_then(|c| c.take(r.id)) else {
@@ -180,82 +166,32 @@ impl Live {
 }
 
 impl Live {
-    /// Feed one daemon event to the model, and clock the turns it ends: a node that was
-    /// streaming before the event and is not after it (done, failed or stopped) took from its
-    /// `created_at` (the daemon makes the reply node when the turn starts) to `now_ms`.
-    pub fn apply_event(&mut self, ev: Event, now_ms: i64) {
-        let streaming = |m: &Model| -> Vec<(NodeId, i64)> {
-            m.nodes
-                .iter()
-                .filter(|n| n.status == NodeStatus::Streaming)
-                .map(|n| (n.id, n.created_at))
-                .collect()
-        };
-        // A tool's time: ToolUse to ToolResult as this UI saw them (the protocol has none).
-        match &ev {
-            Event::ToolUse { id, node_id, .. } => {
-                self.tool_started.insert(id.clone(), (*node_id, now_ms));
-            }
-            // The daemon sends the tool use before it asks: the owner's wait is not run time,
-            // so a tool of that reply that waited for approval gets no time.
-            Event::ControlRequest(req) => {
-                self.tool_started.retain(|_, (n, _)| *n != req.node_id);
-            }
-            Event::ToolResult { tool_use_id, .. } => {
-                if let Some((_, t)) = self.tool_started.remove(tool_use_id) {
-                    self.ui
-                        .tool_ms
-                        .insert(tool_use_id.clone(), (now_ms - t).max(0) as u64);
-                }
-            }
-            _ => {}
-        }
-        let before = streaming(&self.model);
-        self.model.apply(ev);
-        if before.is_empty() {
-            return;
-        }
-        let after = streaming(&self.model);
-        for (id, started) in before {
-            // Still in the tree (not a project switch) and no longer streaming.
-            let ended =
-                !after.iter().any(|(a, _)| *a == id) && self.model.nodes.iter().any(|n| n.id == id);
-            if ended {
-                let ms = (now_ms - started).max(0);
-                // A tool that never got its result will not get one now.
-                self.tool_started.retain(|_, (n, _)| *n != id);
-                self.ui.turn_ms.insert(id, ms as u64);
-                self.turns.insert(
-                    id,
-                    Turn {
-                        ms,
-                        ended_ms: now_ms,
-                    },
-                );
-            }
-        }
-    }
-
-    /// The clocked turns shown in window `win`, each under the last item of its reply (after
-    /// its tool lines). Uses the item map of the last derive.
+    /// The finished turns shown in window `win`, each under the last item of its reply (after
+    /// its tool lines). The time is the daemon's (`finished_at - created_at`), so it exists for
+    /// every turn whose end the daemon recorded, not only the ones this UI watched. Uses the
+    /// item map of the last derive.
     pub fn turn_times(&self, win: crate::scene::WinId) -> Vec<TurnTime> {
         let mut last: std::collections::HashMap<NodeId, usize> = Default::default();
         for (&(w, item), &node) in &self.node_of_item {
+            let Some(n) = self.model.nodes.iter().find(|n| n.id == node) else {
+                continue;
+            };
             // A stopped reply shows its time in its own "stopped" line.
-            let stopped =
-                (self.model.nodes.iter()).any(|n| n.id == node && crate::derive::was_cancelled(n));
-            if w == win && self.turns.contains_key(&node) && !stopped {
+            if w == win && n.content.finished_at.is_some() && !crate::derive::was_cancelled(n) {
                 let e = last.entry(node).or_insert(item);
                 *e = (*e).max(item);
             }
         }
         let mut out: Vec<TurnTime> = last
             .into_iter()
-            .map(|(node, item)| TurnTime {
-                item,
-                node,
-                text: crate::derive::format_duration(self.turns[&node].ms),
-                ended_ms: self.turns[&node].ended_ms,
+            .filter_map(|(node, item)| {
+                let n = self.model.nodes.iter().find(|n| n.id == node)?;
+                Some(TurnTime {
+                    item,
+                    node,
+                    text: crate::derive::format_duration(crate::derive::turn_ms(n)?),
+                    ended_ms: n.content.finished_at?,
+                })
             })
             .collect();
         out.sort_by_key(|t| t.item);
@@ -474,70 +410,6 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    #[test]
-    fn a_tool_is_timed_from_use_to_result_as_this_ui_saw_them() {
-        let mut l = live_with_streaming_reply(0);
-        let result = |id: &str| Event::ToolResult {
-            node_id: 2,
-            tool_use_id: id.into(),
-            content: "ok".into(),
-            is_error: false,
-            finished_at: None,
-        };
-        let r#use = Event::ToolUse {
-            node_id: 2,
-            id: "t1".into(),
-            name: "Bash".into(),
-            input: json!({}),
-            started_at: None,
-        };
-        l.apply_event(result("old"), 5_000); // started before this UI: no time
-        l.apply_event(r#use, 10_000);
-        l.apply_event(result("t1"), 11_250);
-        assert_eq!(l.ui.tool_ms.get("t1"), Some(&1250));
-        assert_eq!(l.ui.tool_ms.get("old"), None);
-    }
-
-    #[test]
-    fn a_tool_that_waited_for_approval_gets_no_time() {
-        use clerse_protocol::PermissionRequest;
-        let mut l = live_with_streaming_reply(0);
-        let tool = |id: &str| Event::ToolUse {
-            node_id: 2,
-            id: id.into(),
-            name: "Bash".into(),
-            input: json!({}),
-            started_at: None,
-        };
-        let result = |id: &str| Event::ToolResult {
-            node_id: 2,
-            tool_use_id: id.into(),
-            content: "ok".into(),
-            is_error: false,
-            finished_at: None,
-        };
-        l.apply_event(tool("t1"), 1_000);
-        l.apply_event(
-            Event::ControlRequest(PermissionRequest {
-                request_id: "r".into(),
-                project_id: 1,
-                node_id: 2,
-                tool_name: "Bash".into(),
-                input: json!({}),
-                description: None,
-                decision_reason: None,
-                deadline_ms: 100_000,
-                tool_use_id: None,
-            }),
-            1_100,
-        );
-        l.apply_event(result("t1"), 30_000);
-        assert_eq!(l.ui.tool_ms.get("t1"), None, "the wait is not run time");
-        l.apply_event(tool("t2"), 31_000);
-        l.apply_event(result("t2"), 32_000);
-        assert_eq!(l.ui.tool_ms.get("t2"), Some(&1000));
-    }
-
     /// A connected model with one project holding a prompt (1) and its reply (2), which
     /// started streaming at `started`.
     fn live_with_streaming_reply(started: i64) -> Live {
@@ -583,30 +455,16 @@ mod tests {
     }
 
     #[test]
-    fn a_turn_is_clocked_when_its_reply_stops_streaming() {
+    fn a_turn_shows_the_daemons_finished_at_not_this_uis_clock() {
         let mut l = live_with_streaming_reply(1_000);
-        // Still streaming: nothing to show yet.
-        l.apply_event(
-            Event::AssistantDelta {
-                node_id: 2,
-                text: "hi".into(),
-            },
-            3_000,
-        );
-        assert!(l.turns.is_empty());
-        l.apply_event(result(2), 5_200);
-        assert_eq!(
-            l.turns.get(&2),
-            Some(&Turn {
-                ms: 4_200,
-                ended_ms: 5_200
-            })
-        );
-        // Later events about the finished node do not re-clock it.
-        l.apply_event(result(2), 9_000);
-        assert_eq!(l.turns[&2].ms, 4_200);
-        // Drawn under the reply's last item: its text is item 1, a tool line would be item 2.
+        // Running, or ended with no recorded end (a daemon restart): no time.
         l.node_of_item = [((1, 0), 1), ((1, 1), 2), ((1, 2), 2), ((7, 0), 2)].into();
+        assert!(l.turn_times(1).is_empty());
+        // The daemon's node_updated carries `finished_at`; the Result event alone does not.
+        l.model.apply(result(2));
+        assert!(l.turn_times(1).is_empty());
+        l.model.nodes[1].content.finished_at = Some(5_200);
+        // Drawn under the reply's last item: its text is item 1, a tool line would be item 2.
         assert_eq!(
             l.turn_times(1),
             [TurnTime {
@@ -620,22 +478,17 @@ mod tests {
     }
 
     #[test]
-    fn a_stopped_turn_is_clocked_and_an_old_one_is_not() {
+    fn a_stopped_turn_shows_its_time_in_its_own_row_not_under_the_reply() {
+        use clerse_protocol::EndReason;
         let mut l = live_with_streaming_reply(1_000);
-        l.apply_event(
-            Event::Error {
-                node_id: Some(2),
-                message: "cancelled".into(),
-                reason: None,
-            },
-            2_500,
-        );
-        assert_eq!(l.turns[&2].ms, 1_500);
-        // A turn that was already over when this UI first saw it has no time.
-        let mut l = live_with_streaming_reply(1_000);
-        l.model.nodes[1].status = NodeStatus::Done;
-        l.apply_event(result(2), 9_000);
-        assert!(l.turns.is_empty());
+        l.node_of_item = [((1, 1), 2)].into();
+        l.model.apply(Event::Error {
+            node_id: Some(2),
+            message: "cancelled".into(),
+            reason: Some(EndReason::Cancelled),
+        });
+        l.model.nodes[1].content.finished_at = Some(2_500);
+        assert!(l.turn_times(1).is_empty());
     }
 
     #[test]

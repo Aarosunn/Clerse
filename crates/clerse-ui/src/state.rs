@@ -10,8 +10,8 @@
 //! `"end"`; control chords are `"ctrl-n"` etc.
 
 use clerse_protocol::{
-    Call, Decision, Event, Node, NodeId, NodeStatus, PermissionRequest, Project, ProjectId, Role,
-    RpcError, ToolCall, TurnStarted, preorder,
+    Call, Decision, EndReason, Event, Node, NodeId, NodeStatus, PermissionRequest, Project,
+    ProjectId, Role, RpcError, ToolCall, ToolPermission, TurnStarted, preorder,
 };
 use serde_json::{Map, Value};
 use std::collections::{BTreeSet, HashMap};
@@ -811,8 +811,25 @@ impl Model {
                 request_id,
                 allowed,
                 reason,
-                ..
+                tool_use_id,
+                outcome,
+                resolved_at,
             } => {
+                // The node learns the typed outcome now; `node_updated` at turn end says the same.
+                if let (Some(tid), Some(outcome), Some(at)) = (&tool_use_id, outcome, resolved_at)
+                    && let Some(t) = self
+                        .nodes
+                        .iter_mut()
+                        .flat_map(|n| n.content.tools.iter_mut())
+                        .find(|t| &t.id == tid)
+                {
+                    let requested_at = t.permission.as_ref().map_or(at, |p| p.requested_at);
+                    t.permission = Some(ToolPermission {
+                        outcome,
+                        requested_at,
+                        resolved_at: Some(at),
+                    });
+                }
                 let Some(req) = self.drop_permission(&request_id) else {
                     return;
                 };
@@ -828,10 +845,12 @@ impl Model {
                 text,
                 cost_usd,
                 is_error,
+                reason,
                 ..
             } => {
                 let text_for_status = text.clone();
                 if let Some(n) = self.node_mut(node_id) {
+                    n.content.end = reason.or(n.content.end);
                     if n.content.text.is_empty() {
                         n.content.text = text;
                     }
@@ -857,13 +876,16 @@ impl Model {
                 }
             }
             Event::Error {
-                node_id, message, ..
+                node_id,
+                message,
+                reason,
             } => {
                 if let Some(n) = node_id.and_then(|id| self.node_mut(id)) {
                     n.status = NodeStatus::Error;
                     n.content.error = Some(message.clone());
+                    n.content.end = reason.or(n.content.end);
                 }
-                if message == "cancelled" {
+                if reason == Some(EndReason::Cancelled) {
                     self.status = "turn cancelled".into();
                 } else {
                     self.set_error(format!("error: {message}"));
@@ -2390,10 +2412,17 @@ mod tests {
         });
         assert_eq!(m.status, "turn failed: it broke");
         assert!(m.status_is_error());
+        // The typed reason decides, not the text: a bare "cancelled" with no reason is an error.
         m.apply(Event::Error {
             node_id: Some(2),
             message: "cancelled".into(),
             reason: None,
+        });
+        assert_eq!(m.status, "error: cancelled");
+        m.apply(Event::Error {
+            node_id: Some(2),
+            message: "cancelled".into(),
+            reason: Some(EndReason::Cancelled),
         });
         assert_eq!(m.status, "turn cancelled");
         assert!(!m.status_is_error());

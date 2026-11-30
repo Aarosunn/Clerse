@@ -3231,14 +3231,14 @@ mod tests {
         let (wb, cx) = busy_live(cx);
         cx.simulate_input("held");
         cx.simulate_keystrokes("enter");
-        // The daemon's cancel ends the turn as the error "cancelled".
+        // The daemon's cancel ends the turn as an error with the typed reason `cancelled`.
         turn_ends(
             &wb,
             cx,
             Event::Error {
                 node_id: Some(2),
                 message: "cancelled".into(),
-                reason: None,
+                reason: Some(clerse_protocol::EndReason::Cancelled),
             },
         );
         assert_eq!(sent(&wb, cx), vec![]);
