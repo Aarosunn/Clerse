@@ -311,6 +311,8 @@ pub struct Model {
     pub asides: Vec<Aside>,
     /// The next Enter asks a side question (`b`, or the attach menu) instead of sending a turn.
     pub btw_armed: bool,
+    /// `E`: the next Enter saves the composer text as this chat's description (its root node id).
+    pub desc_armed: Option<NodeId>,
     /// Chips above the text box: what the next turn carries (`attach`).
     pub attachments: Vec<AttachmentInput>,
     queued_attachments: Vec<AttachmentInput>,
@@ -386,6 +388,7 @@ impl Model {
             context: Default::default(),
             asides: vec![],
             btw_armed: false,
+            desc_armed: None,
             attachments: vec![],
             queued_attachments: vec![],
             turn_options: Default::default(),
@@ -1219,6 +1222,7 @@ impl Model {
             }
             "f" => return self.fork(),
             "b" => self.arm_btw(),
+            "E" => self.arm_description(),
             "D" => return self.delete_newest_aside(),
             "B" => return self.branch_from_newest_aside(),
             "enter" | "i" => {
@@ -1301,6 +1305,36 @@ impl Model {
             self.btw_armed = true;
             self.status = "side question: type it, Enter asks, Esc cancels".into();
         }
+    }
+
+    /// The root of the chat `id` belongs to.
+    fn root_of(&self, mut id: NodeId) -> Option<NodeId> {
+        loop {
+            let n = self.nodes.iter().find(|n| n.id == id)?;
+            match n.parent_id {
+                Some(p) => id = p,
+                None => return Some(id),
+            }
+        }
+    }
+
+    /// `E`: edit the selected chat's description in the composer (one line; Enter saves, Esc
+    /// cancels, an empty text clears it).
+    pub fn arm_description(&mut self) {
+        let Some(root) = self.selected.and_then(|id| self.root_of(id)) else {
+            self.status = "select a chat to describe".into();
+            return;
+        };
+        let current = self
+            .nodes
+            .iter()
+            .find(|n| n.id == root)
+            .and_then(|n| n.content.description.clone())
+            .unwrap_or_default();
+        self.set_mode(Mode::Insert);
+        self.prompt.set(&current);
+        self.desc_armed = Some(root);
+        self.status = "description: Enter saves, Esc cancels".into();
     }
 
     /// The side questions asked from the selected message or anything above it, oldest first.
@@ -1553,6 +1587,20 @@ impl Model {
             self.status = "not connected — prompt kept".into();
             return vec![];
         }
+        // A description: the composer text, possibly empty (clears it), saved as the owner's.
+        if let Some(node_id) = self.desc_armed.take() {
+            let text = self.prompt.take();
+            self.enter_mode(Mode::Normal);
+            return vec![Call::ChatUpdate {
+                node_id,
+                title: None,
+                description: Some(text.trim().to_owned()),
+                by: clerse_protocol::Author::Owner,
+                starred: None,
+                collection: None,
+                state: None,
+            }];
+        }
         if self.prompt.text.trim().is_empty() {
             self.status = "empty prompt — type something, or Esc".into();
             return vec![];
@@ -1746,6 +1794,7 @@ impl Model {
         if mode == Mode::Normal {
             self.resend = None;
             self.btw_armed = false;
+            self.desc_armed = None;
         }
         self.mode = mode;
     }
@@ -1755,6 +1804,7 @@ impl Model {
         if mode == Mode::Normal {
             self.resend = None;
             self.btw_armed = false;
+            self.desc_armed = None;
         }
         if self.mode == Mode::Modal {
             self.prev_mode = mode;
@@ -2187,6 +2237,40 @@ mod tests {
         assert!(calls.is_empty());
         assert_eq!(m.mode, Mode::Insert);
         assert_eq!(m.prompt.text, "y", "prompt kept");
+    }
+
+    #[test]
+    fn capital_e_edits_the_chats_description_in_the_composer() {
+        let mut m = model();
+        m.nodes[0].content.description = Some("old".into());
+        press(&mut m, &["E"]);
+        assert_eq!(m.mode, Mode::Insert);
+        assert_eq!(m.prompt.text, "old", "starts from the stored text");
+        m.prompt.set("  new words ");
+        let root = m.nodes[0].id;
+        assert_eq!(
+            press(&mut m, &["enter"]),
+            vec![Call::ChatUpdate {
+                node_id: root,
+                title: None,
+                description: Some("new words".into()),
+                by: clerse_protocol::Author::Owner,
+                starred: None,
+                collection: None,
+                state: None,
+            }]
+        );
+        assert!(m.desc_armed.is_none() && m.mode == Mode::Normal);
+        // Esc cancels; an empty text clears.
+        press(&mut m, &["E", "escape"]);
+        assert!(m.desc_armed.is_none() && m.mode == Mode::Normal);
+        press(&mut m, &["E"]);
+        m.prompt.set("");
+        let calls = press(&mut m, &["enter"]);
+        assert!(matches!(
+            &calls[..],
+            [Call::ChatUpdate { description: Some(d), .. }] if d.is_empty()
+        ));
     }
 
     #[test]

@@ -266,6 +266,9 @@ pub enum Item {
     Failed(String),
     /// An inline approval card.
     Permission(PermissionCard),
+    /// The chat's description (the root node's `content.description`), first line of a chat's
+    /// thread. `by_agent`: the daemon wrote it, not the owner (`E` edits it).
+    Description { text: String, by_agent: bool },
 }
 
 /// One line of Claude's task list.

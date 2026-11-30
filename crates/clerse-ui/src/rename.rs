@@ -1,7 +1,6 @@
-//! Inline rename of a branch window's or Viewer window's tab title (preview Dsov v6). Pure: the
-//! workbench owns the text field and `UiState::titles` holds the new names; this is only the rules.
-//!
-//! Chats keep their derived title: renaming one waits for a daemon-side titles op.
+//! Inline rename of a chat's, branch's or Viewer's tab title (preview Dsov v6). Pure: the
+//! workbench owns the text field; this is only the rules. A branch or Viewer name is kept in
+//! `UiState::titles`; a chat's goes to the daemon (`chat.update`, `TitleKey::Chat`).
 
 use crate::scene::{Win, WinId};
 
@@ -29,8 +28,8 @@ impl Rename {
     }
 }
 
-/// Not folded tabs or stack members. Which windows are branches or Viewers (and not chats) is
-/// decided by `derive`, which gives only those a title key.
+/// Not folded tabs or stack members. Which windows can be renamed at all is decided by
+/// `derive`, which gives only those a title key.
 pub fn can_rename(w: &Win) -> bool {
     !w.folded && w.stack.is_none()
 }

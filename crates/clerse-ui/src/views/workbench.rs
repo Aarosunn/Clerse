@@ -1403,7 +1403,23 @@ impl Workbench {
             && let Some(l) = self.live_mut()
             && l.title_key.values().any(|k| *k == key)
         {
-            l.ui.titles.insert(key, t);
+            match key {
+                // A chat's title is the daemon's (`chat.update`); it comes back as `node_updated`.
+                crate::derive::TitleKey::Chat(root) => {
+                    l.send_all(vec![clerse_protocol::Call::ChatUpdate {
+                        node_id: root,
+                        title: Some(t),
+                        description: None,
+                        by: clerse_protocol::Author::Owner,
+                        starred: None,
+                        collection: None,
+                        state: None,
+                    }]);
+                }
+                _ => {
+                    l.ui.titles.insert(key, t);
+                }
+            }
             l.dirty = true;
         }
         // Focus goes where the mode says (the composer in Insert), not always the canvas.
@@ -2201,6 +2217,21 @@ impl Workbench {
         let Some(key) = live::key_name(&e.keystroke) else {
             return;
         };
+        // Canvas `e`: rename the selected chat or branch (the same field a double click opens).
+        if key == "e"
+            && self.on_canvas()
+            && self
+                .live_ref()
+                .is_some_and(|l| l.model.mode == Mode::Normal)
+            && let Some(win) = self.live_ref().and_then(|l| {
+                l.model
+                    .selected
+                    .and_then(|n| l.win_of_node.get(&n).copied())
+            })
+        {
+            self.start_rename(win, window, cx);
+            return self.after_model(window, cx);
+        }
         // Reader `e`: widen / narrow the right column (view-only state).
         if key == "e"
             && self.view() == View::Reader
@@ -3817,6 +3848,42 @@ mod tests {
         click(cx, point(px(5.), px(700.)));
         assert!(wb.read_with(cx, |t, _| t.renaming.is_none()));
         assert_eq!(title(cx), "Spec notes", "blank keeps the old name");
+    }
+
+    #[gpui::test]
+    fn a_chat_is_renamed_by_double_click_or_e_and_the_name_goes_to_the_daemon(
+        cx: &mut TestAppContext,
+    ) {
+        let (wb, cx) = open_live(cx);
+        sent(&wb, cx);
+        let rename = |root: i64, t: &str| Call::ChatUpdate {
+            node_id: root,
+            title: Some(t.into()),
+            description: None,
+            by: clerse_protocol::Author::Owner,
+            starred: None,
+            collection: None,
+            state: None,
+        };
+        // Double click on the chat's title.
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+        let p = cx.debug_bounds("win-title").expect("title").center();
+        double_click(cx, p);
+        assert!(wb.read_with(cx, |t, _| t.renaming.is_some()), "field opens");
+        cx.simulate_input("Parser work");
+        cx.simulate_keystrokes("enter");
+        assert_eq!(sent(&wb, cx), vec![rename(1, "Parser work")]);
+        // `e` opens the same field for the selected chat; Esc leaves it alone.
+        cx.simulate_keystrokes("e");
+        assert!(wb.read_with(cx, |t, _| t.renaming.is_some()), "e opens it");
+        cx.simulate_input("Other");
+        cx.simulate_keystrokes("escape");
+        assert!(sent(&wb, cx).is_empty());
+        cx.simulate_keystrokes("e");
+        cx.simulate_input("Second name");
+        cx.simulate_keystrokes("enter");
+        assert_eq!(sent(&wb, cx), vec![rename(1, "Second name")]);
     }
 
     #[gpui::test]

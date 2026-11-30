@@ -263,6 +263,10 @@ pub fn tool_view(
         Item::Stopped(t) => {
             ui::quiet_row(size, None, "stopped", t.as_deref().unwrap_or("")).into_any_element()
         }
+        Item::Description { text, by_agent } => {
+            let by = if *by_agent { "  · by Claude" } else { "" };
+            ui::quiet_row(size, None, "About", &format!("{text}{by}")).into_any_element()
+        }
         Item::Failed(why) => {
             let row = ui::quiet_row(size, Some(Icon::X), "Failed", why);
             let Some(on) = on else {
@@ -696,6 +700,7 @@ fn bar_rows(items: &[Item], chars_per_line: usize) -> Vec<(usize, bool)> {
             | Item::ToolGroup(_)
             | Item::ToolsFolded(_)
             | Item::PlanNote { .. }
+            | Item::Description { .. }
             | Item::Stopped(_)
             | Item::Failed(_) => (1, false),
             Item::Plan(p) => (p.len() + 2, false),
@@ -898,6 +903,7 @@ impl ThreadWindow {
             | Item::ToolsFolded(_)
             | Item::Plan(_)
             | Item::PlanNote { .. }
+            | Item::Description { .. }
             | Item::Stopped(_)
             | Item::Failed(_) => {
                 let on = self.on_event.clone();

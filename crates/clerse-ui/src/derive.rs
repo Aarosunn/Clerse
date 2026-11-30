@@ -10,7 +10,8 @@
 use std::collections::{BTreeSet, HashMap};
 
 use clerse_protocol::{
-    EndReason, Node, NodeId, NodeStatus, PermissionOutcome, PermissionRequest, Role, ToolCall,
+    Author, EndReason, Node, NodeId, NodeStatus, PermissionOutcome, PermissionRequest, Role,
+    ToolCall,
 };
 use serde_json::Value;
 
@@ -67,6 +68,8 @@ pub struct UiState {
 /// `tab_group`) or a pinned file (its path). Never a position, so closing others cannot move it.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum TitleKey {
+    /// A chat (root node id): its title lives in the daemon (`chat.update`), not in `titles`.
+    Chat(NodeId),
     Branch(WinId),
     Viewer(WinId),
     File(String),
@@ -510,7 +513,10 @@ fn branch_height(w: &Win) -> f32 {
                     Item::Tool(_) | Item::ToolsFolded(_) => 22.,
                     Item::ToolGroup(g) if g.open => 22. * (1 + g.rows.len()) as f32,
                     Item::ToolGroup(_) => 22.,
-                    Item::Stopped(_) | Item::Failed(_) | Item::PlanNote { .. } => 22.,
+                    Item::Stopped(_)
+                    | Item::Failed(_)
+                    | Item::PlanNote { .. }
+                    | Item::Description { .. } => 22.,
                     Item::Plan(p) => 30. + 22. * p.len() as f32,
                     Item::Permission(p) => {
                         170. + 20. * (p.preview.len() + (p.preview_more > 0) as usize) as f32
@@ -637,6 +643,17 @@ fn thread_win(
     let id = head.map_or(EMPTY_WIN, |h| h as WinId);
     let nodes: Vec<&Node> = chain.iter().map(|&i| &model.nodes[i]).collect();
     let mut items = vec![];
+    // A chat (a thread that starts at a root node) carries its metadata on that root.
+    let chat_root = nodes.first().copied().filter(|n| n.parent_id.is_none());
+    if let Some(root) = chat_root
+        && let Some(text) = &root.content.description
+    {
+        d.node_of_item.insert((id, 0), root.id);
+        items.push(Item::Description {
+            text: text.clone(),
+            by_agent: root.content.described_by == Some(Author::Agent),
+        });
+    }
     // Only the chat's newest TodoWrite is drawn (as the plan card); older lists are not repeated.
     let latest_todo = nodes
         .iter()
@@ -728,7 +745,16 @@ fn thread_win(
     {
         d.title_key.insert(id, key.clone());
     }
-    let title = ctx.ui.titles.get(&key).cloned().unwrap_or_else(|| {
+    if let Some(root) = chat_root {
+        d.title_key.insert(id, TitleKey::Chat(root.id));
+    }
+    let stored = ctx
+        .ui
+        .titles
+        .get(&key)
+        .cloned()
+        .or_else(|| chat_root.and_then(|n| n.content.title.clone()));
+    let title = stored.unwrap_or_else(|| {
         nodes
             .iter()
             .find(|n| n.role == Role::User && !n.content.text.trim().is_empty())

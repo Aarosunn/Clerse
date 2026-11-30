@@ -115,6 +115,39 @@ fn single_chain_is_one_window() {
 }
 
 #[test]
+fn a_chat_shows_the_root_nodes_title_and_description_and_is_renamable() {
+    let mut nodes = chain();
+    nodes[0].content.title = Some("Fix the parser".into());
+    nodes[0].content.description = Some("Why the tape replay drops lines".into());
+    nodes[0].content.described_by = Some(clerse_protocol::Author::Agent);
+    // A branch off reply 2 keeps its derived name: titles belong to the chat's root only.
+    nodes.extend([u(5, Some(2)), a(6, 5)]);
+    let m = model(nodes);
+    let d = run(&m, &UiState::default());
+    assert_eq!(win(&d, 1).title, "Fix the parser");
+    assert_eq!(d.title_key[&1], clerse_ui::derive::TitleKey::Chat(1));
+    assert_eq!(
+        items(&d, 1)[0],
+        Item::Description {
+            text: "Why the tape replay drops lines".into(),
+            by_agent: true
+        }
+    );
+    // The description is the first line; the messages follow and still map to their nodes.
+    assert_eq!(items(&d, 1).len(), 5);
+    assert_eq!(d.node_of_item[&(1, 1)], 1);
+    assert_eq!(win(&d, 5).title, "prompt 5");
+    assert!(matches!(
+        d.title_key[&5],
+        clerse_ui::derive::TitleKey::Branch(5)
+    ));
+    // Without stored text the title comes from the first message and there is no extra line.
+    let d = run(&model(chain()), &UiState::default());
+    assert_eq!(win(&d, 1).title, "prompt 1");
+    assert_eq!(items(&d, 1).len(), 4);
+}
+
+#[test]
 fn fork_in_the_middle_is_a_second_window_with_a_branch_link() {
     // 1 → 2 → 3 → 4, and 5 → 6 forked from reply 2.
     let mut nodes = chain();
@@ -1205,7 +1238,7 @@ fn a_failed_edit_says_so_on_its_row_and_in_its_window_and_nothing_opens_by_itsel
 }
 
 #[test]
-fn a_renamed_branch_shows_everywhere_and_a_root_chat_is_not_renamable() {
+fn a_renamed_branch_shows_everywhere_and_a_root_chat_renames_through_the_daemon() {
     use clerse_ui::derive::TitleKey;
     let mut nodes = chain();
     nodes.extend([u(5, Some(2)), a(6, 5), u(7, None), a(8, 7)]);
@@ -1220,10 +1253,14 @@ fn a_renamed_branch_shows_everywhere_and_a_root_chat_is_not_renamable() {
         Some("per-tool"),
         "the composer tab follows"
     );
-    // Main and a second root chat have no key (chats wait for the titles backend).
+    // Rewritten for the titles backend: the root chats (1 and 7) are renamable too, but their
+    // key names the chat's root node, because the title is the daemon's (`chat.update`).
     let mut keys: Vec<_> = d.title_key.keys().copied().collect();
     keys.sort();
-    assert_eq!(keys, [5]);
+    assert_eq!(keys, [1, 5, 7]);
+    assert_eq!(d.title_key[&1], TitleKey::Chat(1));
+    assert_eq!(d.title_key[&7], TitleKey::Chat(7));
+    assert_eq!(d.title_key[&5], TitleKey::Branch(5));
 }
 
 #[test]
