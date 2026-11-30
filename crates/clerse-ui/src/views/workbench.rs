@@ -3879,10 +3879,7 @@ mod tests {
         for row in ["add-row-1", "add-row-2", "add-row-3", "add-row-4"] {
             click_on(cx, row);
             assert!(sent(&wb, cx).is_empty(), "{row} sends nothing");
-            assert!(
-                cx.debug_bounds("add-drawer").is_some(),
-                "{row} keeps it open"
-            );
+            assert!(wb.read_with(cx, |t, _| t.add_open), "{row} keeps it open");
         }
     }
 
