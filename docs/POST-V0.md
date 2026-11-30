@@ -13,7 +13,7 @@ Goal: run commands, dev servers and an editor without leaving Clerse. Each step 
 Open: focus switching between two modal apps; daemon running commands means revisiting socket trust (ADR 0003).
 SPEC currently says Clerse is not a terminal multiplexer.
 
-Project picker: yazi-style folder-only picker (proposed for v0, not confirmed).
+Project picker: real yazi via `--cwd-file` (decided 2026-11-30, see V0.md); later inside the Clerse terminal.
 
 ## Window edges
 - Left (hover radial): notes (editable, persistent: key info, progress lists) and side chats (list, organise, start).
