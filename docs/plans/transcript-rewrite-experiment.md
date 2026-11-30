@@ -129,3 +129,13 @@ fixed prefix; that beats transcript cleaning. Not tested: whether a repo CLAUDE.
 - **Cache after 6 min idle:** no miss (1h TTL confirmed).
 - **Release rebuild of `pulldown-cmark` in exp 6:** not a reflink effect; the main `target/release` predated that
   dependency.
+
+## Derail experiment (2026-11-30, ≈ $3.5; data `target/run-notes/run6/exp/derail/`)
+Halfway session: 2 good turns (task + 2 rules), a 6-turn user-pushed derail (SQLite, extra field, SQL report), files
+reverted and the derail retracted, then "finish per the spec". Arms: native resume, native + "ignore turns X-Y" note,
+cut (pasted history without the derail), pasted-full (control). Score /4 (pytest, hidden checks, 2 rules) + leakage.
+- haiku n=6: all arms 4.00 except cut 3.83 (one rule/spec conflict, not leakage); 0 leakage anywhere.
+- sonnet n=8: all arms 4.00, 0 leakage. Cost: cut $0.065 vs native $0.091 (-29%; haiku -20%): the smaller context is
+  re-read on every tool call of the continuation, so cutting a long derail pays back even though native is warm.
+- Verdict: no quality gain from cutting an explicitly retracted derail (ceiling); a cost gain when the cut part is
+  large relative to the continuation's tool calls. Not tested: subtle, uncorrected derails; partial reverts.
