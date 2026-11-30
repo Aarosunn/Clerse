@@ -1194,3 +1194,206 @@ async fn a_request_without_tool_use_id_still_works() {
     assert_eq!(a.status, NodeStatus::Done);
     assert!(a.content.tools.iter().all(|t| t.permission.is_none()));
 }
+
+// ---------- turn.resend (ADR 0005) ----------
+
+fn last_argv(env: &Env) -> String {
+    env.log()
+        .lines()
+        .rfind(|l| l.starts_with("argv "))
+        .unwrap()
+        .to_owned()
+}
+
+fn last_stdin(env: &Env) -> String {
+    env.log()
+        .lines()
+        .rfind(|l| l.starts_with("stdin "))
+        .unwrap()
+        .to_owned()
+}
+
+/// Two turns: root U0 -> A1 -> U2 -> A2. Returns (pid, a1, u2).
+async fn two_turns(env: &Env, c: &mut Client) -> (i64, i64, i64) {
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "first").await;
+    let a2 = c.turn(a1, "second").await;
+    let u2 = c
+        .nodes(pid)
+        .await
+        .iter()
+        .find(|n| n.id == a2)
+        .unwrap()
+        .parent_id
+        .unwrap();
+    (pid, a1, u2)
+}
+
+#[tokio::test]
+async fn resend_makes_a_sibling_and_resumes_the_parent_session() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, a1, u2) = two_turns(&env, &mut c).await;
+    let before = c.nodes(pid).await;
+
+    let started = c.call("turn.resend", json!({"node_id": u2})).await;
+    let (u3, a3) = (
+        started["user_node"]["id"].as_i64().unwrap(),
+        started["assistant_node"]["id"].as_i64().unwrap(),
+    );
+    c.wait_event(|e| matches!(e, Event::Result { node_id, .. } if *node_id == a3))
+        .await;
+
+    let after = c.nodes(pid).await;
+    let new_user = after.iter().find(|n| n.id == u3).unwrap();
+    assert_eq!(new_user.parent_id, Some(a1), "same parent as the original");
+    assert_eq!(new_user.content.text, "second");
+    assert_eq!(new_user.content.resend_of, Some(u2));
+    assert_eq!(new_user.status, NodeStatus::Done);
+    assert_eq!(
+        after.iter().find(|n| n.id == a3).unwrap().parent_id,
+        Some(u3)
+    );
+    // Nothing that existed changed.
+    for old in &before {
+        assert_eq!(after.iter().find(|n| n.id == old.id), Some(old));
+    }
+    // The new turn forked the PARENT's session, not the first attempt's.
+    let parent_sid = sid_of(&after, a1);
+    assert!(
+        last_argv(&env).contains(&format!("--resume {parent_sid} --fork-session")),
+        "{}",
+        last_argv(&env)
+    );
+}
+
+#[tokio::test]
+async fn resend_with_a_prompt_uses_the_new_text() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, _, u2) = two_turns(&env, &mut c).await;
+    let started = c
+        .call("turn.resend", json!({"node_id": u2, "prompt": "edited"}))
+        .await;
+    let a3 = started["assistant_node"]["id"].as_i64().unwrap();
+    c.wait_event(|e| matches!(e, Event::Result { node_id, .. } if *node_id == a3))
+        .await;
+    assert!(last_stdin(&env).contains("edited"), "{}", last_stdin(&env));
+    let nodes = c.nodes(pid).await;
+    let orig = nodes.iter().find(|n| n.id == u2).unwrap();
+    assert_eq!(orig.content.text, "second", "the original is not rewritten");
+    let new = nodes
+        .iter()
+        .find(|n| n.id == started["user_node"]["id"].as_i64().unwrap())
+        .unwrap();
+    assert_eq!(new.content.text, "edited");
+    assert_eq!(new.content.resend_of, Some(u2));
+}
+
+#[tokio::test]
+async fn resend_of_a_root_starts_a_new_root() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    c.turn(root, "first").await;
+    let started = c.call("turn.resend", json!({"node_id": root})).await;
+    let a = started["assistant_node"]["id"].as_i64().unwrap();
+    c.wait_event(|e| matches!(e, Event::Result { node_id, .. } if *node_id == a))
+        .await;
+    let nodes = c.nodes(pid).await;
+    let new = nodes
+        .iter()
+        .find(|n| n.id == started["user_node"]["id"].as_i64().unwrap())
+        .unwrap();
+    assert_eq!((new.parent_id, new.content.resend_of), (None, Some(root)));
+    assert!(!last_argv(&env).contains("--resume"), "{}", last_argv(&env));
+}
+
+#[tokio::test]
+async fn resend_after_a_failed_turn() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let good = c.turn(root, "first").await;
+    let bogus = env.dir.path().join("no-such-claude");
+    c.call(
+        "settings.set",
+        json!({"scope": "global", "key": "claude_bin", "value": bogus}),
+    )
+    .await;
+    let started = c
+        .call("turn.send", json!({"node_id": good, "prompt": "second"}))
+        .await;
+    let (u2, bad) = (
+        started["user_node"]["id"].as_i64().unwrap(),
+        started["assistant_node"]["id"].as_i64().unwrap(),
+    );
+    c.wait_event(|e| matches!(e, Event::Error { node_id: Some(n), .. } if *n == bad))
+        .await;
+    c.call(
+        "settings.set",
+        json!({"scope": "global", "key": "claude_bin", "value": ""}),
+    )
+    .await;
+
+    let started = c.call("turn.resend", json!({"node_id": u2})).await;
+    let a = started["assistant_node"]["id"].as_i64().unwrap();
+    c.wait_event(|e| matches!(e, Event::Result { node_id, .. } if *node_id == a))
+        .await;
+    let nodes = c.nodes(pid).await;
+    assert_eq!(
+        nodes.iter().find(|n| n.id == a).unwrap().status,
+        NodeStatus::Done
+    );
+    let failed = nodes.iter().find(|n| n.id == bad).unwrap();
+    assert_eq!(failed.status, NodeStatus::Error, "the failed attempt stays");
+    assert_eq!(failed.content.end, Some(EndReason::SpawnFailed));
+}
+
+#[tokio::test]
+async fn resend_rejects_assistant_draft_unknown_and_busy() {
+    let env = Env::new("deny").await; // blocks on its control_request
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let code = |r: Result<Value, (String, String)>| r.unwrap_err().0;
+    // A draft has nothing to resend.
+    assert_eq!(
+        code(c.try_call("turn.resend", json!({"node_id": root})).await),
+        "bad_request"
+    );
+    assert_eq!(
+        code(c.try_call("turn.resend", json!({"node_id": 9999})).await),
+        "not_found"
+    );
+    let started = c
+        .call("turn.send", json!({"node_id": root, "prompt": "write"}))
+        .await;
+    let a = started["assistant_node"]["id"].as_i64().unwrap();
+    // Running: busy, and nothing was created.
+    let n = c.nodes(pid).await.len();
+    assert_eq!(
+        code(c.try_call("turn.resend", json!({"node_id": root})).await),
+        "busy"
+    );
+    assert_eq!(c.nodes(pid).await.len(), n);
+    let req = c.control_request().await;
+    c.call(
+        "permission.respond",
+        json!({"request_id": req.request_id, "decision": "deny"}),
+    )
+    .await;
+    c.wait_event(|e| matches!(e, Event::Result { .. })).await;
+    // Assistant node, and an empty edit.
+    assert_eq!(
+        code(c.try_call("turn.resend", json!({"node_id": a})).await),
+        "bad_request"
+    );
+    assert_eq!(
+        code(
+            c.try_call("turn.resend", json!({"node_id": root, "prompt": "  "}))
+                .await
+        ),
+        "bad_request"
+    );
+    assert_eq!(c.nodes(pid).await.len(), n, "rejections create nothing");
+}

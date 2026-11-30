@@ -90,6 +90,10 @@ pub struct NodeContent {
     /// HTTP status the CLI reported for a failed API call, for example 529.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api_status: Option<u16>,
+    /// User node only: the sent user node this one asks again (retry, or edit-and-resend).
+    /// Set by `turn.resend`; absent on ordinary messages and deliberate forks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resend_of: Option<NodeId>,
 }
 
 /// Why a turn ended. `content.error` keeps human-readable text for display only.
@@ -240,6 +244,17 @@ pub enum Call {
     /// Progress arrives as events on `events.subscribe`. One turn at a time (v0).
     #[serde(rename = "turn.send")]
     TurnSend { node_id: NodeId, prompt: String },
+    /// → [`TurnStarted`]. Asks the sent user message `node_id` again as a NEW SIBLING turn: a new
+    /// user node under the same parent (a new root if `node_id` is a root) with
+    /// `content.resend_of = node_id` and the text `prompt` (default: the original text, i.e. a
+    /// retry; given, i.e. edit-and-resend). The original turn is never changed (ADR 0005).
+    /// Errors: `not_found`, `bad_request` (assistant node, draft, empty prompt), `busy`.
+    #[serde(rename = "turn.resend")]
+    TurnResend {
+        node_id: NodeId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        prompt: Option<String>,
+    },
     /// → `null`. Stops the running turn, if any (kills the `claude` process group);
     /// its assistant node ends as Error "cancelled". Needed because a hung tool would
     /// otherwise hold the one-turn slot until the daemon restarts.
@@ -656,5 +671,36 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn turn_resend_parses_with_and_without_prompt() {
+        let r = parse(json!({"id": 1, "method": "turn.resend", "params": {"node_id": 3}}));
+        assert_eq!(
+            r.call,
+            Call::TurnResend {
+                node_id: 3,
+                prompt: None
+            }
+        );
+        let r = parse(json!({"id": 2, "method": "turn.resend",
+            "params": {"node_id": 3, "prompt": "again"}}));
+        assert_eq!(
+            r.call,
+            Call::TurnResend {
+                node_id: 3,
+                prompt: Some("again".into())
+            }
+        );
+        let line = encode(&Request {
+            id: 3,
+            call: Call::TurnResend {
+                node_id: 3,
+                prompt: None,
+            },
+        });
+        assert!(!line.contains("prompt"), "{line}");
+        let c: NodeContent = serde_json::from_str(r#"{"text":"x","resend_of":7}"#).unwrap();
+        assert_eq!(c.resend_of, Some(7));
     }
 }

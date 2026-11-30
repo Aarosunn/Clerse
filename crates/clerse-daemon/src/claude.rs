@@ -330,12 +330,7 @@ impl Drop for Busy {
     }
 }
 
-/// Validate, create the user + assistant nodes, and start the turn in the background.
-pub fn start_turn(
-    app: &Arc<App>,
-    node_id: NodeId,
-    prompt: String,
-) -> Result<TurnStarted, RpcError> {
+fn check_prompt(prompt: &str) -> Result<(), RpcError> {
     if prompt.trim().is_empty() {
         return Err(bad_request("prompt is empty or whitespace-only"));
     }
@@ -344,6 +339,39 @@ pub fn start_turn(
             "prompt exceeds {MAX_PROMPT_CHARS} characters; reference large files with @path instead"
         )));
     }
+    Ok(())
+}
+
+/// `turn.send`: validate, create the user + assistant nodes, start the turn in the background.
+pub fn start_turn(
+    app: &Arc<App>,
+    node_id: NodeId,
+    prompt: String,
+) -> Result<TurnStarted, RpcError> {
+    check_prompt(&prompt)?;
+    begin_turn(app, node_id, Some(prompt), false)
+}
+
+/// `turn.resend`: ask the sent user node `node_id` again as a new sibling turn (ADR 0005).
+pub fn resend_turn(
+    app: &Arc<App>,
+    node_id: NodeId,
+    prompt: Option<String>,
+) -> Result<TurnStarted, RpcError> {
+    if let Some(p) = &prompt {
+        check_prompt(p)?;
+    }
+    begin_turn(app, node_id, prompt, true)
+}
+
+/// Shared by send and resend. `resend`: `node_id` is a sent user node and `prompt` defaults to its
+/// text; otherwise `node_id` is a draft user node or an assistant node and `prompt` is set.
+fn begin_turn(
+    app: &Arc<App>,
+    node_id: NodeId,
+    prompt: Option<String>,
+    resend: bool,
+) -> Result<TurnStarted, RpcError> {
     if app
         .busy
         .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
@@ -370,13 +398,26 @@ pub fn start_turn(
         .map_err(internal)?
         .ok_or_else(|| internal("node's project is missing"))?;
 
-    if target.role == Role::User && target.status != NodeStatus::Draft {
-        return Err(bad_request("send from the assistant reply or a draft"));
-    }
+    // `resend` = the user message is re-asked: the new user node takes the original's place under
+    // its parent, so the chain it continues is the original's ancestors (empty for a root).
+    let (prompt, parent, resend_of, is_draft) = if resend {
+        if target.role != Role::User || target.status == NodeStatus::Draft {
+            return Err(bad_request("resend a sent user message"));
+        }
+        let prompt = prompt.unwrap_or_else(|| target.content.text.clone());
+        check_prompt(&prompt)?;
+        (prompt, target.parent_id, Some(target.id), false)
+    } else {
+        if target.role == Role::User && target.status != NodeStatus::Draft {
+            return Err(bad_request("send from the assistant reply or a draft"));
+        }
+        let is_draft = target.role == Role::User; // (non-draft users were rejected above)
+        let prompt = prompt.expect("send always has a prompt");
+        (prompt, Some(target.id), None, is_draft)
+    };
     // Plan before touching the DB, so a failure here can't leave a node stuck `streaming`.
     let mut chain = app.store.ancestors(target.id).map_err(internal)?;
-    let is_draft = target.role == Role::User; // (non-draft users were rejected above)
-    if !is_draft {
+    if !resend && !is_draft {
         chain.push(target.clone());
     }
     let (resume, prompt_to_send) = plan_resume(&chain, &prompt);
@@ -391,17 +432,12 @@ pub fn start_turn(
     } else {
         let content = NodeContent {
             text: prompt.clone(),
+            resend_of,
             ..Default::default()
         };
         let n = app
             .store
-            .insert_node(
-                project.id,
-                Some(target.id),
-                Role::User,
-                NodeStatus::Done,
-                content,
-            )
+            .insert_node(project.id, parent, Role::User, NodeStatus::Done, content)
             .map_err(internal)?;
         app.emit(project.id, Event::NodeCreated { node: n.clone() });
         n

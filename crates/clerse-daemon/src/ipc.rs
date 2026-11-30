@@ -243,6 +243,9 @@ fn dispatch(
             to_value(node)
         }
         Call::TurnSend { node_id, prompt } => to_value(claude::start_turn(app, node_id, prompt)?),
+        Call::TurnResend { node_id, prompt } => {
+            to_value(claude::resend_turn(app, node_id, prompt)?)
+        }
         Call::TurnCancel {} => {
             app.cancel_turn();
             Ok(Value::Null)
