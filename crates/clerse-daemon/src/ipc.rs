@@ -312,8 +312,14 @@ fn dispatch(
             .unwrap_or(json!(null))),
         Call::SettingsSet { scope, key, value } => {
             // `global/model` goes straight to `--model`: same check as a turn's own model.
+            // `null` or "" clears it (the settings sheet's "claude's default").
             if scope == "global" && key == "model" {
-                claude::check_model(value.as_str().unwrap_or(""))?;
+                match &value {
+                    Value::Null => {}
+                    Value::String(m) if m.is_empty() => {}
+                    Value::String(m) => claude::check_model(m)?,
+                    _ => return Err(err("bad_request", "model must be a string or null")),
+                }
             }
             store.set_setting(&scope, &key, &value).map_err(internal)?;
             Ok(Value::Null)

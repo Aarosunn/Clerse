@@ -1374,6 +1374,33 @@ async fn a_bad_model_is_refused_before_any_node_is_made() {
     assert!(env.log().matches("argv ").count() == 1);
 }
 
+#[tokio::test]
+async fn the_global_model_can_be_cleared_with_null_or_an_empty_string() {
+    // Review-4 #4: the settings sheet clears the model by sending null.
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    for clear in [json!(null), json!("")] {
+        c.call(
+            "settings.set",
+            json!({"scope":"global","key":"model","value":"haiku"}),
+        )
+        .await;
+        c.call(
+            "settings.set",
+            json!({"scope":"global","key":"model","value":clear}),
+        )
+        .await;
+        let got = c
+            .call("settings.get", json!({"scope":"global","key":"model"}))
+            .await;
+        assert!(got.is_null() || got == json!(""), "{got}");
+    }
+    // A cleared model sends no --model.
+    let (_, root) = c.setup(&env.proj()).await;
+    c.turn(root, "hi").await;
+    assert!(!env.argv(0).contains("--model"), "{}", env.argv(0));
+}
+
 /// Real recording: a `get_context_usage` `control_response` sent after a turn's `result`.
 const CONTEXT_SAMPLE: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),

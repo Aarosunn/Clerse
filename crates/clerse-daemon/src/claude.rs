@@ -658,7 +658,13 @@ fn begin_turn(
     // The setting is checked here too (before any node exists): it was stored before `settings.set` validated it.
     let model = options.model.clone().or_else(|| setting_str(app, "model"));
     if let Some(m) = &model {
-        check_model(m)?;
+        // Name the setting when that is where it came from (an old row can hold a bad value).
+        let from = if options.model.is_some() {
+            ""
+        } else {
+            "the global/model setting: "
+        };
+        check_model(m).map_err(|e| bad_request(format!("{from}{}", e.message)))?;
     }
     let (resume, prompt_to_send) = plan_resume(&chain, &prompt);
     // The parent's cumulative total (rows from before the fix kept it in `cost_usd`).
