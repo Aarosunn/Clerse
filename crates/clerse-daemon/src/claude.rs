@@ -27,6 +27,8 @@ const MAX_PROMPT_CHARS: usize = 1_000_000;
 const MAX_ATTACHMENTS: usize = 20;
 const MAX_IMAGE_BYTES: u64 = 5 * 1024 * 1024;
 const MAX_TEXT_BYTES: u64 = 256 * 1024;
+/// All text attachments of one message: a prompt should not outgrow the context window.
+const MAX_TEXT_TOTAL: u64 = 1024 * 1024;
 const MAX_ATTACHMENT_TOTAL: u64 = 20 * 1024 * 1024;
 const IMAGE_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 const MAX_TOOL_RESULT_BYTES: usize = 4096;
@@ -470,11 +472,14 @@ fn check_attachments(atts: &[AttachmentInput]) -> Result<Vec<u64>, RpcError> {
         )));
     }
     let mut total = 0;
+    let mut text_total = 0;
     let mut sizes = Vec::with_capacity(atts.len());
     for a in atts {
         let n = &a.name;
-        if n.trim().is_empty() || n.chars().count() > 200 {
-            return Err(bad_request("attachment name must be 1-200 characters"));
+        if n.trim().is_empty() || n.chars().count() > 200 || n.chars().any(char::is_control) {
+            return Err(bad_request(
+                "attachment name must be 1-200 characters, no control characters or newlines",
+            ));
         }
         let size = if a.kind == AttachmentKind::Image {
             if !a
@@ -503,10 +508,16 @@ fn check_attachments(atts: &[AttachmentInput]) -> Result<Vec<u64>, RpcError> {
                     "{n}: text over {MAX_TEXT_BYTES} bytes; reference large files with @path instead"
                 )));
             }
+            text_total += size;
             size
         };
         total += size;
         sizes.push(size);
+    }
+    if text_total > MAX_TEXT_TOTAL {
+        return Err(bad_request(format!(
+            "text attachments total over {MAX_TEXT_TOTAL} bytes; reference large files with @path instead"
+        )));
     }
     if total > MAX_ATTACHMENT_TOTAL {
         return Err(bad_request(format!(
