@@ -272,4 +272,4 @@ and `port-map-3-menu.md` (menu). Rules: `target/run-notes/run5/RULES.md`. Previe
   logo press scale/turn, bulge glide between rows, Suggested fold height tween, search focus ring, label fade
   during the sidebar slide, drawer reveal animation, top-bar controls tween.
 - **Blocked on protocol:** chat titles + descriptions; stars, collections, Archive/Trash; agent field (Codex mark
-  shows only in fixtures); turn start time for a ticking pill.
+  shows only in fixtures). Plan: `docs/plans/backend-run5-ports.md` (the ticking pill turned out UI-only).

@@ -27,7 +27,8 @@ Things the overnight agent could not do or decide alone. Nothing needed sudo.
       Add drawer live; check lead calls in the run 5 record (`docs/PROGRESS.md`). Phase B (preview design) was stopped
       before it started; recon for it is in `target/run-notes/run5/preview-map.md`.
 - [ ] Protocol needed for run 5 skips: chat titles + descriptions; stars / collections / Archive / Trash; an agent field
-      per workspace or chat; a turn start time (ticking pill).
+      per workspace or chat. Plan: `docs/plans/backend-run5-ports.md` (also: concurrent turns for multiple chats;
+      the ticking pill needs no backend, the streaming node's `created_at` is its start).
 - [ ] **Run 4 review** (2026-11-29): read `docs/plans/` (audit-backend.md, audit-ui.md, three backend plans) and
       decide: drop permission-mode bypass; retry = sibling branch?; btw ADR; allow ~10 haiku spike calls the plans
       ask for; editable Note needs a multi-line editor; a key for New chat (ctrl-n is add-project).
