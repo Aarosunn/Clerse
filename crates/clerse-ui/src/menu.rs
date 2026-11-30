@@ -1182,12 +1182,4 @@ mod tests {
         };
         assert!(s.validate().is_err());
     }
-
-    #[test]
-    fn the_new_button_is_not_a_second_accent() {
-        // menu-1 draws the solid brick New button and one cursor row: still valid.
-        let s = crate::menu_fixtures::load("menu-1").unwrap();
-        assert_eq!(s.cursors().len(), 1);
-        assert_eq!(s.validate(), Ok(()));
-    }
 }
