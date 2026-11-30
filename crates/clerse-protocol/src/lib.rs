@@ -106,6 +106,10 @@ pub struct NodeContent {
     /// assistant node the model the CLI reported.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<Effort>,
+    /// Assistant node: the CLI could not resume the parent's session ("No conversation found"), so
+    /// the daemon ran the turn again once without `--resume`, replaying the history as text.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub resume_fallback: bool,
 }
 
 /// The CLI's `--effort` levels, in its own words.
@@ -863,7 +867,9 @@ mod tests {
         let c: NodeContent = serde_json::from_str(r#"{"effort":"max"}"#).unwrap();
         assert_eq!(c.effort, Some(Effort::Max));
         let empty = serde_json::to_string(&NodeContent::default()).unwrap();
-        assert!(!empty.contains("effort"));
+        assert!(!empty.contains("effort") && !empty.contains("resume_fallback"));
+        let c: NodeContent = serde_json::from_str(r#"{"resume_fallback":true}"#).unwrap();
+        assert!(c.resume_fallback);
     }
 
     #[test]

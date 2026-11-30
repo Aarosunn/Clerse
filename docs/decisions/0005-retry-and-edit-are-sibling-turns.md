@@ -23,7 +23,7 @@ the record of what ran must stay.
 1. Sibling, not replace.
 2. `resend_of` is a field in `content_json`, visible to every client, not UI-only settings.
 3. The op allows retry of a good reply too; the UI decides where to offer it.
-4. The resume-miss fallback (re-run without `--resume` when the parent transcript is gone) is NOT part of this work.
+4. The resume-miss fallback (re-run without `--resume` when the parent transcript is gone) was NOT part of this work; run 6 added it (`content.resume_fallback`, recorded in `fixtures/claude/gone.ndjson`): a `--resume` turn whose `result` is an error saying "No conversation found" before any output is run once more without `--resume`, history replayed as text.
 
 ## Consequences
 - Migration: none (old rows have no `resend_of`).

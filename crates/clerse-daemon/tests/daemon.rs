@@ -32,7 +32,7 @@ impl Env {
             "{}/../../fixtures/claude/{fixture}.ndjson",
             env!("CARGO_MANIFEST_DIR")
         );
-        Env::build(dir, &path, None).await
+        Env::build(dir, &path, "").await
     }
 
     /// Same, with `FAKE_CLAUDE_CONTEXT` set: the answer to `get_context_usage` (a path, or `silent`).
@@ -42,7 +42,20 @@ impl Env {
             "{}/../../fixtures/claude/{fixture}.ndjson",
             env!("CARGO_MANIFEST_DIR")
         );
-        Env::build(dir, &path, Some(context)).await
+        Env::build(dir, &path, &format!("FAKE_CLAUDE_CONTEXT='{context}'")).await
+    }
+
+    /// Fresh processes replay `fixture`; one started with `--resume` replays `resumed`.
+    async fn with_resumed(fixture: &str, resumed: &str) -> Env {
+        let dir = tempfile::tempdir().unwrap();
+        let path = |f: &str| {
+            format!(
+                "{}/../../fixtures/claude/{f}.ndjson",
+                env!("CARGO_MANIFEST_DIR")
+            )
+        };
+        let extra = format!("FAKE_CLAUDE_RESUMED_FIXTURE='{}'", path(resumed));
+        Env::build(dir, &path(fixture), &extra).await
     }
 
     /// Same, replaying NDJSON lines written for this test (see `text_line` & co).
@@ -50,17 +63,17 @@ impl Env {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("fixture.ndjson");
         std::fs::write(&path, lines.join("\n")).unwrap();
-        Env::build(dir, path.to_str().unwrap(), None).await
+        Env::build(dir, path.to_str().unwrap(), "").await
     }
 
-    async fn build(dir: tempfile::TempDir, fixture: &str, context: Option<&str>) -> Env {
+    async fn build(dir: tempfile::TempDir, fixture: &str, extra_env: &str) -> Env {
         let script = dir.path().join("claude.sh");
         std::fs::write(
             &script,
             format!(
                 "#!/bin/sh\nFAKE_CLAUDE_LOG='{}' FAKE_CLAUDE_FIXTURE='{fixture}' {} exec '{}' \"$@\"\n",
                 dir.path().join("fake.log").display(),
-                context.map_or(String::new(), |c| format!("FAKE_CLAUDE_CONTEXT='{c}'")),
+                extra_env,
                 env!("CARGO_BIN_EXE_clerse-fake-claude"),
             ),
         )
@@ -1452,6 +1465,56 @@ async fn a_failed_turn_asks_nothing() {
 }
 
 #[tokio::test]
+async fn a_missing_resume_session_reruns_once_with_the_history_as_text() {
+    // Real recording `gone.ndjson`: `--resume` of a session the CLI no longer has.
+    let env = Env::with_resumed("allow", "gone").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "remember 42").await;
+    let a2 = c.turn(a1, "and then?").await;
+    let nodes = c.nodes(pid).await;
+    let n = nodes.iter().find(|n| n.id == a2).unwrap();
+    assert_eq!(n.status, NodeStatus::Done, "{n:?}");
+    assert!(n.content.resume_fallback, "marked on the node");
+    assert!(
+        !nodes
+            .iter()
+            .find(|n| n.id == a1)
+            .unwrap()
+            .content
+            .resume_fallback
+    );
+    assert_eq!(n.content.text, "clerse-ok");
+    assert_eq!(n.content.end, Some(EndReason::Completed));
+    // Cost is this turn's alone (base 0: no session was resumed).
+    assert_eq!(n.content.cost_usd, n.content.session_cost_usd);
+    // Spawn 0: first turn. Spawn 1: `--resume` (missed). Spawn 2: no `--resume`, history replayed.
+    assert!(env.argv(1).contains("--resume"), "{}", env.argv(1));
+    assert!(!env.argv(2).contains("--resume"), "{}", env.argv(2));
+    let prompt = last_stdin(&env);
+    assert!(
+        prompt.contains("Earlier conversation") && prompt.contains("remember 42"),
+        "{prompt}"
+    );
+    assert_eq!(env.log().matches("argv ").count(), 3);
+}
+
+#[tokio::test]
+async fn a_failed_result_without_resume_is_not_retried_and_keeps_its_reason() {
+    // The same recording as a FIRST turn: nothing to fall back from. The reason is in `errors[]`.
+    let env = Env::new("gone").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    c.turn(root, "go").await;
+    let a = c.nodes(pid).await.pop().unwrap();
+    assert_eq!(a.status, NodeStatus::Error);
+    assert_eq!(a.content.end, Some(EndReason::CliError));
+    assert!(a.content.error.unwrap().contains("No conversation found"));
+    assert!(!a.content.resume_fallback);
+    assert_eq!(env.log().matches("argv ").count(), 1);
+}
+
+#[tokio::test]
 async fn a_request_without_tool_use_id_still_works() {
     // Synthetic: a can_use_tool line the CLI sent without `tool_use_id` (or for an unknown tool,
     // as a subagent's would be). Nothing is annotated; the turn still completes.
@@ -1677,6 +1740,49 @@ async fn resend_rejects_assistant_draft_unknown_and_busy() {
         "bad_request"
     );
     assert_eq!(c.nodes(pid).await.len(), n, "rejections create nothing");
+}
+
+async fn resend_id(c: &mut Client, user: i64) -> i64 {
+    let started = c.call("turn.resend", json!({"node_id": user})).await;
+    started["assistant_node"]["id"].as_i64().unwrap()
+}
+
+#[tokio::test]
+async fn a_resent_turn_costs_only_its_own_total_even_for_pre_fix_parent_rows() {
+    // Every spawn reports total 0.01; each resend resumes a1, whose total is 0.01: cost 0.
+    let r = json!({"type":"result","is_error":false,"result":"ok","session_id":"s",
+        "total_cost_usd":0.01})
+    .to_string();
+    let env = Env::synthetic(&[init_line(), r]).await;
+    let mut c = env.client().await;
+    let (pid, a1, u2) = two_turns(&env, &mut c).await;
+    let a3 = resend_id(&mut c, u2).await;
+    c.wait_event(|e| matches!(e, Event::Result { node_id, .. } if *node_id == a3))
+        .await;
+    let cost = |nodes: &[Node], id| nodes.iter().find(|n| n.id == id).unwrap().content.cost_usd;
+    assert_eq!(
+        cost(&c.nodes(pid).await, a3),
+        Some(0.0),
+        "base = a1's session total"
+    );
+
+    // A parent row from before the per-turn fix: only `cost_usd` (the cumulative total) is set.
+    let db = rusqlite::Connection::open(env.dir.path().join("data/clerse.db")).unwrap();
+    let n = db
+        .execute(
+            "UPDATE nodes SET content_json = json_remove(content_json, '$.session_cost_usd') WHERE id = ?1",
+            [a1],
+        )
+        .unwrap();
+    assert_eq!(n, 1);
+    let a4 = resend_id(&mut c, u2).await;
+    c.wait_event(|e| matches!(e, Event::Result { node_id, .. } if *node_id == a4))
+        .await;
+    assert_eq!(
+        cost(&c.nodes(pid).await, a4),
+        Some(0.0),
+        "old row: falls back to its cost_usd"
+    );
 }
 
 #[tokio::test]

@@ -2,6 +2,7 @@
 //!
 //! Env: `FAKE_CLAUDE_FIXTURE` (ndjson to replay; default: the embedded deny fixture),
 //! `FAKE_CLAUDE_DELAY_MS` (pause between lines), `FAKE_CLAUDE_LOG` (append argv + every stdin line).
+//! `FAKE_CLAUDE_RESUMED_FIXTURE` (ndjson used instead when argv has `--resume`: a resume miss).
 //! `FAKE_CLAUDE_CONTEXT` (answer to the daemon's `get_context_usage` request, which arrives after
 //! `result`): a path to a `control_response` JSON file (its `request_id` is replaced by the
 //! request's), `silent` (never answer), or unset (answer `subtype: "error"`).
@@ -30,7 +31,13 @@ fn main() {
     let argv: Vec<String> = std::env::args().skip(1).collect();
     log(&format!("argv {}", argv.join(" ")));
 
-    let fixture = match std::env::var_os("FAKE_CLAUDE_FIXTURE") {
+    let resumed = argv.iter().any(|a| a == "--resume");
+    let var = if resumed && std::env::var_os("FAKE_CLAUDE_RESUMED_FIXTURE").is_some() {
+        "FAKE_CLAUDE_RESUMED_FIXTURE"
+    } else {
+        "FAKE_CLAUDE_FIXTURE"
+    };
+    let fixture = match std::env::var_os(var) {
         Some(p) => std::fs::read_to_string(&p).expect("read FAKE_CLAUDE_FIXTURE"),
         None => DEFAULT_FIXTURE.to_owned(),
     };

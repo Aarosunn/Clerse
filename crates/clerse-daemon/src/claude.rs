@@ -274,7 +274,16 @@ pub fn parse_line(line: &str) -> Vec<CliEvent> {
             });
         }
         "result" => out.push(CliEvent::Result {
-            text: s(&v["result"]).unwrap_or_default(),
+            // An `error_during_execution` result has no `result`; the reason is in `errors[]`.
+            text: s(&v["result"]).unwrap_or_else(|| {
+                v["errors"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            }),
             is_error: v["is_error"].as_bool().unwrap_or(false),
             session_id: s(&v["session_id"]),
             cost_usd: v["total_cost_usd"].as_f64(),
@@ -546,6 +555,16 @@ fn begin_turn(
         options.effort,
         resume.as_deref(),
     );
+    let retry = resume.as_ref().map(|_| {
+        let cmd = command(
+            &bin,
+            Path::new(&project.path),
+            model.as_deref(),
+            options.effort,
+            None,
+        );
+        (cmd, replay_text(&chain, &prompt))
+    });
 
     let (perm_tx, perm_rx) = mpsc::unbounded_channel();
     let turn = Turn {
@@ -554,6 +573,8 @@ fn begin_turn(
         perm_rx,
         ctx_req: None,
         ctx_deadline: None,
+        retry,
+        resume_miss: false,
         app: app.clone(),
         project_id: project.id,
         node: assistant.clone(),
@@ -621,6 +642,11 @@ fn plan_resume(chain: &[Node], prompt: &str) -> (Option<String>, String) {
     if !chain.iter().any(|n| n.role == Role::Assistant) {
         return (None, prompt);
     }
+    (None, replay_text(chain, &prompt))
+}
+
+/// The chain as plain text before `prompt`, for a process that cannot resume the session.
+fn replay_text(chain: &[Node], prompt: &str) -> String {
     // ponytail: replays the whole chain uncompressed; a long history can blow the context
     // window. Upgrade path: summarise or trim old turns (SPEC §4.2 "prompt assembly").
     let mut text = String::from(
@@ -638,8 +664,8 @@ fn plan_resume(chain: &[Node], prompt: &str) -> (Option<String>, String) {
         text.push_str(&format!("{who}: {}\n\n", n.content.text));
     }
     text.push_str("[End of earlier conversation]\n\n");
-    text.push_str(&prompt);
-    (None, text)
+    text.push_str(prompt);
+    text
 }
 
 // ---------- turn runner ----------
@@ -666,10 +692,32 @@ struct Turn {
     /// deadline passes (`context::ANSWER_WAIT_SECS`).
     ctx_req: Option<String>,
     ctx_deadline: Option<tokio::time::Instant>,
+    /// Set when the turn resumed a session: the same turn without `--resume` (history replayed as
+    /// text), run once if the CLI says that session is gone.
+    retry: Option<(Command, String)>,
+    resume_miss: bool,
 }
 
 impl Turn {
-    async fn run(mut self, mut cmd: Command, bin: PathBuf, prompt: String) {
+    async fn run(mut self, cmd: Command, bin: PathBuf, prompt: String) {
+        self.run_once(cmd, &bin, prompt).await;
+        // The parent's session is gone from the CLI's cache (our database is the source of truth):
+        // ask again once with the history as text, and mark the node.
+        if self.resume_miss
+            && let Some((cmd, prompt)) = self.retry.take()
+        {
+            self.resume_miss = false;
+            self.cost_base = 0.0;
+            self.node.content.resume_fallback = true;
+            self.save();
+            self.emit(Event::NodeUpdated {
+                node: self.node.clone(),
+            });
+            self.run_once(cmd, &bin, prompt).await;
+        }
+    }
+
+    async fn run_once(&mut self, mut cmd: Command, bin: &Path, prompt: String) {
         let mut child = match cmd.spawn() {
             Ok(c) => c,
             Err(e) => {
@@ -924,6 +972,17 @@ impl Turn {
                 usage,
                 api_status,
             } => {
+                // `--resume` of a session the CLI no longer has fails before any output: not the
+                // turn's end. `run` runs it again once without `--resume`.
+                if is_error
+                    && self.retry.is_some()
+                    && self.node.content.text.is_empty()
+                    && self.node.content.tools.is_empty()
+                    && text.contains("No conversation found")
+                {
+                    self.resume_miss = true;
+                    return true;
+                }
                 let reason = classify(is_error, api_status);
                 let c = &mut self.node.content;
                 c.end = Some(reason);
@@ -1280,6 +1339,20 @@ mod tests {
                 response: None
             }]
         );
+    }
+
+    #[test]
+    fn gone_fixture_takes_its_reason_from_errors() {
+        // Real `--resume` of a missing session: `error_during_execution`, no `result` text.
+        match fixture("gone").last() {
+            Some(CliEvent::Result {
+                is_error: true,
+                text,
+                api_status: None,
+                ..
+            }) => assert!(text.contains("No conversation found"), "{text}"),
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]
