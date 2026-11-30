@@ -3443,3 +3443,30 @@ async fn an_aside_takes_the_model_of_the_turn_it_forks_not_an_older_one() {
     assert!(argv.contains("--model sonnet"), "{argv}");
     assert!(!argv.contains("opus"), "{argv}");
 }
+
+#[tokio::test]
+async fn a_parked_process_that_starts_a_turn_on_its_own_is_killed_and_not_reused() {
+    // Review-7 #2, recorded trigger (`bg_idle.ndjson`, from `bg.ndjson`): a background shell ends
+    // while the process is parked, and the CLI starts an unsolicited turn (init, assistant, result).
+    let idle = format!(
+        "{}/../../fixtures/claude/bg_idle.ndjson",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let env = Env::with_aside(
+        "allow",
+        "aside_A",
+        &format!("FAKE_CLAUDE_IDLE_FIXTURE='{idle}'"),
+    )
+    .await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "first").await;
+    tokio::time::sleep(Duration::from_millis(1200)).await; // the fake prints it 400 ms after parking
+    c.turn(a1, "second").await;
+    assert_eq!(spawns(&env), 2, "{}", env.log());
+    assert!(
+        env.argv(1).contains("--resume-session-at"),
+        "{}",
+        env.argv(1)
+    );
+}

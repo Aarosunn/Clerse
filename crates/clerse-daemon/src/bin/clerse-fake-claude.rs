@@ -9,6 +9,8 @@
 //! `FAKE_CLAUDE_ASIDE_FIXTURE` (ndjson used instead when argv has `--permission-prompts`: a btw).
 //! `FAKE_CLAUDE_ASIDE_RESUMED_FIXTURE` (a btw's fixture when argv also has `--resume`: a resume miss).
 //! `FAKE_CLAUDE_NO_READ` (set: never read stdin, just sleep: a process that stalls its writer).
+//! `FAKE_CLAUDE_IDLE_FIXTURE` (ndjson written once, 400 ms after the first context answer, with no
+//! user message pending: output of an idle process, e.g. `bg_idle.ndjson`).
 //! Protocol: read the prompt line, replay the fixture; after each `control_request` block until
 //! the matching `control_response` arrives; after `result` answer context requests and, like the
 //! real CLI (recorded: `multiturn.ndjson`), replay the fixture again for every further `user`
@@ -81,6 +83,7 @@ fn main() {
     }
 
     let mut out = std::io::stdout().lock();
+    let mut idle = std::env::var_os("FAKE_CLAUDE_IDLE_FIXTURE");
     let mut turn_no = 0;
     'turns: loop {
         turn_no += 1;
@@ -141,6 +144,12 @@ fn main() {
                         writeln!(out, "{reply}")
                             .and_then(|_| out.flush())
                             .expect("stdout");
+                        if let Some(p) = idle.take() {
+                            std::thread::sleep(Duration::from_millis(400));
+                            for l in std::fs::read_to_string(p).expect("idle fixture").lines() {
+                                let _ = writeln!(out, "{l}").and_then(|_| out.flush());
+                            }
+                        }
                     }
                     log("exit"); // stdin closed: the daemon is done with this process
                     return;
