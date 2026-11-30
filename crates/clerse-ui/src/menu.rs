@@ -1108,6 +1108,8 @@ impl MenuScene {
             | (Some(_), Some(_), Backdrop::Live) => {}
             _ => return Err("a scene is a screen, or an overlay over a backdrop".into()),
         }
+        // The sidebar's "New" button is solid brick on every screen by the owner's request (run 5,
+        // Q2): it is chrome, not a cursor, so `cursors()` does not count it.
         let c = self.cursors();
         if c.len() != 1 {
             return Err(format!("expected one cursor, found {}: {c:?}", c.len()));
@@ -1174,5 +1176,13 @@ mod tests {
             overlay: None,
         };
         assert!(s.validate().is_err());
+    }
+
+    #[test]
+    fn the_new_button_is_not_a_second_accent() {
+        // menu-1 draws the solid brick New button and one cursor row: still valid.
+        let s = crate::menu_fixtures::load("menu-1").unwrap();
+        assert_eq!(s.cursors().len(), 1);
+        assert_eq!(s.validate(), Ok(()));
     }
 }

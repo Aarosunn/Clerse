@@ -169,7 +169,9 @@ pub fn sidebar(s: &Sidebar, icons: bool, tx: &Tx) -> Div {
                 text_w(TYPE_CONTROL_LARGE, TEXT, WEIGHT_MEDIUM)
                     .id("menu-new")
                     .cursor_pointer()
-                    .hover(|s| s.bg(color(hover_fill(RAISED_CARD))))
+                    .text_color(color(NEW_TEXT))
+                    .hover(|s| s.bg(color(NEW_HOVER)))
+                    .active(|s| s.bg(color(NEW_PRESS)))
                     .on_click(tx.on(Click::New))
                     .w(u(118.))
                     .h(u(44.))
@@ -178,10 +180,10 @@ pub fn sidebar(s: &Sidebar, icons: bool, tx: &Tx) -> Div {
                     .items_center()
                     .gap(u(11.))
                     .rounded(u(10.))
-                    .bg(color(RAISED_CARD))
+                    .bg(color(BRICK))
                     .border_1()
-                    .border_color(color(CONTROL_BORDER))
-                    .child(icon(Icon::Plus, u(16.), color(TEXT)))
+                    .border_color(color(BRICK))
+                    .child(icon(Icon::Plus, u(16.), color(NEW_TEXT)))
                     .child(s.new_label.clone()),
             ),
         )
@@ -264,17 +266,18 @@ fn icon_sidebar(s: &Sidebar, tx: &Tx) -> Div {
                 div()
                     .id("menu-new")
                     .cursor_pointer()
-                    .hover(|s| s.bg(color(hover_fill(RAISED_CARD))))
+                    .hover(|s| s.bg(color(NEW_HOVER)))
+                    .active(|s| s.bg(color(NEW_PRESS)))
                     .on_click(tx.on(Click::New))
                     .size(u(44.))
                     .flex()
                     .items_center()
                     .justify_center()
                     .rounded(u(10.))
-                    .bg(color(RAISED_CARD))
+                    .bg(color(BRICK))
                     .border_1()
-                    .border_color(color(CONTROL_BORDER))
-                    .child(icon(Icon::Plus, u(16.), color(TEXT))),
+                    .border_color(color(BRICK))
+                    .child(icon(Icon::Plus, u(16.), color(NEW_TEXT))),
             ),
         )
         .child(
