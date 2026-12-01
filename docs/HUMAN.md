@@ -105,6 +105,18 @@ Things the overnight agent could not do or decide alone. Nothing needed sudo.
       ponytail), keep these two kinds. Undo of y/a/n (spec 3) cannot unsend an answer: UI-only.
       Linked View -> context (item 7) also landed: attachments tagged with `view_id` (migration 0014).
 
+- [ ] **Run 7 P2d, canvas layout** (`canvas.get/set`, backend item 9): one JSON blob per project in the settings
+      table (`project:<id>/canvas_layout`), written whole, no migration. Camera + `{kind, id, x, y, w, h}` per
+      chat/branch/View window. No event on set (a second UI sees it on its next `canvas.get`). The app does not
+      call it yet (UI phase); today it saves no positions at all (only `ui.fork_heads`).
+- [ ] **Run 7 P2d, project picker** (item 10): `rfd` is not in the offline registry, but gpui's own
+      `prompt_for_paths` already uses the desktop portal, so the fallback uses that (no new dependency). Bound to
+      `ctrl-o` on the canvas (Normal mode); `ctrl-n` and the Hub's "New" still open the typed path field, which is
+      also the last fallback. Decide in the UI phase whether `ctrl-n` / Hub "New" become the picker and add the key
+      to the help sheet. Not verified by hand (needs a desktop session): yazi in a real `$TERMINAL`, the portal
+      dialog. A terminal that returns at once (`gnome-terminal`, `kitty --single-instance`) leaves no cwd file and
+      reads as "cancelled"; `$TERMINAL` is split on whitespace. `$TERMINAL` is unset in this session.
+
 ## Known gaps (v0.5 candidates, not bugs)
 - No IME composition; multi-select AskUserQuestion takes one answer.
 - No canvas culling (every card drawn each frame); camera doesn't refit on resize.

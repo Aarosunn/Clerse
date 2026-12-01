@@ -2250,7 +2250,62 @@ impl Workbench {
             });
             return self.after_model(window, cx);
         }
+        // ctrl-o: add a project by picking its folder (V010-SPEC 1). ctrl-n still types a path.
+        if key == "ctrl-o"
+            && self
+                .live_ref()
+                .is_some_and(|l| l.model.mode == Mode::Normal)
+        {
+            return self.pick_project(window, cx);
+        }
         self.model_key(&key, e.is_held, window, cx);
+    }
+
+    /// yazi in `$TERMINAL` first; when that cannot run, the system folder dialog (desktop portal);
+    /// when that fails too, the error says to type the path. A picked folder is `project.add`ed.
+    fn pick_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let yazi = cx
+            .background_executor()
+            .spawn(async { crate::picker::pick_with_yazi() });
+        cx.spawn_in(window, async move |this, cx| {
+            let path = match yazi.await {
+                Ok(p) => p,
+                Err(why) => {
+                    let Ok(rx) = this.update(cx, |_, cx| {
+                        cx.prompt_for_paths(gpui::PathPromptOptions {
+                            files: false,
+                            directories: true,
+                            multiple: false,
+                            prompt: None,
+                        })
+                    }) else {
+                        return;
+                    };
+                    match rx.await {
+                        Ok(Ok(Some(mut paths))) if !paths.is_empty() => {
+                            Some(paths.swap_remove(0).to_string_lossy().into_owned())
+                        }
+                        Ok(Err(e)) => {
+                            let msg =
+                                format!("{why}; folder dialog: {e} — type a path with ctrl-n");
+                            this.update_in(cx, |t, w, cx| t.attach_note(msg, w, cx))
+                                .ok();
+                            return;
+                        }
+                        _ => None, // cancelled
+                    }
+                }
+            };
+            if let Some(path) = path {
+                this.update_in(cx, |t, w, cx| {
+                    t.with_live(w, cx, |l| {
+                        l.send_all(vec![clerse_protocol::Call::ProjectAdd { path }])
+                    })
+                })
+                .ok();
+            }
+        })
+        .detach();
     }
 
     fn on_wheel(&mut self, e: &ScrollWheelEvent, _: &mut Window, cx: &mut Context<Self>) {
