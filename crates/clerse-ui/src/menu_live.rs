@@ -18,8 +18,8 @@
 use std::collections::{BTreeSet, HashMap};
 
 use clerse_protocol::{
-    Author, Call, Decision, ItemState, Node, NodeId, NodeStatus, PermissionRequest, Project,
-    ProjectId, Role, ToolCall,
+    Author, Call, DecidedPermission, Decision, ItemState, Node, NodeId, NodeStatus,
+    PermissionOutcome, PermissionRequest, Project, ProjectId, Role, ToolCall,
 };
 use serde_json::{Value, json};
 
@@ -65,6 +65,8 @@ pub struct Live {
     pub now_ms: i64,
     /// The workspace whose canvas is behind the Hub (its chat list reads "Chats on this canvas").
     pub current: Option<ProjectId>,
+    /// Answered requests (`inbox.list` + `permission_resolved`), newest first.
+    pub decided: Vec<DecidedPermission>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -168,6 +170,10 @@ pub struct MenuState {
     pub ui: MenuUi,
     /// The first `d` of `dd` (trash) was pressed; any other key clears it.
     pub pending_d: bool,
+    /// The inbox chip that filters the pending list: a request kind ("Command"), None = All.
+    pub ikind: Option<&'static str>,
+    /// "Decided today" is expanded.
+    pub decided_open: bool,
     /// One-line notice in the status line ("undid trash clerse"); cleared by the next key.
     pub toast: Option<String>,
 }
@@ -468,6 +474,7 @@ impl<'a> Ctx<'a> {
             .pending
             .iter()
             .filter(|r| hit(&ask(r).row, f))
+            .filter(|r| self.s.ikind.is_none_or(|k| ask(r).kind == k))
             .collect();
         v.sort_by(|a, b| {
             a.deadline_ms
@@ -1100,6 +1107,64 @@ fn workspace_card(cx: &Ctx, w: &Ws, cur: bool) -> WorkspaceCard {
     }
 }
 
+/// The inbox chips after All: label, kind word, glyph. Only kinds with a waiting request show.
+const KINDS: [(&str, &str, Glyph); 5] = [
+    ("Commands", "Command", Glyph::Terminal),
+    ("Edits", "Edit", Glyph::Diff),
+    ("Network", "Network", Glyph::Search),
+    ("Questions", "Question", Glyph::Message),
+    ("Other", "Other", Glyph::Info),
+];
+
+/// The chips the inbox draws: All, then the kinds that have a waiting request (their kind
+/// word, None for All), in [`KINDS`] order. A chosen kind stays while nothing of it waits, so
+/// its empty text can say so.
+fn chips(live: &Live, st: &MenuState) -> Vec<(&'static str, Option<&'static str>, Option<Glyph>)> {
+    let mut v = vec![("All", None, None)];
+    for (label, kind, g) in KINDS {
+        let n = live.pending.iter().filter(|r| ask(r).kind == kind).count();
+        if n > 0 || st.ikind == Some(kind) {
+            v.push((label, Some(kind), Some(g)));
+        }
+    }
+    v
+}
+
+/// Decided requests of the last day: the inbox's "Decided today".
+// ponytail: a rolling 24 h, not the local calendar day (no time-zone data in the UI); the
+// daemon's `since` is 0 and the list is cut here. Upgrade: local midnight from the OS offset.
+fn decided_today(live: &Live) -> impl Iterator<Item = &DecidedPermission> {
+    let since = live.now_ms - 86_400_000;
+    live.decided.iter().filter(move |d| d.resolved_at >= since)
+}
+
+/// A decided request as a row: verdict, word, command; `workspace` for the inbox list.
+fn decided_row(cx: &Ctx, d: &DecidedPermission, workspace: bool) -> Decided {
+    let (verdict, word) = match d.outcome {
+        PermissionOutcome::Allowed if d.reason.contains("always") => {
+            (Verdict::Rule, "Allowed always")
+        }
+        PermissionOutcome::Allowed => (Verdict::Allowed, "Allowed once"),
+        PermissionOutcome::TimedOut => (Verdict::Denied, "Timed out, denied"),
+        _ => (Verdict::Denied, "Denied"),
+    };
+    Decided {
+        verdict,
+        word: s(word),
+        command: ask(&d.request).row,
+        workspace: workspace.then(|| {
+            cx.all
+                .iter()
+                .find(|w| w.p.id == d.request.project_id)
+                .map_or_else(
+                    || format!("workspace {}", d.request.project_id),
+                    |w| w.p.name.clone(),
+                )
+        }),
+        time: short(d.resolved_at, cx.live.now_ms),
+    }
+}
+
 fn inbox(
     cx: &Ctx,
     pending: &[&PermissionRequest],
@@ -1107,31 +1172,27 @@ fn inbox(
     cur: bool,
 ) -> Inbox {
     let now = cx.live.now_ms;
-    let asks: Vec<Ask> = pending.iter().map(|r| ask(r)).collect();
-    let chip = |label: &str, count: usize, glyph, selected| Chip {
-        label: s(label),
-        count: Some(count as u32),
-        glyph,
-        dropdown: false,
-        selected,
+    let waiting = |kind: Option<&str>| {
+        cx.live
+            .pending
+            .iter()
+            .filter(|r| kind.is_none_or(|k| ask(r).kind == k))
+            .count()
     };
-    let mut filters = vec![chip("All", pending.len(), None, true)];
-    for (label, kind, g) in [
-        ("Commands", "Command", Glyph::Terminal),
-        ("Edits", "Edit", Glyph::Diff),
-        ("Network", "Network", Glyph::Search),
-        ("Questions", "Question", Glyph::Message),
-        ("Other", "Other", Glyph::Info),
-    ] {
-        let n = asks.iter().filter(|a| a.kind == kind).count();
-        if n > 0 {
-            filters.push(chip(label, n, Some(g), false));
-        }
-    }
+    let filters = chips(cx.live, cx.s)
+        .into_iter()
+        .map(|(label, kind, glyph)| Chip {
+            label: s(label),
+            count: Some(waiting(kind) as u32),
+            glyph,
+            dropdown: false,
+            selected: cx.s.ikind == kind,
+        })
+        .collect();
     let rows = pending
         .iter()
-        .zip(asks)
-        .map(|(r, a)| {
+        .map(|r| {
+            let a = ask(r);
             let (w, th) = cx.owner(r);
             let mut sub = w.map_or_else(
                 || format!("workspace {}", r.project_id),
@@ -1145,27 +1206,44 @@ fn inbox(
                 glyph: a.glyph,
                 command: a.row,
                 sub: format!("{sub}, {AGENT}"),
-                kind: s(a.kind),
                 left: format!("{}:{:02}", left / 60, left % 60),
                 cursor: cur && sel.is_some_and(|x| x.request_id == r.request_id),
             }
         })
         .collect();
+    let decided: Vec<Decided> = decided_today(cx.live)
+        .map(|d| decided_row(cx, d, true))
+        .collect();
+    let empty = pending.is_empty().then(|| match cx.s.ikind {
+        Some(k) if !cx.live.pending.is_empty() => {
+            let label = KINDS.iter().find(|x| x.1 == k).map_or(k, |x| x.0);
+            let n = cx.live.pending.len();
+            (
+                format!("No {} waiting", label.to_lowercase()),
+                format!(
+                    "{} waiting under All.",
+                    if n == 1 {
+                        s("1 other request is")
+                    } else {
+                        format!("{n} other requests are")
+                    }
+                ),
+            )
+        }
+        _ => (
+            s("Nothing is waiting on you"),
+            s("Permission requests from running chats appear here."),
+        ),
+    });
     Inbox {
         head: head("Waiting on you", pending.len()),
         filters,
-        sort: Chip {
-            label: s("Time left"),
-            count: None,
-            glyph: None,
-            dropdown: false,
-            selected: false,
-        },
         pending_label: s("Pending"),
         pending: rows,
-        // No decision history in the daemon (SPEC §7.7).
-        decided_head: head("Decided today", 0),
-        decided: vec![],
+        decided_head: head("Decided today", decided.len()),
+        decided,
+        decided_open: cx.s.decided_open,
+        empty,
     }
 }
 
@@ -1188,6 +1266,15 @@ fn request_pane(cx: &Ctx, r: &PermissionRequest) -> RequestPane {
                 hint: None,
                 ..file_row(t)
             })
+            .collect()
+    });
+    let earlier: Vec<Decided> = th.map_or(vec![], |th| {
+        cx.live
+            .decided
+            .iter()
+            .filter(|d| th.nodes.iter().any(|n| n.id == d.request.node_id))
+            .take(5)
+            .map(|d| decided_row(cx, d, false))
             .collect()
     });
     let question = is_question(r);
@@ -1245,8 +1332,8 @@ fn request_pane(cx: &Ctx, r: &PermissionRequest) -> RequestPane {
                 btn("↵", "Open chat", BtnStyle::Ghost),
             ],
         ],
-        earlier_head: head("Earlier in this chat", 0),
-        earlier: vec![],
+        earlier_head: head("Earlier in this chat", earlier.len()),
+        earlier,
         why: (cx.s.editing == Editing::Why).then(|| cx.s.text.clone()),
     }
 }

@@ -7,8 +7,8 @@ use clerse_theme::{
     tokens::*,
 };
 use gpui::{
-    AnyElement, Div, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled,
-    div, relative,
+    AnyElement, Div, InteractiveElement, IntoElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, div, relative,
 };
 
 use super::Tx;
@@ -82,10 +82,10 @@ fn filter_chip(c: &Chip) -> ui::Chip {
 
 fn pending_row(p: &PendingRow) -> AnyElement {
     let cur = p.cursor;
-    let (sub, kind, time) = if cur {
-        (ui::ON_ACCENT_SOFT, ui::ON_ACCENT_SOFT, TEXT)
+    let (sub, time) = if cur {
+        (ui::ON_ACCENT_SOFT, TEXT)
     } else {
-        (TEXT_HINT, TEXT_HINT, ACCENT_TEXT)
+        (TEXT_HINT, ACCENT_TEXT)
     };
     ui::list_row(if cur { RowKind::Cursor } else { RowKind::Plain })
         .height(66.)
@@ -114,13 +114,6 @@ fn pending_row(p: &PendingRow) -> AnyElement {
                         .truncate()
                         .child(sh(&p.sub)),
                 ),
-        ))
-        .child(ui::any(
-            ui::text(TYPE_META, kind)
-                .w(u(96.))
-                .ml(u(4.5))
-                .flex_none()
-                .child(sh(&p.kind)),
         ))
         .child(ui::any(
             ui::mono(TYPE_MONO_CODE, time)
@@ -179,16 +172,16 @@ pub fn main(i: &Inbox, tx: &Tx) -> AnyElement {
                         .to_string())),
                 ),
         )
-        .child(
-            div()
-                .mt(u(16.))
-                .flex()
-                .items_center()
-                .gap(u(8.))
-                .children(i.filters.iter().map(filter_chip))
-                .child(div().flex_1())
-                .child(filter_chip(&i.sort)),
-        )
+        // One chip row, no sort control: the list is always by time left (V010-SPEC 9).
+        .child(div().mt(u(16.)).flex().items_center().gap(u(8.)).children(
+            i.filters.iter().enumerate().map(|(n, c)| {
+                div()
+                    .id(("inbox-chip", n))
+                    .cursor_pointer()
+                    .on_click(tx.on(Click::Chip(n)))
+                    .child(filter_chip(c))
+            }),
+        ))
         .child(
             div()
                 .mt(u(19.))
@@ -201,14 +194,35 @@ pub fn main(i: &Inbox, tx: &Tx) -> AnyElement {
                 .on_click(tx.on(Click::Row { col: 0, i: n }))
                 .child(pending_row(p))
         }))
-        // Live data has no decision history (SPEC §7.7): no rows, no header.
-        .children((!i.decided.is_empty()).then(|| {
+        .children(i.empty.as_ref().map(|(title, line)| {
             div()
+                .mt(u(18.))
+                .flex()
+                .flex_col()
+                .gap(u(6.))
+                .child(ui::text(TYPE_LABEL, TEXT_SECONDARY).child(sh(title)))
+                .child(ui::text(TYPE_META, TEXT_HINT).child(sh(line)))
+        }))
+        // "Decided today · n ▸": collapsed until clicked.
+        .child(
+            div()
+                .id("inbox-decided")
                 .mt(u(28.))
                 .mb(u(6.))
-                .child(head(&i.decided_head, TYPE_LABEL))
-        }))
-        .children(i.decided.iter().map(decided_row))
+                .cursor_pointer()
+                .on_click(tx.on(Click::Decided))
+                .child(ui::text(TYPE_LABEL, TEXT_HINT).child(sh(&format!(
+                    "{} \u{b7} {} {}",
+                    i.decided_head.label,
+                    i.decided.len(),
+                    if i.decided_open {
+                        "\u{25be}"
+                    } else {
+                        "\u{25b8}"
+                    }
+                )))),
+        )
+        .children(i.decided.iter().filter(|_| i.decided_open).map(decided_row))
         .into_any_element()
 }
 

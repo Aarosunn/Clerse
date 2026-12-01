@@ -368,31 +368,15 @@ fn inbox_lists_requests_across_projects_by_time_left() {
     let rows: Vec<_> = i
         .pending
         .iter()
-        .map(|r| {
-            (
-                r.command.as_str(),
-                r.sub.as_str(),
-                r.left.as_str(),
-                r.kind.as_str(),
-            )
-        })
+        .map(|r| (r.command.as_str(), r.sub.as_str(), r.left.as_str()))
         .collect();
+    // V010-SPEC 9: no type word on a pending row (the chips carry the kinds).
     assert_eq!(
         rows,
         [
-            (
-                "Edit /x/y.rs",
-                "there / theirs, Claude Code",
-                "0:10",
-                "Edit"
-            ),
-            ("make", "here / mine, Claude Code", "0:41", "Command"),
-            (
-                "WebFetch https://e.x",
-                "workspace 9, Claude Code",
-                "2:05",
-                "Network"
-            ),
+            ("Edit /x/y.rs", "there / theirs, Claude Code", "0:10"),
+            ("make", "here / mine, Claude Code", "0:41"),
+            ("WebFetch https://e.x", "workspace 9, Claude Code", "2:05"),
         ]
     );
     assert!(i.pending[0].cursor);
@@ -1293,4 +1277,119 @@ fn new_workspace_is_the_folder_picker() {
     assert_ne!(m.view, crate::state::View::Menu);
     let found = matching("new workspace");
     assert_eq!(found[0].0.cmd, Cmd::Canvas(&["ctrl-o"]));
+}
+
+#[test]
+fn inbox_chips_filter_the_list_and_say_what_is_empty() {
+    let mut l = live(vec![(project(1, "p", 0), turn(1, None, "go", NOW))]);
+    l.pending = vec![
+        req("a", 1, 2, "Bash", json!({"command": "make"})),
+        req("b", 1, 2, "Edit", json!({"file_path": "/x"})),
+    ];
+    let mut st = MenuState::new(MenuScreen::Inbox);
+    fn inbox(l: &Live, st: &MenuState) -> Inbox {
+        // (`scene`, not `screen_of`: an emptied list has no cursor to validate.)
+        match scene(l, st).screen.unwrap().main {
+            Main::Inbox(i) => i,
+            m => panic!("{m:?}"),
+        }
+    }
+    let i = inbox(&l, &st);
+    let chips: Vec<_> = i
+        .filters
+        .iter()
+        .map(|c| (c.label.as_str(), c.count, c.selected))
+        .collect();
+    assert_eq!(
+        chips,
+        [
+            ("All", Some(2), true),
+            ("Commands", Some(1), false),
+            ("Edits", Some(1), false)
+        ]
+    );
+    // Edits: only the edit is listed, and the cursor follows it.
+    click(&mut st, &l, Click::Chip(2));
+    let i = inbox(&l, &st);
+    assert_eq!(i.pending.len(), 1);
+    assert_eq!(i.pending[0].command, "Edit /x");
+    assert_eq!(st.request.as_deref(), Some("b"));
+    assert!(scene(&l, &st).validate().is_ok());
+    // The edit is answered elsewhere: its chip stays chosen and says why the list is empty.
+    l.pending.truncate(1);
+    let i = inbox(&l, &st);
+    assert_eq!(
+        i.empty,
+        Some((
+            "No edits waiting".into(),
+            "1 other request is waiting under All.".into()
+        ))
+    );
+    click(&mut st, &l, Click::Chip(0));
+    assert_eq!(inbox(&l, &st).empty, None);
+}
+
+#[test]
+fn decided_today_lists_the_last_day_collapsed_and_earlier_in_this_chat() {
+    let mut l = live(vec![(project(1, "p", 0), turn(1, None, "go", NOW))]);
+    let done = |id: &str, outcome, reason: &str, at| DecidedPermission {
+        request: req(id, 1, 2, "Bash", json!({"command": id})),
+        outcome,
+        reason: reason.into(),
+        resolved_at: at,
+    };
+    l.decided = vec![
+        done(
+            "ls",
+            PermissionOutcome::Allowed,
+            "allowed always",
+            NOW - 4 * MIN,
+        ),
+        done(
+            "rm",
+            PermissionOutcome::TimedOut,
+            "timed out",
+            NOW - 60 * MIN,
+        ),
+        done(
+            "old",
+            PermissionOutcome::Denied,
+            "denied",
+            NOW - 25 * 60 * MIN,
+        ),
+    ];
+    l.pending = vec![req("p", 1, 2, "Bash", json!({"command": "make"}))];
+    let mut st = MenuState::new(MenuScreen::Inbox);
+    let s = screen_of(&l, &st);
+    let Main::Inbox(i) = &s.main else { panic!() };
+    let rows: Vec<_> = i
+        .decided
+        .iter()
+        .map(|d| {
+            (
+                d.verdict,
+                d.word.as_str(),
+                d.command.as_str(),
+                d.time.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            (Verdict::Rule, "Allowed always", "ls", "4 min"),
+            (Verdict::Denied, "Timed out, denied", "rm", "1 h"),
+        ]
+    );
+    assert_eq!(i.decided[0].workspace.as_deref(), Some("p"));
+    assert!(!i.decided_open, "collapsed until clicked");
+    click(&mut st, &l, Click::Decided);
+    assert!(st.decided_open);
+    // The request pane lists this chat's earlier decisions (all of them, any day).
+    let Some(Side::Request(r)) = &s.side else {
+        panic!()
+    };
+    assert_eq!(r.earlier.len(), 3);
+    assert_eq!(r.earlier_head.count, Some(3));
+    assert_eq!(r.earlier[0].workspace, None);
 }

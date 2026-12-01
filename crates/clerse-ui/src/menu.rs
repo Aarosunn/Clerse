@@ -353,8 +353,6 @@ pub struct PendingRow {
     pub command: String,
     /// "clerse / Permission timeouts, Claude Code".
     pub sub: String,
-    /// "Command", "Edit", "Network".
-    pub kind: String,
     /// "0:41".
     pub left: String,
     pub cursor: bool,
@@ -385,13 +383,15 @@ pub struct Inbox {
     pub head: Head,
     /// All 4, Commands 2, Edits 1, Network 1.
     pub filters: Vec<Chip>,
-    /// "Time left" dropdown at the right.
-    pub sort: Chip,
     pub pending_label: String,
     pub pending: Vec<PendingRow>,
     /// "Decided today 6".
     pub decided_head: Head,
     pub decided: Vec<Decided>,
+    /// The decided rows show; `decided_head` is a "Decided today · n ▸" line that toggles them.
+    pub decided_open: bool,
+    /// Title and line shown when no pending row is left ("Nothing is waiting on you").
+    pub empty: Option<(String, String)>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -734,7 +734,10 @@ impl Main {
                         "inbox filters: All {all}, the others sum to {rest}"
                     ));
                 }
-                same("All filter", all, i.pending.len())?;
+                // All lists every pending request; a kind chip lists only its own.
+                if i.filters.first().is_some_and(|c| c.selected) {
+                    same("All filter", all, i.pending.len())?;
+                }
                 for p in &i.pending {
                     filled("pending command", &p.command)?;
                     filled("pending time", &p.left)?;

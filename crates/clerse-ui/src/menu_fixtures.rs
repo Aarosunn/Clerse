@@ -673,12 +673,11 @@ fn palette() -> Palette {
 
 // ---- misc-6: inbox --------------------------------------------------------------------------------
 
-fn pending(glyph: Glyph, command: &str, sub: &str, kind: &str, left: &str) -> PendingRow {
+fn pending(glyph: Glyph, command: &str, sub: &str, left: &str) -> PendingRow {
     PendingRow {
         glyph,
         command: s(command),
         sub: s(sub),
-        kind: s(kind),
         left: s(left),
         cursor: false,
     }
@@ -700,7 +699,6 @@ fn inbox() -> Inbox {
         Glyph::Terminal,
         "cargo clippy -p clerse-daemon -- -D warnings",
         "clerse / Permission timeouts, Claude Code",
-        "Command",
         "0:41",
     );
     first.cursor = true;
@@ -712,7 +710,6 @@ fn inbox() -> Inbox {
             counted("Edits", 1, Some(Glyph::Diff), false),
             counted("Network", 1, Some(Glyph::Search), false),
         ],
-        sort: dropdown("Time left"),
         pending_label: s("Pending"),
         pending: vec![
             first,
@@ -720,21 +717,18 @@ fn inbox() -> Inbox {
                 Glyph::Terminal,
                 "valgrind --leak-check=full ./pager_test",
                 "eecs482-p3-pager / Clock algorithm, Claude Code",
-                "Command",
                 "1:12",
             ),
             pending(
                 Glyph::Diff,
                 "Edit ~/.config/quickshell/shell.qml",
                 "quickshell-bar / Battery widget, Codex CLI",
-                "Edit",
                 "2:30",
             ),
             pending(
                 Glyph::Search,
                 "Fetch wiki.hyprland.org/Configuring/Binds",
                 "dotfiles / Hypr keybinds, Claude Code",
-                "Network",
                 "4:05",
             ),
         ],
@@ -783,6 +777,8 @@ fn inbox() -> Inbox {
                 "8:55",
             ),
         ],
+        decided_open: true,
+        empty: None,
     }
 }
 

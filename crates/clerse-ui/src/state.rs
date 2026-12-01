@@ -1248,6 +1248,7 @@ impl Model {
             connected: self.connected,
             now_ms,
             current: self.project,
+            decided: self.decided.clone(),
         }
     }
 

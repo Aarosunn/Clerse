@@ -251,6 +251,10 @@ pub enum Click {
     },
     /// A button that stands for a key.
     Key(KeyBtn),
+    /// Inbox chip `i` (0 All, then the kinds that have a waiting request): filter the list.
+    Chip(usize),
+    /// The "Decided today · n ▸" line: show or hide the decided rows.
+    Decided,
     /// A palette row: hover moves the cursor, a click runs it.
     Palette {
         i: usize,
@@ -343,6 +347,22 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
             None
         }
         Click::Row { col, i } => row(st, live, col, i),
+        Click::Chip(i) => {
+            if st.layer == Layer::None
+                && st.screen == MenuScreen::Inbox
+                && let Some(&(_, kind, _)) = chips(live, st).get(i)
+            {
+                st.ikind = kind;
+                pin(st, live);
+            }
+            None
+        }
+        Click::Decided => {
+            if st.layer == Layer::None {
+                st.decided_open = !st.decided_open;
+            }
+            None
+        }
         Click::Key(b) => {
             let k = match b {
                 KeyBtn::Enter => "enter",
