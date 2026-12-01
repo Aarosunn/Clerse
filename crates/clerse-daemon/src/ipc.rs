@@ -3,8 +3,8 @@
 use crate::claude::{self, internal};
 use crate::{App, chat, context, permissions};
 use clerse_protocol::{
-    Call, Event, Node, NodeContent, NodeStatus, Outcome, ProjectId, Request, Response, Role,
-    RpcError, encode, preorder,
+    Call, CanvasLayout, Event, Node, NodeContent, NodeStatus, Outcome, ProjectId, Request,
+    Response, Role, RpcError, encode, preorder,
 };
 use serde_json::{Value, json};
 use std::fs::{File, TryLockError};
@@ -228,6 +228,28 @@ fn err(code: &str, message: impl Into<String>) -> RpcError {
         code: code.into(),
         message: message.into(),
     }
+}
+
+/// `canvas.set` input: finite numbers, zoom > 0, sizes >= 0, known kinds, at most 4096 windows.
+fn check_layout(l: &CanvasLayout) -> Result<(), RpcError> {
+    let bad = |m: &str| Err(err("bad_request", m));
+    if l.windows.len() > 4096 {
+        return bad("at most 4096 windows");
+    }
+    if let Some(c) = l.camera
+        && !(c.x.is_finite() && c.y.is_finite() && c.zoom.is_finite() && c.zoom > 0.0)
+    {
+        return bad("camera needs finite x, y and a zoom > 0");
+    }
+    for w in &l.windows {
+        if w.kind == clerse_protocol::WindowKind::Unknown {
+            return bad("window kind must be chat, branch or view");
+        }
+        if ![w.x, w.y, w.w, w.h].iter().all(|n| n.is_finite()) || w.w < 0.0 || w.h < 0.0 {
+            return bad("window needs finite x, y and a size >= 0");
+        }
+    }
+    Ok(())
 }
 
 fn to_value<T: serde::Serialize>(v: T) -> Result<Value, RpcError> {
@@ -511,6 +533,30 @@ fn dispatch(
             message,
         } => {
             permissions::respond(app, &request_id, decision, updated_input, message)?;
+            Ok(Value::Null)
+        }
+        // ponytail: the layout is one settings row per project (`project:<id>/canvas_layout`),
+        // no table of its own: always read and written whole, like the UI's `ui.fork_heads`.
+        Call::CanvasGet { project_id } => {
+            project_exists(project_id)?;
+            let v = store
+                .get_setting(&format!("project:{project_id}"), "canvas_layout")
+                .map_err(internal)?;
+            to_value(
+                v.and_then(|v| serde_json::from_value::<CanvasLayout>(v).ok())
+                    .unwrap_or_default(),
+            )
+        }
+        Call::CanvasSet { project_id, layout } => {
+            project_exists(project_id)?;
+            check_layout(&layout)?;
+            store
+                .set_setting(
+                    &format!("project:{project_id}"),
+                    "canvas_layout",
+                    &to_value(layout)?,
+                )
+                .map_err(internal)?;
             Ok(Value::Null)
         }
         Call::SettingsGet { scope, key } => Ok(store

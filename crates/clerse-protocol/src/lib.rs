@@ -303,6 +303,49 @@ pub enum ViewKind {
     Unknown,
 }
 
+/// One project's canvas (V010-SPEC 1: each workspace has its own canvas): where the camera was
+/// and where each window sits. Written whole by the client (`canvas.set`), read back with
+/// `canvas.get`; the daemon only checks and stores it. Entries for windows that no longer exist
+/// are kept as sent: the client skips them.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+#[serde(default)]
+pub struct CanvasLayout {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub camera: Option<Camera>,
+    pub windows: Vec<WindowPlacement>,
+}
+
+/// The canvas camera: the canvas point at the window's top-left, and the zoom (> 0).
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
+pub struct Camera {
+    pub x: f64,
+    pub y: f64,
+    pub zoom: f64,
+}
+
+/// A window's place on the canvas, in canvas units. `id` is the chat's root node (`chat`), the
+/// node a branch window starts at (`branch`) or the `View` id (`view`).
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
+pub struct WindowPlacement {
+    pub kind: WindowKind,
+    pub id: i64,
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum WindowKind {
+    Chat,
+    Branch,
+    View,
+    /// A value this build does not know (a newer client). Never accepted by `canvas.set`.
+    #[serde(other)]
+    Unknown,
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum ViewState {
@@ -716,6 +759,18 @@ pub enum Call {
     /// `turn.send` (re-ask only), `not_found`.
     #[serde(rename = "aside.branch")]
     AsideBranch { aside_id: AsideId },
+    /// → [`CanvasLayout`] of the project (empty when none was saved). `not_found` for an
+    /// unknown project.
+    #[serde(rename = "canvas.get")]
+    CanvasGet { project_id: ProjectId },
+    /// → `null`. Replaces the project's canvas layout. `not_found` for an unknown project;
+    /// `bad_request` for a non-finite number, a zoom <= 0, a negative size, an `unknown` kind or
+    /// more than 4096 windows.
+    #[serde(rename = "canvas.set")]
+    CanvasSet {
+        project_id: ProjectId,
+        layout: CanvasLayout,
+    },
     /// → `View[]` of the project, oldest first, deleted ones left out.
     #[serde(rename = "view.list")]
     ViewList { project_id: ProjectId },
@@ -1589,6 +1644,51 @@ mod tests {
             assert!(v["event"].as_str().unwrap().starts_with("view_"));
             assert_eq!(serde_json::from_value::<Event>(v).unwrap(), ev);
         }
+    }
+
+    #[test]
+    fn canvas_get_set_and_layout_round_trip() {
+        let r = parse(json!({"id": 1, "method": "canvas.get", "params": {"project_id": 2}}));
+        assert_eq!(r.call, Call::CanvasGet { project_id: 2 });
+        let layout = CanvasLayout {
+            camera: Some(Camera {
+                x: -10.0,
+                y: 4.5,
+                zoom: 1.25,
+            }),
+            windows: vec![WindowPlacement {
+                kind: WindowKind::View,
+                id: 7,
+                x: 1.0,
+                y: 2.0,
+                w: 300.0,
+                h: 200.0,
+            }],
+        };
+        let r = parse(
+            json!({"id": 2, "method": "canvas.set", "params": {"project_id": 2,
+            "layout": {"camera": {"x": -10.0, "y": 4.5, "zoom": 1.25},
+                "windows": [{"kind": "view", "id": 7, "x": 1.0, "y": 2.0, "w": 300.0, "h": 200.0}]}}}),
+        );
+        assert_eq!(
+            r.call,
+            Call::CanvasSet {
+                project_id: 2,
+                layout: layout.clone()
+            }
+        );
+        // Nothing saved yet reads as the empty layout; an unknown kind reads as `unknown`.
+        assert_eq!(
+            serde_json::from_value::<CanvasLayout>(json!({})).unwrap(),
+            CanvasLayout::default()
+        );
+        let w: WindowPlacement = serde_json::from_value(
+            json!({"kind": "terminal", "id": 1, "x": 0, "y": 0, "w": 1, "h": 1}),
+        )
+        .unwrap();
+        assert_eq!(w.kind, WindowKind::Unknown);
+        let v = serde_json::to_value(&layout).unwrap();
+        assert_eq!(serde_json::from_value::<CanvasLayout>(v).unwrap(), layout);
     }
 
     #[test]

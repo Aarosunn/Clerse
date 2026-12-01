@@ -4263,3 +4263,67 @@ fn wall_ms() -> i64 {
         .unwrap()
         .as_millis() as i64
 }
+
+// ---------- Canvas layout per project (V010-SPEC 1, backend item 9) ----------
+
+#[tokio::test]
+async fn canvas_layout_is_kept_per_project_across_restarts() {
+    let mut env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, _root) = c.setup(&env.proj()).await;
+    let other = std::env::temp_dir().join(format!("clerse-canvas-other-{}", std::process::id()));
+    std::fs::create_dir_all(&other).unwrap();
+    let pid2 = c
+        .call("project.add", json!({"path": other.to_str().unwrap()}))
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    let empty = json!({"windows": []});
+    assert_eq!(
+        c.call("canvas.get", json!({"project_id": pid})).await,
+        empty
+    );
+    let layout = json!({"camera": {"x": -5.0, "y": 3.0, "zoom": 0.5},
+        "windows": [{"kind": "chat", "id": 1, "x": 10.0, "y": 20.0, "w": 640.0, "h": 480.0}]});
+    let r = c
+        .call("canvas.set", json!({"project_id": pid, "layout": layout}))
+        .await;
+    assert_eq!(r, json!(null));
+    // Bad layouts and unknown projects never reach the table.
+    let win = |k: &str, w: f64| json!({"kind": k, "id": 1, "x": 0.0, "y": 0.0, "w": w, "h": 1.0});
+    for (p, code) in [
+        (json!({"project_id": 999, "layout": {}}), "not_found"),
+        (
+            json!({"project_id": pid, "layout": {"camera": {"x": 0.0, "y": 0.0, "zoom": 0.0}}}),
+            "bad_request",
+        ),
+        (
+            json!({"project_id": pid, "layout": {"windows": [win("terminal", 1.0)]}}),
+            "bad_request",
+        ),
+        (
+            json!({"project_id": pid, "layout": {"windows": [win("view", -1.0)]}}),
+            "bad_request",
+        ),
+    ] {
+        let e = c.try_call("canvas.set", p.clone()).await.unwrap_err();
+        assert_eq!(e.0, code, "{p}: {e:?}");
+    }
+    let e = c
+        .try_call("canvas.get", json!({"project_id": 999}))
+        .await
+        .unwrap_err();
+    assert_eq!(e.0, "not_found");
+    // Each project has its own canvas.
+    assert_eq!(
+        c.call("canvas.get", json!({"project_id": pid2})).await,
+        empty
+    );
+    drop(c);
+    env.restart().await;
+    let mut c = env.client().await;
+    assert_eq!(
+        c.call("canvas.get", json!({"project_id": pid})).await,
+        layout
+    );
+}
