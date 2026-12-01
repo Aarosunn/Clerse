@@ -174,6 +174,10 @@ pub struct MenuState {
     pub ikind: Option<&'static str>,
     /// "Decided today" is expanded.
     pub decided_open: bool,
+    /// Inbox answers waiting out their undo window, oldest first (see [`Held`]).
+    pub held: Vec<Held>,
+    /// The answer `u` took back, for `ctrl-r`; any other Hub action clears it.
+    pub unheld: Option<Held>,
     /// One-line notice in the status line ("undid trash clerse"); cleared by the next key.
     pub toast: Option<String>,
 }
@@ -185,6 +189,51 @@ impl MenuState {
             ..Self::default()
         }
     }
+}
+
+/// Ticks (the view's 1 s ticker, [`due`]) an inbox answer is held before it is sent.
+pub const HOLD_TICKS: u8 = 5;
+
+/// An inbox answer (y / a / n / N) held for its undo window. A sent `permission.respond`
+/// cannot be taken back (the daemon has no undo for it), so the Hub keeps the answer for
+/// [`HOLD_TICKS`] seconds: `u` drops it, [`due`] sends it (sooner when the request's own
+/// deadline is near). Lead default, logged in docs/HUMAN.md.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Held {
+    pub request: PermissionRequest,
+    pub call: Call,
+    /// "Allowed once", "Allowed always", "Denied".
+    pub word: &'static str,
+    pub ticks: u8,
+}
+
+/// One tick of the held answers (the view calls this every second): the calls to send now.
+/// An answer goes out when its window ends, or when its request's deadline is under 2 s
+/// away; one whose request is gone (answered on the canvas, timed out) is dropped.
+pub fn due(st: &mut MenuState, pending: &[PermissionRequest], now_ms: i64) -> Vec<Call> {
+    let mut out = vec![];
+    st.held.retain_mut(|h| {
+        let Some(r) = pending
+            .iter()
+            .find(|r| r.request_id == h.request.request_id)
+        else {
+            return false;
+        };
+        h.ticks = h.ticks.saturating_sub(1);
+        if h.ticks == 0 || r.deadline_ms - now_ms < 2000 {
+            out.push(h.call.clone());
+            return false;
+        }
+        true
+    });
+    out
+}
+
+/// Waiting requests as the Hub shows them: the held ones read as decided already.
+fn waiting<'a>(live: &'a Live, st: &'a MenuState) -> impl Iterator<Item = &'a PermissionRequest> {
+    live.pending
+        .iter()
+        .filter(|r| !st.held.iter().any(|h| h.request.request_id == r.request_id))
 }
 
 /// What a key asks the caller to do.
@@ -469,10 +518,7 @@ impl<'a> Ctx<'a> {
         } else {
             ""
         };
-        let mut v: Vec<&PermissionRequest> = self
-            .live
-            .pending
-            .iter()
+        let mut v: Vec<&PermissionRequest> = waiting(self.live, self.s)
             .filter(|r| hit(&ask(r).row, f))
             .filter(|r| self.s.ikind.is_none_or(|k| ask(r).kind == k))
             .collect();
@@ -488,7 +534,7 @@ impl<'a> Ctx<'a> {
     /// display fallback of [`Ctx::request`].
     fn exact(&self) -> Option<&'a PermissionRequest> {
         let id = self.s.request.as_ref()?;
-        self.live.pending.iter().find(|r| &r.request_id == id)
+        waiting(self.live, self.s).find(|r| &r.request_id == id)
     }
 
     fn request(&self) -> Option<&'a PermissionRequest> {
@@ -755,7 +801,11 @@ fn screen(cx: &Ctx, cur: bool) -> Screen {
                 StatusLine {
                     location: s("Waiting on you"),
                     position: n(p.len(), pos),
-                    extra: s("Sorted by time left"),
+                    extra: cx
+                        .s
+                        .toast
+                        .clone()
+                        .unwrap_or_else(|| s("Sorted by time left")),
                     // The mockup's three (misc-6): with more, the hints ran into "Sorted by time
                     // left" at 1600 px. `N` keeps its keycap on the request pane's button.
                     hints: vec![
@@ -887,13 +937,16 @@ fn shell(cx: &Ctx, current: Current, status: StatusLine) -> Shell {
                     )
                 })
                 .collect(),
-            waiting: nav(
-                Glyph::Alert,
-                "Waiting on you",
-                (!live.pending.is_empty()).then_some(live.pending.len() as u32),
-                !live.pending.is_empty(),
-                current == Current::Inbox,
-            ),
+            waiting: {
+                let n = waiting(live, cx.s).count();
+                nav(
+                    Glyph::Alert,
+                    "Waiting on you",
+                    (n > 0).then_some(n as u32),
+                    n > 0,
+                    current == Current::Inbox,
+                )
+            },
             canvas_label: s("Canvas"),
             collapsed: cx.s.sidebar_collapsed,
             daemon: s(if live.connected {
@@ -1122,7 +1175,7 @@ const KINDS: [(&str, &str, Glyph); 5] = [
 fn chips(live: &Live, st: &MenuState) -> Vec<(&'static str, Option<&'static str>, Option<Glyph>)> {
     let mut v = vec![("All", None, None)];
     for (label, kind, g) in KINDS {
-        let n = live.pending.iter().filter(|r| ask(r).kind == kind).count();
+        let n = waiting(live, st).filter(|r| ask(r).kind == kind).count();
         if n > 0 || st.ikind == Some(kind) {
             v.push((label, Some(kind), Some(g)));
         }
@@ -1172,10 +1225,8 @@ fn inbox(
     cur: bool,
 ) -> Inbox {
     let now = cx.live.now_ms;
-    let waiting = |kind: Option<&str>| {
-        cx.live
-            .pending
-            .iter()
+    let count = |kind: Option<&str>| {
+        waiting(cx.live, cx.s)
             .filter(|r| kind.is_none_or(|k| ask(r).kind == k))
             .count()
     };
@@ -1183,7 +1234,7 @@ fn inbox(
         .into_iter()
         .map(|(label, kind, glyph)| Chip {
             label: s(label),
-            count: Some(waiting(kind) as u32),
+            count: Some(count(kind) as u32),
             glyph,
             dropdown: false,
             selected: cx.s.ikind == kind,
@@ -1211,13 +1262,34 @@ fn inbox(
             }
         })
         .collect();
-    let decided: Vec<Decided> = decided_today(cx.live)
-        .map(|d| decided_row(cx, d, true))
-        .collect();
+    // Held answers first: decided here, sent when their undo window ends.
+    let decided: Vec<Decided> =
+        cx.s.held
+            .iter()
+            .rev()
+            .map(|h| Decided {
+                verdict: match h.word {
+                    "Allowed once" => Verdict::Allowed,
+                    "Allowed always" => Verdict::Rule,
+                    _ => Verdict::Denied,
+                },
+                word: s(h.word),
+                command: ask(&h.request).row,
+                workspace: Some(
+                    cx.all
+                        .iter()
+                        .find(|w| w.p.id == h.request.project_id)
+                        .map_or_else(|| s("—"), |w| w.p.name.clone()),
+                ),
+                time: s("u undo"),
+            })
+            .chain(decided_today(cx.live).map(|d| decided_row(cx, d, true)))
+            .collect();
+    let all = count(None);
     let empty = pending.is_empty().then(|| match cx.s.ikind {
-        Some(k) if !cx.live.pending.is_empty() => {
+        Some(k) if all > 0 => {
             let label = KINDS.iter().find(|x| x.1 == k).map_or(k, |x| x.0);
-            let n = cx.live.pending.len();
+            let n = all;
             (
                 format!("No {} waiting", label.to_lowercase()),
                 format!(
@@ -1590,7 +1662,9 @@ fn palette(cx: &Ctx) -> Palette {
                 "{} s",
                 cx.live.timeout_secs.unwrap_or(TIMEOUT_DEFAULT)
             )),
-            Cmd::Screen(MenuScreen::Inbox) => Some(plural(cx.live.pending.len(), "request")),
+            Cmd::Screen(MenuScreen::Inbox) => {
+                Some(plural(waiting(cx.live, cx.s).count(), "request"))
+            }
             _ => None,
         };
         let row = PaletteRow {
@@ -1746,9 +1820,40 @@ pub fn key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
     }
     st.toast = None;
     let was_d = std::mem::take(&mut st.pending_d);
-    match key {
-        "u" => Some(Action::Undo),
-        "ctrl-r" => Some(Action::Redo),
+    let out = match key {
+        // A held inbox answer is the newest Hub action: `u` takes it back before anything on
+        // the Hub's stack, `ctrl-r` holds it again.
+        "u" => match st.held.pop() {
+            Some(h) => {
+                st.toast = Some(format!(
+                    "undid {}: {}",
+                    h.word.to_lowercase(),
+                    ask(&h.request).row
+                ));
+                st.request = Some(h.request.request_id.clone());
+                st.unheld = Some(h);
+                None
+            }
+            None => Some(Action::Undo),
+        },
+        "ctrl-r" => match st.unheld.take() {
+            Some(mut h)
+                if live
+                    .pending
+                    .iter()
+                    .any(|r| r.request_id == h.request.request_id) =>
+            {
+                st.toast = Some(format!(
+                    "redid {}: {}",
+                    h.word.to_lowercase(),
+                    ask(&h.request).row
+                ));
+                h.ticks = HOLD_TICKS;
+                st.held.push(h);
+                None
+            }
+            _ => Some(Action::Redo),
+        },
         ":" | "ctrl-k" => {
             st.layer = Layer::Palette;
             st.editing = Editing::Palette;
@@ -1851,7 +1956,12 @@ pub fn key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
         "r" => open(st, live, true),
         "y" | "a" | "n" | "N" if st.screen == MenuScreen::Inbox => decide(st, live, key),
         _ => None,
+    };
+    // A new Hub action voids the redo of a taken-back inbox answer (as it voids the stack's).
+    if matches!(out, Some(Action::Do { .. })) {
+        st.unheld = None;
     }
+    out
 }
 
 #[derive(Clone, Copy)]
@@ -2065,10 +2175,10 @@ fn decide(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
         .or(i.checked_sub(1).and_then(|j| pending.get(j)))
         .map(|x| x.request_id.clone());
     let question = is_question(r);
-    let action = match key {
-        "y" if !question => respond(r, Decision::Allow, None),
-        "a" if !question => respond(r, Decision::AllowAlways, None),
-        "n" => respond(r, Decision::Deny, None),
+    let (decision, word) = match key {
+        "y" if !question => (Decision::Allow, "Allowed once"),
+        "a" if !question => (Decision::AllowAlways, "Allowed always"),
+        "n" => (Decision::Deny, "Denied"),
         "N" => {
             let id = r.request_id.clone();
             drop(cx);
@@ -2079,9 +2189,31 @@ fn decide(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
         }
         _ => return None,
     };
+    let held = hold(r, decision, None, word);
     drop(cx);
     st.request = next;
-    Some(action)
+    st.toast = Some(format!("{word}: {}, u undoes", ask(&held.request).row));
+    st.held.push(held);
+    st.unheld = None;
+    None
+}
+
+/// A held answer to `r` (see [`Held`]).
+fn hold(
+    r: &PermissionRequest,
+    decision: Decision,
+    message: Option<String>,
+    word: &'static str,
+) -> Held {
+    let Action::Send(call) = respond(r, decision, message) else {
+        unreachable!("respond makes a Send")
+    };
+    Held {
+        request: r.clone(),
+        call,
+        word,
+        ticks: HOLD_TICKS,
+    }
 }
 
 fn edit_key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
@@ -2110,7 +2242,17 @@ fn edit_key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
                     // Only the request the reason was typed for; if it resolved meanwhile, the
                     // reason is dropped rather than sent with another request.
                     let r = cx.exact()?;
-                    Some(respond(r, Decision::Deny, (!msg.is_empty()).then_some(msg)))
+                    let held = hold(
+                        r,
+                        Decision::Deny,
+                        (!msg.is_empty()).then_some(msg),
+                        "Denied",
+                    );
+                    drop(cx);
+                    st.toast = Some(format!("Denied: {}, u undoes", ask(&held.request).row));
+                    st.held.push(held);
+                    st.unheld = None;
+                    None
                 }
                 Editing::Model => {
                     let m = std::mem::take(&mut st.text).trim().to_string();

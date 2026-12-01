@@ -133,6 +133,15 @@ Things the overnight agent could not do or decide alone. Nothing needed sudo.
       gets "Task not found"). Options: accept; drop the task-list env from btws (no ticks at all); or a btw-only
       `--tools` without TaskCreate (loses the cache, ADR 0007). The tick lands on the chat's newest reply (the
       tip), and only a turn sent from that reply gets the note.
+- [ ] **Run 7 P3 (G5), undo for inbox decisions: hold, then send (lead default).** A sent
+      `permission.respond` cannot be taken back (no daemon undo), so the Hub holds a y / a / n / N answer for
+      5 s (`menu_live::HOLD_TICKS`, the view's 1 s ticker calls `menu_live::due`) before sending it. While held
+      the request reads as decided in the Hub ("u undo" on its Decided row) and `u` takes it back, `ctrl-r` holds
+      it again. It is sent sooner when the request's own deadline is under 2 s away, and dropped when the request
+      resolved elsewhere first. Costs: every Hub answer reaches Claude ~5 s later; the canvas card still shows the
+      request during the hold (answering it there wins, the held answer is dropped); `u` takes back a held answer
+      before any older Hub action (it is always the newest). Alternatives: send at once and make `u` a no-op with
+      a status line; or a shorter hold. Canvas-card answers (y / a / n on the card) are not held.
 
 ## Known gaps (v0.5 candidates, not bugs)
 - No IME composition; multi-select AskUserQuestion takes one answer.

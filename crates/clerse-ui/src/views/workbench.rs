@@ -5597,6 +5597,15 @@ mod tests {
         wb.update_in(cx, |t, w, cx| t.model_key("y", true, w, cx));
         assert!(responses(&sent(&wb, cx)).is_empty(), "held: dropped");
         wb.update_in(cx, |t, w, cx| t.model_key("y", false, w, cx));
+        // A fresh press is held for the Hub's undo window, then sent (menu_live::due).
+        assert!(responses(&sent(&wb, cx)).is_empty(), "held for undo");
+        wb.update(cx, |t, _| {
+            let l = t.live_mut().unwrap();
+            let due: Vec<_> = (0..crate::menu_live::HOLD_TICKS)
+                .flat_map(|_| crate::menu_live::due(&mut l.model.menu, &l.model.permissions, 0))
+                .collect();
+            l.send_all(due);
+        });
         assert_eq!(responses(&sent(&wb, cx)), [("r1".into(), Decision::Allow)]);
     }
 }

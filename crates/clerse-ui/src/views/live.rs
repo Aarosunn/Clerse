@@ -380,6 +380,12 @@ pub fn run_ticker(window: &Window, cx: &mut Context<Workbench>) -> Task<()> {
                     if let Some(s) = &mut l.stats {
                         s.maybe_write();
                     }
+                    // Hub inbox answers whose undo window ended (menu_live::Held).
+                    let due =
+                        crate::menu_live::due(&mut l.model.menu, &l.model.permissions, unix_ms());
+                    if !due.is_empty() {
+                        l.send_all(due);
+                    }
                     let running = (l.model.nodes.iter()).any(|n| n.status == NodeStatus::Streaming);
                     if running || !l.model.permissions.is_empty() {
                         l.dirty = true;

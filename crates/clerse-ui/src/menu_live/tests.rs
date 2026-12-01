@@ -421,26 +421,32 @@ fn inbox_keys_answer_the_cursor_request() {
             message: message.map(str::to_string),
         })
     };
+    // An answer is held for its undo window (see `Held`): the key sends nothing, the call
+    // waits in `st.held` until `due` sends it.
+    let answer = |st: &mut MenuState, k: &str| {
+        assert_eq!(key(st, &l, k), None);
+        st.held.pop().map(|h| Action::Send(h.call))
+    };
     let mut st = MenuState::new(MenuScreen::Inbox);
     pin(&mut st, &l);
     assert_eq!(
-        key(&mut st, &l, "y"),
+        answer(&mut st, "y"),
         Some(respond("r1", Decision::Allow, None))
     );
     // The cursor moved on to the next request.
     assert_eq!(st.request.as_deref(), Some("r2"));
     assert_eq!(
-        key(&mut st, &l, "a"),
+        answer(&mut st, "a"),
         Some(respond("r2", Decision::AllowAlways, None))
     );
     // Nothing pinned: the first key pins the cursor's request and answers nothing.
     st.request = None;
-    assert_eq!(key(&mut st, &l, "n"), None);
+    assert_eq!(answer(&mut st, "n"), None);
     assert_eq!(
-        key(&mut st, &l, "n"),
+        answer(&mut st, "n"),
         Some(respond("r1", Decision::Deny, None))
     );
-    // N: type a reason, Enter sends deny + message.
+    // N: type a reason, Enter holds deny + message.
     st.request = Some("r2".into());
     assert_eq!(keys(&mut st, &l, &["N", "n", "o", "space", "y"]), []);
     let sc = scene(&l, &st);
@@ -449,7 +455,7 @@ fn inbox_keys_answer_the_cursor_request() {
     };
     assert_eq!(r.why.as_deref(), Some("no y"));
     assert_eq!(
-        key(&mut st, &l, "enter"),
+        answer(&mut st, "enter"),
         Some(respond("r2", Decision::Deny, Some("no y")))
     );
     assert_eq!(st.editing, Editing::None);
@@ -478,7 +484,9 @@ fn a_question_is_only_declined_in_the_inbox() {
     let mut st = MenuState::new(MenuScreen::Inbox);
     pin(&mut st, &l);
     assert_eq!(keys(&mut st, &l, &["y", "a"]), []);
-    let Some(Action::Send(Call::PermissionRespond { decision, .. })) = key(&mut st, &l, "n") else {
+    assert!(st.held.is_empty());
+    assert_eq!(key(&mut st, &l, "n"), None);
+    let Some(Call::PermissionRespond { decision, .. }) = st.held.pop().map(|h| h.call) else {
         panic!()
     };
     assert_eq!(decision, Decision::Deny);
@@ -659,6 +667,7 @@ fn a_resolved_request_is_never_answered_by_a_key_meant_for_it() {
     // r1 times out before y lands: y answers nothing and pins r2, the one now shown.
     l.pending.remove(0);
     assert_eq!(key(&mut st, &l, "y"), None);
+    assert!(st.held.is_empty());
     assert_eq!(st.request.as_deref(), Some("r2"));
     // A reason typed for r2 is dropped if r2 resolves before Enter.
     keys(&mut st, &l, &["N", "n", "o"]);
@@ -666,6 +675,7 @@ fn a_resolved_request_is_never_answered_by_a_key_meant_for_it() {
     l.pending
         .push(req("r3", 1, 2, "Bash", json!({"command": "c"})));
     assert_eq!(key(&mut st, &l, "enter"), None);
+    assert!(st.held.is_empty());
 }
 
 #[test]
@@ -1392,4 +1402,59 @@ fn decided_today_lists_the_last_day_collapsed_and_earlier_in_this_chat() {
     assert_eq!(r.earlier.len(), 3);
     assert_eq!(r.earlier_head.count, Some(3));
     assert_eq!(r.earlier[0].workspace, None);
+}
+
+#[test]
+fn an_inbox_answer_waits_five_ticks_and_u_takes_it_back() {
+    let mut l = live(vec![(project(1, "p", 0), turn(1, None, "go", NOW))]);
+    let mut late = req("r2", 1, 2, "Bash", json!({"command": "b"}));
+    late.deadline_ms = NOW + 60_000;
+    l.pending = vec![req("r1", 1, 2, "Bash", json!({"command": "a"})), late];
+    let mut st = MenuState::new(MenuScreen::Inbox);
+    pin(&mut st, &l);
+    key(&mut st, &l, "y");
+    // Decided at once in the Hub: off the pending list, first in Decided today.
+    let Main::Inbox(i) = screen_of(&l, &st).main else {
+        panic!()
+    };
+    assert_eq!(i.pending.len(), 1);
+    assert_eq!(
+        (i.decided[0].word.as_str(), i.decided[0].time.as_str()),
+        ("Allowed once", "u undo")
+    );
+    assert_eq!(st.toast.as_deref(), Some("Allowed once: a, u undoes"));
+    // u takes it back (nothing sent), ctrl-r holds it again, u again drops it.
+    assert_eq!(key(&mut st, &l, "u"), None);
+    assert!(st.held.is_empty());
+    assert_eq!(
+        st.request.as_deref(),
+        Some("r1"),
+        "the cursor is back on it"
+    );
+    assert_eq!(st.toast.as_deref(), Some("undid allowed once: a"));
+    assert_eq!(key(&mut st, &l, "ctrl-r"), None);
+    assert_eq!(st.held.len(), 1);
+    // Four ticks hold it, the fifth sends it.
+    let now = NOW;
+    for _ in 0..4 {
+        assert!(due(&mut st, &l.pending, now).is_empty());
+    }
+    let sent = due(&mut st, &l.pending, now);
+    assert!(
+        matches!(&sent[..], [Call::PermissionRespond { request_id, decision: Decision::Allow, .. }] if request_id == "r1")
+    );
+    assert!(st.held.is_empty());
+    // With nothing held, u / ctrl-r go to the Hub's stack.
+    assert_eq!(
+        keys(&mut st, &l, &["u", "ctrl-r"]),
+        [Action::Undo, Action::Redo]
+    );
+    // A request near its deadline goes at once; one resolved elsewhere is dropped.
+    st.request = Some("r2".into());
+    key(&mut st, &l, "n");
+    assert_eq!(due(&mut st, &l.pending, NOW + 58_500).len(), 1);
+    st.request = Some("r2".into());
+    key(&mut st, &l, "n");
+    assert!(due(&mut st, &[], NOW).is_empty());
+    assert!(st.held.is_empty());
 }

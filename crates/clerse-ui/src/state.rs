@@ -3809,8 +3809,13 @@ mod tests {
         m.menu.screen = MenuScreen::Inbox;
         // Entering the inbox pins the request under the cursor (the palette does this).
         m.menu.request = Some("r1".into());
+        // Held for its undo window (menu_live::Held), then sent by the view's ticker.
+        assert!(press(&mut m, &["y"]).is_empty());
+        let sent: Vec<Call> = (0..crate::menu_live::HOLD_TICKS)
+            .flat_map(|_| crate::menu_live::due(&mut m.menu, &m.permissions, 0))
+            .collect();
         assert_eq!(
-            press(&mut m, &["y"]),
+            sent,
             vec![Call::PermissionRespond {
                 request_id: "r1".into(),
                 decision: Decision::Allow,
