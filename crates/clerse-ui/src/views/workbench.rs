@@ -811,8 +811,18 @@ impl Workbench {
             prompt: None,
         });
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(paths))) = rx.await else {
-                return; // cancelled, or no picker: nothing to make
+            let paths = match rx.await {
+                Ok(Ok(Some(paths))) => paths,
+                // No picker (no desktop portal): say why nothing opens.
+                Ok(Err(e)) => {
+                    let msg = format!("no file picker: {e}");
+                    this.update_in(cx, |t, w, cx| {
+                        t.with_live(w, cx, |l| l.model.set_error(msg))
+                    })
+                    .ok();
+                    return;
+                }
+                _ => return, // cancelled: nothing to make
             };
             this.update_in(cx, |t, w, cx| {
                 t.with_live(w, cx, |l| {

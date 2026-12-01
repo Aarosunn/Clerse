@@ -567,15 +567,17 @@ pub fn rebase_tabs(model: &Model, mut calls: Vec<Call>) -> Vec<Call> {
     calls
 }
 
-/// The Add drawer's Image / File rows: a View holding the file the user picked, at `node`. The
-/// client reads the bytes (the daemon never opens a user path), with the attachment limits.
+/// The Add drawer's Image / File rows: a View holding the file the user picked, at `node` (the
+/// live selection; a View with no chat is never drawn, so none is made). The client reads the
+/// bytes (the daemon never opens a user path), with the attachment limits.
 pub fn user_file_view(
     model: &Model,
     node: Option<NodeId>,
     path: &std::path::Path,
 ) -> Result<Vec<Call>, String> {
-    let a = crate::attach::read_file(path)?;
     let project_id = model.project.ok_or("add a project first")?;
+    let node = node.ok_or("open a chat first: a View belongs to a chat")?;
+    let a = crate::attach::read_file(path)?;
     let mut tab = ViewTab {
         kind: ViewKind::File,
         title: cut(&a.name, 200),
@@ -595,7 +597,7 @@ pub fn user_file_view(
     }
     Ok(vec![Call::ViewCreate {
         project_id,
-        node_id: node,
+        node_id: Some(node),
         linked_id: None,
         state: ViewState::Open,
         tabs: vec![tab],
@@ -984,6 +986,9 @@ mod tests {
         );
         assert_eq!(f.path, Some(txt.display().to_string()));
         assert!(user_file_view(&m, None, &dir.join("missing")).is_err());
+        // review-p4: no chat on the canvas: a View with no chat is never drawn; say so instead.
+        let e = user_file_view(&m, None, &txt).unwrap_err();
+        assert!(e.contains("chat"), "{e}");
         std::fs::remove_dir_all(&dir).ok();
     }
 
