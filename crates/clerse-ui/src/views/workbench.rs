@@ -42,9 +42,6 @@ use crate::ui_state::{AttachRow, Controls, Menu, UiAction, popover_key};
 /// Screen px a tab chip must travel before its release counts as a drag (else it is a click).
 const TAB_DRAG_SLOP: f32 = 6.;
 
-/// Canvas px between tiles, and between the tiles and the visible edge, in Tidy's tiling.
-const TILE_GAP: f32 = 16.;
-
 /// Camera glides run unless motion is off (`CLERSE_NO_MOTION=1`); unit tests check where the
 /// camera goes, not how (the easing has its own test in `camera`).
 fn glide_ms(ms: u64) -> f64 {
@@ -432,6 +429,18 @@ impl Workbench {
         };
         if blocked {
             return false;
+        }
+        // The Views panel is open: g tiles the chat's open Views, Esc closes the panel.
+        let panel = !menu && l.model.mode == Mode::Normal && l.model.collection_open;
+        if panel && key == "g" {
+            self.tile(cx);
+            return true;
+        }
+        if panel && key == "escape" {
+            l.model.collection_open = false;
+            l.dirty = true;
+            cx.notify();
+            return true;
         }
         let calls = l.model.key(key);
         l.send_all(calls);
@@ -1972,26 +1981,37 @@ impl Workbench {
         }
     }
 
-    /// Tidy: re-run the auto layout (live: re-derive). When the selected chat has open, unminimised
-    /// Viewers, tile it and them (dwindle) into the visible canvas and leave the camera alone;
-    /// else fit the composition again, eased. Other windows keep their derived places.
+    /// Tidy (V010 §4): only the selected chat or branch and everything below it go back to the
+    /// row layout: the branches under it lose their saved spots (a selected branch too; a chat
+    /// stays put). Views stay where they are (Tile arranges them). One undo step; then the
+    /// composition is fitted again, eased.
     fn tidy(&mut self, window: &Window, cx: &mut Context<Self>) {
         if !self.on_canvas() {
             return;
         }
-        self.clear_positions();
-        let (w, h) = size_f(window.viewport_size());
-        let c = chrome::canvas_rect(w, h);
-        let tiled = self.tile_viewers(c);
-        self.save_positions("tidy");
-        if let Some(l) = self.live_mut() {
+        self.win_drag = None;
+        let scope = self.tidy_scope();
+        if let Source::Live(l) = &mut self.source {
+            for id in &scope {
+                l.ui.win_pos.remove(id);
+                l.ui.win_size.remove(id);
+            }
+            // Pinned files are not saved: a drag of one is only this session's.
+            l.ui.win_pos
+                .retain(|id, _| id & crate::derive::pinned_win(0) == 0);
+            let saved = l.model.layout.clone().unwrap_or_default();
+            let mut layout = saved.clone();
+            layout.windows.retain(|p| {
+                p.kind == clerse_protocol::WindowKind::View || !scope.contains(&(p.id as WinId))
+            });
+            if layout.windows != saved.windows {
+                let calls = l.model.set_layout(layout, Some("tidy"));
+                l.send_all(calls);
+            }
             l.dirty = true;
         }
-        if tiled {
-            self.camera_auto = false;
-            cx.notify();
-            return;
-        }
+        let (w, h) = size_f(window.viewport_size());
+        let c = chrome::canvas_rect(w, h);
         let (pan, zoom) = fit::initial_camera(c);
         let ratio = zoom / self.camera.zoom;
         self.glide_to(pan, zoom, motion::SLOW_MS);
@@ -2002,47 +2022,45 @@ impl Workbench {
         cx.notify();
     }
 
-    /// Tile the selected chat and the Viewers linked to it into the canvas `c` (screen px) as the
-    /// camera will show it. Returns false (nothing set) when there is no such Viewer.
-    fn tile_viewers(&mut self, c: Rect) -> bool {
-        let Some(chat) = self.scene.selected else {
-            return false;
+    /// The thread windows Tidy resets: the selected one when it is a branch, and every branch
+    /// that hangs off it, at any depth. Nothing selected: every branch.
+    fn tidy_scope(&self) -> Vec<WinId> {
+        let Some(l) = self.live_ref() else {
+            return vec![];
         };
-        let mut ids = vec![chat];
-        for w in &self.scene.windows {
-            let linked = self
-                .scene
-                .links
-                .iter()
-                .any(|l| l.from_win == chat && l.to_win == w.id);
-            if w.kind != WinKind::Thread && !w.folded && linked {
-                ids.push(w.id);
+        let parent = |w: WinId| {
+            l.model
+                .index_of(w as NodeId)
+                .and_then(|i| l.model.nodes[i].parent_id)
+                .and_then(|p| l.win_of_node.get(&p).copied())
+        };
+        let sel = self.scene.selected;
+        let mut out = vec![];
+        for w in self
+            .scene
+            .windows
+            .iter()
+            .filter(|w| w.kind == WinKind::Thread)
+        {
+            let Some(mut up) = parent(w.id) else {
+                continue; // a chat: it stays put
+            };
+            if sel.is_none() || sel == Some(w.id) {
+                out.push(w.id);
+                continue;
+            }
+            loop {
+                if Some(up) == sel {
+                    out.push(w.id);
+                    break;
+                }
+                match parent(up) {
+                    Some(p) => up = p,
+                    None => break,
+                }
             }
         }
-        let cam = self.target_camera();
-        // The clear part of the canvas, as `camera::reveal` sees it: under the crumb, over the
-        // bottom bar (and the minimap), so the camera does not nudge the tiles afterwards.
-        let (top, bottom) = (
-            fit::CRUMB_DEPTH + TILE_GAP,
-            fit::BAR_DEPTH.max(if self.scene.minimap { fit::MAP_H } else { 0. }) + TILE_GAP,
-        );
-        let area = Rect {
-            x: (c.x - cam.pan.x) / cam.zoom + TILE_GAP,
-            y: (c.y + top - cam.pan.y) / cam.zoom,
-            w: c.w / cam.zoom - 2. * TILE_GAP,
-            h: (c.h - top - bottom) / cam.zoom,
-        };
-        let Some(l) = self.live_mut().filter(|_| ids.len() > 1) else {
-            return false;
-        };
-        for (id, r) in ids
-            .iter()
-            .zip(crate::layout::dwindle(area, ids.len(), TILE_GAP))
-        {
-            l.ui.win_pos.insert(*id, (r.x, r.y));
-            l.ui.win_size.insert(*id, (r.w, r.h));
-        }
-        true
+        out
     }
 
     /// A click or drag on the minimap: centre the canvas on that point (at once: the user's own).
@@ -4484,34 +4502,75 @@ mod tests {
         });
     }
 
+    /// V010 §4: Tile puts the selected chat's open Views in the grid beside it (saved, one
+    /// undo step); Tidy leaves Views alone. Rewritten from run 6's "Tidy tiles the chat and its
+    /// linked Viewers": Tile is its own action now and Tidy is scoped (next test).
     #[gpui::test]
-    fn tidy_tiles_the_chat_and_its_linked_viewers_and_leaves_pinned_ones(cx: &mut TestAppContext) {
+    fn g_in_the_views_panel_tiles_the_chats_views_beside_it_and_tidy_leaves_them(
+        cx: &mut TestAppContext,
+    ) {
         let (wb, cx) = open_with_tabs(cx);
+        let v = crate::viewer::view_win(1);
+        let chat = wb.read_with(cx, |t, _| t.scene.selected.unwrap());
+        let c = rect_of(&wb, cx, chat);
+        sent(&wb, cx);
+        cx.simulate_keystrokes("a g");
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+        let r = rect_of(&wb, cx, v);
+        assert_eq!((r.x, r.y), (c.x + c.w + 32., c.y), "{c:?} {r:?}");
+        assert_eq!(r.w, 760.);
+        let calls = sent(&wb, cx);
+        assert!(
+            matches!(&calls[..], [Call::CanvasSet { layout, .. }]
+            if layout.windows.iter().any(|p| p.kind == clerse_protocol::WindowKind::View && p.id == 1)),
+            "{calls:?}"
+        );
+        click_on(cx, "bar-Tidy");
+        assert_eq!(rect_of(&wb, cx, v), r, "Tidy does not move Views");
+        cx.simulate_keystrokes("escape");
+        wb.read_with(cx, |t, _| {
+            assert!(!t.live_ref().unwrap().model.collection_open)
+        });
+    }
+
+    /// V010 §4: Tidy arranges only the selected chat or branch and everything below it.
+    #[gpui::test]
+    fn tidy_resets_only_the_selected_branch_and_what_hangs_off_it(cx: &mut TestAppContext) {
+        let (wb, cx) = open_live(cx);
+        // 1 -> 2 (main); 3 branches off 1, 4 off 3's reply; 6 branches off 1 again.
         wb.update(cx, |t, _| {
             let l = t.live_mut().unwrap();
-            l.ui.pinned_files.push(crate::derive::PinnedFile {
-                path: "/w/p.txt".into(),
-                lines: vec!["one".into()],
-            });
+            for n in [
+                node(3, Some(1), Role::Assistant),
+                node(4, Some(3), Role::User),
+                node(5, Some(3), Role::User),
+                node(6, Some(1), Role::Assistant),
+            ] {
+                l.model.apply(Event::NodeCreated { node: n });
+            }
             l.dirty = true;
         });
         cx.update(|w, _| w.refresh());
         cx.run_until_parked();
-        let (a, pin) = (crate::viewer::view_win(1), crate::derive::pinned_win(0));
-        let chat = wb.read_with(cx, |t, _| t.scene.selected.unwrap());
-        let (chat0, pin0) = (rect_of(&wb, cx, chat), rect_of(&wb, cx, pin));
-        click_on(cx, "bar-Tidy");
-        let (c, v) = (rect_of(&wb, cx, chat), rect_of(&wb, cx, a));
-        assert_eq!(rect_of(&wb, cx, pin), pin0, "the pinned file is untouched");
-        assert_ne!(c, chat0, "the chat was tiled");
-        assert!(c.x + c.w < v.x, "Viewer split to the right of the chat");
-        assert_eq!((c.y, c.h, c.w), (v.y, v.h, v.w));
-        // Tidy again from a dragged state clears it back to the same tiling.
-        wb.update(cx, |t, _| {
-            t.live_mut().unwrap().ui.win_pos.insert(a, (0., 0.));
-        });
-        click_on(cx, "bar-Tidy");
-        assert_eq!(rect_of(&wb, cx, a), v);
+        let scope = |cx: &mut VisualTestContext, sel: i64| {
+            wb.update(cx, |t, _| {
+                let l = t.live_mut().unwrap();
+                l.model.select(Some(sel));
+                l.dirty = true;
+            });
+            cx.update(|w, _| w.refresh());
+            cx.run_until_parked();
+            let mut s = wb.read_with(cx, |t, _| t.tidy_scope());
+            s.sort();
+            s
+        };
+        assert_eq!(scope(cx, 3), [3, 5], "the branch and the one under it");
+        assert_eq!(
+            scope(cx, 1),
+            [3, 5, 6],
+            "a chat: all its branches, not itself"
+        );
     }
 
     #[gpui::test]
