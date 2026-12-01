@@ -70,6 +70,7 @@ fn pane(x: f32, w: f32, rects: [Rect; 7], icons: [Vec<MarginIcon>; 7]) -> Thread
             },
         ],
         items: items(rects, icons),
+        from: None,
         margin_x: mx,
         composer: main_composer(),
         composer_rect: r(x + 15.0, 864.0, w - 30.0, 84.0),
@@ -104,7 +105,6 @@ fn bubble(from_user: bool, text: &str) -> Bubble {
 fn chat(q: &str, a: &str) -> SideBody {
     SideBody::Chat {
         bubbles: vec![bubble(true, q), bubble(false, a)],
-        placeholder: "Ask on the side".into(),
     }
 }
 
@@ -129,6 +129,7 @@ fn side(
         stack: None,
         front: true,
         tab: None,
+        id: None,
         body,
     }
 }
@@ -363,6 +364,8 @@ fn reading_1() -> ReaderScene {
     ReaderScene {
         crumb: crumbs("Permission timeouts", "main"),
         sample_data: true,
+        pins: vec![],
+        pins_open: false,
         inbox: 1,
         view: RailView::Reader,
         thread: pane(446.0, 620.0, rects, margin([true; 8], 589.0)),
@@ -644,6 +647,8 @@ fn reading_2() -> ReaderScene {
     ReaderScene {
         crumb: crumbs("Permission timeouts", "main"),
         sample_data: true,
+        pins: vec![],
+        pins_open: false,
         inbox: 1,
         view: RailView::Reader,
         thread: pane(386.0, 580.0, rects, margin(open, 615.0)),
@@ -729,11 +734,15 @@ mod tests {
             let s = load(name).unwrap();
             for col in [&s.left, &s.right] {
                 let es = entries(col);
-                let ask: Vec<(Option<f32>, f32)> = es
+                let ask: Vec<Want> = es
                     .iter()
-                    .map(|e| (e.anchor().map(|a| s.thread.items[a].rect.y), e.height()))
+                    .map(|e| Want {
+                        at: e.anchor().map(|a| s.thread.items[a].rect.y),
+                        h: e.height(),
+                        manual: false,
+                    })
                     .collect();
-                let tops = place(&ask, col.rect.y + COLUMN_PAD, SIDE_GAP);
+                let tops = place(&ask, col.rect.y + COLUMN_PAD, SIDE_GAP, col.rect.h, None);
                 for (t, e) in tops.iter().zip(&es) {
                     let want = e.scene_y();
                     assert!((t - want).abs() <= tol, "{name} {e:?}: {t} vs {want}");

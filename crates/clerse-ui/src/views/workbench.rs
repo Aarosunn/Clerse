@@ -694,6 +694,7 @@ impl Workbench {
                             super::reader::ReaderEvent::Tool(win, i, c) => {
                                 t.tool_click(win, i, c, cx)
                             }
+                            e => t.reader_event(e, w, cx),
                         })
                         .ok();
                     }));
@@ -1340,6 +1341,12 @@ impl Workbench {
             }
             WinEvent::Message(id, i) => self.click_window(id, Some(i), cx),
             WinEvent::Park(id) => self.toggle(Toggle::Park(Some(id)), cx),
+            // A chat or branch going fullscreen is read mode (V010 §8); a View keeps its focus.
+            WinEvent::Focus(id)
+                if crate::viewer::view_of_win(id).is_none() && self.live_ref().is_some() =>
+            {
+                self.read_window(id, cx)
+            }
             WinEvent::Focus(_) => self.toggle(Toggle::Focus, cx),
             WinEvent::Attachment(id, i) => self.toggle_attachment_at(id, i, cx),
             WinEvent::Composer(h) => self.composer_hit(h, window, cx),
@@ -2171,6 +2178,15 @@ impl Workbench {
         {
             return self.close_btw(window, cx);
         }
+        // Read mode Esc: closes the collection panel, else back from a branch, else leaves.
+        if self.view() == View::Reader
+            && self
+                .live_ref()
+                .is_some_and(|l| l.model.mode == Mode::Normal)
+        {
+            self.reader_escape(cx);
+            return self.after_model(window, cx);
+        }
         // A dropped Esc (the request card's grace period) leaves the focus in the composer too.
         if self.model_key("escape", false, window, cx) {
             window.focus(&self.focus);
@@ -2619,6 +2635,8 @@ mod radial;
 
 #[path = "collection.rs"]
 mod collection;
+#[path = "read_mode.rs"]
+mod read_mode;
 #[path = "view_windows.rs"]
 mod view_windows;
 
@@ -5593,6 +5611,93 @@ mod tests {
         cx.simulate_keystrokes("tab");
         assert_eq!(view_of(&wb, cx), View::Menu);
         cx.simulate_keystrokes("tab");
+        assert_eq!(view_of(&wb, cx), View::Canvas);
+    }
+
+    #[gpui::test]
+    fn expand_enters_read_mode_and_minimise_or_unexpand_leaves_it(cx: &mut TestAppContext) {
+        let (wb, cx) = open_live(cx);
+        for control in 0..3 {
+            let win = wb.read_with(cx, |t, _| t.scene.selected.expect("a chat"));
+            // The chat's maximise (or a double click on its tab) goes fullscreen = read mode.
+            wb.update_in(cx, |t, w, cx| t.win_event(WinEvent::Focus(win), w, cx));
+            cx.run_until_parked();
+            assert_eq!(view_of(&wb, cx), View::Reader);
+            // Minimise, Canvas and un-expand on the read chat each leave read mode.
+            let b = cx
+                .debug_bounds(Box::leak(
+                    format!("reader-control-{control}").into_boxed_str(),
+                ))
+                .expect("the control");
+            cx.simulate_click(b.center(), Modifiers::default());
+            cx.run_until_parked();
+            assert_eq!(view_of(&wb, cx), View::Canvas, "control {control}");
+        }
+    }
+
+    #[gpui::test]
+    fn a_branch_is_read_in_the_centre_and_esc_steps_back_then_leaves(cx: &mut TestAppContext) {
+        cx.update(crate::views::bind_keys);
+        let mut m = live_model();
+        // 1 → 2 → 3 → 4 is the chat; 5 → 6 a branch off reply 2.
+        let nodes = vec![
+            node(1, None, Role::User),
+            node(2, Some(1), Role::Assistant),
+            node(3, Some(2), Role::User),
+            node(4, Some(3), Role::Assistant),
+            node(5, Some(2), Role::User),
+            node(6, Some(5), Role::Assistant),
+        ];
+        m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
+        m.select(Some(4));
+        let (wb, cx) = cx.add_window_view(|w, cx| Workbench::with_model(m, w, cx));
+        cx.run_until_parked();
+        cx.simulate_keystrokes("r");
+        let reader = |cx: &mut VisualTestContext| {
+            wb.read_with(cx, |t, cx| {
+                t.reader.as_ref().unwrap().read(cx).scene.clone()
+            })
+        };
+        let s = reader(cx);
+        let branch = s
+            .right
+            .groups
+            .iter()
+            .flat_map(|g| &g.items)
+            .find_map(|i| match &i.body {
+                crate::reader::SideBody::Window(w) if i.kind == crate::reader::SideKind::Branch => {
+                    Some(w.id)
+                }
+                _ => None,
+            })
+            .expect("the branch beside reply 2");
+        assert!(s.thread.from.is_none());
+        wb.update_in(cx, |t, w, cx| {
+            t.reader_event(super::super::reader::ReaderEvent::ReadBranch(branch), w, cx)
+        });
+        cx.run_until_parked();
+        let from = reader(cx).thread.from.expect("reading the branch");
+        assert_eq!(from.node, 2);
+        // a opens the collection panel; Esc closes it first, then goes back, then leaves.
+        cx.simulate_keystrokes("a");
+        assert!(reader(cx).pins_open);
+        cx.simulate_keystrokes("escape");
+        assert!(!reader(cx).pins_open);
+        assert_eq!(view_of(&wb, cx), View::Reader);
+        assert!(reader(cx).thread.from.is_some());
+        cx.simulate_keystrokes("escape");
+        assert_eq!(view_of(&wb, cx), View::Reader);
+        assert!(reader(cx).thread.from.is_none(), "back in the chat");
+        cx.simulate_keystrokes("escape");
+        assert_eq!(view_of(&wb, cx), View::Canvas);
+    }
+
+    #[gpui::test]
+    fn esc_leaves_read_mode(cx: &mut TestAppContext) {
+        let (wb, cx) = open_live(cx);
+        cx.simulate_keystrokes("r");
+        assert_eq!(view_of(&wb, cx), View::Reader);
+        cx.simulate_keystrokes("escape");
         assert_eq!(view_of(&wb, cx), View::Canvas);
     }
 

@@ -1,13 +1,19 @@
 //! What the Reader view shows (reading-1, reading-2). Pure data, no gpui; coordinates are CSS px
 //! of the 1600x1000 screen, measured from the mockups. Reuses `scene` types where they fit.
+//!
+//! Live (V010-SPEC 8, read mode): the selected chat's replies in the centre; left the btw items
+//! and note Views, right its branches and the other Views, each next to the reply it belongs to.
+//! Views and branches are the canvas's own windows (`SideBody::Window`), so they look and
+//! behave as outside. Reading a branch is selecting it: its turns fill the centre under a
+//! "from turn N of <parent>" header (`ThreadPane::from`).
 
 use std::collections::HashMap;
 
 use clerse_protocol::NodeId;
 
-use crate::derive::{UiState, attachment_win, derive};
+use crate::derive::{UiState, derive};
 use crate::scene::{
-    Body, Composer, Crumb, DiffLine, Dot, Item, Rect, StackId, TabStatus, WinId, WinKind,
+    Body, Composer, Crumb, DiffLine, Dot, Item, Rect, StackId, TabStatus, Win, WinId, WinKind,
 };
 use crate::state::Model;
 
@@ -34,6 +40,10 @@ pub enum SideKind {
     Diff,
     Terminal,
     Diagram,
+    /// A daemon View (V010 §4), drawn as its canvas window.
+    View,
+    /// A branch off a reply of this thread, drawn as its small canvas window.
+    Branch,
 }
 
 /// Small icon in the message margin. `open` = drawn lit: its side item is the open one.
@@ -72,8 +82,10 @@ pub struct ThreadMeta {
 pub enum ControlKind {
     /// Two linked boxes (the canvas glyph).
     Canvas,
-    /// Diagonal expand arrows.
+    /// Diagonal expand arrows (read mode: the chat is expanded; a click un-expands).
     Expand,
+    /// The window's minimise dash.
+    Minimise,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -82,6 +94,17 @@ pub struct WindowControl {
     /// Centre.
     pub x: f32,
     pub y: f32,
+}
+
+/// A branch read in the centre: where it leaves its parent (V010 §8).
+#[derive(Debug, Clone, PartialEq)]
+pub struct BranchFrom {
+    /// The parent's turn it leaves from, counted from the parent's first message (1-based).
+    pub turn: usize,
+    /// The parent chat's or branch's title.
+    pub parent: String,
+    /// The reply it leaves from: Esc (or the header) goes back to it.
+    pub node: NodeId,
 }
 
 /// The centre thread.
@@ -97,6 +120,8 @@ pub struct ThreadPane {
     pub meta: ThreadMeta,
     pub controls: Vec<WindowControl>,
     pub items: Vec<ReaderItem>,
+    /// Set while a branch is read.
+    pub from: Option<BranchFrom>,
     /// Centre x of the margin icons.
     pub margin_x: f32,
     pub composer: Composer,
@@ -203,9 +228,9 @@ pub struct HunkNav {
 pub enum SideBody {
     /// Folded, or a stack tab behind the front one.
     Hidden,
+    /// A btw: question and answer, read-only (no "Ask on the side" box, V010 §8).
     Chat {
         bubbles: Vec<Bubble>,
-        placeholder: String,
     },
     Note(String),
     Diff {
@@ -227,6 +252,8 @@ pub enum SideBody {
     Diagram {
         labels: Vec<String>,
     },
+    /// A View or branch window, as the canvas draws it.
+    Window(Box<Win>),
 }
 
 /// One entry in a side column.
@@ -247,7 +274,19 @@ pub struct SideItem {
     pub front: bool,
     /// Stack members only: this tab's own rect.
     pub tab: Option<Rect>,
+    /// Stable identity (live items: "v<view>", "b<branch head>", "a<aside>"); fixtures use the
+    /// title and anchor.
+    pub id: Option<String>,
     pub body: SideBody,
+}
+
+/// One row of the read mode's collection panel (V010 §8 pinned button; G2's Views panel).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PinRow {
+    pub view: clerse_protocol::ViewId,
+    pub name: String,
+    pub state: &'static str,
+    pub open: bool,
 }
 
 /// Everything one Reader screen shows.
@@ -260,6 +299,9 @@ pub struct ReaderScene {
     pub thread: ThreadPane,
     pub left: SideColumn,
     pub right: SideColumn,
+    /// The chat's Views for the collection panel, and whether it is open (`Model::collection_open`).
+    pub pins: Vec<PinRow>,
+    pub pins_open: bool,
 }
 
 fn inside(r: &Rect) -> bool {
@@ -397,19 +439,69 @@ pub fn entries(col: &SideColumn) -> Vec<Entry<'_>> {
     v
 }
 
-/// Top of each side entry: level with its anchor y when it has one, pushed below the previous
-/// entry's bottom + `gap` when it would overlap; unanchored entries flow right after the previous
-/// one. `items` are `(anchor y, height)` in column order; nothing starts above `start`.
-pub fn place(items: &[(Option<f32>, f32)], start: f32, gap: f32) -> Vec<f32> {
-    let mut floor = start;
-    items
-        .iter()
-        .map(|&(y, h)| {
-            let top = y.map_or(floor, |y| y.max(floor));
-            floor = top + h + gap;
-            top
-        })
-        .collect()
+/// What one side entry asks of its column (content px).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Want {
+    /// Level with its reply, or where the user dragged it; None: right after the entry placed
+    /// before it.
+    pub at: Option<f32>,
+    pub h: f32,
+    /// Dragged there by the user: placed before the others, which make way.
+    pub manual: bool,
+}
+
+/// Tops of a column's entries (V010 §8): each sits where it wants when that is free; a taken
+/// spot sends it to the next free space at most `room` further down, else it takes the spot and
+/// pushes the entries in the way down. Dragged entries go first, then the rest in column order,
+/// then `last` (the one just dropped: a taken spot moves it, not the others). Nothing starts
+/// above `start`; entries stay `gap` apart.
+pub fn place(items: &[Want], start: f32, gap: f32, room: f32, last: Option<usize>) -> Vec<f32> {
+    let n = items.len();
+    let last = last.filter(|&i| i < n);
+    let mut order: Vec<usize> = (0..n)
+        .filter(|&i| items[i].manual && Some(i) != last)
+        .collect();
+    order.sort_by(|&a, &b| {
+        let at = |i: usize| items[i].at.unwrap_or(start);
+        at(a).total_cmp(&at(b))
+    });
+    order.extend((0..n).filter(|&i| !items[i].manual && Some(i) != last));
+    order.extend(last);
+    let bottom = |ys: &[f32], j: usize| ys[j] + items[j].h + gap;
+    let mut ys = vec![0.0; n];
+    let mut done: Vec<usize> = Vec::with_capacity(n);
+    let mut flow = start;
+    for i in order {
+        let h = items[i].h;
+        let want = items[i].at.unwrap_or(flow).max(start);
+        let free = |y: f32, ys: &[f32]| {
+            done.iter()
+                .all(|&j| y + h + gap <= ys[j] || y >= bottom(ys, j))
+        };
+        // Candidates: the wanted spot, then just below each placed entry.
+        let spot = std::iter::once(want)
+            .chain(done.iter().map(|&j| bottom(&ys, j)))
+            .filter(|&y| y >= want && y <= want + room && free(y, &ys))
+            .min_by(f32::total_cmp);
+        ys[i] = spot.unwrap_or(want);
+        if spot.is_none() {
+            // No room nearby: take the spot and push everything in the way down, in order.
+            let mut floor = ys[i] + h + gap;
+            let mut hit: Vec<usize> = done
+                .iter()
+                .copied()
+                .filter(|&j| bottom(&ys, j) > ys[i])
+                .collect();
+            hit.sort_by(|&a, &b| ys[a].total_cmp(&ys[b]));
+            for j in hit {
+                ys[j] = ys[j].max(floor);
+                floor = floor.max(bottom(&ys, j));
+            }
+        }
+        done.push(i);
+        flow = ys[i] + h + gap;
+    }
+    ys
 }
 
 /// Screen layout of the Reader: the two column widths the mockups show. `e` switches them.
@@ -582,16 +674,12 @@ pub struct LiveReader {
     pub win_of_node: HashMap<NodeId, WinId>,
 }
 
-/// Rows of a side item body shown at most (the column scrolls; the canvas window has the rest).
-const SIDE_ROWS: usize = 14;
-
-/// The selected thread as a Reader (SPEC §7.7 "Reader view"): its chain in the centre, its tool
-/// calls beside it (Edit/Write/MultiEdit → diff and Bash → terminal on the right, Read → file on
-/// the left), each level with the reply that made it. Context items (PDF, notes, btw) have no
-/// backend and are never shown. None when no thread is selected (no project, parked thread).
+/// The selected thread in read mode (V010-SPEC 8): its chain in the centre; left its btw items
+/// and note Views, right its branches and other Views, each level with the reply it belongs to.
+/// No subagents, no terminal. None when no thread is selected (no project, parked thread).
 pub fn reader_scene(model: &Model, ui: &UiState, now_ms: i64, wide: bool) -> Option<LiveReader> {
-    // The canvas derive gives the thread's items, composer and card; each tool's body comes from
-    // the same code the canvas Views use (`derive::attachment_window`).
+    // The canvas derive gives the thread's items, composer and card, and the View and branch
+    // windows exactly as the canvas draws them.
     let d = derive(model, ui, now_ms);
     let win = d.scene.selected?;
     let w = d.scene.windows.iter().find(|w| w.id == win)?;
@@ -615,91 +703,73 @@ pub fn reader_scene(model: &Model, ui: &UiState, now_ms: i64, wide: bool) -> Opt
         })
     };
 
-    let (mut left, mut right) = (vec![], vec![]);
-    let mut icons: HashMap<usize, Vec<MarginIcon>> = HashMap::new();
-    let mut files = std::collections::BTreeSet::new();
-    for n in model
-        .nodes
-        .iter()
-        .filter(|n| d.win_of_node.get(&n.id) == Some(&win))
-    {
-        let Some(anchor) = first_reply(n.id) else {
-            continue;
-        };
-        for (t, tc) in n.content.tools.iter().enumerate() {
-            // Changed = the edit finished without error (pending, denied and failed ones did not).
-            let path = tc.input.get("file_path").and_then(|v| v.as_str());
-            if matches!(tc.name.as_str(), "Edit" | "Write" | "MultiEdit")
-                && tc.result.is_some()
-                && !tc.is_error
-                && let Some(p) = path
-            {
-                files.insert(p);
-            }
-            if crate::derive::attach_kind(&tc.name).is_none() {
-                continue; // not an attachment kind (Grep, Glob, …): its tool line is enough
-            }
-            let aw = &crate::derive::attachment_window(
-                attachment_win(n.id, t),
-                tc,
-                Rect {
-                    x: 0.,
-                    y: 0.,
-                    w: 0.,
-                    h: 0.,
-                },
-            );
-            let (kind, col) = match aw.kind {
-                WinKind::Diff => (SideKind::Diff, g.right),
-                WinKind::Terminal => (SideKind::Terminal, g.right),
-                _ => (SideKind::File, g.left),
-            };
-            let (body, h) = side_body(&aw.body);
-            let (x, w) = item_x_w(col);
-            let item = SideItem {
-                kind,
-                title: if aw.title.is_empty() {
-                    tc.name.clone()
-                } else {
-                    aw.title.clone()
-                },
-                meta: aw.meta.clone(),
-                dot: Dot::None,
-                open: true,
-                rect: Rect {
-                    x,
-                    y: col.y + COLUMN_PAD,
-                    w,
-                    h: h.min(col.h - 2.0 * COLUMN_PAD),
-                },
-                anchor: Some(anchor),
-                stack: None,
-                front: true,
-                tab: None,
-                body,
-            };
-            let at = icons.entry(anchor).or_default();
-            at.push(MarginIcon {
-                kind,
-                open: true,
-                y: fallback(anchor).y + 14.0 + 29.0 * at.len() as f32,
-            });
-            if kind == SideKind::File {
-                left.push(item);
-            } else {
-                right.push(item);
-            }
-        }
-    }
-
-    // Side questions of this thread (the daemon's `aside.*`, ADR 0007), beside the message they
-    // were asked on. Newest last, like the chat. Asked from the attach menu (G4 rebuilds this column).
+    let node = |id: NodeId| model.index_of(id).map(|i| &model.nodes[i]);
     let in_thread: std::collections::HashSet<NodeId> = model
         .nodes
         .iter()
         .filter(|n| d.win_of_node.get(&n.id) == Some(&win))
         .map(|n| n.id)
         .collect();
+    // Files this thread changed: edits that finished without error.
+    let mut files = std::collections::BTreeSet::new();
+    for n in model.nodes.iter().filter(|n| in_thread.contains(&n.id)) {
+        for tc in &n.content.tools {
+            if matches!(tc.name.as_str(), "Edit" | "Write" | "MultiEdit")
+                && tc.result.is_some()
+                && !tc.is_error
+                && let Some(p) = tc.input.get("file_path").and_then(|v| v.as_str())
+            {
+                files.insert(p);
+            }
+        }
+    }
+    // An item sits level with its node's reply (its first item when it has no reply yet).
+    let anchor_of = |n: NodeId| {
+        first_reply(n)
+            .or_else(|| (0..items.len()).find(|&i| d.node_of_item.get(&(win, i)) == Some(&n)))
+    };
+    let (mut left, mut right) = (vec![], vec![]);
+    let mut icons: HashMap<usize, Vec<MarginIcon>> = HashMap::new();
+    let mut put = |side: Rect, it: SideItem| {
+        if let Some(a) = it.anchor {
+            let at = icons.entry(a).or_default();
+            at.push(MarginIcon {
+                kind: it.kind,
+                open: true,
+                y: fallback(a).y + 14.0 + 29.0 * at.len() as f32,
+            });
+        }
+        if side == g.left {
+            left.push(it);
+        } else {
+            right.push(it);
+        }
+    };
+    let item = |col: Rect, kind, title: String, h: f32, anchor, id: String, body| {
+        let (x, w) = item_x_w(col);
+        SideItem {
+            kind,
+            title,
+            meta: None,
+            dot: Dot::None,
+            open: true,
+            rect: Rect {
+                x,
+                y: col.y + COLUMN_PAD,
+                w,
+                h: h.min(col.h - 2.0 * COLUMN_PAD),
+            },
+            anchor,
+            stack: None,
+            front: true,
+            tab: None,
+            id: Some(id),
+            body,
+        }
+    };
+
+    // btw items (the daemon's `aside.*`) asked on this thread's messages, oldest first. Read
+    // only: no "Ask on the side" box (V010 §8).
     let mut asides: Vec<_> = model
         .asides
         .iter()
@@ -707,9 +777,7 @@ pub fn reader_scene(model: &Model, ui: &UiState, now_ms: i64, wide: bool) -> Opt
         .collect();
     asides.sort_by_key(|a| a.id);
     for a in asides {
-        let node = a.node_id.expect("filtered");
-        let Some(anchor) = (0..items.len()).find(|&i| d.node_of_item.get(&(win, i)) == Some(&node))
-        else {
+        let Some(anchor) = a.node_id.and_then(anchor_of) else {
             continue;
         };
         let streaming = a.status == clerse_protocol::NodeStatus::Streaming;
@@ -718,38 +786,18 @@ pub fn reader_scene(model: &Model, ui: &UiState, now_ms: i64, wide: bool) -> Opt
             (_, true) => "…".into(),
             _ => a.content.text.clone(),
         };
-        let lines = (a.question.len() + answer.len()) as f32 / 36.0 + 3.0;
-        let (x, w) = item_x_w(g.left);
-        let at = icons.entry(anchor).or_default();
-        at.push(MarginIcon {
-            kind: SideKind::Btw,
-            open: true,
-            y: fallback(anchor).y + 14.0 + 29.0 * at.len() as f32,
-        });
-        left.push(SideItem {
-            kind: SideKind::Btw,
-            title: a.question.clone(),
-            meta: Some(
-                match a.status {
-                    clerse_protocol::NodeStatus::Streaming => "answering",
-                    clerse_protocol::NodeStatus::Error => "failed",
-                    _ => "side question",
-                }
-                .into(),
-            ),
-            dot: if streaming { Dot::Running } else { Dot::None },
-            open: true,
-            rect: Rect {
-                x,
-                y: g.left.y + COLUMN_PAD,
-                w,
-                h: (44.0 + 19.0 * lines).min(g.left.h - 2.0 * COLUMN_PAD),
-            },
-            anchor: Some(anchor),
-            stack: None,
-            front: true,
-            tab: None,
-            body: SideBody::Chat {
+        // ponytail: height from character counts (30 per bubble line, 36 per answer line), not
+        // measured; a wrong guess pads or clips the card a little.
+        let lines = |s: &str, per: usize| s.chars().count().div_ceil(per).max(1) as f32;
+        let h = 86.0 + 19.0 * (lines(&a.question, 30) + lines(&answer, 36));
+        let mut it = item(
+            g.left,
+            SideKind::Btw,
+            "btw".into(),
+            h,
+            Some(anchor),
+            format!("a{}", a.id),
+            SideBody::Chat {
                 bubbles: vec![
                     Bubble {
                         from_user: true,
@@ -760,11 +808,64 @@ pub fn reader_scene(model: &Model, ui: &UiState, now_ms: i64, wide: bool) -> Opt
                         text: answer,
                     },
                 ],
-                placeholder: "ask from the attach menu (ctrl u)".into(),
             },
-        });
+        );
+        it.meta = Some(
+            match (a.status, a.branch_node_id.is_some()) {
+                (clerse_protocol::NodeStatus::Streaming, _) => "answering",
+                (clerse_protocol::NodeStatus::Error, _) => "failed",
+                (_, true) => "not in context · branch",
+                _ => "not in context",
+            }
+            .into(),
+        );
+        it.dot = if streaming { Dot::Running } else { Dot::None };
+        put(g.left, it);
     }
 
+    // Views made at this thread's messages, as the canvas draws them: notes on the left, the
+    // rest on the right. Branches leaving this thread's messages on the right.
+    let mut side_wins: Vec<(Rect, SideKind, &Win, NodeId)> = vec![];
+    for w in &d.scene.windows {
+        if let Some(vid) = crate::viewer::view_of_win(w.id) {
+            let Some(v) = model.views.iter().find(|v| v.id == vid) else {
+                continue;
+            };
+            let Some(n) = v.node_id.filter(|n| in_thread.contains(n)) else {
+                continue;
+            };
+            let notes = v
+                .tabs
+                .iter()
+                .all(|t| t.kind == clerse_protocol::ViewKind::Note);
+            side_wins.push((if notes { g.left } else { g.right }, SideKind::View, w, n));
+        } else if w.kind == WinKind::Thread
+            && w.id != win
+            && let Some(p) = node(w.id as NodeId).and_then(|n| n.parent_id)
+            && in_thread.contains(&p)
+        {
+            side_wins.push((g.right, SideKind::Branch, w, p));
+        }
+    }
+    for (col, kind, w, n) in side_wins {
+        let Some(anchor) = anchor_of(n) else {
+            continue;
+        };
+        let h = if w.folded { FOLDED_H } else { w.rect.h };
+        let id = match kind {
+            SideKind::Branch => format!("b{}", w.id),
+            _ => format!("v{}", w.id),
+        };
+        let body = SideBody::Window(Box::new(w.clone()));
+        put(
+            col,
+            item(col, kind, w.title.clone(), h, Some(anchor), id, body),
+        );
+    }
+
+    // Column order = reply order (btws before Views at one reply).
+    left.sort_by_key(|i| i.anchor);
+    right.sort_by_key(|i| i.anchor);
     let reader_items = items
         .iter()
         .enumerate()
@@ -802,6 +903,40 @@ pub fn reader_scene(model: &Model, ui: &UiState, now_ms: i64, wide: bool) -> Opt
         groups: vec![SideGroup { label: None, items }],
     };
     let files = files.len();
+    // Reading a branch: where it leaves its parent, counted in the parent's turns.
+    let from = node(win as NodeId).and_then(|head| {
+        let p = head.parent_id?;
+        let pw = *d.win_of_node.get(&p)?;
+        let mut turn = 0;
+        let mut at = Some(p);
+        while let Some(n) = at
+            .and_then(node)
+            .filter(|n| d.win_of_node.get(&n.id) == Some(&pw))
+        {
+            turn += usize::from(n.role == clerse_protocol::Role::User);
+            at = n.parent_id;
+        }
+        Some(BranchFrom {
+            turn: turn.max(1),
+            parent: d
+                .scene
+                .windows
+                .iter()
+                .find(|w| w.id == pw)
+                .map_or_else(|| "this chat".into(), |w| w.title.clone()),
+            node: p,
+        })
+    });
+    // The chat's collection (G2's Views panel rows), for the pinned button.
+    let pins = crate::viewer::collection(model, crate::viewer::root(model, win as NodeId))
+        .into_iter()
+        .map(|r| PinRow {
+            view: r.view,
+            name: r.name,
+            state: crate::viewer::state_word(r.state),
+            open: r.state == clerse_protocol::ViewState::Open,
+        })
+        .collect();
     let (x, tw) = (g.thread_x, g.thread_w);
     let thread = ThreadPane {
         title: w.title.clone(),
@@ -847,8 +982,21 @@ pub fn reader_scene(model: &Model, ui: &UiState, now_ms: i64, wide: bool) -> Opt
             }
             .into(),
         },
-        controls: vec![],
+        // Minimise and un-expand both leave read mode (owner note, run 7); the Canvas glyph too.
+        controls: [
+            (ControlKind::Minimise, -55.0),
+            (ControlKind::Canvas, -27.5),
+            (ControlKind::Expand, 0.0),
+        ]
+        .into_iter()
+        .map(|(kind, dx)| WindowControl {
+            kind,
+            x: x + tw - 10.5 + dx,
+            y: 103.0,
+        })
+        .collect(),
         items: reader_items,
+        from,
         margin_x: x + tw - 35.0,
         composer: composer.clone(),
         composer_rect: Rect {
@@ -870,17 +1018,10 @@ pub fn reader_scene(model: &Model, ui: &UiState, now_ms: i64, wide: bool) -> Opt
             inbox: model.permissions.len() as u32,
             view: RailView::Reader,
             thread,
-            left: column(
-                if model.asides.is_empty() {
-                    "Files read"
-                } else {
-                    "Files and side questions"
-                },
-                g.left,
-                left,
-                false,
-            ),
-            right: column("From this conversation", g.right, right, true),
+            left: column("btw and notes", g.left, left, false),
+            right: column("Branches and Views", g.right, right, true),
+            pins,
+            pins_open: model.collection_open,
         },
         win,
         cursor,
@@ -888,88 +1029,6 @@ pub fn reader_scene(model: &Model, ui: &UiState, now_ms: i64, wide: bool) -> Opt
         node_of_item: d.node_of_item,
         win_of_node: d.win_of_node,
     })
-}
-
-/// A canvas attachment body as a side item body, and its height.
-/// ponytail: estimated from row counts (tab 44, diff header 34 + rows 22, terminal rows 20 +
-/// footer 33), not measured; a wrong guess only clips or pads the item.
-fn side_body(b: &Body) -> (SideBody, f32) {
-    match b {
-        Body::Diff { before, after } => {
-            let rows = |v: &[DiffLine]| {
-                v.iter()
-                    .take(SIDE_ROWS)
-                    .cloned()
-                    .map(DiffRow::Line)
-                    .collect::<Vec<_>>()
-            };
-            let (before, after) = (rows(before), rows(after));
-            let n = before.len().max(after.len()) as f32;
-            (
-                SideBody::Diff {
-                    nav: None,
-                    before,
-                    after,
-                },
-                44.0 + 34.0 + 22.0 * n + 14.0,
-            )
-        }
-        // The Reader's side panes stay before / after columns.
-        Body::Unified { rows, .. } => {
-            let col = |k: crate::scene::DiffKind| {
-                rows.iter()
-                    .filter(|l| l.kind == k)
-                    .take(SIDE_ROWS)
-                    .cloned()
-                    .map(DiffRow::Line)
-                    .collect::<Vec<_>>()
-            };
-            let (before, after) = (
-                col(crate::scene::DiffKind::Removed),
-                col(crate::scene::DiffKind::Added),
-            );
-            let n = before.len().max(after.len()) as f32;
-            (
-                SideBody::Diff {
-                    nav: None,
-                    before,
-                    after,
-                },
-                44.0 + 34.0 + 22.0 * n + 14.0,
-            )
-        }
-        Body::Terminal { lines, footer } => {
-            let lines: Vec<Vec<TermSpan>> = lines
-                .iter()
-                .take(SIDE_ROWS)
-                .map(|l| {
-                    vec![TermSpan {
-                        style: if l.starts_with("$ ") {
-                            TermStyle::Bright
-                        } else {
-                            TermStyle::Normal
-                        },
-                        text: l.clone(),
-                    }]
-                })
-                .collect();
-            let h = 44.0 + 20.0 + 20.0 * lines.len() as f32 + 33.0 * f32::from(footer.is_some());
-            (
-                SideBody::Output {
-                    lines,
-                    footer: footer.clone(),
-                },
-                h,
-            )
-        }
-        _ => (
-            SideBody::Output {
-                lines: vec![],
-                footer: None,
-            },
-            44.0,
-        ),
-    }
 }
 
 #[cfg(test)]
@@ -1073,9 +1132,40 @@ mod tests {
             .collect()
     }
 
+    fn note_view(id: i64, node: i64, kind: clerse_protocol::ViewKind) -> clerse_protocol::View {
+        clerse_protocol::View {
+            id,
+            project_id: 1,
+            node_id: Some(node),
+            linked_id: None,
+            state: clerse_protocol::ViewState::Open,
+            tabs: vec![clerse_protocol::ViewTab {
+                kind,
+                title: format!("tab {id}"),
+                node_id: None,
+                tool_use_id: None,
+                path: None,
+                text: Some("- [ ] one".into()),
+                media_type: None,
+                data: None,
+            }],
+            created_at: 0,
+            updated_at: 0,
+        }
+    }
+
+    /// V010 §8 (replaces the run 6 test that put tool calls beside the chain): left = btw items
+    /// and note Views, right = branches and other Views, each level with its reply; tool calls
+    /// are only tool lines (no side items of their own).
     #[test]
-    fn live_reader_shows_the_selected_chain_and_its_tools() {
-        let m = live_model();
+    fn live_reader_shows_the_chain_with_its_branches_and_views() {
+        let mut m = live_model();
+        m.views = vec![
+            note_view(7, 2, clerse_protocol::ViewKind::Note),
+            note_view(8, 4, clerse_protocol::ViewKind::Progress),
+            // On the other fork: not this thread's.
+            note_view(9, 5, clerse_protocol::ViewKind::Note),
+        ];
         let r = reader_scene(&m, &UiState::default(), 0, false).expect("a thread");
         assert_eq!(r.scene.validate(), Ok(()));
         assert_eq!(r.win, 1, "the main thread (head 1)");
@@ -1087,15 +1177,8 @@ mod tests {
             .map(|i| match &i.item {
                 Item::User(_) => "user",
                 Item::Assistant { .. } => "reply",
-                Item::Tool(_)
-                | Item::ToolGroup(_)
-                | Item::ToolsFolded(_)
-                | Item::Plan(_)
-                | Item::PlanNote { .. }
-                | Item::Description { .. }
-                | Item::Stopped(_)
-                | Item::Failed(_) => "tool",
                 Item::Permission(_) => "card",
+                _ => "tool",
             })
             .collect();
         // The chain 1 → 2 → 3 → 4 with its tool lines (Read and Grep fold into one) and the card; the fork 5 is not in it.
@@ -1112,40 +1195,51 @@ mod tests {
             "the front request's card is in this thread"
         );
         assert_eq!(r.scene.thread.meta.files_changed, "1 file changed");
-        // Side items from the tool calls, level with the reply that made them; Grep has none.
+        assert!(
+            r.scene.thread.from.is_none(),
+            "the chat itself, not a branch"
+        );
+        let ids = |c: &SideColumn| {
+            c.groups
+                .iter()
+                .flat_map(|g| &g.items)
+                .map(|i| (i.kind, i.id.clone().unwrap(), i.anchor))
+                .collect::<Vec<_>>()
+        };
+        let win = |v| format!("v{}", crate::viewer::view_win(v));
+        // The note View beside node 2's reply; the progress View beside node 4's, and the
+        // branch 5 (forked under 2) beside node 2's reply.
+        assert_eq!(ids(&r.scene.left), [(SideKind::View, win(7), Some(1))]);
         assert_eq!(
-            side_items(&r.scene.right),
+            ids(&r.scene.right),
             [
-                (SideKind::Diff, "a.rs", Some(1)),
-                (SideKind::Terminal, "cargo test", Some(1))
+                (SideKind::Branch, "b5".to_string(), Some(1)),
+                (SideKind::View, win(8), Some(6))
             ]
         );
-        assert_eq!(
-            side_items(&r.scene.left),
-            [(SideKind::File, "b.rs", Some(1))]
-        );
-        assert_eq!(r.scene.thread.items[1].icons.len(), 3);
-        // No context items without a backend source, and no sample tag.
+        // They are the canvas's own windows.
         for c in [&r.scene.left, &r.scene.right] {
-            for (k, _, _) in side_items(c) {
-                assert!(!matches!(
-                    k,
-                    SideKind::Pdf
-                        | SideKind::Files
-                        | SideKind::Btw
-                        | SideKind::Note
-                        | SideKind::Diagram
-                ));
+            for it in c.groups.iter().flat_map(|g| &g.items) {
+                assert!(matches!(it.body, SideBody::Window(_)), "{}", it.title);
             }
         }
+        assert_eq!(r.scene.thread.items[1].icons.len(), 2);
         assert!(!r.scene.sample_data);
-        let SideBody::Output { lines, footer } = &r.scene.right.groups[0].items[1].body else {
-            panic!("terminal body");
-        };
-        assert_eq!(lines[0][0].text, "$ cargo test");
-        assert_eq!(footer.as_deref(), Some("ok"));
+        // The collection panel lists the chat's Views (the fork's too: one chat).
+        assert_eq!(r.scene.pins.len(), 3);
         // The full composer of the selected thread, as on the canvas.
         assert!(matches!(r.scene.thread.composer, Composer::Full { .. }));
+    }
+
+    #[test]
+    fn reading_a_branch_says_where_it_leaves_its_parent() {
+        let mut m = live_model();
+        m.select(Some(5));
+        let r = reader_scene(&m, &UiState::default(), 0, false).unwrap();
+        let from = r.scene.thread.from.expect("a branch");
+        // Node 2 is the chat's first turn's reply; Esc goes back to it.
+        assert_eq!((from.turn, from.node), (1, 2));
+        assert!(!from.parent.is_empty());
     }
 
     #[test]
@@ -1220,12 +1314,16 @@ mod tests {
             .flat_map(|g| &g.items)
             .filter(|i| i.kind == SideKind::Btw)
             .collect();
+        // V010 §8: the tab says "btw"; the item keys by the aside id.
         assert_eq!(
-            btw.iter().map(|i| i.title.as_str()).collect::<Vec<_>>(),
-            ["q7", "q8"],
+            btw.iter()
+                .map(|i| i.id.as_deref().unwrap())
+                .collect::<Vec<_>>(),
+            ["a7", "a8"],
             "oldest first, not the other fork's"
         );
-        let SideBody::Chat { bubbles, .. } = &btw[0].body else {
+        assert!(btw.iter().all(|i| i.title == "btw"));
+        let SideBody::Chat { bubbles } = &btw[0].body else {
             panic!()
         };
         assert_eq!(
@@ -1262,10 +1360,23 @@ mod tests {
         assert!(reader_scene(&Model::new("/w"), &UiState::default(), 0, false).is_none());
     }
 
+    /// Anchored (or not) entries, nothing dragged, room enough to never push.
+    fn auto(items: &[(Option<f32>, f32)], start: f32, gap: f32) -> Vec<f32> {
+        let w: Vec<Want> = items
+            .iter()
+            .map(|&(at, h)| Want {
+                at,
+                h,
+                manual: false,
+            })
+            .collect();
+        place(&w, start, gap, 1e9, None)
+    }
+
     #[test]
     fn level_when_there_is_room() {
         assert_eq!(
-            place(&[(Some(10.0), 20.0), (Some(100.0), 5.0)], 0.0, 8.0),
+            auto(&[(Some(10.0), 20.0), (Some(100.0), 5.0)], 0.0, 8.0),
             [10.0, 100.0]
         );
     }
@@ -1273,7 +1384,7 @@ mod tests {
     #[test]
     fn pushed_below_previous_plus_gap() {
         assert_eq!(
-            place(
+            auto(
                 &[(Some(10.0), 50.0), (Some(20.0), 30.0), (Some(30.0), 10.0)],
                 0.0,
                 8.0
@@ -1284,11 +1395,59 @@ mod tests {
 
     #[test]
     fn unanchored_flow_and_start() {
-        assert!(place(&[], 0.0, 8.0).is_empty());
+        assert!(auto(&[], 0.0, 8.0).is_empty());
         assert_eq!(
-            place(&[(None, 10.0), (Some(5.0), 10.0), (None, 4.0)], 16.0, 8.0),
+            auto(&[(None, 10.0), (Some(5.0), 10.0), (None, 4.0)], 16.0, 8.0),
             [16.0, 34.0, 52.0]
         );
+    }
+
+    fn want(at: f32, h: f32, manual: bool) -> Want {
+        Want {
+            at: Some(at),
+            h,
+            manual,
+        }
+    }
+
+    #[test]
+    fn a_dragged_entry_keeps_its_spot_and_the_others_make_way() {
+        // B was dragged onto A's reply: B stays, A goes to the next free space below it.
+        let ys = place(
+            &[want(100., 50., false), want(90., 40., true)],
+            16.,
+            16.,
+            800.,
+            None,
+        );
+        assert_eq!(ys, [146., 90.]);
+    }
+
+    #[test]
+    fn a_drop_on_a_taken_spot_goes_to_the_next_free_space() {
+        // C is dropped on A (both manual now): C moves below A, B below it keeps its place.
+        let items = [
+            want(100., 50., true),
+            want(400., 50., true),
+            want(110., 30., true),
+        ];
+        assert_eq!(place(&items, 16., 16., 800., Some(2)), [100., 400., 166.]);
+        // A free gap above is not taken: the next free space is further down only.
+        let items = [want(300., 50., false), want(310., 50., false)];
+        assert_eq!(place(&items, 16., 16., 800., Some(1)), [300., 366.]);
+    }
+
+    #[test]
+    fn no_free_space_within_room_pushes_the_others_down() {
+        // A tall stack below the drop point and a short room: the drop takes its spot and the
+        // stack moves down, in order, keeping its gaps.
+        let items = [
+            want(100., 100., true),
+            want(216., 100., true),
+            want(110., 40., true),
+        ];
+        let ys = place(&items, 16., 16., 50., Some(2));
+        assert_eq!(ys, [166., 282., 110.]);
     }
 
     use crate::views::fit::canvas_rect as canvas;
@@ -1363,32 +1522,29 @@ mod tests {
             let n = (rng.next() % 12) as usize;
             let start = rng.f(40.0);
             let gap = rng.f(24.0);
-            let items: Vec<(Option<f32>, f32)> = (0..n)
-                .map(|_| {
-                    let a = (!rng.next().is_multiple_of(4)).then(|| rng.f(1500.0));
-                    (a, 1.0 + rng.f(300.0))
+            let room = rng.f(600.0);
+            let items: Vec<Want> = (0..n)
+                .map(|_| Want {
+                    at: (!rng.next().is_multiple_of(4)).then(|| rng.f(1500.0)),
+                    h: 1.0 + rng.f(300.0),
+                    manual: rng.next().is_multiple_of(3),
                 })
                 .collect();
-            let tops = place(&items, start, gap);
+            let last = (n > 0 && rng.next().is_multiple_of(2)).then(|| rng.next() as usize % n);
+            let tops = place(&items, start, gap, room, last);
             assert_eq!(tops.len(), n, "case {case}");
-            let mut floor = start;
-            for (i, (&(a, h), &t)) in items.iter().zip(&tops).enumerate() {
-                assert!(
-                    t >= floor,
-                    "case {case} item {i}: overlaps the previous one"
-                );
-                if i > 0 {
-                    assert!(t >= tops[i - 1], "case {case}: out of order");
+            for (i, (w, &t)) in items.iter().zip(&tops).enumerate() {
+                assert!(t >= start, "case {case} item {i}: above the start");
+                if let Some(a) = w.at {
+                    assert!(t >= a, "case {case} item {i}: above where it wants to be");
                 }
-                if let Some(a) = a {
-                    assert!(t >= a, "case {case} item {i}: above its anchor");
-                    if a >= floor {
-                        assert_eq!(t, a, "case {case} item {i}: room, but not level");
-                    }
-                } else {
-                    assert_eq!(t, floor, "case {case} item {i}: unanchored must flow");
+                // Never two on top of each other (gap kept).
+                for (j, (v, &u)) in items.iter().zip(&tops).enumerate().skip(i + 1) {
+                    assert!(
+                        t + w.h + gap <= u + 1e-3 || u + v.h + gap <= t + 1e-3,
+                        "case {case}: items {i} and {j} overlap"
+                    );
                 }
-                floor = t + h + gap;
             }
         }
     }

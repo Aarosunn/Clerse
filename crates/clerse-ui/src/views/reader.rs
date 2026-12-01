@@ -6,7 +6,11 @@
 //! from those tops. Columns are laid out before the thread is prepainted, so they use the tops
 //! of the previous frame and ask for one more frame when a top moved (it converges in one).
 
-use std::{cell::RefCell, collections::HashSet, rc::Rc};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+    rc::Rc,
+};
 
 use clerse_theme::{
     Icon,
@@ -15,18 +19,19 @@ use clerse_theme::{
     tokens::*,
 };
 use gpui::{
-    AnyElement, App, ClickEvent, Context, ElementId, Entity, FocusHandle, Focusable, IntoElement,
-    KeyDownEvent, Render, ScrollHandle, SharedString, Window, actions, canvas, div, prelude::*,
+    AnyElement, App, Bounds, ClickEvent, Context, ElementId, Entity, FocusHandle, Focusable,
+    IntoElement, KeyDownEvent, MouseButton, MouseMoveEvent, Pixels, Render, ScrollHandle,
+    SharedString, Window, actions, canvas, div, point, prelude::*, px,
 };
 
 use super::canvas::size_f;
 use super::chrome;
 use super::fit;
 use super::input::{Submitted, TextInput};
-use super::window::{dot_state, full_composer};
+use super::window::{EventHandler, ThreadWindow, WinEvent, dot_state, full_composer};
 use super::{OpenAttachMenu, OpenContextPanel, OpenModelPicker, POPOVER, TogglePlanMode};
 use crate::reader::{self, *};
-use crate::scene::{Composer, DiffKind, Dot, Item, Rect};
+use crate::scene::{Composer, DiffKind, Dot, Item, Rect, WinId};
 use crate::select::{OptionRole, option_role};
 use crate::ui_state::{Controls, Menu, UiAction, popover_key};
 
@@ -72,10 +77,37 @@ pub enum Side {
     Right,
 }
 
-/// Identity of a side item across frames: column, title, anchor (unique in both mockups).
-/// Side, title, anchor id: the anchor message's node id, or `-(index + 1)` when it has none
-/// (fixtures). Indices shift when tool lines fold; node ids do not.
+/// Identity of a side item across frames: column, title (live: its `SideItem::id`), anchor id:
+/// the anchor message's node id, or `-(index + 1)` when it has none (fixtures). Indices shift
+/// when tool lines fold; node ids do not.
 type ItemKey = (Side, String, Option<i64>);
+
+/// A press on a side item's tab: a drag once it moves 5 px (V010 §8), else a click.
+struct Drag {
+    key: ItemKey,
+    /// Pointer y at the press and the item's column top then (content px).
+    y0: f32,
+    top0: f32,
+    /// Pointer y now.
+    y: f32,
+    moved: bool,
+    /// Pressed on its tab: it can be dragged (a branch is clicked anywhere, dragged by its tab).
+    grip: bool,
+    /// The item is this branch window: a click reads it.
+    branch: Option<WinId>,
+}
+
+/// Where a side item was laid out this frame (for the selection line).
+#[derive(Clone, Copy)]
+struct Placed {
+    /// Screen rect, before clipping to its column.
+    rect: Rect,
+    col: Rect,
+    side: Side,
+    anchor: Option<usize>,
+    kind: SideKind,
+    linked: bool,
+}
 
 pub struct ReaderView {
     pub scene: ReaderScene,
@@ -110,6 +142,17 @@ pub struct ReaderView {
     pub target: Option<(u64, bool)>,
     shown: Option<(u64, bool)>,
     win: Option<u64>,
+    /// View and branch windows in the columns: the canvas's own window element.
+    wins: HashMap<WinId, Entity<ThreadWindow>>,
+    /// Column tops the user dragged items to (content px), and the one just dropped.
+    man_y: RefCell<HashMap<ItemKey, f32>>,
+    last_drop: RefCell<Option<ItemKey>>,
+    /// The selected side item: a line runs from it to its reply.
+    pub sel: Option<ItemKey>,
+    drag: Option<Drag>,
+    placed: RefCell<HashMap<ItemKey, Placed>>,
+    /// Screen bounds of the thread's visible message list (its probe).
+    list_box: Rc<RefCell<Option<Bounds<Pixels>>>>,
 }
 
 /// A click the live workbench acts on.
@@ -126,6 +169,18 @@ pub enum ReaderEvent {
     Edit(u64, usize),
     /// A click on a tool line of message `item` of thread `win`.
     Tool(u64, usize, super::window::ToolClick),
+    /// A View window in a column (its tabs, minimise, close, link, progress items).
+    Win(WinEvent),
+    /// A click on a branch window: read its turns in the centre.
+    ReadBranch(WinId),
+    /// The "from turn N" header: back to the parent (as Esc).
+    Back,
+    /// A row of the collection panel: open that View.
+    OpenView(clerse_protocol::ViewId),
+    /// The pinned button or the panel's x: open / close the collection panel (as `a`).
+    TogglePins,
+    /// The panel's Tile button.
+    Tile,
 }
 
 pub type ReaderHandler = Rc<dyn Fn(ReaderEvent, &mut Window, &mut App)>;
@@ -179,6 +234,13 @@ impl ReaderView {
             shown: None,
             target: None,
             win: None,
+            wins: HashMap::new(),
+            man_y: RefCell::default(),
+            last_drop: RefCell::default(),
+            sel: None,
+            drag: None,
+            placed: RefCell::default(),
+            list_box: Rc::default(),
         }
     }
 
@@ -198,6 +260,8 @@ impl ReaderView {
             self.tops.borrow_mut().clear();
             self.flipped.clear();
             self.shown = None;
+            self.sel = None;
+            self.drag = None;
         }
         self.tops
             .borrow_mut()
@@ -355,7 +419,69 @@ impl ReaderView {
     }
 
     fn item_key(&self, side: Side, it: &SideItem) -> ItemKey {
-        (side, it.title.clone(), self.anchor_id(it.anchor))
+        let name = it.id.clone().unwrap_or_else(|| it.title.clone());
+        (side, name, self.anchor_id(it.anchor))
+    }
+
+    /// Create, update or drop the canvas windows the columns show (View and branch windows at
+    /// the column's item width). Their clicks go to the workbench as canvas clicks would, minus
+    /// what read mode does itself: drags (the column's), maximise and park; branch windows are
+    /// only a picture (a click reads the branch).
+    fn sync_windows(&mut self, g: ReaderFit, cx: &mut Context<Self>) {
+        let mut seen = HashSet::new();
+        for (side, col) in [(g.left, &self.scene.left), (g.right, &self.scene.right)] {
+            let Some(side) = side else { continue };
+            let iw = item_x_w(side).1;
+            for it in col.groups.iter().flat_map(|g| &g.items) {
+                let SideBody::Window(w) = &it.body else {
+                    continue;
+                };
+                let mut w = (**w).clone();
+                w.rect = Rect {
+                    x: 0.,
+                    y: 0.,
+                    w: iw,
+                    h: it.rect.h,
+                };
+                w.scale = 1.;
+                seen.insert(w.id);
+                let view = crate::viewer::view_of_win(w.id).is_some();
+                let on = self.on_event.clone();
+                let handler: EventHandler = Rc::new(move |ev, win, cx| {
+                    let fwd = match ev {
+                        WinEvent::Grab(..)
+                        | WinEvent::TabGrab(..)
+                        | WinEvent::Focus(_)
+                        | WinEvent::Park(_)
+                        | WinEvent::Rename(_) => None,
+                        e => view.then_some(e),
+                    };
+                    if let (Some(on), Some(e)) = (&on, fwd) {
+                        on(ReaderEvent::Win(e), win, cx);
+                    }
+                });
+                let entity = self
+                    .wins
+                    .entry(w.id)
+                    .or_insert_with(|| {
+                        let anchors = Rc::default();
+                        cx.new(|_| ThreadWindow::new(w.clone(), anchors, handler))
+                    })
+                    .clone();
+                let v = crate::select::WinView {
+                    win: &w,
+                    anchored: vec![],
+                    stack_back: vec![],
+                    closed: vec![],
+                };
+                entity.update(cx, |t, cx| {
+                    if t.apply(v, false, None) {
+                        cx.notify();
+                    }
+                });
+            }
+        }
+        self.wins.retain(|id, _| seen.contains(id));
     }
 
     fn is_open(&self, side: Side, it: &SideItem) -> bool {
@@ -407,6 +533,8 @@ impl ReaderView {
 
 fn kind_icon(k: SideKind) -> Icon {
     match k {
+        SideKind::View => Icon::Note,
+        SideKind::Branch => Icon::GitBranch,
         SideKind::Pdf | SideKind::File => Icon::FileLines,
         SideKind::Files => Icon::FolderTree,
         SideKind::Btw => Icon::MessageSquare,
@@ -705,6 +833,39 @@ impl ReaderView {
             .rounded_bl(u(WINDOW_RADIUS))
             .shadow(ui::window_shadow())
             .overflow_hidden()
+            .children(t.from.as_ref().map(|f| {
+                // Reading a branch: where it leaves its parent; a click goes back (Esc).
+                let on = self.on_event.clone();
+                div()
+                    .id("reader-from")
+                    .debug_selector(|| "reader-from".into())
+                    .flex_none()
+                    .mt(u(14.))
+                    .ml(u(COL_INSET - 4.))
+                    .px(u(4.))
+                    .flex()
+                    .items_center()
+                    .gap(u(6.))
+                    .cursor_pointer()
+                    .text_color(color(TEXT_HINT))
+                    .hover(|s| s.text_color(color(TEXT)))
+                    .child(clerse_theme::icon(
+                        Icon::ChevronLeft,
+                        u(13.),
+                        color(TEXT_HINT),
+                    ))
+                    .child(
+                        ui::text(TYPE_READER_META, TEXT_HINT).child(SharedString::from(format!(
+                            "from turn {} of {}",
+                            f.turn, f.parent
+                        ))),
+                    )
+                    .on_click(move |_, w, cx| {
+                        if let Some(on) = &on {
+                            on(ReaderEvent::Back, w, cx);
+                        }
+                    })
+            }))
             .child(meta_row)
             .child(
                 div()
@@ -714,6 +875,20 @@ impl ReaderView {
                     .flex()
                     .flex_col()
                     .child(list)
+                    .child({
+                        // The visible list's screen bounds (the selection line ends inside them).
+                        let b = self.list_box.clone();
+                        canvas(
+                            move |bounds, _, _| {
+                                b.borrow_mut().replace(bounds);
+                            },
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full()
+                    })
                     .child(shapes::scroll_fade(FadeEdge::Bottom, u(18.), color(WINDOW))),
             )
             .child(div().flex_none().px(u(15.)).pb(u(14.)).child(composer));
@@ -743,11 +918,17 @@ impl ReaderView {
             let i = match c.kind {
                 ControlKind::Canvas => Icon::Flow,
                 ControlKind::Expand => Icon::Maximize2,
+                ControlKind::Minimise => Icon::Minus,
             };
-            let d = div().absolute().left(u(right - off - 7.)).top(u(c.y - 7.));
-            // Canvas = the rail's Canvas (`c`); Expand has no behaviour.
+            let d = div()
+                .absolute()
+                .left(u(right - off - 7.))
+                .top(u(c.y - 7.))
+                .debug_selector(move || format!("reader-control-{k}"));
+            // Live: each one leaves read mode = the rail's Canvas (`c`): the chat was expanded
+            // to read it, so minimising or un-expanding it goes back (owner note, run 7).
             match (c.kind, self.on_event.clone()) {
-                (ControlKind::Canvas, Some(f)) => d
+                (_, Some(f)) => d
                     .id(("reader-control", k))
                     .cursor_pointer()
                     .child(
@@ -829,10 +1010,8 @@ fn body(b: &SideBody, w: f32) -> AnyElement {
     let inner = w - 26.;
     match b {
         SideBody::Hidden => div().into_any_element(),
-        SideBody::Chat {
-            bubbles,
-            placeholder,
-        } => div()
+        SideBody::Window(_) => div().into_any_element(),
+        SideBody::Chat { bubbles } => div()
             // A definite width: 100 %-wide rows inside a percentage-sized box hug their content.
             .w(u(w - 2.))
             .h_full()
@@ -866,15 +1045,6 @@ fn body(b: &SideBody, w: f32) -> AnyElement {
                         .into_any_element()
                 }
             }))
-            .child(div().flex_1())
-            .child(
-                div().w_full().flex_none().child(
-                    ui::Composer::compact(
-                        ui::text(13.3, TEXT_HINT).child(SharedString::from(placeholder.clone())),
-                    )
-                    .side(),
-                ),
-            )
             .into_any_element(),
         SideBody::Note(t) => div()
             .px(u(14.))
@@ -1023,8 +1193,14 @@ impl ReaderView {
         w: f32,
         this: &gpui::WeakEntity<Self>,
     ) -> AnyElement {
+        if let SideBody::Window(w) = &it.body {
+            return match self.wins.get(&w.id) {
+                Some(e) => div().size_full().child(e.clone()).into_any_element(),
+                None => div().into_any_element(),
+            };
+        }
         let key = self.item_key(side, it);
-        let id = ElementId::Name(format!("side-{side:?}-{}-{:?}", it.title, it.anchor).into());
+        let id = ElementId::Name(format!("side-{side:?}-{}-{:?}", key.1, it.anchor).into());
         let flip = || {
             let (key, this) = (key.clone(), this.clone());
             move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
@@ -1084,68 +1260,167 @@ impl ReaderView {
         let handle = self.scroll(side);
         let scroll = -f32::from(handle.offset().y);
         let es = entries(col);
-        let tops = self.tops.borrow();
-        let ask: Vec<(Option<f32>, f32)> = es
+        // An item wants the height of its reply in the thread's content (the thread's own
+        // scroll added back), so the column scrolls as a plain list of its own.
+        let thread_scroll = -f32::from(self.thread_scroll.offset().y);
+        let keys: Vec<Option<ItemKey>> = es
             .iter()
-            .map(|e| {
-                let y = e.anchor().map(|a| {
+            .map(|e| match e {
+                Entry::Item(it) => Some(self.item_key(side, it)),
+                _ => None,
+            })
+            .collect();
+        let tops = self.tops.borrow();
+        let man = self.man_y.borrow();
+        let wants: Vec<Want> = es
+            .iter()
+            .zip(&keys)
+            .map(|(e, k)| {
+                let at = e.anchor().map(|a| {
                     tops.get(a)
                         .copied()
                         .flatten()
                         .unwrap_or(self.scene.thread.items[a].rect.y)
                         - rect.y
-                        + scroll
+                        + thread_scroll
                 });
-                (y, self.height(side, e))
+                let dragged = k.as_ref().and_then(|k| man.get(k).copied());
+                Want {
+                    at: dragged.or(at),
+                    h: self.height(side, e),
+                    manual: dragged.is_some(),
+                }
             })
             .collect();
-        drop(tops);
-        let placed = reader::place(&ask, COLUMN_PAD, SIDE_GAP);
+        drop((tops, man));
+        let last = self
+            .last_drop
+            .borrow()
+            .as_ref()
+            .and_then(|l| keys.iter().position(|k| k.as_ref() == Some(l)));
+        let mut placed = reader::place(&wants, COLUMN_PAD, SIDE_GAP, rect.h, last);
+        if let Some(i) = last {
+            // Keep where it landed, not the taken spot it was dropped on.
+            if let Some(k) = self.last_drop.borrow_mut().take() {
+                self.man_y.borrow_mut().insert(k, placed[i]);
+            }
+        }
+        // The item being dragged follows the pointer; the others stay put until the drop.
+        if let Some(d) = self.drag.as_ref().filter(|d| d.moved)
+            && let Some(i) = keys.iter().position(|k| k.as_ref() == Some(&d.key))
+        {
+            placed[i] = (d.top0 + d.y - d.y0).max(COLUMN_PAD);
+        }
         let bottom = placed
-            .last()
-            .zip(ask.last())
-            .map_or(0., |(t, (_, h))| t + h + COLUMN_PAD);
+            .iter()
+            .zip(&wants)
+            .map(|(t, w)| t + w.h + COLUMN_PAD)
+            .fold(0., f32::max)
+            // Room to scroll the last item above the pinned button.
+            + if side == Side::Left && self.on_event.is_some() { 52. } else { 0. };
         // The mockups' thumbs say there is more below than they show (9 counted, 7 drawn).
         let content_h = bottom.max(col.content_h);
         let (ix, iw) = item_x_w(rect);
         let first_stack = es.iter().position(|e| matches!(e, Entry::Stack(_)));
         let this = cx.entity().downgrade();
-        let children =
-            es.iter()
-                .zip(&placed)
-                .zip(&ask)
-                .enumerate()
-                .map(|(k, ((e, &top), &(_, h)))| {
-                    let at = div().absolute().top(u(top));
-                    match e {
-                        Entry::Label(l) => at
-                            .left(u(18.))
-                            .h(u(LABEL_H))
-                            .flex()
-                            .items_center()
-                            .gap(u(8.))
-                            .child(
-                                ui::text(12., TEXT_HINT).child(SharedString::from(l.label.clone())),
-                            )
-                            .child(
-                                ui::text(12., TEXT_FAINT)
-                                    .child(SharedString::from(l.detail.clone())),
-                            )
-                            .into_any_element(),
-                        Entry::Item(it) => at
-                            .left(u(ix - rect.x))
+        {
+            let mut p = self.placed.borrow_mut();
+            p.retain(|k, _| k.0 != side);
+            for ((e, k), (&top, w)) in es.iter().zip(&keys).zip(placed.iter().zip(&wants)) {
+                if let (Entry::Item(it), Some(k)) = (e, k) {
+                    let linked = matches!(&it.body, SideBody::Window(w) if w.linked);
+                    p.insert(
+                        k.clone(),
+                        Placed {
+                            rect: Rect {
+                                x: ix,
+                                y: rect.y + top - scroll,
+                                w: iw,
+                                h: w.h,
+                            },
+                            col: rect,
+                            side,
+                            anchor: it.anchor,
+                            kind: it.kind,
+                            linked,
+                        },
+                    );
+                }
+            }
+        }
+        let children = es
+            .iter()
+            .zip(&placed)
+            .zip(&wants)
+            .zip(&keys)
+            .enumerate()
+            .map(|(k, (((e, &top), w), key))| {
+                let h = w.h;
+                let at = div().absolute().top(u(top));
+                match e {
+                    Entry::Label(l) => at
+                        .left(u(18.))
+                        .h(u(LABEL_H))
+                        .flex()
+                        .items_center()
+                        .gap(u(8.))
+                        .child(ui::text(12., TEXT_HINT).child(SharedString::from(l.label.clone())))
+                        .child(
+                            ui::text(12., TEXT_FAINT).child(SharedString::from(l.detail.clone())),
+                        )
+                        .into_any_element(),
+                    Entry::Item(it) => {
+                        let key = key.clone().expect("an item has a key");
+                        let grip = match &it.body {
+                            SideBody::Window(w) if w.tabs.len() == 1 => 72.,
+                            _ => 34.,
+                        };
+                        let branch = match &it.body {
+                            SideBody::Window(w) if it.kind == SideKind::Branch => Some(w.id),
+                            _ => None,
+                        };
+                        let item_top = rect.y + top - scroll;
+                        let me = this.clone();
+                        at.left(u(ix - rect.x))
                             .w(u(iw))
                             .h(u(h))
+                            .when(self.sel.as_ref() == Some(&key), |d| {
+                                d.debug_selector(|| "reader-selected".into())
+                            })
+                            // Capture: the window inside stops the press (it selects itself).
+                            .capture_any_mouse_down(move |e, _, cx| {
+                                if e.button != MouseButton::Left {
+                                    return;
+                                }
+                                let y = f32::from(e.position.y);
+                                let key = key.clone();
+                                let grip = y - item_top < grip;
+                                me.update(cx, |t, cx| {
+                                    t.sel = Some(key.clone());
+                                    t.drag = (grip || branch.is_some()).then_some(Drag {
+                                        key,
+                                        y0: y,
+                                        top0: top,
+                                        y,
+                                        moved: false,
+                                        grip,
+                                        branch,
+                                    });
+                                    cx.notify();
+                                })
+                                .ok();
+                            })
                             .child(self.side_item(side, it, iw, &this))
-                            .into_any_element(),
-                        Entry::Stack(m) => at
-                            .left(u(ix - rect.x))
-                            .w(u(iw))
-                            .h(u(h))
-                            .child(self.stack(m, first_stack == Some(k), iw))
-                            .into_any_element(),
+                            .into_any_element()
                     }
-                });
+                    Entry::Stack(m) => at
+                        .left(u(ix - rect.x))
+                        .w(u(iw))
+                        .h(u(h))
+                        .child(self.stack(m, first_stack == Some(k), iw))
+                        .into_any_element(),
+                }
+            });
         let id = match side {
             Side::Left => "reader-left",
             Side::Right => "reader-right",
@@ -1160,7 +1435,25 @@ impl ReaderView {
                 cx.stop_propagation();
                 cx.notify();
             }))
-            .child(div().relative().w_full().h(u(content_h)).children(children));
+            .child(
+                div()
+                    .relative()
+                    .w_full()
+                    .h(u(content_h))
+                    .children(children)
+                    .children((es.is_empty() && self.on_event.is_some()).then(|| {
+                        let hint = match side {
+                            Side::Left => "No btw items or notes yet. They show up next to the reply they belong to.",
+                            Side::Right => "No branches or Views yet. They show up next to the reply they belong to.",
+                        };
+                        div()
+                            .absolute()
+                            .top(u(COLUMN_PAD))
+                            .left(u(18.))
+                            .right(u(24.))
+                            .child(wrap(TYPE_LABEL, TEXT_FAINT, 1.5, hint))
+                    })),
+            );
         let fill =
             div()
                 .absolute()
@@ -1237,6 +1530,166 @@ impl ReaderView {
     }
 }
 
+impl ReaderView {
+    /// The line from the selected side item to its reply (V010 §8): the canvas connector's
+    /// look (orthogonal, rounded corners, same stroke, no end dots). It follows both scrolls and
+    /// ends at the column's or the thread's edge when an end is out of view.
+    fn selection_line(&self, g: ReaderFit) -> Option<AnyElement> {
+        let p = *self.placed.borrow().get(self.sel.as_ref()?)?;
+        let col_shown = match p.side {
+            Side::Left => g.left.is_some(),
+            Side::Right => g.right.is_some(),
+        };
+        let reply = self.tops.borrow().get(p.anchor?).copied().flatten()?;
+        let list = (*self.list_box.borrow())?;
+        if !col_shown {
+            return None;
+        }
+        let pts = sel_points(
+            p,
+            (g.thread_x, g.thread_w),
+            reply,
+            (f32::from(list.top()), f32::from(list.bottom())),
+        );
+        let (kind, linked) = (p.kind, p.linked);
+        Some(
+            canvas(
+                |_, _, _| {},
+                move |_, _, window, _| {
+                    let pts: Vec<_> = pts.iter().map(|&(x, y)| point(px(x), px(y))).collect();
+                    match (kind, linked) {
+                        (SideKind::Branch, _) => shapes::paint_boxy_line(
+                            window,
+                            &pts,
+                            px(10.),
+                            px(LINE_BRANCH_WIDTH),
+                            color(LINE_BRANCH),
+                        ),
+                        (SideKind::View, true) => shapes::paint_boxy_line(
+                            window,
+                            &pts,
+                            px(VIEWER_LINK_RADIUS),
+                            px(VIEWER_LINK_WIDTH),
+                            color(VIEW_LINK_ON),
+                        ),
+                        // An unlinked View or a btw sends nothing: dotted, as on the canvas.
+                        _ => shapes::paint_dashed_line(
+                            window,
+                            &pts,
+                            VIEW_DOT,
+                            px(VIEWER_LINK_WIDTH),
+                            color(VIEW_LINK_OFF),
+                        ),
+                    }
+                },
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .into_any_element(),
+        )
+    }
+
+    /// The pinned collection button, bottom left of the left column (the left radial's icon and
+    /// a count), and the collection panel it opens over the column. Live only; not while a
+    /// branch is read.
+    fn pins(&self, rect: Rect) -> Option<AnyElement> {
+        let on = self.on_event.clone()?;
+        if self.scene.thread.from.is_some() {
+            return None;
+        }
+        let n = self.scene.pins.len();
+        let toggle = on.clone();
+        let button =
+            div()
+                .id("reader-pins")
+                .debug_selector(|| "reader-pins".into())
+                .absolute()
+                .left(u(rect.x + 14.))
+                .top(u(rect.y + rect.h - 52.))
+                .h(u(36.))
+                .px(u(10.))
+                .flex()
+                .items_center()
+                .gap(u(7.))
+                .rounded(u(10.))
+                .bg(color(if self.scene.pins_open {
+                    VIEW_TAB_PICKED
+                } else {
+                    WINDOW_RAISED
+                }))
+                .hover(|s| s.bg(color(VIEW_TAB_PICKED)))
+                .cursor_pointer()
+                .tooltip(ui::text_tip(
+                    "Collection: every View of this chat with its state (a)".to_string(),
+                ))
+                .child(clerse_theme::icon(
+                    Icon::ViewsPanel,
+                    u(16.),
+                    color(TEXT_SECONDARY),
+                ))
+                .children((n > 0).then(|| {
+                    ui::text(TYPE_LABEL, TEXT_HINT).child(SharedString::from(n.to_string()))
+                }))
+                .on_click(move |_, w, cx| toggle(ReaderEvent::TogglePins, w, cx));
+        let panel = self.scene.pins_open.then(|| {
+            let ids: Vec<_> = self.scene.pins.iter().map(|r| r.view).collect();
+            let rows = self
+                .scene
+                .pins
+                .iter()
+                .map(|r| ui::ViewsRow {
+                    name: r.name.clone().into(),
+                    state: r.state,
+                    open: r.open,
+                })
+                .collect();
+            let (a, b, c) = (on.clone(), on.clone(), on.clone());
+            div()
+                .absolute()
+                .left(u(rect.x))
+                .top(u(rect.y))
+                .debug_selector(|| "reader-pins-panel".into())
+                .child(ui::views_panel(
+                    rows,
+                    Rc::new(move |i, w, cx| {
+                        if let Some(&v) = ids.get(i) {
+                            a(ReaderEvent::OpenView(v), w, cx);
+                        }
+                    }),
+                    Rc::new(move |w, cx| b(ReaderEvent::Tile, w, cx)),
+                    Rc::new(move |w, cx| c(ReaderEvent::TogglePins, w, cx)),
+                ))
+        });
+        Some(
+            div()
+                .absolute()
+                .size_full()
+                .children(panel)
+                .child(button)
+                .into_any_element(),
+        )
+    }
+}
+
+/// The selection line's corners: out of the item's edge that faces the thread (clamped into its
+/// column), across the gap to the thread's edge at its reply (clamped into the visible list).
+fn sel_points(p: Placed, thread: (f32, f32), reply_top: f32, list: (f32, f32)) -> [(f32, f32); 4] {
+    let left = p.side == Side::Left;
+    let x1 = if left {
+        (p.rect.x + p.rect.w).min(p.col.x + p.col.w)
+    } else {
+        p.rect.x.max(p.col.x)
+    };
+    let clamp = |v: f32, lo: f32, hi: f32| v.min(hi).max(lo);
+    let y1 = clamp(p.rect.y + 17., p.col.y + 6., p.col.y + p.col.h - 6.);
+    let x2 = if left { thread.0 } else { thread.0 + thread.1 };
+    let y2 = clamp(reply_top + 11., list.0 + 6., list.1 - 6.);
+    let mx = (x1 + x2) / 2.;
+    [(x1, y1), (mx, y1), (mx, y2), (x2, y2)]
+}
+
 impl Focusable for ReaderView {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
@@ -1248,6 +1701,7 @@ impl Render for ReaderView {
         let (w, h) = size_f(window.viewport_size());
         let c = chrome::canvas_rect(w, h);
         let g = reader::fit(self.wide, c);
+        self.sync_windows(g, cx);
         let crumb_len = fit::popouts(c, false, false).crumb_len;
         let start = fit::popout_start(c, crumb_len);
         let crumb = |i: usize| {
@@ -1272,6 +1726,13 @@ impl Render for ReaderView {
             ),
         )
         .on_canvas(self.thread(g, cx))
+        .on_canvas(
+            div()
+                .absolute()
+                .size_full()
+                .children(self.selection_line(g))
+                .children(g.left.and_then(|r| self.pins(r))),
+        )
         .overlay({
             let rail = ui::rail(
                 self.scene.view == RailView::Reader,
@@ -1318,6 +1779,36 @@ impl Render for ReaderView {
                 t.wide = !t.wide;
                 cx.notify();
             }))
+            // A side item pressed on its tab follows the pointer once it moved 5 px.
+            .on_mouse_move(cx.listener(|t, e: &MouseMoveEvent, _, cx| {
+                let Some(d) = t.drag.as_mut().filter(|d| d.grip) else {
+                    return;
+                };
+                let y = f32::from(e.position.y);
+                if e.pressed_button != Some(MouseButton::Left)
+                    || (!d.moved && (y - d.y0).abs() < 5.)
+                {
+                    return;
+                }
+                d.moved = true;
+                d.y = y;
+                cx.notify();
+            }))
+            .capture_any_mouse_up(cx.listener(|t, _, w, cx| {
+                let Some(d) = t.drag.take() else {
+                    return;
+                };
+                if d.moved {
+                    // Dropped: it keeps that spot (a taken one sends it to the next free space).
+                    let top = (d.top0 + d.y - d.y0).max(COLUMN_PAD);
+                    t.man_y.borrow_mut().insert(d.key.clone(), top);
+                    t.last_drop.borrow_mut().replace(d.key);
+                } else if let (Some(b), Some(on)) = (d.branch, t.on_event.clone()) {
+                    // A click on a branch window reads it (deferred: the workbench updates us).
+                    w.defer(cx, move |w, cx| on(ReaderEvent::ReadBranch(b), w, cx));
+                }
+                cx.notify();
+            }))
             .child(frame)
     }
 }
@@ -1326,9 +1817,7 @@ impl Render for ReaderView {
 mod tests {
     use super::*;
     use crate::reader_fixtures;
-    use gpui::{
-        Modifiers, ScrollDelta, TestAppContext, TouchPhase, VisualTestContext, point, px, size,
-    };
+    use gpui::{Modifiers, ScrollDelta, TestAppContext, TouchPhase, VisualTestContext, size};
 
     fn open<'a>(
         name: &str,
@@ -1430,6 +1919,98 @@ mod tests {
                 .left
                 .is_none()
         );
+    }
+
+    /// The top-most item of a column that sits beside a message: its key and screen rect.
+    fn first_item(
+        v: &Entity<ReaderView>,
+        cx: &mut VisualTestContext,
+        side: Side,
+    ) -> (ItemKey, Rect) {
+        v.read_with(cx, |t, _| {
+            t.placed
+                .borrow()
+                .iter()
+                .filter(|(k, p)| k.0 == side && p.anchor.is_some())
+                .map(|(k, p)| (k.clone(), p.rect))
+                .min_by(|a, b| a.1.y.total_cmp(&b.1.y))
+                .expect("an item")
+        })
+    }
+
+    #[gpui::test]
+    fn pressing_an_item_selects_it_and_draws_its_line(cx: &mut TestAppContext) {
+        let (v, cx) = open("reading-1", cx);
+        assert!(v.read_with(cx, |t, _| t.sel.is_none()));
+        let (key, r) = first_item(&v, cx, Side::Left);
+        cx.simulate_click(point(px(r.x + 60.), px(r.y + 10.)), Modifiers::default());
+        let g = reader::fit(false, chrome::canvas_rect(1600., 1000.));
+        let (sel, line) = v.read_with(cx, |t, _| (t.sel.clone(), t.selection_line(g).is_some()));
+        assert_eq!(sel, Some(key));
+        assert!(line, "a line from the item to its reply");
+    }
+
+    #[gpui::test]
+    fn an_item_dragged_by_its_tab_stays_where_it_was_dropped(cx: &mut TestAppContext) {
+        let (v, cx) = open("reading-1", cx);
+        let (key, r) = first_item(&v, cx, Side::Left);
+        let at = |y: f32| point(px(r.x + 60.), px(y));
+        cx.simulate_mouse_down(at(r.y + 10.), MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_move(at(r.y + 70.), MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_move(at(r.y + 130.), MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_up(at(r.y + 130.), MouseButton::Left, Modifiers::default());
+        cx.run_until_parked();
+        let (dropped, y) = v.read_with(cx, |t, _| {
+            (
+                t.man_y.borrow().contains_key(&key),
+                t.placed.borrow().get(&key).map(|p| p.rect.y),
+            )
+        });
+        assert!(dropped, "the drop is remembered");
+        // At the drop point, or the next free space below it when that was taken.
+        assert!(y.is_some_and(|y| y >= r.y + 119.5), "{y:?} vs {}", r.y);
+        // A press that does not move is a click: nothing else is dragged.
+        assert!(v.read_with(cx, |t, _| t.drag.is_none()));
+    }
+
+    #[test]
+    fn the_selection_line_ends_at_the_column_and_thread_edges() {
+        let col = Rect {
+            x: 96.,
+            y: 132.,
+            w: 320.,
+            h: 800.,
+        };
+        let p = Placed {
+            // Scrolled up out of its column.
+            rect: Rect {
+                x: 110.,
+                y: 20.,
+                w: 282.,
+                h: 100.,
+            },
+            col,
+            side: Side::Left,
+            anchor: Some(0),
+            kind: SideKind::Btw,
+            linked: false,
+        };
+        // The reply is below the visible list.
+        let pts = sel_points(p, (446., 620.), 2000., (200., 900.));
+        assert_eq!(pts[0], (392., 138.), "item edge, clamped into the column");
+        assert_eq!(pts[3], (446., 894.), "thread edge, clamped into the list");
+        // Orthogonal: across, down, across.
+        assert_eq!((pts[1].1, pts[2].0), (pts[0].1, pts[1].0));
+        assert_eq!(pts[2].1, pts[3].1);
+        // A right-column item leaves from its left edge to the thread's right edge.
+        let q = Placed {
+            side: Side::Right,
+            rect: Rect { x: 1110., ..p.rect },
+            col: Rect { x: 1096., ..col },
+            ..p
+        };
+        let pts = sel_points(q, (446., 620.), 400., (200., 900.));
+        assert_eq!((pts[0].0, pts[3]), (1110., (1066., 411.)));
     }
 
     #[gpui::test]
