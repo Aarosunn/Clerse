@@ -2,7 +2,8 @@
 
 use clerse_protocol::{
     Aside, AsideId, Attachment, AttachmentId, AttachmentInput, AttachmentRef, Node, NodeContent,
-    NodeId, NodeStatus, PermissionOutcome, PlanTask, Project, ProjectId, Role,
+    NodeId, NodeStatus, PermissionOutcome, PlanTask, Project, ProjectId, Role, View, ViewId,
+    ViewState, ViewTab,
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::Value;
@@ -23,6 +24,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0010_aside_branch.sql"),
     include_str!("../migrations/0011_soft_delete.sql"),
     include_str!("../migrations/0012_aside_session.sql"),
+    include_str!("../migrations/0013_views.sql"),
 ];
 
 pub type DbResult<T> = rusqlite::Result<T>;
@@ -343,9 +345,9 @@ impl Store {
         )? > 0)
     }
 
-    /// Hard-deletes what was soft-deleted before `cutoff` (unix ms): btws, and branches with
-    /// their subtree, their plans and the btws asked from them. A btw linked to a purged branch
-    /// loses the link. Returns the rows removed (nodes + asides). Nothing calls it yet.
+    /// Hard-deletes what was soft-deleted before `cutoff` (unix ms): btws, Views, and branches with
+    /// their subtree, their plans and the btws asked from them. A btw or View pointing at a purged
+    /// branch loses the link (a View then renders that tab as gone). Returns the rows removed (nodes + asides). Nothing calls it yet.
     // ponytail: no scheduler; call it from a startup sweep (e.g. 30 days) when trash grows.
     #[allow(dead_code)] // only the unit test calls it until then
     pub fn purge_deleted(&self, cutoff: i64) -> DbResult<usize> {
@@ -363,8 +365,11 @@ impl Store {
         )?;
         tx.execute_batch(
             "DELETE FROM plans WHERE node_id IN purge;
-             UPDATE asides SET branch_node_id = NULL WHERE branch_node_id IN purge;",
+             UPDATE asides SET branch_node_id = NULL WHERE branch_node_id IN purge;
+             UPDATE views SET node_id = NULL WHERE node_id IN purge;
+             UPDATE views SET linked_id = NULL WHERE linked_id IN purge;",
         )?;
+        tx.execute("DELETE FROM views WHERE deleted_at < ?1", [cutoff])?;
         let asides = tx.execute(
             "DELETE FROM asides WHERE deleted_at < ?1 OR node_id IN purge",
             [cutoff],
@@ -584,6 +589,80 @@ impl Store {
         Ok(stuck.len())
     }
 
+    // ---------- views ----------
+
+    pub fn insert_view(
+        &self,
+        project_id: ProjectId,
+        node_id: Option<NodeId>,
+        linked_id: Option<NodeId>,
+        state: ViewState,
+        tabs: Vec<ViewTab>,
+    ) -> DbResult<View> {
+        let now = now_ms();
+        let db = self.db();
+        db.execute(
+            "INSERT INTO views (project_id, node_id, linked_id, state, tabs_json, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)",
+            params![project_id, node_id, linked_id, enum_str(&state), to_json(&tabs), now],
+        )?;
+        Ok(View {
+            id: db.last_insert_rowid(),
+            project_id,
+            node_id,
+            linked_id,
+            state,
+            tabs,
+            created_at: now,
+            updated_at: now,
+        })
+    }
+
+    /// A View that is not deleted.
+    pub fn get_view(&self, id: ViewId) -> DbResult<Option<View>> {
+        self.db()
+            .query_row(
+                &format!("{VIEW_SELECT} WHERE id = ?1 AND deleted_at IS NULL"),
+                [id],
+                view_from_row,
+            )
+            .optional()
+    }
+
+    /// Oldest first, deleted ones left out.
+    pub fn list_views(&self, project_id: ProjectId) -> DbResult<Vec<View>> {
+        let db = self.db();
+        let mut stmt = db.prepare(&format!(
+            "{VIEW_SELECT} WHERE project_id = ?1 AND deleted_at IS NULL ORDER BY id"
+        ))?;
+        stmt.query_map([project_id], view_from_row)?.collect()
+    }
+
+    /// Writes the mutable fields (link, state, tabs) and stamps `updated_at` on `v`.
+    pub fn save_view(&self, v: &mut View) -> DbResult<()> {
+        v.updated_at = now_ms();
+        self.db().execute(
+            "UPDATE views SET linked_id = ?2, state = ?3, tabs_json = ?4, updated_at = ?5 WHERE id = ?1",
+            params![v.id, v.linked_id, enum_str(&v.state), to_json(&v.tabs), v.updated_at],
+        )?;
+        Ok(())
+    }
+
+    /// Stamps `deleted_at`; false when unknown or already deleted.
+    pub fn soft_delete_view(&self, id: ViewId) -> DbResult<bool> {
+        Ok(self.db().execute(
+            "UPDATE views SET deleted_at = ?2 WHERE id = ?1 AND deleted_at IS NULL",
+            params![id, now_ms()],
+        )? > 0)
+    }
+
+    pub fn restore_view(&self, id: ViewId) -> DbResult<bool> {
+        Ok(self.db().execute(
+            "UPDATE views SET deleted_at = NULL WHERE id = ?1 AND deleted_at IS NOT NULL",
+            [id],
+        )? > 0)
+    }
+
     // ---------- events & settings ----------
 
     pub fn insert_event(&self, node_id: Option<NodeId>, kind: &str, payload: &str) -> DbResult<()> {
@@ -621,6 +700,27 @@ const NODE_SELECT: &str = "SELECT id, project_id, parent_id, role, status, conte
 
 const ASIDE_SELECT: &str = "SELECT id, project_id, node_id, status, question, content_json,
     created_at, branch_node_id FROM asides";
+
+const VIEW_SELECT: &str = "SELECT id, project_id, node_id, linked_id, state, tabs_json,
+    created_at, updated_at FROM views";
+
+fn view_from_row(r: &Row) -> DbResult<View> {
+    let bad = |i: usize, e: serde_json::Error| {
+        rusqlite::Error::FromSqlConversionFailure(i, rusqlite::types::Type::Text, Box::new(e))
+    };
+    let state: String = r.get(4)?;
+    let tabs: String = r.get(5)?;
+    Ok(View {
+        id: r.get(0)?,
+        project_id: r.get(1)?,
+        node_id: r.get(2)?,
+        linked_id: r.get(3)?,
+        state: serde_json::from_value(Value::String(state)).map_err(|e| bad(4, e))?,
+        tabs: serde_json::from_str(&tabs).map_err(|e| bad(5, e))?,
+        created_at: r.get(6)?,
+        updated_at: r.get(7)?,
+    })
+}
 
 fn aside_from_row(r: &Row) -> DbResult<Aside> {
     let bad = |i: usize, e: serde_json::Error| {
@@ -827,6 +927,13 @@ mod tests {
         let linked = s.insert_aside(p.id, Some(root), "q2").unwrap();
         s.set_aside_branch(linked.id, a).unwrap();
         let gone = s.insert_aside(p.id, Some(root), "q3").unwrap();
+        let view_on_a2 = s
+            .insert_view(p.id, Some(a2), Some(a), ViewState::Open, vec![])
+            .unwrap();
+        let old_view = s
+            .insert_view(p.id, None, None, ViewState::Open, vec![])
+            .unwrap();
+        assert!(s.soft_delete_view(old_view.id).unwrap());
         assert!(s.soft_delete_node(a).unwrap());
         assert!(s.soft_delete_aside(gone.id).unwrap());
         assert!(!s.soft_delete_aside(gone.id).unwrap(), "already deleted");
@@ -855,6 +962,11 @@ mod tests {
             None
         );
         assert_eq!(s.list_visible_nodes(p.id).unwrap().len(), 2);
+        // A View pointing at a purged branch stays, unlinked; a deleted View is gone.
+        let v = s.get_view(view_on_a2.id).unwrap().unwrap();
+        assert_eq!((v.node_id, v.linked_id), (None, None));
+        assert!(!s.restore_view(old_view.id).unwrap());
+        assert!(s.get_view(old_view.id).unwrap().is_none());
     }
 
     #[test]

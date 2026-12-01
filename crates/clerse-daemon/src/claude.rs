@@ -24,12 +24,12 @@ use tokio::task::JoinHandle;
 const MAX_PROMPT_CHARS: usize = 1_000_000;
 /// Attachment limits (docs/plans/backend-attach-btw.md section 1). Sizes are decoded bytes.
 const MAX_ATTACHMENTS: usize = 20;
-const MAX_IMAGE_BYTES: u64 = 5 * 1024 * 1024;
-const MAX_TEXT_BYTES: u64 = 256 * 1024;
+pub(crate) const MAX_IMAGE_BYTES: u64 = 5 * 1024 * 1024;
+pub(crate) const MAX_TEXT_BYTES: u64 = 256 * 1024;
 /// All text attachments of one message: a prompt should not outgrow the context window.
 const MAX_TEXT_TOTAL: u64 = 1024 * 1024;
 const MAX_ATTACHMENT_TOTAL: u64 = 20 * 1024 * 1024;
-const IMAGE_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+pub(crate) const IMAGE_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 const MAX_TOOL_RESULT_BYTES: usize = 4096;
 pub(crate) const STDERR_TAIL_BYTES: usize = 2048;
 
@@ -577,7 +577,7 @@ pub(crate) fn check_prompt(prompt: &str) -> Result<(), RpcError> {
 }
 
 /// Decoded size of standard padded base64, or `None` if it is not that.
-fn base64_len(s: &str) -> Option<u64> {
+pub(crate) fn base64_len(s: &str) -> Option<u64> {
     let b = s.as_bytes();
     if !b.len().is_multiple_of(4) {
         return None;

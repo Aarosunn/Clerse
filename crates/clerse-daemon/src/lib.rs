@@ -2,7 +2,7 @@
 //! bridges permission prompts, and serves the `clerse_protocol` API on a Unix socket.
 //!
 //! Module map: `store` (SQLite) · `aside` (side questions) · `claude` (command builder + line parser + turn runner) · `live` (persistent processes) · `context` (context-usage snapshots) ·
-//! `permissions` (pending approvals) · `ipc` (socket server, request dispatch).
+//! `permissions` (pending approvals) · `view` (Views) · `ipc` (socket server, request dispatch).
 
 mod aside;
 mod chat;
@@ -13,6 +13,7 @@ mod live;
 mod permissions;
 mod plan;
 mod store;
+mod view;
 
 use clerse_protocol::{Event, ProjectId};
 use std::io;

@@ -445,6 +445,33 @@ fn dispatch(
         }
         Call::AsideRestore { aside_id } => to_value(crate::aside::restore(app, aside_id)?),
         Call::AsideBranch { aside_id } => to_value(crate::aside::branch(app, aside_id)?),
+        Call::ViewList { project_id } => {
+            project_exists(project_id)?;
+            to_value(store.list_views(project_id).map_err(internal)?)
+        }
+        Call::ViewCreate {
+            project_id,
+            node_id,
+            linked_id,
+            state,
+            tabs,
+        } => to_value(crate::view::create(
+            app, project_id, node_id, linked_id, state, tabs,
+        )?),
+        Call::ViewUpdate {
+            view_id,
+            state,
+            tabs,
+            linked_id,
+            unlink,
+        } => to_value(crate::view::update(
+            app, view_id, state, tabs, linked_id, unlink,
+        )?),
+        Call::ViewDelete { view_id } => {
+            crate::view::delete(app, view_id)?;
+            Ok(Value::Null)
+        }
+        Call::ViewRestore { view_id } => to_value(crate::view::restore(app, view_id)?),
         Call::AttachmentGet { id } => match store.get_attachment(id).map_err(internal)? {
             Some(a) => to_value(a),
             None => Err(err("not_found", format!("no attachment {id}"))),

@@ -4037,3 +4037,97 @@ async fn closing_a_chat_takes_it_off_canvas_and_its_running_turn_keeps_running()
         .await;
     assert!(n["content"].get("off_canvas").is_none(), "{n}");
 }
+
+// ---------- Views (V010-SPEC 4, ADR 0011) ----------
+
+#[tokio::test]
+async fn views_are_stored_updated_and_soft_deleted_across_restarts() {
+    let mut env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "hi").await;
+    let note = json!([{"kind": "note", "title": "idea", "text": "try x"}]);
+    let v = c
+        .call(
+            "view.create",
+            json!({"project_id": pid, "node_id": a1, "linked_id": root, "tabs": note}),
+        )
+        .await;
+    let id = v["id"].as_i64().unwrap();
+    assert_eq!(
+        (v["state"].as_str(), v["linked_id"].as_i64()),
+        (Some("open"), Some(root))
+    );
+    c.wait_event(|e| matches!(e, Event::ViewUpdated { view } if view.id == id))
+        .await;
+    let v = c
+        .call(
+            "view.update",
+            json!({"view_id": id, "state": "minimised", "unlink": true}),
+        )
+        .await;
+    assert_eq!(v["state"], "minimised");
+    assert!(v.get("linked_id").is_none(), "{v}");
+    // Bad input never reaches the table.
+    for (m, p, code) in [
+        (
+            "view.create",
+            json!({"project_id": pid, "tabs": [{"kind": "terminal", "title": "t"}]}),
+            "bad_request",
+        ),
+        (
+            "view.create",
+            json!({"project_id": pid, "tabs": [{"kind": "image", "title": "i",
+                "media_type": "image/tiff", "data": "AAAA"}]}),
+            "bad_request",
+        ),
+        (
+            "view.create",
+            json!({"project_id": pid, "linked_id": 999, "tabs": []}),
+            "not_found",
+        ),
+        (
+            "view.update",
+            json!({"view_id": id, "linked_id": root, "unlink": true}),
+            "bad_request",
+        ),
+        (
+            "view.update",
+            json!({"view_id": 999, "state": "open"}),
+            "not_found",
+        ),
+    ] {
+        let e = c.try_call(m, p.clone()).await.unwrap_err();
+        assert_eq!(e.0, code, "{m} {p}: {e:?}");
+    }
+    assert_eq!(
+        c.call("view.list", json!({"project_id": pid}))
+            .await
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    // Soft delete: hidden, kept across a restart, restorable with its state.
+    c.call("view.delete", json!({"view_id": id})).await;
+    c.wait_event(|e| matches!(e, Event::ViewDeleted { view_id } if *view_id == id))
+        .await;
+    assert_eq!(
+        c.call("view.list", json!({"project_id": pid})).await,
+        json!([])
+    );
+    let again = c.try_call("view.delete", json!({"view_id": id})).await;
+    assert_eq!(again.unwrap_err().0, "not_found");
+    let upd = c
+        .try_call("view.update", json!({"view_id": id, "state": "open"}))
+        .await;
+    assert_eq!(upd.unwrap_err().0, "not_found");
+    drop(c);
+    env.restart().await;
+    let mut c = env.client().await;
+    let back = c.call("view.restore", json!({"view_id": id})).await;
+    assert_eq!(back["state"], "minimised");
+    let list = c.call("view.list", json!({"project_id": pid})).await;
+    assert_eq!(list[0]["tabs"][0]["text"], "try x");
+    assert_eq!(list[0]["node_id"], a1);
+}

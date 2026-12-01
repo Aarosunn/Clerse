@@ -27,3 +27,15 @@ No SPEC §4 decision changes: §4.2 ("our SQLite DAG is the source of truth") is
 ## Costs and risks
 - One more migration (one-way, like the rest); the live DB is backed up before v0.1 first runs on it.
 - A View that points at a node later soft-deleted must render as "gone", not crash.
+
+## As built (run 7 P2c)
+- Migration 0013: one `views` row per View with its tabs as one JSON array (`tabs_json`), not tab rows: tabs are
+  always read and written whole (a tab drag is one `view.update` per View). `linked_id` = the chat/branch window's node
+  whose context gets the View; `node_id` = the turn it was made at.
+- Clients create every View (`view.create`), including the ones for Claude's diffs/files/outputs: the spec opens a View
+  when the user clicks a tool row, so the daemon does not create Views as part of a turn (the third bullet above is
+  not built). Revisit if Views must appear while no UI is attached.
+- Image tabs keep their base64 inline (`view.list` carries it). Ceiling: many large screenshots make `view.list` big;
+  move them to the attachments table then.
+- Soft delete for every View (notes included); `Store::purge_deleted` purges deleted Views and unlinks Views from
+  purged branches.

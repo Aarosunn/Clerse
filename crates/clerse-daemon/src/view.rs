@@ -1,0 +1,181 @@
+//! Views (V010-SPEC 4, ADR 0011): floating windows with tabs, stored so the collection panel and
+//! Read mode survive restarts. Clients create and change them; delete is soft (undo).
+
+use crate::App;
+use crate::claude::{
+    IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_TEXT_BYTES, bad_request, base64_len, internal,
+};
+use clerse_protocol::{
+    Event, NodeId, ProjectId, RpcError, View, ViewId, ViewKind, ViewState, ViewTab,
+};
+
+const MAX_TABS: usize = 32;
+const MAX_TITLE: usize = 200;
+
+fn not_found(what: String) -> RpcError {
+    RpcError {
+        code: "not_found".into(),
+        message: what,
+    }
+}
+
+/// A node of `project` that is not in a deleted branch.
+fn check_node(app: &App, project: ProjectId, id: NodeId) -> Result<(), RpcError> {
+    match app.store.get_node(id).map_err(internal)? {
+        Some(n) if n.project_id == project => crate::claude::not_hidden(app, id),
+        _ => Err(not_found(format!("no node {id} in project {project}"))),
+    }
+}
+
+fn check_state(s: ViewState) -> Result<(), RpcError> {
+    match s {
+        ViewState::Unknown => Err(bad_request(
+            "state must be open, minimised, hidden or closed",
+        )),
+        _ => Ok(()),
+    }
+}
+
+fn check_tabs(app: &App, project: ProjectId, tabs: &[ViewTab]) -> Result<(), RpcError> {
+    if tabs.len() > MAX_TABS {
+        return Err(bad_request(format!("at most {MAX_TABS} tabs per View")));
+    }
+    for t in tabs {
+        if t.kind == ViewKind::Unknown {
+            return Err(bad_request(
+                "tab kind must be diff, file, output, note, image or progress",
+            ));
+        }
+        if t.title.chars().count() > MAX_TITLE || t.title.chars().any(char::is_control) {
+            return Err(bad_request(format!(
+                "tab title: at most {MAX_TITLE} characters, no control characters"
+            )));
+        }
+        if t.text
+            .as_ref()
+            .is_some_and(|x| x.len() as u64 > MAX_TEXT_BYTES)
+        {
+            return Err(bad_request(format!(
+                "{}: text over {MAX_TEXT_BYTES} bytes",
+                t.title
+            )));
+        }
+        if let Some(d) = &t.data {
+            if !t
+                .media_type
+                .as_deref()
+                .is_some_and(|m| IMAGE_TYPES.contains(&m))
+            {
+                return Err(bad_request(format!(
+                    "{}: media_type must be one of {}",
+                    t.title,
+                    IMAGE_TYPES.join(", ")
+                )));
+            }
+            if !base64_len(d).is_some_and(|n| n > 0 && n <= MAX_IMAGE_BYTES) {
+                return Err(bad_request(format!(
+                    "{}: image data must be base64, at most {MAX_IMAGE_BYTES} bytes",
+                    t.title
+                )));
+            }
+        }
+        if let Some(n) = t.node_id {
+            check_node(app, project, n)?;
+        }
+    }
+    Ok(())
+}
+
+/// `view.create`.
+pub fn create(
+    app: &App,
+    project_id: ProjectId,
+    node_id: Option<NodeId>,
+    linked_id: Option<NodeId>,
+    state: ViewState,
+    tabs: Vec<ViewTab>,
+) -> Result<View, RpcError> {
+    if app
+        .store
+        .get_project(project_id)
+        .map_err(internal)?
+        .is_none()
+    {
+        return Err(not_found(format!("no project {project_id}")));
+    }
+    check_state(state)?;
+    for n in node_id.iter().chain(linked_id.iter()) {
+        check_node(app, project_id, *n)?;
+    }
+    check_tabs(app, project_id, &tabs)?;
+    let v = app
+        .store
+        .insert_view(project_id, node_id, linked_id, state, tabs)
+        .map_err(internal)?;
+    app.emit(project_id, Event::ViewUpdated { view: v.clone() });
+    Ok(v)
+}
+
+/// `view.update`: sets what is given.
+pub fn update(
+    app: &App,
+    id: ViewId,
+    state: Option<ViewState>,
+    tabs: Option<Vec<ViewTab>>,
+    linked_id: Option<NodeId>,
+    unlink: bool,
+) -> Result<View, RpcError> {
+    if unlink && linked_id.is_some() {
+        return Err(bad_request("give linked_id or unlink, not both"));
+    }
+    let mut v = app
+        .store
+        .get_view(id)
+        .map_err(internal)?
+        .ok_or_else(|| not_found(format!("no view {id}")))?;
+    if let Some(s) = state {
+        check_state(s)?;
+        v.state = s;
+    }
+    if let Some(t) = tabs {
+        check_tabs(app, v.project_id, &t)?;
+        v.tabs = t;
+    }
+    if let Some(n) = linked_id {
+        check_node(app, v.project_id, n)?;
+        v.linked_id = Some(n);
+    }
+    if unlink {
+        v.linked_id = None;
+    }
+    // ponytail: read-change-write without a lock; two clients editing one View at once: last wins.
+    app.store.save_view(&mut v).map_err(internal)?;
+    app.emit(v.project_id, Event::ViewUpdated { view: v.clone() });
+    Ok(v)
+}
+
+/// `view.delete`: soft.
+pub fn delete(app: &App, id: ViewId) -> Result<(), RpcError> {
+    let v = app
+        .store
+        .get_view(id)
+        .map_err(internal)?
+        .ok_or_else(|| not_found(format!("no view {id}")))?;
+    app.store.soft_delete_view(id).map_err(internal)?;
+    app.emit(v.project_id, Event::ViewDeleted { view_id: id });
+    Ok(())
+}
+
+/// `view.restore`: undo `view.delete` (no event when it was not deleted).
+pub fn restore(app: &App, id: ViewId) -> Result<View, RpcError> {
+    let restored = app.store.restore_view(id).map_err(internal)?;
+    let v = app
+        .store
+        .get_view(id)
+        .map_err(internal)?
+        .ok_or_else(|| not_found(format!("no view {id}")))?;
+    if restored {
+        app.emit(v.project_id, Event::ViewUpdated { view: v.clone() });
+    }
+    Ok(v)
+}

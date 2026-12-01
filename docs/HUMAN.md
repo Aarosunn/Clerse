@@ -93,6 +93,11 @@ Things the overnight agent could not do or decide alone. Nothing needed sudo.
       item 6): their delete/restore comes with that table. `Store::purge_deleted(cutoff)` exists but nothing calls
       it (pick an age, e.g. 30 days, and a startup sweep). Btws asked from a deleted branch stay in `aside.list`.
 
+- [ ] **Run 7 P2c, Views in the DB** (ADR 0011 "As built"): migration 0013; `view.list/create/update/delete/restore`,
+      `view_updated` / `view_deleted`. Deviations from the ADR text: tabs are a JSON column, the daemon does not
+      create Views during a turn (clients do, on tool-row click), image tabs are inline base64, no geometry.
+      The app ignores the view events until the UI phase.
+
 ## Known gaps (v0.5 candidates, not bugs)
 - No IME composition; multi-select AskUserQuestion takes one answer.
 - No canvas culling (every card drawn each frame); camera doesn't refit on resize.

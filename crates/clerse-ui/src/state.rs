@@ -1008,6 +1008,8 @@ impl Model {
             // ponytail: this client never sends node.delete yet; a delete from another client
             // shows after its next node.list. Drop the subtree here when the app gets branch delete.
             Event::NodeDeleted { .. } => {}
+            // ponytail: the app does not draw daemon Views yet (UI phase); view.list serves them.
+            Event::ViewUpdated { .. } | Event::ViewDeleted { .. } => {}
             Event::AsideDelta { aside_id, text } => {
                 if let Some(a) = self.asides.iter_mut().find(|a| a.id == aside_id) {
                     a.content.text.push_str(&text);

@@ -16,6 +16,7 @@ pub type ProjectId = i64;
 pub type NodeId = i64;
 pub type AttachmentId = i64;
 pub type AsideId = i64;
+pub type ViewId = i64;
 
 // ---------- records ----------
 
@@ -244,6 +245,75 @@ pub struct Aside {
     /// `aside.branch` made this btw a branch: the user node of that branch's first turn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch_node_id: Option<NodeId>,
+}
+
+/// A View: a floating window with tabs (V010-SPEC 4, ADR 0011). Stored by the daemon so the
+/// collection panel and Read mode survive restarts. Geometry is canvas layout, not stored here.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct View {
+    pub id: ViewId,
+    pub project_id: ProjectId,
+    /// The node (turn) it was made at: Read mode places it there; its chat is that node's root.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_id: Option<NodeId>,
+    /// The chat or branch (its window's node) whose context gets this View before each message
+    /// (V010-SPEC 4 "Link"). `None` = unlinked: sends nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub linked_id: Option<NodeId>,
+    pub state: ViewState,
+    pub tabs: Vec<ViewTab>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+/// One tab. Content is referenced where the DAG has it (`node_id` + `tool_use_id` for a diff,
+/// output or Claude's file) and stored otherwise (`text` for a note or a user's file, `data` for
+/// an image). The daemon never opens `path`; it is a label.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct ViewTab {
+    pub kind: ViewKind,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_id: Option<NodeId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_use_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// `image/png|jpeg|gif|webp`, with `data` (standard padded base64), as in [`AttachmentInput`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media_type: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ViewKind {
+    Diff,
+    File,
+    Output,
+    Note,
+    Image,
+    /// The one shared progress tab (the plan card's content comes from `plan.get`).
+    Progress,
+    /// A value this build does not know (a newer daemon). Never accepted on create/update.
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ViewState {
+    #[default]
+    Open,
+    Minimised,
+    Hidden,
+    Closed,
+    /// A value this build does not know (a newer daemon). Never accepted on create/update.
+    #[serde(other)]
+    Unknown,
 }
 
 /// The CLI's `--effort` levels, in its own words.
@@ -616,11 +686,51 @@ pub enum Call {
     /// `not_found` if unknown.
     #[serde(rename = "aside.restore")]
     AsideRestore { aside_id: AsideId },
-    /// → [`Aside`] with `branch_node_id`. Re-asks the btw's question as a new turn from the reply
-    /// it forked; a btw that already has a branch returns it unchanged. Emits `aside_updated`.
-    /// `bad_request` before the chat's first reply, `busy` like `turn.send`, `not_found`.
+    /// → [`Aside`] with `branch_node_id`. Makes a branch under the reply the btw forked: a finished
+    /// btw's question + answer, carrying its own session (no model call); without one, the
+    /// question asked again as a turn. A btw that already has a branch returns it unchanged.
+    /// Emits `aside_updated`. `bad_request` before the chat's first reply, `busy` like
+    /// `turn.send` (re-ask only), `not_found`.
     #[serde(rename = "aside.branch")]
     AsideBranch { aside_id: AsideId },
+    /// → `View[]` of the project, oldest first, deleted ones left out.
+    #[serde(rename = "view.list")]
+    ViewList { project_id: ProjectId },
+    /// → [`View`]. Emits `view_updated`. `not_found` for an unknown project or a node (`node_id`,
+    /// `linked_id`, a tab's `node_id`) not in it or deleted; `bad_request` for a bad tab.
+    #[serde(rename = "view.create")]
+    ViewCreate {
+        project_id: ProjectId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        node_id: Option<NodeId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        linked_id: Option<NodeId>,
+        #[serde(default)]
+        state: ViewState,
+        tabs: Vec<ViewTab>,
+    },
+    /// → [`View`]. Sets what is given: `state`, `tabs` (the whole list), `linked_id` (link) or
+    /// `unlink: true` (not both). Emits `view_updated`. Errors as `view.create`; `not_found` for an
+    /// unknown or deleted View.
+    #[serde(rename = "view.update")]
+    ViewUpdate {
+        view_id: ViewId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        state: Option<ViewState>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tabs: Option<Vec<ViewTab>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        linked_id: Option<NodeId>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        unlink: bool,
+    },
+    /// → `null`. Hides a View (soft: `view.restore` brings it back). Emits `view_deleted`.
+    /// `not_found` if unknown or already deleted.
+    #[serde(rename = "view.delete")]
+    ViewDelete { view_id: ViewId },
+    /// → [`View`]. Undoes `view.delete`; emits `view_updated` (no-op when not deleted).
+    #[serde(rename = "view.restore")]
+    ViewRestore { view_id: ViewId },
     /// → [`Attachment`]. `not_found` for an unknown id.
     #[serde(rename = "attachment.get")]
     AttachmentGet { id: AttachmentId },
@@ -799,6 +909,14 @@ pub enum Event {
     PlanUpdated {
         node_id: NodeId,
         tasks: Vec<PlanTask>,
+    },
+    /// A View was created, changed or restored; carries the whole [`View`].
+    ViewUpdated {
+        view: View,
+    },
+    /// `view.delete` hid this View; clients drop it.
+    ViewDeleted {
+        view_id: ViewId,
     },
     Error {
         node_id: Option<NodeId>,
@@ -1359,6 +1477,86 @@ mod tests {
         ] {
             let v: Value = serde_json::from_str(&encode(&ev)).unwrap();
             assert!(v["event"].as_str().unwrap().starts_with("aside_"));
+            assert_eq!(serde_json::from_value::<Event>(v).unwrap(), ev);
+        }
+    }
+
+    #[test]
+    fn view_calls_records_and_events_round_trip() {
+        let tab = ViewTab {
+            kind: ViewKind::Note,
+            title: "idea".into(),
+            node_id: None,
+            tool_use_id: None,
+            path: None,
+            text: Some("try x".into()),
+            media_type: None,
+            data: None,
+        };
+        for (v, want) in [
+            (
+                json!({"id": 1, "method": "view.list", "params": {"project_id": 1}}),
+                Call::ViewList { project_id: 1 },
+            ),
+            (
+                json!({"id": 2, "method": "view.create", "params": {"project_id": 1, "node_id": 3, "state": "open",
+                    "tabs": [{"kind": "note", "title": "idea", "text": "try x"}]}}),
+                Call::ViewCreate {
+                    project_id: 1,
+                    node_id: Some(3),
+                    linked_id: None,
+                    state: ViewState::Open,
+                    tabs: vec![tab.clone()],
+                },
+            ),
+            (
+                json!({"id": 3, "method": "view.update", "params": {"view_id": 2,
+                    "state": "minimised", "unlink": true}}),
+                Call::ViewUpdate {
+                    view_id: 2,
+                    state: Some(ViewState::Minimised),
+                    tabs: None,
+                    linked_id: None,
+                    unlink: true,
+                },
+            ),
+            (
+                json!({"id": 4, "method": "view.delete", "params": {"view_id": 2}}),
+                Call::ViewDelete { view_id: 2 },
+            ),
+            (
+                json!({"id": 5, "method": "view.restore", "params": {"view_id": 2}}),
+                Call::ViewRestore { view_id: 2 },
+            ),
+        ] {
+            let r = parse(v.clone());
+            assert_eq!(r.call, want);
+            assert_eq!(serde_json::to_value(&r).unwrap(), v);
+        }
+        let view = View {
+            id: 2,
+            project_id: 1,
+            node_id: Some(3),
+            linked_id: Some(1),
+            state: ViewState::Hidden,
+            tabs: vec![tab],
+            created_at: 5,
+            updated_at: 6,
+        };
+        let v = serde_json::to_value(&view).unwrap();
+        assert_eq!(v["state"], "hidden");
+        assert_eq!(serde_json::from_value::<View>(v).unwrap(), view);
+        // A newer daemon's kind or state reads as Unknown instead of failing the list.
+        let t: ViewTab = serde_json::from_value(json!({"kind": "terminal", "title": "t"})).unwrap();
+        assert_eq!(t.kind, ViewKind::Unknown);
+        let s: ViewState = serde_json::from_value(json!("docked")).unwrap();
+        assert_eq!(s, ViewState::Unknown);
+        for ev in [
+            Event::ViewUpdated { view },
+            Event::ViewDeleted { view_id: 2 },
+        ] {
+            let v: Value = serde_json::from_str(&encode(&ev)).unwrap();
+            assert!(v["event"].as_str().unwrap().starts_with("view_"));
             assert_eq!(serde_json::from_value::<Event>(v).unwrap(), ev);
         }
     }
