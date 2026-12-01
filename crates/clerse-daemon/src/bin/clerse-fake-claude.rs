@@ -39,6 +39,11 @@ fn main() {
     let argv: Vec<String> = std::env::args().skip(1).collect();
     log(&format!("argv {}", argv.join(" ")));
     log(&format!("pid {}", std::process::id()));
+    // The task list the daemon chose (ADR 0010); empty when unset.
+    log(&format!(
+        "task_list {}",
+        std::env::var("CLAUDE_CODE_TASK_LIST_ID").unwrap_or_default()
+    ));
 
     let resumed = argv.iter().any(|a| a == "--resume");
     // A side question (btw) is the one spawn with `--permission-prompts`: its own fixture.

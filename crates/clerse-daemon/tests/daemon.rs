@@ -276,6 +276,16 @@ impl Client {
 }
 
 impl Env {
+    /// `CLAUDE_CODE_TASK_LIST_ID` of the n-th `claude` process this env started (0-based).
+    fn task_list(&self, n: usize) -> String {
+        self.log()
+            .lines()
+            .filter_map(|l| l.strip_prefix("task_list "))
+            .nth(n)
+            .unwrap_or_else(|| panic!("no task_list line {n}:\n{}", self.log()))
+            .to_owned()
+    }
+
     /// The argv line of the n-th `claude` process this env started (0-based).
     fn argv(&self, n: usize) -> String {
         self.log()
@@ -1860,6 +1870,11 @@ async fn resend_of_a_root_starts_a_new_root() {
         .unwrap();
     assert_eq!((new.parent_id, new.content.resend_of), (None, Some(root)));
     assert!(!last_argv(&env).contains("--resume"), "{}", last_argv(&env));
+    // Same chat, same task list (ADR 0010); another chat gets its own.
+    assert_eq!(env.task_list(1), env.task_list(0));
+    let other = c.call("branch.create", json!({"project_id": pid})).await;
+    c.turn(other["id"].as_i64().unwrap(), "other chat").await;
+    assert_ne!(env.task_list(2), env.task_list(0));
 }
 
 #[tokio::test]
@@ -2744,6 +2759,13 @@ async fn an_aside_answers_while_a_turn_waits_on_a_permission() {
     let tools = format!("--tools {TOOLS} ");
     assert!(env.argv(0).contains(&tools), "{}", env.argv(0));
     assert!(argv.contains(&tools), "{argv}");
+    // ADR 0010: chat and btw share the chat's task list, so a btw's TaskUpdate is real.
+    assert!(
+        env.task_list(0).starts_with(&format!("clerse-{root}-")),
+        "{}",
+        env.log()
+    );
+    assert_eq!(env.task_list(1), env.task_list(0));
     // The main turn finishes as usual.
     c.call(
         "permission.respond",

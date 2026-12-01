@@ -3,8 +3,9 @@
 //! `asides` table, not in the DAG. It never takes a turn slot (`App::claim_turn`), so it runs while a turn runs.
 
 use crate::claude::{
-    AbortOnDrop, CliEvent, KillGroup, STDERR_TAIL_BYTES, aside_command, bad_request, check_model,
-    check_prompt, classify, internal, parse_line, per_turn_cost, replay_text, setting_str,
+    AbortOnDrop, CliEvent, KillGroup, STDERR_TAIL_BYTES, TASK_LIST_ENV, aside_command, bad_request,
+    check_model, check_prompt, classify, internal, parse_line, per_turn_cost, replay_text,
+    setting_str, task_list_id,
 };
 use crate::permissions;
 use crate::{App, store::now_ms};
@@ -107,15 +108,19 @@ pub fn ask(app: &Arc<App>, node_id: NodeId, prompt: String) -> Result<Aside, Rpc
     let bin = setting_str(app, "claude_bin")
         .map(PathBuf::from)
         .unwrap_or_else(|| app.claude_bin.clone());
+    // The parent chat's task list: a btw's TaskUpdate changes the real plan (ADR 0010).
+    let task_list = task_list_id(app, node_id)?;
     let cmd_for = |resume: Option<&str>, at: Option<&str>| {
-        aside_command(
+        let mut cmd = aside_command(
             &bin,
             Path::new(&project.path),
             model.as_deref(),
             effort,
             resume,
             at,
-        )
+        );
+        cmd.env(TASK_LIST_ENV, &task_list);
+        cmd
     };
     let cmd = cmd_for(plan.resume.as_deref(), resume_at.as_deref());
     // A forked session the CLI no longer has: run once more without it, history as text.

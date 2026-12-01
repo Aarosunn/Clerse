@@ -69,6 +69,27 @@ pub(crate) fn warn_unlisted(init: &[String], who: &str) {
     }
 }
 
+/// The CLI keeps a task list per session id, and every spawn forks a new session (empty list).
+/// We name the list instead (recorded: `btw_tasks.ndjson` vs `btw_fork_notasks.ndjson`), so a
+/// chat's plan survives respawns and a btw's TaskUpdate reaches it. Not scrubbed by `scrub_env`.
+/// The daemon never reads `~/.claude/tasks`: the plan is built from the stream.
+pub(crate) const TASK_LIST_ENV: &str = "CLAUDE_CODE_TASK_LIST_ID";
+
+/// One task list per chat (`root_of`: retries of the first message share it), for its turns and
+/// its btws. `created_at` keeps two data dirs (dev, tests) from sharing a list under one id.
+/// ponytail: per chat, not per branch: a fork then still finds the tasks it was created with;
+/// each branch's plan is our own (built from its stream). Ceiling: `TaskList` in one branch
+/// also shows tasks a sibling branch created or changed.
+pub(crate) fn task_list_id(app: &App, node: NodeId) -> Result<String, RpcError> {
+    let root = root_of(app, node)?;
+    let created = app
+        .store
+        .get_node(root)
+        .map_err(internal)?
+        .map_or(0, |n| n.created_at);
+    Ok(format!("clerse-{root}-{created}"))
+}
+
 // ---------- command ----------
 
 pub fn command(
@@ -902,7 +923,8 @@ fn begin_turn(
         (Some(p), true) => Some(p.id),
         _ => None,
     };
-    let cmd = command(
+    let task_list = task_list_id(app, root)?;
+    let mut cmd = command(
         &bin,
         Path::new(&project.path),
         model.as_deref(),
@@ -911,8 +933,9 @@ fn begin_turn(
         resume.as_deref(),
         resume_at.as_deref(),
     );
+    cmd.env(TASK_LIST_ENV, &task_list);
     let retry = resume.is_some().then(|| {
-        let cmd = command(
+        let mut cmd = command(
             &bin,
             Path::new(&project.path),
             model.as_deref(),
@@ -921,6 +944,7 @@ fn begin_turn(
             None,
             None,
         );
+        cmd.env(TASK_LIST_ENV, &task_list);
         (cmd, user_content(&replay_text(&chain, &prompt), &atts))
     });
 
