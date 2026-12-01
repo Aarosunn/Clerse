@@ -161,6 +161,9 @@ pub struct Workbench {
     /// The cursor's dot stream on the canvas grid (`stream`); empty and idle at rest.
     stream: Stream,
     clock: std::time::Instant,
+    /// Tests pin the workbench clock here (ms), so a slow run cannot look like time passing.
+    #[cfg(test)]
+    frozen_ms: Option<f64>,
     /// The launch splash over the canvas (live mode, once per launch; `--fixture splash`).
     splash: Option<Splash>,
     _tasks: Vec<Task<()>>,
@@ -297,6 +300,8 @@ impl Workbench {
             glide: None,
             stream: Stream::default(),
             clock: std::time::Instant::now(),
+            #[cfg(test)]
+            frozen_ms: None,
             splash: None,
             _tasks: vec![],
             btw: Default::default(),
@@ -958,6 +963,10 @@ impl Workbench {
     // ---------------------------------------------------------------- camera motion
 
     fn now_ms(&self) -> f64 {
+        #[cfg(test)]
+        if let Some(ms) = self.frozen_ms {
+            return ms;
+        }
         self.clock.elapsed().as_secs_f64() * 1e3
     }
 
@@ -3306,7 +3315,7 @@ mod tests {
     /// the headless shots, which have no pointer): only which dots are lit, and when.
     #[gpui::test]
     fn the_pointer_lights_grid_dots_on_bare_canvas_only(cx: &mut TestAppContext) {
-        use std::time::{Duration, Instant};
+        use std::time::Duration;
         let (wb, cx) = open(fixtures::load("canvas-1").unwrap(), cx);
         cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
         cx.run_until_parked();
@@ -3314,16 +3323,14 @@ mod tests {
         let lit = |cx: &mut VisualTestContext| {
             wb.read_with(cx, |t, _| t.stream.lit(t.now_ms() / 1e3).len())
         };
-        // The stream reads the workbench clock. Hold it at 0 (elapsed() of a future instant
-        // saturates to 0), so a slow test run cannot look like a pointer that paused.
+        // The stream reads the workbench clock. Pin it, so a slow test run cannot look like a
+        // pointer that paused or dots that faded: it moves only where the test says.
         let hold_clock = |cx: &mut VisualTestContext| {
-            wb.update(cx, |t, _| {
-                t.clock = Instant::now() + Duration::from_secs(3600)
-            });
+            wb.update(cx, |t, _| t.frozen_ms = Some(0.));
         };
-        // A frame at `d` on the clock: the window draws again.
+        // A frame at `d` on the clock (and it stays at `d`): the window draws again.
         let frame_at = |cx: &mut VisualTestContext, d: Duration| {
-            wb.update(cx, |t, _| t.clock = Instant::now() - d);
+            wb.update(cx, |t, _| t.frozen_ms = Some(d.as_secs_f64() * 1e3));
             cx.update(|w, _| w.refresh());
             cx.run_until_parked();
         };
@@ -3982,6 +3989,9 @@ mod tests {
         click_on(cx, "crumb-thread");
         cx.simulate_keystrokes("escape");
         assert_eq!(wb.read_with(cx, |t, _| t.switcher), None);
+        // The second click tells itself from a new click by the workbench clock: pin it, so a
+        // slow run does not stretch the double click past DOUBLE_CLICK_MS.
+        wb.update(cx, |t, _| t.frozen_ms = Some(0.));
         let at = cx.debug_bounds("crumb-thread").unwrap().center();
         double_click(cx, at);
         wb.read_with(cx, |t, _| {
