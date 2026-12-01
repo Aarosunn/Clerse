@@ -242,8 +242,6 @@ pub const ACCENT_OUTLINE_BACK_A: u32 = 0xB0624A38;
 pub const SCROLL_THUMB: u32 = 0x454341;
 /// The faint track under it. Sampled from design/reading/reading-2-side-opened.png at (3099,1660); not in the handoff table.
 pub const SCROLL_TRACK: u32 = 0x1C1A19;
-/// Section label row inside a diff ("fn decide"). Sampled from design/reading/reading-2-side-opened.png at (2300,768); not in the handoff table.
-pub const DIFF_SECTION_BG: u32 = 0x1A1A19;
 /// Countdown bar fill and meter accent (misc-6). Sampled from design/misc/misc-6-permission-inbox.png at the bar under "Allow Claude to run this command?"; not in the handoff table.
 pub const COUNTDOWN_FILL: u32 = 0xDCA197;
 

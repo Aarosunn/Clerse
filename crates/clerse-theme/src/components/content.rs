@@ -715,25 +715,14 @@ pub fn diff_line(n: u32, text: impl Into<SharedString>, kind: DiffKind) -> DiffL
     }
 }
 
-/// A row of a diff column: a numbered line, or an italic section label ("fn decide").
-pub enum DiffRow {
-    Line(DiffLine),
-    Section(SharedString),
-}
-
 /// One numbered diff line: tinted when added or removed.
-fn diff_line_row(l: DiffLine, pl: f32, num_w: f32, gap: f32, reader: bool) -> Div {
+fn diff_line_row(l: DiffLine, pl: f32, num_w: f32, gap: f32) -> Div {
     let (bg, c) = match l.kind {
         DiffKind::Context => (None, TEXT_SECONDARY),
         DiffKind::Added => (Some(DIFF_ADDED_BG), SUCCESS),
         DiffKind::Removed => (Some(DIFF_REMOVED_BG), DANGER),
     };
     let num = mono(TYPE_MONO_DIFF, TEXT_FAINT).w(u(num_w));
-    let num = if reader {
-        num.flex_none().flex().justify_end()
-    } else {
-        num
-    };
     let r = mono(TYPE_MONO_DIFF, c)
         .h(u(20.))
         .flex_none()
@@ -750,31 +739,9 @@ fn diff_line_row(l: DiffLine, pl: f32, num_w: f32, gap: f32, reader: bool) -> Di
     }
 }
 
-/// `reader`: the Reader's gutter (numbers right-aligned in 22 px, 2 px from the edge, code 9 px
-/// after them); otherwise the canvas gutter.
-fn diff_column(head: &str, rows: Vec<DiffRow>, reader: bool) -> Div {
-    let (pl, num_w, gap) = if reader {
-        (2., 22., 9.)
-    } else {
-        (8., 18., 10.)
-    };
-    let rows = rows.into_iter().map(|row| {
-        let l = match row {
-            DiffRow::Line(l) => l,
-            DiffRow::Section(t) => {
-                return mono(TYPE_MONO_DIFF, TEXT_FAINT)
-                    .italic()
-                    .h(u(20.))
-                    .flex_none()
-                    .pl(u(pl + num_w + gap))
-                    .flex()
-                    .items_center()
-                    .bg(color(DIFF_SECTION_BG))
-                    .child(t);
-            }
-        };
-        diff_line_row(l, pl, num_w, gap, reader)
-    });
+/// One side of a diff: its head word ("before" / "after") over numbered lines.
+fn diff_column(head: &str, rows: Vec<DiffLine>) -> Div {
+    let rows = rows.into_iter().map(|l| diff_line_row(l, 8., 18., 10.));
     div()
         .flex_1()
         .min_w_0()
@@ -797,22 +764,12 @@ fn diff_column(head: &str, rows: Vec<DiffRow>, reader: bool) -> Div {
 
 /// Before / after diff body: two columns, line numbers, added and removed row tints.
 pub fn diff_block(before: Vec<DiffLine>, after: Vec<DiffLine>) -> Div {
-    let rows = |v: Vec<DiffLine>| v.into_iter().map(DiffRow::Line).collect();
-    diff_pair(rows(before), rows(after), false)
-}
-
-/// [`diff_block`] whose columns may carry section labels between hunks (Reader, reading-2).
-pub fn diff_block_rows(before: Vec<DiffRow>, after: Vec<DiffRow>) -> Div {
-    diff_pair(before, after, true)
-}
-
-fn diff_pair(before: Vec<DiffRow>, after: Vec<DiffRow>, reader: bool) -> Div {
     div()
         .w_full()
         .flex()
-        .child(diff_column("before", before, reader))
+        .child(diff_column("before", before))
         .child(div().w(gpui::px(1.)).bg(color(WINDOW_HAIRLINE)))
-        .child(diff_column("after", after, reader))
+        .child(diff_column("after", after))
 }
 
 /// A few diff lines inside a permission card (what the edit would change); `more` lines were
@@ -828,10 +785,7 @@ pub fn diff_preview(rows: Vec<DiffLine>, more: usize) -> Div {
         .border_1()
         .border_color(color(KEYCAP_BORDER))
         .overflow_hidden()
-        .children(
-            rows.into_iter()
-                .map(|l| diff_line_row(l, 8., 18., 10., false)),
-        )
+        .children(rows.into_iter().map(|l| diff_line_row(l, 8., 18., 10.)))
         .children((more > 0).then(|| {
             mono(TYPE_MONO_DIFF, TEXT_FAINT)
                 .h(u(20.))
