@@ -147,7 +147,8 @@ fn resume_args(cmd: &mut Command, resume: Option<&str>, resume_at: Option<&str>)
 
 /// A side question's process (ADR 0007). No permission bridge by design: the CLI denies anything
 /// that would prompt (`--permission-prompts none`) and the daemon denies any control request it
-/// still gets, so a btw is never given an approval (tools that need none still run; ADR 0007). Nothing is saved to disk. The tool list is
+/// still gets, so a btw is never given an approval (tools that need none still run; ADR 0007). Its
+/// transcript is kept (ADR 0007 amendment) so `aside.branch` can resume it. The tool list is
 /// deliberately the chat's own: the same `--tools` (ADR 0010); any other tool flag changes the
 /// prompt prefix and loses the cache (recorded: cache_read 25k -> 0).
 pub(crate) fn aside_command(
@@ -173,7 +174,6 @@ pub(crate) fn aside_command(
         "manual",
         "--permission-prompts",
         "none",
-        "--no-session-persistence",
     ]);
     if let Some(m) = model {
         cmd.args(["--model", m]);

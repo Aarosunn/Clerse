@@ -82,12 +82,11 @@ Things the overnight agent could not do or decide alone. Nothing needed sudo.
       (snapshot at each branch point, migration 0009); the btw hint wording and the one-time "Plan changes from a
       side question" note attachment. Migration 0008 (drop `asides.plan_base`) never ran until 6c5eeb1 listed it:
       the next daemon start runs 0008 + 0009 on your database (back up `~/.local/share/clerse/clerse.db`).
-- [ ] **Run 7 P2b, btw -> branch (reversible default taken)**: V010-SPEC 5 wants the branch to RESUME the btw's
-      own forked session. A btw runs with `--no-session-persistence` (ADR 0007), so no transcript exists and it
-      cannot be resumed. `aside.branch` instead re-asks the btw's question as a plain turn from the reply the btw
-      forked (same model/effort, cache warm from that reply; costs one more answer). To get a real resume: drop
-      `--no-session-persistence` for btws (ADR 0007 change: a transcript per btw on disk), store the btw's
-      `session_id` (not stored now) and fork from it. Your call.
+- [ ] **Run 7 P2c, btw -> branch resumes the btw's session** (replaces the P2b re-ask): btws no longer pass
+      `--no-session-persistence` (ADR 0007 amendment: one transcript per btw on disk), the btw's session id is
+      stored (migration 0012), and `aside.branch` makes the branch from the btw's question + answer with no model
+      call; the next message resumes the btw session. Re-ask stays only as the fallback (cancelled/failed/old btws).
+      Not checked against the real CLI: that a btw transcript resumes with `--fork-session` (lead smoke run).
 - [ ] **Run 7 P2b, soft delete**: btws and branches are "mark deleted" + restore (`aside.delete` is now soft,
       `aside.restore`, `node.delete` / `node.restore`, migration 0011); chats reuse the existing trash
       (`chat.update state`), so `node.delete` refuses a root. Notes have no daemon record yet (Views, backend

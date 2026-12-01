@@ -2744,11 +2744,11 @@ async fn an_aside_answers_while_a_turn_waits_on_a_permission() {
             .iter()
             .any(|e| matches!(e, Event::ControlRequest(r) if r.request_id != req.request_id))
     );
-    // The argv: no bridge, no disk, no writing tools, a fresh session (the turn has none yet).
+    // The argv: no bridge, no writing tools, a fresh session (the turn has none yet).
     let argv = env.argv(1);
-    for want in ["--permission-prompts none", "--no-session-persistence"] {
-        assert!(argv.contains(want), "{argv}");
-    }
+    assert!(argv.contains("--permission-prompts none"), "{argv}");
+    // ADR 0007 amendment: the btw's transcript is kept, so `aside.branch` can resume it.
+    assert!(!argv.contains("--no-session-persistence"), "{argv}");
     assert!(
         !argv.contains("--permission-prompt-tool")
             && !argv.contains("--resume")
@@ -3750,9 +3750,10 @@ async fn a_btw_ticks_the_shared_plan_and_the_chat_hears_about_it_once() {
 }
 
 #[tokio::test]
-async fn a_btw_turns_into_one_branch_that_reasks_its_question_from_its_fork_point() {
-    // V010-SPEC 5. The btw ran with --no-session-persistence, so its own session cannot be
-    // resumed: the branch re-asks the question from the reply the btw forked (docs/HUMAN.md).
+async fn a_btw_turns_into_one_branch_that_resumes_its_own_session() {
+    // V010-SPEC 5 (ADR 0007 amendment): the btw keeps its session on disk; the branch's first
+    // turn is the btw's question + answer (no model call), and the next message resumes the
+    // btw's own session with --fork-session.
     let mut env = Env::with_aside("allow", "aside_A", "").await;
     let mut c = env.client().await;
     let (pid, root) = c.setup(&env.proj()).await;
@@ -3771,18 +3772,120 @@ async fn a_btw_turns_into_one_branch_that_reasks_its_question_from_its_fork_poin
         .call("aside.ask", json!({"node_id": a1, "prompt": "quick one"}))
         .await;
     let id = a["id"].as_i64().unwrap();
-    c.aside_done(id).await;
+    let done = c.aside_done(id).await;
+    let answer = done["content"]["text"].as_str().unwrap().to_owned();
+    assert!(!answer.is_empty());
+    assert!(
+        !env.argv(2).contains("--no-session-persistence"),
+        "{}",
+        env.argv(2)
+    );
+    let spawned = env.log().matches("argv ").count();
     let b = c.call("aside.branch", json!({"aside_id": id})).await;
     let user = b["branch_node_id"].as_i64().expect("linked");
     c.wait_event(
         |e| matches!(e, Event::AsideUpdated { aside } if aside.branch_node_id == Some(user)),
     )
     .await;
+    assert_eq!(env.log().matches("argv ").count(), spawned, "no model call");
     let nodes = c.nodes(pid).await;
     let u = nodes.iter().find(|n| n.id == user).unwrap();
     assert_eq!(u.parent_id, Some(a1));
     assert_eq!(u.content.text, "quick one");
-    let reply = nodes.iter().find(|n| n.parent_id == Some(user)).unwrap().id;
+    let reply = nodes.iter().find(|n| n.parent_id == Some(user)).unwrap();
+    assert_eq!(reply.status, NodeStatus::Done);
+    assert_eq!(reply.content.text, answer);
+    let btw_sid = reply.claude_session_id.clone().expect("the btw's session");
+    assert_ne!(btw_sid, sid_of(&nodes, a1));
+    // The next message on the branch resumes the btw's session (a fork, like every spawn).
+    c.turn(reply.id, "go on").await;
+    let argv = env.argv(spawned);
+    assert!(
+        argv.contains(&format!("--resume {btw_sid}")) && argv.contains("--fork-session"),
+        "{argv}"
+    );
+    // Again (also after a restart): the same branch, no second one.
+    drop(c);
+    env.restart().await;
+    let mut c = env.client().await;
+    let again = c.call("aside.branch", json!({"aside_id": id})).await;
+    assert_eq!(again["branch_node_id"], user);
+    assert_eq!(c.nodes(pid).await.len(), 6);
+    let list = c.call("aside.list", json!({"project_id": pid})).await;
+    assert_eq!(list[0]["branch_node_id"], user);
+    let gone = c.try_call("aside.branch", json!({"aside_id": 999})).await;
+    assert_eq!(gone.unwrap_err().0, "not_found");
+}
+
+#[tokio::test]
+async fn a_btw_branch_whose_session_is_gone_replays_the_question_and_answer_as_text() {
+    // Recorded `gone`: the CLI no longer has the btw's transcript. The branch's next message
+    // reruns once with the chain (incl. the btw's question and answer) as text.
+    let env = Env::with_aside(
+        "allow",
+        "aside_A",
+        &format!(
+            "FAKE_CLAUDE_RESUMED_FIXTURE='{}/../../fixtures/claude/gone.ndjson'",
+            env!("CARGO_MANIFEST_DIR")
+        ),
+    )
+    .await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "hi").await;
+    let a = c
+        .call("aside.ask", json!({"node_id": a1, "prompt": "quick one"}))
+        .await;
+    let id = a["id"].as_i64().unwrap();
+    c.aside_done(id).await;
+    let user = c.call("aside.branch", json!({"aside_id": id})).await["branch_node_id"]
+        .as_i64()
+        .unwrap();
+    let reply = c
+        .nodes(pid)
+        .await
+        .into_iter()
+        .find(|n| n.parent_id == Some(user))
+        .unwrap();
+    let a3 = c.turn(reply.id, "go on").await;
+    let n = c.nodes(pid).await.into_iter().find(|n| n.id == a3).unwrap();
+    assert_eq!(n.status, NodeStatus::Done, "{:?}", n.content.error);
+    let line = last_stdin(&env);
+    assert!(
+        line.contains("User: quick one")
+            && line.contains(&format!(
+                "Assistant: {}",
+                reply.content.text.split('"').next().unwrap()
+            )),
+        "{line}"
+    );
+}
+
+#[tokio::test]
+async fn a_btw_without_an_answer_turns_into_a_branch_that_reasks_its_question() {
+    // Fallback (no stored session or no finished answer, e.g. a cancelled btw or one from before
+    // the ADR 0007 amendment): the question is asked again as a plain turn from the fork point.
+    let env = Env::with_aside("allow", "aside_A", "FAKE_CLAUDE_DELAY_MS='50'").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "hi").await;
+    let a = c
+        .call("aside.ask", json!({"node_id": a1, "prompt": "quick one"}))
+        .await;
+    let id = a["id"].as_i64().unwrap();
+    c.call("aside.cancel", json!({"aside_id": id})).await;
+    let done = c.aside_done(id).await;
+    assert_eq!(done["status"], "error");
+    let user = c.call("aside.branch", json!({"aside_id": id})).await["branch_node_id"]
+        .as_i64()
+        .unwrap();
+    let reply = c
+        .nodes(pid)
+        .await
+        .iter()
+        .find(|n| n.parent_id == Some(user))
+        .unwrap()
+        .id;
     c.wait_event(|e| matches!(e, Event::Result { node_id, .. } if *node_id == reply))
         .await;
     // A plain turn: the question without the btw framing.
@@ -3791,17 +3894,6 @@ async fn a_btw_turns_into_one_branch_that_reasks_its_question_from_its_fork_poin
         line.contains("quick one") && !line.contains("Side question"),
         "{line}"
     );
-    // Again (also after a restart): the same branch, no second one.
-    drop(c);
-    env.restart().await;
-    let mut c = env.client().await;
-    let again = c.call("aside.branch", json!({"aside_id": id})).await;
-    assert_eq!(again["branch_node_id"], user);
-    assert_eq!(c.nodes(pid).await.len(), 4);
-    let list = c.call("aside.list", json!({"project_id": pid})).await;
-    assert_eq!(list[0]["branch_node_id"], user);
-    let gone = c.try_call("aside.branch", json!({"aside_id": 999})).await;
-    assert_eq!(gone.unwrap_err().0, "not_found");
 }
 
 #[tokio::test]
@@ -3903,15 +3995,6 @@ async fn a_deleted_btw_hides_until_restored_and_a_deleted_branch_lets_it_branch_
     // Its branch deleted: "Turn into branch" makes a new one rather than jump to a hidden one.
     let b = c.call("aside.branch", json!({"aside_id": id})).await;
     let first = b["branch_node_id"].as_i64().unwrap();
-    let reply = c
-        .nodes(pid)
-        .await
-        .iter()
-        .find(|n| n.parent_id == Some(first))
-        .unwrap()
-        .id;
-    c.wait_event(|e| matches!(e, Event::Result { node_id, .. } if *node_id == reply))
-        .await;
     c.call("node.delete", json!({"node_id": first})).await;
     let b = c.call("aside.branch", json!({"aside_id": id})).await;
     assert_ne!(b["branch_node_id"].as_i64().unwrap(), first);

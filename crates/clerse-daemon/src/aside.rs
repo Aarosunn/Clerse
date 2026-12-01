@@ -10,8 +10,8 @@ use crate::claude::{
 use crate::permissions;
 use crate::{App, store::now_ms};
 use clerse_protocol::{
-    Aside, AsideId, EndReason, Event, Node, NodeId, NodeStatus, Role, RpcError, ToolCall,
-    TurnOptions,
+    Aside, AsideId, EndReason, Event, Node, NodeContent, NodeId, NodeStatus, Role, RpcError,
+    ToolCall, TurnOptions,
 };
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -197,10 +197,16 @@ pub fn restore(app: &App, id: AsideId) -> Result<Aside, RpcError> {
     Ok(a)
 }
 
-/// `aside.branch` (V010-SPEC 5). The btw ran with `--no-session-persistence`, so its own session
-/// is gone: the branch re-asks its question as a plain turn from the reply the btw forked, on that
-/// turn's model and effort (cache warm). Reversible default, logged in docs/HUMAN.md.
+/// `aside.branch` (V010-SPEC 5, ADR 0007 amendment). The branch's first turn is the btw's question
+/// and answer, made without a model call, and its reply carries the btw's own session: the
+/// branch's next message resumes it (`--fork-session`, like every spawn). A btw with no finished
+/// answer or no stored session (cancelled, failed, or from before the amendment) falls back to
+/// asking its question again as a plain turn from the reply the btw forked.
 pub fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
+    // ponytail: one global lock so two calls cannot both make a branch. Ceiling: branching
+    // from two btws at once waits a few ms on each other.
+    static BRANCHING: Mutex<()> = Mutex::new(());
+    let _one = BRANCHING.lock().unwrap_or_else(|e| e.into_inner());
     let a = app
         .store
         .get_aside(id)
@@ -236,15 +242,58 @@ pub fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
             permission_mode: u.permission_mode,
         })
         .unwrap_or_default();
-    // ponytail: two calls at once would both get here; the second one is `busy` (one turn per
-    // chat), so no second branch is made. Ceiling: a chat with max turns > 1 per chat.
-    let started =
-        crate::claude::start_turn(app, chain[fork].id, a.question.clone(), options, vec![])?;
-    app.store
-        .set_aside_branch(id, started.user_node.id)
-        .map_err(internal)?;
+    let session = match a.status {
+        NodeStatus::Done => app.store.aside_session(id).map_err(internal)?,
+        _ => None,
+    };
+    let user = match session {
+        Some(sid) => {
+            let user = app
+                .store
+                .insert_node(
+                    a.project_id,
+                    Some(chain[fork].id),
+                    Role::User,
+                    NodeStatus::Done,
+                    NodeContent {
+                        text: a.question.clone(),
+                        model: options.model,
+                        effort: options.effort,
+                        permission_mode: options.permission_mode,
+                        ..Default::default()
+                    },
+                )
+                .map_err(internal)?;
+            app.emit(a.project_id, Event::NodeCreated { node: user.clone() });
+            // The btw's answer, tools and session. Its cost was the btw's: not counted twice
+            // (`session_cost_usd` stays, the next turn subtracts it).
+            let content = NodeContent {
+                cost_usd: None,
+                ..a.content.clone()
+            };
+            let mut reply = app
+                .store
+                .insert_node(
+                    a.project_id,
+                    Some(user.id),
+                    Role::Assistant,
+                    NodeStatus::Done,
+                    content,
+                )
+                .map_err(internal)?;
+            reply.claude_session_id = Some(sid);
+            app.store.save_node(&reply).map_err(internal)?;
+            app.emit(a.project_id, Event::NodeCreated { node: reply });
+            user
+        }
+        None => {
+            crate::claude::start_turn(app, chain[fork].id, a.question.clone(), options, vec![])?
+                .user_node
+        }
+    };
+    app.store.set_aside_branch(id, user.id).map_err(internal)?;
     let a = Aside {
-        branch_node_id: Some(started.user_node.id),
+        branch_node_id: Some(user.id),
         ..a
     };
     app.emit(a.project_id, Event::AsideUpdated { aside: a.clone() });
@@ -424,8 +473,11 @@ impl Run {
                     let Ok(Some(line)) = line else { break };
                     for ev in parse_line(&line) {
                         match ev {
-                            CliEvent::Init { model, tools, .. } => {
+                            CliEvent::Init { session_id, model, tools } => {
                                 crate::claude::warn_unlisted(&tools, &format!("aside {}", self.aside.id));
+                                if let Err(e) = self.app.store.set_aside_session(self.aside.id, &session_id) {
+                                    eprintln!("clerse-daemon: could not save aside {} session: {e}", self.aside.id);
+                                }
                                 self.aside.content.model = model;
                             }
                             CliEvent::TextStart => {

@@ -18,7 +18,7 @@ permission bridge") for one narrow case. No other SPEC §4 decision changes.
   the real recording). Any tool flag changes the prompt prefix: B read 0 cached tokens and wrote 23,291, A read 25,244
   and wrote 337. Safety rests on `--permission-prompts none` (nothing that would prompt runs; no `control_request`
   appeared) plus the daemon's own deny. Read-only tools may still run, in the chat's working tree.
-- `--no-session-persistence`: no transcript on disk.
+- ~~`--no-session-persistence`: no transcript on disk.~~ Amended 2026-11-30 (below): the transcript is kept.
 - Storage: an `asides` table (migration 0005), not a "side" flag on `nodes`: every reader of `node.list` would
   otherwise have to filter it out. Question and answer are never in the DAG and never in the main session.
 - Same model and effort as the chat (its newest turn's choice, then `global/model`): a different model misses the prompt cache.
@@ -43,3 +43,18 @@ not exercise with these flags. The safety property therefore rests on the CLI's 
 - A btw costs about one cache read of the chat plus a short answer. `cost_usd` inherits the same cumulative-total
   correction as turns (`per_turn_cost`). Rate limits are shared with the main turn.
 - ADR 0003 still applies: any same-user process can call `aside.ask` and spend quota, as with `turn.send`.
+
+## Amendment 2026-11-30: btw transcripts are kept (V010-SPEC 5, run 7 P2c)
+- Why: V010-SPEC 5 (owner-reviewed) says "Turn into branch" RESUMES the btw's own forked session: no rerun, cache
+  warm, forked from when the btw was asked. With `--no-session-persistence` there is no transcript to resume, so P2b
+  re-asked the question (one more answer, docs/HUMAN.md).
+- Decision: `aside_command` drops `--no-session-persistence`. The btw's `session_id` (from its init; the rerun's when
+  the forked session was gone) is stored on the aside row (migration 0012, store only, not in the protocol).
+  `aside.branch` makes the branch's first turn from the btw's question and answer without a model call; its reply
+  node carries the btw's session id, so the branch's next message resumes it with `--fork-session` (every spawn forks).
+  A gone transcript is handled like any turn's: one rerun with the chain (incl. the btw's question and answer) as text.
+  No session or no finished answer (cancelled, failed, older btws): the P2b re-ask stays as the fallback.
+- Cost: one transcript per btw under `~/.claude/projects/` (the CLI's own store; a disposable resume cache per
+  CLAUDE.md, never read by Clerse). The btw session holds the btw framing line and, when a turn was running, the "main
+  chat has continued" text: the branch's next turn sees those as history.
+- Unchanged: no approval is ever given to a btw; the flags that make that true are untouched.

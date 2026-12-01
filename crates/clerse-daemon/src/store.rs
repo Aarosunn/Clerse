@@ -22,6 +22,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0009_plans.sql"),
     include_str!("../migrations/0010_aside_branch.sql"),
     include_str!("../migrations/0011_soft_delete.sql"),
+    include_str!("../migrations/0012_aside_session.sql"),
 ];
 
 pub type DbResult<T> = rusqlite::Result<T>;
@@ -500,6 +501,27 @@ impl Store {
             params![id, node],
         )?;
         Ok(())
+    }
+
+    /// The btw's own session (from its init), for `aside.branch`.
+    pub fn set_aside_session(&self, id: AsideId, sid: &str) -> DbResult<()> {
+        self.db().execute(
+            "UPDATE asides SET claude_session_id = ?2 WHERE id = ?1",
+            params![id, sid],
+        )?;
+        Ok(())
+    }
+
+    pub fn aside_session(&self, id: AsideId) -> DbResult<Option<String>> {
+        Ok(self
+            .db()
+            .query_row(
+                "SELECT claude_session_id FROM asides WHERE id = ?1",
+                [id],
+                |r| r.get(0),
+            )
+            .optional()?
+            .flatten())
     }
 
     /// Writes the mutable fields (status, content) of `a`.
