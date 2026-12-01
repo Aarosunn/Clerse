@@ -18,6 +18,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0005_asides.sql"),
     include_str!("../migrations/0006_project_flags.sql"),
     include_str!("../migrations/0007_resume_point.sql"),
+    include_str!("../migrations/0008_drop_plan_base.sql"),
 ];
 
 pub type DbResult<T> = rusqlite::Result<T>;
@@ -649,6 +650,25 @@ mod tests {
         assert_eq!(a2.status, NodeStatus::Error);
         assert_eq!(a2.content.text, "hi");
         assert_eq!(s.ancestors(a.id).unwrap(), vec![root]);
+    }
+
+    #[test]
+    fn every_migration_file_is_applied() {
+        // 0008 once sat in migrations/ without being listed, so it never ran.
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/migrations");
+        let files = std::fs::read_dir(dir).unwrap().count();
+        assert_eq!(files, MIGRATIONS.len());
+        let tmp = tempfile::tempdir().unwrap();
+        let s = Store::open(&tmp.path().join("m.db")).unwrap();
+        let cols: Vec<String> = s
+            .db()
+            .prepare("SELECT name FROM pragma_table_info('asides')")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<DbResult<_>>()
+            .unwrap();
+        assert!(!cols.iter().any(|c| c == "plan_base"), "{cols:?}");
     }
 
     #[test]
