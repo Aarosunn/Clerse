@@ -57,7 +57,7 @@ Things the overnight agent could not do or decide alone. Nothing needed sudo.
       `max_live_processes` stays 3 and is not backed by a memory measurement; set 0 to turn the pool off. (3) The
       `No message found with message.uuid` text comes from the binary's strings, not a recording
       (`fixtures/claude/gone_uuid.ndjson` is built from `gone.ndjson`). (4) Migration 0008 drops `asides.plan_base`
-      (database goes to user_version 8; back it up first). (5) A state string this build does not know (`ItemState::Unknown`)
+      (see "Run 7, your database" below). (5) A state string this build does not know (`ItemState::Unknown`)
       is still written back as `active`/`unknown` on save: keeping the raw string needs a protocol change (a data-carrying
       variant), not built.
 - [ ] **Run 5 review** (2026-11-29): try the menu (sidebar `b`, details `i`, hover bulge, Suggested `p`) and the rail
@@ -80,8 +80,10 @@ Things the overnight agent could not do or decide alone. Nothing needed sudo.
 - [ ] **Run 7 P2a (plan, ADR 0010 "As built")**: task list id per CHAT not per branch (forks keep finding their
       tasks; TaskList shows sibling branches' tasks); the `--tools` list incl. WebFetch; plans stored per node
       (snapshot at each branch point, migration 0009); the btw hint wording and the one-time "Plan changes from a
-      side question" note attachment. Migration 0008 (drop `asides.plan_base`) never ran until 6c5eeb1 listed it:
-      the next daemon start runs 0008 + 0009 on your database (back up `~/.local/share/clerse/clerse.db`).
+      side question" note attachment.
+- [ ] **Run 7, your database**: the first v0.1 daemon start runs migrations 0008-0016 on
+      `~/.local/share/clerse/clerse.db` (0008 never ran before 6c5eeb1 listed it). A backup was taken on
+      2026-11-30 (`~/.local/share/clerse/backup-run7-20261130-2043`).
 - [ ] **Run 7 P2c, btw -> branch resumes the btw's session** (replaces the P2b re-ask): btws no longer pass
       `--no-session-persistence` (ADR 0007 amendment: one transcript per btw on disk), the btw's session id is
       stored (migration 0012), and `aside.branch` makes the branch from the btw's question + answer with no model
@@ -89,14 +91,14 @@ Things the overnight agent could not do or decide alone. Nothing needed sudo.
       Not checked against the real CLI: that a btw transcript resumes with `--fork-session` (lead smoke run).
 - [ ] **Run 7 P2b, soft delete**: btws and branches are "mark deleted" + restore (`aside.delete` is now soft,
       `aside.restore`, `node.delete` / `node.restore`, migration 0011); chats reuse the existing trash
-      (`chat.update state`), so `node.delete` refuses a root. Notes have no daemon record yet (Views, backend
-      item 6): their delete/restore comes with that table. `Store::purge_deleted(cutoff)` exists but nothing calls
-      it (pick an age, e.g. 30 days, and a startup sweep). Btws asked from a deleted branch stay in `aside.list`.
+      (`chat.update state`), so `node.delete` refuses a root. Notes are Views, soft-deleted with
+      `view.delete` / `view.restore`. `Store::purge_deleted(cutoff)` exists but nothing calls it (pick an age,
+      e.g. 30 days, and a startup sweep; it is the one `#[allow(dead_code)]` left on purpose). Btws asked from a deleted branch stay in `aside.list`.
 
 - [ ] **Run 7 P2c, Views in the DB** (ADR 0011 "As built"): migration 0013; `view.list/create/update/delete/restore`,
       `view_updated` / `view_deleted`. Deviations from the ADR text: tabs are a JSON column, the daemon does not
-      create Views during a turn (clients do, on tool-row click), image tabs are inline base64, no geometry.
-      The app ignores the view events until the UI phase.
+      create Views during a turn (clients do, on tool-row click), image tabs are inline base64, no geometry
+      (window positions live in the canvas layout).
 
 - [ ] **Run 7 P2c, inbox** (`inbox.list {since?}` -> pending + decided): no new table. The bridge already logs
       every `control_request` / `permission_resolved` in `events`; decided = those joined on `request_id`
@@ -107,13 +109,13 @@ Things the overnight agent could not do or decide alone. Nothing needed sudo.
 
 - [ ] **Run 7 P2d, canvas layout** (`canvas.get/set`, backend item 9): one JSON blob per project in the settings
       table (`project:<id>/canvas_layout`), written whole, no migration. Camera + `{kind, id, x, y, w, h}` per
-      chat/branch/View window. No event on set (a second UI sees it on its next `canvas.get`). The app does not
-      call it yet (UI phase); today it saves no positions at all (only `ui.fork_heads`).
+      chat/branch/View window. No event on set (a second UI sees it on its next `canvas.get`). The app saves it
+      per workspace since run 7 P3 (0f1a08e).
 - [ ] **Run 7 P2d, project picker** (item 10): `rfd` is not in the offline registry, but gpui's own
       `prompt_for_paths` already uses the desktop portal, so the fallback uses that (no new dependency). Bound to
       `ctrl-o` on the canvas (Normal mode); `ctrl-n` still opens the typed path field, which is also the last
-      fallback (the Hub's "New" opens the folder picker since run 7 P3). Decide in the UI phase whether `ctrl-n` / Hub "New" become the picker and add the key
-      to the help sheet. Not verified by hand (needs a desktop session): yazi in a real `$TERMINAL`, the portal
+      fallback (the Hub's "New workspace" opens the folder picker since run 7 P3). Decide whether `ctrl-n`
+      becomes the picker too, and add `ctrl-o` to the help sheet. Not verified by hand (needs a desktop session): yazi in a real `$TERMINAL`, the portal
       dialog. A terminal that returns at once (`gnome-terminal`, `kitty --single-instance`) leaves no cwd file and
       reads as "cancelled"; `$TERMINAL` is split on whitespace. `$TERMINAL` is unset in this session.
 - [ ] **Run 7 P2d, streaming writes** (item 11): the node row is no longer written per text delta. The store keeps
