@@ -328,6 +328,8 @@ pub struct Model {
     pub undo: Undo,
     /// The next Enter asks a side question (`b`, or the attach menu) instead of sending a turn.
     pub btw_armed: bool,
+    /// A refused or unsent `aside.ask` (node, question), until the UI puts it back.
+    pub refused_ask: Option<(NodeId, String)>,
     /// `E`: the next Enter saves the composer text as this chat's description (its root node id).
     pub desc_armed: Option<NodeId>,
     /// Chips above the text box: what the next turn carries (`attach`).
@@ -411,6 +413,7 @@ impl Model {
             collection_open: false,
             undo: Undo::default(),
             btw_armed: false,
+            refused_ask: None,
             desc_armed: None,
             attachments: vec![],
             queued_attachments: vec![],
@@ -563,7 +566,11 @@ impl Model {
                     self.attachments = attachments.clone();
                 }
             }
-            Call::AsideAsk { prompt, .. } => self.restore_prompt(prompt),
+            // The btw panel (or the composer, if no panel asked it) takes it back:
+            // `views::btw::return_refused_ask`. Never straight into the chat's composer.
+            Call::AsideAsk { node_id, prompt } => {
+                self.refused_ask = Some((*node_id, prompt.clone()));
+            }
             // An edit the daemon refused (`busy`) or never got stays an edit: the next Enter must
             // resend it, not send it as a follow-up at the end of the thread.
             Call::TurnResend {
@@ -584,7 +591,7 @@ impl Model {
     }
 
     /// Put a refused prompt back, unless the user already typed a newer draft.
-    fn restore_prompt(&mut self, prompt: &str) {
+    pub fn restore_prompt(&mut self, prompt: &str) {
         if self.prompt.text.is_empty() {
             self.prompt.set(prompt);
         }

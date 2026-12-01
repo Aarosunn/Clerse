@@ -671,6 +671,76 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_refused_btw_goes_back_into_its_box_not_into_the_chat_composer(cx: &mut TestAppContext) {
+        let (wb, cx) = open(cx);
+        cx.simulate_keystrokes("B");
+        redraw(cx);
+        cx.simulate_input("fourth question");
+        cx.simulate_keystrokes("enter");
+        let calls = sent(&wb, cx);
+        // The daemon refuses it (`busy`: three btws already run).
+        wb.update(cx, |t, _| {
+            let l = t.live_mut().unwrap();
+            l.model.on_response(
+                &calls[0],
+                Err(clerse_protocol::RpcError {
+                    code: "busy".into(),
+                    message: "3 btws run".into(),
+                }),
+            );
+            l.dirty = true;
+        });
+        redraw(cx);
+        let composer = wb.read_with(cx, |t, _| t.input.clone());
+        assert_eq!(composer.read_with(cx, |i, _| i.content.to_string()), "");
+        let (asked, text) = wb.read_with(cx, |t, cx| {
+            let p = t.btw.panel.as_ref().unwrap();
+            (p.asked.clone(), p.input.read(cx).content.to_string())
+        });
+        assert_eq!(asked, None, "the box is back, not \"asking…\"");
+        assert_eq!(text, "fourth question");
+    }
+
+    #[gpui::test]
+    fn the_btw_box_lets_go_of_the_keys_when_the_hub_shows(cx: &mut TestAppContext) {
+        let (wb, cx) = open(cx);
+        cx.simulate_keystrokes("B");
+        redraw(cx);
+        assert!(wb.update_in(cx, |t, w, cx| t.btw_focused(w, cx)));
+        // The crumb's workspace name (or tab) opens the Hub while the box has the focus.
+        wb.update(cx, |t, _| {
+            let l = t.live_mut().unwrap();
+            l.model.view = crate::state::View::Menu;
+            l.dirty = true;
+        });
+        redraw(cx);
+        assert!(!wb.update_in(cx, |t, w, cx| t.btw_focused(w, cx)));
+        cx.simulate_keystrokes("escape");
+        assert_eq!(
+            wb.read_with(cx, |t, _| t.live_ref().unwrap().model.view),
+            crate::state::View::Canvas,
+            "Esc acts in the Hub (closes it), not on the unseen panel"
+        );
+        // A closed chat takes its panel with it.
+        cx.simulate_keystrokes("B");
+        redraw(cx);
+        assert!(wb.read_with(cx, |t, _| t.btw.panel.is_some()));
+        wb.update(cx, |t, _| {
+            let l = t.live_mut().unwrap();
+            let root = l
+                .model
+                .nodes
+                .iter_mut()
+                .find(|n| n.parent_id.is_none())
+                .unwrap();
+            root.content.off_canvas = true;
+            l.dirty = true;
+        });
+        redraw(cx);
+        assert!(wb.read_with(cx, |t, _| t.btw.panel.is_none()));
+    }
+
+    #[gpui::test]
     fn a_history_row_opens_read_only_and_delete_is_undone_with_u(cx: &mut TestAppContext) {
         let (wb, cx) = open(cx);
         wb.update(cx, |t, _| t.live_mut().unwrap().model.asides.push(aside(7)));

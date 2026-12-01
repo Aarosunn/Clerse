@@ -146,9 +146,11 @@ fn handler(
 // ---------------------------------------------------------------- actions
 
 impl Workbench {
-    /// The btw panel's text box has the focus.
+    /// The btw panel's text box has the focus and is on screen (the panel is drawn on the
+    /// canvas only: under the Hub or read mode the keys are theirs).
     pub(super) fn btw_focused(&self, window: &Window, cx: &App) -> bool {
-        (self.btw.panel.as_ref()).is_some_and(|p| p.input.read(cx).focus.is_focused(window))
+        self.on_canvas()
+            && (self.btw.panel.as_ref()).is_some_and(|p| p.input.read(cx).focus.is_focused(window))
     }
 
     /// Open the btw panel on the selected chat or branch window (`+` > Side question, `B`).
@@ -189,6 +191,26 @@ impl Workbench {
             l.model.status = "btw: answered now, not added to the chat".into();
         }
         cx.notify();
+    }
+
+    /// A refused btw (`busy` at three running, model check): back into the panel's box when the
+    /// panel asked it (it shows the box again, not "asking…"), else into the composer it came
+    /// from. Nothing lands in the chat's composer from the panel (V010-SPEC 5).
+    pub(super) fn return_refused_ask(&mut self, cx: &mut Context<Self>) {
+        let Some((node, q)) = self.live_mut().and_then(|l| l.model.refused_ask.take()) else {
+            return;
+        };
+        match &mut self.btw.panel {
+            Some(p) if p.asked.as_ref() == Some(&(node, q.clone())) => {
+                p.asked = None;
+                p.input.update(cx, |i, _| i.set_text(q));
+            }
+            _ => {
+                if let Some(l) = self.live_mut() {
+                    l.model.restore_prompt(&q);
+                }
+            }
+        }
     }
 
     /// x / Esc: hide the panel (the answer is kept by the daemon).

@@ -809,6 +809,7 @@ impl Workbench {
 
     fn refresh_canvas(&mut self, cx: &mut Context<Self>) {
         self.place_torn_off();
+        self.return_refused_ask(cx);
         let Source::Live(l) = &mut self.source else {
             return;
         };
@@ -838,6 +839,12 @@ impl Workbench {
         self.cursor = d.cursor;
         self.cursor_shown = true;
         self.scene = scene;
+        // The btw panel goes with its window (a closed chat, a deleted branch).
+        if (self.btw.panel.as_ref())
+            .is_some_and(|p| !self.scene.windows.iter().any(|w| w.id == p.win))
+        {
+            self.btw.panel = None;
+        }
         self.add_link_preview();
         self.sync(cx);
         if moved && let Some((w, i)) = self.cursor {
@@ -2172,6 +2179,7 @@ impl Workbench {
         // Esc in the btw panel's box (or on the canvas while it is open) hides the panel.
         if self.btw_focused(window, cx)
             || (self.btw.panel.is_some()
+                && self.on_canvas()
                 && self
                     .live_ref()
                     .is_some_and(|l| l.model.mode == Mode::Normal))
