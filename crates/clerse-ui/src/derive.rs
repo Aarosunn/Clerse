@@ -10,8 +10,8 @@
 use std::collections::{BTreeSet, HashMap};
 
 use clerse_protocol::{
-    Author, EndReason, Node, NodeId, NodeStatus, PermissionOutcome, PermissionRequest, Role,
-    ToolCall,
+    Author, EndReason, Node, NodeId, NodeStatus, PermissionOutcome, PermissionRequest, PlanTask,
+    Role, TaskStatus, ToolCall,
 };
 use serde_json::Value;
 
@@ -20,7 +20,7 @@ use clerse_theme::tokens::{FOLD_BASE, FOLD_TAB};
 use crate::layout::{self, Counts};
 use crate::markdown;
 use crate::scene::*;
-use crate::state::{Mode, Model, is_question, questions};
+use crate::state::{Mode, Model, is_question, is_task_tool, questions};
 
 /// UI-only state that shapes the scene but is not in the daemon.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -654,12 +654,18 @@ fn thread_win(
             by_agent: root.content.described_by == Some(Author::Agent),
         });
     }
-    // Only the chat's newest TodoWrite is drawn (as the plan card); older lists are not repeated.
-    let latest_todo = nodes
+    // The plan card (V010-SPEC 10) stands where the thread last used a Task tool and shows the
+    // daemon's plan at the thread's tip (`Model::plan_at`); Task tool lines are not drawn.
+    let plan_anchor = nodes
         .iter()
         .rev()
-        .find(|n| n.content.tools.iter().any(|t| t.name == "TodoWrite"))
+        .find(|n| n.content.tools.iter().any(|t| is_task_tool(&t.name)))
         .map(|n| n.id);
+    let plan = plan_anchor
+        .and(nodes.last())
+        .and_then(|tip| model.plan_at(tip.id))
+        .map(plan_steps)
+        .filter(|s| !s.is_empty());
     for n in &nodes {
         let mut push = |items: &mut Vec<Item>, it: Item| {
             d.node_of_item.insert((id, items.len()), n.id);
@@ -710,7 +716,8 @@ fn thread_win(
                     .iter()
                     .filter(|r| Some(r.project_id) == model.project && r.node_id == n.id)
                     .collect();
-                for it in tool_items(n, ctx.ui, latest_todo == Some(n.id), &mine, ctx.now_ms) {
+                let plan = plan.as_deref().filter(|_| plan_anchor == Some(n.id));
+                for it in tool_items(n, ctx.ui, plan, &mine, ctx.now_ms) {
                     push(&mut items, it);
                 }
             }
@@ -848,23 +855,17 @@ fn tab_status(nodes: &[&Node], waiting: bool, now_ms: i64) -> TabStatus {
     }
 }
 
-/// The steps of a TodoWrite input (`todos: [{content, status}]`); anything else is skipped.
-pub(crate) fn plan_steps(input: &Value) -> Vec<PlanStep> {
-    input
-        .get("todos")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|t| {
-            let text = str_of(t, "content");
-            (!text.is_empty()).then(|| PlanStep {
-                text,
-                state: match str_of(t, "status").as_str() {
-                    "completed" => PlanState::Done,
-                    "in_progress" => PlanState::Doing,
-                    _ => PlanState::Todo,
-                },
-            })
+/// The daemon's plan (`PlanTask`s, built from Claude's Task tools) as card rows.
+pub(crate) fn plan_steps(tasks: &[PlanTask]) -> Vec<PlanStep> {
+    tasks
+        .iter()
+        .map(|t| PlanStep {
+            text: t.subject.clone(),
+            state: match t.status {
+                TaskStatus::Completed => PlanState::Done,
+                TaskStatus::InProgress => PlanState::Doing,
+                TaskStatus::Pending | TaskStatus::Unknown => PlanState::Todo,
+            },
         })
         .collect()
 }
@@ -999,7 +1000,7 @@ fn card(model: &Model, req: &PermissionRequest, front: bool, now_ms: i64) -> Per
 fn tool_items(
     n: &Node,
     ui: &UiState,
-    has_plan: bool,
+    plan: Option<&[PlanStep]>,
     pending: &[&PermissionRequest],
     now_ms: i64,
 ) -> Vec<Item> {
@@ -1021,13 +1022,13 @@ fn tool_items(
             items.push(Item::ToolGroup(g));
         }
     };
-    let last_todo = n.content.tools.iter().rposition(|t| t.name == "TodoWrite");
+    let last_task = n.content.tools.iter().rposition(|t| is_task_tool(&t.name));
     for (i, t) in n.content.tools.iter().enumerate() {
-        if t.name == "TodoWrite" {
-            // The newest list of the chat is a card; older ones (and one that does not parse) are
-            // plain lines or nothing.
-            let steps = plan_steps(&t.input);
-            if has_plan && Some(i) == last_todo && !steps.is_empty() {
+        if is_task_tool(&t.name) {
+            // The card takes the place of the reply's last Task tool line; the others draw nothing.
+            if let Some(steps) = plan
+                && Some(i) == last_task
+            {
                 flush(&mut run, &mut items);
                 items.push(if ui.plan_hidden.contains(&n.id) {
                     let done = steps.iter().filter(|s| s.state == PlanState::Done).count();
@@ -1036,13 +1037,8 @@ fn tool_items(
                         total: steps.len(),
                     }
                 } else {
-                    Item::Plan(steps)
+                    Item::Plan(steps.to_vec())
                 });
-                continue;
-            }
-            if steps.is_empty() {
-                flush(&mut run, &mut items);
-                items.push(Item::Tool(tool_row(n, i, t, pending, now_ms)));
             }
             continue;
         }

@@ -4746,11 +4746,27 @@ mod tests {
             Incoming::msg(ServerMsg::event(Event::ToolUse {
                 node_id: 2,
                 id: "p".into(),
-                name: "TodoWrite".into(),
-                input: json!({"todos": [
-                    {"content": "a", "status": "completed"},
-                    {"content": "b", "status": "pending"}]}),
+                name: "TaskCreate".into(),
+                input: json!({"subject": "b"}),
                 started_at: None,
+            })),
+        );
+        let task = |id: &str, status| clerse_protocol::PlanTask {
+            id: id.into(),
+            subject: id.into(),
+            description: String::new(),
+            active_form: None,
+            status,
+        };
+        incoming(
+            &wb,
+            cx,
+            Incoming::msg(ServerMsg::event(Event::PlanUpdated {
+                node_id: 2,
+                tasks: vec![
+                    task("a", clerse_protocol::TaskStatus::Completed),
+                    task("b", clerse_protocol::TaskStatus::Pending),
+                ],
             })),
         );
         let has = |wb: &Entity<Workbench>, cx: &mut VisualTestContext, plan: bool| {

@@ -1114,39 +1114,61 @@ fn a_request_waits_the_tool_it_names_by_id_not_by_looks() {
 }
 
 #[test]
-fn only_the_latest_todo_write_of_a_chat_is_a_plan_card() {
-    let todo = |todos: Value| tool("TodoWrite", json!({ "todos": todos }), Some("ok"), false);
+fn the_daemon_plan_is_a_card_where_the_thread_last_used_a_task_tool() {
+    use clerse_protocol::{PlanTask, TaskStatus};
+    let task = |id: &str, status| PlanTask {
+        id: id.into(),
+        subject: format!("step {id}"),
+        description: String::new(),
+        active_form: None,
+        status,
+    };
     let mut nodes = chain();
-    nodes[1].content.tools = vec![todo(json!([{"content": "old", "status": "pending"}]))];
-    nodes[3].content.tools = vec![todo(json!([
-        {"content": "a", "status": "completed"},
-        {"content": "b", "status": "in_progress"},
-        {"content": "c", "status": "pending"},
-        {"status": "pending"},
-    ]))];
-    let d = run(&model(nodes), &UiState::default());
-    let plans: Vec<_> = items(&d, 1)
+    nodes[1].content.tools = vec![tool(
+        "TaskCreate",
+        json!({"subject": "old"}),
+        Some("ok"),
+        false,
+    )];
+    nodes[3].content.tools = vec![
+        tool("TaskUpdate", json!({"taskId": "1"}), Some("ok"), false),
+        tool("Bash", json!({"command": "ls"}), Some("ok"), false),
+        tool("TaskList", json!({}), Some("ok"), false),
+    ];
+    let mut m = model(nodes);
+    // No plan from the daemon yet: Task tool lines still draw nothing.
+    let d = run(&m, &UiState::default());
+    assert!(!items(&d, 1).iter().any(|i| matches!(i, Item::Plan(_))));
+    assert!(
+        !items(&d, 1)
+            .iter()
+            .any(|i| matches!(i, Item::Tool(r) if r.verb.starts_with("Task")))
+    );
+    // Stored at reply 2; the tip (4) reads it as its nearest ancestor's.
+    m.apply(Event::PlanUpdated {
+        node_id: 2,
+        tasks: vec![
+            task("1", TaskStatus::Completed),
+            task("2", TaskStatus::InProgress),
+            task("3", TaskStatus::Pending),
+        ],
+    });
+    let d = run(&m, &UiState::default());
+    let its = items(&d, 1);
+    let plans: Vec<_> = its
         .iter()
         .filter_map(|i| match i {
             Item::Plan(p) => Some(p),
             _ => None,
         })
         .collect();
-    assert_eq!(plans.len(), 1, "the older list is not repeated");
+    assert_eq!(plans.len(), 1, "one card per thread");
     let states: Vec<_> = plans[0].iter().map(|s| s.state).collect();
     assert_eq!(states, [PlanState::Done, PlanState::Doing, PlanState::Todo]);
-    assert!(!items(&d, 1).iter().any(|i| matches!(i, Item::Tool(_))));
-
-    // A list that does not parse stays a plain tool line.
-    let mut nodes = chain();
-    nodes[3].content.tools = vec![tool(
-        "TodoWrite",
-        json!({"todos": "oops"}),
-        Some("ok"),
-        false,
-    )];
-    let d = run(&model(nodes), &UiState::default());
-    assert!(matches!(items(&d, 1).last(), Some(Item::Tool(r)) if r.verb == "TodoWrite"));
+    assert_eq!(plans[0][0].text, "step 1");
+    // The card is the last item: it took reply 4's last Task line, after the Bash line.
+    assert!(matches!(its.last(), Some(Item::Plan(_))), "{its:?}");
+    assert!(matches!(&its[its.len() - 2], Item::Tool(r) if r.verb == "$" && r.target == "ls"));
 }
 
 #[test]

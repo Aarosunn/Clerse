@@ -256,7 +256,8 @@ pub enum Item {
     ToolGroup(ToolGroup),
     /// The finished tool lines of a reply, folded (`UiState::tools_min`): how many are hidden.
     ToolsFolded(usize),
-    /// The chat's latest TodoWrite list (`derive::plan_steps`), drawn as a card in place of the tool line.
+    /// The thread's plan (the daemon's, from Claude's Task tools; `derive::plan_steps`), drawn as a
+    /// card in place of the thread's last Task tool line.
     Plan(Vec<PlanStep>),
     /// The same list after its card was dismissed: `done` of `total`, one line that reopens it.
     PlanNote { done: usize, total: usize },
