@@ -1,0 +1,155 @@
+# Clerse v0.1.0 spec (written by the side chat 2026-11-30, owner-reviewed decisions)
+
+The final rule for every v0.1.0 feature. Build from THIS file, not from the review log in `docs/V0.md` (that log has
+corrections layered on top of each other; where they disagree, this file wins). If something here is unclear, take the
+reversible default, log it in `docs/HUMAN.md`, and continue.
+
+v0.1.0 = first usable version: the whole v0 preview below, in the GPUI app, on real daemon data. Messy is fine;
+the owner starts testing it. Roadmap after: v0.2.0 bug fixes, v0.3.0 branches, v0.5.0 subagents.
+
+Preview: https://claude.ai/artifact/Dsov1rxCvjp3Abk2fJqQ1G (v19 already has batches 1 and 2; phase 1 adds the rest).
+Status per item: [v19] = already in the preview; [P1] = add in phase 1 (preview); everything goes into the app.
+
+## Not in v0.1.0 (do not build)
+- Subagent directory (strip, panel, "Message this agent", `s` key, its demo). A subagent shows as one Agent tool row.
+- Terminal of any kind (the terminal View / `t` in v19 gets removed in P1). Real terminal is post-v0.
+- Branch line that tracks a scrolled-away message (Branching review, v0.3.0).
+- Chat-to-chat messages, image-usage cutting, OpenCode Go models (POST-V0 ideas).
+- Files view and Columns view in the Hub.
+- Settings UI beyond what exists. "Deferred from v0" list in V0.md (fallback tool row, long output, plan approval
+  card, plan auto-update) waits for real use.
+
+## 1. Workspaces and canvas
+- Each workspace (= daemon project) has its OWN canvas: its chats, branches, Views, positions, camera. Opening a
+  workspace from the Hub switches to its canvas; the crumb shows that workspace. [P1 in preview; app: canvas layout
+  stored per project]
+- Project picker: `$TERMINAL -e yazi --cwd-file=<tmp>`; the user quits yazi inside the wanted folder; Clerse reads the
+  path and creates the project. Fallback when yazi is missing: system folder dialog (desktop portal, `rfd`) + recent
+  projects in the Hub. No preview.
+
+## 2. Chats (multiple chats)
+- Create: Add > Chat or the Hub's New chat; titled "New chat" until its first message, then auto-named. [v19]
+- Placement: a new chat goes BELOW the previous chat's whole tree (rows = chats, columns = branch depth). A growing
+  tree pushes later chats down (Tidy). [v19]
+- Switch: crumb title + caret opens a list (status dot, branch count); arrows/Enter/Esc; `[` `]` cycle; double-click
+  title renames. Each chat tab carries its status dot. [v19]
+- Per chat: own composer history (Up/Down), queue tray, Views. Two chats can run at once (built on v0.1).
+- Close: no confirm. The chat leaves the canvas only; it stays in the Hub chat list with its status dot; reopening
+  restores messages, branches and Views in its row; a running turn keeps running. App: "off canvas" flag per chat. [v19]
+
+## 3. Undo
+- One undo stack per surface; `u` undoes the last action in the focused surface, `ctrl+r` redoes. [v19]
+- Canvas (per workspace): delete of btw / branch / note, chat close, window moves.
+- Hub: archive, trash, star, collection move, rename, and inbox decisions (y/a/n) [P1: inbox decisions].
+- Text fields keep their own ctrl+z.
+- No confirm dialogs for undoable deletes (btw delete, branch delete). Daemon deletes become "mark deleted" + restore;
+  purged later.
+
+## 4. Views (one window type)
+- Everything Claude or the user opens is a "View": a floating window with tabs. No Artifacts pane. [v19]
+- Tab types. From Claude: diff (an edit), file (read/written), output (command output). From the user: note, image,
+  file ("empty image/file" is only their waiting-for-content state). Progress: ONE shared tab merged with the Plan
+  card = Claude's task-tool plan plus the user's own items. [P1: progress merge]
+- Tabs drag out to a new View or onto another View; dragging a one-tab View by its tab just moves it. [v19 / P1 check]
+- Clicking a file in a tool row opens a View (not the temporary popup). New Views appear top right of their chat. [v19]
+- Collection panel: left side list of every artifact/View of this chat with its state (open, minimised, hidden,
+  closed); click opens. `a` and the left radial toggle it. [v19]
+- "Tile" = a layout action like Tidy: arranges the chat's open Views in a dwindle grid beside it (newest = big slot,
+  narrow diff stacks, drag swaps, double-click maximises); moving one afterwards floats it. No tiling inside a View. [v19]
+- Tidy arranges only the selected chat or branch and everything below it. [P1 check]
+- Link: the chain icon is the only control. Click unlinks; on an unlinked View, click links to the CLOSEST chat, and
+  hovering the chain previews the target with a dashed line. Linked Views are appended to the chat's context before a
+  message when missing or changed since last sent; unlinked Views send nothing. No per-tab white "send to chat" dot. [P1]
+- Look: View tab #3A3533, selected View #4A4542, light text; brick only on the selected CHAT. Tab strip #2B2A29, code
+  body #161514, 1 px hairline between. Diff side by side, stacked when narrow. [P1 colours]
+
+## 5. btw
+- Panel: grows out of the chat's left edge; opened from `+` or the left radial; answered at once; nothing goes into the
+  chat; auto-saved; closing hides it; footer "Pin to viewer" makes a note View. Approved as is. [v19]
+- History: its own View (closed with x), opened from the left radial or the panel's clock. Rows: question, one-line
+  answer, age; open one read-only with Back / Pin to viewer / Turn into branch / Delete. Delete: no confirm, `u` undo. [v19]
+- Turn into branch: the branch RESUMES the btw's own forked session (store the btw's session id; no rerun, cache warm,
+  it forks from when the btw was asked). The btw stays in history with a "→ branch" tag; the button jumps to an
+  existing branch instead of making a second one.
+- History is per chat.
+
+## 6. Branching (ships as it is now; full review in v0.3.0)
+- Keep the preview's current branching (b from any message, sage branch windows, from turn N header, auto-name,
+  rename, hide, delete, shared-file warning, inherited meter), with these changes:
+- Spawn: new branch below-right of its chat, overlapping it a bit; siblings stack under; deeper levels further right. [v19]
+- Branch delete: no confirm, `u` undo. Branches get the same radials and everything a chat has. [v19]
+
+## 7. Hover radials
+- Left ring: btw history (toggles the history View) + collection panel (toggle). Right ring: New branch + hide/show
+  all children (branches and Views; hidden = gone; coming back restores each one's open/minimised state). No Notes
+  button. Same rings on branch windows. Mouse only; every action also has a key. [v19]
+- Look: Caelestia popout style half-ring growing out of the edge with concave joins (like the btw/tool panels), bg
+  #201F1E, the same light grey hairline border as every popout (branches too: no sage, no brick ring), grey icons,
+  raised hover, small same-style labels, muted badges (brick only when something needs you), clip-reveal open.
+  Opens after 200 ms hover. [v19]
+
+## 8. Read mode
+- Entered with `r` and also when a chat goes fullscreen (expand). [P1: fullscreen]
+- Centre column = the chat's replies, flexes to fill big screens. [P1]
+- Left column: btw items and notes. Right column: branches and Views. No subagents, no terminal. [P1]
+- Items sit next to the turn they belong to; draggable; if the spot is taken -> next free space -> then push others
+  down. Left and right columns scroll separately. [P1]
+- Views look and behave exactly as outside read mode (no separate card style). Branches show as the small branch
+  window; clicking reads its turns in the centre column with a "from turn N of <parent>" header (Esc back, second Esc
+  leaves). [P1]
+- Selecting a View / branch / btw draws a line to its reply; it follows scrolling and ends at the column's edge when
+  the reply is out of view. [P1]
+- Btw items: no "Ask on the side" box. [P1]
+- Pinned button bottom left of the left column (same icon as the left radial, count badge) opens the collection panel
+  over the left column; the button, `a` or Esc closes it. [P1]
+- Live updates: in the app from daemon events (the preview's polling is preview-only).
+
+## 9. Hub (was "Menu")
+- Name "Hub" everywhere. [v19]
+- Remove the Files view and the Columns view, and their palette entries. [P1]
+- Search bar: fix the Ctrl/K hints (they stack vertically and overflow). Search also filters the Suggested cards. [P1]
+- `dd` moves a chat or workspace to Trash; `u` undoes; Trash empties later. [P1]
+- Workspace opening -> its own canvas (section 1). New workspace -> project picker (section 1). [P1]
+- Waiting on you (inbox): one chip row, always sorted by time left (no dropdown); "Decided today · n ▸" collapsed line;
+  no type word on Pending rows; 3 key hints + `?` key list (exists). [v19]. App: pending permissions across all chats +
+  a stored decisions history.
+- Fix in P1 (from the Hub review, see V0.md): Archive space crash (menu.js:650); Organize mouse marking and the second
+  click closing the Hub; Organize bar keys s/a/d, v, ctrl+a, Tab, filter, New collection; Organize targets from real
+  collections incl. Unsorted; New collection input with collapsed sidebar; crumb shows the right workspace; decided
+  request rows; live counts ("n live" chip, sort label in footer); footer "/ search, f filter"; Archive footer hints;
+  timers tick and resolve; chip empty text; details rows clickable and correct counts; palette finds workspaces and
+  chats by name and follows the current chat; collapsed-sidebar hover label; no dropped keys during i/b animation;
+  labels ("Archive 4", Organize location).
+
+## 10. Plan card
+- UI approved (ring n/total, green checks, strikethrough, spinner; Dismiss hides, inline Plan note reopens). Merged
+  with the progress tab (section 4).
+- Backend: `claude -p` has NO plan tool by default. Pass `--tools` with the built-in tools Clerse wants PLUS
+  `TaskCreate,TaskUpdate,TaskList` (verified 2026-11-30: tools appear and Claude uses them; `CLAUDE_CODE_ENABLE_TASKS`
+  does nothing; `TodoWrite` is gone). `--tools` is an allowlist: list every built-in tool on purpose, and log tools in
+  the init event that are not in the list. Build the plan from TaskCreate (subject, description, activeForm) and
+  TaskUpdate (taskId, status). Skip events with a parent_tool_use_id (subagent tasks). Each branch has its own plan.
+- btw ticking: a btw's TaskUpdate is applied by the daemon as a tick overlay on the main chat's plan, and the main
+  chat gets a short note on its next turn (revive the removed plan_ticks / PLAN_HINT logic with the new tool shape).
+  Check that TaskUpdate passes under `--permission-prompts none`.
+
+## 11. Before/After switch in the preview
+- Add a "v0" option that hides post-v0 features (subagent directory first) instead of deleting them. [P1]
+
+## Backend work list (phase 2, branch v0.1; protocol type -> test -> PROTOCOL.md each)
+1. Fixtures first: re-record plan.ndjson (task tools via --tools) and a btw session; then TDD per item.
+2. Task-tool plan (section 10), incl. btw ticking.
+3. btw -> branch from the btw's own session (store session id; new RPC).
+4. Soft delete + restore for btws, branches, notes, chats (undo).
+5. Off-canvas flag per chat.
+6. Views stored in the database (tabs, kind, linked chat, turn they were made at, state) so the collection panel and
+   read mode work across restarts.
+7. Linked View -> context: append changed/missing linked Views before a message (reuse attach), remember what was sent.
+8. Inbox: list pending permissions across chats; store decisions (Decided today).
+9. Canvas layout per project (workspace = own canvas).
+10. Project picker (yazi --cwd-file, portal fallback).
+11. Streaming: stop writing SQLite on every text delta (claude.rs:757 ponytail); keep the live node in memory, save at
+    block end (the T3 Code per-chunk issue).
+Already on v0.1 (run 6): two chats at once, chat titles/descriptions, trash/stars/collections/archive, btw asides,
+retry/timing, context panel, attach, persistent sessions. The owner's ~10 pending v0.1 sign-offs stay open; list them
+in the TOUR.
