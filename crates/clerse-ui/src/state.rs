@@ -377,7 +377,7 @@ pub struct Model {
 }
 
 /// Canvas keys that are view actions, not model keys (`views::bind_keys`).
-const VIEW_KEYS: [&str; 7] = ["m", "z", "p", "o", "+", "-", "0"];
+const VIEW_KEYS: [&str; 8] = ["m", "z", "p", "o", "+", "-", "0", "ctrl-o"];
 
 /// The two settings the menu may write (SPEC §7.7); `global/claude_bin` never.
 const MENU_SETTINGS: [&str; 2] = ["permission_timeout_secs", "model"];

@@ -477,6 +477,8 @@ impl Workbench {
             "+" => self.zoom_step(1., window, cx),
             "-" => self.zoom_step(-1., window, cx),
             "0" => self.zoom_step(0., window, cx),
+            // The Hub's "New workspace" (button, palette): the folder picker.
+            "ctrl-o" => self.pick_project(window, cx),
             _ => {}
         }
     }
