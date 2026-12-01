@@ -4108,6 +4108,36 @@ async fn a_deleted_btw_hides_until_restored_and_a_deleted_branch_lets_it_branch_
 }
 
 #[tokio::test]
+async fn a_deleted_btw_or_one_in_a_deleted_branch_does_not_branch() {
+    // review-p2 low: neither a soft-deleted btw nor one asked in a deleted branch may make
+    // (hidden) nodes or re-announce itself.
+    let env = Env::with_aside("allow", "aside_A", "").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "hi").await;
+    let (u2, a2) = c.turn_with(a1, "more", json!({})).await;
+    let ask = async |c: &mut Client, at: i64| {
+        let a = c
+            .call("aside.ask", json!({"node_id": at, "prompt": "quick one"}))
+            .await;
+        let id = a["id"].as_i64().unwrap();
+        c.aside_done(id).await;
+        id
+    };
+    let gone = ask(&mut c, a1).await;
+    c.call("aside.delete", json!({"aside_id": gone})).await;
+    let e = c.try_call("aside.branch", json!({"aside_id": gone})).await;
+    assert_eq!(e.unwrap_err().0, "not_found");
+    let hidden = ask(&mut c, a2).await;
+    c.call("node.delete", json!({"node_id": u2})).await;
+    let e = c
+        .try_call("aside.branch", json!({"aside_id": hidden}))
+        .await;
+    assert_eq!(e.unwrap_err().0, "not_found");
+    assert_eq!(c.nodes(pid).await.len(), 2, "nothing made (root + a1)");
+}
+
+#[tokio::test]
 async fn closing_a_chat_takes_it_off_canvas_and_its_running_turn_keeps_running() {
     // V010-SPEC 2: close = off canvas (no confirm), reopen restores; the turn is untouched.
     let mut env = Env::with_aside("allow", "aside_A", "FAKE_CLAUDE_DELAY_MS='100'").await;

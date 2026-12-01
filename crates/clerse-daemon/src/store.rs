@@ -640,6 +640,19 @@ impl Store {
             .flatten())
     }
 
+    /// True when the btw is soft-deleted (`get_aside` still returns it, for restore).
+    pub fn aside_deleted(&self, id: AsideId) -> DbResult<bool> {
+        Ok(self
+            .db()
+            .query_row(
+                "SELECT deleted_at IS NOT NULL FROM asides WHERE id = ?1",
+                [id],
+                |r| r.get(0),
+            )
+            .optional()?
+            .unwrap_or(false))
+    }
+
     /// Writes the mutable fields (status, content) of `a`.
     pub fn save_aside(&self, a: &Aside) -> DbResult<()> {
         self.db().execute(

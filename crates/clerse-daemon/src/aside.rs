@@ -89,6 +89,10 @@ pub fn ask(app: &Arc<App>, node_id: NodeId, prompt: String) -> Result<Aside, Rpc
             .max(app.store.session_cost_base(sid).unwrap_or(0.0));
     }
 
+    // The parent chat's task list: a btw's TaskUpdate changes the real plan (ADR 0010). Before
+    // the row and the slot: an error here must not leave a `streaming` btw holding a slot.
+    let task_list = task_list_id(app, node_id)?;
+
     // Take a slot (a mutex, not `busy`: a btw never waits for a turn).
     let cancel = Arc::new(Notify::new());
     let mut running = app.asides.lock().unwrap_or_else(|e| e.into_inner());
@@ -119,8 +123,6 @@ pub fn ask(app: &Arc<App>, node_id: NodeId, prompt: String) -> Result<Aside, Rpc
     let bin = setting_str(app, "claude_bin")
         .map(PathBuf::from)
         .unwrap_or_else(|| app.claude_bin.clone());
-    // The parent chat's task list: a btw's TaskUpdate changes the real plan (ADR 0010).
-    let task_list = task_list_id(app, node_id)?;
     let cmd_for = |resume: Option<&str>, at: Option<&str>| {
         let mut cmd = aside_command(
             &bin,
@@ -220,6 +222,12 @@ pub fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
             code: "not_found".into(),
             message: format!("no aside {id}"),
         })?;
+    if app.store.aside_deleted(id).map_err(internal)? {
+        return Err(RpcError {
+            code: "not_found".into(),
+            message: format!("aside {id} is deleted"),
+        });
+    }
     // A deleted branch is not "existing": the button makes a new one (the old link is replaced).
     if let Some(b) = a.branch_node_id
         && !app.store.is_hidden(b).map_err(internal)?
@@ -240,6 +248,7 @@ pub fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
     let fork = fork_point(&chain).ok_or_else(|| {
         bad_request("the btw was asked before the chat's first reply: nothing to branch from")
     })?;
+    crate::claude::not_hidden(app, chain[fork].id)?; // nodes under a deleted branch stay hidden
     let options = fork
         .checked_sub(1)
         .map(|i| &chain[i].content)

@@ -768,6 +768,8 @@ fn begin_turn(
         app: app.clone(),
         root,
     }; // from here, any early return releases the slot
+    // Read before any node is inserted (an error after that would leave one `streaming`).
+    let task_list = task_list_id(app, root)?;
 
     // `resend` = the user message is re-asked: the new user node takes the original's place under
     // its parent, so the chain it continues is the original's ancestors (empty for a root).
@@ -995,7 +997,6 @@ fn begin_turn(
         (Some(p), true) => Some(p.id),
         _ => None,
     };
-    let task_list = task_list_id(app, root)?;
     let mut cmd = command(
         &bin,
         Path::new(&project.path),
