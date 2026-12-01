@@ -137,7 +137,7 @@ Things the overnight agent could not do or decide alone. Nothing needed sudo.
       tip), and only a turn sent from that reply gets the note.
 - [ ] **Run 7 P3 (G5), undo for inbox decisions: hold, then send (lead default).** A sent
       `permission.respond` cannot be taken back (no daemon undo), so the Hub holds a y / a / n / N answer for
-      5 s (`menu_live::HOLD_TICKS`, the view's 1 s ticker calls `menu_live::due`) before sending it. While held
+      4 to 5 s (5 ticks of the view's 1 s ticker, `menu_live::HOLD_TICKS`; the first tick can come at once) before sending it. While held
       the request reads as decided in the Hub ("u undo" on its Decided row) and `u` takes it back, `ctrl-r` holds
       it again. It is sent sooner when the request's own deadline is under 2 s away, and dropped when the request
       resolved elsewhere first. Costs: every Hub answer reaches Claude ~5 s later; the canvas card still shows the
