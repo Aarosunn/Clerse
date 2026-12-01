@@ -557,6 +557,41 @@ pub fn rebase_tabs(model: &Model, mut calls: Vec<Call>) -> Vec<Call> {
     calls
 }
 
+/// The Add drawer's Image / File rows: a View holding the file the user picked, at `node`. The
+/// client reads the bytes (the daemon never opens a user path), with the attachment limits.
+pub fn user_file_view(
+    model: &Model,
+    node: Option<NodeId>,
+    path: &std::path::Path,
+) -> Result<Vec<Call>, String> {
+    let a = crate::attach::read_file(path)?;
+    let project_id = model.project.ok_or("add a project first")?;
+    let mut tab = ViewTab {
+        kind: ViewKind::File,
+        title: cut(&a.name, 200),
+        node_id: None,
+        tool_use_id: None,
+        path: Some(path.display().to_string()),
+        text: None,
+        media_type: None,
+        data: None,
+    };
+    if a.kind == clerse_protocol::AttachmentKind::Image {
+        tab.kind = ViewKind::Image;
+        tab.media_type = a.media_type;
+        tab.data = Some(a.data);
+    } else {
+        tab.text = Some(a.data);
+    }
+    Ok(vec![Call::ViewCreate {
+        project_id,
+        node_id: node,
+        linked_id: None,
+        state: ViewState::Open,
+        tabs: vec![tab],
+    }])
+}
+
 /// Tab `i` of View `from` torn off onto bare canvas: a new View of its own. A View's only tab
 /// cannot be torn off (dragging it moves the View). Not undoable: the new View's id is known
 /// only from the answer.
@@ -903,6 +938,40 @@ mod tests {
             own_items(t[0].text.as_deref().unwrap()),
             [("write docs".to_string(), true)]
         );
+    }
+
+    #[test]
+    fn a_picked_image_or_text_file_becomes_a_view_of_its_own() {
+        let m = model();
+        let dir = std::env::temp_dir().join(format!("clerse-viewer-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (png, txt) = (dir.join("shot.png"), dir.join("notes.md"));
+        std::fs::write(&png, [0x89, b'P', b'N', b'G']).unwrap();
+        std::fs::write(&txt, "# hi\n").unwrap();
+        let tab = |path| match user_file_view(&m, Some(2), path).unwrap().as_slice() {
+            [
+                Call::ViewCreate {
+                    project_id: 1,
+                    node_id: Some(2),
+                    linked_id: None,
+                    state: ViewState::Open,
+                    tabs,
+                },
+            ] => tabs[0].clone(),
+            c => panic!("{c:?}"),
+        };
+        let i = tab(&png);
+        assert_eq!((i.kind, i.title.as_str()), (ViewKind::Image, "shot.png"));
+        assert_eq!(i.media_type.as_deref(), Some("image/png"));
+        assert_eq!(i.data.as_deref(), Some("iVBORw=="));
+        let f = tab(&txt);
+        assert_eq!(
+            (f.kind, f.text.as_deref()),
+            (ViewKind::File, Some("# hi\n"))
+        );
+        assert_eq!(f.path, Some(txt.display().to_string()));
+        assert!(user_file_view(&m, None, &dir.join("missing")).is_err());
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

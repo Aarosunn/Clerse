@@ -70,12 +70,12 @@ pub enum Source {
     Live(Box<Live>),
 }
 
-/// The rail Add drawer's rows. Only Chat has a backend; the others wait for the Viewer.
+/// The rail Add drawer's rows. Note waits for a note editor (docs/HUMAN.md).
 const ADD_ROWS: [ui::DrawerRow; 5] = [
     ui::DrawerRow::new("Chat", Icon::MessageSquare, false),
     ui::DrawerRow::new("Note", Icon::Note, true),
-    ui::DrawerRow::new("Image", Icon::Image, true),
-    ui::DrawerRow::new("File", Icon::File, true),
+    ui::DrawerRow::new("Image", Icon::Image, false),
+    ui::DrawerRow::new("File", Icon::File, false),
     ui::DrawerRow::new("Progress", Icon::Check, false),
 ];
 
@@ -776,20 +776,51 @@ impl Workbench {
         }
     }
 
-    /// A row of the Add drawer: Chat starts a new root chat; the rest are disabled (no Viewer yet).
+    /// A row of the Add drawer: Chat starts a new root chat, Progress shows the chat's progress
+    /// tab, Image / File pick a file into a new View at the selected message.
     fn add_pick(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
         if ADD_ROWS.get(row).is_none_or(|r| r.disabled) {
             return;
         }
         self.add_open = false;
-        if ADD_ROWS[row].label == "Progress" {
-            return self.add_progress(cx);
+        match ADD_ROWS[row].label {
+            "Progress" => return self.add_progress(cx),
+            "Image" | "File" => return self.add_file_view(window, cx),
+            _ => {}
         }
         self.with_live(window, cx, |l| {
             let calls = l.model.new_root_chat();
             l.send_all(calls);
         });
         cx.notify();
+    }
+
+    /// The Add drawer's Image / File: the system file picker, then a View holding the file.
+    fn add_file_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: None,
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = rx.await else {
+                return; // cancelled, or no picker: nothing to make
+            };
+            this.update_in(cx, |t, w, cx| {
+                t.with_live(w, cx, |l| {
+                    let node = l.model.live_selected();
+                    for p in &paths {
+                        match crate::viewer::user_file_view(&l.model, node, p) {
+                            Ok(calls) => l.send_all(calls),
+                            Err(e) => l.model.set_error(e),
+                        }
+                    }
+                });
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Crumb workspace name: the menu's home (`tab`).
@@ -5290,11 +5321,10 @@ mod tests {
         let (wb, cx) = open_live(cx);
         open_drawer(cx);
         sent(&wb, cx);
-        for row in ["add-row-1", "add-row-2", "add-row-3"] {
-            click_on(cx, row);
-            assert!(sent(&wb, cx).is_empty(), "{row} sends nothing");
-            assert!(wb.read_with(cx, |t, _| t.add_open), "{row} keeps it open");
-        }
+        // Image and File (rows 2, 3) open the file picker since P3-fix; only Note is left.
+        click_on(cx, "add-row-1");
+        assert!(sent(&wb, cx).is_empty(), "Note sends nothing");
+        assert!(wb.read_with(cx, |t, _| t.add_open), "Note keeps it open");
     }
 
     /// V010 §4: the drawer's Progress row (live since G2; it was disabled, rewritten out of

@@ -2186,7 +2186,7 @@ impl Model {
     /// Where a prompt, `b` or a btw goes: the selection, only while it is a loaded node in a
     /// chat on the canvas. A selection left in a closed chat or on a deleted node is `None`
     /// (the canvas shows the "New chat" window then), so nothing is sent where it cannot be seen.
-    fn live_selected(&self) -> Option<NodeId> {
+    pub fn live_selected(&self) -> Option<NodeId> {
         self.selected
             .filter(|&id| self.index_of(id).is_some() && !self.is_off_canvas(id))
     }

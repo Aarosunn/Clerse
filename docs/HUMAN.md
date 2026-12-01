@@ -111,8 +111,8 @@ Things the overnight agent could not do or decide alone. Nothing needed sudo.
       call it yet (UI phase); today it saves no positions at all (only `ui.fork_heads`).
 - [ ] **Run 7 P2d, project picker** (item 10): `rfd` is not in the offline registry, but gpui's own
       `prompt_for_paths` already uses the desktop portal, so the fallback uses that (no new dependency). Bound to
-      `ctrl-o` on the canvas (Normal mode); `ctrl-n` and the Hub's "New" still open the typed path field, which is
-      also the last fallback. Decide in the UI phase whether `ctrl-n` / Hub "New" become the picker and add the key
+      `ctrl-o` on the canvas (Normal mode); `ctrl-n` still opens the typed path field, which is also the last
+      fallback (the Hub's "New" opens the folder picker since run 7 P3). Decide in the UI phase whether `ctrl-n` / Hub "New" become the picker and add the key
       to the help sheet. Not verified by hand (needs a desktop session): yazi in a real `$TERMINAL`, the portal
       dialog. A terminal that returns at once (`gnome-terminal`, `kitty --single-instance`) leaves no cwd file and
       reads as "cancelled"; `$TERMINAL` is split on whitespace. `$TERMINAL` is unset in this session.
@@ -142,6 +142,13 @@ Things the overnight agent could not do or decide alone. Nothing needed sudo.
       request during the hold (answering it there wins, the held answer is dropped); `u` takes back a held answer
       before any older Hub action (it is always the newest). Alternatives: send at once and make `u` a no-op with
       a status line; or a shorter hold. Canvas-card answers (y / a / n on the card) are not held.
+
+- [ ] **Run 7 P3-fix, left out (not small).** (1) Add drawer "Note" stays disabled: a note View needs a text
+      editor inside a View tab (none exists; btw "Pin to viewer" notes are read-only), and an empty, uneditable
+      note is useless. Image and File rows now work (picker -> `view.create`, `viewer::user_file_view`); an image
+      tab still draws "image (type)", not the picture. (2) Hub Organize stays fixture-only: it needs a live
+      screen, marking, its bar keys, real collection targets and New collection (a screen port, not a wiring
+      fix on existing RPCs). Both are v0.1 spec items (§4, §9): decide whether they ship in v0.1.0.
 
 ## Known gaps (v0.5 candidates, not bugs)
 - No IME composition; multi-select AskUserQuestion takes one answer.
