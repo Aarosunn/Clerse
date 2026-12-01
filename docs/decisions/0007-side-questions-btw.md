@@ -14,10 +14,12 @@ permission bridge") for one narrow case. No other SPEC §4 decision changes.
   would prompt is denied by the CLI itself) and without `--permission-prompt-tool`, and if a `control_request` still
   arrives the daemon answers `deny` (or "unsupported") at once. Nothing from a btw reaches `permissions::on_request`, so
   no permission card can come from one. `--permission-mode manual`, never `--dangerously-skip-permissions`.
-- Tools (amended by ADR 0010: the btw now passes the chat's exact `--tools` list, same prefix): the chat's own list, no `--tools` / `--disallowedTools` (plan option A; was option B, amended 2026-11-30 after
-  the real recording). Any tool flag changes the prompt prefix: B read 0 cached tokens and wrote 23,291, A read 25,244
+- Tools: the chat's own list (plan option A; was option B, amended 2026-11-30 after the real recording). Since ADR
+  0010 that means the chat's exact `--tools` allowlist (same prefix), and never a btw-only `--disallowedTools`. Any tool flag changes the prompt prefix: B read 0 cached tokens and wrote 23,291, A read 25,244
   and wrote 337. Safety rests on `--permission-prompts none` (nothing that would prompt runs; no `control_request`
-  appeared) plus the daemon's own deny. Read-only tools may still run, in the chat's working tree.
+  appeared) plus the daemon's own deny. Tools that need no approval still run: read-only ones in the chat's working
+  tree, and (ADR 0010) the Task tools on the chat's shared task list; the daemon mirrors only status ticks
+  (`docs/HUMAN.md`, needs sign-off).
 - ~~`--no-session-persistence`: no transcript on disk.~~ Amended 2026-11-30 (below): the transcript is kept.
 - Storage: an `asides` table (migration 0005), not a "side" flag on `nodes`: every reader of `node.list` would
   otherwise have to filter it out. Question and answer are never in the DAG and never in the main session.

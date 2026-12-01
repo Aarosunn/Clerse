@@ -884,8 +884,6 @@ fn aside_from_row(r: &Row) -> DbResult<Aside> {
     })
 }
 
-/// A turn ended with approvals nobody answered: they become `cancelled`. Resolved at the
-/// time of the call (daemon clock), never before the request.
 /// (row's node, tasks, note) of the nearest ancestor-or-self of `node` with a plan row.
 type PlanRow = (NodeId, Vec<PlanTask>, Option<String>);
 
@@ -909,6 +907,8 @@ fn plan_at(db: &Connection, node: NodeId) -> DbResult<Option<PlanRow>> {
     .optional()
 }
 
+/// A turn ended with approvals nobody answered: they become `cancelled`. Resolved at the
+/// time of the call (daemon clock), never before the request.
 pub fn cancel_pending(c: &mut NodeContent) {
     let now = now_ms();
     for p in c
