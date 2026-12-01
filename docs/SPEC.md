@@ -254,6 +254,11 @@ ipc
 You can open one GPUI window, see your project's conversation tree on a canvas, create a branch with a single keystroke from any node, send a prompt, watch it stream into a new card, approve or deny a permission request with a single key, and restart the daemon without losing state.
 
 That's it. Nothing else ships in v0.
+
+**v0.1.0 (first usable version):** the whole v0 preview in the GPUI app on real daemon data: workspaces with their own
+canvas, multiple chats (two can run at once, ADR 0008), undo (`u` / `ctrl+r`), Views, btw, branching, hover radials,
+Read mode, Hub, Plan card. The definition and its feature list are in `docs/V010-SPEC.md`; where it and this section
+disagree, it wins.
 ### 6.1 Acceptance criteria (checklist)
 
 
@@ -273,7 +278,7 @@ That's it. Nothing else ships in v0.
 
 - [ ] Keyboard only: j/k navigate nodes, f forks, Enter focuses input, Esc returns to normal mode, y/n/a/d in permission modal.
 
-### 6.2 Explicitly out of scope for v0
+### 6.2 Explicitly out of scope for v0 (and v0.1.0)
 
 - Worktree isolation
 
@@ -285,15 +290,17 @@ That's it. Nothing else ships in v0.
 
 - Plugin host
 
-- Multiple concurrent turns (queue one at a time in v0)
-
 - Settings UI beyond raw settings.get/set IPC
 
-- Minimap, undo/redo, multi-select, box selection
+- Minimap, multi-select, box selection
 
 - C++ / Quickshell client
 
 - Public release polish (installer, docs, telemetry opt-in)
+
+- Not in v0.1.0 either (`docs/V010-SPEC.md`): subagent directory (a subagent is one Agent tool row); any terminal;
+  a branch line that tracks a scrolled-away message; chat-to-chat messages, image-usage cutting, OpenCode Go models;
+  the Hub's Files and Columns views; the "Deferred from v0" list in `docs/V0.md`
 
 ## 7. GPUI UI Plan (v0)
 ### 7.1 Foundation: use a canvas library, not custom math
