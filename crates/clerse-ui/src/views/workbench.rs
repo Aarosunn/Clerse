@@ -128,6 +128,8 @@ pub struct Workbench {
     drag: Option<Point<Pixels>>,
     /// A Viewer grabbed by its tab: its id and the last pointer position.
     win_drag: Option<(WinId, Point<Pixels>)>,
+    /// The camera waiting to be saved to the workspace's layout (`canvas_save`).
+    cam_pending: Option<(f32, f32, f32)>,
     /// A Viewer's tab chip (attachment id) grabbed at this screen point: released elsewhere, it
     /// moves or tears off (`drop_tab`).
     tab_drag: Option<(WinId, Point<Pixels>)>,
@@ -268,6 +270,7 @@ impl Workbench {
             cursor_shown: false,
             drag: None,
             win_drag: None,
+            cam_pending: None,
             tab_drag: None,
             mid_drag: None,
             last_canvas: None,
@@ -1857,6 +1860,7 @@ impl Workbench {
         }
         if dir == 0. {
             self.clear_positions();
+            self.save_positions("reset layout");
         }
         let (w, h) = size_f(window.viewport_size());
         let c = chrome::canvas_rect(w, h);
@@ -2045,6 +2049,7 @@ impl Workbench {
         let (w, h) = size_f(window.viewport_size());
         let c = chrome::canvas_rect(w, h);
         let tiled = self.tile_viewers(c);
+        self.save_positions("tidy");
         if let Some(l) = self.live_mut() {
             l.dirty = true;
         }
@@ -2364,8 +2369,10 @@ impl Workbench {
         self.fit_camera(c, cx);
         if self.on_canvas() {
             self.follow(c);
+            self.restore_camera();
         }
         self.step_glide(window, cx);
+        self.save_camera_later(cx);
         // The dot stream advances once per frame and asks for the next frame only while a dot is
         // lit or its nozzle is still catching up: at rest it costs nothing.
         let now = self.now_ms() / 1e3;
@@ -2601,6 +2608,9 @@ enum Toggle {
 
 use crate::scene::Win;
 
+#[path = "canvas_save.rs"]
+mod canvas_save;
+
 /// Scrim plus `panel` centred horizontally, `top` design px from the top of a 1000 px window
 /// (less in a shorter one); a panel taller than the rest of the window scrolls (`fit::sheet_top`).
 fn centred(h: f32, panel: gpui::Div, top: f32) -> AnyElement {
@@ -2784,6 +2794,7 @@ impl Render for Workbench {
                 MouseButton::Left,
                 cx.listener(|t, e: &MouseUpEvent, _, cx| {
                     t.drag = None;
+                    t.commit_drag();
                     t.win_drag = None;
                     if let Some((tab, from)) = t.tab_drag.take() {
                         let d = e.position - from;
@@ -3859,6 +3870,51 @@ mod tests {
         wb.read_with(cx, |t, _| {
             assert!(t.live_ref().unwrap().ui.win_pos.is_empty())
         });
+    }
+
+    /// V010 §1, §3: a drag is saved to the workspace's layout (`canvas.set`) and `u` / `ctrl-r`
+    /// take the move back and do it again.
+    #[gpui::test]
+    fn a_window_move_is_saved_and_undone_with_u(cx: &mut TestAppContext) {
+        let (wb, cx) = open_with_viewer(cx);
+        let id = crate::derive::pinned_win(0);
+        let before = rect_of(&wb, cx, id);
+        sent(&wb, cx);
+        let grab = cx
+            .debug_bounds(Box::leak(format!("win-{id}").into_boxed_str()))
+            .unwrap()
+            .origin
+            + point(px(20.), px(8.));
+        let m = Modifiers::default();
+        cx.simulate_mouse_move(grab, None, m);
+        cx.simulate_mouse_down(grab, MouseButton::Left, m);
+        cx.simulate_mouse_move(grab + point(px(60.), px(-40.)), Some(MouseButton::Left), m);
+        cx.simulate_mouse_up(grab + point(px(60.), px(-40.)), MouseButton::Left, m);
+        cx.run_until_parked();
+        let moved = rect_of(&wb, cx, id);
+        assert_ne!(moved, before);
+        let saved = |c: &[Call]| {
+            c.iter().any(|c| {
+                matches!(c, Call::CanvasSet { layout, .. }
+                    if layout.windows.iter().any(|p| p.id == id as i64))
+            })
+        };
+        assert!(saved(&sent(&wb, cx)), "the move was saved");
+        wb.read_with(cx, |t, _| {
+            assert!(
+                t.live_ref().unwrap().ui.win_pos.is_empty(),
+                "now a saved placement"
+            )
+        });
+        cx.simulate_keystrokes("escape u");
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+        assert_eq!(rect_of(&wb, cx, id), before, "u put it back");
+        assert!(!saved(&sent(&wb, cx)), "the layout before is saved again");
+        cx.simulate_keystrokes("ctrl-r");
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+        assert_eq!(rect_of(&wb, cx, id), moved, "ctrl-r moves it again");
     }
 
     fn double_click(cx: &mut VisualTestContext, at: Point<Pixels>) {

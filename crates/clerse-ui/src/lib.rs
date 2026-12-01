@@ -11,6 +11,7 @@ pub mod menu;
 pub mod menu_fixtures;
 pub mod menu_live;
 pub mod picker;
+pub mod placement;
 pub mod prefs;
 pub mod reader;
 pub mod reader_fixtures;

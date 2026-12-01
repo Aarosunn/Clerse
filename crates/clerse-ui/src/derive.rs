@@ -475,6 +475,10 @@ pub fn derive(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         });
     }
 
+    // The workspace's saved placements (canvas.get), then this session's drags on top.
+    if let Some(saved) = &model.layout {
+        crate::placement::apply(saved, &mut d.scene.windows);
+    }
     // User overrides of windows (the links below route from the final rects). Chats only ever get
     // one from Tidy's tiling; minimise is for Viewers.
     for w in &mut d.scene.windows {

@@ -98,6 +98,8 @@ pub struct Follow {
     /// The last step fitted a project it just opened (the view keeps fitting it on resize
     /// until the camera moves for another reason).
     pub fitted: bool,
+    /// The saved camera of the project opened last was put back (`restore`).
+    restored: bool,
 }
 
 impl Follow {
@@ -122,6 +124,7 @@ impl Follow {
         self.fitted = self.opened != Some(t.project);
         if self.fitted {
             self.opened = Some(t.project);
+            self.restored = false;
             (pan, zoom) = initial_camera(c);
             moved = (pan, zoom) != (start, start_zoom);
         }
@@ -155,6 +158,31 @@ impl Follow {
             moved |= (dx, dy) != (0., 0.);
         }
         moved.then_some((pan, zoom))
+    }
+}
+
+impl Follow {
+    /// The open project's saved camera was put back (or it had none): the camera may be saved.
+    pub fn restored(&self) -> bool {
+        self.restored
+    }
+
+    /// The workspace's saved camera (V010-SPEC 1), once per opening of a project, as soon as its
+    /// layout has loaded (`saved`: `None` while `canvas.get` has not answered, `Some(None)` when
+    /// nothing was saved). Call after `step`, so it wins over the fit on opening.
+    pub fn restore(
+        &mut self,
+        saved: Option<Option<((f32, f32), f32)>>,
+    ) -> Option<((f32, f32), f32)> {
+        let s = saved?;
+        if self.restored || self.opened.is_none() {
+            return None;
+        }
+        self.restored = true;
+        if s.is_some() {
+            self.fitted = false;
+        }
+        s
     }
 }
 
@@ -219,6 +247,25 @@ impl Glide {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_saved_camera_comes_back_once_per_opening_after_the_layout_loads() {
+        let mut f = Follow::default();
+        let c = C;
+        let saved = Some(((10., 20.), 0.5));
+        f.step(target(1, MAIN), (0., 0.), 1., c, false, false);
+        assert_eq!(f.restore(None), None, "not loaded yet");
+        assert_eq!(f.restore(Some(saved)), saved);
+        assert!(!f.fitted);
+        assert_eq!(f.restore(Some(saved)), None, "once");
+        // Another project, then this one again: it comes back again.
+        let mut t = target(1, MAIN);
+        t.project = Some(2);
+        f.step(t, (0., 0.), 1., c, false, false);
+        assert_eq!(f.restore(Some(None)), None, "nothing saved: the fit stays");
+        f.step(target(1, MAIN), (0., 0.), 1., c, false, false);
+        assert_eq!(f.restore(Some(saved)), saved);
+    }
 
     #[test]
     fn zoom_keys_snap_to_the_next_multiple_of_ten_percent() {
