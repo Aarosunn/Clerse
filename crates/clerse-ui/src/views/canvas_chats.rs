@@ -166,14 +166,17 @@ impl Workbench {
         cx.notify();
     }
 
-    /// Select chat row `i` (its window; the camera follows) and close the list.
+    /// Select chat row `i` (its newest reply; the camera follows) and close the list.
     fn switcher_pick(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.switcher = None;
         let Some(row) = switcher::rows(&self.scene).get(i).cloned() else {
             return cx.notify();
         };
+        // As a click on its window: the chat's newest reply, where a prompt continues it.
         self.with_live(window, cx, |l| {
-            l.model.select(Some(row.win as NodeId));
+            let pick =
+                super::btw::pick_node(&l.model.nodes, &l.win_of_node, l.model.selected, row.win);
+            l.model.select(pick.or(Some(row.win as NodeId)));
             l.dirty = true;
         });
         cx.notify();

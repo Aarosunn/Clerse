@@ -3932,7 +3932,13 @@ mod tests {
         cx.run_until_parked();
         wb.read_with(cx, |t, _| {
             assert_eq!(t.switcher, None);
-            assert_eq!(t.scene.selected, Some(3), "the second chat is selected");
+            // Its newest reply, where a prompt continues it (not turn 1, which forks).
+            assert_eq!(t.scene.selected, Some(3), "the second chat's window");
+            assert_eq!(
+                t.live_ref().unwrap().model.selected,
+                Some(4),
+                "the second chat's tip is selected"
+            );
         });
         click_on(cx, "crumb-thread");
         cx.simulate_keystrokes("escape");
@@ -5688,6 +5694,11 @@ mod tests {
         cx.simulate_keystrokes("escape");
         assert_eq!(view_of(&wb, cx), View::Reader);
         assert!(reader(cx).thread.from.is_none(), "back in the chat");
+        assert_eq!(
+            wb.read_with(cx, |t, _| t.live_ref().unwrap().model.selected),
+            Some(4),
+            "back lands on the chat's tip, not on the reply the branch leaves from"
+        );
         cx.simulate_keystrokes("escape");
         assert_eq!(view_of(&wb, cx), View::Canvas);
     }

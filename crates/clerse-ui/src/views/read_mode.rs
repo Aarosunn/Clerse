@@ -63,7 +63,9 @@ impl Workbench {
         cx.notify();
     }
 
-    /// Reading a branch: back to the reply it leaves from. False when no branch is read.
+    /// Reading a branch: back to the window it leaves from, on that window's newest reply (where
+    /// a prompt continues it; the fork reply would start another fork). False when no branch is
+    /// read.
     fn reader_back(&mut self, cx: &mut Context<Self>) -> bool {
         let from = self.reader.as_ref().and_then(|r| {
             let t = &r.read(cx).scene.thread;
@@ -72,7 +74,11 @@ impl Workbench {
         let (Some(n), Some(l)) = (from, self.live_mut()) else {
             return false;
         };
-        l.model.select(Some(n));
+        let tip = l
+            .win_of_node
+            .get(&n)
+            .and_then(|&w| super::btw::pick_node(&l.model.nodes, &l.win_of_node, None, w));
+        l.model.select(tip.or(Some(n)));
         l.dirty = true;
         cx.notify();
         true
