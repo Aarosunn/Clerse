@@ -111,9 +111,9 @@ pub struct Workbench {
     drafts: HashMap<WinId, String>,
     /// The window whose draft is in the input now.
     composer_win: Option<WinId>,
-    /// Prompts sent in this session, oldest first: one list for every window (owner's preview).
-    /// View state only: not in the model, not persisted.
-    history: Vec<String>,
+    /// Prompts sent in this session, oldest first, per chat (V010-SPEC 2: a chat and its
+    /// branches share one list; key: `history_key`). View state only: not persisted.
+    history: HashMap<WinId, Vec<String>>,
     /// Messages sent while their window's turn runs: held until it ends (see `queue`).
     queue: super::queue::Queue,
     /// While Up / Down steps through `history`: the entry shown, and the draft that was in the
@@ -267,7 +267,7 @@ impl Workbench {
             drafts: HashMap::new(),
             queue: Default::default(),
             composer_win: None,
-            history: Vec::new(),
+            history: HashMap::new(),
             recall: None,
             hidden: HashSet::new(),
             cursor: None,
@@ -553,8 +553,9 @@ impl Workbench {
         });
         self.recall = None;
         let text = text.trim();
-        if sent && self.history.last().map(String::as_str) != Some(text) {
-            self.history.push(text.into());
+        let history = self.history.entry(self.history_key()).or_default();
+        if sent && history.last().map(String::as_str) != Some(text) {
+            history.push(text.into());
         }
     }
 
@@ -572,10 +573,15 @@ impl Workbench {
             return;
         }
         // `at == history.len()` stands for the draft.
+        let history = self
+            .history
+            .get(&self.history_key())
+            .cloned()
+            .unwrap_or_default();
         let (at, draft) = match self.recall.take() {
             Some(r) => r,
-            None if step < 0 && !self.history.is_empty() => {
-                (self.history.len(), self.input.read(cx).content.to_string())
+            None if step < 0 && !history.is_empty() => {
+                (history.len(), self.input.read(cx).content.to_string())
             }
             None => return,
         };
@@ -584,7 +590,7 @@ impl Workbench {
         } else {
             at + 1
         };
-        let text = match self.history.get(at) {
+        let text = match history.get(at) {
             Some(t) => {
                 self.recall = Some((at, draft));
                 t.clone()
@@ -4635,6 +4641,41 @@ mod tests {
         assert!(sent(&wb, cx).is_empty(), "an empty prompt is refused");
         cx.simulate_keystrokes("up");
         assert_eq!(text(cx), "one");
+    }
+
+    /// V010 §2: each chat has its own composer history (a chat and its branches share one).
+    #[gpui::test]
+    fn each_chat_steps_through_its_own_sent_messages(cx: &mut TestAppContext) {
+        let (wb, cx) = open_live(cx);
+        wb.update(cx, |t, _| {
+            let l = t.live_mut().unwrap();
+            for n in [node(3, None, Role::User), node(4, Some(3), Role::Assistant)] {
+                l.model.apply(Event::NodeCreated { node: n });
+            }
+            l.model.select(Some(2));
+            l.dirty = true;
+        });
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+        let input = wb.read_with(cx, |t, _| t.input.clone());
+        let text = |cx: &mut VisualTestContext| input.read_with(cx, |i, _| i.content.to_string());
+        cx.simulate_keystrokes("enter");
+        cx.simulate_input("first chat");
+        cx.simulate_keystrokes("enter enter");
+        assert_eq!(sent(&wb, cx).len(), 1);
+        // The other chat: nothing to step back to.
+        cx.simulate_keystrokes("escape ]");
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+        assert_eq!(wb.read_with(cx, |t, _| t.scene.selected), Some(3));
+        cx.simulate_keystrokes("enter up");
+        assert_eq!(text(cx), "");
+        // Back in the first chat its prompt comes back.
+        cx.simulate_keystrokes("escape [");
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+        cx.simulate_keystrokes("enter up");
+        assert_eq!(text(cx), "first chat");
     }
 
     #[gpui::test]

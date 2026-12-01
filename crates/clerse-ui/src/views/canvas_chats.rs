@@ -10,6 +10,27 @@ use super::Workbench;
 use crate::scene::WinId;
 
 impl Workbench {
+    /// Whose composer history the input steps through: the chat (root node) of the window the
+    /// composer is in, so a chat and its branches share one list (V010-SPEC 2). Fixtures: the
+    /// window itself.
+    pub(super) fn history_key(&self) -> WinId {
+        let win = self.composer_win.unwrap_or(crate::derive::EMPTY_WIN);
+        let Some(l) = self.live_ref() else {
+            return win;
+        };
+        let mut n = win as NodeId;
+        while let Some(p) = l
+            .model
+            .nodes
+            .iter()
+            .find(|x| x.id == n)
+            .and_then(|x| x.parent_id)
+        {
+            n = p;
+        }
+        n as WinId
+    }
+
     /// The x / bin of thread window `id` (its head node).
     pub(super) fn close_window(&mut self, id: WinId, window: &mut Window, cx: &mut Context<Self>) {
         self.with_live(window, cx, |l| {
