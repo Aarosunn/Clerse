@@ -43,13 +43,9 @@ icons! {
     BookOpen => "book-open",
     Plus => "plus",
     Search => "search",
-    Inbox => "inbox",
     Server => "server",
-    Sun => "sun",
     Settings => "settings",
-    FileText => "file-text",
     Diff => "diff",
-    FileDiff => "file-diff",
     SquareTerminal => "square-terminal",
     ChevronLeft => "chevron-left",
     ChevronRight => "chevron-right",
@@ -75,13 +71,8 @@ icons! {
     MessageSquare => "message-square",
     StickyNote => "sticky-note",
     Image => "image",
-    Workflow => "workflow",
     ListTree => "list-tree",
-    Crosshair => "crosshair",
     Focus => "focus",
-    RefreshCw => "refresh-cw",
-    LayoutPanelTop => "layout-panel-top",
-    Grid2x2 => "grid-2x2",
     CornerDownLeft => "corner-down-left",
     PanelTop => "panel-top",
     File => "file",
@@ -97,8 +88,6 @@ icons! {
     Pencil => "pencil",
     // Terminal as a wide rounded rectangle (reading-1 tabs and margin).
     TerminalWide => "terminal-wide",
-    // Open-topped inbox tray (the rail).
-    Tray => "tray",
     // Two boxes joined by an elbow with clear space (rail Canvas switch, reader controls).
     Flow => "flow",
     // Filter funnel (Lucide funnel), for the menu's "All threads" chip.
