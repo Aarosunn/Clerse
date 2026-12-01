@@ -22,4 +22,5 @@ pub mod select;
 pub mod state;
 pub mod ui_state;
 pub mod undo;
+pub mod viewer;
 pub mod views;

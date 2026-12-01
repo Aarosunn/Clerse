@@ -1448,6 +1448,9 @@ impl ThreadWindow {
         if let Some(i) = kind_icon(w.kind) {
             frame = frame.icon(i);
         }
+        if crate::viewer::view_of_win(id).is_some() {
+            frame = frame.on_close(Icon::X, self.emit_click(WinEvent::Close(id)));
+        }
         if w.kind != WinKind::Thread {
             let on = self.on_event.clone();
             frame = frame
@@ -1497,6 +1500,9 @@ impl ThreadWindow {
 
     /// A tabbed Viewer's body under its strip of tabs; the strip scrolls sideways when long.
     fn with_tab_strip(&self, body: AnyElement) -> AnyElement {
+        // A View's only tab is its handle: dragging it moves the View.
+        let lone = self.win.tabs.len() == 1;
+        let win = self.win.id;
         let chips = self.win.tabs.iter().map(|t| {
             let (on, tab) = (self.on_event.clone(), t.id);
             let (fill, ink) = if t.active {
@@ -1525,7 +1531,12 @@ impl ThreadWindow {
                 )
                 .on_mouse_down(MouseButton::Left, move |e, w, cx| {
                     cx.stop_propagation();
-                    on(WinEvent::TabGrab(tab, e.position), w, cx)
+                    if lone {
+                        on(WinEvent::Select(win), w, cx);
+                        on(WinEvent::Grab(win, e.position), w, cx)
+                    } else {
+                        on(WinEvent::TabGrab(tab, e.position), w, cx)
+                    }
                 })
                 .on_click(self.emit_click(WinEvent::ViewerTab(t.id)))
         });

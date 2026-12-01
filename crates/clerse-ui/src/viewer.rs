@@ -1,0 +1,461 @@
+//! Views (V010-SPEC 4): the daemon's `View`s drawn as canvas windows, and the calls the View
+//! actions send. Pure: no gpui. A View is one window with tabs; the daemon stores its tabs,
+//! state and link, the canvas layout stores where it sits (`placement`), and which tab it shows
+//! is UI state (`UiState::view_tab`). Answers and `view_updated` events update `Model::views`,
+//! so nothing here changes local state optimistically.
+
+use clerse_protocol::{Call, Node, NodeId, View, ViewId, ViewKind, ViewState, ViewTab};
+
+use crate::derive::{attach_kind, attachment_window, file_name, str_of};
+use crate::scene::{Body, Rect, WinId, WinKind};
+use crate::state::Model;
+
+/// Window ids of Views carry this bit (thread windows are node ids; pinned files use bit 61).
+const VIEW_TAG: u64 = 1 << 60;
+const LOW: u64 = 0xFFFF_FFFF;
+
+/// The window of View `id`.
+pub fn view_win(id: ViewId) -> WinId {
+    VIEW_TAG | (id as u64 & LOW)
+}
+
+/// The View a window id shows (not a tab id).
+pub fn view_of_win(w: WinId) -> Option<ViewId> {
+    (w & !LOW == VIEW_TAG).then_some((w & LOW) as ViewId)
+}
+
+/// The id of tab `i` of View `view` (its chip in the strip).
+pub fn tab_id(view: ViewId, i: usize) -> WinId {
+    view_win(view) | ((i as u64 + 1) << 32)
+}
+
+/// (View, tab index) of a tab id.
+pub fn tab_of(id: WinId) -> Option<(ViewId, usize)> {
+    let i = (id >> 32) & 0xFFFF;
+    (id & VIEW_TAG != 0 && id >> 48 == VIEW_TAG >> 48 && i > 0)
+        .then(|| ((id & LOW) as ViewId, i as usize - 1))
+}
+
+/// A View that has a window on the canvas: open or minimised, with something in it.
+pub fn drawn(v: &View) -> bool {
+    matches!(v.state, ViewState::Open | ViewState::Minimised) && !v.tabs.is_empty()
+}
+
+/// The tool call a tab refers to: its node and the tool's index in `content.tools`.
+pub fn tool_of<'a>(model: &'a Model, tab: &ViewTab) -> Option<(&'a Node, usize)> {
+    let n = &model.nodes[model.index_of(tab.node_id?)?];
+    let id = tab.tool_use_id.as_deref()?;
+    let t = n.content.tools.iter().position(|t| t.id == id)?;
+    Some((n, t))
+}
+
+/// What a tab shows: the window kind, a meta word ("+3 −1") and the body.
+pub fn tab_window(model: &Model, tab: &ViewTab) -> (WinKind, Option<String>, Body) {
+    let lines = |s: &str| s.lines().map(str::to_string).collect::<Vec<_>>();
+    let text = |kind, footer: Option<String>| {
+        (
+            kind,
+            None,
+            Body::Terminal {
+                lines: lines(tab.text.as_deref().unwrap_or("")),
+                footer,
+            },
+        )
+    };
+    match tab.kind {
+        ViewKind::Diff | ViewKind::File | ViewKind::Output if tab.tool_use_id.is_some() => {
+            match tool_of(model, tab) {
+                Some((n, t)) => {
+                    let w = attachment_window(0, &n.content.tools[t], ZERO);
+                    (w.kind, w.meta, w.body)
+                }
+                None => (
+                    WinKind::File,
+                    None,
+                    Body::Terminal {
+                        lines: vec!["gone: the message that made it was deleted".into()],
+                        footer: None,
+                    },
+                ),
+            }
+        }
+        ViewKind::Note => text(WinKind::Note, None),
+        ViewKind::File => text(WinKind::File, tab.path.clone()),
+        // ponytail: an image tab shows its type, not the picture; draw it once users add images.
+        ViewKind::Image => (
+            WinKind::File,
+            None,
+            Body::Terminal {
+                lines: vec![format!(
+                    "image ({})",
+                    tab.media_type.as_deref().unwrap_or("unknown type")
+                )],
+                footer: tab.path.clone(),
+            },
+        ),
+        ViewKind::Progress => (WinKind::Note, None, Body::Empty),
+        _ => text(WinKind::File, None),
+    }
+}
+
+const ZERO: Rect = Rect {
+    x: 0.,
+    y: 0.,
+    w: 0.,
+    h: 0.,
+};
+
+/// A tab for tool `t` of `n` (an edit, a command, a read), referenced, not copied.
+pub fn tab_for_tool(n: &Node, t: usize) -> Option<ViewTab> {
+    let tc = n.content.tools.get(t)?;
+    let kind = match attach_kind(&tc.name)? {
+        WinKind::Diff => ViewKind::Diff,
+        WinKind::Terminal => ViewKind::Output,
+        _ => ViewKind::File,
+    };
+    let path = Some(str_of(&tc.input, "file_path")).filter(|p| !p.is_empty());
+    let title = match kind {
+        ViewKind::Output => str_of(&tc.input, "command"),
+        _ => file_name(path.as_deref().unwrap_or(&tc.name)),
+    };
+    Some(ViewTab {
+        kind,
+        title: cut(&title, 200),
+        node_id: Some(n.id),
+        tool_use_id: Some(tc.id.clone()),
+        path,
+        text: None,
+        media_type: None,
+        data: None,
+    })
+}
+
+/// At most `max` characters, no control characters (the daemon refuses longer titles).
+fn cut(s: &str, max: usize) -> String {
+    s.chars().filter(|c| !c.is_control()).take(max).collect()
+}
+
+/// The chat (root node) of node `id`.
+pub fn root(model: &Model, mut id: NodeId) -> NodeId {
+    while let Some(p) = model.index_of(id).and_then(|i| model.nodes[i].parent_id) {
+        id = p;
+    }
+    id
+}
+
+/// The View and tab holding tool `t` of node `node`, if any View has it.
+pub fn find_tool(model: &Model, node: NodeId, t: usize) -> Option<(ViewId, usize)> {
+    let n = &model.nodes[model.index_of(node)?];
+    let id = &n.content.tools.get(t)?.id;
+    model.views.iter().find_map(|v| {
+        v.tabs
+            .iter()
+            .position(|x| x.node_id == Some(node) && x.tool_use_id.as_ref() == Some(id))
+            .map(|i| (v.id, i))
+    })
+}
+
+/// A click on a tool line (V010-SPEC 4): its content opens as a tab. A View that has it shows
+/// it (and opens again if it was not open); else it joins the chat's newest open View, else it
+/// is a new View (placed top right of its chat). Returns the calls and the tab to show, when
+/// it is known before the answer.
+pub fn open_tool(model: &Model, node: NodeId, t: usize) -> (Vec<Call>, Option<(ViewId, usize)>) {
+    if let Some((id, i)) = find_tool(model, node, t) {
+        let v = model.views.iter().find(|v| v.id == id);
+        let calls = match v.map(|v| v.state) {
+            Some(ViewState::Open) => vec![],
+            _ => vec![state_call(id, ViewState::Open)],
+        };
+        return (calls, Some((id, i)));
+    }
+    let (Some(project_id), Some(tab)) = (
+        model.project,
+        model
+            .index_of(node)
+            .and_then(|i| tab_for_tool(&model.nodes[i], t)),
+    ) else {
+        return (vec![], None);
+    };
+    let chat = root(model, node);
+    let target = model.views.iter().rev().find(|v| {
+        v.state == ViewState::Open
+            && v.tabs.len() < MAX_TABS
+            && v.node_id.is_some_and(|n| root(model, n) == chat)
+    });
+    match target {
+        Some(v) => {
+            let mut tabs = v.tabs.clone();
+            tabs.push(tab);
+            let at = tabs.len() - 1;
+            (vec![tabs_call(v.id, tabs)], Some((v.id, at)))
+        }
+        None => (
+            vec![Call::ViewCreate {
+                project_id,
+                node_id: Some(node),
+                linked_id: None,
+                state: ViewState::Open,
+                tabs: vec![tab],
+            }],
+            None,
+        ),
+    }
+}
+
+/// The daemon's cap on tabs per View.
+const MAX_TABS: usize = 32;
+
+pub fn state_call(view_id: ViewId, state: ViewState) -> Call {
+    Call::ViewUpdate {
+        view_id,
+        state: Some(state),
+        tabs: None,
+        linked_id: None,
+        unlink: false,
+    }
+}
+
+fn tabs_call(view_id: ViewId, tabs: Vec<ViewTab>) -> Call {
+    Call::ViewUpdate {
+        view_id,
+        state: None,
+        tabs: Some(tabs),
+        linked_id: None,
+        unlink: false,
+    }
+}
+
+/// A View's `-` or its folded tab: minimise it, or bring it back.
+pub fn toggle_min(model: &Model, id: ViewId) -> Vec<Call> {
+    let Some(v) = model.views.iter().find(|v| v.id == id) else {
+        return vec![];
+    };
+    let to = if v.state == ViewState::Minimised {
+        ViewState::Open
+    } else {
+        ViewState::Minimised
+    };
+    vec![state_call(id, to)]
+}
+
+/// Set a View's state as an undoable step (close from its x, open from the collection panel).
+pub fn set_state(model: &mut Model, id: ViewId, to: ViewState, label: &str) -> Vec<Call> {
+    let Some(from) = model.views.iter().find(|v| v.id == id).map(|v| v.state) else {
+        return vec![];
+    };
+    if from == to {
+        return vec![];
+    }
+    model.act(label, vec![state_call(id, from)], vec![state_call(id, to)])
+}
+
+/// Tab `i` of View `from` dropped onto View `to`: it moves there (one undo step). A View left
+/// with no tab is deleted (soft; the undo restores it).
+pub fn move_tab(model: &mut Model, from: ViewId, i: usize, to: ViewId) -> Vec<Call> {
+    let get = |id| model.views.iter().find(|v| v.id == id).cloned();
+    let (Some(a), Some(b)) = (get(from), get(to)) else {
+        return vec![];
+    };
+    if from == to || i >= a.tabs.len() || b.tabs.len() >= MAX_TABS {
+        return vec![];
+    }
+    let mut rest = a.tabs.clone();
+    let tab = rest.remove(i);
+    let mut joined = b.tabs.clone();
+    joined.push(tab);
+    let (mut undo, mut redo) = (
+        vec![tabs_call(to, b.tabs.clone())],
+        vec![tabs_call(to, joined)],
+    );
+    if rest.is_empty() {
+        undo.push(Call::ViewRestore { view_id: from });
+        redo.push(Call::ViewDelete { view_id: from });
+    } else {
+        undo.push(tabs_call(from, a.tabs.clone()));
+        redo.push(tabs_call(from, rest));
+    }
+    model.act("move tab", undo, redo)
+}
+
+/// Tab `i` of View `from` torn off onto bare canvas: a new View of its own. A View's only tab
+/// cannot be torn off (dragging it moves the View). Not undoable: the new View's id is known
+/// only from the answer.
+pub fn tear_off(model: &Model, from: ViewId, i: usize) -> Vec<Call> {
+    let Some(a) = model.views.iter().find(|v| v.id == from) else {
+        return vec![];
+    };
+    let Some(project_id) = model
+        .project
+        .filter(|_| a.tabs.len() > 1 && i < a.tabs.len())
+    else {
+        return vec![];
+    };
+    let mut rest = a.tabs.clone();
+    let tab = rest.remove(i);
+    vec![
+        Call::ViewCreate {
+            project_id,
+            node_id: tab.node_id.or(a.node_id),
+            linked_id: None,
+            state: ViewState::Open,
+            tabs: vec![tab],
+        },
+        tabs_call(from, rest),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clerse_protocol::{Event, NodeContent, NodeStatus, Role, ToolCall};
+    use serde_json::json;
+
+    fn model() -> Model {
+        let mut m = Model::new("/w");
+        m.project = Some(1);
+        m.connected = true;
+        let node = |id, parent, role, tools| clerse_protocol::Node {
+            id,
+            project_id: 1,
+            parent_id: parent,
+            role,
+            status: NodeStatus::Done,
+            content: NodeContent {
+                tools,
+                ..Default::default()
+            },
+            claude_session_id: None,
+            x: 0.,
+            y: 0.,
+            created_at: 0,
+        };
+        let call = |id: &str, name: &str, input| ToolCall {
+            id: id.into(),
+            name: name.into(),
+            input,
+            result: Some("out".into()),
+            ..Default::default()
+        };
+        m.apply(Event::NodeCreated {
+            node: node(1, None, Role::User, vec![]),
+        });
+        m.apply(Event::NodeCreated {
+            node: node(
+                2,
+                Some(1),
+                Role::Assistant,
+                vec![
+                    call("a", "Read", json!({"file_path": "/w/a.rs"})),
+                    call("b", "Bash", json!({"command": "ls"})),
+                    call("c", "Grep", json!({"pattern": "x"})),
+                ],
+            ),
+        });
+        m
+    }
+
+    fn view(id: ViewId, state: ViewState, tabs: Vec<ViewTab>) -> View {
+        View {
+            id,
+            project_id: 1,
+            node_id: Some(2),
+            linked_id: None,
+            state,
+            tabs,
+            created_at: 0,
+            updated_at: 0,
+        }
+    }
+
+    #[test]
+    fn ids_round_trip_and_never_meet_node_or_pinned_ids() {
+        assert_eq!(view_of_win(view_win(7)), Some(7));
+        assert_eq!(tab_of(tab_id(7, 3)), Some((7, 3)));
+        assert_eq!(view_of_win(tab_id(7, 3)), None, "a tab id is not a window");
+        assert_eq!(tab_of(view_win(7)), None);
+        assert_eq!(view_of_win(7), None, "a node id");
+        assert_eq!(view_of_win(crate::derive::pinned_win(0)), None);
+        // Run 6's Viewer ids (bit 62) in an old saved layout match nothing.
+        assert_eq!(view_of_win((1 << 62) | (2 << 16)), None);
+    }
+
+    #[test]
+    fn a_tool_click_creates_a_view_then_joins_it_then_shows_it() {
+        let mut m = model();
+        let (calls, show) = open_tool(&m, 2, 0);
+        assert_eq!(show, None);
+        let Call::ViewCreate { tabs, node_id, .. } = &calls[0] else {
+            panic!("{calls:?}")
+        };
+        assert_eq!(*node_id, Some(2));
+        assert_eq!(
+            (tabs[0].kind, tabs[0].title.as_str()),
+            (ViewKind::File, "a.rs")
+        );
+        assert_eq!(tabs[0].tool_use_id.as_deref(), Some("a"));
+        assert!(open_tool(&m, 2, 2).0.is_empty(), "a Grep has no tab");
+        m.apply(Event::ViewUpdated {
+            view: view(5, ViewState::Open, tabs.clone()),
+        });
+        // A second tool of the chat joins its open View.
+        let (calls, show) = open_tool(&m, 2, 1);
+        assert_eq!(show, Some((5, 1)));
+        let Call::ViewUpdate {
+            view_id: 5,
+            tabs: Some(t),
+            ..
+        } = &calls[0]
+        else {
+            panic!("{calls:?}")
+        };
+        assert_eq!(t[1].kind, ViewKind::Output);
+        // A tool already in a closed View opens that View on its tab.
+        m.apply(Event::ViewUpdated {
+            view: view(5, ViewState::Closed, tabs.clone()),
+        });
+        let (calls, show) = open_tool(&m, 2, 0);
+        assert_eq!(show, Some((5, 0)));
+        assert_eq!(calls, vec![state_call(5, ViewState::Open)]);
+    }
+
+    #[test]
+    fn moving_a_last_tab_deletes_its_view_and_undo_restores_it() {
+        let mut m = model();
+        let t = |n| tab_for_tool(&m.nodes[1], n).unwrap();
+        let (a, b) = (t(0), t(1));
+        m.apply(Event::ViewUpdated {
+            view: view(5, ViewState::Open, vec![a.clone()]),
+        });
+        m.apply(Event::ViewUpdated {
+            view: view(6, ViewState::Open, vec![b.clone()]),
+        });
+        let calls = move_tab(&mut m, 5, 0, 6);
+        assert_eq!(
+            calls,
+            vec![
+                tabs_call(6, vec![b.clone(), a.clone()]),
+                Call::ViewDelete { view_id: 5 }
+            ]
+        );
+        assert_eq!(
+            m.undo(),
+            vec![tabs_call(6, vec![b]), Call::ViewRestore { view_id: 5 }]
+        );
+        assert!(tear_off(&m, 5, 0).is_empty(), "a lone tab is not torn off");
+    }
+
+    #[test]
+    fn closing_is_undoable_and_minimise_toggles() {
+        let mut m = model();
+        let a = tab_for_tool(&m.nodes[1], 0).unwrap();
+        m.apply(Event::ViewUpdated {
+            view: view(5, ViewState::Open, vec![a]),
+        });
+        assert_eq!(toggle_min(&m, 5), vec![state_call(5, ViewState::Minimised)]);
+        assert_eq!(
+            set_state(&mut m, 5, ViewState::Closed, "close view"),
+            vec![state_call(5, ViewState::Closed)]
+        );
+        assert_eq!(m.undo(), vec![state_call(5, ViewState::Open)]);
+    }
+}

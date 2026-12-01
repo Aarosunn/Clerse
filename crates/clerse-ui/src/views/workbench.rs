@@ -137,6 +137,8 @@ pub struct Workbench {
     /// A Viewer's tab chip (attachment id) grabbed at this screen point: released elsewhere, it
     /// moves or tears off (`drop_tab`).
     tab_drag: Option<(WinId, Point<Pixels>)>,
+    /// A torn-off tab waits for its new View: (newest View id before it, drop point in canvas px).
+    torn_off: Option<(clerse_protocol::ViewId, f32, f32)>,
     /// Last pointer position of a middle-button pan (it starts anywhere, also over a window).
     mid_drag: Option<Point<Pixels>>,
     /// The canvas rect of the last frame: a resize keeps the world point at its centre.
@@ -281,6 +283,7 @@ impl Workbench {
             switcher: None,
             switcher_at: 0.,
             tab_drag: None,
+            torn_off: None,
             mid_drag: None,
             last_canvas: None,
             camera_auto: false,
@@ -789,6 +792,7 @@ impl Workbench {
     }
 
     fn refresh_canvas(&mut self, cx: &mut Context<Self>) {
+        self.place_torn_off();
         let Source::Live(l) = &mut self.source else {
             return;
         };
@@ -1249,23 +1253,7 @@ impl Workbench {
             let Some(node) = l.node_of_item.get(&(wid, i)).copied() else {
                 return;
             };
-            let tools = l
-                .model
-                .nodes
-                .iter()
-                .find(|n| n.id == node)
-                .map_or(0, |n| n.content.tools.len());
-            let keys: Vec<(NodeId, usize)> = (0..tools).map(|t| (node, t)).collect();
-            let open = keys.iter().any(|k| l.ui.open_attachments.contains(k));
-            for k in keys {
-                if open {
-                    l.ui.open_attachments.remove(&k);
-                } else {
-                    l.ui.open_attachments.insert(k);
-                }
-            }
-            l.dirty = true;
-            return cx.notify();
+            return self.toggle_message_views(node, cx);
         }
         let Some(w) = self.scene.windows.iter().find(|w| w.id == wid) else {
             return;
@@ -1345,6 +1333,9 @@ impl Workbench {
             WinEvent::ViewerTab(tab) => self.show_tab(tab, cx),
             WinEvent::TabGrab(tab, at) => self.tab_drag = Some((tab, at)),
             WinEvent::Rename(id) => self.start_rename(id, window, cx),
+            WinEvent::Close(id) if crate::viewer::view_of_win(id).is_some() => {
+                self.close_view(id, cx)
+            }
             WinEvent::Close(id) => self.close_window(id, window, cx),
         }
     }
@@ -1491,6 +1482,11 @@ impl Workbench {
             l.dirty = true;
             return cx.notify();
         }
+        if let ToolClick::Open(t) = c
+            && canvas
+        {
+            return self.open_tool(node, t, cx);
+        }
         if c == ToolClick::Retry {
             // The failed reply's prompt, asked again as a new sibling turn.
             let prompt = l
@@ -1505,7 +1501,6 @@ impl Workbench {
         }
         let (set, key) = match c {
             ToolClick::Group(k) => (&mut l.ui.tools_open, (node, k)),
-            ToolClick::Open(t) if canvas => (&mut l.ui.open_attachments, (node, t)),
             ToolClick::Open(_)
             | ToolClick::Minimise
             | ToolClick::Restore
@@ -1762,13 +1757,17 @@ impl Workbench {
                 let found = match self.live_ref() {
                     Some(l) => {
                         let mut v = vec![];
-                        for &(node, t) in &l.ui.open_attachments {
-                            let Some(n) = l.model.nodes.iter().find(|n| n.id == node) else {
+                        let open = l
+                            .model
+                            .views
+                            .iter()
+                            .filter(|x| x.state == clerse_protocol::ViewState::Open);
+                        for tab in open.flat_map(|x| &x.tabs) {
+                            let Some((n, t)) = crate::viewer::tool_of(&l.model, tab) else {
                                 continue;
                             };
-                            if l.win_of_node.get(&node).copied() == win
-                                && let Some(a) =
-                                    n.content.tools.get(t).and_then(crate::attach::viewer_input)
+                            if l.win_of_node.get(&n.id).copied() == win
+                                && let Some(a) = crate::attach::viewer_input(&n.content.tools[t])
                             {
                                 v.push(a);
                             }
@@ -1913,112 +1912,23 @@ impl Workbench {
         cx.notify();
     }
 
-    /// A Viewer's `-` / its folded tab: fold it to tab + base, or restore it (live only).
+    /// A Viewer's `-` / its folded tab: fold it to tab + base, or restore it (live only). A
+    /// View's state is the daemon's; a pinned file's is UI state.
     fn minimise(&mut self, id: WinId, cx: &mut Context<Self>) {
         if let Some(l) = self.live_mut() {
-            if !l.ui.win_min.remove(&id) {
-                l.ui.win_min.insert(id);
+            match crate::viewer::view_of_win(id) {
+                Some(v) => {
+                    let calls = crate::viewer::toggle_min(&l.model, v);
+                    l.send_all(calls);
+                }
+                None if !l.ui.win_min.remove(&id) => {
+                    l.ui.win_min.insert(id);
+                }
+                None => {}
             }
             l.dirty = true;
             cx.notify();
         }
-    }
-
-    /// Show attachment `tab` in its Viewer (live only). Ids: `derive::attachment_win`.
-    fn show_tab(&mut self, tab: WinId, cx: &mut Context<Self>) {
-        if let Some(l) = self.live_mut()
-            && let Some(key) = crate::derive::tab_group(&l.ui, &l.win_of_node, tab)
-        {
-            l.ui.viewer_tab.insert(key, tab);
-            l.dirty = true;
-            cx.notify();
-        }
-    }
-
-    /// A Viewer's tab chip released at screen point `to`: over another Viewer of the same chat it
-    /// moves there; over its own Viewer nothing; anywhere else it tears off into a Viewer of its own
-    /// with its top-left near the drop point. The last tab of a Viewer cannot be torn off.
-    fn drop_tab(&mut self, tab: WinId, to: Point<Pixels>, cx: &mut Context<Self>) {
-        use crate::derive::{attachment_node, tab_group};
-        let cam = self.camera;
-        let (x, y) = (
-            (f32::from(to.x) - cam.pan.x) / cam.zoom,
-            (f32::from(to.y) - cam.pan.y) / cam.zoom,
-        );
-        let Some(l) = self.live_ref() else {
-            return;
-        };
-        let chat = l.win_of_node.get(&attachment_node(tab));
-        let viewers = || {
-            self.scene
-                .windows
-                .iter()
-                .filter(|w| w.kind != WinKind::Thread && w.id & (1 << 62) != 0)
-        };
-        let Some(src) = viewers().find(|w| w.id == tab || w.tabs.iter().any(|t| t.id == tab))
-        else {
-            return;
-        };
-        let at = |w: &&crate::scene::Win| {
-            let r = w.rect;
-            r.x <= x && x < r.x + r.w && r.y <= y && y < r.y + r.h
-        };
-        let target = viewers()
-            .filter(at)
-            .find(|w| w.id != src.id && l.win_of_node.get(&attachment_node(w.id)) == chat);
-        let ids = |w: &crate::scene::Win| -> Vec<WinId> {
-            if w.tabs.is_empty() {
-                vec![w.id]
-            } else {
-                w.tabs.iter().map(|t| t.id).collect()
-            }
-        };
-        let rest: Vec<WinId> = ids(src).into_iter().filter(|&i| i != tab).collect();
-        // (new group key, where the dragged tab's Viewer sits after, target Viewer's old/new id)
-        let (key, pos, moved) = match target {
-            Some(t) => (
-                tab_group(&l.ui, &l.win_of_node, t.id),
-                None,
-                Some((t.id, t.id.min(tab))),
-            ),
-            None if viewers().filter(at).any(|w| w.id == src.id) => return,
-            None if rest.is_empty() => return,
-            None => (Some(tab), Some((x - 20., y - 8.)), None),
-        };
-        let Some(key) = key else {
-            return;
-        };
-        let src_id = src.id;
-        let Some(l) = self.live_mut() else {
-            return;
-        };
-        l.ui.tab_home.insert(tab, key);
-        l.ui.viewer_tab.insert(key, tab);
-        // Overrides follow a Viewer whose id (its first tab's) changes.
-        let rekey = |ui: &mut crate::derive::UiState, old: WinId, new: WinId| {
-            if old == new {
-                return;
-            }
-            if let Some(p) = ui.win_pos.remove(&old) {
-                ui.win_pos.insert(new, p);
-            }
-            if ui.win_min.remove(&old) {
-                ui.win_min.insert(new);
-            }
-        };
-        if let Some(&first) = rest.iter().min() {
-            rekey(&mut l.ui, src_id, first);
-        }
-        l.ui.win_pos.remove(&tab);
-        l.ui.win_min.remove(&tab);
-        if let Some((old, new)) = moved {
-            rekey(&mut l.ui, old, new);
-        }
-        if let Some(p) = pos {
-            l.ui.win_pos.insert(tab, p);
-        }
-        l.dirty = true;
-        cx.notify();
     }
 
     /// Drag the grabbed Viewer to the pointer: the override is its rect's top-left plus the
@@ -2669,6 +2579,8 @@ mod canvas_chats;
 mod canvas_save;
 #[path = "radial.rs"]
 mod radial;
+#[path = "view_windows.rs"]
+mod view_windows;
 
 /// Scrim plus `panel` centred horizontally, `top` design px from the top of a 1000 px window
 /// (less in a shorter one); a panel taller than the rest of the window scrolls (`fit::sheet_top`).
@@ -4025,8 +3937,8 @@ mod tests {
     /// take the move back and do it again.
     #[gpui::test]
     fn a_window_move_is_saved_and_undone_with_u(cx: &mut TestAppContext) {
-        let (wb, cx) = open_with_viewer(cx);
-        let id = crate::derive::pinned_win(0);
+        let (wb, cx) = open_with_tabs(cx);
+        let id = crate::viewer::view_win(1);
         let before = rect_of(&wb, cx, id);
         sent(&wb, cx);
         let grab = cx
@@ -4045,7 +3957,7 @@ mod tests {
         let saved = |c: &[Call]| {
             c.iter().any(|c| {
                 matches!(c, Call::CanvasSet { layout, .. }
-                    if layout.windows.iter().any(|p| p.id == id as i64))
+                    if layout.windows.iter().any(|p| p.kind == clerse_protocol::WindowKind::View && p.id == 1))
             })
         };
         assert!(saved(&sent(&wb, cx)), "the move was saved");
@@ -4399,7 +4311,43 @@ mod tests {
         assert_eq!(rect_of(&wb, cx, id), before);
     }
 
-    /// A live chat whose node 2 has two open attachments (a Read and a Bash): one tabbed Viewer.
+    /// The daemon's answer to a View call, as the model applies it.
+    fn view_answer(wb: &Entity<Workbench>, cx: &mut VisualTestContext, v: clerse_protocol::View) {
+        wb.update(cx, |t, _| {
+            let l = t.live_mut().unwrap();
+            l.model.apply(Event::ViewUpdated { view: v });
+            l.dirty = true;
+        });
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+    }
+
+    fn a_view(id: i64, tabs: Vec<clerse_protocol::ViewTab>) -> clerse_protocol::View {
+        clerse_protocol::View {
+            id,
+            project_id: 1,
+            node_id: Some(2),
+            linked_id: None,
+            state: clerse_protocol::ViewState::Open,
+            tabs,
+            created_at: 0,
+            updated_at: 0,
+        }
+    }
+
+    /// The tab for tool `t` of node 2.
+    fn tool_tab(
+        wb: &Entity<Workbench>,
+        cx: &mut VisualTestContext,
+        t: usize,
+    ) -> clerse_protocol::ViewTab {
+        wb.read_with(cx, |w, _| {
+            let m = &w.live_ref().unwrap().model;
+            crate::viewer::tab_for_tool(&m.nodes[m.index_of(2).unwrap()], t).unwrap()
+        })
+    }
+
+    /// A live chat whose node 2 has two tools (a Read and a Bash) in one View (id 1).
     fn open_with_tabs(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
         let (wb, cx) = open_live(cx);
         wb.update(cx, |t, _| {
@@ -4417,21 +4365,17 @@ mod tests {
                 call("a", "Read", "file_path", "/w/a.rs"),
                 call("b", "Bash", "command", "ls"),
             ];
-            l.ui.open_attachments.extend([(2, 0), (2, 1)]);
             l.dirty = true;
         });
-        cx.update(|w, _| w.refresh());
-        cx.run_until_parked();
+        let tabs = vec![tool_tab(&wb, cx, 0), tool_tab(&wb, cx, 1)];
+        view_answer(&wb, cx, a_view(1, tabs));
         (wb, cx)
     }
 
     #[gpui::test]
-    fn two_open_attachments_of_a_chat_are_one_viewer_with_a_tab_strip(cx: &mut TestAppContext) {
+    fn a_view_draws_its_tabs_and_a_chip_shows_one(cx: &mut TestAppContext) {
         let (wb, cx) = open_with_tabs(cx);
-        let (a, b) = (
-            crate::derive::attachment_win(2, 0),
-            crate::derive::attachment_win(2, 1),
-        );
+        let v = crate::viewer::view_win(1);
         let viewer = |cx: &mut VisualTestContext| {
             wb.read_with(cx, |t, _| {
                 let vs: Vec<_> = t
@@ -4441,41 +4385,30 @@ mod tests {
                     .filter(|w| w.kind != crate::scene::WinKind::Thread)
                     .collect();
                 assert_eq!(vs.len(), 1, "one window, not two");
-                let v = vs[0];
-                assert_eq!(v.id, a, "named by its first tab");
-                let links: Vec<_> = t.scene.links.iter().filter(|l| l.to_win == a).collect();
+                let links: Vec<_> = t.scene.links.iter().filter(|l| l.to_win == v).collect();
                 assert_eq!(links.len(), 2, "each tab keeps its chat link");
                 (
-                    v.title.clone(),
-                    v.tabs.iter().map(|t| t.active).collect::<Vec<_>>(),
+                    vs[0].kind,
+                    vs[0].tabs.iter().map(|t| t.active).collect::<Vec<_>>(),
                 )
             })
         };
-        assert_eq!(viewer(cx), ("a.rs".to_string(), vec![true, false]));
+        use crate::scene::WinKind;
+        assert_eq!(viewer(cx), (WinKind::File, vec![true, false]));
+        let b = crate::viewer::tab_id(1, 1);
         click_on(cx, Box::leak(format!("viewer-tab-{b}").into_boxed_str()));
-        assert_eq!(viewer(cx), ("ls".to_string(), vec![false, true]));
+        assert_eq!(viewer(cx), (WinKind::Terminal, vec![false, true]));
     }
 
+    /// V010 §4: a tab torn out onto bare canvas becomes a View of its own (placed where it was
+    /// dropped once the daemon made it); dropped onto another View it moves there, and a View
+    /// left empty is deleted. Rewritten from run 6's UI-only tab_home test: tabs are daemon data.
     #[gpui::test]
-    fn a_tab_dragged_out_of_a_viewer_tears_off_and_dropped_on_one_moves_back(
+    fn a_tab_dragged_out_of_a_view_tears_off_and_dropped_on_one_moves_back(
         cx: &mut TestAppContext,
     ) {
-        use crate::scene::WinKind;
         let (wb, cx) = open_with_tabs(cx);
-        let (a, b) = (
-            crate::derive::attachment_win(2, 0),
-            crate::derive::attachment_win(2, 1),
-        );
-        let viewers = |cx: &mut VisualTestContext| {
-            wb.read_with(cx, |t, _| {
-                t.scene
-                    .windows
-                    .iter()
-                    .filter(|w| w.kind != WinKind::Thread)
-                    .map(|w| (w.id, w.tabs.len(), w.rect, w.title.clone()))
-                    .collect::<Vec<_>>()
-            })
-        };
+        sent(&wb, cx);
         let drag = |cx: &mut VisualTestContext, from: Point<Pixels>, to: Point<Pixels>| {
             let m = Modifiers::default();
             cx.simulate_mouse_move(from, None, m);
@@ -4484,43 +4417,48 @@ mod tests {
             cx.simulate_mouse_up(to, MouseButton::Left, m);
             cx.run_until_parked();
         };
-        let chip = |cx: &mut VisualTestContext, id: WinId| {
-            cx.debug_bounds(Box::leak(format!("viewer-tab-{id}").into_boxed_str()))
-                .unwrap()
-                .center()
-        };
-        assert_eq!(viewers(cx).len(), 1);
-        // Tear tab b out onto bare canvas, below the Viewer.
-        let zoom = wb.read_with(cx, |t, _| t.camera.zoom);
-        let pan = wb.read_with(cx, |t, _| t.camera.pan);
-        let from = chip(cx, b);
-        let to = point(from.x - px(300.), from.y + px(250.));
-        drag(cx, from, to);
-        let v = viewers(cx);
-        assert_eq!(v.len(), 2, "{v:?}");
-        let (torn, kept) = (
-            v.iter().find(|w| w.0 == b).unwrap(),
-            v.iter().find(|w| w.0 == a).unwrap(),
-        );
-        assert_eq!((torn.1, kept.1), (0, 0), "each is a plain window now");
-        assert!((torn.2.x - ((f32::from(to.x) - pan.x) / zoom - 20.)).abs() < 0.01);
-        assert!((torn.2.y - ((f32::from(to.y) - pan.y) / zoom - 8.)).abs() < 0.01);
-        wb.read_with(cx, |t, _| {
-            let links = |w| t.scene.links.iter().filter(|l| l.to_win == w).count();
-            assert_eq!((links(a), links(b)), (1, 1), "each has its own line");
-        });
-        // A lone Viewer's tab cannot be torn off (here: called directly, it has no strip).
-        wb.update(cx, |t, cx| t.drop_tab(b, point(px(5.), px(5.)), cx));
-        assert_eq!(viewers(cx).len(), 2, "the last tab is refused");
-        // Drop b's tab onto a's Viewer: one tabbed Viewer again.
-        let on_a = cx
-            .debug_bounds(Box::leak(format!("win-{a}").into_boxed_str()))
+        let b = crate::viewer::tab_id(1, 1);
+        let from = cx
+            .debug_bounds(Box::leak(format!("viewer-tab-{b}").into_boxed_str()))
             .unwrap()
             .center();
-        wb.update(cx, |t, cx| t.drop_tab(b, on_a, cx));
-        let v = viewers(cx);
-        assert_eq!(v.len(), 1, "{v:?}");
-        assert_eq!((v[0].0, v[0].1), (a, 2));
+        let to = point(from.x - px(300.), from.y + px(250.));
+        let (zoom, pan) = wb.read_with(cx, |t, _| (t.camera.zoom, t.camera.pan));
+        drag(cx, from, to);
+        let calls = sent(&wb, cx);
+        let (ta, tb) = (tool_tab(&wb, cx, 0), tool_tab(&wb, cx, 1));
+        assert!(
+            matches!(&calls[..], [Call::ViewCreate { tabs, .. }, Call::ViewUpdate { view_id: 1, tabs: Some(rest), .. }]
+                if *tabs == vec![tb.clone()] && *rest == vec![ta.clone()]),
+            "{calls:?}"
+        );
+        // The daemon answers: View 2 holds b, View 1 keeps a; View 2 lands at the drop point.
+        view_answer(&wb, cx, a_view(1, vec![ta.clone()]));
+        view_answer(&wb, cx, a_view(2, vec![tb.clone()]));
+        let r = rect_of(&wb, cx, crate::viewer::view_win(2));
+        assert!(
+            (r.x - ((f32::from(to.x) - pan.x) / zoom - 20.)).abs() < 0.01,
+            "{r:?}"
+        );
+        assert!((r.y - ((f32::from(to.y) - pan.y) / zoom - 8.)).abs() < 0.01);
+        let calls = sent(&wb, cx);
+        assert!(matches!(&calls[..], [Call::CanvasSet { .. }]), "{calls:?}");
+        // Drop View 2's tab onto View 1: it moves there and View 2 goes.
+        let on_1 = cx
+            .debug_bounds(Box::leak(
+                format!("win-{}", crate::viewer::view_win(1)).into_boxed_str(),
+            ))
+            .unwrap()
+            .center();
+        wb.update(cx, |t, cx| {
+            t.drop_tab(crate::viewer::tab_id(2, 0), on_1, cx)
+        });
+        let calls = sent(&wb, cx);
+        assert!(
+            matches!(&calls[..], [Call::ViewUpdate { view_id: 1, tabs: Some(t), .. }, Call::ViewDelete { view_id: 2 }]
+                if *t == vec![ta, tb]),
+            "{calls:?}"
+        );
     }
 
     #[gpui::test]
@@ -4556,10 +4494,7 @@ mod tests {
         });
         cx.update(|w, _| w.refresh());
         cx.run_until_parked();
-        let (a, pin) = (
-            crate::derive::attachment_win(2, 0),
-            crate::derive::pinned_win(0),
-        );
+        let (a, pin) = (crate::viewer::view_win(1), crate::derive::pinned_win(0));
         let chat = wb.read_with(cx, |t, _| t.scene.selected.unwrap());
         let (chat0, pin0) = (rect_of(&wb, cx, chat), rect_of(&wb, cx, pin));
         click_on(cx, "bar-Tidy");
@@ -4927,18 +4862,23 @@ mod tests {
         });
         let row: &'static str = Box::leak(format!("tool-{win}-{}-0", reply + 1).into_boxed_str());
         // Its rows are drawn now, and a read row opens its file window.
+        sent(&wb, cx);
         click_on(cx, row);
-        wb.read_with(cx, |t, _| {
-            assert!(t.live_ref().unwrap().ui.open_attachments.contains(&(2, 0)));
-        });
+        let calls = sent(&wb, cx);
+        assert!(
+            matches!(&calls[..], [Call::ViewCreate { tabs, .. }] if tabs[0].tool_use_id.as_deref() == Some("t0")),
+            "{calls:?}"
+        );
         click_on(cx, group);
         wb.read_with(cx, |t, _| {
             assert!(t.live_ref().unwrap().ui.tools_open.is_empty())
         });
         click_on(cx, edit);
-        wb.read_with(cx, |t, _| {
-            assert!(t.live_ref().unwrap().ui.open_attachments.contains(&(2, 2)));
-        });
+        let calls = sent(&wb, cx);
+        assert!(
+            matches!(&calls[..], [Call::ViewCreate { tabs, .. }] if tabs[0].tool_use_id.as_deref() == Some("t2")),
+            "{calls:?}"
+        );
 
         // The dash on a finished line folds every finished tool line of every chat into one
         // chip after the reply; the chip's click brings them all back.
@@ -4953,10 +4893,10 @@ mod tests {
         cx.run_until_parked();
         // (debug bounds of lines that left are not cleared: the chip being drawn is the proof.)
         assert!(cx.debug_bounds(chip).is_some());
+        // The dash stopped at mouse down: the line's own click (open its View) did not also
+        // fire, and no tool line is left in the scene.
+        assert!(sent(&wb, cx).is_empty());
         wb.read_with(cx, |t, _| {
-            // The dash stopped at mouse down: the line's own click (open / close its window)
-            // did not also fire, and no tool line is left in the scene.
-            assert!(t.live_ref().unwrap().ui.open_attachments.contains(&(2, 2)));
             let w = t.scene.windows.iter().find(|w| w.id == win).unwrap();
             let Body::Thread { items, .. } = &w.body else {
                 panic!()

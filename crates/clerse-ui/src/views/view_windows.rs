@@ -1,0 +1,172 @@
+//! Views on the canvas (V010-SPEC 4): the mouse and key actions on View windows, sent to the
+//! daemon (`viewer` builds the calls; answers and `view_updated` redraw). A child module of the
+//! workbench.
+
+use clerse_protocol::{NodeId, ViewId, ViewState, WindowKind, WindowPlacement};
+use gpui::{Context, Pixels, Point};
+
+use super::{Source, Workbench};
+use crate::scene::WinId;
+use crate::viewer;
+
+impl Workbench {
+    /// A click on a tool line: its content opens as a tab in a View.
+    pub(super) fn open_tool(&mut self, node: NodeId, t: usize, cx: &mut Context<Self>) {
+        let Some(l) = self.live_mut() else {
+            return;
+        };
+        let (calls, show) = viewer::open_tool(&l.model, node, t);
+        if let Some((v, i)) = show {
+            l.ui.view_tab.insert(v, i);
+        }
+        l.send_all(calls);
+        l.dirty = true;
+        cx.notify();
+    }
+
+    /// `o` (or a margin icon) on a reply: its tools open as tabs; when every one of them is
+    /// already in an open View, those Views close instead (undoable).
+    pub(super) fn toggle_message_views(&mut self, node: NodeId, cx: &mut Context<Self>) {
+        let Some(l) = self.live_mut() else {
+            return;
+        };
+        let Some(n) = l.model.index_of(node).map(|i| l.model.nodes[i].clone()) else {
+            return;
+        };
+        let tools: Vec<usize> = (0..n.content.tools.len())
+            .filter(|&t| viewer::tab_for_tool(&n, t).is_some())
+            .collect();
+        let held: Vec<Option<(ViewId, usize)>> = tools
+            .iter()
+            .map(|&t| viewer::find_tool(&l.model, node, t))
+            .collect();
+        let open = |v: ViewId| {
+            l.model
+                .views
+                .iter()
+                .any(|x| x.id == v && x.state == ViewState::Open)
+        };
+        if !held.is_empty() && held.iter().all(|h| h.is_some_and(|(v, _)| open(v))) {
+            let mut ids: Vec<ViewId> = held.into_iter().flatten().map(|(v, _)| v).collect();
+            ids.dedup();
+            for v in ids {
+                let calls = viewer::set_state(&mut l.model, v, ViewState::Closed, "close view");
+                l.send_all(calls);
+            }
+        } else if let Some(&t) = tools.first() {
+            // One at a time: the first creates the View, the rest join it once it exists.
+            // ponytail: only the first missing tool opens per press; press again for the next.
+            let t = tools
+                .iter()
+                .zip(&held)
+                .find(|(_, h)| h.is_none())
+                .map_or(t, |(t, _)| *t);
+            let (calls, show) = viewer::open_tool(&l.model, node, t);
+            if let Some((v, i)) = show {
+                l.ui.view_tab.insert(v, i);
+            }
+            l.send_all(calls);
+        }
+        l.dirty = true;
+        cx.notify();
+    }
+
+    /// Show a View's tab (its chip in the strip).
+    pub(super) fn show_tab(&mut self, tab: WinId, cx: &mut Context<Self>) {
+        if let Some(l) = self.live_mut()
+            && let Some((v, i)) = viewer::tab_of(tab)
+        {
+            l.ui.view_tab.insert(v, i);
+            l.dirty = true;
+            cx.notify();
+        }
+    }
+
+    /// A View's x: it closes (kept in the collection; `u` reopens it).
+    pub(super) fn close_view(&mut self, id: WinId, cx: &mut Context<Self>) {
+        if let Some(l) = self.live_mut()
+            && let Some(v) = viewer::view_of_win(id)
+        {
+            let calls = viewer::set_state(&mut l.model, v, ViewState::Closed, "close view");
+            l.send_all(calls);
+            l.dirty = true;
+            cx.notify();
+        }
+    }
+
+    /// A tab chip released at screen point `to`: over another View it moves there; over its own
+    /// View nothing; anywhere else it tears off into a View of its own, placed near the drop
+    /// point once the daemon has made it. A View's only tab drags the View instead (window.rs).
+    pub(super) fn drop_tab(&mut self, tab: WinId, to: Point<Pixels>, cx: &mut Context<Self>) {
+        let Some((from, i)) = viewer::tab_of(tab) else {
+            return;
+        };
+        let cam = self.camera;
+        let (x, y) = (
+            (f32::from(to.x) - cam.pan.x) / cam.zoom,
+            (f32::from(to.y) - cam.pan.y) / cam.zoom,
+        );
+        let under = self.scene.windows.iter().rev().find(|w| {
+            let r = w.rect;
+            r.x <= x && x < r.x + r.w && r.y <= y && y < r.y + r.h
+        });
+        let target = under.and_then(|w| viewer::view_of_win(w.id));
+        let Some(l) = self.live_mut() else {
+            return;
+        };
+        let calls = match target {
+            Some(t) if t == from => return,
+            Some(t) => {
+                let n = l
+                    .model
+                    .views
+                    .iter()
+                    .find(|v| v.id == t)
+                    .map(|v| v.tabs.len());
+                if let Some(n) = n {
+                    l.ui.view_tab.insert(t, n);
+                }
+                viewer::move_tab(&mut l.model, from, i, t)
+            }
+            None => {
+                let calls = viewer::tear_off(&l.model, from, i);
+                if !calls.is_empty() {
+                    let newest = l.model.views.iter().map(|v| v.id).max().unwrap_or(0);
+                    self.torn_off = Some((newest, x - 20., y - 8.));
+                }
+                calls
+            }
+        };
+        let Some(l) = self.live_mut() else {
+            return;
+        };
+        l.send_all(calls);
+        l.dirty = true;
+        cx.notify();
+    }
+
+    /// Before a derive: a View made by a tear-off has arrived, so save it where it was dropped.
+    pub(super) fn place_torn_off(&mut self) {
+        let Some((newest, x, y)) = self.torn_off else {
+            return;
+        };
+        let Source::Live(l) = &mut self.source else {
+            return;
+        };
+        let Some(id) = l.model.views.iter().map(|v| v.id).find(|&v| v > newest) else {
+            return;
+        };
+        self.torn_off = None;
+        let mut layout = l.model.layout.clone().unwrap_or_default();
+        layout.windows.push(WindowPlacement {
+            kind: WindowKind::View,
+            id,
+            x: x as f64,
+            y: y as f64,
+            w: 0.,
+            h: 0.,
+        });
+        let calls = l.model.set_layout(layout, None);
+        l.send_all(calls);
+    }
+}

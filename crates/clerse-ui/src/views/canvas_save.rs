@@ -21,6 +21,10 @@ impl Workbench {
         let Some((id, _)) = self.win_drag else {
             return;
         };
+        // A pinned file is not in the layout (it is not kept across launches): its drag stays.
+        if id & crate::derive::pinned_win(0) != 0 {
+            return;
+        }
         let Source::Live(l) = &mut self.source else {
             return;
         };
@@ -29,11 +33,7 @@ impl Workbench {
         };
         let saved = l.model.layout.clone().unwrap_or_default();
         // A tiled window keeps its tile size; anything else keeps its derived size (0).
-        let (w, h) = saved
-            .windows
-            .iter()
-            .find(|p| p.id == id as i64)
-            .map_or((0., 0.), |p| (p.w as f32, p.h as f32));
+        let (w, h) = placement::find(&saved, id).map_or((0., 0.), |p| (p.w as f32, p.h as f32));
         let rects = HashMap::from([(id, Rect { x, y, w, h })]);
         let nodes = &l.model.nodes;
         let is_root = |w: WinId| {

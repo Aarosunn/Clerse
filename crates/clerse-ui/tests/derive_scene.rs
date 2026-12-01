@@ -5,8 +5,7 @@ use clerse_protocol::{
     Project, Role, ToolCall, ToolPermission,
 };
 use clerse_ui::derive::{
-    Derived, PinnedFile, UiState, attachment_win, derive, format_duration, pinned_win,
-    relative_time,
+    Derived, PinnedFile, UiState, derive, format_duration, pinned_win, relative_time,
 };
 use clerse_ui::scene::*;
 use clerse_ui::state::Model;
@@ -58,6 +57,33 @@ fn model(nodes: Vec<Node>) -> Model {
     );
     m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
     m
+}
+
+/// Give `m` one open View (id 1, made at node 4) holding these tools as tabs, in order.
+fn with_view(m: &mut Model, tools: &[(NodeId, usize)]) {
+    let tabs = tools
+        .iter()
+        .map(|&(n, t)| {
+            clerse_ui::viewer::tab_for_tool(&m.nodes[m.index_of(n).unwrap()], t).unwrap()
+        })
+        .collect();
+    m.apply(Event::ViewUpdated {
+        view: clerse_protocol::View {
+            id: 1,
+            project_id: 1,
+            node_id: Some(4),
+            linked_id: None,
+            state: clerse_protocol::ViewState::Open,
+            tabs,
+            created_at: 0,
+            updated_at: 0,
+        },
+    });
+}
+
+/// The window of View 1.
+fn view1() -> WinId {
+    clerse_ui::viewer::view_win(1)
 }
 
 fn run(m: &Model, ui: &UiState) -> Derived {
@@ -291,7 +317,7 @@ fn tools_become_tool_lines_and_attachments_and_open_as_windows() {
         tool("Grep", json!({"pattern": "foo"}), None, false),
         tool("Bash", json!({"command": "cargo test"}), Some("boom"), true),
     ];
-    let m = model(nodes);
+    let mut m = model(nodes);
     let d = run(&m, &UiState::default());
     let it = items(&d, 1);
     assert_eq!(it.len(), 4 + 3);
@@ -326,17 +352,15 @@ fn tools_become_tool_lines_and_attachments_and_open_as_windows() {
         ("$", ToolState::Failed, 2)
     );
 
-    // Open the Bash terminal (tool 2 = second attachment).
-    let ui = UiState {
-        open_attachments: [(4, 2)].into(),
-        ..Default::default()
-    };
+    // Open the Bash terminal (tool 2 = second attachment) in a View.
+    let ui = UiState::default();
+    with_view(&mut m, &[(4, 2)]);
     let d = run(&m, &ui);
-    let id = attachment_win(4, 2);
+    let id = view1();
     let w = win(&d, id);
     assert_eq!(
-        (w.kind, w.title.as_str()),
-        (WinKind::Terminal, "cargo test")
+        (w.kind, w.title.as_str(), w.tabs[0].title.as_str()),
+        (WinKind::Terminal, "View", "cargo test")
     );
     assert_eq!(
         w.body,
@@ -360,12 +384,9 @@ fn tools_become_tool_lines_and_attachments_and_open_as_windows() {
     );
 
     // The diff numbers from 1.
-    let ui = UiState {
-        open_attachments: [(4, 0)].into(),
-        ..Default::default()
-    };
+    with_view(&mut m, &[(4, 0)]);
     let d = run(&m, &ui);
-    let Body::Unified { rows, path, .. } = &win(&d, attachment_win(4, 0)).body else {
+    let Body::Unified { rows, path, .. } = &win(&d, view1()).body else {
         panic!()
     };
     assert!(path.ends_with(".rs") || !path.is_empty());
@@ -709,10 +730,8 @@ fn a_pending_request_outranks_a_live_turn_and_only_chats_have_a_status() {
     nodes[3].status = NodeStatus::Streaming;
     nodes[3].content.tools = vec![tool("Bash", json!({"command": "ls"}), None, false)];
     let mut m = model(nodes);
-    let ui = UiState {
-        open_attachments: [(4, 0)].into(),
-        ..Default::default()
-    };
+    with_view(&mut m, &[(4, 0)]);
+    let ui = UiState::default();
     assert_eq!(win(&run(&m, &ui), 1).status, TabStatus::Running);
     m.apply(Event::ControlRequest(request(
         "r1",
@@ -723,7 +742,7 @@ fn a_pending_request_outranks_a_live_turn_and_only_chats_have_a_status() {
     )));
     let d = run(&m, &ui);
     assert_eq!(win(&d, 1).status, TabStatus::Waiting);
-    assert_eq!(win(&d, attachment_win(4, 0)).status, TabStatus::None);
+    assert_eq!(win(&d, view1()).status, TabStatus::None);
     // Answered: back to what the turn is doing.
     m.apply(Event::PermissionResolved {
         request_id: "r1".into(),
@@ -1265,7 +1284,7 @@ fn a_failed_edit_says_so_on_its_row_and_in_its_window_and_nothing_opens_by_itsel
         Some("String to replace not found in file.\nmore"),
         true,
     )];
-    let m = model(nodes);
+    let mut m = model(nodes);
     let d = run(&m, &UiState::default());
     assert!(
         d.scene.windows.iter().all(|w| w.kind != WinKind::Diff),
@@ -1278,12 +1297,9 @@ fn a_failed_edit_says_so_on_its_row_and_in_its_window_and_nothing_opens_by_itsel
         r.stat.as_deref(),
         Some("did not apply \u{b7} String to replace not found in file.")
     );
-    let ui = UiState {
-        open_attachments: [(4, 0)].into(),
-        ..Default::default()
-    };
-    let d = run(&m, &ui);
-    let Body::Unified { banner, .. } = &win(&d, attachment_win(4, 0)).body else {
+    with_view(&mut m, &[(4, 0)]);
+    let d = run(&m, &UiState::default());
+    let Body::Unified { banner, .. } = &win(&d, view1()).body else {
         panic!()
     };
     assert_eq!(
@@ -1341,9 +1357,12 @@ fn a_pinned_files_title_follows_its_path_not_its_position() {
     assert_eq!(win(&d, pinned_win(0)).title, "b.txt");
 }
 
+/// V010 §4: Views come from the daemon. Rewritten from run 6's "a Viewer's title stays with
+/// its group when a tab is torn off": a View has no title of its own (the window says "View"
+/// and its tab count), and tabs move by `view.update`, not by UI state.
 #[test]
-fn a_viewers_title_stays_with_its_group_when_a_tab_is_torn_off() {
-    use clerse_ui::derive::TitleKey;
+fn a_view_draws_its_shown_tab_folds_when_minimised_and_leaves_when_closed() {
+    use clerse_protocol::ViewState;
     let mut nodes = chain();
     nodes[3].content.tools = vec![
         tool(
@@ -1354,21 +1373,40 @@ fn a_viewers_title_stays_with_its_group_when_a_tab_is_torn_off() {
         ),
         tool("Bash", json!({"command": "ls"}), Some("ok"), false),
     ];
-    let m = model(nodes);
-    let mut ui = UiState {
-        open_attachments: [(4, 0), (4, 1)].into(),
-        ..Default::default()
+    let mut m = model(nodes);
+    with_view(&mut m, &[(4, 0), (4, 1)]);
+    let mut ui = UiState::default();
+    let d = run(&m, &ui);
+    let w = win(&d, view1());
+    assert_eq!((w.title.as_str(), w.meta.as_deref()), ("View", Some("2")));
+    let tabs: Vec<_> = w
+        .tabs
+        .iter()
+        .map(|t| (t.title.as_str(), t.active))
+        .collect();
+    assert_eq!(tabs, [("a.rs", true), ("ls", false)]);
+    assert_eq!(w.kind, WinKind::Diff);
+    // Each tab's tool keeps its line from its margin icon.
+    assert_eq!(
+        d.scene.links.iter().filter(|l| l.to_win == view1()).count(),
+        2
+    );
+    ui.view_tab.insert(1, 1);
+    let w = win(&run(&m, &ui), view1()).clone();
+    assert_eq!((w.kind, w.tabs[1].active), (WinKind::Terminal, true));
+    let set = |m: &mut Model, state| {
+        let mut v = m.views[0].clone();
+        v.state = state;
+        m.apply(Event::ViewUpdated { view: v });
     };
-    // The chat's Viewer (group key 1, window id of its first tab) is renamed.
-    ui.titles.insert(TitleKey::Viewer(1), "Refactor".into());
-    let d = run(&m, &ui);
-    assert_eq!(win(&d, attachment_win(4, 0)).title, "Refactor");
-    // Tear tab 0 off: it is a Viewer of its own, the rest keep the name under a new window id.
-    ui.tab_home
-        .insert(attachment_win(4, 0), attachment_win(4, 0));
-    let d = run(&m, &ui);
-    assert_eq!(win(&d, attachment_win(4, 1)).title, "Refactor");
-    assert_eq!(win(&d, attachment_win(4, 0)).title, "a.rs");
+    set(&mut m, ViewState::Minimised);
+    let w = win(&run(&m, &ui), view1()).clone();
+    assert!(w.folded && w.body == Body::Empty);
+    for gone in [ViewState::Closed, ViewState::Hidden] {
+        set(&mut m, gone);
+        let d = run(&m, &ui);
+        assert!(d.scene.windows.iter().all(|w| w.id != view1()), "{gone:?}");
+    }
 }
 
 #[test]

@@ -590,18 +590,9 @@ const SIDE_ROWS: usize = 14;
 /// the left), each level with the reply that made it. Context items (PDF, notes, btw) have no
 /// backend and are never shown. None when no thread is selected (no project, parked thread).
 pub fn reader_scene(model: &Model, ui: &UiState, now_ms: i64, wide: bool) -> Option<LiveReader> {
-    // The canvas derive with every attachment open gives the thread's items, composer and card,
-    // and each tool's window body, from the same code the canvas uses.
-    // ponytail: opens every tool call of the project, not only this thread's. Measured on
-    // fixtures/tapes/long-stream (42 nodes, 13 tools, debug build): 0.96 ms vs 0.65 ms for the
-    // canvas derive. Restrict to the thread's tools if big projects push it past ~2 ms.
-    let mut all = ui.clone();
-    all.one_window_each = true;
-    for n in &model.nodes {
-        all.open_attachments
-            .extend((0..n.content.tools.len()).map(|t| (n.id, t)));
-    }
-    let d = derive(model, &all, now_ms);
+    // The canvas derive gives the thread's items, composer and card; each tool's body comes from
+    // the same code the canvas Views use (`derive::attachment_window`).
+    let d = derive(model, ui, now_ms);
     let win = d.scene.selected?;
     let w = d.scene.windows.iter().find(|w| w.id == win)?;
     let Body::Thread { items, composer } = &w.body else {
@@ -645,14 +636,19 @@ pub fn reader_scene(model: &Model, ui: &UiState, now_ms: i64, wide: bool) -> Opt
             {
                 files.insert(p);
             }
-            let Some(aw) = d
-                .scene
-                .windows
-                .iter()
-                .find(|x| x.id == attachment_win(n.id, t))
-            else {
+            if crate::derive::attach_kind(&tc.name).is_none() {
                 continue; // not an attachment kind (Grep, Glob, …): its tool line is enough
-            };
+            }
+            let aw = &crate::derive::attachment_window(
+                attachment_win(n.id, t),
+                tc,
+                Rect {
+                    x: 0.,
+                    y: 0.,
+                    w: 0.,
+                    h: 0.,
+                },
+            );
             let (kind, col) = match aw.kind {
                 WinKind::Diff => (SideKind::Diff, g.right),
                 WinKind::Terminal => (SideKind::Terminal, g.right),
