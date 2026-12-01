@@ -282,23 +282,6 @@ pub fn table_columns(
         .collect()
 }
 
-/// Miller columns (menu-2): index of the first column shown, and whether the preview beside
-/// them shows (it needs `preview_min`). The leftmost column drops first: to make room for the
-/// preview while two columns stay, then only so the columns themselves fit (the last one always
-/// stays).
-pub fn miller(w: f32, widths: &[f32], preview_min: f32) -> (usize, bool) {
-    let rest = |first: usize| widths[first..].iter().sum::<f32>();
-    let mut first = 0;
-    while first + 2 < widths.len() && rest(first) + preview_min > w {
-        first += 1;
-    }
-    while first + 1 < widths.len() && rest(first) > w {
-        first += 1;
-    }
-    let used: f32 = widths[first..].iter().sum();
-    (first, w - used >= preview_min)
-}
-
 // ---------------------------------------------------------------- overlays
 
 /// Least space kept between an overlay and the window edge.
@@ -566,19 +549,6 @@ mod tests {
             assert!(used <= w || cols[0] == ColFit::Fixed(140.), "{w}: {used}");
             assert_ne!(cols[0], ColFit::Hidden, "the name always stays");
         }
-    }
-
-    #[test]
-    fn miller_drops_the_leftmost() {
-        let w = [230., 230., 380.];
-        // Design (1344 wide): all three and the preview.
-        assert_eq!(miller(1344., &w, 280.), (0, true));
-        // 1024: the leftmost goes so the preview gets 414.
-        assert_eq!(miller(1024., &w, 280.), (1, true));
-        // 744: two columns fit, the preview (134) does not.
-        assert_eq!(miller(744., &w, 280.), (1, false));
-        // Tiny: the last column always stays.
-        assert_eq!(miller(200., &w, 280.), (2, false));
     }
 
     #[test]

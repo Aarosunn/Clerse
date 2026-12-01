@@ -49,6 +49,7 @@ impl Workbench {
         };
         if !held.is_empty() && held.iter().all(|h| h.is_some_and(|(v, _)| open(v))) {
             let mut ids: Vec<ViewId> = held.into_iter().flatten().map(|(v, _)| v).collect();
+            ids.sort_unstable(); // dedup drops neighbours only: [V1, V2, V1] closed V1 twice
             ids.dedup();
             for v in ids {
                 let calls = viewer::set_state(&mut l.model, v, ViewState::Closed, "close view");

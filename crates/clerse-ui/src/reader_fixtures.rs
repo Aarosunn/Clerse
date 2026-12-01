@@ -228,6 +228,19 @@ mod tests {
                 SideBody::Chat { .. } | SideBody::Window(_)
             ));
         }
+        // `z` focus on the canvas does not dim read mode's columns (review P3 #92).
+        let mut m = model();
+        m.select(Some(14));
+        let ui = UiState {
+            focus: true,
+            ..Default::default()
+        };
+        let f = reader_scene(&m, &ui, NOW, false).unwrap().scene;
+        for it in f.right.groups.iter().flat_map(|g| &g.items) {
+            if let SideBody::Window(w) = &it.body {
+                assert!(!w.dimmed, "{}", it.title);
+            }
+        }
         let b = load("reading-2").unwrap();
         assert_eq!(b.thread.from.map(|f| f.node), Some(4), "a branch read");
         assert!(b.pins_open);

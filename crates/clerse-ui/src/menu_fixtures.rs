@@ -475,7 +475,7 @@ fn workspace_card() -> WorkspaceCard {
     }
 }
 
-// ---- menu-2: columns ----------------------------------------------------------------------------
+// ---- Organize (menu-2) ----------------------------------------------------------------------------
 
 fn organize() -> Organize {
     let mut rows = workspaces();

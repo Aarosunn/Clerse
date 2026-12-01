@@ -679,8 +679,16 @@ pub struct LiveReader {
 /// No subagents, no terminal. None when no thread is selected (no project, parked thread).
 pub fn reader_scene(model: &Model, ui: &UiState, now_ms: i64, wide: bool) -> Option<LiveReader> {
     // The canvas derive gives the thread's items, composer and card, and the View and branch
-    // windows exactly as the canvas draws them.
-    let d = derive(model, ui, now_ms);
+    // windows exactly as the canvas draws them; but not dimmed by the canvas's `z` focus.
+    let d = if ui.focus {
+        let ui = UiState {
+            focus: false,
+            ..ui.clone()
+        };
+        derive(model, &ui, now_ms)
+    } else {
+        derive(model, ui, now_ms)
+    };
     let win = d.scene.selected?;
     let w = d.scene.windows.iter().find(|w| w.id == win)?;
     let Body::Thread { items, composer } = &w.body else {
