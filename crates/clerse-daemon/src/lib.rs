@@ -132,6 +132,10 @@ impl Handle {
         let mut tasks =
             std::mem::take(&mut *self.app.tasks.lock().unwrap_or_else(|e| e.into_inner()));
         tasks.shutdown().await;
+        // A turn stopped mid-block: keep the text its clients were shown.
+        if let Err(e) = self.app.store.flush_live_text() {
+            eprintln!("clerse-daemon: could not save streamed text: {e}");
+        }
         self.app.live.clear(); // idle processes belong to no task
         let _ = std::fs::remove_file(&self.socket);
     }

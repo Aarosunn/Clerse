@@ -7,6 +7,7 @@ use clerse_protocol::{
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::Value;
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
@@ -36,6 +37,10 @@ pub type DbResult<T> = rusqlite::Result<T>;
 // log scan) would stall the tokio worker; upgrade to a pool + spawn_blocking if that ever shows up.
 pub struct Store {
     conn: Mutex<Connection>,
+    /// Text of streaming nodes newer than their row (deltas since the last save; backend item
+    /// 11). Node reads overlay it, `save_node` drops it. Only touched while `conn` is held by
+    /// readers and `save_node`, so a read never sees a row older than a dropped entry.
+    live_text: Mutex<HashMap<NodeId, String>>,
 }
 
 pub fn now_ms() -> i64 {
@@ -62,12 +67,43 @@ impl Store {
         }
         Ok(Store {
             conn: Mutex::new(conn),
+            live_text: Mutex::default(),
         })
     }
 
     fn db(&self) -> MutexGuard<'_, Connection> {
         // A panic while holding the lock leaves SQLite itself consistent; keep going.
         self.conn.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn live(&self) -> MutexGuard<'_, HashMap<NodeId, String>> {
+        self.live_text.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// A streaming node's text so far, kept in memory until its next `save_node`. Reads of the
+    /// node see it at once; a daemon crash before that save loses it (a clean shutdown saves it,
+    /// see [`Self::flush_live_text`]).
+    pub fn set_live_text(&self, id: NodeId, text: &str) {
+        self.live().insert(id, text.to_owned());
+    }
+
+    /// Clean shutdown: write every in-memory text into its row.
+    pub fn flush_live_text(&self) -> DbResult<()> {
+        let ids: Vec<NodeId> = self.live().keys().copied().collect();
+        for id in ids {
+            if let Some(n) = self.get_node(id)? {
+                self.save_node(&n)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// `n` with its in-memory text, if newer than the row. Call with `conn` held.
+    fn overlay(&self, mut n: Node) -> Node {
+        if let Some(t) = self.live().get(&n.id) {
+            n.content.text.clone_from(t);
+        }
+        n
     }
 
     // ---------- plans ----------
@@ -183,7 +219,10 @@ impl Store {
 
     /// Writes the mutable fields (status, content, session id) of `node`.
     pub fn save_node(&self, node: &Node) -> DbResult<()> {
-        save_node_on(&self.db(), node)
+        let db = self.db();
+        save_node_on(&db, node)?;
+        self.live().remove(&node.id);
+        Ok(())
     }
 
     /// Read, change and write node `id` under ONE hold of the store lock, so two writers (the
@@ -290,9 +329,11 @@ impl Store {
     }
 
     pub fn get_node(&self, id: NodeId) -> DbResult<Option<Node>> {
-        self.db()
+        let db = self.db();
+        let n = db
             .query_row(&format!("{NODE_SELECT} WHERE id = ?1"), [id], node_from_row)
-            .optional()
+            .optional()?;
+        Ok(n.map(|n| self.overlay(n)))
     }
 
     /// The project's nodes minus deleted branches (a stamped node and its whole subtree).
@@ -305,7 +346,9 @@ impl Store {
                  UNION SELECT n.id FROM nodes n JOIN gone g ON n.parent_id = g.id)
              {NODE_SELECT} WHERE project_id = ?1 AND id NOT IN gone"
         ))?;
-        stmt.query_map([project_id], node_from_row)?.collect()
+        stmt.query_map([project_id], node_from_row)?
+            .map(|n| n.map(|n| self.overlay(n)))
+            .collect()
     }
 
     /// `id` and everything under it, unordered.
@@ -316,7 +359,9 @@ impl Store {
                  SELECT ?1 UNION SELECT n.id FROM nodes n JOIN sub ON n.parent_id = sub.id)
              {NODE_SELECT} WHERE id IN sub"
         ))?;
-        stmt.query_map([id], node_from_row)?.collect()
+        stmt.query_map([id], node_from_row)?
+            .map(|n| n.map(|n| self.overlay(n)))
+            .collect()
     }
 
     /// True when `id` or one of its ancestors is deleted.

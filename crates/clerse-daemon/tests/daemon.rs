@@ -4327,3 +4327,91 @@ async fn canvas_layout_is_kept_per_project_across_restarts() {
         layout
     );
 }
+
+// ---------- Streaming writes (backend item 11) ----------
+
+/// Counts every UPDATE of a `nodes` row from now on (a trigger in the daemon's own DB file).
+fn count_node_writes(env: &Env) -> rusqlite::Connection {
+    let db = rusqlite::Connection::open(env.dir.path().join("data/clerse.db")).unwrap();
+    db.busy_timeout(Duration::from_secs(5)).unwrap();
+    db.execute_batch(
+        "CREATE TABLE node_writes(node_id INTEGER);
+         CREATE TRIGGER count_node_writes AFTER UPDATE ON nodes
+         BEGIN INSERT INTO node_writes VALUES (NEW.id); END;",
+    )
+    .unwrap();
+    db
+}
+
+#[tokio::test]
+async fn text_deltas_stream_to_clients_but_are_saved_per_block_not_per_delta() {
+    let env = Env::new("plan_tasks").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let db = count_node_writes(&env);
+    let started = c
+        .call("turn.send", json!({"node_id": root, "prompt": "plan it"}))
+        .await;
+    let aid = started["assistant_node"]["id"].as_i64().unwrap();
+    let streamed = std::cell::RefCell::new((0usize, String::new()));
+    c.wait_event(|e| {
+        if let Event::AssistantDelta { node_id, text } = e
+            && *node_id == aid
+        {
+            let mut s = streamed.borrow_mut();
+            s.0 += 1;
+            s.1.push_str(text);
+        }
+        matches!(e, Event::NodeUpdated { node } if node.id == aid && node.status == NodeStatus::Done)
+    })
+    .await;
+    let (deltas, text) = streamed.into_inner();
+    let writes: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM node_writes WHERE node_id = ?1",
+            [aid],
+            |r| r.get(0),
+        )
+        .unwrap();
+    // Every delta still reaches the client; the row is written at block, tool and turn ends
+    // (this fixture: 10 tool calls + results, 1 text block, the end: 23 writes; 55 when every
+    // delta was saved).
+    assert!(deltas >= 30, "fixture streams many deltas: {deltas}");
+    assert!(
+        (writes as usize) < deltas,
+        "{writes} node writes for {deltas} deltas: saved per delta?"
+    );
+    let stored = c
+        .nodes(pid)
+        .await
+        .into_iter()
+        .find(|n| n.id == aid)
+        .unwrap();
+    assert_eq!(
+        stored.content.text, text,
+        "what the client was shown is saved"
+    );
+}
+
+#[tokio::test]
+async fn a_daemon_shutdown_mid_block_keeps_the_streamed_text() {
+    let mut env = Env::synthetic(&[
+        init_line(),
+        text_start_line(),
+        delta_line("Hel"),
+        delta_line("lo"),
+        ask_line("r1"),
+    ])
+    .await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    c.call("turn.send", json!({"node_id": root, "prompt": "hi"}))
+        .await;
+    c.control_request().await;
+    drop(c);
+    env.restart().await;
+    let mut c = env.client().await;
+    let a = c.nodes(pid).await.pop().unwrap();
+    assert_eq!(a.content.text, "Hello");
+    assert_eq!(a.content.end, Some(EndReason::DaemonRestarted));
+}

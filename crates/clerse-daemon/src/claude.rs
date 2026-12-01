@@ -1322,7 +1322,7 @@ impl Turn {
                         self.push_text(t);
                     }
                 }
-                // Block end: save (deltas already saved as they arrived).
+                // Block end: save the block's text.
                 self.save();
             }
             CliEvent::ToolUse {
@@ -1561,9 +1561,12 @@ impl Turn {
             node_id: self.node.id,
             text: t,
         });
-        // ponytail: one SQLite write per delta (emit already inserts an event row per delta), so
-        // node.list mid-turn is always current. Upgrade: overlay the live node on reads.
-        self.save();
+        // Not saved per delta (backend item 11): the store keeps the text in memory for reads and
+        // the row is written at block end (`AssistantText`), on tools and when the turn ends.
+        // ponytail: copies the whole text per delta; append in place if replies get huge.
+        self.app
+            .store
+            .set_live_text(self.node.id, &self.node.content.text);
     }
 
     fn fail(&mut self, reason: EndReason, msg: String) {

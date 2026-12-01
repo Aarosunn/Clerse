@@ -116,6 +116,13 @@ Things the overnight agent could not do or decide alone. Nothing needed sudo.
       to the help sheet. Not verified by hand (needs a desktop session): yazi in a real `$TERMINAL`, the portal
       dialog. A terminal that returns at once (`gnome-terminal`, `kitty --single-instance`) leaves no cwd file and
       reads as "cancelled"; `$TERMINAL` is split on whitespace. `$TERMINAL` is unset in this session.
+- [ ] **Run 7 P2d, streaming writes** (item 11): the node row is no longer written per text delta. The store keeps
+      a streaming node's text in memory (`Store::set_live_text`), every node read overlays it, and `save_node`
+      drops it; rows are written at block end, on tool calls/results and at turn end (cancel and crash paths
+      already save). Clean shutdown flushes it; a daemon crash (kill -9, power) loses the text since the last
+      save, as agreed. Still one write per delta: `App::emit` inserts an `assistant_delta` row into `events`
+      (lib.rs ponytail). Nothing reads those rows back, but SPEC (daemon section) says events persist "for
+      replay", so dropping them is your call (one line in `App::emit`).
 
 ## Known gaps (v0.5 candidates, not bugs)
 - No IME composition; multi-select AskUserQuestion takes one answer.

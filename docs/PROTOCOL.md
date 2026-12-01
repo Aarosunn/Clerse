@@ -73,7 +73,7 @@ IDs are integers (`ProjectId`, `NodeId` = i64). Timestamps are unix milliseconds
 
 ## Events
 
-Delivered only to connections subscribed to the node's project, except `control_request`, `permission_resolved` and `project_updated`, which go to every subscribed connection whatever its project (so a user viewing B can approve a tool for a turn in A). `node.list` mid-turn reflects the streaming node's text so far (saved per delta).
+Delivered only to connections subscribed to the node's project, except `control_request`, `permission_resolved` and `project_updated`, which go to every subscribed connection whatever its project (so a user viewing B can approve a tool for a turn in A). `node.list` mid-turn reflects the streaming node's text so far (kept in the daemon's memory and saved to the database at each block end, tool call and turn end, not per delta; a clean daemon shutdown saves it, a crash loses the text since the last save).
 
 | `event` | Fields | Fires when |
 |---|---|---|
