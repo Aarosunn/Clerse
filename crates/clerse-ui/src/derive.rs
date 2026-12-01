@@ -126,11 +126,6 @@ pub struct Derived {
 /// makes the root then). No node has id 0.
 pub const EMPTY_WIN: WinId = 0;
 
-/// Window id of an open attachment: tagged so it never equals a node id. Stable per tool call.
-pub fn attachment_win(node: NodeId, tool: usize) -> WinId {
-    (1 << 62) | ((node as u64) << 16) | tool as u64
-}
-
 /// Context meter scale.
 const CONTEXT_MAX: f64 = 200_000.;
 

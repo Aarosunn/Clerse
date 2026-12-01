@@ -46,10 +46,9 @@ const ROW_PAD_BOTTOM: f32 = 35.;
 pub const CHAT_W: f32 = 511.;
 pub const CHAT_H: f32 = 773.;
 
-/// Branch windows: width, default height, how far one overlaps its parent's bottom-right corner
+/// Branch windows: width, how far one overlaps its parent's bottom-right corner
 /// (x, y), and the gap between stacked siblings (preview `BOV`, `BOVY`, `BSTACK`).
 pub const BRANCH_W: f32 = 588.;
-pub const BRANCH_H: f32 = 220.;
 const BRANCH_OVER_X: f32 = 56.;
 const BRANCH_OVER_Y: f32 = 28.;
 const BRANCH_STACK: f32 = 22.;

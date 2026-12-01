@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-/// Thread windows: the head `NodeId`; attachment windows: see `derive::attachment_win`.
+/// Thread windows: the head `NodeId`; Views: see `viewer::view_win`; pinned files: `derive::pinned_win`.
 pub type WinId = u64;
 pub type SectionId = u32;
 /// Windows sharing a stack id are drawn as one stack of offset tabs.
@@ -105,7 +105,7 @@ pub struct Win {
     pub tabs: Vec<WinTab>,
 }
 
-/// One tab of a Viewer: the attachment it shows (its `derive::attachment_win` id).
+/// One tab of a View: its chip id (`viewer::tab_id`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct WinTab {
     pub id: WinId,
