@@ -465,8 +465,9 @@ pub enum PlanMark {
 /// Click handler of the plan card's x.
 pub type PlanDismiss = std::rc::Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// Claude's task list (TodoWrite) as a card: "Plan  2 of 5", then numbered rows. Done rows are
-/// struck through and dim with a check, the one in progress has a turning ring, the rest are plain.
+/// Claude's plan (the daemon's, from TaskCreate / TaskUpdate) as a card: "Plan  2 of 5", then
+/// numbered rows. Done rows are struck through and dim with a check, the one in progress has a
+/// turning ring, the rest are plain.
 /// `key` tells the spinner from other spinners.
 pub fn plan_card(
     size: f32,
