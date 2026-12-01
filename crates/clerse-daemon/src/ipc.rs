@@ -276,6 +276,23 @@ fn dispatch(
                 starred,
                 collection,
                 state,
+                off_canvas: None,
+            },
+        )?),
+        Call::ChatCanvas {
+            node_id,
+            off_canvas,
+        } => to_value(chat::update_chat(
+            app,
+            node_id,
+            chat::ChatPatch {
+                title: None,
+                description: None,
+                by: clerse_protocol::Author::Owner,
+                starred: None,
+                collection: None,
+                state: None,
+                off_canvas: Some(off_canvas),
             },
         )?),
         Call::ProjectAdd { path } => {

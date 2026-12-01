@@ -21,6 +21,7 @@ pub struct ChatPatch {
     pub starred: Option<bool>,
     pub collection: Option<String>,
     pub state: Option<ItemState>,
+    pub off_canvas: Option<bool>,
 }
 
 fn not_found(what: &str, id: i64) -> RpcError {
@@ -44,7 +45,11 @@ pub fn update_chat(
     if node.parent_id.is_some() {
         return Err(bad_request("chat.update takes the chat's root node"));
     }
-    if p.by == Author::Agent && (p.starred.is_some() || p.collection.is_some() || p.state.is_some())
+    if p.by == Author::Agent
+        && (p.starred.is_some()
+            || p.collection.is_some()
+            || p.state.is_some()
+            || p.off_canvas.is_some())
     {
         return Err(bad_request(
             "the agent may only write title and description",
@@ -72,6 +77,9 @@ pub fn update_chat(
             }
             if let Some(s) = p.starred {
                 c.starred = s;
+            }
+            if let Some(o) = p.off_canvas {
+                c.off_canvas = o;
             }
             if let Some(col) = p.collection {
                 c.collection = check_collection(col)?;
@@ -198,6 +206,7 @@ pub fn agent_describe(app: &Arc<App>, reply: &Node) {
         starred: None,
         collection: None,
         state: None,
+        off_canvas: None,
     };
     if let Err(e) = update_chat(app, user.id, patch) {
         eprintln!(

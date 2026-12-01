@@ -908,6 +908,7 @@ fn begin_turn(
             content.collection = t.collection.clone();
             content.state = t.state;
             content.trashed_at = t.trashed_at;
+            content.off_canvas = t.off_canvas;
         }
         let n = app
             .store

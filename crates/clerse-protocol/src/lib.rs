@@ -179,6 +179,9 @@ pub struct NodeContent {
     pub state: ItemState,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trashed_at: Option<i64>,
+    /// The chat was closed: it is not drawn on the canvas but stays in the lists (`chat.canvas`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub off_canvas: bool,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
@@ -554,6 +557,11 @@ pub enum Call {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         state: Option<ItemState>,
     },
+    /// → the chat's root `Node`. Closes (`true`) or reopens (`false`) a chat on the canvas; a
+    /// running turn keeps running. Emits `node_updated` when it changed. `bad_request` when
+    /// `node_id` is not a root, `not_found` if unknown.
+    #[serde(rename = "chat.canvas")]
+    ChatCanvas { node_id: NodeId, off_canvas: bool },
     /// → `Project`. Adding an existing path returns the existing project.
     #[serde(rename = "project.add")]
     ProjectAdd { path: String },
@@ -1365,6 +1373,28 @@ mod tests {
         let v: Value = serde_json::from_str(&encode(&ev)).unwrap();
         assert_eq!(v, json!({"event": "node_deleted", "node_id": 5}));
         assert_eq!(serde_json::from_value::<Event>(v).unwrap(), ev);
+    }
+
+    #[test]
+    fn chat_canvas_round_trips_and_off_canvas_is_omitted_when_false() {
+        let r = parse(json!({"id": 1, "method": "chat.canvas",
+            "params": {"node_id": 3, "off_canvas": true}}));
+        assert_eq!(
+            r.call,
+            Call::ChatCanvas {
+                node_id: 3,
+                off_canvas: true
+            }
+        );
+        let c = NodeContent {
+            off_canvas: true,
+            ..Default::default()
+        };
+        let v = serde_json::to_value(&c).unwrap();
+        assert_eq!(v["off_canvas"], true);
+        assert_eq!(serde_json::from_value::<NodeContent>(v).unwrap(), c);
+        let v = serde_json::to_value(NodeContent::default()).unwrap();
+        assert!(v.get("off_canvas").is_none(), "{v}");
     }
 
     #[test]

@@ -3916,3 +3916,41 @@ async fn a_deleted_btw_hides_until_restored_and_a_deleted_branch_lets_it_branch_
     let b = c.call("aside.branch", json!({"aside_id": id})).await;
     assert_ne!(b["branch_node_id"].as_i64().unwrap(), first);
 }
+
+#[tokio::test]
+async fn closing_a_chat_takes_it_off_canvas_and_its_running_turn_keeps_running() {
+    // V010-SPEC 2: close = off canvas (no confirm), reopen restores; the turn is untouched.
+    let mut env = Env::with_aside("allow", "aside_A", "FAKE_CLAUDE_DELAY_MS='100'").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let started = c
+        .call("turn.send", json!({"node_id": root, "prompt": "hi"}))
+        .await;
+    let aid = started["assistant_node"]["id"].as_i64().unwrap();
+    let n = c
+        .call("chat.canvas", json!({"node_id": root, "off_canvas": true}))
+        .await;
+    assert_eq!(n["content"]["off_canvas"], true);
+    c.wait_event(
+        |e| matches!(e, Event::NodeUpdated { node } if node.id == root && node.content.off_canvas),
+    )
+    .await;
+    c.wait_event(
+        |e| matches!(e, Event::Result { node_id, is_error: false, .. } if *node_id == aid),
+    )
+    .await;
+    let err = c
+        .try_call("chat.canvas", json!({"node_id": aid, "off_canvas": true}))
+        .await
+        .unwrap_err();
+    assert_eq!(err.0, "bad_request", "takes the chat's root");
+    // Kept across a restart; reopening clears it.
+    drop(c);
+    env.restart().await;
+    let mut c = env.client().await;
+    assert!(c.nodes(pid).await[0].content.off_canvas);
+    let n = c
+        .call("chat.canvas", json!({"node_id": root, "off_canvas": false}))
+        .await;
+    assert!(n["content"].get("off_canvas").is_none(), "{n}");
+}
