@@ -295,11 +295,14 @@ uses **Gemini 4 Neon** (Google AI Pro, student plan).
   rate_limit_event, task tools, fixtures).
 - Gemini: Google's official `antigravity-acp` binary, own Google sign-in, runs headless (Antigravity app not open);
   it is the Antigravity harness, so Neon keeps its harness boost (12.8% bare vs 39% in Antigravity on one benchmark).
-  This is how T3 Code does it. Forum reply in Google's name (2026-10-26, staff status unverified): permitted "for
-  your own single-user, interactive development". Clearly banned: extracting/proxying OAuth tokens (CLIProxyAPI,
-  login plugins), account rotation, modified binaries; also CLAUDE.md's hard rule. Agent-to-agent use over ACP and
-  owner-set automation are not addressed by the rules (common practice: Theo's council). Gemini CLI no longer serves
-  AI Pro accounts (since 2026-06-18). Fallback: AI Pro's $10/month Cloud credits for the Gemini API (needs $5 prepay;
+  This is how T3 Code does it. Updated Antigravity terms (Nov 2026, announced by Varun Mohan) explicitly permit the
+  unmodified harness through supported interfaces: a third-party UI over ACP, calling it as a tool or subagent from
+  another harness, the CLI in headless mode, custom agents/MCP/skills/hooks/plugins. So every plan here is allowed:
+  Neon chats, `delegate_task`, council, vision proxy, scheduled/idle jobs, eval runs, search, emulated resume.
+  Rule to keep: hand AGY whole tasks; don't use it as a raw model proxy (single completions feeding Clerse's own
+  loop -> use the Gemini API). Violations only suspend AGY access (appeal path), not the Google account.
+  AGY 2.0 also has its own Scheduled Tasks (cron) and Remote Agents (Google-hosted; not on free/AI Plus).
+  Gemini CLI no longer serves AI Pro accounts (since 2026-06-18). Fallback: AI Pro's $10/month Cloud credits for the Gemini API (needs $5 prepay;
   unclear for the student plan).
 - Codex: `codex app-server` (JSON-RPC threads/turns/approvals) or the ACP adapter. Roles: overflow when Claude's 5 h
   window runs hot (side work moves to Luna, main chats stay on Claude), subagent roles (reviewer, tests, bounded
@@ -314,12 +317,12 @@ uses **Gemini 4 Neon** (Google AI Pro, student plan).
   changed files and decisions), start a new session on the other provider with it as context, mark the old session
   stale and link them. Costs one cold full read. Not a forged native session file (undocumented formats, thinking
   blocks bound to their model).
-- Not used: Antigravity driven through tmux / `agy -p` wrapping (banned wording, brittle), Antigravity login in other
-  tools. Watch: Google's "first step" on subscriptions in other tools (second-hand X reply, said 2026-12-02).
+- Not used: Antigravity driven through tmux screen-scraping (brittle; ACP or headless `agy` instead).
 Sources: https://agentclientprotocol.com/registry · https://zed.dev/blog/acp-registry ·
 https://discuss.ai.google.dev/t/tos-clarification-is-t3-code-official-antigravity-acp-agent-permitted-under-the-antigravity-terms-of-service/192027 ·
 https://github.com/t3dotgg/tstack · https://enjoy.dev/blog/google-ai-subscription-other-apps/ ·
-https://developers.googleblog.com/an-important-update-transitioning-gemini-cli-to-antigravity-cli/
+https://developers.googleblog.com/an-important-update-transitioning-gemini-cli-to-antigravity-cli/ ·
+Google Antigravity Additional Terms of Service (updated Nov 2026) · https://antigravity.google/docs/features.md
 
 ## Neon vision proxy (2026-12-01 idea, owner; nothing built)
 Neon does the looking, Claude does the thinking. Neon gets **`playwright-cli`**.
@@ -338,7 +341,7 @@ MCP. Search (Neon + Codex results merged by URL) to be discussed later.
 Owner has Claude Max, Claude Pro, Gemini AI Pro (student) and ChatGPT Plus (not all will last) and wants their value
 used. Overflow order: Claude Max (main) -> Codex Luna / Gemini Neon (other providers, clean) -> Claude Pro only when
 the owner picks it per workspace or chat. No automatic switch between two accounts of the same provider when one is
-full (account rotation: banned by name by Google, likely against Anthropic's terms; not yet checked). Mechanism if
+full (account rotation: likely against Anthropic's terms; not yet checked). Mechanism if
 used: `CLAUDE_CONFIG_DIR=<dir>` per account (separate login, the official binary handles it, no tokens touched).
 Clerse shows each account's 5 h / weekly usage side by side; at most a prompt "Max is full, Pro has 70%" for the
 owner to decide.
