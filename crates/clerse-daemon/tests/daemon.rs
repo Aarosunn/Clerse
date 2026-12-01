@@ -15,6 +15,9 @@ use tokio::net::UnixStream;
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 
 const WAIT: Duration = Duration::from_secs(10);
+/// ADR 0010's allowlist, spelled out here so a change to it shows up in review.
+const TOOLS: &str = "Task,Bash,Read,Edit,Write,Glob,Grep,NotebookEdit,WebSearch,WebFetch,Skill,\
+ToolSearch,Monitor,TaskStop,TaskCreate,TaskUpdate,TaskList";
 
 // ---------- harness ----------
 
@@ -2734,10 +2737,13 @@ async fn an_aside_answers_while_a_turn_waits_on_a_permission() {
     assert!(
         !argv.contains("--permission-prompt-tool")
             && !argv.contains("--resume")
-            && !argv.contains("--disallowedTools")
-            && !argv.contains("--tools"),
+            && !argv.contains("--disallowedTools"),
         "{argv}"
     );
+    // ADR 0010: the btw passes the chat's exact `--tools` list (same prompt prefix, warm cache).
+    let tools = format!("--tools {TOOLS} ");
+    assert!(env.argv(0).contains(&tools), "{}", env.argv(0));
+    assert!(argv.contains(&tools), "{argv}");
     // The main turn finishes as usual.
     c.call(
         "permission.respond",

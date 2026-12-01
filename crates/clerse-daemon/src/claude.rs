@@ -42,6 +42,33 @@ const SCRUBBED_ENV: &[&str] = &[
 /// Also dropped by prefix. `CLERSE_*` keeps the agent (and its Bash) from finding our socket.
 const SCRUBBED_ENV_PREFIXES: &[&str] = &["CLAUDE_CODE_USE_", "CLERSE_"];
 
+/// `--tools` allowlist for every chat AND btw process (ADR 0010; recorded `plan_tasks.ndjson`):
+/// any built-in tool not named here does not exist for Claude. The btw passes the same list so
+/// its prompt prefix (and cache) matches the chat's. `ToolSearch` must stay: the Task tools are
+/// deferred and loaded through it. `WebFetch` is kept although 2.1.333 does not expose it (harmless).
+const TOOLS: &str = "Task,Bash,Read,Edit,Write,Glob,Grep,NotebookEdit,WebSearch,WebFetch,Skill,\
+ToolSearch,Monitor,TaskStop,TaskCreate,TaskUpdate,TaskList";
+
+/// Tools in a `system:init` that are not in [`TOOLS`] (user MCP tools, tools a newer CLI adds).
+pub(crate) fn unlisted_tools(init: &[String]) -> Vec<&str> {
+    let listed: Vec<&str> = TOOLS.split(',').collect();
+    init.iter()
+        .map(String::as_str)
+        .filter(|t| !listed.contains(t))
+        .collect()
+}
+
+/// Logged once per process (from its `system:init`); never fatal, nothing is removed.
+pub(crate) fn warn_unlisted(init: &[String], who: &str) {
+    let extra = unlisted_tools(init);
+    if !extra.is_empty() {
+        eprintln!(
+            "clerse-daemon: warn: {who}: tools not in the allowlist: {}",
+            extra.join(", ")
+        );
+    }
+}
+
 // ---------- command ----------
 
 pub fn command(
@@ -64,6 +91,8 @@ pub fn command(
         "--include-partial-messages",
         "--permission-prompt-tool",
         "stdio",
+        "--tools",
+        TOOLS,
     ]);
     // The user's own settings may set a default mode that approves tools without asking
     // (`auto`, `acceptEdits`, `bypassPermissions`); then the request never reaches our bridge.
@@ -98,7 +127,7 @@ fn resume_args(cmd: &mut Command, resume: Option<&str>, resume_at: Option<&str>)
 /// A side question's process (ADR 0007). No permission bridge by design: the CLI denies anything
 /// that would prompt (`--permission-prompts none`) and the daemon denies any control request it
 /// still gets, so a btw is never given an approval (tools that need none still run; ADR 0007). Nothing is saved to disk. The tool list is
-/// deliberately the chat's own (plan option A): any `--tools`/`--disallowedTools` changes the
+/// deliberately the chat's own: the same `--tools` (ADR 0010); any other tool flag changes the
 /// prompt prefix and loses the cache (recorded: cache_read 25k -> 0).
 pub(crate) fn aside_command(
     bin: &Path,
@@ -117,6 +146,8 @@ pub(crate) fn aside_command(
         "stream-json",
         "--verbose",
         "--include-partial-messages",
+        "--tools",
+        TOOLS,
         "--permission-mode",
         "manual",
         "--permission-prompts",
@@ -195,6 +226,8 @@ pub enum CliEvent {
     Init {
         session_id: String,
         model: Option<String>,
+        /// The `tools` array: what this process actually exposes.
+        tools: Vec<String>,
     },
     /// A new text content block starts (used to separate text blocks).
     TextStart,
@@ -276,6 +309,12 @@ pub fn parse_line(line: &str) -> Vec<CliEvent> {
                 out.push(CliEvent::Init {
                     session_id,
                     model: s(&v["model"]),
+                    tools: v["tools"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(s)
+                        .collect(),
                 });
             }
         }
@@ -899,6 +938,7 @@ fn begin_turn(
         retry,
         resume_miss: false,
         plan_mode: options.permission_mode == Some(PermissionMode::Plan),
+        tools_checked: false,
         early: HashMap::new(),
         app: app.clone(),
         project_id: project.id,
@@ -1044,6 +1084,8 @@ struct Turn {
     resume_miss: bool,
     /// This turn runs with `--permission-mode plan`.
     plan_mode: bool,
+    /// The init's tool list was checked against [`TOOLS`] (once per process: set for a reused one).
+    tools_checked: bool,
     /// Requests whose `tool_use` has not arrived yet, by `tool_use_id`: (requested_at, answer).
     /// Attached to the tool when it does (the CLI may ask first; parallel calls are unrecorded).
     early: HashMap<String, (i64, Option<PermUpdate>)>,
@@ -1087,6 +1129,7 @@ impl Turn {
 
     async fn run_once(&mut self, live: Option<Live>, mut cmd: Command, bin: &Path, content: Value) {
         let reused = live.is_some();
+        self.tools_checked = reused;
         let mut live = match live {
             Some(l) => l,
             None => match Live::spawn(&mut cmd) {
@@ -1173,7 +1216,15 @@ impl Turn {
     fn handle(&mut self, ev: CliEvent, stdin: &mpsc::UnboundedSender<String>) -> bool {
         let id = self.node.id;
         match ev {
-            CliEvent::Init { session_id, model } => {
+            CliEvent::Init {
+                session_id,
+                model,
+                tools,
+            } => {
+                if !self.tools_checked {
+                    self.tools_checked = true;
+                    warn_unlisted(&tools, &format!("turn for node {id}"));
+                }
                 self.node.claude_session_id = Some(session_id);
                 self.node.content.model = model;
             }
@@ -1568,6 +1619,20 @@ mod tests {
         assert!(!evs.iter().any(|e| matches!(e, CliEvent::CanUseTool(_))));
         assert_eq!(deltas(&evs), "clerse-ok");
         assert_eq!(result_text(&evs), "clerse-ok");
+    }
+
+    #[test]
+    fn recorded_init_tools_are_all_in_the_allowlist_and_extras_are_named() {
+        // plan_tasks.ndjson was recorded with `--tools TOOLS` (WebFetch is listed but not exposed).
+        let evs = fixture("plan_tasks");
+        let Some(CliEvent::Init { tools, .. }) = evs.first() else {
+            panic!("init first")
+        };
+        assert!(tools.iter().any(|t| t == "TaskCreate"), "{tools:?}");
+        assert!(unlisted_tools(tools).is_empty(), "{tools:?}");
+        let mut more = tools.clone();
+        more.push("mcp__x__y".into());
+        assert_eq!(unlisted_tools(&more), ["mcp__x__y"]);
     }
 
     #[test]

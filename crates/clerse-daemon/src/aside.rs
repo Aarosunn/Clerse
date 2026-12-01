@@ -333,7 +333,10 @@ impl Run {
                     let Ok(Some(line)) = line else { break };
                     for ev in parse_line(&line) {
                         match ev {
-                            CliEvent::Init { model, .. } => self.aside.content.model = model,
+                            CliEvent::Init { model, tools, .. } => {
+                                crate::claude::warn_unlisted(&tools, &format!("aside {}", self.aside.id));
+                                self.aside.content.model = model;
+                            }
                             CliEvent::TextStart => {
                                 if !streamed.is_empty() {
                                     self.delta("\n\n".into(), &mut streamed);
