@@ -8,7 +8,6 @@
 //! overlay. The settings sheet is the exception in how it looks, not in count: its highlighted
 //! card is a strong accent outline (`SliderSetting::focused`), counted as that screen's one.
 
-use crate::reader::TermSpan;
 use crate::scene::{Dot, Span};
 
 /// Icon kinds the menu screens use. 1:1 with `clerse_theme::Icon` except where noted on the
@@ -64,14 +63,6 @@ pub enum Backdrop {
     /// Live data (`menu_live`): the overlay sits over `screen` when there is one, else over
     /// whatever the caller draws behind (the canvas).
     Live,
-}
-
-/// The view switch in the top bar.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ViewMode {
-    List,
-    Grid,
-    Columns,
 }
 
 /// Button look: `Raised` is the grey filled one (focused primary), `Danger` red text.
@@ -175,6 +166,8 @@ pub struct ThreadRow {
     pub name: String,
     pub note: Option<String>,
     pub right: String,
+    /// The details card's chat list has the cursor on this row (`l`).
+    pub cursor: bool,
 }
 
 // ---- shell ----------------------------------------------------------------------------------
@@ -216,7 +209,6 @@ pub struct TopBar {
     pub search_key: String,
     /// "4 live" chip: the number of running sessions.
     pub live: u32,
-    pub view: ViewMode,
 }
 
 /// Yazi-style status line: location, position, sort or extra text, key hints.
@@ -336,134 +328,6 @@ pub struct Home {
     pub table: WsTable,
 }
 
-/// One row of a Miller column. `elbow`: a branch thread, drawn indented under its parent with
-/// an elbow line. `current`: the grey pill (the path you came through); `cursor`: solid accent.
-#[derive(Debug, Clone, PartialEq)]
-pub struct MillerRow {
-    pub glyph: Option<Glyph>,
-    pub dot: Dot,
-    pub label: String,
-    /// Mono, right-aligned: a count, "4 min", "Nov 24", "denied", "2.1k".
-    pub meta: String,
-    pub indent: u32,
-    pub elbow: bool,
-    pub current: bool,
-    pub cursor: bool,
-    /// Label drawn dimmer (a denied branch).
-    pub dim: bool,
-    /// A hairline above the row (files after folders).
-    pub rule_above: bool,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct MillerColumn {
-    pub rows: Vec<MillerRow>,
-}
-
-/// The inline permission card in the preview.
-#[derive(Debug, Clone, PartialEq)]
-pub struct PermCard {
-    pub title: String,
-    /// "41 s left".
-    pub left: String,
-    pub command: String,
-    pub buttons: Vec<Btn>,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct BranchRow {
-    pub dot: Dot,
-    pub name: String,
-    pub note: String,
-    pub right: String,
-}
-
-/// The right-most Miller pane: the thread under the cursor.
-#[derive(Debug, Clone, PartialEq)]
-pub struct ThreadPreview {
-    pub title: String,
-    pub tags: Vec<Tag>,
-    pub you: String,
-    pub claude: Vec<Span>,
-    /// None when the thread has no pending request.
-    pub permission: Option<PermCard>,
-    pub attached_head: Head,
-    pub attached: Vec<FileRow>,
-    pub branches_head: Head,
-    pub branches: Vec<BranchRow>,
-    pub footer: Vec<Btn>,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct Columns {
-    /// "Clerse / clerse / Chats": the last segment is the bright one.
-    pub path: Vec<String>,
-    pub chips: Vec<Chip>,
-    pub columns: Vec<MillerColumn>,
-    pub preview: ThreadPreview,
-}
-
-/// Kind of a diff preview line.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LineKind {
-    Hunk,
-    Added,
-    Removed,
-    Context,
-}
-
-/// One line of a diff preview, without its +/- marker.
-#[derive(Debug, Clone, PartialEq)]
-pub struct PLine {
-    pub kind: LineKind,
-    pub text: String,
-}
-
-/// What a file card previews.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Preview {
-    Diff(Vec<PLine>),
-    /// Reuses the reader's terminal spans (dim, normal, bright, ok).
-    Terminal(Vec<Vec<TermSpan>>),
-    Note {
-        title: String,
-        text: String,
-    },
-    /// A page: grey title bar and text lines. Drawn the same for every PDF.
-    Pdf,
-    /// Three linked boxes in a row and one branch box below, joined by an orange elbow. Drawn
-    /// the same for every diagram; the boxes carry no text.
-    Diagram,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct FileCard {
-    pub preview: Preview,
-    pub glyph: Glyph,
-    pub name: String,
-    /// "+38 −12", "14 passed", "12 pages", "note", "diagram" (mono).
-    pub meta: String,
-    pub cursor: bool,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct FileGroup {
-    pub dot: Dot,
-    pub label: String,
-    pub count: u32,
-    pub cards: Vec<FileCard>,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct Files {
-    pub path: Vec<String>,
-    /// "Group by chat".
-    pub group: Chip,
-    /// All 23, Diffs 9, Terminal 6, PDFs 2, Diagrams 3, Notes 3.
-    pub kinds: Vec<Chip>,
-    pub groups: Vec<FileGroup>,
-}
-
 /// The selection bar that replaces the header while rows are marked.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SelectionBar {
@@ -533,8 +397,6 @@ pub struct Inbox {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Main {
     Home(Home),
-    Columns(Columns),
-    Files(Files),
     Organize(Organize),
     Inbox(Inbox),
 }
@@ -554,27 +416,6 @@ pub struct WorkspaceCard {
     /// "Latest files 23": more than the rows shown.
     pub latest_head: Head,
     pub latest: Vec<FileRow>,
-    pub footer: Vec<Btn>,
-}
-
-/// The diff in the file preview: header "Turn 7  +38 −12" over hunks.
-#[derive(Debug, Clone, PartialEq)]
-pub struct DiffCard {
-    pub title: String,
-    pub added: u32,
-    pub removed: u32,
-    pub lines: Vec<PLine>,
-}
-
-/// menu-3: file preview.
-#[derive(Debug, Clone, PartialEq)]
-pub struct FilePane {
-    pub glyph: Glyph,
-    pub title: String,
-    pub path: String,
-    pub tabs: Tabs,
-    pub diff: DiffCard,
-    pub details: Vec<Kv>,
     pub footer: Vec<Btn>,
 }
 
@@ -651,7 +492,6 @@ pub struct RequestPane {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Side {
     Workspace(WorkspaceCard),
-    File(FilePane),
     Move(MovePanel),
     Request(RequestPane),
 }
@@ -854,20 +694,6 @@ impl Main {
             Main::Home(h) => {
                 out.extend(h.table.rows().filter(|r| r.cursor).map(|r| r.name.clone()))
             }
-            Main::Columns(c) => out.extend(
-                c.columns
-                    .iter()
-                    .flat_map(|col| &col.rows)
-                    .filter(|r| r.cursor)
-                    .map(|r| r.label.clone()),
-            ),
-            Main::Files(f) => out.extend(
-                f.groups
-                    .iter()
-                    .flat_map(|g| &g.cards)
-                    .filter(|c| c.cursor)
-                    .map(|c| c.name.clone()),
-            ),
             Main::Organize(o) => {
                 out.extend(o.table.rows().filter(|r| r.cursor).map(|r| r.name.clone()))
             }
@@ -890,45 +716,6 @@ impl Main {
                     filled("pickup workspace", &p.workspace)?;
                 }
                 h.table.validate("home table")
-            }
-            Main::Columns(c) => {
-                if c.path.is_empty() || c.columns.len() < 2 {
-                    return Err("columns: path or columns missing".into());
-                }
-                for r in c.columns.iter().flat_map(|col| &col.rows) {
-                    filled("miller label", &r.label)?;
-                    if r.elbow && r.indent == 0 {
-                        return Err(format!("{}: elbow without indent", r.label));
-                    }
-                }
-                // The thread column lists every thread: its folder row says how many.
-                let threads = c.columns.last().map_or(0, |col| col.rows.len());
-                let folder = c.columns[1].rows.iter().find(|r| r.current);
-                if let Some(f) = folder {
-                    same(&f.label, f.meta.parse().unwrap_or(0), threads)?;
-                }
-                let p = &c.preview;
-                filled("preview title", &p.title)?;
-                if let Some(perm) = &p.permission {
-                    btns("permission buttons", &perm.buttons)?;
-                }
-                btns("preview footer", &p.footer)?;
-                head_is("Attached", &p.attached_head, p.attached.len())?;
-                head_is("Branches", &p.branches_head, p.branches.len())
-            }
-            Main::Files(f) => {
-                for g in &f.groups {
-                    filled("group label", &g.label)?;
-                    // Each group in the mockup shows all its cards.
-                    same(&g.label, g.count, g.cards.len())?;
-                }
-                // The kind chips add up to "All".
-                let all = f.kinds.first().and_then(|k| k.count).unwrap_or(0);
-                let rest: u32 = f.kinds.iter().skip(1).filter_map(|k| k.count).sum();
-                if all != rest {
-                    return Err(format!("kind chips: All {all}, the others sum to {rest}"));
-                }
-                Ok(())
             }
             Main::Organize(o) => {
                 let marked = o.table.rows().filter(|r| r.marked).count();
@@ -963,13 +750,17 @@ impl Main {
 
 impl Side {
     fn cursors(&self, out: &mut Vec<String>) {
-        if let Side::Move(m) = self {
-            out.extend(
+        match self {
+            Side::Move(m) => out.extend(
                 m.collections
                     .iter()
                     .filter(|c| c.cursor)
                     .map(|c| c.name.clone()),
-            );
+            ),
+            Side::Workspace(w) => {
+                out.extend(w.recent.iter().filter(|t| t.cursor).map(|t| t.name.clone()))
+            }
+            Side::Request(_) => {}
         }
     }
 
@@ -980,14 +771,6 @@ impl Side {
                 btns("workspace footer", &w.footer)?;
                 if w.tabs.selected >= w.tabs.items.len() {
                     return Err("workspace tabs: selected out of range".into());
-                }
-                Ok(())
-            }
-            Side::File(f) => {
-                filled("file title", &f.title)?;
-                btns("file footer", &f.footer)?;
-                if f.tabs.selected >= f.tabs.items.len() {
-                    return Err("file tabs: selected out of range".into());
                 }
                 Ok(())
             }

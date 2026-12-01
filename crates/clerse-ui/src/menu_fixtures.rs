@@ -3,7 +3,6 @@
 //! (current sidebar row, view switch, status line) on top.
 
 use crate::menu::*;
-use crate::reader::{TermSpan, TermStyle};
 use crate::scene::{Dot, Span};
 
 pub fn load(name: &str) -> Option<MenuScene> {
@@ -37,57 +36,14 @@ pub fn load(name: &str) -> Option<MenuScene> {
     Some(match name {
         "menu-1" => screen(
             shell(
-                ViewMode::List,
                 Some("Home"),
                 status("Home", "1 of 13", "Sorted by last active", &MENU1_HINTS),
             ),
             Main::Home(home()),
             Some(Side::Workspace(workspace_card())),
         ),
-        "menu-2" => screen(
-            shell(
-                ViewMode::Columns,
-                Some("Clerse"),
-                status(
-                    "Chats",
-                    "1 of 16",
-                    "2 branches under cursor",
-                    &[
-                        ("h l", "out / in"),
-                        ("j k", "move"),
-                        ("space", "mark"),
-                        ("y", "yank"),
-                        ("p", "paste"),
-                        ("/", "filter"),
-                    ],
-                ),
-            ),
-            Main::Columns(columns()),
-            None,
-        ),
-        "menu-3" => screen(
-            shell(
-                ViewMode::Grid,
-                Some("Clerse"),
-                status(
-                    "Files",
-                    "1 of 23",
-                    "Grouped by chat",
-                    &[
-                        ("h j k l", "move"),
-                        ("↵", "open"),
-                        ("o", "show in chat"),
-                        ("space", "mark"),
-                        ("y", "yank"),
-                    ],
-                ),
-            ),
-            Main::Files(files()),
-            Some(Side::File(file_pane())),
-        ),
         "menu-4" => screen(
             shell(
-                ViewMode::List,
                 Some("Home"),
                 status(
                     "3 marked",
@@ -107,7 +63,6 @@ pub fn load(name: &str) -> Option<MenuScene> {
         "misc-5" => overlay(Backdrop::Canvas1, Overlay::Palette(palette())),
         "misc-6" => {
             let mut sh = shell(
-                ViewMode::List,
                 Some("Waiting on you"),
                 status(
                     "Waiting on you",
@@ -253,28 +208,11 @@ const MENU1_HINTS: [(&str, &str); 5] = [
     ("/", "filter"),
 ];
 
-fn line(kind: LineKind, text: &str) -> PLine {
-    PLine {
-        kind,
-        text: s(text),
-    }
-}
-
-fn spans(parts: &[(&str, TermStyle)]) -> Vec<TermSpan> {
-    parts
-        .iter()
-        .map(|(x, st)| TermSpan {
-            text: s(x),
-            style: *st,
-        })
-        .collect()
-}
-
 // ---- shell ------------------------------------------------------------------------------------
 
 /// The top bar and sidebar every menu screen shares. `current` is the label of the grey-pill row
 /// (a nav row or a collection).
-fn shell(view: ViewMode, current: Option<&str>, status: StatusLine) -> Shell {
+fn shell(current: Option<&str>, status: StatusLine) -> Shell {
     let mut waiting = nav(Glyph::Alert, "Waiting on you", Some(1));
     waiting.alert = true;
     let mut sidebar = Sidebar {
@@ -323,7 +261,6 @@ fn shell(view: ViewMode, current: Option<&str>, status: StatusLine) -> Shell {
             search_placeholder: s("Search workspaces, chats and files"),
             search_key: s("ctrl k"),
             live: 4,
-            view,
         },
         sidebar,
         status,
@@ -488,6 +425,7 @@ fn thread(dot: Dot, name: &str, right: &str) -> ThreadRow {
         name: s(name),
         note: None,
         right: s(right),
+        cursor: false,
     }
 }
 
@@ -538,421 +476,6 @@ fn workspace_card() -> WorkspaceCard {
 }
 
 // ---- menu-2: columns ----------------------------------------------------------------------------
-
-fn mrow(glyph: Option<Glyph>, dot: Dot, label: &str, meta: &str) -> MillerRow {
-    MillerRow {
-        glyph,
-        dot,
-        label: s(label),
-        meta: s(meta),
-        indent: 0,
-        elbow: false,
-        current: false,
-        cursor: false,
-        dim: false,
-        rule_above: false,
-    }
-}
-
-fn folder(label: &str, meta: &str) -> MillerRow {
-    mrow(Some(Glyph::Folder), Dot::None, label, meta)
-}
-
-fn top(label: &str, meta: &str) -> MillerRow {
-    mrow(None, Dot::Idle, label, meta)
-}
-
-fn branch(dot: Dot, label: &str, meta: &str) -> MillerRow {
-    MillerRow {
-        indent: 1,
-        elbow: true,
-        ..mrow(None, dot, label, meta)
-    }
-}
-
-fn columns() -> Columns {
-    let mut clerse = folder("clerse", "");
-    clerse.glyph = Some(Glyph::FolderOpen);
-    clerse.current = true;
-    let mut threads = folder("Chats", "16");
-    threads.glyph = Some(Glyph::FolderOpen);
-    threads.current = true;
-    let mut claude_md = mrow(Some(Glyph::FileText), Dot::None, "CLAUDE.md", "2.1k");
-    claude_md.rule_above = true;
-    let mut cursor = mrow(None, Dot::Waiting, "Permission timeouts", "4 min");
-    cursor.cursor = true;
-    let mut refinery = branch(Dot::Idle, "Try refinery", "denied");
-    refinery.dim = true;
-    Columns {
-        path: vec![s("Clerse"), s("clerse"), s("Chats")],
-        chips: vec![
-            Chip {
-                glyph: Some(Glyph::Filter),
-                ..dropdown("All chats")
-            },
-            dropdown("Last active"),
-        ],
-        columns: vec![
-            MillerColumn {
-                rows: vec![
-                    clerse,
-                    folder("gpui-playground", ""),
-                    folder("cpp-hotpath-ports", ""),
-                ],
-            },
-            MillerColumn {
-                rows: vec![
-                    threads,
-                    folder("Files", "23"),
-                    folder("Notes", "4"),
-                    folder("Archive", "3"),
-                    claude_md,
-                    mrow(Some(Glyph::File), Dot::None, "settings.toml", "412"),
-                ],
-            },
-            MillerColumn {
-                rows: vec![
-                    cursor,
-                    branch(Dot::Running, "Per-tool timeouts", "2 min"),
-                    branch(Dot::Idle, "Survive a daemon restart", "1 h"),
-                    top("Permission bridge", "3 h"),
-                    branch(Dot::Idle, "AskUser hook", "1 d"),
-                    top("Fork primitive", "1 d"),
-                    top("Persist nodes", "Nov 24"),
-                    top("turn.send driver", "Nov 22"),
-                    branch(Dot::Idle, "bezel spike", "Nov 22"),
-                    branch(Dot::Idle, "gpui-flow spike", "Nov 22"),
-                    branch(Dot::Idle, "Session process", "Nov 23"),
-                    top("SQLite store", "Nov 21"),
-                    refinery,
-                    top("Scaffold daemon", "Nov 20"),
-                    top("Lua sandbox", "Nov 19"),
-                    top("Fork storage costs", "Nov 18"),
-                ],
-            },
-        ],
-        preview: ThreadPreview {
-            title: s("Permission timeouts"),
-            tags: vec![
-                Tag {
-                    text: s("main chat"),
-                    delta: false,
-                },
-                Tag {
-                    text: s("Claude Code"),
-                    delta: false,
-                },
-                Tag {
-                    text: s("Opus 5.5"),
-                    delta: false,
-                },
-                Tag {
-                    text: s("12 turns"),
-                    delta: false,
-                },
-                Tag {
-                    text: s("+42 −5"),
-                    delta: true,
-                },
-            ],
-            you: s(
-                "Can approvals time out instead of blocking forever? Default 60 s, and let me change it.",
-            ),
-            claude: vec![
-                t("Added "),
-                c("permission.timeout"),
-                t(
-                    " to settings, clamped to 10–120 s. A pending request is denied when its deadline passes, and the chat shows the countdown.",
-                ),
-            ],
-            permission: Some(PermCard {
-                title: s("Allow Claude to run this command?"),
-                left: s("41 s left"),
-                command: s("cargo clippy -p clerse-daemon -- -D warnings"),
-                buttons: vec![
-                    btn("y", "Allow once", BtnStyle::Raised),
-                    btn("a", "Always allow clippy", BtnStyle::Raised),
-                    btn("n", "Deny", BtnStyle::Ghost),
-                ],
-            }),
-            attached_head: head("Attached", 4),
-            attached: vec![
-                file(
-                    Glyph::Diff,
-                    "ipc.rs",
-                    Some("crates/daemon/src"),
-                    RowMeta::Delta(38, 12),
-                ),
-                file(
-                    Glyph::Diff,
-                    "settings.rs",
-                    Some("crates/daemon/src"),
-                    RowMeta::Delta(9, 1),
-                ),
-                file(
-                    Glyph::Terminal,
-                    "cargo test",
-                    Some("14 passed"),
-                    RowMeta::Text(s("0:21")),
-                ),
-                file(
-                    Glyph::FileText,
-                    "design-v0.pdf",
-                    Some("12 pages"),
-                    RowMeta::Text(s("ref")),
-                ),
-            ],
-            branches_head: head("Branches", 2),
-            branches: vec![
-                BranchRow {
-                    dot: Dot::Running,
-                    name: s("Per-tool timeouts"),
-                    note: s("adding a per_tool map"),
-                    right: s("writing"),
-                },
-                BranchRow {
-                    dot: Dot::Idle,
-                    name: s("Survive a daemon restart"),
-                    note: s("probably not worth it for v0"),
-                    right: s("1 h"),
-                },
-            ],
-            footer: vec![
-                btn("↵", "Open", BtnStyle::Raised),
-                btn("c", "On canvas", BtnStyle::Ghost),
-                btn("r", "In reader", BtnStyle::Ghost),
-            ],
-        },
-    }
-}
-
-// ---- menu-3: files ------------------------------------------------------------------------------
-
-fn card(preview: Preview, glyph: Glyph, name: &str, meta: &str) -> FileCard {
-    FileCard {
-        preview,
-        glyph,
-        name: s(name),
-        meta: s(meta),
-        cursor: false,
-    }
-}
-
-fn diff(lines: &[(LineKind, &str)]) -> Preview {
-    Preview::Diff(lines.iter().map(|(k, x)| line(*k, x)).collect())
-}
-
-fn note(title: &str, text: &str) -> Preview {
-    Preview::Note {
-        title: s(title),
-        text: s(text),
-    }
-}
-
-fn files() -> Files {
-    use LineKind::*;
-    use TermStyle::*;
-    let mut ipc = card(
-        diff(&[
-            (Hunk, "@@ -41,7 +41,9 @@"),
-            (Removed, "pending: HashMap<ReqId, Tx>,"),
-            (Added, "pending: HashMap<ReqId, Pending>,"),
-            (Added, "timeout: Duration,"),
-            (Context, "next_id: u64,"),
-            (Added, "fn sweep(&mut self, now: Instant)"),
-        ]),
-        Glyph::Diff,
-        "ipc.rs",
-        "+38 −12",
-    );
-    ipc.cursor = true;
-    Files {
-        path: vec![s("Clerse"), s("clerse"), s("Files")],
-        group: dropdown("Group by chat"),
-        kinds: vec![
-            counted("All", 23, None, true),
-            counted("Diffs", 9, Some(Glyph::Diff), false),
-            counted("Terminal", 6, Some(Glyph::Terminal), false),
-            counted("PDFs", 2, Some(Glyph::FileText), false),
-            counted("Diagrams", 3, Some(Glyph::Workflow), false),
-            counted("Notes", 3, Some(Glyph::Note), false),
-        ],
-        groups: vec![
-            FileGroup {
-                dot: Dot::Waiting,
-                label: s("Permission timeouts"),
-                count: 4,
-                cards: vec![
-                    ipc,
-                    card(
-                        diff(&[
-                            (Hunk, "@@ -12,4 +12,12 @@"),
-                            (Context, "pub struct Permission {"),
-                            (Added, "  #[serde(default = \"d60\")]"),
-                            (Added, "  pub timeout: u64,"),
-                            (Context, "}"),
-                            (Added, "fn d60() -> u64 { 60 }"),
-                        ]),
-                        Glyph::Diff,
-                        "settings.rs",
-                        "+9 −1",
-                    ),
-                    card(
-                        Preview::Terminal(vec![
-                            spans(&[("$ cargo test -p clerse-daemon", Bright)]),
-                            spans(&[("   Compiling clerse-daemon v0.1.0", Dim)]),
-                            spans(&[("running 14 tests", Normal)]),
-                            spans(&[("test ipc::sweep_denies ... ", Normal), ("ok", Ok)]),
-                            spans(&[("test ipc::reply_in_time ... ", Normal), ("ok", Ok)]),
-                            spans(&[
-                                ("test result: ", Normal),
-                                ("ok", Ok),
-                                (". 14 passed", Normal),
-                            ]),
-                        ]),
-                        Glyph::Terminal,
-                        "cargo test",
-                        "14 passed",
-                    ),
-                    card(Preview::Pdf, Glyph::FileText, "design-v0.pdf", "12 pages"),
-                ],
-            },
-            FileGroup {
-                dot: Dot::Running,
-                label: s("Per-tool timeouts"),
-                count: 3,
-                cards: vec![
-                    card(
-                        diff(&[
-                            (Hunk, "@@ -18,3 +18,9 @@"),
-                            (Added, "#[serde(default)]"),
-                            (Added, "pub per_tool: HashMap<String, u64>,"),
-                            (Context, "pub timeout: u64,"),
-                            (Added, "fn for_tool(&self, t: &str)"),
-                        ]),
-                        Glyph::Diff,
-                        "settings.rs",
-                        "+22 −4",
-                    ),
-                    card(
-                        Preview::Terminal(vec![
-                            spans(&[("$ cargo test per_tool", Bright)]),
-                            spans(&[("running 3 tests", Dim)]),
-                            spans(&[("test bash_gets_30s ... ", Dim), ("ok", Ok)]),
-                            spans(&[("test edit_gets_120s ... ", Dim), ("ok", Ok)]),
-                            spans(&[("test unknown_default ... ", Dim), ("ok", Ok)]),
-                        ]),
-                        Glyph::Terminal,
-                        "cargo test per_tool",
-                        "3 passed",
-                    ),
-                    card(
-                        note(
-                            "Timeout table",
-                            "Bash 30 s, Edit and Write 120 s, WebFetch 45 s. Anything else uses permission.timeout.",
-                        ),
-                        Glyph::Note,
-                        "Timeout table",
-                        "note",
-                    ),
-                ],
-            },
-            FileGroup {
-                dot: Dot::Idle,
-                label: s("Fork primitive"),
-                count: 4,
-                cards: vec![
-                    card(Preview::Diagram, Glyph::Workflow, "Fork DAG", "diagram"),
-                    card(
-                        diff(&[
-                            (Hunk, "@@ -0,0 +1,64 @@"),
-                            (Added, "pub fn create(&self, from: NodeId)"),
-                            (Added, "  let parent = self.node(from)?;"),
-                            (Added, "  let id = self.child(parent)?;"),
-                            (Added, "  self.replay_ancestors(id)"),
-                        ]),
-                        Glyph::Diff,
-                        "branch.rs",
-                        "+64",
-                    ),
-                    card(
-                        note(
-                            "Replay notes",
-                            "Child gets the ancestor transcript replayed, not copied. Measured 2.4 MB for 16 chats versus 23 MB of copies.",
-                        ),
-                        Glyph::Note,
-                        "Replay notes",
-                        "note",
-                    ),
-                    card(
-                        Preview::Terminal(vec![
-                            spans(&[("$ cargo bench fork", Bright)]),
-                            spans(&[("fork/create  0.41 ms", Dim)]),
-                            spans(&[("fork/replay  2.2 ms", Dim)]),
-                            spans(&[("change: ", Dim), ("-3.8%", Ok), (" (p = 0.01)", Dim)]),
-                        ]),
-                        Glyph::Terminal,
-                        "cargo bench fork",
-                        "0.4 ms per fork",
-                    ),
-                ],
-            },
-        ],
-    }
-}
-
-fn file_pane() -> FilePane {
-    use LineKind::*;
-    let l = |k, x: &str| line(k, x);
-    FilePane {
-        glyph: Glyph::Diff,
-        title: s("ipc.rs"),
-        path: s("crates/daemon/src/ipc.rs"),
-        tabs: tabs(&["Preview", "Details"]),
-        diff: DiffCard {
-            title: s("Turn 7"),
-            added: 38,
-            removed: 12,
-            lines: vec![
-                l(Hunk, "@@ -41,7 +41,9 @@ impl Bridge"),
-                l(Removed, "pending: HashMap<ReqId, Tx>,"),
-                l(Added, "pending: HashMap<ReqId, Pending>,"),
-                l(Added, "timeout: Duration,"),
-                l(Context, "next_id: u64,"),
-                l(Context, "events: Sender<Event>,"),
-                l(Context, "}"),
-                l(Hunk, "@@ -88,0 +90,9 @@"),
-                l(Added, "fn sweep(&mut self, now: Instant) {"),
-                l(Added, "  self.pending.retain(|_, p| {"),
-                l(Added, "    if now < p.deadline { return true }"),
-                l(Added, "    let _ = p.tx.send(Reply::Deny);"),
-                l(Added, "    false"),
-                l(Added, "  });"),
-                l(Added, "}"),
-                l(Hunk, "@@ -131,6 +142,10 @@"),
-                l(Context, "fn on_request(&mut self, r: Req) {"),
-                l(Removed, "  self.pending.insert(r.id, r.tx);"),
-                l(Added, "  let deadline = now() + self.timeout;"),
-                l(Added, "  self.pending.insert(r.id,"),
-                l(Added, "    Pending { tx: r.tx, deadline });"),
-                l(Context, "}"),
-            ],
-        },
-        details: vec![
-            kv("Type", "Diff", false),
-            kv("Chat", "Permission timeouts", false),
-            kv("Made in", "Turn 7, today 10:21", false),
-            kv("Also in", "Per-tool timeouts", false),
-            kv("Size", "212 lines, 3 hunks", false),
-        ],
-        footer: vec![
-            btn("↵", "Open", BtnStyle::Raised),
-            btn("o", "Show in chat", BtnStyle::Ghost),
-        ],
-    }
-}
-
-// ---- menu-4: organize -----------------------------------------------------------------------------
 
 fn organize() -> Organize {
     let mut rows = workspaces();
@@ -1430,9 +953,7 @@ mod tests {
     use super::*;
     use crate::fixtures::all_names;
 
-    const NAMES: [&str; 7] = [
-        "menu-1", "menu-2", "menu-3", "menu-4", "misc-5", "misc-6", "misc-7",
-    ];
+    const NAMES: [&str; 5] = ["menu-1", "menu-4", "misc-5", "misc-6", "misc-7"];
 
     fn scene(n: &str) -> MenuScene {
         load(n).unwrap_or_else(|| panic!("{n}"))
@@ -1443,7 +964,7 @@ mod tests {
     }
 
     #[test]
-    fn all_seven_validate_and_are_listed() {
+    fn all_five_validate_and_are_listed() {
         for n in NAMES {
             assert_eq!(scene(n).validate(), Ok(()), "{n}");
             assert!(all_names().contains(&n), "{n}");
@@ -1455,8 +976,6 @@ mod tests {
     fn the_cursor_is_the_one_the_mockup_shows() {
         for (n, want) in [
             ("menu-1", "clerse"),
-            ("menu-2", "Permission timeouts"),
-            ("menu-3", "ipc.rs"),
             ("menu-4", "School"),
             ("misc-5", "Branch from this message"),
             ("misc-6", "cargo clippy -p clerse-daemon -- -D warnings"),
@@ -1570,16 +1089,6 @@ mod tests {
         };
         assert!((s.timeout.fraction() - 0.4545).abs() < 0.001);
         assert_eq!(s.toggles.iter().filter(|t| t.on).count(), 3);
-    }
-
-    #[test]
-    fn menu_2_thread_column_has_sixteen_rows_two_branches_under_the_cursor() {
-        let Main::Columns(c) = main_of("menu-2") else {
-            panic!()
-        };
-        let rows = &c.columns[2].rows;
-        assert_eq!(rows.len(), 16);
-        assert_eq!(rows.iter().skip(1).take_while(|r| r.elbow).count(), 2);
     }
 
     #[test]

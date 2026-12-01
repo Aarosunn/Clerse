@@ -104,10 +104,11 @@ fn home_of(l: &Live, st: &MenuState) -> Home {
     }
 }
 
-fn columns_of(l: &Live, st: &MenuState) -> Columns {
-    match screen_of(l, st).main {
-        Main::Columns(c) => c,
-        m => panic!("{m:?}"),
+/// The details card of the cursor workspace (Home).
+fn card_of(l: &Live, st: &MenuState) -> WorkspaceCard {
+    match screen_of(l, st).side {
+        Some(Side::Workspace(w)) => w,
+        s => panic!("{s:?}"),
     }
 }
 
@@ -147,15 +148,13 @@ fn a_project_with_no_nodes_has_zero_threads_and_its_add_time() {
     );
     assert_eq!((r.agent.as_str(), r.collection.as_str()), (AGENT, "—"));
     assert!(r.cursor);
-    // Its columns and files screens still draw.
-    let c = columns_of(&l, &MenuState::new(MenuScreen::Columns));
-    assert_eq!(c.preview.title, "No chats yet");
-    assert!(c.columns[2].rows.is_empty());
-    let sc = scene(&l, &MenuState::new(MenuScreen::Files));
-    let Main::Files(f) = sc.screen.unwrap().main else {
-        panic!()
-    };
-    assert!(f.groups.is_empty());
+    // Its details card lists no chats.
+    let w = card_of(&l, &MenuState::default());
+    assert_eq!(
+        (w.recent_head.label.as_str(), w.recent_head.count),
+        ("Chats", Some(0))
+    );
+    assert!(w.recent.is_empty());
 }
 
 #[test]
@@ -270,9 +269,8 @@ fn unicode_titles_truncate_by_char_and_filter() {
         (project(1, "Проект", 0), turn(1, None, long, NOW)),
         (project(2, "other", 0), turn(3, None, "x", NOW - MIN)),
     ]);
-    let mut st = MenuState::new(MenuScreen::Columns);
-    let c = columns_of(&l, &st);
-    let title = &c.columns[2].rows[0].label;
+    let mut st = MenuState::default();
+    let title = &card_of(&l, &st).recent[0].name;
     assert!(
         title.ends_with('…') && title.chars().count() <= 40,
         "{title}"
@@ -294,164 +292,52 @@ fn many_threads_and_their_side_card() {
     let Some(Side::Workspace(w)) = sc.side else {
         panic!()
     };
+    // Every chat is listed (V010-SPEC 9: the chat list moved here from the Columns view).
     assert_eq!(w.recent_head.count, Some(40));
-    assert_eq!(w.recent.len(), 5);
+    assert_eq!(w.recent.len(), 40);
     assert_eq!(w.recent[0].name, "thread 0");
     assert_eq!(w.recent[1].right, "1 min");
-    let c = columns_of(&l, &MenuState::new(MenuScreen::Columns));
-    assert_eq!(c.columns[2].rows.len(), 40);
-    assert_eq!(c.columns[1].rows[0].meta, "40");
 }
 
-// ---- columns --------------------------------------------------------------------------------
+// ---- details chat list (was the Columns view) -------------------------------------------------
 
 #[test]
-fn branches_nest_under_their_parent_and_show_in_the_preview() {
-    // main: u1 → a2 → u3 → a4; a branch u5 → a6 off a2; a branch of the branch u7 off a6.
+fn the_chat_list_shows_chats_not_branches_and_names_this_canvas() {
+    // main: u1 → a2 → u3 → a4; a branch u5 → a6 off a2; a second chat u7.
     let mut ns = turn(1, None, "main", NOW - 9 * MIN);
     ns.extend(turn(3, Some(2), "more", NOW - 8 * MIN));
     ns.extend(turn(5, Some(2), "branch", NOW - 4 * MIN));
-    ns.extend(turn(7, Some(6), "deeper", NOW - 2 * MIN));
-    ns[3].content.tools = vec![tool(
-        "Edit",
-        json!({"file_path": "src/a.rs", "old_string": "x", "new_string": "y\nz"}),
-        Some("ok"),
-    )];
-    ns[3].content.model = Some("opus".into());
+    ns.extend(turn(7, None, "second", NOW - 2 * MIN));
+    ns[6].content.off_canvas = true;
     let mut l = live(vec![(project(1, "p", 0), ns)]);
-    // u7 is a6's only child: a continuation, unless it was made with `f`.
-    let c = columns_of(&l, &MenuState::new(MenuScreen::Columns));
-    assert_eq!(c.columns[2].rows.len(), 2);
-    l.fork_heads.insert(1, BTreeSet::from([7]));
-    let c = columns_of(&l, &MenuState::new(MenuScreen::Columns));
-    let rows: Vec<_> = c.columns[2]
-        .rows
+    let w = card_of(&l, &MenuState::default());
+    let rows: Vec<_> = w
+        .recent
         .iter()
-        .map(|r| (r.label.as_str(), r.indent, r.elbow))
+        .map(|r| (r.name.as_str(), r.note.as_deref()))
         .collect();
-    assert_eq!(
-        rows,
-        [("main", 0, false), ("branch", 1, true), ("deeper", 2, true)]
+    assert_eq!(rows, [("second", Some("closed")), ("main", None)]);
+    assert_eq!(w.recent_head.label, "Chats");
+    l.current = Some(1);
+    let w = card_of(&l, &MenuState::default());
+    assert_eq!(w.recent_head.label, "Chats on this canvas");
+    assert!(
+        w.details
+            .iter()
+            .any(|k| k.key == "Chats" && k.value == "2, 1 closed")
     );
-    let p = &c.preview;
-    assert_eq!(p.title, "main");
-    assert_eq!(p.you, "main");
-    let tags: Vec<_> = p.tags.iter().map(|t| t.text.as_str()).collect();
-    assert_eq!(
-        tags,
-        ["main chat", AGENT, "opus", "2 turns", "+2 \u{2212}1"]
-    );
-    assert_eq!(p.branches.len(), 1);
-    assert_eq!(p.branches[0].name, "branch");
-    assert_eq!(p.attached[0].meta, RowMeta::Delta(2, 1));
-    assert_eq!(p.attached[0].hint.as_deref(), Some("src"));
-    assert!(p.permission.is_none());
 }
 
 #[test]
-fn preview_permission_card_points_to_the_canvas() {
+fn a_waiting_chat_reads_waiting_in_the_chat_list() {
     let l = Live {
         pending: vec![req("r", 1, 2, "Bash", json!({"command": "rm -rf target"}))],
         ..live(vec![(project(1, "p", 0), turn(1, None, "go", NOW))])
     };
-    let c = columns_of(&l, &MenuState::new(MenuScreen::Columns));
-    let card = c.preview.permission.unwrap();
-    assert_eq!(card.command, "rm -rf target");
-    assert_eq!(card.left, "41 s left");
-    // No y / a / n keycaps: request keys never act in the menu.
-    assert_eq!(card.buttons.len(), 1);
-    assert_eq!(card.buttons[0].key, "↵");
-    assert_eq!(c.columns[2].rows[0].dot, Dot::Waiting);
-}
-
-// ---- files ----------------------------------------------------------------------------------
-
-#[test]
-fn files_group_tool_calls_by_thread() {
-    let mut ns = turn(1, None, "one", NOW - 5 * MIN);
-    ns.extend(turn(3, None, "two", NOW));
-    ns[1].content.tools = vec![
-        tool(
-            "Edit",
-            json!({"file_path": "/r/src/ipc.rs", "old_string": "a", "new_string": "b\nc"}),
-            Some("ok"),
-        ),
-        tool(
-            "Bash",
-            json!({"command": "cargo test"}),
-            Some("running 1 test\nok"),
-        ),
-        tool("Grep", json!({"pattern": "x"}), Some("")),
-    ];
-    ns[3].content.tools = vec![tool(
-        "Read",
-        json!({"file_path": "/r/README.md"}),
-        Some("l1\nl2\nl3"),
-    )];
-    let l = live(vec![(project(1, "p", 0), ns)]);
-    let st = MenuState::new(MenuScreen::Files);
-    let s = screen_of(&l, &st);
-    let Main::Files(f) = &s.main else { panic!() };
-    let groups: Vec<_> = f
-        .groups
-        .iter()
-        .map(|g| (g.label.as_str(), g.count))
-        .collect();
-    assert_eq!(groups, [("one", 2), ("two", 1)]);
-    let kinds: Vec<_> = f
-        .kinds
-        .iter()
-        .map(|k| (k.label.as_str(), k.count.unwrap()))
-        .collect();
+    let w = card_of(&l, &MenuState::default());
     assert_eq!(
-        kinds,
-        [("All", 3), ("Diffs", 1), ("Terminal", 1), ("Files", 1)]
-    );
-    let cards = &f.groups[0].cards;
-    assert_eq!(
-        (cards[0].name.as_str(), cards[0].meta.as_str()),
-        ("ipc.rs", "+2 \u{2212}1")
-    );
-    assert_eq!(
-        cards[0].preview,
-        Preview::Diff(vec![
-            PLine {
-                kind: LineKind::Removed,
-                text: "a".into()
-            },
-            PLine {
-                kind: LineKind::Added,
-                text: "b".into()
-            },
-            PLine {
-                kind: LineKind::Added,
-                text: "c".into()
-            },
-        ])
-    );
-    let Preview::Terminal(lines) = &cards[1].preview else {
-        panic!()
-    };
-    assert_eq!(lines[0][0].text, "$ cargo test");
-    assert_eq!(lines.len(), 3);
-    assert_eq!(f.groups[1].cards[0].meta, "3 lines");
-    // The cursor diff gets the side pane; a terminal card gets none.
-    let Some(Side::File(pane)) = &s.side else {
-        panic!()
-    };
-    assert_eq!(pane.path, "/r/src/ipc.rs");
-    assert_eq!((pane.diff.added, pane.diff.removed), (2, 1));
-    let mut st = st;
-    key(&mut st, &l, "j");
-    assert!(screen_of(&l, &st).side.is_none());
-    // Enter shows the call's node in its thread.
-    assert_eq!(
-        key(&mut st, &l, "enter"),
-        Some(Action::Open {
-            project: 1,
-            node: Some(2),
-            reader: false
-        })
+        (w.recent[0].dot, w.recent[0].right.as_str()),
+        (Dot::Waiting, "waiting")
     );
 }
 
@@ -627,12 +513,15 @@ fn request_keys_do_nothing_outside_the_inbox() {
         pending: vec![req("r", 1, 2, "Bash", json!({"command": "x"}))],
         ..live(vec![(project(1, "p", 0), turn(1, None, "go", NOW))])
     };
-    for screen in [MenuScreen::Home, MenuScreen::Columns, MenuScreen::Files] {
-        let mut st = MenuState::new(screen);
+    for chats in [false, true] {
+        let mut st = MenuState {
+            chats,
+            ..MenuState::default()
+        };
         let acts = keys(&mut st, &l, &["y", "a", "N"]);
         assert!(
             acts.iter().all(|a| !matches!(a, Action::Send(_))),
-            "{screen:?}: {acts:?}"
+            "chats {chats}: {acts:?}"
         );
     }
 }
@@ -640,7 +529,7 @@ fn request_keys_do_nothing_outside_the_inbox() {
 // ---- navigation -----------------------------------------------------------------------------
 
 #[test]
-fn h_j_k_l_and_enter_walk_workspaces_threads_and_files() {
+fn h_j_k_l_and_enter_walk_workspaces_and_their_chats() {
     let mut ns = turn(1, None, "first", NOW - 2 * MIN);
     ns.extend(turn(3, None, "second", NOW - 3 * MIN));
     let l = live(vec![
@@ -660,10 +549,13 @@ fn h_j_k_l_and_enter_walk_workspaces_threads_and_files() {
             reader: false
         })
     );
-    // l: into the threads.
+    // l: into the details card's chat list; the table loses its cursor.
+    st.details_collapsed = true;
     key(&mut st, &l, "l");
-    assert_eq!((st.screen, st.col), (MenuScreen::Columns, 2));
+    assert!(st.chats && !st.details_collapsed);
+    assert_eq!(scene(&l, &st).cursors(), ["first"]);
     key(&mut st, &l, "j");
+    assert_eq!(scene(&l, &st).cursors(), ["second"]);
     assert_eq!(
         key(&mut st, &l, "r"),
         Some(Action::Open {
@@ -672,26 +564,12 @@ fn h_j_k_l_and_enter_walk_workspaces_threads_and_files() {
             reader: true
         })
     );
-    let c = columns_of(&l, &st);
-    assert_eq!(scene(&l, &st).cursors(), ["second"]);
-    assert!(c.columns[0].rows[0].current && c.columns[1].rows[0].current);
-    // h: folders, then Files.
-    keys(&mut st, &l, &["h", "j"]);
-    assert_eq!(scene(&l, &st).cursors(), ["Files"]);
-    key(&mut st, &l, "l");
-    assert_eq!(st.screen, MenuScreen::Files);
-    // h at Files' left edge returns to the Files row of the folders column.
+    // h (or esc) goes back to the table; esc then leaves the Hub.
     key(&mut st, &l, "h");
-    assert_eq!((st.screen, st.col, st.folder), (MenuScreen::Columns, 1, 1));
-    key(&mut st, &l, "l");
-    // esc goes home, then leaves the menu.
+    assert_eq!(scene(&l, &st).cursors(), ["a"]);
+    keys(&mut st, &l, &["l"]);
     assert_eq!(keys(&mut st, &l, &["escape", "escape"]), [Action::Close]);
-    assert_eq!(st.screen, MenuScreen::Home);
-    // From the workspace column, h goes home too.
-    let mut st = MenuState::new(MenuScreen::Columns);
-    keys(&mut st, &l, &["h", "h", "h"]);
-    assert_eq!(st.screen, MenuScreen::Home);
-    assert_eq!(key(&mut st, &l, "tab"), Some(Action::Close));
+    assert!(!st.chats);
 }
 
 #[test]
@@ -733,15 +611,17 @@ fn every_palette_command_does_something() {
     for (i, c) in COMMANDS.iter().enumerate() {
         // Start away from a screen command's target, so the move shows.
         let start = match c.cmd {
-            Cmd::Screen(MenuScreen::Columns) => MenuScreen::Home,
-            _ => MenuScreen::Columns,
+            Cmd::Screen(MenuScreen::Home) => MenuScreen::Inbox,
+            _ => MenuScreen::Home,
         };
         let mut st = MenuState::new(start);
         key(&mut st, &l, ":");
         st.row = i;
         let before = st.clone();
         let act = key(&mut st, &l, "enter");
-        let changed = st.screen != before.screen || st.layer == Layer::Settings;
+        // (Home's list keys change the sort or open a filter: `ui`.)
+        let changed =
+            st.screen != before.screen || st.layer == Layer::Settings || st.ui != before.ui;
         assert!(act.is_some() || changed, "{}", c.label);
         assert_ne!(st.layer, Layer::Palette, "{}", c.label);
     }
@@ -930,9 +810,7 @@ fn ctrl_m_in_the_palette_opens_the_model_field() {
 #[test]
 fn fixture_scenes_are_untouched() {
     // The live additions are None / empty in every fixture.
-    for n in [
-        "menu-1", "menu-2", "menu-3", "menu-4", "misc-5", "misc-6", "misc-7",
-    ] {
+    for n in ["menu-1", "menu-4", "misc-5", "misc-6", "misc-7"] {
         let sc = menu_fixtures::load(n).unwrap();
         assert_eq!(sc.validate(), Ok(()), "{n}");
         assert_ne!(sc.backdrop, Backdrop::Live);
@@ -1092,9 +970,12 @@ fn sidebar_rows_route_home_workspaces_waiting_and_canvas() {
     assert_eq!(sb.canvas_label, "Canvas");
     assert_eq!(click(&mut st, &l, Click::Waiting), None);
     assert_eq!(st.screen, MenuScreen::Inbox);
-    // Nav(4) is the first workspace, after the four nav rows.
+    // Nav(4) is the first workspace, after the four nav rows: Home, with it under the cursor.
     assert_eq!(click(&mut st, &l, Click::Nav(4)), None);
-    assert_eq!(st.screen, MenuScreen::Columns);
+    assert_eq!(st.screen, MenuScreen::Home);
+    let first = workspaces(&l)[0].p.id;
+    assert_eq!(st.ws, Some(first));
+    assert!(st.chats, "its chat list has the cursor");
     assert_eq!(click(&mut st, &l, Click::Nav(0)), None);
     assert_eq!(st.screen, MenuScreen::Home);
     // Starred is a Home view.
@@ -1254,7 +1135,7 @@ fn m_types_a_collection_and_the_table_shows_it() {
 }
 
 #[test]
-fn in_the_chats_column_the_keys_act_on_the_chat_and_a_branch_has_none() {
+fn in_the_chat_list_the_keys_act_on_the_chat() {
     // Chat 1 -> 2 -> 3 -> 4, and a branch 5 -> 6 off reply 2.
     let mut ns = turn(1, None, "root chat", NOW - 5 * MIN);
     ns.extend(turn(3, Some(2), "next", NOW - 4 * MIN));
@@ -1263,10 +1144,9 @@ fn in_the_chats_column_the_keys_act_on_the_chat_and_a_branch_has_none() {
         reply(6, 5, "ok", NOW - MIN),
     ]);
     let mut l = live(vec![(project(1, "p", 0), ns)]);
-    let mut st = MenuState::new(MenuScreen::Columns);
-    st.col = 2;
-    // The cursor starts on the chat (first thread).
-    let a = keys(&mut st, &l, &["D"]);
+    let mut st = MenuState::default();
+    // `l` puts the cursor on the chat (branches are not listed).
+    let a = keys(&mut st, &l, &["l", "D"]);
     match &a[..] {
         [
             Action::Send(Call::ChatUpdate {
@@ -1278,16 +1158,14 @@ fn in_the_chats_column_the_keys_act_on_the_chat_and_a_branch_has_none() {
         ] => {}
         a => panic!("{a:?}"),
     }
-    // Stored flags show in the row (meta), and the stored title replaces the first message.
+    // Stored flags show in the row, and the stored title replaces the first message.
     l.nodes.get_mut(&1).unwrap()[0].content.state = ItemState::Trashed;
     l.nodes.get_mut(&1).unwrap()[0].content.title = Some("Parser work".into());
-    let c = columns_of(&l, &st);
-    let row = &c.columns[2].rows[0];
+    let w = card_of(&l, &st);
+    assert_eq!(w.recent.len(), 1, "the branch is not a chat");
+    let row = &w.recent[0];
     assert_eq!(
-        (row.label.as_str(), row.meta.as_str()),
+        (row.name.as_str(), row.right.as_str()),
         ("Parser work", "trashed")
     );
-    // On the branch row: nothing to send.
-    keys(&mut st, &l, &["j"]);
-    assert!(keys(&mut st, &l, &["D"]).is_empty());
 }

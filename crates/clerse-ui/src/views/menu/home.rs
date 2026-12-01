@@ -163,23 +163,46 @@ fn side_row_box(last: bool) -> Div {
     }
 }
 
+/// A chat of the details list; the cursor row (`l`) is the accent pill, "closed" a faint tag.
 fn thread(t: &ThreadRow, last: bool) -> Div {
     let waiting = t.dot == crate::scene::Dot::Waiting;
-    side_row_box(last)
-        .child(
-            div()
-                .mr(u(2.))
-                .child(icon(Icon::agent(&t.agent), u(14.), color(TEXT_SECONDARY))),
+    let row = side_row_box(last || t.cursor);
+    let row = if t.cursor {
+        row.px(u(8.)).rounded(u(8.)).bg(color(ACCENT))
+    } else {
+        row
+    };
+    row.child(
+        div()
+            .mr(u(2.))
+            .child(icon(Icon::agent(&t.agent), u(14.), color(TEXT_SECONDARY))),
+    )
+    .child(
+        text_w(TYPE_LABEL, TEXT, WEIGHT_MEDIUM)
+            .min_w_0()
+            .truncate()
+            .child(sh(&t.name)),
+    )
+    .children(
+        t.note
+            .as_ref()
+            .map(|n| text(TYPE_META, TEXT_FAINT).flex_none().child(sh(n))),
+    )
+    .child(div().flex_1())
+    .child(
+        mono(
+            TYPE_MONO_SMALL,
+            if waiting && !t.cursor {
+                ACCENT_TEXT
+            } else if t.cursor {
+                TEXT
+            } else {
+                TEXT_HINT
+            },
         )
-        .child(text_w(TYPE_LABEL, TEXT, WEIGHT_MEDIUM).child(sh(&t.name)))
-        .child(div().flex_1())
-        .child(
-            mono(
-                TYPE_MONO_SMALL,
-                if waiting { ACCENT_TEXT } else { TEXT_HINT },
-            )
-            .child(sh(&t.right)),
-        )
+        .flex_none()
+        .child(sh(&t.right)),
+    )
 }
 
 fn file_row(f: &FileRow, last: bool) -> Div {
@@ -239,12 +262,13 @@ pub fn side(w: &WorkspaceCard, tx: &Tx) -> AnyElement {
                 .flex_col()
                 .child(head(&w.recent_head))
                 .child(div().h(u(3.)))
-                .children(
-                    w.recent
-                        .iter()
-                        .enumerate()
-                        .map(|(i, t)| thread(t, i + 1 == w.recent.len())),
-                )
+                // A click moves the chat-list cursor there; a second click opens the chat.
+                .children(w.recent.iter().enumerate().map(|(i, t)| {
+                    thread(t, i + 1 == w.recent.len())
+                        .id(("side-chat", i))
+                        .cursor_pointer()
+                        .on_click(tx.on(Click::Row { col: 1, i }))
+                }))
                 .child(div().h(u(14.)))
                 .children(w.details.iter().map(|k| kv(&k.key, &k.value, k.mono)))
                 .child(div().h(u(15.)))

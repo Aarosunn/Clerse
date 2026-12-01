@@ -1247,6 +1247,7 @@ impl Model {
             model: self.model_name.clone(),
             connected: self.connected,
             now_ms,
+            current: self.project,
         }
     }
 

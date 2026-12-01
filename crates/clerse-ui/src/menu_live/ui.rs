@@ -237,15 +237,14 @@ pub enum Click {
     Waiting,
     /// The "Canvas" row and the top-bar logo: back to the canvas.
     Canvas,
-    /// "New": the add-project key.
+    /// "New": a new workspace, from the folder picker (`ctrl-o`).
     New,
     /// The top search field: `/`.
     Search,
     /// The top-bar settings icon.
     Settings,
-    /// The view switch: 0 list (Home), 1 grid (inert), 2 columns.
-    View(usize),
-    /// A list row: column `col` (Miller column; 0 elsewhere), row `i` of what the list shows.
+    /// A list row: `col` 0 the main list (workspaces, requests), 1 the details card's chats;
+    /// row `i` of what that list shows.
     Row {
         col: usize,
         i: usize,
@@ -328,7 +327,7 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
             None
         }
         Click::Canvas => (st.layer == Layer::None).then_some(Action::Close),
-        Click::New => Some(Action::Run(&["ctrl-n"])),
+        Click::New => Some(Action::Run(&["ctrl-o"])),
         Click::Search => {
             if st.layer == Layer::None {
                 key(st, live, "/")
@@ -343,15 +342,6 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
             }
             None
         }
-        Click::View(0) => {
-            go(st, MenuScreen::Home);
-            None
-        }
-        Click::View(2) => {
-            go(st, MenuScreen::Columns);
-            None
-        }
-        Click::View(_) => None,
         Click::Row { col, i } => row(st, live, col, i),
         Click::Key(b) => {
             let k = match b {
@@ -390,7 +380,7 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
 /// The sidebar's nav rows before the workspaces: Home, Starred, Archive, Trash.
 const NAV_ROWS: usize = 4;
 
-/// Sidebar row `i`: a Home view, or an active workspace's threads (the rows `shell` draws).
+/// Sidebar row `i`: a Home view, or an active workspace (Home, its chat list under the cursor).
 fn nav(st: &mut MenuState, live: &Live, i: usize) -> Option<Action> {
     if st.layer != Layer::None {
         return None;
@@ -412,9 +402,13 @@ fn nav(st: &mut MenuState, live: &Live, i: usize) -> Option<Action> {
                 .filter(|w| w.p.state == ItemState::Active)
                 .nth(n - NAV_ROWS)
                 .map(|w| w.p.id)?;
-            go(st, MenuScreen::Columns);
+            st.home_view = HomeView::All;
+            go(st, MenuScreen::Home);
             st.ws = Some(id);
             st.thread = None;
+            // Its chats: the details card's list takes the cursor (as `l` would).
+            st.chats = true;
+            st.details_collapsed = false;
         }
     }
     None
@@ -431,53 +425,29 @@ fn row(st: &mut MenuState, live: &Live, col: usize, i: usize) -> Option<Action> 
     }
     let cx = Ctx::new(live, st);
     let (same, apply): (bool, Apply) = match (st.screen, col) {
-        (MenuScreen::Home, _) | (MenuScreen::Columns, 0) => {
+        (MenuScreen::Home, 1) => {
+            let w = cx.ws()?;
+            let head = w.threads[*cx.chats().get(i)?].head;
+            let same = st.chats && cx.chat().map(|t| w.threads[t].head) == Some(head);
+            (
+                same,
+                Box::new(move |st| {
+                    st.chats = true;
+                    st.thread = Some(head);
+                }),
+            )
+        }
+        (MenuScreen::Home, _) => {
             let id = cx.shown.get(i).map(|&j| cx.all[j].p.id)?;
-            let same = cx.sel.map(|j| cx.all[j].p.id) == Some(id)
-                && (st.screen == MenuScreen::Home || st.col == 0);
+            let same = !st.chats && cx.sel.map(|j| cx.all[j].p.id) == Some(id);
             (
                 same,
                 Box::new(move |st| {
                     st.ws = Some(id);
                     st.thread = None;
-                    st.row = 0;
-                    if st.screen == MenuScreen::Columns {
-                        st.col = 0;
-                        st.filter.clear();
-                    }
+                    st.chats = false;
                 }),
             )
-        }
-        (MenuScreen::Columns, 1) => {
-            let i = i.min(1);
-            (
-                st.col == 1 && st.folder.min(1) == i,
-                Box::new(move |st| {
-                    st.col = 1;
-                    st.folder = i;
-                    st.filter.clear();
-                }),
-            )
-        }
-        (MenuScreen::Columns, _) => {
-            let w = cx.ws()?;
-            let head = w.threads[*cx.threads().get(i)?].head;
-            let same = st.col == 2 && cx.thread().map(|t| w.threads[t].head) == Some(head);
-            (
-                same,
-                Box::new(move |st| {
-                    st.col = 2;
-                    st.thread = Some(head);
-                    st.filter.clear();
-                }),
-            )
-        }
-        (MenuScreen::Files, _) => {
-            let n = cx.files().len();
-            if i >= n {
-                return None;
-            }
-            (st.row.min(n - 1) == i, Box::new(move |st| st.row = i))
         }
         (MenuScreen::Inbox, _) => {
             let id = cx.pending().get(i)?.request_id.clone();

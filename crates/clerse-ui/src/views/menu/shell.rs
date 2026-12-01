@@ -60,23 +60,6 @@ pub fn top_bar(
     tx: &Tx,
 ) -> Div {
     let icons = m.icons;
-    let view_tx = tx.clone();
-    let seg = segmented(
-        vec![
-            SegItem::Icon(Icon::List),
-            SegItem::Icon(Icon::LayoutGrid),
-            SegItem::Icon(Icon::Columns3),
-        ],
-        match t.view {
-            ViewMode::List => 0,
-            ViewMode::Grid => 1,
-            ViewMode::Columns => 2,
-        },
-        true,
-    )
-    .on_select("menu-view", move |i, w, cx| {
-        view_tx.send(Click::View(i), w, cx)
-    });
     let brand = div()
         .relative()
         .w_full()
@@ -159,7 +142,6 @@ pub fn top_bar(
                 )
             }))
             .child(div().w(u(15.)).flex_none())
-            .child(div().flex_none().child(seg))
             .child(
                 div()
                     .id("menu-settings")

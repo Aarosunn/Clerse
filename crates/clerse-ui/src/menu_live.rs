@@ -29,7 +29,6 @@ use crate::derive::{
 };
 use crate::markdown;
 use crate::menu::*;
-use crate::reader::{TermSpan, TermStyle};
 use crate::scene::{Dot, Span, WinKind};
 use crate::state::{is_question, questions};
 
@@ -43,10 +42,6 @@ pub const TIMEOUT_DEFAULT: u64 = 60;
 pub const TIMEOUT_MAX: u64 = 86_400;
 /// h / l on the timeout slider.
 pub const TIMEOUT_STEP: u64 = 5;
-/// Lines of a file card's preview.
-const CARD_LINES: usize = 6;
-/// Lines of the side diff.
-const PANE_LINES: usize = 40;
 /// Characters of a reply excerpt.
 const EXCERPT: usize = 160;
 
@@ -68,14 +63,14 @@ pub struct Live {
     pub model: Option<String>,
     pub connected: bool,
     pub now_ms: i64,
+    /// The workspace whose canvas is behind the Hub (its chat list reads "Chats on this canvas").
+    pub current: Option<ProjectId>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum MenuScreen {
     #[default]
     Home,
-    Columns,
-    Files,
     Inbox,
 }
 
@@ -153,17 +148,14 @@ pub struct MenuState {
     pub layer: Layer,
     pub editing: Editing,
     pub ws: Option<ProjectId>,
-    /// Columns focus: 0 workspaces, 1 folders (Threads, Files), 2 threads.
-    pub col: usize,
-    /// Folder under the cursor in column 1: 0 Threads, 1 Files.
-    pub folder: usize,
+    /// The cursor is in the details card's chat list (`l` in, `h` / Esc out), not the table.
+    pub chats: bool,
+    /// The chat (its root node) under the chat-list cursor.
     pub thread: Option<NodeId>,
     pub request: Option<String>,
-    /// Cursor in the file cards, the palette, or the settings sheet (0 timeout, 1 model).
+    /// Cursor in the palette or the settings sheet (0 timeout, 1 model).
     pub row: usize,
     pub filter: String,
-    /// The screen Files was entered from, so `h` at its left edge goes back there.
-    pub from: MenuScreen,
     /// Palette, deny-reason or model text.
     pub text: String,
     /// The sidebar shows icons only (`b`, the chevron). A UI pref: persisted by the caller.
@@ -209,13 +201,12 @@ pub enum Action {
 struct Th<'a> {
     head: NodeId,
     nodes: Vec<&'a Node>,
-    depth: u32,
-    /// Index of the thread this one forked from.
-    parent: Option<usize>,
     title: String,
     /// The chat's own flags (its root node's content); a branch has none.
     starred: bool,
     state: ItemState,
+    /// Closed on the canvas (`chat.canvas`): still listed, tagged "closed".
+    off_canvas: bool,
     last: i64,
     dot: Dot,
     /// The thread's request with the nearest deadline.
@@ -290,14 +281,9 @@ fn ws_of<'a>(live: &'a Live, p: &'a Project) -> Ws<'a> {
     let nodes = live.nodes.get(&p.id).map_or(&[][..], Vec::as_slice);
     let none = BTreeSet::new();
     let forks = live.fork_heads.get(&p.id).unwrap_or(&none);
-    let mut owner: HashMap<NodeId, usize> = HashMap::new();
     let mut out: Vec<Th> = vec![];
     for t in threads(nodes, forks) {
         let chain: Vec<&Node> = t.nodes.iter().map(|&i| &nodes[i]).collect();
-        let parent = chain
-            .first()
-            .and_then(|h| h.parent_id)
-            .and_then(|pid| owner.get(&pid).copied());
         let ids: BTreeSet<NodeId> = chain.iter().map(|n| n.id).collect();
         let request = live
             .pending
@@ -316,19 +302,15 @@ fn ws_of<'a>(live: &'a Live, p: &'a Project) -> Ws<'a> {
                     .map(|n| title_of(&n.content.text))
             })
             .unwrap_or_else(|| "New chat".into());
-        let (starred, state) = root.map_or((false, ItemState::Active), |n| {
-            (n.content.starred, n.content.state)
+        let (starred, state, off_canvas) = root.map_or((false, ItemState::Active, false), |n| {
+            (n.content.starred, n.content.state, n.content.off_canvas)
         });
-        for n in &chain {
-            owner.insert(n.id, out.len());
-        }
         out.push(Th {
             head: t.head,
-            depth: parent.map_or(0, |i| out[i].depth + 1),
-            parent,
             title,
             starred,
             state,
+            off_canvas,
             last: chain
                 .iter()
                 .map(|n| n.created_at)
@@ -371,40 +353,18 @@ fn workspaces(live: &Live) -> Vec<Ws<'_>> {
 #[derive(PartialEq)]
 enum Target {
     Ws,
-    Threads,
-    Files,
     Pending,
-    None,
 }
 
 fn target_of(s: &MenuState) -> Target {
-    match (s.screen, s.col) {
-        (MenuScreen::Home, _) | (MenuScreen::Columns, 0) => Target::Ws,
-        (MenuScreen::Columns, 2) => Target::Threads,
-        (MenuScreen::Columns, _) => Target::None,
-        (MenuScreen::Files, _) => Target::Files,
-        (MenuScreen::Inbox, _) => Target::Pending,
+    match s.screen {
+        MenuScreen::Home => Target::Ws,
+        MenuScreen::Inbox => Target::Pending,
     }
 }
 
 fn hit(label: &str, filter: &str) -> bool {
     filter.is_empty() || label.to_lowercase().contains(&filter.to_lowercase())
-}
-
-/// A tool call shown as a file: its thread (index), node and call.
-struct FileItem<'a> {
-    thread: usize,
-    node: &'a Node,
-    tool: &'a ToolCall,
-}
-
-impl FileItem<'_> {
-    fn name(&self) -> String {
-        match attach_kind(&self.tool.name) {
-            Some(WinKind::Terminal) => str_of(&self.tool.input, "command"),
-            _ => file_name(&str_of(&self.tool.input, "file_path")),
-        }
-    }
 }
 
 /// The derived view of `Live` under a `MenuState`: filtered lists and resolved cursors.
@@ -454,57 +414,32 @@ impl<'a> Ctx<'a> {
         self.sel.map(|i| &self.all[i])
     }
 
-    /// Threads of the cursor workspace the thread column shows (indices).
-    fn threads(&self) -> Vec<usize> {
-        let f = if target_of(self.s) == Target::Threads {
-            self.s.filter.as_str()
-        } else {
-            ""
-        };
+    /// The cursor workspace's chats (threads that start at a root), most recent first: the
+    /// details card's chat list. Branches are not listed (V010-SPEC 9: "Chats on this canvas").
+    fn chats(&self) -> Vec<usize> {
         self.ws().map_or(vec![], |w| {
-            (0..w.threads.len())
-                .filter(|&i| hit(&w.threads[i].title, f))
-                .collect()
+            let mut v: Vec<usize> = (0..w.threads.len())
+                .filter(|&i| {
+                    w.threads[i]
+                        .nodes
+                        .first()
+                        .is_some_and(|n| n.parent_id.is_none())
+                })
+                .collect();
+            v.sort_by_key(|&i| (-w.threads[i].last, w.threads[i].head));
+            v
         })
     }
 
-    fn thread(&self) -> Option<usize> {
+    /// The chat under the chat-list cursor (an index into the workspace's threads).
+    fn chat(&self) -> Option<usize> {
         let w = self.ws()?;
-        let shown = self.threads();
+        let shown = self.chats();
         shown
             .iter()
             .copied()
             .find(|&i| Some(w.threads[i].head) == self.s.thread)
             .or_else(|| shown.first().copied())
-    }
-
-    fn files(&self) -> Vec<FileItem<'a>> {
-        let Some(w) = self.sel.map(|i| &self.all[i]) else {
-            return vec![];
-        };
-        let f = if target_of(self.s) == Target::Files {
-            self.s.filter.as_str()
-        } else {
-            ""
-        };
-        w.threads
-            .iter()
-            .enumerate()
-            .flat_map(|(i, t)| {
-                t.nodes.iter().flat_map(move |n| {
-                    n.content
-                        .tools
-                        .iter()
-                        .filter(|tc| attach_kind(&tc.name).is_some())
-                        .map(move |tool| FileItem {
-                            thread: i,
-                            node: n,
-                            tool,
-                        })
-                })
-            })
-            .filter(|it| hit(&it.name(), f))
-            .collect()
     }
 
     /// Pending requests, nearest deadline first.
@@ -611,17 +546,6 @@ fn short(at: i64, now: i64) -> String {
 
 fn secs_left(r: &PermissionRequest, now: i64) -> u64 {
     ((r.deadline_ms - now).max(0) as u64).div_ceil(1000)
-}
-
-/// First `EXCERPT` characters of `text` on one line.
-fn excerpt(text: &str) -> String {
-    let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    if flat.chars().count() > EXCERPT {
-        let cut: String = flat.chars().take(EXCERPT - 1).collect();
-        format!("{}…", cut.trim_end())
-    } else {
-        flat
-    }
 }
 
 /// How a request reads: card title, command, inbox row text, kind word and glyph.
@@ -747,40 +671,6 @@ fn file_row(tool: &ToolCall) -> FileRow {
     }
 }
 
-fn diff_lines(tool: &ToolCall, max: usize) -> Vec<PLine> {
-    let (old, new) = edit_strings(tool);
-    let line = |kind, text: &str| PLine {
-        kind,
-        text: text.to_string(),
-    };
-    old.lines()
-        .map(|l| line(LineKind::Removed, l))
-        .chain(new.lines().map(|l| line(LineKind::Added, l)))
-        .take(max)
-        .collect()
-}
-
-fn term_lines(tool: &ToolCall) -> Vec<Vec<TermSpan>> {
-    let span = |text: &str, style| TermSpan {
-        text: text.to_string(),
-        style,
-    };
-    let out = tool.result.as_deref().unwrap_or("");
-    let mut v = vec![];
-    if attach_kind(&tool.name) == Some(WinKind::Terminal) {
-        v.push(vec![span(
-            &format!("$ {}", str_of(&tool.input, "command")),
-            TermStyle::Bright,
-        )]);
-    }
-    v.extend(
-        out.lines()
-            .take(CARD_LINES.saturating_sub(v.len()))
-            .map(|l| vec![span(l, TermStyle::Normal)]),
-    );
-    v
-}
-
 fn status_word(dot: Dot) -> &'static str {
     match dot {
         Dot::Waiting => "Waiting on you",
@@ -817,76 +707,19 @@ fn screen(cx: &Ctx, cur: bool) -> Screen {
         Some(i) if len > 0 => format!("{} of {len}", i + 1),
         _ => plural(len, "item"),
     };
-    let (main, side, view, current, status) = match cx.s.screen {
+    let (main, side, current, status) = match cx.s.screen {
         MenuScreen::Home => {
             let pos = cx.sel.and_then(|i| cx.shown.iter().position(|&j| j == i));
             (
-                Main::Home(home(cx, cur)),
-                cx.ws().map(|w| Side::Workspace(workspace_card(cx, w))),
-                ViewMode::List,
+                Main::Home(home(cx, cur && !cx.s.chats)),
+                cx.ws()
+                    .map(|w| Side::Workspace(workspace_card(cx, w, cur && cx.s.chats))),
                 Current::Home,
                 StatusLine {
                     location: s(cx.s.home_view.label()),
                     position: n(cx.shown.len(), pos),
                     extra: cx.s.ui.sort_label(),
-                    hints: vec![
-                        hint("j k", "move"),
-                        hint("l", "chats"),
-                        hint("↵", "open"),
-                        hint("* z D m", "star archive trash collection"),
-                        hint("v", "view"),
-                        hint(":", "commands"),
-                    ],
-                },
-            )
-        }
-        MenuScreen::Columns => {
-            let shown = cx.threads();
-            let pos = cx.thread().and_then(|i| shown.iter().position(|&j| j == i));
-            let branches = cx.ws().zip(cx.thread()).map_or(0, |(w, i)| {
-                w.threads.iter().filter(|t| t.parent == Some(i)).count()
-            });
-            (
-                Main::Columns(columns(cx, cur)),
-                None,
-                ViewMode::Columns,
-                cx.ws().map_or(Current::Home, |w| Current::Ws(w.p.id)),
-                StatusLine {
-                    location: s("Chats"),
-                    position: n(shown.len(), pos),
-                    extra: format!(
-                        "{branches} {} under cursor",
-                        if branches == 1 { "branch" } else { "branches" }
-                    ),
-                    hints: vec![
-                        hint("h l", "out / in"),
-                        hint("j k", "move"),
-                        hint("↵", "open"),
-                        hint("r", "reader"),
-                        hint("/", "filter"),
-                    ],
-                },
-            )
-        }
-        MenuScreen::Files => {
-            let files = cx.files();
-            let i = (!files.is_empty()).then(|| cx.s.row.min(files.len() - 1));
-            (
-                Main::Files(files_main(cx, &files, i, cur)),
-                i.and_then(|i| file_pane(cx, &files[i])).map(Side::File),
-                ViewMode::Grid,
-                cx.ws().map_or(Current::Home, |w| Current::Ws(w.p.id)),
-                StatusLine {
-                    location: s("Files"),
-                    position: n(files.len(), i),
-                    extra: s("Grouped by chat"),
-                    hints: vec![
-                        hint("j k", "move"),
-                        hint("↵", "show in chat"),
-                        hint("r", "reader"),
-                        hint("/", "filter"),
-                        hint("esc", "home"),
-                    ],
+                    hints: home_hints(cx.s),
                 },
             )
         }
@@ -897,7 +730,6 @@ fn screen(cx: &Ctx, cur: bool) -> Screen {
             (
                 Main::Inbox(inbox(cx, &p, r, cur)),
                 r.map(|r| Side::Request(request_pane(cx, r))),
-                ViewMode::List,
                 Current::Inbox,
                 StatusLine {
                     location: s("Waiting on you"),
@@ -915,11 +747,34 @@ fn screen(cx: &Ctx, cur: bool) -> Screen {
         }
     };
     Screen {
-        shell: shell(cx, view, current, status),
+        shell: shell(cx, current, status),
         main,
         side,
         side_open: !cx.s.details_collapsed,
     }
+}
+
+/// Home's footer keys: the chat list's own while it has the cursor.
+fn home_hints(st: &MenuState) -> Vec<Hint> {
+    if st.chats {
+        return vec![
+            hint("j k", "move"),
+            hint("↵", "open"),
+            hint("* z", "star archive"),
+            hint("d d", "trash"),
+            hint("h", "back"),
+        ];
+    }
+    vec![
+        hint("j k", "move"),
+        hint("↵", "open"),
+        hint("l", "chats"),
+        hint("* z m", "star archive collection"),
+        hint("d d", "trash"),
+        hint("u", "undo"),
+        hint("/", "search"),
+        hint("f", "filter"),
+    ]
 }
 
 /// The sidebar row drawn as the grey pill.
@@ -930,7 +785,7 @@ enum Current {
     Ws(ProjectId),
 }
 
-fn shell(cx: &Ctx, view: ViewMode, current: Current, status: StatusLine) -> Shell {
+fn shell(cx: &Ctx, current: Current, status: StatusLine) -> Shell {
     let live = cx.live;
     let nav = |glyph, label: &str, count, alert, current| NavRow {
         glyph,
@@ -952,7 +807,6 @@ fn shell(cx: &Ctx, view: ViewMode, current: Current, status: StatusLine) -> Shel
             },
             search_key: s("/"),
             live: 0,
-            view,
         },
         sidebar: Sidebar {
             new_label: s("New"),
@@ -1144,10 +998,12 @@ fn pickups(cx: &Ctx) -> Vec<Pickup> {
         .collect()
 }
 
-fn workspace_card(cx: &Ctx, w: &Ws) -> WorkspaceCard {
+fn workspace_card(cx: &Ctx, w: &Ws, cur: bool) -> WorkspaceCard {
     let now = cx.live.now_ms;
-    let mut recent: Vec<&Th> = w.threads.iter().collect();
-    recent.sort_by_key(|t| (-t.last, t.head));
+    let chats = cx.chats();
+    let at = cx.chat();
+    let here = cx.live.current == Some(w.p.id);
+    let closed = chats.iter().filter(|&&i| w.threads[i].off_canvas).count();
     let mut files: Vec<(&Node, &ToolCall)> = w.threads.iter().flat_map(|t| t.tools()).collect();
     files.sort_by_key(|(n, _)| -n.created_at);
     let agent = match cx.live.model.as_deref().filter(|m| !m.is_empty()) {
@@ -1166,21 +1022,48 @@ fn workspace_card(cx: &Ctx, w: &Ws) -> WorkspaceCard {
             items: vec![s("Details"), s("Activity")],
             selected: cx.s.ui.tab,
         },
-        recent_head: head("Recent chats", w.threads.len()),
-        recent: recent
+        recent_head: head(
+            if here {
+                "Chats on this canvas"
+            } else {
+                "Chats"
+            },
+            chats.len(),
+        ),
+        recent: chats
             .iter()
-            .take(5)
-            .map(|th| ThreadRow {
-                dot: th.dot,
-                agent: s(AGENT),
-                name: th.title.clone(),
-                note: None,
-                right: th.right(now),
+            .map(|&i| {
+                let th = &w.threads[i];
+                ThreadRow {
+                    dot: th.dot,
+                    agent: s(AGENT),
+                    name: if th.starred {
+                        format!("★ {}", th.title)
+                    } else {
+                        th.title.clone()
+                    },
+                    note: th.off_canvas.then(|| s("closed")),
+                    right: th.right(now),
+                    cursor: cur && Some(i) == at,
+                }
             })
             .collect(),
         details: vec![
+            kv(
+                "Collection",
+                w.p.collection.clone().unwrap_or_else(|| s("—")),
+                false,
+            ),
             kv("Agent", agent, false),
-            kv("Chats", w.threads.len().to_string(), false),
+            kv(
+                "Chats",
+                if here {
+                    format!("{}, {closed} closed", chats.len())
+                } else {
+                    chats.len().to_string()
+                },
+                false,
+            ),
             kv("Files", format!("{} attached", files.len()), false),
             kv("Last active", relative_time(w.last, now), false),
             kv("Created", relative_time(w.p.created_at, now), false),
@@ -1193,306 +1076,6 @@ fn workspace_card(cx: &Ctx, w: &Ws) -> WorkspaceCard {
             btn("r", "Reader", BtnStyle::Ghost),
         ],
     }
-}
-
-fn mrow(glyph: Option<Glyph>, dot: Dot, label: &str, meta: String) -> MillerRow {
-    MillerRow {
-        glyph,
-        dot,
-        label: s(label),
-        meta,
-        indent: 0,
-        elbow: false,
-        current: false,
-        cursor: false,
-        dim: false,
-        rule_above: false,
-    }
-}
-
-fn columns(cx: &Ctx, cur: bool) -> Columns {
-    let st = cx.s;
-    let now = cx.live.now_ms;
-    let folder = |on: bool, label: &str, meta: String| {
-        mrow(
-            Some(if on { Glyph::FolderOpen } else { Glyph::Folder }),
-            Dot::None,
-            label,
-            meta,
-        )
-    };
-    let col0 = cx
-        .shown
-        .iter()
-        .map(|&i| {
-            let here = Some(i) == cx.sel;
-            MillerRow {
-                current: here && st.col > 0,
-                cursor: here && st.col == 0 && cur,
-                ..folder(here && st.col > 0, &cx.all[i].p.name, String::new())
-            }
-        })
-        .collect();
-    let shown = cx.threads();
-    let sel_t = cx.thread();
-    let files = cx.files().len();
-    let col1 = [("Chats", shown.len()), ("Files", files)]
-        .iter()
-        .enumerate()
-        .map(|(i, (label, count))| {
-            let here = st.folder.min(1) == i;
-            MillerRow {
-                current: here && st.col > 1,
-                cursor: here && st.col == 1 && cur,
-                ..folder(here && st.col > 1, label, count.to_string())
-            }
-        })
-        .collect();
-    let col2 = cx.ws().map_or(vec![], |w| {
-        shown
-            .iter()
-            .map(|&i| {
-                let th = &w.threads[i];
-                MillerRow {
-                    indent: th.depth,
-                    elbow: th.depth > 0,
-                    cursor: Some(i) == sel_t && st.col == 2 && cur,
-                    dim: th.failed(),
-                    ..mrow(
-                        None,
-                        th.dot,
-                        &if th.starred {
-                            format!("★ {}", th.title)
-                        } else {
-                            th.title.clone()
-                        },
-                        match (th.running_for(now), th.state) {
-                            (Some(t), _) => t,
-                            (None, ItemState::Trashed) => s("trashed"),
-                            (None, ItemState::Archived) => s("archived"),
-                            _ => short(th.last, now),
-                        },
-                    )
-                }
-            })
-            .collect()
-    });
-    let preview = match cx.ws().zip(sel_t) {
-        Some((w, i)) => thread_preview(cx, w, i),
-        None => ThreadPreview {
-            title: s("No chats yet"),
-            tags: vec![],
-            you: String::new(),
-            claude: vec![],
-            permission: None,
-            attached_head: head("Attached", 0),
-            attached: vec![],
-            branches_head: head("Branches", 0),
-            branches: vec![],
-            footer: vec![btn("↵", "Open", BtnStyle::Raised)],
-        },
-    };
-    Columns {
-        path: vec![
-            cx.ws()
-                .map_or_else(|| s("Workspaces"), |w| w.p.name.clone()),
-            s("Chats"),
-        ],
-        chips: vec![],
-        columns: vec![
-            MillerColumn { rows: col0 },
-            MillerColumn { rows: col1 },
-            MillerColumn { rows: col2 },
-        ],
-        preview,
-    }
-}
-
-fn thread_preview(cx: &Ctx, w: &Ws, i: usize) -> ThreadPreview {
-    let now = cx.live.now_ms;
-    let th = &w.threads[i];
-    let tag = |text: String, delta| Tag { text, delta };
-    let mut tags = vec![
-        tag(s(if i == 0 { "main chat" } else { "branch" }), false),
-        tag(s(AGENT), false),
-    ];
-    if let Some(m) = th
-        .nodes
-        .iter()
-        .rev()
-        .find_map(|n| n.content.model.as_deref())
-    {
-        tags.push(tag(s(m), false));
-    }
-    let turns = th
-        .nodes
-        .iter()
-        .filter(|n| n.role == Role::User && n.status != NodeStatus::Draft)
-        .count();
-    tags.push(tag(plural(turns, "turn"), false));
-    let (a, r) = th
-        .tools()
-        .filter(|(_, t)| attach_kind(&t.name) == Some(WinKind::Diff))
-        .map(|(_, t)| delta(t))
-        .fold((0, 0), |(a, r), (x, y)| (a + x, r + y));
-    if a + r > 0 {
-        tags.push(tag(format!("+{a} \u{2212}{r}"), true));
-    }
-    let attached: Vec<FileRow> = th.tools().map(|(_, t)| file_row(t)).collect();
-    let branches: Vec<BranchRow> = w
-        .threads
-        .iter()
-        .filter(|b| b.parent == Some(i))
-        .map(|b| BranchRow {
-            dot: b.dot,
-            name: b.title.clone(),
-            note: b.reply().map(excerpt).unwrap_or_default(),
-            right: b.right(now),
-        })
-        .collect();
-    ThreadPreview {
-        title: th.title.clone(),
-        tags,
-        you: th
-            .nodes
-            .iter()
-            .find(|n| n.role == Role::User)
-            .map_or_else(String::new, |n| n.content.text.trim().to_string()),
-        claude: th
-            .reply()
-            .map(|r| markdown::excerpt(r, EXCERPT))
-            .unwrap_or_default(),
-        // Request keys never act in the menu (SPEC §7.7): the card says where to answer.
-        permission: th.request.map(|r| {
-            let a = ask(r);
-            PermCard {
-                title: a.title,
-                left: format!("{} s left", secs_left(r, now)),
-                command: a.command,
-                buttons: vec![btn("↵", "Open to answer", BtnStyle::Raised)],
-            }
-        }),
-        attached_head: head("Attached", attached.len()),
-        attached,
-        branches_head: head("Branches", branches.len()),
-        branches,
-        footer: vec![
-            btn("↵", "Open", BtnStyle::Raised),
-            btn("c", "On canvas", BtnStyle::Ghost),
-            btn("r", "In reader", BtnStyle::Ghost),
-        ],
-    }
-}
-
-fn files_main(cx: &Ctx, files: &[FileItem], sel: Option<usize>, cur: bool) -> Files {
-    let chip = |label: &str, count: usize, glyph, selected| Chip {
-        label: s(label),
-        count: Some(count as u32),
-        glyph,
-        dropdown: false,
-        selected,
-    };
-    let kind = |k: WinKind| {
-        files
-            .iter()
-            .filter(|f| attach_kind(&f.tool.name) == Some(k))
-            .count()
-    };
-    let mut kinds = vec![chip("All", files.len(), None, true)];
-    for (label, k, g) in [
-        ("Diffs", WinKind::Diff, Glyph::Diff),
-        ("Terminal", WinKind::Terminal, Glyph::Terminal),
-        ("Files", WinKind::File, Glyph::FileText),
-    ] {
-        let n = kind(k);
-        if n > 0 {
-            kinds.push(chip(label, n, Some(g), false));
-        }
-    }
-    let mut groups: Vec<FileGroup> = vec![];
-    for (i, f) in files.iter().enumerate() {
-        let th = cx.ws().map(|w| &w.threads[f.thread]);
-        let card = FileCard {
-            preview: match attach_kind(&f.tool.name) {
-                Some(WinKind::Diff) => Preview::Diff(diff_lines(f.tool, CARD_LINES)),
-                _ => Preview::Terminal(term_lines(f.tool)),
-            },
-            glyph: glyph_of(f.tool),
-            name: f.name(),
-            meta: tool_meta(f.tool),
-            cursor: cur && Some(i) == sel,
-        };
-        let new_group = i == 0 || files[i - 1].thread != f.thread;
-        if new_group {
-            groups.push(FileGroup {
-                dot: th.map_or(Dot::Idle, |t| t.dot),
-                label: th.map_or_else(String::new, |t| t.title.clone()),
-                count: 0,
-                cards: vec![],
-            });
-        }
-        if let Some(g) = groups.last_mut() {
-            g.count += 1;
-            g.cards.push(card);
-        }
-    }
-    Files {
-        path: vec![
-            cx.ws()
-                .map_or_else(|| s("Workspaces"), |w| w.p.name.clone()),
-            s("Files"),
-        ],
-        group: Chip {
-            label: s("Grouped by chat"),
-            count: None,
-            glyph: None,
-            dropdown: false,
-            selected: false,
-        },
-        kinds,
-        groups,
-    }
-}
-
-/// The side pane of a diff; other kinds show no side card.
-fn file_pane(cx: &Ctx, f: &FileItem) -> Option<FilePane> {
-    if attach_kind(&f.tool.name) != Some(WinKind::Diff) {
-        return None;
-    }
-    let (a, r) = delta(f.tool);
-    let thread = cx
-        .ws()
-        .map_or_else(String::new, |w| w.threads[f.thread].title.clone());
-    let kv = |k: &str, v: String| Kv {
-        key: s(k),
-        value: v,
-        mono: false,
-    };
-    Some(FilePane {
-        glyph: Glyph::Diff,
-        title: f.name(),
-        path: str_of(&f.tool.input, "file_path"),
-        tabs: Tabs {
-            items: vec![s("Preview")],
-            selected: 0,
-        },
-        diff: DiffCard {
-            title: f.tool.name.clone(),
-            added: a,
-            removed: r,
-            lines: diff_lines(f.tool, PANE_LINES),
-        },
-        details: vec![
-            kv("Type", s("Diff")),
-            kv("Chat", thread),
-            kv("Made", relative_time(f.node.created_at, cx.live.now_ms)),
-            kv("Size", format!("+{a} \u{2212}{r} lines")),
-        ],
-        footer: vec![
-            btn("↵", "Show in chat", BtnStyle::Raised),
-            btn("r", "Reader", BtnStyle::Ghost),
-        ],
-    })
 }
 
 fn inbox(
@@ -1800,24 +1383,17 @@ const COMMANDS: &[Command] = &[
     ),
     cmd(
         "Go to",
-        Glyph::FolderTree,
-        "Chats",
-        &[],
-        Cmd::Screen(MenuScreen::Columns),
-    ),
-    cmd(
-        "Go to",
-        Glyph::Diff,
-        "Files",
-        &[],
-        Cmd::Screen(MenuScreen::Files),
-    ),
-    cmd(
-        "Go to",
         Glyph::Alert,
         "Waiting on you",
         &[],
         Cmd::Screen(MenuScreen::Inbox),
+    ),
+    cmd(
+        "Workspace",
+        Glyph::Plus,
+        "New workspace (pick a folder)",
+        &["ctrl", "o"],
+        Cmd::Canvas(&["ctrl-o"]),
     ),
     cmd(
         "Workspace",
@@ -1925,7 +1501,7 @@ fn palette(cx: &Ctx) -> Palette {
         }
     }
     Palette {
-        scope: cx.ws().map_or_else(|| s("Menu"), |w| w.p.name.clone()),
+        scope: cx.ws().map_or_else(|| s("Hub"), |w| w.p.name.clone()),
         typed: st.text.clone(),
         esc: s("esc"),
         matches: found.len() as u32,
@@ -2076,6 +1652,10 @@ pub fn key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
             st.filter.clear();
             None
         }
+        "escape" if st.chats => {
+            st.chats = false;
+            None
+        }
         "escape" if st.screen != MenuScreen::Home => {
             go(st, MenuScreen::Home);
             None
@@ -2091,7 +1671,7 @@ pub fn key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
             st.suggested_collapsed = !st.suggested_collapsed;
             None
         }
-        "i" if matches!(st.screen, MenuScreen::Home | MenuScreen::Files) => {
+        "i" if st.screen == MenuScreen::Home => {
             st.details_collapsed = !st.details_collapsed;
             None
         }
@@ -2100,7 +1680,7 @@ pub fn key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
         "*" if flaggable(st) => flag(st, live, Flag::Star),
         "z" if flaggable(st) => flag(st, live, Flag::Archive),
         "D" if flaggable(st) => flag(st, live, Flag::Trash),
-        "m" if flaggable(st) => {
+        "m" if flaggable(st) && !st.chats => {
             let cx = Ctx::new(live, st);
             let (id, current) = cx.ws().map(|w| (w.p.id, w.p.collection.clone()))?;
             drop(cx);
@@ -2141,7 +1721,7 @@ pub fn key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
             None
         }
         "l" | "right" => {
-            into(st);
+            into(st, live);
             None
         }
         "enter" | "c" => open(st, live, false),
@@ -2158,9 +1738,9 @@ enum Flag {
     Trash,
 }
 
-/// Where `*`, `z`, `D` and `m` act: Home's table, and the workspace and chat columns.
+/// Where `*`, `z`, `D` and `m` act: Home's table (a workspace) and its chat list (a chat).
 fn flaggable(st: &MenuState) -> bool {
-    st.screen == MenuScreen::Home || (st.screen == MenuScreen::Columns && st.col != 1)
+    st.screen == MenuScreen::Home
 }
 
 /// What toggling `f` sets: star flips; archive and trash go to that state, or back to active
@@ -2177,9 +1757,8 @@ fn toggled(f: Flag, starred: bool, state: ItemState) -> (Option<bool>, Option<It
 fn flag(st: &MenuState, live: &Live, f: Flag) -> Option<Action> {
     let cx = Ctx::new(live, st);
     let w = cx.ws()?;
-    if st.screen == MenuScreen::Columns && st.col == 2 {
-        // A branch has no flags of its own: only a chat (a thread that starts at a root).
-        let th = &w.threads[cx.thread()?];
+    if st.chats {
+        let th = &w.threads[cx.chat()?];
         let root = th.nodes.first().filter(|n| n.parent_id.is_none())?;
         let (starred, state) = toggled(f, root.content.starred, root.content.state);
         return Some(Action::Send(Call::ChatUpdate {
@@ -2213,52 +1792,35 @@ pub fn pin(st: &mut MenuState, live: &Live) {
 }
 
 fn go(st: &mut MenuState, screen: MenuScreen) {
-    if screen == MenuScreen::Files && st.screen != MenuScreen::Files {
-        st.from = st.screen;
-    }
     st.screen = screen;
     st.filter.clear();
     st.row = 0;
-    if screen == MenuScreen::Columns {
-        st.col = 2;
-        st.folder = 0;
-    }
+    st.chats = false;
 }
 
 fn step(st: &mut MenuState, live: &Live, d: isize) {
     let cx = Ctx::new(live, st);
-    match (st.screen, st.col) {
-        (MenuScreen::Home, _) | (MenuScreen::Columns, 0) => {
+    match st.screen {
+        MenuScreen::Home if st.chats => {
+            let heads: Vec<NodeId> = cx.ws().map_or(vec![], |w| {
+                cx.chats().iter().map(|&i| w.threads[i].head).collect()
+            });
+            let cur = cx.ws().zip(cx.chat()).map(|(w, i)| w.threads[i].head);
+            let next = moved(&heads, cur.as_ref(), d);
+            drop(cx);
+            st.thread = next.or(st.thread);
+        }
+        MenuScreen::Home => {
             let ids: Vec<ProjectId> = cx.shown.iter().map(|&i| cx.all[i].p.id).collect();
             let cur = cx.sel.map(|i| cx.all[i].p.id);
             let next = moved(&ids, cur.as_ref(), d);
             drop(cx);
             if next != st.ws {
                 st.thread = None;
-                st.row = 0;
             }
             st.ws = next.or(st.ws);
         }
-        (MenuScreen::Columns, 1) => {
-            drop(cx);
-            st.folder = (st.folder as isize + d).clamp(0, 1) as usize;
-        }
-        (MenuScreen::Columns, _) => {
-            let heads: Vec<NodeId> = cx.ws().map_or(vec![], |w| {
-                cx.threads().iter().map(|&i| w.threads[i].head).collect()
-            });
-            let cur = cx.ws().zip(cx.thread()).map(|(w, i)| w.threads[i].head);
-            let next = moved(&heads, cur.as_ref(), d);
-            drop(cx);
-            st.thread = next.or(st.thread);
-        }
-        (MenuScreen::Files, _) => {
-            let n = cx.files().len();
-            drop(cx);
-            st.row = (st.row.min(n.saturating_sub(1)) as isize + d)
-                .clamp(0, n.saturating_sub(1) as isize) as usize;
-        }
-        (MenuScreen::Inbox, _) => {
+        MenuScreen::Inbox => {
             let ids: Vec<String> = cx.pending().iter().map(|r| r.request_id.clone()).collect();
             let cur = cx.request().map(|r| r.request_id.clone());
             drop(cx);
@@ -2267,46 +1829,33 @@ fn step(st: &mut MenuState, live: &Live, d: isize) {
     }
 }
 
-/// `h`: one column out; out of the workspace column goes Home; out of Files goes back where it came from.
+/// `h`: out of the chat list, back to the table.
 fn out(st: &mut MenuState) {
-    match st.screen {
-        MenuScreen::Columns if st.col > 0 => {
-            st.col -= 1;
-            st.filter.clear();
-        }
-        MenuScreen::Columns => go(st, MenuScreen::Home),
-        MenuScreen::Files => {
-            let from = st.from;
-            go(st, from);
-            if from == MenuScreen::Columns {
-                // Back on the Files folder row it came from.
-                st.col = 1;
-                st.folder = 1;
-            }
-        }
-        _ => {}
+    st.chats = false;
+}
+
+/// `l`: Home's table → the cursor workspace's chat list (in the details card, which opens).
+fn into(st: &mut MenuState, live: &Live) {
+    if st.screen != MenuScreen::Home || st.chats {
+        return;
+    }
+    let cx = Ctx::new(live, st);
+    let first = cx
+        .ws()
+        .zip(cx.chats().first().copied())
+        .map(|(w, i)| (w.p.id, w.threads[i].head));
+    drop(cx);
+    if let Some((ws, head)) = first {
+        st.ws = Some(ws);
+        st.thread = Some(head);
+        st.chats = true;
+        st.details_collapsed = false;
     }
 }
 
-/// `l`: Home → the workspace's threads; Columns: one column in, the Files folder → Files.
-fn into(st: &mut MenuState) {
-    match st.screen {
-        MenuScreen::Home => go(st, MenuScreen::Columns),
-        MenuScreen::Columns if st.col == 1 && st.folder == 1 => go(st, MenuScreen::Files),
-        MenuScreen::Columns if st.col < 2 => {
-            st.col += 1;
-            st.filter.clear();
-        }
-        _ => {}
-    }
-}
-
-/// Enter / c / r: the thing under the cursor on the canvas or in the reader.
+/// Enter / c / r: the workspace (its own canvas) or the chat under the cursor, on the canvas or
+/// in the reader.
 fn open(st: &mut MenuState, live: &Live, reader: bool) -> Option<Action> {
-    if st.screen == MenuScreen::Columns && st.col == 1 && !reader {
-        into(st);
-        return None;
-    }
     let cx = Ctx::new(live, st);
     let to = |project, node| {
         Some(Action::Open {
@@ -2316,19 +1865,12 @@ fn open(st: &mut MenuState, live: &Live, reader: bool) -> Option<Action> {
         })
     };
     match st.screen {
-        MenuScreen::Home => cx.ws().and_then(|w| to(w.p.id, None)),
-        MenuScreen::Columns => {
+        MenuScreen::Home if st.chats => {
             let w = cx.ws()?;
-            let node = (st.col == 2)
-                .then(|| cx.thread().map(|i| w.threads[i].leaf()))
-                .flatten();
-            to(w.p.id, node)
+            let th = &w.threads[cx.chat()?];
+            to(w.p.id, Some(th.leaf()))
         }
-        MenuScreen::Files => {
-            let files = cx.files();
-            let f = files.get(st.row.min(files.len().checked_sub(1)?))?;
-            to(cx.ws()?.p.id, Some(f.node.id))
-        }
+        MenuScreen::Home => cx.ws().and_then(|w| to(w.p.id, None)),
         MenuScreen::Inbox => cx.request().and_then(|r| to(r.project_id, Some(r.node_id))),
     }
 }

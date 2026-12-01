@@ -19,8 +19,6 @@ use gpui::{
     MouseButton, ParentElement, Render, Styled, WeakEntity, Window, div,
 };
 
-pub mod columns;
-pub mod files;
 pub mod home;
 pub mod inbox;
 pub mod organize;
@@ -317,17 +315,9 @@ fn screen(s: &Screen, w: f32, tx: &Tx) -> AnyElement {
         tx.details_slide = None;
     }
     let tx = &tx;
-    // Columns is full-bleed: it pads its own header.
-    let bleed = matches!(s.main, Main::Columns(_));
-    let inner = if bleed {
-        m.main_w
-    } else {
-        m.main_w - fit::MAIN_PAD
-    };
+    let inner = m.main_w - fit::MAIN_PAD;
     let main = match &s.main {
         Main::Home(h) => home::main(h, inner, tx),
-        Main::Columns(c) => columns::main(c, inner, tx),
-        Main::Files(f) => files::main(f, inner, tx),
         Main::Organize(o) => organize::main(o, inner),
         Main::Inbox(i) => inbox::main(i, tx),
     };
@@ -337,7 +327,6 @@ fn screen(s: &Screen, w: f32, tx: &Tx) -> AnyElement {
         .filter(|_| m.side || m.strip)
         .map(|side| match side {
             Side::Workspace(w) => home::side(w, tx),
-            Side::File(f) => files::side(f, tx),
             Side::Move(m) => organize::side(m),
             Side::Request(r) => inbox::side(r, tx),
         });
@@ -380,12 +369,7 @@ fn screen(s: &Screen, w: f32, tx: &Tx) -> AnyElement {
                         .flex_1()
                         .min_w_0()
                         .child({
-                            let pad = div().flex_1().min_h_0();
-                            let pad = if bleed {
-                                pad
-                            } else {
-                                pad.px(u(28.)).pt(u(22.)).pb(u(21.))
-                            };
+                            let pad = div().flex_1().min_h_0().px(u(28.)).pt(u(22.)).pb(u(21.));
                             // Padding does not clip: the inner box ends where rows must cut.
                             pad.child(div().size_full().overflow_hidden().child(main))
                         })
@@ -937,13 +921,13 @@ mod tests {
             let on = gpui::point(b.origin.x + px(BULGE_LEAD + 30.), b.center().y + px(15.));
             cx.simulate_click(on, Modifiers::default());
             cx.run_until_parked();
-            let (ws, col) = wb.read_with(cx, |t, _| {
+            let (ws, chats) = wb.read_with(cx, |t, _| {
                 let m = &t.live_ref().unwrap().model.menu;
-                (m.ws, m.col)
+                (m.ws, m.chats)
             });
-            // The sidebar row opens that workspace's chats (column 2). Had the click fallen
-            // through to the table row beneath, `Click::Row` would have moved focus to column 0.
-            assert_eq!(col, 2, "row {row}");
+            // The sidebar row opens that workspace's chat list. Had the click fallen through to
+            // the table row beneath, `Click::Row` would have put the cursor on the table.
+            assert!(chats, "row {row}");
             seen.push(ws);
         }
         assert_ne!(seen[0], seen[1], "{seen:?}");
