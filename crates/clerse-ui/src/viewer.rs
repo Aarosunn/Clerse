@@ -503,7 +503,7 @@ pub fn move_tab(model: &mut Model, from: ViewId, i: usize, to: ViewId) -> Vec<Ca
 /// An undo / redo step's `view.update {tabs}` calls hold whole tab lists from when the step was
 /// made; tab changes that are not steps (own progress items, a tool tab joining a View) happen in
 /// between. Each tab in such a list takes its current content (matched by kind, node, tool call,
-/// path and title), and tabs that joined the View since and are in none of the lists stay, so
+/// path and title, in the Views the step touches), and tabs that joined the View since and are in none of the lists stay, so
 /// undoing a tab move puts the tab back without losing what was typed into it.
 pub fn rebase_tabs(model: &Model, mut calls: Vec<Call>) -> Vec<Call> {
     type Key<'a> = (
@@ -524,10 +524,20 @@ pub fn rebase_tabs(model: &Model, mut calls: Vec<Call>) -> Vec<Call> {
         _ => None,
     };
     let stored: Vec<ViewTab> = calls.iter().filter_map(lists).flatten().collect();
+    // Only the Views this step touches: another chat's progress tab, or a note with the same
+    // title elsewhere, has the same key.
+    let touched: Vec<ViewId> = calls
+        .iter()
+        .filter_map(|c| match c {
+            Call::ViewUpdate { view_id, .. } => Some(*view_id),
+            _ => None,
+        })
+        .collect();
     let now = |t: &ViewTab| {
         model
             .views
             .iter()
+            .filter(|v| touched.contains(&v.id))
             .flat_map(|v| &v.tabs)
             .find(|n| key(n) == key(t))
             .cloned()
@@ -801,6 +811,9 @@ mod tests {
                 view: view(id, ViewState::Open, tabs),
             })
         };
+        // review-p4: another View with a tab of the same key (another chat's progress tab, a
+        // note with the same title) must not lend its content to the undo.
+        up(&mut m, 4, vec![progress("- [ ] another chat's\n")]);
         up(&mut m, 5, vec![x.clone(), progress("")]);
         up(&mut m, 6, vec![b.clone()]);
         move_tab(&mut m, 5, 1, 6);
