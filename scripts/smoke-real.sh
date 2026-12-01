@@ -109,8 +109,8 @@ until_ok 10 pending_is 0 || fail "turn 1: request still pending after y"
 until_ok 90 assistant_done 1 || fail "turn 1 did not complete; nodes: $(nodes)"
 [ "$(cat "$work/project/note.txt" 2>/dev/null | tr -d '\n ')" = hello ] || fail "note.txt not written: $(ls "$work/project")"
 sleep 2; shot allowed
-# Turn 2: fork from the reply; an independent branch streams its own answer.
-keys f -s 600 "'Reply with exactly these two words: forked ok'" -k Return
+# Turn 2: branch (b) from the reply; an independent branch streams its own answer.
+keys b -s 600 "'Reply with exactly these two words: forked ok'" -k Return
 until_ok 90 assistant_done 2 || fail "turn 2 did not complete; nodes: $(nodes)"
 nodes_ok '. as $n | any($n[]; .role == "user" and (.content.text | startswith("Reply with exactly")) and (.parent_id as $p | any($n[]; .id == $p and .role == "assistant")))' || fail "fork parent is not the assistant reply; nodes: $(nodes)"
 sleep 2; shot forked
