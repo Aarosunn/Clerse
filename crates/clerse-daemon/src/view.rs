@@ -6,8 +6,8 @@ use crate::claude::{
     IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_TEXT_BYTES, bad_request, base64_len, internal, truncate,
 };
 use clerse_protocol::{
-    AttachmentInput, AttachmentKind, Event, Node, NodeId, ProjectId, Role, RpcError, View, ViewId,
-    ViewKind, ViewState, ViewTab,
+    AttachmentInput, AttachmentKind, Event, Node, NodeId, NodeStatus, ProjectId, Role, RpcError,
+    View, ViewId, ViewKind, ViewState, ViewTab,
 };
 use std::collections::HashMap;
 
@@ -208,7 +208,15 @@ pub fn linked_context(
     // ponytail: one query per user node of the chain. Ceiling: very long chains; index by
     // (view_id, node) if it ever shows.
     let mut sent: HashMap<(ViewId, String), Vec<AttachmentInput>> = HashMap::new();
-    for n in chain.iter().rev().filter(|n| n.role == Role::User) {
+    // A message whose reply failed or was stopped never reached Claude's session (its rows are
+    // written before the process starts): its attachments do not count as sent (review-p4).
+    let answered = |i: usize| {
+        chain
+            .get(i + 1)
+            .is_some_and(|r| r.status != NodeStatus::Error)
+    };
+    let users = chain.iter().enumerate().rev();
+    for (_, n) in users.filter(|&(i, n)| n.role == Role::User && answered(i)) {
         let ids: Vec<_> = n.content.attachments.iter().map(|a| a.id).collect();
         if ids.is_empty() {
             continue;

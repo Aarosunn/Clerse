@@ -4345,6 +4345,35 @@ async fn view_events_are_logged_without_their_image_bytes() {
 }
 
 #[tokio::test]
+async fn a_linked_view_sent_with_a_stopped_turn_is_sent_again_from_its_reply() {
+    // review-p4: the attachment rows are written before the process starts; a turn stopped (or
+    // failed) before its answer never gave Claude the View, so the next send must carry it.
+    let env = Env::new("deny").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    c.call(
+        "view.create",
+        json!({"project_id": pid, "linked_id": root,
+            "tabs": [{"kind": "note", "title": "idea", "text": "try x"}]}),
+    )
+    .await;
+    let send = async |c: &mut Client, from: i64, prompt: &str| {
+        let started = c
+            .call("turn.send", json!({"node_id": from, "prompt": prompt}))
+            .await;
+        c.control_request().await;
+        started["assistant_node"]["id"].as_i64().unwrap()
+    };
+    let a1 = send(&mut c, root, "write").await;
+    assert!(last_stdin(&env).contains("try x"), "{}", last_stdin(&env));
+    c.call("turn.cancel", json!({})).await;
+    c.wait_event(|e| matches!(e, Event::Error { node_id: Some(n), .. } if *n == a1))
+        .await;
+    send(&mut c, a1, "again").await;
+    assert!(last_stdin(&env).contains("try x"), "{}", last_stdin(&env));
+}
+
+#[tokio::test]
 async fn linked_views_go_into_the_context_when_missing_or_changed_and_unlinked_ones_never() {
     // V010-SPEC 4 "Link": appended before a message when missing from the chat's context or
     // changed since last sent; what was sent is read back from the chain's own attachments.
