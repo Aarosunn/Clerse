@@ -11,12 +11,15 @@
 # daemon on the default socket is never touched). Each step is verified against the daemon
 # (node.list / events.subscribe over the socket) and the fake claude's stdin log; any failed
 # check exits 1 with a message. Prints the screenshot paths.
-# Usage: scripts/e2e-fake.sh [out-dir]   (needs `cargo build` first)
+# Usage: scripts/e2e-fake.sh [out-dir]   (runs `cargo build` first, under a 4 GB memory cap)
 # Env: E2E_SCALE (1), FAKE_CLAUDE_DELAY_MS (40).
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 out=$(realpath -m "${1:-$root/target/e2e}")
 scale=${E2E_SCALE:-1}
+# The binaries under test are always the current code (`cargo test` does not build the app).
+systemd-run --user --scope -q -p MemoryMax=4G -p MemorySwapMax=0 \
+  cargo build --manifest-path "$root/Cargo.toml" -q -p clerse-ui -p clerse-daemon
 for b in clerse clerse-daemon clerse-fake-claude; do
   [ -x "$root/target/debug/$b" ] || { echo "e2e-fake.sh: target/debug/$b not built (cargo build)" >&2; exit 1; }
 done

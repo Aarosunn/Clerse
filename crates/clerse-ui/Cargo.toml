@@ -3,6 +3,12 @@ name = "clerse-ui"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+# The files in tests/ run inside the lib's test binary (see `lib.rs`), not as integration
+# tests: an integration test makes `cargo test` build and link `target/debug/clerse` against
+# gpui with the dev-only `test-support` feature (features are unified per build), and that
+# binary panics when typing with a View open (gpui draws synchronously inside the platform's
+# input callback). Without integration tests, only `cargo build` makes the app binary.
+autotests = false
 
 [[bin]]
 name = "clerse"
