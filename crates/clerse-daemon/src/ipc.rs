@@ -543,7 +543,9 @@ fn dispatch(
                 .get_setting(&format!("project:{project_id}"), "canvas_layout")
                 .map_err(internal)?;
             to_value(
+                // `settings.set` can write the row around `canvas.set`: never hand out a bad one.
                 v.and_then(|v| serde_json::from_value::<CanvasLayout>(v).ok())
+                    .filter(|l| check_layout(l).is_ok())
                     .unwrap_or_default(),
             )
         }

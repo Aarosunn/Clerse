@@ -4524,6 +4524,17 @@ async fn canvas_layout_is_kept_per_project_across_restarts() {
         c.call("canvas.get", json!({"project_id": pid})).await,
         layout
     );
+    // A layout written around canvas.set (raw settings.set) is not handed out as valid.
+    c.call(
+        "settings.set",
+        json!({"scope": format!("project:{pid2}"), "key": "canvas_layout",
+            "value": {"camera": {"x": 0.0, "y": 0.0, "zoom": 0.0}, "windows": []}}),
+    )
+    .await;
+    assert_eq!(
+        c.call("canvas.get", json!({"project_id": pid2})).await,
+        empty
+    );
 }
 
 // ---------- Streaming writes (backend item 11) ----------
