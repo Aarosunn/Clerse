@@ -1554,6 +1554,7 @@ impl ThreadWindow {
     fn with_tab_strip(&self, body: AnyElement) -> AnyElement {
         // A View's only tab is its handle: dragging it moves the View.
         let lone = self.win.tabs.len() == 1;
+        let n = self.win.tabs.len();
         let win = self.win.id;
         let chips = self.win.tabs.iter().map(|t| {
             let (on, tab) = (self.on_event.clone(), t.id);
@@ -1583,12 +1584,17 @@ impl ThreadWindow {
                 .cursor_pointer()
                 .tooltip(ui::text_tip(t.title.clone()))
                 .child(
+                    // Cut in code: gpui keeps a no-wrap text's first (unbounded) measurement,
+                    // so `text_ellipsis` never cut it and the chip just clipped the title (run 7).
                     ui::text(TYPE_LABEL, ink)
                         .min_w_0()
                         .overflow_hidden()
                         .whitespace_nowrap()
-                        .text_ellipsis()
-                        .child(SharedString::from(t.title.clone())),
+                        .child(SharedString::from(crate::viewer::chip_title(
+                            &t.title,
+                            n,
+                            self.win.rect.w,
+                        ))),
                 )
                 .on_mouse_down(MouseButton::Left, move |e, w, cx| {
                     cx.stop_propagation();

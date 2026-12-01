@@ -130,6 +130,29 @@ pub fn tab_for_tool(n: &Node, t: usize) -> Option<ViewTab> {
     })
 }
 
+/// A strip chip's title in a View `view_w` wide with `n` tabs: whole when it fits, else cut to
+/// end in "…". Room = the widest chip's, or the chip's share of the strip (8 px padding each
+/// side, 4 px gaps), less the chip's 10 px padding each side. Widths are `fit::est_text`
+/// estimates, which err wide, so a cut title never overflows its chip.
+pub fn chip_title(title: &str, n: usize, view_w: f32) -> String {
+    use clerse_theme::tokens::{TYPE_LABEL, VIEW_CHIP_MAX_W};
+    let n = n.max(1) as f32;
+    let share = (view_w - 16. - 4. * (n - 1.)) / n;
+    let room = (VIEW_CHIP_MAX_W.min(share) - 20.).max(16.);
+    if crate::views::fit::est_text(title, TYPE_LABEL) <= room {
+        return title.to_string();
+    }
+    let keep = ((room / (TYPE_LABEL * 0.5)) as usize).saturating_sub(1);
+    let mut s: String = title
+        .chars()
+        .take(keep)
+        .collect::<String>()
+        .trim_end()
+        .into();
+    s.push('…');
+    s
+}
+
 /// At most `max` characters, no control characters (the daemon refuses longer titles).
 fn cut(s: &str, max: usize) -> String {
     s.chars().filter(|c| !c.is_control()).take(max).collect()
@@ -550,6 +573,21 @@ mod tests {
             created_at: 0,
             updated_at: 0,
         }
+    }
+
+    #[test]
+    fn long_chip_titles_end_in_an_ellipsis_within_their_chip() {
+        use crate::views::fit::est_text;
+        use clerse_theme::tokens::{TYPE_LABEL, VIEW_CHIP_MAX_W};
+        assert_eq!(chip_title("plan", 2, 460.), "plan");
+        let long = "a long note title that will be cut with an ellipsis";
+        let cut = chip_title(long, 2, 460.);
+        assert!(cut.ends_with('…') && long.starts_with(cut.trim_end_matches('…')));
+        assert!(est_text(&cut, TYPE_LABEL) <= VIEW_CHIP_MAX_W - 20.);
+        // Many tabs share the strip: each title fits its chip's share.
+        let cut = chip_title(long, 8, 460.);
+        let share = (460. - 16. - 7. * 4.) / 8.;
+        assert!(est_text(&cut, TYPE_LABEL) <= share - 20., "{cut}");
     }
 
     #[test]

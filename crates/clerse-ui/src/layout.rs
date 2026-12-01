@@ -54,8 +54,13 @@ const BRANCH_OVER_X: f32 = 56.;
 const BRANCH_OVER_Y: f32 = 28.;
 const BRANCH_STACK: f32 = 22.;
 
-/// Viewer windows (wide enough for a side-by-side diff) and pinned files.
+/// Pinned files (wide enough for a side-by-side diff).
 const VIEWER_H: f32 = 200.;
+/// A new View (preview `C.openView`): 460 wide, 720 when it shows a diff (two code columns),
+/// as tall as fits a chat (320..460 of the chat's 773). Root of run 7's clipped progress list
+/// (200 tall) and of the View running off the screen's right edge (720 wide for every tab).
+pub const VIEW_W: f32 = 460.;
+pub const VIEW_H: f32 = 460.;
 const VIEWER_GAP: f32 = 31.;
 /// Free strip between a tree's right edge and its Viewer column (canvas-1: 893..960).
 const GUTTER: f32 = 67.;
@@ -74,7 +79,8 @@ pub struct ChatIn {
     pub label: String,
     /// Its branch windows in tree order (a parent before its children).
     pub branches: Vec<BranchIn>,
-    pub viewers: usize,
+    /// Its open Views' widths ([`VIEW_W`], or `DIFF_WIN_W` for one showing a diff).
+    pub viewers: Vec<f32>,
 }
 
 /// A branch window: its parent window (`None` = the chat window, `Some(i)` = branch `i` of the
@@ -165,14 +171,18 @@ fn row(c: &ChatIn, top: f32) -> ChatOut {
         depth.push(d);
     }
     let tree_right = branches.iter().map(right).fold(right(&main), f32::max);
-    let viewers = column(
-        tree_right + GUTTER + gutter_shift(c.viewers),
-        main.y,
-        DIFF_WIN_W,
-        VIEWER_H,
-        VIEWER_GAP,
-        c.viewers,
-    );
+    let x = tree_right + GUTTER + gutter_shift(c.viewers.len());
+    let viewers = c
+        .viewers
+        .iter()
+        .enumerate()
+        .map(|(i, &w)| Rect {
+            x,
+            y: main.y + i as f32 * (VIEW_H + VIEWER_GAP),
+            w,
+            h: VIEW_H,
+        })
+        .collect();
     ChatOut {
         main,
         branches,
@@ -332,7 +342,7 @@ mod tests {
                 .iter()
                 .map(|&(parent, h)| BranchIn { parent, h })
                 .collect(),
-            viewers,
+            viewers: vec![VIEW_W; viewers],
         }
     }
 
@@ -407,6 +417,11 @@ mod tests {
         assert_eq!(c.viewers[0].x, tree_right + GUTTER);
         assert_eq!(c.viewers[0].y, c.main.y);
         assert_eq!(c.viewers[1].y, bottom(&c.viewers[0]) + VIEWER_GAP);
+        // A View is the preview's size: room for a progress list, inside the start camera.
+        assert_eq!((c.viewers[0].w, c.viewers[0].h), (VIEW_W, VIEW_H));
+        let mut wide = chat(&[], 1);
+        wide.viewers = vec![DIFF_WIN_W];
+        assert_eq!(workbench(0, &[wide], 0).chats[0].viewers[0].w, DIFF_WIN_W);
         // Up to 5 lanes fit; the 6th moves the column.
         let x = |n| workbench(0, &[chat(&[], n)], 0).chats[0].viewers[0].x;
         assert_eq!(x(5), right(&c.main) + GUTTER);

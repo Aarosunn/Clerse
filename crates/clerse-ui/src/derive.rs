@@ -306,14 +306,25 @@ pub fn derive(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
                     h: branch_height(w),
                 })
                 .collect(),
-            viewers: vs.len(),
+            // A View shows a side-by-side diff only when it is wide enough (V010 §4).
+            viewers: vs
+                .iter()
+                .map(
+                    |&vi| match views[vi].0.tabs.get(shown_tab(ui, views[vi].0)) {
+                        Some(t) if t.kind == clerse_protocol::ViewKind::Diff => {
+                            clerse_theme::tokens::DIFF_WIN_W
+                        }
+                        _ => layout::VIEW_W,
+                    },
+                )
+                .collect(),
         })
         .collect();
     if empty {
         ins.push(layout::ChatIn {
             label: "New chat".into(),
             branches: vec![],
-            viewers: 0,
+            viewers: vec![],
         });
     }
     let l = layout::workbench(parked.len(), &ins, ui.pinned_files.len());
@@ -557,15 +568,19 @@ fn last_item(d: &Derived, win: WinId) -> Option<usize> {
         .max()
 }
 
-/// View `v` as a window: the tab strip names its tabs, the body is the shown tab's. The window
-/// tab says "View" and how many tabs it holds; a minimised View is folded (drawn as tab + base).
-fn view_window(model: &Model, ui: &UiState, v: &clerse_protocol::View, rect: Rect) -> Win {
-    let shown = ui
-        .view_tab
+/// The tab View `v` shows (UI state; the first one by default).
+fn shown_tab(ui: &UiState, v: &clerse_protocol::View) -> usize {
+    ui.view_tab
         .get(&v.id)
         .copied()
         .filter(|&i| i < v.tabs.len())
-        .unwrap_or(0);
+        .unwrap_or(0)
+}
+
+/// View `v` as a window: the tab strip names its tabs, the body is the shown tab's. The window
+/// tab says "View" and how many tabs it holds; a minimised View is folded (drawn as tab + base).
+fn view_window(model: &Model, ui: &UiState, v: &clerse_protocol::View, rect: Rect) -> Win {
+    let shown = shown_tab(ui, v);
     let (kind, _, mut body) = viewer::tab_window(model, &v.tabs[shown]);
     if v.tabs[shown].kind == clerse_protocol::ViewKind::Progress {
         body = viewer::progress_body(model, v, &v.tabs[shown]);
