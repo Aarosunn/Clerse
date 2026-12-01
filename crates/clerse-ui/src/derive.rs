@@ -71,6 +71,8 @@ pub enum TitleKey {
     Chat(NodeId),
     Branch(WinId),
     File(String),
+    /// Not a title: the field of a View's progress tab that adds one of your own items.
+    Step(clerse_protocol::ViewId),
 }
 
 /// A pinned local file, read once when pinned.
@@ -350,6 +352,10 @@ pub fn derive(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         let id = viewer::view_win(v.id);
         let mut w = view_window(model, ui, v, rect);
         w.section = section;
+        // A shown progress tab takes new items through the rename field (`TitleKey::Step`).
+        if matches!(w.body, Body::Progress { .. }) {
+            d.title_key.insert(id, TitleKey::Step(v.id));
+        }
         // Linked: one solid line from the chat or branch it feeds (from the message it was
         // made at when that is in the window, else the window's last item).
         let linked = v.linked_id.and_then(|n| d.win_of_node.get(&n).copied());
@@ -560,7 +566,10 @@ fn view_window(model: &Model, ui: &UiState, v: &clerse_protocol::View, rect: Rec
         .copied()
         .filter(|&i| i < v.tabs.len())
         .unwrap_or(0);
-    let (kind, _, body) = viewer::tab_window(model, &v.tabs[shown]);
+    let (kind, _, mut body) = viewer::tab_window(model, &v.tabs[shown]);
+    if v.tabs[shown].kind == clerse_protocol::ViewKind::Progress {
+        body = viewer::progress_body(model, v, &v.tabs[shown]);
+    }
     Win {
         id: viewer::view_win(v.id),
         section: None,

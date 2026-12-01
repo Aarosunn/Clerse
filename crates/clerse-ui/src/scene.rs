@@ -223,6 +223,12 @@ pub enum Body {
         /// "−4", drawn red.
         removed: Option<String>,
     },
+    /// A View's progress tab (V010 §4, §10): Claude's plan (the daemon's, at the chat's tip)
+    /// and the user's own items (stored as the tab's text).
+    Progress {
+        plan: Vec<PlanStep>,
+        mine: Vec<(String, bool)>,
+    },
     /// Nothing to draw (folded windows).
     Empty,
 }

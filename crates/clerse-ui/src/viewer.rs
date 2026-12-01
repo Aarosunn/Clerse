@@ -298,6 +298,118 @@ pub fn state_word(s: ViewState) -> &'static str {
     }
 }
 
+/// The user's own progress items in a progress tab's text: one per line, `- [ ] step` or
+/// `- [x] step` (a UI convention: the daemon stores the text and never sends a progress tab).
+pub fn own_items(text: &str) -> Vec<(String, bool)> {
+    text.lines()
+        .filter_map(|l| {
+            let l = l.trim();
+            if let Some(t) = l.strip_prefix("- [x] ") {
+                Some((t.to_string(), true))
+            } else {
+                l.strip_prefix("- [ ] ").map(|t| (t.to_string(), false))
+            }
+        })
+        .collect()
+}
+
+fn items_text(items: &[(String, bool)]) -> String {
+    items
+        .iter()
+        .map(|(t, d)| format!("- [{}] {t}\n", if *d { 'x' } else { ' ' }))
+        .collect()
+}
+
+/// The progress tab of View `id` with its own items changed by `f`, as one `view.update`.
+fn edit_items(model: &Model, id: ViewId, f: impl FnOnce(&mut Vec<(String, bool)>)) -> Vec<Call> {
+    let Some(v) = model.views.iter().find(|v| v.id == id) else {
+        return vec![];
+    };
+    let Some(i) = v.tabs.iter().position(|t| t.kind == ViewKind::Progress) else {
+        return vec![];
+    };
+    let mut tabs = v.tabs.clone();
+    let mut items = own_items(tabs[i].text.as_deref().unwrap_or(""));
+    f(&mut items);
+    tabs[i].text = Some(items_text(&items));
+    vec![tabs_call(id, tabs)]
+}
+
+/// Tick or untick own item `i` of View `id`'s progress tab.
+pub fn toggle_item(model: &Model, id: ViewId, i: usize) -> Vec<Call> {
+    edit_items(model, id, |v| {
+        if let Some(x) = v.get_mut(i) {
+            x.1 = !x.1;
+        }
+    })
+}
+
+/// Add an own item to View `id`'s progress tab.
+pub fn add_item(model: &Model, id: ViewId, text: &str) -> Vec<Call> {
+    let t: String = text.chars().filter(|c| !c.is_control()).collect();
+    edit_items(model, id, |v| v.push((t.trim().to_string(), false)))
+}
+
+/// The progress tab's body: the plan at the chat's newest node, and the own items.
+pub fn progress_body(model: &Model, v: &View, tab: &ViewTab) -> Body {
+    let chat = v.node_id.map(|n| root(model, n));
+    let tip = model
+        .nodes
+        .iter()
+        .filter(|n| chat.is_some_and(|c| root(model, n.id) == c))
+        .map(|n| n.id)
+        .max();
+    Body::Progress {
+        plan: tip
+            .and_then(|t| model.plan_at(t))
+            .map(crate::derive::plan_steps)
+            .unwrap_or_default(),
+        mine: own_items(tab.text.as_deref().unwrap_or("")),
+    }
+}
+
+/// The Add drawer's Progress row (V010 §4: ONE shared progress tab per chat): show the chat's
+/// progress tab if a View has it, else a new View holding it, made at `node`.
+pub fn open_progress(model: &Model, node: NodeId) -> (Vec<Call>, Option<(ViewId, usize)>) {
+    let chat = root(model, node);
+    let has = model.views.iter().find_map(|v| {
+        let i = v.tabs.iter().position(|t| t.kind == ViewKind::Progress)?;
+        v.node_id
+            .is_some_and(|n| root(model, n) == chat)
+            .then_some((v, i))
+    });
+    if let Some((v, i)) = has {
+        let calls = match v.state {
+            ViewState::Open => vec![],
+            _ => vec![state_call(v.id, ViewState::Open)],
+        };
+        return (calls, Some((v.id, i)));
+    }
+    let Some(project_id) = model.project else {
+        return (vec![], None);
+    };
+    let tab = ViewTab {
+        kind: ViewKind::Progress,
+        title: "progress".into(),
+        node_id: None,
+        tool_use_id: None,
+        path: None,
+        text: Some(String::new()),
+        media_type: None,
+        data: None,
+    };
+    (
+        vec![Call::ViewCreate {
+            project_id,
+            node_id: Some(node),
+            linked_id: None,
+            state: ViewState::Open,
+            tabs: vec![tab],
+        }],
+        None,
+    )
+}
+
 /// A View's `-` or its folded tab: minimise it, or bring it back.
 pub fn toggle_min(model: &Model, id: ViewId) -> Vec<Call> {
     let Some(v) = model.views.iter().find(|v| v.id == id) else {
@@ -602,6 +714,39 @@ mod tests {
             .collect();
         assert_eq!(got, [(5, "a.rs +1", "closed"), (6, "a.rs", "minimised")]);
         assert!(collection(&m, 99).is_empty(), "another chat");
+    }
+
+    #[test]
+    fn progress_is_one_tab_per_chat_with_own_items_in_its_text() {
+        let mut m = model();
+        let (calls, _) = open_progress(&m, 2);
+        let Call::ViewCreate { tabs, .. } = &calls[0] else {
+            panic!("{calls:?}")
+        };
+        m.apply(Event::ViewUpdated {
+            view: view(7, ViewState::Minimised, tabs.clone()),
+        });
+        assert_eq!(
+            open_progress(&m, 1),
+            (vec![state_call(7, ViewState::Open)], Some((7, 0))),
+            "the chat's one progress tab comes back"
+        );
+        let add = add_item(&m, 7, "write docs");
+        let Call::ViewUpdate { tabs: Some(t), .. } = &add[0] else {
+            panic!()
+        };
+        assert_eq!(t[0].text.as_deref(), Some("- [ ] write docs\n"));
+        m.apply(Event::ViewUpdated {
+            view: view(7, ViewState::Open, t.clone()),
+        });
+        let tick = toggle_item(&m, 7, 0);
+        let Call::ViewUpdate { tabs: Some(t), .. } = &tick[0] else {
+            panic!()
+        };
+        assert_eq!(
+            own_items(t[0].text.as_deref().unwrap()),
+            [("write docs".to_string(), true)]
+        );
     }
 
     #[test]

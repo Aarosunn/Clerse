@@ -82,6 +82,37 @@ impl Workbench {
         }
     }
 
+    /// Own item `i` of View window `id`'s progress tab: tick or untick it.
+    pub(super) fn toggle_item(&mut self, id: WinId, i: usize, cx: &mut Context<Self>) {
+        if let Some(l) = self.live_mut()
+            && let Some(v) = viewer::view_of_win(id)
+        {
+            let calls = viewer::toggle_item(&l.model, v, i);
+            l.send_all(calls);
+            cx.notify();
+        }
+    }
+
+    /// The Add drawer's Progress row: the selected chat's one progress tab, shown or made.
+    pub(super) fn add_progress(&mut self, cx: &mut Context<Self>) {
+        let Some(l) = self.live_mut() else {
+            return;
+        };
+        let Some(node) = l.model.selected else {
+            l.model.status = "progress: select a chat first".into();
+            l.dirty = true;
+            return cx.notify();
+        };
+        let (calls, show) = viewer::open_progress(&l.model, node);
+        if let Some((v, i)) = show {
+            l.ui.view_tab.insert(v, i);
+            l.ui.view_sel = Some(v);
+        }
+        l.send_all(calls);
+        l.dirty = true;
+        cx.notify();
+    }
+
     /// Show a View's tab (its chip in the strip).
     pub(super) fn show_tab(&mut self, tab: WinId, cx: &mut Context<Self>) {
         if let Some(l) = self.live_mut()

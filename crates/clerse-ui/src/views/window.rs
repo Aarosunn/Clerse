@@ -106,6 +106,8 @@ pub enum WinEvent {
     Link(WinId),
     /// The pointer entered (true) or left a View's chain: preview where a click links it.
     LinkHover(WinId, bool),
+    /// Own item `i` of a View's progress tab: tick or untick it.
+    ProgressItem(WinId, usize),
 }
 
 /// What a click on a tool line means.
@@ -1283,6 +1285,41 @@ impl ThreadWindow {
                         ),
                     )
                     .child(footer)
+                    .into_any_element()
+            }
+            Body::Progress { plan, mine } => {
+                use crate::scene::PlanState as P;
+                let size = TYPE_BODY;
+                let id = self.win.id;
+                let mut v = vec![];
+                if !plan.is_empty() {
+                    let rows = plan
+                        .iter()
+                        .map(|s| {
+                            let m = match s.state {
+                                P::Todo => ui::PlanMark::Todo,
+                                P::Doing => ui::PlanMark::Doing,
+                                P::Done => ui::PlanMark::Done,
+                            };
+                            (s.text.clone(), m)
+                        })
+                        .collect();
+                    v.push(ui::plan_card(size, rows, id as usize, None).into_any_element());
+                }
+                let (on, add) = (self.on_event.clone(), self.on_event.clone());
+                v.push(
+                    ui::progress_items(
+                        size,
+                        mine.clone(),
+                        Rc::new(move |i, w, cx| on(WinEvent::ProgressItem(id, i), w, cx)),
+                        Rc::new(move |w, cx| add(WinEvent::Rename(id), w, cx)),
+                    )
+                    .mt(u(10.))
+                    .into_any_element(),
+                );
+                self.scroll_area(v, false)
+                    .size_full()
+                    .p(u(10.))
                     .into_any_element()
             }
             Body::Empty => div().into_any_element(),

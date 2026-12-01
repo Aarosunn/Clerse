@@ -76,7 +76,7 @@ const ADD_ROWS: [ui::DrawerRow; 5] = [
     ui::DrawerRow::new("Note", Icon::Note, true),
     ui::DrawerRow::new("Image", Icon::Image, true),
     ui::DrawerRow::new("File", Icon::File, true),
-    ui::DrawerRow::new("Progress", Icon::Check, true),
+    ui::DrawerRow::new("Progress", Icon::Check, false),
 ];
 
 /// An open rename field: the rules (`Rename`), the text input, and the blur watch that saves it.
@@ -781,6 +781,9 @@ impl Workbench {
             return;
         }
         self.add_open = false;
+        if ADD_ROWS[row].label == "Progress" {
+            return self.add_progress(cx);
+        }
         self.with_live(window, cx, |l| {
             let calls = l.model.new_root_chat();
             l.send_all(calls);
@@ -1350,6 +1353,7 @@ impl Workbench {
             WinEvent::TabGrab(tab, at) => self.tab_drag = Some((tab, at)),
             WinEvent::Rename(id) => self.start_rename(id, window, cx),
             WinEvent::Link(id) => self.toggle_link(id, cx),
+            WinEvent::ProgressItem(id, i) => self.toggle_item(id, i, cx),
             WinEvent::LinkHover(id, on) => self.link_hover(id, on, cx),
             WinEvent::Close(id) if crate::viewer::view_of_win(id).is_some() => {
                 self.close_view(id, cx)
@@ -1441,6 +1445,11 @@ impl Workbench {
         {
             match key {
                 // A chat's title is the daemon's (`chat.update`); it comes back as `node_updated`.
+                // A progress tab's field adds an item; it names nothing.
+                crate::derive::TitleKey::Step(v) => {
+                    let calls = crate::viewer::add_item(&l.model, v, &t);
+                    l.send_all(calls);
+                }
                 crate::derive::TitleKey::Chat(root) => {
                     l.send_all(vec![clerse_protocol::Call::ChatUpdate {
                         node_id: root,
@@ -5215,11 +5224,38 @@ mod tests {
         let (wb, cx) = open_live(cx);
         open_drawer(cx);
         sent(&wb, cx);
-        for row in ["add-row-1", "add-row-2", "add-row-3", "add-row-4"] {
+        for row in ["add-row-1", "add-row-2", "add-row-3"] {
             click_on(cx, row);
             assert!(sent(&wb, cx).is_empty(), "{row} sends nothing");
             assert!(wb.read_with(cx, |t, _| t.add_open), "{row} keeps it open");
         }
+    }
+
+    /// V010 §4: the drawer's Progress row (live since G2; it was disabled, rewritten out of
+    /// `the_drawers_disabled_rows_do_nothing`) makes the chat's one progress tab; its own items
+    /// tick by click.
+    #[gpui::test]
+    fn the_progress_row_makes_the_chats_progress_tab_and_items_tick(cx: &mut TestAppContext) {
+        let (wb, cx) = open_live(cx);
+        wb.update(cx, |t, _| t.live_mut().unwrap().model.select(Some(2)));
+        open_drawer(cx);
+        sent(&wb, cx);
+        click_on(cx, "add-row-4");
+        let calls = sent(&wb, cx);
+        let Some(Call::ViewCreate { tabs, .. }) = calls.first() else {
+            panic!("{calls:?}")
+        };
+        assert_eq!(tabs[0].kind, clerse_protocol::ViewKind::Progress);
+        let mut tab = tabs[0].clone();
+        tab.text = Some("- [ ] write docs\n".into());
+        view_answer(&wb, cx, a_view(3, vec![tab]));
+        click_on(cx, "own-step-0");
+        let calls = sent(&wb, cx);
+        assert!(
+            matches!(&calls[..], [Call::ViewUpdate { view_id: 3, tabs: Some(t), .. }]
+                if t[0].text.as_deref() == Some("- [x] write docs\n")),
+            "{calls:?}"
+        );
     }
 
     #[gpui::test]
