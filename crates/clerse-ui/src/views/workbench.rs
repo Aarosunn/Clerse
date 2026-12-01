@@ -4383,6 +4383,40 @@ mod tests {
         assert_eq!(rect_of(&wb, cx, id), before);
     }
 
+    /// Read mode: a View's chain links to the thread being read (the canvas scene is not
+    /// refreshed while reading, so "closest window" there is stale or missing).
+    #[gpui::test]
+    fn in_read_mode_a_views_chain_links_to_the_read_chat(cx: &mut TestAppContext) {
+        let (wb, cx) = open_live(cx);
+        cx.simulate_keystrokes("r");
+        sent(&wb, cx);
+        // Made after read mode began: not in the canvas scene.
+        let tab = clerse_protocol::ViewTab {
+            kind: clerse_protocol::ViewKind::Note,
+            title: "n".into(),
+            node_id: None,
+            tool_use_id: None,
+            path: None,
+            text: Some("x".into()),
+            media_type: None,
+            data: None,
+        };
+        view_answer(&wb, cx, a_view(9, vec![tab]));
+        wb.update(cx, |t, cx| t.toggle_link(crate::viewer::view_win(9), cx));
+        let calls = sent(&wb, cx);
+        assert!(
+            matches!(
+                &calls[..],
+                [Call::ViewUpdate {
+                    view_id: 9,
+                    linked_id: Some(1),
+                    ..
+                }]
+            ),
+            "{calls:?}"
+        );
+    }
+
     /// The daemon's answer to a View call, as the model applies it.
     fn view_answer(wb: &Entity<Workbench>, cx: &mut VisualTestContext, v: clerse_protocol::View) {
         wb.update(cx, |t, _| {

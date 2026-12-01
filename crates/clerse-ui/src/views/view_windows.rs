@@ -7,6 +7,7 @@ use gpui::{Context, Pixels, Point};
 
 use super::{Source, Workbench};
 use crate::scene::{Rect, WinId};
+use crate::state::View;
 use crate::viewer;
 
 impl Workbench {
@@ -200,8 +201,17 @@ impl Workbench {
         }
     }
 
-    /// The chat or branch an unlinked View's chain would link to.
+    /// The chat or branch an unlinked View's chain would link to: in read mode the thread being
+    /// read (the View sits in its column; the canvas scene is stale there), else the closest
+    /// thread window on the canvas.
     fn link_target(&self, id: WinId) -> Option<WinId> {
+        if self.view() == View::Reader {
+            let l = self.live_ref()?;
+            return l
+                .model
+                .selected
+                .and_then(|n| l.win_of_node.get(&n).copied());
+        }
         let r = self.scene.windows.iter().find(|w| w.id == id)?.rect;
         viewer::closest(r, &self.scene.windows)
     }
