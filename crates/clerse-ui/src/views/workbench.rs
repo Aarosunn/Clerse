@@ -5517,6 +5517,13 @@ mod tests {
             let v: serde_json::Value = serde_json::from_str(line).unwrap();
             if v["dir"] == "c2d" {
                 let r: clerse_protocol::Request = serde_json::from_value(v["msg"].clone()).unwrap();
+                // The recording client sent its prompt from its selection: be there too.
+                if let Call::TurnSend { node_id, .. } = &r.call {
+                    let id = *node_id;
+                    wb.update_in(cx, |t, w, cx| {
+                        t.with_live(w, cx, |l| l.model.select(Some(id)))
+                    });
+                }
                 calls.insert(r.id, r.call);
                 continue;
             }

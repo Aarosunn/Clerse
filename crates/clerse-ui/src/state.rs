@@ -797,10 +797,19 @@ impl Model {
             Call::TurnSend { .. } | Call::TurnResend { .. } => {
                 if let Some(t) = parse::<TurnStarted>(value) {
                     let id = t.assistant_node.id;
+                    // Where the turn continues from (a resend's is the re-asked message's parent).
+                    let from = t.user_node.parent_id.unwrap_or(t.user_node.id);
                     self.upsert(t.user_node);
                     self.upsert(t.assistant_node);
-                    self.select(Some(id));
-                    self.status = "streaming…".into();
+                    // Follow the reply only from the window it was sent from: a held message the
+                    // queue sent for another chat must not move the user (review-p4 high 2).
+                    let here = self
+                        .live_selected()
+                        .is_none_or(|s| self.on_one_chain(s, from));
+                    if here {
+                        self.select(Some(id));
+                        self.status = "streaming…".into();
+                    }
                 }
                 vec![]
             }
@@ -2733,6 +2742,33 @@ mod tests {
         m.on_response(&calls[0], Ok(started));
         assert_eq!(m.selected, Some(6));
         assert_eq!(ids(&m), vec![1, 2, 3, 4, 5, 6]);
+    }
+
+    /// review-p4 high 2: a held message the queue sends for chat A must not pull the user out of
+    /// chat B, where they are typing.
+    #[test]
+    fn a_turn_started_in_another_window_keeps_the_selection() {
+        let mut m = model();
+        m.upsert(node(5, None, Role::User));
+        m.upsert(node(6, Some(5), Role::Assistant));
+        m.select(Some(6));
+        press(&mut m, &["enter"]);
+        let call = Call::TurnSend {
+            node_id: 4,
+            prompt: "held".into(),
+            options: Default::default(),
+            attachments: vec![],
+        };
+        let mut a = node(8, Some(7), Role::Assistant);
+        a.status = NodeStatus::Streaming;
+        let started = json!({"user_node": node(7, Some(4), Role::User), "assistant_node": a});
+        m.on_response(&call, Ok(started));
+        assert_eq!(m.selected, Some(6), "typing in chat B stays in B");
+        assert_eq!(m.mode, Mode::Insert);
+        assert!(
+            m.index_of(8).is_some(),
+            "the reply is still shown in its chat"
+        );
     }
 
     #[test]
