@@ -52,7 +52,16 @@ impl App {
     pub fn emit(&self, project_id: ProjectId, event: Event) {
         // ponytail: every assistant_delta becomes a row (one per few tokens). Fine for a personal
         // log; if the table gets big, persist only turn-level events and drop deltas after Done.
-        let v = serde_json::to_value(&event).expect("events serialize");
+        let mut v = serde_json::to_value(&event).expect("events serialize");
+        // A View's image bytes live in its `views` row; logging them on every state change
+        // would copy each image per minimise/link click (review-p2). Subscribers get them.
+        if let Some(tabs) = v["view"]["tabs"].as_array_mut() {
+            for t in tabs {
+                if let Some(t) = t.as_object_mut() {
+                    t.remove("data");
+                }
+            }
+        }
         let kind = v["event"].as_str().unwrap_or("unknown");
         if let Err(e) = self
             .store

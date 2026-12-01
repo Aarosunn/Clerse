@@ -3,7 +3,7 @@
 use clerse_daemon::{Config, Handle, start};
 use clerse_protocol::{
     EndReason, Event, Node, NodeStatus, Outcome, PermissionOutcome, Request, Response, Role,
-    ServerMsg, ToolPermission, encode,
+    ServerMsg, ToolPermission, ViewState, encode,
 };
 use serde_json::{Value, json};
 use std::collections::VecDeque;
@@ -4237,6 +4237,43 @@ async fn views_are_stored_updated_and_soft_deleted_across_restarts() {
     let list = c.call("view.list", json!({"project_id": pid})).await;
     assert_eq!(list[0]["tabs"][0]["text"], "try x");
     assert_eq!(list[0]["node_id"], a1);
+}
+
+#[tokio::test]
+async fn view_events_are_logged_without_their_image_bytes() {
+    // review-p2: every `view.update` (a minimise, a link click) emits the whole View; the event
+    // log must not get a copy of each image tab every time. Subscribers still get the bytes.
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, _) = c.setup(&env.proj()).await;
+    let v = c
+        .call(
+            "view.create",
+            json!({"project_id": pid, "tabs": [{"kind": "image", "title": "shot",
+                "media_type": "image/png", "data": PNG_B64}]}),
+        )
+        .await;
+    for state in ["minimised", "open", "hidden"] {
+        c.call("view.update", json!({"view_id": v["id"], "state": state}))
+            .await;
+    }
+    let ev = c
+        .wait_event(|e| matches!(e, Event::ViewUpdated { view } if view.state == ViewState::Hidden))
+        .await;
+    let Event::ViewUpdated { view } = ev else {
+        unreachable!()
+    };
+    assert_eq!(view.tabs[0].data.as_deref(), Some(PNG_B64));
+    let db = rusqlite::Connection::open(env.dir.path().join("data/clerse.db")).unwrap();
+    let (rows, with_bytes): (i64, i64) = db
+        .query_row(
+            "SELECT COUNT(*), COUNT(*) FILTER (WHERE instr(payload_json, ?1) > 0)
+             FROM events WHERE kind = 'view_updated'",
+            [PNG_B64],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!((rows, with_bytes), (4, 0));
 }
 
 #[tokio::test]

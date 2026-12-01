@@ -42,3 +42,6 @@ No SPEC §4 decision changes: §4.2 ("our SQLite DAG is the source of truth") is
 - Linked View -> context (item 7): what a chat was sent per linked View is not a separate table. The daemon tags the
   attachments it adds with `view_id` (migration 0014) and compares a View's current rendering with the newest tagged
   attachments on the new message's ancestor chain. Per path, not per chat: a fork from before the send gets it again.
+- review-p2 fix: the persisted `view_updated` event (the `events` log) leaves out image tabs' `data`; the bytes stay
+  in the View's own row and in the live event clients receive. A state or link change no longer copies every image
+  into the log.
