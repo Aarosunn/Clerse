@@ -55,7 +55,12 @@ impl App {
         let mut v = serde_json::to_value(&event).expect("events serialize");
         // A View's image bytes live in its `views` row; logging them on every state change
         // would copy each image per minimise/link click (review-p2). Subscribers get them.
-        if let Some(tabs) = v["view"]["tabs"].as_array_mut() {
+        // `get_mut`, not `v["view"]`: IndexMut inserts the missing keys into every other event.
+        if let Some(tabs) = v
+            .get_mut("view")
+            .and_then(|w| w.get_mut("tabs"))
+            .and_then(|t| t.as_array_mut())
+        {
             for t in tabs {
                 if let Some(t) = t.as_object_mut() {
                     t.remove("data");

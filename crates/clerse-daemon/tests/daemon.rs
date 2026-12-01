@@ -4342,6 +4342,15 @@ async fn view_events_are_logged_without_their_image_bytes() {
         )
         .unwrap();
     assert_eq!((rows, with_bytes), (4, 0));
+    // review-p4 low: events without a View are logged as sent (no stray `"view":{"tabs":null}`).
+    let stray: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM events WHERE instr(payload_json, '\"tabs\":null') > 0",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(stray, 0);
 }
 
 #[tokio::test]
