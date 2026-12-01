@@ -225,6 +225,41 @@ fn tabs_call(view_id: ViewId, tabs: Vec<ViewTab>) -> Call {
     }
 }
 
+/// The chat or branch window closest to a View's rect (V010 §4 "Link": a click on an
+/// unlinked chain links to it): point-to-rect distance from the View's upper middle.
+pub fn closest(view: Rect, windows: &[crate::scene::Win]) -> Option<WinId> {
+    let (cx, cy) = (view.x + view.w / 2., view.y + view.h.min(200.) / 2.);
+    let dist = |r: &Rect| {
+        let dx = (r.x - cx).max(cx - (r.x + r.w)).max(0.);
+        let dy = (r.y - cy).max(cy - (r.y + r.h)).max(0.);
+        dx.hypot(dy)
+    };
+    windows
+        .iter()
+        .filter(|w| w.kind == WinKind::Thread && !w.folded && w.id != crate::derive::EMPTY_WIN)
+        .min_by(|a, b| dist(&a.rect).total_cmp(&dist(&b.rect)))
+        .map(|w| w.id)
+}
+
+/// A View's chain: a linked View unlinks; an unlinked one links to `to` (the closest chat).
+pub fn toggle_link(model: &Model, id: ViewId, to: Option<NodeId>) -> Vec<Call> {
+    let Some(v) = model.views.iter().find(|v| v.id == id) else {
+        return vec![];
+    };
+    let (linked_id, unlink) = match (v.linked_id, to) {
+        (Some(_), _) => (None, true),
+        (None, Some(n)) => (Some(n), false),
+        (None, None) => return vec![],
+    };
+    vec![Call::ViewUpdate {
+        view_id: id,
+        state: None,
+        tabs: None,
+        linked_id,
+        unlink,
+    }]
+}
+
 /// A View's `-` or its folded tab: minimise it, or bring it back.
 pub fn toggle_min(model: &Model, id: ViewId) -> Vec<Call> {
     let Some(v) = model.views.iter().find(|v| v.id == id) else {
@@ -442,6 +477,73 @@ mod tests {
             vec![tabs_call(6, vec![b]), Call::ViewRestore { view_id: 5 }]
         );
         assert!(tear_off(&m, 5, 0).is_empty(), "a lone tab is not torn off");
+    }
+
+    #[test]
+    fn the_chain_links_to_the_closest_chat_and_unlinks() {
+        use crate::scene::{TabStatus, Win};
+        let win = |id, x: f32| Win {
+            id,
+            section: None,
+            kind: WinKind::Thread,
+            title: String::new(),
+            meta: None,
+            status: TabStatus::None,
+            turn_time: None,
+            folded: false,
+            stack: None,
+            dimmed: false,
+            scroll_end: false,
+            picked: false,
+            linked: false,
+            scale: 1.,
+            branch: None,
+            rect: Rect {
+                x,
+                y: 0.,
+                w: 100.,
+                h: 100.,
+            },
+            body: Body::Empty,
+            tabs: vec![],
+        };
+        let view = Rect {
+            x: 260.,
+            y: 0.,
+            w: 100.,
+            h: 400.,
+        };
+        assert_eq!(closest(view, &[win(1, 0.), win(5, 140.)]), Some(5));
+        let mut m = model();
+        let a = tab_for_tool(&m.nodes[1], 0).unwrap();
+        m.apply(Event::ViewUpdated {
+            view: view_of(5, vec![a]),
+        });
+        let link = toggle_link(&m, 5, Some(1));
+        assert!(matches!(
+            &link[..],
+            [Call::ViewUpdate {
+                linked_id: Some(1),
+                unlink: false,
+                ..
+            }]
+        ));
+        let mut v = m.views[0].clone();
+        v.linked_id = Some(1);
+        m.apply(Event::ViewUpdated { view: v });
+        let un = toggle_link(&m, 5, Some(1));
+        assert!(matches!(
+            &un[..],
+            [Call::ViewUpdate {
+                linked_id: None,
+                unlink: true,
+                ..
+            }]
+        ));
+    }
+
+    fn view_of(id: ViewId, tabs: Vec<ViewTab>) -> View {
+        view(id, ViewState::Open, tabs)
     }
 
     #[test]

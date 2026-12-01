@@ -121,6 +121,7 @@ mod tests {
             dimmed: false,
             scroll_end: false,
             picked: false,
+            linked: false,
             tabs: vec![],
             scale: 1.,
             branch: None,

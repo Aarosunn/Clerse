@@ -222,9 +222,17 @@ fn paint_lines(
             .iter()
             .map(|p| point(px(ox + p.x * z), px(oy + p.y * z)))
             .collect();
-        let viewer = j.kind == LinkKind::Attachment;
+        let viewer = j.kind == LinkKind::ViewLinked;
+        // View lines (V010 §4 look): linked solid, unlinked dotted, the chain's preview dashed.
+        let dash = match j.kind {
+            LinkKind::Attachment => Some(VIEW_DOT),
+            LinkKind::Preview => Some(VIEW_DASH),
+            _ => None,
+        };
         let (w, c) = match j.kind {
-            LinkKind::Attachment => (VIEWER_LINK_WIDTH, VIEWER),
+            LinkKind::Attachment => (VIEWER_LINK_WIDTH, VIEW_LINK_OFF),
+            LinkKind::ViewLinked => (VIEWER_LINK_WIDTH, VIEW_LINK_ON),
+            LinkKind::Preview => (VIEWER_LINK_WIDTH, VIEW_LINK_PREVIEW),
             LinkKind::Branch => (LINE_BRANCH_WIDTH, LINE_BRANCH),
         };
         let c = if j.dim {
@@ -232,7 +240,9 @@ fn paint_lines(
         } else {
             color(c)
         };
-        if viewer {
+        if let Some((d, g)) = dash {
+            shapes::paint_dashed_line(window, &screen, (d * z, g * z), px(w * z), c);
+        } else if viewer {
             // One solid smooth curve (wide bends) with a dot at each end.
             shapes::paint_boxy_line(window, &screen, px(VIEWER_LINK_RADIUS * z), px(w * z), c);
             for end in [screen.first(), screen.last()].into_iter().flatten() {

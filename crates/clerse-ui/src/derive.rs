@@ -350,6 +350,24 @@ pub fn derive(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         let id = viewer::view_win(v.id);
         let mut w = view_window(model, ui, v, rect);
         w.section = section;
+        // Linked: one solid line from the chat or branch it feeds (from the message it was
+        // made at when that is in the window, else the window's last item).
+        let linked = v.linked_id.and_then(|n| d.win_of_node.get(&n).copied());
+        if let Some(lw) = linked {
+            let from_item = v
+                .node_id
+                .and_then(|n| first_item(&d, lw, n))
+                .or_else(|| last_item(&d, lw));
+            if let Some(from_item) = from_item {
+                d.scene.links.push(Link {
+                    kind: LinkKind::ViewLinked,
+                    from_win: lw,
+                    from_item,
+                    from_attachment: None,
+                    to_win: id,
+                });
+            }
+        }
         for tab in &v.tabs {
             let Some((n, tool)) = viewer::tool_of(model, tab) else {
                 continue;
@@ -371,13 +389,15 @@ pub fn derive(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
             {
                 a.opens = Some(id);
                 a.active = true;
-                d.scene.links.push(Link {
-                    kind: LinkKind::Attachment,
-                    from_win: chat,
-                    from_item,
-                    from_attachment: Some(slot),
-                    to_win: id,
-                });
+                if linked.is_none() {
+                    d.scene.links.push(Link {
+                        kind: LinkKind::Attachment,
+                        from_win: chat,
+                        from_item,
+                        from_attachment: Some(slot),
+                        to_win: id,
+                    });
+                }
             }
         }
         // A View with no tool of a drawn message (notes, images) hangs off the message it was
@@ -418,6 +438,7 @@ pub fn derive(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
             dimmed: false,
             scroll_end: false,
             picked: false,
+            linked: false,
             tabs: vec![],
             scale: 1.0,
             branch: None,
@@ -521,6 +542,15 @@ fn first_item(d: &Derived, win: WinId, node: NodeId) -> Option<usize> {
         .min()
 }
 
+/// The last item of window `win`.
+fn last_item(d: &Derived, win: WinId) -> Option<usize> {
+    d.node_of_item
+        .keys()
+        .filter(|k| k.0 == win)
+        .map(|k| k.1)
+        .max()
+}
+
 /// View `v` as a window: the tab strip names its tabs, the body is the shown tab's. The window
 /// tab says "View" and how many tabs it holds; a minimised View is folded (drawn as tab + base).
 fn view_window(model: &Model, ui: &UiState, v: &clerse_protocol::View, rect: Rect) -> Win {
@@ -544,6 +574,7 @@ fn view_window(model: &Model, ui: &UiState, v: &clerse_protocol::View, rect: Rec
         dimmed: false,
         scroll_end: false,
         picked: ui.view_sel == Some(v.id),
+        linked: v.linked_id.is_some(),
         scale: 1.0,
         branch: None,
         rect,
@@ -894,6 +925,7 @@ fn thread_win(
         // Live threads grow at the bottom: show the newest part.
         scroll_end: true,
         picked: false,
+        linked: false,
         tabs: vec![],
         scale: 1.0,
         branch: Some(branch),
@@ -1358,6 +1390,7 @@ pub(crate) fn attachment_window(id: WinId, t: &ToolCall, rect: Rect) -> Win {
         dimmed: false,
         scroll_end: false,
         picked: false,
+        linked: false,
         tabs: vec![],
         scale: 1.0,
         branch: None,

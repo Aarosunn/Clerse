@@ -58,6 +58,7 @@ mod tests {
             dimmed: false,
             scroll_end: false,
             picked: false,
+            linked: false,
             tabs: vec![],
             scale: 1.0,
             branch: branch.map(str::to_string),

@@ -130,6 +130,9 @@ icons! {
     GitBranchPlus => "git-branch-plus",
     Eye => "eye",
     EyeOff => "eye-off",
+
+    // A View's link control (Lucide link, ISC).
+    Link => "link",
 }
 
 impl Icon {

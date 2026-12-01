@@ -366,6 +366,7 @@ fn folded(
         dimmed: false,
         scroll_end: false,
         picked: false,
+        linked: false,
         tabs: vec![],
         scale: 1.0,
         branch: None,
@@ -448,6 +449,7 @@ fn canvas_1() -> Scene {
         // As live: a thread that waits on a card shows the whole card (its four options wrap).
         scroll_end: true,
         picked: false,
+        linked: false,
         tabs: vec![],
         scale: 1.0,
         branch: None,
@@ -471,6 +473,7 @@ fn canvas_1() -> Scene {
         dimmed: false,
         scroll_end: false,
         picked: false,
+        linked: false,
         tabs: vec![],
         scale: 1.0,
         branch: None,
@@ -503,6 +506,7 @@ fn canvas_1() -> Scene {
         dimmed: false,
         scroll_end: false,
         picked: false,
+        linked: false,
         tabs: vec![],
         scale: 1.0,
         branch: None,
@@ -546,6 +550,7 @@ fn canvas_1() -> Scene {
         dimmed: false,
         scroll_end: false,
         picked: false,
+        linked: false,
         tabs: vec![],
         scale: 1.0,
         branch: None,
@@ -780,6 +785,7 @@ fn win(
         dimmed: false,
         scroll_end: false,
         picked: false,
+        linked: false,
         tabs: vec![],
         scale: 1.0,
         branch: None,
@@ -1289,6 +1295,7 @@ fn canvas_4() -> Scene {
     let main = Win {
         scroll_end: true,
         picked: false,
+        linked: false,
         tabs: vec![],
         ..main
     };

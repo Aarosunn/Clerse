@@ -1080,6 +1080,82 @@ pub fn paint_popout(window: &mut Window, o: Outline, fill: Hsla, line: Hsla, wid
     paint_outline(window, Some(edge), Some(hairline(width)), line);
 }
 
+// ---------------------------------------------------------------------------------------------
+// Dashed line (run7 G2).
+// ---------------------------------------------------------------------------------------------
+
+/// The straight pieces of a dashed polyline: `dash` long, `gap` apart, measured along it.
+pub fn dashes(points: &[Point<Pixels>], dash: f32, gap: f32) -> Vec<[Point<Pixels>; 2]> {
+    let mut out = vec![];
+    if dash <= 0. || gap < 0. {
+        return out;
+    }
+    // At least half a pixel each, so a far zoom cannot ask for millions of pieces.
+    let (dash, gap) = (dash.max(0.5), gap.max(0.5));
+    let period = dash + gap;
+    // Phase along the period, carried across corners.
+    let mut phase = 0f32;
+    for w in points.windows(2) {
+        let (a, b) = (point(f(w[0].x), f(w[0].y)), point(f(w[1].x), f(w[1].y)));
+        let l = len(sub(b, a));
+        if l <= 0. {
+            continue;
+        }
+        let at = |t: f32| point(px(a.x + (b.x - a.x) * t / l), px(a.y + (b.y - a.y) * t / l));
+        let mut t = 0f32;
+        while t < l {
+            if phase >= period - 1e-3 {
+                phase = 0.;
+            }
+            let on = phase < dash;
+            let left = if on { dash - phase } else { period - phase };
+            // Every step moves at least 1e-2 px: float rounding can never stall the loop.
+            let end = (t + left.max(1e-2)).min(l);
+            if on {
+                out.push([at(t), at(end)]);
+            }
+            phase += end - t;
+            t = end;
+        }
+    }
+    out
+}
+
+/// Stroke a polyline as dashes (a View's unlinked or preview line).
+pub fn paint_dashed_line(
+    window: &mut Window,
+    points: &[Point<Pixels>],
+    (dash, gap): (f32, f32),
+    width: Pixels,
+    color: Hsla,
+) {
+    for [a, b] in dashes(points, dash, gap) {
+        paint_boxy_line(window, &[a, b], px(0.), width, color);
+    }
+}
+
+#[cfg(test)]
+mod dash_tests {
+    use super::*;
+
+    #[test]
+    fn dashes_keep_their_rhythm_round_a_corner() {
+        let p = |x: f32, y: f32| point(px(x), px(y));
+        let d = dashes(&[p(0., 0.), p(7., 0.), p(7., 10.)], 5., 5.);
+        let flat: Vec<_> = d
+            .iter()
+            .map(|[a, b]| (f(a.x), f(a.y), f(b.x), f(b.y)))
+            .collect();
+        // 0-5 on the first leg; the gap runs 5-7 and 3 px down; the next dash at y 3..8.
+        assert_eq!(flat, [(0., 0., 5., 0.), (7., 3., 7., 8.)]);
+        assert!(dashes(&[p(0., 0.), p(10., 0.)], 0., 5.).is_empty());
+        // Far from the origin f32 steps get coarse: the loop must still end (it used to stall
+        // with zero-length dashes and grow without bound), a bounded number of pieces.
+        let far = dashes(&[p(90_000., 0.), p(90_000., 5_000.)], 1.37, 4.11);
+        assert!(far.len() < 2_000, "{}", far.len());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

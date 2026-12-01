@@ -452,7 +452,7 @@ mod tests {
         let anchor = |l: &crate::scene::Link| match (l.kind, l.from_item) {
             (LinkKind::Branch, 1) => Point { x: edge, y: 263. },
             (LinkKind::Branch, _) => Point { x: edge, y: 426. },
-            (LinkKind::Attachment, _) => Point { x: 873., y: 571. },
+            (_, _) => Point { x: 873., y: 571. },
         };
         let links: Vec<LinkSpec> = scene
             .links

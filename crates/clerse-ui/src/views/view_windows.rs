@@ -156,6 +156,69 @@ impl Workbench {
         cx.notify();
     }
 
+    /// A View's chain: unlink, or link to the closest chat or branch.
+    pub(super) fn toggle_link(&mut self, id: WinId, cx: &mut Context<Self>) {
+        let to = self.link_target(id);
+        if let Some(l) = self.live_mut()
+            && let Some(v) = viewer::view_of_win(id)
+        {
+            let calls = viewer::toggle_link(&l.model, v, to.map(|w| w as NodeId));
+            l.send_all(calls);
+            l.dirty = true;
+            cx.notify();
+        }
+    }
+
+    /// The chat or branch an unlinked View's chain would link to.
+    fn link_target(&self, id: WinId) -> Option<WinId> {
+        let r = self.scene.windows.iter().find(|w| w.id == id)?.rect;
+        viewer::closest(r, &self.scene.windows)
+    }
+
+    pub(super) fn link_hover(&mut self, id: WinId, on: bool, cx: &mut Context<Self>) {
+        let next = on.then_some(id);
+        if self.link_hover != next {
+            self.link_hover = next;
+            if let Some(l) = self.live_mut() {
+                l.dirty = true;
+            }
+            cx.notify();
+        }
+    }
+
+    /// After a derive: while the pointer is on an unlinked View's chain, a dashed line from the
+    /// chat a click would link it to.
+    pub(super) fn add_link_preview(&mut self) {
+        let Some(id) = self.link_hover else {
+            return;
+        };
+        if self.scene.windows.iter().any(|w| w.id == id && w.linked) {
+            return;
+        }
+        let Some(to) = self.link_target(id) else {
+            return;
+        };
+        let Some(l) = self.live_ref() else {
+            return;
+        };
+        let Some(from_item) = l
+            .node_of_item
+            .keys()
+            .filter(|k| k.0 == to)
+            .map(|k| k.1)
+            .max()
+        else {
+            return;
+        };
+        self.scene.links.push(crate::scene::Link {
+            kind: crate::scene::LinkKind::Preview,
+            from_win: to,
+            from_item,
+            from_attachment: None,
+            to_win: id,
+        });
+    }
+
     /// Before a derive: a View made by a tear-off has arrived, so save it where it was dropped.
     pub(super) fn place_torn_off(&mut self) {
         let Some((newest, x, y)) = self.torn_off else {

@@ -92,6 +92,8 @@ pub struct Win {
     /// The selected View (the one clicked last): its tab is drawn a step lighter. The chat
     /// selection (`Scene::selected`) is separate; brick marks only the selected chat.
     pub picked: bool,
+    /// A View linked to a chat or branch: its chain is lit (V010 §4).
+    pub linked: bool,
     /// Content scale of this window relative to the canvas (1.0 normal; small side windows are drawn reduced).
     pub scale: f32,
     /// Branch name shown on this thread's composer tab when it is selected ("main", "per-tool").
@@ -404,6 +406,11 @@ pub enum LinkKind {
     Attachment,
     /// Thin orange: a thread split off a message.
     Branch,
+    /// A View linked to a chat or branch (V010 §4): solid; its tabs go with the next message
+    /// there. An unlinked View's line to where it was made is `Attachment`, drawn dotted.
+    ViewLinked,
+    /// The chain's hover preview: where a click would link the View (dashed).
+    Preview,
 }
 
 /// A connection line from a message to a window.

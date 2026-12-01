@@ -102,6 +102,10 @@ pub enum WinEvent {
     Rename(WinId),
     /// A chat's x (close it: off the canvas) or a branch's bin (delete it). No confirm; `u`.
     Close(WinId),
+    /// A View's chain: unlink it, or link it to the closest chat (V010 §4).
+    Link(WinId),
+    /// The pointer entered (true) or left a View's chain: preview where a click links it.
+    LinkHover(WinId, bool),
 }
 
 /// What a click on a tool line means.
@@ -1452,7 +1456,14 @@ impl ThreadWindow {
             frame = frame.icon(i);
         }
         if crate::viewer::view_of_win(id).is_some() {
-            frame = frame.on_close(Icon::X, self.emit_click(WinEvent::Close(id)));
+            let on = self.on_event.clone();
+            frame = frame
+                .on_link(
+                    w.linked,
+                    self.emit_click(WinEvent::Link(id)),
+                    move |h, w, cx| on(WinEvent::LinkHover(id, h), w, cx),
+                )
+                .on_close(Icon::X, self.emit_click(WinEvent::Close(id)));
         }
         if w.kind != WinKind::Thread {
             let on = self.on_event.clone();

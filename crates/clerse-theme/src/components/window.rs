@@ -483,6 +483,7 @@ fn tab_slot(tab: AnyElement, keep: f32) -> Div {
 
 type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 type DownHandler = Rc<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
+type HoverHandler = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 
 /// Group name of a clickable tab: its meta text and kind icon brighten on hover.
 pub const TAB_GROUP: &str = "clerse-tab";
@@ -595,6 +596,8 @@ pub struct WindowFrame {
     on_max: Option<ClickHandler>,
     /// A third control after maximise: close a chat (x) or delete a branch (bin).
     on_close: Option<(Icon, ClickHandler)>,
+    /// A View's chain (V010 §4): lit when linked; click toggles, hover previews.
+    on_link: Option<(bool, ClickHandler, HoverHandler)>,
     on_tab: Option<ClickHandler>,
     on_tab_down: Option<DownHandler>,
     on_title_dbl: Option<ClickHandler>,
@@ -620,6 +623,7 @@ pub fn window_frame(selected: bool, title: impl Into<SharedString>) -> WindowFra
         on_min: None,
         on_max: None,
         on_close: None,
+        on_link: None,
         on_tab: None,
         on_tab_down: None,
         on_title_dbl: None,
@@ -642,6 +646,17 @@ impl WindowFrame {
     /// The selected View (the one clicked last): its tab a step lighter.
     pub fn picked(mut self, on: bool) -> Self {
         self.picked = on;
+        self
+    }
+    /// A View's chain control before the close x: lit while `linked`. `hover` gets true on
+    /// enter and false on leave.
+    pub fn on_link(
+        mut self,
+        linked: bool,
+        click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+        hover: impl Fn(bool, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_link = Some((linked, Rc::new(click), Rc::new(hover)));
         self
     }
     /// Scope for the control handlers; required for `on_minimize` / `on_maximize` to be attached.
@@ -875,6 +890,32 @@ impl RenderOnce for WindowFrame {
         });
         let close = self.on_close.clone().filter(|_| self.id.is_some());
         let isz = if self.selected || big { 14. } else { 11. };
+        let link = self.on_link.clone().filter(|_| self.id.is_some());
+        let ctl = match (ctl, &link) {
+            (Some(c), Some((on, click, hover))) => {
+                let (click, hover) = (click.clone(), hover.clone());
+                Some(
+                    c.child(
+                        div()
+                            .id("win-link")
+                            .debug_selector(|| "win-link".to_string())
+                            .group("win-link")
+                            .cursor_pointer()
+                            .on_click(move |e, w, cx| click(e, w, cx))
+                            .on_hover(move |h, w, cx| hover(*h, w, cx))
+                            .child(
+                                icon(
+                                    Icon::Link,
+                                    u(isz),
+                                    color(if *on { TEXT } else { TEXT_HINT }),
+                                )
+                                .group_hover("win-link", |s| s.text_color(color(TEXT))),
+                            ),
+                    ),
+                )
+            }
+            (c, _) => c,
+        };
         let ctl = match (ctl, &close) {
             (Some(c), Some((i, h))) => {
                 let h = h.clone();
@@ -911,6 +952,10 @@ impl RenderOnce for WindowFrame {
                 } else {
                     44.
                 } + if close.is_some() && self.show_controls {
+                    WIN_CLOSE_SLOT
+                } else {
+                    0.
+                } + if link.is_some() && self.show_controls {
                     WIN_CLOSE_SLOT
                 } else {
                     0.

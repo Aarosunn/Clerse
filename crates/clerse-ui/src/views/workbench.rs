@@ -136,6 +136,8 @@ pub struct Workbench {
     tab_drag: Option<(WinId, Point<Pixels>)>,
     /// A torn-off tab waits for its new View: (newest View id before it, drop point in canvas px).
     torn_off: Option<(clerse_protocol::ViewId, f32, f32)>,
+    /// The View window whose chain the pointer is on (its link preview is drawn).
+    link_hover: Option<WinId>,
     /// Last pointer position of a middle-button pan (it starts anywhere, also over a window).
     mid_drag: Option<Point<Pixels>>,
     /// The canvas rect of the last frame: a resize keeps the world point at its centre.
@@ -281,6 +283,7 @@ impl Workbench {
             switcher_at: 0.,
             tab_drag: None,
             torn_off: None,
+            link_hover: None,
             mid_drag: None,
             last_canvas: None,
             camera_auto: false,
@@ -831,6 +834,7 @@ impl Workbench {
         self.cursor = d.cursor;
         self.cursor_shown = true;
         self.scene = scene;
+        self.add_link_preview();
         self.sync(cx);
         if moved && let Some((w, i)) = self.cursor {
             self.scroll_to(w, i, cx);
@@ -1345,6 +1349,8 @@ impl Workbench {
             WinEvent::ViewerTab(tab) => self.show_tab(tab, cx),
             WinEvent::TabGrab(tab, at) => self.tab_drag = Some((tab, at)),
             WinEvent::Rename(id) => self.start_rename(id, window, cx),
+            WinEvent::Link(id) => self.toggle_link(id, cx),
+            WinEvent::LinkHover(id, on) => self.link_hover(id, on, cx),
             WinEvent::Close(id) if crate::viewer::view_of_win(id).is_some() => {
                 self.close_view(id, cx)
             }
@@ -4500,6 +4506,69 @@ mod tests {
             assert!(l.ui.pinned_files.is_empty(), "unpinned");
             assert!(l.ui.titles.is_empty(), "its name went with it");
         });
+    }
+
+    /// V010 §4 "Link": the chain is the only control. Hovering an unlinked View's chain draws a
+    /// dashed preview from the closest chat; a click links it there (one solid line), a second
+    /// click unlinks it.
+    #[gpui::test]
+    fn the_chain_previews_links_to_the_closest_chat_and_unlinks(cx: &mut TestAppContext) {
+        use crate::scene::LinkKind;
+        let (wb, cx) = open_with_tabs(cx);
+        let v = crate::viewer::view_win(1);
+        let chat = wb.read_with(cx, |t, _| t.scene.selected.unwrap());
+        let kinds = |cx: &mut VisualTestContext| {
+            wb.read_with(cx, |t, _| {
+                let mut k: Vec<_> = t
+                    .scene
+                    .links
+                    .iter()
+                    .filter(|l| l.to_win == v)
+                    .map(|l| (l.kind, l.from_win))
+                    .collect();
+                k.dedup();
+                k
+            })
+        };
+        assert_eq!(
+            kinds(cx),
+            [(LinkKind::Attachment, chat)],
+            "unlinked: dotted to its message"
+        );
+        wb.update_in(cx, |t, w, cx| {
+            t.win_event(WinEvent::LinkHover(v, true), w, cx)
+        });
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+        assert!(
+            kinds(cx).contains(&(LinkKind::Preview, chat)),
+            "{:?}",
+            kinds(cx)
+        );
+        sent(&wb, cx);
+        click_on(cx, "win-link");
+        let calls = sent(&wb, cx);
+        assert!(
+            matches!(&calls[..], [Call::ViewUpdate { view_id: 1, linked_id: Some(n), .. }] if *n == chat as i64),
+            "{calls:?}"
+        );
+        let mut linked = a_view(1, vec![tool_tab(&wb, cx, 0), tool_tab(&wb, cx, 1)]);
+        linked.linked_id = Some(chat as i64);
+        view_answer(&wb, cx, linked);
+        assert_eq!(
+            kinds(cx),
+            [(LinkKind::ViewLinked, chat)],
+            "one solid line, no preview"
+        );
+        wb.read_with(cx, |t, _| {
+            assert!(t.scene.windows.iter().any(|w| w.id == v && w.linked))
+        });
+        click_on(cx, "win-link");
+        let calls = sent(&wb, cx);
+        assert!(
+            matches!(&calls[..], [Call::ViewUpdate { unlink: true, .. }]),
+            "{calls:?}"
+        );
     }
 
     /// V010 §4: Tile puts the selected chat's open Views in the grid beside it (saved, one
