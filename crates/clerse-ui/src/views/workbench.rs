@@ -424,9 +424,9 @@ impl Workbench {
         l.sync_guard();
         let menu = l.model.view == View::Menu;
         // The guard protects the card on screen; the menu has none. A held decision key in the
-        // inbox would answer one request after another: dropped.
+        // inbox would answer one request after another, a held `d` trash row after row: dropped.
         let blocked = if menu {
-            held && matches!(key, "y" | "a" | "n" | "N")
+            held && matches!(key, "y" | "a" | "n" | "N" | "d")
         } else {
             l.model.mode == Mode::Modal && (held || l.guard.blocks(l.now_ms()))
         };
@@ -5878,6 +5878,18 @@ mod tests {
         assert_eq!(state(&wb, cx).0, !minimap, "the minimap toggled");
         cx.simulate_keystrokes("tab ctrl-k z o o m space i n enter");
         assert!(state(&wb, cx).1 > zoom, "the camera zoomed in");
+    }
+
+    #[gpui::test]
+    fn a_held_d_in_the_hub_does_not_trash_row_after_row(cx: &mut TestAppContext) {
+        let (wb, cx) = open_live(cx);
+        wb.update(cx, |t, _| t.live_mut().unwrap().model.view = View::Menu);
+        wb.update_in(cx, |t, w, cx| t.model_key("d", false, w, cx));
+        wb.update_in(cx, |t, w, cx| t.model_key("d", true, w, cx));
+        assert!(
+            wb.read_with(cx, |t, _| t.live_ref().unwrap().model.menu.pending_d),
+            "the repeat is dropped: still waiting for a second press"
+        );
     }
 
     #[gpui::test]

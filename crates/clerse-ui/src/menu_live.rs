@@ -170,6 +170,9 @@ pub struct MenuState {
     pub ui: MenuUi,
     /// The first `d` of `dd` (trash) was pressed; any other key clears it.
     pub pending_d: bool,
+    /// The row next to the workspace `dd` / `z` acted on: the cursor once that one leaves the
+    /// list (not the first row).
+    pub ws_next: Option<ProjectId>,
     /// The inbox chip that filters the pending list: a request kind ("Command"), None = All.
     pub ikind: Option<&'static str>,
     /// "Decided today" is expanded.
@@ -467,6 +470,12 @@ impl<'a> Ctx<'a> {
             .iter()
             .copied()
             .find(|&i| Some(all[i].p.id) == s.ws)
+            .or_else(|| {
+                shown
+                    .iter()
+                    .copied()
+                    .find(|&i| Some(all[i].p.id) == s.ws_next)
+            })
             .or_else(|| shown.first().copied())
             // A filter that hides the workspace on another screen still keeps it selected.
             .or_else(|| (0..all.len()).find(|&i| Some(all[i].p.id) == s.ws));
@@ -1905,9 +1914,15 @@ pub fn key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
         // Star, archive, trash (soft), collection: the workspace under the cursor, or in the chats
         // column the chat under it. Pressing archive or trash again restores.
         "*" if flaggable(st) => flag(st, live, Flag::Star),
-        "z" if flaggable(st) => flag(st, live, Flag::Archive),
+        "z" if flaggable(st) => {
+            remember_next(st, live);
+            flag(st, live, Flag::Archive)
+        }
         // `dd`: trash (soft; Trash empties later). In the Trash view it restores.
-        "d" if flaggable(st) && was_d => flag(st, live, Flag::Trash),
+        "d" if flaggable(st) && was_d => {
+            remember_next(st, live);
+            flag(st, live, Flag::Trash)
+        }
         "d" if flaggable(st) => {
             st.pending_d = true;
             None
@@ -1983,6 +1998,27 @@ enum Flag {
 /// Where `*`, `z`, `D` and `m` act: Home's table (a workspace) and its chat list (a chat).
 fn flaggable(st: &MenuState) -> bool {
     st.screen == MenuScreen::Home
+}
+
+/// Before `dd` / `z` on a workspace: the row after it (or before, at the end) becomes the
+/// cursor's fallback.
+fn remember_next(st: &mut MenuState, live: &Live) {
+    if st.chats {
+        return;
+    }
+    let cx = Ctx::new(live, st);
+    let next = cx.sel.and_then(|sel| {
+        let at = cx.shown.iter().position(|&i| i == sel)?;
+        let n = cx
+            .shown
+            .get(at + 1)
+            .or_else(|| cx.shown.get(at.checked_sub(1)?))?;
+        Some(cx.all[*n].p.id)
+    });
+    let ws = cx.ws().map(|w| w.p.id);
+    drop(cx);
+    st.ws = ws;
+    st.ws_next = next;
 }
 
 /// What toggling `f` sets: star flips; archive and trash go to that state, or back to active

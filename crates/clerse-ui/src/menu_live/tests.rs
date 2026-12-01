@@ -1510,3 +1510,34 @@ fn search_filters_the_suggested_cards_and_names_the_list() {
         "Search Trash"
     );
 }
+
+#[test]
+fn after_dd_the_cursor_goes_to_the_next_row_not_the_first() {
+    let mut l = live(vec![
+        (project(1, "a", 0), vec![]),
+        (project(2, "b", 1), vec![]),
+        (project(3, "c", 2), vec![]),
+    ]);
+    let mut st = MenuState::default();
+    keys(&mut st, &l, &["j"]);
+    let middle = card_of(&l, &st).title;
+    keys(&mut st, &l, &["j"]);
+    let next = card_of(&l, &st).title;
+    keys(&mut st, &l, &["k", "d", "d"]);
+    // The daemon's answer: the middle workspace is trashed and leaves the list.
+    let p = l.projects.iter_mut().find(|p| p.name == middle).unwrap();
+    p.state = ItemState::Trashed;
+    assert_eq!(card_of(&l, &st).title, next);
+}
+
+#[test]
+fn a_click_cancels_a_pending_d() {
+    let l = three();
+    let mut st = MenuState::default();
+    keys(&mut st, &l, &["d"]);
+    click(&mut st, &l, Click::Ui(UiAction::Sort(0)));
+    assert!(
+        keys(&mut st, &l, &["d"]).is_empty(),
+        "one d after a click trashes nothing"
+    );
+}
