@@ -1084,6 +1084,9 @@ pub fn paint_popout(window: &mut Window, o: Outline, fill: Hsla, line: Hsla, wid
 // Dashed line (run7 G2).
 // ---------------------------------------------------------------------------------------------
 
+/// At most this many dash pieces per line (a line longer than that at its zoom is cut short).
+pub const MAX_DASH_PIECES: usize = 20_000;
+
 /// The straight pieces of a dashed polyline: `dash` long, `gap` apart, measured along it.
 pub fn dashes(points: &[Point<Pixels>], dash: f32, gap: f32) -> Vec<[Point<Pixels>; 2]> {
     let mut out = vec![];
@@ -1095,6 +1098,9 @@ pub fn dashes(points: &[Point<Pixels>], dash: f32, gap: f32) -> Vec<[Point<Pixel
     let period = dash + gap;
     // Phase along the period, carried across corners.
     let mut phase = 0f32;
+    // Hard bound, whatever float rounding does: per segment its length over the smallest
+    // step (+ corner slack), and MAX_DASH_PIECES for the whole line.
+    let mut budget = MAX_DASH_PIECES * 2;
     for w in points.windows(2) {
         let (a, b) = (point(f(w[0].x), f(w[0].y)), point(f(w[1].x), f(w[1].y)));
         let l = len(sub(b, a));
@@ -1103,7 +1109,10 @@ pub fn dashes(points: &[Point<Pixels>], dash: f32, gap: f32) -> Vec<[Point<Pixel
         }
         let at = |t: f32| point(px(a.x + (b.x - a.x) * t / l), px(a.y + (b.y - a.y) * t / l));
         let mut t = 0f32;
-        while t < l {
+        let mut steps = (l / dash.min(gap)) as usize + 4;
+        while t < l && steps > 0 && budget > 0 && out.len() < MAX_DASH_PIECES {
+            steps -= 1;
+            budget -= 1;
             if phase >= period - 1e-3 {
                 phase = 0.;
             }
@@ -1153,6 +1162,21 @@ mod dash_tests {
         // with zero-length dashes and grow without bound), a bounded number of pieces.
         let far = dashes(&[p(90_000., 0.), p(90_000., 5_000.)], 1.37, 4.11);
         assert!(far.len() < 2_000, "{}", far.len());
+    }
+
+    #[test]
+    fn a_segment_past_f32_step_precision_still_ends() {
+        // Review P3: past 2^18 px `t + 0.015 == t` in f32, so the 1e-2 px minimum step stalled
+        // (in a gap: a hang; in a dash: endless pieces, the run-7 OOM). Both cases from the
+        // review's simulation; they must end with a bounded number of pieces.
+        let p = |x: f32| point(px(x), px(0.));
+        for (pts, dash, gap) in [
+            (vec![p(0.), p(3.3), p(300_003.3)], 5., 5.),
+            (vec![p(0.), p(1.7), p(1_200_001.7)], 12.5, 12.5),
+        ] {
+            let d = dashes(&pts, dash, gap);
+            assert!(d.len() <= MAX_DASH_PIECES, "{}", d.len());
+        }
     }
 }
 
