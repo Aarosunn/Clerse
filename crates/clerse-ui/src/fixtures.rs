@@ -365,6 +365,7 @@ fn folded(
         stack: None,
         dimmed: false,
         scroll_end: false,
+        picked: false,
         tabs: vec![],
         scale: 1.0,
         branch: None,
@@ -446,6 +447,7 @@ fn canvas_1() -> Scene {
         dimmed: false,
         // As live: a thread that waits on a card shows the whole card (its four options wrap).
         scroll_end: true,
+        picked: false,
         tabs: vec![],
         scale: 1.0,
         branch: None,
@@ -468,6 +470,7 @@ fn canvas_1() -> Scene {
         stack: None,
         dimmed: false,
         scroll_end: false,
+        picked: false,
         tabs: vec![],
         scale: 1.0,
         branch: None,
@@ -499,6 +502,7 @@ fn canvas_1() -> Scene {
         stack: None,
         dimmed: false,
         scroll_end: false,
+        picked: false,
         tabs: vec![],
         scale: 1.0,
         branch: None,
@@ -541,6 +545,7 @@ fn canvas_1() -> Scene {
         stack: None,
         dimmed: false,
         scroll_end: false,
+        picked: false,
         tabs: vec![],
         scale: 1.0,
         branch: None,
@@ -774,6 +779,7 @@ fn win(
         stack: None,
         dimmed: false,
         scroll_end: false,
+        picked: false,
         tabs: vec![],
         scale: 1.0,
         branch: None,
@@ -1282,6 +1288,7 @@ fn canvas_4() -> Scene {
     // The mockup shows this thread scrolled to its last messages, with a scrollbar thumb.
     let main = Win {
         scroll_end: true,
+        picked: false,
         tabs: vec![],
         ..main
     };

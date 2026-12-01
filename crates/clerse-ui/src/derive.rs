@@ -56,6 +56,8 @@ pub struct UiState {
     pub win_min: BTreeSet<WinId>,
     /// The tab each View shows (index into its tabs; the first if unset or gone).
     pub view_tab: HashMap<clerse_protocol::ViewId, usize>,
+    /// The selected View (clicked last), drawn with the lighter tab.
+    pub view_sel: Option<clerse_protocol::ViewId>,
     /// Names the user gave renamable windows, by a key that outlives window ids (`TitleKey`).
     /// In memory only: the DAG holds no titles. Applied in `derive`, so every view shows them.
     pub titles: HashMap<TitleKey, String>,
@@ -415,6 +417,7 @@ pub fn derive(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
             stack: None,
             dimmed: false,
             scroll_end: false,
+            picked: false,
             tabs: vec![],
             scale: 1.0,
             branch: None,
@@ -540,6 +543,7 @@ fn view_window(model: &Model, ui: &UiState, v: &clerse_protocol::View, rect: Rec
         stack: None,
         dimmed: false,
         scroll_end: false,
+        picked: ui.view_sel == Some(v.id),
         scale: 1.0,
         branch: None,
         rect,
@@ -889,6 +893,7 @@ fn thread_win(
         dimmed: false,
         // Live threads grow at the bottom: show the newest part.
         scroll_end: true,
+        picked: false,
         tabs: vec![],
         scale: 1.0,
         branch: Some(branch),
@@ -1352,6 +1357,7 @@ pub(crate) fn attachment_window(id: WinId, t: &ToolCall, rect: Rect) -> Win {
         stack: None,
         dimmed: false,
         scroll_end: false,
+        picked: false,
         tabs: vec![],
         scale: 1.0,
         branch: None,

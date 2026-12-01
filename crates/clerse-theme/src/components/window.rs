@@ -39,6 +39,7 @@ pub struct FolderTab {
     back: bool,
     waiting: bool,
     viewer: bool,
+    picked: bool,
     pad_left: f32,
     pad_right: Option<f32>,
     gap: f32,
@@ -56,6 +57,7 @@ pub fn folder_tab(height: f32, selected: bool) -> FolderTab {
         back: false,
         waiting: false,
         viewer: false,
+        picked: false,
         pad_left: 12.,
         pad_right: None,
         gap: 7.,
@@ -98,6 +100,11 @@ impl FolderTab {
         self.viewer = on;
         self
     }
+    /// The selected View's tab: a step lighter.
+    pub fn picked(mut self, on: bool) -> Self {
+        self.picked = on;
+        self
+    }
     pub fn pad_left(mut self, p: f32) -> Self {
         self.pad_left = p;
         self
@@ -121,6 +128,7 @@ impl ParentElement for FolderTab {
 
 impl RenderOnce for FolderTab {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let picked = self.picked;
         let (selected, plain, two_sided, reader, strong, back, waiting, viewer, h) = (
             self.selected,
             self.plain,
@@ -160,7 +168,7 @@ impl RenderOnce for FolderTab {
                     };
                     g.two_sided = two_sided;
                     if viewer {
-                        style.fill = color(VIEWER);
+                        style.fill = color(if picked { VIEW_TAB_PICKED } else { VIEW_TAB });
                         style.outline = None;
                     }
                     if waiting {
@@ -595,6 +603,7 @@ pub struct WindowFrame {
     tab_pads: Option<(f32, f32, f32)>,
     big_controls: bool,
     viewer: bool,
+    picked: bool,
     children: Vec<AnyElement>,
 }
 
@@ -619,14 +628,20 @@ pub fn window_frame(selected: bool, title: impl Into<SharedString>) -> WindowFra
         tab_pads: None,
         big_controls: false,
         viewer: false,
+        picked: false,
         children: vec![],
     }
 }
 
 impl WindowFrame {
-    /// The Viewer look: orange header tab, dark body in a 2 px orange frame.
+    /// The View look (V010 §4): grey header tab, strip-grey frame fill, code-dark content.
     pub fn viewer(mut self) -> Self {
         self.viewer = true;
+        self
+    }
+    /// The selected View (the one clicked last): its tab a step lighter.
+    pub fn picked(mut self, on: bool) -> Self {
+        self.picked = on;
         self
     }
     /// Scope for the control handlers; required for `on_minimize` / `on_maximize` to be attached.
@@ -796,6 +811,7 @@ impl RenderOnce for WindowFrame {
         let mut tab = folder_tab(th, self.selected)
             .waiting(waiting)
             .viewer(self.viewer)
+            .picked(self.picked)
             .pad_left(pad)
             .gap(if self.selected { 9. } else { 7. });
         if let Some((l, g, extra)) = self.tab_pads {
@@ -905,6 +921,30 @@ impl RenderOnce for WindowFrame {
             Some(id) => div().id(id).size_full().child(content).into_any_element(),
             None => content.into_any_element(),
         }
+    }
+}
+
+/// A hover tooltip that shows `text` in full (a View tab's title cut by its ellipsis).
+pub fn text_tip(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> gpui::AnyView {
+    let text = text.into();
+    move |_, cx| {
+        let t = text.clone();
+        gpui::AppContext::new(cx, |_| TextTip(t)).into()
+    }
+}
+
+struct TextTip(SharedString);
+
+impl gpui::Render for TextTip {
+    fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        div()
+            .px(u(8.))
+            .py(u(4.))
+            .rounded(u(6.))
+            .bg(color(WINDOW_RAISED))
+            .border_1()
+            .border_color(color(WINDOW_HAIRLINE))
+            .child(text(TYPE_LABEL, TEXT).child(self.0.clone()))
     }
 }
 

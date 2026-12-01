@@ -898,6 +898,20 @@ pub fn diff_split(rows: Vec<DiffLine>) -> Vec<Div> {
         .collect()
 }
 
+/// The rows of an edit stacked (a narrow View, V010 §4): one full-width row each, in order.
+pub fn diff_stacked(rows: Vec<DiffLine>) -> Vec<Div> {
+    rows.into_iter()
+        .map(|l| {
+            div()
+                .w_full()
+                .h(u(20.))
+                .flex_none()
+                .flex()
+                .child(diff_half(Some(l)))
+        })
+        .collect()
+}
+
 /// Thin countdown line under a request title: `fraction` of the time is left.
 pub fn countdown_bar(fraction: f32) -> Div {
     div()

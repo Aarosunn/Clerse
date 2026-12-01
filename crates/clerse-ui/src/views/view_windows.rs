@@ -71,6 +71,17 @@ impl Workbench {
         cx.notify();
     }
 
+    /// A press on a window: a View becomes the selected View (its tab lighter).
+    pub(super) fn pick_view(&mut self, id: WinId) {
+        if let Some(l) = self.live_mut()
+            && let Some(v) = viewer::view_of_win(id)
+            && l.ui.view_sel != Some(v)
+        {
+            l.ui.view_sel = Some(v);
+            l.dirty = true;
+        }
+    }
+
     /// Show a View's tab (its chip in the strip).
     pub(super) fn show_tab(&mut self, tab: WinId, cx: &mut Context<Self>) {
         if let Some(l) = self.live_mut()

@@ -90,11 +90,11 @@ pub const LINE_ATTACHMENT: u32 = 0x8C8985;
 /// Viewer (attachment window): header tab (frame is the grey hairline), and the solid link line to its chat.
 pub const VIEWER: u32 = 0x8A4A3B;
 /// Viewer body fill (the frame's interior, behind its tab strip; the folded base).
-pub const VIEWER_BODY: u32 = 0x222020;
+pub const VIEWER_BODY: u32 = VIEW_STRIP;
 /// Viewer content surface and its active inner tab: a step lighter than the page.
-pub const VIEWER_SURFACE: u32 = 0x1F1D1C;
+pub const VIEWER_SURFACE: u32 = VIEW_CODE;
 /// Viewer inner tab that is not active.
-pub const VIEWER_TAB_IDLE: u32 = 0x262422;
+pub const VIEWER_TAB_IDLE: u32 = VIEW_STRIP;
 /// Viewer link line width and end-dot diameter, design px.
 pub const VIEWER_LINK_WIDTH: f32 = 2.0;
 pub const VIEWER_LINK_DOT: f32 = 7.0;
@@ -445,6 +445,28 @@ pub const HISTORY_ANSWER: u32 = 0xA5A29D;
 pub const HISTORY_TAG: u32 = 0x7F8F72;
 pub const HISTORY_TAG_TEXT: u32 = 0x141A12;
 pub const HISTORY_DELETE: u32 = 0xE0A08C;
+
+// run7 G2
+/// A View's window tab (V010 §4 look), and the selected View's.
+pub const VIEW_TAB: u32 = 0x3A3533;
+pub const VIEW_TAB_PICKED: u32 = 0x4A4542;
+/// A View's tab strip (the frame's fill) and its code body (and the shown tab's chip).
+pub const VIEW_STRIP: u32 = 0x2B2A29;
+pub const VIEW_CODE: u32 = 0x161514;
+/// A chip in the strip that is not shown: its text, and its fill under the pointer.
+pub const VIEW_CHIP_TEXT: u32 = 0x9C978F;
+pub const VIEW_CHIP_HOVER: u32 = 0x34322F;
+/// Widest a chip in a View's strip gets before its title ends in an ellipsis (design px).
+pub const VIEW_CHIP_MAX_W: f32 = 180.;
+/// View link lines: linked (solid), unlinked (dotted), and the chain's hover preview (dashed).
+pub const VIEW_LINK_ON: u32 = 0x8D8780;
+pub const VIEW_LINK_OFF: u32 = 0x4A4542;
+pub const VIEW_LINK_PREVIEW: u32 = 0xB9B2A8;
+/// Dash and gap of the unlinked (dotted) and preview (dashed) View lines, design px.
+pub const VIEW_DOT: (f32, f32) = (2., 6.);
+pub const VIEW_DASH: (f32, f32) = (5., 5.);
+/// Narrower than this (canvas px) a View's diff stacks its rows instead of side by side.
+pub const VIEW_DIFF_STACK_W: f32 = 520.;
 
 #[cfg(test)]
 mod tests {

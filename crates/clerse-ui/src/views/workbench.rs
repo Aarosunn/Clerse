@@ -1318,7 +1318,10 @@ impl Workbench {
     /// A click in a canvas window: the same action its key would take, on that window.
     fn win_event(&mut self, ev: WinEvent, window: &mut Window, cx: &mut Context<Self>) {
         match ev {
-            WinEvent::Select(id) => self.click_window(id, None, cx),
+            WinEvent::Select(id) => {
+                self.pick_view(id);
+                self.click_window(id, None, cx)
+            }
             WinEvent::Message(id, i) => self.click_window(id, Some(i), cx),
             WinEvent::Park(id) => self.toggle(Toggle::Park(Some(id)), cx),
             WinEvent::Focus(_) => self.toggle(Toggle::Focus, cx),

@@ -1202,11 +1202,14 @@ impl ThreadWindow {
             Body::Unified { path, rows, banner } => {
                 let mut v = vec![ui::diff_path(path).into_any_element()];
                 v.extend(banner.iter().map(|b| ui::diff_banner(b).into_any_element()));
-                v.extend(
-                    ui::diff_split(diff_lines(rows))
-                        .into_iter()
-                        .map(IntoElement::into_any_element),
-                );
+                // Side by side, stacked when the window is narrow (V010 §4).
+                let rows = diff_lines(rows);
+                let rows = if self.win.rect.w < VIEW_DIFF_STACK_W {
+                    ui::diff_stacked(rows)
+                } else {
+                    ui::diff_split(rows)
+                };
+                v.extend(rows.into_iter().map(IntoElement::into_any_element));
                 div()
                     .id(("scroll", self.win.id as usize))
                     .size_full()
@@ -1455,6 +1458,7 @@ impl ThreadWindow {
             let on = self.on_event.clone();
             frame = frame
                 .viewer()
+                .picked(w.picked)
                 .on_minimize(self.emit_click(WinEvent::Minimise(id)))
                 .on_tab_down(move |e, w, cx| {
                     cx.stop_propagation();
@@ -1508,7 +1512,7 @@ impl ThreadWindow {
             let (fill, ink) = if t.active {
                 (VIEWER_SURFACE, TEXT)
             } else {
-                (VIEWER_TAB_IDLE, TEXT_HINT)
+                (VIEWER_TAB_IDLE, VIEW_CHIP_TEXT)
             };
             div()
                 .id(("viewer-tab", t.id as usize))
@@ -1516,17 +1520,26 @@ impl ThreadWindow {
                     let id = t.id;
                     move || format!("viewer-tab-{id}")
                 })
-                .flex_none()
+                // Chips shrink to share the strip; a long title ends in an ellipsis and shows
+                // in full on hover (owner note, run 7).
+                .flex_shrink()
+                .min_w(u(36.))
+                .max_w(u(VIEW_CHIP_MAX_W))
                 .h(u(24.))
                 .px(u(10.))
                 .flex()
                 .items_center()
                 .rounded(u(6.))
                 .bg(color(fill))
+                .when(!t.active, |d| d.hover(|s| s.bg(color(VIEW_CHIP_HOVER))))
                 .cursor_pointer()
+                .tooltip(ui::text_tip(t.title.clone()))
                 .child(
                     ui::text(TYPE_LABEL, ink)
+                        .min_w_0()
+                        .overflow_hidden()
                         .whitespace_nowrap()
+                        .text_ellipsis()
                         .child(SharedString::from(t.title.clone())),
                 )
                 .on_mouse_down(MouseButton::Left, move |e, w, cx| {
@@ -1553,7 +1566,10 @@ impl ThreadWindow {
                     .gap(u(4.))
                     .px(u(8.))
                     .py(u(6.))
-                    .overflow_x_scroll()
+                    .overflow_hidden()
+                    // 1 px hairline between the strip and the code body (V010 §4 look).
+                    .border_b_1()
+                    .border_color(color(WINDOW_HAIRLINE))
                     .children(chips),
             )
             .child(div().flex_1().min_h_0().child(body))

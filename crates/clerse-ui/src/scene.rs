@@ -89,6 +89,9 @@ pub struct Win {
     pub dimmed: bool,
     /// The body starts scrolled to its end (a thread shown mid-conversation).
     pub scroll_end: bool,
+    /// The selected View (the one clicked last): its tab is drawn a step lighter. The chat
+    /// selection (`Scene::selected`) is separate; brick marks only the selected chat.
+    pub picked: bool,
     /// Content scale of this window relative to the canvas (1.0 normal; small side windows are drawn reduced).
     pub scale: f32,
     /// Branch name shown on this thread's composer tab when it is selected ("main", "per-tool").
