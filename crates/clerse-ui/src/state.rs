@@ -1523,6 +1523,7 @@ impl Model {
             ("redid", e.redo.clone())
         };
         self.status = format!("{word} {}", e.label);
+        let calls = crate::viewer::rebase_tabs(self, calls);
         // `canvas.set` has no event: the layout it puts back shows at once.
         for c in &calls {
             if let Call::CanvasSet { project_id, layout } = c
@@ -1648,18 +1649,20 @@ impl Model {
             None if delta < 0 => n - 1,
             None => 0,
         };
-        // Preorder: a chat's nodes follow its root until the next depth-0 node.
-        let Some(start) = self.index_of(roots[at as usize]) else {
-            return;
-        };
-        let newest = self.nodes[start..]
+        self.select(self.chat_newest(roots[at as usize]));
+    }
+
+    /// The newest node of chat `root`, branches included. One pass over the chat's nodes:
+    /// preorder puts them right after the root, until the next depth-0 node.
+    pub fn chat_newest(&self, root: NodeId) -> Option<NodeId> {
+        let start = self.index_of(root)?;
+        self.nodes[start..]
             .iter()
             .zip(&self.depth[start..])
             .enumerate()
             .take_while(|(i, (_, d))| *i == 0 || **d > 0)
             .map(|(_, (node, _))| node.id)
-            .max();
-        self.select(newest);
+            .max()
     }
 
     /// The plan of the branch at `id`: the plan stored there or at its nearest ancestor (what

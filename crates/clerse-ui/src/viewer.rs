@@ -375,13 +375,8 @@ pub fn add_item(model: &Model, id: ViewId, text: &str) -> Vec<Call> {
 
 /// The progress tab's body: the plan at the chat's newest node, and the own items.
 pub fn progress_body(model: &Model, v: &View, tab: &ViewTab) -> Body {
-    let chat = v.node_id.map(|n| root(model, n));
-    let tip = model
-        .nodes
-        .iter()
-        .filter(|n| chat.is_some_and(|c| root(model, n.id) == c))
-        .map(|n| n.id)
-        .max();
+    // Was a root walk per node per derive: O(nodes x depth x nodes) on long chats.
+    let tip = v.node_id.and_then(|n| model.chat_newest(root(model, n)));
     Body::Progress {
         plan: tip
             .and_then(|t| model.plan_at(t))
@@ -454,7 +449,24 @@ pub fn set_state(model: &mut Model, id: ViewId, to: ViewState, label: &str) -> V
     if from == to {
         return vec![];
     }
-    model.act(label, vec![state_call(id, from)], vec![state_call(id, to)])
+    let call = |state, linked_id, unlink| Call::ViewUpdate {
+        view_id: id,
+        state: Some(state),
+        tabs: None,
+        linked_id,
+        unlink,
+    };
+    // Closed = unlinked: the daemon sends every linked View as context whatever its state, and
+    // nothing on the canvas would show the link. The undo links it again.
+    let linked = model
+        .views
+        .iter()
+        .find(|v| v.id == id)
+        .and_then(|v| v.linked_id)
+        .filter(|_| to == ViewState::Closed);
+    let undo = call(from, linked, false);
+    let redo = call(to, None, linked.is_some());
+    model.act(label, vec![undo], vec![redo])
 }
 
 /// Tab `i` of View `from` dropped onto View `to`: it moves there (one undo step). A View left
@@ -476,13 +488,73 @@ pub fn move_tab(model: &mut Model, from: ViewId, i: usize, to: ViewId) -> Vec<Ca
         vec![tabs_call(to, joined)],
     );
     if rest.is_empty() {
+        // The restore brings the stored tabs back; the update after it gives the tab as it is
+        // at undo time (`rebase_tabs`).
         undo.push(Call::ViewRestore { view_id: from });
+        undo.push(tabs_call(from, a.tabs.clone()));
         redo.push(Call::ViewDelete { view_id: from });
     } else {
         undo.push(tabs_call(from, a.tabs.clone()));
         redo.push(tabs_call(from, rest));
     }
     model.act("move tab", undo, redo)
+}
+
+/// An undo / redo step's `view.update {tabs}` calls hold whole tab lists from when the step was
+/// made; tab changes that are not steps (own progress items, a tool tab joining a View) happen in
+/// between. Each tab in such a list takes its current content (matched by kind, node, tool call,
+/// path and title), and tabs that joined the View since and are in none of the lists stay, so
+/// undoing a tab move puts the tab back without losing what was typed into it.
+pub fn rebase_tabs(model: &Model, mut calls: Vec<Call>) -> Vec<Call> {
+    type Key<'a> = (
+        ViewKind,
+        Option<NodeId>,
+        Option<&'a str>,
+        Option<&'a str>,
+        &'a str,
+    );
+    fn key(t: &ViewTab) -> Key<'_> {
+        let (u, p) = (t.tool_use_id.as_deref(), t.path.as_deref());
+        (t.kind, t.node_id, u, p, &t.title)
+    }
+    let lists = |c: &Call| match c {
+        Call::ViewUpdate {
+            tabs: Some(tabs), ..
+        } => Some(tabs.clone()),
+        _ => None,
+    };
+    let stored: Vec<ViewTab> = calls.iter().filter_map(lists).flatten().collect();
+    let now = |t: &ViewTab| {
+        model
+            .views
+            .iter()
+            .flat_map(|v| &v.tabs)
+            .find(|n| key(n) == key(t))
+            .cloned()
+    };
+    for c in &mut calls {
+        let Call::ViewUpdate {
+            view_id,
+            tabs: Some(tabs),
+            ..
+        } = c
+        else {
+            continue;
+        };
+        for t in tabs.iter_mut() {
+            if let Some(n) = now(t) {
+                *t = n;
+            }
+        }
+        if let Some(v) = model.views.iter().find(|v| v.id == *view_id) {
+            let joined = v
+                .tabs
+                .iter()
+                .filter(|t| !stored.iter().any(|s| key(s) == key(t)));
+            tabs.extend(joined.cloned());
+        }
+    }
+    calls
 }
 
 /// Tab `i` of View `from` torn off onto bare canvas: a new View of its own. A View's only tab
@@ -660,11 +732,57 @@ mod tests {
                 Call::ViewDelete { view_id: 5 }
             ]
         );
+        // The restored View gets its tab back as it is now (`rebase_tabs`), not as stored.
         assert_eq!(
             m.undo(),
-            vec![tabs_call(6, vec![b]), Call::ViewRestore { view_id: 5 }]
+            vec![
+                tabs_call(6, vec![b]),
+                Call::ViewRestore { view_id: 5 },
+                tabs_call(5, vec![a])
+            ]
         );
         assert!(tear_off(&m, 5, 0).is_empty(), "a lone tab is not torn off");
+    }
+
+    #[test]
+    fn undoing_a_tab_move_keeps_what_changed_since() {
+        let mut m = model();
+        let t = |n| tab_for_tool(&m.nodes[1], n).unwrap();
+        let (x, b) = (t(0), t(1));
+        let progress = |text: &str| ViewTab {
+            kind: ViewKind::Progress,
+            title: "Progress".into(),
+            node_id: Some(2),
+            tool_use_id: None,
+            path: None,
+            text: Some(text.into()),
+            media_type: None,
+            data: None,
+        };
+        let mut tool = x.clone();
+        tool.tool_use_id = Some("later".into());
+        let up = |m: &mut Model, id, tabs| {
+            m.apply(Event::ViewUpdated {
+                view: view(id, ViewState::Open, tabs),
+            })
+        };
+        up(&mut m, 5, vec![x.clone(), progress("")]);
+        up(&mut m, 6, vec![b.clone()]);
+        move_tab(&mut m, 5, 1, 6);
+        up(&mut m, 5, vec![x.clone()]);
+        // Own items typed into the moved tab, and a tool tab that joined View 6, after the move.
+        up(
+            &mut m,
+            6,
+            vec![b.clone(), progress("- [ ] mine\n"), tool.clone()],
+        );
+        assert_eq!(
+            m.undo(),
+            vec![
+                tabs_call(6, vec![b, tool]),
+                tabs_call(5, vec![x, progress("- [ ] mine\n")])
+            ]
+        );
     }
 
     #[test]
@@ -800,5 +918,21 @@ mod tests {
             vec![state_call(5, ViewState::Closed)]
         );
         assert_eq!(m.undo(), vec![state_call(5, ViewState::Open)]);
+        // A linked View unlinks as it closes (its tabs stop going out as context); undo links it.
+        let mut v = view(5, ViewState::Open, vec![]);
+        v.linked_id = Some(2);
+        m.apply(Event::ViewUpdated { view: v });
+        let with = |state, linked_id, unlink| Call::ViewUpdate {
+            view_id: 5,
+            state: Some(state),
+            tabs: None,
+            linked_id,
+            unlink,
+        };
+        assert_eq!(
+            set_state(&mut m, 5, ViewState::Closed, "close view"),
+            vec![with(ViewState::Closed, None, true)]
+        );
+        assert_eq!(m.undo(), vec![with(ViewState::Open, Some(2), false)]);
     }
 }
