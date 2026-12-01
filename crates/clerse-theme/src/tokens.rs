@@ -87,8 +87,6 @@ pub const DANGER: u32 = 0xDA8A7E;
 // ---- Lines ----
 /// Heavy grey connection (message icon to attachment window).
 pub const LINE_ATTACHMENT: u32 = 0x8C8985;
-/// Viewer (attachment window): header tab (frame is the grey hairline), and the solid link line to its chat.
-pub const VIEWER: u32 = 0x8A4A3B;
 /// Viewer body fill (the frame's interior, behind its tab strip; the folded base).
 pub const VIEWER_BODY: u32 = VIEW_STRIP;
 /// Viewer content surface and its active inner tab: a step lighter than the page.
