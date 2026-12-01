@@ -20,12 +20,6 @@ use std::collections::{BTreeSet, HashMap};
 use crate::menu_live::{self, Action, Editing, Layer, MenuState};
 use crate::undo::{Entry, Surface, Undo};
 
-/// Canvas grid: a card's slot is `COL_W` wide and `ROW_H` tall (SPEC §7.6).
-pub const COL_W: f32 = 240.0;
-pub const ROW_H: f32 = 160.0;
-/// The card inside its slot; the rest is gutter for edges.
-pub const CARD_W: f32 = 200.0;
-pub const CARD_H: f32 = 112.0;
 /// One h/l/arrow press, in screen pixels.
 const PAN_STEP: f32 = 120.0;
 
@@ -164,12 +158,6 @@ pub fn expand_tilde(path: &str, home: Option<&str>) -> String {
     }
 }
 
-/// Sidebar scroll offset: just enough to show the selected row `(top, bottom)`,
-/// never past the end of the list.
-pub fn list_offset(sel: (f32, f32), total: f32, avail: f32) -> f32 {
-    (sel.1 + 8.0 - avail).max(0.0).min((total - avail).max(0.0))
-}
-
 /// Ignores keys right after a permission modal's front request changes, so a
 /// keystroke aimed at something else can't answer it. Clock is injected.
 pub const MODAL_GRACE_MS: u64 = 600;
@@ -191,88 +179,6 @@ impl ModalGuard {
     pub fn blocks(&self, now_ms: u64) -> bool {
         self.front.is_some() && now_ms.saturating_sub(self.since_ms) < MODAL_GRACE_MS
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Rect {
-    pub x: f32,
-    pub y: f32,
-    pub w: f32,
-    pub h: f32,
-}
-
-/// Where each card sits, in canvas units, indexed like `Model::nodes`.
-///
-/// Column = depth. A node's first child stays on its parent's row; every later
-/// child (and every root after the first) opens a new row below everything so
-/// far. Because preorder finishes a whole subtree before the next sibling,
-/// "below everything so far" never collides with that subtree.
-pub fn layout(nodes: &[Node], depth: &[usize]) -> Vec<Rect> {
-    let mut rows: Vec<usize> = Vec::with_capacity(nodes.len());
-    let mut next_row = 0;
-    for (i, node) in nodes.iter().enumerate() {
-        // Parent index, if the parent is in the list (orphans are roots).
-        let parent = node
-            .parent_id
-            .and_then(|p| nodes[..i].iter().position(|n| n.id == p));
-        let first_child = match parent {
-            // In preorder, the first child comes right after its parent.
-            Some(p) => p + 1 == i,
-            None => false,
-        };
-        let row = match parent {
-            Some(p) if first_child => rows[p],
-            _ => next_row,
-        };
-        next_row = next_row.max(row + 1);
-        rows.push(row);
-    }
-    rows.iter()
-        .zip(depth)
-        .map(|(&row, &d)| Rect {
-            x: d as f32 * COL_W,
-            y: row as f32 * ROW_H,
-            w: CARD_W,
-            h: CARD_H,
-        })
-        .collect()
-}
-
-/// Sidebar indent per node: a first child stays at its parent's level, every
-/// later child (a fork) goes one level deeper. Indexed like `nodes` (preorder).
-pub fn fork_indent(nodes: &[Node]) -> Vec<usize> {
-    let mut out: Vec<usize> = Vec::with_capacity(nodes.len());
-    for (i, node) in nodes.iter().enumerate() {
-        let parent = node
-            .parent_id
-            .and_then(|p| nodes[..i].iter().position(|n| n.id == p));
-        out.push(match parent {
-            Some(p) if p + 1 == i => out[p],
-            Some(p) => out[p] + 1,
-            None => 0,
-        });
-    }
-    out
-}
-
-/// Smallest camera move that brings `card` (screen units, camera at 0) fully
-/// into a `vw`×`vh` viewport with `margin` around it. Camera = the canvas
-/// point drawn at the viewport's top-left.
-pub fn follow(camera: (f32, f32), card: Rect, vw: f32, vh: f32, margin: f32) -> (f32, f32) {
-    let axis = |cam: f32, start: f32, len: f32, view: f32| {
-        // Too big to fit, or off the near edge: align its start with the margin.
-        if len + 2.0 * margin > view || start - margin < cam {
-            start - margin
-        } else if start + len + margin > cam + view {
-            start + len + margin - view
-        } else {
-            cam
-        }
-    };
-    (
-        axis(camera.0, card.x, card.w, vw),
-        axis(camera.1, card.y, card.h, vh),
-    )
 }
 
 pub struct Model {
@@ -3010,57 +2916,6 @@ mod tests {
     }
 
     #[test]
-    fn layout_matches_spec_picture() {
-        // n1 → n2 → n3 in one row; n4 (second child of n2) one row below at n3's column.
-        let m = model();
-        let r = layout(&m.nodes, &m.depth);
-        let at = |i: usize| (r[i].x, r[i].y);
-        assert_eq!(at(0), (0.0, 0.0)); // 1
-        assert_eq!(at(1), (COL_W, 0.0)); // 2
-        assert_eq!(at(2), (2.0 * COL_W, 0.0)); // 3, first child of 2
-        assert_eq!(at(3), (2.0 * COL_W, ROW_H)); // 4, second child of 2
-    }
-
-    #[test]
-    fn layout_puts_later_subtrees_below_earlier_ones() {
-        // 1 → {2 → {3, 4}, 5}; root 6.  Rows: 1,2,3 = 0; 4 = 1; 5 = 2; 6 = 3.
-        let nodes = vec![
-            node(1, None, Role::User),
-            node(2, Some(1), Role::User),
-            node(3, Some(2), Role::User),
-            node(4, Some(2), Role::User),
-            node(5, Some(1), Role::User),
-            node(6, None, Role::User),
-        ];
-        let depth: Vec<usize> = preorder(&nodes).into_iter().map(|(_, d)| d).collect();
-        let rows: Vec<f32> = layout(&nodes, &depth).iter().map(|r| r.y / ROW_H).collect();
-        assert_eq!(rows, vec![0.0, 0.0, 0.0, 1.0, 2.0, 3.0]);
-    }
-
-    #[test]
-    fn sidebar_indents_only_at_forks() {
-        // 1 → 2 → {3, 4}: 3 continues the line, 4 is a fork.
-        let m = model();
-        assert_eq!(fork_indent(&m.nodes), vec![0, 0, 0, 1]);
-    }
-
-    #[test]
-    fn follow_moves_the_camera_only_as_needed() {
-        let card = Rect {
-            x: 500.0,
-            y: 100.0,
-            w: 200.0,
-            h: 100.0,
-        };
-        // Already visible: unchanged.
-        assert_eq!(follow((0.0, 0.0), card, 800.0, 600.0, 20.0), (0.0, 0.0));
-        // Off the right edge: scroll just enough (500+200+20-600).
-        assert_eq!(follow((0.0, 0.0), card, 600.0, 600.0, 20.0), (120.0, 0.0));
-        // Left of the view: align its left edge with the margin.
-        assert_eq!(follow((600.0, 0.0), card, 800.0, 600.0, 20.0), (480.0, 0.0));
-    }
-
-    #[test]
     fn branch_label_names_the_fork_point() {
         let mut m = model();
         press(&mut m, &["g", "g", "j", "j"]); // 3: first child of 2
@@ -3514,14 +3369,6 @@ mod tests {
         });
         assert_eq!(m.status, "turn cancelled");
         assert!(!m.status_is_error());
-    }
-
-    #[test]
-    fn list_offset_keeps_selection_visible_within_bounds() {
-        assert_eq!(list_offset((0.0, 20.0), 500.0, 300.0), 0.0);
-        assert_eq!(list_offset((400.0, 420.0), 500.0, 300.0), 128.0);
-        assert_eq!(list_offset((490.0, 500.0), 500.0, 300.0), 200.0); // clamped to end
-        assert_eq!(list_offset((10.0, 20.0), 100.0, 300.0), 0.0); // fits
     }
 
     #[test]
