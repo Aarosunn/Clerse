@@ -1,0 +1,35 @@
+# ADR 0010 — The driver passes an explicit `--tools` allowlist, incl. the Task tools
+Date: 2026-11-30 · Status: accepted for `v0.1` (owner reviews the branch) · Spec: `docs/V010-SPEC.md` section 10
+
+`claude -p` has no plan tool by default, so the Plan card has nothing to read. Verified 2026-11-30 (claude 2.1.332):
+passing `--tools ...,TaskCreate,TaskUpdate,TaskList` makes the tools appear in `system:init` and Claude uses them;
+`CLAUDE_CODE_ENABLE_TASKS` does nothing; `TodoWrite` is gone. `--tools` is an allowlist: any built-in tool not named
+is unavailable. No SPEC §4 decision changes (§4.1 still drives the official `claude -p`; §4.4: the list only limits
+which tools exist, every approval still goes through the permission bridge; it never approves anything).
+
+## Decision
+- Every chat process (`claude::command`) passes `--tools <list>`. The list is one constant in `claude.rs`, so it is
+  reviewed in one place. It names every built-in tool Clerse wants on purpose, plus `TaskCreate,TaskUpdate,TaskList`.
+- Initial list (phase 2 checks it against a freshly recorded `system:init`; the owner can change it on review):
+  `Task, Bash, Read, Edit, Write, NotebookEdit, WebSearch, WebFetch, Skill, ToolSearch, Monitor, TaskStop,
+  TaskCreate, TaskUpdate, TaskList` (plus `Glob`/`Grep` if the CLI still exposes them). Left out on purpose:
+  scheduling and remote tools (`Cron*`, `ScheduleWakeup`, `RemoteTrigger`, `PushNotification`), worktree tools
+  (`EnterWorktree`, `ExitWorktree`: no worktrees in v0, §4.3) and agent-bus tools (`SendMessage`, `ListAgents`,
+  `Workflow`, §4.7).
+- The parser reads the `tools` array of each `system:init`. A tool there that is not in the list (an MCP tool, a tool
+  a newer CLI adds) is logged once per process (`warn`), never fatal, never removed. Unknown fields stay ignored.
+- Side questions (`aside_command`) pass the SAME list. ADR 0007 kept the btw's tool list equal to the chat's because
+  any change to it changes the prompt prefix and loses the cache (recorded: cache_read 25k -> 0); passing the chat's
+  exact `--tools` keeps that true.
+- The plan is built from `TaskCreate` (subject, description, activeForm) and `TaskUpdate` (taskId, status) tool uses.
+  Events with a `parent_tool_use_id` (a subagent's tasks) are skipped. Each branch has its own plan.
+- A btw's `TaskUpdate` becomes a tick overlay on the main chat's plan and a short note on the chat's next turn (the
+  removed `plan_ticks` / `PLAN_HINT` logic, rewritten for the new tool shape; `docs/plans/backend-attach-btw.md`).
+- Fixtures first: `fixtures/claude/plan.ndjson` is re-recorded with the list; whether `TaskUpdate` runs under the
+  btw's `--permission-prompts none` is recorded too (if it is denied, the btw tick is dropped and logged in HUMAN.md).
+
+## Costs and risks
+- A tool the CLI adds later is unavailable until the constant is updated; the init log line is how we notice.
+- The list changes the prompt prefix once: sessions recorded or resumed from before the change miss the cache on their
+  next turn.
+- If a user's own settings deny a listed tool, their settings still win (the list never grants permission).
