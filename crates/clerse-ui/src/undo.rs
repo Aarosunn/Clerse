@@ -1,0 +1,167 @@
+//! Undo / redo (V010-SPEC 3): one stack per surface; `u` undoes the newest action of the focused
+//! surface, `ctrl-r` redoes it. An entry is data: the daemon calls that take the action back and
+//! the ones that do it again (soft deletes and their restores, `chat.canvas`, `canvas.set` with the
+//! layout before / after a move). Ids survive a soft delete, so an entry stays valid after any
+//! number of undo / redo rounds. Pure: the model sends what `undo` / `redo` hand back.
+
+use clerse_protocol::{Call, ProjectId};
+use std::collections::HashMap;
+
+/// Where an action happened. The canvas has one stack per workspace (each has its own canvas).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Surface {
+    Canvas(ProjectId),
+    Hub,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Entry {
+    /// For the status line: "undid <label>".
+    pub label: String,
+    pub undo: Vec<Call>,
+    pub redo: Vec<Call>,
+}
+
+impl Entry {
+    pub fn new(label: impl Into<String>, undo: Vec<Call>, redo: Vec<Call>) -> Self {
+        Entry {
+            label: label.into(),
+            undo,
+            redo,
+        }
+    }
+}
+
+/// Entries kept per surface; the oldest fall off.
+const CAP: usize = 100;
+
+#[derive(Debug, Default)]
+struct Stack {
+    done: Vec<Entry>,
+    undone: Vec<Entry>,
+}
+
+#[derive(Debug, Default)]
+pub struct Undo {
+    stacks: HashMap<Surface, Stack>,
+}
+
+impl Undo {
+    /// A new action: it is the next to undo, and the redo list is void.
+    pub fn push(&mut self, s: Surface, e: Entry) {
+        let st = self.stacks.entry(s).or_default();
+        st.undone.clear();
+        st.done.push(e);
+        if st.done.len() > CAP {
+            st.done.remove(0);
+        }
+    }
+
+    /// Take back the newest action of `s`; the caller sends `entry.undo`.
+    pub fn undo(&mut self, s: Surface) -> Option<&Entry> {
+        let st = self.stacks.get_mut(&s)?;
+        let e = st.done.pop()?;
+        st.undone.push(e);
+        st.undone.last()
+    }
+
+    /// Do the newest undone action of `s` again; the caller sends `entry.redo`.
+    pub fn redo(&mut self, s: Surface) -> Option<&Entry> {
+        let st = self.stacks.get_mut(&s)?;
+        let e = st.undone.pop()?;
+        st.done.push(e);
+        st.done.last()
+    }
+
+    /// The daemon refused `call`: drop the newest entry (on any surface) that `call` did, so `u`
+    /// does not take back an action that never happened.
+    pub fn forget(&mut self, call: &Call) {
+        for st in self.stacks.values_mut() {
+            if let Some(i) = st.done.iter().rposition(|e| e.redo.contains(call)) {
+                st.done.remove(i);
+                return;
+            }
+        }
+    }
+
+    pub fn can_undo(&self, s: Surface) -> bool {
+        self.stacks.get(&s).is_some_and(|st| !st.done.is_empty())
+    }
+
+    pub fn can_redo(&self, s: Surface) -> bool {
+        self.stacks.get(&s).is_some_and(|st| !st.undone.is_empty())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn del(id: i64) -> Entry {
+        Entry::new(
+            "delete branch",
+            vec![Call::NodeRestore { node_id: id }],
+            vec![Call::NodeDelete { node_id: id }],
+        )
+    }
+
+    #[test]
+    fn undo_and_redo_walk_one_surface_in_order() {
+        let mut u = Undo::default();
+        let c = Surface::Canvas(1);
+        assert!(u.undo(c).is_none() && u.redo(c).is_none());
+        u.push(c, del(1));
+        u.push(c, del(2));
+        assert_eq!(u.undo(c).unwrap().undo, [Call::NodeRestore { node_id: 2 }]);
+        assert_eq!(u.undo(c).unwrap().undo, [Call::NodeRestore { node_id: 1 }]);
+        assert!(u.undo(c).is_none(), "nothing left");
+        assert_eq!(u.redo(c).unwrap().redo, [Call::NodeDelete { node_id: 1 }]);
+        assert_eq!(u.redo(c).unwrap().redo, [Call::NodeDelete { node_id: 2 }]);
+        assert!(u.redo(c).is_none());
+        // Undo after redo sends the restore again: the ids are the same (soft delete).
+        assert_eq!(u.undo(c).unwrap().undo, [Call::NodeRestore { node_id: 2 }]);
+    }
+
+    #[test]
+    fn surfaces_and_workspaces_have_their_own_stacks() {
+        let mut u = Undo::default();
+        u.push(Surface::Canvas(1), del(1));
+        u.push(Surface::Hub, del(9));
+        assert!(u.undo(Surface::Canvas(2)).is_none(), "another workspace");
+        assert_eq!(
+            u.undo(Surface::Hub).unwrap().redo,
+            [Call::NodeDelete { node_id: 9 }]
+        );
+        assert!(u.can_undo(Surface::Canvas(1)));
+    }
+
+    #[test]
+    fn a_new_action_voids_redo_and_the_stack_is_capped() {
+        let mut u = Undo::default();
+        let c = Surface::Canvas(1);
+        u.push(c, del(1));
+        u.undo(c);
+        assert!(u.can_redo(c));
+        u.push(c, del(2));
+        assert!(!u.can_redo(c), "redo is void after a new action");
+        for i in 0..(CAP as i64 + 5) {
+            u.push(c, del(i));
+        }
+        let mut n = 0;
+        while u.undo(c).is_some() {
+            n += 1;
+        }
+        assert_eq!(n, CAP);
+    }
+
+    #[test]
+    fn a_refused_call_forgets_its_entry() {
+        let mut u = Undo::default();
+        let c = Surface::Canvas(1);
+        u.push(c, del(1));
+        u.push(c, del(2));
+        u.forget(&Call::NodeDelete { node_id: 1 });
+        assert_eq!(u.undo(c).unwrap().redo, [Call::NodeDelete { node_id: 2 }]);
+        assert!(u.undo(c).is_none(), "entry 1 is gone");
+    }
+}
