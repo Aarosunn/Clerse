@@ -100,7 +100,12 @@ pub fn ask(app: &Arc<App>, node_id: NodeId, prompt: String) -> Result<Aside, Rpc
     }
     let aside = app
         .store
-        .insert_aside(project.id, Some(chain.last().expect("pushed").id), &prompt)
+        .insert_aside(
+            project.id,
+            Some(chain.last().expect("pushed").id),
+            plan.resume_node,
+            &prompt,
+        )
         .map_err(internal)?;
     running.insert(aside.id, cancel.clone());
     drop(running);
@@ -221,8 +226,10 @@ pub fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
     {
         return Ok(a);
     }
-    let node = a
-        .node_id
+    // The reply the btw's session forked at ask time, not the newest finished one now: a turn
+    // that finished after the btw was asked is not in that session. Older btws: from their node.
+    let at = app.store.aside_fork(id).map_err(internal)?.or(a.node_id);
+    let node = at
         .map(|n| app.store.get_node(n))
         .transpose()
         .map_err(internal)?

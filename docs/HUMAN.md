@@ -124,6 +124,16 @@ Things the overnight agent could not do or decide alone. Nothing needed sudo.
       (lib.rs ponytail). Nothing reads those rows back, but SPEC (daemon section) says events persist "for
       replay", so dropping them is your call (one line in `App::emit`).
 
+- [ ] **Run 7 P2 review fix, btw and the shared task list (sign-off: widens ADR 0007).** A btw runs with the
+      chat's exact `--tools` (prompt cache) and the chat's task list (`CLAUDE_CODE_TASK_LIST_ID`), and Task tools
+      never ask for permission. So a btw CAN run `TaskCreate` or `TaskUpdate {status: "deleted"}` (or a rename) on
+      the chat's real list with no card; the only guard is the hint "Never create or delete tasks". The daemon now
+      applies only status ticks to the stored plan and logs anything else (`plan.rs` `btw_tick`), so after such a
+      call the Plan card and the CLI list disagree (a deleted task still shows; the chat's next `TaskUpdate` on it
+      gets "Task not found"). Options: accept; drop the task-list env from btws (no ticks at all); or a btw-only
+      `--tools` without TaskCreate (loses the cache, ADR 0007). The tick lands on the chat's newest reply (the
+      tip), and only a turn sent from that reply gets the note.
+
 ## Known gaps (v0.5 candidates, not bugs)
 - No IME composition; multi-select AskUserQuestion takes one answer.
 - No canvas culling (every card drawn each frame); camera doesn't refit on resize.

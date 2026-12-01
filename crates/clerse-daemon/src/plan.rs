@@ -89,18 +89,46 @@ pub(crate) fn on_result(app: &App, project_id: ProjectId, node: NodeId, tool: &T
     save(app, project_id, node, |tasks, _| apply(tasks, tool));
 }
 
-/// A btw's tool finished. Its `TaskUpdate` already changed the chat's real (shared) task list,
-/// so it ticks the plan stored at the node it was asked at, and is remembered for the chat's
-/// next turn. A btw only changes statuses: never adds, deletes or renames (V010-SPEC 10).
-pub(crate) fn on_btw_result(app: &App, project_id: ProjectId, node: NodeId, tool: &ToolCall) {
-    if tool.name != "TaskUpdate" || tool.input["status"] == "deleted" {
-        return;
+/// The part of a btw's finished tool call the daemon applies to the plan: a `TaskUpdate`'s
+/// status, nothing else (V010-SPEC 10). A create, delete or rename the CLI already ran on the
+/// shared list is not mirrored, only logged (docs/HUMAN.md: no bridge can stop it).
+fn btw_tick(tool: &ToolCall) -> Option<ToolCall> {
+    let ignored = match tool.name.as_str() {
+        "TaskCreate" => true,
+        "TaskUpdate" => {
+            tool.input["status"] == "deleted"
+                || ["subject", "description", "activeForm"]
+                    .iter()
+                    .any(|k| tool.input.get(k).is_some())
+        }
+        _ => false,
+    };
+    if ignored && tool.result.is_some() && !tool.is_error {
+        eprintln!(
+            "clerse-daemon: warn: a btw ran {} {} on the chat's task list; only status ticks are applied",
+            tool.name, tool.input
+        );
     }
-    let status_only = ToolCall {
+    if tool.name != "TaskUpdate" || tool.input["status"] == "deleted" {
+        return None;
+    }
+    tool.input.get("status")?;
+    Some(ToolCall {
         input: json!({"taskId": tool.input["taskId"], "status": tool.input["status"]}),
         ..tool.clone()
+    })
+}
+
+/// A btw's tool finished. Its `TaskUpdate` already changed the chat's real (shared, per chat)
+/// task list, so its status tick goes to the plan at the chat's tip (newest reply, looked up now:
+/// the tip may have moved while the btw ran), and is remembered there for the next turn from it.
+/// ponytail: the tip only. Ceiling: a next turn sent from an older reply gets no note.
+pub(crate) fn on_btw_result(app: &App, project_id: ProjectId, node: NodeId, tool: &ToolCall) {
+    let Some(status_only) = btw_tick(tool) else {
+        return;
     };
-    save(app, project_id, node, |tasks, note| {
+    let tip = app.store.chat_tip(node).ok().flatten().unwrap_or(node);
+    save(app, project_id, tip, |tasks, note| {
         let before = tasks.clone();
         if !apply(tasks, &status_only) {
             return false;
@@ -168,6 +196,27 @@ mod tests {
             result: Some(result.into()),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_btw_only_ticks_statuses() {
+        let upd = |input: Value| call("TaskUpdate", input, "Updated task #1 status");
+        let t = btw_tick(&upd(
+            json!({"taskId": "1", "status": "completed", "subject": "x"}),
+        ));
+        assert_eq!(
+            t.unwrap().input,
+            json!({"taskId": "1", "status": "completed"})
+        );
+        assert!(btw_tick(&upd(json!({"taskId": "1", "status": "deleted"}))).is_none());
+        assert!(btw_tick(&upd(json!({"taskId": "1", "subject": "renamed"}))).is_none());
+        let create = call(
+            "TaskCreate",
+            json!({"subject": "new"}),
+            "Task #4 created successfully: new",
+        );
+        assert!(btw_tick(&create).is_none());
+        assert!(btw_tick(&call("Read", json!({}), "x")).is_none());
     }
 
     #[test]

@@ -28,6 +28,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0013_views.sql"),
     include_str!("../migrations/0014_attachment_view.sql"),
     include_str!("../migrations/0015_events_by_kind.sql"),
+    include_str!("../migrations/0016_aside_fork.sql"),
 ];
 
 pub type DbResult<T> = rusqlite::Result<T>;
@@ -364,6 +365,23 @@ impl Store {
             .collect()
     }
 
+    /// The newest assistant node in `id`'s tree (from its top ancestor), deleted branches left
+    /// out: where a chat-wide change (its shared task list) shows. `None` when there is none.
+    pub fn chat_tip(&self, id: NodeId) -> DbResult<Option<NodeId>> {
+        self.db().query_row(
+            "WITH RECURSIVE up(id) AS (
+                 SELECT ?1 UNION ALL SELECT n.parent_id FROM nodes n JOIN up ON n.id = up.id
+                 WHERE n.parent_id IS NOT NULL),
+             down(id) AS (
+                 SELECT id FROM nodes WHERE id IN up AND parent_id IS NULL AND deleted_at IS NULL
+                 UNION ALL SELECT n.id FROM nodes n JOIN down ON n.parent_id = down.id
+                 WHERE n.deleted_at IS NULL)
+             SELECT MAX(n.id) FROM nodes n JOIN down ON n.id = down.id WHERE n.role = 'assistant'",
+            [id],
+            |r| r.get(0),
+        )
+    }
+
     /// True when `id` or one of its ancestors is deleted.
     pub fn is_hidden(&self, id: NodeId) -> DbResult<bool> {
         self.db().query_row(
@@ -559,15 +577,16 @@ impl Store {
         &self,
         project_id: ProjectId,
         node_id: Option<NodeId>,
+        fork_node_id: Option<NodeId>,
         question: &str,
     ) -> DbResult<Aside> {
         let now = now_ms();
         let content = NodeContent::default();
         let db = self.db();
         db.execute(
-            "INSERT INTO asides (project_id, node_id, status, question, content_json, created_at, updated_at)
-             VALUES (?1, ?2, 'streaming', ?3, ?4, ?5, ?5)",
-            params![project_id, node_id, question, to_json(&content), now],
+            "INSERT INTO asides (project_id, node_id, fork_node_id, status, question, content_json, created_at, updated_at)
+             VALUES (?1, ?2, ?3, 'streaming', ?4, ?5, ?6, ?6)",
+            params![project_id, node_id, fork_node_id, question, to_json(&content), now],
         )?;
         Ok(Aside {
             id: db.last_insert_rowid(),
@@ -606,6 +625,17 @@ impl Store {
                 [id],
                 |r| r.get(0),
             )
+            .optional()?
+            .flatten())
+    }
+
+    /// The reply whose session the btw forked when it was asked (`aside.branch` hangs there).
+    pub fn aside_fork(&self, id: AsideId) -> DbResult<Option<NodeId>> {
+        Ok(self
+            .db()
+            .query_row("SELECT fork_node_id FROM asides WHERE id = ?1", [id], |r| {
+                r.get(0)
+            })
             .optional()?
             .flatten())
     }
@@ -1024,10 +1054,10 @@ mod tests {
         let a2x = node(Some(a2));
         let b1 = node(Some(b));
         s.update_plan(a2x, |_, _| true).unwrap();
-        let on_a1 = s.insert_aside(p.id, Some(a1), "q").unwrap();
-        let linked = s.insert_aside(p.id, Some(root), "q2").unwrap();
+        let on_a1 = s.insert_aside(p.id, Some(a1), None, "q").unwrap();
+        let linked = s.insert_aside(p.id, Some(root), None, "q2").unwrap();
         s.set_aside_branch(linked.id, a).unwrap();
-        let gone = s.insert_aside(p.id, Some(root), "q3").unwrap();
+        let gone = s.insert_aside(p.id, Some(root), None, "q3").unwrap();
         let view_on_a2 = s
             .insert_view(p.id, Some(a2), Some(a), ViewState::Open, vec![])
             .unwrap();

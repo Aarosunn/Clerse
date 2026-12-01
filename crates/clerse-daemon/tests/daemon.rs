@@ -3750,6 +3750,85 @@ async fn a_btw_ticks_the_shared_plan_and_the_chat_hears_about_it_once() {
 }
 
 #[tokio::test]
+async fn a_btw_asked_at_an_older_reply_ticks_the_plan_at_the_chat_tip() {
+    // review-p2: the CLI task list is per chat, so a btw asked at reply 1 changes what the tip's
+    // Plan card shows, and the next turn from the tip hears about it.
+    let env = Env::with_aside("plan_tasks", "btw_tasks", "").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "plan it").await;
+    let a2 = c.turn(a1, "plan again").await; // its own plan row (the replay re-creates the tasks)
+    let a = c
+        .call(
+            "aside.ask",
+            json!({"node_id": a1, "prompt": "set task 3 back to pending"}),
+        )
+        .await;
+    c.wait_event(|e| matches!(e, Event::PlanUpdated { node_id, .. } if *node_id == a2))
+        .await;
+    c.aside_done(a["id"].as_i64().unwrap()).await;
+    assert_eq!(
+        c.call("plan.get", json!({"node_id": a2})).await[2]["status"],
+        "pending"
+    );
+    let (u3, _) = c.turn_with(a2, "go on", json!({})).await;
+    assert!(
+        last_stdin(&env).contains("side question"),
+        "{}",
+        last_stdin(&env)
+    );
+    let user = c.nodes(pid).await.into_iter().find(|n| n.id == u3).unwrap();
+    assert_eq!(user.content.attachments.len(), 1, "{:?}", user.content);
+}
+
+#[tokio::test]
+async fn a_btw_asked_mid_turn_branches_under_the_reply_its_session_forked() {
+    // review-p2: the btw forks reply 1's session while turn 2 runs; after turn 2 finishes, its
+    // branch must still hang under reply 1 (what the resumed session has seen), not reply 2.
+    let env = Env::with_aside("deny", "aside_A", "").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let finish = async |c: &mut Client, from: i64| {
+        let started = c
+            .call("turn.send", json!({"node_id": from, "prompt": "write it"}))
+            .await;
+        let aid = started["assistant_node"]["id"].as_i64().unwrap();
+        (aid, c.control_request().await)
+    };
+    let (a1, req) = finish(&mut c, root).await;
+    c.call(
+        "permission.respond",
+        json!({"request_id": req.request_id, "decision": "deny"}),
+    )
+    .await;
+    c.wait_event(|e| matches!(e, Event::Result { node_id, .. } if *node_id == a1))
+        .await;
+    let (a2, req) = finish(&mut c, a1).await;
+    let a = c
+        .call("aside.ask", json!({"node_id": a2, "prompt": "quick one"}))
+        .await;
+    let id = a["id"].as_i64().unwrap();
+    c.aside_done(id).await;
+    c.call(
+        "permission.respond",
+        json!({"request_id": req.request_id, "decision": "deny"}),
+    )
+    .await;
+    c.wait_event(|e| matches!(e, Event::Result { node_id, .. } if *node_id == a2))
+        .await;
+    let user = c.call("aside.branch", json!({"aside_id": id})).await["branch_node_id"]
+        .as_i64()
+        .unwrap();
+    let u = c
+        .nodes(pid)
+        .await
+        .into_iter()
+        .find(|n| n.id == user)
+        .unwrap();
+    assert_eq!(u.parent_id, Some(a1));
+}
+
+#[tokio::test]
 async fn a_btw_turns_into_one_branch_that_resumes_its_own_session() {
     // V010-SPEC 5 (ADR 0007 amendment): the btw keeps its session on disk; the branch's first
     // turn is the btw's question + answer (no model call), and the next message resumes the

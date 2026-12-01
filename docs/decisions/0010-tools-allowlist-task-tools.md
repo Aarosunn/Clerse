@@ -58,3 +58,8 @@ which tools exist, every approval still goes through the permission bridge; it n
   refused like any other prompt (`--permission-prompts none`). Not yet verified against the real CLI's `system:init`.
 - Also left out on purpose: `EnterPlanMode` (plan mode is the user's per-turn choice, ADR 0006, not Claude's),
   `DesignSync`, `ReportFindings`, `McpTaskCheck` (not v0 features). The init warn line names them if a CLI exposes them.
+- btw ticks (review-p2): the tick goes to the plan at the chat's TIP (newest reply not in a deleted branch, looked
+  up when the tool finishes), not at the node the btw was asked at: the CLI list is per chat, so that is what the
+  Plan card at the tip must show, and the note is taken by the next turn from the tip. Only the status of a btw's
+  `TaskUpdate` is applied; creates, deletes and renames are logged, not mirrored (the CLI already ran them; risk in
+  `docs/HUMAN.md`).
