@@ -13,7 +13,7 @@ use clerse_protocol::NodeId;
 
 use crate::derive::{UiState, derive};
 use crate::scene::{
-    Body, Composer, Crumb, DiffLine, Dot, Item, Rect, StackId, TabStatus, Win, WinId, WinKind,
+    Body, Composer, Crumb, Dot, Item, Rect, StackId, TabStatus, Win, WinId, WinKind,
 };
 use crate::state::Model;
 
@@ -27,19 +27,11 @@ pub enum RailView {
     Reader,
 }
 
-/// Kind of a side item and of a margin icon. (`scene::WinKind` has no Btw or Diagram.)
+/// Kind of a side item and of a margin icon. (`scene::WinKind` has no Btw.)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SideKind {
-    Pdf,
-    /// A file Claude read (live: the `Read` tool).
-    File,
-    Files,
     /// "btw" side chat.
     Btw,
-    Note,
-    Diff,
-    Terminal,
-    Diagram,
     /// A daemon View (V010 §4), drawn as its canvas window.
     View,
     /// A branch off a reply of this thread, drawn as its small canvas window.
@@ -184,74 +176,12 @@ pub struct Bubble {
     pub text: String,
 }
 
-/// Style of a terminal span.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TermStyle {
-    Dim,
-    Normal,
-    Bright,
-    /// Green "ok" / exit code.
-    Ok,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct TermSpan {
-    pub text: String,
-    pub style: TermStyle,
-}
-
-/// "exit 0 · 0.84 s · turn 2" and the Rerun button.
-#[derive(Debug, Clone, PartialEq)]
-pub struct TermFooter {
-    pub exit: i32,
-    pub took: String,
-    pub turn: String,
-    pub action: String,
-}
-
-/// A row of one diff column: a code line or an italic section label ("fn decide").
-#[derive(Debug, Clone, PartialEq)]
-pub enum DiffRow {
-    Line(DiffLine),
-    Section(String),
-}
-
-/// Hunk row above a diff: "Hunk 1 of 3", jump chips and the `[` `]` keycaps.
-#[derive(Debug, Clone, PartialEq)]
-pub struct HunkNav {
-    pub current: String,
-    pub chips: Vec<String>,
-    pub keys: Vec<String>,
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub enum SideBody {
     /// Folded, or a stack tab behind the front one.
     Hidden,
     /// A btw: question and answer, read-only (no "Ask on the side" box, V010 §8).
-    Chat {
-        bubbles: Vec<Bubble>,
-    },
-    Note(String),
-    Diff {
-        nav: Option<HunkNav>,
-        before: Vec<DiffRow>,
-        after: Vec<DiffRow>,
-    },
-    Terminal {
-        lines: Vec<Vec<TermSpan>>,
-        footer: TermFooter,
-    },
-    /// Live command output or file text: what is known, no exit code or timing (SPEC §7.7).
-    Output {
-        lines: Vec<Vec<TermSpan>>,
-        /// "ok" / "failed" once the tool finished.
-        footer: Option<String>,
-    },
-    /// Only the labels that are visible.
-    Diagram {
-        labels: Vec<String>,
-    },
+    Chat { bubbles: Vec<Bubble> },
     /// A View or branch window, as the canvas draws it.
     Window(Box<Win>),
 }

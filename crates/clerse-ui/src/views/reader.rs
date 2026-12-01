@@ -31,7 +31,7 @@ use super::input::{Submitted, TextInput};
 use super::window::{EventHandler, ThreadWindow, WinEvent, dot_state, full_composer};
 use super::{OpenAttachMenu, OpenContextPanel, OpenModelPicker, POPOVER, TogglePlanMode};
 use crate::reader::{self, *};
-use crate::scene::{Composer, DiffKind, Dot, Item, Rect, WinId};
+use crate::scene::{Composer, Dot, Item, Rect, WinId};
 use crate::select::{OptionRole, option_role};
 use crate::ui_state::{Controls, Menu, UiAction, popover_key};
 
@@ -540,13 +540,7 @@ fn kind_icon(k: SideKind) -> Icon {
     match k {
         SideKind::View => Icon::Note,
         SideKind::Branch => Icon::GitBranch,
-        SideKind::Pdf | SideKind::File => Icon::FileLines,
-        SideKind::Files => Icon::FolderTree,
         SideKind::Btw => Icon::MessageSquare,
-        SideKind::Note => Icon::Note,
-        SideKind::Diff => Icon::Diff,
-        SideKind::Terminal => Icon::TerminalWide,
-        SideKind::Diagram => Icon::Flow,
     }
 }
 
@@ -971,45 +965,6 @@ fn wrap(size: f32, c: u32, lh: f32, s: &str) -> gpui::Div {
         .child(SharedString::from(s.to_string()))
 }
 
-fn term_rows(lines: &[Vec<TermSpan>]) -> impl Iterator<Item = gpui::Div> + '_ {
-    lines.iter().map(|spans| {
-        div()
-            .h(u(20.))
-            .flex()
-            .items_center()
-            .children(spans.iter().map(|s| {
-                ui::mono(11.5, term_color(s.style))
-                    .child(SharedString::from(s.text.replace(' ', "\u{a0}")))
-            }))
-    })
-}
-
-fn term_color(s: TermStyle) -> u32 {
-    match s {
-        TermStyle::Dim => TEXT_FAINT,
-        TermStyle::Normal => TEXT_SECONDARY,
-        TermStyle::Bright => TEXT,
-        TermStyle::Ok => SUCCESS,
-    }
-}
-
-fn diff_rows(v: &[DiffRow]) -> Vec<ui::DiffRow> {
-    v.iter()
-        .map(|r| match r {
-            DiffRow::Section(t) => ui::DiffRow::Section(t.clone().into()),
-            DiffRow::Line(l) => ui::DiffRow::Line(ui::diff_line(
-                l.number,
-                l.text.clone(),
-                match l.kind {
-                    DiffKind::Added => ui::DiffKind::Added,
-                    DiffKind::Removed => ui::DiffKind::Removed,
-                    DiffKind::Context => ui::DiffKind::Context,
-                },
-            )),
-        })
-        .collect()
-}
-
 /// `w`: the item's width (user bubbles: at most 92 % of the inner width, as measured: 235 of 256, 180 of 196).
 fn body(b: &SideBody, w: f32) -> AnyElement {
     let inner = w - 26.;
@@ -1050,134 +1005,6 @@ fn body(b: &SideBody, w: f32) -> AnyElement {
                         .into_any_element()
                 }
             }))
-            .into_any_element(),
-        SideBody::Note(t) => div()
-            .px(u(14.))
-            .pt(u(14.))
-            .child(wrap(14., TEXT, 1.5, t))
-            .into_any_element(),
-        SideBody::Diff { nav, before, after } => {
-            let nav = nav.as_ref().map(|n| {
-                div()
-                    .h(u(50.))
-                    .flex_none()
-                    .px(u(14.))
-                    .flex()
-                    .items_center()
-                    .gap(u(8.))
-                    .border_b_1()
-                    .border_color(color(WINDOW_HAIRLINE))
-                    .child(ui::chip(n.current.clone()).short().selected(true))
-                    .children(n.chips.iter().map(|c| ui::chip(c.clone()).short()))
-                    .child(div().flex_1())
-                    .children(n.keys.iter().map(|k| ui::kbd(k.clone())))
-            });
-            div()
-                .flex()
-                .flex_col()
-                .children(nav)
-                .child(ui::diff_block_rows(diff_rows(before), diff_rows(after)))
-                .into_any_element()
-        }
-        SideBody::Output { lines, footer } => div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .child(
-                div()
-                    .flex_1()
-                    .px(u(15.))
-                    .pt(u(10.))
-                    .children(term_rows(lines)),
-            )
-            .children(footer.as_ref().map(|f| {
-                div()
-                    .h(u(33.))
-                    .flex_none()
-                    .px(u(15.))
-                    .flex()
-                    .items_center()
-                    .border_t_1()
-                    .border_color(color(WINDOW_HAIRLINE))
-                    .child(
-                        ui::mono(TYPE_META, if f == "ok" { SUCCESS } else { TEXT_HINT })
-                            .child(SharedString::from(f.clone())),
-                    )
-            }))
-            .into_any_element(),
-        SideBody::Terminal { lines, footer } => {
-            let rows = term_rows(lines);
-            let meta =
-                |s: &str| ui::text(TYPE_META, TEXT_HINT).child(SharedString::from(s.to_string()));
-            div()
-                .size_full()
-                .flex()
-                .flex_col()
-                .child(div().flex_1().px(u(15.)).pt(u(10.)).children(rows))
-                .child(
-                    div()
-                        .h(u(33.))
-                        .flex_none()
-                        .px(u(15.))
-                        .flex()
-                        .items_center()
-                        .gap(u(12.))
-                        .border_t_1()
-                        .border_color(color(WINDOW_HAIRLINE))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(u(4.))
-                                .child(meta("exit"))
-                                .child(
-                                    ui::mono(TYPE_META, SUCCESS)
-                                        .child(SharedString::from(footer.exit.to_string())),
-                                ),
-                        )
-                        .child(meta(&footer.took))
-                        .child(meta(&footer.turn))
-                        .child(div().flex_1())
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(u(7.))
-                                .child(clerse_theme::icon(Icon::RotateCw, u(13.), color(TEXT_HINT)))
-                                .child(meta(&footer.action)),
-                        ),
-                )
-                .into_any_element()
-        }
-        SideBody::Diagram { labels } => div()
-            .relative()
-            .size_full()
-            .child(
-                div()
-                    .absolute()
-                    .left(u(80.))
-                    .right(u(100.))
-                    .top(u(18.))
-                    .h(u(80.))
-                    .rounded(u(10.))
-                    .border_1()
-                    .border_color(color(WINDOW_HAIRLINE)),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .top(u(9.))
-                    .left_0()
-                    .right(u(20.))
-                    .flex()
-                    .justify_center()
-                    .children(labels.iter().map(|l| {
-                        ui::text(TYPE_META, TEXT_HINT)
-                            .px(u(12.))
-                            .bg(color(WINDOW))
-                            .child(SharedString::from(l.clone()))
-                    })),
-            )
             .into_any_element(),
     }
 }
