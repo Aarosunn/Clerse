@@ -242,3 +242,8 @@ https://www.mariozechner.at/posts/2025-11-30-pi-coding-agent/ · https://lucumr.
 https://c-daniele.github.io/en/posts/2026-05-18-coding-harness-comparison/ ·
 https://www.microsoft.com/en-us/research/video/tool-space-interference-an-emerging-problem-for-llm-agents/ ·
 https://arxiv.org/pdf/2605.10787 · https://dev.to/tridaai/too-many-tools-hurt-agents-5bii
+
+## Chat-to-chat messages as Views (idea, 2026-11-30, not decided)
+A message from chat A to chat B drawn as a small View on a line A -> B (text, status: sent / delivered / answered);
+the reply returns on the same line. Many messages fold into a chip with a count on the line. Needs a SPEC change
+("multi-agent bus" is out of scope). Could share one design with subagent messaging (mailbox vs relay).
