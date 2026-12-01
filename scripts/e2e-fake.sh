@@ -1,7 +1,12 @@
 #!/usr/bin/env bash
 # End-to-end run of the UI against the real daemon driving clerse-fake-claude (no quota):
-#   add project -> prompt -> permission card -> y -> f -> second prompt in a new window
-#   -> kill and restart the daemon -> the tree comes back.
+#   add project -> prompt -> permission card -> y -> b -> second prompt in a new window
+#   -> kill and restart the daemon -> the tree comes back -> o opens a View of the reply's
+#   tool row -> a prompt whose turn builds a plan from the task tools (plan card) -> B asks a
+#   btw -> btw -> branch -> chat close / reopen -> r read mode.
+# Mouse-only actions (a chat's x, the btw's "Turn into branch") have no pointer here: their
+# daemon calls go over the socket and the shots show the UI following the events; the clicks
+# themselves are covered by the gpui tests in crates/clerse-ui/src/views/workbench.rs.
 # Everything runs headless in a private sway with a private socket and data dir (the user's
 # daemon on the default socket is never touched). Each step is verified against the daemon
 # (node.list / events.subscribe over the socket) and the fake claude's stdin log; any failed
@@ -113,7 +118,7 @@ until_ok 10 pending_is 0 || fail "request still pending after y"
 [ "$(allows)" = 1 ] || fail "claude did not receive an allow (allows: $(allows))"
 sleep 2
 shot allowed
-keys f -s 600 second -k Return                    # fork from the reply, prompt in the new window
+keys b -s 600 second -k Return                    # branch from the reply, prompt in the new window
 until_ok 10 nodes_ok '. as $n | any($n[]; .role == "user" and .content.text == "second" and
      (.parent_id as $p | any($n[]; .id == $p and .role == "assistant")))' ||
   fail "fork: no user node \"second\" under the assistant reply; nodes: $(nodes)"
@@ -127,6 +132,9 @@ until_ok 10 pending_is 0 || fail "second request still pending after y"
 sleep 2
 shot forked                                       # two windows joined by the branch line
 before=$(q node.list '{"project_id":1}' | jq length)
+# The restarted daemon replays the task-tool fixtures (plan card, btw ticking).
+export FAKE_CLAUDE_FIXTURE=$root/fixtures/claude/plan_tasks.ndjson
+export FAKE_CLAUDE_ASIDE_FIXTURE=$root/fixtures/claude/btw_tasks.ndjson
 kill "$daemon_pid"; wait "$daemon_pid" 2>/dev/null || true
 sleep 1
 shot offline                                      # rail shows the daemon offline
@@ -137,4 +145,47 @@ q settings.get '{"scope":"project:1","key":"ui.fork_heads"}' | jq -e 'length == 
   fail "fork head not persisted"
 sleep 4
 shot recovered                                    # reconnected: the tree reloads from SQLite
+
+views_are() { [ "$(q view.list '{"project_id":1}' | jq length)" = "$1" ]; }
+keys o                                            # the cursor's reply: its Write row opens a View
+until_ok 5 views_are 1 || fail "o: no View from the tool row; views: $(q view.list '{"project_id":1}')"
+sleep 1
+shot view
+
+last_reply() { q node.list '{"project_id":1}' | jq '[.[] | select(.role == "assistant")] | last | .id'; }
+plan_has() { [ "$(q plan.get "{\"node_id\":$(last_reply)}" | jq length)" = "$1" ]; }
+keys -k Return -s 400 plan -k Return              # a turn that makes its plan with TaskCreate / TaskUpdate
+until_ok 15 plan_has 3 || fail "no 3-task plan from the task tools; plan: $(q plan.get "{\"node_id\":$(last_reply)}")"
+until_ok 15 nodes_ok '[.[] | select(.role == "assistant")] | last | .status == "done"' || fail "plan turn did not finish"
+keys r                                            # read mode: the reply in full
+sleep 2
+shot plan                                         # the reply; its plan card is below the fold (no scroll here)
+keys c                                            # back to the canvas
+
+asides_done() { q aside.list '{"project_id":1}' | jq -e 'length == 1 and .[0].status == "done"' >/dev/null; }
+keys -k Escape -s 300 B -s 600 why -k Return     # B: the btw panel; ask on the side
+until_ok 15 asides_done || fail "btw: no finished aside; asides: $(q aside.list '{"project_id":1}')"
+sleep 1
+shot btw
+aside=$(q aside.list '{"project_id":1}' | jq '.[0].id')
+count=$(q node.list '{"project_id":1}' | jq length)
+q aside.branch "{\"aside_id\":$aside}" | jq -e '.branch_node_id != null' >/dev/null || fail "aside.branch gave no branch"
+until_ok 5 nodes_ok "length > $count" || fail "btw -> branch: no new nodes"
+sleep 2
+shot btw-branch                                   # its branch window spawns off this camera; the read shot tags the btw "branch"
+
+chat=$(q node.list '{"project_id":1}' | jq '[.[] | select(.parent_id == null)][0].id')
+q chat.canvas "{\"node_id\":$chat,\"off_canvas\":true}" | jq -e '.content.off_canvas == true' >/dev/null ||
+  fail "chat.canvas did not close the chat"
+sleep 2
+shot closed                                       # the chat left the canvas
+q chat.canvas "{\"node_id\":$chat,\"off_canvas\":false}" >/dev/null
+nodes_ok "[.[] | select(.id == $chat)][0].content.off_canvas | not" || fail "chat did not reopen"
+sleep 2
+shot reopened                                     # back in its row with its branches
+
+keys -k Escape -s 300 r                           # read mode
+sleep 2
+shot read
+q node.list '{"project_id":1}' | jq -c '.[] | {id, parent_id, role, status, text: .content.text[0:60], tools: [.content.tools[]? | .name], off: .content.off_canvas}' > "$out/nodes.ndjson"
 echo "e2e-fake.sh: all checks passed" >&2
