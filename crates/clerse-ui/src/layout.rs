@@ -1,129 +1,105 @@
-//! The workbench arrangement (canvas-1): Parked column on the left, the main thread tall in the
-//! centre, branches stacked down the right column, open attachments ("Changes") below them or in
-//! a further column. Pure: no gpui. Metrics are canvas-1's fixture rects.
+//! The workbench arrangement (V010-SPEC 2, 6): one row per chat, oldest at the top. A row is the
+//! chat window, its branches below-right of their parent (overlapping its bottom-right corner a
+//! little; siblings stack under each other, deeper levels further right) and its open Viewers in
+//! a column right of that tree. A row's height is its whole tree, so a growing tree pushes the
+//! later chats down. The Parked column stays on the left. Pure: no gpui.
 //!
-//! Router precondition (route.rs: lines in one gutter keep their top-to-bottom order at both
-//! ends): the caller passes branches in tree order and changes in source order, so lines from the
-//! main thread to the branch column keep their order. Where the tree does not allow it: a change
-//! opened from a message above a later fork sits below that fork's branch window (Changes is its
-//! own section under Branches), and a nested fork's line starts in the branch column itself, so
-//! both can swap with a main-thread line in the same gutter.
+//! Router (route.rs): a branch's line drops from its parent's right edge onto its top edge
+//! (`route::drops`); Viewer lines cross the gutter left of the Viewer column. Rows never share a
+//! y-range, so route.rs routes each row on its own.
 
 use crate::route::{LANE_OFFSET, lane_gap};
 use crate::scene::{Dot, Rect, Section, SectionId};
 use clerse_theme::tokens::{DIFF_WIN_W, FOLD_BASE, FOLD_TAB};
 
 pub const PARKED: SectionId = 1;
-pub const MAIN: SectionId = 2;
-pub const BRANCHES: SectionId = 3;
-pub const CHANGES: SectionId = 4;
+pub const PINNED: SectionId = 2;
+/// The first chat's row; chat `i` is `chat_section(i)`.
+pub const MAIN: SectionId = 10;
 
-/// Top of every column's fill (the 26 px section head sits above it).
+pub fn chat_section(i: usize) -> SectionId {
+    MAIN + i as SectionId
+}
+
+/// Top of the first fill (the 26 px section head sits above it).
 const TOP: f32 = 104.;
-/// Fill bottom to the next fill top in one column (head included).
+/// Fill bottom to the next fill top (head included).
 const SECTION_GAP: f32 = 52.;
 /// Between columns' fills.
 const COLUMN_GAP: f32 = 34.;
 
-/// One column's metrics: fill x and width, window inset, window size and spacing.
-struct Col {
-    x: f32,
-    w: f32,
-    inset: f32,
-    win_w: f32,
-    win_h: f32,
-    gap: f32,
-    pad_top: f32,
-    pad_bottom: f32,
-}
+/// Parked column: fill x and width, window inset, window size and spacing.
+const PARKED_X: f32 = 96.;
+const PARKED_W: f32 = 249.;
+const PARKED_INSET: f32 = 14.;
+const PARKED_WIN_W: f32 = 221.;
+const PARKED_GAP: f32 = 11.;
+const PARKED_PAD_TOP: f32 = 13.;
+const PARKED_PAD_BOTTOM: f32 = 40.;
 
-const PARKED_COL: Col = Col {
-    x: 96.,
-    w: 249.,
-    inset: 14.,
-    win_w: 221.,
-    win_h: FOLD_TAB + FOLD_BASE,
-    gap: 11.,
-    pad_top: 13.,
-    pad_bottom: 40.,
-};
-const MAIN_COL: Col = Col {
-    x: 364.,
-    w: 547.,
-    inset: 18.,
-    win_w: 511.,
-    win_h: 773.,
-    gap: 0.,
-    pad_top: 20.,
-    pad_bottom: 35.,
-};
-const SIDE_COL: Col = Col {
-    x: 945.,
-    w: 613.,
-    inset: 15.,
-    win_w: 588.,
-    win_h: 220.,
-    gap: 31.,
-    pad_top: 17.,
-    pad_bottom: 23.,
-};
+/// A chat row's fill x and its padding round the windows (canvas-1's main column).
+const ROW_X: f32 = 364.;
+const ROW_W: f32 = 547.;
+const ROW_INSET: f32 = 18.;
+const ROW_PAD_TOP: f32 = 20.;
+const ROW_PAD_BOTTOM: f32 = 35.;
+pub const CHAT_W: f32 = 511.;
+pub const CHAT_H: f32 = 773.;
 
-/// Free strip between the main window's right edge and the side column's windows (893..960).
-const GUTTER: f32 = SIDE_COL.x + SIDE_COL.inset - (MAIN_COL.x + MAIN_COL.inset + MAIN_COL.win_w);
+/// Branch windows: width, default height, how far one overlaps its parent's bottom-right corner
+/// (x, y), and the gap between stacked siblings (preview `BOV`, `BOVY`, `BSTACK`).
+pub const BRANCH_W: f32 = 588.;
+pub const BRANCH_H: f32 = 220.;
+const BRANCH_OVER_X: f32 = 56.;
+const BRANCH_OVER_Y: f32 = 28.;
+const BRANCH_STACK: f32 = 22.;
 
-/// How far the side columns move right so `lanes` lines fit the gutter left of them without
-/// squeezing (route.rs: [`LANE_OFFSET`] each side plus the lane span). 0 up to 5 lanes (5 apart
-/// from 4 lanes on: 23 + 20 + 23 = 66 fits canvas-1's 67).
+/// Viewer windows (wide enough for a side-by-side diff) and pinned files.
+const VIEWER_H: f32 = 200.;
+const VIEWER_GAP: f32 = 31.;
+/// Free strip between a tree's right edge and its Viewer column (canvas-1: 893..960).
+const GUTTER: f32 = 67.;
+
+/// How far a Viewer column moves right so `lanes` lines fit the gutter left of it without
+/// squeezing (route.rs: [`LANE_OFFSET`] each side plus the lane span). 0 up to 5 lanes.
 fn gutter_shift(lanes: usize) -> f32 {
     let span = lanes.saturating_sub(1) as f32 * lane_gap(lanes);
     (2. * LANE_OFFSET + span - GUTTER).max(0.)
 }
 
-/// Window counts per section; the main thread is one window or none.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct Counts {
-    pub parked: usize,
-    pub main: bool,
-    pub branches: usize,
-    pub changes: usize,
+/// One chat row to lay out.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ChatIn {
+    /// Section label (the chat's title).
+    pub label: String,
+    /// Its branch windows in tree order (a parent before its children).
+    pub branches: Vec<BranchIn>,
+    pub viewers: usize,
 }
 
-/// Rects per section, in the order the counts were given. Sections only exist when they have
-/// windows.
+/// A branch window: its parent window (`None` = the chat window, `Some(i)` = branch `i` of the
+/// same chat, which comes earlier) and its height.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BranchIn {
+    pub parent: Option<usize>,
+    pub h: f32,
+}
+
+/// One chat row's rects, in the order given.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChatOut {
+    pub main: Rect,
+    pub branches: Vec<Rect>,
+    pub viewers: Vec<Rect>,
+}
+
+/// Rects per section. Sections only exist when they have windows (every chat has one).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Layout {
     pub sections: Vec<Section>,
     pub parked: Vec<Rect>,
-    pub main: Option<Rect>,
-    pub branches: Vec<Rect>,
-    pub changes: Vec<Rect>,
-}
-
-/// Stack `n` windows down `col` from `top`: (section fill, window rects). Window `i` is
-/// `heights[i]` tall when given, else the column's `win_h`.
-fn stack(col: &Col, x: f32, top: f32, n: usize, heights: &[f32]) -> (Rect, Vec<Rect>) {
-    let mut y = top + col.pad_top;
-    let rects: Vec<Rect> = (0..n)
-        .map(|i| {
-            let h = heights.get(i).copied().unwrap_or(col.win_h);
-            let r = Rect {
-                x: x + col.inset,
-                y,
-                w: col.win_w,
-                h,
-            };
-            y += h + col.gap;
-            r
-        })
-        .collect();
-    let inner = rects.last().map_or(0., |r| r.y + r.h - (top + col.pad_top));
-    let fill = Rect {
-        x,
-        y: top,
-        w: col.w,
-        h: col.pad_top + inner + col.pad_bottom,
-    };
-    (fill, rects)
+    pub chats: Vec<ChatOut>,
+    pub pinned: Vec<Rect>,
 }
 
 fn section(id: SectionId, label: &str, count: Option<u32>, rect: Rect) -> Section {
@@ -135,6 +111,72 @@ fn section(id: SectionId, label: &str, count: Option<u32>, rect: Rect) -> Sectio
         dot: Dot::None,
         label_inset: 0.,
         rect,
+    }
+}
+
+/// `n` windows `w` x `h` down from (x, y), `gap` apart.
+fn column(x: f32, y: f32, w: f32, h: f32, gap: f32, n: usize) -> Vec<Rect> {
+    (0..n)
+        .map(|i| Rect {
+            x,
+            y: y + i as f32 * (h + gap),
+            w,
+            h,
+        })
+        .collect()
+}
+
+fn right(r: &Rect) -> f32 {
+    r.x + r.w
+}
+
+fn bottom(r: &Rect) -> f32 {
+    r.y + r.h
+}
+
+/// One row with its fill top at `top`.
+fn row(c: &ChatIn, top: f32) -> ChatOut {
+    let main = Rect {
+        x: ROW_X + ROW_INSET,
+        y: top + ROW_PAD_TOP,
+        w: CHAT_W,
+        h: CHAT_H,
+    };
+    // Next free y per depth, so siblings and cousins at one depth never overlap.
+    let mut cols: Vec<f32> = vec![];
+    let mut depth: Vec<usize> = vec![];
+    let mut branches: Vec<Rect> = vec![];
+    for b in &c.branches {
+        let (p, d) = match b.parent.filter(|&i| i < branches.len()) {
+            Some(i) => (branches[i], depth[i] + 1),
+            None => (main, 0),
+        };
+        if cols.len() <= d {
+            cols.resize(d + 1, f32::NEG_INFINITY);
+        }
+        let r = Rect {
+            x: right(&p) - BRANCH_OVER_X,
+            y: (bottom(&p) - BRANCH_OVER_Y).max(cols[d]),
+            w: BRANCH_W,
+            h: b.h,
+        };
+        cols[d] = bottom(&r) + BRANCH_STACK;
+        branches.push(r);
+        depth.push(d);
+    }
+    let tree_right = branches.iter().map(right).fold(right(&main), f32::max);
+    let viewers = column(
+        tree_right + GUTTER + gutter_shift(c.viewers),
+        main.y,
+        DIFF_WIN_W,
+        VIEWER_H,
+        VIEWER_GAP,
+        c.viewers,
+    );
+    ChatOut {
+        main,
+        branches,
+        viewers,
     }
 }
 
@@ -168,57 +210,73 @@ pub fn dwindle(area: Rect, n: usize, gap: f32) -> Vec<Rect> {
     out
 }
 
-/// `branch_heights[i]`: height of branch window `i` (missing ones get the default 220).
-pub fn workbench(c: Counts, branch_heights: &[f32]) -> Layout {
+/// `parked` folded windows in the Parked column, one row per chat (oldest first), and `pinned`
+/// pinned files in a column right of the widest row.
+pub fn workbench(parked: usize, chats: &[ChatIn], pinned: usize) -> Layout {
     let mut out = Layout::default();
-    // Every branch and change window has one incoming line, and they all cross the gutter left
-    // of the side column (main-thread lines, and nested forks leaving the branch column).
-    // ponytail: an upper bound. route.rs counts the lines actually sharing that gutter (a
-    // change opened from the branch column, or lines entering a further Changes column through
-    // a gap, may not), so the gutter can come out a few lanes wider than needed.
-    let side_x = SIDE_COL.x + gutter_shift(c.branches + c.changes);
-    // More windows than fit just extend a column downward: the canvas pans.
-    if c.parked > 0 {
-        let (fill, rects) = stack(&PARKED_COL, PARKED_COL.x, TOP, c.parked, &[]);
+    if parked > 0 {
+        let h = FOLD_TAB + FOLD_BASE;
+        let rects = column(
+            PARKED_X + PARKED_INSET,
+            TOP + PARKED_PAD_TOP,
+            PARKED_WIN_W,
+            h,
+            PARKED_GAP,
+            parked,
+        );
+        let inner = parked as f32 * (h + PARKED_GAP) - PARKED_GAP;
+        let fill = Rect {
+            x: PARKED_X,
+            y: TOP,
+            w: PARKED_W,
+            h: PARKED_PAD_TOP + inner + PARKED_PAD_BOTTOM,
+        };
         out.sections
-            .push(section(PARKED, "Parked", Some(c.parked as u32), fill));
+            .push(section(PARKED, "Parked", Some(parked as u32), fill));
         out.parked = rects;
     }
-    let main_bottom = if c.main {
-        let (fill, rects) = stack(&MAIN_COL, MAIN_COL.x, TOP, 1, &[]);
-        out.sections.push(section(MAIN, "Main thread", None, fill));
-        out.main = rects.first().copied();
-        fill.y + fill.h
-    } else {
-        TOP + MAIN_COL.pad_top + MAIN_COL.win_h + MAIN_COL.pad_bottom
-    };
-    let mut changes_top = TOP;
-    if c.branches > 0 {
-        let (fill, rects) = stack(&SIDE_COL, side_x, TOP, c.branches, branch_heights);
-        out.sections
-            .push(section(BRANCHES, "Branches", Some(c.branches as u32), fill));
-        out.branches = rects;
-        changes_top = fill.y + fill.h + SECTION_GAP;
-    }
-    if c.changes > 0 {
-        let mut col = SIDE_COL;
-        col.win_h = 200.;
-        // Wide enough for a side-by-side diff.
-        col.win_w = DIFF_WIN_W;
-        col.w = DIFF_WIN_W + SIDE_COL.w - SIDE_COL.win_w;
-        // Below Branches while that keeps it beside the main thread, else a further column.
-        let n = c.changes as f32;
-        let changes_h = col.pad_top + n * col.win_h + (n - 1.) * col.gap + col.pad_bottom;
-        let x = if changes_top + changes_h > main_bottom {
-            changes_top = TOP;
-            side_x + SIDE_COL.w + COLUMN_GAP
-        } else {
-            side_x
+    let mut top = TOP;
+    let mut widest = ROW_X + ROW_W;
+    for (i, c) in chats.iter().enumerate() {
+        let r = row(c, top);
+        let wins = || {
+            std::iter::once(&r.main)
+                .chain(&r.branches)
+                .chain(&r.viewers)
         };
-        let (fill, rects) = stack(&col, x, changes_top, c.changes, &[]);
+        let r_edge = wins().map(right).fold(f32::MIN, f32::max) + ROW_INSET;
+        let b_edge = wins().map(bottom).fold(f32::MIN, f32::max) + ROW_PAD_BOTTOM;
+        let fill = Rect {
+            x: ROW_X,
+            y: top,
+            w: (r_edge - ROW_X).max(ROW_W),
+            h: b_edge - top,
+        };
+        widest = widest.max(right(&fill));
         out.sections
-            .push(section(CHANGES, "Changes", Some(c.changes as u32), fill));
-        out.changes = rects;
+            .push(section(chat_section(i), &c.label, None, fill));
+        out.chats.push(r);
+        top = bottom(&fill) + SECTION_GAP;
+    }
+    if pinned > 0 {
+        let x = widest + COLUMN_GAP;
+        let rects = column(
+            x + ROW_INSET,
+            TOP + ROW_PAD_TOP,
+            DIFF_WIN_W,
+            VIEWER_H,
+            VIEWER_GAP,
+            pinned,
+        );
+        let fill = Rect {
+            x,
+            y: TOP,
+            w: DIFF_WIN_W + 2. * ROW_INSET,
+            h: rects.last().map_or(0., bottom) + ROW_PAD_BOTTOM - TOP,
+        };
+        out.sections
+            .push(section(PINNED, "Pinned", Some(pinned as u32), fill));
+        out.pinned = rects;
     }
     out
 }
@@ -267,99 +325,125 @@ mod tests {
         }
     }
 
-    #[test]
-    fn canvas_1_shape() {
-        let l = workbench(
-            Counts {
-                parked: 4,
-                main: true,
-                branches: 2,
-                changes: 1,
-            },
-            &[],
-        );
-        let ids: Vec<_> = l.sections.iter().map(|s| s.id).collect();
-        assert_eq!(ids, [PARKED, MAIN, BRANCHES, CHANGES]);
-        let main = l.main.unwrap();
-        assert_eq!((main.x, main.y, main.w, main.h), (382., 124., 511., 773.));
-        assert_eq!(l.branches[0].x, 960.);
-        // Two branches leave room for Changes in the same column.
-        assert_eq!(l.changes[0].x, 960.);
-        assert!(l.changes[0].y > l.branches[1].y + l.branches[1].h);
-    }
-
-    #[test]
-    fn many_lanes_widen_the_gutter_and_heights_stack() {
-        let base = |branches| {
-            workbench(
-                Counts {
-                    parked: 0,
-                    main: true,
-                    branches,
-                    changes: 0,
-                },
-                &[300., 250.],
-            )
-        };
-        // Up to 5 lanes fit canvas-1's gutter; the 6th moves the column.
-        assert_eq!(base(3).branches[0].x, 960.);
-        assert_eq!(base(5).branches[0].x, 960.);
-        assert!(base(6).branches[0].x > 960.);
-        // 9 lanes, 5 apart: 23 + 40 + 23 between the windows.
-        let l = base(9);
-        let main = l.main.unwrap();
-        assert_eq!(l.branches[0].x - (main.x + main.w), 86.);
-        // Given heights, then the default; one gap between each.
-        assert_eq!(l.branches[0].h, 300.);
-        assert_eq!(l.branches[1].y, l.branches[0].y + 300. + 31.);
-        assert_eq!(l.branches[2].h, 220.);
-    }
-
-    #[test]
-    fn empty_sections_are_absent_and_long_branches_push_changes_right() {
-        let l = workbench(
-            Counts {
-                parked: 0,
-                main: false,
-                branches: 5,
-                changes: 2,
-            },
-            &[],
-        );
-        let ids: Vec<_> = l.sections.iter().map(|s| s.id).collect();
-        assert_eq!(ids, [BRANCHES, CHANGES]);
-        assert!(l.changes[0].x > l.branches[0].x + l.branches[0].w);
-        assert_eq!(l.changes[0].y, l.branches[0].y);
-    }
-
-    #[test]
-    fn nothing_overlaps_and_windows_sit_in_their_fill() {
-        for n in 0..12 {
-            let l = workbench(
-                Counts {
-                    parked: n % 3,
-                    main: n % 2 == 0,
-                    branches: n,
-                    changes: n / 2,
-                },
-                &[],
-            );
-            let wins: Vec<Rect> = l
-                .parked
+    fn chat(branches: &[(Option<usize>, f32)], viewers: usize) -> ChatIn {
+        ChatIn {
+            label: "c".into(),
+            branches: branches
                 .iter()
-                .chain(&l.main)
-                .chain(&l.branches)
-                .chain(&l.changes)
-                .copied()
-                .collect();
-            for (i, a) in wins.iter().enumerate() {
-                for b in &wins[i + 1..] {
-                    assert!(!overlaps(a, b), "{a:?} {b:?}");
+                .map(|&(parent, h)| BranchIn { parent, h })
+                .collect(),
+            viewers,
+        }
+    }
+
+    #[test]
+    fn first_chat_keeps_canvas_1s_place_and_rows_stack_down() {
+        let l = workbench(0, &[chat(&[], 0), chat(&[], 1)], 0);
+        let a = l.chats[0].main;
+        assert_eq!((a.x, a.y, a.w, a.h), (382., 124., 511., 773.));
+        let b = l.chats[1].main;
+        // Rows = chats: the second sits below the first's whole section, same x.
+        assert_eq!(b.x, a.x);
+        assert!(b.y > bottom(&l.sections[0].rect));
+        assert_eq!(
+            l.sections.iter().map(|s| s.id).collect::<Vec<_>>(),
+            [MAIN, MAIN + 1]
+        );
+    }
+
+    #[test]
+    fn branches_spawn_below_right_stack_and_go_deeper_right() {
+        // 0 and 1 off the chat, 2 off 0, 3 off the chat again.
+        let l = workbench(
+            0,
+            &[chat(
+                &[(None, 220.), (None, 300.), (Some(0), 220.), (None, 220.)],
+                0,
+            )],
+            0,
+        );
+        let (m, b) = (l.chats[0].main, &l.chats[0].branches);
+        // Overlapping the chat's bottom-right corner a little.
+        assert_eq!(b[0].x, right(&m) - BRANCH_OVER_X);
+        assert_eq!(b[0].y, bottom(&m) - BRANCH_OVER_Y);
+        assert!(b[0].x < right(&m) && b[0].y < bottom(&m));
+        // Siblings stack under, one gap apart, same x.
+        assert_eq!(b[1].x, b[0].x);
+        assert_eq!(b[1].y, bottom(&b[0]) + BRANCH_STACK);
+        assert_eq!(b[3].y, bottom(&b[1]) + BRANCH_STACK);
+        // A branch of a branch: below-right of its parent, one column further right.
+        assert_eq!(b[2].x, right(&b[0]) - BRANCH_OVER_X);
+        assert_eq!(b[2].y, bottom(&b[0]) - BRANCH_OVER_Y);
+        // Same-depth windows never overlap.
+        for (i, x) in b.iter().enumerate() {
+            for y in &b[i + 1..] {
+                if x.x == y.x {
+                    assert!(!overlaps(x, y), "{x:?} {y:?}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_growing_tree_pushes_the_next_chat_down() {
+        let small = workbench(0, &[chat(&[], 0), chat(&[], 0)], 0);
+        let big = workbench(
+            0,
+            &[chat(&[(None, 400.), (None, 400.)], 0), chat(&[], 0)],
+            0,
+        );
+        let below = |l: &Layout| l.chats[1].main.y;
+        assert!(below(&big) > below(&small));
+        // Below the first row's lowest branch.
+        let last = big.chats[0].branches[1];
+        assert!(below(&big) > bottom(&last));
+    }
+
+    #[test]
+    fn viewers_sit_right_of_the_tree_and_lanes_widen_their_gutter() {
+        let l = workbench(0, &[chat(&[(None, 220.)], 2)], 0);
+        let c = &l.chats[0];
+        let tree_right = right(&c.branches[0]);
+        assert_eq!(c.viewers[0].x, tree_right + GUTTER);
+        assert_eq!(c.viewers[0].y, c.main.y);
+        assert_eq!(c.viewers[1].y, bottom(&c.viewers[0]) + VIEWER_GAP);
+        // Up to 5 lanes fit; the 6th moves the column.
+        let x = |n| workbench(0, &[chat(&[], n)], 0).chats[0].viewers[0].x;
+        assert_eq!(x(5), right(&c.main) + GUTTER);
+        assert!(x(6) > x(5));
+    }
+
+    #[test]
+    fn sections_never_overlap_and_hold_their_windows() {
+        for n in 0..8 {
+            let chats: Vec<ChatIn> = (0..n % 4 + 1)
+                .map(|k| {
+                    let br: Vec<_> = (0..(n + k) % 4)
+                        .map(|i| (if i > 1 { Some(i - 1) } else { None }, 220.))
+                        .collect();
+                    chat(&br, k % 3)
+                })
+                .collect();
+            let l = workbench(n % 3, &chats, n % 2);
             for (i, a) in l.sections.iter().enumerate() {
                 for b in &l.sections[i + 1..] {
-                    assert!(!overlaps(&a.rect, &b.rect));
+                    assert!(!overlaps(&a.rect, &b.rect), "{a:?} {b:?}");
+                }
+            }
+            let rows: Vec<&Section> = l.sections.iter().filter(|s| s.id >= MAIN).collect();
+            for (s, c) in rows.iter().zip(&l.chats) {
+                for w in std::iter::once(&c.main)
+                    .chain(&c.branches)
+                    .chain(&c.viewers)
+                {
+                    assert!(
+                        w.x >= s.rect.x
+                            && w.y >= s.rect.y
+                            && right(w) <= right(&s.rect)
+                            && bottom(w) <= bottom(&s.rect),
+                        "{w:?} outside {:?}",
+                        s.rect
+                    );
                 }
             }
         }

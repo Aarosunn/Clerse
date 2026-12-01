@@ -17,7 +17,7 @@ use serde_json::Value;
 
 use clerse_theme::tokens::{FOLD_BASE, FOLD_TAB};
 
-use crate::layout::{self, Counts};
+use crate::layout;
 use crate::markdown;
 use crate::scene::*;
 use crate::state::{Mode, Model, is_question, is_task_tool, questions};
@@ -172,30 +172,66 @@ pub fn derive(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
     };
     d.scene.crumb = vec![crumb(&project.name, false, false)];
 
-    let threads = threads(&model.nodes, &ui.fork_heads);
+    let mut threads = threads(&model.nodes, &ui.fork_heads);
     let index: HashMap<NodeId, usize> = model
         .nodes
         .iter()
         .enumerate()
         .map(|(i, n)| (n.id, i))
         .collect();
+    // The chat (root node) of every node. Tree order: a head's parent is in an earlier thread.
+    let mut chat_of: HashMap<NodeId, NodeId> = HashMap::new();
+    for t in &threads {
+        let head = &model.nodes[t.nodes[0]];
+        let chat = head
+            .parent_id
+            .and_then(|p| chat_of.get(&p).copied())
+            .unwrap_or(head.id);
+        for &i in &t.nodes {
+            chat_of.insert(model.nodes[i].id, chat);
+        }
+    }
+    // A closed chat (`chat.canvas`) is not drawn at all: no window, no line, no Viewer.
+    let off = |id: &NodeId| {
+        index
+            .get(id)
+            .is_some_and(|&i| model.nodes[i].content.off_canvas)
+    };
+    threads.retain(|t| !chat_of.get(&t.head).is_some_and(off));
     for t in &threads {
         for &i in &t.nodes {
             d.win_of_node.insert(model.nodes[i].id, t.head as WinId);
         }
     }
 
-    // Which windows go where. Main = the first root's chain.
-    let main_head = model.nodes.first().map(|n| n.id);
-    let (mut parked, mut main, mut branches) = (vec![], None, vec![]);
+    // Which windows go where: one row per chat (its root thread), its branches under it.
+    let mut parked = vec![];
+    // Per chat: (root thread, branch threads with the branch index of their parent window).
+    let mut chats: Vec<(NodeId, Option<usize>, Vec<(usize, Option<usize>)>)> = vec![];
     for (ti, t) in threads.iter().enumerate() {
+        let chat = chat_of[&t.head];
+        if t.head == chat {
+            chats.push((chat, None, vec![]));
+        }
         if ui.parked.contains(&t.head) {
             parked.push(ti);
-        } else if Some(t.head) == main_head {
-            main = Some(ti);
-        } else {
-            branches.push(ti);
+            continue;
         }
+        let Some(c) = chats.iter_mut().find(|c| c.0 == chat) else {
+            continue;
+        };
+        if t.head == chat {
+            c.1 = Some(ti);
+            continue;
+        }
+        // The parent window: a branch of this chat already placed, else the chat window.
+        let parent_win = model.nodes[t.nodes[0]]
+            .parent_id
+            .and_then(|p| d.win_of_node.get(&p).copied());
+        let parent =
+            c.2.iter()
+                .position(|&(bt, _)| Some(threads[bt].head as WinId) == parent_win);
+        c.2.push((ti, parent));
     }
     // Open attachments, in tree order of their message.
     let mut changes: Vec<(NodeId, usize)> = ui
@@ -249,20 +285,22 @@ pub fn derive(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         .retain(|(w, _), _| !ui.parked.contains(&(*w as NodeId)));
     d.request_of_item
         .retain(|(w, _), _| !ui.parked.contains(&(*w as NodeId)));
-    let main_w = main.map(|ti| {
-        let t = &threads[ti];
-        thread_win(&ctx, &mut d, Some(t.head), &t.nodes, ZERO)
-    });
-    let branch_w: Vec<Win> = branches
+    // Per chat: its window (none while parked) and its branch windows.
+    let chat_w: Vec<(Option<Win>, Vec<Win>)> = chats
         .iter()
-        .map(|ti| {
-            let t = &threads[*ti];
-            let mut w = thread_win(&ctx, &mut d, Some(t.head), &t.nodes, ZERO);
-            w.section = Some(layout::BRANCHES);
-            w
+        .enumerate()
+        .map(|(ci, (_, main, branches))| {
+            let mut win = |ti: usize| {
+                let t = &threads[ti];
+                let mut w = thread_win(&ctx, &mut d, Some(t.head), &t.nodes, ZERO);
+                w.section = Some(layout::chat_section(ci));
+                w
+            };
+            let m = main.map(&mut win);
+            let b = branches.iter().map(|&(ti, _)| win(ti)).collect();
+            (m, b)
         })
         .collect();
-    let heights: Vec<f32> = branch_w.iter().map(branch_height).collect();
 
     // Open attachments grouped into Viewers by group key (the chat unless a tab was moved).
     let mut groups: Vec<(WinId, Vec<(NodeId, usize)>)> = vec![];
@@ -278,42 +316,76 @@ pub fn derive(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
             None => groups.push((key, vec![(node, tool)])),
         }
     }
-    let l = layout::workbench(
-        Counts {
-            parked: parked.len(),
-            main: main.is_some() || empty,
-            branches: branches.len(),
-            changes: groups.len() + ui.pinned_files.len(),
-        },
-        &heights,
-    );
+    // Each Viewer goes in the row of its first tab's chat.
+    let chat_ix = |node: &NodeId| {
+        chat_of
+            .get(node)
+            .and_then(|c| chats.iter().position(|x| x.0 == *c))
+    };
+    let mut slots: Vec<Vec<usize>> = vec![vec![]; chats.len().max(1)];
+    for (gi, g) in groups.iter().enumerate() {
+        slots[chat_ix(&g.1[0].0).unwrap_or(0)].push(gi);
+    }
+    let mut ins: Vec<layout::ChatIn> = chats
+        .iter()
+        .zip(&chat_w)
+        .zip(&slots)
+        .map(|(((_, _, branches), (m, bw)), vs)| layout::ChatIn {
+            label: m
+                .as_ref()
+                .map_or_else(|| "Chat".into(), |w| w.title.clone()),
+            branches: branches
+                .iter()
+                .zip(bw)
+                .map(|(&(_, parent), w)| layout::BranchIn {
+                    parent,
+                    h: branch_height(w),
+                })
+                .collect(),
+            viewers: vs.len(),
+        })
+        .collect();
+    if empty {
+        ins.push(layout::ChatIn {
+            label: "New chat".into(),
+            branches: vec![],
+            viewers: 0,
+        });
+    }
+    let l = layout::workbench(parked.len(), &ins, ui.pinned_files.len());
     d.scene.sections = l.sections;
-    let placed = |mut w: Win, r: Option<&Rect>| {
-        w.rect = r.copied().unwrap_or(ZERO);
+    // Viewer rects by group index.
+    let mut viewer_rect: Vec<(Rect, Option<SectionId>)> = vec![(ZERO, None); groups.len()];
+    for (ci, (vs, out)) in slots.iter().zip(&l.chats).enumerate() {
+        for (gi, r) in vs.iter().zip(&out.viewers) {
+            viewer_rect[*gi] = (*r, Some(layout::chat_section(ci)));
+        }
+    }
+    let placed = |mut w: Win, r: Rect| {
+        w.rect = r;
         w
     };
-    d.scene
-        .windows
-        .extend(empty_w.map(|w| placed(w, l.main.as_ref())));
+    if let Some(w) = empty_w {
+        d.scene.windows.push(placed(w, l.chats[0].main));
+    }
     d.scene.windows.extend(
         parked_w
             .into_iter()
             .zip(&l.parked)
-            .map(|(w, r)| placed(w, Some(r))),
+            .map(|(w, r)| placed(w, *r)),
     );
-    d.scene
-        .windows
-        .extend(main_w.map(|w| placed(w, l.main.as_ref())));
-    d.scene.windows.extend(
-        branch_w
-            .into_iter()
-            .zip(&l.branches)
-            .map(|(w, r)| placed(w, Some(r))),
-    );
+    for ((m, bw), out) in chat_w.into_iter().zip(&l.chats) {
+        d.scene.windows.extend(m.map(|w| placed(w, out.main)));
+        d.scene.windows.extend(
+            bw.into_iter()
+                .zip(&out.branches)
+                .map(|(w, r)| placed(w, *r)),
+        );
+    }
 
     // Attachment windows and their lines; mark the margin icons open. A chat's open attachments
     // are one tabbed Viewer when there are two or more (window id: its first tab's), else a window each.
-    for ((key, group), rect) in groups.iter().zip(&l.changes) {
+    for ((key, group), &(rect, section)) in groups.iter().zip(&viewer_rect) {
         let id = attachment_win(group[0].0, group[0].1);
         let shown = ui
             .viewer_tab
@@ -351,7 +423,8 @@ pub fn derive(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
             }
         }
         let tc = &model.nodes[index[&shown.0]].content.tools[shown.1];
-        let mut w = attachment_window(id, tc, *rect);
+        let mut w = attachment_window(id, tc, rect);
+        w.section = section;
         d.title_key.insert(id, TitleKey::Viewer(*key));
         if let Some(t) = ui.titles.get(&TitleKey::Viewer(*key)) {
             w.title.clone_from(t);
@@ -372,17 +445,12 @@ pub fn derive(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         d.scene.windows.push(w);
     }
     // Pinned files follow the attachments in the same column; no chat link (they belong to none).
-    for (i, (f, rect)) in ui
-        .pinned_files
-        .iter()
-        .zip(l.changes.iter().skip(groups.len()))
-        .enumerate()
-    {
+    for (i, (f, rect)) in ui.pinned_files.iter().zip(&l.pinned).enumerate() {
         let key = TitleKey::File(f.path.clone());
         d.title_key.insert(pinned_win(i), key.clone());
         d.scene.windows.push(Win {
             id: pinned_win(i),
-            section: Some(layout::CHANGES),
+            section: Some(layout::PINNED),
             kind: WinKind::File,
             title: ui
                 .titles
@@ -1270,7 +1338,7 @@ fn attachment_window(id: WinId, t: &ToolCall, rect: Rect) -> Win {
     };
     Win {
         id,
-        section: Some(layout::CHANGES),
+        section: None,
         kind,
         title,
         meta: stat(t),

@@ -51,9 +51,28 @@ pub struct LinkSpec {
 }
 
 /// Whether a link leaves through the source's left side, so the caller should anchor it on the
-/// window's left edge. True unless the target starts right of the source.
+/// window's left edge. True unless the target starts right of the source or [`drops`] below it.
 pub fn exits_left(from_win: &Rect, to_win: &Rect) -> bool {
-    to_win.x < from_win.x + from_win.w
+    to_win.x < from_win.x + from_win.w && !drops(from_win, to_win)
+}
+
+/// A target spawned below-right of its source, overlapping it (a branch, V010-SPEC 6): its line
+/// leaves the source's right edge, goes out [`DROP_OUT`] and drops onto the target's top edge.
+pub fn drops(from_win: &Rect, to_win: &Rect) -> bool {
+    to_win.x > from_win.x && to_win.x < from_win.x + from_win.w && to_win.y > from_win.y
+}
+
+/// How far a dropping line runs out of its source before it turns down (preview: 18).
+pub const DROP_OUT: f32 = 18.;
+/// A dropping line lands at least this far inside its target's top edge (preview: 26).
+const DROP_INSET: f32 = 26.;
+
+fn drop_path(l: &LinkSpec) -> Vec<Point> {
+    let t = &l.to_win;
+    let x = (l.from.x + DROP_OUT)
+        .max(t.x + DROP_INSET)
+        .min(t.x + t.w - DROP_INSET);
+    simplify(vec![l.from, Point { x, y: l.from.y }, Point { x, y: t.y }])
 }
 
 /// Where a line enters `to_win`.
@@ -65,11 +84,54 @@ pub fn entry(to_win: &Rect) -> Point {
 }
 
 /// Route every link around `windows` (all rects on the canvas). One axis-aligned polyline per
-/// link, same order, for `clerse_theme::shapes::boxy_line`.
+/// link, same order, for `clerse_theme::shapes::boxy_line`. A [`drops`] link is one elbow onto
+/// its target's top. The rest are routed in clusters: links whose windows share a y-range (one
+/// chat row) go together, among only the windows in that range, so the columns of one row do
+/// not merge with another row's.
+// ponytail: a path that detours through the open gap under a cluster can still meet a window
+// of the row below; route against every window if that shows up.
+pub fn route(links: &[LinkSpec], windows: &[Rect]) -> Vec<Vec<Point>> {
+    let mut out: Vec<Vec<Point>> = vec![vec![]; links.len()];
+    let span = |l: &LinkSpec| {
+        let (a, b) = (&l.from_win, &l.to_win);
+        (a.y.min(b.y), (a.y + a.h).max(b.y + b.h))
+    };
+    let mut rest: Vec<usize> = vec![];
+    for (i, l) in links.iter().enumerate() {
+        if drops(&l.from_win, &l.to_win) {
+            out[i] = drop_path(l);
+        } else {
+            rest.push(i);
+        }
+    }
+    rest.sort_by(|&a, &b| span(&links[a]).0.total_cmp(&span(&links[b]).0));
+    let mut k = 0;
+    while k < rest.len() {
+        let (lo, mut hi) = span(&links[rest[k]]);
+        let mut end = k + 1;
+        while end < rest.len() && span(&links[rest[end]]).0 <= hi {
+            hi = hi.max(span(&links[rest[end]]).1);
+            end += 1;
+        }
+        let ids = &rest[k..end];
+        let ls: Vec<LinkSpec> = ids.iter().map(|&i| links[i]).collect();
+        let ws: Vec<Rect> = windows
+            .iter()
+            .filter(|r| r.y < hi && r.y + r.h > lo)
+            .copied()
+            .collect();
+        for (&i, p) in ids.iter().zip(route_cluster(&ls, &ws)) {
+            out[i] = p;
+        }
+        k = end;
+    }
+    out
+}
+
 // ponytail: bands are merged x-ranges over the whole canvas, which assumes a columnar layout.
 // A window bridging two columns merges them into one band; switch to per-span channel search
 // if layouts stop being columnar.
-pub fn route(links: &[LinkSpec], windows: &[Rect]) -> Vec<Vec<Point>> {
+fn route_cluster(links: &[LinkSpec], windows: &[Rect]) -> Vec<Vec<Point>> {
     let mut all: Vec<Rect> = windows.to_vec();
     all.extend(links.iter().flat_map(|l| [l.from_win, l.to_win]));
     let bands = merge(all.iter().map(|r| (r.x, r.x + r.w)).collect());
@@ -417,6 +479,52 @@ mod tests {
         lanes.sort_by(f32::total_cmp);
         lanes.dedup();
         assert_eq!(lanes.len(), 3, "lanes not distinct");
+    }
+
+    fn r(x: f32, y: f32, w: f32, h: f32) -> Rect {
+        Rect { x, y, w, h }
+    }
+
+    #[test]
+    fn a_branch_below_right_gets_one_elbow_onto_its_top() {
+        let chat = r(382., 124., 511., 773.);
+        let branch = r(837., 869., 588., 220.);
+        assert!(drops(&chat, &branch));
+        assert!(!exits_left(&chat, &branch), "anchored on the right edge");
+        let from = Point { x: 893., y: 400. };
+        let p = route(
+            &[LinkSpec {
+                from,
+                from_win: chat,
+                to_win: branch,
+            }],
+            &[chat, branch],
+        );
+        let x = 893. + DROP_OUT;
+        assert_eq!(
+            p[0],
+            vec![from, Point { x, y: 400. }, Point { x, y: branch.y }]
+        );
+        // A window right of or straight below its source is not a drop.
+        assert!(!drops(&chat, &r(960., 124., 588., 220.)));
+        assert!(!drops(&chat, &r(382., 950., 511., 220.)));
+    }
+
+    #[test]
+    fn rows_route_apart_so_one_rows_columns_do_not_merge_with_anothers() {
+        // Row 1: chat and a Viewer right of it. Row 2 (below): a wide window bridging the gutter
+        // of row 1. Routed together, it would merge the two columns into one band.
+        let chat = r(382., 124., 511., 773.);
+        let viewer = r(960., 124., 600., 200.);
+        let wide = r(382., 1000., 1400., 600.);
+        let link = LinkSpec {
+            from: Point { x: 893., y: 300. },
+            from_win: chat,
+            to_win: viewer,
+        };
+        let p = &route(&[link], &[chat, viewer, wide])[0];
+        assert_eq!(*p.last().unwrap(), entry(&viewer));
+        assert!(p.iter().all(|q| q.x >= 893. && q.y < 1000.), "{p:?}");
     }
 
     #[test]

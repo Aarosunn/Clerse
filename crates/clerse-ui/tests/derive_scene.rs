@@ -110,7 +110,8 @@ fn single_chain_is_one_window() {
     );
     assert_eq!(d.node_of_item[&(1, 2)], 3);
     let labels: Vec<_> = d.scene.sections.iter().map(|s| s.label.as_str()).collect();
-    assert_eq!(labels, ["Main thread"]);
+    // One section per chat row, labelled with the chat's title (V010-SPEC 2).
+    assert_eq!(labels, ["prompt 1"]);
     assert!(d.scene.links.is_empty());
 }
 
@@ -230,8 +231,40 @@ fn second_root_is_another_thread() {
     nodes.extend([u(7, None), a(8, 7)]);
     let d = run(&model(nodes), &UiState::default());
     assert_eq!(threads(&d), [1, 7]);
-    assert_eq!(win(&d, 7).section, Some(clerse_ui::layout::BRANCHES));
+    // Rows = chats: the second chat has a row (section) of its own, below the first.
+    assert_eq!(win(&d, 7).section, Some(clerse_ui::layout::chat_section(1)));
+    assert_eq!(win(&d, 7).rect.x, win(&d, 1).rect.x);
+    assert!(win(&d, 7).rect.y > win(&d, 1).rect.y + win(&d, 1).rect.h);
     assert!(d.scene.links.is_empty());
+}
+
+#[test]
+fn a_closed_chat_is_not_drawn_and_its_row_goes() {
+    let mut nodes = chain();
+    nodes.extend([u(7, None), a(8, 7), u(9, Some(8))]);
+    nodes[0].content.off_canvas = true;
+    let mut m = model(nodes);
+    m.select(Some(3));
+    let d = run(&m, &UiState::default());
+    // Chat 1 is closed: only chat 7 is drawn, in the first row; nothing maps to chat 1.
+    assert_eq!(threads(&d), [7]);
+    assert_eq!(win(&d, 7).section, Some(clerse_ui::layout::MAIN));
+    assert!(!d.win_of_node.contains_key(&3));
+    assert_eq!(
+        d.scene.selected, None,
+        "the selection was in the closed chat"
+    );
+}
+
+#[test]
+fn a_branch_opens_below_right_of_its_chat_overlapping_its_corner() {
+    let mut nodes = chain();
+    nodes.extend([u(5, Some(2)), a(6, 5)]);
+    let d = run(&model(nodes), &UiState::default());
+    let (c, b) = (win(&d, 1).rect, win(&d, 5).rect);
+    assert!(b.x > c.x && b.x < c.x + c.w, "{c:?} {b:?}");
+    assert!(b.y > c.y && b.y < c.y + c.h, "{c:?} {b:?}");
+    assert_eq!(win(&d, 5).section, win(&d, 1).section);
 }
 
 fn tool(name: &str, input: Value, result: Option<&str>, is_error: bool) -> ToolCall {

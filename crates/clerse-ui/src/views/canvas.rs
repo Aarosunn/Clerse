@@ -14,7 +14,7 @@ use gpui::{
 
 use super::stream::Lit;
 use super::window::{Anchor, Anchors, ThreadWindow, dot_state};
-use crate::route::{LinkSpec, Point as RPoint, exits_left, route};
+use crate::route::{LinkSpec, Point as RPoint, drops, exits_left, route};
 use crate::scene::{LinkKind, Rect, Scene, WinId};
 
 /// Pan (screen px of world origin) and zoom (1.0 = the mockups' natural size).
@@ -395,6 +395,24 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
         })
         .collect();
     let obstacles: Vec<Rect> = rects.iter().map(|(_, r)| *r).collect();
+    // A branch's line drops behind the windows it passes (its earlier siblings, V010-SPEC 6);
+    // every other line runs in free space and ends on a margin icon, so it stays on top.
+    let (under, jobs): (Vec<LineJob>, Vec<LineJob>) = jobs
+        .into_iter()
+        .partition(|j| drops(&j.from_rect, &j.to_rect));
+    let lines_under = {
+        let (anchors, last) = (anchors.clone(), last.clone());
+        // Drops never reach the router, so a cache of their own per frame costs nothing.
+        let cache: RouteCache = Rc::default();
+        paint_canvas(
+            |_, _, _| {},
+            move |b, _, w, _| paint_lines(b, w, &under, &[], &anchors, &last, &cache),
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+    };
     let (anchors, last, routes) = (anchors.clone(), last.clone(), routes.clone());
     let lines = paint_canvas(
         |_, _, _| {},
@@ -478,6 +496,7 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
         .top(px(camera.pan.y))
         .size_full()
         .children(sections)
+        .child(lines_under)
         .children(wins)
         .child(lines);
     // The world is laid out at the canvas zoom; the enclosing rem is the chrome's 16 px.
