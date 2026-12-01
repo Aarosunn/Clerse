@@ -100,7 +100,7 @@ impl Workbench {
         let Some(l) = self.live_mut() else {
             return;
         };
-        let Some(node) = l.model.selected else {
+        let Some(node) = l.model.live_selected() else {
             l.model.status = "progress: select a chat first".into();
             l.dirty = true;
             return cx.notify();

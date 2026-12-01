@@ -788,6 +788,9 @@ impl Model {
                 let Some(node) = parse::<Node>(value) else {
                     return vec![];
                 };
+                if Some(node.project_id) != self.project {
+                    return vec![]; // the workspace changed meanwhile
+                }
                 let id = node.id;
                 self.upsert(node);
                 self.select(Some(id));
@@ -816,7 +819,9 @@ impl Model {
                 calls
             }
             Call::TurnSend { .. } | Call::TurnResend { .. } => {
-                if let Some(t) = parse::<TurnStarted>(value) {
+                if let Some(t) = parse::<TurnStarted>(value)
+                    && Some(t.user_node.project_id) == self.project
+                {
                     let id = t.assistant_node.id;
                     // Where the turn continues from (a resend's is the re-asked message's parent).
                     let from = t.user_node.parent_id.unwrap_or(t.user_node.id);
@@ -1364,7 +1369,7 @@ impl Model {
                 // workspace and window (the daemon keeps that for old clients; review-6 #6). The
                 // daemon's cancel is idempotent, and the turn may be one this window hasn't seen
                 // stream yet.
-                let Some(node_id) = self.selected else {
+                let Some(node_id) = self.live_selected() else {
                     self.status = "no chat selected".into();
                     return vec![];
                 };
@@ -1721,7 +1726,7 @@ impl Model {
     /// `E`: edit the selected chat's description in the composer (one line; Enter saves, Esc
     /// cancels, an empty text clears it).
     pub fn arm_description(&mut self) {
-        let Some(root) = self.selected.and_then(|id| self.root_of(id)) else {
+        let Some(root) = self.live_selected().and_then(|id| self.root_of(id)) else {
             self.status = "select a chat to describe".into();
             return;
         };
@@ -1833,6 +1838,7 @@ impl Model {
         if self.selected != Some(req.node_id) {
             if key == "escape" {
                 self.prev_mode = Mode::Normal;
+                self.disarm(); // Esc cancels an armed edit, as it does in the composer
             }
             self.show_front();
             return vec![];
@@ -1842,8 +1848,10 @@ impl Model {
         }
         if key == "escape" {
             // Esc leaves the composer: once the card is answered, stay on the canvas. The card
-            // may belong to another thread than the one typed in: bring it on screen.
+            // may belong to another thread than the one typed in: bring it on screen. An armed
+            // edit (description, resend) is cancelled, as Esc does in the composer.
             self.prev_mode = Mode::Normal;
+            self.disarm();
             self.show_front();
             return vec![];
         }
@@ -4342,6 +4350,60 @@ mod tests {
         for k in keys {
             assert!(!answers(&m.key(k)), "{k} answered a request with no card");
         }
+    }
+
+    /// review-p4 lows: `E` and ctrl-c act on the live selection only (a closed chat's
+    /// description or turn is not changed from the "New chat" window).
+    #[test]
+    fn e_and_ctrl_c_ignore_a_selection_left_in_a_closed_chat() {
+        let mut m = model();
+        m.select(Some(2));
+        close_chat_1(&mut m);
+        m.key("E");
+        assert!(m.desc_armed.is_none() && m.mode == Mode::Normal);
+        assert!(m.key("ctrl-c").is_empty());
+    }
+
+    /// review-p4 low: Esc on a request card that came up over an armed edit disarms it, so a
+    /// later prompt is not saved as the description.
+    #[test]
+    fn escape_on_a_request_card_disarms_an_armed_description() {
+        let mut m = model();
+        m.select(Some(2));
+        m.key("E");
+        assert!(m.desc_armed.is_some());
+        m.apply(Event::ControlRequest(permission("r1", "Bash", json!({}))));
+        assert_eq!(m.mode, Mode::Modal);
+        m.key("escape");
+        assert!(m.desc_armed.is_none() && m.resend.is_none());
+    }
+
+    /// review-p4 low: an answer for another workspace (switched during the round trip) is not
+    /// put into this one.
+    #[test]
+    fn answers_for_another_workspace_are_not_upserted() {
+        let mut m = model();
+        let mut n = node(9, Some(2), Role::User);
+        n.project_id = 7;
+        let made = Call::BranchCreate {
+            project_id: 7,
+            parent_id: Some(2),
+        };
+        m.on_response(&made, Ok(json!(n)));
+        assert!(m.index_of(9).is_none());
+        assert_eq!(m.selected, Some(4));
+        let mut a = node(11, Some(10), Role::Assistant);
+        a.project_id = 7;
+        let mut u = node(10, Some(2), Role::User);
+        u.project_id = 7;
+        let send = Call::TurnSend {
+            node_id: 2,
+            prompt: "x".into(),
+            options: Default::default(),
+            attachments: vec![],
+        };
+        m.on_response(&send, Ok(json!({"user_node": u, "assistant_node": a})));
+        assert!(m.index_of(10).is_none() && m.index_of(11).is_none());
     }
 
     #[test]
