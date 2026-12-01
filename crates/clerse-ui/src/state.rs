@@ -228,6 +228,8 @@ pub struct Model {
     /// The Hub inbox's decided requests, newest first: `inbox.list` (when the Hub opens), then
     /// `permission_resolved` while running. `since` is 0: the Hub picks "today" itself.
     pub decided: Vec<DecidedPermission>,
+    /// Requests this client answered whose `permission_resolved` has not arrived yet.
+    answered: Vec<PermissionRequest>,
     /// `a`: the selected chat's collection panel is open (canvas and Read mode).
     pub collection_open: bool,
     /// Undo / redo stacks, one per surface (`u` / `ctrl-r`; `act` records an action).
@@ -316,6 +318,7 @@ impl Model {
             plans: HashMap::new(),
             layout: None,
             decided: vec![],
+            answered: vec![],
             collection_open: false,
             undo: Undo::default(),
             btw_armed: false,
@@ -757,8 +760,12 @@ impl Model {
                 }
                 vec![]
             }
+            // The daemon writes this answer before the `permission_resolved` broadcast: keep the
+            // request aside so that event can still add it to "Decided today".
             Call::PermissionRespond { request_id, .. } => {
-                self.drop_permission(request_id);
+                if let Some(req) = self.drop_permission(request_id) {
+                    self.answered.push(req);
+                }
                 vec![]
             }
             Call::BranchCreate {
@@ -952,7 +959,12 @@ impl Model {
                         resolved_at: Some(at),
                     });
                 }
-                let Some(req) = self.drop_permission(&request_id) else {
+                let answered = self
+                    .answered
+                    .iter()
+                    .position(|r| r.request_id == request_id)
+                    .map(|i| self.answered.remove(i));
+                let Some(req) = self.drop_permission(&request_id).or(answered) else {
                     return;
                 };
                 // The Hub's "Decided today" (cancelled requests never waited on a decision).
@@ -4153,6 +4165,24 @@ mod tests {
         assert_eq!(m.decided.len(), 1);
         assert_eq!(m.decided[0].request.request_id, "r1");
         assert_eq!(m.decided[0].resolved_at, 9);
+
+        // review-p4: our own answer arrives before the broadcast event (the daemon writes the RPC
+        // answer first); the decision must still join "Decided today".
+        let mut m = model();
+        m.apply(Event::ControlRequest(permission("r2", "Bash", json!({}))));
+        let calls = m.key("y");
+        m.on_response(&calls[0], Ok(json!({})));
+        m.apply(Event::PermissionResolved {
+            request_id: "r2".into(),
+            allowed: true,
+            reason: "allowed".into(),
+            tool_use_id: None,
+            outcome: Some(PermissionOutcome::Allowed),
+            resolved_at: Some(10),
+        });
+        assert!(m.permissions.is_empty());
+        assert_eq!(m.decided.len(), 1, "decided after our own answer");
+        assert_eq!(m.mode, Mode::Normal);
     }
 
     #[test]
