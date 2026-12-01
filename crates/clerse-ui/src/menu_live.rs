@@ -166,6 +166,10 @@ pub struct MenuState {
     pub suggested_collapsed: bool,
     /// UI-only controls: sort, filter dropdowns, side-card tab, model pick (see `ui`).
     pub ui: MenuUi,
+    /// The first `d` of `dd` (trash) was pressed; any other key clears it.
+    pub pending_d: bool,
+    /// One-line notice in the status line ("undid trash clerse"); cleared by the next key.
+    pub toast: Option<String>,
 }
 
 impl MenuState {
@@ -189,6 +193,16 @@ pub enum Action {
     /// Send this call: `permission.respond` or `settings.set`. After a `settings.set` succeeds
     /// the caller stores the value in [`Live`].
     Send(Call),
+    /// An undoable Hub action (V010-SPEC 3): send `redo` now and push the entry on the Hub's
+    /// undo stack (`Model::act`).
+    Do {
+        label: String,
+        undo: Vec<Call>,
+        redo: Vec<Call>,
+    },
+    /// `u` / `ctrl-r` outside a text field: the Hub stack's undo / redo (`Model::undo/redo`).
+    Undo,
+    Redo,
     /// Leave the menu, then run these canvas keys as if pressed there (palette canvas
     /// commands): some are model keys, some are the view's own (camera, minimap).
     Run(&'static [&'static str]),
@@ -718,7 +732,7 @@ fn screen(cx: &Ctx, cur: bool) -> Screen {
                 StatusLine {
                     location: s(cx.s.home_view.label()),
                     position: n(cx.shown.len(), pos),
-                    extra: cx.s.ui.sort_label(),
+                    extra: cx.s.toast.clone().unwrap_or_else(|| cx.s.ui.sort_label()),
                     hints: home_hints(cx.s),
                 },
             )
@@ -756,6 +770,14 @@ fn screen(cx: &Ctx, cur: bool) -> Screen {
 
 /// Home's footer keys: the chat list's own while it has the cursor.
 fn home_hints(st: &MenuState) -> Vec<Hint> {
+    if st.home_view == HomeView::Trash && !st.chats {
+        return vec![
+            hint("j k", "move"),
+            hint("↵", "restore"),
+            hint("u", "undo"),
+            hint("/", "search"),
+        ];
+    }
     if st.chats {
         return vec![
             hint("j k", "move"),
@@ -1635,7 +1657,11 @@ pub fn key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
     if st.layer == Layer::Settings {
         return settings_key(st, live, key);
     }
+    st.toast = None;
+    let was_d = std::mem::take(&mut st.pending_d);
     match key {
+        "u" => Some(Action::Undo),
+        "ctrl-r" => Some(Action::Redo),
         ":" | "ctrl-k" => {
             st.layer = Layer::Palette;
             st.editing = Editing::Palette;
@@ -1679,7 +1705,17 @@ pub fn key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
         // column the chat under it. Pressing archive or trash again restores.
         "*" if flaggable(st) => flag(st, live, Flag::Star),
         "z" if flaggable(st) => flag(st, live, Flag::Archive),
-        "D" if flaggable(st) => flag(st, live, Flag::Trash),
+        // `dd`: trash (soft; Trash empties later). In the Trash view it restores.
+        "d" if flaggable(st) && was_d => flag(st, live, Flag::Trash),
+        "d" if flaggable(st) => {
+            st.pending_d = true;
+            None
+        }
+        "enter"
+            if st.screen == MenuScreen::Home && st.home_view == HomeView::Trash && !st.chats =>
+        {
+            flag(st, live, Flag::Trash)
+        }
         "m" if flaggable(st) && !st.chats => {
             let cx = Ctx::new(live, st);
             let (id, current) = cx.ws().map(|w| (w.p.id, w.p.collection.clone()))?;
@@ -1754,14 +1790,31 @@ fn toggled(f: Flag, starred: bool, state: ItemState) -> (Option<bool>, Option<It
     }
 }
 
+/// The words of an entry's label: "star" / "unstar", "archive" / "unarchive", "trash" /
+/// "restore".
+fn flag_word(f: Flag, starred: bool, state: ItemState) -> &'static str {
+    match f {
+        Flag::Star if starred => "unstar",
+        Flag::Star => "star",
+        Flag::Archive if state == ItemState::Archived => "unarchive",
+        Flag::Archive => "archive",
+        Flag::Trash if state == ItemState::Trashed => "restore",
+        Flag::Trash => "trash",
+    }
+}
+
+/// `*`, `z`, `dd` on the cursor workspace, or on the chat in the chat list: an undoable
+/// [`Action::Do`] whose undo puts back what was there. Trashing a chat also closes it on the
+/// canvas (preview `trashChat`); its undo reopens it only if it was open.
 fn flag(st: &MenuState, live: &Live, f: Flag) -> Option<Action> {
     let cx = Ctx::new(live, st);
     let w = cx.ws()?;
     if st.chats {
         let th = &w.threads[cx.chat()?];
         let root = th.nodes.first().filter(|n| n.parent_id.is_none())?;
-        let (starred, state) = toggled(f, root.content.starred, root.content.state);
-        return Some(Action::Send(Call::ChatUpdate {
+        let (was_starred, was) = (root.content.starred, root.content.state);
+        let (starred, state) = toggled(f, was_starred, was);
+        let chat = |starred, state| Call::ChatUpdate {
             node_id: root.id,
             title: None,
             description: None,
@@ -1769,15 +1822,37 @@ fn flag(st: &MenuState, live: &Live, f: Flag) -> Option<Action> {
             starred,
             collection: None,
             state,
-        }));
+        };
+        let mut redo = vec![chat(starred, state)];
+        let mut undo = vec![chat(starred.map(|_| was_starred), state.map(|_| was))];
+        if state == Some(ItemState::Trashed) && !root.content.off_canvas {
+            redo.push(Call::ChatCanvas {
+                node_id: root.id,
+                off_canvas: true,
+            });
+            undo.push(Call::ChatCanvas {
+                node_id: root.id,
+                off_canvas: false,
+            });
+        }
+        return Some(Action::Do {
+            label: format!("{} {}", flag_word(f, was_starred, was), th.title),
+            undo,
+            redo,
+        });
     }
     let (starred, state) = toggled(f, w.p.starred, w.p.state);
-    Some(Action::Send(Call::ProjectUpdate {
+    let ws = |starred, state| Call::ProjectUpdate {
         project_id: w.p.id,
         starred,
         collection: None,
         state,
-    }))
+    };
+    Some(Action::Do {
+        label: format!("{} {}", flag_word(f, w.p.starred, w.p.state), w.p.name),
+        undo: vec![ws(starred.map(|_| w.p.starred), state.map(|_| w.p.state))],
+        redo: vec![ws(starred, state)],
+    })
 }
 
 /// The workspace table is what `s` / `S` sort.
@@ -1961,12 +2036,26 @@ fn edit_key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
                 Editing::Collection => {
                     let c = std::mem::take(&mut st.text).trim().to_string();
                     let id = st.ws?;
-                    Some(Action::Send(Call::ProjectUpdate {
+                    let p = live.projects.iter().find(|p| p.id == id)?;
+                    let before = p.collection.clone().unwrap_or_default();
+                    if before == c {
+                        return None;
+                    }
+                    let set = |c: String| Call::ProjectUpdate {
                         project_id: id,
                         starred: None,
                         collection: Some(c),
                         state: None,
-                    }))
+                    };
+                    Some(Action::Do {
+                        label: format!(
+                            "move {} to {}",
+                            p.name,
+                            if c.is_empty() { "no collection" } else { &c }
+                        ),
+                        undo: vec![set(before)],
+                        redo: vec![set(c)],
+                    })
                 }
                 Editing::None => None,
             }

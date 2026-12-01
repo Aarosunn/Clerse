@@ -671,6 +671,30 @@ mod tests {
     }
 
     #[gpui::test]
+    fn dd_trashes_the_cursor_workspace_and_u_ctrl_r_undo_and_redo_it(cx: &mut TestAppContext) {
+        let (wb, cx) = open_menu(cx);
+        let sent = |wb: &Entity<Workbench>, cx: &mut gpui::VisualTestContext| {
+            wb.update(cx, |t, _| std::mem::take(&mut t.live_mut().unwrap().outbox))
+        };
+        let state = |s| Call::ProjectUpdate {
+            project_id: 2,
+            starred: None,
+            collection: None,
+            state: Some(s),
+        };
+        // Rows newest first: beta (2) has the cursor.
+        cx.simulate_keystrokes("d d");
+        assert_eq!(sent(&wb, cx), [state(clerse_protocol::ItemState::Trashed)]);
+        cx.simulate_keystrokes("u");
+        assert_eq!(sent(&wb, cx), [state(clerse_protocol::ItemState::Active)]);
+        let toast = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.menu.toast.clone());
+        assert_eq!(toast.as_deref(), Some("undid trash beta"));
+        cx.simulate_keystrokes("ctrl-r");
+        assert_eq!(sent(&wb, cx), [state(clerse_protocol::ItemState::Trashed)]);
+        assert_eq!(wb.read_with(cx, |t, _| t.view()), View::Menu);
+    }
+
+    #[gpui::test]
     fn a_click_moves_the_cursor_then_opens_and_a_ui_control_sends_nothing(cx: &mut TestAppContext) {
         let (wb, cx) = open_menu(cx);
         let ws = |wb: &Entity<Workbench>, cx: &mut gpui::VisualTestContext| {

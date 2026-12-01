@@ -1035,13 +1035,27 @@ fn update(
     &Option<String>,
     &Option<ItemState>,
 ) {
+    // An undoable Hub action: its redo is the update.
     match a {
-        Action::Send(Call::ProjectUpdate {
-            project_id,
-            starred,
-            collection,
-            state,
-        }) => (project_id, starred, collection, state),
+        Action::Do { redo, .. } => match &redo[..] {
+            [
+                Call::ProjectUpdate {
+                    project_id,
+                    starred,
+                    collection,
+                    state,
+                },
+            ] => (project_id, starred, collection, state),
+            r => panic!("{r:?}"),
+        },
+        a => panic!("{a:?}"),
+    }
+}
+
+/// The undo calls of an [`Action::Do`].
+fn undo_of(a: &Action) -> &[Call] {
+    match a {
+        Action::Do { undo, .. } => undo,
         a => panic!("{a:?}"),
     }
 }
@@ -1060,17 +1074,20 @@ fn star_archive_and_trash_ask_the_daemon_and_pressing_again_restores() {
         update(&a[0]),
         (&1, &None, &None, &Some(ItemState::Archived))
     );
-    let a = keys(&mut st, &l, &["D"]);
+    // V010-SPEC 9: `dd` trashes (was `D`); one `d` alone does nothing.
+    assert!(keys(&mut st, &l, &["d", "j"]).is_empty());
+    keys(&mut st, &l, &["k"]);
+    let a = keys(&mut st, &l, &["d", "d"]);
     assert_eq!(update(&a[0]), (&1, &None, &None, &Some(ItemState::Trashed)));
-    // The daemon's answer: alpha is starred and trashed. Home hides it; Trash lists it and `D`
-    // there restores it.
+    // The daemon's answer: alpha is starred and trashed. Home hides it; Trash lists it and
+    // Enter there restores it.
     l.projects[0].starred = true;
     l.projects[0].state = ItemState::Trashed;
     assert_eq!(names(&home_of(&l, &st)), ["beta"]);
     keys(&mut st, &l, &["v", "v", "v"]);
     assert_eq!(st.home_view, HomeView::Trash);
     assert_eq!(names(&home_of(&l, &st)), ["★ alpha"]);
-    let a = keys(&mut st, &l, &["D"]);
+    let a = keys(&mut st, &l, &["enter"]);
     assert_eq!(update(&a[0]), (&1, &None, &None, &Some(ItemState::Active)));
     // Back to Home, then Starred lists the starred workspace once it is restored.
     keys(&mut st, &l, &["v"]);
@@ -1146,16 +1163,40 @@ fn in_the_chat_list_the_keys_act_on_the_chat() {
     let mut l = live(vec![(project(1, "p", 0), ns)]);
     let mut st = MenuState::default();
     // `l` puts the cursor on the chat (branches are not listed).
-    let a = keys(&mut st, &l, &["l", "D"]);
+    let a = keys(&mut st, &l, &["l", "d", "d"]);
     match &a[..] {
-        [
-            Action::Send(Call::ChatUpdate {
-                node_id: 1,
-                by: Author::Owner,
-                state: Some(ItemState::Trashed),
-                ..
-            }),
-        ] => {}
+        [Action::Do { label, undo, redo }] => {
+            assert_eq!(label, "trash root chat");
+            // Trashing a chat also closes it on the canvas; the undo reopens it.
+            match &redo[..] {
+                [
+                    Call::ChatUpdate {
+                        node_id: 1,
+                        by: Author::Owner,
+                        state: Some(ItemState::Trashed),
+                        ..
+                    },
+                    Call::ChatCanvas {
+                        node_id: 1,
+                        off_canvas: true,
+                    },
+                ] => {}
+                r => panic!("{r:?}"),
+            }
+            match &undo[..] {
+                [
+                    Call::ChatUpdate {
+                        state: Some(ItemState::Active),
+                        starred: None,
+                        ..
+                    },
+                    Call::ChatCanvas {
+                        off_canvas: false, ..
+                    },
+                ] => {}
+                u => panic!("{u:?}"),
+            }
+        }
         a => panic!("{a:?}"),
     }
     // Stored flags show in the row, and the stored title replaces the first message.
@@ -1168,4 +1209,71 @@ fn in_the_chat_list_the_keys_act_on_the_chat() {
         (row.name.as_str(), row.right.as_str()),
         ("Parser work", "trashed")
     );
+}
+
+// ---- Hub undo (V010-SPEC 3) -------------------------------------------------------------------
+
+#[test]
+fn hub_actions_carry_their_undo_and_u_ctrl_r_ask_the_stack() {
+    let mut l = live(vec![(project(1, "alpha", 0), turn(1, None, "a", NOW))]);
+    l.projects[0].collection = Some("Work".into());
+    let mut st = MenuState::default();
+    let ws = |starred, collection, state| Call::ProjectUpdate {
+        project_id: 1,
+        starred,
+        collection,
+        state,
+    };
+    let a = keys(&mut st, &l, &["*"]);
+    assert_eq!(undo_of(&a[0]), [ws(Some(false), None, None)]);
+    let a = keys(&mut st, &l, &["z"]);
+    assert_eq!(undo_of(&a[0]), [ws(None, None, Some(ItemState::Active))]);
+    // The collection move puts the old collection back; the same text is no action.
+    let a = keys(
+        &mut st,
+        &l,
+        &["m", "backspace", "backspace", "backspace", "backspace"],
+    );
+    assert!(a.is_empty());
+    let a = keys(&mut st, &l, &["H", "o", "m", "e", "enter"]);
+    assert_eq!(undo_of(&a[0]), [ws(None, Some("Work".into()), None)]);
+    assert_eq!(keys(&mut st, &l, &["m", "enter"]), []);
+    // u / ctrl-r outside a text field go to the Hub's stack; inside one they are text.
+    assert_eq!(
+        keys(&mut st, &l, &["u", "ctrl-r"]),
+        [Action::Undo, Action::Redo]
+    );
+    keys(&mut st, &l, &["/", "u"]);
+    assert_eq!(st.filter, "u");
+}
+
+#[test]
+fn the_model_keeps_the_hub_stack_and_shows_what_it_undid() {
+    use crate::state::{Model, View};
+    let mut m = Model::new("/home/me");
+    m.on_connected();
+    m.view = View::Menu;
+    let redo = vec![Call::ProjectUpdate {
+        project_id: 1,
+        starred: Some(true),
+        collection: None,
+        state: None,
+    }];
+    let undo = vec![Call::ProjectUpdate {
+        project_id: 1,
+        starred: Some(false),
+        collection: None,
+        state: None,
+    }];
+    let sent = m.perform(Action::Do {
+        label: "star alpha".into(),
+        undo: undo.clone(),
+        redo: redo.clone(),
+    });
+    assert_eq!(sent, redo);
+    assert_eq!(m.perform(Action::Undo), undo);
+    assert_eq!(m.menu.toast.as_deref(), Some("undid star alpha"));
+    assert_eq!(m.perform(Action::Redo), redo);
+    assert_eq!(m.perform(Action::Redo), Vec::<Call>::new());
+    assert_eq!(m.menu.toast.as_deref(), Some("nothing to redo"));
 }

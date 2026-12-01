@@ -1326,6 +1326,18 @@ impl Model {
                 self.leave_menu(if reader { View::Reader } else { View::Canvas });
                 calls
             }
+            // V010-SPEC 3: the Hub's own undo stack (`act` / `undo` / `redo` land on
+            // `Surface::Hub` while the Hub shows); the status says what was taken back.
+            Action::Do { label, undo, redo } => self.act(&label, undo, redo),
+            Action::Undo | Action::Redo => {
+                let calls = if action == Action::Undo {
+                    self.undo()
+                } else {
+                    self.redo()
+                };
+                self.menu.toast = Some(self.status.clone());
+                calls
+            }
             Action::Send(call) => match &call {
                 Call::PermissionRespond { .. } => vec![call],
                 // Star, collection, archive, trash: the owner's own writes (never the agent's).
