@@ -973,6 +973,8 @@ impl Model {
             }
             // The breakdown is fetched by the view layer (`live.rs`) with `context.usage`.
             Event::ContextUsage { .. } => {}
+            // ponytail: the Plan card does not read it yet (UI phase); plan.get serves it.
+            Event::PlanUpdated { .. } => {}
             Event::AsideUpdated { aside } => {
                 if Some(aside.project_id) == self.project {
                     // The canvas has no Reader pane for btw: a finished answer shows on the

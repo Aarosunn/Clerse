@@ -1318,6 +1318,7 @@ impl Turn {
             } => {
                 let now = now_ms();
                 let mut finished_at = Some(now);
+                let mut task_tool = None;
                 if let Some(t) = self
                     .node
                     .content
@@ -1331,6 +1332,7 @@ impl Turn {
                     t.result = Some(content.clone());
                     t.is_error = is_error;
                     t.finished_at = finished_at;
+                    task_tool = t.name.starts_with("Task").then(|| t.clone());
                 }
                 self.save();
                 self.emit(Event::ToolResult {
@@ -1340,6 +1342,9 @@ impl Turn {
                     is_error,
                     finished_at,
                 });
+                if let Some(t) = task_tool {
+                    crate::plan::on_result(&self.app, self.project_id, id, &t);
+                }
             }
             CliEvent::CanUseTool(a) => {
                 let ask = Ask {

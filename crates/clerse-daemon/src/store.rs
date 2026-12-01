@@ -2,7 +2,7 @@
 
 use clerse_protocol::{
     Aside, AsideId, Attachment, AttachmentId, AttachmentInput, AttachmentRef, Node, NodeContent,
-    NodeId, NodeStatus, PermissionOutcome, Project, ProjectId, Role,
+    NodeId, NodeStatus, PermissionOutcome, PlanTask, Project, ProjectId, Role,
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::Value;
@@ -19,6 +19,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0006_project_flags.sql"),
     include_str!("../migrations/0007_resume_point.sql"),
     include_str!("../migrations/0008_drop_plan_base.sql"),
+    include_str!("../migrations/0009_plans.sql"),
 ];
 
 pub type DbResult<T> = rusqlite::Result<T>;
@@ -60,6 +61,40 @@ impl Store {
     fn db(&self) -> MutexGuard<'_, Connection> {
         // A panic while holding the lock leaves SQLite itself consistent; keep going.
         self.conn.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    // ---------- plans ----------
+
+    /// The plan at `node`: (tasks, note) of the nearest ancestor-or-self with a row.
+    pub fn plan_at(&self, node: NodeId) -> DbResult<Option<(Vec<PlanTask>, Option<String>)>> {
+        plan_at(&self.db(), node)
+    }
+
+    /// Under one lock: read the plan at `node`, let `f` change it, and when `f` says it did,
+    /// store it as `node`'s own row and return it. A node's first row starts from the plan it
+    /// inherited, without the ancestor's note.
+    pub fn update_plan(
+        &self,
+        node: NodeId,
+        f: impl FnOnce(&mut Vec<PlanTask>, &mut Option<String>) -> bool,
+    ) -> DbResult<Option<Vec<PlanTask>>> {
+        let db = self.db();
+        let own: Option<Option<String>> = db
+            .query_row("SELECT note FROM plans WHERE node_id = ?1", [node], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        let mut tasks = plan_at(&db, node)?.map(|p| p.0).unwrap_or_default();
+        let mut note = own.flatten();
+        if !f(&mut tasks, &mut note) {
+            return Ok(None);
+        }
+        db.execute(
+            "INSERT INTO plans (node_id, tasks_json, note, updated_at) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(node_id) DO UPDATE SET tasks_json = ?2, note = ?3, updated_at = ?4",
+            params![node, to_json(&tasks), note, now_ms()],
+        )?;
+        Ok(Some(tasks))
     }
 
     // ---------- projects ----------
@@ -479,6 +514,26 @@ fn aside_from_row(r: &Row) -> DbResult<Aside> {
 
 /// A turn ended with approvals nobody answered: they become `cancelled`. Resolved at the
 /// time of the call (daemon clock), never before the request.
+fn plan_at(db: &Connection, node: NodeId) -> DbResult<Option<(Vec<PlanTask>, Option<String>)>> {
+    db.query_row(
+        "WITH RECURSIVE up(id, depth) AS (
+             SELECT ?1, 0
+             UNION ALL SELECT n.parent_id, up.depth + 1 FROM nodes n JOIN up ON n.id = up.id
+             WHERE n.parent_id IS NOT NULL)
+         SELECT p.tasks_json, p.note FROM plans p JOIN up ON p.node_id = up.id
+         ORDER BY up.depth LIMIT 1",
+        [node],
+        |r| {
+            let json: String = r.get(0)?;
+            let tasks = serde_json::from_str(&json).map_err(|e| {
+                rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, e.into())
+            })?;
+            Ok((tasks, r.get(1)?))
+        },
+    )
+    .optional()
+}
+
 pub fn cancel_pending(c: &mut NodeContent) {
     let now = now_ms();
     for p in c

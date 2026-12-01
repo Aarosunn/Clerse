@@ -3636,3 +3636,63 @@ async fn shutdown_kills_a_parked_process() {
     }
     panic!("pid {victim} survived the shutdown");
 }
+
+// ---------- plan (Task tools, ADR 0010) ----------
+
+fn all_completed(tasks: &[clerse_protocol::PlanTask]) -> bool {
+    tasks.len() == 3
+        && tasks
+            .iter()
+            .all(|t| t.status == clerse_protocol::TaskStatus::Completed)
+}
+
+#[tokio::test]
+async fn a_turn_builds_its_branch_plan_from_the_recorded_task_tools() {
+    // Recorded `plan_tasks.ndjson`: ToolSearch, 3x TaskCreate, then TaskUpdates to completed.
+    let mut env = Env::new("plan_tasks").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    assert_eq!(
+        c.call("plan.get", json!({"node_id": root})).await,
+        json!([])
+    );
+    let started = c
+        .call("turn.send", json!({"node_id": root, "prompt": "plan it"}))
+        .await;
+    let a1 = started["assistant_node"]["id"].as_i64().unwrap();
+    c.wait_event(
+        |e| matches!(e, Event::PlanUpdated { node_id, tasks } if *node_id == a1 && all_completed(tasks)),
+    )
+    .await;
+    c.wait_event(|e| matches!(e, Event::Result { node_id, .. } if *node_id == a1))
+        .await;
+    let plan = c.call("plan.get", json!({"node_id": a1})).await;
+    assert_eq!(plan[0]["id"], "1");
+    assert_eq!(
+        plan[0]["subject"],
+        "Choose file name for hello-world script"
+    );
+    assert_eq!(plan[0]["active_form"], "Choosing file name");
+    assert_eq!(plan[2]["id"], "3");
+    assert_eq!(plan.as_array().unwrap().len(), 3);
+    // Each point of a branch has the plan as it stood there: the user node above is still empty,
+    // a draft below inherits it.
+    let user = started["user_node"]["id"].as_i64().unwrap();
+    assert_eq!(
+        c.call("plan.get", json!({"node_id": user})).await,
+        json!([])
+    );
+    let draft = c
+        .call("branch.create", json!({"project_id": pid, "parent_id": a1}))
+        .await;
+    assert_eq!(
+        c.call("plan.get", json!({"node_id": draft["id"]})).await,
+        plan
+    );
+    let missing = c.try_call("plan.get", json!({"node_id": 9999})).await;
+    assert_eq!(missing.unwrap_err().0, "not_found");
+    // Stored, not derived from memory.
+    env.restart().await;
+    let mut c = env.client().await;
+    assert_eq!(c.call("plan.get", json!({"node_id": a1})).await, plan);
+}

@@ -11,6 +11,7 @@ mod context;
 mod ipc;
 mod live;
 mod permissions;
+mod plan;
 mod store;
 
 use clerse_protocol::{Event, ProjectId};

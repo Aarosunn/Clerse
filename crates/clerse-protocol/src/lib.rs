@@ -420,6 +420,32 @@ pub enum Decision {
     Defer,
 }
 
+/// One step of a branch's plan, built by the daemon from Claude's `TaskCreate` / `TaskUpdate`
+/// tool calls (ADR 0010). Never read from the CLI's own files.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct PlanTask {
+    /// The CLI's task id ("1", "2", ...), from `Task #N created successfully`. Unique per chat.
+    pub id: String,
+    pub subject: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    /// Present-tense label while it runs ("Writing tests").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_form: Option<String>,
+    pub status: TaskStatus,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskStatus {
+    Pending,
+    InProgress,
+    Completed,
+    /// A value this build does not know (a newer daemon).
+    #[serde(other)]
+    Unknown,
+}
+
 /// What fills a thread's context window at the end of a turn, as the CLI reported it
 /// (`get_context_usage`, asked of the turn's own process; see ADR 0006). The daemon normalises the
 /// CLI's answer into this so a client never depends on CLI field names.
@@ -584,6 +610,10 @@ pub enum Call {
     /// or not an assistant node). `not_found` for an unknown node.
     #[serde(rename = "context.usage")]
     ContextUsage { node_id: NodeId },
+    /// → `PlanTask[]`: the plan of the branch as it stood at `node_id` (the plan of the nearest
+    /// ancestor-or-self that has one; `[]` when none). `not_found` for an unknown node.
+    #[serde(rename = "plan.get")]
+    PlanGet { node_id: NodeId },
     /// → `null`. Stops the running turn of the chat `node_id` belongs to (kills the `claude`
     /// process group); its assistant node ends as Error "cancelled". Without `node_id`: every
     /// running turn (the old meaning, for clients that predate several chats). A chat with no
@@ -729,6 +759,12 @@ pub enum Event {
         node_id: NodeId,
         total_tokens: u64,
         max_tokens: u64,
+    },
+    /// The plan stored at `node_id` changed (a turn's or a btw's `TaskCreate` / `TaskUpdate`
+    /// succeeded). `tasks` is the whole plan, as `plan.get` would return it for that node.
+    PlanUpdated {
+        node_id: NodeId,
+        tasks: Vec<PlanTask>,
     },
     Error {
         node_id: Option<NodeId>,
@@ -1276,6 +1312,31 @@ mod tests {
             assert!(v["event"].as_str().unwrap().starts_with("aside_"));
             assert_eq!(serde_json::from_value::<Event>(v).unwrap(), ev);
         }
+    }
+
+    #[test]
+    fn plan_call_event_and_task_round_trip() {
+        let r = parse(json!({"id": 1, "method": "plan.get", "params": {"node_id": 5}}));
+        assert_eq!(r.call, Call::PlanGet { node_id: 5 });
+        let ev = Event::PlanUpdated {
+            node_id: 5,
+            tasks: vec![PlanTask {
+                id: "1".into(),
+                subject: "s".into(),
+                description: String::new(),
+                active_form: Some("Doing s".into()),
+                status: TaskStatus::InProgress,
+            }],
+        };
+        let v: Value = serde_json::from_str(&encode(&ev)).unwrap();
+        assert_eq!(v["event"], "plan_updated");
+        assert_eq!(v["tasks"][0]["status"], "in_progress");
+        assert!(v["tasks"][0].get("description").is_none());
+        assert_eq!(serde_json::from_value::<Event>(v).unwrap(), ev);
+        // A status a newer daemon adds is `unknown`, not a parse failure.
+        let t: PlanTask =
+            serde_json::from_str(r#"{"id":"2","subject":"x","status":"blocked"}"#).unwrap();
+        assert_eq!(t.status, TaskStatus::Unknown);
     }
 
     #[test]

@@ -306,6 +306,14 @@ fn dispatch(
             }
             to_value(p)
         }
+        Call::PlanGet { node_id } => {
+            store
+                .get_node(node_id)
+                .map_err(internal)?
+                .ok_or_else(|| err("not_found", format!("no node {node_id}")))?;
+            let tasks = store.plan_at(node_id).map_err(internal)?;
+            to_value(tasks.map(|p| p.0).unwrap_or_default())
+        }
         Call::NodeList { project_id } => {
             project_exists(project_id)?;
             let nodes = store.list_nodes(project_id).map_err(internal)?;
