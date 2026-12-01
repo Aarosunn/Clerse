@@ -1206,6 +1206,7 @@ mod tests {
                 ..Default::default()
             },
             created_at: id,
+            branch_node_id: None,
         };
         // 2 is in the shown chain 1-2-3-4; 5 is the other fork.
         m.asides = vec![

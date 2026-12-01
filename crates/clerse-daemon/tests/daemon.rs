@@ -3748,3 +3748,58 @@ async fn a_btw_ticks_the_shared_plan_and_the_chat_hears_about_it_once() {
         last_stdin(&env)
     );
 }
+
+#[tokio::test]
+async fn a_btw_turns_into_one_branch_that_reasks_its_question_from_its_fork_point() {
+    // V010-SPEC 5. The btw ran with --no-session-persistence, so its own session cannot be
+    // resumed: the branch re-asks the question from the reply the btw forked (docs/HUMAN.md).
+    let mut env = Env::with_aside("allow", "aside_A", "").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    // Before any reply there is nothing to fork from.
+    let early = c
+        .call("aside.ask", json!({"node_id": root, "prompt": "too soon"}))
+        .await;
+    c.aside_done(early["id"].as_i64().unwrap()).await;
+    let a1 = c.turn(root, "hi").await;
+    let err = c
+        .try_call("aside.branch", json!({"aside_id": early["id"]}))
+        .await
+        .unwrap_err();
+    assert_eq!(err.0, "bad_request", "{err:?}");
+    let a = c
+        .call("aside.ask", json!({"node_id": a1, "prompt": "quick one"}))
+        .await;
+    let id = a["id"].as_i64().unwrap();
+    c.aside_done(id).await;
+    let b = c.call("aside.branch", json!({"aside_id": id})).await;
+    let user = b["branch_node_id"].as_i64().expect("linked");
+    c.wait_event(
+        |e| matches!(e, Event::AsideUpdated { aside } if aside.branch_node_id == Some(user)),
+    )
+    .await;
+    let nodes = c.nodes(pid).await;
+    let u = nodes.iter().find(|n| n.id == user).unwrap();
+    assert_eq!(u.parent_id, Some(a1));
+    assert_eq!(u.content.text, "quick one");
+    let reply = nodes.iter().find(|n| n.parent_id == Some(user)).unwrap().id;
+    c.wait_event(|e| matches!(e, Event::Result { node_id, .. } if *node_id == reply))
+        .await;
+    // A plain turn: the question without the btw framing.
+    let line = last_stdin(&env);
+    assert!(
+        line.contains("quick one") && !line.contains("Side question"),
+        "{line}"
+    );
+    // Again (also after a restart): the same branch, no second one.
+    drop(c);
+    env.restart().await;
+    let mut c = env.client().await;
+    let again = c.call("aside.branch", json!({"aside_id": id})).await;
+    assert_eq!(again["branch_node_id"], user);
+    assert_eq!(c.nodes(pid).await.len(), 4);
+    let list = c.call("aside.list", json!({"project_id": pid})).await;
+    assert_eq!(list[0]["branch_node_id"], user);
+    let gone = c.try_call("aside.branch", json!({"aside_id": 999})).await;
+    assert_eq!(gone.unwrap_err().0, "not_found");
+}

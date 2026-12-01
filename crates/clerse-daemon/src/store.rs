@@ -20,6 +20,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0007_resume_point.sql"),
     include_str!("../migrations/0008_drop_plan_base.sql"),
     include_str!("../migrations/0009_plans.sql"),
+    include_str!("../migrations/0010_aside_branch.sql"),
 ];
 
 pub type DbResult<T> = rusqlite::Result<T>;
@@ -412,7 +413,16 @@ impl Store {
             status: NodeStatus::Streaming,
             content,
             created_at: now,
+            branch_node_id: None,
         })
+    }
+
+    pub fn set_aside_branch(&self, id: AsideId, node: NodeId) -> DbResult<()> {
+        self.db().execute(
+            "UPDATE asides SET branch_node_id = ?2 WHERE id = ?1",
+            params![id, node],
+        )?;
+        Ok(())
     }
 
     /// Writes the mutable fields (status, content) of `a`.
@@ -503,7 +513,7 @@ const NODE_SELECT: &str = "SELECT id, project_id, parent_id, role, status, conte
     claude_session_id, x, y, created_at FROM nodes";
 
 const ASIDE_SELECT: &str = "SELECT id, project_id, node_id, status, question, content_json,
-    created_at FROM asides";
+    created_at, branch_node_id FROM asides";
 
 fn aside_from_row(r: &Row) -> DbResult<Aside> {
     let bad = |i: usize, e: serde_json::Error| {
@@ -519,6 +529,7 @@ fn aside_from_row(r: &Row) -> DbResult<Aside> {
         question: r.get(4)?,
         content: serde_json::from_str(&content).map_err(|e| bad(5, e))?,
         created_at: r.get(6)?,
+        branch_node_id: r.get(7)?,
     })
 }
 

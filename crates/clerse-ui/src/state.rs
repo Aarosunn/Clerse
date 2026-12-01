@@ -2043,6 +2043,7 @@ mod tests {
             status,
             content: Default::default(),
             created_at: id,
+            branch_node_id: None,
         }
     }
 

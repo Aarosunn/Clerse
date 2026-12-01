@@ -238,6 +238,9 @@ pub struct Aside {
     /// `text` = the answer; also `tools`, `cost_usd`, `model`, `error`, `end`.
     pub content: NodeContent,
     pub created_at: i64,
+    /// `aside.branch` made this btw a branch: the user node of that branch's first turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch_node_id: Option<NodeId>,
 }
 
 /// The CLI's `--effort` levels, in its own words.
@@ -591,6 +594,11 @@ pub enum Call {
     /// → `null`. Removes a finished aside. `bad_request` while it streams, `not_found` if unknown.
     #[serde(rename = "aside.delete")]
     AsideDelete { aside_id: AsideId },
+    /// → [`Aside`] with `branch_node_id`. Re-asks the btw's question as a new turn from the reply
+    /// it forked; a btw that already has a branch returns it unchanged. Emits `aside_updated`.
+    /// `bad_request` before the chat's first reply, `busy` like `turn.send`, `not_found`.
+    #[serde(rename = "aside.branch")]
+    AsideBranch { aside_id: AsideId },
     /// → [`Attachment`]. `not_found` for an unknown id.
     #[serde(rename = "attachment.get")]
     AttachmentGet { id: AttachmentId },
@@ -1283,6 +1291,10 @@ mod tests {
                 json!({"id": 4, "method": "aside.delete", "params": {"aside_id": 4}}),
                 Call::AsideDelete { aside_id: 4 },
             ),
+            (
+                json!({"id": 5, "method": "aside.branch", "params": {"aside_id": 4}}),
+                Call::AsideBranch { aside_id: 4 },
+            ),
         ] {
             assert_eq!(parse(v).call, want);
         }
@@ -1297,9 +1309,16 @@ mod tests {
                 ..Default::default()
             },
             created_at: 7,
+            branch_node_id: Some(9),
         };
         let v = serde_json::to_value(&aside).unwrap();
+        assert_eq!(v["branch_node_id"], 9);
         assert_eq!(serde_json::from_value::<Aside>(v).unwrap(), aside);
+        // Older daemons omit the link: no branch.
+        let old: Aside = serde_json::from_value(json!({"id": 1, "project_id": 1,
+            "question": "q", "status": "done", "content": {}, "created_at": 1}))
+        .unwrap();
+        assert_eq!(old.branch_node_id, None);
         for ev in [
             Event::AsideDelta {
                 aside_id: 4,

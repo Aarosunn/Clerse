@@ -374,6 +374,7 @@ fn dispatch(
             crate::aside::delete(app, aside_id)?;
             Ok(Value::Null)
         }
+        Call::AsideBranch { aside_id } => to_value(crate::aside::branch(app, aside_id)?),
         Call::AttachmentGet { id } => match store.get_attachment(id).map_err(internal)? {
             Some(a) => to_value(a),
             None => Err(err("not_found", format!("no attachment {id}"))),

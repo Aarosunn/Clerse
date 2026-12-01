@@ -11,6 +11,7 @@ use crate::permissions;
 use crate::{App, store::now_ms};
 use clerse_protocol::{
     Aside, AsideId, EndReason, Event, Node, NodeId, NodeStatus, Role, RpcError, ToolCall,
+    TurnOptions,
 };
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -174,6 +175,64 @@ pub fn delete(app: &App, id: AsideId) -> Result<(), RpcError> {
     Ok(())
 }
 
+/// `aside.branch` (V010-SPEC 5). The btw ran with `--no-session-persistence`, so its own session
+/// is gone: the branch re-asks its question as a plain turn from the reply the btw forked, on that
+/// turn's model and effort (cache warm). Reversible default, logged in docs/HUMAN.md.
+pub fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
+    let a = app
+        .store
+        .get_aside(id)
+        .map_err(internal)?
+        .ok_or_else(|| RpcError {
+            code: "not_found".into(),
+            message: format!("no aside {id}"),
+        })?;
+    if a.branch_node_id.is_some() {
+        return Ok(a);
+    }
+    let node = a
+        .node_id
+        .map(|n| app.store.get_node(n))
+        .transpose()
+        .map_err(internal)?
+        .flatten()
+        .ok_or_else(|| bad_request("the btw's chat node is gone"))?;
+    let mut chain = app.store.ancestors(node.id).map_err(internal)?;
+    chain.push(node);
+    let fork = fork_point(&chain).ok_or_else(|| {
+        bad_request("the btw was asked before the chat's first reply: nothing to branch from")
+    })?;
+    let options = fork
+        .checked_sub(1)
+        .map(|i| &chain[i].content)
+        .map(|u| TurnOptions {
+            model: u.model.clone(),
+            effort: u.effort,
+            permission_mode: u.permission_mode,
+        })
+        .unwrap_or_default();
+    // ponytail: two calls at once would both get here; the second one is `busy` (one turn per
+    // chat), so no second branch is made. Ceiling: a chat with max turns > 1 per chat.
+    let started =
+        crate::claude::start_turn(app, chain[fork].id, a.question.clone(), options, vec![])?;
+    app.store
+        .set_aside_branch(id, started.user_node.id)
+        .map_err(internal)?;
+    let a = Aside {
+        branch_node_id: Some(started.user_node.id),
+        ..a
+    };
+    app.emit(a.project_id, Event::AsideUpdated { aside: a.clone() });
+    Ok(a)
+}
+
+/// The last finished assistant turn with a session in `chain`: what a btw forks.
+fn fork_point(chain: &[Node]) -> Option<usize> {
+    chain.iter().rposition(|n| {
+        n.role == Role::Assistant && n.status == NodeStatus::Done && n.claude_session_id.is_some()
+    })
+}
+
 struct Plan {
     /// Session to fork, when the chain has a finished assistant turn.
     resume: Option<String>,
@@ -191,9 +250,7 @@ struct Plan {
 /// it (the running turn's prompt and its text so far) as text; with nothing to resume, replay the
 /// chain as text. Never changes what main turns send.
 fn plan_for(chain: &[Node], question: &str) -> Plan {
-    let last_done = chain.iter().rposition(|n| {
-        n.role == Role::Assistant && n.status == NodeStatus::Done && n.claude_session_id.is_some()
-    });
+    let last_done = fork_point(chain);
     let ask = format!("{FRAMING}\n\n{question}");
     match last_done {
         Some(i) => {
