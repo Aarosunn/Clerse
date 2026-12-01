@@ -22,6 +22,9 @@ use crate::markdown;
 use crate::scene::*;
 use crate::state::{Mode, Model, is_question, is_task_tool, questions};
 
+/// One canvas row: the chat's root, its root thread, and (branch thread, parent branch index) pairs.
+type ChatRow = (NodeId, Option<usize>, Vec<(usize, Option<usize>)>);
+
 /// UI-only state that shapes the scene but is not in the daemon.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct UiState {
@@ -207,7 +210,7 @@ pub fn derive(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
     // Which windows go where: one row per chat (its root thread), its branches under it.
     let mut parked = vec![];
     // Per chat: (root thread, branch threads with the branch index of their parent window).
-    let mut chats: Vec<(NodeId, Option<usize>, Vec<(usize, Option<usize>)>)> = vec![];
+    let mut chats: Vec<ChatRow> = vec![];
     for (ti, t) in threads.iter().enumerate() {
         let chat = chat_of[&t.head];
         if t.head == chat {

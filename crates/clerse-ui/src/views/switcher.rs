@@ -12,6 +12,9 @@ use gpui::{AnyElement, App, IntoElement, Window, div, prelude::*, px};
 use crate::layout::MAIN;
 use crate::scene::{Dot, Scene, TabStatus, WinId, WinKind};
 
+type OnPick = Rc<dyn Fn(usize, &mut Window, &mut App)>;
+type OnDismiss = Rc<dyn Fn(&mut Window, &mut App)>;
+
 /// One chat in the list.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Row {
@@ -79,8 +82,8 @@ pub fn list(
     rows: &[Row],
     cursor: usize,
     (x, y): (f32, f32),
-    on_pick: Rc<dyn Fn(usize, &mut Window, &mut App)>,
-    on_dismiss: Rc<dyn Fn(&mut Window, &mut App)>,
+    on_pick: OnPick,
+    on_dismiss: OnDismiss,
 ) -> AnyElement {
     let items: Vec<ui::PopoverRow> = rows
         .iter()
