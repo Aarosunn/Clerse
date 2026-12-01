@@ -365,18 +365,24 @@ impl Store {
             .collect()
     }
 
-    /// The newest assistant node in `id`'s tree (from its top ancestor), deleted branches left
-    /// out: where a chat-wide change (its shared task list) shows. `None` when there is none.
-    pub fn chat_tip(&self, id: NodeId) -> DbResult<Option<NodeId>> {
+    /// The newest assistant node on `id`'s own line: from `id` down through each node's
+    /// lowest-id live child that is not a btw's branch (the chain its window draws), deleted
+    /// branches left out. Where a btw's plan tick shows (each branch its own plan, spec 10).
+    /// `None` when there is none.
+    /// ponytail: follows the first child; a retry (`resend_of`, drawn in its original's place)
+    /// or a `b` fork that happens to be the first child is followed like a continuation.
+    /// Upgrade: mirror the UI's `threads` (resends, `ui.fork_heads`) if ticks land on them.
+    pub fn line_tip(&self, id: NodeId) -> DbResult<Option<NodeId>> {
         self.db().query_row(
-            "WITH RECURSIVE up(id) AS (
-                 SELECT ?1 UNION ALL SELECT n.parent_id FROM nodes n JOIN up ON n.id = up.id
-                 WHERE n.parent_id IS NOT NULL),
-             down(id) AS (
-                 SELECT id FROM nodes WHERE id IN up AND parent_id IS NULL AND deleted_at IS NULL
-                 UNION ALL SELECT n.id FROM nodes n JOIN down ON n.parent_id = down.id
-                 WHERE n.deleted_at IS NULL)
-             SELECT MAX(n.id) FROM nodes n JOIN down ON n.id = down.id WHERE n.role = 'assistant'",
+            "WITH RECURSIVE line(id) AS (
+                 SELECT ?1
+                 UNION ALL
+                 SELECT (SELECT MIN(c.id) FROM nodes c
+                         WHERE c.parent_id = line.id AND c.deleted_at IS NULL
+                           AND c.id NOT IN (SELECT branch_node_id FROM asides
+                                            WHERE branch_node_id IS NOT NULL))
+                 FROM line WHERE line.id IS NOT NULL)
+             SELECT MAX(n.id) FROM nodes n JOIN line ON n.id = line.id WHERE n.role = 'assistant'",
             [id],
             |r| r.get(0),
         )

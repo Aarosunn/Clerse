@@ -3783,6 +3783,43 @@ async fn a_btw_asked_at_an_older_reply_ticks_the_plan_at_the_chat_tip() {
 }
 
 #[tokio::test]
+async fn a_btw_ticks_the_plan_of_its_own_branch_not_a_newer_sibling() {
+    // review-p4: reply 2 is the main line's tip; a branch from reply 1 has the newer reply 3. A
+    // btw asked at reply 2 ticks reply 2's plan (each branch its own plan, spec 10), not
+    // the chat-wide newest reply.
+    let env = Env::with_aside("plan_tasks", "btw_tasks", "").await;
+    let mut c = env.client().await;
+    let (_pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "plan it").await;
+    let a2 = c.turn(a1, "plan again").await;
+    let a3 = c.turn(a1, "a branch").await;
+    assert!(a3 > a2);
+    c.events.clear();
+    let a = c
+        .call(
+            "aside.ask",
+            json!({"node_id": a2, "prompt": "set task 3 back to pending"}),
+        )
+        .await;
+    let ev = c
+        .wait_event(|e| matches!(e, Event::PlanUpdated { .. }))
+        .await;
+    assert!(
+        matches!(ev, Event::PlanUpdated { node_id, .. } if node_id == a2),
+        "{ev:?}"
+    );
+    c.aside_done(a["id"].as_i64().unwrap()).await;
+    assert_eq!(
+        c.call("plan.get", json!({"node_id": a2})).await[2]["status"],
+        "pending"
+    );
+    assert_eq!(
+        c.call("plan.get", json!({"node_id": a3})).await[2]["status"],
+        "completed"
+    );
+}
+
+#[tokio::test]
 async fn a_btw_asked_mid_turn_branches_under_the_reply_its_session_forked() {
     // review-p2: the btw forks reply 1's session while turn 2 runs; after turn 2 finishes, its
     // branch must still hang under reply 1 (what the resumed session has seen), not reply 2.

@@ -120,14 +120,15 @@ fn btw_tick(tool: &ToolCall) -> Option<ToolCall> {
 }
 
 /// A btw's tool finished. Its `TaskUpdate` already changed the chat's real (shared, per chat)
-/// task list, so its status tick goes to the plan at the chat's tip (newest reply, looked up now:
-/// the tip may have moved while the btw ran), and is remembered there for the next turn from it.
+/// task list, so its status tick goes to the plan at the tip of the branch it was asked in
+/// (newest reply on that line, looked up now: the tip may have moved while the btw ran), and is
+/// remembered there for the next turn from it.
 /// ponytail: the tip only. Ceiling: a next turn sent from an older reply gets no note.
 pub(crate) fn on_btw_result(app: &App, project_id: ProjectId, node: NodeId, tool: &ToolCall) {
     let Some(status_only) = btw_tick(tool) else {
         return;
     };
-    let tip = app.store.chat_tip(node).ok().flatten().unwrap_or(node);
+    let tip = app.store.line_tip(node).ok().flatten().unwrap_or(node);
     save(app, project_id, tip, |tasks, note| {
         let before = tasks.clone();
         if !apply(tasks, &status_only) {
