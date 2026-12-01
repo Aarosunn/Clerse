@@ -3897,6 +3897,34 @@ async fn a_btw_turns_into_one_branch_that_resumes_its_own_session() {
 }
 
 #[tokio::test]
+async fn the_first_turn_on_a_btw_branch_costs_its_own_total() {
+    // P2 real smoke: the btw's process is killed right after its result, so a resume of its
+    // transcript does not inherit the btw's total; the copied reply must not be a cost base.
+    // `allow` reports 0.00637419, the btw (`aside_A`) 0.0031064.
+    let env = Env::with_aside("allow", "aside_A", "").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "hi").await;
+    let a = c
+        .call("aside.ask", json!({"node_id": a1, "prompt": "quick one"}))
+        .await;
+    let id = a["id"].as_i64().unwrap();
+    c.aside_done(id).await;
+    let user = c.call("aside.branch", json!({"aside_id": id})).await["branch_node_id"]
+        .as_i64()
+        .unwrap();
+    let nodes = c.nodes(pid).await;
+    let reply = nodes.iter().find(|n| n.parent_id == Some(user)).unwrap();
+    assert_eq!(
+        reply.content.cost_usd, None,
+        "the btw's cost is not counted twice"
+    );
+    let a3 = c.turn(reply.id, "go on").await;
+    let n = c.nodes(pid).await.into_iter().find(|n| n.id == a3).unwrap();
+    assert_eq!(n.content.cost_usd, Some(0.00637419));
+}
+
+#[tokio::test]
 async fn a_btw_branch_whose_session_is_gone_replays_the_question_and_answer_as_text() {
     // Recorded `gone`: the CLI no longer has the btw's transcript. The branch's next message
     // reruns once with the chain (incl. the btw's question and answer) as text.

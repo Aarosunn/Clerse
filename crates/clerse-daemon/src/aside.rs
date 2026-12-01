@@ -272,10 +272,14 @@ pub fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
                 )
                 .map_err(internal)?;
             app.emit(a.project_id, Event::NodeCreated { node: user.clone() });
-            // The btw's answer, tools and session. Its cost was the btw's: not counted twice
-            // (`session_cost_usd` stays, the next turn subtracts it).
+            // The btw's answer, tools and session. Its cost was the btw's: not counted twice.
+            // No `session_cost_usd` either: the btw's process is killed right after its result,
+            // so a resume of its transcript starts from its own total, not the btw's (P2 real
+            // smoke: next turn's total 0.00085 < the btw's 0.00716). As a base it would hide
+            // the branch's first turn cost (`session_cost_base`, `per_turn_cost` clamps at 0).
             let content = NodeContent {
                 cost_usd: None,
+                session_cost_usd: None,
                 ..a.content.clone()
             };
             let mut reply = app
