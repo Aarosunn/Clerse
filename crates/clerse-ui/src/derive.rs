@@ -858,7 +858,7 @@ fn thread_win(
     }
     // Pending requests for this thread's nodes (current project only).
     let mut waiting = false;
-    for (qi, req) in model.permissions.iter().enumerate() {
+    for req in &model.permissions {
         if Some(req.project_id) != model.project || !nodes.iter().any(|n| n.id == req.node_id) {
             continue;
         }
@@ -866,7 +866,8 @@ fn thread_win(
         d.node_of_item.insert((id, items.len()), req.node_id);
         d.request_of_item
             .insert((id, items.len()), req.request_id.clone());
-        items.push(Item::Permission(card(model, req, qi == 0, ctx.now_ms)));
+        let front = model.front_request() == Some(req.request_id.as_str());
+        items.push(Item::Permission(card(model, req, front, ctx.now_ms)));
     }
 
     // A branch (a thread forked from another) can be renamed; a root chat cannot.

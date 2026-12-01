@@ -356,16 +356,20 @@ impl Model {
         self.error_status.as_deref() == Some(self.status.as_str())
     }
 
-    /// Request id of the permission on screen: the oldest one for the current project. Requests
-    /// for other projects only count in the inbox badge (SPEC §7.7).
+    /// Request id of the permission on screen: the oldest one whose card is drawn, i.e. in the
+    /// current project, on a loaded node, in a chat on the canvas. Only this one takes keys.
+    /// Requests for other projects, closed chats or nodes not loaded only count in the inbox
+    /// badge and are answered in the Hub (SPEC §7.7, review-p4 high 1).
     pub fn front_request(&self) -> Option<&str> {
         self.front().map(|p| p.request_id.as_str())
     }
 
     fn front(&self) -> Option<&PermissionRequest> {
-        self.permissions
-            .iter()
-            .find(|p| Some(p.project_id) == self.project)
+        self.permissions.iter().find(|p| {
+            Some(p.project_id) == self.project
+                && self.index_of(p.node_id).is_some()
+                && !self.is_off_canvas(p.node_id)
+        })
     }
 
     // ---------- reading ----------
@@ -1791,7 +1795,7 @@ impl Model {
         // Only the card on screen answers (SPEC §7.7). The selection can be elsewhere (the request
         // arrived while typing in another thread, then a click left the composer): bring the
         // card on screen and let this key do nothing else.
-        if self.selected != Some(req.node_id) && self.index_of(req.node_id).is_some() {
+        if self.selected != Some(req.node_id) {
             if key == "escape" {
                 self.prev_mode = Mode::Normal;
             }
@@ -2193,11 +2197,12 @@ impl Model {
         {
             return;
         }
-        let here = Some(req.project_id) == self.project;
         let owner = req.node_id;
         self.permissions.push(req);
-        if !here {
-            return; // another project: inbox badge only, keys stay where they are
+        if self.front().is_none() {
+            // No card can be drawn (another project, a closed chat, a node not loaded): inbox
+            // badge only, keys stay where they are.
+            return;
         }
         // Put the card on screen: select the thread that owns it, unless the user is typing
         // (the composer must not jump to another thread under their cursor).
@@ -2256,6 +2261,21 @@ impl Model {
             .collect();
         self.depth = order.iter().map(|&(_, d)| d).collect();
         self.nodes = order.iter().filter_map(|&(i, _)| old[i].take()).collect();
+        self.sync_modal();
+    }
+
+    /// The node set changed (a chat closed or reopened, nodes loaded or deleted): request mode
+    /// follows whether a card is drawn. A reopened chat's card takes the keys and comes on
+    /// screen; when the drawn card's chat closes, the keys go back to the canvas.
+    fn sync_modal(&mut self) {
+        match (self.front().is_some(), self.mode) {
+            (true, Mode::Normal) => {
+                self.enter_modal();
+                self.show_front();
+            }
+            (false, Mode::Modal) => self.leave_modal(),
+            _ => {}
+        }
     }
 }
 
@@ -3146,9 +3166,17 @@ mod tests {
         assert_eq!(m.mode, Mode::Normal);
         assert_eq!(m.front_request(), None);
         assert!(m.key("y").is_empty());
-        // Switching to its project puts it in front.
+        // Switching to its project puts it in front once its node is loaded (its card drawn);
+        // before that no key answers it (review-p4 high 1).
         m.projects.push(project(7, "b"));
         m.open_project(7);
+        assert_ne!(m.mode, Mode::Modal);
+        assert!(m.key("y").is_empty());
+        let mut b = vec![node(1, None, Role::User), node(2, Some(1), Role::Assistant)];
+        for n in &mut b {
+            n.project_id = 7;
+        }
+        m.on_response(&Call::NodeList { project_id: 7 }, Ok(json!(b)));
         assert_eq!(m.mode, Mode::Modal);
         assert_eq!(m.key("y").len(), 1);
     }
@@ -3788,7 +3816,8 @@ mod tests {
             node: Some(10),
             reader: false,
         });
-        assert_eq!(m.mode, Mode::Modal);
+        // Its node is not loaded yet: no card, so no request mode (review-p4 high 1).
+        assert_ne!(m.mode, Mode::Modal);
         let mut b = vec![
             node(10, None, Role::User),
             node(11, Some(10), Role::Assistant),
@@ -3797,6 +3826,7 @@ mod tests {
             n.project_id = 2;
         }
         m.on_response(&Call::NodeList { project_id: 2 }, Ok(json!(b)));
+        assert_eq!(m.mode, Mode::Modal);
         assert_eq!(
             m.selected,
             Some(11),
@@ -4161,6 +4191,52 @@ mod tests {
             }],
             "b does not branch inside the closed chat"
         );
+    }
+
+    /// Hard rule (review-p4 high 1): a request can only be answered by a key while its card is
+    /// drawn. One from a closed chat (or for a node not loaded) waits in the Hub inbox; no
+    /// canvas key may answer it, `a` (Views panel) and `y` least of all.
+    #[test]
+    fn a_request_from_a_closed_chat_is_never_answered_by_canvas_keys() {
+        let keys = ["y", "a", "n", "d", "enter", "escape", "1", "j", "y"];
+        let answers = |calls: &[Call]| {
+            calls
+                .iter()
+                .any(|c| matches!(c, Call::PermissionRespond { .. }))
+        };
+        let mut m = model();
+        close_chat_1(&mut m);
+        m.apply(Event::ControlRequest(permission("r1", "Write", json!({}))));
+        assert_eq!(m.permissions.len(), 1, "kept for the inbox");
+        assert_eq!(m.front_request(), None, "no card on the canvas");
+        assert_ne!(m.mode, Mode::Modal);
+        for k in keys {
+            assert!(!answers(&m.key(k)), "{k} answered an unseen request");
+        }
+        // Reopening the chat draws its card: now the keys answer it.
+        let root = node(1, None, Role::User);
+        m.on_response(
+            &Call::ChatCanvas {
+                node_id: 1,
+                off_canvas: false,
+            },
+            Ok(json!(root)),
+        );
+        assert_eq!(m.front_request(), Some("r1"));
+        assert_eq!(m.mode, Mode::Modal);
+        assert_eq!(m.selected, Some(2), "its thread is brought on screen");
+        let calls = m.key("y");
+        assert!(answers(&calls), "{calls:?}");
+
+        // A request for a node this client has not loaded: no card, no answer either.
+        let mut m = model();
+        let mut r = permission("r2", "Write", json!({}));
+        r.node_id = 99;
+        m.apply(Event::ControlRequest(r));
+        assert_eq!(m.front_request(), None);
+        for k in keys {
+            assert!(!answers(&m.key(k)), "{k} answered a request with no card");
+        }
     }
 
     #[test]
