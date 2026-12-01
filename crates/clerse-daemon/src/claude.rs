@@ -452,7 +452,7 @@ fn tool_result_text(content: &Value) -> String {
     truncate(full, MAX_TOOL_RESULT_BYTES)
 }
 
-fn truncate(mut s: String, max: usize) -> String {
+pub(crate) fn truncate(mut s: String, max: usize) -> String {
     if s.len() > max {
         let mut cut = max;
         while !s.is_char_boundary(cut) {
@@ -843,7 +843,7 @@ fn begin_turn(
         for (a, size) in new_atts {
             refs.push(
                 app.store
-                    .insert_attachment(project.id, &a, size)
+                    .insert_attachment(project.id, &a, size, None)
                     .map_err(internal)?,
             );
             atts.push(a);
@@ -862,10 +862,28 @@ fn begin_turn(
         let size = a.data.len() as u64;
         refs.push(
             app.store
-                .insert_attachment(project.id, &a, size)
+                .insert_attachment(project.id, &a, size, None)
                 .map_err(internal)?,
         );
         atts.push(a);
+    }
+    // Linked Views missing from this chain's context or changed since it last got them
+    // (V010-SPEC 4). A resend re-sends the original's attachments instead.
+    if !resend {
+        let mut windows: Vec<NodeId> = chain.iter().map(|n| n.id).collect();
+        windows.push(target.id);
+        for (view_id, a) in crate::view::linked_context(app, project.id, &windows, &chain)? {
+            let size = match a.kind {
+                AttachmentKind::Image => base64_len(&a.data).unwrap_or(0),
+                _ => a.data.len() as u64,
+            };
+            refs.push(
+                app.store
+                    .insert_attachment(project.id, &a, size, Some(view_id))
+                    .map_err(internal)?,
+            );
+            atts.push(a);
+        }
     }
     let content = user_content(&prompt_to_send, &atts);
     let user = if is_draft {

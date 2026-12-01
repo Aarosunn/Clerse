@@ -3,11 +3,13 @@
 
 use crate::App;
 use crate::claude::{
-    IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_TEXT_BYTES, bad_request, base64_len, internal,
+    IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_TEXT_BYTES, bad_request, base64_len, internal, truncate,
 };
 use clerse_protocol::{
-    Event, NodeId, ProjectId, RpcError, View, ViewId, ViewKind, ViewState, ViewTab,
+    AttachmentInput, AttachmentKind, Event, Node, NodeId, ProjectId, Role, RpcError, View, ViewId,
+    ViewKind, ViewState, ViewTab,
 };
+use std::collections::HashMap;
 
 const MAX_TABS: usize = 32;
 const MAX_TITLE: usize = 200;
@@ -178,4 +180,106 @@ pub fn restore(app: &App, id: ViewId) -> Result<View, RpcError> {
         app.emit(v.project_id, Event::ViewUpdated { view: v.clone() });
     }
     Ok(v)
+}
+
+/// What linked Views add to a message (V010-SPEC 4 "Link"): every View linked to one of `windows`
+/// (the chat/branch nodes on the new message's path) whose rendering differs from what `chain`
+/// last sent for it, read back from the chain's own attachments. So a fork from before a View
+/// was sent gets it again, and an unchanged View is sent once. Unlinked Views send nothing.
+pub fn linked_context(
+    app: &App,
+    project_id: ProjectId,
+    windows: &[NodeId],
+    chain: &[Node],
+) -> Result<Vec<(ViewId, AttachmentInput)>, RpcError> {
+    let views: Vec<View> = app
+        .store
+        .list_views(project_id)
+        .map_err(internal)?
+        .into_iter()
+        .filter(|v| v.linked_id.is_some_and(|l| windows.contains(&l)))
+        .collect();
+    if views.is_empty() {
+        return Ok(vec![]);
+    }
+    // ponytail: one query per user node of the chain. Ceiling: very long chains; index by
+    // (view_id, node) if it ever shows.
+    let mut sent: HashMap<ViewId, Vec<AttachmentInput>> = HashMap::new();
+    for n in chain.iter().rev().filter(|n| n.role == Role::User) {
+        let ids: Vec<_> = n.content.attachments.iter().map(|a| a.id).collect();
+        if ids.is_empty() {
+            continue;
+        }
+        let mut here: HashMap<ViewId, Vec<AttachmentInput>> = HashMap::new();
+        for (v, a) in app.store.view_attachments(&ids).map_err(internal)? {
+            here.entry(v).or_default().push(a);
+        }
+        for (v, atts) in here {
+            sent.entry(v).or_insert(atts); // the newest send wins
+        }
+    }
+    let mut out = vec![];
+    for v in views {
+        let atts = render(app, &v);
+        if atts.is_empty() || sent.get(&v.id) == Some(&atts) {
+            continue;
+        }
+        out.extend(atts.into_iter().map(|a| (v.id, a)));
+    }
+    Ok(out)
+}
+
+/// A View as attachments, one per tab. Progress tabs send nothing (the plan is Claude's own);
+/// a tab whose tool call is gone is left out.
+fn render(app: &App, v: &View) -> Vec<AttachmentInput> {
+    let mut out = vec![];
+    for t in &v.tabs {
+        let name = if t.title.trim().is_empty() {
+            format!("View {}", v.id)
+        } else {
+            t.title.clone()
+        };
+        let a = match t.kind {
+            ViewKind::Progress | ViewKind::Unknown => None,
+            ViewKind::Image => t.data.clone().map(|data| AttachmentInput {
+                kind: AttachmentKind::Image,
+                name,
+                media_type: t.media_type.clone(),
+                data,
+            }),
+            kind => t
+                .text
+                .clone()
+                .or_else(|| tool_text(app, t))
+                .map(|text| AttachmentInput {
+                    kind: match kind {
+                        ViewKind::Diff => AttachmentKind::Diff,
+                        ViewKind::Note => AttachmentKind::Note,
+                        _ => AttachmentKind::File,
+                    },
+                    name,
+                    media_type: None,
+                    data: truncate(text, MAX_TEXT_BYTES as usize),
+                }),
+        };
+        out.extend(a);
+    }
+    out
+}
+
+/// A Claude-made tab's content from its tool call in the DAG: a diff's input (the edit), else
+/// the result (or the written `content`).
+fn tool_text(app: &App, t: &ViewTab) -> Option<String> {
+    let node = app.store.get_node(t.node_id?).ok()??;
+    let tool = node
+        .content
+        .tools
+        .into_iter()
+        .find(|x| Some(&x.id) == t.tool_use_id.as_ref())?;
+    match t.kind {
+        ViewKind::Diff => serde_json::to_string_pretty(&tool.input).ok(),
+        _ => tool
+            .result
+            .or_else(|| tool.input["content"].as_str().map(str::to_owned)),
+    }
 }

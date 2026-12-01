@@ -39,3 +39,6 @@ No SPEC §4 decision changes: §4.2 ("our SQLite DAG is the source of truth") is
   move them to the attachments table then.
 - Soft delete for every View (notes included); `Store::purge_deleted` purges deleted Views and unlinks Views from
   purged branches.
+- Linked View -> context (item 7): what a chat was sent per linked View is not a separate table. The daemon tags the
+  attachments it adds with `view_id` (migration 0014) and compares a View's current rendering with the newest tagged
+  attachments on the new message's ancestor chain. Per path, not per chat: a fork from before the send gets it again.

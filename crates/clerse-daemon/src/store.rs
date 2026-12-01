@@ -25,6 +25,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0011_soft_delete.sql"),
     include_str!("../migrations/0012_aside_session.sql"),
     include_str!("../migrations/0013_views.sql"),
+    include_str!("../migrations/0014_attachment_view.sql"),
 ];
 
 pub type DbResult<T> = rusqlite::Result<T>;
@@ -419,11 +420,12 @@ impl Store {
         project_id: ProjectId,
         a: &AttachmentInput,
         size: u64,
+        view_id: Option<ViewId>,
     ) -> DbResult<AttachmentRef> {
         let db = self.db();
         db.execute(
-            "INSERT INTO attachments (project_id, kind, name, media_type, size, data, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            "INSERT INTO attachments (project_id, kind, name, media_type, size, data, created_at, view_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![
                 project_id,
                 enum_str(&a.kind),
@@ -431,7 +433,8 @@ impl Store {
                 a.media_type,
                 size as i64,
                 a.data,
-                now_ms()
+                now_ms(),
+                view_id
             ],
         )?;
         Ok(AttachmentRef {
@@ -441,6 +444,38 @@ impl Store {
             media_type: a.media_type.clone(),
             size,
         })
+    }
+
+    /// The attachments among `ids` that a linked View added, in id order, with that View's id.
+    pub fn view_attachments(
+        &self,
+        ids: &[AttachmentId],
+    ) -> DbResult<Vec<(ViewId, AttachmentInput)>> {
+        let db = self.db();
+        let mut stmt = db.prepare(
+            "SELECT view_id, kind, name, media_type, data FROM attachments
+             WHERE view_id IS NOT NULL AND id IN (SELECT value FROM json_each(?1)) ORDER BY id",
+        )?;
+        stmt.query_map([to_json(&ids)], |r| {
+            let kind: String = r.get(1)?;
+            let kind = serde_json::from_value(Value::String(kind)).map_err(|e| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    1,
+                    rusqlite::types::Type::Text,
+                    Box::new(e),
+                )
+            })?;
+            Ok((
+                r.get(0)?,
+                AttachmentInput {
+                    kind,
+                    name: r.get(2)?,
+                    media_type: r.get(3)?,
+                    data: r.get(4)?,
+                },
+            ))
+        })?
+        .collect()
     }
 
     pub fn get_attachment(&self, id: AttachmentId) -> DbResult<Option<Attachment>> {

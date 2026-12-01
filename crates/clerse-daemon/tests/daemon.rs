@@ -4131,3 +4131,86 @@ async fn views_are_stored_updated_and_soft_deleted_across_restarts() {
     assert_eq!(list[0]["tabs"][0]["text"], "try x");
     assert_eq!(list[0]["node_id"], a1);
 }
+
+#[tokio::test]
+async fn linked_views_go_into_the_context_when_missing_or_changed_and_unlinked_ones_never() {
+    // V010-SPEC 4 "Link": appended before a message when missing from the chat's context or
+    // changed since last sent; what was sent is read back from the chain's own attachments.
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "hi").await;
+    let linked = c
+        .call(
+            "view.create",
+            json!({"project_id": pid, "linked_id": root,
+                "tabs": [{"kind": "note", "title": "idea", "text": "try x"}]}),
+        )
+        .await;
+    c.call(
+        "view.create",
+        json!({"project_id": pid, "tabs": [{"kind": "note", "title": "secret", "text": "unlinked-text"}]}),
+    )
+    .await;
+    // A Claude-made tab is read from its tool call in the DAG (recorded `allow`: one Bash call).
+    let tool = c
+        .nodes(pid)
+        .await
+        .into_iter()
+        .find(|n| n.id == a1)
+        .unwrap()
+        .content
+        .tools[0]
+        .clone();
+    c.call(
+        "view.create",
+        json!({"project_id": pid, "linked_id": root, "tabs": [{"kind": "output",
+            "title": "ls", "node_id": a1, "tool_use_id": tool.id}]}),
+    )
+    .await;
+    let a2 = c.turn(a1, "next").await;
+    let line = last_stdin(&env);
+    assert!(line.contains("try x") && line.contains("next"), "{line}");
+    let out = tool.result.unwrap();
+    let probe = out.lines().next().unwrap();
+    assert!(
+        line.contains(&probe.replace('"', "\\\"")),
+        "{probe} in {line}"
+    );
+    assert!(!line.contains("unlinked-text"), "{line}");
+    let nodes = c.nodes(pid).await;
+    let u2 = nodes
+        .iter()
+        .find(|n| n.id == a2)
+        .unwrap()
+        .parent_id
+        .unwrap();
+    let u2 = nodes.iter().find(|n| n.id == u2).unwrap();
+    let names: Vec<_> = u2
+        .content
+        .attachments
+        .iter()
+        .map(|a| a.name.as_str())
+        .collect();
+    assert_eq!(names, ["idea", "ls"]);
+    // Unchanged: not sent again.
+    let a3 = c.turn(a2, "again").await;
+    assert!(!last_stdin(&env).contains("try x"), "{}", last_stdin(&env));
+    // Changed: sent again.
+    c.call(
+        "view.update",
+        json!({"view_id": linked["id"], "tabs": [{"kind": "note", "title": "idea", "text": "try y"}]}),
+    )
+    .await;
+    c.turn(a3, "more").await;
+    assert!(last_stdin(&env).contains("try y"), "{}", last_stdin(&env));
+    // A fork from before it was sent does not have it in its context: sent there too.
+    c.turn(a1, "fork").await;
+    let line = last_stdin(&env);
+    assert!(line.contains("try y") && line.contains("fork"), "{line}");
+    // Unlinked: nothing more.
+    c.call("view.update", json!({"view_id": linked["id"], "unlink": true, "tabs": [{"kind": "note", "title": "idea", "text": "try z"}]}))
+        .await;
+    c.turn(a3, "last").await;
+    assert!(!last_stdin(&env).contains("try z"), "{}", last_stdin(&env));
+}
