@@ -1,5 +1,6 @@
 //! Fake daemon. Responses: the next unused recorded response for the request's `method`, with the
-//! client's `id` (fallback `[]` for `*.list`, else `null`). Events: sent in recorded order after
+//! client's `id` (fallback: the recorded `project.add` results for `project.list`, `[]` for other
+//! `*.list`, else `null`). Events: sent in recorded order after
 //! their recorded gap, but only once the client has sent as many requests as had been seen on the
 //! tape when the event was recorded.
 
@@ -26,6 +27,9 @@ struct Event {
 struct Plan {
     responses: HashMap<String, VecDeque<Value>>,
     events: Vec<Event>,
+    /// Results of the recorded `project.add`s: the `project.list` answer when the tape has none
+    /// (tapes made by `drive` start with `project.add`; the UI starts with `project.list`).
+    projects: Vec<Value>,
 }
 
 fn plan(tape: &Tape) -> Plan {
@@ -50,6 +54,9 @@ fn plan(tape: &Tape) -> Plan {
             }
             (Dir::DaemonToClient, _, Some(id)) => {
                 if let Some(method) = methods.get(&id) {
+                    if method == "project.add" && e.msg["result"].is_object() {
+                        plan.projects.push(e.msg["result"].clone());
+                    }
                     plan.responses
                         .entry(method.clone())
                         .or_default()
@@ -127,7 +134,9 @@ fn reply_for(plan: &mut Plan, method: &str, id: Value) -> Value {
         .get_mut(method)
         .and_then(|q| q.pop_front())
         .unwrap_or_else(|| {
-            let result = if method.ends_with("list") {
+            let result = if method == "project.list" {
+                json!(plan.projects)
+            } else if method.ends_with("list") {
                 json!([])
             } else {
                 Value::Null
@@ -211,6 +220,26 @@ mod tests {
             json!({"id": 42, "method": "project.list", "params": {}}),
         );
         assert_eq!(recv(&mut r), json!({"id": 42, "result": [{"id": 7}]}));
+    }
+
+    #[test]
+    fn project_list_falls_back_to_the_recorded_project_add() {
+        // The recorded tapes start with `project.add` (the driver), the UI with `project.list`:
+        // an empty list left the replayed canvas empty.
+        let add =
+            r#"{"t":0,"dir":"c2d","msg":{"id":1,"method":"project.add","params":{"path":"/p"}}}"#;
+        let res = r#"{"t":1,"dir":"d2c","msg":{"id":1,"result":{"id":3,"path":"/p"}}}"#;
+        let (mut r, mut w) = start(tape(&[add, res]), "projects");
+        for id in [1, 2] {
+            send(
+                &mut w,
+                json!({"id": id, "method": "project.list", "params": {}}),
+            );
+            assert_eq!(
+                recv(&mut r),
+                json!({"id": id, "result": [{"id": 3, "path": "/p"}]})
+            );
+        }
     }
 
     #[test]
