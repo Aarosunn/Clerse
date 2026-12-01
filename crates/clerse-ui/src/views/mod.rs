@@ -13,6 +13,7 @@ pub mod queue;
 pub mod reader;
 pub mod stats;
 pub mod stream;
+pub mod switcher;
 pub mod window;
 pub mod workbench;
 

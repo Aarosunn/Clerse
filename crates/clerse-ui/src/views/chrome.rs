@@ -40,8 +40,14 @@ fn crumb_text(scene: &Scene, i: usize) -> String {
 /// A chrome click.
 pub type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// `on_workspace`: a click on the workspace name.
-pub fn crumb(scene: &Scene, c: Rect, len: f32, on_workspace: Option<Handler>) -> AnyElement {
+/// `on_workspace`: a click on the workspace name; `on_thread`: a click on the chat title.
+pub fn crumb(
+    scene: &Scene,
+    c: Rect,
+    len: f32,
+    on_workspace: Option<Handler>,
+    on_thread: Option<ui::ThreadHandler>,
+) -> AnyElement {
     let mut crumb = ui::crumb(
         &crumb_text(scene, 0),
         &crumb_text(scene, 1),
@@ -50,6 +56,9 @@ pub fn crumb(scene: &Scene, c: Rect, len: f32, on_workspace: Option<Handler>) ->
     .max_w(len);
     if let Some(f) = on_workspace {
         crumb = crumb.on_workspace(move |w, cx| f(w, cx));
+    }
+    if let Some(f) = on_thread {
+        crumb = crumb.on_thread(move |n, w, cx| f(n, w, cx));
     }
     ui::popout((c.x + popout_start(c, len), c.y, len, CRUMB_DEPTH))
         .child(crumb)

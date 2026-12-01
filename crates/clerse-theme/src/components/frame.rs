@@ -223,6 +223,7 @@ pub fn crumb(workspace: &str, thread: &str, branch: &str) -> Crumb {
         branch: branch.to_string().into(),
         max_w: CRUMB_MAX_W,
         on_workspace: None,
+        on_thread: None,
     }
 }
 
@@ -242,7 +243,11 @@ pub struct Crumb {
     branch: gpui::SharedString,
     max_w: f32,
     on_workspace: Option<Handler>,
+    on_thread: Option<ThreadHandler>,
 }
+
+/// A click on the crumb's chat title or its caret, with its click count (2 = double click).
+pub type ThreadHandler = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
 impl Crumb {
     /// Width the whole row must fit (design px, padding included).
@@ -253,6 +258,11 @@ impl Crumb {
     /// A click on the workspace name (the thread and branch parts are not clickable).
     pub fn on_workspace(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_workspace = Some(Rc::new(f));
+        self
+    }
+    /// The chat title becomes a button with a caret (the chat switcher, V010-SPEC 2).
+    pub fn on_thread(mut self, f: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
+        self.on_thread = Some(Rc::new(f));
         self
     }
 }
@@ -292,7 +302,12 @@ impl RenderOnce for Crumb {
             )
             + 4. * CRUMB_GAP
             + 2. * CRUMB_PAD;
-        let room = (self.max_w - fixed).max(0.);
+        let caret = if self.on_thread.is_some() {
+            CRUMB_CARET + CRUMB_GAP
+        } else {
+            0.
+        };
+        let room = (self.max_w - fixed - caret).max(0.);
         let thread = if width(&self.thread, medium.clone(), TYPE_CRUMB) > room {
             let mut runs = vec![run(&self.thread, &medium)];
             cx.text_system()
@@ -319,7 +334,22 @@ impl RenderOnce for Crumb {
             .px(u(CRUMB_PAD))
             .child(ws)
             .child(sep())
-            .child(text_w(TYPE_CRUMB, TEXT, WEIGHT_MEDIUM).child(thread))
+            .child(match self.on_thread {
+                Some(f) => div()
+                    .id("crumb-thread")
+                    .debug_selector(|| "crumb-thread".into())
+                    .flex()
+                    .items_center()
+                    .gap(u(CRUMB_GAP))
+                    .cursor_pointer()
+                    .child(text_w(TYPE_CRUMB, TEXT, WEIGHT_MEDIUM).child(thread))
+                    .child(icon(Icon::ChevronDown, u(CRUMB_CARET), color(TEXT_HINT)))
+                    .on_click(move |e, w, cx| f(e.click_count(), w, cx))
+                    .into_any_element(),
+                None => text_w(TYPE_CRUMB, TEXT, WEIGHT_MEDIUM)
+                    .child(thread)
+                    .into_any_element(),
+            })
             .child(sep())
             .child(mono(CRUMB_MONO, TEXT_SECONDARY).child(self.branch))
     }

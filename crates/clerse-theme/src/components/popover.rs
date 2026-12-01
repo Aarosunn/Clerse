@@ -94,6 +94,8 @@ pub struct PopoverRow {
     pub right: Option<SharedString>,
     pub selected: bool,
     pub disabled: bool,
+    /// A status dot before the label (the crumb's chat switcher).
+    pub dot: Option<DotState>,
 }
 
 pub fn popover_row(label: impl Into<SharedString>) -> PopoverRow {
@@ -114,6 +116,10 @@ impl PopoverRow {
     }
     pub fn disabled(mut self, on: bool) -> Self {
         self.disabled = on;
+        self
+    }
+    pub fn dot(mut self, d: DotState) -> Self {
+        self.dot = Some(d);
         self
     }
 }
@@ -232,6 +238,7 @@ impl RenderOnce for Popover {
                             .then(|| icon(Icon::Check, u(12.), color(TEXT_SECONDARY))),
                     ),
                 )
+                .children(r.dot.map(dot))
                 .child(
                     text(TYPE_LABEL, fg)
                         .flex_1()

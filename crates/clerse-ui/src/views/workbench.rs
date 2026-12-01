@@ -130,6 +130,10 @@ pub struct Workbench {
     win_drag: Option<(WinId, Point<Pixels>)>,
     /// The camera waiting to be saved to the workspace's layout (`canvas_save`).
     cam_pending: Option<(f32, f32, f32)>,
+    /// The crumb's chat switcher is open, its cursor on this row (`canvas_chats`).
+    switcher: Option<usize>,
+    /// When it opened (`now_ms`): a dismiss right after is the second click of a double click.
+    switcher_at: f64,
     /// A Viewer's tab chip (attachment id) grabbed at this screen point: released elsewhere, it
     /// moves or tears off (`drop_tab`).
     tab_drag: Option<(WinId, Point<Pixels>)>,
@@ -271,6 +275,8 @@ impl Workbench {
             drag: None,
             win_drag: None,
             cam_pending: None,
+            switcher: None,
+            switcher_at: 0.,
             tab_drag: None,
             mid_drag: None,
             last_canvas: None,
@@ -2214,6 +2220,13 @@ impl Workbench {
             }
             return;
         }
+        if self.switcher.is_some() {
+            cx.stop_propagation();
+            if let Some(key) = live::key_name(&e.keystroke) {
+                self.switcher_key(&key, window, cx);
+            }
+            return;
+        }
         if self.controls.open.is_some() {
             return self.popover_key(e, window, cx);
         }
@@ -2443,16 +2456,23 @@ impl Workbench {
                     rail
                 }
             })
-            .overlay(chrome::crumb(&self.scene, c, pop.crumb_len, {
-                // Live only: the menu's home is where the workspace list lives.
-                self.live_ref().is_some().then(|| {
-                    let this = cx.entity().downgrade();
-                    let f: chrome::Handler = Rc::new(move |w, cx| {
-                        this.update(cx, |t, cx| t.crumb_home(w, cx)).ok();
-                    });
-                    f
-                })
-            }))
+            .overlay(chrome::crumb(
+                &self.scene,
+                c,
+                pop.crumb_len,
+                {
+                    // Live only: the menu's home is where the workspace list lives.
+                    self.live_ref().is_some().then(|| {
+                        let this = cx.entity().downgrade();
+                        let f: chrome::Handler = Rc::new(move |w, cx| {
+                            this.update(cx, |t, cx| t.crumb_home(w, cx)).ok();
+                        });
+                        f
+                    })
+                },
+                self.switcher_handler(cx),
+            ))
+            .overlay(self.switcher_overlay(c, pop.crumb_len, cx))
             .overlay(chrome::bottom_bar(
                 chrome::zoom_label(&self.scene, self.camera),
                 focus,
@@ -2743,13 +2763,15 @@ impl Render for Workbench {
             .id("workbench")
             // In the menu no canvas binding fires: every key reaches `on_key` and the model.
             // An open popover likewise owns the keys (`popover_key`).
-            .key_context(if self.controls.open.is_some() || self.add_open {
-                POPOVER
-            } else if menu.is_some() {
-                "Menu"
-            } else {
-                CONTEXT
-            })
+            .key_context(
+                if self.controls.open.is_some() || self.add_open || self.switcher.is_some() {
+                    POPOVER
+                } else if menu.is_some() {
+                    "Menu"
+                } else {
+                    CONTEXT
+                },
+            )
             .track_focus(&self.focus)
             .size_full()
             .relative()
@@ -3872,6 +3894,47 @@ mod tests {
         assert_eq!(rect_of(&wb, cx, id), before, "Tidy clears the override");
         wb.read_with(cx, |t, _| {
             assert!(t.live_ref().unwrap().ui.win_pos.is_empty())
+        });
+    }
+
+    /// V010 §2: the crumb's chat title opens the chat list; arrows + Enter pick a chat, Esc
+    /// closes it, a double click renames instead.
+    #[gpui::test]
+    fn the_crumb_title_opens_the_chat_switcher(cx: &mut TestAppContext) {
+        let (wb, cx) = open_live(cx);
+        wb.update(cx, |t, _| {
+            let l = t.live_mut().unwrap();
+            for n in [node(3, None, Role::User), node(4, Some(3), Role::Assistant)] {
+                l.model.apply(Event::NodeCreated { node: n });
+            }
+            l.model.select(Some(2));
+            l.dirty = true;
+        });
+        click_on(cx, "crumb-thread");
+        assert_eq!(
+            wb.read_with(cx, |t, _| t.switcher),
+            Some(0),
+            "on the current chat"
+        );
+        let rows = wb.read_with(cx, |t, _| super::super::switcher::rows(&t.scene));
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        cx.simulate_keystrokes("down");
+        assert_eq!(wb.read_with(cx, |t, _| t.switcher), Some(1));
+        cx.simulate_keystrokes("enter");
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+        wb.read_with(cx, |t, _| {
+            assert_eq!(t.switcher, None);
+            assert_eq!(t.scene.selected, Some(3), "the second chat is selected");
+        });
+        click_on(cx, "crumb-thread");
+        cx.simulate_keystrokes("escape");
+        assert_eq!(wb.read_with(cx, |t, _| t.switcher), None);
+        let at = cx.debug_bounds("crumb-thread").unwrap().center();
+        double_click(cx, at);
+        wb.read_with(cx, |t, _| {
+            assert_eq!(t.switcher, None);
+            assert!(t.renaming.is_some(), "a double click renames the chat");
         });
     }
 

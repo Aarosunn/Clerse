@@ -385,6 +385,10 @@ pub fn mono_font() -> gpui::SharedString {
 // run7 G1
 /// Tab-row room the close / delete control of a chat or branch window takes (glyph + gap).
 pub const WIN_CLOSE_SLOT: f32 = 26.;
+/// The crumb's chat-switcher caret (design px).
+pub const CRUMB_CARET: f32 = 12.;
+/// Width of the crumb's chat switcher list.
+pub const SWITCHER_W: f32 = 340.;
 
 #[cfg(test)]
 mod tests {
