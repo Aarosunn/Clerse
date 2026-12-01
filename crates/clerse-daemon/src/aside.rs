@@ -46,6 +46,10 @@ pub fn ask(app: &Arc<App>, node_id: NodeId, prompt: String) -> Result<Aside, Rpc
     let mut chain = app.store.ancestors(node.id).map_err(internal)?;
     chain.push(node);
     let mut plan = plan_for(&chain, &prompt);
+    if crate::plan::has_plan(app, node_id) {
+        plan.text.push_str(crate::plan::BTW_HINT);
+        plan.fallback.push_str(crate::plan::BTW_HINT);
+    }
     // The model and effort of the turn whose session is forked (the user node above that reply),
     // then the setting: another model than the session's would miss its prompt cache. With
     // nothing to fork, the newest user node that named one.
@@ -362,6 +366,9 @@ impl Run {
                                     t.result = Some(content);
                                     t.is_error = is_error;
                                     t.finished_at = Some(now_ms());
+                                    if let Some(node) = self.aside.node_id {
+                                        crate::plan::on_btw_result(&self.app, self.aside.project_id, node, t);
+                                    }
                                 }
                             }
                             // No approval is ever given to a btw: nothing reaches the bridge.

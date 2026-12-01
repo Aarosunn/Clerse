@@ -67,7 +67,17 @@ impl Store {
 
     /// The plan at `node`: (tasks, note) of the nearest ancestor-or-self with a row.
     pub fn plan_at(&self, node: NodeId) -> DbResult<Option<(Vec<PlanTask>, Option<String>)>> {
-        plan_at(&self.db(), node)
+        Ok(plan_at(&self.db(), node)?.map(|(_, tasks, note)| (tasks, note)))
+    }
+
+    /// The note of the plan at `node` (nearest ancestor-or-self row), cleared as it is read.
+    pub fn take_plan_note(&self, node: NodeId) -> DbResult<Option<String>> {
+        let db = self.db();
+        let Some((owner, _, Some(note))) = plan_at(&db, node)? else {
+            return Ok(None);
+        };
+        db.execute("UPDATE plans SET note = NULL WHERE node_id = ?1", [owner])?;
+        Ok(Some(note))
     }
 
     /// Under one lock: read the plan at `node`, let `f` change it, and when `f` says it did,
@@ -84,7 +94,7 @@ impl Store {
                 r.get(0)
             })
             .optional()?;
-        let mut tasks = plan_at(&db, node)?.map(|p| p.0).unwrap_or_default();
+        let mut tasks = plan_at(&db, node)?.map(|p| p.1).unwrap_or_default();
         let mut note = own.flatten();
         if !f(&mut tasks, &mut note) {
             return Ok(None);
@@ -514,21 +524,24 @@ fn aside_from_row(r: &Row) -> DbResult<Aside> {
 
 /// A turn ended with approvals nobody answered: they become `cancelled`. Resolved at the
 /// time of the call (daemon clock), never before the request.
-fn plan_at(db: &Connection, node: NodeId) -> DbResult<Option<(Vec<PlanTask>, Option<String>)>> {
+/// (row's node, tasks, note) of the nearest ancestor-or-self of `node` with a plan row.
+type PlanRow = (NodeId, Vec<PlanTask>, Option<String>);
+
+fn plan_at(db: &Connection, node: NodeId) -> DbResult<Option<PlanRow>> {
     db.query_row(
         "WITH RECURSIVE up(id, depth) AS (
              SELECT ?1, 0
              UNION ALL SELECT n.parent_id, up.depth + 1 FROM nodes n JOIN up ON n.id = up.id
              WHERE n.parent_id IS NOT NULL)
-         SELECT p.tasks_json, p.note FROM plans p JOIN up ON p.node_id = up.id
+         SELECT p.node_id, p.tasks_json, p.note FROM plans p JOIN up ON p.node_id = up.id
          ORDER BY up.depth LIMIT 1",
         [node],
         |r| {
-            let json: String = r.get(0)?;
+            let json: String = r.get(1)?;
             let tasks = serde_json::from_str(&json).map_err(|e| {
-                rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, e.into())
+                rusqlite::Error::FromSqlConversionFailure(1, rusqlite::types::Type::Text, e.into())
             })?;
-            Ok((tasks, r.get(1)?))
+            Ok((r.get(0)?, tasks, r.get(2)?))
         },
     )
     .optional()

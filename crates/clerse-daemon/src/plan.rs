@@ -5,7 +5,16 @@
 
 use crate::App;
 use clerse_protocol::{Event, NodeId, PlanTask, ProjectId, TaskStatus, ToolCall};
-use serde_json::Value;
+use serde_json::{Value, json};
+
+/// Added to a btw's question when its chat has a plan (the old `PLAN_HINT`, new tool shape).
+/// In the user message, not the system prompt: the cached prefix stays the chat's.
+pub(crate) const BTW_HINT: &str = "\n\n[This chat's task list is shared with you. If the user says \
+tasks are done or changed, use TaskUpdate to set their status. Never create or delete tasks.]";
+
+/// Header of the note the chat's next turn carries after a btw changed its plan.
+const NOTE_HEAD: &str = "While you worked, the user changed your task list from a side question \
+(the shared task list already has these changes):";
 
 /// Applies one finished Task tool call to `tasks`; true when something changed.
 /// Recorded results (`plan_tasks.ndjson`): "Task #1 created successfully: <subject>",
@@ -77,7 +86,64 @@ pub(crate) fn on_result(app: &App, project_id: ProjectId, node: NodeId, tool: &T
     if !matches!(tool.name.as_str(), "TaskCreate" | "TaskUpdate") {
         return;
     }
-    match app.store.update_plan(node, |tasks, _| apply(tasks, tool)) {
+    save(app, project_id, node, |tasks, _| apply(tasks, tool));
+}
+
+/// A btw's tool finished. Its `TaskUpdate` already changed the chat's real (shared) task list,
+/// so it ticks the plan stored at the node it was asked at, and is remembered for the chat's
+/// next turn. A btw only changes statuses: never adds, deletes or renames (V010-SPEC 10).
+pub(crate) fn on_btw_result(app: &App, project_id: ProjectId, node: NodeId, tool: &ToolCall) {
+    if tool.name != "TaskUpdate" || tool.input["status"] == "deleted" {
+        return;
+    }
+    let status_only = ToolCall {
+        input: json!({"taskId": tool.input["taskId"], "status": tool.input["status"]}),
+        ..tool.clone()
+    };
+    save(app, project_id, node, |tasks, note| {
+        let before = tasks.clone();
+        if !apply(tasks, &status_only) {
+            return false;
+        }
+        for t in tasks.iter().filter(|t| !before.contains(t)) {
+            let status = serde_json::to_value(t.status).unwrap_or_default();
+            let line = format!(
+                "- Task #{} \"{}\" -> {}\n",
+                t.id,
+                t.subject,
+                status.as_str().unwrap_or("?")
+            );
+            note.get_or_insert_default().push_str(&line);
+        }
+        true
+    });
+}
+
+/// Takes the note (if any) the next turn from `node` must carry; it is sent once.
+pub(crate) fn take_note(app: &App, node: NodeId) -> Option<String> {
+    match app.store.take_plan_note(node) {
+        Ok(n) => n.map(|lines| format!("{NOTE_HEAD}\n{lines}")),
+        Err(e) => {
+            eprintln!("clerse-daemon: could not read the plan note at node {node}: {e}");
+            None
+        }
+    }
+}
+
+/// True when the branch has a plan at `node` (a btw then gets [`BTW_HINT`]).
+pub(crate) fn has_plan(app: &App, node: NodeId) -> bool {
+    app.store
+        .plan_at(node)
+        .is_ok_and(|p| p.is_some_and(|(tasks, _)| !tasks.is_empty()))
+}
+
+fn save(
+    app: &App,
+    project_id: ProjectId,
+    node: NodeId,
+    f: impl FnOnce(&mut Vec<PlanTask>, &mut Option<String>) -> bool,
+) {
+    match app.store.update_plan(node, f) {
         Ok(Some(tasks)) => app.emit(
             project_id,
             Event::PlanUpdated {

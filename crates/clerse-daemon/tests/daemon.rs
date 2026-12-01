@@ -3696,3 +3696,55 @@ async fn a_turn_builds_its_branch_plan_from_the_recorded_task_tools() {
     let mut c = env.client().await;
     assert_eq!(c.call("plan.get", json!({"node_id": a1})).await, plan);
 }
+
+#[tokio::test]
+async fn a_btw_ticks_the_shared_plan_and_the_chat_hears_about_it_once() {
+    // Recorded: the chat's `plan_tasks` (3 tasks, all completed), then `btw_tasks`: a btw on the
+    // chat's task list sets task #3 back to pending ("Updated task #3 status").
+    let env = Env::with_aside("plan_tasks", "btw_tasks", "").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "plan it").await;
+    let a = c
+        .call(
+            "aside.ask",
+            json!({"node_id": a1, "prompt": "set task 3 back to pending"}),
+        )
+        .await;
+    // The btw is told the plan is shared and what it may do with it.
+    let tasks = c
+        .wait_event(|e| matches!(e, Event::PlanUpdated { node_id, .. } if *node_id == a1))
+        .await;
+    c.aside_done(a["id"].as_i64().unwrap()).await;
+    assert!(
+        last_stdin(&env).contains("TaskUpdate"),
+        "{}",
+        last_stdin(&env)
+    );
+    let Event::PlanUpdated { tasks, .. } = tasks else {
+        unreachable!()
+    };
+    use clerse_protocol::TaskStatus::*;
+    let statuses: Vec<_> = tasks.iter().map(|t| t.status).collect();
+    assert_eq!(statuses, [Completed, Completed, Pending]);
+    assert_eq!(
+        c.call("plan.get", json!({"node_id": a1})).await[2]["status"],
+        "pending"
+    );
+    // The chat's next turn carries one note (an attachment, so the user sees it too)...
+    let (u2, a2) = c.turn_with(a1, "go on", json!({})).await;
+    let stdin = last_stdin(&env);
+    assert!(
+        stdin.contains("Task #3") && stdin.contains("pending") && stdin.contains("side question"),
+        "{stdin}"
+    );
+    let user = c.nodes(pid).await.into_iter().find(|n| n.id == u2).unwrap();
+    assert_eq!(user.content.attachments.len(), 1, "{:?}", user.content);
+    // ...and only that one.
+    c.turn(a2, "and again").await;
+    assert!(
+        !last_stdin(&env).contains("side question"),
+        "{}",
+        last_stdin(&env)
+    );
+}

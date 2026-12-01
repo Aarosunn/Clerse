@@ -809,7 +809,7 @@ fn begin_turn(
         .map_or(0.0, |sid| app.store.session_cost_base(sid).unwrap_or(0.0));
 
     // Attachments: a resend re-sends the original's (same rows, new node); otherwise store the new ones.
-    let (atts, refs): (Vec<AttachmentInput>, Vec<AttachmentRef>) = if resend {
+    let (mut atts, mut refs): (Vec<AttachmentInput>, Vec<AttachmentRef>) = if resend {
         let mut pairs = vec![];
         for r in &target.content.attachments {
             if let Some(a) = app.store.get_attachment(r.id).map_err(internal)? {
@@ -838,6 +838,23 @@ fn begin_turn(
         }
         (atts, refs)
     };
+    // A btw changed this branch's plan since Claude last spoke: tell it once, as a note the user
+    // sees on the bubble too (V010-SPEC 10).
+    if let Some(note) = chain.last().and_then(|p| crate::plan::take_note(app, p.id)) {
+        let a = AttachmentInput {
+            kind: AttachmentKind::Note,
+            name: "Plan changes from a side question".into(),
+            media_type: None,
+            data: note,
+        };
+        let size = a.data.len() as u64;
+        refs.push(
+            app.store
+                .insert_attachment(project.id, &a, size)
+                .map_err(internal)?,
+        );
+        atts.push(a);
+    }
     let content = user_content(&prompt_to_send, &atts);
     let user = if is_draft {
         // Under the store lock, on the row as it is now: a `chat.update` that landed since
