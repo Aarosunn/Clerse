@@ -51,6 +51,30 @@ pub fn reveal(
     (dx, fit(y0, y1, top, bottom))
 }
 
+/// Pan step that shows windows `a` and `b` together (a new branch and the window it forks from,
+/// a new View and the selected window) when their union fits the canvas's clear part; else the
+/// step for `alone` (one of them). Placement is not changed, only the camera.
+#[allow(clippy::too_many_arguments)]
+pub fn reveal_pair(
+    a: Rect,
+    b: Rect,
+    alone: Rect,
+    pan: (f32, f32),
+    zoom: f32,
+    c: Rect,
+    minimap: bool,
+    focus: bool,
+) -> (f32, f32) {
+    let (dx, dy) = reveal(crate::select::union(a, b), pan, zoom, c, minimap, focus);
+    let moved = (pan.0 + dx, pan.1 + dy);
+    let shown = |r| reveal(r, moved, zoom, c, minimap, focus) == (0., 0.);
+    if shown(a) && shown(b) {
+        (dx, dy)
+    } else {
+        reveal(alone, pan, zoom, c, minimap, focus)
+    }
+}
+
 /// The standard view: a little zoomed out, so some canvas shows round the home chat (preview v22).
 pub const ZOOM_HOME: f32 = 0.9;
 /// Home chat top: world px below the canvas top (its bottom then ends 78 above the canvas
@@ -349,6 +373,42 @@ mod tests {
         // Above the viewport and under the crumb: down to just below the crumb.
         let (_, dy) = reveal(MAIN, (0., -400.), 1., C, true, false);
         assert_eq!(124. - 400. + dy, C.y + CRUMB_DEPTH + MARGIN);
+    }
+
+    #[test]
+    fn a_pair_is_shown_together_when_it_fits_else_one_alone() {
+        // A View at the top right of the chat's row, the camera panned so the View is off
+        // screen: the union fits, both come into view.
+        let view = Rect {
+            x: 1300.,
+            y: 124.,
+            w: 400.,
+            h: 300.,
+        };
+        let pan = (100., 0.);
+        assert_ne!(
+            reveal(view, pan, 1., C, false, false),
+            (0., 0.),
+            "off screen at first"
+        );
+        let (dx, dy) = reveal_pair(MAIN, view, view, pan, 1., C, false, false);
+        let shown = |r| reveal(r, (pan.0 + dx, pan.1 + dy), 1., C, false, false) == (0., 0.);
+        assert!(shown(MAIN) && shown(view), "{dx} {dy}");
+        // A branch below the chat's bottom edge: together they are too tall; the branch alone.
+        let branch = Rect {
+            x: 382.,
+            y: 870.,
+            w: 511.,
+            h: 400.,
+        };
+        assert_eq!(
+            reveal_pair(MAIN, branch, branch, (0., 0.), 1., C, false, false),
+            reveal(branch, (0., 0.), 1., C, false, false)
+        );
+        // Zoomed out, they fit again.
+        let (dx, dy) = reveal_pair(MAIN, branch, branch, (0., 0.), 0.5, C, false, false);
+        let shown = |r| reveal(r, (dx, dy), 0.5, C, false, false) == (0., 0.);
+        assert!(shown(MAIN) && shown(branch));
     }
 
     fn target(node: NodeId, rect: Rect) -> Target {

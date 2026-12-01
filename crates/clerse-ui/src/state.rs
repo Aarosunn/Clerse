@@ -228,6 +228,9 @@ pub struct Model {
     /// The Hub inbox's decided requests, newest first: `inbox.list` (when the Hub opens), then
     /// `permission_resolved` while running. `since` is 0: the Hub picks "today" itself.
     pub decided: Vec<DecidedPermission>,
+    /// A branch this client just made (`branch.create` answer): the camera shows it with the
+    /// window it forks from when both fit (review-p4 rec. 3). Taken by the canvas.
+    pub new_branch: Option<NodeId>,
     /// Requests this client answered whose `permission_resolved` has not arrived yet.
     answered: Vec<PermissionRequest>,
     /// `a`: the selected chat's collection panel is open (canvas and Read mode).
@@ -319,6 +322,7 @@ impl Model {
             layout: None,
             decided: vec![],
             answered: vec![],
+            new_branch: None,
             collection_open: false,
             undo: Undo::default(),
             btw_armed: false,
@@ -790,6 +794,7 @@ impl Model {
                 let mut calls = vec![];
                 // A fork starts its own window; remember that across restarts (ADR 0004 D6).
                 if parent_id.is_some() && Some(*project_id) == self.project {
+                    self.new_branch = Some(id);
                     self.fork_heads.insert(id);
                     calls.push(Call::SettingsSet {
                         scope: format!("project:{project_id}"),

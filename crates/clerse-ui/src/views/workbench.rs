@@ -22,7 +22,7 @@ use gpui::{
     ScrollWheelEvent, Task, Window, div, point, prelude::*, px,
 };
 
-use super::camera::{Glide, Target, ZOOM_HOME, home_pan, home_size, zoom_snap};
+use super::camera::{Glide, Target, ZOOM_HOME, home_pan, home_size, reveal_pair, zoom_snap};
 use super::canvas::{Camera, GRID_PHASE, LastOffsets, RouteCache, World, canvas, size_f};
 use super::chrome;
 use super::fit;
@@ -932,12 +932,21 @@ impl Workbench {
             zoom: g.to.1,
         });
         let (minimap, focus) = (self.scene.minimap, self.scene.focus);
-        if let Some((pan, zoom)) =
-            l.follow
-                .step(t, (cam.pan.x, cam.pan.y), cam.zoom, c, minimap, focus)
-        {
-            // Fitted on opening: resizes keep fitting until the camera moves for another reason.
-            let fitted = l.follow.fitted;
+        let stepped = l
+            .follow
+            .step(t, (cam.pan.x, cam.pan.y), cam.zoom, c, minimap, focus);
+        // Fitted on opening: resizes keep fitting until the camera moves for another reason.
+        let fitted = stepped.is_some() && l.follow.fitted;
+        let ((mut pan, zoom), mut moved) = (
+            stepped.unwrap_or(((cam.pan.x, cam.pan.y), cam.zoom)),
+            stepped.is_some(),
+        );
+        if let Some((a, b, alone)) = self.pair_to_show(sel, r) {
+            let (dx, dy) = reveal_pair(a, b, alone, pan, zoom, c, minimap, focus);
+            pan = (pan.0 + dx, pan.1 + dy);
+            moved |= (dx, dy) != (0., 0.);
+        }
+        if moved {
             self.camera_auto = fitted;
             let ms = if fitted {
                 motion::SLOW_MS
@@ -946,6 +955,39 @@ impl Workbench {
             };
             self.glide_to(pan, zoom, ms);
         }
+    }
+
+    /// Two windows the camera shows together once (placement unchanged): a branch this client
+    /// just made with the window it forks from, or a View it just asked for with the selected
+    /// window `sel` at `r`. (a, b, the one shown alone when both do not fit.)
+    fn pair_to_show(&mut self, sel: WinId, r: Rect) -> Option<(Rect, Rect, Rect)> {
+        let Source::Live(l) = &mut self.source else {
+            return None;
+        };
+        let rect = |id: WinId| {
+            self.scene
+                .windows
+                .iter()
+                .find(|w| w.id == id)
+                .map(|w| w.rect)
+        };
+        if let Some(b) = l.model.new_branch.take() {
+            let parent = (l.model.selected == Some(b))
+                .then(|| l.model.index_of(b))
+                .flatten()
+                .and_then(|i| l.model.nodes[i].parent_id)
+                .and_then(|p| l.win_of_node.get(&p).copied())
+                .filter(|&w| w != sel)
+                .and_then(rect);
+            if let Some(p) = parent {
+                return Some((p, r, r));
+            }
+        }
+        let newest = l.view_wanted?;
+        let v = l.model.views.iter().map(|v| v.id).find(|&v| v > newest)?;
+        l.view_wanted = None;
+        let vr = rect(crate::viewer::view_win(v))?;
+        Some((r, vr, vr))
     }
 
     /// The empty project's home chat, sized to the canvas (`camera::home_size`); its "Main
@@ -3706,6 +3748,103 @@ mod tests {
 
     /// review-p4: a held message of a chat closed meanwhile is never sent into it (a paid turn
     /// nobody sees); it goes back to that chat's text box.
+    /// Both windows fully in view at the camera's target (where a glide ends).
+    fn both_in_view(wb: &Entity<Workbench>, cx: &mut VisualTestContext, a: WinId, b: WinId) {
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+        let (w, h) = cx.update(|w, _| size_f(w.viewport_size()));
+        let c = chrome::canvas_rect(w, h);
+        wb.read_with(cx, |t, _| {
+            let cam = t.target_camera();
+            for id in [a, b] {
+                let r = t
+                    .scene
+                    .windows
+                    .iter()
+                    .find(|w| w.id == id)
+                    .expect("drawn")
+                    .rect;
+                let pan = (cam.pan.x, cam.pan.y);
+                let d = reveal(r, pan, cam.zoom, c, t.scene.minimap, t.scene.focus);
+                assert_eq!(d, (0., 0.), "window {id} at {r:?}, pan {pan:?}");
+            }
+        });
+    }
+
+    /// The camera far away from everything (a manual pan).
+    fn pan_away(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+        wb.update(cx, |t, _| {
+            t.glide = None;
+            t.camera.pan = point(0., -4000.);
+        });
+    }
+
+    /// review-p4 rec. 3: `b` shows the new branch with the window it forks from when both fit.
+    #[gpui::test]
+    fn a_new_branch_is_shown_with_the_window_it_forks_from(cx: &mut TestAppContext) {
+        let (wb, cx) = open_live(cx);
+        cx.simulate_resize(gpui::size(px(1600.), px(2400.)));
+        pan_away(&wb, cx);
+        wb.update(cx, |t, _| {
+            let l = t.live_mut().unwrap();
+            let made = Call::BranchCreate {
+                project_id: 1,
+                parent_id: Some(2),
+            };
+            l.model
+                .on_response(&made, Ok(json!(node(3, Some(2), Role::User))));
+            l.dirty = true;
+        });
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+        let branch = wb.read_with(cx, |t, _| t.scene.selected.unwrap());
+        assert_ne!(branch, 1, "the branch has its own window");
+        both_in_view(&wb, cx, 1, branch);
+    }
+
+    /// review-p4 rec. 2: a View the user asked for is shown with the selected window.
+    #[gpui::test]
+    fn a_new_view_is_shown_with_the_selected_window(cx: &mut TestAppContext) {
+        let (wb, cx) = open_live(cx);
+        cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+        pan_away(&wb, cx);
+        let tab = clerse_protocol::ViewTab {
+            kind: clerse_protocol::ViewKind::Note,
+            title: "n".into(),
+            node_id: None,
+            tool_use_id: None,
+            path: None,
+            text: Some("x".into()),
+            media_type: None,
+            data: None,
+        };
+        let view = clerse_protocol::View {
+            id: 5,
+            project_id: 1,
+            node_id: Some(2),
+            linked_id: None,
+            state: clerse_protocol::ViewState::Open,
+            tabs: vec![tab.clone()],
+            created_at: 0,
+            updated_at: 0,
+        };
+        wb.update(cx, |t, _| {
+            let l = t.live_mut().unwrap();
+            l.send_all(vec![Call::ViewCreate {
+                project_id: 1,
+                node_id: Some(2),
+                linked_id: None,
+                state: clerse_protocol::ViewState::Open,
+                tabs: vec![tab],
+            }]);
+            l.model.apply(Event::ViewUpdated { view });
+            l.dirty = true;
+        });
+        both_in_view(&wb, cx, 1, crate::viewer::view_win(5));
+    }
+
     #[gpui::test]
     fn a_closed_chat_does_not_send_its_held_text(cx: &mut TestAppContext) {
         let (wb, cx) = busy_live(cx);
