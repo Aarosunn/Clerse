@@ -197,7 +197,12 @@ impl ReaderView {
         cx.subscribe(&input, |_, _, _: &Submitted, _| {}).detach();
         let focus = cx.focus_handle();
         window.focus(&focus);
-        let wide = scene.right.hint.is_some();
+        // The right column offers "narrow" while it is wide (`e`).
+        let wide = scene
+            .right
+            .hint
+            .as_ref()
+            .is_some_and(|h| h.label == "narrow");
         Self::with_input(scene, input, focus, wide)
     }
 
@@ -1837,8 +1842,10 @@ mod tests {
     #[gpui::test]
     fn wheel_over_the_right_column_scrolls_only_it(cx: &mut TestAppContext) {
         let (v, cx) = open("reading-1", cx);
+        // Over the column between two items: an item's own window body scrolls itself.
+        let (_, r) = first_item(&v, cx, Side::Right);
         cx.simulate_event(gpui::ScrollWheelEvent {
-            position: point(px(1300.), px(600.)),
+            position: point(px(r.x + 60.), px(r.y + r.h + 4.)),
             delta: ScrollDelta::Pixels(point(px(0.), px(-80.))),
             modifiers: Modifiers::default(),
             touch_phase: TouchPhase::Moved,
@@ -2016,11 +2023,14 @@ mod tests {
     #[gpui::test]
     fn o_folds_the_cursor_message_side_item(cx: &mut TestAppContext) {
         let (v, cx) = open("reading-1", cx);
-        // Message 1 has the open btw chat on the left.
+        // Message 1 (the first reply) has a btw on the left.
         cx.simulate_keystrokes("j j o");
         let open = v.read_with(cx, |t, _| {
-            let it = &t.scene.left.groups[0].items[2];
-            t.is_open(Side::Left, it)
+            let it = t.scene.left.groups[0]
+                .items
+                .iter()
+                .find(|i| i.anchor == Some(1));
+            t.is_open(Side::Left, it.expect("the btw at message 1"))
         });
         assert!(!open);
     }
