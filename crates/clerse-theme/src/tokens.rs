@@ -382,6 +382,10 @@ pub fn mono_font() -> gpui::SharedString {
     crate::fonts::MONO_FAMILY.into()
 }
 
+// run7 G1
+/// Tab-row room the close / delete control of a chat or branch window takes (glyph + gap).
+pub const WIN_CLOSE_SLOT: f32 = 26.;
+
 #[cfg(test)]
 mod tests {
     use super::*;

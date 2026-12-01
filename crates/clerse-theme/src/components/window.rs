@@ -585,6 +585,8 @@ pub struct WindowFrame {
     show_controls: bool,
     on_min: Option<ClickHandler>,
     on_max: Option<ClickHandler>,
+    /// A third control after maximise: close a chat (x) or delete a branch (bin).
+    on_close: Option<(Icon, ClickHandler)>,
     on_tab: Option<ClickHandler>,
     on_tab_down: Option<DownHandler>,
     on_title_dbl: Option<ClickHandler>,
@@ -608,6 +610,7 @@ pub fn window_frame(selected: bool, title: impl Into<SharedString>) -> WindowFra
         show_controls: true,
         on_min: None,
         on_max: None,
+        on_close: None,
         on_tab: None,
         on_tab_down: None,
         on_title_dbl: None,
@@ -660,6 +663,15 @@ impl WindowFrame {
     }
     pub fn on_maximize(mut self, f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
         self.on_max = Some(Rc::new(f));
+        self
+    }
+    /// A third control, `i` (x = close a chat, bin = delete a branch). Needs `id`.
+    pub fn on_close(
+        mut self,
+        i: Icon,
+        f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_close = Some((i, Rc::new(f)));
         self
     }
     /// A click on the tab (double clicks too: see `ClickEvent::click_count`). Needs `id`.
@@ -845,6 +857,27 @@ impl RenderOnce for WindowFrame {
                 controls(th, self.selected, &self.id, &self.on_min, &self.on_max)
             }
         });
+        let close = self.on_close.clone().filter(|_| self.id.is_some());
+        let isz = if self.selected || big { 14. } else { 11. };
+        let ctl = match (ctl, &close) {
+            (Some(c), Some((i, h))) => {
+                let h = h.clone();
+                Some(
+                    c.child(
+                        div()
+                            .id("win-close")
+                            .group("win-close")
+                            .cursor_pointer()
+                            .on_click(move |e, w, cx| h(e, w, cx))
+                            .child(
+                                icon(*i, u(isz), color(TEXT_HINT))
+                                    .group_hover("win-close", |s| s.text_color(color(TEXT))),
+                            ),
+                    ),
+                )
+            }
+            (c, _) => c,
+        };
         let content = div()
             .relative()
             .size_full()
@@ -861,6 +894,10 @@ impl RenderOnce for WindowFrame {
                     58.
                 } else {
                     44.
+                } + if close.is_some() && self.show_controls {
+                    WIN_CLOSE_SLOT
+                } else {
+                    0.
                 },
             ))
             .children(ctl);

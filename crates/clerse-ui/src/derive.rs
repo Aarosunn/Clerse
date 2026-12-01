@@ -839,7 +839,8 @@ fn thread_win(
             .find(|n| n.role == Role::User && !n.content.text.trim().is_empty())
             .map_or_else(|| "New thread".to_string(), |n| title_of(&n.content.text))
     });
-    let branch = if head.is_none() || head == model.nodes.first().map(|n| n.id) {
+    // Every chat's own chain is its "main" (rows = chats); a branch is named after its title.
+    let branch = if head.is_none() || chat_root.is_some() {
         "main".to_string()
     } else {
         slug(&title)

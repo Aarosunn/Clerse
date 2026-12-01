@@ -1326,6 +1326,7 @@ impl Workbench {
             WinEvent::ViewerTab(tab) => self.show_tab(tab, cx),
             WinEvent::TabGrab(tab, at) => self.tab_drag = Some((tab, at)),
             WinEvent::Rename(id) => self.start_rename(id, window, cx),
+            WinEvent::Close(id) => self.close_window(id, window, cx),
         }
     }
 
@@ -2608,6 +2609,8 @@ enum Toggle {
 
 use crate::scene::Win;
 
+#[path = "canvas_chats.rs"]
+mod canvas_chats;
 #[path = "canvas_save.rs"]
 mod canvas_save;
 
@@ -3870,6 +3873,52 @@ mod tests {
         wb.read_with(cx, |t, _| {
             assert!(t.live_ref().unwrap().ui.win_pos.is_empty())
         });
+    }
+
+    /// V010 §2, §3, §6: a chat's x closes it (off the canvas, no confirm) and a branch's bin
+    /// deletes it; `u` takes each back.
+    #[gpui::test]
+    fn the_x_closes_a_chat_and_the_bin_deletes_a_branch_and_u_takes_them_back(
+        cx: &mut TestAppContext,
+    ) {
+        let (wb, cx) = open_live(cx);
+        let chat = wb.read_with(cx, |t, _| t.scene.selected.unwrap());
+        sent(&wb, cx);
+        let close = |cx: &mut VisualTestContext, id: WinId| {
+            wb.update_in(cx, |t, w, cx| t.win_event(WinEvent::Close(id), w, cx));
+            cx.run_until_parked();
+        };
+        close(cx, chat);
+        let node = chat as NodeId;
+        assert_eq!(
+            sent(&wb, cx),
+            [Call::ChatCanvas {
+                node_id: node,
+                off_canvas: true
+            }]
+        );
+        cx.simulate_keystrokes("escape u");
+        assert_eq!(
+            sent(&wb, cx),
+            [Call::ChatCanvas {
+                node_id: node,
+                off_canvas: false
+            }]
+        );
+        // A branch: its head is not a root.
+        let branch = wb.read_with(cx, |t, _| {
+            let l = t.live_ref().unwrap();
+            l.model
+                .nodes
+                .iter()
+                .find(|n| n.parent_id.is_some())
+                .unwrap()
+                .id
+        });
+        close(cx, branch as WinId);
+        assert_eq!(sent(&wb, cx), [Call::NodeDelete { node_id: branch }]);
+        cx.simulate_keystrokes("u");
+        assert_eq!(sent(&wb, cx), [Call::NodeRestore { node_id: branch }]);
     }
 
     /// V010 §1, §3: a drag is saved to the workspace's layout (`canvas.set`) and `u` / `ctrl-r`

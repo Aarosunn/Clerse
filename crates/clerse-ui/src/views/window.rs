@@ -100,6 +100,8 @@ pub enum WinEvent {
     TabGrab(WinId, gpui::Point<gpui::Pixels>),
     /// A double click on a branch or Viewer window's title text: open its rename field.
     Rename(WinId),
+    /// A chat's x (close it: off the canvas) or a branch's bin (delete it). No confirm; `u`.
+    Close(WinId),
 }
 
 /// What a click on a tool line means.
@@ -1422,6 +1424,16 @@ impl ThreadWindow {
                     }
                 }
             });
+        // A real chat or branch (not the empty project's "New thread") can go: x closes a chat,
+        // the bin deletes a branch.
+        if w.kind == WinKind::Thread && id != crate::derive::EMPTY_WIN {
+            let glyph = if w.branch.as_deref() == Some("main") {
+                Icon::X
+            } else {
+                Icon::Trash2
+            };
+            frame = frame.on_close(glyph, self.emit_click(WinEvent::Close(id)));
+        }
         if crate::rename::can_rename(w) {
             let on = self.on_event.clone();
             frame = frame.on_title_double_click(move |_, w, cx| on(WinEvent::Rename(id), w, cx));
