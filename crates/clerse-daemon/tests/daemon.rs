@@ -4214,3 +4214,52 @@ async fn linked_views_go_into_the_context_when_missing_or_changed_and_unlinked_o
     c.turn(a3, "last").await;
     assert!(!last_stdin(&env).contains("try z"), "{}", last_stdin(&env));
 }
+
+// ---------- inbox (V010-SPEC 9) ----------
+
+#[tokio::test]
+async fn the_inbox_lists_pending_requests_and_keeps_decisions_across_restarts() {
+    let mut env = Env::new("deny").await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    let t0 = wall_ms();
+    let started = c
+        .call("turn.send", json!({"node_id": root, "prompt": "write it"}))
+        .await;
+    let aid = started["assistant_node"]["id"].as_i64().unwrap();
+    let req = c.control_request().await;
+    let inbox = c.call("inbox.list", json!({})).await;
+    assert_eq!(inbox["pending"][0]["request_id"], req.request_id.as_str());
+    assert_eq!(inbox["decided"], json!([]));
+    c.call(
+        "permission.respond",
+        json!({"request_id": req.request_id, "decision": "deny"}),
+    )
+    .await;
+    c.wait_event(|e| matches!(e, Event::Result { node_id, .. } if *node_id == aid))
+        .await;
+    drop(c);
+    env.restart().await;
+    let mut c = env.client().await;
+    let inbox = c.call("inbox.list", json!({"since": t0})).await;
+    assert_eq!(inbox["pending"], json!([]));
+    let d = &inbox["decided"][0];
+    assert_eq!(inbox["decided"].as_array().unwrap().len(), 1, "{inbox}");
+    assert_eq!(d["request"]["tool_name"], "Write");
+    assert_eq!(d["request"]["node_id"], aid);
+    assert_eq!(
+        (d["outcome"].as_str(), d["reason"].as_str()),
+        (Some("denied"), Some("denied"))
+    );
+    assert!(d["resolved_at"].as_i64().unwrap() >= t0);
+    // "Decided today": nothing after a later cutoff.
+    let later = c.call("inbox.list", json!({"since": i64::MAX})).await;
+    assert_eq!(later["decided"], json!([]));
+}
+
+fn wall_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64
+}

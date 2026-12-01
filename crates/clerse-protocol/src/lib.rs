@@ -485,6 +485,29 @@ pub struct PermissionRequest {
     pub deadline_ms: i64,
 }
 
+/// `inbox.list` result: the Hub's "Waiting on you" across every chat, and what was decided.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct Inbox {
+    /// Still waiting, soonest deadline first (the same list `events.subscribe` returns).
+    pub pending: Vec<PermissionRequest>,
+    /// Answered or timed out since `since`, newest first.
+    pub decided: Vec<DecidedPermission>,
+}
+
+/// A request that waited for the user and was answered or timed out (never an auto-allow or a
+/// request dropped because its turn ended). Who: `timed_out` = the deadline; otherwise the user.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct DecidedPermission {
+    /// What was asked (tool, input, chat node, workspace).
+    pub request: PermissionRequest,
+    /// `allowed`, `denied` or `timed_out`.
+    pub outcome: PermissionOutcome,
+    /// Display text ("allowed", "allowed always", "denied", "timed out").
+    pub reason: String,
+    /// Unix ms.
+    pub resolved_at: i64,
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Decision {
@@ -767,6 +790,13 @@ pub enum Call {
     /// project's events. Replaces any earlier subscription on the same connection.
     #[serde(rename = "events.subscribe")]
     EventsSubscribe { project_id: ProjectId },
+    /// → [`Inbox`]: pending requests across every project, and the decided ones resolved at or
+    /// after `since` (unix ms; default 0), newest first, at most 200.
+    #[serde(rename = "inbox.list")]
+    InboxList {
+        #[serde(default)]
+        since: i64,
+    },
     /// → `null`
     #[serde(rename = "permission.respond")]
     PermissionRespond {
@@ -1559,6 +1589,38 @@ mod tests {
             assert!(v["event"].as_str().unwrap().starts_with("view_"));
             assert_eq!(serde_json::from_value::<Event>(v).unwrap(), ev);
         }
+    }
+
+    #[test]
+    fn inbox_list_and_its_result_round_trip() {
+        let r = parse(json!({"id": 1, "method": "inbox.list", "params": {"since": 5}}));
+        assert_eq!(r.call, Call::InboxList { since: 5 });
+        let r = parse(json!({"id": 2, "method": "inbox.list", "params": {}}));
+        assert_eq!(r.call, Call::InboxList { since: 0 });
+        let req = PermissionRequest {
+            request_id: "4:1".into(),
+            project_id: 1,
+            node_id: 4,
+            tool_name: "Write".into(),
+            input: json!({"file_path": "a"}),
+            tool_use_id: None,
+            description: None,
+            decision_reason: None,
+            deadline_ms: 9,
+        };
+        let inbox = Inbox {
+            pending: vec![req.clone()],
+            decided: vec![DecidedPermission {
+                request: req,
+                outcome: PermissionOutcome::Denied,
+                reason: "denied".into(),
+                resolved_at: 8,
+            }],
+        };
+        let v = serde_json::to_value(&inbox).unwrap();
+        assert_eq!(v["decided"][0]["outcome"], "denied");
+        assert_eq!(v["decided"][0]["request"]["tool_name"], "Write");
+        assert_eq!(serde_json::from_value::<Inbox>(v).unwrap(), inbox);
     }
 
     #[test]

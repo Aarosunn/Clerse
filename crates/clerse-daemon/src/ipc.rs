@@ -503,6 +503,7 @@ fn dispatch(
             *sub = Some((project_id, app.events.subscribe()));
             to_value(app.perms.pending())
         }
+        Call::InboxList { since } => to_value(permissions::inbox(app, since)?),
         Call::PermissionRespond {
             request_id,
             decision,

@@ -98,6 +98,13 @@ Things the overnight agent could not do or decide alone. Nothing needed sudo.
       create Views during a turn (clients do, on tool-row click), image tabs are inline base64, no geometry.
       The app ignores the view events until the UI phase.
 
+- [ ] **Run 7 P2c, inbox** (`inbox.list {since?}` -> pending + decided): no new table. The bridge already logs
+      every `control_request` / `permission_resolved` in `events`; decided = those joined on `request_id`
+      (migration 0015 only adds an index on `events(kind, created_at)`). "Who" is not stored: `timed_out` means the
+      deadline, anything else the user (single-user socket, ADR 0003). If the event log is ever trimmed (lib.rs
+      ponytail), keep these two kinds. Undo of y/a/n (spec 3) cannot unsend an answer: UI-only.
+      Linked View -> context (item 7) also landed: attachments tagged with `view_id` (migration 0014).
+
 ## Known gaps (v0.5 candidates, not bugs)
 - No IME composition; multi-select AskUserQuestion takes one answer.
 - No canvas culling (every card drawn each frame); camera doesn't refit on resize.

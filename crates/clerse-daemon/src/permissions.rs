@@ -6,7 +6,8 @@
 use crate::App;
 use crate::store::now_ms;
 use clerse_protocol::{
-    Decision, Event, NodeId, PermissionOutcome, PermissionRequest, ProjectId, RpcError,
+    DecidedPermission, Decision, Event, Inbox, NodeId, PermissionOutcome, PermissionRequest,
+    ProjectId, RpcError,
 };
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
@@ -65,6 +66,43 @@ impl Permissions {
         out.sort_by_key(|r| r.deadline_ms);
         out
     }
+}
+
+/// `inbox.list`: pending requests (memory) and decided ones (read back from the event log, which
+/// already holds every control_request / permission_resolved; no table of its own).
+pub fn inbox(app: &App, since: i64) -> Result<Inbox, RpcError> {
+    let rows = app
+        .store
+        .resolved_permissions(since, 200)
+        .map_err(crate::claude::internal)?;
+    let decided = rows
+        .into_iter()
+        .filter_map(|(q, r)| {
+            let Ok(Event::ControlRequest(request)) = serde_json::from_str(&q) else {
+                return None;
+            };
+            let Ok(Event::PermissionResolved {
+                reason,
+                outcome: Some(outcome),
+                resolved_at: Some(resolved_at),
+                ..
+            }) = serde_json::from_str(&r)
+            else {
+                return None; // rows from before `outcome` existed
+            };
+            // A turn that ended first is not a decision.
+            (outcome != PermissionOutcome::Cancelled).then_some(DecidedPermission {
+                request,
+                outcome,
+                reason,
+                resolved_at,
+            })
+        })
+        .collect();
+    Ok(Inbox {
+        pending: app.perms.pending(),
+        decided,
+    })
 }
 
 /// What the turn runner got from a `can_use_tool` control request.
