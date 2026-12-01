@@ -597,7 +597,10 @@ pub(crate) fn base64_len(s: &str) -> Option<u64> {
 
 /// Validate before anything is stored or taken: the decoded size of each attachment, in order.
 /// Every failure is a `bad_request` naming the attachment.
-fn check_attachments(atts: &[AttachmentInput]) -> Result<Vec<u64>, RpcError> {
+fn check_attachments<'a>(
+    atts: impl IntoIterator<Item = &'a AttachmentInput>,
+) -> Result<Vec<u64>, RpcError> {
+    let atts: Vec<&AttachmentInput> = atts.into_iter().collect();
     if atts.len() > MAX_ATTACHMENTS {
         return Err(bad_request(format!(
             "at most {MAX_ATTACHMENTS} attachments per message"
@@ -822,6 +825,31 @@ fn begin_turn(
         .as_deref()
         .map_or(0.0, |sid| app.store.session_cost_base(sid).unwrap_or(0.0));
 
+    // Linked Views missing from this chain's context or changed since it last got them
+    // (V010-SPEC 4), found before anything is stored: with the client's own attachments they
+    // must fit one message's limits. A resend re-sends the original's attachments instead.
+    let linked = if resend {
+        vec![]
+    } else {
+        let mut windows: Vec<NodeId> = chain.iter().map(|n| n.id).collect();
+        windows.push(target.id);
+        crate::view::linked_context(app, project.id, &windows, &chain)?
+    };
+    if !linked.is_empty() {
+        check_attachments(
+            new_atts
+                .iter()
+                .map(|(a, _)| a)
+                .chain(linked.iter().map(|(_, a)| a)),
+        )
+        .map_err(|e| {
+            bad_request(format!(
+                "with the linked Views added: {} (unlink or trim a linked View)",
+                e.message
+            ))
+        })?;
+    }
+
     // Attachments: a resend re-sends the original's (same rows, new node); otherwise store the new ones.
     let (mut atts, mut refs): (Vec<AttachmentInput>, Vec<AttachmentRef>) = if resend {
         let mut pairs = vec![];
@@ -869,23 +897,17 @@ fn begin_turn(
         );
         atts.push(a);
     }
-    // Linked Views missing from this chain's context or changed since it last got them
-    // (V010-SPEC 4). A resend re-sends the original's attachments instead.
-    if !resend {
-        let mut windows: Vec<NodeId> = chain.iter().map(|n| n.id).collect();
-        windows.push(target.id);
-        for (view_id, a) in crate::view::linked_context(app, project.id, &windows, &chain)? {
-            let size = match a.kind {
-                AttachmentKind::Image => base64_len(&a.data).unwrap_or(0),
-                _ => a.data.len() as u64,
-            };
-            refs.push(
-                app.store
-                    .insert_attachment(project.id, &a, size, Some(view_id))
-                    .map_err(internal)?,
-            );
-            atts.push(a);
-        }
+    for (view_id, a) in linked {
+        let size = match a.kind {
+            AttachmentKind::Image => base64_len(&a.data).unwrap_or(0),
+            _ => a.data.len() as u64,
+        };
+        refs.push(
+            app.store
+                .insert_attachment(project.id, &a, size, Some(view_id))
+                .map_err(internal)?,
+        );
+        atts.push(a);
     }
     let content = user_content(&prompt_to_send, &atts);
     let user = if is_draft {

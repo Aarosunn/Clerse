@@ -182,10 +182,11 @@ pub fn restore(app: &App, id: ViewId) -> Result<View, RpcError> {
     Ok(v)
 }
 
-/// What linked Views add to a message (V010-SPEC 4 "Link"): every View linked to one of `windows`
-/// (the chat/branch nodes on the new message's path) whose rendering differs from what `chain`
-/// last sent for it, read back from the chain's own attachments. So a fork from before a View
-/// was sent gets it again, and an unchanged View is sent once. Unlinked Views send nothing.
+/// What linked Views add to a message (V010-SPEC 4 "Link"): every tab of a View linked to one of
+/// `windows` (the chat/branch nodes on the new message's path) whose rendering differs from what
+/// `chain` last sent for that tab, read back from the chain's own attachments. So a fork from
+/// before a View was sent gets it again, an unchanged tab is sent once, and editing one tab does
+/// not re-send the others. Unlinked Views send nothing.
 pub fn linked_context(
     app: &App,
     project_id: ProjectId,
@@ -202,29 +203,34 @@ pub fn linked_context(
     if views.is_empty() {
         return Ok(vec![]);
     }
+    // A tab is known by (View, tab title): the newest send with that title wins.
+    // ponytail: two tabs with one title share a key; editing one re-sends the other once.
     // ponytail: one query per user node of the chain. Ceiling: very long chains; index by
     // (view_id, node) if it ever shows.
-    let mut sent: HashMap<ViewId, Vec<AttachmentInput>> = HashMap::new();
+    let mut sent: HashMap<(ViewId, String), Vec<AttachmentInput>> = HashMap::new();
     for n in chain.iter().rev().filter(|n| n.role == Role::User) {
         let ids: Vec<_> = n.content.attachments.iter().map(|a| a.id).collect();
         if ids.is_empty() {
             continue;
         }
-        let mut here: HashMap<ViewId, Vec<AttachmentInput>> = HashMap::new();
+        let mut here: HashMap<(ViewId, String), Vec<AttachmentInput>> = HashMap::new();
         for (v, a) in app.store.view_attachments(&ids).map_err(internal)? {
-            here.entry(v).or_default().push(a);
+            here.entry((v, a.name.clone())).or_default().push(a);
         }
-        for (v, atts) in here {
-            sent.entry(v).or_insert(atts); // the newest send wins
+        for (k, atts) in here {
+            sent.entry(k).or_insert(atts);
         }
     }
     let mut out = vec![];
     for v in views {
-        let atts = render(app, &v);
-        if atts.is_empty() || sent.get(&v.id) == Some(&atts) {
-            continue;
+        for a in render(app, &v) {
+            if !sent
+                .get(&(v.id, a.name.clone()))
+                .is_some_and(|s| s.contains(&a))
+            {
+                out.push((v.id, a));
+            }
         }
-        out.extend(atts.into_iter().map(|a| (v.id, a)));
     }
     Ok(out)
 }

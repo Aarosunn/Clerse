@@ -4359,6 +4359,60 @@ async fn linked_views_go_into_the_context_when_missing_or_changed_and_unlinked_o
     assert!(!last_stdin(&env).contains("try z"), "{}", last_stdin(&env));
 }
 
+#[tokio::test]
+async fn a_linked_view_sends_only_its_changed_tabs_and_keeps_the_message_limits() {
+    // review-p2: editing a note tab must not re-send the View's image tab; linked Views count
+    // toward the message limits (refused up front, like a client's own attachments).
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "hi").await;
+    let image =
+        json!({"kind": "image", "title": "shot", "media_type": "image/png", "data": PNG_B64});
+    let note = |t: &str| json!({"kind": "note", "title": "idea", "text": t});
+    let v = c
+        .call(
+            "view.create",
+            json!({"project_id": pid, "linked_id": root, "tabs": [image, note("try x")]}),
+        )
+        .await;
+    let names = |nodes: &[Node], a: i64| -> Vec<String> {
+        let u = nodes.iter().find(|n| n.id == a).unwrap().parent_id.unwrap();
+        let u = nodes.iter().find(|n| n.id == u).unwrap();
+        u.content
+            .attachments
+            .iter()
+            .map(|a| a.name.clone())
+            .collect()
+    };
+    let a2 = c.turn(a1, "next").await;
+    assert_eq!(names(&c.nodes(pid).await, a2), ["shot", "idea"]);
+    c.call(
+        "view.update",
+        json!({"view_id": v["id"], "tabs": [image, note("try y")]}),
+    )
+    .await;
+    let a3 = c.turn(a2, "more").await;
+    assert_eq!(names(&c.nodes(pid).await, a3), ["idea"]);
+    assert!(!last_stdin(&env).contains(PNG_B64), "{}", last_stdin(&env));
+    // Five 250 kB notes: over the 1 MB text total of one message.
+    let big = "x".repeat(250_000);
+    let tabs: Vec<Value> = (0..5)
+        .map(|i| json!({"kind": "note", "title": format!("n{i}"), "text": big}))
+        .collect();
+    c.call(
+        "view.create",
+        json!({"project_id": pid, "linked_id": root, "tabs": tabs}),
+    )
+    .await;
+    let err = c
+        .try_call("turn.send", json!({"node_id": a3, "prompt": "go"}))
+        .await
+        .unwrap_err();
+    assert_eq!(err.0, "bad_request", "{err:?}");
+    assert!(err.1.contains("linked"), "{err:?}");
+}
+
 // ---------- inbox (V010-SPEC 9) ----------
 
 #[tokio::test]
