@@ -1196,7 +1196,7 @@ impl Workbench {
     /// The composer moved to `to` (or left): stash the input's text under the window it was
     /// typed in and bring back `to`'s own draft (or nothing). The scene is re-derived lazily (at
     /// render), so keys can land in the input before the move is seen: text typed while there was
-    /// no composer window, or in a window that no longer exists (the "New thread" stand-in became
+    /// no composer window, or in a window that no longer exists (the "New chat" stand-in became
     /// the real thread), stays in the input instead of being dropped.
     fn move_draft(&mut self, to: Option<WinId>, cx: &mut Context<Self>) {
         if to == self.composer_win {

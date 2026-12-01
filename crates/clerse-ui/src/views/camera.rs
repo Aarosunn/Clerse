@@ -1,5 +1,5 @@
 //! Where the live camera goes on its own: bring the selected window into view when the selection
-//! changes, keep it there while it grows, and centre a fresh project's "New thread" window.
+//! changes, keep it there while it grows, and centre a fresh project's "New chat" window.
 //! Pure (no gpui): pan is a plain (x, y) in window px, as in `canvas::Camera`.
 
 use clerse_protocol::{NodeId, ProjectId};
@@ -82,7 +82,7 @@ pub const ZOOM_HOME: f32 = 0.9;
 const HOME_TOP: f32 = 122.;
 
 /// Size of the home chat in world px, from the canvas `c` seen at `ZOOM_HOME` (preview:
-/// `min(860, v.w-140)` by `min(900, v.h-200)`). Only the empty project's "New thread" window is
+/// `min(860, v.w-140)` by `min(900, v.h-200)`). Only the empty project's "New chat" window is
 /// sized this way; threads keep their layout size.
 pub fn home_size(c: Rect) -> (f32, f32) {
     let (w, h) = (c.w / ZOOM_HOME, c.h / ZOOM_HOME);
@@ -105,7 +105,7 @@ pub struct Target {
     /// `Model::selected`: j/k inside one window moves it too.
     pub node: Option<NodeId>,
     pub win: WinId,
-    /// The empty project's "New thread" window.
+    /// The empty project's "New chat" window.
     pub fresh: bool,
     pub rect: Rect,
     pub requests: usize,
@@ -129,7 +129,7 @@ pub struct Follow {
 impl Follow {
     /// The camera (pan, zoom) for this frame, or None to leave it alone.
     /// - A project just opened: the composition fitted to the canvas (`fit::initial_camera`).
-    /// - A fresh project: zoom `ZOOM_HOME`, its "New thread" window placed by `home_pan` (once).
+    /// - A fresh project: zoom `ZOOM_HOME`, its "New chat" window placed by `home_pan` (once).
     /// - The selection or the pending requests changed: pan just enough to show the window.
     /// - Only the window's rect changed (it grew, or one above it did): keep showing it, but
     ///   only if it was fully in view at its old rect, so a manual pan away is not undone.

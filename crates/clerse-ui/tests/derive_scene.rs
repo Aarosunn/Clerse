@@ -237,7 +237,7 @@ fn fork_at_a_leaf_then_continue_on_the_parent() {
     let d = run(&m, &ui);
     assert_eq!(threads(&d), [1, 5]);
     assert!(items(&d, 5).is_empty());
-    assert_eq!(win(&d, 5).title, "New thread");
+    assert_eq!(win(&d, 5).title, "New chat");
 
     m.apply(Event::NodeCreated {
         node: u(6, Some(4)),

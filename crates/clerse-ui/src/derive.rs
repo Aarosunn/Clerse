@@ -122,7 +122,7 @@ pub struct Derived {
     pub title_key: HashMap<WinId, TitleKey>,
 }
 
-/// Window of an empty project: a "New thread" whose composer sends the first prompt (the model
+/// Window of an empty project: a "New chat" whose composer sends the first prompt (the model
 /// makes the root then). No node has id 0.
 pub const EMPTY_WIN: WinId = 0;
 
@@ -756,7 +756,7 @@ pub(crate) fn threads(nodes: &[Node], fork_heads: &BTreeSet<NodeId>) -> Vec<Thre
     out
 }
 
-/// A thread window (or the empty project's "New thread" when `head` is None). Fills the item maps.
+/// A thread window (or the empty project's "New chat" when `head` is None). Fills the item maps.
 fn thread_win(
     ctx: &Ctx,
     d: &mut Derived,
@@ -891,7 +891,7 @@ fn thread_win(
         nodes
             .iter()
             .find(|n| n.role == Role::User && !n.content.text.trim().is_empty())
-            .map_or_else(|| "New thread".to_string(), |n| title_of(&n.content.text))
+            .map_or_else(|| "New chat".to_string(), |n| title_of(&n.content.text))
     });
     // Every chat's own chain is its "main" (rows = chats); a branch is named after its title.
     let branch = if head.is_none() || chat_root.is_some() {

@@ -1468,7 +1468,7 @@ impl ThreadWindow {
                     }
                 }
             });
-        // A real chat or branch (not the empty project's "New thread") can go: x closes a chat,
+        // A real chat or branch (not the empty project's "New chat") can go: x closes a chat,
         // the bin deletes a branch.
         if w.kind == WinKind::Thread && id != crate::derive::EMPTY_WIN {
             let glyph = if w.branch.as_deref() == Some("main") {

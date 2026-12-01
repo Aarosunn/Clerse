@@ -110,7 +110,7 @@ until_ok() {
 
 keys -M ctrl n -m ctrl -s 600 -k Return          # add the project (field prefilled with the cwd)
 until_ok 5 projects_are 1 || fail "project was not added"
-keys -k Return -s 400 hello -k Return             # first prompt in the "New thread" window
+keys -k Return -s 400 hello -k Return             # first prompt in the "New chat" window
 until_ok 10 nodes_ok 'any(.[]; .role == "user" and .content.text == "hello") and any(.[]; .role == "assistant")' ||
   fail "first prompt: no user node \"hello\" with a reply; nodes: $(nodes)"
 until_ok 15 pending_is 1 || fail "no pending permission request after the first prompt"
