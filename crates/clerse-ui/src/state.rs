@@ -1393,7 +1393,7 @@ impl Model {
             // V010-SPEC 3 / 4: undo / redo on the focused surface, `a` the collection panel.
             "u" => return self.undo(),
             "ctrl-r" => return self.redo(),
-            "a" => self.collection_open = !self.collection_open,
+            "a" => self.toggle_collection(),
             "enter" | "i" => {
                 if self.project.is_none() {
                     self.status = "add a project first: ctrl-n".into();
@@ -1607,6 +1607,11 @@ impl Model {
             }
             None => vec![Call::AsideBranch { aside_id }],
         }
+    }
+
+    /// `a` and the left hover radial: open / close the selected chat's collection panel.
+    pub fn toggle_collection(&mut self) {
+        self.collection_open = !self.collection_open;
     }
 
     /// The chats on the canvas: roots without `off_canvas`, oldest first.

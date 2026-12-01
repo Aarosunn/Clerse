@@ -163,6 +163,9 @@ pub struct Workbench {
     /// The launch splash over the canvas (live mode, once per launch; `--fixture splash`).
     splash: Option<Splash>,
     _tasks: Vec<Task<()>>,
+    /// run7 G3: the btw panel and history window (`btw`), the hover radials (`radial`).
+    btw: btw::Btw,
+    radial: radial::Radial,
 }
 
 impl Workbench {
@@ -293,6 +296,8 @@ impl Workbench {
             clock: std::time::Instant::now(),
             splash: None,
             _tasks: vec![],
+            btw: Default::default(),
+            radial: Default::default(),
         }
     }
 
@@ -1786,7 +1791,8 @@ impl Workbench {
                     }
                 });
             }
-            AttachRow::SideQuestion => self.with_live(window, cx, |l| l.model.arm_btw()),
+            // V010-SPEC 5: the btw panel out of the chat's left edge.
+            AttachRow::SideQuestion => self.open_btw(window, cx),
         }
     }
 
@@ -2210,6 +2216,15 @@ impl Workbench {
         if self.renaming.is_some() {
             return self.finish_rename(None, window, cx);
         }
+        // Esc in the btw panel's box (or on the canvas while it is open) hides the panel.
+        if self.btw_focused(window, cx)
+            || (self.btw.panel.is_some()
+                && self
+                    .live_ref()
+                    .is_some_and(|l| l.model.mode == Mode::Normal))
+        {
+            return self.close_btw(window, cx);
+        }
         // A dropped Esc (the request card's grace period) leaves the focus in the composer too.
         if self.model_key("escape", false, window, cx) {
             window.focus(&self.focus);
@@ -2242,6 +2257,7 @@ impl Workbench {
             || self.input.read(cx).focus.is_focused(window)
             || self.path_input.read(cx).focus.is_focused(window)
             || self.renaming.is_some()
+            || self.btw_focused(window, cx)
         {
             return;
         }
@@ -2284,6 +2300,10 @@ impl Workbench {
                 .is_some_and(|l| l.model.mode == Mode::Normal)
         {
             return self.pick_project(window, cx);
+        }
+        // Handled here, the keystroke is not also typed into the box it may have just focused.
+        if self.g3_key(&key, window, cx) {
+            return cx.stop_propagation();
         }
         self.model_key(&key, e.is_held, window, cx);
     }
@@ -2434,6 +2454,7 @@ impl Workbench {
         let mut frame = ui::frame((c.x, c.y, c.w, c.h), chrome::notches(c, pop))
             .own_grid()
             .on_canvas(world)
+            .on_canvas(self.side_layer(c, &rects, window, cx))
             .overlay({
                 let rail = ui::rail(false, (self.scene.inbox > 0).then_some(self.scene.inbox))
                     .disconnected(offline);
@@ -2583,6 +2604,9 @@ impl Workbench {
                     ("[ ]", "previous / next chat"),
                     ("u", "undo (ctrl r redo)"),
                     ("a", "collection panel"),
+                    ("B", "btw: ask on the side"),
+                    ("ctrl b", "btw history"),
+                    ("X", "hide / show all children"),
                     ("ctrl c", "cancel the running turn"),
                 ],
             ),
@@ -2637,10 +2661,14 @@ enum Toggle {
 
 use crate::scene::Win;
 
+#[path = "btw.rs"]
+mod btw;
 #[path = "canvas_chats.rs"]
 mod canvas_chats;
 #[path = "canvas_save.rs"]
 mod canvas_save;
+#[path = "radial.rs"]
+mod radial;
 
 /// Scrim plus `panel` centred horizontally, `top` design px from the top of a 1000 px window
 /// (less in a shorter one); a panel taller than the rest of the window scrolls (`fit::sheet_top`).
@@ -2886,6 +2914,7 @@ impl Render for Workbench {
             )
             .on_mouse_move(cx.listener(|t, e: &MouseMoveEvent, w, cx| {
                 t.stream_move(e.position, w, cx);
+                t.radial_move(e.position, e.pressed_button.is_some(), cx);
                 if t.map_drag && e.dragging() {
                     return t.minimap_to(e.position, w, cx);
                 }
