@@ -17,7 +17,7 @@ use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 const WAIT: Duration = Duration::from_secs(10);
 /// ADR 0010's allowlist, spelled out here so a change to it shows up in review.
 const TOOLS: &str = "Task,Bash,Read,Edit,Write,Glob,Grep,NotebookEdit,WebSearch,WebFetch,Skill,\
-ToolSearch,Monitor,TaskStop,TaskCreate,TaskUpdate,TaskList";
+ToolSearch,Monitor,TaskStop,TaskCreate,TaskUpdate,TaskList,AskUserQuestion,ExitPlanMode";
 
 // ---------- harness ----------
 

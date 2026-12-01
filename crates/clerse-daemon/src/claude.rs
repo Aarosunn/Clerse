@@ -46,8 +46,10 @@ const SCRUBBED_ENV_PREFIXES: &[&str] = &["CLAUDE_CODE_USE_", "CLERSE_"];
 /// any built-in tool not named here does not exist for Claude. The btw passes the same list so
 /// its prompt prefix (and cache) matches the chat's. `ToolSearch` must stay: the Task tools are
 /// deferred and loaded through it. `WebFetch` is kept although 2.1.333 does not expose it (harmless).
+/// `AskUserQuestion` / `ExitPlanMode` reach the user through the permission bridge (`ask.ndjson`,
+/// `permissions.rs` `is_interactive`); in a btw (`--permission-prompts none`) they are refused.
 const TOOLS: &str = "Task,Bash,Read,Edit,Write,Glob,Grep,NotebookEdit,WebSearch,WebFetch,Skill,\
-ToolSearch,Monitor,TaskStop,TaskCreate,TaskUpdate,TaskList";
+ToolSearch,Monitor,TaskStop,TaskCreate,TaskUpdate,TaskList,AskUserQuestion,ExitPlanMode";
 
 /// Tools in a `system:init` that are not in [`TOOLS`] (user MCP tools, tools a newer CLI adds).
 pub(crate) fn unlisted_tools(init: &[String]) -> Vec<&str> {
@@ -1713,6 +1715,16 @@ mod tests {
         let mut more = tools.clone();
         more.push("mcp__x__y".into());
         assert_eq!(unlisted_tools(&more), ["mcp__x__y"]);
+    }
+
+    #[test]
+    fn allowlist_keeps_the_tools_the_permission_bridge_answers() {
+        // ask.ndjson: Claude asks the user through `AskUserQuestion`; a plan-mode turn ends with
+        // an `ExitPlanMode` approval (permissions.rs `is_interactive`). Unlisted = gone.
+        let listed: Vec<&str> = TOOLS.split(',').collect();
+        for t in ["AskUserQuestion", "ExitPlanMode"] {
+            assert!(listed.contains(&t), "{t} missing from TOOLS");
+        }
     }
 
     #[test]

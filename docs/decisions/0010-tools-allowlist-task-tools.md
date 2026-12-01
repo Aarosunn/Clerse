@@ -50,3 +50,11 @@ which tools exist, every approval still goes through the permission bridge; it n
 - btw: its `TaskUpdate` (status only) ticks the plan at its node and is sent once to the chat's next turn as a `note`
   attachment "Plan changes from a side question". A btw asked while the branch has a plan is told it may use
   `TaskUpdate` (never create or delete).
+
+## Amendment (run 7 P2 review fix, 2026-11-30)
+- Added `AskUserQuestion` and `ExitPlanMode`: without them Claude cannot ask the user a question card
+  (`fixtures/claude/ask.ndjson`) and a plan-mode turn can never send its plan approval. Both still go through the
+  permission bridge (`permissions.rs` `is_interactive`: asked every time, never "allow always"). In a btw they are
+  refused like any other prompt (`--permission-prompts none`). Not yet verified against the real CLI's `system:init`.
+- Also left out on purpose: `EnterPlanMode` (plan mode is the user's per-turn choice, ADR 0006, not Claude's),
+  `DesignSync`, `ReportFindings`, `McpTaskCheck` (not v0 features). The init warn line names them if a CLI exposes them.
