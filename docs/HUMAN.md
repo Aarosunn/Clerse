@@ -77,6 +77,12 @@ Things the overnight agent could not do or decide alone. Nothing needed sudo.
 - [ ] Review practice suggestion (CLAUDE.md): start with `crates/clerse-daemon/README.md`, then
       `claude.rs::Turn` (stream parsing + resume planning) and `permissions.rs` (timeout race).
 
+- [ ] **Run 7 P2a (plan, ADR 0010 "As built")**: task list id per CHAT not per branch (forks keep finding their
+      tasks; TaskList shows sibling branches' tasks); the `--tools` list incl. WebFetch; plans stored per node
+      (snapshot at each branch point, migration 0009); the btw hint wording and the one-time "Plan changes from a
+      side question" note attachment. Migration 0008 (drop `asides.plan_base`) never ran until 6c5eeb1 listed it:
+      the next daemon start runs 0008 + 0009 on your database (back up `~/.local/share/clerse/clerse.db`).
+
 ## Known gaps (v0.5 candidates, not bugs)
 - No IME composition; multi-select AskUserQuestion takes one answer.
 - No canvas culling (every card drawn each frame); camera doesn't refit on resize.

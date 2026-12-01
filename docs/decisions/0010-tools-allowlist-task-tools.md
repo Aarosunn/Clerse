@@ -33,3 +33,20 @@ which tools exist, every approval still goes through the permission bridge; it n
 - The list changes the prompt prefix once: sessions recorded or resumed from before the change miss the cache on their
   next turn.
 - If a user's own settings deny a listed tool, their settings still win (the list never grants permission).
+
+## As built (phase 2a, 2026-11-30; recordings `fixtures/claude/plan_tasks.ndjson`, `btw_tasks`, `btw_fork_notasks`)
+- List (`claude.rs` `TOOLS`): `Task,Bash,Read,Edit,Write,Glob,Grep,NotebookEdit,WebSearch,WebFetch,Skill,ToolSearch,
+  Monitor,TaskStop,TaskCreate,TaskUpdate,TaskList`. `WebFetch` is kept although CLI 2.1.333 does not expose it
+  (harmless). `ToolSearch` must stay: the Task tools are deferred and loaded through it. Task tools never ask for
+  permission (chat or btw).
+- Task list: the CLI keeps one per session id and every spawn forks, so the daemon sets
+  `CLAUDE_CODE_TASK_LIST_ID=clerse-<chat root id>-<root created_at>` on every chat process and its btws. Per CHAT,
+  not per branch: a fork resumes a transcript that already names tasks #1..#n, and a fresh list would answer
+  "Task not found". Ceiling: `TaskList` in one branch also shows a sibling branch's tasks. The daemon never reads
+  `~/.claude/tasks`.
+- Plans per branch: migration 0009 `plans` (one row per node whose turn or btw changed the plan; the plan at a node is
+  its nearest ancestor-or-self row). Applied when the tool result says it worked ("Task #N created successfully",
+  "Updated task #N ..."). Protocol: `plan.get`, `plan_updated`, `PlanTask`.
+- btw: its `TaskUpdate` (status only) ticks the plan at its node and is sent once to the chat's next turn as a `note`
+  attachment "Plan changes from a side question". A btw asked while the branch has a plan is told it may use
+  `TaskUpdate` (never create or delete).
