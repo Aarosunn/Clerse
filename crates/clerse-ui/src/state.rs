@@ -1373,11 +1373,13 @@ impl Model {
                 };
                 self.follow_pending = true; // keep the selection on screen
             }
-            "f" => return self.fork(),
-            "b" => self.arm_btw(),
+            // V010-SPEC 6: `b` branches from the selected message (btw opens from `+` / the radial).
+            "b" => return self.branch(),
             "E" => self.arm_description(),
-            "D" => return self.delete_newest_aside(),
-            "B" => return self.branch_from_newest_aside(),
+            // V010-SPEC 3 / 4: undo / redo on the focused surface, `a` the collection panel.
+            "u" => return self.undo(),
+            "ctrl-r" => return self.redo(),
+            "a" => self.collection_open = !self.collection_open,
             "enter" | "i" => {
                 if self.project.is_none() {
                     self.status = "add a project first: ctrl-n".into();
@@ -1389,8 +1391,9 @@ impl Model {
                 self.path_input.set(&self.cwd.clone());
                 self.set_mode(Mode::AddProject);
             }
-            "[" => return self.switch_project(-1),
-            "]" => return self.switch_project(1),
+            // V010-SPEC 2: cycle the chats; workspaces switch in the Hub.
+            "[" => self.cycle_chat(-1),
+            "]" => self.cycle_chat(1),
             ":" => self.status = "command palette: not in v0".into(),
             "ctrl-c" => {
                 // Stops the selected chat's turn (several chats may run at once, ADR 0008). With
@@ -1720,7 +1723,7 @@ impl Model {
         }
     }
 
-    /// `b`, or "Side question" in the attach menu: the next Enter asks about the selected message.
+    /// "Side question" in the attach menu: the next Enter asks about the selected message.
     pub fn arm_btw(&mut self) {
         if self.project.is_none() || self.selected.is_none() {
             self.status = "select a message to ask about".into();
@@ -1780,45 +1783,6 @@ impl Model {
             .collect();
         v.sort_by_key(|a| a.id);
         v
-    }
-
-    /// `D`: delete the newest finished side question of this thread.
-    pub fn delete_newest_aside(&mut self) -> Vec<Call> {
-        let found = self
-            .thread_asides()
-            .into_iter()
-            .rfind(|a| a.status != NodeStatus::Streaming)
-            .map(|a| a.id);
-        match found {
-            Some(aside_id) => vec![Call::AsideDelete { aside_id }],
-            None => {
-                self.status = "no finished side question to delete".into();
-                vec![]
-            }
-        }
-    }
-
-    /// `B`: ask the newest side question of this thread again as a real chat: a new branch from
-    /// the message it was asked on, carrying the question as its first turn.
-    pub fn branch_from_newest_aside(&mut self) -> Vec<Call> {
-        let found = self
-            .thread_asides()
-            .into_iter()
-            .next_back()
-            .map(|a| (a.node_id, a.question.clone()));
-        let (Some((parent_id, question)), Some(project_id)) = (found, self.project) else {
-            self.status = "no side question here".into();
-            return vec![];
-        };
-        if !self.connected {
-            self.status = "not connected".into();
-            return vec![];
-        }
-        self.queued_prompt = Some(question);
-        vec![Call::BranchCreate {
-            project_id,
-            parent_id,
-        }]
     }
 
     /// Put one more chip above the text box; the next turn carries it.
@@ -2048,7 +2012,7 @@ impl Model {
         // The daemon only continues from an assistant node or fills a draft.
         let target = self.selected.map(|id| self.send_target(id));
         if let Some(None) = target {
-            self.status = "this prompt has no reply yet — select its reply, or f to fork".into();
+            self.status = "this prompt has no reply yet — select its reply, or b to branch".into();
             return vec![];
         }
         let prompt = self.prompt.take();
@@ -2131,7 +2095,8 @@ impl Model {
         }]
     }
 
-    fn fork(&mut self) -> Vec<Call> {
+    /// `b`: a new branch from the selected message (or back into an empty draft there).
+    pub fn branch(&mut self) -> Vec<Call> {
         let Some(project_id) = self.project else {
             self.status = "add a project first: ctrl-n".into();
             return vec![];
@@ -2152,21 +2117,6 @@ impl Model {
             project_id,
             parent_id: self.selected,
         }]
-    }
-
-    fn switch_project(&mut self, delta: i64) -> Vec<Call> {
-        let n = self.projects.len() as i64;
-        if n == 0 {
-            return vec![];
-        }
-        let at = self
-            .projects
-            .iter()
-            .position(|p| Some(p.id) == self.project)
-            .unwrap_or(0) as i64;
-        let next = self.projects[(at + delta).rem_euclid(n) as usize].clone();
-        self.status = format!("project {}", next.name);
-        self.open_project(next.id)
     }
 
     fn step(&mut self, delta: i64) {
@@ -2478,8 +2428,8 @@ mod tests {
     fn side_questions_arm_ask_list_delete_and_branch() {
         let mut m = model();
         m.select(Some(2));
-        // `b` arms; Enter asks about the selected message instead of sending a turn.
-        press(&mut m, &["b"]);
+        // Arming (attach menu); Enter asks about the selected message instead of sending a turn.
+        m.arm_btw();
         assert!(m.btw_armed && m.mode == Mode::Insert);
         assert_eq!(
             m.submit("why?"),
@@ -2490,7 +2440,8 @@ mod tests {
         );
         assert!(!m.btw_armed && m.mode == Mode::Normal);
         // Esc disarms.
-        press(&mut m, &["b", "escape"]);
+        m.arm_btw();
+        press(&mut m, &["escape"]);
         assert!(!m.btw_armed);
         // The answer streams in by event and the list reply fills the history.
         m.apply(Event::AsideUpdated {
@@ -2521,27 +2472,12 @@ mod tests {
         // From message 2 only the asides on it and above it show; node 3 is a sibling branch.
         let ids: Vec<_> = m.thread_asides().iter().map(|a| a.id).collect();
         assert_eq!(ids, [5, 7]);
-        // D deletes the newest finished one.
-        assert_eq!(
-            press(&mut m, &["D"]),
-            vec![Call::AsideDelete { aside_id: 7 }]
-        );
+        // Delete (the history View's button; no key any more) is undoable.
+        assert_eq!(m.delete_aside(7), vec![Call::AsideDelete { aside_id: 7 }]);
         m.on_response(&Call::AsideDelete { aside_id: 7 }, Ok(Value::Null));
         assert!(m.asides.iter().all(|a| a.id != 7));
-        // B: a branch from the message it was asked on, the question as its first turn.
-        let calls = press(&mut m, &["B"]);
-        assert_eq!(
-            calls,
-            vec![Call::BranchCreate {
-                project_id: 1,
-                parent_id: Some(2)
-            }]
-        );
-        let next = m.on_response(&calls[0], Ok(json!(node(9, Some(2), Role::User))));
-        assert!(
-            matches!(&next[..], [Call::SettingsSet { .. }, Call::TurnSend { node_id: 9, prompt, .. }] if prompt == "q5"),
-            "{next:?}"
-        );
+        // Turn into branch resumes the btw's session on the daemon (aside.branch), no re-ask.
+        assert_eq!(m.aside_branch(5), vec![Call::AsideBranch { aside_id: 5 }]);
         // Another project's asides never show.
         let mut other = aside(8, Some(2), NodeStatus::Done);
         other.project_id = 2;
@@ -2607,10 +2543,10 @@ mod tests {
     }
 
     #[test]
-    fn f_forks_the_selected_node_and_enters_insert() {
+    fn b_branches_from_the_selected_node_and_enters_insert() {
         let mut m = model();
         press(&mut m, &["k"]); // select 3
-        let calls = press(&mut m, &["f"]);
+        let calls = press(&mut m, &["b"]);
         assert_eq!(
             calls,
             vec![Call::BranchCreate {
@@ -3085,22 +3021,21 @@ mod tests {
     }
 
     #[test]
-    fn brackets_cycle_projects() {
-        let mut m = Model::new("/");
-        m.on_response(
-            &Call::ProjectList {
-                include_trashed: true,
-            },
-            Ok(json!([project(1, "a"), project(2, "b")])),
-        );
-        assert_eq!(m.project, Some(1));
-        let calls = m.key("]");
-        assert_eq!(m.project, Some(2));
-        assert_eq!(calls[1], Call::NodeList { project_id: 2 });
+    fn brackets_cycle_the_chats_on_the_canvas() {
+        let mut m = model(); // chat 1: 1 -> 2 -> {3, 4}
+        m.upsert(node(5, None, Role::User));
+        m.upsert(node(6, Some(5), Role::Assistant));
+        let mut closed = node(7, None, Role::User);
+        closed.content.off_canvas = true;
+        m.upsert(closed);
+        m.select(Some(3));
+        assert!(m.key("]").is_empty());
+        assert_eq!(m.selected, Some(6), "the next chat's newest node");
         m.key("]");
-        assert_eq!(m.project, Some(1));
+        assert_eq!(m.selected, Some(4), "wraps, skipping the closed chat");
         m.key("[");
-        assert_eq!(m.project, Some(2));
+        assert_eq!(m.selected, Some(6));
+        assert_eq!(m.project, Some(1), "workspaces stay put");
     }
 
     #[test]
@@ -3250,7 +3185,7 @@ mod tests {
         m.on_disconnected("gone");
         assert_eq!(m.prompt.text, "hi");
         m.on_connected();
-        let calls = m.key("f");
+        let calls = m.key("b");
         let next = m.on_response(&calls[0], Ok(json!(node(1, None, Role::User))));
         assert!(next.is_empty(), "stale prompt must not send: {next:?}");
         assert_eq!(m.prompt.text, "hi");
@@ -3259,7 +3194,7 @@ mod tests {
     #[test]
     fn branch_reply_during_modal_waits_for_the_modal_to_close() {
         let mut m = model();
-        let calls = press(&mut m, &["f"]);
+        let calls = press(&mut m, &["b"]);
         m.apply(Event::ControlRequest(permission("r1", "Bash", json!({}))));
         let mut draft = node(9, Some(4), Role::User);
         draft.status = NodeStatus::Draft;
@@ -3289,7 +3224,7 @@ mod tests {
         assert!(m.key("y").is_empty());
         // Switching to its project puts it in front.
         m.projects.push(project(7, "b"));
-        m.key("]");
+        m.open_project(7);
         assert_eq!(m.mode, Mode::Modal);
         assert_eq!(m.key("y").len(), 1);
     }
@@ -3321,7 +3256,7 @@ mod tests {
     #[test]
     fn fork_heads_are_recorded_persisted_and_loaded() {
         let mut m = model();
-        let calls = press(&mut m, &["f"]);
+        let calls = press(&mut m, &["b"]);
         let mut draft = node(9, Some(4), Role::User);
         draft.status = NodeStatus::Draft;
         let next = m.on_response(&calls[0], Ok(json!(draft)));
@@ -3439,24 +3374,24 @@ mod tests {
     }
 
     #[test]
-    fn f_on_a_draft_or_its_parent_reuses_the_empty_draft() {
+    fn b_on_a_draft_or_its_parent_reuses_the_empty_draft() {
         let mut m = model();
         let mut draft = node(9, Some(3), Role::User);
         draft.status = NodeStatus::Draft;
         m.apply(Event::NodeCreated { node: draft });
         // On the draft itself.
         m.select(Some(9));
-        assert!(m.key("f").is_empty());
+        assert!(m.key("b").is_empty());
         assert_eq!((m.selected, m.mode), (Some(9), Mode::Insert));
         // On its parent.
         m.key("escape");
         m.select(Some(3));
-        assert!(m.key("f").is_empty());
+        assert!(m.key("b").is_empty());
         assert_eq!((m.selected, m.mode), (Some(9), Mode::Insert));
         // Elsewhere still forks.
         m.key("escape");
         m.select(Some(4));
-        assert_eq!(m.key("f").len(), 1);
+        assert_eq!(m.key("b").len(), 1);
     }
 
     #[test]
@@ -4268,5 +4203,28 @@ mod tests {
         let roots: Vec<_> = m.chat_roots().iter().map(|n| n.id).collect();
         assert_eq!(roots, vec![5]);
         assert!(m.is_off_canvas(4) && !m.is_off_canvas(5));
+    }
+
+    #[test]
+    fn u_and_ctrl_r_undo_and_redo_and_a_toggles_the_collection() {
+        let mut m = model();
+        m.delete_branch(3);
+        assert_eq!(
+            press(&mut m, &["u"]),
+            vec![Call::NodeRestore { node_id: 3 }]
+        );
+        assert_eq!(
+            press(&mut m, &["ctrl-r"]),
+            vec![Call::NodeDelete { node_id: 3 }]
+        );
+        press(&mut m, &["a"]);
+        assert!(m.collection_open);
+        press(&mut m, &["a"]);
+        assert!(!m.collection_open);
+        // The old keys do nothing now.
+        for k in ["f", "D", "B"] {
+            assert!(m.key(k).is_empty(), "{k}");
+        }
+        assert!(!m.btw_armed && m.mode == Mode::Normal);
     }
 }

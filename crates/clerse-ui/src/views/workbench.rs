@@ -2196,7 +2196,7 @@ impl Workbench {
         }
     }
 
-    /// Keys with no canvas binding (g, G, f, ctrl-n, [ ], ctrl-c, ?, :, y a n d …) go to the
+    /// Keys with no canvas binding (g, G, b, u, ctrl-r, a, ctrl-n, [ ], ctrl-c, ?, :, y a n d …) go to the
     /// model in live mode. Keys typed into an input belong to that input.
     fn on_key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         // The open Add drawer owns the keys: Esc closes it, nothing else gets through.
@@ -2543,7 +2543,10 @@ impl Workbench {
                     ("↵ i", "write in the composer"),
                     ("↑ ↓", "sent messages, while writing"),
                     ("esc", "back to the canvas"),
-                    ("f", "fork from the selected message"),
+                    ("b", "branch from the selected message"),
+                    ("[ ]", "previous / next chat"),
+                    ("u", "undo (ctrl r redo)"),
+                    ("a", "collection panel"),
                     ("ctrl c", "cancel the running turn"),
                 ],
             ),
@@ -2571,7 +2574,6 @@ impl Workbench {
                 "Workspaces",
                 &[
                     ("ctrl n", "add a workspace"),
-                    ("[ ]", "previous / next workspace"),
                     ("?", "this sheet (any key closes)"),
                 ],
             ),

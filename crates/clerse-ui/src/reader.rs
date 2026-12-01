@@ -697,7 +697,7 @@ pub fn reader_scene(model: &Model, ui: &UiState, now_ms: i64, wide: bool) -> Opt
     }
 
     // Side questions of this thread (the daemon's `aside.*`, ADR 0007), beside the message they
-    // were asked on. Newest last, like the chat. Keys: b asks, D deletes the newest, B branches.
+    // were asked on. Newest last, like the chat. Asked from the attach menu (G4 rebuilds this column).
     let in_thread: std::collections::HashSet<NodeId> = model
         .nodes
         .iter()
@@ -764,7 +764,7 @@ pub fn reader_scene(model: &Model, ui: &UiState, now_ms: i64, wide: bool) -> Opt
                         text: answer,
                     },
                 ],
-                placeholder: "b asks · D deletes · B makes a branch".into(),
+                placeholder: "ask from the attach menu (ctrl u)".into(),
             },
         });
     }
