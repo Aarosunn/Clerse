@@ -350,7 +350,8 @@ impl Workbench {
     }
 
     /// Held messages whose turn ended: a normal finish sends them to that reply (the window's
-    /// tail) through the model; a stop or failure puts them back in the text box, never sent.
+    /// tail) through the model; a stop or failure, or a chat closed meanwhile, puts them back in
+    /// the text box, never sent.
     fn pump_queue(&mut self, cx: &mut Context<Self>) {
         let Source::Live(l) = &mut self.source else {
             return;
@@ -361,7 +362,8 @@ impl Workbench {
             .ended(|id| nodes.iter().find(|n| n.id == id).map(|n| n.status));
         let mut back = vec![];
         for (win, node, text, done) in ended {
-            if done {
+            // A chat closed meanwhile gets no turn nobody sees: the text waits in its box.
+            if done && !l.model.is_off_canvas(node) {
                 l.model.turn_options = self.controls.options(win);
                 let calls = l.model.submit_to(node, &text);
                 l.send_all(calls);
@@ -3690,6 +3692,35 @@ mod tests {
             }]
         );
         assert!(held(&wb, cx).is_empty());
+    }
+
+    /// review-p4: a held message of a chat closed meanwhile is never sent into it (a paid turn
+    /// nobody sees); it goes back to that chat's text box.
+    #[gpui::test]
+    fn a_closed_chat_does_not_send_its_held_text(cx: &mut TestAppContext) {
+        let (wb, cx) = busy_live(cx);
+        cx.simulate_input("held");
+        cx.simulate_keystrokes("enter");
+        wb.update(cx, |t, _| {
+            let mut root = node(1, None, Role::User);
+            root.content.off_canvas = true;
+            let close = Call::ChatCanvas {
+                node_id: 1,
+                off_canvas: true,
+            };
+            t.live_mut()
+                .unwrap()
+                .model
+                .on_response(&close, Ok(json!(root)));
+        });
+        turn_ends(&wb, cx, done());
+        assert_eq!(sent(&wb, cx), vec![]);
+        assert!(held(&wb, cx).is_empty());
+        let kept = wb.read_with(cx, |t, _| t.drafts.get(&1).cloned());
+        assert!(
+            kept.as_deref() == Some("held") || box_text(&wb, cx) == "held",
+            "{kept:?}"
+        );
     }
 
     #[gpui::test]
