@@ -316,3 +316,21 @@ backend on a new branch `v0.1` (nothing merges until owner review). Rules: `targ
   measurement for P1; editable description is one line; Organize/Collections views not on live data; UI of v0.1 not
   checked by eye beyond the smoke shots. Two `clerse-daemon` processes from before this run (pids 1070404, 1073220,
   started ~1 day earlier) were left running.
+
+## Run 7, phase 2 backend on `v0.1` + review fixes (2026-11-30)
+- **What changed (P2):** `--tools` allowlist with the Task tools (ADR 0010); per-branch plans (`plan.get`,
+  `plan_updated`) incl. btw ticks; btw -> branch resuming the btw's own session (`aside.branch`, ADR 0007 amendment);
+  soft delete + restore for btws and branches; off-canvas chats; Views in the DB (ADR 0011) and linked Views in the
+  context; `inbox.list`; `canvas.get/set`; ctrl-o yazi picker; streaming text kept in memory. Migrations 0008-0015.
+  Details per item: `docs/HUMAN.md` "Run 7 P2a-d".
+- **Review fixes (`target/run-notes/run7/review-p2.md` "Fixes"):** `AskUserQuestion` / `ExitPlanMode` back in
+  `--tools`; a btw's branch hangs under the reply it forked at ask time (migration 0016); btw ticks reach the chat's
+  tip and only statuses are mirrored (creates/deletes logged; risk in HUMAN.md); the first turn on a btw branch
+  reports its own cost (was 0.0 in the real smoke); `view_updated` is logged without image bytes; linked Views send
+  only changed tabs and count toward the message limits; `canvas.get` validates; `aside.branch` refuses deleted btws
+  and deleted branches.
+- **How verified:** `cargo test --workspace`, clippy `-D warnings`, `cargo fmt --check`; each fix has a fixture test
+  (fake-claude only). Real CLI: lead's P2 smoke (RECORDING.md, ~$0.06). Not verified against the real CLI: that
+  `AskUserQuestion` / `ExitPlanMode` appear in `system:init` under `--tools`; the btw-branch cost fix (assumes the
+  killed btw never persists its total).
+- **Open questions:** owner sign-off on btws running Task tools unseen (HUMAN.md); lows left in review-p2.md.
