@@ -3,8 +3,8 @@
 use crate::claude::{self, internal};
 use crate::{App, chat, context, permissions};
 use clerse_protocol::{
-    Call, Event, NodeContent, NodeStatus, Outcome, ProjectId, Request, Response, Role, RpcError,
-    encode, preorder,
+    Call, Event, Node, NodeContent, NodeStatus, Outcome, ProjectId, Request, Response, Role,
+    RpcError, encode, preorder,
 };
 use serde_json::{Value, json};
 use std::fs::{File, TryLockError};
@@ -316,12 +316,63 @@ fn dispatch(
         }
         Call::NodeList { project_id } => {
             project_exists(project_id)?;
-            let nodes = store.list_nodes(project_id).map_err(internal)?;
+            let nodes = store.list_visible_nodes(project_id).map_err(internal)?;
             let ordered: Vec<_> = preorder(&nodes)
                 .into_iter()
                 .map(|(i, _)| &nodes[i])
                 .collect();
             to_value(ordered)
+        }
+        Call::NodeDelete { node_id } => {
+            let node = store
+                .get_node(node_id)
+                .map_err(internal)?
+                .ok_or_else(|| err("not_found", format!("no node {node_id}")))?;
+            claude::not_hidden(app, node_id)?;
+            if node.parent_id.is_none() {
+                return Err(err(
+                    "bad_request",
+                    "a chat goes to the trash: chat.update with state \"trashed\"",
+                ));
+            }
+            let sub = store.subtree(node_id).map_err(internal)?;
+            if sub.iter().any(|n| n.status == NodeStatus::Streaming) {
+                return Err(err(
+                    "bad_request",
+                    "stop the branch's turn before deleting it",
+                ));
+            }
+            store.soft_delete_node(node_id).map_err(internal)?;
+            app.emit(node.project_id, Event::NodeDeleted { node_id });
+            Ok(Value::Null)
+        }
+        Call::NodeRestore { node_id } => {
+            let node = store
+                .get_node(node_id)
+                .map_err(internal)?
+                .ok_or_else(|| err("not_found", format!("no node {node_id}")))?;
+            if !store.restore_node(node_id).map_err(internal)? {
+                return to_value(Vec::<Node>::new());
+            }
+            // What is visible now under it: a deeper branch deleted on its own stays deleted.
+            let sub: std::collections::HashSet<_> = store
+                .subtree(node_id)
+                .map_err(internal)?
+                .iter()
+                .map(|n| n.id)
+                .collect();
+            let nodes = store
+                .list_visible_nodes(node.project_id)
+                .map_err(internal)?;
+            let back: Vec<Node> = preorder(&nodes)
+                .into_iter()
+                .map(|(i, _)| nodes[i].clone())
+                .filter(|n| sub.contains(&n.id))
+                .collect();
+            for n in &back {
+                app.emit(node.project_id, Event::NodeCreated { node: n.clone() });
+            }
+            to_value(back)
         }
         Call::BranchCreate {
             project_id,
@@ -336,6 +387,7 @@ fn dispatch(
                         format!("no node {pid} in project {project_id}"),
                     ));
                 }
+                claude::not_hidden(app, pid)?;
             }
             let node = store
                 .insert_node(
@@ -374,6 +426,7 @@ fn dispatch(
             crate::aside::delete(app, aside_id)?;
             Ok(Value::Null)
         }
+        Call::AsideRestore { aside_id } => to_value(crate::aside::restore(app, aside_id)?),
         Call::AsideBranch { aside_id } => to_value(crate::aside::branch(app, aside_id)?),
         Call::AttachmentGet { id } => match store.get_attachment(id).map_err(internal)? {
             Some(a) => to_value(a),

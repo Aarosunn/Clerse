@@ -557,9 +557,18 @@ pub enum Call {
     /// → `Project`. Adding an existing path returns the existing project.
     #[serde(rename = "project.add")]
     ProjectAdd { path: String },
-    /// → `Node[]` in tree preorder (see [`preorder`]).
+    /// → `Node[]` in tree preorder (see [`preorder`]). Deleted branches are left out.
     #[serde(rename = "node.list")]
     NodeList { project_id: ProjectId },
+    /// → `null`. Deletes the branch that starts at `node_id` (soft: it and everything under it
+    /// leave `node.list`; `node.restore` undoes). Emits `node_deleted`. `bad_request` for a root
+    /// (trash a chat with `chat.update`) or while a turn runs in it; `not_found` if unknown or hidden.
+    #[serde(rename = "node.delete")]
+    NodeDelete { node_id: NodeId },
+    /// → `Node[]`: what came back, in preorder (`[]` when `node_id` was not deleted). Emits
+    /// `node_created` for each. `not_found` if unknown.
+    #[serde(rename = "node.restore")]
+    NodeRestore { node_id: NodeId },
     /// → `Node`: a new empty draft user node under `parent_id` (or a new root).
     #[serde(rename = "branch.create")]
     BranchCreate {
@@ -591,9 +600,14 @@ pub enum Call {
     /// → `null`. Kills that aside's process; it ends `error` "cancelled". No-op when not running.
     #[serde(rename = "aside.cancel")]
     AsideCancel { aside_id: AsideId },
-    /// → `null`. Removes a finished aside. `bad_request` while it streams, `not_found` if unknown.
+    /// → `null`. Hides a finished aside (soft: `aside.restore` brings it back). Emits
+    /// `aside_deleted`. `bad_request` while it streams, `not_found` if unknown or already deleted.
     #[serde(rename = "aside.delete")]
     AsideDelete { aside_id: AsideId },
+    /// → [`Aside`]. Undoes `aside.delete`; emits `aside_updated` (no-op when not deleted).
+    /// `not_found` if unknown.
+    #[serde(rename = "aside.restore")]
+    AsideRestore { aside_id: AsideId },
     /// → [`Aside`] with `branch_node_id`. Re-asks the btw's question as a new turn from the reply
     /// it forked; a btw that already has a branch returns it unchanged. Emits `aside_updated`.
     /// `bad_request` before the chat's first reply, `busy` like `turn.send`, `not_found`.
@@ -696,6 +710,10 @@ pub enum Event {
     NodeUpdated {
         node: Node,
     },
+    /// `node.delete` hid this node and everything under it; clients drop them.
+    NodeDeleted {
+        node_id: NodeId,
+    },
     AssistantDelta {
         node_id: NodeId,
         text: String,
@@ -757,7 +775,7 @@ pub enum Event {
     ProjectUpdated {
         project: Project,
     },
-    /// `aside.delete` removed this aside; every connection drops it (not only the caller).
+    /// `aside.delete` hid this aside; every connection drops it (not only the caller).
     AsideDeleted {
         aside_id: AsideId,
     },
@@ -1295,6 +1313,10 @@ mod tests {
                 json!({"id": 5, "method": "aside.branch", "params": {"aside_id": 4}}),
                 Call::AsideBranch { aside_id: 4 },
             ),
+            (
+                json!({"id": 6, "method": "aside.restore", "params": {"aside_id": 4}}),
+                Call::AsideRestore { aside_id: 4 },
+            ),
         ] {
             assert_eq!(parse(v).call, want);
         }
@@ -1331,6 +1353,18 @@ mod tests {
             assert!(v["event"].as_str().unwrap().starts_with("aside_"));
             assert_eq!(serde_json::from_value::<Event>(v).unwrap(), ev);
         }
+    }
+
+    #[test]
+    fn node_delete_restore_and_node_deleted_round_trip() {
+        let r = parse(json!({"id": 1, "method": "node.delete", "params": {"node_id": 5}}));
+        assert_eq!(r.call, Call::NodeDelete { node_id: 5 });
+        let r = parse(json!({"id": 2, "method": "node.restore", "params": {"node_id": 5}}));
+        assert_eq!(r.call, Call::NodeRestore { node_id: 5 });
+        let ev = Event::NodeDeleted { node_id: 5 };
+        let v: Value = serde_json::from_str(&encode(&ev)).unwrap();
+        assert_eq!(v, json!({"event": "node_deleted", "node_id": 5}));
+        assert_eq!(serde_json::from_value::<Event>(v).unwrap(), ev);
     }
 
     #[test]

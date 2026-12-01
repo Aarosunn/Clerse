@@ -88,6 +88,11 @@ Things the overnight agent could not do or decide alone. Nothing needed sudo.
       forked (same model/effort, cache warm from that reply; costs one more answer). To get a real resume: drop
       `--no-session-persistence` for btws (ADR 0007 change: a transcript per btw on disk), store the btw's
       `session_id` (not stored now) and fork from it. Your call.
+- [ ] **Run 7 P2b, soft delete**: btws and branches are "mark deleted" + restore (`aside.delete` is now soft,
+      `aside.restore`, `node.delete` / `node.restore`, migration 0011); chats reuse the existing trash
+      (`chat.update state`), so `node.delete` refuses a root. Notes have no daemon record yet (Views, backend
+      item 6): their delete/restore comes with that table. `Store::purge_deleted(cutoff)` exists but nothing calls
+      it (pick an age, e.g. 30 days, and a startup sweep). Btws asked from a deleted branch stay in `aside.list`.
 
 ## Known gaps (v0.5 candidates, not bugs)
 - No IME composition; multi-select AskUserQuestion takes one answer.

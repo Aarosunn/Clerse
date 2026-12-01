@@ -39,6 +39,7 @@ pub fn ask(app: &Arc<App>, node_id: NodeId, prompt: String) -> Result<Aside, Rpc
             code: "not_found".into(),
             message: format!("no node {node_id}"),
         })?;
+    crate::claude::not_hidden(app, node_id)?;
     let project = app
         .store
         .get_project(node.project_id)
@@ -170,9 +171,30 @@ pub fn delete(app: &App, id: AsideId) -> Result<(), RpcError> {
     if a.status == NodeStatus::Streaming {
         return Err(bad_request("cancel the aside before deleting it"));
     }
-    app.store.delete_aside(id).map_err(internal)?;
+    if !app.store.soft_delete_aside(id).map_err(internal)? {
+        return Err(RpcError {
+            code: "not_found".into(),
+            message: format!("aside {id} is already deleted"),
+        });
+    }
     app.emit(a.project_id, Event::AsideDeleted { aside_id: id });
     Ok(())
+}
+
+/// `aside.restore`: undo `aside.delete`.
+pub fn restore(app: &App, id: AsideId) -> Result<Aside, RpcError> {
+    let a = app
+        .store
+        .get_aside(id)
+        .map_err(internal)?
+        .ok_or_else(|| RpcError {
+            code: "not_found".into(),
+            message: format!("no aside {id}"),
+        })?;
+    if app.store.restore_aside(id).map_err(internal)? {
+        app.emit(a.project_id, Event::AsideUpdated { aside: a.clone() });
+    }
+    Ok(a)
 }
 
 /// `aside.branch` (V010-SPEC 5). The btw ran with `--no-session-persistence`, so its own session
@@ -187,7 +209,10 @@ pub fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
             code: "not_found".into(),
             message: format!("no aside {id}"),
         })?;
-    if a.branch_node_id.is_some() {
+    // A deleted branch is not "existing": the button makes a new one (the old link is replaced).
+    if let Some(b) = a.branch_node_id
+        && !app.store.is_hidden(b).map_err(internal)?
+    {
         return Ok(a);
     }
     let node = a

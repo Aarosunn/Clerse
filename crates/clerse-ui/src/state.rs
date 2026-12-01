@@ -1005,6 +1005,9 @@ impl Model {
                 list.sort_by_key(|p| p.id);
             }
             Event::AsideDeleted { aside_id } => self.asides.retain(|a| a.id != aside_id),
+            // ponytail: this client never sends node.delete yet; a delete from another client
+            // shows after its next node.list. Drop the subtree here when the app gets branch delete.
+            Event::NodeDeleted { .. } => {}
             Event::AsideDelta { aside_id, text } => {
                 if let Some(a) = self.asides.iter_mut().find(|a| a.id == aside_id) {
                     a.content.text.push_str(&text);

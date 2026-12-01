@@ -543,6 +543,17 @@ pub(crate) fn root_of(app: &App, id: NodeId) -> Result<NodeId, RpcError> {
     Err(internal("resend chain too long"))
 }
 
+/// `not_found` for a node in a deleted branch: nothing grows there until it is restored.
+pub(crate) fn not_hidden(app: &App, id: NodeId) -> Result<(), RpcError> {
+    if app.store.is_hidden(id).map_err(internal)? {
+        return Err(RpcError {
+            code: "not_found".into(),
+            message: format!("node {id} is in a deleted branch"),
+        });
+    }
+    Ok(())
+}
+
 /// `global/max_concurrent_turns`: 1-8, default 2 (the quota guard, ADR 0008).
 fn max_turns(app: &App) -> usize {
     app.store
@@ -738,6 +749,7 @@ fn begin_turn(
             code: "not_found".into(),
             message: format!("no node {node_id}"),
         })?;
+    not_hidden(app, node_id)?;
     let project = app
         .store
         .get_project(target.project_id)

@@ -21,6 +21,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0008_drop_plan_base.sql"),
     include_str!("../migrations/0009_plans.sql"),
     include_str!("../migrations/0010_aside_branch.sql"),
+    include_str!("../migrations/0011_soft_delete.sql"),
 ];
 
 pub type DbResult<T> = rusqlite::Result<T>;
@@ -289,11 +290,87 @@ impl Store {
             .optional()
     }
 
+    /// The project's nodes minus deleted branches (a stamped node and its whole subtree).
     /// Unordered; callers order with `clerse_protocol::preorder`.
-    pub fn list_nodes(&self, project_id: ProjectId) -> DbResult<Vec<Node>> {
+    pub fn list_visible_nodes(&self, project_id: ProjectId) -> DbResult<Vec<Node>> {
         let db = self.db();
-        let mut stmt = db.prepare(&format!("{NODE_SELECT} WHERE project_id = ?1"))?;
+        let mut stmt = db.prepare(&format!(
+            "WITH RECURSIVE gone(id) AS (
+                 SELECT id FROM nodes WHERE project_id = ?1 AND deleted_at IS NOT NULL
+                 UNION SELECT n.id FROM nodes n JOIN gone g ON n.parent_id = g.id)
+             {NODE_SELECT} WHERE project_id = ?1 AND id NOT IN gone"
+        ))?;
         stmt.query_map([project_id], node_from_row)?.collect()
+    }
+
+    /// `id` and everything under it, unordered.
+    pub fn subtree(&self, id: NodeId) -> DbResult<Vec<Node>> {
+        let db = self.db();
+        let mut stmt = db.prepare(&format!(
+            "WITH RECURSIVE sub(id) AS (
+                 SELECT ?1 UNION SELECT n.id FROM nodes n JOIN sub ON n.parent_id = sub.id)
+             {NODE_SELECT} WHERE id IN sub"
+        ))?;
+        stmt.query_map([id], node_from_row)?.collect()
+    }
+
+    /// True when `id` or one of its ancestors is deleted.
+    pub fn is_hidden(&self, id: NodeId) -> DbResult<bool> {
+        self.db().query_row(
+            "WITH RECURSIVE up(id) AS (
+                 SELECT ?1 UNION ALL SELECT n.parent_id FROM nodes n JOIN up ON n.id = up.id
+                 WHERE n.parent_id IS NOT NULL)
+             SELECT EXISTS(SELECT 1 FROM nodes WHERE id IN up AND deleted_at IS NOT NULL)",
+            [id],
+            |r| r.get(0),
+        )
+    }
+
+    /// Stamps `deleted_at`; false when it already was.
+    pub fn soft_delete_node(&self, id: NodeId) -> DbResult<bool> {
+        Ok(self.db().execute(
+            "UPDATE nodes SET deleted_at = ?2 WHERE id = ?1 AND deleted_at IS NULL",
+            params![id, now_ms()],
+        )? > 0)
+    }
+
+    /// Clears `deleted_at`; false when it was not set.
+    pub fn restore_node(&self, id: NodeId) -> DbResult<bool> {
+        Ok(self.db().execute(
+            "UPDATE nodes SET deleted_at = NULL WHERE id = ?1 AND deleted_at IS NOT NULL",
+            [id],
+        )? > 0)
+    }
+
+    /// Hard-deletes what was soft-deleted before `cutoff` (unix ms): btws, and branches with
+    /// their subtree, their plans and the btws asked from them. A btw linked to a purged branch
+    /// loses the link. Returns the rows removed (nodes + asides). Nothing calls it yet.
+    // ponytail: no scheduler; call it from a startup sweep (e.g. 30 days) when trash grows.
+    #[allow(dead_code)] // only the unit test calls it until then
+    pub fn purge_deleted(&self, cutoff: i64) -> DbResult<usize> {
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        tx.execute_batch(
+            "CREATE TEMP TABLE IF NOT EXISTS purge(id INTEGER PRIMARY KEY); DELETE FROM purge;",
+        )?;
+        tx.execute(
+            "WITH RECURSIVE sub(id) AS (
+                 SELECT id FROM nodes WHERE deleted_at < ?1
+                 UNION SELECT n.id FROM nodes n JOIN sub ON n.parent_id = sub.id)
+             INSERT INTO purge SELECT id FROM sub",
+            [cutoff],
+        )?;
+        tx.execute_batch(
+            "DELETE FROM plans WHERE node_id IN purge;
+             UPDATE asides SET branch_node_id = NULL WHERE branch_node_id IN purge;",
+        )?;
+        let asides = tx.execute(
+            "DELETE FROM asides WHERE deleted_at < ?1 OR node_id IN purge",
+            [cutoff],
+        )?;
+        let nodes = tx.execute("DELETE FROM nodes WHERE id IN purge", [])?;
+        tx.commit()?;
+        Ok(nodes + asides)
     }
 
     /// Ancestors of `id`, root first, excluding `id` itself.
@@ -444,20 +521,28 @@ impl Store {
             .optional()
     }
 
-    /// Newest first.
+    /// Newest first, deleted ones left out.
     pub fn list_asides(&self, project_id: ProjectId) -> DbResult<Vec<Aside>> {
         let db = self.db();
         let mut stmt = db.prepare(&format!(
-            "{ASIDE_SELECT} WHERE project_id = ?1 ORDER BY id DESC"
+            "{ASIDE_SELECT} WHERE project_id = ?1 AND deleted_at IS NULL ORDER BY id DESC"
         ))?;
         stmt.query_map([project_id], aside_from_row)?.collect()
     }
 
-    pub fn delete_aside(&self, id: AsideId) -> DbResult<bool> {
-        Ok(self
-            .db()
-            .execute("DELETE FROM asides WHERE id = ?1", [id])?
-            > 0)
+    /// Stamps `deleted_at`; false when it already was.
+    pub fn soft_delete_aside(&self, id: AsideId) -> DbResult<bool> {
+        Ok(self.db().execute(
+            "UPDATE asides SET deleted_at = ?2 WHERE id = ?1 AND deleted_at IS NULL",
+            params![id, now_ms()],
+        )? > 0)
+    }
+
+    pub fn restore_aside(&self, id: AsideId) -> DbResult<bool> {
+        Ok(self.db().execute(
+            "UPDATE asides SET deleted_at = NULL WHERE id = ?1 AND deleted_at IS NOT NULL",
+            [id],
+        )? > 0)
     }
 
     /// Startup recovery, like nodes: an aside still `streaming` lost its process with the daemon.
@@ -692,6 +777,62 @@ mod tests {
             Some("t199")
         );
         assert!(s.patch_node(999, |_| Ok::<(), ()>(())).unwrap().is_none());
+    }
+
+    #[test]
+    fn purge_removes_what_was_deleted_before_the_cutoff_and_keeps_the_rest() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Store::open(&dir.path().join("t.db")).unwrap();
+        let p = s.add_project("/x", "x").unwrap();
+        let node = |parent| {
+            s.insert_node(
+                p.id,
+                parent,
+                Role::User,
+                NodeStatus::Done,
+                NodeContent::default(),
+            )
+            .unwrap()
+            .id
+        };
+        let (root, a, b) = (node(None), node(None), node(None));
+        let (a1, a2) = (node(Some(a)), node(Some(a)));
+        let _ = root;
+        let a2x = node(Some(a2));
+        let b1 = node(Some(b));
+        s.update_plan(a2x, |_, _| true).unwrap();
+        let on_a1 = s.insert_aside(p.id, Some(a1), "q").unwrap();
+        let linked = s.insert_aside(p.id, Some(root), "q2").unwrap();
+        s.set_aside_branch(linked.id, a).unwrap();
+        let gone = s.insert_aside(p.id, Some(root), "q3").unwrap();
+        assert!(s.soft_delete_node(a).unwrap());
+        assert!(s.soft_delete_aside(gone.id).unwrap());
+        assert!(!s.soft_delete_aside(gone.id).unwrap(), "already deleted");
+        assert!(s.is_hidden(a2x).unwrap() && !s.is_hidden(root).unwrap());
+        let visible: Vec<_> = s
+            .list_visible_nodes(p.id)
+            .unwrap()
+            .iter()
+            .map(|n| n.id)
+            .collect();
+        assert_eq!(visible.len(), 3, "{visible:?}");
+        // Deleted after the cutoff: kept.
+        assert_eq!(s.purge_deleted(0).unwrap(), 0);
+        s.soft_delete_node(b1).unwrap();
+        let n = s.purge_deleted(now_ms() + 1).unwrap();
+        assert_eq!(
+            n,
+            4 + 1 + 1 + 1,
+            "a-subtree, b1, aside on a1, deleted aside"
+        );
+        assert!(s.get_node(a2x).unwrap().is_none() && s.get_node(b).unwrap().is_some());
+        assert!(s.get_aside(on_a1.id).unwrap().is_none());
+        assert!(s.get_aside(gone.id).unwrap().is_none());
+        assert_eq!(
+            s.get_aside(linked.id).unwrap().unwrap().branch_node_id,
+            None
+        );
+        assert_eq!(s.list_visible_nodes(p.id).unwrap().len(), 2);
     }
 
     #[test]

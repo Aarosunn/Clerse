@@ -3803,3 +3803,116 @@ async fn a_btw_turns_into_one_branch_that_reasks_its_question_from_its_fork_poin
     let gone = c.try_call("aside.branch", json!({"aside_id": 999})).await;
     assert_eq!(gone.unwrap_err().0, "not_found");
 }
+
+#[tokio::test]
+async fn a_deleted_branch_hides_until_restored() {
+    // V010-SPEC 3: deletes are "mark deleted" + restore (undo); purged later.
+    let mut env = Env::with_aside("allow", "aside_A", "").await;
+    let mut c = env.client().await;
+    let (pid, a1, _u2) = two_turns(&env, &mut c).await;
+    let a3 = c.turn(a1, "other way").await;
+    let u3 = c
+        .nodes(pid)
+        .await
+        .iter()
+        .find(|n| n.id == a3)
+        .unwrap()
+        .parent_id
+        .unwrap();
+    let root = c.nodes(pid).await[0].id;
+    let err = c
+        .try_call("node.delete", json!({"node_id": root}))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        err.0, "bad_request",
+        "a chat goes to the trash (chat.update)"
+    );
+    c.call("node.delete", json!({"node_id": u3})).await;
+    c.wait_event(|e| matches!(e, Event::NodeDeleted { node_id } if *node_id == u3))
+        .await;
+    let ids = |ns: Vec<Node>| ns.iter().map(|n| n.id).collect::<Vec<_>>();
+    assert!(!ids(c.nodes(pid).await).contains(&a3));
+    assert_eq!(c.nodes(pid).await.len(), 4);
+    // Nothing grows on a hidden branch.
+    for (m, p) in [
+        ("turn.send", json!({"node_id": a3, "prompt": "x"})),
+        ("branch.create", json!({"project_id": pid, "parent_id": a3})),
+        ("aside.ask", json!({"node_id": a3, "prompt": "x"})),
+    ] {
+        assert_eq!(c.try_call(m, p).await.unwrap_err().0, "not_found", "{m}");
+    }
+    let again = c.try_call("node.delete", json!({"node_id": u3})).await;
+    assert_eq!(again.unwrap_err().0, "not_found");
+    // Hidden across a restart; restore brings the whole branch back as node_created.
+    drop(c);
+    env.restart().await;
+    let mut c = env.client().await;
+    c.call("events.subscribe", json!({"project_id": pid})).await;
+    assert_eq!(c.nodes(pid).await.len(), 4);
+    let back = c.call("node.restore", json!({"node_id": u3})).await;
+    assert_eq!(back.as_array().unwrap().len(), 2);
+    c.wait_event(|e| matches!(e, Event::NodeCreated { node } if node.id == a3))
+        .await;
+    assert_eq!(c.nodes(pid).await.len(), 6);
+    let none = c.call("node.restore", json!({"node_id": u3})).await;
+    assert_eq!(none, json!([]), "not deleted: nothing to restore");
+}
+
+#[tokio::test]
+async fn a_running_branch_cannot_be_deleted() {
+    let env = Env::with_aside("allow", "aside_A", "FAKE_CLAUDE_DELAY_MS='400'").await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "hi").await;
+    let started = c
+        .call("turn.send", json!({"node_id": a1, "prompt": "slow"}))
+        .await;
+    let err = c
+        .try_call(
+            "node.delete",
+            json!({"node_id": started["user_node"]["id"]}),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err.0, "bad_request", "{err:?}");
+}
+
+#[tokio::test]
+async fn a_deleted_btw_hides_until_restored_and_a_deleted_branch_lets_it_branch_again() {
+    let env = Env::with_aside("allow", "aside_A", "").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "hi").await;
+    let a = c
+        .call("aside.ask", json!({"node_id": a1, "prompt": "quick one"}))
+        .await;
+    let id = a["id"].as_i64().unwrap();
+    c.aside_done(id).await;
+    c.call("aside.delete", json!({"aside_id": id})).await;
+    let list = c.call("aside.list", json!({"project_id": pid})).await;
+    assert_eq!(list, json!([]));
+    let r = c.call("aside.restore", json!({"aside_id": id})).await;
+    assert_eq!(r["id"], id);
+    c.wait_event(|e| matches!(e, Event::AsideUpdated { aside } if aside.id == id))
+        .await;
+    let list = c.call("aside.list", json!({"project_id": pid})).await;
+    assert_eq!(list[0]["id"], id);
+    let missing = c.try_call("aside.restore", json!({"aside_id": 999})).await;
+    assert_eq!(missing.unwrap_err().0, "not_found");
+    // Its branch deleted: "Turn into branch" makes a new one rather than jump to a hidden one.
+    let b = c.call("aside.branch", json!({"aside_id": id})).await;
+    let first = b["branch_node_id"].as_i64().unwrap();
+    let reply = c
+        .nodes(pid)
+        .await
+        .iter()
+        .find(|n| n.parent_id == Some(first))
+        .unwrap()
+        .id;
+    c.wait_event(|e| matches!(e, Event::Result { node_id, .. } if *node_id == reply))
+        .await;
+    c.call("node.delete", json!({"node_id": first})).await;
+    let b = c.call("aside.branch", json!({"aside_id": id})).await;
+    assert_ne!(b["branch_node_id"].as_i64().unwrap(), first);
+}
