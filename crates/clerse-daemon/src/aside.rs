@@ -228,6 +228,12 @@ pub fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
             message: format!("aside {id} is deleted"),
         });
     }
+    // Its answer and session exist only once it ends; its end event would also clear the link.
+    if a.status == NodeStatus::Streaming {
+        return Err(bad_request(
+            "the btw is still answering: branch once it is done",
+        ));
+    }
     // A deleted branch is not "existing": the button makes a new one (the old link is replaced).
     if let Some(b) = a.branch_node_id
         && !app.store.is_hidden(b).map_err(internal)?

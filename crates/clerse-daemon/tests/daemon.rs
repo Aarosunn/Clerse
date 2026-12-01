@@ -3013,6 +3013,13 @@ async fn aside_cancel_restart_and_the_running_limit() {
         (done["status"].as_str(), done["content"]["end"].as_str()),
         (Some("error"), Some("cancelled"))
     );
+    // Turning a running one into a branch is refused (review-p4 low: it re-asked the question
+    // as a turn, and the btw's own end event then cleared the branch link in clients).
+    let early = c
+        .try_call("aside.branch", json!({"aside_id": b["id"]}))
+        .await
+        .unwrap_err();
+    assert!(early.1.contains("still answering"), "{early:?}");
     // Deleting a running one is refused.
     let running = c
         .try_call("aside.delete", json!({"aside_id": b["id"]}))
