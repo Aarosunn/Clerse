@@ -662,7 +662,7 @@ impl Workbench {
         }
         l.dirty = false;
         let t = std::time::Instant::now();
-        l.ui.fork_heads = l.model.fork_heads.clone();
+        l.ui.fork_heads = l.model.window_heads();
         let wide = self.reader.as_ref().is_some_and(|r| r.read(cx).wide);
         let Some(lr) = crate::reader::reader_scene(&l.model, &l.ui, unix_ms(), wide) else {
             // Nothing to read (no project, parked thread): back to the canvas, which works.
@@ -867,7 +867,7 @@ impl Workbench {
         l.dirty = false;
         let t = std::time::Instant::now();
         // Fork heads live in the Model (persisted per project); UiState gets a copy per derive.
-        l.ui.fork_heads = l.model.fork_heads.clone();
+        l.ui.fork_heads = l.model.window_heads();
         let d = derive(&l.model, &l.ui, unix_ms());
         l.derives += 1;
         l.derive_ms = Some(t.elapsed().as_secs_f64() * 1e3);

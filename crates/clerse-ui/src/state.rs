@@ -359,6 +359,15 @@ impl Model {
         self.error_status.as_deref() == Some(self.status.as_str())
     }
 
+    /// Nodes that start a window of their own: the persisted fork heads plus every btw's branch
+    /// (a btw turned into a branch at the newest reply is that reply's only child, and must
+    /// still draw as a branch). UI-only: nothing is written back (review-p4).
+    pub fn window_heads(&self) -> BTreeSet<NodeId> {
+        let mut heads = self.fork_heads.clone();
+        heads.extend(self.asides.iter().filter_map(|a| a.branch_node_id));
+        heads
+    }
+
     /// Request id of the permission on screen: the oldest one whose card is drawn, i.e. in the
     /// current project, on a loaded node, in a chat on the canvas. Only this one takes keys.
     /// Requests for other projects, closed chats or nodes not loaded only count in the inbox
@@ -1167,7 +1176,7 @@ impl Model {
         let mut fork_heads = self.menu_forks.clone();
         if let Some(p) = self.project {
             nodes.insert(p, self.nodes.clone());
-            fork_heads.insert(p, self.fork_heads.clone());
+            fork_heads.insert(p, self.window_heads());
         }
         menu_live::Live {
             projects: self
@@ -4183,6 +4192,31 @@ mod tests {
         assert!(m.permissions.is_empty());
         assert_eq!(m.decided.len(), 1, "decided after our own answer");
         assert_eq!(m.mode, Mode::Normal);
+    }
+
+    /// review-p4: btw -> branch at the chat's newest reply makes the reply's only child; it must
+    /// still draw as a branch window (a fork head), and the chat's next turn as the main line.
+    #[test]
+    fn a_btw_branch_is_a_window_head_even_as_an_only_child() {
+        let mut m = model();
+        m.upsert(node(5, Some(4), Role::Assistant));
+        m.upsert(node(6, Some(5), Role::User)); // the btw's branch: 5's only child
+        m.upsert(node(7, Some(6), Role::Assistant));
+        let mut a = aside(9, Some(5), NodeStatus::Done);
+        a.branch_node_id = Some(6);
+        m.asides = vec![a];
+        assert!(m.window_heads().contains(&6));
+        let heads: Vec<_> = crate::derive::threads(&m.nodes, &m.window_heads())
+            .iter()
+            .map(|t| t.head)
+            .collect();
+        assert!(heads.contains(&6), "{heads:?}");
+        // The next prompt from reply 5 is the main line, not a branch.
+        m.upsert(node(8, Some(5), Role::User));
+        let threads = crate::derive::threads(&m.nodes, &m.window_heads());
+        let has = |t: &crate::derive::Thread, id| t.nodes.iter().any(|&i| m.nodes[i].id == id);
+        let main = threads.iter().find(|t| has(t, 5)).unwrap();
+        assert!(has(main, 8) && !has(main, 6));
     }
 
     #[test]
