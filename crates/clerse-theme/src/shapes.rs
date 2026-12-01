@@ -953,6 +953,133 @@ fn bf(b: Bounds<Pixels>) -> Bounds<f32> {
     )
 }
 
+// ---------------------------------------------------------------------------------------------
+// run7 G3: side popouts (the btw panel) and the hover half-ring.
+// ---------------------------------------------------------------------------------------------
+
+/// `o` mirrored about the vertical line x = `axis` (its arcs turn the other way).
+pub fn mirror_x(o: &Outline, axis: f32) -> Outline {
+    let m = |p: P| point(2. * axis - p.x, p.y);
+    Outline {
+        start: m(o.start),
+        segs: o
+            .segs
+            .iter()
+            .map(|s| match *s {
+                Seg::Line(p) => Seg::Line(m(p)),
+                Seg::Arc { to, radius, sweep } => Seg::Arc {
+                    to: m(to),
+                    radius,
+                    sweep: !sweep,
+                },
+            })
+            .collect(),
+        closed: o.closed,
+    }
+}
+
+/// The hairline of a popout built closed with its last segment along the edge it grows from:
+/// the same path without that segment, open (the edge itself is the window's border).
+pub fn rim(o: &Outline) -> Outline {
+    let mut segs = o.segs.clone();
+    segs.pop();
+    Outline {
+        start: o.start,
+        segs,
+        closed: false,
+    }
+}
+
+/// Which way a side popout grows out of a window edge.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    Left,
+    Right,
+}
+
+/// A panel growing out of a vertical window edge: `panel` is its rectangle, touching the edge on
+/// the `side` it grows away from (Left: its right edge is the window's left edge). Outer corners
+/// convex (`radius`), concave `fillet` joins above and below along the edge, like the rail
+/// drawer. Closed; the last segment runs along the edge.
+pub fn side_popout(panel: Bounds<Pixels>, radius: Pixels, fillet: Pixels, side: Side) -> Outline {
+    match side {
+        Side::Right => rail_drawer(panel, radius, fillet),
+        Side::Left => {
+            let edge = panel.origin.x + panel.size.width;
+            let flipped = Bounds::new(point(edge, panel.origin.y), panel.size);
+            mirror_x(&rail_drawer(flipped, radius, fillet), f(edge))
+        }
+    }
+}
+
+/// The hover half-ring in `b` (JOIN + DISC wide, twice that tall): concave `join` arcs leave the
+/// edge at the top and bottom, a half disc between them. Grows out of `b`'s left edge for
+/// `Side::Right`, its right edge for `Side::Left`. Closed; the last segment runs along the edge.
+pub fn half_ring(b: Bounds<Pixels>, join: Pixels, side: Side) -> Outline {
+    let b = bf(b);
+    let (x0, y0, h, j) = (b.origin.x, b.origin.y, b.size.height, f(join));
+    let r = (h - 2. * j) / 2.;
+    // The half disc as two quarter arcs: one arc of exactly half a turn has no unique centre.
+    let right = Outline {
+        start: point(x0, y0),
+        segs: vec![
+            Seg::Arc {
+                to: point(x0 + j, y0 + j),
+                radius: j,
+                sweep: false,
+            },
+            Seg::Arc {
+                to: point(x0 + j + r, y0 + h / 2.),
+                radius: r,
+                sweep: true,
+            },
+            Seg::Arc {
+                to: point(x0 + j, y0 + h - j),
+                radius: r,
+                sweep: true,
+            },
+            Seg::Arc {
+                to: point(x0, y0 + h),
+                radius: j,
+                sweep: false,
+            },
+            Seg::Line(point(x0, y0)),
+        ],
+        closed: true,
+    };
+    match side {
+        Side::Right => right,
+        Side::Left => {
+            // Built growing right from the box's right edge, then mirrored onto the box.
+            let edge = x0 + b.size.width;
+            let moved = Outline {
+                start: point(right.start.x + b.size.width, right.start.y),
+                segs: right
+                    .segs
+                    .iter()
+                    .map(|s| match *s {
+                        Seg::Line(p) => Seg::Line(point(p.x + b.size.width, p.y)),
+                        Seg::Arc { to, radius, sweep } => Seg::Arc {
+                            to: point(to.x + b.size.width, to.y),
+                            radius,
+                            sweep,
+                        },
+                    })
+                    .collect(),
+                closed: true,
+            };
+            mirror_x(&moved, edge)
+        }
+    }
+}
+
+/// Fill `o` with `fill`, then stroke its [`rim`] with `line` (`width`, 1 px floor).
+pub fn paint_popout(window: &mut Window, o: Outline, fill: Hsla, line: Hsla, width: Pixels) {
+    let edge = rim(&o);
+    paint_outline(window, Some(o), None, fill);
+    paint_outline(window, Some(edge), Some(hairline(width)), line);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1162,5 +1289,52 @@ mod tests {
                 "{slo:?} {shi:?}"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod g3_tests {
+    use super::*;
+
+    fn bx(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {
+        Bounds::new(point(px(x), px(y)), size(px(w), px(h)))
+    }
+
+    #[test]
+    fn the_half_ring_grows_out_of_its_edge_and_back() {
+        // 66 x 132: 14 px joins, a 52 px disc (the preview's ring).
+        let r = half_ring(bx(100., 0., 66., 132.), px(14.), Side::Right);
+        let (lo, hi) = r.extent();
+        assert!(
+            (lo.x - 100.).abs() < 0.5 && (hi.x - 166.).abs() < 0.5,
+            "{lo:?} {hi:?}"
+        );
+        assert!(lo.y.abs() < 0.5 && (hi.y - 132.).abs() < 0.5);
+        // Both ends sit on the edge, so the rim (no last segment) leaves the edge open.
+        assert_eq!(rim(&r).end(), point(100., 132.));
+        // The left ring covers the box too, growing out of its right edge.
+        let l = half_ring(bx(34., 0., 66., 132.), px(14.), Side::Left);
+        let (lo, hi) = l.extent();
+        assert!(
+            (lo.x - 34.).abs() < 0.5 && (hi.x - 100.).abs() < 0.5,
+            "{lo:?} {hi:?}"
+        );
+        assert_eq!(l.start, point(100., 0.));
+    }
+
+    #[test]
+    fn a_left_popout_is_the_rail_drawer_mirrored_onto_its_rect() {
+        let o = side_popout(bx(0., 20., 300., 100.), px(18.), px(20.), Side::Left);
+        let (lo, hi) = o.extent();
+        assert!(
+            lo.x.abs() < 0.5 && (hi.x - 300.).abs() < 0.5,
+            "{lo:?} {hi:?}"
+        );
+        // The flares reach above and below along the right edge (the window's left edge).
+        assert!(
+            lo.y.abs() < 0.5 && (hi.y - 140.).abs() < 0.5,
+            "{lo:?} {hi:?}"
+        );
+        assert_eq!(o.start, point(300., 0.));
     }
 }

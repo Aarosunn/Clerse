@@ -123,6 +123,13 @@ icons! {
     AgentCodex => "agent-codex",
     // Chat row icon: squarish bubble with a curled tail (the preview's own drawing).
     ChatBubble => "chat-bubble",
+    // run7 G3: the hover radials (the preview's drawings on Lucide paths): btw history, the
+    // Views (collection) panel, New branch, hide / show all children.
+    History => "history",
+    ViewsPanel => "views-panel",
+    GitBranchPlus => "git-branch-plus",
+    Eye => "eye",
+    EyeOff => "eye-off",
 }
 
 impl Icon {

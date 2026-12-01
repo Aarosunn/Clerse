@@ -390,6 +390,62 @@ pub const CRUMB_CARET: f32 = 12.;
 /// Width of the crumb's chat switcher list.
 pub const SWITCHER_W: f32 = 340.;
 
+// run7 G3
+/// Side popouts (btw panel, btw history, hover radials; V010-SPEC 5, 7): background (the
+/// preview's `--rad-bg`), the light grey hairline every popout has, the hairline while the
+/// panel's text box has the focus.
+pub const POPOUT_BG: u32 = 0x201F1E;
+pub const POPOUT_LINE: u32 = 0x393736;
+pub const POPOUT_LINE_FOCUS: u32 = 0x5C5652;
+/// Popout hairline width (design px).
+pub const POPOUT_LINE_W: f32 = 2.;
+/// Ring buttons: grey icon, raised hover, lit while what it toggles is open.
+pub const RADIAL_ICON: u32 = 0x8D8A85;
+pub const RADIAL_HOVER: u32 = 0x292827;
+pub const RADIAL_ON: u32 = 0x2B2A29;
+/// Muted count badge and its text (brick + cream only when something needs you).
+pub const RADIAL_BADGE: u32 = 0x3A3533;
+pub const RADIAL_BADGE_TEXT: u32 = 0xC9C7C2;
+/// Ring geometry (design px): concave join radius, disc radius, button and icon size, the
+/// trigger zone's width and its gap from the window edge. The ring is JOIN + DISC wide and
+/// twice that tall.
+pub const RADIAL_JOIN: f32 = 14.;
+pub const RADIAL_DISC: f32 = 52.;
+pub const RADIAL_BUTTON: f32 = 34.;
+pub const RADIAL_GLYPH: f32 = 17.;
+pub const RADIAL_ZONE: f32 = 28.;
+pub const RADIAL_ZONE_GAP: f32 = 6.;
+/// Room beside a ring for its hover labels.
+pub const RADIAL_TIP_ROOM: f32 = 170.;
+/// Hover before a ring opens; its clip-reveal.
+pub const RADIAL_DELAY_MS: u64 = 200;
+pub const RADIAL_REVEAL_MS: u64 = 280;
+/// btw panel: width, outer corner radius, concave join radius, its text box (rest / focused),
+/// a plain button, the "Pin to viewer" button (brick on cream), the answer text, the small note.
+pub const BTW_W: f32 = 300.;
+pub const BTW_RADIUS: f32 = 18.;
+pub const BTW_FILLET: f32 = 20.;
+pub const BTW_INPUT: u32 = 0x292827;
+pub const BTW_INPUT_FOCUS: u32 = 0x2D2C2B;
+pub const BTW_BUTTON: u32 = 0x3A3836;
+pub const BTW_PIN: u32 = 0xB4473A;
+pub const BTW_PIN_TEXT: u32 = 0xF1E3C8;
+pub const BTW_ANSWER: u32 = 0xDAD9D5;
+pub const BTW_NOTE: u32 = 0x8D8A85;
+/// Where the panel's bottom sits above the chat window's bottom (it grows upward).
+pub const BTW_LIFT: f32 = 130.;
+/// btw history View: width, max height, gap from the chat's right edge, header strip, row
+/// hover, the one-line answer, the sage "→ branch" tag and its ink, Delete's text.
+pub const HISTORY_W: f32 = 320.;
+pub const HISTORY_MAX_H: f32 = 380.;
+pub const HISTORY_GAP: f32 = 24.;
+pub const HISTORY_STRIP: u32 = 0x2B2A29;
+pub const HISTORY_ROW_HOVER: u32 = 0x2B2A29;
+pub const HISTORY_ANSWER: u32 = 0xA5A29D;
+pub const HISTORY_TAG: u32 = 0x7F8F72;
+pub const HISTORY_TAG_TEXT: u32 = 0x141A12;
+pub const HISTORY_DELETE: u32 = 0xE0A08C;
+
 #[cfg(test)]
 mod tests {
     use super::*;
