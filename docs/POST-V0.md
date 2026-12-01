@@ -247,3 +247,105 @@ https://arxiv.org/pdf/2605.10787 · https://dev.to/tridaai/too-many-tools-hurt-a
 A message from chat A to chat B drawn as a small View on a line A -> B (text, status: sent / delivered / answered);
 the reply returns on the same line. Many messages fold into a chip with a count on the line. Needs a SPEC change
 ("multi-agent bus" is out of scope). Could share one design with subagent messaging (mailbox vs relay).
+
+## Speed and memory of the claude processes (2026-12-01 discussion; nothing built)
+Measured on this machine: `claude` 2.1.333 is a native Bun binary (414 MB, shared between processes; `--version`
+27 ms). A fresh `-p` process holds ~150-180 MB private memory, a long session up to ~400 MB; each session also starts
+its own MCP children (playwright-mcp ~41 MB, claude-mem client ~39 MB). zram is already on. Startup cost is init
+(settings, plugins, hooks, MCP), not the runtime. Owner keeps full customization (no stripped flags).
+- Keep one live process per active chat (stream-json input) so init is paid once; idle kill after ~30-60 min,
+  `--resume` on the next message (cache is still warm within the 1 h subscription TTL; 5 min only in overage).
+- Cap live processes (e.g. 4, close the longest idle); warm on composer focus; one spare process for new chats/btws.
+- Optional: cgroup (`systemd-run --user --scope -p MemoryHigh=...`) + `nice` for background chats.
+- Shared MCP servers over HTTP (helped by the MCP 2026-07-28 stateless spec): saves ~40-80 MB per session; not for
+  stateful ones (one shared playwright browser clashes between chats; cwd-based project detection).
+- Playwright CLI instead of MCP for dev sessions: no per-session MCP server, screenshots go to files (fewer image
+  tokens). Browser memory is the same. Low-RAM browsers: Lightpanda has no rendering (out for UI review); Obscura
+  (own renderer, ~30 MB claimed) worth one side-by-side screenshot test vs Chromium. Close leftover browsers.
+- Ruled out: CRIU snapshots, fork servers, many sessions in one process (inside the black box), calling the API
+  directly (CLAUDE.md hard rule).
+- Prompt cache facts: per-prefix entries, each hit resets that entry's timer, no published LRU/capacity, per model,
+  20-block lookback. A >1 h idle chat pays a full cache write on its next turn.
+
+## Quota scheduler (2026-12-01 idea, owner; nothing built)
+Use quota that would expire unused. `claude` already reports it: `rate_limit_event` has `five_hour` and `seven_day`
+utilization + `resetsAt` (in our fixtures). Codex usage the same way where its protocol reports it.
+- Idle = no Clerse turn running and no `~/.claude/projects` session written for N min.
+- Rule: window resets soon and is light -> run the next job from a queue the owner fills (reviews, evals, test
+  sweeps, experiments), each in its own worktree; notify (`notify-send` + Hub inbox card) when done.
+- Refresh stale numbers with one tiny haiku turn before deciding; keep a weekly floor (never past ~80%).
+- No auto-approve (hard rule): jobs run with tools pre-approved per job, or pause in the inbox.
+- Owner wants Codex Plus and Neon used as fully as possible (not used outside Clerse).
+
+## Self-improvement loop, eval-gated (2026-12-01 idea, owner; extends "Self-improving Clerse")
+Hermes-style learning (write/refine skills from experience) but robust and reviewable:
+propose one change (skill, CLAUDE.md rule, prompt, setting) -> fixed eval set from real past chats, split train /
+held-out test -> baseline vs candidate, several runs each (variance) -> score quality, tokens/cost, time, prompt
+count -> keep only if it beats baseline on test by more than noise with no regressions -> owner reviews a diff + score
+chart in the Hub; nothing goes live without a yes -> every accepted change is a commit (revertable). Check-based
+grading (tests, rubric), proposer never sees the test set, cost per completed task, re-check old wins after model
+updates. Eval runs are what the quota scheduler spends spare quota on; results show as Views; candidates are branches.
+
+## Multi-provider: Codex + Gemini via ACP (2026-12-01 discussion, owner choices; nothing built)
+Owner decisions: Claude Code stays the main engine; every Codex path uses **Luna** (ChatGPT Plus); every Gemini path
+uses **Gemini 4 Neon** (Google AI Pro, student plan).
+- Drive agents through **ACP** (Agent Client Protocol, Zed's open standard: JSON-RPC over stdio, sessions, streamed
+  updates, permission requests -> maps onto our permission bridge). The ACP Registry lists Codex, Copilot, OpenCode,
+  Gemini CLI, Claude Code (adapter) and more. Keep the native `claude -p` driver for Claude (fork-session,
+  rate_limit_event, task tools, fixtures).
+- Gemini: Google's official `antigravity-acp` binary, own Google sign-in, runs headless (Antigravity app not open);
+  it is the Antigravity harness, so Neon keeps its harness boost (12.8% bare vs 39% in Antigravity on one benchmark).
+  This is how T3 Code does it. Forum reply in Google's name (2026-10-26, staff status unverified): permitted "for
+  your own single-user, interactive development". Clearly banned: extracting/proxying OAuth tokens (CLIProxyAPI,
+  login plugins), account rotation, modified binaries; also CLAUDE.md's hard rule. Agent-to-agent use over ACP and
+  owner-set automation are not addressed by the rules (common practice: Theo's council). Gemini CLI no longer serves
+  AI Pro accounts (since 2026-06-18). Fallback: AI Pro's $10/month Cloud credits for the Gemini API (needs $5 prepay;
+  unclear for the student plan).
+- Codex: `codex app-server` (JSON-RPC threads/turns/approvals) or the ACP adapter. Roles: overflow when Claude's 5 h
+  window runs hot (side work moves to Luna, main chats stay on Claude), subagent roles (reviewer, tests, bounded
+  refactors) shown as badged branches, quota spreading with the scheduler. Plus limits are tight: overflow and second
+  opinion, not a second main engine. Image generation works (counts 3-5x toward limits).
+- `delegate_task`-style tool so a Claude chat can hand work to a Codex/Neon chat; council skill on top (several
+  providers score a change before merge, as in Theo's tstack).
+- Step 0, before any driver: universal store. Rename `nodes.claude_session_id` -> `provider` + `provider_session_id`;
+  a shared content-block set (text, thinking, tool_call, tool_result, image, file) each driver maps into; unknown
+  pieces stored raw.
+- Emulated resume across providers: clean the old chat from our tree (drop thinking, summarize big tool output, keep
+  changed files and decisions), start a new session on the other provider with it as context, mark the old session
+  stale and link them. Costs one cold full read. Not a forged native session file (undocumented formats, thinking
+  blocks bound to their model).
+- Not used: Antigravity driven through tmux / `agy -p` wrapping (banned wording, brittle), Antigravity login in other
+  tools. Watch: Google's "first step" on subscriptions in other tools (second-hand X reply, said 2026-12-02).
+Sources: https://agentclientprotocol.com/registry · https://zed.dev/blog/acp-registry ·
+https://discuss.ai.google.dev/t/tos-clarification-is-t3-code-official-antigravity-acp-agent-permitted-under-the-antigravity-terms-of-service/192027 ·
+https://github.com/t3dotgg/tstack · https://enjoy.dev/blog/google-ai-subscription-other-apps/ ·
+https://developers.googleblog.com/an-important-update-transitioning-gemini-cli-to-antigravity-cli/
+
+## Neon vision proxy (2026-12-01 idea, owner; nothing built)
+Neon does the looking, Claude does the thinking. Neon gets **`playwright-cli`**.
+1. Claude calls a tool, e.g. `look(goal, url)`.
+2. A Neon session (Antigravity harness over ACP) opens the page with playwright-cli, clicks, screenshots, crops.
+3. Neon returns a structured text report (checklist answers, positions, colours, mismatches) + screenshot paths.
+4. Claude sends instructions back; Neon edits / takes the next step and reports again.
+5. Diagrams and mockups the same way (Nano Banana or HTML/SVG drawn by Neon, Claude reviews the description).
+Why: a screenshot costs Claude ~1.5k tokens of the best quota; a report is a few hundred, paid from the Gemini plan.
+Also covers "cut image usage". Risks: descriptions lose detail (checklists; Claude can ask for the real image),
+Neon may describe things that aren't there (paths let anyone check), an extra hop of latency, Gemini's vision lead
+untested on our UI (compare once against Claude's own view). Build after the ACP driver; tools exposed to Claude via
+MCP. Search (Neon + Codex results merged by URL) to be discussed later.
+
+## Several subscriptions (2026-12-01 discussion; nothing built)
+Owner has Claude Max, Claude Pro, Gemini AI Pro (student) and ChatGPT Plus (not all will last) and wants their value
+used. Overflow order: Claude Max (main) -> Codex Luna / Gemini Neon (other providers, clean) -> Claude Pro only when
+the owner picks it per workspace or chat. No automatic switch between two accounts of the same provider when one is
+full (account rotation: banned by name by Google, likely against Anthropic's terms; not yet checked). Mechanism if
+used: `CLAUDE_CONFIG_DIR=<dir>` per account (separate login, the official binary handles it, no tokens touched).
+Clerse shows each account's 5 h / weekly usage side by side; at most a prompt "Max is full, Pro has 70%" for the
+owner to decide.
+
+## Hermes integrations (2026-12-01, owner wants to discuss; nothing decided)
+Topic to discuss: how Hermes Agent (Nous Research) could plug into Clerse. Already touched: its learning loop
+(skills written/refined from experience) inspired "Self-improvement loop, eval-gated"; cortextOS lists a `hermes`
+runtime (experimental); rumour that Hermes may be among the first apps allowed to use Gemini subscriptions. Open
+questions for the discussion: Hermes as another driven agent (ACP or its own protocol?), reusing its skills/memory
+format, or only borrowing ideas.
