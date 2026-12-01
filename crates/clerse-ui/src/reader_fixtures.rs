@@ -245,4 +245,23 @@ mod tests {
         assert_eq!(b.thread.from.map(|f| f.node), Some(4), "a branch read");
         assert!(b.pins_open);
     }
+
+    /// `ReaderScene::validate` still checks anchors and stacks (the test that covered it went
+    /// with the hand-measured fixtures in 0bc155c; review-p4 low).
+    #[test]
+    fn invalid_anchor_and_stacks_are_rejected() {
+        let base = load("reading-2").unwrap();
+        assert_eq!(base.validate(), Ok(()));
+        let mut s = base.clone();
+        s.left.groups[0].items[0].anchor = Some(99);
+        assert!(s.validate().is_err());
+        // Two front tabs in one stack.
+        let mut s = base.clone();
+        let g = &mut s.right.groups[0].items;
+        g[0].stack = Some(77);
+        let mut twin = g[0].clone();
+        twin.front = g[0].front;
+        g.push(twin);
+        assert!(s.validate().unwrap_err().contains("front tabs"));
+    }
 }
