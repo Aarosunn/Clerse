@@ -378,10 +378,6 @@ impl Model {
         self.selected.and_then(|id| self.index_of(id))
     }
 
-    pub fn has_children(&self, id: NodeId) -> bool {
-        self.nodes.iter().any(|n| n.parent_id == Some(id))
-    }
-
     pub fn current_project(&self) -> Option<&Project> {
         self.projects.iter().find(|p| Some(p.id) == self.project)
     }

@@ -400,14 +400,6 @@ impl Entry<'_> {
             Entry::Stack(s) => s.first().map_or(0.0, |i| i.rect.h),
         }
     }
-    /// Top y as measured in the scene (labels: centre − 7).
-    pub fn scene_y(&self) -> f32 {
-        match self {
-            Entry::Label(l) => l.y - LABEL_H / 2.0,
-            Entry::Item(i) => i.rect.y,
-            Entry::Stack(s) => s.first().map_or(0.0, |i| i.rect.y),
-        }
-    }
 }
 
 /// A column's entries in order: each group's label, then its items, with the consecutive

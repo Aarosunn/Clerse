@@ -99,13 +99,6 @@ pub struct Chip {
     pub selected: bool,
 }
 
-/// Small label chip in the thread preview ("Opus 5.5"). `delta` draws "+42 −5" in green / red.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Tag {
-    pub text: String,
-    pub delta: bool,
-}
-
 /// An open dropdown: its rows `(label, chosen)` and the cursor row.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DropMenu {

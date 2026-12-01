@@ -3,7 +3,6 @@ use super::Tx;
 use crate::menu::*;
 use crate::menu_live::{Click, KeyBtn};
 use crate::views::fit;
-use crate::views::window::dot_state;
 use clerse_theme::components::*;
 use clerse_theme::tokens::*;
 use clerse_theme::{Icon, icon};
@@ -543,10 +542,6 @@ pub fn status(s: &StatusLine, w: f32) -> Div {
         .map(|h| (h.keys.as_str(), h.label.as_str()))
         .collect();
     menu_status_line(&s.location, &s.position, &s.extra, &hints)
-}
-
-pub fn dot_of(d: crate::scene::Dot) -> DotState {
-    dot_state(d)
 }
 
 /// A menu button with its keycap. "↵", "c" and "r" buttons run that key on click; any other
