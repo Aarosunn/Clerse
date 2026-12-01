@@ -334,3 +334,41 @@ backend on a new branch `v0.1` (nothing merges until owner review). Rules: `targ
   `AskUserQuestion` / `ExitPlanMode` appear in `system:init` under `--tools`; the btw-branch cost fix (assumes the
   killed btw never persists its total).
 - **Open questions:** owner sign-off on btws running Task tools unseen (HUMAN.md); lows left in review-p2.md.
+
+# Run 7: v0.1.0 on branch `v0.1` (2026-11-30 to 2026-12-01, owner away)
+Spec: `docs/V010-SPEC.md`. Rules: `target/run-notes/run7/RULES.md`; phase notes `run7/PHASE-0..4.md`; log
+`target/run-notes/live-progress.md`. Owner review list: `target/run-notes/run7/TOUR.md` (20 items) and the visual
+version `run7/tour/TOUR.html`. 151 commits on `v0.1` since the spec commit; not merged, not tagged.
+
+- **P0 setup:** v0.1.0 spec on main (b8b6d98); `v0.1` rebased on main (clean); live DB backed up
+  (`~/.local/share/clerse/backup-run7-20261130-2043`, integrity ok); ADR 0010 (`--tools` allowlist + Task tools) and
+  ADR 0011 (Views in SQLite).
+- **P1 preview:** `run7/preview/` mirrors v0.1.0 (terminal View and Files / Columns removed, v0 switch, workspace =
+  own canvas, Views merge + link chain, read mode per spec §8, Hub fixes). Published as a new artifact (SAA5F6tS v2).
+  Fable review-p1: 20 findings, all high / med fixed.
+- **P2 backend:** see the "Run 7, phase 2" record above (task-tool plans, btw -> branch resume, soft delete,
+  off-canvas chats, Views in DB, linked View context, inbox, canvas layout, picker, streaming writes; migrations
+  0008-0016).
+- **P3 UI port** (`run7/port-map.md`): G0 plumbing (undo stacks, key remap `b` / `u` / `ctrl-r` / `a` / `[` `]`, plan
+  card from `plan.get`); G1 canvas rows per chat, per-workspace canvas, close / reopen + undo, crumb switcher, history
+  per chat; G5 Hub (no Files / Columns, `dd` Trash + undo, picker, inbox with decided + 5 s hold, search); G3 btw panel
+  / history keys + radials; G2 Views from the daemon, look, Tile, link chain, Views panel; G4 read mode. OOM root cause
+  found (`shapes::dashes` zero float step) and every cargo run put under a 4 GB cap. Fable review-p3: 3 high, 12 med,
+  45 low; highs + 10 meds fixed.
+- **P4 tests + cleanup:** flaky wall-clock tests pinned to a test clock; `scripts/e2e-fake.sh` extended with the v0.1
+  flows; dead code removed (old card grid, old Reader bodies, icons, tokens). Fable whole-branch review-p4: 2 high,
+  9 med, 25 low; 18 fix commits 2ec511b..238d0f5 (permission keys only answer a drawn card; `turn.send` selects only
+  in the sender's chat; btw -> branch drawn as a branch; tick to the branch tip; >256 KiB View tabs truncated; camera
+  reveals a new branch / View with its parent; `tests/` build trap removed). 14 lows left with reasons.
+- **P5 wrap:** `run7/TOUR.md` + `run7/tour/TOUR.html` (fresh e2e shots in `run7/p5-e2e/`), this record,
+  `docs/POST-V0.md` side notes (041b551).
+- **How verified:** `cargo test --workspace`, clippy `-D warnings`, `cargo fmt --check`, all under the 4 GB cap, green
+  at the end of P4 and again in P5; `scripts/e2e-fake.sh` all checks passed (P4 twice, P5 once); lead's
+  `scripts/smoke-real.sh` passed (P4); migrations dry-run on schema-1 and schema-7 copies (review-p4). Real quota for
+  the whole run ~$0.2 of the $10 cap (fixtures, P2 smoke, P4 smoke; never in tests).
+- **Not verified:** a real pointer (radials, tab drag, read-mode drag, chain hover); yazi / portal picker (no desktop
+  session); migrations on the owner's real DB; release build.
+- **Open questions (owner):** the "Decisions for you" list in `run7/TOUR.md` (D1-D13: task list per chat, btw Task
+  tools unseen, purge age, `assistant_delta` rows, canvas.set event, View deviations, `ctrl-n` / `ctrl-o`, trashing a
+  running chat, opening trashed items, Note row + Organize, inbox hold, CLAUDE.md fixture version 2.1.332 vs 2.1.333,
+  merge + tag); the run-6 sign-offs still open (same file); `docs/HUMAN.md` run-7 items.
