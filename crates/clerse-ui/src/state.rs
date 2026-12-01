@@ -738,17 +738,19 @@ impl Model {
             Call::NodeList { project_id } if Some(*project_id) == self.project => {
                 self.nodes = parse(value).unwrap_or_default();
                 self.reorder();
+                let mut calls = vec![];
                 if let Some(n) = self.select_after_load.take() {
-                    self.select(Some(n));
+                    calls = self.open_node(n);
                     // If a card has the keys, it is the one on screen (y / a / n answer it).
                     self.show_front();
                 }
                 if self.selected_index().is_none() {
-                    // Land on the newest node: that is where work continues.
-                    let newest = self.nodes.iter().max_by_key(|n| n.id).map(|n| n.id);
+                    // Land on the newest node on the canvas: that is where work continues.
+                    let newest = self.shown().iter().map(|&i| self.nodes[i].id).max();
                     self.select(newest);
                 }
-                self.plan_calls()
+                calls.extend(self.plan_calls());
+                calls
             }
             Call::AsideList { project_id } if Some(*project_id) == self.project => {
                 self.asides = parse(value).unwrap_or_default();
@@ -1317,8 +1319,7 @@ impl Model {
                 reader,
             } => {
                 let calls = if Some(project) == self.project {
-                    self.select(node);
-                    vec![]
+                    node.map_or_else(Vec::new, |n| self.open_node(n))
                 } else {
                     let calls = self.open_project(project);
                     self.select_after_load = node;
@@ -1372,9 +1373,9 @@ impl Model {
         match key {
             "j" => self.step(1),
             "k" => self.step(-1),
-            "g" if was_g => self.select(self.nodes.first().map(|n| n.id)),
+            "g" if was_g => self.select(self.shown().first().map(|&i| self.nodes[i].id)),
             "g" => self.pending_g = true,
-            "G" => self.select(self.nodes.last().map(|n| n.id)),
+            "G" => self.select(self.shown().last().map(|&i| self.nodes[i].id)),
             "h" | "left" => self.camera.0 -= PAN_STEP,
             "l" | "right" => self.camera.0 += PAN_STEP,
             "up" => self.camera.1 -= PAN_STEP,
@@ -1599,7 +1600,9 @@ impl Model {
             .asides
             .iter()
             .find(|a| a.id == aside_id)
-            .and_then(|a| a.branch_node_id);
+            .and_then(|a| a.branch_node_id)
+            // A deleted branch is gone from `nodes`: the daemon makes a new one (aside.rs).
+            .filter(|&id| self.index_of(id).is_some());
         match existing {
             Some(id) => {
                 self.select(Some(id));
@@ -2014,7 +2017,7 @@ impl Model {
         }
         // A side question: not a turn, not in the chat (ADR 0007).
         if self.btw_armed {
-            let Some(node_id) = self.selected else {
+            let Some(node_id) = self.live_selected() else {
                 self.status = "select a message to ask about".into();
                 return vec![];
             };
@@ -2029,7 +2032,7 @@ impl Model {
             return vec![Call::TurnResend { node_id, prompt }];
         }
         // The daemon only continues from an assistant node or fills a draft.
-        let target = self.selected.map(|id| self.send_target(id));
+        let target = self.live_selected().map(|id| self.send_target(id));
         if let Some(None) = target {
             self.status = "this prompt has no reply yet — select its reply, or b to branch".into();
             return vec![];
@@ -2121,7 +2124,8 @@ impl Model {
             return vec![];
         };
         // Reuse an empty draft (the node itself, or a child of it) instead of piling up more.
-        let draft = self.selected.and_then(|sel| {
+        let sel = self.live_selected();
+        let draft = sel.and_then(|sel| {
             self.nodes.iter().find(|n| {
                 n.status == NodeStatus::Draft
                     && (n.id == sel || (n.parent_id == Some(sel) && n.content.text.is_empty()))
@@ -2134,17 +2138,57 @@ impl Model {
         }
         vec![Call::BranchCreate {
             project_id,
-            parent_id: self.selected,
+            parent_id: sel,
         }]
     }
 
+    /// `j` / `k`: the next / previous node drawn on the canvas (closed chats are skipped).
     fn step(&mut self, delta: i64) {
-        if self.nodes.is_empty() {
+        let shown = self.shown();
+        if shown.is_empty() {
             return;
         }
-        let at = self.selected_index().map_or(-1, |i| i as i64);
-        let next = (at + delta).clamp(0, self.nodes.len() as i64 - 1) as usize;
-        self.select(Some(self.nodes[next].id));
+        let sel = self.selected_index();
+        let at = shown
+            .iter()
+            .position(|&i| Some(i) == sel)
+            .map_or(-1, |p| p as i64);
+        let next = (at + delta).clamp(0, shown.len() as i64 - 1) as usize;
+        self.select(Some(self.nodes[shown[next]].id));
+    }
+
+    /// Indices into `nodes` of the nodes in chats on the canvas (not closed), in preorder.
+    fn shown(&self) -> Vec<usize> {
+        let mut off = false;
+        self.nodes
+            .iter()
+            .zip(&self.depth)
+            .enumerate()
+            .filter_map(|(i, (n, d))| {
+                if *d == 0 {
+                    off = n.content.off_canvas;
+                }
+                (!off).then_some(i)
+            })
+            .collect()
+    }
+
+    /// Where a prompt, `b` or a btw goes: the selection, only while it is a loaded node in a
+    /// chat on the canvas. A selection left in a closed chat or on a deleted node is `None`
+    /// (the canvas shows the "New chat" window then), so nothing is sent where it cannot be seen.
+    fn live_selected(&self) -> Option<NodeId> {
+        self.selected
+            .filter(|&id| self.index_of(id).is_some() && !self.is_off_canvas(id))
+    }
+
+    /// Opening `id` (Hub, inbox, Suggested card): select it and, if its chat was closed, put the
+    /// chat back on the canvas (V010-SPEC 2 "reopening restores ...").
+    fn open_node(&mut self, id: NodeId) -> Vec<Call> {
+        self.select(Some(id));
+        match self.root_of(id) {
+            Some(root) if self.is_off_canvas(id) => self.reopen_chat(root),
+            _ => vec![],
+        }
     }
 
     // ---------- helpers ----------
@@ -4227,6 +4271,100 @@ mod tests {
         let roots: Vec<_> = m.chat_roots().iter().map(|n| n.id).collect();
         assert_eq!(roots, vec![5]);
         assert!(m.is_off_canvas(4) && !m.is_off_canvas(5));
+    }
+
+    /// The chat with root 1 answered as closed (`chat.canvas {off_canvas: true}`).
+    fn close_chat_1(m: &mut Model) {
+        let mut root = node(1, None, Role::User);
+        root.content.off_canvas = true;
+        m.on_response(
+            &Call::ChatCanvas {
+                node_id: 1,
+                off_canvas: true,
+            },
+            Ok(json!(root)),
+        );
+    }
+
+    #[test]
+    fn a_prompt_never_goes_into_a_closed_chat() {
+        let mut m = model();
+        m.select(Some(2));
+        close_chat_1(&mut m);
+        // The canvas shows the empty "New chat" window: the prompt makes a new chat.
+        assert_eq!(
+            m.submit("hi"),
+            vec![Call::BranchCreate {
+                project_id: 1,
+                parent_id: None
+            }]
+        );
+        m.select(Some(2));
+        assert_eq!(
+            press(&mut m, &["b"]),
+            vec![Call::BranchCreate {
+                project_id: 1,
+                parent_id: None
+            }],
+            "b does not branch inside the closed chat"
+        );
+    }
+
+    #[test]
+    fn j_k_and_g_skip_closed_chats() {
+        let mut m = model();
+        m.upsert(node(5, None, Role::User));
+        m.upsert(node(6, Some(5), Role::Assistant));
+        close_chat_1(&mut m);
+        m.select(Some(6));
+        for keys in [&["G"][..], &["k"], &["k", "k", "k"], &["g", "g"], &["j"]] {
+            press(&mut m, keys);
+            assert!(
+                !m.is_off_canvas(m.selected.unwrap()),
+                "{keys:?} -> {:?}",
+                m.selected
+            );
+        }
+    }
+
+    #[test]
+    fn opening_a_closed_chat_from_the_hub_puts_it_back_on_the_canvas() {
+        let mut m = model();
+        close_chat_1(&mut m);
+        m.view = View::Menu;
+        let calls = m.perform(Action::Open {
+            project: 1,
+            node: Some(2),
+            reader: false,
+        });
+        assert_eq!(
+            calls,
+            vec![Call::ChatCanvas {
+                node_id: 1,
+                off_canvas: false
+            }]
+        );
+        assert_eq!(m.selected, Some(2));
+        // Opened in another workspace: the call goes out once its nodes are loaded.
+        let mut m = model();
+        m.select_after_load = Some(2);
+        let mut root = node(1, None, Role::User);
+        root.content.off_canvas = true;
+        let nodes = vec![root, node(2, Some(1), Role::Assistant)];
+        let calls = m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
+        assert!(calls.contains(&Call::ChatCanvas {
+            node_id: 1,
+            off_canvas: false
+        }));
+    }
+
+    #[test]
+    fn a_deleted_btw_branch_is_made_again_not_jumped_to() {
+        let mut m = model();
+        let mut a = aside(7, Some(2), NodeStatus::Done);
+        a.branch_node_id = Some(99); // deleted: not in the loaded nodes
+        m.asides = vec![a];
+        assert_eq!(m.aside_branch(7), vec![Call::AsideBranch { aside_id: 7 }]);
     }
 
     #[test]

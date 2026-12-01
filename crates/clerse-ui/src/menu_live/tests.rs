@@ -1203,6 +1203,22 @@ fn in_the_chat_list_the_keys_act_on_the_chat() {
         (row.name.as_str(), row.right.as_str()),
         ("Parser work", "trashed")
     );
+    // Restoring a trashed (so closed) chat puts it back on the canvas too; undo closes it.
+    l.nodes.get_mut(&1).unwrap()[0].content.off_canvas = true;
+    match &keys(&mut st, &l, &["d", "d"])[..] {
+        [Action::Do { label, undo, redo }] => {
+            assert_eq!(label, "restore Parser work");
+            assert!(redo.contains(&Call::ChatCanvas {
+                node_id: 1,
+                off_canvas: false
+            }));
+            assert!(undo.contains(&Call::ChatCanvas {
+                node_id: 1,
+                off_canvas: true
+            }));
+        }
+        a => panic!("{a:?}"),
+    }
 }
 
 // ---- Hub undo (V010-SPEC 3) -------------------------------------------------------------------

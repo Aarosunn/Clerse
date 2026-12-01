@@ -2041,6 +2041,18 @@ fn flag(st: &MenuState, live: &Live, f: Flag) -> Option<Action> {
                 off_canvas: false,
             });
         }
+        // Restore from the trash reopens it on the canvas (trash closed it).
+        if was == ItemState::Trashed && state == Some(ItemState::Active) && root.content.off_canvas
+        {
+            redo.push(Call::ChatCanvas {
+                node_id: root.id,
+                off_canvas: false,
+            });
+            undo.push(Call::ChatCanvas {
+                node_id: root.id,
+                off_canvas: true,
+            });
+        }
         return Some(Action::Do {
             label: format!("{} {}", flag_word(f, was_starred, was), th.title),
             undo,
