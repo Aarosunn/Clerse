@@ -2439,6 +2439,7 @@ impl Workbench {
                 self.switcher_handler(cx),
             ))
             .overlay(self.switcher_overlay(c, pop.crumb_len, cx))
+            .overlay(self.collection_overlay(cx))
             .overlay(chrome::bottom_bar(
                 chrome::zoom_label(&self.scene, self.camera),
                 focus,
@@ -2606,6 +2607,9 @@ mod canvas_chats;
 mod canvas_save;
 #[path = "radial.rs"]
 mod radial;
+
+#[path = "collection.rs"]
+mod collection;
 #[path = "view_windows.rs"]
 mod view_windows;
 
@@ -4569,6 +4573,48 @@ mod tests {
             matches!(&calls[..], [Call::ViewUpdate { unlink: true, .. }]),
             "{calls:?}"
         );
+    }
+
+    /// V010 §4: `a` opens the Views panel left of the chat; it lists closed Views too and a
+    /// row's click opens one again (undoable); its x closes the panel.
+    #[gpui::test]
+    fn the_views_panel_lists_a_closed_view_and_a_click_opens_it(cx: &mut TestAppContext) {
+        let (wb, cx) = open_with_tabs(cx);
+        let mut closed = a_view(1, vec![tool_tab(&wb, cx, 0), tool_tab(&wb, cx, 1)]);
+        closed.state = clerse_protocol::ViewState::Closed;
+        view_answer(&wb, cx, closed);
+        sent(&wb, cx);
+        cx.simulate_keystrokes("a");
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+        let panel = cx.debug_bounds("views-panel").expect("the panel is drawn");
+        let chat = wb.read_with(cx, |t, _| t.scene.selected.unwrap());
+        let chat_x = cx
+            .debug_bounds(Box::leak(format!("win-{chat}").into_boxed_str()))
+            .unwrap()
+            .origin
+            .x;
+        assert!(
+            panel.origin.x + panel.size.width <= chat_x,
+            "left of the chat"
+        );
+        click_on(cx, "views-row-0");
+        let calls = sent(&wb, cx);
+        assert!(
+            matches!(
+                &calls[..],
+                [Call::ViewUpdate {
+                    view_id: 1,
+                    state: Some(clerse_protocol::ViewState::Open),
+                    ..
+                }]
+            ),
+            "{calls:?}"
+        );
+        click_on(cx, "views-close");
+        wb.read_with(cx, |t, _| {
+            assert!(!t.live_ref().unwrap().model.collection_open)
+        });
     }
 
     /// V010 §4: Tile puts the selected chat's open Views in the grid beside it (saved, one

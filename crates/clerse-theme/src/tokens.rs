@@ -465,6 +465,12 @@ pub const VIEW_LINK_PREVIEW: u32 = 0xB9B2A8;
 /// Dash and gap of the unlinked (dotted) and preview (dashed) View lines, design px.
 pub const VIEW_DOT: (f32, f32) = (2., 6.);
 pub const VIEW_DASH: (f32, f32) = (5., 5.);
+/// The Views (collection) panel: width, gap to the chat's left edge, and its row dots (an open
+/// View's lit, the rest dim).
+pub const VIEWS_PANEL_W: f32 = 300.;
+pub const VIEWS_PANEL_GAP: f32 = 12.;
+pub const VIEWS_DOT_OPEN: u32 = 0xA9A7A2;
+pub const VIEWS_DOT_IDLE: u32 = 0x57554F;
 /// Narrower than this (canvas px) a View's diff stacks its rows instead of side by side.
 pub const VIEW_DIFF_STACK_W: f32 = 520.;
 

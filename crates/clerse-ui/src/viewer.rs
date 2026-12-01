@@ -260,6 +260,44 @@ pub fn toggle_link(model: &Model, id: ViewId, to: Option<NodeId>) -> Vec<Call> {
     }]
 }
 
+/// One row of a chat's collection panel (V010 §4): a View of that chat in any state.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CollectionRow {
+    pub view: ViewId,
+    /// Its first tab's title, and how many more it holds ("a.rs +2").
+    pub name: String,
+    pub state: ViewState,
+}
+
+/// Every View of the chat `root` (closed and hidden ones too), oldest first.
+pub fn collection(model: &Model, root_id: NodeId) -> Vec<CollectionRow> {
+    model
+        .views
+        .iter()
+        .filter(|v| v.node_id.is_some_and(|n| root(model, n) == root_id))
+        .map(|v| CollectionRow {
+            view: v.id,
+            name: match v.tabs.split_first() {
+                Some((t, [])) => t.title.clone(),
+                Some((t, rest)) => format!("{} +{}", t.title, rest.len()),
+                None => "empty View".into(),
+            },
+            state: v.state,
+        })
+        .collect()
+}
+
+/// The word a collection row shows for a state.
+pub fn state_word(s: ViewState) -> &'static str {
+    match s {
+        ViewState::Open => "open",
+        ViewState::Minimised => "minimised",
+        ViewState::Hidden => "hidden",
+        ViewState::Closed => "closed",
+        ViewState::Unknown => "unknown",
+    }
+}
+
 /// A View's `-` or its folded tab: minimise it, or bring it back.
 pub fn toggle_min(model: &Model, id: ViewId) -> Vec<Call> {
     let Some(v) = model.views.iter().find(|v| v.id == id) else {
@@ -544,6 +582,26 @@ mod tests {
 
     fn view_of(id: ViewId, tabs: Vec<ViewTab>) -> View {
         view(id, ViewState::Open, tabs)
+    }
+
+    #[test]
+    fn the_collection_lists_every_view_of_the_chat_with_its_state() {
+        let mut m = model();
+        let t = |n| tab_for_tool(&m.nodes[1], n).unwrap();
+        let (a, b) = (t(0), t(1));
+        m.apply(Event::ViewUpdated {
+            view: view(5, ViewState::Closed, vec![a.clone(), b]),
+        });
+        m.apply(Event::ViewUpdated {
+            view: view(6, ViewState::Minimised, vec![a]),
+        });
+        let rows = collection(&m, 1);
+        let got: Vec<_> = rows
+            .iter()
+            .map(|r| (r.view, r.name.as_str(), state_word(r.state)))
+            .collect();
+        assert_eq!(got, [(5, "a.rs +1", "closed"), (6, "a.rs", "minimised")]);
+        assert!(collection(&m, 99).is_empty(), "another chat");
     }
 
     #[test]
