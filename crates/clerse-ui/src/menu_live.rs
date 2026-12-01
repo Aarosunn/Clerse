@@ -881,8 +881,10 @@ fn shell(cx: &Ctx, current: Current, status: StatusLine) -> Shell {
                 format!("collection: {}", cx.s.text)
             } else if filtering {
                 format!("/{}", cx.s.filter)
+            } else if cx.s.screen == MenuScreen::Inbox {
+                s("Search requests")
             } else {
-                s("Filter this list")
+                format!("Search {}", cx.s.home_view.label())
             },
             search_key: s("/"),
             live: 0,
@@ -1040,12 +1042,19 @@ fn drop_menu(ui: &MenuUi, kind: MenuKind, cursor: usize) -> DropMenu {
     }
 }
 
-/// The three most recent threads, those waiting on you or running first.
+/// The three most recent threads, those waiting on you or running first. Home's search
+/// filters them too (workspace or chat name), like the table (V010-SPEC 9).
 fn pickup_picks<'a>(cx: &'a Ctx) -> Vec<(&'a Ws<'a>, &'a Th<'a>)> {
+    let f = if target_of(cx.s) == Target::Ws {
+        cx.s.filter.as_str()
+    } else {
+        ""
+    };
     let mut all: Vec<(&Ws, &Th)> = cx
         .all
         .iter()
         .flat_map(|w| w.threads.iter().map(move |t| (w, t)))
+        .filter(|(w, t)| hit(&format!("{} {}", w.p.name, t.title), f))
         .collect();
     all.sort_by_key(|(w, t)| (t.dot == Dot::Idle, -t.last, w.p.id, t.head));
     all.truncate(3);

@@ -1458,3 +1458,39 @@ fn an_inbox_answer_waits_five_ticks_and_u_takes_it_back() {
     assert!(due(&mut st, &[], NOW).is_empty());
     assert!(st.held.is_empty());
 }
+
+#[test]
+fn search_filters_the_suggested_cards_and_names_the_list() {
+    let l = live(vec![
+        (
+            project(1, "alpha", 0),
+            turn(1, None, "parser bug", NOW - MIN),
+        ),
+        (project(2, "beta", 0), turn(3, None, "docs", NOW - 2 * MIN)),
+    ]);
+    let mut st = MenuState::default();
+    assert_eq!(
+        screen_of(&l, &st).shell.top.search_placeholder,
+        "Search Home"
+    );
+    // (`scene`, not `home_of`: a chat-title filter empties the table, so no cursor.)
+    let titles = |st: &MenuState| -> Vec<String> {
+        match scene(&l, st).screen.unwrap().main {
+            Main::Home(h) => h.pickups.iter().map(|p| p.title.clone()).collect(),
+            m => panic!("{m:?}"),
+        }
+    };
+    // By chat title...
+    keys(&mut st, &l, &["/", "p", "a", "r", "s"]);
+    assert_eq!(titles(&st), ["parser bug"]);
+    // ...and by workspace name.
+    keys(&mut st, &l, &["escape", "/", "b", "e", "t"]);
+    assert_eq!(titles(&st), ["docs"]);
+    st.filter.clear();
+    st.editing = Editing::None;
+    st.home_view = HomeView::Trash;
+    assert_eq!(
+        scene(&l, &st).screen.unwrap().shell.top.search_placeholder,
+        "Search Trash"
+    );
+}
