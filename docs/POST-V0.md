@@ -422,3 +422,8 @@ A real audit (ponytail-audit + review) comes first; well post-v0.
 **Performance guesses (unmeasured; app layer, idle, one chat)**: Clerse target ~150 MB / ~0.3 s start vs VS Code
 ~600 MB / 2 s, T3 Code ~400 MB / 1.5 s, Zed ~200 MB / 0.4 s, OpenCode ~170 MB / 0.7 s, pi ~110 MB / 0.5 s. Gaps
 shrink once the agent process is counted. Measure all six once before quoting any of this.
+
+## Keyboard review (2026-12-02, owner)
+Keybindings are not reviewed for v0.1.0; the tour is mouse-only. Post-v0 work: review the key remap and help
+sheet, and add mouse paths for what is key-only today (Hub trash `dd` / undo, Hub inbox answers + undo within the
+hold, canvas undo / redo buttons beyond the palette, next / previous chat).
