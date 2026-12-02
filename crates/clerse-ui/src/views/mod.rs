@@ -7,6 +7,7 @@ pub mod canvas;
 pub mod chrome;
 pub mod fit;
 pub mod input;
+pub mod items;
 pub mod live;
 pub mod menu;
 pub mod queue;

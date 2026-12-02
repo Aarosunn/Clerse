@@ -5,7 +5,7 @@ use super::table::ws_table;
 use crate::menu::{Chip, *};
 use crate::menu_live::{Click, MenuKind, UiAction};
 use crate::views::fit;
-use crate::views::window::dot_state;
+use crate::views::items::dot_state;
 use clerse_theme::components::*;
 use clerse_theme::tokens::*;
 use clerse_theme::{Icon, icon};

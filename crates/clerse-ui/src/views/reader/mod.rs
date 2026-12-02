@@ -28,7 +28,8 @@ use super::canvas::size_f;
 use super::chrome;
 use super::fit;
 use super::input::{Submitted, TextInput};
-use super::window::{EventHandler, ThreadWindow, WinEvent, dot_state, full_composer};
+use super::items::{dot_state, full_composer};
+use super::window::{EventHandler, ThreadWindow, WinEvent};
 use super::{OpenAttachMenu, OpenContextPanel, OpenModelPicker, POPOVER, TogglePlanMode};
 use crate::reader::{self, *};
 use crate::scene::{Composer, Dot, Item, Rect, WinId};
@@ -168,7 +169,7 @@ pub enum ReaderEvent {
     /// The edit button under the user's message `item` of thread `win` (resend as a new turn).
     Edit(u64, usize),
     /// A click on a tool line of message `item` of thread `win`.
-    Tool(u64, usize, super::window::ToolClick),
+    Tool(u64, usize, super::items::ToolClick),
     /// A View window in a column (its tabs, minimise, close, link, progress items).
     Win(WinEvent),
     /// A click on a branch window: read its turns in the centre.
@@ -384,7 +385,7 @@ impl ReaderView {
         ) {
             return; // fixtures run no turn
         }
-        let Some(h) = super::window::hit(h) else {
+        let Some(h) = super::items::hit(h) else {
             self.input.update(cx, |i, cx| i.submit_now(cx));
             return;
         };
@@ -660,7 +661,7 @@ impl Render for ReaderView {
 mod lines;
 mod side;
 mod thread;
-use super::window;
+use super::items;
 use thread::*;
 
 #[cfg(test)]

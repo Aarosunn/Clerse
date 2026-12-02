@@ -410,10 +410,10 @@ impl Workbench {
         &mut self,
         win: WinId,
         item: usize,
-        c: super::window::ToolClick,
+        c: super::items::ToolClick,
         cx: &mut Context<Self>,
     ) {
-        use super::window::ToolClick;
+        use super::items::ToolClick;
         let canvas = self.on_canvas();
         let Source::Live(l) = &mut self.source else {
             return;

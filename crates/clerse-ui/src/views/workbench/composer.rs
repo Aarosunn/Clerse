@@ -25,7 +25,7 @@ impl Workbench {
             }
             return;
         }
-        let Some(h) = super::window::hit(h) else {
+        let Some(h) = super::items::hit(h) else {
             self.input.update(cx, |i, cx| i.submit_now(cx));
             return;
         };

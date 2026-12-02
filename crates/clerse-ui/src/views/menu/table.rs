@@ -3,7 +3,7 @@ use super::Tx;
 use crate::menu::{Cell, WsTable};
 use crate::menu_live::{Click, UiAction};
 use crate::views::fit::{ColFit, table_columns};
-use crate::views::window::dot_state;
+use crate::views::items::dot_state;
 use clerse_theme::Icon;
 use clerse_theme::components::{self as ui, RowKind};
 use gpui::{

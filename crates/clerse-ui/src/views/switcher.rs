@@ -96,7 +96,7 @@ pub fn list(
             ui::popover_row(r.title.clone())
                 .right(right)
                 .selected(r.current)
-                .dot(super::window::dot_state(r.dot))
+                .dot(super::items::dot_state(r.dot))
         })
         .collect();
     let anchor = div().w(px(1.)).h(px(1.));

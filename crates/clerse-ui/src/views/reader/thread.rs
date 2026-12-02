@@ -40,7 +40,7 @@ impl ReaderView {
     pub(super) fn copy(&self, i: usize, it: &ReaderItem) -> Option<AnyElement> {
         let (on, win) = (self.on_event.clone()?, self.win?);
         matches!(it.item, Item::User(_)).then(|| {
-            super::window::copy_button(MESSAGE_GAP, format!("reader-copy-{i}"), move |_, w, cx| {
+            super::items::copy_button(MESSAGE_GAP, format!("reader-copy-{i}"), move |_, w, cx| {
                 on(ReaderEvent::Copy(win, i), w, cx)
             })
         })
@@ -50,7 +50,7 @@ impl ReaderView {
     pub(super) fn edit(&self, i: usize, it: &ReaderItem) -> Option<AnyElement> {
         let (on, win) = (self.on_event.clone()?, self.win?);
         matches!(it.item, Item::User(_)).then(|| {
-            super::window::edit_button(MESSAGE_GAP, format!("reader-edit-{i}"), move |_, w, cx| {
+            super::items::edit_button(MESSAGE_GAP, format!("reader-edit-{i}"), move |_, w, cx| {
                 on(ReaderEvent::Edit(win, i), w, cx)
             })
         })
@@ -104,11 +104,11 @@ impl ReaderView {
             | Item::Stopped(_)
             | Item::Failed(_) => {
                 let handler = (self.on_event.clone().zip(self.win)).map(|(on, win)| {
-                    let h: super::window::ToolHandler =
+                    let h: super::items::ToolHandler =
                         Rc::new(move |c, w, cx| on(ReaderEvent::Tool(win, i, c), w, cx));
                     h
                 });
-                super::window::tool_view(&it.item, TYPE_TOOL_ROW, &format!("r{i}"), handler, false)
+                super::items::tool_view(&it.item, TYPE_TOOL_ROW, &format!("r{i}"), handler, false)
             }
             Item::Permission(p) => {
                 let options = p
@@ -130,7 +130,7 @@ impl ReaderView {
                     &p.command,
                     &format!("{} s left", p.seconds_left),
                     options,
-                    super::window::perm_preview(p),
+                    super::items::perm_preview(p),
                 )
                 .into_any_element()
             }
@@ -148,14 +148,14 @@ impl ReaderView {
                     .map(|m| ui::attach_icon(kind_icon(m.kind), self.icon_open(i, m)).w(u(27.5))),
             );
         div()
-            .group(super::window::TURN_GROUP)
+            .group(super::items::TURN_GROUP)
             .relative()
             .w(u(col_w))
             .flex_none()
             .child(content)
             .children(
                 (self.turn_times.iter().find(|t| t.item == i))
-                    .map(|t| super::window::turn_time(t, true)),
+                    .map(|t| super::items::turn_time(t, true)),
             )
             .children(self.copy(i, it))
             .children(self.edit(i, it))

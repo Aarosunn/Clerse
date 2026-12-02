@@ -12,8 +12,9 @@ use gpui::{
     px,
 };
 
+use super::items::dot_state;
 use super::stream::Lit;
-use super::window::{Anchor, Anchors, ThreadWindow, dot_state};
+use super::window::{Anchor, Anchors, ThreadWindow};
 use crate::route::{LinkSpec, Point as RPoint, drops, exits_left, route};
 use crate::scene::{LinkKind, Rect, Scene, WinId};
 
