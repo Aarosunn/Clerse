@@ -1,0 +1,267 @@
+//! Diff parts: lines, columns, split and stacked views, previews.
+
+use super::*;
+use gpui::{ParentElement, SharedString, Styled, div};
+
+/// How a diff line changed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DiffKind {
+    Context,
+    Added,
+    Removed,
+}
+
+/// A numbered diff line.
+pub struct DiffLine {
+    pub n: u32,
+    pub text: SharedString,
+    pub kind: DiffKind,
+}
+
+pub fn diff_line(n: u32, text: impl Into<SharedString>, kind: DiffKind) -> DiffLine {
+    DiffLine {
+        n,
+        text: text.into(),
+        kind,
+    }
+}
+
+/// One numbered diff line: tinted when added or removed.
+fn diff_line_row(l: DiffLine, pl: f32, num_w: f32, gap: f32) -> Div {
+    let (bg, c) = match l.kind {
+        DiffKind::Context => (None, TEXT_SECONDARY),
+        DiffKind::Added => (Some(DIFF_ADDED_BG), SUCCESS),
+        DiffKind::Removed => (Some(DIFF_REMOVED_BG), DANGER),
+    };
+    let num = mono(TYPE_MONO_DIFF, TEXT_FAINT).w(u(num_w));
+    let r = mono(TYPE_MONO_DIFF, c)
+        .h(u(20.))
+        .flex_none()
+        .pl(u(pl))
+        .pr(u(8.))
+        .flex()
+        .items_center()
+        .gap(u(gap))
+        .child(num.child(SharedString::from(l.n.to_string())))
+        .child(SharedString::from(l.text.replace(' ', "\u{a0}")));
+    match bg {
+        Some(b) => r.bg(color(b)),
+        None => r,
+    }
+}
+
+/// One side of a diff: its head word ("before" / "after") over numbered lines.
+fn diff_column(head: &str, rows: Vec<DiffLine>) -> Div {
+    let rows = rows.into_iter().map(|l| diff_line_row(l, 8., 18., 10.));
+    div()
+        .flex_1()
+        .min_w_0()
+        .overflow_hidden()
+        .flex()
+        .flex_col()
+        .pt(u(8.))
+        .pb(u(6.))
+        .child(
+            mono(TYPE_MONO_TINY, TEXT_FAINT)
+                .h(u(26.))
+                .flex_none()
+                .px(u(10.))
+                .flex()
+                .items_center()
+                .child(SharedString::from(head.to_string())),
+        )
+        .children(rows)
+}
+
+/// Before / after diff body: two columns, line numbers, added and removed row tints.
+pub fn diff_block(before: Vec<DiffLine>, after: Vec<DiffLine>) -> Div {
+    div()
+        .w_full()
+        .flex()
+        .child(diff_column("before", before))
+        .child(div().w(gpui::px(1.)).bg(color(WINDOW_HAIRLINE)))
+        .child(diff_column("after", after))
+}
+
+/// A few diff lines inside a permission card (what the edit would change); `more` lines were
+/// left out.
+pub fn diff_preview(rows: Vec<DiffLine>, more: usize) -> Div {
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .py(u(4.))
+        .rounded(u(8.))
+        .bg(color(WINDOW))
+        .border_1()
+        .border_color(color(KEYCAP_BORDER))
+        .overflow_hidden()
+        .children(rows.into_iter().map(|l| diff_line_row(l, 8., 18., 10.)))
+        .children((more > 0).then(|| {
+            mono(TYPE_MONO_DIFF, TEXT_FAINT)
+                .h(u(20.))
+                .pl(u(8. + 18. + 10.))
+                .flex()
+                .items_center()
+                .child(SharedString::from(format!("\u{2026} {more} more lines")))
+        }))
+}
+
+/// The file path over a unified diff.
+pub fn diff_path(path: &str) -> Div {
+    mono(TYPE_MONO_TINY, TEXT_FAINT)
+        .h(u(34.))
+        .flex_none()
+        .px(u(10.))
+        .flex()
+        .items_center()
+        .child(SharedString::from(path.to_string()))
+}
+
+/// A banner over a diff ("Edit did not apply · Nothing changed"): danger text on the removed tint.
+pub fn diff_banner(text: &str) -> Div {
+    mono(TYPE_MONO_TINY, DANGER)
+        .h(u(28.))
+        .flex_none()
+        .px(u(10.))
+        .flex()
+        .items_center()
+        .bg(color(DIFF_REMOVED_BG))
+        .child(SharedString::from(text.to_string()))
+}
+
+type Pair = (Option<DiffLine>, Option<DiffLine>);
+
+/// Pairs an edit's rows for two columns: each removed run sits beside the added run after it,
+/// the shorter side gets `None`; context lines sit on both sides.
+pub fn pair_rows(rows: Vec<DiffLine>) -> Vec<Pair> {
+    fn flush(out: &mut Vec<Pair>, del: &mut Vec<DiffLine>, add: &mut Vec<DiffLine>) {
+        let (mut d, mut a) = (
+            std::mem::take(del).into_iter(),
+            std::mem::take(add).into_iter(),
+        );
+        loop {
+            let (l, r) = (d.next(), a.next());
+            if l.is_none() && r.is_none() {
+                break;
+            }
+            out.push((l, r));
+        }
+    }
+    let (mut out, mut del, mut add) = (vec![], vec![], vec![]);
+    for l in rows {
+        match l.kind {
+            // A removed line after an added one starts the next run.
+            DiffKind::Removed => {
+                if !add.is_empty() {
+                    flush(&mut out, &mut del, &mut add);
+                }
+                del.push(l);
+            }
+            DiffKind::Added => add.push(l),
+            DiffKind::Context => {
+                flush(&mut out, &mut del, &mut add);
+                let r = diff_line(l.n, l.text.clone(), DiffKind::Context);
+                out.push((Some(l), Some(r)));
+            }
+        }
+    }
+    flush(&mut out, &mut del, &mut add);
+    out
+}
+
+/// One half of a split row: number column (right-aligned, fills its 40 px), then the code; a
+/// hatched blank where this side has no line.
+fn diff_half(l: Option<DiffLine>) -> Div {
+    let half = div()
+        .flex_1()
+        .min_w_0()
+        .h_full()
+        .overflow_hidden()
+        .flex()
+        .items_center();
+    let Some(l) = l else {
+        return half.bg(gpui::pattern_slash(color_a(DIFF_NIL_STRIPE), 1., 6.));
+    };
+    let (bg, c) = match l.kind {
+        DiffKind::Context => (None, TEXT_SECONDARY),
+        DiffKind::Added => (Some(DIFF_ADDED_BG), SUCCESS),
+        DiffKind::Removed => (Some(DIFF_REMOVED_BG), DANGER),
+    };
+    let half = half
+        .child(
+            mono(TYPE_MONO_DIFF, TEXT_FAINT)
+                .w(u(DIFF_NUM_W))
+                .flex_none()
+                .pr(u(DIFF_CODE_PAD))
+                .flex()
+                .justify_end()
+                .child(SharedString::from(l.n.to_string())),
+        )
+        .child(
+            mono(TYPE_MONO_DIFF, c)
+                .pl(u(DIFF_CODE_PAD))
+                .child(SharedString::from(l.text.replace(' ', "\u{a0}"))),
+        );
+    match bg {
+        Some(b) => half.bg(color(b)),
+        None => half,
+    }
+}
+
+/// The rows of an edit side by side (canvas): old left, new right, rows edge to edge, no divider.
+pub fn diff_split(rows: Vec<DiffLine>) -> Vec<Div> {
+    pair_rows(rows)
+        .into_iter()
+        .map(|(l, r)| {
+            div()
+                .w_full()
+                .h(u(20.))
+                .flex_none()
+                .flex()
+                .child(diff_half(l))
+                .child(diff_half(r))
+        })
+        .collect()
+}
+
+/// The rows of an edit stacked (a narrow View, V010 §4): one full-width row each, in order.
+pub fn diff_stacked(rows: Vec<DiffLine>) -> Vec<Div> {
+    rows.into_iter()
+        .map(|l| {
+            div()
+                .w_full()
+                .h(u(20.))
+                .flex_none()
+                .flex()
+                .child(diff_half(Some(l)))
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod split_tests {
+    use super::*;
+
+    fn l(n: u32, k: DiffKind) -> DiffLine {
+        diff_line(n, "x", k)
+    }
+
+    #[test]
+    fn removed_run_pairs_with_the_added_run_after_it() {
+        use DiffKind::*;
+        let rows = vec![
+            l(1, Removed),
+            l(2, Removed),
+            l(3, Removed),
+            l(1, Added),
+            l(2, Added),
+        ];
+        let p = pair_rows(rows);
+        let shape: Vec<_> = p.iter().map(|(a, b)| (a.is_some(), b.is_some())).collect();
+        assert_eq!(shape, [(true, true), (true, true), (true, false)]);
+        // Pure addition: blank old side.
+        let p = pair_rows(vec![l(1, Added)]);
+        assert!(p[0].0.is_none() && p[0].1.is_some());
+    }
+}

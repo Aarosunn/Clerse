@@ -1,0 +1,543 @@
+//! Folder tabs: the tab shape, labels, status pills, clickable tab slots.
+
+use super::*;
+use crate::icons::{Icon, icon};
+use crate::motion;
+use crate::shapes::{self, TabGeom, TabStyle};
+use gpui::prelude::FluentBuilder;
+use gpui::{
+    AnyElement, App, Bounds, ClickEvent, ElementId, InteractiveElement, IntoElement, MouseButton,
+    MouseDownEvent, ParentElement, Pixels, RenderOnce, SharedString, StatefulInteractiveElement,
+    Styled, Window, canvas, div, px,
+};
+use std::rc::Rc;
+
+/// Design px per px at the current rem size (chrome-drawn shapes work in pixels).
+fn k(window: &Window) -> f32 {
+    f32::from(window.rem_size()) / 16.
+}
+
+fn tab_style(selected: bool, k: f32) -> TabStyle {
+    if selected {
+        TabStyle::selected(k)
+    } else {
+        TabStyle::unselected(k)
+    }
+}
+
+/// A folder tab: a flow-sized box (so the width follows its content) with the tab shape painted
+/// behind it. `selected` is the solid accent tab, the only one on screen. `plain` is a tab with
+/// no outline in the raised grey (the composer's branch tab).
+#[derive(IntoElement)]
+pub struct FolderTab {
+    height: f32,
+    selected: bool,
+    plain: bool,
+    two_sided: bool,
+    reader: bool,
+    strong: bool,
+    back: bool,
+    waiting: bool,
+    viewer: bool,
+    picked: bool,
+    pad_left: f32,
+    pad_right: Option<f32>,
+    gap: f32,
+    children: Vec<AnyElement>,
+}
+
+pub fn folder_tab(height: f32, selected: bool) -> FolderTab {
+    FolderTab {
+        height,
+        selected,
+        plain: false,
+        two_sided: false,
+        reader: false,
+        strong: false,
+        back: false,
+        waiting: false,
+        viewer: false,
+        picked: false,
+        pad_left: 12.,
+        pad_right: None,
+        gap: 7.,
+        children: vec![],
+    }
+}
+
+impl FolderTab {
+    pub fn plain(mut self) -> Self {
+        self.plain = true;
+        self
+    }
+    /// Slant on both sides (inner tabs of a stack).
+    pub fn two_sided(mut self) -> Self {
+        self.two_sided = true;
+        self
+    }
+    /// The Reader view's big title tab (`TabGeom::reader`: tighter corner and shoulder).
+    pub fn reader(mut self) -> Self {
+        self.reader = true;
+        self
+    }
+    /// Grey tab with the strong accent outline (the front tab of a Reader stack).
+    pub fn strong(mut self, on: bool) -> Self {
+        self.strong = on;
+        self
+    }
+    /// A tab behind the front one in a Reader stack: a fainter outline.
+    pub fn back(mut self, on: bool) -> Self {
+        self.back = on;
+        self
+    }
+    /// The tab of a window that waits for the user: outlined in the waiting orange.
+    pub fn waiting(mut self, on: bool) -> Self {
+        self.waiting = on;
+        self
+    }
+    /// A viewer's tab: solid muted orange, no outline.
+    pub fn viewer(mut self, on: bool) -> Self {
+        self.viewer = on;
+        self
+    }
+    /// The selected View's tab: a step lighter.
+    pub fn picked(mut self, on: bool) -> Self {
+        self.picked = on;
+        self
+    }
+    pub fn pad_left(mut self, p: f32) -> Self {
+        self.pad_left = p;
+        self
+    }
+    /// Right padding, including the slant. Default fits a window tab.
+    pub fn pad_right(mut self, p: f32) -> Self {
+        self.pad_right = Some(p);
+        self
+    }
+    pub fn gap(mut self, g: f32) -> Self {
+        self.gap = g;
+        self
+    }
+}
+
+impl ParentElement for FolderTab {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+        self.children.extend(elements);
+    }
+}
+
+impl RenderOnce for FolderTab {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let picked = self.picked;
+        let (selected, plain, two_sided, reader, strong, back, waiting, viewer, h) = (
+            self.selected,
+            self.plain,
+            self.two_sided,
+            self.reader,
+            self.strong,
+            self.back,
+            self.waiting,
+            self.viewer,
+            self.height,
+        );
+        let slant = TabGeom::for_height(px(h)).slant_width(px(h));
+        let tab_shape = move |wait: gpui::Hsla| {
+            canvas(
+                |_, _, _| {},
+                move |bounds: Bounds<Pixels>, _, window, _| {
+                    let k = k(window);
+                    let mut style = tab_style(selected, k);
+                    if strong {
+                        style.outline = Some(color(ACCENT_OUTLINE));
+                        style.fill = color(TAB_FRONT);
+                    }
+                    if back {
+                        style.outline = Some(color_a(ACCENT_OUTLINE_BACK_A));
+                    }
+                    if plain {
+                        style = TabStyle {
+                            fill: color(PILL),
+                            outline: None,
+                            outline_width: px(1.),
+                        };
+                    }
+                    let mut g = if reader {
+                        TabGeom::reader(bounds.size.height)
+                    } else {
+                        TabGeom::for_height(bounds.size.height)
+                    };
+                    g.two_sided = two_sided;
+                    if viewer {
+                        style.fill = color(if picked { VIEW_TAB_PICKED } else { VIEW_TAB });
+                        style.outline = None;
+                    }
+                    if waiting {
+                        style.outline = Some(wait);
+                    }
+                    shapes::paint_tab(window, bounds, &g, &style);
+                },
+            )
+        };
+        let shape = if waiting {
+            motion::pulse(div(), "wait-tab", WAIT_PULSE_MS, move |_, t| {
+                div()
+                    .absolute()
+                    .size_full()
+                    .child(tab_shape(wait_border(t)).size_full())
+            })
+        } else {
+            tab_shape(color(WAITING))
+                .absolute()
+                .size_full()
+                .into_any_element()
+        };
+        // The shape covers the whole box; padding lives on an inner box so it never shifts the shape.
+        div()
+            .relative()
+            .h(u(h))
+            .flex_none()
+            // Never wider than a parent with a set width (`tab_slot`); the label shrinks inside.
+            .max_w_full()
+            .child(shape)
+            .child(
+                div()
+                    .h_full()
+                    .min_w_0()
+                    .pl(u(self.pad_left))
+                    .pr(u(self.pad_right.unwrap_or(f32::from(slant) + 0.62 * h)))
+                    .flex()
+                    .items_center()
+                    .gap(u(self.gap))
+                    .children(self.children),
+            )
+    }
+}
+
+/// The border colour of a waiting window at pulse phase `t`: `WAIT_PULSE_HI` to `WAIT_PULSE_LO`
+/// and back. With motion off it is the solid `WAITING`.
+fn wait_border(t: f32) -> gpui::Hsla {
+    if motion::disabled() {
+        return color(WAITING);
+    }
+    let (hi, lo, l) = (WAIT_PULSE_HI, WAIT_PULSE_LO, motion::breath(t));
+    let ch = |sh: u32| {
+        let (a, b) = (((hi >> sh) & 0xFF) as f32, ((lo >> sh) & 0xFF) as f32);
+        ((a + (b - a) * l).round() as u32) << sh
+    };
+    color(ch(16) | ch(8) | ch(0))
+}
+
+/// A waiting window's frame: its border pulses (see [`wait_border`]).
+pub(super) fn waiting_frame(frame: Div, id: &'static str) -> AnyElement {
+    motion::pulse(frame, id, WAIT_PULSE_MS, |f, t| {
+        f.border_color(wait_border(t))
+    })
+}
+
+/// What sits before a tab title.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TabLead {
+    /// A status dot (nothing for `DotState::None`).
+    Dot(DotState),
+    /// A kind icon: diff, terminal output, PDF.
+    Icon(Icon),
+}
+
+/// A chat's state on its tab, as a pill after the title in place of the plain meta word
+/// (owner's preview). A chat with nothing going on has no pill: its age is the meta word.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pill {
+    /// A turn is running: a dot that breathes.
+    Live,
+    /// A request waits for the user: orange, with a ring pinging from the dot.
+    Waiting,
+    /// The last turn failed.
+    Failed,
+    /// The last turn was stopped by the user: a square, not a dot.
+    Stopped,
+}
+
+/// Where a pill sits, which sets its size.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PillSize {
+    /// The selected tab.
+    Tab,
+    TabSmall,
+    /// A menu table row: 20 px, radius 5, 11.5 px mono.
+    Row,
+    /// Row on the cursor row's accent fill.
+    RowCursor,
+}
+
+/// The pill itself: a mark, then `word` in mono.
+pub(super) fn status_pill(pill: Pill, word: &str, size: PillSize) -> Div {
+    let big = size == PillSize::Tab;
+    let row = matches!(size, PillSize::Row | PillSize::RowCursor);
+    let (fill, fg, mark) = match pill {
+        Pill::Live => (color_a(PILL_DARK_A), PILL_LIVE_TEXT, PILL_LIVE_TEXT),
+        // Menu rows: brick, and a lighter brick on the cursor row (the preview's old colouring).
+        Pill::Waiting if size == PillSize::RowCursor => {
+            (color(PILL_ROW_WAITING_CURSOR), CREAM, CREAM)
+        }
+        Pill::Waiting if size == PillSize::Row => (color(BRICK), CREAM, CREAM),
+        Pill::Waiting => (color(WAITING), PILL_WAITING_TEXT, PILL_WAITING_TEXT),
+        Pill::Failed => (color_a(PILL_FAILED_A), PILL_FAILED_TEXT, PILL_FAILED_DOT),
+        Pill::Stopped => (color_a(PILL_DARK_A), PILL_STOPPED_TEXT, PILL_STOPPED_TEXT),
+    };
+    let (h, size, d) = if row {
+        (ROW_PILL, TYPE_ROW_PILL, TAB_PILL_DOT)
+    } else if big {
+        (TAB_PILL, TYPE_TAB_PILL, TAB_PILL_DOT)
+    } else {
+        (TAB_PILL_SMALL, TYPE_TAB_PILL_SMALL, TAB_PILL_DOT_SMALL)
+    };
+    // The mark's box keeps its size while the dot inside it breathes or pings.
+    let slot = div()
+        .relative()
+        .flex_none()
+        .size(u(d))
+        .flex()
+        .items_center()
+        .justify_center();
+    let dot = move |scale: f32| div().flex_none().size(u(d * scale)).bg(color(mark));
+    let mark: AnyElement = match pill {
+        // Halfway through a breath the dot is at 35% opacity and 70% size.
+        Pill::Live => motion::pulse(slot, "pill-breath", motion::BREATH_MS, move |slot, t| {
+            let b = motion::breath(t);
+            slot.child(dot(1. - 0.3 * b).rounded_full().opacity(1. - 0.65 * b))
+        }),
+        // A ring grows 5 px out of the dot and fades, done by 70% of the period.
+        Pill::Waiting => motion::pulse(slot, "pill-ping", motion::PING_MS, move |slot, t| {
+            let p = (t / 0.7).min(1.);
+            slot.child(
+                div()
+                    .absolute()
+                    .top(u(-5. * p))
+                    .left(u(-5. * p))
+                    .size(u(d + 10. * p))
+                    .rounded_full()
+                    .bg(color_a(PILL_WAITING_RING_A))
+                    .opacity(1. - p),
+            )
+            .child(dot(1.).rounded_full())
+        }),
+        Pill::Failed => slot.child(dot(1.).rounded_full()).into_any_element(),
+        Pill::Stopped => slot.child(dot(1.).rounded(u(1.5))).into_any_element(),
+    };
+    div()
+        .flex_none()
+        .h(u(h))
+        .pl(u(if big { 9. } else { 7. }))
+        .pr(u(if big { 10. } else { 8. }))
+        .rounded(u(if row {
+            ROW_PILL_RADIUS
+        } else {
+            TAB_PILL_RADIUS
+        }))
+        .bg(fill)
+        .flex()
+        .items_center()
+        .gap(u(if big { 7. } else { 6. }))
+        .child(mark)
+        .child(
+            mono(size, fg)
+                .font_weight(WEIGHT_MEDIUM)
+                .child(SharedString::from(word.to_string())),
+        )
+}
+
+/// Tab label parts: lead, title, meta, in the sizes of the selected (main) or other windows.
+/// With `pill` the meta word is drawn as that status pill.
+pub(super) fn tab_label(
+    selected: bool,
+    lead: TabLead,
+    title: &str,
+    meta: Option<&str>,
+    pill: Option<Pill>,
+) -> Vec<AnyElement> {
+    let tsize = if selected {
+        TYPE_WINDOW_TITLE
+    } else {
+        TYPE_LABEL
+    };
+    tab_label_at(selected, tsize, lead, title, meta, pill)
+}
+
+/// A running turn's time so far, after the status on a tab: quiet mono, no pill.
+pub(super) fn tab_time(selected: bool, time: &str) -> Div {
+    let (size, c) = if selected {
+        (TYPE_TAB_PILL, TAB_META_ON_ACCENT)
+    } else {
+        (TYPE_TAB_PILL_SMALL, TEXT_HINT)
+    };
+    mono(size, c)
+        .flex_none()
+        .child(SharedString::from(time.to_string()))
+}
+
+pub(super) fn tab_label_at(
+    selected: bool,
+    tsize: f32,
+    lead: TabLead,
+    title: &str,
+    meta: Option<&str>,
+    pill: Option<Pill>,
+) -> Vec<AnyElement> {
+    let t = title_text(tsize, title).into_any_element();
+    tab_label_with(selected, lead, t, meta, pill)
+}
+
+/// The tab's title text; it gives way when the tab runs out of room (see `tab_slot`).
+pub(super) fn title_text(tsize: f32, title: &str) -> Div {
+    text_w(tsize, TEXT, WEIGHT_SEMIBOLD)
+        .min_w_0()
+        .overflow_hidden()
+        .text_ellipsis()
+        .child(SharedString::from(title.to_string()))
+}
+
+/// [`tab_label_at`] with the title element given (an inline rename field replaces the text).
+pub(super) fn tab_label_with(
+    selected: bool,
+    lead: TabLead,
+    title: AnyElement,
+    meta: Option<&str>,
+    pill: Option<Pill>,
+) -> Vec<AnyElement> {
+    let mut v: Vec<AnyElement> = vec![];
+    let hover = if selected { TEXT } else { TEXT_SECONDARY };
+    match lead {
+        TabLead::Dot(d) => {
+            let d = if selected && d != DotState::None {
+                DotState::OnAccent
+            } else {
+                d
+            };
+            if d != DotState::None {
+                v.push(dot(d).into_any_element());
+            }
+        }
+        TabLead::Icon(i) => v.push(
+            icon(
+                i,
+                u(15.),
+                color(if selected {
+                    TAB_META_ON_ACCENT
+                } else {
+                    TEXT_HINT
+                }),
+            )
+            .group_hover(TAB_GROUP, move |s| s.text_color(color(hover)))
+            .into_any_element(),
+        ),
+    }
+    v.push(title);
+    if let (Some(p), Some(m)) = (pill, meta) {
+        v.push(
+            status_pill(
+                p,
+                m,
+                if selected {
+                    PillSize::Tab
+                } else {
+                    PillSize::TabSmall
+                },
+            )
+            .into_any_element(),
+        );
+    } else if let Some(m) = meta {
+        v.push(
+            text(
+                if selected { TYPE_META } else { TYPE_TAB_META },
+                if selected {
+                    TAB_META_ON_ACCENT
+                } else {
+                    TEXT_HINT
+                },
+            )
+            // Plain meta gives way before the title: a short title ("btw") stays whole while
+            // "not in context · branch" is clipped (Verify B r2). The weight makes it shrink
+            // first; once it is gone the title shrinks too.
+            .min_w_0()
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .map(|mut d| {
+                d.style().flex_shrink = Some(META_SHRINK);
+                d
+            })
+            .group_hover(TAB_GROUP, move |s| s.text_color(color(hover)))
+            .child(SharedString::from(m.to_string()))
+            .into_any_element(),
+        );
+    }
+    v
+}
+
+/// How much faster a tab's plain meta shrinks than its title (flex-shrink weight).
+const META_SHRINK: f32 = 1000.;
+
+/// Where a tab sits on a window's top edge: from the left, hugging its label, but never
+/// reaching into the last `keep` px (the window controls). `tab` is the tab's own box (it may
+/// carry the click handler); when the label is too long a plain meta text is cut first, then
+/// the title, so the status pill and the controls always show.
+/// ponytail: the cut is a hard clip. gpui 0.2.2 only draws the ellipsis for text it shaped at
+/// the narrow width, and a flex-shrunk title was shaped at its natural one; measuring the
+/// title (as `Crumb` does) would give a real ellipsis.
+pub(super) fn tab_slot(tab: AnyElement, keep: f32) -> Div {
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .right(u(keep))
+        .flex()
+        .child(div().min_w_0().child(tab))
+}
+
+pub type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+pub(super) type DownHandler = Rc<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
+
+/// Group name of a clickable tab: its meta text and kind icon brighten on hover.
+pub const TAB_GROUP: &str = "clerse-tab";
+
+/// `tab` with a click handler (pointer cursor, hover group), when it has one and an id scope.
+pub(super) fn clickable_tab(
+    tab: Div,
+    id: &Option<ElementId>,
+    on: &Option<ClickHandler>,
+    down: &Option<DownHandler>,
+) -> AnyElement {
+    match (id, on) {
+        (Some(_), Some(h)) => {
+            let h = h.clone();
+            let tab = tab
+                .id("win-tab")
+                .group(TAB_GROUP)
+                .cursor_pointer()
+                .on_click(move |e, w, cx| h(e, w, cx));
+            match down {
+                Some(d) => {
+                    let d = d.clone();
+                    tab.on_mouse_down(MouseButton::Left, move |e, w, cx| d(e, w, cx))
+                }
+                None => tab,
+            }
+            .into_any_element()
+        }
+        _ => tab.into_any_element(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_waiting_border_pulses_between_its_two_colours_or_stands_solid() {
+        if motion::disabled() {
+            assert_eq!(wait_border(0.5), color(WAITING));
+        } else {
+            assert_eq!(wait_border(0.), color(WAIT_PULSE_HI));
+            assert_eq!(wait_border(0.5), color(WAIT_PULSE_LO));
+        }
+    }
+}
