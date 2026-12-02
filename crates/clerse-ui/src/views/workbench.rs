@@ -3582,6 +3582,55 @@ mod tests {
         );
     }
 
+    /// Verify A 31: the first click on an unselected branch's bin deletes it (the press used to
+    /// select the window, whose bigger tab moved the bin from under the release).
+    #[gpui::test]
+    fn the_first_click_on_an_unselected_branch_bin_deletes_it(cx: &mut TestAppContext) {
+        let (wb, cx) = open_live(cx);
+        cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+        wb.update(cx, |t, _| {
+            let l = t.live_mut().unwrap();
+            let made = Call::BranchCreate {
+                project_id: 1,
+                parent_id: Some(2),
+            };
+            l.model
+                .on_response(&made, Ok(json!(node(3, Some(2), Role::User))));
+            l.model.apply(Event::NodeCreated {
+                node: node(4, Some(3), Role::Assistant),
+            });
+            l.model.select(Some(2));
+            l.dirty = true;
+        });
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+        assert_eq!(wb.read_with(cx, |t, _| t.scene.selected), Some(1));
+        // The branch mid-screen, clear of the minimap.
+        let r = rect_of(&wb, cx, 3);
+        wb.update(cx, |t, _| {
+            t.glide = None;
+            let z = t.camera.zoom;
+            t.camera.pan = point(800. - r.x * z, 300. - r.y * z);
+        });
+        sent(&wb, cx);
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+        let at = cx.debug_bounds("win-close-frame-3").unwrap().center();
+        let none = Modifiers::default();
+        cx.simulate_mouse_move(at, None, none);
+        cx.simulate_mouse_down(at, MouseButton::Left, none);
+        // A frame between press and release, as on screen.
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+        cx.simulate_mouse_up(at, MouseButton::Left, none);
+        assert!(
+            sent(&wb, cx)
+                .iter()
+                .any(|c| matches!(c, Call::NodeDelete { node_id: 3, .. })),
+            "the branch is deleted"
+        );
+    }
+
     #[gpui::test]
     fn picked_files_show_as_chips_that_can_be_removed_and_ride_the_send(cx: &mut TestAppContext) {
         let (wb, cx) = open_live(cx);

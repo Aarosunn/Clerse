@@ -549,6 +549,7 @@ fn controls_sized(
                 b.id(name)
                     .group(name)
                     .cursor_pointer()
+                    .on_mouse_down(gpui::MouseButton::Left, keep_press)
                     .on_click(move |e, w, cx| h(e, w, cx))
                     .into_any_element()
             }
@@ -565,6 +566,13 @@ fn controls_sized(
         .gap(u(gap))
         .child(btn(Icon::Minus, "win-min", min))
         .child(btn(Icon::Maximize2, "win-max", max))
+}
+
+/// A tab control keeps its press: the window under it would select on it, and a selected tab
+/// draws its controls bigger and elsewhere, so the release would miss and the first click do
+/// nothing (Verify A, B). The control acts on its click without selecting the window.
+fn keep_press(_: &gpui::MouseDownEvent, _: &mut Window, cx: &mut App) {
+    cx.stop_propagation();
 }
 
 /// Thin scrollbar thumb for a scrolled body: `top` and `height` are fractions of the body.
@@ -901,6 +909,7 @@ impl RenderOnce for WindowFrame {
                             .debug_selector(|| "win-link".to_string())
                             .group("win-link")
                             .cursor_pointer()
+                            .on_mouse_down(gpui::MouseButton::Left, keep_press)
                             .on_click(move |e, w, cx| click(e, w, cx))
                             .on_hover(move |h, w, cx| hover(*h, w, cx))
                             .child(
@@ -919,12 +928,15 @@ impl RenderOnce for WindowFrame {
         let ctl = match (ctl, &close) {
             (Some(c), Some((i, h))) => {
                 let h = h.clone();
+                let sel = format!("win-close-{}", self.id.clone().unwrap_or("frame".into()));
                 Some(
                     c.child(
                         div()
                             .id("win-close")
+                            .debug_selector(move || sel.clone())
                             .group("win-close")
                             .cursor_pointer()
+                            .on_mouse_down(gpui::MouseButton::Left, keep_press)
                             .on_click(move |e, w, cx| h(e, w, cx))
                             .child(
                                 icon(*i, u(isz), color(TEXT_HINT))
