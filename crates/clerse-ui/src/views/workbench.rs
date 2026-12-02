@@ -2392,18 +2392,24 @@ impl Workbench {
                     }) else {
                         return;
                     };
-                    match rx.await {
+                    // Failed, cancelled, or no portal answered (the receiver is dropped): say
+                    // why nothing happened, also over the Hub.
+                    let picked = match rx.await {
                         Ok(Ok(Some(mut paths))) if !paths.is_empty() => {
-                            Some(paths.swap_remove(0).to_string_lossy().into_owned())
+                            Ok(paths.swap_remove(0).to_string_lossy().into_owned())
                         }
-                        Ok(Err(e)) => {
-                            let msg =
-                                format!("{why}; folder dialog: {e} — type a path with ctrl-n");
-                            this.update_in(cx, |t, w, cx| t.attach_note(msg, w, cx))
-                                .ok();
+                        Ok(Err(e)) => Err(crate::picker::no_folder(&why, Some(&e.to_string()))),
+                        _ => Err(crate::picker::no_folder(&why, None)),
+                    };
+                    match picked {
+                        Ok(p) => Some(p),
+                        Err(msg) => {
+                            this.update_in(cx, |t, w, cx| {
+                                t.with_live(w, cx, |l| l.model.notice(msg))
+                            })
+                            .ok();
                             return;
                         }
-                        _ => None, // cancelled
                     }
                 }
             };

@@ -25,6 +25,15 @@ pub fn yazi_command(terminal: &str, cwd_file: &Path) -> Option<Command> {
     Some(cmd)
 }
 
+/// Why no folder came back when yazi could not run (`why`) and the folder dialog then failed
+/// (`dialog` = its error) or closed without a folder (`None`: cancelled, or no portal answered).
+pub fn no_folder(why: &str, dialog: Option<&str>) -> String {
+    match dialog {
+        Some(e) => format!("no folder picker: {why}; folder dialog: {e} — type a path with ctrl-n"),
+        None => format!("no folder picked ({why}; folder dialog closed) — type a path with ctrl-n"),
+    }
+}
+
 /// Is `name` an executable file on `$PATH`?
 fn on_path(name: &str) -> bool {
     std::env::var_os("PATH")
@@ -78,6 +87,16 @@ mod tests {
         std::fs::remove_file(&f).unwrap();
         assert_eq!(read_cwd_file(&f), None);
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_failed_or_closed_dialog_says_why_and_how_to_go_on() {
+        let failed = no_folder("yazi is not installed", Some("no portal"));
+        let closed = no_folder("$TERMINAL is not set", None);
+        for (msg, why) in [(&failed, "yazi is not installed"), (&closed, "$TERMINAL")] {
+            assert!(msg.contains(why) && msg.contains("ctrl-n"), "{msg}");
+        }
+        assert!(failed.contains("no portal"), "{failed}");
     }
 
     #[test]

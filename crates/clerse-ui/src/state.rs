@@ -359,6 +359,15 @@ impl Model {
         self.error_status = Some(msg);
     }
 
+    /// An error the user must see wherever they are: the canvas status line and, while the Hub
+    /// shows, its footer toast (the Hub does not draw the canvas status).
+    pub fn notice(&mut self, msg: String) {
+        if self.view == View::Menu {
+            self.menu.toast = Some(msg.clone());
+        }
+        self.set_error(msg);
+    }
+
     pub fn status_is_error(&self) -> bool {
         self.error_status.as_deref() == Some(self.status.as_str())
     }
@@ -3690,6 +3699,17 @@ mod tests {
             press(&mut m, &["enter", "j", "k"]).is_empty(),
             "nothing to open"
         );
+    }
+
+    #[test]
+    fn a_notice_shows_in_the_hub_footer_and_on_the_canvas_status() {
+        let mut m = menu_model();
+        m.notice("no folder picked".into());
+        let home = crate::menu_live::scene(&m.menu_live(0), &m.menu)
+            .screen
+            .unwrap();
+        assert_eq!(home.shell.status.extra, "no folder picked");
+        assert!(m.status_is_error());
     }
 
     #[test]
