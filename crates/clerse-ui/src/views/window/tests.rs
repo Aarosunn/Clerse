@@ -33,12 +33,13 @@ fn a_chat_follows_only_within_forty_px_of_the_end() {
     );
 }
 
-/// One tool row in a 520 px column: room for a short target beside the long note.
-struct Row(&'static str);
+/// One tool row in a column of the given width (520 px: room for a short target beside the
+/// long note).
+struct Row(&'static str, f32);
 
 impl gpui::Render for Row {
     fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
-        div().w(px(520.)).flex().flex_col().child(ui::tool_row(
+        div().w(px(self.1)).flex().flex_col().child(ui::tool_row(
             13.,
             true,
             [
@@ -58,14 +59,15 @@ impl gpui::Render for Row {
 #[gpui::test]
 fn a_long_tool_target_keeps_its_end(cx: &mut gpui::TestAppContext) {
     let bounds = |target: &'static str, cx: &mut gpui::TestAppContext| {
-        let (_, cx) = cx.add_window_view(|_, _| Row(target));
+        let (_, cx) = cx.add_window_view(|_, _| Row(target, 520.));
         cx.run_until_parked();
         (
             cx.debug_bounds("tool-target").unwrap(),
             cx.debug_bounds("tool-target-box").unwrap(),
         )
     };
-    let (text, clip) = bounds("/tmp/clerse-fixture-proj/note.txt", cx);
+    // Longer than the row even after the note gave way (it shrinks first).
+    let (text, clip) = bounds("/tmp/clerse-fixture-proj/some/deeper/folder/tree/note.txt", cx);
     assert!(text.origin.x < clip.origin.x, "the start is cut");
     assert!(
         (f32::from(text.right()) - f32::from(clip.right())).abs() < 1.,
@@ -76,6 +78,18 @@ fn a_long_tool_target_keeps_its_end(cx: &mut gpui::TestAppContext) {
         text.origin.x, clip.origin.x,
         "a short one sits left: {text:?} {clip:?}"
     );
+}
+
+/// W verify4 12: in a narrow window the long status text gives way first; the path keeps its
+/// room ("Write proj/note.txt", not "Write txt").
+#[gpui::test]
+fn a_long_tool_status_shrinks_before_the_path(cx: &mut gpui::TestAppContext) {
+    let (_, cx) = cx.add_window_view(|_, _| Row("proj/note.txt", 360.));
+    cx.run_until_parked();
+    let text = cx.debug_bounds("tool-target").unwrap();
+    let clip = cx.debug_bounds("tool-target-box").unwrap();
+    assert_eq!(text.origin.x, clip.origin.x, "the whole path shows: {text:?} {clip:?}");
+    assert!(clip.size.width >= text.size.width, "{text:?} in {clip:?}");
 }
 
 #[test]

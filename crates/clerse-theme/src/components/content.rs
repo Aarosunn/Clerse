@@ -4,6 +4,7 @@ use super::*;
 use crate::icons::{Icon, icon};
 use gpui::{
     AnyElement, App, FontWeight, InteractiveElement, IntoElement, ParentElement, RenderOnce,
+    prelude::FluentBuilder,
     SharedString, StatefulInteractiveElement, Styled, StyledText, TextRun, Window, div,
 };
 
@@ -389,7 +390,9 @@ pub fn tool_row(
             // "Write /tm"). The inner box shrinks to the room left and puts its text at its end:
             // a target that fits sits left, one that does not overflows (clipped) on the left.
             // ponytail: a hard clip, no "…"; measuring the text (as `Crumb` does) would add one.
-            div().flex_1().min_w_0().flex().child(
+            // Sized by its text (not `flex_1`'s zero basis), so in a narrow row the note below
+            // gives way first and the path keeps its room (W verify4 12: "Write txt").
+            div().flex_grow().flex_shrink().min_w_0().flex().child(
                 div()
                     .debug_selector(|| "tool-target-box".to_string())
                     .min_w_0()
@@ -406,10 +409,16 @@ pub fn tool_row(
             ),
         )
         .child(
-            // "+22 \u{2212}4" counts are green and red; a time stays hint grey.
+            // "+22 \u{2212}4" counts are green and red; a time stays hint grey. A long status
+            // ("did not apply · User denied in Clerse") shrinks, clipped, before the path does.
             div()
                 .flex()
-                .flex_none()
+                .min_w_0()
+                .overflow_hidden()
+                .map(|mut d| {
+                    d.style().flex_shrink = Some(1000.);
+                    d
+                })
                 .gap(u(size * 0.6))
                 .children(note.split_whitespace().map(|w| {
                     let c = match w.chars().next() {
