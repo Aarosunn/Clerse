@@ -1,0 +1,581 @@
+//! The live `Model` as a `Scene` (SPEC §7.7 is the spec). Pure: no gpui.
+//!
+//! A thread is a chain of nodes from a head to a leaf. Heads: every root, every fork head (made
+//! with `f`), and any child that is neither a fork head nor its parent's continuation.
+//! A chain continues through the lowest-id child that is not a fork head, except that a retry or
+//! edit-and-resend (`content.resend_of`) replaces the message it re-asks: the newest attempt
+//! continues the chain and the replaced ones become branches. One window per thread,
+//! keyed by its head id, so window ids survive re-derivation.
+
+use std::collections::{BTreeSet, HashMap};
+
+use clerse_protocol::{
+    Author, EndReason, Node, NodeId, NodeStatus, PermissionOutcome, PermissionRequest, PlanTask,
+    Role, TaskStatus, ToolCall,
+};
+use serde_json::Value;
+
+use clerse_theme::tokens::{FOLD_TAB, MIN_VIEW_W};
+
+use crate::layout;
+use crate::markdown;
+use crate::scene::*;
+use crate::state::{Mode, Model, is_question, is_task_tool, questions};
+use crate::viewer;
+
+/// One canvas row: the chat's root, its root thread, and (branch thread, parent branch index) pairs.
+type ChatRow = (NodeId, Option<usize>, Vec<(usize, Option<usize>)>);
+
+/// UI-only state that shapes the scene but is not in the daemon.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct UiState {
+    /// Nodes that start a new thread window (made with `f`).
+    pub fork_heads: BTreeSet<NodeId>,
+    /// Thread heads folded to their tab.
+    pub parked: BTreeSet<NodeId>,
+    /// Local files pinned as read-only viewer windows (`shift-p`): path and its lines as read.
+    pub pinned_files: Vec<PinnedFile>,
+    pub minimap: bool,
+    pub focus: bool,
+    pub zoom_percent: u32,
+    /// Last known usage per thread head, from live `result` events.
+    pub context_tokens: HashMap<NodeId, u64>,
+    /// Summary lines opened with a click: (assistant node, index of its first tool use).
+    pub tools_open: BTreeSet<(NodeId, usize)>,
+    /// Every finished tool line in every chat folded to one chip per reply.
+    pub tools_min: bool,
+    /// Plan cards the user dismissed, by the reply that carries the list. ponytail: a newer list
+    /// lives in a newer reply, so it shows again; per-chat memory if that annoys.
+    pub plan_hidden: BTreeSet<NodeId>,
+    /// Viewer windows (attachments, pinned files) the user dragged: top-left in canvas px, by
+    /// window id. In memory only; Tidy and zoom reset clear it. Chats stay derived unless Tidy tiled them.
+    pub win_pos: HashMap<WinId, (f32, f32)>,
+    /// Sizes Tidy gave tiled windows (the chat too), by window id, beside `win_pos`.
+    pub win_size: HashMap<WinId, (f32, f32)>,
+    /// Pinned file windows minimised to tab + base (a View's state is the daemon's).
+    pub win_min: BTreeSet<WinId>,
+    /// The tab each View shows (index into its tabs; the first if unset or gone).
+    pub view_tab: HashMap<clerse_protocol::ViewId, usize>,
+    /// The selected View (clicked last), drawn with the lighter tab.
+    pub view_sel: Option<clerse_protocol::ViewId>,
+    /// Names the user gave renamable windows, by a key that outlives window ids (`TitleKey`).
+    /// In memory only: the DAG holds no titles. Applied in `derive`, so every view shows them.
+    pub titles: HashMap<TitleKey, String>,
+}
+
+/// What a renamed title belongs to: a branch (its head's window id) or a pinned file (its path).
+/// Never a position, so closing others cannot move it. A View has no title of its own.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum TitleKey {
+    /// A chat (root node id): its title lives in the daemon (`chat.update`), not in `titles`.
+    Chat(NodeId),
+    Branch(WinId),
+    File(String),
+    /// Not a title: the field of a View's progress tab that adds one of your own items.
+    Step(clerse_protocol::ViewId),
+}
+
+/// A pinned local file, read once when pinned.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PinnedFile {
+    pub path: String,
+    pub lines: Vec<String>,
+}
+
+impl PinnedFile {
+    /// ponytail: one blocking read, capped at 200 KB, no refresh; a read error is shown as the text.
+    pub fn read(path: &str) -> Self {
+        use std::io::Read;
+        let mut buf = vec![];
+        let r = std::fs::File::open(path).and_then(|f| f.take(200_000).read_to_end(&mut buf));
+        let lines = match r {
+            Ok(_) => String::from_utf8_lossy(&buf)
+                .lines()
+                .map(str::to_string)
+                .collect(),
+            Err(e) => vec![format!("cannot read: {e}")],
+        };
+        PinnedFile {
+            path: path.into(),
+            lines,
+        }
+    }
+}
+
+/// Window id of a pinned file: tagged apart from node ids and attachments.
+pub fn pinned_win(i: usize) -> WinId {
+    (1 << 61) | i as u64
+}
+
+/// A scene plus the maps the views need to turn input back into model terms.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Derived {
+    pub scene: Scene,
+    /// Which node each thread item shows.
+    pub node_of_item: HashMap<(WinId, usize), NodeId>,
+    pub win_of_node: HashMap<NodeId, WinId>,
+    /// Where `Model.selected` is.
+    pub cursor: Option<(WinId, usize)>,
+    /// Permission card item → request_id.
+    pub request_of_item: HashMap<(WinId, usize), String>,
+    /// Renamable windows (chats, branches, pinned files) and the key their title is stored by.
+    pub title_key: HashMap<WinId, TitleKey>,
+}
+
+/// Window of an empty project: a "New chat" whose composer sends the first prompt (the model
+/// makes the root then). No node has id 0.
+pub const EMPTY_WIN: WinId = 0;
+
+/// Context meter scale.
+const CONTEXT_MAX: f64 = 200_000.;
+
+pub fn derive(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
+    let mut d = Derived {
+        scene: Scene {
+            crumb: vec![crumb("clerse", false, true)],
+            sections: vec![],
+            windows: vec![],
+            links: vec![],
+            selected: None,
+            zoom_percent: ui.zoom_percent,
+            inbox: model.permissions.len() as u32,
+            minimap: ui.minimap,
+            sample_data: false,
+            focus: false,
+        },
+        node_of_item: HashMap::new(),
+        win_of_node: HashMap::new(),
+        cursor: None,
+        request_of_item: HashMap::new(),
+        title_key: HashMap::new(),
+    };
+    let Some(project) = model.current_project() else {
+        return d;
+    };
+    d.scene.crumb = vec![crumb(&project.name, false, false)];
+
+    let mut threads = threads(&model.nodes, &ui.fork_heads);
+    let index: HashMap<NodeId, usize> = model
+        .nodes
+        .iter()
+        .enumerate()
+        .map(|(i, n)| (n.id, i))
+        .collect();
+    // The chat (root node) of every node. Tree order: a head's parent is in an earlier thread.
+    let mut chat_of: HashMap<NodeId, NodeId> = HashMap::new();
+    for t in &threads {
+        let head = &model.nodes[t.nodes[0]];
+        let chat = head
+            .parent_id
+            .and_then(|p| chat_of.get(&p).copied())
+            .unwrap_or(head.id);
+        for &i in &t.nodes {
+            chat_of.insert(model.nodes[i].id, chat);
+        }
+    }
+    // A closed chat (`chat.canvas`) is not drawn at all: no window, no line, no Viewer.
+    let off = |id: &NodeId| {
+        index
+            .get(id)
+            .is_some_and(|&i| model.nodes[i].content.off_canvas)
+    };
+    threads.retain(|t| !chat_of.get(&t.head).is_some_and(off));
+    for t in &threads {
+        for &i in &t.nodes {
+            d.win_of_node.insert(model.nodes[i].id, t.head as WinId);
+        }
+    }
+
+    // Which windows go where: one row per chat (its root thread), its branches under it.
+    let mut parked = vec![];
+    // Per chat: (root thread, branch threads with the branch index of their parent window).
+    let mut chats: Vec<ChatRow> = vec![];
+    for (ti, t) in threads.iter().enumerate() {
+        let chat = chat_of[&t.head];
+        if t.head == chat {
+            chats.push((chat, None, vec![]));
+        }
+        if ui.parked.contains(&t.head) {
+            parked.push(ti);
+            continue;
+        }
+        let Some(c) = chats.iter_mut().find(|c| c.0 == chat) else {
+            continue;
+        };
+        if t.head == chat {
+            c.1 = Some(ti);
+            continue;
+        }
+        // The parent window: a branch of this chat already placed, else the chat window.
+        let parent_win = model.nodes[t.nodes[0]]
+            .parent_id
+            .and_then(|p| d.win_of_node.get(&p).copied());
+        let parent =
+            c.2.iter()
+                .position(|&(bt, _)| Some(threads[bt].head as WinId) == parent_win);
+        c.2.push((ti, parent));
+    }
+    // Daemon Views with a window, each in the row of its chat (the root of the node it was made
+    // at); none while that chat is parked or its node is gone.
+    let views: Vec<(&clerse_protocol::View, usize)> = model
+        .views
+        .iter()
+        .filter(|v| viewer::drawn(v))
+        .filter_map(|v| {
+            let node = v.node_id?;
+            let win = d.win_of_node.get(&node)?;
+            if ui.parked.contains(&(*win as NodeId)) {
+                return None;
+            }
+            let chat = chat_of.get(&node)?;
+            Some((v, chats.iter().position(|c| c.0 == *chat)?))
+        })
+        .collect();
+
+    let empty = threads.is_empty();
+    let selected_win = model
+        .selected
+        .and_then(|s| d.win_of_node.get(&s).copied())
+        .filter(|w| !ui.parked.contains(&(*w as NodeId)))
+        .or(empty.then_some(EMPTY_WIN));
+    d.scene.selected = selected_win;
+    let ctx = Ctx {
+        model,
+        ui,
+        now_ms,
+        selected_win,
+    };
+
+    // Windows first (rects come from the layout, which needs the branch windows' heights).
+    let empty_w = empty.then(|| thread_win(&ctx, &mut d, None, &[], ZERO));
+    let parked_w: Vec<Win> = parked
+        .iter()
+        .map(|ti| {
+            let t = &threads[*ti];
+            let mut w = thread_win(&ctx, &mut d, Some(t.head), &t.nodes, ZERO);
+            w.folded = true;
+            w.body = Body::Empty;
+            w.section = Some(layout::PARKED);
+            w
+        })
+        .collect();
+    // Parked windows show no items.
+    d.node_of_item
+        .retain(|(w, _), _| !ui.parked.contains(&(*w as NodeId)));
+    d.request_of_item
+        .retain(|(w, _), _| !ui.parked.contains(&(*w as NodeId)));
+    // Per chat: its window (none while parked) and its branch windows.
+    let chat_w: Vec<(Option<Win>, Vec<Win>)> = chats
+        .iter()
+        .enumerate()
+        .map(|(ci, (_, main, branches))| {
+            let mut win = |ti: usize| {
+                let t = &threads[ti];
+                let mut w = thread_win(&ctx, &mut d, Some(t.head), &t.nodes, ZERO);
+                w.section = Some(layout::chat_section(ci));
+                w
+            };
+            let m = main.map(&mut win);
+            let b = branches.iter().map(|&(ti, _)| win(ti)).collect();
+            (m, b)
+        })
+        .collect();
+
+    let mut slots: Vec<Vec<usize>> = vec![vec![]; chats.len().max(1)];
+    for (vi, (_, ci)) in views.iter().enumerate() {
+        slots[*ci].push(vi);
+    }
+    let mut ins: Vec<layout::ChatIn> = chats
+        .iter()
+        .zip(&chat_w)
+        .zip(&slots)
+        .map(|(((_, _, branches), (m, bw)), vs)| layout::ChatIn {
+            label: m
+                .as_ref()
+                .map_or_else(|| "Chat".into(), |w| w.title.clone()),
+            branches: branches
+                .iter()
+                .zip(bw)
+                .map(|(&(_, parent), w)| layout::BranchIn {
+                    parent,
+                    h: branch_height(w),
+                })
+                .collect(),
+            // A View shows a side-by-side diff only when it is wide enough (V010 §4).
+            viewers: vs
+                .iter()
+                .map(
+                    |&vi| match views[vi].0.tabs.get(shown_tab(ui, views[vi].0)) {
+                        Some(t) if t.kind == clerse_protocol::ViewKind::Diff => {
+                            clerse_theme::tokens::DIFF_WIN_W
+                        }
+                        _ => layout::VIEW_W,
+                    },
+                )
+                .collect(),
+        })
+        .collect();
+    if empty {
+        ins.push(layout::ChatIn {
+            label: "New chat".into(),
+            branches: vec![],
+            viewers: vec![],
+        });
+    }
+    let l = layout::workbench(parked.len(), &ins, ui.pinned_files.len());
+    d.scene.sections = l.sections;
+    // View rects by index into `views`.
+    let mut viewer_rect: Vec<(Rect, Option<SectionId>)> = vec![(ZERO, None); views.len()];
+    for (ci, (vs, out)) in slots.iter().zip(&l.chats).enumerate() {
+        for (vi, r) in vs.iter().zip(&out.viewers) {
+            viewer_rect[*vi] = (*r, Some(layout::chat_section(ci)));
+        }
+    }
+    let placed = |mut w: Win, r: Rect| {
+        w.rect = r;
+        w
+    };
+    if let Some(w) = empty_w {
+        d.scene.windows.push(placed(w, l.chats[0].main));
+    }
+    d.scene.windows.extend(
+        parked_w
+            .into_iter()
+            .zip(&l.parked)
+            .map(|(w, r)| placed(w, *r)),
+    );
+    for ((m, bw), out) in chat_w.into_iter().zip(&l.chats) {
+        d.scene.windows.extend(m.map(|w| placed(w, out.main)));
+        d.scene.windows.extend(
+            bw.into_iter()
+                .zip(&out.branches)
+                .map(|(w, r)| placed(w, *r)),
+        );
+    }
+
+    // View windows and their lines; mark the margin icons of their tools open.
+    for ((v, _), &(rect, section)) in views.iter().zip(&viewer_rect) {
+        let id = viewer::view_win(v.id);
+        let mut w = view_window(model, ui, v, rect);
+        w.section = section;
+        // A shown progress tab takes new items through the rename field (`TitleKey::Step`).
+        if matches!(w.body, Body::Progress { .. }) {
+            d.title_key.insert(id, TitleKey::Step(v.id));
+        }
+        // Linked: one solid line from the chat or branch it feeds (from the message it was
+        // made at when that is in the window, else the window's last item).
+        let linked = v.linked_id.and_then(|n| d.win_of_node.get(&n).copied());
+        if let Some(lw) = linked {
+            let from_item = v
+                .node_id
+                .and_then(|n| first_item(&d, lw, n))
+                .or_else(|| last_item(&d, lw));
+            if let Some(from_item) = from_item {
+                d.scene.links.push(Link {
+                    kind: LinkKind::ViewLinked,
+                    from_win: lw,
+                    from_item,
+                    from_attachment: None,
+                    to_win: id,
+                });
+            }
+        }
+        for tab in &v.tabs {
+            let Some((n, tool)) = viewer::tool_of(model, tab) else {
+                continue;
+            };
+            let Some(&chat) = d.win_of_node.get(&n.id) else {
+                continue;
+            };
+            let Some(from_item) = first_item(&d, chat, n.id) else {
+                continue;
+            };
+            let slot = n.content.tools[..tool]
+                .iter()
+                .filter(|t| attach_kind(&t.name).is_some())
+                .count();
+            if let Some(src) = d.scene.windows.iter_mut().find(|w| w.id == chat)
+                && let Body::Thread { items, .. } = &mut src.body
+                && let Some(Item::Assistant { attachments, .. }) = items.get_mut(from_item)
+                && let Some(a) = attachments.get_mut(slot)
+            {
+                a.opens = Some(id);
+                a.active = true;
+                if linked.is_none() {
+                    d.scene.links.push(Link {
+                        kind: LinkKind::Attachment,
+                        from_win: chat,
+                        from_item,
+                        from_attachment: Some(slot),
+                        to_win: id,
+                    });
+                }
+            }
+        }
+        // A View with no tool of a drawn message (notes, images) hangs off the message it was
+        // made at.
+        if !d.scene.links.iter().any(|l| l.to_win == id)
+            && let Some(node) = v.node_id
+            && let Some(&chat) = d.win_of_node.get(&node)
+            && let Some(from_item) = first_item(&d, chat, node)
+        {
+            d.scene.links.push(Link {
+                kind: LinkKind::Attachment,
+                from_win: chat,
+                from_item,
+                from_attachment: None,
+                to_win: id,
+            });
+        }
+        d.scene.windows.push(w);
+    }
+    // Pinned files follow the attachments in the same column; no chat link (they belong to none).
+    for (i, (f, rect)) in ui.pinned_files.iter().zip(&l.pinned).enumerate() {
+        let key = TitleKey::File(f.path.clone());
+        d.title_key.insert(pinned_win(i), key.clone());
+        d.scene.windows.push(Win {
+            id: pinned_win(i),
+            section: Some(layout::PINNED),
+            kind: WinKind::File,
+            title: ui
+                .titles
+                .get(&key)
+                .cloned()
+                .unwrap_or_else(|| file_name(&f.path)),
+            meta: Some("pinned".into()),
+            status: TabStatus::None,
+            turn_time: None,
+            folded: false,
+            stack: None,
+            dimmed: false,
+            scroll_end: false,
+            picked: false,
+            linked: false,
+            tabs: vec![],
+            scale: 1.0,
+            branch: None,
+            rect: *rect,
+            body: Body::Terminal {
+                lines: f.lines.clone(),
+                footer: Some(f.path.clone()),
+            },
+        });
+    }
+
+    // The workspace's saved placements (canvas.get), then this session's drags on top.
+    if let Some(saved) = &model.layout {
+        crate::placement::apply(saved, &mut d.scene.windows);
+    }
+    // User overrides of windows (the links below route from the final rects). Chats only ever get
+    // one from Tidy's tiling; minimise is for Viewers.
+    for w in &mut d.scene.windows {
+        if let Some(&(x, y)) = ui.win_pos.get(&w.id) {
+            (w.rect.x, w.rect.y) = (x, y);
+        }
+        if let Some(&(cw, ch)) = ui.win_size.get(&w.id) {
+            (w.rect.w, w.rect.h) = (cw, ch);
+        }
+        if w.kind != WinKind::Thread && (w.folded || ui.win_min.contains(&w.id)) {
+            // A minimised View shrinks to its tab (with restore and close beside it).
+            w.folded = true;
+            w.body = Body::Empty;
+            (w.rect.w, w.rect.h) = (MIN_VIEW_W, FOLD_TAB);
+        }
+    }
+
+    // Branch lines: from the item showing a thread's parent to the thread's window.
+    for t in &threads {
+        let parent = model.nodes[t.nodes[0]].parent_id;
+        let Some(parent) = parent.filter(|p| index.contains_key(p)) else {
+            continue;
+        };
+        let from_win = d.win_of_node[&parent];
+        if ui.parked.contains(&t.head) || ui.parked.contains(&(from_win as NodeId)) {
+            continue;
+        }
+        let from_item = d
+            .node_of_item
+            .iter()
+            .filter(|(k, v)| **v == parent && k.0 == from_win)
+            .map(|(k, _)| k.1)
+            .min();
+        if let Some(from_item) = from_item {
+            d.scene.links.push(Link {
+                kind: LinkKind::Branch,
+                from_win,
+                from_item,
+                from_attachment: None,
+                to_win: t.head as WinId,
+            });
+        }
+    }
+    // Stable line order for the router: source window order, then item.
+    let order: HashMap<WinId, usize> = d
+        .scene
+        .windows
+        .iter()
+        .enumerate()
+        .map(|(i, w)| (w.id, i))
+        .collect();
+    d.scene
+        .links
+        .sort_by_key(|l| (order[&l.from_win], l.from_item, l.from_attachment));
+
+    if let Some(s) = model.selected {
+        d.cursor = d
+            .node_of_item
+            .iter()
+            .filter(|(_, v)| **v == s)
+            .map(|(k, _)| *k)
+            .min_by_key(|k| k.1);
+    }
+    d.scene.focus = ui.focus && selected_win.is_some();
+    if d.scene.focus {
+        for w in &mut d.scene.windows {
+            w.dimmed = Some(w.id) != selected_win;
+        }
+    }
+    if let Some(w) = d.scene.windows.iter().find(|w| Some(w.id) == selected_win) {
+        d.scene.crumb.push(crumb(&w.title, false, true));
+        d.scene
+            .crumb
+            .push(crumb(w.branch.as_deref().unwrap_or_default(), true, false));
+    } else {
+        d.scene.crumb[0].current = true;
+    }
+    d
+}
+
+/// The first item of window `win` that shows `node`.
+fn first_item(d: &Derived, win: WinId, node: NodeId) -> Option<usize> {
+    d.node_of_item
+        .iter()
+        .filter(|(k, v)| **v == node && k.0 == win)
+        .map(|(k, _)| k.1)
+        .min()
+}
+
+/// The last item of window `win`.
+fn last_item(d: &Derived, win: WinId) -> Option<usize> {
+    d.node_of_item
+        .keys()
+        .filter(|k| k.0 == win)
+        .map(|k| k.1)
+        .max()
+}
+
+/// The tab View `v` shows (UI state; the first one by default).
+fn shown_tab(ui: &UiState, v: &clerse_protocol::View) -> usize {
+    ui.view_tab
+        .get(&v.id)
+        .copied()
+        .filter(|&i| i < v.tabs.len())
+        .unwrap_or(0)
+}
+
+mod format;
+mod items;
+mod windows;
+pub use format::*;
+pub(crate) use items::*;
+pub(crate) use windows::*;

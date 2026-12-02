@@ -1,0 +1,574 @@
+//! Item helpers: plan steps, diffs, permission cards, tool rows and groups, attachment
+//! windows, edit strings, file names, titles.
+
+use super::*;
+
+/// The daemon's plan (`PlanTask`s, built from Claude's Task tools) as card rows.
+pub(crate) fn plan_steps(tasks: &[PlanTask]) -> Vec<PlanStep> {
+    tasks
+        .iter()
+        .map(|t| PlanStep {
+            text: t.subject.clone(),
+            state: match t.status {
+                TaskStatus::Completed => PlanState::Done,
+                TaskStatus::InProgress => PlanState::Doing,
+                TaskStatus::Pending | TaskStatus::Unknown => PlanState::Todo,
+            },
+        })
+        .collect()
+}
+
+/// Rows of an edit's diff a permission card shows.
+pub(super) const PREVIEW_ROWS: usize = 8;
+
+/// An edit as diff rows: the old lines removed, then the new lines added, each numbered from 1
+/// in its own text (the file is not read, so these are relative to the edit, not the file).
+pub(crate) fn unified(old: &str, new: &str) -> Vec<DiffLine> {
+    let rows = |s: &str, kind| {
+        s.lines()
+            .enumerate()
+            .map(|(i, l)| DiffLine {
+                number: i as u32 + 1,
+                text: l.to_string(),
+                kind,
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut v = rows(old, DiffKind::Removed);
+    v.extend(rows(new, DiffKind::Added));
+    v
+}
+
+/// `turn.cancel` ends the turn as an error whose typed end reason is `cancelled`.
+pub(crate) fn was_cancelled(n: &Node) -> bool {
+    n.status == NodeStatus::Error && n.content.end == Some(EndReason::Cancelled)
+}
+
+/// How long a finished turn took (daemon clock), when the daemon recorded its end.
+pub(crate) fn turn_ms(n: &Node) -> Option<i64> {
+    n.content.finished_at.map(|f| (f - n.created_at).max(0))
+}
+
+/// The failed row's text: the typed end reason picks the wording; the CLI's own text is the detail.
+pub(super) fn failure_text(n: &Node) -> String {
+    let detail = n.content.error.as_deref().unwrap_or("turn failed");
+    let detail = detail.lines().next().unwrap_or(detail);
+    let label = match n.content.end {
+        Some(EndReason::Overloaded) => "Overloaded",
+        Some(EndReason::RateLimited) => "Rate limited",
+        Some(EndReason::Auth) => "Not signed in",
+        Some(EndReason::ApiError) => "API error",
+        Some(EndReason::SpawnFailed) => "Could not start claude",
+        Some(EndReason::Crashed) => "claude exited early",
+        Some(EndReason::DaemonRestarted) => "Daemon restarted",
+        Some(EndReason::Internal) => "Internal error",
+        // cli_error, unknown, completed, cancelled and rows with no reason: the text alone.
+        _ => return detail.to_string(),
+    };
+    format!("{label} \u{b7} {detail}")
+}
+
+pub(super) fn card(
+    model: &Model,
+    req: &PermissionRequest,
+    front: bool,
+    now_ms: i64,
+) -> PermissionCard {
+    let opt = |key: &str, label: &str, primary| PermOption {
+        key: key.into(),
+        label: label.into(),
+        primary,
+    };
+    let seconds_left = ((req.deadline_ms - now_ms).max(0) as u64).div_ceil(1000) as u32;
+    if is_question(req) {
+        // The model answers one question at a time; only the front request has a cursor.
+        let qs = questions(req);
+        let q = &qs[if front { model.question_index() } else { 0 }.min(qs.len() - 1)];
+        let mut options: Vec<PermOption> = q
+            .options
+            .iter()
+            .enumerate()
+            .map(|(i, (label, _))| {
+                opt(
+                    &(i + 1).to_string(),
+                    label,
+                    front && i == model.option_cursor,
+                )
+            })
+            .collect();
+        options.push(opt("n", "Decline", false));
+        return PermissionCard {
+            title: q.question.clone(),
+            command: q.header.clone(),
+            seconds_left,
+            options,
+            preview: vec![],
+            preview_more: 0,
+        };
+    }
+    let (title, command) = match req.tool_name.as_str() {
+        "Bash" => (
+            "Allow Claude to run this command?".into(),
+            str_of(&req.input, "command"),
+        ),
+        "Edit" | "Write" | "MultiEdit" => (
+            "Allow Claude to edit this file?".into(),
+            str_of(&req.input, "file_path"),
+        ),
+        t => (format!("Allow Claude to use {t}?"), String::new()),
+    };
+    let command = if command.is_empty() {
+        serde_json::to_string(&req.input).unwrap_or_default()
+    } else {
+        command
+    };
+    // An edit shows what it would change.
+    let mut preview = match req.tool_name.as_str() {
+        "Edit" | "Write" | "MultiEdit" => {
+            let (old, new) = edit_pair(&req.tool_name, &req.input);
+            unified(&old, &new)
+        }
+        _ => vec![],
+    };
+    let preview_more = preview.len().saturating_sub(PREVIEW_ROWS);
+    preview.truncate(PREVIEW_ROWS);
+    PermissionCard {
+        title,
+        command,
+        seconds_left,
+        preview,
+        preview_more,
+        options: vec![
+            opt("y", "Allow once", true),
+            opt("a", &format!("Always allow {}", req.tool_name), false),
+            opt("n", "Deny", false),
+            opt("d", "Defer", false),
+        ],
+    }
+}
+
+/// A reply's tool uses as thread items, in order: reads and searches that follow each other
+/// fold into one summary line, and so do file edits (a lone one stays a plain line); every
+/// other tool is its own line.
+pub(super) fn tool_items(
+    n: &Node,
+    ui: &UiState,
+    plan: Option<&[PlanStep]>,
+    pending: &[&PermissionRequest],
+    now_ms: i64,
+) -> Vec<Item> {
+    // 1: reads and searches, 2: file edits.
+    let class = |name: &str| match name {
+        "Read" | "Grep" | "Glob" => 1,
+        "Edit" | "Write" | "MultiEdit" => 2,
+        _ => 0,
+    };
+    let mut items = vec![];
+    let mut run: Vec<(ToolRow, &ToolCall)> = vec![];
+    let flush = |run: &mut Vec<(ToolRow, &ToolCall)>, items: &mut Vec<Item>| match run.len() {
+        0 => {}
+        1 => items.push(Item::Tool(run.remove(0).0)),
+        _ => {
+            let (rows, tools): (Vec<_>, Vec<_>) = std::mem::take(run).into_iter().unzip();
+            let mut g = tool_group(rows, &tools);
+            g.open = ui.tools_open.contains(&(n.id, g.rows[0].index));
+            items.push(Item::ToolGroup(g));
+        }
+    };
+    let last_task = n.content.tools.iter().rposition(|t| is_task_tool(&t.name));
+    for (i, t) in n.content.tools.iter().enumerate() {
+        if is_task_tool(&t.name) {
+            // The card takes the place of the reply's last Task tool line; the others draw nothing.
+            if let Some(steps) = plan
+                && Some(i) == last_task
+            {
+                flush(&mut run, &mut items);
+                items.push(if ui.plan_hidden.contains(&n.id) {
+                    let done = steps.iter().filter(|s| s.state == PlanState::Done).count();
+                    Item::PlanNote {
+                        done,
+                        total: steps.len(),
+                    }
+                } else {
+                    Item::Plan(steps.to_vec())
+                });
+            }
+            continue;
+        }
+        let row = tool_row(n, i, t, pending, now_ms);
+        let c = class(&t.name);
+        if c == 0 || run.first().is_some_and(|(_, f)| class(&f.name) != c) {
+            flush(&mut run, &mut items);
+        }
+        if c == 0 {
+            items.push(Item::Tool(row));
+        } else {
+            run.push((row, t));
+        }
+    }
+    flush(&mut run, &mut items);
+    if !ui.tools_min {
+        return items;
+    }
+    // Folded: only what still runs stays; the rest is one chip at the end of the reply.
+    let finished = |it: &Item| match it {
+        Item::Tool(r) => !r.state.busy(),
+        Item::ToolGroup(g) => !g.state.busy(),
+        _ => false,
+    };
+    let count = items
+        .iter()
+        .map(|it| match it {
+            Item::ToolGroup(g) if finished(it) => g.rows.len(),
+            _ => finished(it) as usize,
+        })
+        .sum();
+    items.retain(|it| !finished(it));
+    if count > 0 {
+        items.push(Item::ToolsFolded(count));
+    }
+    items
+}
+
+pub(super) fn tool_row(
+    n: &Node,
+    index: usize,
+    t: &ToolCall,
+    pending: &[&PermissionRequest],
+    now_ms: i64,
+) -> ToolRow {
+    // It waits while an approval card names this tool use, or the node says it is still asking.
+    let waits = pending
+        .iter()
+        .any(|r| r.tool_use_id.as_deref() == Some(t.id.as_str()))
+        || t.permission
+            .as_ref()
+            .is_some_and(|p| p.outcome == PermissionOutcome::Pending);
+    let running = t.result.is_none() && n.status == NodeStatus::Streaming && !waits;
+    let (verb, target) = match t.name.as_str() {
+        // One line only: a heredoc would make the row several lines tall.
+        "Bash" => (
+            "$".to_string(),
+            str_of(&t.input, "command")
+                .lines()
+                .next()
+                .unwrap_or("")
+                .to_string(),
+        ),
+        "MultiEdit" => ("Edit".to_string(), str_of(&t.input, "file_path")),
+        "Grep" | "Glob" => ("Search".to_string(), str_of(&t.input, "pattern")),
+        name => (name.to_string(), target(&t.input)),
+    };
+    ToolRow {
+        verb,
+        target,
+        // A denied edit says so where its counts were.
+        stat: if rejected(t) {
+            Some("rejected".into())
+        } else if failed_edit(t) {
+            Some(format!("did not apply \u{b7} {}", reason(t)))
+        } else {
+            stat(t)
+        },
+        time: tool_time(t, running, now_ms),
+        state: match (&t.result, t.is_error) {
+            (_, true) => ToolState::Failed,
+            (Some(_), _) => ToolState::Done,
+            (None, _) if n.status == NodeStatus::Streaming && waits => ToolState::Waiting,
+            (None, _) if n.status == NodeStatus::Streaming => ToolState::Running,
+            (None, _) => ToolState::Stopped,
+        },
+        index,
+        opens: attach_kind(&t.name).is_some(),
+    }
+}
+
+/// The user denied the tool, or the approval timed out (the daemon's typed outcome).
+pub(super) fn rejected(t: &ToolCall) -> bool {
+    matches!(
+        t.permission.as_ref().map(|p| p.outcome),
+        Some(PermissionOutcome::Denied | PermissionOutcome::TimedOut)
+    )
+}
+
+/// An edit tool that errored for a reason other than the user's denial: it changed nothing.
+pub(super) fn failed_edit(t: &ToolCall) -> bool {
+    attach_kind(&t.name) == Some(WinKind::Diff) && t.is_error && !rejected(t)
+}
+
+/// The first line of a failed tool's result, cut to fit a row.
+pub(super) fn reason(t: &ToolCall) -> String {
+    let line = t
+        .result
+        .as_deref()
+        .and_then(|r| r.lines().next())
+        .unwrap_or("");
+    match line.char_indices().nth(40) {
+        Some((i, _)) => format!("{}\u{2026}", &line[..i]),
+        None => line.to_string(),
+    }
+}
+
+/// A tool's time as its row shows it: "1.2s" once it ended, "running 12s" while it runs. Run time
+/// starts when the owner answered the approval (waiting is not running), else at `tool_use`.
+pub(super) fn tool_time(t: &ToolCall, running: bool, now_ms: i64) -> Option<String> {
+    let start = t
+        .permission
+        .as_ref()
+        .and_then(|p| p.resolved_at)
+        .or(t.started_at)?;
+    match t.finished_at {
+        Some(end) => Some(format!("{:.1}s", (end - start).max(0) as f64 / 1000.)),
+        // UNVERIFIED against the real CLI: the system:task_started / task_notification lines that
+        // might report subagent progress are in no recorded fixture; this is the daemon's own clock.
+        None if running => Some(format!("running {}", format_duration(now_ms - start))),
+        None => None,
+    }
+}
+
+pub(super) fn tool_group(rows: Vec<ToolRow>, tools: &[&ToolCall]) -> ToolGroup {
+    let plural =
+        |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+    let running = rows.iter().find(|r| r.state.busy());
+    let editing = rows[0].verb != "Read" && rows[0].verb != "Search";
+    let (lead, rest, stat) = if editing {
+        // Repeat edits of one file are one file.
+        let files: BTreeSet<&str> = rows.iter().map(|r| r.target.as_str()).collect();
+        let (add, del) = tools.iter().fold((0, 0), |(a, d), t| {
+            let (x, y) = line_counts(t);
+            (a + x, d + y)
+        });
+        let stat = Some(format!("+{add} \u{2212}{del}"));
+        match running {
+            Some(r) => ("Editing".to_string(), file_name(&r.target), stat),
+            None => (
+                format!("Edited {}", plural(files.len(), "file", "files")),
+                String::new(),
+                stat,
+            ),
+        }
+    } else {
+        let files = rows.iter().filter(|r| r.verb == "Read").count();
+        let searches = rows.len() - files;
+        let (lead, rest) = match running {
+            Some(r) if r.verb == "Read" => ("Reading".to_string(), file_name(&r.target)),
+            Some(r) => ("Searching".to_string(), r.target.clone()),
+            None if files == 0 => (plural(searches, "search", "searches"), String::new()),
+            None if searches == 0 => (
+                format!("Read {}", plural(files, "file", "files")),
+                String::new(),
+            ),
+            None => (
+                format!("Read {}", plural(files, "file", "files")),
+                format!("\u{b7} {}", plural(searches, "search", "searches")),
+            ),
+        };
+        (lead, rest, None)
+    };
+    let has = |s: ToolState| rows.iter().any(|r| r.state == s);
+    let state = if let Some(r) = running {
+        r.state
+    } else if has(ToolState::Failed) {
+        ToolState::Failed
+    } else if has(ToolState::Stopped) {
+        ToolState::Stopped
+    } else {
+        ToolState::Done
+    };
+    ToolGroup {
+        lead,
+        rest,
+        stat,
+        state,
+        rows,
+        open: false,
+    }
+}
+
+pub(crate) fn attachment_window(id: WinId, t: &ToolCall, rect: Rect) -> Win {
+    let kind = attach_kind(&t.name).unwrap_or(WinKind::File);
+    let lines = |s: &str| s.lines().map(str::to_string).collect::<Vec<_>>();
+    let (title, body) = match kind {
+        WinKind::Diff => {
+            let (old, new) = edit_strings(t);
+            let path = str_of(&t.input, "file_path");
+            (
+                file_name(&path),
+                Body::Unified {
+                    rows: unified(&old, &new),
+                    path,
+                    banner: failed_edit(t)
+                        .then(|| "Edit did not apply \u{b7} Nothing changed".into()),
+                },
+            )
+        }
+        WinKind::Terminal => {
+            let cmd = str_of(&t.input, "command");
+            let mut out = vec![format!("$ {cmd}")];
+            out.extend(t.result.as_deref().map(lines).unwrap_or_default());
+            let footer = t
+                .result
+                .as_ref()
+                .map(|_| if t.is_error { "failed" } else { "ok" }.to_string());
+            (cmd, Body::Terminal { lines: out, footer })
+        }
+        // ponytail: a Read shows as plain lines in a terminal body; Body has no file variant.
+        _ => (
+            file_name(&str_of(&t.input, "file_path")),
+            Body::Terminal {
+                lines: t.result.as_deref().map(lines).unwrap_or_default(),
+                footer: None,
+            },
+        ),
+    };
+    Win {
+        id,
+        section: None,
+        kind,
+        title,
+        meta: stat(t),
+        status: TabStatus::None,
+        turn_time: None,
+        folded: false,
+        stack: None,
+        dimmed: false,
+        scroll_end: false,
+        picked: false,
+        linked: false,
+        tabs: vec![],
+        scale: 1.0,
+        branch: None,
+        rect,
+        body,
+    }
+}
+
+pub(crate) fn attach_kind(tool: &str) -> Option<WinKind> {
+    match tool {
+        "Edit" | "Write" | "MultiEdit" => Some(WinKind::Diff),
+        "Bash" => Some(WinKind::Terminal),
+        "Read" => Some(WinKind::File),
+        _ => None,
+    }
+}
+
+pub(crate) fn str_of(v: &Value, key: &str) -> String {
+    v.get(key).and_then(Value::as_str).unwrap_or("").to_string()
+}
+
+/// (old, new) text of an edit tool: Edit's strings, Write's content (all new), MultiEdit's edits
+/// joined.
+pub(crate) fn edit_strings(t: &ToolCall) -> (String, String) {
+    edit_pair(&t.name, &t.input)
+}
+
+/// [`edit_strings`] for a tool's name and input (a permission request has no `ToolCall`).
+pub(crate) fn edit_pair(name: &str, input: &Value) -> (String, String) {
+    match name {
+        "Write" => (String::new(), str_of(input, "content")),
+        "MultiEdit" => {
+            let edits = input.get("edits").and_then(Value::as_array);
+            let join = |k: &str| {
+                edits
+                    .into_iter()
+                    .flatten()
+                    .map(|e| str_of(e, k))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            };
+            (join("old_string"), join("new_string"))
+        }
+        _ => (str_of(input, "old_string"), str_of(input, "new_string")),
+    }
+}
+
+pub(crate) fn target(input: &Value) -> String {
+    ["file_path", "command", "path", "pattern", "url"]
+        .iter()
+        .map(|k| str_of(input, k))
+        .find(|s| !s.is_empty())
+        .unwrap_or_default()
+}
+
+/// Lines an edit adds and removes.
+pub(super) fn line_counts(t: &ToolCall) -> (usize, usize) {
+    let (old, new) = edit_strings(t);
+    (new.lines().count(), old.lines().count())
+}
+
+/// "+3 \u{2212}2" for an edit tool. Failure is the row's state, not a stat.
+pub(super) fn stat(t: &ToolCall) -> Option<String> {
+    match t.name.as_str() {
+        "Edit" | "Write" | "MultiEdit" => {
+            let (a, r) = line_counts(t);
+            Some(if r == 0 {
+                format!("+{a}")
+            } else {
+                format!("+{a} \u{2212}{r}")
+            })
+        }
+        _ => None,
+    }
+}
+
+pub(crate) fn file_name(path: &str) -> String {
+    std::path::Path::new(path)
+        .file_name()
+        .map_or_else(|| path.to_string(), |f| f.to_string_lossy().into_owned())
+}
+
+/// A node's last parse: its text and the blocks.
+pub(super) type Parse = (String, Vec<markdown::Block>);
+
+thread_local! {
+    static PARSED: std::cell::RefCell<HashMap<(NodeId, bool), Parse>> = Default::default();
+}
+
+/// `markdown::parse`, remembered per node while its text is unchanged: a streaming reply
+/// re-parses only its own node on each delta, not every finished message of every thread.
+/// Measured (debug build): a 770-byte reply parses in ~0.2 ms, so 40 messages cost ~8 ms a derive
+/// without this. ponytail: a thread-local map cleared past 4096 entries, not an LRU.
+pub(super) fn parsed(id: NodeId, text: &str, streaming: bool) -> Vec<markdown::Block> {
+    PARSED.with(|c| {
+        let mut c = c.borrow_mut();
+        if c.len() > 4096 {
+            c.clear();
+        }
+        let e = c.entry((id, streaming)).or_default();
+        if e.0 != text || e.1.is_empty() && !text.is_empty() {
+            *e = (text.to_string(), markdown::parse(text, streaming));
+        }
+        e.1.clone()
+    })
+}
+
+pub(crate) fn title_of(prompt: &str) -> String {
+    let line = prompt.trim().lines().next().unwrap_or("").trim();
+    if line.chars().count() > 40 {
+        let cut: String = line.chars().take(39).collect();
+        format!("{}…", cut.trim_end())
+    } else {
+        line.to_string()
+    }
+}
+
+/// Branch name from a title: lowercase words joined by dashes, at most three words.
+pub(super) fn slug(title: &str) -> String {
+    let words: Vec<String> = title
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .take(3)
+        .map(str::to_lowercase)
+        .collect();
+    if words.is_empty() {
+        return "branch".into();
+    }
+    // Capped so the crumb and the composer tab stay short.
+    let s = words.join("-");
+    match s.char_indices().nth(SLUG_MAX) {
+        Some((cut, _)) => s[..cut].trim_end_matches('-').to_string(),
+        None => s,
+    }
+}
+
+pub(super) const SLUG_MAX: usize = 24;

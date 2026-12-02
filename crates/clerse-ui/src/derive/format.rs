@@ -1,0 +1,114 @@
+//! Text formatting: context rows, token counts, durations, relative times, crumbs.
+
+use super::*;
+
+/// "11.8k" for 11 800 tokens.
+/// The context panel's rows. With a snapshot: a header ("42.3k of 1M · 4%"), then its categories,
+/// used ones biggest first, then deferred, the auto-compact buffer and free space last. Without: the header-only
+/// view (whatever the last `result` gave) and a line saying the breakdown is missing.
+pub fn context_rows(
+    snapshot: Option<&clerse_protocol::ContextUsage>,
+    tokens: Option<u64>,
+) -> Vec<(String, String)> {
+    use clerse_protocol::ContextKind;
+    let Some(u) = snapshot else {
+        return match tokens {
+            Some(t) => vec![
+                ("Context".into(), format_tokens(t)),
+                ("Breakdown".into(), "not available".into()),
+            ],
+            None => vec![("Context".into(), "no turn yet".into())],
+        };
+    };
+    let pct = (u.total_tokens as f64 * 100. / u.max_tokens.max(1) as f64).round();
+    let mut rows = vec![
+        (
+            "Context".to_string(),
+            format!(
+                "{} of {} · {pct}%",
+                format_tokens(u.total_tokens),
+                format_window(u.max_tokens)
+            ),
+        ),
+        ("As of the last finished turn".into(), String::new()),
+    ];
+    let rank = |k: ContextKind| match k {
+        ContextKind::Deferred => 1, // listed, but not part of the total
+        ContextKind::Buffer => 2,
+        ContextKind::Free => 3,
+        _ => 0,
+    };
+    let mut cats: Vec<_> = u.categories.iter().collect();
+    cats.sort_by_key(|c| (rank(c.kind), std::cmp::Reverse(c.tokens)));
+    rows.extend(
+        cats.into_iter()
+            .map(|c| (c.name.clone(), format_tokens(c.tokens))),
+    );
+    rows
+}
+
+/// A context window: "1M", "200k".
+pub(super) fn format_window(t: u64) -> String {
+    if t >= 1_000_000 {
+        let m = format!("{:.1}", t as f64 / 1_000_000.);
+        format!("{}M", m.strip_suffix(".0").unwrap_or(&m))
+    } else {
+        format_tokens(t)
+    }
+}
+
+pub fn format_tokens(t: u64) -> String {
+    if t < 1000 {
+        return t.to_string();
+    }
+    let k = format!("{:.1}", t as f64 / 1000.);
+    format!("{}k", k.strip_suffix(".0").unwrap_or(&k))
+}
+
+/// How long a turn took or has taken: "4s", "1m 12s" (whole seconds, like a shell prompt timer).
+pub fn format_duration(ms: i64) -> String {
+    let secs = ms.max(0) / 1000;
+    if secs < 60 {
+        format!("{secs}s")
+    } else {
+        format!("{}m {}s", secs / 60, secs % 60)
+    }
+}
+
+/// "just now", "4 min ago", "1 h ago", "yesterday", "Nov 25" (UTC dates).
+pub fn relative_time(at_ms: i64, now_ms: i64) -> String {
+    let mins = (now_ms - at_ms).max(0) / 60_000;
+    match mins {
+        0 => "just now".into(),
+        1..60 => format!("{mins} min ago"),
+        60..1440 => format!("{} h ago", mins / 60),
+        1440..2880 => "yesterday".into(),
+        _ => {
+            const MONTHS: [&str; 12] = [
+                "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+            ];
+            let (m, d) = month_day(at_ms.div_euclid(86_400_000));
+            format!("{} {d}", MONTHS[m as usize - 1])
+        }
+    }
+}
+
+/// Month (1-12) and day of a day count since 1970-01-01 (Hinnant's civil_from_days).
+pub(super) fn month_day(days: i64) -> (i64, i64) {
+    let z = days + 719_468;
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (m, d)
+}
+
+pub(super) fn crumb(text: &str, mono: bool, current: bool) -> Crumb {
+    Crumb {
+        text: text.into(),
+        mono,
+        current,
+    }
+}
