@@ -99,6 +99,34 @@ fn suggested_cards_are_chats_not_branches() {
     assert_eq!(titles, ["chat"]);
 }
 
+/// F verify4 w4/w5/x3: Suggested follows the page (its table's workspaces). Home drops a
+/// trashed chat; Starred and Trash show nothing while no workspace is starred or trashed.
+#[test]
+fn suggested_cards_follow_the_page() {
+    let mut ns = turn(1, None, "plain", NOW - 10 * MIN);
+    ns.extend(turn(3, None, "starred", NOW - 5 * MIN));
+    ns.extend(turn(5, None, "binned", NOW - MIN));
+    ns[4].content.state = ItemState::Trashed;
+    let mut l = live(vec![(project(1, "p", 0), ns)]);
+    let titles = |l: &Live, view: HomeView| {
+        let st = MenuState {
+            home_view: view,
+            ..Default::default()
+        };
+        // An empty page has no cursor, so no `validate` here.
+        let Main::Home(h) = scene(l, &st).screen.unwrap().main else {
+            panic!()
+        };
+        h.pickups.iter().map(|p| p.title.clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(titles(&l, HomeView::All), ["starred", "plain"]);
+    assert!(titles(&l, HomeView::Starred).is_empty());
+    assert!(titles(&l, HomeView::Trash).is_empty());
+    assert!(titles(&l, HomeView::Archive).is_empty());
+    l.projects[0].starred = true;
+    assert_eq!(titles(&l, HomeView::Starred), ["starred", "plain"]);
+}
+
 #[test]
 fn pickups_put_waiting_and_running_first_then_recent() {
     let mut ns = turn(1, None, "idle newest", NOW - MIN);

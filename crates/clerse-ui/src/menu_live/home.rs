@@ -283,12 +283,16 @@ pub(super) fn pickup_picks<'a>(cx: &'a Ctx) -> Vec<(&'a Ws<'a>, &'a Th<'a>)> {
     } else {
         ""
     };
-    let mut all: Vec<(&Ws, &Th)> = cx
-        .all
-        .iter()
+    // The page's own workspaces (the table's rows: Starred lists starred workspaces), and on
+    // Home and Starred only live chats: a trashed or archived chat is not suggested there.
+    let live_only = matches!(cx.s.home_view, HomeView::All | HomeView::Starred);
+    let fits = |t: &Th| !live_only || t.state == ItemState::Active;
+    let mut all: Vec<(&Ws, &Th)> = (cx.shown.iter())
+        .map(|&i| &cx.all[i])
         .flat_map(|w| w.threads.iter().map(move |t| (w, t)))
         // Chats only, as the Hub counts them: a branch is not a card of its own.
-        .filter(|(w, t)| t.is_chat() && hit(&format!("{} {}", w.p.name, t.title), f))
+        .filter(|(_, t)| t.is_chat() && fits(t))
+        .filter(|(w, t)| hit(&format!("{} {}", w.p.name, t.title), f))
         .collect();
     all.sort_by_key(|(w, t)| (t.dot == Dot::Idle, -t.last, w.p.id, t.head));
     all.truncate(3);
