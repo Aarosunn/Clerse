@@ -1,0 +1,381 @@
+use super::*;
+
+#[gpui::test]
+fn clicking_a_margin_icon_moves_the_cursor_and_toggles_its_attachment(cx: &mut TestAppContext) {
+    let (wb, cx) = open(fixtures::load("canvas-1").unwrap(), cx);
+    // A margin icon of the main window whose attachment window is showing.
+    let (item, at, target) = wb.read_with(cx, |t, _| {
+        let anchors = t.anchors.borrow();
+        let w = t.scene.windows.iter().find(|w| w.id == 1).unwrap();
+        let Body::Thread { items, .. } = &w.body else {
+            panic!("a thread")
+        };
+        anchors
+            .iter()
+            .find_map(|(a, b)| match *a {
+                Anchor::Icon(1, i, k) => match &items[i] {
+                    Item::Assistant { attachments, .. } => {
+                        attachments[k].opens.map(|t| (i, b.center(), t))
+                    }
+                    _ => None,
+                },
+                _ => None,
+            })
+            .expect("an attachment icon")
+    });
+    assert!(!wb.read_with(cx, |t, _| t.hidden.contains(&target)));
+    click(cx, at);
+    wb.read_with(cx, |t, _| {
+        assert_eq!(t.cursor, Some((1, item)), "the cursor is on that message");
+        assert!(t.hidden.contains(&target), "o on it: its window closed");
+    });
+    click(cx, at);
+    assert!(
+        !wb.read_with(cx, |t, _| t.hidden.contains(&target)),
+        "and back"
+    );
+}
+
+#[gpui::test]
+fn the_model_picker_opens_by_click_and_key_and_owns_the_keys(cx: &mut TestAppContext) {
+    let (wb, cx) = open(fixtures::load("canvas-1").unwrap(), cx);
+    let before = wb.read_with(cx, |t, _| (t.cursor, t.camera, t.scene.selected));
+    // ctrl-m opens it on the main window's composer, on its current model (Opus 5.5).
+    cx.simulate_keystrokes("ctrl-m");
+    assert_eq!(
+        wb.read_with(cx, |t, _| (t.controls.open, t.controls.cursor)),
+        (Some((Menu::Model, 1)), 1)
+    );
+    // j and h belong to the popover now: no canvas key fires.
+    cx.simulate_keystrokes("j h");
+    wb.read_with(cx, |t, _| {
+        assert_eq!((t.cursor, t.camera, t.scene.selected), before);
+        assert_eq!(t.controls.cursor, 2);
+    });
+    cx.simulate_keystrokes("enter");
+    wb.read_with(cx, |t, _| {
+        assert_eq!(t.controls.open, None);
+        assert_eq!(t.controls.model_label(1, "Opus 5.5"), "Sonnet 5.5");
+    });
+    // By mouse: the label opens it, a row picks.
+    click_on(cx, "composer-model");
+    assert_eq!(
+        wb.read_with(cx, |t, _| t.controls.open),
+        Some((Menu::Model, 1))
+    );
+    click_on(cx, "popover-row-3");
+    wb.read_with(cx, |t, cx| {
+        assert_eq!(t.controls.open, None);
+        assert_eq!(t.controls.model_label(1, "Opus 5.5"), "Haiku 5.5");
+        let shown = t.windows[&1].read(cx).composer_ui.clone().unwrap();
+        assert_eq!(shown.model, "Haiku 5.5", "the composer shows it");
+    });
+    // The attach menu: a click outside closes it and does nothing else.
+    click_on(cx, "composer-attach");
+    assert_eq!(
+        wb.read_with(cx, |t, _| t.controls.open),
+        Some((Menu::Attach, 1))
+    );
+    click(cx, point(px(355.), px(700.)));
+    assert_eq!(
+        wb.read_with(cx, |t, _| (t.controls.open, t.camera)),
+        (None, before.1)
+    );
+}
+
+#[gpui::test]
+fn composer_clicks_send_like_enter_and_ui_only_ones_send_nothing(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    cx.run_until_parked();
+    sent(&wb, cx);
+    click_on(cx, "composer-model");
+    click_on(cx, "popover-row-0");
+    click_on(cx, "composer-attach");
+    click_on(cx, "popover-row-1");
+    cx.simulate_keystrokes("escape");
+    assert!(sent(&wb, cx).is_empty(), "the popovers sent nothing");
+    let win = wb.read_with(cx, |t, _| t.composer_win.unwrap());
+    assert_eq!(
+        wb.read_with(cx, |t, _| t.controls.model_label(win, "x")),
+        "Fable 5.2"
+    );
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("hi");
+    click_on(cx, "composer-send");
+    assert_eq!(
+        sent(&wb, cx),
+        vec![Call::TurnSend {
+            node_id: 2,
+            prompt: "hi".into(),
+            // The picker choice (Fable, row 0) now rides the turn.
+            options: clerse_protocol::TurnOptions {
+                model: Some("fable".into()),
+                ..Default::default()
+            },
+            attachments: vec![],
+        }]
+    );
+}
+
+/// Verify A 31: the first click on an unselected branch's bin deletes it (the press used to
+/// select the window, whose bigger tab moved the bin from under the release).
+#[gpui::test]
+fn the_first_click_on_an_unselected_branch_bin_deletes_it(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let made = Call::BranchCreate {
+            project_id: 1,
+            parent_id: Some(2),
+        };
+        l.model
+            .on_response(&made, Ok(json!(node(3, Some(2), Role::User))));
+        l.model.apply(Event::NodeCreated {
+            node: node(4, Some(3), Role::Assistant),
+        });
+        l.model.select(Some(2));
+        l.dirty = true;
+    });
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    assert_eq!(wb.read_with(cx, |t, _| t.scene.selected), Some(1));
+    // The branch mid-screen, clear of the minimap.
+    let r = rect_of(&wb, cx, 3);
+    wb.update(cx, |t, _| {
+        t.glide = None;
+        let z = t.camera.zoom;
+        t.camera.pan = point(800. - r.x * z, 300. - r.y * z);
+    });
+    sent(&wb, cx);
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    let at = cx.debug_bounds("win-close-frame-3").unwrap().center();
+    let none = Modifiers::default();
+    cx.simulate_mouse_move(at, None, none);
+    cx.simulate_mouse_down(at, MouseButton::Left, none);
+    // A frame between press and release, as on screen.
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    cx.simulate_mouse_up(at, MouseButton::Left, none);
+    assert!(
+        sent(&wb, cx)
+            .iter()
+            .any(|c| matches!(c, Call::NodeDelete { node_id: 3, .. })),
+        "the branch is deleted"
+    );
+}
+
+#[gpui::test]
+fn picked_files_show_as_chips_that_can_be_removed_and_ride_the_send(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    cx.run_until_parked();
+    sent(&wb, cx);
+    let dir = std::env::temp_dir().join(format!("clerse-chip-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (a, b) = (dir.join("a.txt"), dir.join("b.txt"));
+    std::fs::write(&a, "one").unwrap();
+    std::fs::write(&b, "two").unwrap();
+    wb.update_in(cx, |t, w, cx| t.attach_paths(&[a, b], w, cx));
+    cx.run_until_parked();
+    cx.simulate_resize(gpui::size(px(1601.), px(1000.)));
+    assert!(cx.debug_bounds("composer-chip-x-1").is_some(), "two chips");
+    click_on(cx, "composer-chip-x-0");
+    cx.run_until_parked();
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    let shown = |t: &Workbench, cx: &App| {
+        let win = t.composer_win.unwrap();
+        t.windows[&win].read(cx).composer_ui.clone().unwrap().chips
+    };
+    assert_eq!(wb.read_with(cx, shown), ["b.txt"], "one left");
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("look");
+    click_on(cx, "composer-send");
+    let calls = sent(&wb, cx);
+    let [Call::TurnSend { attachments, .. }] = &calls[..] else {
+        panic!("{calls:?}")
+    };
+    assert_eq!(
+        attachments
+            .iter()
+            .map(|a| (a.name.as_str(), a.data.as_str()))
+            .collect::<Vec<_>>(),
+        [("b.txt", "two")]
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[gpui::test]
+fn the_attach_menu_arms_a_side_question_that_goes_out_as_aside_ask(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    cx.run_until_parked();
+    sent(&wb, cx);
+    click_on(cx, "composer-attach");
+    click_on(cx, "popover-row-2");
+    cx.simulate_input("why?");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(
+        sent(&wb, cx),
+        vec![Call::AsideAsk {
+            node_id: 2,
+            prompt: "why?".into()
+        }]
+    );
+}
+
+#[gpui::test]
+fn the_send_button_is_a_stop_square_while_a_turn_runs(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("composer-stop").is_none());
+    incoming(
+        &wb,
+        cx,
+        Incoming::msg(ServerMsg::event(Event::AssistantDelta {
+            node_id: 2,
+            text: "wor".into(),
+        })),
+    );
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    sent(&wb, cx);
+    click_on(cx, "composer-stop");
+    assert_eq!(sent(&wb, cx), vec![Call::TurnCancel { node_id: Some(2) }]);
+}
+
+#[gpui::test]
+fn enter_focuses_the_composer_and_its_text_reaches_submit(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    sent(&wb, cx);
+    cx.simulate_keystrokes("enter");
+    let input = wb.read_with(cx, |t, _| t.input.clone());
+    assert!(cx.update(|w, cx| input.read(cx).focus.is_focused(w)));
+    assert_eq!(
+        wb.read_with(cx, |t, _| t.live_ref().unwrap().model.mode),
+        Mode::Insert
+    );
+    cx.simulate_input("hello");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(
+        sent(&wb, cx),
+        vec![Call::TurnSend {
+            node_id: 2,
+            prompt: "hello".into(),
+            options: Default::default(),
+            attachments: vec![],
+        }]
+    );
+    assert_eq!(input.read_with(cx, |i, _| i.content.to_string()), "");
+    // A refused prompt (busy) comes back into the input.
+    let call = Call::TurnSend {
+        node_id: 2,
+        prompt: "hello".into(),
+        options: Default::default(),
+        attachments: vec![],
+    };
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            l.model.on_response(
+                &call,
+                Err(clerse_protocol::RpcError {
+                    code: "busy".into(),
+                    message: "a turn is running".into(),
+                }),
+            );
+        })
+    });
+    assert_eq!(input.read_with(cx, |i, _| i.content.to_string()), "hello");
+    // Esc: normal mode, the canvas has the keys again.
+    cx.simulate_keystrokes("escape");
+    assert_eq!(
+        wb.read_with(cx, |t, _| t.live_ref().unwrap().model.mode),
+        Mode::Normal
+    );
+    assert!(!cx.update(|w, cx| input.read(cx).focus.is_focused(w)));
+}
+
+#[gpui::test]
+fn up_and_down_in_the_composer_step_through_sent_messages(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    let input = wb.read_with(cx, |t, _| t.input.clone());
+    let text = |cx: &mut VisualTestContext| input.read_with(cx, |i, _| i.content.to_string());
+    // Nothing sent yet: Up has nowhere to go.
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("draft");
+    cx.simulate_keystrokes("up");
+    assert_eq!(text(cx), "draft");
+    cx.simulate_keystrokes("backspace backspace backspace backspace backspace");
+    // Send "one", "two", and "two" again (kept once).
+    for p in ["one", "two", "two"] {
+        cx.simulate_input(p);
+        cx.simulate_keystrokes("enter enter");
+    }
+    assert_eq!(sent(&wb, cx).len(), 3);
+    let camera = wb.read_with(cx, |t, _| t.camera);
+    cx.simulate_input("half");
+    let mut seen = vec![];
+    for k in ["up", "up", "up", "down", "down", "down"] {
+        cx.simulate_keystrokes(k);
+        seen.push(text(cx));
+    }
+    assert_eq!(seen, ["two", "one", "one", "two", "half", "half"]);
+    assert_eq!(
+        wb.read_with(cx, |t, _| t.camera),
+        camera,
+        "the arrows did not pan the canvas"
+    );
+    // A recalled prompt can be sent again; a refused (empty) one is not remembered.
+    cx.simulate_keystrokes("backspace backspace backspace backspace up up enter");
+    assert_eq!(
+        sent(&wb, cx),
+        vec![Call::TurnSend {
+            node_id: 2,
+            prompt: "one".into(),
+            options: Default::default(),
+            attachments: vec![],
+        }]
+    );
+    cx.simulate_keystrokes("enter enter");
+    assert!(sent(&wb, cx).is_empty(), "an empty prompt is refused");
+    cx.simulate_keystrokes("up");
+    assert_eq!(text(cx), "one");
+}
+
+/// V010 §2: each chat has its own composer history (a chat and its branches share one).
+#[gpui::test]
+fn each_chat_steps_through_its_own_sent_messages(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        for n in [node(3, None, Role::User), node(4, Some(3), Role::Assistant)] {
+            l.model.apply(Event::NodeCreated { node: n });
+        }
+        l.model.select(Some(2));
+        l.dirty = true;
+    });
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    let input = wb.read_with(cx, |t, _| t.input.clone());
+    let text = |cx: &mut VisualTestContext| input.read_with(cx, |i, _| i.content.to_string());
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("first chat");
+    cx.simulate_keystrokes("enter enter");
+    assert_eq!(sent(&wb, cx).len(), 1);
+    // The other chat: nothing to step back to.
+    cx.simulate_keystrokes("escape ]");
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    assert_eq!(wb.read_with(cx, |t, _| t.scene.selected), Some(3));
+    cx.simulate_keystrokes("enter up");
+    assert_eq!(text(cx), "");
+    // Back in the first chat its prompt comes back.
+    cx.simulate_keystrokes("escape [");
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    cx.simulate_keystrokes("enter up");
+    assert_eq!(text(cx), "first chat");
+}

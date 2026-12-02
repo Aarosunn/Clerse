@@ -1,0 +1,316 @@
+//! Pointer and keyboard routing through gpui's real hit-testing and key dispatch (test
+//! platform; headless sway has no pointer device).
+use super::*;
+use crate::client::Incoming;
+use crate::fixtures;
+use crate::scene::{Composer, Span};
+use crate::state::Model;
+use crate::views::camera::reveal;
+use clerse_protocol::{
+    Call, Decision, Event, Node, NodeContent, NodeStatus, PermissionRequest, Project, Role,
+    ServerMsg,
+};
+use gpui::{Modifiers, ScrollDelta, TestAppContext, TouchPhase, VisualTestContext};
+use serde_json::json;
+
+mod canvas_input;
+mod composer;
+mod drawer;
+mod held;
+mod items;
+mod read_mode;
+mod rename;
+mod requests;
+mod stream;
+mod views;
+mod windows;
+
+fn open(scene: Scene, cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
+    cx.update(crate::views::bind_keys);
+    let (wb, cx) = cx.add_window_view(|w, cx| Workbench::new(scene, w, cx));
+    cx.run_until_parked();
+    (wb, cx)
+}
+
+/// Windows whose entity carries the full composer (and with it the live input).
+fn full_windows(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<WinId> {
+    wb.read_with(cx, |t, cx| {
+        let mut v: Vec<WinId> = t
+            .windows
+            .iter()
+            .filter(|(_, e)| {
+                let w = e.read(cx);
+                let full = matches!(
+                    w.win.body,
+                    Body::Thread {
+                        composer: Composer::Full { .. },
+                        ..
+                    }
+                );
+                assert_eq!(full, w.input.is_some(), "input lives in the full composer");
+                full
+            })
+            .map(|(id, _)| *id)
+            .collect();
+        v.sort();
+        v
+    })
+}
+
+fn click(cx: &mut VisualTestContext, at: Point<Pixels>) {
+    cx.simulate_mouse_move(at, None, Modifiers::default());
+    cx.simulate_click(at, Modifiers::default());
+    cx.run_until_parked();
+}
+
+/// Click the centre of the element with debug selector `sel`.
+fn click_on(cx: &mut VisualTestContext, sel: &'static str) {
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    let b = cx
+        .debug_bounds(sel)
+        .unwrap_or_else(|| panic!("{sel} is drawn"));
+    click(cx, b.center());
+}
+
+// ------------------------------------------------------------ live mode
+
+fn node(id: i64, parent: Option<i64>, role: Role) -> Node {
+    Node {
+        id,
+        project_id: 1,
+        parent_id: parent,
+        role,
+        status: NodeStatus::Done,
+        content: NodeContent::default(),
+        claude_session_id: None,
+        x: 0.0,
+        y: 0.0,
+        created_at: 0,
+    }
+}
+
+/// A connected model with project 1 open: user 1 → assistant 2.
+fn live_model() -> Model {
+    let mut m = Model::new("/w");
+    m.on_connected();
+    let p = Project {
+        id: 1,
+        path: "/w".into(),
+        name: "w".into(),
+        created_at: 0,
+        ..Default::default()
+    };
+    m.on_response(
+        &Call::ProjectList {
+            include_trashed: true,
+        },
+        Ok(json!([p])),
+    );
+    let nodes = vec![node(1, None, Role::User), node(2, Some(1), Role::Assistant)];
+    m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
+    m
+}
+
+fn open_live(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
+    cx.update(crate::views::bind_keys);
+    let (wb, cx) = cx.add_window_view(|w, cx| Workbench::with_model(live_model(), w, cx));
+    cx.run_until_parked();
+    (wb, cx)
+}
+
+fn request(id: &str, project: i64) -> Incoming {
+    Incoming::msg(ServerMsg::event(Event::ControlRequest(PermissionRequest {
+        request_id: id.into(),
+        project_id: project,
+        node_id: 2,
+        tool_name: "Bash".into(),
+        input: json!({"command": "ls"}),
+        description: None,
+        decision_reason: None,
+        deadline_ms: 0,
+        tool_use_id: None,
+    })))
+}
+
+fn incoming(wb: &Entity<Workbench>, cx: &mut VisualTestContext, msg: Incoming) {
+    wb.update_in(cx, |t, w, cx| t.with_live(w, cx, |l| l.on_incoming(msg)));
+    cx.run_until_parked();
+}
+
+fn sent(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Call> {
+    wb.update(cx, |t, _| std::mem::take(&mut t.live_mut().unwrap().outbox))
+}
+
+fn responses(calls: &[Call]) -> Vec<(String, Decision)> {
+    calls
+        .iter()
+        .filter_map(|c| match c {
+            Call::PermissionRespond {
+                request_id,
+                decision,
+                ..
+            } => Some((request_id.clone(), *decision)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A live chat with one pinned file (a Viewer window), drawn.
+fn open_with_viewer(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
+    let (wb, cx) = open_live(cx);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.ui.pinned_files.push(crate::derive::PinnedFile {
+            path: "/w/a.txt".into(),
+            lines: vec!["one".into()],
+        });
+        l.dirty = true;
+    });
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    (wb, cx)
+}
+
+fn rect_of(wb: &Entity<Workbench>, cx: &mut VisualTestContext, id: WinId) -> crate::scene::Rect {
+    wb.read_with(cx, |t, _| {
+        t.scene.windows.iter().find(|w| w.id == id).unwrap().rect
+    })
+}
+
+fn view_of(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> View {
+    wb.read_with(cx, |t, _| t.view())
+}
+
+/// The daemon's answer to a View call, as the model applies it.
+fn view_answer(wb: &Entity<Workbench>, cx: &mut VisualTestContext, v: clerse_protocol::View) {
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.model.apply(Event::ViewUpdated { view: v });
+        l.dirty = true;
+    });
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+}
+
+fn a_view(id: i64, tabs: Vec<clerse_protocol::ViewTab>) -> clerse_protocol::View {
+    clerse_protocol::View {
+        id,
+        project_id: 1,
+        node_id: Some(2),
+        linked_id: None,
+        state: clerse_protocol::ViewState::Open,
+        tabs,
+        created_at: 0,
+        updated_at: 0,
+    }
+}
+
+fn turn_ends(wb: &Entity<Workbench>, cx: &mut VisualTestContext, ev: Event) {
+    incoming(wb, cx, Incoming::msg(ServerMsg::event(ev)));
+}
+
+fn box_text(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> String {
+    let input = wb.read_with(cx, |t, _| t.input.clone());
+    input.read_with(cx, |i, _| i.content.to_string())
+}
+
+/// Feeds a recorded daemon session straight into the model (no socket).
+fn play_tape(wb: &Entity<Workbench>, cx: &mut VisualTestContext, name: &str) {
+    play_tape_to(wb, cx, name, usize::MAX);
+}
+
+/// The first `lines` lines of a tape.
+fn play_tape_to(wb: &Entity<Workbench>, cx: &mut VisualTestContext, name: &str, lines: usize) {
+    let path = format!("{}/../../fixtures/tapes/{name}", env!("CARGO_MANIFEST_DIR"));
+    let mut calls = HashMap::new();
+    for line in std::fs::read_to_string(path).unwrap().lines().take(lines) {
+        let v: serde_json::Value = serde_json::from_str(line).unwrap();
+        if v["dir"] == "c2d" {
+            let r: clerse_protocol::Request = serde_json::from_value(v["msg"].clone()).unwrap();
+            // The recording client sent its prompt from its selection: be there too.
+            if let Call::TurnSend { node_id, .. } = &r.call {
+                let id = *node_id;
+                wb.update_in(cx, |t, w, cx| {
+                    t.with_live(w, cx, |l| l.model.select(Some(id)))
+                });
+            }
+            calls.insert(r.id, r.call);
+            continue;
+        }
+        let msg: ServerMsg = serde_json::from_value(v["msg"].clone()).unwrap();
+        wb.update_in(cx, |t, w, cx| {
+            t.with_live(w, cx, |l| match msg {
+                ServerMsg::Event(e) => l.model.apply(*e),
+                ServerMsg::Response(r) => {
+                    let res = match r.outcome {
+                        clerse_protocol::Outcome::Result(v) => Ok(v),
+                        clerse_protocol::Outcome::Error(e) => Err(e),
+                    };
+                    l.model.on_response(&calls[&r.id], res);
+                }
+            })
+        });
+        cx.run_until_parked();
+    }
+}
+
+/// A live chat whose node 2 has two tools (a Read and a Bash) in one View (id 1).
+fn open_with_tabs(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
+    let (wb, cx) = open_live(cx);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let call = |id: &str, name: &str, key: &str, v: &str| clerse_protocol::ToolCall {
+            id: id.into(),
+            name: name.into(),
+            input: json!({ key: v }),
+            result: Some("out".into()),
+            is_error: false,
+            ..Default::default()
+        };
+        let n = l.model.nodes.iter_mut().find(|n| n.id == 2).unwrap();
+        n.content.tools = vec![
+            call("a", "Read", "file_path", "/w/a.rs"),
+            call("b", "Bash", "command", "ls"),
+        ];
+        l.dirty = true;
+    });
+    let tabs = vec![tool_tab(&wb, cx, 0), tool_tab(&wb, cx, 1)];
+    view_answer(&wb, cx, a_view(1, tabs));
+    (wb, cx)
+}
+
+fn double_click(cx: &mut VisualTestContext, at: Point<Pixels>) {
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    let m = Modifiers::default();
+    cx.simulate_mouse_move(at, None, m);
+    for click_count in [1, 2] {
+        cx.simulate_event(gpui::MouseDownEvent {
+            button: MouseButton::Left,
+            position: at,
+            modifiers: m,
+            click_count,
+            first_mouse: false,
+        });
+        cx.simulate_event(gpui::MouseUpEvent {
+            button: MouseButton::Left,
+            position: at,
+            modifiers: m,
+            click_count,
+        });
+    }
+    cx.run_until_parked();
+}
+
+/// The tab for tool `t` of node 2.
+fn tool_tab(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    t: usize,
+) -> clerse_protocol::ViewTab {
+    wb.read_with(cx, |w, _| {
+        let m = &w.live_ref().unwrap().model;
+        crate::viewer::tab_for_tool(&m.nodes[m.index_of(2).unwrap()], t).unwrap()
+    })
+}
