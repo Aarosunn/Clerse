@@ -67,7 +67,10 @@ fn a_long_tool_target_keeps_its_end(cx: &mut gpui::TestAppContext) {
         )
     };
     // Longer than the row even after the note gave way (it shrinks first).
-    let (text, clip) = bounds("/tmp/clerse-fixture-proj/some/deeper/folder/tree/note.txt", cx);
+    let (text, clip) = bounds(
+        "/tmp/clerse-fixture-proj/some/deeper/folder/tree/note.txt",
+        cx,
+    );
     assert!(text.origin.x < clip.origin.x, "the start is cut");
     assert!(
         (f32::from(text.right()) - f32::from(clip.right())).abs() < 1.,
@@ -88,7 +91,10 @@ fn a_long_tool_status_shrinks_before_the_path(cx: &mut gpui::TestAppContext) {
     cx.run_until_parked();
     let text = cx.debug_bounds("tool-target").unwrap();
     let clip = cx.debug_bounds("tool-target-box").unwrap();
-    assert_eq!(text.origin.x, clip.origin.x, "the whole path shows: {text:?} {clip:?}");
+    assert_eq!(
+        text.origin.x, clip.origin.x,
+        "the whole path shows: {text:?} {clip:?}"
+    );
     assert!(clip.size.width >= text.size.width, "{text:?} in {clip:?}");
 }
 

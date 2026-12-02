@@ -291,7 +291,10 @@ fn the_plan_card_dismisses_to_a_note_and_the_note_reopens_it(cx: &mut TestAppCon
         let Body::Thread { items, .. } = &w.body else {
             panic!()
         };
-        items.iter().position(|i| matches!(i, Item::Plan(_))).unwrap()
+        items
+            .iter()
+            .position(|i| matches!(i, Item::Plan(_)))
+            .unwrap()
     });
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();

@@ -117,7 +117,10 @@ fn suggested_cards_follow_the_page() {
         let Main::Home(h) = scene(l, &st).screen.unwrap().main else {
             panic!()
         };
-        h.pickups.iter().map(|p| p.title.clone()).collect::<Vec<_>>()
+        h.pickups
+            .iter()
+            .map(|p| p.title.clone())
+            .collect::<Vec<_>>()
     };
     assert_eq!(titles(&l, HomeView::All), ["starred", "plain"]);
     assert!(titles(&l, HomeView::Starred).is_empty());

@@ -4,8 +4,8 @@ use super::*;
 use crate::icons::{Icon, icon};
 use gpui::{
     AnyElement, App, FontWeight, InteractiveElement, IntoElement, ParentElement, RenderOnce,
-    prelude::FluentBuilder,
     SharedString, StatefulInteractiveElement, Styled, StyledText, TextRun, Window, div,
+    prelude::FluentBuilder,
 };
 
 /// Assistant message: one flowing paragraph with inline code, built on `StyledText` runs so words

@@ -248,7 +248,8 @@ impl Model {
                 if self.selected_index().is_none() {
                     // Back to where this workspace was left (its camera comes back too), else
                     // the newest node on the canvas: that is where work continues.
-                    let shown: Vec<NodeId> = self.shown().iter().map(|&i| self.nodes[i].id).collect();
+                    let shown: Vec<NodeId> =
+                        self.shown().iter().map(|&i| self.nodes[i].id).collect();
                     let left = (self.project.and_then(|p| self.left_selection.get(&p)))
                         .copied()
                         .filter(|id| shown.contains(id));

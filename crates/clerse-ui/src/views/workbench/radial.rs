@@ -115,7 +115,8 @@ impl Workbench {
         };
         let rects = crate::select::drawn_rects(&self.scene, &self.hidden);
         // The canvas's left edge (the rail's right edge) in world units.
-        let left = (crate::views::fit::canvas_rect(0., 0.).x - self.camera.pan.x) / self.camera.zoom;
+        let left =
+            (crate::views::fit::canvas_rect(0., 0.).x - self.camera.pan.x) / self.camera.zoom;
         rects
             .into_iter()
             .map(|(id, r)| (id, fit_left(r, left)))
