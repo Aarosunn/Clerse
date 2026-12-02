@@ -105,7 +105,6 @@ impl Model {
             self.collection_open = false;
             self.depth.clear();
             self.selected = None;
-            self.camera = (-40.0, -40.0);
             self.fork_heads.clear();
         }
         // A pending menu Open for another project is void once a different one opens.

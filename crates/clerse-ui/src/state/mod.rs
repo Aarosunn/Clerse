@@ -20,9 +20,6 @@ use std::collections::{BTreeSet, HashMap};
 use crate::menu_live::{self, Action, Editing, Layer, MenuState};
 use crate::undo::{Entry, Surface, Undo};
 
-/// One h/l/arrow press, in screen pixels.
-const PAN_STEP: f32 = 120.0;
-
 /// The top-level view in live mode (SPEC §7.3: `c`, `r`, `tab`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum View {
@@ -246,11 +243,6 @@ pub struct Model {
     /// Chips above the text box: what the next turn carries (`attach`).
     pub attachments: Vec<AttachmentInput>,
     queued_attachments: Vec<AttachmentInput>,
-    /// Canvas camera, screen pixels; set by panning and by `follow`.
-    pub camera: (f32, f32),
-    pub zoom: f32,
-    /// Set when selection changes; the view scrolls the card into view and clears it.
-    pub follow_pending: bool,
     pub help: bool,
     pub connected: bool,
     /// First `g` of `g g` seen.
@@ -333,9 +325,6 @@ impl Model {
             attachments: vec![],
             queued_attachments: vec![],
             turn_options: Default::default(),
-            camera: (-40.0, -40.0),
-            zoom: 1.0,
-            follow_pending: false,
             help: false,
             connected: false,
             pending_g: false,

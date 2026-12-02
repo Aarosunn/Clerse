@@ -63,7 +63,6 @@ impl Model {
                 self.status = "edit cancelled: you moved to another thread".into();
             }
             self.selected = Some(id);
-            self.follow_pending = true;
         }
     }
 

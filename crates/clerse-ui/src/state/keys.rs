@@ -225,18 +225,6 @@ impl Model {
             "g" if was_g => self.select(self.shown().first().map(|&i| self.nodes[i].id)),
             "g" => self.pending_g = true,
             "G" => self.select(self.shown().last().map(|&i| self.nodes[i].id)),
-            "h" | "left" => self.camera.0 -= PAN_STEP,
-            "l" | "right" => self.camera.0 += PAN_STEP,
-            "up" => self.camera.1 -= PAN_STEP,
-            "down" => self.camera.1 += PAN_STEP,
-            "+" | "=" | "-" | "0" => {
-                self.zoom = match key {
-                    "-" => (self.zoom / 1.25).max(0.4),
-                    "0" => 1.0,
-                    _ => (self.zoom * 1.25).min(2.5),
-                };
-                self.follow_pending = true; // keep the selection on screen
-            }
             // V010-SPEC 6: `b` branches from the selected message (btw opens from `+` / the radial).
             "b" => return self.branch(),
             "E" => self.arm_description(),
