@@ -908,6 +908,27 @@ mod tests {
         assert_eq!(sent(&wb, cx), vec![Call::AsideRestore { aside_id: 7 }]);
     }
 
+    /// F verify4 14: Turn into branch closes the history (the camera goes to the branch).
+    #[gpui::test]
+    fn turn_into_branch_closes_the_btw_history(cx: &mut TestAppContext) {
+        let (wb, cx) = open(cx);
+        wb.update(cx, |t, _| {
+            t.live_mut().unwrap().model.asides.push(aside(7));
+            t.camera.pan.x += 400.; // room for the history left of the chat
+        });
+        cx.simulate_keystrokes("ctrl-b");
+        redraw(cx);
+        let row = cx.debug_bounds("btw-row-7").expect("row drawn").center();
+        cx.simulate_click(row, Modifiers::none());
+        redraw(cx);
+        let b = (cx.debug_bounds("btw-detail-branch"))
+            .expect("detail open")
+            .center();
+        cx.simulate_click(b, Modifiers::none());
+        assert_eq!(sent(&wb, cx), vec![Call::AsideBranch { aside_id: 7 }]);
+        assert_eq!(wb.read_with(cx, |t, _| t.btw.history), None);
+    }
+
     #[gpui::test]
     fn x_hides_every_child_and_shows_them_again(cx: &mut TestAppContext) {
         let (wb, cx) = open(cx);

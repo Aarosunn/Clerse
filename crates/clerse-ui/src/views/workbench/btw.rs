@@ -311,6 +311,9 @@ impl Workbench {
 
     /// Turn into branch: the branch resumes the btw's session; one that has a branch jumps to it.
     fn history_branch(&mut self, id: AsideId, window: &mut Window, cx: &mut Context<Self>) {
+        // The camera goes to the branch: the history stays behind (it drifted off screen still
+        // offering "Turn into branch", F verify4 14). Its row says "→ branch" when reopened.
+        self.btw.history = None;
         self.with_live(window, cx, |l| {
             let calls = l.model.aside_branch(id);
             l.send_all(calls);
