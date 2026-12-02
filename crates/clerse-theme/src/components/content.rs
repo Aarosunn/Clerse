@@ -385,11 +385,25 @@ pub fn tool_row(
                 .child(s(lead)),
         )
         .child(
-            mono(size, TEXT_SECONDARY)
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .child(s(rest)),
+            // A long target (a path) is cut at its start, so the file name stays (Verify B v1:
+            // "Write /tm"). The inner box shrinks to the room left and puts its text at its end:
+            // a target that fits sits left, one that does not overflows (clipped) on the left.
+            // ponytail: a hard clip, no "…"; measuring the text (as `Crumb` does) would add one.
+            div().flex_1().min_w_0().flex().child(
+                div()
+                    .debug_selector(|| "tool-target-box".to_string())
+                    .min_w_0()
+                    .overflow_hidden()
+                    .flex()
+                    .justify_end()
+                    .child(
+                        mono(size, TEXT_SECONDARY)
+                            .debug_selector(|| "tool-target".to_string())
+                            .flex_none()
+                            .whitespace_nowrap()
+                            .child(s(rest)),
+                    ),
+            ),
         )
         .child(
             // "+22 \u{2212}4" counts are green and red; a time stays hint grey.

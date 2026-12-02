@@ -1681,6 +1681,51 @@ mod tests {
         );
     }
 
+    /// One tool row in a 520 px column: room for a short target beside the long note.
+    struct Row(&'static str);
+
+    impl gpui::Render for Row {
+        fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+            div().w(px(520.)).flex().flex_col().child(ui::tool_row(
+                13.,
+                true,
+                [
+                    "Write",
+                    self.0,
+                    "did not apply · User denied in Clerse 0.0s",
+                ],
+                None,
+                ui::ToolMark::Failed,
+                0,
+            ))
+        }
+    }
+
+    /// Verify B v1: a long path is cut at its start, so its file name shows; a short one sits
+    /// left as before.
+    #[gpui::test]
+    fn a_long_tool_target_keeps_its_end(cx: &mut gpui::TestAppContext) {
+        let bounds = |target: &'static str, cx: &mut gpui::TestAppContext| {
+            let (_, cx) = cx.add_window_view(|_, _| Row(target));
+            cx.run_until_parked();
+            (
+                cx.debug_bounds("tool-target").unwrap(),
+                cx.debug_bounds("tool-target-box").unwrap(),
+            )
+        };
+        let (text, clip) = bounds("/tmp/clerse-fixture-proj/note.txt", cx);
+        assert!(text.origin.x < clip.origin.x, "the start is cut");
+        assert!(
+            (f32::from(text.right()) - f32::from(clip.right())).abs() < 1.,
+            "the end shows: {text:?} in {clip:?}"
+        );
+        let (text, clip) = bounds("a.txt", cx);
+        assert_eq!(
+            text.origin.x, clip.origin.x,
+            "a short one sits left: {text:?} {clip:?}"
+        );
+    }
+
     #[test]
     fn sending_a_message_refollows() {
         let thread = |items| Body::Thread {
