@@ -90,6 +90,8 @@ impl Workbench {
         let this = cx.entity().downgrade();
         Some(Rc::new(move |clicks, w, cx| {
             this.update(cx, |t, cx| {
+                // The crumb occludes the canvas press that would focus the workbench.
+                w.focus(&t.focus);
                 if clicks >= 2 {
                     t.rename_chat(w, cx);
                 } else {

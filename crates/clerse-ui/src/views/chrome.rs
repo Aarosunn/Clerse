@@ -60,7 +60,10 @@ pub fn crumb(
     if let Some(f) = on_thread {
         crumb = crumb.on_thread(move |n, w, cx| f(n, w, cx));
     }
+    // Occlude: a window drawn under the crumb must not take its presses (Verify A item 3).
     ui::popout((c.x + popout_start(c, len), c.y, len, CRUMB_DEPTH))
+        .id("crumb-popout")
+        .occlude()
         .child(crumb)
         .into_any_element()
 }

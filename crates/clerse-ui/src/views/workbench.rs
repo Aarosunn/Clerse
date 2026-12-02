@@ -4188,6 +4188,43 @@ mod tests {
         });
     }
 
+    /// Verify A item 3: with another chat's window drawn under the crumb, a click on the title
+    /// opens the list on the current chat; the window under it never sees the press.
+    #[gpui::test]
+    fn the_crumb_owns_its_clicks_over_a_window_under_it(cx: &mut TestAppContext) {
+        let (wb, cx) = open_live(cx);
+        wb.update(cx, |t, _| {
+            let l = t.live_mut().unwrap();
+            for n in [node(3, None, Role::User), node(4, Some(3), Role::Assistant)] {
+                l.model.apply(Event::NodeCreated { node: n });
+            }
+            l.model.select(Some(4));
+            l.dirty = true;
+        });
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+        // Put chat 1's window right under the crumb title.
+        let at = cx.debug_bounds("crumb-thread").unwrap().center();
+        let r = rect_of(&wb, cx, 1);
+        wb.update(cx, |t, _| {
+            t.glide = None;
+            let z = t.camera.zoom;
+            t.camera.pan = point(
+                f32::from(at.x) - (r.x + r.w / 2.) * z,
+                f32::from(at.y) - (r.y + r.h / 2.) * z,
+            );
+        });
+        click_on(cx, "crumb-thread");
+        wb.read_with(cx, |t, _| {
+            assert_eq!(
+                t.live_ref().unwrap().model.selected,
+                Some(4),
+                "chat 2 stays"
+            );
+            assert_eq!(t.switcher, Some(1), "the list ticks chat 2");
+        });
+    }
+
     /// V010 §2, §3, §6: a chat's x closes it (off the canvas, no confirm) and a branch's bin
     /// deletes it; `u` takes each back.
     #[gpui::test]
