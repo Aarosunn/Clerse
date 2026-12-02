@@ -500,8 +500,10 @@ impl ThreadWindow {
         if *self.win != *v.win {
             // A turn that starts in an existing window follows its tail like a new one.
             // Sending re-follows too: a new user message at the end, even before the reply starts.
+            // So does a new permission card, so its Allow / Deny are not left under the composer.
             if (streaming(&v.win.body) && !streaming(&self.win.body))
                 || sent(&self.win.body, &v.win.body)
+                || cards(&v.win.body) > cards(&self.win.body)
             {
                 self.follow_tail = true;
             }
@@ -600,6 +602,17 @@ fn sent(old: &Body, new: &Body) -> bool {
             b.len() > a.len() && matches!(b.last(), Some(Item::User(_)))
         }
         _ => false,
+    }
+}
+
+/// How many permission cards the thread shows (they sit at its end).
+fn cards(b: &Body) -> usize {
+    match b {
+        Body::Thread { items, .. } => items
+            .iter()
+            .filter(|i| matches!(i, Item::Permission(_)))
+            .count(),
+        _ => 0,
     }
 }
 
@@ -1680,5 +1693,45 @@ mod tests {
         assert!(sent(&old, &new));
         assert!(!sent(&new, &new), "nothing new");
         assert!(!sent(&new, &old));
+    }
+
+    #[test]
+    fn a_new_permission_card_refollows() {
+        let thread = |items| Body::Thread {
+            items,
+            composer: Composer::Compact {
+                placeholder: String::new(),
+            },
+        };
+        let card = Item::Permission(crate::scene::PermissionCard {
+            title: String::new(),
+            command: String::new(),
+            seconds_left: 0,
+            options: vec![],
+            preview: vec![],
+            preview_more: 0,
+        });
+        let base = crate::fixtures::load("canvas-1").unwrap().windows[0].clone();
+        let win = |items| Win {
+            body: thread(items),
+            ..base.clone()
+        };
+        let mut t = ThreadWindow::new(win(vec![]), Default::default(), Rc::new(|_, _, _| {}));
+        t.follow_tail = false;
+        let apply = |t: &mut ThreadWindow, items| {
+            let w = win(items);
+            let v = WinView {
+                win: &w,
+                anchored: vec![],
+                stack_back: vec![],
+                closed: vec![],
+            };
+            t.apply(v, false, None);
+        };
+        apply(&mut t, vec![card.clone()]);
+        assert!(t.follow_tail, "a card arrived");
+        t.follow_tail = false;
+        apply(&mut t, vec![card.clone(), Item::Stopped(None)]);
+        assert!(!t.follow_tail, "no new card");
     }
 }
