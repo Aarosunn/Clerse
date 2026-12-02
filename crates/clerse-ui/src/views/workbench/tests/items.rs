@@ -257,6 +257,52 @@ fn the_plan_card_dismisses_to_a_note_and_the_note_reopens_it(cx: &mut TestAppCon
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
     assert!(has(&wb, cx, false), "the card became the note");
-    click_on(cx, "plan-note");
+    // A long reply above, read from the top: the card would come back below the fold.
+    wb.update(cx, |t, cx| {
+        let l = t.live_mut().unwrap();
+        let n = l.model.nodes.iter_mut().find(|n| n.id == 2).unwrap();
+        n.content.text = "a line\n\n".repeat(80);
+        l.dirty = true;
+        t.windows[&1].update(cx, |w, _| {
+            w.follow_tail = false;
+            w.scroll.set_offset(point(px(0.), px(0.)));
+        });
+    });
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    // The note's own click (it is below the fold here, so not through the pointer).
+    let note = wb.read_with(cx, |t, _| {
+        let w = t.scene.windows.iter().find(|w| w.id == 1).unwrap();
+        let Body::Thread { items, .. } = &w.body else {
+            panic!()
+        };
+        (items.iter())
+            .position(|i| matches!(i, Item::PlanNote { .. }))
+            .unwrap()
+    });
+    wb.update(cx, |t, cx| {
+        t.tool_click(1, note, crate::views::items::ToolClick::Plan, cx)
+    });
+    cx.run_until_parked();
     assert!(has(&wb, cx, true), "the note brought the card back");
+    // ...scrolled into view (F verify4 05), not left under the composer.
+    let item = wb.read_with(cx, |t, _| {
+        let w = t.scene.windows.iter().find(|w| w.id == 1).unwrap();
+        let Body::Thread { items, .. } = &w.body else {
+            panic!()
+        };
+        items.iter().position(|i| matches!(i, Item::Plan(_))).unwrap()
+    });
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    let (top, bottom, view) = wb.read_with(cx, |t, cx| {
+        let s = t.windows[&1].read(cx).scroll.clone();
+        // Child bounds are unscrolled: add the offset for where the card shows.
+        let (b, off) = (s.bounds_for_item(item).unwrap(), s.offset().y);
+        (b.origin.y + off, b.bottom() + off, s.bounds())
+    });
+    assert!(
+        top >= view.origin.y && bottom <= view.bottom(),
+        "{top:?}..{bottom:?} in {view:?}"
+    );
 }

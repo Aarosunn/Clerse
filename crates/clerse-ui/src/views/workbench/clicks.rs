@@ -427,10 +427,16 @@ impl Workbench {
             return;
         };
         if c == ToolClick::Plan {
-            if !l.ui.plan_hidden.remove(&node) {
+            let restored = l.ui.plan_hidden.remove(&node);
+            if !restored {
                 l.ui.plan_hidden.insert(node);
             }
             l.dirty = true;
+            // The card is much taller than its note: bring it into view (F verify4 05: it sat
+            // half under the composer). Same item index; the scroll applies at the next layout.
+            if restored {
+                self.scroll_to(win, item, cx);
+            }
             return cx.notify();
         }
         if let ToolClick::Open(t) = c
