@@ -1,0 +1,221 @@
+//! Camera: glide, zoom, pan, fit and the minimap jump.
+
+use super::*;
+
+impl Workbench {
+    pub(super) fn now_ms(&self) -> f64 {
+        #[cfg(test)]
+        if let Some(ms) = self.frozen_ms {
+            return ms;
+        }
+        self.clock.elapsed().as_secs_f64() * 1e3
+    }
+
+    /// Where the camera is going (a running glide's end), else where it is.
+    pub(super) fn target_camera(&self) -> Camera {
+        self.glide.map_or(self.camera, |g| Camera {
+            pan: point(g.to.0.0, g.to.0.1),
+            zoom: g.to.1,
+        })
+    }
+
+    /// Move the camera by itself to (pan, zoom), eased over `ms` (at once with motion off).
+    pub(super) fn glide_to(&mut self, pan: (f32, f32), zoom: f32, ms: u64) {
+        let shown = ((self.camera.pan.x, self.camera.pan.y), self.camera.zoom);
+        let now = self.now_ms();
+        let g = Glide::retarget(self.glide.as_ref(), shown, (pan, zoom), now, glide_ms(ms));
+        if g.done(now) {
+            self.glide = None;
+            self.camera = Camera {
+                pan: point(pan.0, pan.1),
+                zoom,
+            };
+        } else {
+            self.glide = Some(g);
+        }
+    }
+
+    /// This frame's step of a running glide; scroll offsets (px) follow the zoom.
+    pub(super) fn step_glide(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(g) = self.glide else { return };
+        let now = self.now_ms();
+        let (pan, zoom) = g.at(now);
+        self.rescale_scrolls(zoom / self.camera.zoom, cx);
+        self.camera = Camera {
+            pan: point(pan.0, pan.1),
+            zoom,
+        };
+        if g.done(now) {
+            self.glide = None;
+        } else {
+            window.request_animation_frame();
+        }
+    }
+
+    /// Zoom keeping the screen point `at` fixed. Scroll offsets are px, so rescale them too.
+    pub fn set_zoom(&mut self, zoom: f32, at: Point<f32>, cx: &mut Context<Self>) {
+        if !self.on_canvas() {
+            return;
+        }
+        self.camera_auto = false;
+        self.glide = None;
+        let ratio = self.camera.zoom_about(zoom, at);
+        self.rescale_scrolls(ratio, cx);
+        cx.notify();
+    }
+
+    /// Zoom keys `+` / `-` / `0` (and the bottom bar): zoom about the canvas centre, eased;
+    /// repeated presses compound on where the camera is going. `dir` > 0 is in, < 0 out, 0 resets.
+    /// In and out go to the next multiple of 10% of the bottom bar's label (87% → 90% or 80%).
+    pub(super) fn zoom_step(&mut self, dir: f32, window: &Window, cx: &mut Context<Self>) {
+        if !self.on_canvas() {
+            return;
+        }
+        if dir == 0. {
+            self.clear_positions();
+            self.save_positions("reset layout");
+        }
+        let (w, h) = size_f(window.viewport_size());
+        let c = chrome::canvas_rect(w, h);
+        let mut t = self.target_camera();
+        // The label is `zoom_percent * zoom` (`chrome::zoom_label`); 100 in the live app.
+        let base = self.scene.zoom_percent as f32 / 100.;
+        let live = self.live_ref().is_some();
+        let zoom = if dir == 0. {
+            // The standard view: 90% in the live app (fixtures keep their mockup's natural size).
+            if live { ZOOM_HOME } else { 1. }
+        } else {
+            zoom_snap(t.zoom * base, dir > 0.) / base
+        };
+        t.zoom_about(zoom, point(c.x + c.w / 2., c.y + c.h / 2.));
+        if dir == 0.
+            && let Some(win) = self.home_win(c)
+        {
+            // On a fresh project the home chat goes back in place too.
+            let (x, y) = home_pan(win, c);
+            t.pan = point(x, y);
+        }
+        self.camera_auto = false;
+        let ratio = t.zoom / self.camera.zoom;
+        self.glide_to((t.pan.x, t.pan.y), t.zoom, motion::BASE_MS);
+        if self.glide.is_none() {
+            // Landed at once (motion off): scroll offsets follow the zoom now.
+            self.rescale_scrolls(ratio, cx);
+        }
+        cx.notify();
+    }
+
+    /// A click or drag on the minimap: centre the canvas on that point (at once: the user's own).
+    pub(super) fn minimap_to(
+        &mut self,
+        at: Point<Pixels>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (w, h) = size_f(window.viewport_size());
+        let c = chrome::canvas_rect(w, h);
+        let pan = chrome::minimap_pan(c, self.camera.zoom, (at.x.into(), at.y.into()));
+        self.glide = None;
+        self.camera_auto = false;
+        self.camera.pan = point(pan.0, pan.1);
+        cx.notify();
+    }
+
+    pub(super) fn pan_by(&mut self, dx: f32, dy: f32, cx: &mut Context<Self>) {
+        if !self.on_canvas() {
+            return;
+        }
+        self.camera_auto = false;
+        self.glide = None;
+        self.camera.pan.x += dx;
+        self.camera.pan.y += dy;
+        cx.notify();
+    }
+
+    /// The pointer at `at` (window px) as the dot stream sees it, in grid space: None when the
+    /// effect is off, another view is shown, or the pointer is not on bare canvas (outside the
+    /// canvas, on a popout, or over a window: the stream never plays there).
+    /// A point where a shift-press may start a pan: inside the canvas, off the popouts.
+    pub(super) fn pan_zone(&self, at: Point<Pixels>, window: &Window) -> bool {
+        let (w, h) = size_f(window.viewport_size());
+        let c = chrome::canvas_rect(w, h);
+        let pop = fit::popouts(c, self.scene.focus, self.scene.minimap);
+        let (x, y) = (f32::from(at.x), f32::from(at.y));
+        c.x <= x && x < c.x + c.w && c.y <= y && y < c.y + c.h && !fit::on_popout(c, pop, x, y)
+    }
+
+    pub(super) fn stream_point(&self, at: Point<Pixels>, window: &Window) -> Option<(f32, f32)> {
+        if !stream_on() || !self.on_canvas() {
+            return None;
+        }
+        let inside =
+            |r: Rect, x: f32, y: f32| r.x <= x && x < r.x + r.w && r.y <= y && y < r.y + r.h;
+        let (w, h) = size_f(window.viewport_size());
+        let c = chrome::canvas_rect(w, h);
+        let pop = fit::popouts(c, self.scene.focus, self.scene.minimap);
+        let (x, y) = (f32::from(at.x), f32::from(at.y));
+        let cam = self.camera;
+        let (wx, wy) = ((x - cam.pan.x) / cam.zoom, (y - cam.pan.y) / cam.zoom);
+        let bare = inside(c, x, y)
+            && !fit::on_popout(c, pop, x, y)
+            && !drawn_rects(&self.scene, &self.hidden)
+                .iter()
+                .any(|(_, r)| inside(*r, wx, wy));
+        bare.then_some((wx - GRID_PHASE.0, wy - GRID_PHASE.1))
+    }
+
+    /// The pointer moved: the stream follows it on bare canvas and lets go elsewhere. The notify
+    /// starts the frames; `canvas_frame` keeps them coming only while a dot is lit.
+    pub(super) fn stream_move(
+        &mut self,
+        at: Point<Pixels>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        match self.stream_point(at, window) {
+            Some(p) => {
+                self.stream.aim(p, self.now_ms() / 1e3);
+                cx.notify();
+            }
+            None => self.stream.leave(),
+        }
+    }
+
+    /// A fixture's first frame, or a resize while nobody has moved the camera since it was fitted
+    /// (a fixture, or a project `Follow` just opened): fit the composition to the canvas. Any other
+    /// resize keeps the world point at the canvas centre. Never zooms once the user has.
+    pub(super) fn fit_camera(&mut self, c: Rect, cx: &mut Context<Self>) {
+        if self.last_canvas.is_none() && self.live_ref().is_none() {
+            self.camera_auto = true;
+        }
+        match self.last_canvas {
+            Some(old) if old == c => {}
+            _ if self.camera_auto => {
+                self.glide = None;
+                let (pan, zoom) = fit::initial_camera(c);
+                self.rescale_scrolls(zoom / self.camera.zoom, cx);
+                self.camera = Camera {
+                    pan: point(pan.0, pan.1),
+                    zoom,
+                };
+            }
+            Some(old) => {
+                let pan = fit::recentre((self.camera.pan.x, self.camera.pan.y), old, c);
+                self.camera.pan = point(pan.0, pan.1);
+            }
+            None => {}
+        }
+        self.last_canvas = Some(c);
+    }
+
+    /// Window scroll offsets are px: a zoom by `ratio` scales them too.
+    pub(super) fn rescale_scrolls(&self, ratio: f32, cx: &mut Context<Self>) {
+        if ratio == 1. {
+            return;
+        }
+        for e in self.windows.values() {
+            let s = &e.read(cx).scroll;
+            s.set_offset(s.offset() * ratio);
+        }
+    }
+}
