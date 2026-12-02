@@ -1314,13 +1314,14 @@ impl Model {
                 node,
                 reader,
             } => {
-                let calls = if Some(project) == self.project {
+                let mut calls = menu_live::restore_on_open(&self.menu_live(0), project, node);
+                calls.extend(if Some(project) == self.project {
                     node.map_or_else(Vec::new, |n| self.open_node(n))
                 } else {
                     let calls = self.open_project(project);
                     self.select_after_load = node;
                     calls
-                };
+                });
                 self.leave_menu(if reader { View::Reader } else { View::Canvas });
                 calls
             }
@@ -4352,6 +4353,54 @@ mod tests {
         let roots: Vec<_> = m.chat_roots().iter().map(|n| n.id).collect();
         assert_eq!(roots, vec![5]);
         assert!(m.is_off_canvas(4) && !m.is_off_canvas(5));
+    }
+
+    #[test]
+    fn opening_a_trashed_chat_from_the_hub_restores_and_reopens_it() {
+        use clerse_protocol::{Author, ItemState};
+        let mut m = model();
+        let mut root = node(1, None, Role::User);
+        root.content.off_canvas = true;
+        root.content.state = ItemState::Trashed;
+        m.upsert(root);
+        let calls = m.perform(Action::Open {
+            project: 1,
+            node: Some(2),
+            reader: false,
+        });
+        assert_eq!(
+            calls,
+            vec![
+                Call::ChatUpdate {
+                    node_id: 1,
+                    title: None,
+                    description: None,
+                    by: Author::Owner,
+                    starred: None,
+                    collection: None,
+                    state: Some(ItemState::Active),
+                },
+                Call::ChatCanvas {
+                    node_id: 1,
+                    off_canvas: false,
+                },
+            ]
+        );
+        // A trashed workspace comes out of the trash too.
+        let mut p = m.projects[0].clone();
+        p.state = ItemState::Trashed;
+        m.apply(Event::ProjectUpdated { project: p });
+        let calls = m.perform(Action::Open {
+            project: 1,
+            node: None,
+            reader: false,
+        });
+        assert!(calls.contains(&Call::ProjectUpdate {
+            project_id: 1,
+            starred: None,
+            collection: None,
+            state: Some(ItemState::Active),
+        }));
     }
 
     /// The chat with root 1 answered as closed (`chat.canvas {off_canvas: true}`).

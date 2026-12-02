@@ -2256,6 +2256,43 @@ fn open(st: &mut MenuState, live: &Live, reader: bool) -> Option<Action> {
     }
 }
 
+/// Opening a trashed workspace or chat from the Hub takes it out of the trash first (owner
+/// decision, tour v3): the `project.update` / `chat.update` that make it active again. A chat
+/// trash also closed on the canvas reopens through the Open itself (`Model::open_node`).
+pub fn restore_on_open(live: &Live, project: ProjectId, node: Option<NodeId>) -> Vec<Call> {
+    let mut calls = vec![];
+    if live
+        .projects
+        .iter()
+        .any(|p| p.id == project && p.state == ItemState::Trashed)
+    {
+        calls.push(Call::ProjectUpdate {
+            project_id: project,
+            starred: None,
+            collection: None,
+            state: Some(ItemState::Active),
+        });
+    }
+    let nodes = live.nodes.get(&project).map_or(&[][..], Vec::as_slice);
+    let parent = |id: NodeId| nodes.iter().find(|n| n.id == id);
+    let mut root = node.and_then(parent);
+    while let Some(p) = root.and_then(|n| n.parent_id).and_then(parent) {
+        root = Some(p);
+    }
+    if let Some(r) = root.filter(|r| r.content.state == ItemState::Trashed) {
+        calls.push(Call::ChatUpdate {
+            node_id: r.id,
+            title: None,
+            description: None,
+            by: Author::Owner,
+            starred: None,
+            collection: None,
+            state: Some(ItemState::Active),
+        });
+    }
+    calls
+}
+
 fn respond(r: &PermissionRequest, decision: Decision, message: Option<String>) -> Action {
     Action::Send(Call::PermissionRespond {
         request_id: r.request_id.clone(),
