@@ -48,7 +48,7 @@ Things the overnight agent could not do or decide alone. Nothing needed sudo.
       `ModalGuard` grace period and `key_modal` path as its key (`Workbench::click_decision`), only on the
       front request's card; a queued card and a question card do nothing. One difference from the keys:
       a click also answers while the composer has the focus. The menu / inbox decision buttons stay
-      keys-only. Tests: `a_decision_click_*` in `views/workbench.rs`.
+      keys-only. Tests: `a_decision_click_*` in `views/workbench/tests/`.
 
 ## To do yourself
 - [ ] **Persistent processes (ADR 0009), run 6 / review-7:** (1) background shells now die with their parked process

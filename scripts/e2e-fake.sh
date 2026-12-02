@@ -6,7 +6,7 @@
 #   btw -> btw -> branch -> chat close / reopen -> r read mode.
 # Mouse-only actions (a chat's x, the btw's "Turn into branch") have no pointer here: their
 # daemon calls go over the socket and the shots show the UI following the events; the clicks
-# themselves are covered by the gpui tests in crates/clerse-ui/src/views/workbench.rs.
+# themselves are covered by the gpui tests in crates/clerse-ui/src/views/workbench/tests/.
 # Everything runs headless in a private sway with a private socket and data dir (the user's
 # daemon on the default socket is never touched). Each step is verified against the daemon
 # (node.list / events.subscribe over the socket) and the fake claude's stdin log; any failed

@@ -372,3 +372,32 @@ version `run7/tour/TOUR.html`. 151 commits on `v0.1` since the spec commit; not 
   tools unseen, purge age, `assistant_delta` rows, canvas.set event, View deviations, `ctrl-n` / `ctrl-o`, trashing a
   running chat, opening trashed items, Note row + Organize, inbox hold, CLAUDE.md fixture version 2.1.332 vs 2.1.333,
   merge + tag); the run-6 sign-offs still open (same file); `docs/HUMAN.md` run-7 items.
+
+## Run 7, after the wrap: tested tour, fixes, preview polish, refactor (2026-12-02, owner mostly away)
+- **Tour reworked:** three agents drove all 17 v0.1.0 features with the mouse in a private headless sway (virtual
+  pointer, fake claude, private socket and data dir; reports `run7/verify/{A,B,C}.md`): 15 passed, 2 failed. Tour v3
+  (artifact YSF4zXRS) = owner calls only: 14 behaviour + 7 look questions with recommendations. Keyboard review moved
+  post-v0 (`docs/POST-V0.md`). Owner said "make decisions": all recommendations adopted (`run7/DECISIONS-v3.md`).
+- **Bug fixes (17 commits, 6f0b0c6..b80bca5):** Hub New / Workspaces + open the picker; first workspace by mouse;
+  chat counts exclude branches; one-click workspace switch; palette over the canvas; crumb owns its clicks; new
+  permission cards scroll into view; turn status only in its own window; status cleared on workspace switch; window
+  controls act on the first click; smaller copy / clipping fixes. "Old chat not resumed after migration" was a
+  truncated log, not a bug (`run7/verify/resume.md`).
+- **Decision fixes (9 commits, 93bbd5e..644b4ce):** trashing a running chat cancels its turn first; rings show while
+  a request waits (y/a/n guard unchanged); opening a trashed chat or workspace restores it; a new branch is placed
+  clear of its parent; plan card ring; btw history on the left; minimised View shrinks to its tab; "View" wording;
+  Hub inbox Allow / Always / Deny clickable through the same `decide()` + hold + undo path as the keys.
+- **Refactor (23 commits, e3fe4f9..bdae712):** behaviour-preserving split of clerse-ui and clerse-theme into feature
+  modules (largest product file 792 lines, was 6407); 3 identical helpers deduped, dead camera / zoom fields removed.
+  Daemon untouched; the claude driver split is planned for owner review. Summary: `run7/refactor/SUMMARY.md`
+  (artifact GZV3JLj8).
+- **Preview:** Dsov v20 (post-v0 Antigravity subagent, Before | v0 | After switch) and v21 (polish: branches never
+  overlap, consistent branch names and crumb, the look calls above; `agy-preview/polish/NOTES.md`).
+- **How verified:** fmt, clippy `-D warnings`, `cargo test --workspace` (696 passed, 2 ignored) under the 4 GB cap
+  after each merge and after every refactor commit; `scripts/e2e-fake.sh` passed after the decision fixes and after
+  the refactor. `views::stats::tests::spread_and_cpu_clock` is a pre-existing CPU-clock flake under load (passes
+  alone). New UI fixes were checked by unit / gpui tests; only the decision fixes were also looked at on screen.
+- **Open questions (owner):** review the permission-adjacent changes (Hub inbox clicks, rings in request mode); the
+  daemon split plan and test-only code (SUMMARY.md); the three Antigravity preview questions (Hub row, radial start,
+  result card straight into the chat); rail shows the "clerse" wordmark, not the workspace name (gpui cannot rotate
+  text); then merge `v0.1` into main and tag v0.1.0. Not merged, not pushed, not tagged.
