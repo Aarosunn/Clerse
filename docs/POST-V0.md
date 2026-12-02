@@ -346,9 +346,79 @@ used: `CLAUDE_CONFIG_DIR=<dir>` per account (separate login, the official binary
 Clerse shows each account's 5 h / weekly usage side by side; at most a prompt "Max is full, Pro has 70%" for the
 owner to decide.
 
-## Hermes integrations (2026-12-01, owner wants to discuss; nothing decided)
-Topic to discuss: how Hermes Agent (Nous Research) could plug into Clerse. Already touched: its learning loop
-(skills written/refined from experience) inspired "Self-improvement loop, eval-gated"; cortextOS lists a `hermes`
-runtime (experimental); rumour that Hermes may be among the first apps allowed to use Gemini subscriptions. Open
-questions for the discussion: Hermes as another driven agent (ACP or its own protocol?), reusing its skills/memory
-format, or only borrowing ideas.
+## Hermes, Clermy and personal agents (2026-12-01 discussion, owner direction; nothing built)
+- Hermes Agent (Nous Research): rebuild its core traits in Clerse as **Clermy** (Clerse + Hermes): an always-on
+  addon with memory, skills, cron, a chat gateway (Telegram/email) and an inbox. Hermes itself can still join later
+  as one more agent driver. Its learning loop inspired "Self-improvement loop, eval-gated".
+- Personal agents (all launched fall 2026, no public APIs found): Claude Duet (Anthropic, proactive, connectors,
+  invited US Pro/Max, shares Claude limits), Meta Muse (Muse Spark, cloud VM, shops/emails/books), Instinct (startup,
+  SMS/email, $35/mo, perpetual data-license terms -> skip). They can only meet Clerse through shared channels
+  (email, calendar, messages); maybe a custom MCP connector for Duet (unverified). Plan: one-way, Clerse posts
+  results to the owner's channels, the agents read them. Never automate their apps.
+
+## Architecture: core + drivers + addons (2026-12-01 discussion, owner direction; nothing built)
+Goal: a small, readable core that changes little after v1; new features arrive as addons. Performance is not the
+main issue (DB and socket are microseconds; turns are seconds of model time); the goals are functionality, few bugs,
+a responsive UI, concise features, a smaller codebase (abstractions over from-scratch code, but few dependencies).
+
+**Core areas**
+| Area | Parts |
+|---|---|
+| DATA | Store: DAG (adjacency list in SQLite) + config (settings, layouts, keymaps as versioned files) |
+| CONTROL | Permissions: tool approvals, addon capabilities, audit log |
+| EXECUTION | Actions (named commands, chains, key/event bindings) · Workflows (steps, gates, retries, `delegate_task`) · Scheduler (queue, quota windows, caps, timed jobs) |
+| COMMUNICATION | Socket API (versioned, only way in) · Events (one feed + message bus) · UI data |
+| UI | GPUI client: theme tokens, layout slots, palette, which-key |
+| DRIVERS | claude -p (native) · ACP: Codex Luna, AGY Neon, pi, DeepSeek dsh, Hermes |
+Build order: actions + events -> workflows + ACP driver -> addons.
+
+**Crates (future)**: clerse-protocol (contract) · clerse-daemon (DATA, CONTROL, EXECUTION, COMMUNICATION as
+modules) · clerse-drivers (new; per-provider deps) · clerse-ui + clerse-theme · clerse-tape (dev tool). Split a crate
+only for a process boundary, heavy deps, or a contract addons build against.
+
+**Core notes (hygiene, not speed)**
+- Store: stop saving `assistant_delta` rows (node row + in-memory `live_text` already hold the text; a debug switch
+  if replay timing is wanted); index `nodes(parent_id)`; `prepare_cached`; one recursive query for `ancestors()`;
+  `cache_size` cap. No graph DB (tree-shaped, small, simple queries; embedded graph DBs are immature). If links grow:
+  an `edges(src, dst, kind)` table, then a derived graph index only if multi-hop queries get slow. No SQLite fork.
+- Socket: batch deltas per frame (~16 ms), serialize once, diffs not whole nodes, per-chat subscriptions, version
+  handshake. Keep NDJSON (socat, tapes); no binary format.
+- Events: durable (saved) vs live-only (deltas, progress); cursor resume (`since <id>`); filters; slow consumers lag,
+  never block; retention; messages are durable events + nodes. No external broker.
+- UI data: addons send data in a small fixed component set (text, list, card, table, form, progress, chart, button,
+  image path) into declared slots; theme tokens only; buttons name actions; diffs by id; virtualized lists; one
+  update per frame per addon; a stuck addon goes stale, never freezes the UI.
+- Memory: the claude processes dominate (150-400 MB each + MCP children); see "Speed and memory". Set budgets for
+  Clerse itself (e.g. daemon < 30 MB, UI < 200 MB) with a test that fails past them.
+
+**Extensions**
+- Three kinds: agents Clerse drives (drivers, ACP first: each brings its own plugin ecosystem), embedded tools
+  (neovim via `nvim --embed`, terminal, run panel), Clerse addons (out-of-process socket clients, manifest with
+  capabilities, off until enabled, first-party addons in the repo, no distros).
+- Tiers, lowest that works: 0 config · 1 skills/prompts/CLAUDE.md · 2 MCP · 3 read-only socket clients · 4 full
+  addons (write/spawn). No in-process scripting (Lua/WASM) unless out-of-process proves too slow.
+- Plugin systems compared (best to copy first): Claude Code (subprocess hooks + MCP, any language) > Hermes
+  (broad registry, off until enabled, optional host process) > pi (best event list, in-process TS) > DeepSeek dsh
+  (everything is a plugin, unstable) > OpenCode > omp > Goose (MCP only). Lessons: Neovim distro churn, VS Code's
+  shared extension host, Zed/Figma sandboxes with small APIs, Helix's zero-config defaults.
+- Most POST-V0 features are workflows (checks after done, parallel attempts/council, recipes with gates,
+  improvement loop) or watchers (loop/stall flag, approval suggestions, progress predictor), plus MCP tools (vision
+  proxy, search). Core-only: store, permission bridge, drivers, scheduler, queue, emulated resume, message bus, UI
+  slots.
+
+**UI customization without Neovim's gatekeeping**
+Zero-config defaults; settings UI with live preview mirrored 1:1 by a TOML file (no setting without UI); palette
+shows every action + key, which-key after a pause; reset/undo everywhere; presets (Simple / Power) instead of
+distros. Levels: theme -> keymap -> layout slots -> addon panels (UI data) -> source. Neovim-level power comes from
+**composition** (layout tree of built-in components, chained actions bound to keys/events), stored as data.
+**Meta Clerse** writes customizations from plain language: preview, accept, commit (revertable); source-level
+patches kept as small branches it rebases and tests on each update. Same safety rules as "Self-improving Clerse".
+
+**Size (2026-12-01, quick grep count, no blanks/comments)**: ~40k lines Rust product code (ui 23.6k, theme 9.8k,
+daemon 5.1k, protocol 0.8k, tape 0.8k), ~20k Rust tests. Guess after cleanup, same features: ~28k (ui ~15k,
+theme ~7k, daemon core ~3.2k, drivers ~1.4k, protocol ~0.8k, tape ~0.6k), -30%; the UI is ~8-9k of the cut.
+A real audit (ponytail-audit + review) comes first; well post-v0.
+
+**Performance guesses (unmeasured; app layer, idle, one chat)**: Clerse target ~150 MB / ~0.3 s start vs VS Code
+~600 MB / 2 s, T3 Code ~400 MB / 1.5 s, Zed ~200 MB / 0.4 s, OpenCode ~170 MB / 0.7 s, pi ~110 MB / 0.5 s. Gaps
+shrink once the agent process is counted. Measure all six once before quoting any of this.
