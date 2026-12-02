@@ -183,11 +183,11 @@ fn thread(t: &ThreadRow, last: bool) -> Div {
             .truncate()
             .child(sh(&t.name)),
     )
-    .children(
-        t.note
-            .as_ref()
-            .map(|n| text(TYPE_META, TEXT_FAINT).flex_none().child(sh(n))),
-    )
+    .children(t.note.as_ref().map(|n| {
+        // Faint grey vanishes on the brick cursor row: secondary there, like its agent icon.
+        let c = if t.cursor { TEXT_SECONDARY } else { TEXT_FAINT };
+        text(TYPE_META, c).flex_none().child(sh(n))
+    }))
     .child(div().flex_1())
     .child(
         mono(
