@@ -208,8 +208,8 @@ impl Model {
         });
         if let Some(id) = draft.map(|n| n.id) {
             self.select(Some(id));
-            // The ring's New branch can run while a request waits: the composer opens after it.
-            self.enter_mode(Mode::Insert);
+            // The ring's New branch can run while a request waits: the composer takes the keys.
+            self.focus_new_composer();
             return vec![];
         }
         vec![Call::BranchCreate {

@@ -122,14 +122,19 @@ fn disconnect_returns_queued_prompt_and_it_never_auto_sends() {
     assert_eq!(m.prompt.text, "hi");
 }
 
+/// Rewritten (F verify4 t2): the branch reply used to wait for the modal to close, which drew a
+/// composer whose keys still answered the card. Now the new branch's composer takes the keys
+/// (typing is text, the safe failure); leaving it gives them back to the card.
 #[test]
-fn branch_reply_during_modal_waits_for_the_modal_to_close() {
+fn branch_reply_during_modal_takes_the_keys_for_its_composer() {
     let mut m = model();
     let calls = press(&mut m, &["b"]);
     m.apply(Event::ControlRequest(permission("r1", "Bash", json!({}))));
     let mut draft = node(9, Some(4), Role::User);
     draft.status = NodeStatus::Draft;
     m.on_response(&calls[0], Ok(json!(draft)));
+    assert_eq!(m.mode, Mode::Insert);
+    m.key("escape");
     assert_eq!(m.mode, Mode::Modal);
     m.apply(Event::PermissionResolved {
         request_id: "r1".into(),
@@ -139,7 +144,7 @@ fn branch_reply_during_modal_waits_for_the_modal_to_close() {
         resolved_at: None,
         tool_use_id: None,
     });
-    assert_eq!(m.mode, Mode::Insert);
+    assert_eq!(m.mode, Mode::Normal);
 }
 
 #[test]
@@ -224,6 +229,30 @@ fn a_turn_started_elsewhere_follows_and_says_streaming() {
     assert_eq!(m.selected, Some(5));
     assert_eq!(m.status, "streaming…");
     assert_eq!(m.status_scope(), Some(5));
+}
+
+/// F verify4 t2 (safety): a new chat made while a request waits gets the keys, so typed text
+/// is text and never answers the card; leaving its composer gives the keys back to the card.
+#[test]
+fn a_new_chat_takes_the_keys_from_a_waiting_request() {
+    for parent in [None, Some(2)] {
+        let mut m = model();
+        m.apply(Event::ControlRequest(permission("r1", "Bash", json!({}))));
+        assert_eq!(m.mode, Mode::Modal);
+        let call = Call::BranchCreate {
+            project_id: 1,
+            parent_id: parent,
+        };
+        let mut draft = node(9, parent, Role::User);
+        draft.status = NodeStatus::Draft;
+        m.on_response(&call, Ok(json!(draft)));
+        assert_eq!(m.mode, Mode::Insert, "{parent:?}");
+        // The view sends typed text to the input; the model only sees named keys here.
+        assert!(m.key("a").is_empty(), "no answer while typing");
+        assert_eq!(m.permissions.len(), 1);
+        m.key("escape");
+        assert_eq!(m.mode, Mode::Modal, "the card has the keys again");
+    }
 }
 
 #[test]
