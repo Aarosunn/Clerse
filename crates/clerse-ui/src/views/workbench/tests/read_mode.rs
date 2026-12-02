@@ -34,6 +34,26 @@ fn reader_round_trip_keeps_selection_draft_and_camera(cx: &mut TestAppContext) {
     assert_eq!(view_of(&wb, cx), View::Canvas);
 }
 
+/// F verify4 25b/25d: with the Reader's composer focused, the header's canvas control (and the
+/// rail's Canvas, the same action) still leaves read mode; the draft stays.
+#[gpui::test]
+fn a_click_leaves_read_mode_while_the_composer_has_the_keys(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_keystrokes("r");
+    assert_eq!(view_of(&wb, cx), View::Reader);
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("draft");
+    let input = wb.read_with(cx, |t, _| t.input.clone());
+    assert!(cx.update(|w, cx| input.read(cx).focus.is_focused(w)));
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    let b = cx.debug_bounds("reader-control-0").expect("the control");
+    cx.simulate_click(b.center(), Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(view_of(&wb, cx), View::Canvas);
+    assert_eq!(box_text(&wb, cx), "draft");
+}
+
 #[gpui::test]
 fn expand_enters_read_mode_and_minimise_or_unexpand_leaves_it(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);

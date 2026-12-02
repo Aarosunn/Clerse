@@ -30,10 +30,10 @@ impl Workbench {
             R::Home => return self.crumb_home(window, cx),
             R::Daemon => return,
         };
-        // A click must not switch views (and move the composer) under the user's cursor.
-        if self.input.read(cx).focus.is_focused(window) {
-            return;
-        }
+        // A click is explicit, unlike a key typed into the composer: leave the composer (as Esc
+        // would, the draft stays) and act. The Reader's rail and header did nothing until Esc
+        // (F verify4 25b/25d).
+        self.leave_composer(window, cx);
         for k in keys {
             if !self.model_key(k, false, window, cx) {
                 return;
@@ -55,6 +55,15 @@ impl Workbench {
                 _ => {}
             }
             cx.notify();
+        }
+    }
+
+    /// A click on chrome while the composer has the keys: out of it first, as Esc would. Insert
+    /// mode counts even when the press already took the focus (the keys would be text).
+    fn leave_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let typing = self.live_ref().is_some_and(|l| l.model.mode == Mode::Insert);
+        if typing || self.input.read(cx).focus.is_focused(window) {
+            self.focus_canvas(window, cx);
         }
     }
 
@@ -117,8 +126,8 @@ impl Workbench {
 
     /// Crumb workspace name: the menu's home (`tab`).
     pub(super) fn crumb_home(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.input.read(cx).focus.is_focused(window) || !self.model_key("tab", false, window, cx)
-        {
+        self.leave_composer(window, cx);
+        if !self.model_key("tab", false, window, cx) {
             return;
         }
         if let Some(l) = self.live_mut()
