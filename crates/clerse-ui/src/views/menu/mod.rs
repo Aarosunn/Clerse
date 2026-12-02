@@ -954,18 +954,33 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(450));
         cx.update(|w, _| w.refresh());
         cx.run_until_parked();
+        // Every Click the menu emits, to check the bulge's click is the only one.
+        let got = std::rc::Rc::new(std::cell::RefCell::new(vec![]));
+        let sink = got.clone();
+        let menu = wb.read_with(cx, |t, _| t.menu_view.clone().unwrap());
+        cx.update(|_, cx| {
+            cx.subscribe(&menu, move |_, c: &Click, _| {
+                sink.borrow_mut().push(c.clone())
+            })
+            .detach()
+        });
         let mut seen = vec![];
         // Rewritten: the sidebar has four nav rows (Home, Starred, Archive, Trash), so the
-        // first two workspaces are rows 4 and 5.
-        for row in [1, 2] {
+        // first two workspaces are rows 4 and 5. Rewritten again: a workspace row now opens its
+        // canvas on one click, so the Hub is reopened before the second row, and the check is
+        // on the emitted clicks rather than the cursor the click used to leave behind.
+        for row in [4, 5] {
             // Back to Home (the table), then hover sidebar row `row` and click its bulge.
+            if wb.read_with(cx, |t, _| t.view()) != View::Menu {
+                cx.simulate_keystrokes("tab");
+            }
             wb.update(cx, |t, _| {
                 let l = t.live_mut().unwrap();
                 l.model.menu.screen = crate::menu_live::MenuScreen::Home;
             });
             cx.run_until_parked();
             let at = cx
-                .debug_bounds(["menu-icon-row-4", "menu-icon-row-5"][row - 1])
+                .debug_bounds(["menu-icon-row-4", "menu-icon-row-5"][row - 4])
                 .expect("row")
                 .center();
             cx.simulate_mouse_move(at, None, Modifiers::default());
@@ -973,20 +988,19 @@ mod tests {
             let b = cx.debug_bounds("menu-bulge").expect("bulge open");
             // Over the bulge's body, to the right of the label's start: inside the main card,
             // where the workspace table's rows are.
-            // (Row 2's bulge body overlaps the first table row from its middle down.)
+            // (Row 5's bulge body overlaps the first table row from its middle down.)
             let on = gpui::point(b.origin.x + px(BULGE_LEAD + 30.), b.center().y + px(15.));
+            got.borrow_mut().clear();
             cx.simulate_click(on, Modifiers::default());
             cx.run_until_parked();
-            let (ws, chats) = wb.read_with(cx, |t, _| {
-                let m = &t.live_ref().unwrap().model.menu;
-                (m.ws, m.chats)
-            });
-            // The sidebar row opens that workspace's chat list. Had the click fallen through to
-            // the table row beneath, `Click::Row` would have put the cursor on the table.
-            assert!(chats, "row {row}");
-            seen.push(ws);
+            // Only the sidebar row's click: had it fallen through to the table row beneath, a
+            // `Click::Row` would follow it.
+            assert_eq!(*got.borrow(), [Click::Nav(row)], "row {row}");
+            let (view, project) =
+                wb.read_with(cx, |t, _| (t.view(), t.live_ref().unwrap().model.project));
+            assert_eq!(view, View::Canvas, "row {row} opens its workspace");
+            seen.push(project);
         }
         assert_ne!(seen[0], seen[1], "{seen:?}");
-        assert!(seen.iter().all(Option::is_some));
     }
 }

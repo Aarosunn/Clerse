@@ -402,7 +402,9 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
 /// The sidebar's nav rows before the workspaces: Home, Starred, Archive, Trash.
 const NAV_ROWS: usize = 4;
 
-/// Sidebar row `i`: a Home view, or an active workspace (Home, its chat list under the cursor).
+/// Sidebar row `i`: a Home view, or an active workspace. A workspace row is navigation, not a
+/// list row: one click switches to that workspace's canvas (the Hub keeps it under the cursor,
+/// its chat list open, for the next visit). List rows keep cursor-then-open (`row`).
 fn nav(st: &mut MenuState, live: &Live, i: usize) -> Option<Action> {
     if st.layer != Layer::None {
         return None;
@@ -431,6 +433,11 @@ fn nav(st: &mut MenuState, live: &Live, i: usize) -> Option<Action> {
             // Its chats: the details card's list takes the cursor (as `l` would).
             st.chats = true;
             st.details_collapsed = false;
+            return Some(Action::Open {
+                project: id,
+                node: None,
+                reader: false,
+            });
         }
     }
     None

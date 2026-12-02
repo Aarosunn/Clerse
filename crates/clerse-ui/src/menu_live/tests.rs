@@ -967,10 +967,19 @@ fn sidebar_rows_route_home_workspaces_waiting_and_canvas() {
     assert_eq!(sb.canvas_label, "Canvas");
     assert_eq!(click(&mut st, &l, Click::Waiting), None);
     assert_eq!(st.screen, MenuScreen::Inbox);
-    // Nav(4) is the first workspace, after the four nav rows: Home, with it under the cursor.
-    assert_eq!(click(&mut st, &l, Click::Nav(4)), None);
-    assert_eq!(st.screen, MenuScreen::Home);
+    // Nav(4) is the first workspace, after the four nav rows. Rewritten: one click used to only
+    // put it under the cursor; a workspace row now switches to its canvas at once (the Hub keeps
+    // it under the cursor for the next visit).
     let first = workspaces(&l)[0].p.id;
+    assert_eq!(
+        click(&mut st, &l, Click::Nav(4)),
+        Some(Action::Open {
+            project: first,
+            node: None,
+            reader: false
+        })
+    );
+    assert_eq!(st.screen, MenuScreen::Home);
     assert_eq!(st.ws, Some(first));
     assert!(st.chats, "its chat list has the cursor");
     assert_eq!(click(&mut st, &l, Click::Nav(0)), None);
