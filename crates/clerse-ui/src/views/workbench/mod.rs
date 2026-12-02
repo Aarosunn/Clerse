@@ -2744,20 +2744,13 @@ enum Toggle {
 
 use crate::scene::Win;
 
-#[path = "btw.rs"]
 mod btw;
-#[path = "canvas_chats.rs"]
 mod canvas_chats;
-#[path = "canvas_save.rs"]
 mod canvas_save;
-#[path = "radial.rs"]
 mod radial;
 
-#[path = "collection.rs"]
 mod collection;
-#[path = "read_mode.rs"]
 mod read_mode;
-#[path = "view_windows.rs"]
 mod view_windows;
 
 /// Scrim plus `panel` centred horizontally, `top` design px from the top of a 1000 px window
