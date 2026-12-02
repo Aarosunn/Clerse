@@ -264,6 +264,9 @@ pub enum Action {
     /// Leave the menu, then run these canvas keys as if pressed there (palette canvas
     /// commands): some are model keys, some are the view's own (camera, minimap).
     Run(&'static [&'static str]),
+    /// The folder picker for a new workspace (the view's `ctrl-o`); the Hub stays open, as it
+    /// does for `ctrl-o` pressed there.
+    PickFolder,
     /// Leave the menu.
     Close,
 }

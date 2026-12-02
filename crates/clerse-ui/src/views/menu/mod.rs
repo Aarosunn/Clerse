@@ -609,6 +609,28 @@ mod tests {
     }
 
     #[gpui::test]
+    fn new_and_the_workspaces_plus_both_ask_for_a_new_workspace(cx: &mut TestAppContext) {
+        let scene = menu_fixtures::load("menu-1").unwrap();
+        let (view, cx) = cx.add_window_view(|w, cx| MenuView::new(scene, w, cx));
+        cx.simulate_resize(size(px(1600.), px(1000.)));
+        cx.run_until_parked();
+        let got = std::rc::Rc::new(std::cell::RefCell::new(vec![]));
+        let sink = got.clone();
+        cx.update(|_, cx| {
+            cx.subscribe(&view, move |_, c: &Click, _| {
+                sink.borrow_mut().push(c.clone())
+            })
+            .detach()
+        });
+        for sel in ["menu-new", "menu-ws-add"] {
+            let at = cx.debug_bounds(sel).expect(sel).center();
+            cx.simulate_click(at, Modifiers::default());
+            cx.run_until_parked();
+        }
+        assert_eq!(*got.borrow(), [Click::New, Click::New]);
+    }
+
+    #[gpui::test]
     fn the_search_bar_centres_over_the_main_card_in_both_sidebar_states(cx: &mut TestAppContext) {
         for fixture in ["menu-1", "menu-1-collapsed"] {
             let scene = menu_fixtures::load(fixture).unwrap();

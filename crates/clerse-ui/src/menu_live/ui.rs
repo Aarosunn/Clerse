@@ -237,7 +237,7 @@ pub enum Click {
     Waiting,
     /// The "Canvas" row and the top-bar logo: back to the canvas.
     Canvas,
-    /// "New": a new workspace, from the folder picker (`ctrl-o`).
+    /// "New" and the Workspaces header's "+": a new workspace, from the folder picker (`ctrl-o`).
     New,
     /// The top search field: `/`.
     Search,
@@ -333,7 +333,7 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
             None
         }
         Click::Canvas => (st.layer == Layer::None).then_some(Action::Close),
-        Click::New => Some(Action::Run(&["ctrl-o"])),
+        Click::New => Some(Action::PickFolder),
         Click::Search => {
             if st.layer == Layer::None {
                 key(st, live, "/")

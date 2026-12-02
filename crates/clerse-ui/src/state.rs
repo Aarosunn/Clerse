@@ -1267,6 +1267,10 @@ impl Model {
                 self.replay.extend(view);
                 model.iter().flat_map(|k| self.key(k)).collect()
             }
+            Action::PickFolder => {
+                self.replay.push("ctrl-o");
+                vec![]
+            }
             Action::Open {
                 project,
                 node,

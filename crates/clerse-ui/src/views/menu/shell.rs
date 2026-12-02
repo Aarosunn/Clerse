@@ -264,6 +264,7 @@ pub fn sidebar(s: &Sidebar, icons: bool, tx: &Tx) -> Div {
                 // Like `button(..).size(Large)` with the mockup's tighter left padding.
                 text_w(TYPE_CONTROL_LARGE, TEXT, WEIGHT_MEDIUM)
                     .id("menu-new")
+                    .debug_selector(|| "menu-new".into())
                     .cursor_pointer()
                     .text_color(color(CURSOR_TEXT))
                     .hover(|s| s.bg(color(NEW_HOVER)))
@@ -293,7 +294,24 @@ pub fn sidebar(s: &Sidebar, icons: bool, tx: &Tx) -> Div {
                 .flex_col()
                 .children(s.nav.iter().enumerate().map(row))
                 .child(div().h(u(12.)).flex_none())
-                .child(menu_sidebar_header(&s.collections_header, true))
+                .child(
+                    // The header's "+" is New's twin: a hit area over its right end.
+                    div()
+                        .relative()
+                        .child(menu_sidebar_header(&s.collections_header, true))
+                        .child(
+                            div()
+                                .id("menu-ws-add")
+                                .debug_selector(|| "menu-ws-add".into())
+                                .absolute()
+                                .top_0()
+                                .right_0()
+                                .h_full()
+                                .w(u(36.))
+                                .cursor_pointer()
+                                .on_click(tx.on(Click::New)),
+                        ),
+                )
                 .children(
                     s.collections
                         .iter()

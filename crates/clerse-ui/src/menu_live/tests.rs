@@ -1290,17 +1290,18 @@ fn the_model_keeps_the_hub_stack_and_shows_what_it_undid() {
 
 #[test]
 fn new_workspace_is_the_folder_picker() {
-    // The New button and the palette row replay ctrl-o, which the view turns into the picker.
+    // The New button (and the Workspaces "+") and the palette row replay ctrl-o, which the view
+    // turns into the picker. New keeps the Hub open, like ctrl-o pressed in the Hub.
     let l = live(vec![]);
     let mut st = MenuState::default();
     let a = click(&mut st, &l, Click::New).unwrap();
-    assert_eq!(a, Action::Run(&["ctrl-o"]));
+    assert_eq!(a, Action::PickFolder);
     let mut m = crate::state::Model::new("/home/me");
     m.on_connected();
     m.view = crate::state::View::Menu;
     assert!(m.perform(a).is_empty());
     assert_eq!(m.replay, ["ctrl-o"]);
-    assert_ne!(m.view, crate::state::View::Menu);
+    assert_eq!(m.view, crate::state::View::Menu);
     let found = matching("new workspace");
     assert_eq!(found[0].0.cmd, Cmd::Canvas(&["ctrl-o"]));
 }
