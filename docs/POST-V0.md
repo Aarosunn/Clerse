@@ -60,6 +60,9 @@ Add as soon as real use runs into them.
 - Long or still-running command output (tail, "N more lines", exit code, live lines).
 - Plan approval card for plan mode.
 - Plan auto-update (read Claude's todo list, then per-item checks, then a cheap model judge).
+- Notes (2026-12-02, owner): v0.1 notes are Claude-made only (btw "Pin to View"), read-only, no personal
+  edits. Add drawer "Note" stays off. Later: user-written / editable notes (needs a multi-line editor in a
+  View tab).
 
 ## History control (2026-11-29, owner ideas; nothing decided, needs an ADR: it touches the claude driver)
 Clerse owns the history (SQLite), so it can clean, edit and rewind what Claude sees. Experiments and verified
