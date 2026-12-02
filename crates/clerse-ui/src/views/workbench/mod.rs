@@ -255,6 +255,11 @@ impl Workbench {
             t.model_key("enter", false, w, cx);
         })
         .detach();
+        // Derive on notify, before the frame: a derive inside `render` notifies the cached
+        // window views mid-draw, which gpui marks but schedules no frame for, so a turn's end
+        // stayed unpainted until the next input. Notifies made during a draw do not reach
+        // observers, and a clean refresh notifies nothing, so this does not loop.
+        cx.observe_self(|t, cx| t.refresh(cx)).detach();
         let focus = cx.focus_handle();
         window.focus(&focus);
         Workbench {

@@ -247,6 +247,40 @@ fn the_send_button_is_a_stop_square_while_a_turn_runs(cx: &mut TestAppContext) {
     assert_eq!(sent(&wb, cx), vec![Call::TurnCancel { node_id: Some(2) }]);
 }
 
+/// The turn's end alone redraws the window: no pointer move, no forced refresh. Window views
+/// are cached, and the derive that changes them runs inside the canvas's own draw.
+#[gpui::test]
+fn a_turn_end_redraws_its_window_without_input(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    cx.run_until_parked();
+    let ev = |e| Incoming::msg(ServerMsg::event(e));
+    incoming(
+        &wb,
+        cx,
+        ev(Event::AssistantDelta {
+            node_id: 2,
+            text: "wor".into(),
+        }),
+    );
+    assert!(cx.debug_bounds("composer-stop").is_some());
+    incoming(
+        &wb,
+        cx,
+        ev(Event::Result {
+            node_id: 2,
+            text: "ok".into(),
+            cost_usd: None,
+            session_id: None,
+            usage: json!(null),
+            is_error: false,
+            reason: None,
+        }),
+    );
+    // Debug bounds of reused (stale) paint linger, so look for the new button.
+    assert!(cx.debug_bounds("composer-send").is_some());
+}
+
 #[gpui::test]
 fn enter_focuses_the_composer_and_its_text_reaches_submit(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
