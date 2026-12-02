@@ -283,13 +283,14 @@ fn a_closed_chat_is_not_drawn_and_its_row_goes() {
 }
 
 #[test]
-fn a_branch_opens_below_right_of_its_chat_overlapping_its_corner() {
+fn a_branch_opens_below_its_chat_shifted_right_clear_of_it() {
     let mut nodes = chain();
     nodes.extend([u(5, Some(2)), a(6, 5)]);
     let d = run(&model(nodes), &UiState::default());
     let (c, b) = (win(&d, 1).rect, win(&d, 5).rect);
     assert!(b.x > c.x && b.x < c.x + c.w, "{c:?} {b:?}");
-    assert!(b.y > c.y && b.y < c.y + c.h, "{c:?} {b:?}");
+    // Tour v3: clear of the parent (it used to overlap the chat's corner).
+    assert!(b.y > c.y + c.h, "{c:?} {b:?}");
     assert_eq!(win(&d, 5).section, win(&d, 1).section);
 }
 

@@ -1,6 +1,7 @@
 //! The workbench arrangement (V010-SPEC 2, 6): one row per chat, oldest at the top. A row is the
-//! chat window, its branches below-right of their parent (overlapping its bottom-right corner a
-//! little; siblings stack under each other, deeper levels further right) and its open Viewers in
+//! chat window, its branches clear of their parent (a branch of the chat under it, shifted right;
+//! a branch of a branch right of its parent, one step down; siblings stack under each other, one
+//! column per depth, so no two windows overlap: preview `posBranches`) and its open Views in
 //! a column right of that tree. A row's height is its whole tree, so a growing tree pushes the
 //! later chats down. The Parked column stays on the left. Pure: no gpui.
 //!
@@ -46,11 +47,14 @@ const ROW_PAD_BOTTOM: f32 = 35.;
 pub const CHAT_W: f32 = 511.;
 pub const CHAT_H: f32 = 773.;
 
-/// Branch windows: width, how far one overlaps its parent's bottom-right corner
-/// (x, y), and the gap between stacked siblings (preview `BOV`, `BOVY`, `BSTACK`).
+/// Branch windows (preview polish D1): width; a branch of the chat starts `BRANCH_IN_X` in from
+/// the chat's right edge and `BRANCH_BELOW` under it; a branch of a branch `SUB_RIGHT` right of
+/// its parent and `SUB_DOWN` below its top; stacked siblings are `BRANCH_STACK` apart.
 pub const BRANCH_W: f32 = 588.;
-const BRANCH_OVER_X: f32 = 56.;
-const BRANCH_OVER_Y: f32 = 28.;
+const BRANCH_IN_X: f32 = 56.;
+const BRANCH_BELOW: f32 = 26.;
+const SUB_RIGHT: f32 = 28.;
+const SUB_DOWN: f32 = 28.;
 const BRANCH_STACK: f32 = 22.;
 
 /// Pinned files (wide enough for a side-by-side diff).
@@ -159,9 +163,14 @@ fn row(c: &ChatIn, top: f32) -> ChatOut {
         if cols.len() <= d {
             cols.resize(d + 1, f32::NEG_INFINITY);
         }
+        let (x, y) = if d == 0 {
+            (right(&p) - BRANCH_IN_X, bottom(&p) + BRANCH_BELOW)
+        } else {
+            (right(&p) + SUB_RIGHT, p.y + SUB_DOWN)
+        };
         let r = Rect {
-            x: right(&p) - BRANCH_OVER_X,
-            y: (bottom(&p) - BRANCH_OVER_Y).max(cols[d]),
+            x,
+            y: y.max(cols[d]),
             w: BRANCH_W,
             h: b.h,
         };
@@ -361,34 +370,39 @@ mod tests {
     }
 
     #[test]
-    fn branches_spawn_below_right_stack_and_go_deeper_right() {
-        // 0 and 1 off the chat, 2 off 0, 3 off the chat again.
+    fn branches_sit_clear_of_their_parent_and_never_overlap() {
+        // 0 and 1 off the chat, 2 off 0, 3 off the chat again, 4 off 2, 5 off 1.
         let l = workbench(
             0,
             &[chat(
-                &[(None, 220.), (None, 300.), (Some(0), 220.), (None, 220.)],
+                &[
+                    (None, 220.),
+                    (None, 300.),
+                    (Some(0), 220.),
+                    (None, 220.),
+                    (Some(2), 400.),
+                    (Some(1), 220.),
+                ],
                 0,
             )],
             0,
         );
         let (m, b) = (l.chats[0].main, &l.chats[0].branches);
-        // Overlapping the chat's bottom-right corner a little.
-        assert_eq!(b[0].x, right(&m) - BRANCH_OVER_X);
-        assert_eq!(b[0].y, bottom(&m) - BRANCH_OVER_Y);
-        assert!(b[0].x < right(&m) && b[0].y < bottom(&m));
+        // A branch of the chat: 56 in from its right edge, 26 under it.
+        assert_eq!(b[0].x, right(&m) - BRANCH_IN_X);
+        assert_eq!(b[0].y, bottom(&m) + BRANCH_BELOW);
         // Siblings stack under, one gap apart, same x.
         assert_eq!(b[1].x, b[0].x);
         assert_eq!(b[1].y, bottom(&b[0]) + BRANCH_STACK);
         assert_eq!(b[3].y, bottom(&b[1]) + BRANCH_STACK);
-        // A branch of a branch: below-right of its parent, one column further right.
-        assert_eq!(b[2].x, right(&b[0]) - BRANCH_OVER_X);
-        assert_eq!(b[2].y, bottom(&b[0]) - BRANCH_OVER_Y);
-        // Same-depth windows never overlap.
-        for (i, x) in b.iter().enumerate() {
-            for y in &b[i + 1..] {
-                if x.x == y.x {
-                    assert!(!overlaps(x, y), "{x:?} {y:?}");
-                }
+        // A branch of a branch: 28 right of its parent, 28 below its top.
+        assert_eq!(b[2].x, right(&b[0]) + SUB_RIGHT);
+        assert_eq!(b[2].y, b[0].y + SUB_DOWN);
+        // No window overlaps another (the chat included).
+        let all: Vec<&Rect> = std::iter::once(&m).chain(b).collect();
+        for (i, x) in all.iter().enumerate() {
+            for y in &all[i + 1..] {
+                assert!(!overlaps(x, y), "{x:?} {y:?}");
             }
         }
     }

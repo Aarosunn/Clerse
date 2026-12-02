@@ -56,7 +56,7 @@ pub fn exits_left(from_win: &Rect, to_win: &Rect) -> bool {
     to_win.x < from_win.x + from_win.w && !drops(from_win, to_win)
 }
 
-/// A target spawned below-right of its source, overlapping it (a branch, V010-SPEC 6): its line
+/// A target below its source that starts inside its x-range (a branch of the chat, V010-SPEC 6): its line
 /// leaves the source's right edge, goes out [`DROP_OUT`] and drops onto the target's top edge.
 pub fn drops(from_win: &Rect, to_win: &Rect) -> bool {
     to_win.x > from_win.x && to_win.x < from_win.x + from_win.w && to_win.y > from_win.y
