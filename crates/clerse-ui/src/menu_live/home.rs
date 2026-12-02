@@ -287,7 +287,8 @@ pub(super) fn pickup_picks<'a>(cx: &'a Ctx) -> Vec<(&'a Ws<'a>, &'a Th<'a>)> {
         .all
         .iter()
         .flat_map(|w| w.threads.iter().map(move |t| (w, t)))
-        .filter(|(w, t)| hit(&format!("{} {}", w.p.name, t.title), f))
+        // Chats only, as the Hub counts them: a branch is not a card of its own.
+        .filter(|(w, t)| t.is_chat() && hit(&format!("{} {}", w.p.name, t.title), f))
         .collect();
     all.sort_by_key(|(w, t)| (t.dot == Dot::Idle, -t.last, w.p.id, t.head));
     all.truncate(3);

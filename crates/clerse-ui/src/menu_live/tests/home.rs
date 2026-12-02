@@ -86,6 +86,19 @@ fn thread_counts_are_heads_and_fork_heads_count() {
     assert_eq!(counts(&l), (3, 1));
 }
 
+/// Suggested lists chats, like the Hub's counts: a newer branch is not a card next to them.
+#[test]
+fn suggested_cards_are_chats_not_branches() {
+    let mut ns = turn(1, None, "chat", NOW - 10 * MIN);
+    ns.extend(turn(3, Some(2), "more", NOW - 5 * MIN));
+    ns.extend(turn(5, Some(2), "br", NOW - MIN));
+    let l = live(vec![(project(1, "p", 0), ns)]);
+    assert_eq!(workspaces(&l)[0].threads.len(), 2, "the branch is a thread");
+    let h = home_of(&l, &MenuState::default());
+    let titles: Vec<_> = h.pickups.iter().map(|p| p.title.as_str()).collect();
+    assert_eq!(titles, ["chat"]);
+}
+
 #[test]
 fn pickups_put_waiting_and_running_first_then_recent() {
     let mut ns = turn(1, None, "idle newest", NOW - MIN);
