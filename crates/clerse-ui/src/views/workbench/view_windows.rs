@@ -352,6 +352,9 @@ impl Workbench {
         let saved = l.model.layout.clone().unwrap_or_default();
         let layout = crate::placement::place(&saved, &self.scene.windows, &rects, |_| false);
         let calls = l.model.set_layout(layout, Some("tile Views"));
+        // Replaces an earlier "no open Views" (F verify4 36).
+        let n = ids.len();
+        l.model.status = format!("tiled {n} View{}", if n == 1 { "" } else { "s" });
         l.send_all(calls);
         l.dirty = true;
         cx.notify();

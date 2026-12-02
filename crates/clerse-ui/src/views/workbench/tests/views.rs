@@ -369,6 +369,8 @@ fn g_in_the_views_panel_tiles_the_chats_views_beside_it_and_tidy_leaves_them(
     let r = rect_of(&wb, cx, v);
     assert_eq!((r.x, r.y), (c.x + c.w + 32., c.y), "{c:?} {r:?}");
     assert_eq!(r.w, 760.);
+    let status = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone());
+    assert_eq!(status, "tiled 1 View", "not a stale \"no open Views\"");
     let calls = sent(&wb, cx);
     assert!(
         matches!(&calls[..], [Call::CanvasSet { layout, .. }]
