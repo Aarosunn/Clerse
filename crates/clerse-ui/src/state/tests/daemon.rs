@@ -212,6 +212,20 @@ fn returning_to_a_workspace_restores_its_selection() {
     assert_eq!(m.selected, Some(4));
 }
 
+/// W verify4 new 2: a turn started over the socket (not from this UI) is followed and its
+/// status says it streams, not the last turn's "turn done".
+#[test]
+fn a_turn_started_elsewhere_follows_and_says_streaming() {
+    let mut m = model();
+    m.status = "turn done · $0.0000".into();
+    let mut reply = node(5, Some(4), Role::Assistant);
+    reply.status = NodeStatus::Streaming;
+    m.apply(Event::NodeCreated { node: reply });
+    assert_eq!(m.selected, Some(5));
+    assert_eq!(m.status, "streaming…");
+    assert_eq!(m.status_scope(), Some(5));
+}
+
 #[test]
 fn a_request_selects_its_thread_unless_typing() {
     let mut m = model();

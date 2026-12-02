@@ -492,6 +492,12 @@ impl Model {
                     if starts || self.selected.is_none() {
                         self.select(Some(id));
                     }
+                    // Started elsewhere (the socket, another client): say so as a local send
+                    // does, not the last turn's "turn done".
+                    if starts {
+                        self.status = "streaming…".into();
+                        self.scope_status(id);
+                    }
                 }
             }
             Event::AssistantDelta { node_id, text } => {
