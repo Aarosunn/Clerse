@@ -1019,7 +1019,7 @@ pub fn views_panel(
                 .hover(|s| s.bg(color(hover_fill(WINDOW_RAISED))))
                 .cursor_pointer()
                 .child(text(TYPE_LABEL, TEXT).child("Tile"))
-                .tooltip(text_tip("Tile the open Views beside the chat (g)"))
+                .tooltip(text_tip_below("Tile the open Views beside the chat (g)"))
                 .on_click(move |_, w, cx| on_tile(w, cx)),
         )
         .child(
@@ -1109,25 +1109,40 @@ pub fn views_panel(
 
 /// A hover tooltip that shows `text` in full (a View tab's title cut by its ellipsis).
 pub fn text_tip(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> gpui::AnyView {
-    let text = text.into();
+    tip(text.into(), 0.)
+}
+
+/// [`text_tip`] dropped below the pointer's row (gpui opens tips at the pointer), so it does not
+/// cover the controls beside a button on that row (the Views panel's x, Verify B v4).
+fn text_tip_below(
+    text: impl Into<SharedString>,
+) -> impl Fn(&mut Window, &mut App) -> gpui::AnyView {
+    tip(text.into(), 24.)
+}
+
+fn tip(text: SharedString, drop: f32) -> impl Fn(&mut Window, &mut App) -> gpui::AnyView {
     move |_, cx| {
         let t = text.clone();
-        gpui::AppContext::new(cx, |_| TextTip(t)).into()
+        gpui::AppContext::new(cx, |_| TextTip(t, drop)).into()
     }
 }
 
-struct TextTip(SharedString);
+/// Text, and how far below the pointer it starts (design px).
+struct TextTip(SharedString, f32);
 
 impl gpui::Render for TextTip {
     fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
-        div()
-            .px(u(8.))
-            .py(u(4.))
-            .rounded(u(6.))
-            .bg(color(WINDOW_RAISED))
-            .border_1()
-            .border_color(color(WINDOW_HAIRLINE))
-            .child(text(TYPE_LABEL, TEXT).child(self.0.clone()))
+        div().pt(u(self.1)).child(
+            div()
+                .debug_selector(|| "text-tip".to_string())
+                .px(u(8.))
+                .py(u(4.))
+                .rounded(u(6.))
+                .bg(color(WINDOW_RAISED))
+                .border_1()
+                .border_color(color(WINDOW_HAIRLINE))
+                .child(text(TYPE_LABEL, TEXT).child(self.0.clone())),
+        )
     }
 }
 

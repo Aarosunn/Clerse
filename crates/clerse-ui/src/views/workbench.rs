@@ -5016,6 +5016,29 @@ mod tests {
         );
     }
 
+    /// Verify B v4: the Tile tooltip opens below the panel's head row, clear of its x.
+    #[gpui::test]
+    fn the_tile_tooltip_does_not_cover_the_views_panel_close(cx: &mut TestAppContext) {
+        let (_wb, cx) = open_live(cx);
+        cx.simulate_keystrokes("a");
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+        let tile = cx.debug_bounds("views-tile").expect("the panel is drawn");
+        let close = cx.debug_bounds("views-close").unwrap();
+        // The pointer at the top of the button, the worst case.
+        let at = point(tile.center().x, tile.origin.y + px(1.));
+        cx.simulate_mouse_move(at, None, Modifiers::default());
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(1000));
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+        let tip = cx.debug_bounds("text-tip").expect("the tooltip shows");
+        assert!(
+            tip.origin.y >= close.origin.y + close.size.height,
+            "{tip:?} under {close:?}"
+        );
+    }
+
     /// V010 §4: `a` opens the Views panel left of the chat; it lists closed Views too and a
     /// row's click opens one again (undoable); its x closes the panel.
     #[gpui::test]
