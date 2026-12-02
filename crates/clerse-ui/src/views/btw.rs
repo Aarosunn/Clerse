@@ -1,9 +1,9 @@
 //! btw (V010-SPEC 5), a child module of the workbench. The panel grows out of the chat's left
 //! edge (opened from `+` > Side question, `B`, or the left radial's clock): the question is
 //! answered at once by `aside.ask`, nothing goes into the chat, the daemon keeps every answer.
-//! Closing (x, Esc) only hides the panel. "Pin to viewer" makes a note View (`view.create`).
+//! Closing (x, Esc) only hides the panel. "Pin to View" makes a note View (`view.create`).
 //! The btw history is a View-like window of the chat's past btws (rows: question, one-line
-//! answer, age); one opens read-only with Back / Pin to viewer / Turn into branch / Delete.
+//! answer, age); one opens read-only with Back / Pin to View / Turn into branch / Delete.
 //! Delete has no confirm (`u` restores, `Model::delete_aside`). History is per chat.
 //!
 //! The panel has its own `TextInput` (the second live text box beside the composer's): while it
@@ -111,7 +111,7 @@ fn one_line(s: &str, max: usize) -> String {
     }
 }
 
-/// The note tab "Pin to viewer" makes: the question as its title, question and answer as text.
+/// The note tab "Pin to View" makes: the question as its title, question and answer as text.
 pub(crate) fn pin_tab(a: &Aside) -> ViewTab {
     ViewTab {
         kind: ViewKind::Note,
@@ -259,7 +259,7 @@ impl Workbench {
             .find(|a| a.node_id == Some(*node) && &a.question == q)
     }
 
-    /// "Pin to viewer": a note View with the question and its answer, at the btw's turn.
+    /// "Pin to View": a note View with the question and its answer, at the btw's turn.
     fn pin_btw(&mut self, id: AsideId, window: &mut Window, cx: &mut Context<Self>) {
         self.with_live(window, cx, |l| {
             let (Some(project_id), Some(a)) =
@@ -456,7 +456,7 @@ impl Workbench {
                     let id = a.id;
                     panel = panel.child(div().flex().gap(u(8.)).child(ui::popout_button(
                         "btw-pin",
-                        "Pin to viewer",
+                        "Pin to View",
                         true,
                         false,
                         handler(this, move |t, w, cx| t.pin_btw(id, w, cx)),
@@ -637,7 +637,7 @@ fn detail(a: &Aside, now: i64, this: &gpui::WeakEntity<Workbench>) -> AnyElement
         acts = acts
             .child(ui::popout_button(
                 "btw-detail-pin",
-                "Pin to viewer",
+                "Pin to View",
                 false,
                 false,
                 handler(this.clone(), move |t, w, cx| t.pin_btw(id, w, cx)),

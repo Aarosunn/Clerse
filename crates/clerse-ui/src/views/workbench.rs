@@ -1924,7 +1924,7 @@ impl Workbench {
                     None => vec![],
                 };
                 let msg = if found.is_empty() {
-                    Some("no open viewer to link: open one with o".to_string())
+                    Some("no open View to link: open one with o".to_string())
                 } else {
                     None
                 };

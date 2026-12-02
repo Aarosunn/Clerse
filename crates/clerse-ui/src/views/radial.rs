@@ -663,7 +663,7 @@ mod tests {
             "",
             "nothing in the chat"
         );
-        // The answer shows in the panel; Pin to viewer makes a note View.
+        // The answer shows in the panel; Pin to View makes a note View.
         let mut a = aside(7);
         a.question = "what is two plus two".into();
         wb.update(cx, |t, _| {

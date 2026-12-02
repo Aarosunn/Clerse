@@ -277,7 +277,7 @@ pub fn popout_glyph(
         .child(icon(i, u(14.), color(if lit { TEXT } else { BTW_NOTE })))
 }
 
-/// A text button in a popout: `primary` = brick ("Pin to viewer"), else the plain grey one;
+/// A text button in a popout: `primary` = brick ("Pin to View"), else the plain grey one;
 /// `danger` text for Delete.
 pub fn popout_button(
     id: impl Into<SharedString>,

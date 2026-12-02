@@ -419,7 +419,7 @@ pub const RADIAL_TIP_ROOM: f32 = 170.;
 pub const RADIAL_DELAY_MS: u64 = 200;
 pub const RADIAL_REVEAL_MS: u64 = 280;
 /// btw panel: width, outer corner radius, concave join radius, its text box (rest / focused),
-/// a plain button, the "Pin to viewer" button (brick on cream), the answer text, the small note.
+/// a plain button, the "Pin to View" button (brick on cream), the answer text, the small note.
 pub const BTW_W: f32 = 300.;
 pub const BTW_RADIUS: f32 = 18.;
 pub const BTW_FILLET: f32 = 20.;

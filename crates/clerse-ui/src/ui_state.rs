@@ -33,7 +33,7 @@ const DEFAULT_EFFORT: usize = 2;
 pub const LEFT: usize = MODELS.len() + 1;
 const EFFORT_ROW: usize = MODELS.len();
 /// The attach menu's rows, in order: `AttachRow` is what the workbench does for each.
-pub const ATTACH: [&str; 3] = ["Attach a file", "Link open viewers", "Side question"];
+pub const ATTACH: [&str; 3] = ["Attach a file", "Link open Views", "Side question"];
 /// What picking an attach row does (the workbench runs it: it needs the model and the window).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AttachRow {
