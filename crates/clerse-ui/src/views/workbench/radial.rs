@@ -79,6 +79,20 @@ pub(crate) fn zone_rect(r: Rect, side: Side) -> Rect {
     }
 }
 
+/// The rect the rings of `r` hang off, given the canvas's left edge `left` (world units): `r`
+/// itself, or, when its left zone and ring would sit under the rail (a window at the canvas's
+/// left edge), `r` with its left edge moved right until they fit inside the canvas (they then
+/// overlap the window's left strip). Its right edge never moves.
+pub(crate) fn fit_left(r: Rect, left: f32) -> Rect {
+    let room = ui::ring_size().0.max(RADIAL_ZONE_GAP + RADIAL_ZONE);
+    let x = (left + room).clamp(r.x, r.x + r.w);
+    Rect {
+        x,
+        w: r.w - (x - r.x),
+        ..r
+    }
+}
+
 fn inside(r: Rect, p: (f32, f32)) -> bool {
     p.0 >= r.x && p.0 <= r.x + r.w && p.1 >= r.y && p.1 <= r.y + r.h
 }
@@ -100,8 +114,11 @@ impl Workbench {
             return vec![];
         };
         let rects = crate::select::drawn_rects(&self.scene, &self.hidden);
+        // The canvas's left edge (the rail's right edge) in world units.
+        let left = (crate::views::fit::canvas_rect(0., 0.).x - self.camera.pan.x) / self.camera.zoom;
         rects
             .into_iter()
+            .map(|(id, r)| (id, fit_left(r, left)))
             .filter(|(id, _)| {
                 self.scene
                     .windows
@@ -471,6 +488,24 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_window_at_the_canvas_left_edge_keeps_its_left_ring_inside() {
+        let r = Rect {
+            x: 100.,
+            y: 0.,
+            w: 400.,
+            h: 400.,
+        };
+        assert_eq!(fit_left(r, 0.), r, "room to its left: unchanged");
+        let f = fit_left(r, 90.);
+        for rr in [zone_rect(f, Side::Left), ring_rect(f, Side::Left)] {
+            assert!(rr.x >= 90., "{rr:?}");
+        }
+        assert!(f.x - ui::ring_size().0 >= 90., "the ring itself");
+        assert_eq!(f.x + f.w, r.x + r.w, "the right edge stays");
+        assert_eq!((f.y, f.h), (r.y, r.h));
+    }
+
     // ---------------------------------------------------------------- through gpui
 
     use crate::state::Model;
@@ -635,6 +670,32 @@ mod tests {
         );
         // They share the spot left of the chat: the history closed the panel.
         assert!(!wb.read_with(cx, |t, _| t.live_ref().unwrap().model.collection_open));
+    }
+
+    /// W verify4 27ring: a chat at the canvas's left edge still has a reachable left ring: its
+    /// zone and buttons sit right of the rail, and a click on a button acts.
+    #[gpui::test]
+    fn a_chat_at_the_canvas_left_edge_has_a_reachable_left_ring(cx: &mut TestAppContext) {
+        let (wb, cx) = open(cx);
+        // Pan so the chat's left edge sits 10 px right of the rail.
+        let r = chat_rect(&wb, cx);
+        let rail = crate::views::fit::canvas_rect(0., 0.).x;
+        wb.update(cx, |t, _| t.camera.pan.x = rail + 10. - r.x * t.camera.zoom);
+        redraw(cx);
+        let f = wb.read_with(cx, |t, _| t.ring_windows()[0].1);
+        let z = zone_rect(f, Side::Left);
+        let at = screen(&wb, cx, (z.x + z.w / 2., z.y + z.h / 2.));
+        assert!(f32::from(at.x) > rail, "zone right of the rail: {at:?}");
+        cx.simulate_mouse_move(at, None, Modifiers::none());
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(RADIAL_DELAY_MS + 10));
+        cx.run_until_parked();
+        assert_eq!(shown(&wb, cx), Some((1, Side::Left)));
+        redraw(cx);
+        let v = cx.debug_bounds("radial-views").expect("Views drawn");
+        assert!(f32::from(v.origin.x) >= rail, "{v:?}");
+        cx.simulate_click(v.center(), Modifiers::none());
+        assert!(wb.read_with(cx, |t, _| t.live_ref().unwrap().model.collection_open));
     }
 
     /// Rest in the left zone until the ring opens and is drawn.
