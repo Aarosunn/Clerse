@@ -166,17 +166,19 @@ impl Workbench {
         .detach();
     }
 
-    /// The pointer left the ring (onto a window, which hides canvas moves): close it.
-    fn ring_left(&mut self, window: &Window, cx: &mut Context<Self>) {
+    /// Any pointer move while a ring is open, wherever it lands (occluding chrome hides canvas
+    /// moves, and the ring's own hover never fires if it opened under a still pointer): close
+    /// the ring once the pointer is off both it and its zone.
+    fn ring_move(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
         let Some((id, s)) = self.radial.shown else {
             return;
         };
-        let p = self.world_point(window.mouse_position());
-        let in_zone = self
+        let p = self.world_point(at);
+        let keep = self
             .ring_windows()
             .iter()
-            .any(|(w, r)| *w == id && inside(zone_rect(*r, s), p));
-        if !in_zone {
+            .any(|(w, r)| *w == id && (inside(ring_rect(*r, s), p) || inside(zone_rect(*r, s), p)));
+        if !keep {
             self.radial.shown = None;
             cx.notify();
         }
@@ -347,13 +349,19 @@ impl Workbench {
                 ]
             }
         };
-        let leave = this.clone();
-        let on_hover = Rc::new(move |h: bool, w: &mut Window, cx: &mut App| {
-            if !h {
-                leave.update(cx, |t, cx| t.ring_left(w, cx)).ok();
-            }
-        });
-        let ring = ui::half_ring(side, buttons, ("radial", id), on_hover);
+        // Closing follows every pointer move in the window (`ring_move`), not the ring's hover.
+        let ring = ui::half_ring(side, buttons, ("radial", id), Rc::new(|_, _, _| {}));
+        let follow = gpui::canvas(
+            |_, _, _| {},
+            move |_, _, window, _| {
+                let this = this.clone();
+                window.on_mouse_event(move |e: &gpui::MouseMoveEvent, _, _, cx| {
+                    this.update(cx, |t, cx| t.ring_move(e.position, cx)).ok();
+                });
+            },
+        )
+        .absolute()
+        .size_full();
         let rr = ring_rect(r, side);
         let x = match side {
             Side::Left => rr.x + rr.w - ui::ring_box_w(),
@@ -364,6 +372,9 @@ impl Workbench {
                 .absolute()
                 .left(u(x))
                 .top(u(rr.y))
+                .w(u(ui::ring_box_w()))
+                .h(u(rr.h))
+                .child(follow)
                 .child(ring)
                 .into_any_element(),
         ]
@@ -624,6 +635,73 @@ mod tests {
         );
         // They share the spot left of the chat: the history closed the panel.
         assert!(!wb.read_with(cx, |t, _| t.live_ref().unwrap().model.collection_open));
+    }
+
+    /// Rest in the left zone until the ring opens and is drawn.
+    fn open_left(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
+        rest_in_zone(wb, cx, Side::Left);
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(RADIAL_DELAY_MS + 10));
+        cx.run_until_parked();
+        redraw(cx);
+        assert_eq!(
+            wb.read_with(cx, |t, _| t.radial.shown),
+            Some((1, Side::Left))
+        );
+        assert!(cx.debug_bounds("radial-Left").is_some(), "ring drawn");
+    }
+
+    fn move_to(wb: &Entity<Workbench>, cx: &mut VisualTestContext, p: (f32, f32)) {
+        let at = screen(wb, cx, p);
+        cx.simulate_mouse_move(at, None, Modifiers::none());
+        cx.run_until_parked();
+    }
+
+    fn shown(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Option<(WinId, Side)> {
+        wb.read_with(cx, |t, _| t.radial.shown)
+    }
+
+    #[gpui::test]
+    fn the_left_ring_closes_however_the_pointer_leaves(cx: &mut TestAppContext) {
+        let (wb, cx) = open(cx);
+        let r = chat_rect(&wb, cx);
+        let z = zone_rect(r, Side::Left);
+        let (zx, my) = (z.x + z.w / 2., r.y + r.h / 2.);
+
+        // Fast: one jump far left onto bare canvas.
+        open_left(&wb, cx);
+        move_to(&wb, cx, (r.x - 200., my));
+        assert_eq!(shown(&wb, cx), None, "fast out");
+
+        // Slow: 3 px steps left; open while on the zone or the ring, closed once past both.
+        open_left(&wb, cx);
+        let ring = ring_rect(r, Side::Left);
+        let mut x = zx;
+        while x > r.x - 200. {
+            move_to(&wb, cx, (x, my));
+            let on = x >= ring.x.min(z.x);
+            assert_eq!(shown(&wb, cx).is_some(), on, "slow out at x={x}");
+            x -= 3.;
+        }
+
+        // Across the ring itself (zone -> ring -> into the chat window).
+        open_left(&wb, cx);
+        move_to(&wb, cx, (r.x - 2., my));
+        assert_eq!(shown(&wb, cx), Some((1, Side::Left)), "on the ring");
+        move_to(&wb, cx, (r.x + 60., my));
+        assert_eq!(shown(&wb, cx), None, "across the ring into the window");
+
+        // Straight from the zone onto a window, in one move.
+        open_left(&wb, cx);
+        move_to(&wb, cx, (r.x + 60., my));
+        assert_eq!(shown(&wb, cx), None, "zone straight onto the window");
+
+        // Straight from the zone onto occluding chrome (the crumb), in one move: neither the
+        // canvas nor the ring (which never saw the pointer enter) hears a hover change there.
+        open_left(&wb, cx);
+        cx.simulate_mouse_move(point(px(800.), px(40.)), None, Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(shown(&wb, cx), None, "zone straight onto the crumb");
     }
 
     #[gpui::test]
