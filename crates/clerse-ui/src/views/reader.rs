@@ -1772,6 +1772,39 @@ mod tests {
         })
     }
 
+    /// Verify B r2: an open btw's short title stays whole beside a long meta in a narrow card
+    /// (the meta is clipped first).
+    #[gpui::test]
+    fn a_btw_title_is_not_clipped_by_its_meta(cx: &mut TestAppContext) {
+        let title_w = |meta: Option<&str>, cx: &mut TestAppContext| {
+            cx.update(|cx| {
+                crate::views::bind_keys(cx);
+                bind_keys(cx);
+            });
+            let mut scene = reader_fixtures::load("reading-1").unwrap();
+            for g in scene.left.groups.iter_mut().chain(&mut scene.right.groups) {
+                for it in &mut g.items {
+                    it.title = format!("other {}", it.title);
+                }
+            }
+            let it = &mut scene.left.groups[0].items[0];
+            it.kind = SideKind::Btw;
+            it.title = "btw".into();
+            it.meta = meta.map(str::to_string);
+            it.open = true;
+            it.body = SideBody::Chat { bubbles: vec![] };
+            let (_, cx) = cx.add_window_view(|w, cx| ReaderView::new(scene, w, cx));
+            cx.simulate_resize(size(px(1600.), px(1000.)));
+            cx.run_until_parked();
+            cx.debug_bounds("tab-title-btw")
+                .expect("the btw tab")
+                .size
+                .width
+        };
+        let whole = title_w(None, cx);
+        assert_eq!(title_w(Some("not in context · branch"), cx), whole);
+    }
+
     #[gpui::test]
     fn pressing_an_item_selects_it_and_draws_its_line(cx: &mut TestAppContext) {
         let (v, cx) = open("reading-1", cx);

@@ -455,7 +455,16 @@ fn tab_label_with(
                     TEXT_HINT
                 },
             )
-            .flex_none()
+            // Plain meta gives way before the title: a short title ("btw") stays whole while
+            // "not in context · branch" is clipped (Verify B r2). The weight makes it shrink
+            // first; once it is gone the title shrinks too.
+            .min_w_0()
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .map(|mut d| {
+                d.style().flex_shrink = Some(META_SHRINK);
+                d
+            })
             .group_hover(TAB_GROUP, move |s| s.text_color(color(hover)))
             .child(SharedString::from(m.to_string()))
             .into_any_element(),
@@ -464,10 +473,13 @@ fn tab_label_with(
     v
 }
 
+/// How much faster a tab's plain meta shrinks than its title (flex-shrink weight).
+const META_SHRINK: f32 = 1000.;
+
 /// Where a tab sits on a window's top edge: from the left, hugging its label, but never
 /// reaching into the last `keep` px (the window controls). `tab` is the tab's own box (it may
-/// carry the click handler); when the label is too long the title is cut short, so the status
-/// pill and the controls always show.
+/// carry the click handler); when the label is too long a plain meta text is cut first, then
+/// the title, so the status pill and the controls always show.
 /// ponytail: the cut is a hard clip. gpui 0.2.2 only draws the ellipsis for text it shaped at
 /// the narrow width, and a flex-shrunk title was shaped at its natural one; measuring the
 /// title (as `Crumb` does) would give a real ellipsis.
@@ -861,7 +873,12 @@ impl RenderOnce for WindowFrame {
                     })
                     .into_any_element()
             }
-            _ => title_text(tsize, &self.title).into_any_element(),
+            _ => {
+                let sel = format!("tab-title-{}", self.title);
+                title_text(tsize, &self.title)
+                    .debug_selector(move || sel.clone())
+                    .into_any_element()
+            }
         };
         let tab = tab
             .children(tab_label_with(
