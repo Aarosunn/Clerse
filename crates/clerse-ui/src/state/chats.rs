@@ -1,0 +1,350 @@
+//! Chats, views and asides: undo/redo, delete/close/reopen, layout, collection, plans, btw.
+
+use super::*;
+
+impl Model {
+    /// The surface `u` / `ctrl-r` act on: the Hub while it shows, else this workspace's canvas.
+    pub fn surface(&self) -> Option<Surface> {
+        if self.view == View::Menu {
+            Some(Surface::Hub)
+        } else {
+            self.project.map(Surface::Canvas)
+        }
+    }
+
+    /// Record an undoable action on the focused surface; returns `redo` (the action) to send.
+    /// Offline nothing is recorded or sent.
+    pub fn act(&mut self, label: &str, undo: Vec<Call>, redo: Vec<Call>) -> Vec<Call> {
+        if !self.connected {
+            self.status = "not connected".into();
+            return vec![];
+        }
+        if let Some(s) = self.surface() {
+            self.undo.push(s, Entry::new(label, undo, redo.clone()));
+        }
+        redo
+    }
+
+    /// `u`: take back the focused surface's newest action.
+    pub fn undo(&mut self) -> Vec<Call> {
+        self.undo_step(true)
+    }
+
+    /// `ctrl-r`: do the newest undone action again.
+    pub fn redo(&mut self) -> Vec<Call> {
+        self.undo_step(false)
+    }
+
+    pub(super) fn undo_step(&mut self, back: bool) -> Vec<Call> {
+        if !self.connected {
+            self.status = "not connected".into();
+            return vec![];
+        }
+        let Some(s) = self.surface() else {
+            return vec![];
+        };
+        let e = if back {
+            self.undo.undo(s)
+        } else {
+            self.undo.redo(s)
+        };
+        let Some(e) = e else {
+            self.status = if back {
+                "nothing to undo"
+            } else {
+                "nothing to redo"
+            }
+            .into();
+            return vec![];
+        };
+        let (word, calls) = if back {
+            ("undid", e.undo.clone())
+        } else {
+            ("redid", e.redo.clone())
+        };
+        self.status = format!("{word} {}", e.label);
+        let calls = crate::viewer::rebase_tabs(self, calls);
+        // `canvas.set` has no event: the layout it puts back shows at once.
+        for c in &calls {
+            if let Call::CanvasSet { project_id, layout } = c
+                && Some(*project_id) == self.project
+            {
+                self.layout = Some(layout.clone());
+            }
+        }
+        calls
+    }
+
+    /// Delete a branch (the node it starts at and everything under it). No confirm; `u` restores.
+    pub fn delete_branch(&mut self, node_id: NodeId) -> Vec<Call> {
+        self.act(
+            "delete branch",
+            vec![Call::NodeRestore { node_id }],
+            vec![Call::NodeDelete { node_id }],
+        )
+    }
+
+    /// Delete a btw. No confirm; `u` restores.
+    pub fn delete_aside(&mut self, aside_id: AsideId) -> Vec<Call> {
+        self.act(
+            "delete btw",
+            vec![Call::AsideRestore { aside_id }],
+            vec![Call::AsideDelete { aside_id }],
+        )
+    }
+
+    /// Delete a View (a note is one). `u` restores.
+    pub fn delete_view(&mut self, view_id: ViewId) -> Vec<Call> {
+        self.act(
+            "delete view",
+            vec![Call::ViewRestore { view_id }],
+            vec![Call::ViewDelete { view_id }],
+        )
+    }
+
+    /// Close a chat: it leaves the canvas, stays in the Hub, a running turn keeps running.
+    /// No confirm; `u` reopens it.
+    pub fn close_chat(&mut self, root: NodeId) -> Vec<Call> {
+        let canvas = |off_canvas| Call::ChatCanvas {
+            node_id: root,
+            off_canvas,
+        };
+        self.act("close chat", vec![canvas(false)], vec![canvas(true)])
+    }
+
+    /// Put a closed chat back on the canvas (from the Hub; not an undo entry).
+    pub fn reopen_chat(&mut self, root: NodeId) -> Vec<Call> {
+        vec![Call::ChatCanvas {
+            node_id: root,
+            off_canvas: false,
+        }]
+    }
+
+    /// Save the canvas layout (the caller debounces: after a move or Tidy, not per frame). It
+    /// shows at once. With `label` it is undoable: `u` puts the layout before it back.
+    pub fn set_layout(&mut self, layout: CanvasLayout, label: Option<&str>) -> Vec<Call> {
+        let Some(project_id) = self.project else {
+            return vec![];
+        };
+        let before = self.layout.replace(layout.clone()).unwrap_or_default();
+        let set = |layout| Call::CanvasSet { project_id, layout };
+        match label {
+            Some(l) => self.act(l, vec![set(before)], vec![set(layout)]),
+            None => vec![set(layout)],
+        }
+    }
+
+    /// Turn a btw into a branch (the branch resumes the btw's session). One that already has a
+    /// branch jumps to it instead of making a second.
+    pub fn aside_branch(&mut self, aside_id: AsideId) -> Vec<Call> {
+        let existing = self
+            .asides
+            .iter()
+            .find(|a| a.id == aside_id)
+            .and_then(|a| a.branch_node_id)
+            // A deleted branch is gone from `nodes`: the daemon makes a new one (aside.rs).
+            .filter(|&id| self.index_of(id).is_some());
+        match existing {
+            Some(id) => {
+                self.select(Some(id));
+                vec![]
+            }
+            None => vec![Call::AsideBranch { aside_id }],
+        }
+    }
+
+    /// `a` and the left hover radial: open / close the selected chat's collection panel.
+    pub fn toggle_collection(&mut self) {
+        self.collection_open = !self.collection_open;
+    }
+
+    /// The chats on the canvas: roots without `off_canvas`, oldest first.
+    pub fn chat_roots(&self) -> Vec<&Node> {
+        self.nodes
+            .iter()
+            .filter(|n| n.parent_id.is_none() && !n.content.off_canvas)
+            .collect()
+    }
+
+    /// The chat `id` belongs to was closed (`chat.canvas`): it is not drawn on the canvas.
+    pub fn is_off_canvas(&self, id: NodeId) -> bool {
+        self.root_of(id)
+            .and_then(|r| self.nodes.iter().find(|n| n.id == r))
+            .is_some_and(|r| r.content.off_canvas)
+    }
+
+    /// `[` `]`: select the previous / next chat on the canvas (its newest node), wrapping.
+    pub fn cycle_chat(&mut self, delta: i64) {
+        let roots: Vec<NodeId> = self.chat_roots().iter().map(|n| n.id).collect();
+        if roots.is_empty() {
+            return;
+        }
+        let n = roots.len() as i64;
+        let cur = self
+            .selected
+            .and_then(|id| self.root_of(id))
+            .and_then(|r| roots.iter().position(|&x| x == r));
+        let at = match cur {
+            Some(i) => (i as i64 + delta).rem_euclid(n),
+            None if delta < 0 => n - 1,
+            None => 0,
+        };
+        self.select(self.chat_newest(roots[at as usize]));
+    }
+
+    /// The newest node of chat `root`, branches included. One pass over the chat's nodes:
+    /// preorder puts them right after the root, until the next depth-0 node.
+    pub fn chat_newest(&self, root: NodeId) -> Option<NodeId> {
+        let start = self.index_of(root)?;
+        self.nodes[start..]
+            .iter()
+            .zip(&self.depth[start..])
+            .enumerate()
+            .take_while(|(i, (_, d))| *i == 0 || **d > 0)
+            .map(|(_, (node, _))| node.id)
+            .max()
+    }
+
+    /// The plan of the branch at `id`: the plan stored there or at its nearest ancestor (what
+    /// `plan.get` answers). `None` = no plan.
+    pub fn plan_at(&self, mut id: NodeId) -> Option<&[PlanTask]> {
+        loop {
+            if let Some(p) = self.plans.get(&id) {
+                return Some(p);
+            }
+            id = self.nodes.iter().find(|n| n.id == id)?.parent_id?;
+        }
+    }
+
+    /// After a load: `plan.get` for every thread tip (a node with no children) at or below a
+    /// Task tool call. Answers are stored at the tip, so `plan_at` finds them.
+    pub(super) fn plan_calls(&self) -> Vec<Call> {
+        let parents: BTreeSet<NodeId> = self.nodes.iter().filter_map(|n| n.parent_id).collect();
+        self.nodes
+            .iter()
+            .filter(|n| !parents.contains(&n.id))
+            .filter(|n| {
+                let mut cur = Some(n.id);
+                while let Some(id) = cur {
+                    let Some(node) = self.nodes.iter().find(|x| x.id == id) else {
+                        break;
+                    };
+                    if node.content.tools.iter().any(|t| is_task_tool(&t.name)) {
+                        return true;
+                    }
+                    cur = node.parent_id;
+                }
+                false
+            })
+            .map(|n| Call::PlanGet { node_id: n.id })
+            .collect()
+    }
+
+    pub(super) fn upsert_view(&mut self, v: clerse_protocol::View) {
+        if Some(v.project_id) != self.project {
+            return;
+        }
+        match self.views.iter_mut().find(|x| x.id == v.id) {
+            Some(x) => *x = v,
+            None => {
+                self.views.push(v);
+                self.views.sort_by_key(|x| x.id);
+            }
+        }
+    }
+
+    /// `node_deleted`: drop the node and its subtree; a selection inside moves to its parent.
+    pub(super) fn drop_subtree(&mut self, id: NodeId) {
+        let Some(i) = self.index_of(id) else {
+            return;
+        };
+        let parent = self.nodes[i].parent_id;
+        // Preorder: every parent comes before its children, so one pass finds the subtree.
+        let mut gone = BTreeSet::from([id]);
+        for n in &self.nodes[i..] {
+            if n.parent_id.is_some_and(|p| gone.contains(&p)) {
+                gone.insert(n.id);
+            }
+        }
+        self.nodes.retain(|n| !gone.contains(&n.id));
+        self.reorder();
+        self.plans.retain(|k, _| !gone.contains(k));
+        self.context.retain(|k, _| !gone.contains(k));
+        if self.selected.is_some_and(|s| gone.contains(&s)) {
+            self.selected = None;
+            self.select(parent);
+        }
+    }
+
+    pub(super) fn upsert_aside(&mut self, a: Aside) {
+        match self.asides.iter_mut().find(|x| x.id == a.id) {
+            Some(x) => *x = a,
+            None => {
+                self.asides.push(a);
+                self.asides.sort_by_key(|x| std::cmp::Reverse(x.id));
+            }
+        }
+    }
+
+    /// "Side question" in the attach menu: the next Enter asks about the selected message.
+    pub fn arm_btw(&mut self) {
+        if self.project.is_none() || self.selected.is_none() {
+            self.status = "select a message to ask about".into();
+        } else {
+            self.set_mode(Mode::Insert);
+            self.btw_armed = true;
+            self.status = "side question: type it, Enter asks, Esc cancels".into();
+        }
+    }
+
+    /// The root of the chat `id` belongs to.
+    pub(super) fn root_of(&self, mut id: NodeId) -> Option<NodeId> {
+        loop {
+            let n = self.nodes.iter().find(|n| n.id == id)?;
+            match n.parent_id {
+                Some(p) => id = p,
+                None => return Some(id),
+            }
+        }
+    }
+
+    /// `E`: edit the selected chat's description in the composer (one line; Enter saves, Esc
+    /// cancels, an empty text clears it).
+    pub fn arm_description(&mut self) {
+        let Some(root) = self.live_selected().and_then(|id| self.root_of(id)) else {
+            self.status = "select a chat to describe".into();
+            return;
+        };
+        let current = self
+            .nodes
+            .iter()
+            .find(|n| n.id == root)
+            .and_then(|n| n.content.description.clone())
+            .unwrap_or_default();
+        self.set_mode(Mode::Insert);
+        self.prompt.set(&current);
+        self.desc_armed = Some(root);
+        self.status = "description: Enter saves, Esc cancels".into();
+    }
+
+    /// The side questions asked from the selected message or anything above it, oldest first.
+    pub fn thread_asides(&self) -> Vec<&Aside> {
+        let mut chain = BTreeSet::new();
+        let mut cur = self.selected;
+        while let Some(id) = cur {
+            chain.insert(id);
+            cur = self
+                .nodes
+                .iter()
+                .find(|n| n.id == id)
+                .and_then(|n| n.parent_id);
+        }
+        let mut v: Vec<&Aside> = self
+            .asides
+            .iter()
+            .filter(|a| a.node_id.is_some_and(|n| chain.contains(&n)))
+            .collect();
+        v.sort_by_key(|a| a.id);
+        v
+    }
+}

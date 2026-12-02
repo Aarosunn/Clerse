@@ -1,0 +1,434 @@
+//! Keys: dispatch, view switches, the menu, prefs, and the modal / question / add-project keys.
+
+use super::*;
+
+impl Model {
+    /// Handle one key press; returns the calls to send to the daemon.
+    pub fn key(&mut self, key: &str) -> Vec<Call> {
+        if self.help {
+            self.help = false; // any key closes help
+            return vec![];
+        }
+        // The menu owns every key while it shows; request keys act only through the inbox's own
+        // actions (SPEC §7.7).
+        if self.view == View::Menu {
+            return self.menu_key(key);
+        }
+        if self.switch_view(key) {
+            return vec![];
+        }
+        match self.mode {
+            Mode::Normal => self.key_normal(key),
+            Mode::Insert => self.key_insert(key),
+            Mode::Modal => self.key_modal(key),
+            Mode::AddProject => self.key_add_project(key),
+        }
+    }
+
+    /// `r` Reader, `c` Canvas, `tab` menu and back (SPEC §7.3). Never while typing; a request card
+    /// on screen (Modal) does not block them, none of them is a request key.
+    pub(super) fn switch_view(&mut self, key: &str) -> bool {
+        if !matches!(self.mode, Mode::Normal | Mode::Modal) {
+            return false;
+        }
+        let to = match (key, self.view) {
+            ("tab", View::Menu) => self.view_before_menu,
+            ("tab", v) => {
+                self.view_before_menu = v;
+                // A fresh menu: no half-typed filter, palette or reason from last time.
+                self.menu.layer = Layer::None;
+                self.menu.editing = Editing::None;
+                self.menu.filter.clear();
+                View::Menu
+            }
+            ("r", _) => View::Reader,
+            ("c", _) => View::Canvas,
+            _ => return false,
+        };
+        self.pending_g = false;
+        self.view = to;
+        // While a card has the keys it must be the one on screen: show its thread.
+        self.show_front();
+        true
+    }
+
+    /// Calls that refresh the menu's data; the view sends them when the menu opens. The
+    /// `project.list` answer asks for the other projects' nodes (see `on_response`).
+    pub fn menu_refresh(&mut self) -> Vec<Call> {
+        self.menu_list_pending = true;
+        vec![
+            Call::ProjectList {
+                include_trashed: true,
+            },
+            Call::SettingsGet {
+                scope: "global".into(),
+                key: MENU_SETTINGS[0].into(),
+            },
+            Call::InboxList { since: 0 },
+        ]
+    }
+
+    /// What the menu shows, as `menu_live` takes it.
+    // ponytail: copies every loaded node per call (one per menu key, one per menu frame while it
+    // shows): O(all nodes) each time, fine for thousands of nodes. Ceiling: workspaces with tens
+    // of thousands of nodes. Upgrade: make `menu_live::Live` borrow (`Live<'a>` over slices).
+    pub fn menu_live(&self, now_ms: i64) -> menu_live::Live {
+        let mut nodes = self.menu_nodes.clone();
+        let mut fork_heads = self.menu_forks.clone();
+        if let Some(p) = self.project {
+            nodes.insert(p, self.nodes.clone());
+            fork_heads.insert(p, self.window_heads());
+        }
+        menu_live::Live {
+            projects: self
+                .projects
+                .iter()
+                .chain(&self.trashed_projects)
+                .cloned()
+                .collect(),
+            nodes,
+            fork_heads,
+            pending: self.permissions.clone(),
+            timeout_secs: self.timeout_secs,
+            model: self.model_name.clone(),
+            connected: self.connected,
+            now_ms,
+            current: self.project,
+            decided: self.decided.clone(),
+        }
+    }
+
+    pub(super) fn menu_key(&mut self, key: &str) -> Vec<Call> {
+        let live = self.menu_live(0);
+        let calls = match menu_live::key(&mut self.menu, &live, key) {
+            Some(a) => self.perform(a),
+            None => vec![],
+        };
+        self.save_prefs();
+        calls
+    }
+
+    /// The real app's start: restore the UI prefs from `path` (missing or broken = defaults) and
+    /// write them back there when the menu changes one.
+    pub fn load_prefs(&mut self, path: std::path::PathBuf) {
+        let p = crate::prefs::UiPrefs::load(&path);
+        self.menu.sidebar_collapsed = p.sidebar_collapsed;
+        self.menu.details_collapsed = p.details_collapsed;
+        self.menu.suggested_collapsed = p.suggested_collapsed;
+        self.prefs = Some((path, p));
+    }
+
+    pub(super) fn save_prefs(&mut self) {
+        let now = crate::prefs::UiPrefs {
+            sidebar_collapsed: self.menu.sidebar_collapsed,
+            details_collapsed: self.menu.details_collapsed,
+            suggested_collapsed: self.menu.suggested_collapsed,
+        };
+        if let Some((path, saved)) = &mut self.prefs
+            && now != *saved
+        {
+            now.save(path);
+            *saved = now;
+        }
+    }
+
+    /// A mouse click in the menu: the same state changes and `Action`s the keys make.
+    pub fn menu_click(&mut self, click: menu_live::Click) -> Vec<Call> {
+        let live = self.menu_live(0);
+        let calls = match menu_live::click(&mut self.menu, &live, click) {
+            Some(a) => self.perform(a),
+            None => vec![],
+        };
+        self.save_prefs();
+        calls
+    }
+
+    /// Carry out a menu `Action`; returns the calls to send.
+    pub fn perform(&mut self, action: Action) -> Vec<Call> {
+        match action {
+            Action::Close => {
+                self.leave_menu(self.view_before_menu);
+                vec![]
+            }
+            Action::Run(keys) => {
+                self.leave_menu(self.view_before_menu);
+                let (view, model): (Vec<&str>, Vec<&str>) =
+                    keys.iter().partition(|k| VIEW_KEYS.contains(k));
+                self.replay.extend(view);
+                model.iter().flat_map(|k| self.key(k)).collect()
+            }
+            Action::PickFolder => {
+                self.replay.push("ctrl-o");
+                vec![]
+            }
+            Action::Open {
+                project,
+                node,
+                reader,
+            } => {
+                let mut calls = menu_live::restore_on_open(&self.menu_live(0), project, node);
+                calls.extend(if Some(project) == self.project {
+                    node.map_or_else(Vec::new, |n| self.open_node(n))
+                } else {
+                    let calls = self.open_project(project);
+                    self.select_after_load = node;
+                    calls
+                });
+                self.leave_menu(if reader { View::Reader } else { View::Canvas });
+                calls
+            }
+            // V010-SPEC 3: the Hub's own undo stack (`act` / `undo` / `redo` land on
+            // `Surface::Hub` while the Hub shows); the status says what was taken back.
+            Action::Do { label, undo, redo } => self.act(&label, undo, redo),
+            Action::Undo | Action::Redo => {
+                let calls = if action == Action::Undo {
+                    self.undo()
+                } else {
+                    self.redo()
+                };
+                self.menu.toast = Some(self.status.clone());
+                calls
+            }
+            Action::Send(call) => match &call {
+                Call::PermissionRespond { .. } => vec![call],
+                // Star, collection, archive, trash: the owner's own writes (never the agent's).
+                Call::ProjectUpdate { .. } => vec![call],
+                Call::ChatUpdate {
+                    by: clerse_protocol::Author::Owner,
+                    ..
+                } => vec![call],
+                Call::SettingsSet { scope, key, .. }
+                    if scope == "global" && MENU_SETTINGS.contains(&key.as_str()) =>
+                {
+                    vec![call]
+                }
+                _ => vec![],
+            },
+        }
+    }
+
+    pub(super) fn leave_menu(&mut self, to: View) {
+        self.menu.layer = Layer::None;
+        self.menu.editing = Editing::None;
+        self.view = to;
+        self.pending_g = false;
+        // A card that has the keys must be the one on screen.
+        self.show_front();
+    }
+
+    pub(super) fn key_normal(&mut self, key: &str) -> Vec<Call> {
+        // `g g`: remember the first g; any other key cancels it.
+        let was_g = std::mem::take(&mut self.pending_g);
+        match key {
+            "j" => self.step(1),
+            "k" => self.step(-1),
+            "g" if was_g => self.select(self.shown().first().map(|&i| self.nodes[i].id)),
+            "g" => self.pending_g = true,
+            "G" => self.select(self.shown().last().map(|&i| self.nodes[i].id)),
+            "h" | "left" => self.camera.0 -= PAN_STEP,
+            "l" | "right" => self.camera.0 += PAN_STEP,
+            "up" => self.camera.1 -= PAN_STEP,
+            "down" => self.camera.1 += PAN_STEP,
+            "+" | "=" | "-" | "0" => {
+                self.zoom = match key {
+                    "-" => (self.zoom / 1.25).max(0.4),
+                    "0" => 1.0,
+                    _ => (self.zoom * 1.25).min(2.5),
+                };
+                self.follow_pending = true; // keep the selection on screen
+            }
+            // V010-SPEC 6: `b` branches from the selected message (btw opens from `+` / the radial).
+            "b" => return self.branch(),
+            "E" => self.arm_description(),
+            // V010-SPEC 3 / 4: undo / redo on the focused surface, `a` the collection panel.
+            "u" => return self.undo(),
+            "ctrl-r" => return self.redo(),
+            "a" => self.toggle_collection(),
+            "enter" | "i" => {
+                if self.project.is_none() {
+                    self.status = "add a project first: ctrl-n".into();
+                } else {
+                    self.set_mode(Mode::Insert);
+                }
+            }
+            "ctrl-n" => {
+                self.path_input.set(&self.cwd.clone());
+                self.set_mode(Mode::AddProject);
+            }
+            // V010-SPEC 2: cycle the chats; workspaces switch in the Hub.
+            "[" => self.cycle_chat(-1),
+            "]" => self.cycle_chat(1),
+            ":" => self.status = "command palette: not in v0".into(),
+            "ctrl-c" => {
+                // Stops the selected chat's turn (several chats may run at once, ADR 0008). With
+                // nothing selected it sends nothing: `turn.cancel {}` stops every turn in every
+                // workspace and window (the daemon keeps that for old clients; review-6 #6). The
+                // daemon's cancel is idempotent, and the turn may be one this window hasn't seen
+                // stream yet.
+                let Some(node_id) = self.live_selected() else {
+                    self.status = "no chat selected".into();
+                    return vec![];
+                };
+                self.status = "cancelling turn…".into();
+                return vec![Call::TurnCancel {
+                    node_id: Some(node_id),
+                }];
+            }
+            "?" => self.help = true,
+            _ => {}
+        }
+        vec![]
+    }
+
+    /// The composer's text input owns editing (ADR 0004 "UI layers"): here only Esc and Enter matter.
+    pub(super) fn key_insert(&mut self, key: &str) -> Vec<Call> {
+        match key {
+            "escape" => self.set_mode(Mode::Normal),
+            "enter" => return self.send(),
+            _ => {}
+        }
+        vec![]
+    }
+
+    pub(super) fn key_add_project(&mut self, key: &str) -> Vec<Call> {
+        match key {
+            "escape" => self.set_mode(Mode::Normal),
+            "enter" => {
+                let path = expand_tilde(self.path_input.text.trim(), self.home.as_deref());
+                if path.is_empty() {
+                    self.status = "path is empty".into();
+                    return vec![];
+                }
+                self.path_input.take();
+                self.set_mode(Mode::Normal);
+                return vec![Call::ProjectAdd { path }];
+            }
+            k => {
+                self.path_input.edit(k);
+            }
+        }
+        vec![]
+    }
+
+    pub(super) fn key_modal(&mut self, key: &str) -> Vec<Call> {
+        let Some(req) = self.front().cloned() else {
+            self.leave_modal();
+            return vec![];
+        };
+        // Only the card on screen answers (SPEC §7.7). The selection can be elsewhere (the request
+        // arrived while typing in another thread, then a click left the composer): bring the
+        // card on screen and let this key do nothing else.
+        if self.selected != Some(req.node_id) {
+            if key == "escape" {
+                self.prev_mode = Mode::Normal;
+                self.disarm(); // Esc cancels an armed edit, as it does in the composer
+            }
+            self.show_front();
+            return vec![];
+        }
+        if is_question(&req) {
+            return self.key_question(&req, key);
+        }
+        if key == "escape" {
+            // Esc leaves the composer: once the card is answered, stay on the canvas. The card
+            // may belong to another thread than the one typed in: bring it on screen. An armed
+            // edit (description, resend) is cancelled, as Esc does in the composer.
+            self.prev_mode = Mode::Normal;
+            self.disarm();
+            self.show_front();
+            return vec![];
+        }
+        let decision = match key {
+            "y" => Decision::Allow,
+            "n" => Decision::Deny,
+            "a" => Decision::AllowAlways,
+            "d" => Decision::Defer,
+            _ => return vec![],
+        };
+        let message = match decision {
+            Decision::Deny => Some("denied by user".to_string()),
+            Decision::Defer => Some("deferred by user (v0: treated as deny)".to_string()),
+            _ => None,
+        };
+        // The request leaves the queue on `permission_resolved`, which every
+        // client receives — so two windows stay in sync.
+        self.status = format!("{} → {:?}…", req.tool_name, decision);
+        vec![Call::PermissionRespond {
+            request_id: req.request_id,
+            decision,
+            updated_input: None,
+            message,
+        }]
+    }
+
+    pub(super) fn key_question(&mut self, req: &PermissionRequest, key: &str) -> Vec<Call> {
+        // Declining must work whatever the question data looks like.
+        if matches!(key, "n" | "escape") {
+            self.status = "question declined".into();
+            return vec![Call::PermissionRespond {
+                request_id: req.request_id.clone(),
+                decision: Decision::Deny,
+                updated_input: None,
+                message: Some("user declined to answer".into()),
+            }];
+        }
+        let qs = questions(req);
+        let Some(q) = qs.get(self.answers.len()) else {
+            return vec![];
+        };
+        let count = q.options.len();
+        let pick = match key {
+            "j" | "down" => {
+                self.option_cursor = (self.option_cursor + 1).min(count.saturating_sub(1));
+                None
+            }
+            "k" | "up" => {
+                self.option_cursor = self.option_cursor.saturating_sub(1);
+                None
+            }
+            "enter" => Some(self.option_cursor),
+            k => k
+                .parse::<usize>()
+                .ok()
+                .filter(|n| (1..=count).contains(n))
+                .map(|n| n - 1),
+        };
+        let Some(i) = pick.filter(|&i| i < count) else {
+            return vec![];
+        };
+        // ponytail: multiSelect questions take one option; add toggling if claude
+        // starts asking multi-select ones in practice.
+        self.answers
+            .insert(q.question.clone(), Value::String(q.options[i].0.clone()));
+        self.option_cursor = 0;
+        if self.answers.len() < qs.len() {
+            return vec![]; // next question
+        }
+        let mut input = req.input.clone();
+        if let Some(obj) = input.as_object_mut() {
+            obj.insert("answers".into(), Value::Object(self.answers.clone()));
+        }
+        self.status = "answer sent".into();
+        vec![Call::PermissionRespond {
+            request_id: req.request_id.clone(),
+            decision: Decision::Allow,
+            updated_input: Some(input),
+            message: None,
+        }]
+    }
+
+    /// Index of the question the modal is showing (AskUserQuestion only).
+    pub fn question_index(&self) -> usize {
+        self.answers.len()
+    }
+
+    /// Text typed while not in a text mode is ignored; in Insert/AddProject it
+    /// lands at the cursor (clipboard paste).
+    pub fn paste(&mut self, text: &str) {
+        match self.mode {
+            Mode::Insert => self.prompt.insert(text),
+            Mode::AddProject => self.path_input.insert(text),
+            _ => {}
+        }
+    }
+}
