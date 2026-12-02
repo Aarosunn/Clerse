@@ -632,8 +632,9 @@ impl Model {
                     }
                     None => {
                         self.status = "no projects yet — ctrl-n to add one".into();
-                        if self.view == View::Menu {
-                            // An empty Home has nothing to open: the canvas's ctrl-n adds the first.
+                        // At launch an empty Home has nothing to open: start on the canvas. A Hub
+                        // the user opened stays: its New button is the mouse way to add the first.
+                        if self.view == View::Menu && !for_menu {
                             self.view = View::Canvas;
                         }
                         vec![]
@@ -3666,6 +3667,25 @@ mod tests {
             Ok(json!([])),
         );
         assert_eq!(m.view, View::Canvas);
+        // The Hub opened from there (logo, rail Inbox, tab) stays open on the empty list: its
+        // New button is the mouse way to add the first workspace.
+        press(&mut m, &["tab"]);
+        m.menu_refresh();
+        m.on_response(
+            &Call::ProjectList {
+                include_trashed: true,
+            },
+            Ok(json!([])),
+        );
+        assert_eq!(m.view, View::Menu);
+        let home = crate::menu_live::scene(&m.menu_live(0), &m.menu)
+            .screen
+            .unwrap();
+        assert_eq!(home.shell.sidebar.new_label, "New");
+        assert!(
+            press(&mut m, &["enter", "j", "k"]).is_empty(),
+            "nothing to open"
+        );
     }
 
     #[test]
