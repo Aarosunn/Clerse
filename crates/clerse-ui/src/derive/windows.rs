@@ -322,11 +322,17 @@ pub(super) fn thread_win(
         .get(&key)
         .cloned()
         .or_else(|| chat_root.and_then(|n| n.content.title.clone()));
+    // An empty branch is named like its slug ("branch"); only a chat starts as "New chat".
+    let unnamed = if head.is_some() && chat_root.is_none() {
+        slug("")
+    } else {
+        "New chat".to_string()
+    };
     let title = stored.unwrap_or_else(|| {
         nodes
             .iter()
             .find(|n| n.role == Role::User && !n.content.text.trim().is_empty())
-            .map_or_else(|| "New chat".to_string(), |n| title_of(&n.content.text))
+            .map_or(unnamed, |n| title_of(&n.content.text))
     });
     // Every chat's own chain is its "main" (rows = chats); a branch is named after its title.
     let branch = if head.is_none() || chat_root.is_some() {

@@ -536,7 +536,13 @@ pub fn derive(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         }
     }
     if let Some(w) = d.scene.windows.iter().find(|w| Some(w.id) == selected_win) {
-        d.scene.crumb.push(crumb(&w.title, false, true));
+        // workspace / chat / branch: a branch's middle segment is its chat's (root window's)
+        // title, not its own. A thread's WinId is its head node.
+        let root = viewer::root(model, w.id as NodeId) as WinId;
+        let chat = (d.scene.windows.iter())
+            .find(|c| w.kind == WinKind::Thread && c.kind == WinKind::Thread && c.id == root)
+            .unwrap_or(w);
+        d.scene.crumb.push(crumb(&chat.title, false, true));
         d.scene
             .crumb
             .push(crumb(w.branch.as_deref().unwrap_or_default(), true, false));

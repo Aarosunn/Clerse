@@ -237,7 +237,9 @@ fn fork_at_a_leaf_then_continue_on_the_parent() {
     let d = run(&m, &ui);
     assert_eq!(threads(&d), [1, 5]);
     assert!(items(&d, 5).is_empty());
-    assert_eq!(win(&d, 5).title, "New chat");
+    // A new, empty branch is named "branch" (its slug), not "New chat" like a new chat.
+    assert_eq!(win(&d, 5).title, "branch");
+    assert_eq!(win(&d, 5).branch.as_deref(), Some("branch"));
 
     m.apply(Event::NodeCreated {
         node: u(6, Some(4)),
@@ -803,7 +805,8 @@ fn selection_gives_exactly_one_full_composer_and_the_cursor() {
         }
     );
     let crumb: Vec<_> = d.scene.crumb.iter().map(|c| c.text.as_str()).collect();
-    assert_eq!(crumb, ["clerse", "prompt 5", "prompt-5"]);
+    // workspace / chat (the root window's title) / branch.
+    assert_eq!(crumb, ["clerse", "prompt 1", "prompt-5"]);
 }
 
 #[test]
