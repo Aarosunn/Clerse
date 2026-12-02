@@ -86,13 +86,14 @@ fn inside(r: Rect, p: (f32, f32)) -> bool {
 // ---------------------------------------------------------------- hover
 
 impl Workbench {
-    /// Windows that may show rings: live, on the canvas in Normal mode, thread windows of the
-    /// selected chat that are not folded.
+    /// Windows that may show rings: live, on the canvas in Normal mode or while a request waits
+    /// (request mode: the rings are mouse only, and y / a / n still answer only the drawn card,
+    /// `Model::key_modal`), thread windows of the selected chat that are not folded.
     fn ring_windows(&self) -> Vec<(WinId, Rect)> {
         let Some(l) = self.live_ref() else {
             return vec![];
         };
-        if !self.on_canvas() || l.model.mode != Mode::Normal {
+        if !self.on_canvas() || !matches!(l.model.mode, Mode::Normal | Mode::Modal) {
             return vec![];
         }
         let Some(chat) = l.model.selected.map(|s| root_of(&l.model.nodes, s)) else {
@@ -589,6 +590,20 @@ mod tests {
         let far = screen(&wb, cx, (r.x + r.w + 300., r.y + r.h / 2.));
         cx.simulate_mouse_move(far, None, Modifiers::none());
         assert_eq!(wb.read_with(cx, |t, _| t.radial.shown), None);
+    }
+
+    #[gpui::test]
+    fn a_ring_still_opens_while_a_request_waits(cx: &mut TestAppContext) {
+        let (wb, cx) = open(cx);
+        wb.update(cx, |t, _| t.live_mut().unwrap().model.mode = Mode::Modal);
+        rest_in_zone(&wb, cx, Side::Right);
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(RADIAL_DELAY_MS + 10));
+        cx.run_until_parked();
+        assert_eq!(
+            wb.read_with(cx, |t, _| t.radial.shown),
+            Some((1, Side::Right))
+        );
     }
 
     #[gpui::test]
