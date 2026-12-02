@@ -955,6 +955,21 @@ impl RenderOnce for Rail {
             .h(u(42.3))
             .flex_none()
             .text_color(color(TEXT_SECONDARY));
+        // The wordmark is the logo's caption: a click on it does what the logo does.
+        let label = div()
+            .id("rail-wordmark")
+            .debug_selector(|| "rail-wordmark".into())
+            .child(label);
+        let label = match &on {
+            Some(h) => {
+                let h = h.clone();
+                label
+                    .cursor_pointer()
+                    .on_click(move |_: &ClickEvent, w, cx| h(RailAction::Home, w, cx))
+                    .into_any_element()
+            }
+            None => label.into_any_element(),
+        };
         let inbox = div()
             .relative()
             .child(rail_button(

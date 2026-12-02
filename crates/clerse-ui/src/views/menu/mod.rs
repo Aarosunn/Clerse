@@ -693,6 +693,16 @@ mod tests {
     }
 
     #[gpui::test]
+    fn the_rail_wordmark_opens_the_hub_like_the_logo(cx: &mut TestAppContext) {
+        let (wb, cx) = open_menu(cx);
+        cx.simulate_keystrokes("tab");
+        assert_eq!(wb.read_with(cx, |t, _| t.view()), View::Canvas);
+        let at = center(cx, "rail-wordmark");
+        cx.simulate_click(at, Modifiers::default());
+        assert_eq!(wb.read_with(cx, |t, _| t.view()), View::Menu);
+    }
+
+    #[gpui::test]
     fn dd_trashes_the_cursor_workspace_and_u_ctrl_r_undo_and_redo_it(cx: &mut TestAppContext) {
         let (wb, cx) = open_menu(cx);
         let sent = |wb: &Entity<Workbench>, cx: &mut gpui::VisualTestContext| {
