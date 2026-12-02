@@ -309,6 +309,21 @@ fn the_tile_tooltip_does_not_cover_the_views_panel_close(cx: &mut TestAppContext
     );
 }
 
+/// F verify4 32: a chat near the canvas's left edge keeps its Views panel off the rail.
+#[gpui::test]
+fn the_views_panel_never_covers_the_rail(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    let chat = wb.read_with(cx, |t, _| t.scene.selected.unwrap());
+    let r = rect_of(&wb, cx, chat);
+    let rail = chrome::canvas_rect(0., 0.).x;
+    wb.update(cx, |t, _| t.camera.pan.x = rail + 10. - r.x * t.camera.zoom);
+    cx.simulate_keystrokes("a");
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    let p = cx.debug_bounds("views-panel").expect("the panel is drawn");
+    assert!(f32::from(p.origin.x) >= rail, "{p:?}");
+}
+
 /// V010 §4: `a` opens the Views panel left of the chat; it lists closed Views too and a
 /// row's click opens one again (undoable); its x closes the panel.
 #[gpui::test]

@@ -8,7 +8,7 @@ use std::rc::Rc;
 use clerse_protocol::{NodeId, ViewState};
 use clerse_theme::components as ui;
 use clerse_theme::tokens::{VIEWS_PANEL_GAP, VIEWS_PANEL_W};
-use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, div, px};
+use gpui::{AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Styled, div, px};
 
 use super::Workbench;
 use crate::viewer;
@@ -71,12 +71,15 @@ impl Workbench {
                 .ok();
             }),
         );
-        // Screen px of the chat's left edge; the panel sits left of it at canvas scale 1.
+        // Screen px of the chat's left edge; the panel sits left of it at canvas scale 1, but
+        // never over the rail (F verify4 32): a chat near the canvas's left edge has it overlap.
         let cam = self.camera;
         let (x, y) = (cam.pan.x + r.x * cam.zoom, cam.pan.y + r.y * cam.zoom);
+        let left = crate::views::fit::canvas_rect(0., 0.).x + VIEWS_PANEL_GAP;
         div()
+            .debug_selector(|| "views-panel".into())
             .absolute()
-            .left(px(x - VIEWS_PANEL_W - VIEWS_PANEL_GAP))
+            .left(px((x - VIEWS_PANEL_W - VIEWS_PANEL_GAP).max(left)))
             .top(px(y + 24.))
             .child(panel)
             .into_any_element()
