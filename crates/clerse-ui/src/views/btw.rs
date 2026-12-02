@@ -292,6 +292,13 @@ impl Workbench {
             Some(h) if h.root == root => None,
             _ => Some(History { root, open: None }),
         };
+        // It and the Views panel share the spot left of the chat: one at a time (preview D5).
+        if self.btw.history.is_some()
+            && let Some(l) = self.live_mut()
+        {
+            l.model.collection_open = false;
+            l.dirty = true;
+        }
         cx.notify();
     }
 
@@ -519,7 +526,8 @@ impl Workbench {
                 .children(list.iter().map(|a| row(a, now, &this)))
                 .into_any_element(),
         };
-        at(r.x + r.w + HISTORY_GAP, r.y)
+        let (x, y) = history_origin(r);
+        at(x, y)
             .w(u(HISTORY_W))
             .child(
                 div()
@@ -679,6 +687,16 @@ fn detail(a: &Aside, now: i64, this: &gpui::WeakEntity<Workbench>) -> AnyElement
         .into_any_element()
 }
 
+/// Top-left of the btw history View for chat window `r` (world units): left of the chat, past
+/// the left ring that opens it (its button stays reachable), centred on that ring.
+fn history_origin(r: Rect) -> (f32, f32) {
+    let ring = super::radial::ring_rect(r, Side::Left);
+    (
+        ring.x - HISTORY_GAP - HISTORY_W,
+        ring.y + ring.h / 2. - HISTORY_MAX_H / 2.,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -697,6 +715,24 @@ mod tests {
             y: 0.,
             created_at: 0,
         }
+    }
+
+    #[test]
+    fn history_opens_left_of_the_chat_beside_its_left_ring() {
+        let r = Rect {
+            x: 400.,
+            y: 100.,
+            w: 511.,
+            h: 773.,
+        };
+        let (x, y) = history_origin(r);
+        let ring = super::super::radial::ring_rect(r, Side::Left);
+        assert!(x + HISTORY_W <= ring.x, "clear of the ring and its button");
+        assert_eq!(
+            y + HISTORY_MAX_H / 2.,
+            ring.y + ring.h / 2.,
+            "centred on it"
+        );
     }
 
     fn aside(id: i64, node: i64) -> Aside {

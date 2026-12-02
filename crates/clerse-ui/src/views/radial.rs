@@ -208,6 +208,9 @@ impl Workbench {
     fn ring_collection(&mut self, win: WinId, window: &mut Window, cx: &mut Context<Self>) {
         self.ring_select(win);
         self.with_live(window, cx, |l| l.model.toggle_collection());
+        if self.live_ref().is_some_and(|l| l.model.collection_open) {
+            self.btw.history = None; // they share the spot left of the chat
+        }
     }
 
     /// Right ring / `X`: hide every child of `win`, or show the ones it hid.
@@ -633,6 +636,8 @@ mod tests {
                 open: None
             })
         );
+        // They share the spot left of the chat: the history closed the panel.
+        assert!(!wb.read_with(cx, |t, _| t.live_ref().unwrap().model.collection_open));
     }
 
     #[gpui::test]

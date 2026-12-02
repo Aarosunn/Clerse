@@ -430,7 +430,7 @@ pub const BTW_ANSWER: u32 = 0xDAD9D5;
 pub const BTW_NOTE: u32 = 0x8D8A85;
 /// Where the panel's bottom sits above the chat window's bottom (it grows upward).
 pub const BTW_LIFT: f32 = 130.;
-/// btw history View: width, max height, gap from the chat's right edge, header strip, row
+/// btw history View: width, max height, gap from the chat's left ring, header strip, row
 /// hover, the one-line answer, the sage "→ branch" tag and its ink, Delete's text.
 pub const HISTORY_W: f32 = 320.;
 pub const HISTORY_MAX_H: f32 = 380.;
