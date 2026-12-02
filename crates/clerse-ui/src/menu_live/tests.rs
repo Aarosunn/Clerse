@@ -598,6 +598,36 @@ fn filter_narrows_the_list_and_esc_clears_it() {
     assert_eq!(key(&mut st, &l, "escape"), Some(Action::Close));
 }
 
+#[test]
+fn a_search_that_matches_a_chat_lists_its_workspace_and_counts_it() {
+    let l = live(vec![
+        (project(1, "pA", 0), turn(1, None, "branch gamma", NOW)),
+        (project(2, "pB", 0), turn(3, None, "other", NOW)),
+    ]);
+    let mut st = MenuState::default();
+    keys(&mut st, &l, &["/", "g", "a", "m", "enter"]);
+    let sc = screen_of(&l, &st);
+    let Main::Home(h) = &sc.main else { panic!() };
+    // The Suggested card and the table agree, and so does the footer.
+    assert_eq!(h.pickups.len(), 1);
+    assert_eq!(names(h), ["pA"]);
+    assert_eq!(sc.shell.status.position, "1 of 1");
+}
+
+#[test]
+fn each_home_view_is_titled_by_its_sidebar_row() {
+    let l = three();
+    let mut st = MenuState::default();
+    for (row, title) in [(0, "Home"), (1, "Starred"), (2, "Archive"), (3, "Trash")] {
+        click(&mut st, &l, Click::Nav(row));
+        // (Not `home_of`: an empty view has no cursor row, which `validate` counts.)
+        let Some(Main::Home(h)) = scene(&l, &st).screen.map(|s| s.main) else {
+            panic!()
+        };
+        assert_eq!(h.title, title);
+    }
+}
+
 // ---- palette --------------------------------------------------------------------------------
 
 #[test]

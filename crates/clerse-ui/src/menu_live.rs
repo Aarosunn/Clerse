@@ -478,8 +478,16 @@ impl<'a> Ctx<'a> {
             ""
         };
         let on_home = s.screen == MenuScreen::Home;
+        // A workspace matches by its name or by one of its chats (the same text the Suggested
+        // cards match on), so a card the search shows always has its row, and the count agrees.
         let mut shown: Vec<usize> = (0..all.len())
-            .filter(|&i| hit(&all[i].p.name, ws_filter))
+            .filter(|&i| {
+                let w = &all[i];
+                hit(&w.p.name, ws_filter)
+                    || w.threads
+                        .iter()
+                        .any(|t| hit(&format!("{} {}", w.p.name, t.title), ws_filter))
+            })
             .filter(|&i| s.home_view.passes(all[i].p))
             .filter(|&i| !on_home || s.ui.passes(all[i].dot))
             .collect();
@@ -1026,7 +1034,7 @@ fn home(cx: &Ctx, cur: bool) -> Home {
         _ => None,
     };
     Home {
-        title: s("Home"),
+        title: s(cx.s.home_view.label()),
         filters: (0..FILTERS.len())
             .map(|f| Chip {
                 label: ui.chip_label(f),
