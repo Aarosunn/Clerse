@@ -792,6 +792,54 @@ pub fn paint_dot(window: &mut Window, at: Point<Pixels>, d: Pixels, c: Hsla) {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Progress ring.
+// ---------------------------------------------------------------------------------------------
+
+/// The open arc of a progress ring: centre `c`, radius `r`, from 12 o'clock clockwise for
+/// `frac` (0..=1) of a turn, as quarter arcs (an [`Outline`] arc is under half a turn). `None`
+/// for nothing done.
+pub fn ring_arc(c: P, r: f32, frac: f32) -> Option<Outline> {
+    let frac = frac.clamp(0., 1.);
+    if frac <= 0. {
+        return None;
+    }
+    let at = |t: f32| {
+        let a = (t - 0.25) * std::f32::consts::TAU;
+        point(c.x + r * a.cos(), c.y + r * a.sin())
+    };
+    let n = (frac * 4.).ceil() as usize;
+    let segs = (1..=n)
+        .map(|i| Seg::Arc {
+            to: at(frac * i as f32 / n as f32),
+            radius: r,
+            sweep: true,
+        })
+        .collect();
+    Some(Outline {
+        start: at(0.),
+        segs,
+        closed: false,
+    })
+}
+
+/// A small progress ring filling its box: a `track` circle with the done `frac` stroked over it
+/// in `fill` (the plan card's "2 of 5").
+pub fn progress_ring(frac: f32, track: Hsla, fill: Hsla) -> impl IntoElement {
+    gpui::canvas(
+        |_, _, _| {},
+        move |b, _, window, _| {
+            let d = f(b.size.width.min(b.size.height));
+            let w = (d * 0.16).max(1.);
+            let c = point(f(b.center().x), f(b.center().y));
+            let r = (d - w) / 2.;
+            paint_outline(window, ring_arc(c, r, 1.), Some(px(w)), track);
+            paint_outline(window, ring_arc(c, r, frac), Some(px(w)), fill);
+        },
+    )
+    .size_full()
+}
+
+// ---------------------------------------------------------------------------------------------
 // Dot grid.
 // ---------------------------------------------------------------------------------------------
 
@@ -1192,6 +1240,21 @@ mod tests {
     }
     fn near(a: P, b: P) -> bool {
         (a.x - b.x).abs() < 1e-3 && (a.y - b.y).abs() < 1e-3
+    }
+
+    #[test]
+    fn a_ring_arc_starts_at_twelve_and_turns_clockwise() {
+        let c = point(10., 10.);
+        assert_eq!(ring_arc(c, 5., 0.), None);
+        let half = ring_arc(c, 5., 0.5).unwrap();
+        assert!(near(half.start, point(10., 5.)));
+        assert!(near(half.end(), point(10., 15.)));
+        // Clockwise from 12 in y-down: the right half.
+        assert!(half.flatten().iter().all(|p| p.x >= 10. - 1e-3));
+        let full = ring_arc(c, 5., 1.).unwrap();
+        let (lo, hi) = full.extent();
+        assert!(near(lo, point(5., 5.)) && near(hi, point(15., 15.)));
+        assert!(near(full.end(), full.start));
     }
     fn arcs(o: &Outline) -> Vec<f32> {
         o.segs

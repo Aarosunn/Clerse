@@ -502,8 +502,21 @@ pub fn plan_card(
                 .items_center()
                 .gap(u(size * 0.6))
                 .child(
-                    mono(size * 0.92, TEXT_HINT)
-                        .child(SharedString::from(format!("{done} of {}", steps.len()))),
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(u(size * 0.4))
+                        .child(div().flex_none().size(u(size * 0.95)).child(
+                            crate::shapes::progress_ring(
+                                done as f32 / steps.len().max(1) as f32,
+                                color(KEYCAP_BORDER),
+                                color(TOOL_OK),
+                            ),
+                        ))
+                        .child(
+                            mono(size * 0.92, TEXT_HINT)
+                                .child(SharedString::from(format!("{done} of {}", steps.len()))),
+                        ),
                 )
                 .children(dismiss.map(|f| {
                     div()
