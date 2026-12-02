@@ -1093,9 +1093,15 @@ impl Workbench {
         if let Some(p) = placeholder {
             self.input.update(cx, |i, _| i.placeholder = p.into());
         }
-        let status = match &self.source {
-            Source::Live(l) => Some((l.model.status.clone(), l.model.status_is_error())),
-            Source::Fixture { .. } => None,
+        // A status pinned to a node (its turn) shows only in that node's window.
+        let (status, status_win) = match &self.source {
+            Source::Live(l) => (
+                Some((l.model.status.clone(), l.model.status_is_error())),
+                l.model
+                    .status_scope()
+                    .map(|n| l.win_of_node.get(&n).copied()),
+            ),
+            Source::Fixture { .. } => (None, None),
         };
         let shown = self.cursor_shown;
         if let Source::Live(l) = &self.source {
@@ -1119,7 +1125,11 @@ impl Workbench {
                 .as_ref()
                 .filter(|f| f.r.win == id)
                 .map(|f| f.input.clone());
-            let status = if full { status.clone() } else { None };
+            let status = if full && status_win.is_none_or(|w| w == Some(id)) {
+                status.clone()
+            } else {
+                None
+            };
             let composer_ui = match &v.win.body {
                 Body::Thread {
                     composer: Composer::Full { model, .. },
@@ -4223,6 +4233,47 @@ mod tests {
             );
             assert_eq!(t.switcher, Some(1), "the list ticks chat 2");
         });
+    }
+
+    /// Verify C: a turn's status ("streaming…", "new branch #n") shows only in its own window,
+    /// not in the composer of the chat it forks from.
+    #[gpui::test]
+    fn a_turn_status_shows_only_in_its_own_window(cx: &mut TestAppContext) {
+        let (wb, cx) = open_live(cx);
+        let status_of = |cx: &mut VisualTestContext, id: WinId| {
+            cx.update(|w, _| w.refresh());
+            cx.run_until_parked();
+            wb.read_with(cx, |t, cx| {
+                t.windows[&id].read(cx).status.clone().map(|(s, _)| s)
+            })
+        };
+        wb.update(cx, |t, _| {
+            let l = t.live_mut().unwrap();
+            let made = Call::BranchCreate {
+                project_id: 1,
+                parent_id: Some(2),
+            };
+            l.model
+                .on_response(&made, Ok(json!(node(3, Some(2), Role::User))));
+            l.dirty = true;
+        });
+        assert_eq!(
+            status_of(cx, 3).as_deref(),
+            Some("new branch #3 — type a prompt, Enter sends")
+        );
+        wb.update(cx, |t, _| {
+            let l = t.live_mut().unwrap();
+            l.model.select(Some(2));
+            l.dirty = true;
+        });
+        assert_eq!(status_of(cx, 1), None, "the main chat's composer");
+        // A status not pinned to a node shows in whichever window has the composer.
+        wb.update(cx, |t, _| {
+            let l = t.live_mut().unwrap();
+            l.model.status = "message copied".into();
+            l.dirty = true;
+        });
+        assert_eq!(status_of(cx, 1).as_deref(), Some("message copied"));
     }
 
     /// V010 §2, §3, §6: a chat's x closes it (off the canvas, no confirm) and a branch's bin

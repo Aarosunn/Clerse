@@ -265,6 +265,8 @@ pub struct Model {
     pub home: Option<String>,
     /// The status text that is an error, if the current status is one.
     error_status: Option<String>,
+    /// The status text that belongs to one node's window (a turn's "streaming…"), with it.
+    status_node: Option<(NodeId, String)>,
     /// Nodes made with `f` (ADR 0004 D6): each starts its own thread window. Persisted per project
     /// with `settings.set project:<id> ui.fork_heads`.
     pub fork_heads: BTreeSet<NodeId>,
@@ -342,6 +344,7 @@ impl Model {
             cwd: cwd.to_string(),
             home: directories::BaseDirs::new().map(|d| d.home_dir().display().to_string()),
             error_status: None,
+            status_node: None,
             fork_heads: BTreeSet::new(),
             menu: MenuState::default(),
             prefs: None,
@@ -366,6 +369,19 @@ impl Model {
             self.menu.toast = Some(msg.clone());
         }
         self.set_error(msg);
+    }
+
+    /// Pin the current status to `node`: only the composer of that node's window shows it.
+    fn scope_status(&mut self, node: NodeId) {
+        self.status_node = Some((node, self.status.clone()));
+    }
+
+    /// The node whose window alone shows the current status (None: every composer shows it).
+    pub fn status_scope(&self) -> Option<NodeId> {
+        self.status_node
+            .as_ref()
+            .filter(|(_, s)| *s == self.status)
+            .map(|(n, _)| *n)
     }
 
     pub fn status_is_error(&self) -> bool {
@@ -825,6 +841,7 @@ impl Model {
                 } else {
                     self.enter_mode(Mode::Insert);
                     self.status = format!("new branch #{id} — type a prompt, Enter sends");
+                    self.scope_status(id);
                 }
                 calls
             }
@@ -845,6 +862,7 @@ impl Model {
                     if here {
                         self.select(Some(id));
                         self.status = "streaming…".into();
+                        self.scope_status(id);
                     }
                 }
                 vec![]
@@ -1057,6 +1075,7 @@ impl Model {
                         None => "turn done".into(),
                     };
                 }
+                self.scope_status(node_id);
             }
             // The breakdown is fetched by the view layer (`live.rs`) with `context.usage`.
             Event::ContextUsage { .. } => {}
