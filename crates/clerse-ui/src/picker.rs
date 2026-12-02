@@ -27,10 +27,15 @@ pub fn yazi_command(terminal: &str, cwd_file: &Path) -> Option<Command> {
 
 /// Why no folder came back when yazi could not run (`why`) and the folder dialog then failed
 /// (`dialog` = its error) or closed without a folder (`None`: cancelled, or no portal answered).
+/// What to do comes first: the Hub footer cuts a long line, and a dialog error can be long. The
+/// dialog error keeps its first line only.
 pub fn no_folder(why: &str, dialog: Option<&str>) -> String {
     match dialog {
-        Some(e) => format!("no folder picker: {why}; folder dialog: {e} — type a path with ctrl-n"),
-        None => format!("no folder picked ({why}; folder dialog closed) — type a path with ctrl-n"),
+        Some(e) => {
+            let e = e.lines().next().unwrap_or_default();
+            format!("no folder picker, type a path with ctrl-n ({why}; folder dialog: {e})")
+        }
+        None => format!("no folder picked, type a path with ctrl-n ({why}; folder dialog closed)"),
     }
 }
 
@@ -97,6 +102,8 @@ mod tests {
             assert!(msg.contains(why) && msg.contains("ctrl-n"), "{msg}");
         }
         assert!(failed.contains("no portal"), "{failed}");
+        // The way on survives the footer cutting the line.
+        assert!(failed.find("ctrl-n") < failed.find("yazi"), "{failed}");
     }
 
     #[test]

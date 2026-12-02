@@ -277,6 +277,8 @@ pub enum Click {
 
 /// Carry out a click: the same state changes and `Action`s the keys make.
 pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
+    // A toast lasts until the next action, a click as much as a key (`key` clears it too).
+    st.toast = None;
     // A click between the two `d`s of `dd` cancels it, as any other key does.
     st.pending_d = false;
     // A click ends text entry, like Enter would (the typed filter stays applied); the palette and

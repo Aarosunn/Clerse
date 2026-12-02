@@ -210,6 +210,8 @@ impl Model {
     pub(super) fn leave_menu(&mut self, to: View) {
         self.menu.layer = Layer::None;
         self.menu.editing = Editing::None;
+        // The footer toast was about the Hub: it is not there when the Hub opens again.
+        self.menu.toast = None;
         self.view = to;
         self.pending_g = false;
         // A card that has the keys must be the one on screen.

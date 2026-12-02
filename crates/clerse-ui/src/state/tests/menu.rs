@@ -154,6 +154,17 @@ fn a_notice_shows_in_the_hub_footer_and_on_the_canvas_status() {
         .unwrap();
     assert_eq!(home.shell.status.extra, "no folder picked");
     assert!(m.status_is_error());
+    // Like any toast it goes with the next action: a click, or leaving the Hub.
+    let toast = |m: &Model| {
+        let home = crate::menu_live::scene(&m.menu_live(0), &m.menu).screen;
+        home.unwrap().shell.status.extra == "no folder picked"
+    };
+    m.menu_click(crate::menu_live::Click::Dismiss);
+    assert!(!toast(&m));
+    m.notice("no folder picked".into());
+    m.leave_menu(View::Canvas);
+    m.view = View::Menu;
+    assert!(!toast(&m));
 }
 
 #[test]
