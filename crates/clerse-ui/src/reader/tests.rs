@@ -251,6 +251,7 @@ fn files_changed_counts_only_finished_edits() {
 fn live_reader_shows_this_threads_side_questions_beside_their_message() {
     let mut m = live_model();
     let aside = |id: i64, node: i64, text: &str| clerse_protocol::Aside {
+        branch_node_id: (id == 8).then_some(5),
         id,
         project_id: 1,
         node_id: Some(node),
@@ -261,7 +262,6 @@ fn live_reader_shows_this_threads_side_questions_beside_their_message() {
             ..Default::default()
         },
         created_at: id,
-        branch_node_id: None,
     };
     // 2 is in the shown chain 1-2-3-4; 5 is the other fork.
     m.asides = vec![
@@ -288,6 +288,9 @@ fn live_reader_shows_this_threads_side_questions_beside_their_message() {
         "oldest first, not the other fork's"
     );
     assert!(btw.iter().all(|i| i.title == "btw"));
+    // A short meta, so a side item's tab shows it whole.
+    let metas: Vec<_> = btw.iter().map(|i| i.meta.as_deref().unwrap()).collect();
+    assert_eq!(metas, ["not in context", "→ branch"]);
     let SideBody::Chat { bubbles } = &btw[0].body else {
         panic!()
     };

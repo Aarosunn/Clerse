@@ -164,7 +164,9 @@ pub fn reader_scene(model: &Model, ui: &UiState, now_ms: i64, wide: bool) -> Opt
             match (a.status, a.branch_node_id.is_some()) {
                 (clerse_protocol::NodeStatus::Streaming, _) => "answering",
                 (clerse_protocol::NodeStatus::Error, _) => "failed",
-                (_, true) => "not in context · branch",
+                // Short enough for a side item's tab ("not in context · branch" was cut to
+                // "· branc", F verify4 W10); the same words as the btw history's tag.
+                (_, true) => "→ branch",
                 _ => "not in context",
             }
             .into(),
