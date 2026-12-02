@@ -5,10 +5,10 @@ use crate::client::Incoming;
 use crate::fixtures;
 use crate::scene::{Composer, Span};
 use crate::state::Model;
+use crate::state::tests::node;
 use crate::views::camera::reveal;
 use clerse_protocol::{
-    Call, Decision, Event, Node, NodeContent, NodeStatus, PermissionRequest, Project, Role,
-    ServerMsg,
+    Call, Decision, Event, NodeStatus, PermissionRequest, Project, Role, ServerMsg,
 };
 use gpui::{Modifiers, ScrollDelta, TestAppContext, TouchPhase, VisualTestContext};
 use serde_json::json;
@@ -74,21 +74,6 @@ fn click_on(cx: &mut VisualTestContext, sel: &'static str) {
 }
 
 // ------------------------------------------------------------ live mode
-
-fn node(id: i64, parent: Option<i64>, role: Role) -> Node {
-    Node {
-        id,
-        project_id: 1,
-        parent_id: parent,
-        role,
-        status: NodeStatus::Done,
-        content: NodeContent::default(),
-        claude_session_id: None,
-        x: 0.0,
-        y: 0.0,
-        created_at: 0,
-    }
-}
 
 /// A connected model with project 1 open: user 1 → assistant 2.
 fn live_model() -> Model {

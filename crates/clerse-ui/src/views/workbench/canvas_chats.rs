@@ -36,19 +36,15 @@ impl Workbench {
         self.with_live(window, cx, |l| {
             let m = &mut l.model;
             let node = id as NodeId;
-            let root_of = |mut n: NodeId| {
-                while let Some(p) = m.nodes.iter().find(|x| x.id == n).and_then(|x| x.parent_id) {
-                    n = p;
-                }
-                n
-            };
             let is_chat = m
                 .nodes
                 .iter()
                 .any(|n| n.id == node && n.parent_id.is_none());
             let calls = if is_chat {
                 // The selection moves to the chat before it, so something stays selected.
-                if m.selected.map(root_of) == Some(node) && m.chat_roots().len() > 1 {
+                if m.selected.map(|n| super::btw::root_of(&m.nodes, n)) == Some(node)
+                    && m.chat_roots().len() > 1
+                {
                     m.cycle_chat(-1);
                 }
                 m.close_chat(node)

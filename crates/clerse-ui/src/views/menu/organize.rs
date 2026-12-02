@@ -1,18 +1,15 @@
 //! menu-4: organize. `main` is the selection bar over the workspace table, `side` the Move panel.
 
+use super::sh;
 use clerse_theme::{
     components::{self as ui, ButtonKind, RowKind},
     icons::{Icon, icon},
     tokens::*,
 };
-use gpui::{AnyElement, IntoElement, ParentElement, SharedString, Styled, div};
+use gpui::{AnyElement, IntoElement, ParentElement, Styled, div};
 
 use super::table::ws_table;
 use crate::menu::{Btn, BtnStyle, MovePanel, Organize};
-
-fn sh(s: &str) -> SharedString {
-    SharedString::from(s.to_string())
-}
 
 fn kind(b: &Btn) -> ButtonKind {
     match b.style {

@@ -7,7 +7,8 @@ mod daemon;
 mod keys;
 mod menu;
 
-fn node(id: NodeId, parent: Option<NodeId>, role: Role) -> Node {
+/// A done node of project 1 (shared by the state, workbench, btw and radial tests).
+pub(crate) fn node(id: NodeId, parent: Option<NodeId>, role: Role) -> Node {
     Node {
         id,
         project_id: 1,

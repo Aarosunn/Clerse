@@ -1,5 +1,6 @@
 //! menu-1: Home (main card) and the workspace details (side card).
 use super::Tx;
+use super::sh;
 use super::shell::{btn, chip_of, icon_of};
 use super::table::ws_table;
 use crate::menu::{Chip, *};
@@ -13,10 +14,6 @@ use gpui::{
     AnyElement, Div, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, div,
 };
-
-fn sh(s: &str) -> SharedString {
-    SharedString::from(s.to_string())
-}
 
 /// Section label with its faint count: "All workspaces 13".
 pub fn head(h: &Head) -> Div {

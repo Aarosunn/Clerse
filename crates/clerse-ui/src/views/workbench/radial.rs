@@ -463,24 +463,10 @@ mod tests {
     // ---------------------------------------------------------------- through gpui
 
     use crate::state::Model;
-    use clerse_protocol::{Aside, Call, Node, NodeContent, NodeStatus, Project, Role, ViewTab};
+    use crate::state::tests::node;
+    use clerse_protocol::{Aside, Call, NodeContent, NodeStatus, Project, Role, ViewTab};
     use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px};
     use serde_json::json;
-
-    fn node(id: i64, parent: Option<i64>, role: Role) -> Node {
-        Node {
-            id,
-            project_id: 1,
-            parent_id: parent,
-            role,
-            status: NodeStatus::Done,
-            content: NodeContent::default(),
-            claude_session_id: None,
-            x: 0.,
-            y: 0.,
-            created_at: 0,
-        }
-    }
 
     /// Connected, project 1 open: user 1 -> assistant 2, the reply selected.
     fn open(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {

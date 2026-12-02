@@ -700,22 +700,8 @@ fn history_origin(r: Rect) -> (f32, f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::state::tests::node;
     use clerse_protocol::NodeContent;
-
-    fn node(id: i64, parent: Option<i64>, role: Role) -> Node {
-        Node {
-            id,
-            project_id: 1,
-            parent_id: parent,
-            role,
-            status: NodeStatus::Done,
-            content: NodeContent::default(),
-            claude_session_id: None,
-            x: 0.,
-            y: 0.,
-            created_at: 0,
-        }
-    }
 
     #[test]
     fn history_opens_left_of_the_chat_beside_its_left_ring() {

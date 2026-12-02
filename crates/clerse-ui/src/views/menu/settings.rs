@@ -1,6 +1,7 @@
 //! misc-7: the settings sheet (Permissions page). The root dims menu-1 and places this
 //! 1120 x 848 sheet; in misc-7 it sits at x 240, y 84 of 1600 x 1000.
 use super::Tx;
+use super::sh;
 use super::shell::icon_of;
 use crate::menu::*;
 use crate::menu_live::{
@@ -12,8 +13,7 @@ use clerse_theme::tokens::*;
 use clerse_theme::{Icon, icon};
 use gpui::{
     AnyElement, Bounds, Div, InteractiveElement, IntoElement, MouseButton, MouseMoveEvent,
-    MouseUpEvent, ParentElement, Pixels, SharedString, StatefulInteractiveElement, Styled, canvas,
-    div,
+    MouseUpEvent, ParentElement, Pixels, StatefulInteractiveElement, Styled, canvas, div,
 };
 use std::{cell::Cell, rc::Rc};
 
@@ -26,10 +26,6 @@ fn nav_icon(g: Glyph) -> Icon {
         Glyph::Workflow => Icon::Flow,
         g => icon_of(g),
     }
-}
-
-fn sh(s: &str) -> SharedString {
-    SharedString::from(s.to_string())
 }
 
 /// 38 px search field (the theme's `search_field` is the 42 px top-bar one).

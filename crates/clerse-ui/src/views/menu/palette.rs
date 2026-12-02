@@ -1,5 +1,6 @@
 //! misc-5: the `ctrl k` palette panel. The root dims the canvas and places this 880 x 584 panel.
 use super::Tx;
+use super::sh;
 use super::shell::icon_of;
 use crate::menu::*;
 use crate::menu_live::Click;
@@ -7,8 +8,8 @@ use clerse_theme::components::*;
 use clerse_theme::tokens::*;
 use clerse_theme::{Icon, icon};
 use gpui::{
-    AnyElement, Div, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div,
+    AnyElement, Div, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement,
+    Styled, div,
 };
 
 /// Panel size in design px. In misc-5 it sits at x 360, y 132 of 1600 x 1000.
@@ -25,10 +26,6 @@ fn glyph(g: Glyph, c: gpui::Hsla) -> AnyElement {
         Glyph::Refresh => icon(Icon::RotateCw, u(14.), c).into_any_element(),
         g => icon(icon_of(g), u(14.), c).into_any_element(),
     }
-}
-
-fn sh(s: &str) -> SharedString {
-    SharedString::from(s.to_string())
 }
 
 /// The label with the matched byte range emphasised (white, semibold); the rest is secondary.

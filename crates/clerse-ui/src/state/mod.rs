@@ -503,4 +503,4 @@ mod nav;
 mod send;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

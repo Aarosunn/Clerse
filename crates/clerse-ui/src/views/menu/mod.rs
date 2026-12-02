@@ -16,7 +16,7 @@ use clerse_theme::motion;
 use clerse_theme::tokens::*;
 use gpui::{
     AnyElement, App, AppContext, ClickEvent, Context, Entity, InteractiveElement, IntoElement,
-    MouseButton, ParentElement, Render, Styled, WeakEntity, Window, div,
+    MouseButton, ParentElement, Render, SharedString, Styled, WeakEntity, Window, div,
 };
 
 pub mod home;
@@ -51,6 +51,10 @@ fn playing(s: Option<(u64, std::time::Instant)>) -> Option<u64> {
         .map(|(n, _)| n)
 }
 
+/// `&str` to `SharedString`, for the screens.
+fn sh(s: &str) -> SharedString {
+    SharedString::from(s.to_string())
+}
 /// How the screens report a mouse click. A click for the model (`Click`) is emitted as an event;
 /// the workbench hands it to `Model::menu_click` -> `menu_live::click` -> `Action`, the same
 /// actions the keys produce. A click on a control the model knows nothing of

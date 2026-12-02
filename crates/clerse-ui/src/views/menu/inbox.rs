@@ -1,14 +1,15 @@
 //! misc-6: the permission inbox. `main` is the list of pending and decided requests, `side` the
 //! detail of the one under the cursor. Both return the content of their card.
 
+use super::sh;
 use clerse_theme::{
     components::{self as ui, ButtonKind, RowKind},
     icons::{Icon, icon},
     tokens::*,
 };
 use gpui::{
-    AnyElement, Div, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div, relative,
+    AnyElement, Div, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement,
+    Styled, div, relative,
 };
 
 use super::Tx;
@@ -27,10 +28,6 @@ fn glyph_icon(g: Glyph) -> Icon {
         Glyph::Folder => Icon::FolderClosed,
         g => icon_of(g),
     }
-}
-
-fn sh(s: &str) -> SharedString {
-    SharedString::from(s.to_string())
 }
 
 /// Verdict colour: allowed green, by rule grey, denied danger.
