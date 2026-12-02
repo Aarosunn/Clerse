@@ -1,0 +1,520 @@
+use super::*;
+use crate::menu_live::MenuScreen;
+
+// ---------- the menu (menu_live) ----------
+
+/// `model()` with a second project, the menu open and its data loaded.
+fn menu_model() -> Model {
+    let mut m = model();
+    assert!(press(&mut m, &["tab"]).is_empty());
+    assert_eq!(
+        m.menu_refresh(),
+        vec![
+            Call::ProjectList {
+                include_trashed: true
+            },
+            Call::SettingsGet {
+                scope: "global".into(),
+                key: "permission_timeout_secs".into()
+            },
+            Call::InboxList { since: 0 },
+        ]
+    );
+    // The list answer asks only for the other project; no re-subscribe.
+    let calls = m.on_response(
+        &Call::ProjectList {
+            include_trashed: true,
+        },
+        Ok(json!([project(1, "a"), project(2, "b")])),
+    );
+    assert_eq!(
+        calls,
+        vec![
+            Call::NodeList { project_id: 2 },
+            Call::SettingsGet {
+                scope: "project:2".into(),
+                key: FORK_HEADS_KEY.into()
+            },
+        ]
+    );
+    let mut b = vec![
+        node(10, None, Role::User),
+        node(11, Some(10), Role::Assistant),
+    ];
+    for n in &mut b {
+        n.project_id = 2;
+    }
+    m.on_response(&Call::NodeList { project_id: 2 }, Ok(json!(b)));
+    m.on_response(
+        &Call::SettingsGet {
+            scope: "global".into(),
+            key: "permission_timeout_secs".into(),
+        },
+        Ok(json!(90)),
+    );
+    m
+}
+
+#[test]
+fn the_menu_sees_every_project_and_the_pending_requests() {
+    let mut m = menu_model();
+    m.apply(Event::ControlRequest(permission("r1", "Bash", json!({}))));
+    let live = m.menu_live(0);
+    assert_eq!(live.projects.len(), 2);
+    assert_eq!(live.nodes[&1].len(), 4);
+    assert_eq!(live.nodes[&2].len(), 2);
+    assert_eq!(live.pending.len(), 1);
+    assert_eq!(live.timeout_secs, Some(90));
+    // Current project nodes stay live: an event shows in the next menu frame.
+    m.apply(Event::NodeCreated {
+        node: node(5, Some(4), Role::Assistant),
+    });
+    assert_eq!(m.menu_live(0).nodes[&1].len(), 5);
+}
+
+#[test]
+fn the_live_app_starts_on_home_with_every_project_loaded_then_opens_one() {
+    let mut m = Model::new("/w");
+    m.start_in_menu();
+    let calls = m.on_connected();
+    assert!(calls.contains(&Call::SettingsGet {
+        scope: "global".into(),
+        key: "permission_timeout_secs".into(),
+    }));
+    let calls = m.on_response(
+        &Call::ProjectList {
+            include_trashed: true,
+        },
+        Ok(json!([project(1, "a"), project(2, "b")])),
+    );
+    // The first project is live underneath; the other is loaded for the menu.
+    assert!(calls.contains(&Call::EventsSubscribe { project_id: 1 }));
+    assert!(calls.contains(&Call::NodeList { project_id: 1 }));
+    assert!(calls.contains(&Call::NodeList { project_id: 2 }));
+    assert!(!calls.contains(&Call::EventsSubscribe { project_id: 2 }));
+    assert_eq!(m.view, View::Menu);
+    // Opening a project from Home leaves the menu for its canvas.
+    m.perform(Action::Open {
+        project: 2,
+        node: None,
+        reader: false,
+    });
+    assert_eq!((m.view, m.project), (View::Canvas, Some(2)));
+    // A reconnect on the canvas does not reload the others.
+    m.on_disconnected("test");
+    m.on_connected();
+    let calls = m.on_response(
+        &Call::ProjectList {
+            include_trashed: true,
+        },
+        Ok(json!([project(1, "a"), project(2, "b")])),
+    );
+    assert!(!calls.contains(&Call::NodeList { project_id: 1 }));
+}
+
+#[test]
+fn with_no_projects_the_live_app_starts_on_the_canvas_to_add_one() {
+    let mut m = Model::new("/w");
+    m.start_in_menu();
+    m.on_connected();
+    m.on_response(
+        &Call::ProjectList {
+            include_trashed: true,
+        },
+        Ok(json!([])),
+    );
+    assert_eq!(m.view, View::Canvas);
+    // The Hub opened from there (logo, rail Inbox, tab) stays open on the empty list: its
+    // New button is the mouse way to add the first workspace.
+    press(&mut m, &["tab"]);
+    m.menu_refresh();
+    m.on_response(
+        &Call::ProjectList {
+            include_trashed: true,
+        },
+        Ok(json!([])),
+    );
+    assert_eq!(m.view, View::Menu);
+    let home = crate::menu_live::scene(&m.menu_live(0), &m.menu)
+        .screen
+        .unwrap();
+    assert_eq!(home.shell.sidebar.new_label, "New");
+    assert!(
+        press(&mut m, &["enter", "j", "k"]).is_empty(),
+        "nothing to open"
+    );
+}
+
+#[test]
+fn a_notice_shows_in_the_hub_footer_and_on_the_canvas_status() {
+    let mut m = menu_model();
+    m.notice("no folder picked".into());
+    let home = crate::menu_live::scene(&m.menu_live(0), &m.menu)
+        .screen
+        .unwrap();
+    assert_eq!(home.shell.status.extra, "no folder picked");
+    assert!(m.status_is_error());
+}
+
+#[test]
+fn menu_open_on_another_project_switches_and_selects_after_load() {
+    let mut m = menu_model();
+    let calls = m.perform(Action::Open {
+        project: 2,
+        node: Some(11),
+        reader: true,
+    });
+    assert_eq!(calls[0], Call::EventsSubscribe { project_id: 2 });
+    assert_eq!(calls[1], Call::NodeList { project_id: 2 });
+    assert_eq!((m.view, m.project), (View::Reader, Some(2)));
+    // The project we left is kept as the menu's snapshot.
+    assert_eq!(m.menu_nodes[&1].len(), 4);
+    let mut b = vec![
+        node(10, None, Role::User),
+        node(11, Some(10), Role::Assistant),
+        node(12, Some(11), Role::User),
+    ];
+    for n in &mut b {
+        n.project_id = 2;
+    }
+    m.on_response(&Call::NodeList { project_id: 2 }, Ok(json!(b)));
+    assert_eq!(
+        m.selected,
+        Some(11),
+        "the thread asked for, not the newest node"
+    );
+}
+
+#[test]
+fn menu_open_on_this_project_selects_and_shows_the_canvas() {
+    let mut m = menu_model();
+    assert!(
+        m.perform(Action::Open {
+            project: 1,
+            node: Some(3),
+            reader: false
+        })
+        .is_empty()
+    );
+    assert_eq!((m.view, m.selected), (View::Canvas, Some(3)));
+}
+
+#[test]
+fn menu_sends_only_answers_and_the_two_settings() {
+    let mut m = menu_model();
+    let set = |key: &str, value: Value| Call::SettingsSet {
+        scope: "global".into(),
+        key: key.into(),
+        value,
+    };
+    for call in [
+        set("permission_timeout_secs", json!(95)),
+        set("model", json!("haiku")),
+    ] {
+        assert_eq!(m.perform(Action::Send(call.clone())), vec![call.clone()]);
+        m.on_response(&call, Ok(Value::Null));
+    }
+    assert_eq!(
+        (m.timeout_secs, m.model_name.as_deref()),
+        (Some(95), Some("haiku"))
+    );
+    assert!(
+        m.perform(Action::Send(set("claude_bin", json!("/x"))))
+            .is_empty()
+    );
+    assert!(
+        m.perform(Action::Send(Call::SettingsSet {
+            scope: "project:1".into(),
+            key: "model".into(),
+            value: json!("x"),
+        }))
+        .is_empty()
+    );
+    assert!(
+        m.perform(Action::Send(Call::TurnCancel { node_id: None }))
+            .is_empty()
+    );
+}
+
+#[test]
+fn the_menu_sends_project_and_owner_chat_updates_and_keeps_trashed_apart() {
+    use clerse_protocol::{Author, ItemState};
+    let mut m = menu_model();
+    let up = Call::ProjectUpdate {
+        project_id: 1,
+        starred: Some(true),
+        collection: None,
+        state: None,
+    };
+    assert_eq!(m.perform(Action::Send(up.clone())), vec![up]);
+    let chat = |by| Call::ChatUpdate {
+        node_id: 1,
+        title: None,
+        description: None,
+        by,
+        starred: Some(true),
+        collection: None,
+        state: None,
+    };
+    assert_eq!(
+        m.perform(Action::Send(chat(Author::Owner))),
+        vec![chat(Author::Owner)]
+    );
+    assert!(m.perform(Action::Send(chat(Author::Agent))).is_empty());
+    // The daemon's `project_updated` moves a workspace to the trash list and back.
+    let mut p = m.projects[0].clone();
+    let id = p.id;
+    p.state = ItemState::Trashed;
+    m.apply(Event::ProjectUpdated { project: p.clone() });
+    assert!(m.projects.iter().all(|x| x.id != id));
+    assert_eq!(m.trashed_projects.len(), 1);
+    assert_eq!(m.menu_live(0).projects.len(), m.projects.len() + 1);
+    p.state = ItemState::Active;
+    m.apply(Event::ProjectUpdated { project: p });
+    assert!(m.trashed_projects.is_empty() && m.projects.iter().any(|x| x.id == id));
+    // A project.list answer with a trashed row keeps it out of `projects`.
+    let mut gone = m.projects[0].clone();
+    gone.state = ItemState::Trashed;
+    m.on_response(
+        &Call::ProjectList {
+            include_trashed: true,
+        },
+        Ok(json!([gone])),
+    );
+    assert_eq!((m.projects.len(), m.trashed_projects.len()), (0, 1));
+}
+
+/// Tour v3: a click on the inbox's Allow is the `y` key: the same held answer, sent by the
+/// same ticker with the same request id and decision.
+#[test]
+fn an_inbox_allow_click_sends_what_y_sends_after_the_same_hold() {
+    let run = |by_click: bool| {
+        let mut m = menu_model();
+        m.apply(Event::ControlRequest(permission(
+            "r1",
+            "Bash",
+            json!({"command": "ls"}),
+        )));
+        m.menu.screen = MenuScreen::Inbox;
+        m.menu.request = Some("r1".into());
+        let now = if by_click {
+            m.menu_click(crate::menu_live::Click::Key(
+                crate::menu_live::KeyBtn::Allow,
+            ))
+        } else {
+            press(&mut m, &["y"])
+        };
+        assert!(now.is_empty(), "held, not sent at once");
+        let held = m.menu.held.clone();
+        let sent: Vec<Vec<Call>> = (0..crate::menu_live::HOLD_TICKS)
+            .map(|_| crate::menu_live::due(&mut m.menu, &m.permissions, 0))
+            .collect();
+        (held, sent)
+    };
+    let (click, key) = (run(true), run(false));
+    assert_eq!(click.0.len(), 1);
+    assert_eq!(click, key);
+    assert_eq!(
+        click.1.concat(),
+        vec![Call::PermissionRespond {
+            request_id: "r1".into(),
+            decision: Decision::Allow,
+            updated_input: None,
+            message: None,
+        }]
+    );
+}
+
+#[test]
+fn inbox_y_in_the_menu_answers_and_tab_goes_back() {
+    let mut m = menu_model();
+    m.apply(Event::ControlRequest(permission(
+        "r1",
+        "Bash",
+        json!({"command": "ls"}),
+    )));
+    // y on Home does nothing; in the inbox it answers the cursor request.
+    assert!(press(&mut m, &["y"]).is_empty());
+    m.menu.screen = MenuScreen::Inbox;
+    // Entering the inbox pins the request under the cursor (the palette does this).
+    m.menu.request = Some("r1".into());
+    // Held for its undo window (menu_live::Held), then sent by the view's ticker.
+    assert!(press(&mut m, &["y"]).is_empty());
+    let sent: Vec<Call> = (0..crate::menu_live::HOLD_TICKS)
+        .flat_map(|_| crate::menu_live::due(&mut m.menu, &m.permissions, 0))
+        .collect();
+    assert_eq!(
+        sent,
+        vec![Call::PermissionRespond {
+            request_id: "r1".into(),
+            decision: Decision::Allow,
+            updated_input: None,
+            message: None,
+        }]
+    );
+    assert_eq!(m.view, View::Menu);
+    // Letters are text while typing a reason, not view keys (on the next request, r2).
+    m.apply(Event::ControlRequest(permission("r2", "Bash", json!({}))));
+    m.menu.request = Some("r2".into());
+    press(&mut m, &["N", "c", "r"]);
+    assert_eq!((m.view, m.menu.text.as_str()), (View::Menu, "cr"));
+    press(&mut m, &["escape", "tab"]);
+    assert_eq!(m.view, View::Canvas);
+    // Reopening starts without the half-typed state.
+    m.menu.editing = Editing::Filter;
+    press(&mut m, &["tab"]);
+    assert_eq!((m.view, m.menu.editing), (View::Menu, Editing::None));
+}
+
+#[test]
+fn a_palette_canvas_command_leaves_the_menu_and_runs() {
+    let mut m = menu_model();
+    assert!(!m.help);
+    press(&mut m, &[":", "k", "e", "y", " ", "h", "enter"]);
+    assert_eq!(m.view, View::Canvas);
+    assert!(m.help, "? ran on the canvas");
+}
+
+#[test]
+fn a_reconnect_while_the_menu_is_open_subscribes_again() {
+    let mut m = menu_model();
+    // The menu's own list was in flight when the socket dropped.
+    m.menu_refresh();
+    m.on_disconnected("gone");
+    let mut calls = m.on_connected();
+    calls.extend(m.on_response(
+        &Call::ProjectList {
+            include_trashed: true,
+        },
+        Ok(json!([project(1, "a"), project(2, "b")])),
+    ));
+    assert!(
+        calls.contains(&Call::EventsSubscribe { project_id: 1 }),
+        "{calls:?}"
+    );
+    assert_eq!(m.view, View::Menu);
+}
+
+#[test]
+fn palette_view_commands_are_left_for_the_view() {
+    let mut m = menu_model();
+    press(&mut m, &[":", "m", "i", "n", "i", "m", "a", "p", "enter"]);
+    assert_eq!(m.view, View::Canvas);
+    assert_eq!(m.replay, ["m"]);
+}
+
+#[test]
+fn a_menu_open_brings_the_new_projects_card_on_screen() {
+    let mut m = menu_model();
+    let mut req = permission("r2", "Bash", json!({}));
+    req.project_id = 2;
+    req.node_id = 11;
+    m.apply(Event::ControlRequest(req));
+    m.perform(Action::Open {
+        project: 2,
+        node: Some(10),
+        reader: false,
+    });
+    // Its node is not loaded yet: no card, so no request mode (review-p4 high 1).
+    assert_ne!(m.mode, Mode::Modal);
+    let mut b = vec![
+        node(10, None, Role::User),
+        node(11, Some(10), Role::Assistant),
+    ];
+    for n in &mut b {
+        n.project_id = 2;
+    }
+    m.on_response(&Call::NodeList { project_id: 2 }, Ok(json!(b)));
+    assert_eq!(m.mode, Mode::Modal);
+    assert_eq!(
+        m.selected,
+        Some(11),
+        "the card's node, so y answers what is shown"
+    );
+}
+
+#[test]
+fn sends_carry_the_composers_choices_and_forks_inherit_per_field() {
+    use clerse_protocol::{Effort, PermissionMode, TurnOptions};
+    let mut m = model();
+    m.select(Some(2));
+    m.turn_options = TurnOptions {
+        model: Some("opus".into()),
+        effort: Some(Effort::High),
+        permission_mode: Some(PermissionMode::Plan),
+    };
+    let want = m.turn_options.clone();
+    match m.submit("hi").as_slice() {
+        [Call::TurnSend { options, .. }] => assert_eq!(options, &want),
+        other => panic!("{other:?}"),
+    }
+    match m.submit_to(2, "held").as_slice() {
+        [Call::TurnSend { options, .. }] => assert_eq!(options, &want),
+        other => panic!("{other:?}"),
+    }
+    // Nearest user node wins per field: root 1 asked for opus + high, its grandchild 4 for
+    // haiku + plan.
+    let mut m = model();
+    for n in &mut m.nodes {
+        if n.id == 1 {
+            n.content.model = Some("opus".into());
+            n.content.effort = Some(Effort::High);
+        }
+        if n.id == 4 {
+            n.content.model = Some("haiku".into());
+            n.content.permission_mode = Some(PermissionMode::Plan);
+        }
+    }
+    let got = m.inherited_options(4);
+    assert_eq!(got.model.as_deref(), Some("haiku"));
+    assert_eq!(got.effort, Some(Effort::High));
+    assert_eq!(got.permission_mode, Some(PermissionMode::Plan));
+    assert_eq!(m.inherited_options(3).model.as_deref(), Some("opus"));
+    assert_eq!(m.inherited_options(999), TurnOptions::default());
+}
+
+#[test]
+fn a_refused_edit_stays_an_edit() {
+    // Review-3 #2: `busy` (or a dropped socket) must not turn the edit into a continuation.
+    let mut m = model();
+    m.edit_resend(1).unwrap();
+    let calls = m.submit("edited");
+    let [call @ Call::TurnResend { .. }] = calls.as_slice() else {
+        panic!("{calls:?}")
+    };
+    m.on_response(
+        call,
+        Err(RpcError {
+            code: "busy".into(),
+            message: "a turn is already running".into(),
+        }),
+    );
+    assert_eq!(m.prompt.text, "edited", "the text is back");
+    assert_eq!(
+        (m.resend, m.mode),
+        (Some(1), Mode::Insert),
+        "and so is the edit"
+    );
+    assert_eq!(
+        m.submit("edited"),
+        vec![Call::TurnResend {
+            node_id: 1,
+            prompt: Some("edited".into())
+        }]
+    );
+}
+
+#[test]
+fn an_armed_edit_does_not_follow_a_click_to_another_thread() {
+    // Review-3 #4: node 4 is on another branch than the edited message 3's chain? Use the
+    // fixture tree: 1 -> 2 -> {3, 4}. Editing 3, then selecting 4 (a sibling) drops the edit;
+    // selecting its own reply chain keeps it.
+    let mut m = model();
+    m.edit_resend(3).unwrap();
+    m.select(Some(2)); // an ancestor: same thread
+    assert_eq!(m.resend, Some(3));
+    m.select(Some(4)); // a sibling branch: another thread
+    assert_eq!(m.resend, None);
+    // The text box stays (the user may still send it as an ordinary message there).
+    assert_eq!(m.mode, Mode::Insert);
+}

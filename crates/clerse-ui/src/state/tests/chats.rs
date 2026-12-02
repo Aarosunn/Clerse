@@ -1,0 +1,624 @@
+use super::*;
+
+#[test]
+fn chips_ride_the_next_send_and_come_back_when_it_fails() {
+    let mut m = model();
+    m.select(Some(2));
+    m.attach(att("a.rs"));
+    m.attach(att("b.rs"));
+    m.remove_attachment(0);
+    let calls = m.submit("hi");
+    let [Call::TurnSend { attachments, .. }] = &calls[..] else {
+        panic!("{calls:?}")
+    };
+    assert_eq!(attachments, &vec![att("b.rs")]);
+    assert!(m.attachments.is_empty(), "taken by the send");
+    // The daemon refused: prompt and chips are back for another try.
+    m.on_send_failed(&calls[0]);
+    assert_eq!((m.prompt.text.as_str(), m.attachments.len()), ("hi", 1));
+}
+
+#[test]
+fn side_questions_arm_ask_list_delete_and_branch() {
+    let mut m = model();
+    m.select(Some(2));
+    // Arming (attach menu); Enter asks about the selected message instead of sending a turn.
+    m.arm_btw();
+    assert!(m.btw_armed && m.mode == Mode::Insert);
+    assert_eq!(
+        m.submit("why?"),
+        vec![Call::AsideAsk {
+            node_id: 2,
+            prompt: "why?".into()
+        }]
+    );
+    assert!(!m.btw_armed && m.mode == Mode::Normal);
+    // Esc disarms.
+    m.arm_btw();
+    press(&mut m, &["escape"]);
+    assert!(!m.btw_armed);
+    // The answer streams in by event and the list reply fills the history.
+    m.apply(Event::AsideUpdated {
+        aside: aside(5, Some(2), NodeStatus::Streaming),
+    });
+    m.apply(Event::AsideDelta {
+        aside_id: 5,
+        text: "ab".into(),
+    });
+    m.apply(Event::AsideDelta {
+        aside_id: 5,
+        text: "c".into(),
+    });
+    assert_eq!(m.asides[0].content.text, "abc");
+    // Finishing shows the answer on the status line once.
+    let mut done = aside(5, Some(2), NodeStatus::Done);
+    done.content.text = "It is\nfour.".into();
+    m.apply(Event::AsideUpdated { aside: done });
+    assert_eq!(m.status, "btw: It is four.");
+    m.on_response(
+        &Call::AsideList { project_id: 1 },
+        Ok(json!([
+            aside(7, Some(2), NodeStatus::Done),
+            aside(5, Some(2), NodeStatus::Done),
+            aside(6, Some(3), NodeStatus::Done)
+        ])),
+    );
+    // From message 2 only the asides on it and above it show; node 3 is a sibling branch.
+    let ids: Vec<_> = m.thread_asides().iter().map(|a| a.id).collect();
+    assert_eq!(ids, [5, 7]);
+    // Delete (the history View's button; no key any more) is undoable.
+    assert_eq!(m.delete_aside(7), vec![Call::AsideDelete { aside_id: 7 }]);
+    m.on_response(&Call::AsideDelete { aside_id: 7 }, Ok(Value::Null));
+    assert!(m.asides.iter().all(|a| a.id != 7));
+    // Turn into branch resumes the btw's session on the daemon (aside.branch), no re-ask.
+    assert_eq!(m.aside_branch(5), vec![Call::AsideBranch { aside_id: 5 }]);
+    // Another project's asides never show.
+    let mut other = aside(8, Some(2), NodeStatus::Done);
+    other.project_id = 2;
+    m.apply(Event::AsideUpdated { aside: other });
+    assert!(m.asides.iter().all(|a| a.id != 8));
+}
+
+// ---------- run 7 plumbing (G0) ----------
+
+fn view(id: ViewId) -> clerse_protocol::View {
+    clerse_protocol::View {
+        id,
+        project_id: 1,
+        node_id: Some(2),
+        linked_id: None,
+        state: clerse_protocol::ViewState::Open,
+        tabs: vec![],
+        created_at: 0,
+        updated_at: 0,
+    }
+}
+
+fn task(id: &str, status: clerse_protocol::TaskStatus) -> PlanTask {
+    PlanTask {
+        id: id.into(),
+        subject: format!("step {id}"),
+        description: String::new(),
+        active_form: None,
+        status,
+    }
+}
+
+#[test]
+fn views_and_the_canvas_layout_load_and_follow_events() {
+    let mut m = model();
+    assert_eq!(m.layout, None, "not loaded yet");
+    m.on_response(&Call::ViewList { project_id: 1 }, Ok(json!([view(5)])));
+    let layout = CanvasLayout {
+        camera: Some(clerse_protocol::Camera {
+            x: 1.,
+            y: 2.,
+            zoom: 1.,
+        }),
+        windows: vec![],
+    };
+    m.on_response(&Call::CanvasGet { project_id: 1 }, Ok(json!(layout)));
+    assert_eq!(m.layout, Some(layout));
+    m.apply(Event::ViewUpdated { view: view(7) });
+    let mut v5 = view(5);
+    v5.state = clerse_protocol::ViewState::Minimised;
+    m.apply(Event::ViewUpdated { view: v5.clone() });
+    assert_eq!(m.views, vec![v5, view(7)]);
+    m.apply(Event::ViewDeleted { view_id: 5 });
+    assert_eq!(m.views, vec![view(7)]);
+    // Another project's View is not ours.
+    let mut other = view(9);
+    other.project_id = 2;
+    m.apply(Event::ViewUpdated { view: other });
+    assert_eq!(m.views.len(), 1);
+}
+
+#[test]
+fn node_deleted_drops_the_subtree_and_selection_moves_to_its_parent() {
+    let mut m = model(); // 1 -> 2 -> {3, 4}
+    m.select(Some(3));
+    m.plans.insert(3, vec![]);
+    m.apply(Event::NodeDeleted { node_id: 2 });
+    assert_eq!(ids(&m), vec![1]);
+    assert_eq!(m.selected, Some(1));
+    assert!(m.plans.is_empty());
+    // node.restore's answer brings them back (node_created events do the same).
+    m.on_response(
+        &Call::NodeRestore { node_id: 2 },
+        Ok(json!([
+            node(2, Some(1), Role::Assistant),
+            node(3, Some(2), Role::User)
+        ])),
+    );
+    assert_eq!(ids(&m), vec![1, 2, 3]);
+}
+
+#[test]
+fn plans_load_per_task_tip_and_follow_plan_updated() {
+    use clerse_protocol::TaskStatus::*;
+    let mut m = model(); // 1 -> 2 -> {3, 4}
+    let mut nodes = m.nodes.clone();
+    nodes.iter_mut().find(|n| n.id == 2).unwrap().content.tools = vec![ToolCall {
+        name: "TaskCreate".into(),
+        ..Default::default()
+    }];
+    nodes.push(node(5, None, Role::User)); // a chat with no Task tool: no plan.get
+    let calls = m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
+    assert_eq!(
+        calls,
+        vec![Call::PlanGet { node_id: 3 }, Call::PlanGet { node_id: 4 }]
+    );
+    m.on_response(
+        &Call::PlanGet { node_id: 3 },
+        Ok(json!([task("1", InProgress)])),
+    );
+    m.on_response(&Call::PlanGet { node_id: 4 }, Ok(json!([])));
+    assert_eq!(m.plan_at(3).unwrap()[0].status, InProgress);
+    assert_eq!(m.plan_at(4), None, "an empty answer stores nothing");
+    m.apply(Event::PlanUpdated {
+        node_id: 2,
+        tasks: vec![task("1", Completed)],
+    });
+    assert_eq!(
+        m.plan_at(4).unwrap()[0].status,
+        Completed,
+        "nearest ancestor"
+    );
+    assert_eq!(m.plan_at(3).unwrap()[0].status, InProgress, "its own copy");
+}
+
+#[test]
+fn deletes_and_close_are_undone_and_redone_with_their_calls() {
+    let mut m = model();
+    assert_eq!(m.delete_branch(3), vec![Call::NodeDelete { node_id: 3 }]);
+    assert_eq!(m.delete_aside(8), vec![Call::AsideDelete { aside_id: 8 }]);
+    assert_eq!(
+        m.close_chat(1),
+        vec![Call::ChatCanvas {
+            node_id: 1,
+            off_canvas: true
+        }]
+    );
+    assert_eq!(
+        m.undo(),
+        vec![Call::ChatCanvas {
+            node_id: 1,
+            off_canvas: false
+        }]
+    );
+    assert_eq!(m.status, "undid close chat");
+    assert_eq!(m.undo(), vec![Call::AsideRestore { aside_id: 8 }]);
+    assert_eq!(m.redo(), vec![Call::AsideDelete { aside_id: 8 }]);
+    // A refused delete is forgotten: the next undo skips it.
+    m.on_response(&Call::AsideDelete { aside_id: 8 }, Err(rpc("not_found")));
+    assert_eq!(m.undo(), vec![Call::NodeRestore { node_id: 3 }]);
+    assert_eq!(m.undo(), vec![]);
+    assert_eq!(m.status, "nothing to undo");
+    // The Hub has its own stack.
+    m.view = View::Menu;
+    assert_eq!(m.redo(), vec![]);
+    // Offline nothing is recorded.
+    m.view = View::Canvas;
+    m.on_disconnected("test");
+    assert_eq!(m.delete_view(4), vec![]);
+}
+
+#[test]
+fn a_labelled_layout_save_is_undoable_and_shows_at_once() {
+    let mut m = model();
+    let at = |x: f64| CanvasLayout {
+        camera: None,
+        windows: vec![clerse_protocol::WindowPlacement {
+            kind: clerse_protocol::WindowKind::Chat,
+            id: 1,
+            x,
+            y: 0.,
+            w: 100.,
+            h: 100.,
+        }],
+    };
+    m.on_response(&Call::CanvasGet { project_id: 1 }, Ok(json!(at(0.))));
+    let calls = m.set_layout(at(50.), Some("move chat"));
+    assert_eq!(
+        calls,
+        vec![Call::CanvasSet {
+            project_id: 1,
+            layout: at(50.)
+        }]
+    );
+    assert_eq!(m.layout, Some(at(50.)));
+    m.set_layout(at(60.), None); // a plain save is not an undo step
+    m.undo();
+    assert_eq!(m.layout, Some(at(0.)), "the layout before the move");
+    m.redo();
+    assert_eq!(m.layout, Some(at(50.)));
+}
+
+#[test]
+fn the_hub_loads_the_inbox_and_resolved_requests_join_decided() {
+    let mut m = model();
+    assert!(m.menu_refresh().contains(&Call::InboxList { since: 0 }));
+    let req = permission("r1", "Bash", json!({"command": "ls"}));
+    m.on_response(
+        &Call::InboxList { since: 0 },
+        Ok(json!({"pending": [req], "decided": []})),
+    );
+    assert_eq!(m.permissions.len(), 1);
+    m.apply(Event::PermissionResolved {
+        request_id: "r1".into(),
+        allowed: true,
+        reason: "allowed".into(),
+        tool_use_id: None,
+        outcome: Some(PermissionOutcome::Allowed),
+        resolved_at: Some(9),
+    });
+    assert!(m.permissions.is_empty());
+    assert_eq!(m.decided.len(), 1);
+    assert_eq!(m.decided[0].request.request_id, "r1");
+    assert_eq!(m.decided[0].resolved_at, 9);
+
+    // review-p4: our own answer arrives before the broadcast event (the daemon writes the RPC
+    // answer first); the decision must still join "Decided today".
+    let mut m = model();
+    m.apply(Event::ControlRequest(permission("r2", "Bash", json!({}))));
+    let calls = m.key("y");
+    m.on_response(&calls[0], Ok(json!({})));
+    m.apply(Event::PermissionResolved {
+        request_id: "r2".into(),
+        allowed: true,
+        reason: "allowed".into(),
+        tool_use_id: None,
+        outcome: Some(PermissionOutcome::Allowed),
+        resolved_at: Some(10),
+    });
+    assert!(m.permissions.is_empty());
+    assert_eq!(m.decided.len(), 1, "decided after our own answer");
+    assert_eq!(m.mode, Mode::Normal);
+}
+
+/// review-p4: btw -> branch at the chat's newest reply makes the reply's only child; it must
+/// still draw as a branch window (a fork head), and the chat's next turn as the main line.
+#[test]
+fn a_btw_branch_is_a_window_head_even_as_an_only_child() {
+    let mut m = model();
+    m.upsert(node(5, Some(4), Role::Assistant));
+    m.upsert(node(6, Some(5), Role::User)); // the btw's branch: 5's only child
+    m.upsert(node(7, Some(6), Role::Assistant));
+    let mut a = aside(9, Some(5), NodeStatus::Done);
+    a.branch_node_id = Some(6);
+    m.asides = vec![a];
+    assert!(m.window_heads().contains(&6));
+    let heads: Vec<_> = crate::derive::threads(&m.nodes, &m.window_heads())
+        .iter()
+        .map(|t| t.head)
+        .collect();
+    assert!(heads.contains(&6), "{heads:?}");
+    // The next prompt from reply 5 is the main line, not a branch.
+    m.upsert(node(8, Some(5), Role::User));
+    let threads = crate::derive::threads(&m.nodes, &m.window_heads());
+    let has = |t: &crate::derive::Thread, id| t.nodes.iter().any(|&i| m.nodes[i].id == id);
+    let main = threads.iter().find(|t| has(t, 5)).unwrap();
+    assert!(has(main, 8) && !has(main, 6));
+}
+
+#[test]
+fn a_btw_turns_into_a_branch_once_then_jumps_to_it() {
+    let mut m = model();
+    m.asides = vec![aside(7, Some(2), NodeStatus::Done)];
+    assert_eq!(m.aside_branch(7), vec![Call::AsideBranch { aside_id: 7 }]);
+    let mut a = aside(7, Some(2), NodeStatus::Done);
+    a.branch_node_id = Some(4);
+    m.on_response(&Call::AsideBranch { aside_id: 7 }, Ok(json!(a)));
+    assert_eq!(m.selected, Some(4));
+    m.select(Some(1));
+    assert_eq!(m.aside_branch(7), vec![], "no second branch");
+    assert_eq!(m.selected, Some(4));
+    // A restored btw comes back into the list.
+    m.asides.clear();
+    m.on_response(&Call::AsideRestore { aside_id: 7 }, Ok(json!(a)));
+    assert_eq!(m.asides.len(), 1);
+}
+
+#[test]
+fn closed_chats_leave_the_canvas_list() {
+    let mut m = model();
+    m.upsert(node(5, None, Role::User));
+    assert_eq!(m.chat_roots().len(), 2);
+    let mut root = node(1, None, Role::User);
+    root.content.off_canvas = true;
+    m.on_response(
+        &Call::ChatCanvas {
+            node_id: 1,
+            off_canvas: true,
+        },
+        Ok(json!(root)),
+    );
+    let roots: Vec<_> = m.chat_roots().iter().map(|n| n.id).collect();
+    assert_eq!(roots, vec![5]);
+    assert!(m.is_off_canvas(4) && !m.is_off_canvas(5));
+}
+
+#[test]
+fn opening_a_trashed_chat_from_the_hub_restores_and_reopens_it() {
+    use clerse_protocol::{Author, ItemState};
+    let mut m = model();
+    let mut root = node(1, None, Role::User);
+    root.content.off_canvas = true;
+    root.content.state = ItemState::Trashed;
+    m.upsert(root);
+    let calls = m.perform(Action::Open {
+        project: 1,
+        node: Some(2),
+        reader: false,
+    });
+    assert_eq!(
+        calls,
+        vec![
+            Call::ChatUpdate {
+                node_id: 1,
+                title: None,
+                description: None,
+                by: Author::Owner,
+                starred: None,
+                collection: None,
+                state: Some(ItemState::Active),
+            },
+            Call::ChatCanvas {
+                node_id: 1,
+                off_canvas: false,
+            },
+        ]
+    );
+    // A trashed workspace comes out of the trash too.
+    let mut p = m.projects[0].clone();
+    p.state = ItemState::Trashed;
+    m.apply(Event::ProjectUpdated { project: p });
+    let calls = m.perform(Action::Open {
+        project: 1,
+        node: None,
+        reader: false,
+    });
+    assert!(calls.contains(&Call::ProjectUpdate {
+        project_id: 1,
+        starred: None,
+        collection: None,
+        state: Some(ItemState::Active),
+    }));
+}
+
+/// The chat with root 1 answered as closed (`chat.canvas {off_canvas: true}`).
+fn close_chat_1(m: &mut Model) {
+    let mut root = node(1, None, Role::User);
+    root.content.off_canvas = true;
+    m.on_response(
+        &Call::ChatCanvas {
+            node_id: 1,
+            off_canvas: true,
+        },
+        Ok(json!(root)),
+    );
+}
+
+#[test]
+fn a_prompt_never_goes_into_a_closed_chat() {
+    let mut m = model();
+    m.select(Some(2));
+    close_chat_1(&mut m);
+    // The canvas shows the empty "New chat" window: the prompt makes a new chat.
+    assert_eq!(
+        m.submit("hi"),
+        vec![Call::BranchCreate {
+            project_id: 1,
+            parent_id: None
+        }]
+    );
+    m.select(Some(2));
+    assert_eq!(
+        press(&mut m, &["b"]),
+        vec![Call::BranchCreate {
+            project_id: 1,
+            parent_id: None
+        }],
+        "b does not branch inside the closed chat"
+    );
+}
+
+/// Hard rule (review-p4 high 1): a request can only be answered by a key while its card is
+/// drawn. One from a closed chat (or for a node not loaded) waits in the Hub inbox; no
+/// canvas key may answer it, `a` (Views panel) and `y` least of all.
+#[test]
+fn a_request_from_a_closed_chat_is_never_answered_by_canvas_keys() {
+    let keys = ["y", "a", "n", "d", "enter", "escape", "1", "j", "y"];
+    let answers = |calls: &[Call]| {
+        calls
+            .iter()
+            .any(|c| matches!(c, Call::PermissionRespond { .. }))
+    };
+    let mut m = model();
+    close_chat_1(&mut m);
+    m.apply(Event::ControlRequest(permission("r1", "Write", json!({}))));
+    assert_eq!(m.permissions.len(), 1, "kept for the inbox");
+    assert_eq!(m.front_request(), None, "no card on the canvas");
+    assert_ne!(m.mode, Mode::Modal);
+    for k in keys {
+        assert!(!answers(&m.key(k)), "{k} answered an unseen request");
+    }
+    // Reopening the chat draws its card: now the keys answer it.
+    let root = node(1, None, Role::User);
+    m.on_response(
+        &Call::ChatCanvas {
+            node_id: 1,
+            off_canvas: false,
+        },
+        Ok(json!(root)),
+    );
+    assert_eq!(m.front_request(), Some("r1"));
+    assert_eq!(m.mode, Mode::Modal);
+    assert_eq!(m.selected, Some(2), "its thread is brought on screen");
+    let calls = m.key("y");
+    assert!(answers(&calls), "{calls:?}");
+
+    // A request for a node this client has not loaded: no card, no answer either.
+    let mut m = model();
+    let mut r = permission("r2", "Write", json!({}));
+    r.node_id = 99;
+    m.apply(Event::ControlRequest(r));
+    assert_eq!(m.front_request(), None);
+    for k in keys {
+        assert!(!answers(&m.key(k)), "{k} answered a request with no card");
+    }
+}
+
+/// review-p4 lows: `E` and ctrl-c act on the live selection only (a closed chat's
+/// description or turn is not changed from the "New chat" window).
+#[test]
+fn e_and_ctrl_c_ignore_a_selection_left_in_a_closed_chat() {
+    let mut m = model();
+    m.select(Some(2));
+    close_chat_1(&mut m);
+    m.key("E");
+    assert!(m.desc_armed.is_none() && m.mode == Mode::Normal);
+    assert!(m.key("ctrl-c").is_empty());
+}
+
+/// review-p4 low: Esc on a request card that came up over an armed edit disarms it, so a
+/// later prompt is not saved as the description.
+#[test]
+fn escape_on_a_request_card_disarms_an_armed_description() {
+    let mut m = model();
+    m.select(Some(2));
+    m.key("E");
+    assert!(m.desc_armed.is_some());
+    m.apply(Event::ControlRequest(permission("r1", "Bash", json!({}))));
+    assert_eq!(m.mode, Mode::Modal);
+    m.key("escape");
+    assert!(m.desc_armed.is_none() && m.resend.is_none());
+}
+
+/// review-p4 low: an answer for another workspace (switched during the round trip) is not
+/// put into this one.
+#[test]
+fn answers_for_another_workspace_are_not_upserted() {
+    let mut m = model();
+    let mut n = node(9, Some(2), Role::User);
+    n.project_id = 7;
+    let made = Call::BranchCreate {
+        project_id: 7,
+        parent_id: Some(2),
+    };
+    m.on_response(&made, Ok(json!(n)));
+    assert!(m.index_of(9).is_none());
+    assert_eq!(m.selected, Some(4));
+    let mut a = node(11, Some(10), Role::Assistant);
+    a.project_id = 7;
+    let mut u = node(10, Some(2), Role::User);
+    u.project_id = 7;
+    let send = Call::TurnSend {
+        node_id: 2,
+        prompt: "x".into(),
+        options: Default::default(),
+        attachments: vec![],
+    };
+    m.on_response(&send, Ok(json!({"user_node": u, "assistant_node": a})));
+    assert!(m.index_of(10).is_none() && m.index_of(11).is_none());
+}
+
+#[test]
+fn j_k_and_g_skip_closed_chats() {
+    let mut m = model();
+    m.upsert(node(5, None, Role::User));
+    m.upsert(node(6, Some(5), Role::Assistant));
+    close_chat_1(&mut m);
+    m.select(Some(6));
+    for keys in [&["G"][..], &["k"], &["k", "k", "k"], &["g", "g"], &["j"]] {
+        press(&mut m, keys);
+        assert!(
+            !m.is_off_canvas(m.selected.unwrap()),
+            "{keys:?} -> {:?}",
+            m.selected
+        );
+    }
+}
+
+#[test]
+fn opening_a_closed_chat_from_the_hub_puts_it_back_on_the_canvas() {
+    let mut m = model();
+    close_chat_1(&mut m);
+    m.view = View::Menu;
+    let calls = m.perform(Action::Open {
+        project: 1,
+        node: Some(2),
+        reader: false,
+    });
+    assert_eq!(
+        calls,
+        vec![Call::ChatCanvas {
+            node_id: 1,
+            off_canvas: false
+        }]
+    );
+    assert_eq!(m.selected, Some(2));
+    // Opened in another workspace: the call goes out once its nodes are loaded.
+    let mut m = model();
+    m.select_after_load = Some(2);
+    let mut root = node(1, None, Role::User);
+    root.content.off_canvas = true;
+    let nodes = vec![root, node(2, Some(1), Role::Assistant)];
+    let calls = m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
+    assert!(calls.contains(&Call::ChatCanvas {
+        node_id: 1,
+        off_canvas: false
+    }));
+}
+
+#[test]
+fn a_deleted_btw_branch_is_made_again_not_jumped_to() {
+    let mut m = model();
+    let mut a = aside(7, Some(2), NodeStatus::Done);
+    a.branch_node_id = Some(99); // deleted: not in the loaded nodes
+    m.asides = vec![a];
+    assert_eq!(m.aside_branch(7), vec![Call::AsideBranch { aside_id: 7 }]);
+}
+
+#[test]
+fn u_and_ctrl_r_undo_and_redo_and_a_toggles_the_collection() {
+    let mut m = model();
+    m.delete_branch(3);
+    assert_eq!(
+        press(&mut m, &["u"]),
+        vec![Call::NodeRestore { node_id: 3 }]
+    );
+    assert_eq!(
+        press(&mut m, &["ctrl-r"]),
+        vec![Call::NodeDelete { node_id: 3 }]
+    );
+    press(&mut m, &["a"]);
+    assert!(m.collection_open);
+    press(&mut m, &["a"]);
+    assert!(!m.collection_open);
+    // The old keys do nothing now.
+    for k in ["f", "D", "B"] {
+        assert!(m.key(k).is_empty(), "{k}");
+    }
+    assert!(!m.btw_armed && m.mode == Mode::Normal);
+}

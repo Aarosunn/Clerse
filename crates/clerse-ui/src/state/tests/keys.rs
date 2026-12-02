@@ -1,0 +1,523 @@
+use super::*;
+
+#[test]
+fn node_list_is_kept_in_preorder_and_newest_is_selected() {
+    let m = model();
+    assert_eq!(ids(&m), vec![1, 2, 3, 4]);
+    assert_eq!(m.depth, vec![0, 1, 2, 2]);
+    assert_eq!(m.selected, Some(4));
+}
+
+#[test]
+fn j_k_walk_tree_order_and_stop_at_ends() {
+    let mut m = model();
+    press(&mut m, &["g", "g"]);
+    assert_eq!(m.selected, Some(1));
+    press(&mut m, &["j", "j"]);
+    assert_eq!(m.selected, Some(3));
+    press(&mut m, &["j", "j", "j"]);
+    assert_eq!(m.selected, Some(4));
+    press(&mut m, &["k"]);
+    assert_eq!(m.selected, Some(3));
+    press(&mut m, &["k", "k", "k", "k"]);
+    assert_eq!(m.selected, Some(1));
+}
+
+#[test]
+fn gg_needs_two_gs_and_capital_g_jumps_to_last() {
+    let mut m = model();
+    press(&mut m, &["g", "g"]);
+    assert_eq!(m.selected, Some(1));
+    press(&mut m, &["G"]);
+    assert_eq!(m.selected, Some(4));
+    // A key between the two g's cancels the chord.
+    press(&mut m, &["g", "k", "g"]);
+    assert_eq!(m.selected, Some(3));
+}
+
+#[test]
+fn b_branches_from_the_selected_node_and_enters_insert() {
+    let mut m = model();
+    press(&mut m, &["k"]); // select 3
+    let calls = press(&mut m, &["b"]);
+    assert_eq!(
+        calls,
+        vec![Call::BranchCreate {
+            project_id: 1,
+            parent_id: Some(3)
+        }]
+    );
+    let mut draft = node(9, Some(3), Role::User);
+    draft.status = NodeStatus::Draft;
+    m.on_response(&calls[0], Ok(json!(draft)));
+    assert_eq!(m.selected, Some(9));
+    assert_eq!(m.mode, Mode::Insert);
+    assert_eq!(ids(&m), vec![1, 2, 3, 9, 4]);
+}
+
+#[test]
+fn enter_inserts_esc_returns_to_normal() {
+    let mut m = model();
+    press(&mut m, &["enter"]);
+    assert_eq!(m.mode, Mode::Insert);
+    // In insert mode, j belongs to the text input, not navigation (and not the model).
+    press(&mut m, &["j"]);
+    assert!(m.prompt.text.is_empty());
+    assert_eq!(m.selected, Some(4));
+    press(&mut m, &["escape"]);
+    assert_eq!(m.mode, Mode::Normal);
+}
+
+#[test]
+fn insert_enter_sends_prompt_to_selected_node() {
+    let mut m = model();
+    press(&mut m, &["k", "k", "enter"]); // 2: an assistant node
+    let calls = m.submit("hi");
+    assert_eq!(
+        calls,
+        vec![Call::TurnSend {
+            node_id: 2,
+            prompt: "hi".into(),
+            options: Default::default(),
+            attachments: vec![],
+        }]
+    );
+    assert_eq!(m.mode, Mode::Normal);
+    assert!(m.prompt.text.is_empty());
+}
+
+#[test]
+fn answered_user_node_sends_from_its_reply_or_refuses() {
+    let mut m = model();
+    press(&mut m, &["g", "g", "enter"]); // 1: user node whose reply is 2
+    let calls = m.submit("x");
+    assert_eq!(
+        calls,
+        vec![Call::TurnSend {
+            node_id: 2,
+            prompt: "x".into(),
+            options: Default::default(),
+            attachments: vec![],
+        }]
+    );
+    press(&mut m, &["G", "enter"]); // 4: user node without a reply
+    let calls = m.submit("y");
+    assert!(calls.is_empty());
+    assert_eq!(m.mode, Mode::Insert);
+    assert_eq!(m.prompt.text, "y", "prompt kept");
+}
+
+#[test]
+fn capital_e_edits_the_chats_description_in_the_composer() {
+    let mut m = model();
+    m.nodes[0].content.description = Some("old".into());
+    press(&mut m, &["E"]);
+    assert_eq!(m.mode, Mode::Insert);
+    assert_eq!(m.prompt.text, "old", "starts from the stored text");
+    m.prompt.set("  new words ");
+    let root = m.nodes[0].id;
+    assert_eq!(
+        press(&mut m, &["enter"]),
+        vec![Call::ChatUpdate {
+            node_id: root,
+            title: None,
+            description: Some("new words".into()),
+            by: clerse_protocol::Author::Owner,
+            starred: None,
+            collection: None,
+            state: None,
+        }]
+    );
+    assert!(m.desc_armed.is_none() && m.mode == Mode::Normal);
+    // Esc cancels; an empty text clears.
+    press(&mut m, &["E", "escape"]);
+    assert!(m.desc_armed.is_none() && m.mode == Mode::Normal);
+    press(&mut m, &["E"]);
+    m.prompt.set("");
+    let calls = press(&mut m, &["enter"]);
+    assert!(matches!(
+        &calls[..],
+        [Call::ChatUpdate { description: Some(d), .. }] if d.is_empty()
+    ));
+}
+
+#[test]
+fn ctrl_c_cancels_the_selected_chat_and_sends_nothing_without_one() {
+    let mut m = model();
+    // The turn may be in another project or not streamed here yet; it names the selected chat.
+    assert!(m.selected.is_some());
+    let cancel = Call::TurnCancel {
+        node_id: m.selected,
+    };
+    assert_eq!(m.key("ctrl-c"), vec![cancel.clone()]);
+    m.apply(Event::AssistantDelta {
+        node_id: 2,
+        text: "…".into(),
+    });
+    assert_eq!(m.key("ctrl-c"), vec![cancel]);
+    // Nothing selected: nothing is sent (the old `{}` meant every turn in every workspace;
+    // review-6 #6 changed this test on purpose).
+    m.selected = None;
+    assert!(m.key("ctrl-c").is_empty());
+    assert_eq!(m.status, "no chat selected");
+}
+
+#[test]
+fn whitespace_prompt_is_rejected_with_a_message() {
+    let mut m = model();
+    press(&mut m, &["enter"]);
+    let calls = m.submit("  ");
+    assert!(calls.is_empty());
+    assert_eq!(m.mode, Mode::Insert);
+    assert!(m.status.contains("empty prompt"));
+}
+
+#[test]
+fn busy_turn_send_gives_the_prompt_back() {
+    let mut m = model();
+    press(&mut m, &["k", "k", "enter"]);
+    let calls = m.submit("x");
+    m.on_response(
+        &calls[0],
+        Err(RpcError {
+            code: "busy".into(),
+            message: "a turn is running".into(),
+        }),
+    );
+    assert_eq!(m.prompt.text, "x");
+    assert!(m.status.contains("turn.send"));
+}
+
+#[test]
+fn prompt_in_empty_project_creates_a_root_then_sends() {
+    let mut m = Model::new("/");
+    m.on_connected();
+    m.on_response(
+        &Call::ProjectList {
+            include_trashed: true,
+        },
+        Ok(json!([project(1, "a")])),
+    );
+    m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!([])));
+    press(&mut m, &["enter"]);
+    let calls = m.submit("hi");
+    assert_eq!(
+        calls,
+        vec![Call::BranchCreate {
+            project_id: 1,
+            parent_id: None
+        }]
+    );
+    let next = m.on_response(&calls[0], Ok(json!(node(1, None, Role::User))));
+    assert_eq!(
+        next,
+        vec![Call::TurnSend {
+            node_id: 1,
+            prompt: "hi".into(),
+            options: Default::default(),
+            attachments: vec![],
+        }]
+    );
+}
+
+#[test]
+fn turn_started_selects_the_assistant_node() {
+    let mut m = model();
+    press(&mut m, &["k", "k", "enter"]);
+    let calls = m.submit("x");
+    let mut a = node(6, Some(5), Role::Assistant);
+    a.status = NodeStatus::Streaming;
+    let started = json!({"user_node": node(5, Some(2), Role::User), "assistant_node": a});
+    m.on_response(&calls[0], Ok(started));
+    assert_eq!(m.selected, Some(6));
+    assert_eq!(ids(&m), vec![1, 2, 3, 4, 5, 6]);
+}
+
+/// review-p4 high 2: a held message the queue sends for chat A must not pull the user out of
+/// chat B, where they are typing.
+#[test]
+fn a_turn_started_in_another_window_keeps_the_selection() {
+    let mut m = model();
+    m.upsert(node(5, None, Role::User));
+    m.upsert(node(6, Some(5), Role::Assistant));
+    m.select(Some(6));
+    press(&mut m, &["enter"]);
+    let call = Call::TurnSend {
+        node_id: 4,
+        prompt: "held".into(),
+        options: Default::default(),
+        attachments: vec![],
+    };
+    let mut a = node(8, Some(7), Role::Assistant);
+    a.status = NodeStatus::Streaming;
+    let started = json!({"user_node": node(7, Some(4), Role::User), "assistant_node": a});
+    m.on_response(&call, Ok(started));
+    assert_eq!(m.selected, Some(6), "typing in chat B stays in B");
+    assert_eq!(m.mode, Mode::Insert);
+    assert!(
+        m.index_of(8).is_some(),
+        "the reply is still shown in its chat"
+    );
+}
+
+#[test]
+fn permission_keys_map_to_decisions() {
+    for (key, decision) in [
+        ("y", Decision::Allow),
+        ("n", Decision::Deny),
+        ("a", Decision::AllowAlways),
+        ("d", Decision::Defer),
+    ] {
+        let mut m = model();
+        m.apply(Event::ControlRequest(permission(
+            "r1",
+            "Write",
+            json!({"file_path": "x"}),
+        )));
+        assert_eq!(m.mode, Mode::Modal);
+        // Navigation keys do nothing while a modal is up.
+        assert!(m.key("j").is_empty());
+        let calls = m.key(key);
+        assert!(
+            matches!(&calls[..], [Call::PermissionRespond { request_id, decision: d, .. }]
+                if request_id == "r1" && *d == decision),
+            "{key}: {calls:?}"
+        );
+        m.apply(Event::PermissionResolved {
+            request_id: "r1".into(),
+            allowed: decision == Decision::Allow,
+            reason: String::new(),
+            outcome: None,
+            resolved_at: None,
+            tool_use_id: None,
+        });
+        assert_eq!(m.mode, Mode::Normal);
+        assert!(m.permissions.is_empty());
+    }
+}
+
+#[test]
+fn modal_returns_to_insert_and_keeps_the_draft() {
+    let mut m = model();
+    // The draft itself lives in the composer's text input (views); the model keeps the mode.
+    press(&mut m, &["enter"]);
+    m.apply(Event::ControlRequest(permission("r1", "Bash", json!({}))));
+    assert_eq!(m.mode, Mode::Modal);
+    // A duplicate (e.g. re-sent on subscribe) is not queued twice.
+    m.apply(Event::ControlRequest(permission("r1", "Bash", json!({}))));
+    assert_eq!(m.permissions.len(), 1);
+    m.apply(Event::PermissionResolved {
+        request_id: "r1".into(),
+        allowed: false,
+        reason: "timed out".into(),
+        outcome: None,
+        resolved_at: None,
+        tool_use_id: None,
+    });
+    assert_eq!(m.mode, Mode::Insert);
+    assert_eq!(
+        m.selected,
+        Some(4),
+        "typing: the card does not move the selection"
+    );
+    assert!(m.status.contains("timed out"));
+}
+
+#[test]
+fn ask_user_question_answers_with_the_picked_label() {
+    let input = json!({"questions": [{
+        "question": "Do you prefer red or blue?", "header": "Color", "multiSelect": false,
+        "options": [{"label": "Red", "description": "r"}, {"label": "Blue", "description": "b"}]
+    }]});
+    let mut m = model();
+    m.apply(Event::ControlRequest(permission(
+        "q1",
+        "AskUserQuestion",
+        input.clone(),
+    )));
+    // y is not an answer here; j moves to Blue, Enter picks it.
+    assert!(m.key("y").is_empty());
+    let calls = press(&mut m, &["j", "j", "enter"]);
+    let mut expected = input.clone();
+    expected["answers"] = json!({"Do you prefer red or blue?": "Blue"});
+    assert_eq!(
+        calls,
+        vec![Call::PermissionRespond {
+            request_id: "q1".into(),
+            decision: Decision::Allow,
+            updated_input: Some(expected),
+            message: None
+        }]
+    );
+    // Digits pick directly too.
+    let mut m = model();
+    m.apply(Event::ControlRequest(permission(
+        "q2",
+        "AskUserQuestion",
+        input,
+    )));
+    let calls = m.key("1");
+    assert!(
+        matches!(&calls[..], [Call::PermissionRespond { updated_input: Some(v), .. }]
+        if v["answers"]["Do you prefer red or blue?"] == "Red")
+    );
+}
+
+#[test]
+fn assistant_delta_appends_to_its_node_only() {
+    let mut m = model();
+    m.apply(Event::AssistantDelta {
+        node_id: 2,
+        text: "Hel".into(),
+    });
+    m.apply(Event::AssistantDelta {
+        node_id: 2,
+        text: "lo".into(),
+    });
+    assert_eq!(m.nodes[1].content.text, "Hello");
+    assert_eq!(m.nodes[1].status, NodeStatus::Streaming);
+    assert!(
+        m.nodes
+            .iter()
+            .filter(|n| n.id != 2)
+            .all(|n| n.content.text.is_empty())
+    );
+    // Unknown node: ignored, no panic.
+    m.apply(Event::AssistantDelta {
+        node_id: 99,
+        text: "x".into(),
+    });
+}
+
+#[test]
+fn node_created_inserts_in_preorder_and_ignores_other_projects() {
+    let mut m = model();
+    m.apply(Event::NodeCreated {
+        node: node(5, Some(3), Role::Assistant),
+    });
+    assert_eq!(ids(&m), vec![1, 2, 3, 5, 4]);
+    assert_eq!(m.depth, vec![0, 1, 2, 3, 2]);
+    let mut other = node(6, None, Role::User);
+    other.project_id = 2;
+    m.apply(Event::NodeCreated { node: other });
+    assert_eq!(m.nodes.len(), 5);
+    m.selected = None;
+    m.apply(Event::NodeCreated {
+        node: node(7, Some(5), Role::User),
+    });
+    assert_eq!(m.selected, Some(7), "with nothing selected, a new node is");
+}
+
+#[test]
+fn a_turn_starting_elsewhere_takes_the_selection_unless_typing() {
+    let mut m = model();
+    m.selected = Some(2);
+    let streaming = |id| {
+        let mut n = node(id, Some(3), Role::Assistant);
+        n.status = NodeStatus::Streaming;
+        n
+    };
+    m.apply(Event::NodeCreated { node: streaming(5) });
+    assert_eq!(m.selected, Some(5));
+    // Typing: the selection stays.
+    m.mode = Mode::Insert;
+    m.apply(Event::NodeCreated { node: streaming(6) });
+    assert_eq!(m.selected, Some(5));
+    // A request card is up (opened while typing): the selection stays on it.
+    m.mode = Mode::Modal;
+    m.prev_mode = Mode::Insert;
+    m.apply(Event::NodeCreated { node: streaming(8) });
+    assert_eq!(m.selected, Some(5));
+    // A finished node does not move it either.
+    m.mode = Mode::Normal;
+    m.apply(Event::NodeCreated {
+        node: node(7, Some(3), Role::Assistant),
+    });
+    assert_eq!(m.selected, Some(5));
+}
+
+#[test]
+fn tool_events_attach_to_the_node() {
+    let mut m = model();
+    m.apply(Event::ToolUse {
+        node_id: 2,
+        id: "t1".into(),
+        name: "Write".into(),
+        input: json!({}),
+        started_at: None,
+    });
+    m.apply(Event::ToolResult {
+        node_id: 2,
+        tool_use_id: "t1".into(),
+        content: "ok".into(),
+        is_error: false,
+        finished_at: None,
+    });
+    assert_eq!(m.nodes[1].content.tools[0].result.as_deref(), Some("ok"));
+}
+
+#[test]
+fn branch_label_names_the_fork_point() {
+    let mut m = model();
+    press(&mut m, &["g", "g", "j", "j"]); // 3: first child of 2
+    assert_eq!(m.branch_label(), "main");
+    press(&mut m, &["j"]); // 4: second child of 2
+    assert_eq!(m.branch_label(), "fork of #2");
+}
+
+#[test]
+fn add_project_flow_prefills_cwd_and_opens_it() {
+    let mut m = Model::new("/home/me/code");
+    m.on_response(
+        &Call::ProjectList {
+            include_trashed: true,
+        },
+        Ok(json!([])),
+    );
+    press(&mut m, &["ctrl-n"]);
+    assert_eq!(m.mode, Mode::AddProject);
+    assert_eq!(m.path_input.text, "/home/me/code");
+    let calls = press(&mut m, &["/", "x", "enter"]);
+    assert_eq!(
+        calls,
+        vec![Call::ProjectAdd {
+            path: "/home/me/code/x".into()
+        }]
+    );
+    let next = m.on_response(&calls[0], Ok(json!(project(3, "x"))));
+    assert_eq!(m.project, Some(3));
+    assert_eq!(next[0], Call::EventsSubscribe { project_id: 3 });
+}
+
+#[test]
+fn brackets_cycle_the_chats_on_the_canvas() {
+    let mut m = model(); // chat 1: 1 -> 2 -> {3, 4}
+    m.upsert(node(5, None, Role::User));
+    m.upsert(node(6, Some(5), Role::Assistant));
+    let mut closed = node(7, None, Role::User);
+    closed.content.off_canvas = true;
+    m.upsert(closed);
+    m.select(Some(3));
+    assert!(m.key("]").is_empty());
+    assert_eq!(m.selected, Some(6), "the next chat's newest node");
+    m.key("]");
+    assert_eq!(m.selected, Some(4), "wraps, skipping the closed chat");
+    m.key("[");
+    assert_eq!(m.selected, Some(6));
+    assert_eq!(m.project, Some(1), "workspaces stay put");
+}
+
+#[test]
+fn input_edits_respect_utf8_boundaries() {
+    let mut i = Input::default();
+    for k in ["h", "é", "y"] {
+        i.edit(k);
+    }
+    i.edit("left");
+    i.edit("backspace");
+    assert_eq!(i.text, "hy");
+    assert_eq!(i.cursor, 1);
+    i.edit("home");
+    i.edit("delete");
+    assert_eq!(i.text, "y");
+}

@@ -1,0 +1,470 @@
+use super::*;
+
+#[test]
+fn modal_guard_blocks_only_briefly_after_the_front_changes() {
+    let mut g = ModalGuard::default();
+    g.sync(None, 0);
+    assert!(!g.blocks(10));
+    g.sync(Some("a"), 1000);
+    assert!(g.blocks(1100));
+    assert!(!g.blocks(1000 + MODAL_GRACE_MS));
+    g.sync(Some("a"), 5000); // same front: clock not restarted
+    assert!(!g.blocks(5000));
+    g.sync(Some("b"), 6000); // queue advanced
+    assert!(g.blocks(6100));
+    g.sync(None, 7000);
+    assert!(!g.blocks(7001));
+}
+
+#[test]
+fn retry_and_edit_resend_go_to_the_daemon_as_turn_resend() {
+    let mut m = model();
+    // Retry: the same message again, no text of ours.
+    assert_eq!(
+        m.retry(1),
+        vec![Call::TurnResend {
+            node_id: 1,
+            prompt: None
+        }]
+    );
+    // Edit: the box gets the sent text, and the next Enter resends with the edited text.
+    let text = m.edit_resend(1).unwrap();
+    assert_eq!(
+        text,
+        m.nodes.iter().find(|n| n.id == 1).unwrap().content.text
+    );
+    assert_eq!(m.mode, Mode::Insert);
+    assert_eq!(
+        m.submit("edited"),
+        vec![Call::TurnResend {
+            node_id: 1,
+            prompt: Some("edited".into())
+        }]
+    );
+    assert!(m.resend.is_none() && m.mode == Mode::Normal);
+    // Esc drops the edit: the next send is an ordinary one again.
+    m.edit_resend(1).unwrap();
+    press(&mut m, &["escape"]);
+    assert!(m.resend.is_none());
+    // Only a sent user message can be edited.
+    assert_eq!(m.edit_resend(2), None);
+    assert!(m.resend.is_none());
+    // A resend that never reached the daemon gives the text back.
+    m.on_send_failed(&Call::TurnResend {
+        node_id: 1,
+        prompt: Some("x".into()),
+    });
+    assert_eq!(m.prompt.text, "x");
+    // Its reply lands like any turn's.
+    let started = json!({"user_node": node(5, Some(2), Role::User),
+        "assistant_node": node(6, Some(5), Role::Assistant)});
+    m.on_response(
+        &Call::TurnResend {
+            node_id: 3,
+            prompt: None,
+        },
+        Ok(started),
+    );
+    assert_eq!(m.selected, Some(6));
+}
+
+#[test]
+fn send_when_disconnected_keeps_the_prompt() {
+    let mut m = model();
+    press(&mut m, &["enter"]);
+    m.on_disconnected("gone");
+    let calls = m.submit("x");
+    assert!(calls.is_empty());
+    assert_eq!(m.prompt.text, "x");
+    assert!(m.status.contains("not connected — prompt kept"));
+}
+
+#[test]
+fn failed_send_restores_prompt_only_into_an_empty_input() {
+    let mut m = model();
+    let call = Call::TurnSend {
+        node_id: 2,
+        prompt: "old".into(),
+        options: Default::default(),
+        attachments: vec![],
+    };
+    m.on_send_failed(&call);
+    assert_eq!(m.prompt.text, "old");
+    m.prompt.set("newer");
+    m.on_send_failed(&call);
+    assert_eq!(m.prompt.text, "newer");
+    // A late busy reply doesn't clobber a newer draft either.
+    m.on_response(&call, Err(rpc("busy")));
+    assert_eq!(m.prompt.text, "newer");
+    assert!(m.status_is_error());
+}
+
+#[test]
+fn disconnect_returns_queued_prompt_and_it_never_auto_sends() {
+    let mut m = Model::new("/");
+    m.on_connected();
+    m.on_response(
+        &Call::ProjectList {
+            include_trashed: true,
+        },
+        Ok(json!([project(1, "a")])),
+    );
+    m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!([])));
+    press(&mut m, &["enter"]);
+    m.submit("hi");
+    assert!(m.prompt.text.is_empty());
+    m.on_disconnected("gone");
+    assert_eq!(m.prompt.text, "hi");
+    m.on_connected();
+    let calls = m.key("b");
+    let next = m.on_response(&calls[0], Ok(json!(node(1, None, Role::User))));
+    assert!(next.is_empty(), "stale prompt must not send: {next:?}");
+    assert_eq!(m.prompt.text, "hi");
+}
+
+#[test]
+fn branch_reply_during_modal_waits_for_the_modal_to_close() {
+    let mut m = model();
+    let calls = press(&mut m, &["b"]);
+    m.apply(Event::ControlRequest(permission("r1", "Bash", json!({}))));
+    let mut draft = node(9, Some(4), Role::User);
+    draft.status = NodeStatus::Draft;
+    m.on_response(&calls[0], Ok(json!(draft)));
+    assert_eq!(m.mode, Mode::Modal);
+    m.apply(Event::PermissionResolved {
+        request_id: "r1".into(),
+        allowed: true,
+        reason: String::new(),
+        outcome: None,
+        resolved_at: None,
+        tool_use_id: None,
+    });
+    assert_eq!(m.mode, Mode::Insert);
+}
+
+#[test]
+fn permissions_from_other_projects_are_queued() {
+    let mut m = model();
+    let mut req = permission("r1", "Bash", json!({}));
+    req.project_id = 7;
+    m.apply(Event::ControlRequest(req));
+    // Queued for the inbox badge, but it does not take the keys here (SPEC §7.7).
+    assert_eq!(m.permissions.len(), 1);
+    assert_eq!(m.mode, Mode::Normal);
+    assert_eq!(m.front_request(), None);
+    assert!(m.key("y").is_empty());
+    // Switching to its project puts it in front once its node is loaded (its card drawn);
+    // before that no key answers it (review-p4 high 1).
+    m.projects.push(project(7, "b"));
+    m.open_project(7);
+    assert_ne!(m.mode, Mode::Modal);
+    assert!(m.key("y").is_empty());
+    let mut b = vec![node(1, None, Role::User), node(2, Some(1), Role::Assistant)];
+    for n in &mut b {
+        n.project_id = 7;
+    }
+    m.on_response(&Call::NodeList { project_id: 7 }, Ok(json!(b)));
+    assert_eq!(m.mode, Mode::Modal);
+    assert_eq!(m.key("y").len(), 1);
+}
+
+/// Verify A 49: one workspace's status does not show in the next one's composer.
+#[test]
+fn switching_workspace_clears_the_status() {
+    let mut m = model();
+    m.status = "redid delete branch".into();
+    m.projects.push(project(7, "b"));
+    m.open_project(7);
+    assert_eq!(m.status, "");
+}
+
+#[test]
+fn a_request_selects_its_thread_unless_typing() {
+    let mut m = model();
+    m.select(Some(4));
+    m.apply(Event::ControlRequest(permission("r1", "Bash", json!({}))));
+    assert_eq!(m.selected, Some(2), "the owning node is selected");
+    assert_eq!(m.mode, Mode::Modal);
+    // Esc then resolve: back to normal, not insert.
+    let mut m = model();
+    press(&mut m, &["enter"]);
+    m.apply(Event::ControlRequest(permission("r1", "Bash", json!({}))));
+    assert_eq!(m.selected, Some(4));
+    m.key("escape");
+    m.apply(Event::PermissionResolved {
+        request_id: "r1".into(),
+        allowed: true,
+        reason: String::new(),
+        outcome: None,
+        resolved_at: None,
+        tool_use_id: None,
+    });
+    assert_eq!(m.mode, Mode::Normal);
+}
+
+#[test]
+fn fork_heads_are_recorded_persisted_and_loaded() {
+    let mut m = model();
+    let calls = press(&mut m, &["b"]);
+    let mut draft = node(9, Some(4), Role::User);
+    draft.status = NodeStatus::Draft;
+    let next = m.on_response(&calls[0], Ok(json!(draft)));
+    assert!(m.fork_heads.contains(&9));
+    assert_eq!(
+        next,
+        vec![Call::SettingsSet {
+            scope: "project:1".into(),
+            key: FORK_HEADS_KEY.into(),
+            value: json!([9])
+        }]
+    );
+    // A root made for an empty project is not a fork.
+    let root = Call::BranchCreate {
+        project_id: 1,
+        parent_id: None,
+    };
+    assert!(
+        m.on_response(&root, Ok(json!(node(20, None, Role::User))))
+            .is_empty()
+    );
+    assert!(!m.fork_heads.contains(&20));
+    assert!(m.status.starts_with("new chat #20"), "{}", m.status);
+    // Loading merges the stored set; another project's answer is ignored.
+    let get = |p: u32| Call::SettingsGet {
+        scope: format!("project:{p}"),
+        key: FORK_HEADS_KEY.into(),
+    };
+    m.on_response(&get(1), Ok(json!([3, 5])));
+    m.on_response(&get(2), Ok(json!([77])));
+    assert_eq!(m.fork_heads, BTreeSet::from([3, 5, 9]));
+    m.on_response(&get(1), Ok(json!(null)));
+    assert_eq!(m.fork_heads.len(), 3);
+}
+
+#[test]
+fn malformed_question_falls_back_to_yes_no_and_decline_works() {
+    for input in [json!({}), json!({"questions": []})] {
+        let mut m = model();
+        m.apply(Event::ControlRequest(permission(
+            "q",
+            "AskUserQuestion",
+            input.clone(),
+        )));
+        assert!(!is_question(&m.permissions[0]));
+        assert!(matches!(
+            &m.key("y")[..],
+            [Call::PermissionRespond {
+                decision: Decision::Allow,
+                ..
+            }]
+        ));
+    }
+    // With real questions, n and Esc decline (even with zero options).
+    let input = json!({"questions": [{"question": "q?", "options": []}]});
+    for key in ["n", "escape"] {
+        let mut m = model();
+        m.apply(Event::ControlRequest(permission(
+            "q",
+            "AskUserQuestion",
+            input.clone(),
+        )));
+        assert!(matches!(
+            &m.key(key)[..],
+            [Call::PermissionRespond {
+                decision: Decision::Deny,
+                ..
+            }]
+        ));
+    }
+}
+
+#[test]
+fn permission_respond_reply_removes_the_request() {
+    for result in [Ok(json!(null)), Err(rpc("not_found"))] {
+        let mut m = model();
+        m.apply(Event::ControlRequest(permission("r1", "Bash", json!({}))));
+        m.apply(Event::ControlRequest(permission("r2", "Bash", json!({}))));
+        m.on_response(&respond_call("r1"), result);
+        assert_eq!(m.front_request(), Some("r2"));
+        assert_eq!(m.mode, Mode::Modal);
+        m.on_response(&respond_call("r2"), Ok(json!(null)));
+        assert_eq!(m.mode, Mode::Normal);
+    }
+    // Other errors keep the modal answerable.
+    let mut m = model();
+    m.apply(Event::ControlRequest(permission("r1", "Bash", json!({}))));
+    m.on_response(&respond_call("r1"), Err(rpc("internal")));
+    assert_eq!(m.mode, Mode::Modal);
+    assert_eq!(m.permissions.len(), 1);
+    assert!(m.status_is_error());
+    assert_eq!(m.key("y").len(), 1);
+}
+
+#[test]
+fn project_add_error_reopens_the_input_with_the_path() {
+    let mut m = Model::new("/c");
+    m.on_connected();
+    m.home = Some("/home/me".into());
+    press(&mut m, &["ctrl-n", "ctrl-u", "~", "/", "x", "enter"]);
+    let call = Call::ProjectAdd {
+        path: "/home/me/x".into(),
+    };
+    m.on_response(&call, Err(rpc("bad_request")));
+    assert_eq!(m.mode, Mode::AddProject);
+    assert_eq!(m.path_input.text, "/home/me/x");
+}
+
+#[test]
+fn tilde_expands_only_at_the_start() {
+    assert_eq!(expand_tilde("~", Some("/h")), "/h");
+    assert_eq!(expand_tilde("~/a/b", Some("/h")), "/h/a/b");
+    assert_eq!(expand_tilde("~bob/a", Some("/h")), "~bob/a");
+    assert_eq!(expand_tilde("/a/~", Some("/h")), "/a/~");
+    assert_eq!(expand_tilde("~/a", None), "~/a");
+}
+
+#[test]
+fn b_on_a_draft_or_its_parent_reuses_the_empty_draft() {
+    let mut m = model();
+    let mut draft = node(9, Some(3), Role::User);
+    draft.status = NodeStatus::Draft;
+    m.apply(Event::NodeCreated { node: draft });
+    // On the draft itself.
+    m.select(Some(9));
+    assert!(m.key("b").is_empty());
+    assert_eq!((m.selected, m.mode), (Some(9), Mode::Insert));
+    // On its parent.
+    m.key("escape");
+    m.select(Some(3));
+    assert!(m.key("b").is_empty());
+    assert_eq!((m.selected, m.mode), (Some(9), Mode::Insert));
+    // Elsewhere still forks.
+    m.key("escape");
+    m.select(Some(4));
+    assert_eq!(m.key("b").len(), 1);
+}
+
+#[test]
+fn multi_codepoint_text_is_inserted() {
+    let mut i = Input::default();
+    i.edit("e\u{301}");
+    i.edit("👍🏽");
+    assert_eq!(i.text, "e\u{301}👍🏽");
+    i.edit("tab"); // a key name, not text
+    assert_eq!(i.text, "e\u{301}👍🏽");
+}
+
+#[test]
+fn status_error_flag_and_turn_outcomes() {
+    let mut m = model();
+    m.on_response(
+        &Call::ProjectList {
+            include_trashed: true,
+        },
+        Err(rpc("internal")),
+    );
+    assert!(m.status_is_error());
+    m.status = "ok".into();
+    assert!(!m.status_is_error());
+    m.apply(Event::Result {
+        node_id: 2,
+        text: "it broke\nmore".into(),
+        cost_usd: None,
+        is_error: true,
+        session_id: None,
+        usage: Value::Null,
+        reason: None,
+    });
+    assert_eq!(m.status, "turn failed: it broke");
+    assert!(m.status_is_error());
+    // The typed reason decides, not the text: a bare "cancelled" with no reason is an error.
+    m.apply(Event::Error {
+        node_id: Some(2),
+        message: "cancelled".into(),
+        reason: None,
+    });
+    assert_eq!(m.status, "error: cancelled");
+    m.apply(Event::Error {
+        node_id: Some(2),
+        message: "cancelled".into(),
+        reason: Some(EndReason::Cancelled),
+    });
+    assert_eq!(m.status, "turn cancelled");
+    assert!(!m.status_is_error());
+}
+
+#[test]
+fn r_c_tab_switch_the_view_and_keep_the_rest() {
+    let mut m = model();
+    m.apply(Event::ControlRequest(permission("r9", "Bash", json!({}))));
+    m.select(Some(3));
+    m.prompt.set("half typed");
+    let before = (m.permissions.len(), m.prompt.clone());
+    press(&mut m, &["r"]);
+    assert_eq!(m.view, View::Reader);
+    press(&mut m, &["tab"]);
+    assert_eq!(m.view, View::Menu);
+    press(&mut m, &["tab"]);
+    assert_eq!(m.view, View::Reader, "tab goes back where it came from");
+    press(&mut m, &["c"]);
+    assert_eq!(m.view, View::Canvas);
+    // The modal brought its card on screen (node 2 owns it); nothing else moved.
+    assert_eq!(m.selected, Some(2));
+    assert_eq!((m.permissions.len(), m.prompt.clone()), before);
+    assert_eq!(m.mode, Mode::Modal);
+}
+
+#[test]
+fn view_keys_are_text_while_typing() {
+    let mut m = model();
+    press(&mut m, &["i"]);
+    assert_eq!(m.mode, Mode::Insert);
+    press(&mut m, &["r", "c", "tab"]);
+    assert_eq!(m.view, View::Canvas);
+    press(&mut m, &["escape", "ctrl-n", "ctrl-u", "r", "c"]);
+    assert_eq!(m.mode, Mode::AddProject);
+    assert_eq!(m.view, View::Canvas);
+    assert_eq!(m.path_input.text, "rc", "typed into the path field");
+}
+
+#[test]
+fn request_keys_do_nothing_in_the_menu() {
+    let mut m = model();
+    m.apply(Event::ControlRequest(permission("r1", "Bash", json!({}))));
+    assert_eq!(m.mode, Mode::Modal);
+    assert!(press(&mut m, &["tab", "y", "a", "n", "d"]).is_empty());
+    assert_eq!(m.view, View::Menu);
+    assert_eq!(
+        press(&mut m, &["tab", "y"]).len(),
+        1,
+        "back on the canvas, y answers"
+    );
+}
+
+#[test]
+fn request_keys_only_answer_the_card_on_screen() {
+    let mut m = model();
+    m.select(Some(4));
+    press(&mut m, &["i"]);
+    m.apply(Event::ControlRequest(permission("r1", "Bash", json!({}))));
+    // A click left the composer without a key: the model is in request mode, typed in 4.
+    m.mode = Mode::Modal;
+    assert!(
+        press(&mut m, &["y"]).is_empty(),
+        "the card is not on screen"
+    );
+    assert_eq!(m.selected, Some(2), "it is brought on screen instead");
+    assert_eq!(press(&mut m, &["y"]).len(), 1, "now y answers it");
+}
+
+#[test]
+fn esc_in_request_mode_brings_the_card_on_screen() {
+    let mut m = model();
+    m.select(Some(4));
+    press(&mut m, &["i"]);
+    // Arrives while typing on node 4: the selection stays under the cursor.
+    m.apply(Event::ControlRequest(permission("r1", "Bash", json!({}))));
+    assert_eq!(m.selected, Some(4));
+    press(&mut m, &["escape"]);
+    assert_eq!(m.selected, Some(2), "the card's thread is selected");
+}
