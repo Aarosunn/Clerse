@@ -514,3 +514,154 @@ pub fn sheet() -> Div {
         .border_1()
         .border_color(color(CONTROL_BORDER))
 }
+
+// Organize screen additions: the selection bar laid out as menu-4 draws it.
+
+/// Selection bar (menu-4): like [`selection_bar`] with the mockup's paddings and tighter button
+/// gaps, so the trailing "ctrl a Select all" stays inside the bar.
+pub fn organize_bar(
+    count: u32,
+    actions: Vec<(&str, &str, ButtonKind)>,
+    trailing: (&str, &str),
+) -> Div {
+    let sh = |s: &str| SharedString::from(s.to_string());
+    div()
+        .w_full()
+        .h(u(52.))
+        .pl(u(19.5))
+        .pr(u(16.))
+        .flex()
+        .items_center()
+        .gap(u(8.))
+        .rounded(u(10.))
+        .bg(color(SELECTION_BAR))
+        .child(icon(Icon::X, u(15.), color(TEXT_HINT)))
+        .child(
+            text_w(TYPE_BODY, TEXT, WEIGHT_SEMIBOLD)
+                .ml(u(5.))
+                .mr(u(8.))
+                .child(sh(&format!("{count} selected"))),
+        )
+        .children(actions.into_iter().enumerate().map(|(i, (k, l, kind))| {
+            let b = button(
+                l.to_string(),
+                if i == 0 { ButtonKind::Raised } else { kind },
+            )
+            .key(k.to_string());
+            div().ml(u(if i == 0 { 2.5 } else { 0. })).child(b)
+        }))
+        .child(div().flex_1().min_w_0())
+        .child(kbd(sh(trailing.0)))
+        .child(text(12.8, TEXT_HINT).child(sh(trailing.1)))
+}
+
+/// Count / sub-line on the accent cursor row (menu-4 School count, misc-6 cursor sub-line).
+pub const ON_ACCENT_SOFT: u32 = 0xDEC9C1;
+
+// Palette overlay (misc-5) pieces sampled from the mockup: panel border, input row with chip and
+// `esc` keycap, and the settings sheet shadow (misc-7). Colours sampled from the mockups.
+
+pub const PALETTE_BORDER: u32 = 0x3A3836;
+pub const PALETTE_DIVIDER: u32 = 0x2C2B2A;
+pub const PALETTE_CHIP_FILL: u32 = 0x2D2C2A;
+pub const PALETTE_CHIP_BORDER: u32 = 0x3E3C39;
+/// Text on the accent cursor row (mockup samples).
+pub const ON_ACCENT_LABEL: u32 = 0xF7EEEA;
+pub const ON_ACCENT_MATCH: u32 = 0xFFFFFF;
+pub const ON_ACCENT_HINT: u32 = 0xD9C0B8;
+pub const ON_ACCENT_KEY: u32 = 0xE8DBD7;
+
+/// Palette panel with the mockup's border.
+pub fn palette_panel_m(width: f32) -> Div {
+    div()
+        .w(u(width))
+        .flex()
+        .flex_col()
+        .rounded(u(14.))
+        .bg(color(WINDOW))
+        .border_1()
+        .border_color(color(PALETTE_BORDER))
+        .shadow(window_shadow())
+        .overflow_hidden()
+}
+
+/// Input row: context chip, text slot, 30 x 15.5 `esc` keycap.
+pub fn palette_input_row_m(chip_icon: Icon, chip: &str, slot: impl IntoElement) -> Div {
+    div()
+        .h(u(58.))
+        .pl(u(10.))
+        .pr(u(16.))
+        .flex()
+        .items_center()
+        .gap(u(14.))
+        .border_b_1()
+        .border_color(color(PALETTE_DIVIDER))
+        .child(
+            div()
+                .flex_none()
+                .h(u(28.))
+                .px(u(10.))
+                .flex()
+                .items_center()
+                .gap(u(7.))
+                .rounded(u(7.))
+                .bg(color(PALETTE_CHIP_FILL))
+                .border_1()
+                .border_color(color(PALETTE_CHIP_BORDER))
+                .child(icon(chip_icon, u(13.), color(TEXT_SECONDARY)))
+                .child(
+                    text(TYPE_LABEL, TEXT_SECONDARY).child(SharedString::from(chip.to_string())),
+                ),
+        )
+        .child(div().flex_1().min_w_0().child(slot))
+        .child(
+            mono(11., TEXT_HINT)
+                .w(u(30.))
+                .h(u(15.5))
+                .mt(u(5.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(u(4.5))
+                .border_1()
+                .border_color(color(KEYCAP_BORDER))
+                .child("esc"),
+        )
+}
+
+/// Soft shadow of the settings sheet: ~30 px blur, 50% black, slight drop.
+pub fn sheet_shadow() -> Vec<gpui::BoxShadow> {
+    vec![gpui::BoxShadow {
+        color: color_a(0x00000080),
+        offset: gpui::point(gpui::px(0.), gpui::px(8.)),
+        blur_radius: gpui::px(30.),
+        spread_radius: gpui::px(0.),
+    }]
+}
+
+/// Keycap on the accent cursor row: light outline, light label.
+pub fn kbd_on_accent(label: impl Into<SharedString>) -> Div {
+    mono(TYPE_KEYCAP, ON_ACCENT_KEY)
+        .h(u(18.))
+        .min_w(u(18.))
+        .px(u(4.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(u(4.5))
+        .flex_none()
+        .border_1()
+        .border_color(color(TEXT_SECONDARY))
+        .child(label.into())
+}
+
+// Settings sheet additions (misc-7).
+
+/// Left column of the settings sheet, a step darker than the sheet. Sampled from
+/// design/misc/misc-7-settings-sheet.png at (800,1200); not in the handoff table.
+pub const SHEET_SIDE: u32 = 0x181716;
+
+/// Sheet outline and card borders sampled from misc-7.
+pub const SHEET_BORDER: u32 = 0x2E2D2B;
+pub const SHEET_CARD_BORDER: u32 = 0x2C2B2A;
+pub const SHEET_SEARCH_BORDER: u32 = 0x3A3836;
