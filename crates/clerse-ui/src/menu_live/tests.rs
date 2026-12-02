@@ -1263,6 +1263,26 @@ fn in_the_chat_list_the_keys_act_on_the_chat() {
     }
 }
 
+#[test]
+fn trashing_a_chat_whose_branch_runs_cancels_its_turn_first() {
+    // Chat 1 -> 2, branch 3 -> 4 off reply 2 is still streaming.
+    let mut ns = turn(1, None, "root chat", NOW - 5 * MIN);
+    ns.extend([user(3, Some(2), "side", NOW - MIN), {
+        let mut r = reply(4, 3, "", NOW - MIN);
+        r.status = NodeStatus::Streaming;
+        r
+    }]);
+    let l = live(vec![(project(1, "p", 0), ns)]);
+    let mut st = MenuState::default();
+    match &keys(&mut st, &l, &["l", "d", "d"])[..] {
+        [Action::Do { redo, undo, .. }] => {
+            assert_eq!(redo[0], Call::TurnCancel { node_id: Some(1) });
+            assert!(!undo.iter().any(|c| matches!(c, Call::TurnCancel { .. })));
+        }
+        a => panic!("{a:?}"),
+    }
+}
+
 // ---- Hub undo (V010-SPEC 3) -------------------------------------------------------------------
 
 #[test]

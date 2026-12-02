@@ -2091,6 +2091,16 @@ fn flag(st: &MenuState, live: &Live, f: Flag) -> Option<Action> {
         };
         let mut redo = vec![chat(starred, state)];
         let mut undo = vec![chat(starred.map(|_| was_starred), state.map(|_| was))];
+        // Trashing a chat whose turn runs (in it or any of its branches) stops Claude first:
+        // `turn.cancel` by any node of a chat stops that chat's turns. Undo does not restart it.
+        if state == Some(ItemState::Trashed) && chat_running(live, w.p.id, root.id) {
+            redo.insert(
+                0,
+                Call::TurnCancel {
+                    node_id: Some(root.id),
+                },
+            );
+        }
         if state == Some(ItemState::Trashed) && !root.content.off_canvas {
             redo.push(Call::ChatCanvas {
                 node_id: root.id,
@@ -2131,6 +2141,24 @@ fn flag(st: &MenuState, live: &Live, f: Flag) -> Option<Action> {
         undo: vec![ws(starred.map(|_| w.p.starred), state.map(|_| w.p.state))],
         redo: vec![ws(starred, state)],
     })
+}
+
+/// A turn streams somewhere in the chat rooted at `root` (its main line or a branch).
+fn chat_running(live: &Live, project: ProjectId, root: NodeId) -> bool {
+    let Some(nodes) = live.nodes.get(&project) else {
+        return false;
+    };
+    let parent: HashMap<NodeId, Option<NodeId>> =
+        nodes.iter().map(|n| (n.id, n.parent_id)).collect();
+    let root_of = |mut id: NodeId| {
+        while let Some(Some(p)) = parent.get(&id) {
+            id = *p;
+        }
+        id
+    };
+    nodes
+        .iter()
+        .any(|n| n.status == NodeStatus::Streaming && root_of(n.id) == root)
 }
 
 /// The workspace table is what `s` / `S` sort.
