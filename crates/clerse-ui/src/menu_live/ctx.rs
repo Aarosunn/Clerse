@@ -42,7 +42,7 @@ impl Th<'_> {
             .map(|n| format_duration(now - n.created_at))
     }
 
-    /// "waiting", the running time ("12s"), "failed", or "4 min".
+    /// "waiting", the running time ("12s"), "failed", "stopped", or "4 min".
     pub(super) fn right(&self, now: i64) -> String {
         if self.request.is_some() {
             "waiting".into()
@@ -54,7 +54,12 @@ impl Th<'_> {
                 _ => "archived".into(),
             }
         } else if self.failed() {
-            "failed".into()
+            // A cancelled turn (Stop, or trashing the chat while it ran) is an error node too;
+            // say "stopped" as its window does, not "failed".
+            match self.nodes.last() {
+                Some(n) if crate::derive::was_cancelled(n) => "stopped".into(),
+                _ => "failed".into(),
+            }
         } else {
             short(self.last, now)
         }

@@ -252,6 +252,24 @@ fn the_chat_list_shows_chats_not_branches_and_names_this_canvas() {
     assert_eq!(sc.shell.sidebar.daemon_detail, "1 workspace, 2 chats");
 }
 
+/// F verify4 x4: a cancelled turn (trashing the chat while it ran) reads "stopped", as its
+/// window does; a real error still reads "failed".
+#[test]
+fn a_cancelled_chat_reads_stopped_not_failed() {
+    let mut ns = turn(1, None, "cut", NOW - MIN);
+    ns.extend(turn(3, None, "broke", NOW - 2 * MIN));
+    for i in [1, 3] {
+        ns[i].status = NodeStatus::Error;
+    }
+    ns[1].content.end = Some(clerse_protocol::EndReason::Cancelled);
+    let l = live(vec![(project(1, "p", 0), ns)]);
+    let w = card_of(&l, &MenuState::default());
+    let rows: Vec<_> = (w.recent.iter())
+        .map(|r| (r.name.as_str(), r.right.as_str()))
+        .collect();
+    assert_eq!(rows, [("cut", "stopped"), ("broke", "failed")]);
+}
+
 #[test]
 fn a_waiting_chat_reads_waiting_in_the_chat_list() {
     let l = Live {
