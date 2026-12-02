@@ -540,7 +540,14 @@ impl Render for MenuView {
                             div().into_any_element()
                         })
                 }
-                None => root.child(canvas_scrim()),
+                None => {
+                    // A click beside the palette closes it, as over a screen.
+                    let dismiss = tx.clone();
+                    root.on_mouse_down(MouseButton::Left, move |_, w, cx| {
+                        dismiss.send(Click::Dismiss, w, cx)
+                    })
+                    .child(canvas_scrim())
+                }
             };
             return root.children(
                 self.scene
@@ -700,6 +707,42 @@ mod tests {
         let at = center(cx, "rail-wordmark");
         cx.simulate_click(at, Modifiers::default());
         assert_eq!(wb.read_with(cx, |t, _| t.view()), View::Menu);
+    }
+
+    #[gpui::test]
+    fn rail_search_opens_the_palette_over_the_canvas_and_esc_or_a_click_beside_returns(
+        cx: &mut TestAppContext,
+    ) {
+        let (wb, cx) = open_menu(cx);
+        cx.simulate_resize(size(px(1600.), px(1000.)));
+        let hub_drawn = |wb: &Entity<Workbench>, cx: &mut gpui::VisualTestContext| {
+            wb.read_with(cx, |t, _| {
+                let l = t.live_ref().unwrap();
+                crate::menu_live::scene(&l.model.menu_live(0), &l.model.menu)
+                    .screen
+                    .is_some()
+            })
+        };
+        for close in ["escape", "click"] {
+            cx.simulate_keystrokes("tab");
+            assert_eq!(wb.read_with(cx, |t, _| t.view()), View::Canvas);
+            let at = center(cx, "rail-Search");
+            cx.simulate_click(at, Modifiers::default());
+            let layer = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.menu.layer);
+            assert_eq!(layer, crate::menu_live::Layer::Palette);
+            assert!(!hub_drawn(&wb, cx), "no Hub screen behind the palette");
+            if close == "escape" {
+                cx.simulate_keystrokes("escape");
+            } else {
+                cx.run_until_parked();
+                cx.simulate_click(gpui::point(px(800.), px(900.)), Modifiers::default());
+            }
+            assert_eq!(wb.read_with(cx, |t, _| t.view()), View::Canvas, "{close}");
+            cx.simulate_keystrokes("tab");
+        }
+        // The Hub's own ctrl-k keeps the Hub behind the palette.
+        cx.simulate_keystrokes("ctrl-k");
+        assert!(hub_drawn(&wb, cx));
     }
 
     #[gpui::test]

@@ -183,6 +183,9 @@ pub struct MenuState {
     pub unheld: Option<Held>,
     /// One-line notice in the status line ("undid trash clerse"); cleared by the next key.
     pub toast: Option<String>,
+    /// The palette was opened from another surface (the rail's Search): no Hub screen is drawn
+    /// behind it, and Esc goes back to that surface. Running a command clears it.
+    pub palette_only: bool,
 }
 
 impl MenuState {
@@ -776,7 +779,9 @@ pub fn scene(live: &Live, s: &MenuState) -> MenuScene {
         Layer::Palette => Some(Overlay::Palette(palette(&cx))),
         Layer::Settings => Some(Overlay::Settings(Box::new(settings(live, s)))),
     };
-    let screen = Some(screen(&cx, overlay.is_none()));
+    // The palette over another surface: no screen, so the view draws over the canvas behind.
+    let over_surface = s.palette_only && s.layer == Layer::Palette;
+    let screen = (!over_surface).then(|| screen(&cx, overlay.is_none()));
     MenuScene {
         backdrop: if overlay.is_some() {
             Backdrop::Live
@@ -1884,6 +1889,7 @@ pub fn key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
         },
         ":" | "ctrl-k" => {
             st.layer = Layer::Palette;
+            st.palette_only = false;
             st.editing = Editing::Palette;
             st.text.clear();
             st.row = 0;
@@ -2293,6 +2299,10 @@ fn edit_key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
                 Editing::Palette => {
                     st.layer = Layer::None;
                     st.text.clear();
+                    // Opened over another surface: back there, not to a Hub never shown.
+                    if std::mem::take(&mut st.palette_only) {
+                        return Some(Action::Close);
+                    }
                 }
                 _ => st.text.clear(),
             }
@@ -2392,6 +2402,7 @@ fn run(st: &mut MenuState, live: &Live) -> Option<Action> {
     let found = matching(&st.text);
     let (c, _) = found.get(st.row.min(found.len().checked_sub(1)?))?;
     st.layer = Layer::None;
+    st.palette_only = false;
     st.text.clear();
     st.row = 0;
     match c.cmd {

@@ -777,6 +777,8 @@ impl Workbench {
                     crate::menu_live::pin(&mut l.model.menu, &live);
                 }
                 R::Settings => l.model.menu.layer = Layer::Settings,
+                // The palette over the surface it was opened from, not over the Hub.
+                R::Search => l.model.menu.palette_only = true,
                 _ => {}
             }
             cx.notify();
