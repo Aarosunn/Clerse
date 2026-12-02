@@ -178,6 +178,40 @@ fn switching_workspace_clears_the_status() {
     assert_eq!(m.status, "");
 }
 
+/// H verify4 new 1: back in a workspace, the selection is where it was left (with the camera),
+/// not the newest chat off screen, so "branch from the selected message" acts on what shows.
+#[test]
+fn returning_to_a_workspace_restores_its_selection() {
+    let mut m = model();
+    let p1 = vec![
+        node(1, None, Role::User),
+        node(2, Some(1), Role::Assistant),
+        node(3, None, Role::User),
+        node(4, Some(3), Role::Assistant),
+    ];
+    let load = |m: &mut Model, id: i64, nodes: &[clerse_protocol::Node]| {
+        let mut nodes = nodes.to_vec();
+        for n in &mut nodes {
+            n.project_id = id;
+        }
+        m.on_response(&Call::NodeList { project_id: id }, Ok(json!(nodes)));
+    };
+    m.projects.push(project(7, "b"));
+    load(&mut m, 1, &p1);
+    m.select(Some(2)); // the older chat
+    m.open_project(7);
+    load(&mut m, 7, &[node(9, None, Role::User)]);
+    assert_eq!(m.selected, Some(9));
+    m.open_project(1);
+    load(&mut m, 1, &p1);
+    assert_eq!(m.selected, Some(2), "not the newest chat (4)");
+    // A selection whose node is gone falls back to the newest.
+    m.open_project(7);
+    m.open_project(1);
+    load(&mut m, 1, &p1[2..]);
+    assert_eq!(m.selected, Some(4));
+}
+
 #[test]
 fn a_request_selects_its_thread_unless_typing() {
     let mut m = model();

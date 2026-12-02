@@ -271,6 +271,9 @@ pub struct Model {
     /// each time it opens (events arrive for the current project only).
     pub menu_nodes: HashMap<ProjectId, Vec<Node>>,
     menu_forks: HashMap<ProjectId, BTreeSet<NodeId>>,
+    /// The selection each workspace had when it was left: put back on return, with its camera,
+    /// so actions on "the selected message" never land on a chat off screen.
+    left_selection: HashMap<ProjectId, NodeId>,
     /// `global/permission_timeout_secs`, read when the menu opens.
     pub timeout_secs: Option<u64>,
     /// The node a menu Open asked for, selected once its project has loaded.
@@ -339,6 +342,7 @@ impl Model {
             prefs: None,
             menu_nodes: HashMap::new(),
             menu_forks: HashMap::new(),
+            left_selection: HashMap::new(),
             timeout_secs: None,
             select_after_load: None,
             menu_list_pending: false,

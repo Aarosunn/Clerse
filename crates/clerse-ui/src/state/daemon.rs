@@ -96,6 +96,9 @@ impl Model {
                 self.menu_nodes.insert(old, std::mem::take(&mut self.nodes));
                 self.menu_forks
                     .insert(old, std::mem::take(&mut self.fork_heads));
+                if let Some(s) = self.selected {
+                    self.left_selection.insert(old, s);
+                }
             }
             self.nodes.clear();
             self.asides.clear();
@@ -243,9 +246,13 @@ impl Model {
                     self.show_front();
                 }
                 if self.selected_index().is_none() {
-                    // Land on the newest node on the canvas: that is where work continues.
-                    let newest = self.shown().iter().map(|&i| self.nodes[i].id).max();
-                    self.select(newest);
+                    // Back to where this workspace was left (its camera comes back too), else
+                    // the newest node on the canvas: that is where work continues.
+                    let shown: Vec<NodeId> = self.shown().iter().map(|&i| self.nodes[i].id).collect();
+                    let left = (self.project.and_then(|p| self.left_selection.get(&p)))
+                        .copied()
+                        .filter(|id| shown.contains(id));
+                    self.select(left.or(shown.iter().copied().max()));
                 }
                 calls.extend(self.plan_calls());
                 calls
