@@ -3882,6 +3882,47 @@ mod tests {
         assert_eq!((m.projects.len(), m.trashed_projects.len()), (0, 1));
     }
 
+    /// Tour v3: a click on the inbox's Allow is the `y` key: the same held answer, sent by the
+    /// same ticker with the same request id and decision.
+    #[test]
+    fn an_inbox_allow_click_sends_what_y_sends_after_the_same_hold() {
+        let run = |by_click: bool| {
+            let mut m = menu_model();
+            m.apply(Event::ControlRequest(permission(
+                "r1",
+                "Bash",
+                json!({"command": "ls"}),
+            )));
+            m.menu.screen = MenuScreen::Inbox;
+            m.menu.request = Some("r1".into());
+            let now = if by_click {
+                m.menu_click(crate::menu_live::Click::Key(
+                    crate::menu_live::KeyBtn::Allow,
+                ))
+            } else {
+                press(&mut m, &["y"])
+            };
+            assert!(now.is_empty(), "held, not sent at once");
+            let held = m.menu.held.clone();
+            let sent: Vec<Vec<Call>> = (0..crate::menu_live::HOLD_TICKS)
+                .map(|_| crate::menu_live::due(&mut m.menu, &m.permissions, 0))
+                .collect();
+            (held, sent)
+        };
+        let (click, key) = (run(true), run(false));
+        assert_eq!(click.0.len(), 1);
+        assert_eq!(click, key);
+        assert_eq!(
+            click.1.concat(),
+            vec![Call::PermissionRespond {
+                request_id: "r1".into(),
+                decision: Decision::Allow,
+                updated_input: None,
+                message: None,
+            }]
+        );
+    }
+
     #[test]
     fn inbox_y_in_the_menu_answers_and_tab_goes_back() {
         let mut m = menu_model();

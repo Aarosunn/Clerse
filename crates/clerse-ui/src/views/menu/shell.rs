@@ -562,8 +562,9 @@ pub fn status(s: &StatusLine, w: f32) -> Div {
     menu_status_line(&s.location, &s.position, &s.extra, &hints)
 }
 
-/// A menu button with its keycap. "↵", "c" and "r" buttons run that key on click; any other
-/// (the decision keys y a n N) only show hover feedback: the keys answer a request.
+/// A menu button with its keycap. "↵", "c", "r" and the inbox's "y", "a", "n" buttons run that
+/// key on click (a decision is held with undo like the key); any other (`N`) only shows hover
+/// feedback.
 pub fn btn(b: &Btn, tx: &Tx) -> Button {
     let kind = match b.style {
         BtnStyle::Raised => ButtonKind::Primary,

@@ -933,16 +933,50 @@ fn a_click_on_a_row_moves_the_cursor_and_a_second_opens() {
     );
 }
 
+/// Tour v3: the inbox's Allow / Always / Deny buttons are clickable, through exactly the key's
+/// path: the same held answer (same request id, decision, undo window) and the same toast.
 #[test]
-fn clicks_never_decide_requests() {
-    assert_eq!(KeyBtn::of("y"), None);
-    assert_eq!(KeyBtn::of("n"), None);
+fn a_decision_click_holds_the_same_answer_as_its_key_and_only_in_the_inbox() {
+    assert_eq!(KeyBtn::of("y"), Some(KeyBtn::Allow));
+    assert_eq!(KeyBtn::of("a"), Some(KeyBtn::Always));
+    assert_eq!(KeyBtn::of("n"), Some(KeyBtn::Deny));
+    assert_eq!(KeyBtn::of("N"), None, "deny with a reason stays keys only");
     let mut l = three();
     l.pending
         .push(req("r1", 2, 3, "Bash", json!({"command": "ls"})));
+    for (k, b) in [
+        ("y", KeyBtn::Allow),
+        ("a", KeyBtn::Always),
+        ("n", KeyBtn::Deny),
+    ] {
+        let mut by_key = MenuState::new(MenuScreen::Inbox);
+        pin(&mut by_key, &l);
+        let mut by_click = by_key.clone();
+        assert_eq!(key(&mut by_key, &l, k), None);
+        assert_eq!(
+            click(&mut by_click, &l, Click::Key(b)),
+            None,
+            "held, not sent"
+        );
+        assert_eq!(by_click.held.len(), 1);
+        assert_eq!(by_click.held, by_key.held, "{k}");
+        assert_eq!(by_click.toast, by_key.toast);
+        // `u` takes a clicked answer back like a typed one.
+        key(&mut by_click, &l, "u");
+        assert!(by_click.held.is_empty());
+    }
+    // Off the inbox (or under the palette) a decision click does nothing.
+    let mut st = MenuState::new(MenuScreen::Home);
+    assert_eq!(click(&mut st, &l, Click::Key(KeyBtn::Always)), None);
+    assert!(st.held.is_empty());
     let mut st = MenuState::new(MenuScreen::Inbox);
     pin(&mut st, &l);
-    // Every click on the inbox yields no Action that answers.
+    st.layer = Layer::Palette;
+    click(&mut st, &l, Click::Key(KeyBtn::Allow));
+    assert!(st.held.is_empty());
+    // Other clicks on the inbox still never answer.
+    let mut st = MenuState::new(MenuScreen::Inbox);
+    pin(&mut st, &l);
     for c in [
         Click::Row { col: 0, i: 0 },
         Click::Ui(UiAction::Tab(1)),
@@ -950,6 +984,7 @@ fn clicks_never_decide_requests() {
     ] {
         assert!(!matches!(click(&mut st, &l, c), Some(Action::Send(_))));
     }
+    assert!(st.held.is_empty());
 }
 
 #[test]

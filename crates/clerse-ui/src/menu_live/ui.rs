@@ -199,22 +199,30 @@ pub(super) fn sort_shown(all: &[Ws], shown: &mut [usize], (col, asc): (usize, bo
     });
 }
 
-/// The button keys a click may press. Deliberately no y / a / n / N.
+/// The button keys a click may press. The inbox's Allow / Always / Deny (y / a / n, tour v3)
+/// press their key, so a click is held and undoable exactly like the key (`decide`); `N` (deny
+/// with a reason) stays keys only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum KeyBtn {
     Enter,
     Canvas,
     Reader,
+    Allow,
+    Always,
+    Deny,
 }
 
 impl KeyBtn {
-    /// A button's keycap ("↵", "c", "r") to the key it stands for; None for any other keycap, so
-    /// a decision button ("y", "a", "n", "N") can never become a click action.
+    /// A button's keycap ("↵", "c", "r", "y", "a", "n") to the key it stands for; None for any
+    /// other keycap.
     pub fn of(keycap: &str) -> Option<Self> {
         match keycap {
             "↵" => Some(Self::Enter),
             "c" => Some(Self::Canvas),
             "r" => Some(Self::Reader),
+            "y" => Some(Self::Allow),
+            "a" => Some(Self::Always),
+            "n" => Some(Self::Deny),
             _ => None,
         }
     }
@@ -370,7 +378,16 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
                 KeyBtn::Enter => "enter",
                 KeyBtn::Canvas => "c",
                 KeyBtn::Reader => "r",
+                KeyBtn::Allow => "y",
+                KeyBtn::Always => "a",
+                KeyBtn::Deny => "n",
             };
+            // A decision button is drawn only on the inbox's request pane: elsewhere (or under
+            // the palette / a sheet) its key could mean something else, so the click does nothing.
+            let decision = matches!(b, KeyBtn::Allow | KeyBtn::Always | KeyBtn::Deny);
+            if decision && (st.screen != MenuScreen::Inbox || st.layer != Layer::None) {
+                return None;
+            }
             key(st, live, k)
         }
         Click::Palette { i, run: exec } => {
