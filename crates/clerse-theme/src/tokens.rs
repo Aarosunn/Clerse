@@ -183,6 +183,8 @@ pub const WAIT_PULSE_MS: u64 = 1800;
 /// (owner's preview `FOLD_STRIP`). The window's rect is tab + base tall.
 pub const FOLD_TAB: f32 = 32.0;
 pub const FOLD_BASE: f32 = 32.0;
+/// A minimised View's width: its tab plus restore and close.
+pub const MIN_VIEW_W: f32 = 240.;
 
 /// A streaming chat keeps following its end while the view is within this many px of it;
 /// scrolling further up stops the follow (owner's preview).

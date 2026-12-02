@@ -1411,22 +1411,34 @@ impl ThreadWindow {
             }
         };
         let w = &self.win;
+        if w.folded && w.kind != WinKind::Thread {
+            // A minimised View: its tab, restore and close; the tab restores too.
+            let word = tab_meta(w).unwrap_or_default();
+            let close = crate::viewer::view_of_win(id).map(|_| {
+                let f = self.emit_click(WinEvent::Close(id));
+                let h: ui::ClickHandler = std::rc::Rc::new(f);
+                h
+            });
+            let row = ui::minimised_view(
+                lead(w),
+                &w.title,
+                &word,
+                std::rc::Rc::new(self.emit_click(WinEvent::Minimise(id))),
+                close,
+            );
+            return outer.child(scaled(row.into_any_element()));
+        }
         if w.folded {
             // A parked tab: a click unparks it (p).
             let word = tab_meta(w).unwrap_or_default();
             let tab = match pill(&w.status) {
                 Some(p) => ui::folded_pill(&w.title, &word, p),
-                None if w.kind != WinKind::Thread => ui::folded_viewer(lead(w), &w.title, &word),
                 None => ui::folded(lead(w), &w.title, &word),
             }
             .id("folded")
             .group(ui::TAB_GROUP)
             .cursor_pointer()
-            .on_click(self.emit_click(if w.kind == WinKind::Thread {
-                WinEvent::Park(id)
-            } else {
-                WinEvent::Minimise(id)
-            }));
+            .on_click(self.emit_click(WinEvent::Park(id)));
             return outer.child(scaled(tab.into_any_element()));
         }
         let body = self.body(lod);

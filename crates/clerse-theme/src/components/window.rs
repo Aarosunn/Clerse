@@ -493,7 +493,7 @@ fn tab_slot(tab: AnyElement, keep: f32) -> Div {
         .child(div().min_w_0().child(tab))
 }
 
-type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+pub type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 type DownHandler = Rc<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
 type HoverHandler = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 
@@ -1174,11 +1174,6 @@ pub fn folded(lead: TabLead, title: &str, meta: &str) -> Div {
     folded_tab(lead, title, meta, None, 0., false)
 }
 
-/// [`folded`] for a minimised Viewer: it keeps the Viewer's orange tab and tinted base.
-pub fn folded_viewer(lead: TabLead, title: &str, meta: &str) -> Div {
-    folded_tab(lead, title, meta, None, 0., true)
-}
-
 /// [`folded`] whose tab reaches `extra` px further right (Reader side columns).
 pub fn folded_pad(lead: TabLead, title: &str, meta: &str, extra: f32) -> Div {
     folded_tab(lead, title, meta, None, extra, false)
@@ -1262,6 +1257,64 @@ fn folded_tab(
                 // A folded window opens again: a plus (owner's preview), not a chevron.
                 .child(icon(Icon::Plus, u(14.), color(TEXT_HINT))),
         )
+}
+
+/// A minimised View: only its tab (the View's orange tab), with restore (+) and, when given,
+/// close (x) beside it; no body. The caller sizes the rect to `MIN_VIEW_W` x `FOLD_TAB`.
+/// Needs an id scope (the buttons are `min-restore` / `min-close`).
+pub fn minimised_view(
+    lead: TabLead,
+    title: &str,
+    meta: &str,
+    on_restore: ClickHandler,
+    on_close: Option<ClickHandler>,
+) -> Div {
+    let tab_h = FOLD_TAB;
+    let btn = |name: &'static str, i: Icon| {
+        div()
+            .id(name)
+            .debug_selector(move || name.to_string())
+            .flex_none()
+            .cursor_pointer()
+            .p(u(4.))
+            .rounded(u(4.))
+            .hover(|s| s.bg(color(ATTACH_OPEN)))
+            .child(icon(i, u(14.), color(TEXT_HINT)))
+    };
+    div()
+        .h(u(tab_h))
+        .w_full()
+        .flex()
+        .items_center()
+        .gap(u(2.))
+        .child({
+            let f = on_restore.clone();
+            div()
+                .id("min-tab")
+                .group(TAB_GROUP)
+                .cursor_pointer()
+                .min_w_0()
+                .overflow_hidden()
+                .on_click(move |e, w, cx| f(e, w, cx))
+                .child(
+                    folder_tab(tab_h, false)
+                        .viewer(true)
+                        .pad_right(folded_pad_right(tab_h))
+                        .pad_left(if matches!(lead, TabLead::Icon(_)) {
+                            19.
+                        } else {
+                            17.
+                        })
+                        .gap(if matches!(lead, TabLead::Icon(_)) {
+                            7.
+                        } else {
+                            9.
+                        })
+                        .children(tab_label(false, lead, title, Some(meta), None)),
+                )
+        })
+        .child(btn("min-restore", Icon::Plus).on_click(move |e, w, cx| on_restore(e, w, cx)))
+        .children(on_close.map(|f| btn("min-close", Icon::X).on_click(move |e, w, cx| f(e, w, cx))))
 }
 
 /// One tab of a [`TabStack`].

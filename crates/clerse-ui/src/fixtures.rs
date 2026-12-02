@@ -176,13 +176,16 @@ fn canvas_viewer_tabs() -> Scene {
     scene
 }
 
-/// Dev fixture: the changes window minimised to its tab and base.
+/// Dev fixture: the changes window minimised to its tab.
 fn canvas_viewer_min() -> Scene {
     let mut scene = canvas_diff(None);
     for w in scene.windows.iter_mut().filter(|w| w.kind == WinKind::Diff) {
         w.folded = true;
         w.body = Body::Empty;
-        w.rect.h = clerse_theme::tokens::FOLD_TAB + clerse_theme::tokens::FOLD_BASE;
+        (w.rect.w, w.rect.h) = (
+            clerse_theme::tokens::MIN_VIEW_W,
+            clerse_theme::tokens::FOLD_TAB,
+        );
     }
     scene
 }

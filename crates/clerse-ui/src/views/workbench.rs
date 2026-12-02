@@ -4715,7 +4715,9 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_viewers_minus_folds_it_to_tab_and_base_and_its_tab_restores_it(cx: &mut TestAppContext) {
+    fn a_viewers_minus_shrinks_it_to_its_tab_and_its_tab_or_plus_restores_it(
+        cx: &mut TestAppContext,
+    ) {
         let (wb, cx) = open_with_viewer(cx);
         let id = crate::derive::pinned_win(0);
         let before = rect_of(&wb, cx, id);
@@ -4735,18 +4737,34 @@ mod tests {
             })
         };
         assert!(is_folded(cx));
+        // Tour v3: just its tab (no full-width empty base).
+        assert_eq!((folded.x, folded.y), (before.x, before.y));
         assert_eq!(
-            (folded.x, folded.y, folded.w),
-            (before.x, before.y, before.w)
-        );
-        assert_eq!(
-            folded.h,
-            clerse_theme::tokens::FOLD_TAB + clerse_theme::tokens::FOLD_BASE
+            (folded.w, folded.h),
+            (
+                clerse_theme::tokens::MIN_VIEW_W,
+                clerse_theme::tokens::FOLD_TAB
+            )
         );
         // Folded: a click on its tab restores the derived rect.
         click(cx, b.origin + point(px(20. * zoom), px(8. * zoom)));
         assert!(!is_folded(cx));
         assert_eq!(rect_of(&wb, cx, id), before);
+        // Its + beside the tab restores it too (a pinned file has no close).
+        click(
+            cx,
+            b.origin + point(b.size.width - px(28.5 * zoom), px(15.5 * zoom)),
+        );
+        assert!(is_folded(cx));
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("min-close").is_none());
+        let plus = cx
+            .debug_bounds("min-restore")
+            .expect("restore drawn")
+            .center();
+        click(cx, plus);
+        assert!(!is_folded(cx));
     }
 
     /// Read mode: a View's chain links to the thread being read (the canvas scene is not
@@ -4842,6 +4860,37 @@ mod tests {
         let tabs = vec![tool_tab(&wb, cx, 0), tool_tab(&wb, cx, 1)];
         view_answer(&wb, cx, a_view(1, tabs));
         (wb, cx)
+    }
+
+    #[gpui::test]
+    fn a_minimised_view_is_its_tab_with_restore_and_close(cx: &mut TestAppContext) {
+        let (wb, cx) = open_with_tabs(cx);
+        let tabs = vec![tool_tab(&wb, cx, 0), tool_tab(&wb, cx, 1)];
+        let mut v = a_view(1, tabs);
+        v.state = clerse_protocol::ViewState::Minimised;
+        view_answer(&wb, cx, v);
+        let r = rect_of(&wb, cx, crate::viewer::view_win(1));
+        assert_eq!(
+            (r.w, r.h),
+            (
+                clerse_theme::tokens::MIN_VIEW_W,
+                clerse_theme::tokens::FOLD_TAB
+            )
+        );
+        sent(&wb, cx);
+        click_on(cx, "min-close");
+        let calls = sent(&wb, cx);
+        assert!(
+            calls.iter().any(|c| matches!(
+                c,
+                Call::ViewUpdate {
+                    view_id: 1,
+                    state: Some(clerse_protocol::ViewState::Closed),
+                    ..
+                }
+            )),
+            "{calls:?}"
+        );
     }
 
     #[gpui::test]

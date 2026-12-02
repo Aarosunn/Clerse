@@ -15,7 +15,7 @@ use clerse_protocol::{
 };
 use serde_json::Value;
 
-use clerse_theme::tokens::{FOLD_BASE, FOLD_TAB};
+use clerse_theme::tokens::{FOLD_TAB, MIN_VIEW_W};
 
 use crate::layout;
 use crate::markdown;
@@ -476,9 +476,10 @@ pub fn derive(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
             (w.rect.w, w.rect.h) = (cw, ch);
         }
         if w.kind != WinKind::Thread && (w.folded || ui.win_min.contains(&w.id)) {
+            // A minimised View shrinks to its tab (with restore and close beside it).
             w.folded = true;
             w.body = Body::Empty;
-            w.rect.h = FOLD_TAB + FOLD_BASE;
+            (w.rect.w, w.rect.h) = (MIN_VIEW_W, FOLD_TAB);
         }
     }
 
