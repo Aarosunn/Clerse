@@ -549,6 +549,8 @@ impl Model {
         if self.project != Some(id) {
             // The menu keeps the project we leave as a snapshot.
             if let Some(old) = self.project {
+                // Its status (e.g. "redid delete branch") said something about that workspace.
+                self.status.clear();
                 self.menu_nodes.insert(old, std::mem::take(&mut self.nodes));
                 self.menu_forks
                     .insert(old, std::mem::take(&mut self.fork_heads));
@@ -683,12 +685,14 @@ impl Model {
                 let Some(project) = parse::<Project>(value) else {
                     return vec![];
                 };
-                self.status = format!("project {} — Enter to write a prompt", project.name);
+                let status = format!("project {} — Enter to write a prompt", project.name);
                 let id = project.id;
                 if !self.projects.iter().any(|p| p.id == id) {
                     self.projects.push(project);
                 }
-                self.open_project(id)
+                let calls = self.open_project(id);
+                self.status = status;
+                calls
             }
             Call::NodeList { project_id } if Some(*project_id) == self.project => {
                 self.nodes = parse(value).unwrap_or_default();
@@ -3282,6 +3286,16 @@ mod tests {
         m.on_response(&Call::NodeList { project_id: 7 }, Ok(json!(b)));
         assert_eq!(m.mode, Mode::Modal);
         assert_eq!(m.key("y").len(), 1);
+    }
+
+    /// Verify A 49: one workspace's status does not show in the next one's composer.
+    #[test]
+    fn switching_workspace_clears_the_status() {
+        let mut m = model();
+        m.status = "redid delete branch".into();
+        m.projects.push(project(7, "b"));
+        m.open_project(7);
+        assert_eq!(m.status, "");
     }
 
     #[test]
