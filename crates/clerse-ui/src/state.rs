@@ -844,7 +844,13 @@ impl Model {
                     });
                 } else {
                     self.enter_mode(Mode::Insert);
-                    self.status = format!("new branch #{id} — type a prompt, Enter sends");
+                    // A root (no parent) is a chat, not a branch (Verify A 05).
+                    let what = if parent_id.is_some() {
+                        "branch"
+                    } else {
+                        "chat"
+                    };
+                    self.status = format!("new {what} #{id} — type a prompt, Enter sends");
                     self.scope_status(id);
                 }
                 calls
@@ -3348,6 +3354,7 @@ mod tests {
                 .is_empty()
         );
         assert!(!m.fork_heads.contains(&20));
+        assert!(m.status.starts_with("new chat #20"), "{}", m.status);
         // Loading merges the stored set; another project's answer is ignored.
         let get = |p: u32| Call::SettingsGet {
             scope: format!("project:{p}"),
