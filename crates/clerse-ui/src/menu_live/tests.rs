@@ -189,24 +189,21 @@ fn thread_counts_are_heads_and_fork_heads_count() {
     draft.status = NodeStatus::Draft;
     ns.push(draft);
     let mut l = live(vec![(project(1, "p", 0), ns)]);
+    // Rewritten: the table's Chats column used to count every thread; a branch is not a chat,
+    // so the column stays 1 while the threads (branches included) are counted here directly.
+    let counts = |l: &Live| {
+        let row = home_of(l, &MenuState::default()).table.groups[0].rows[0].threads;
+        (workspaces(l)[0].threads.len(), row)
+    };
     // Without the fork-head record the draft reads as a continuation.
-    assert_eq!(
-        home_of(&l, &MenuState::default()).table.groups[0].rows[0].threads,
-        1
-    );
+    assert_eq!(counts(&l), (1, 1));
     l.fork_heads.insert(1, BTreeSet::from([5]));
-    assert_eq!(
-        home_of(&l, &MenuState::default()).table.groups[0].rows[0].threads,
-        2
-    );
+    assert_eq!(counts(&l), (2, 1));
     // A second child of a reply is its own thread either way.
     let mut side = user(6, Some(2), "side", NOW);
     side.project_id = 1;
     l.nodes.get_mut(&1).unwrap().push(side);
-    assert_eq!(
-        home_of(&l, &MenuState::default()).table.groups[0].rows[0].threads,
-        3
-    );
+    assert_eq!(counts(&l), (3, 1));
 }
 
 #[test]
@@ -326,6 +323,12 @@ fn the_chat_list_shows_chats_not_branches_and_names_this_canvas() {
             .iter()
             .any(|k| k.key == "Chats" && k.value == "2, 1 closed")
     );
+    // Every other Chats number agrees: the table, the sidebar row, the daemon footer.
+    let sc = screen_of(&l, &MenuState::default());
+    let Main::Home(h) = &sc.main else { panic!() };
+    assert_eq!(h.table.groups[0].rows[0].threads, 2);
+    assert_eq!(sc.shell.sidebar.collections[0].count, Some(2));
+    assert_eq!(sc.shell.sidebar.daemon_detail, "1 workspace, 2 chats");
 }
 
 #[test]

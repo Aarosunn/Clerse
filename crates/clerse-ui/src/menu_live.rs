@@ -299,6 +299,11 @@ impl Th<'_> {
         self.nodes.last().map_or(self.head, |n| n.id)
     }
 
+    /// A chat is a thread that starts at a root; a branch (starts at a fork) is not one.
+    fn is_chat(&self) -> bool {
+        self.nodes.first().is_some_and(|n| n.parent_id.is_none())
+    }
+
     /// How long the running reply has been going ("12s", "1m 5s"): the daemon creates the reply
     /// node when the turn starts, so its age is the turn's. `None` when nothing streams.
     fn running_for(&self, now: i64) -> Option<String> {
@@ -350,6 +355,13 @@ struct Ws<'a> {
     threads: Vec<Th<'a>>,
     last: i64,
     dot: Dot,
+}
+
+impl Ws<'_> {
+    /// Its chats (branches not counted): every "Chats" number in the Hub.
+    fn chat_count(&self) -> usize {
+        self.threads.iter().filter(|t| t.is_chat()).count()
+    }
 }
 
 fn ws_of<'a>(live: &'a Live, p: &'a Project) -> Ws<'a> {
@@ -500,12 +512,7 @@ impl<'a> Ctx<'a> {
     fn chats(&self) -> Vec<usize> {
         self.ws().map_or(vec![], |w| {
             let mut v: Vec<usize> = (0..w.threads.len())
-                .filter(|&i| {
-                    w.threads[i]
-                        .nodes
-                        .first()
-                        .is_some_and(|n| n.parent_id.is_none())
-                })
+                .filter(|&i| w.threads[i].is_chat())
                 .collect();
             v.sort_by_key(|&i| (-w.threads[i].last, w.threads[i].head));
             v
@@ -885,7 +892,7 @@ fn shell(cx: &Ctx, current: Current, status: StatusLine) -> Shell {
         alert,
         current,
     };
-    let threads: usize = cx.all.iter().map(|w| w.threads.len()).sum();
+    let threads: usize = cx.all.iter().map(Ws::chat_count).sum();
     let filtering = cx.s.editing == Editing::Filter || !cx.s.filter.is_empty();
     Shell {
         top: TopBar {
@@ -945,7 +952,7 @@ fn shell(cx: &Ctx, current: Current, status: StatusLine) -> Shell {
                     nav(
                         if on { Glyph::FolderOpen } else { Glyph::Folder },
                         &w.p.name,
-                        Some(w.threads.len() as u32),
+                        Some(w.chat_count() as u32),
                         false,
                         on,
                     )
@@ -987,7 +994,7 @@ fn ws_row(cx: &Ctx, w: &Ws, cursor: bool) -> WsRow {
             w.p.name.clone()
         },
         collection: w.p.collection.clone().unwrap_or_else(|| s("—")),
-        threads: w.threads.len() as u32,
+        threads: w.chat_count() as u32,
         agent: s(AGENT),
         last_active: relative_time(w.last, cx.live.now_ms),
         status: match w.dot {

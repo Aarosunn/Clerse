@@ -190,7 +190,7 @@ pub(super) fn sort_shown(all: &[Ws], shown: &mut [usize], (col, asc): (usize, bo
         let (x, y) = (&all[a], &all[b]);
         let o = match col {
             0 => x.p.name.to_lowercase().cmp(&y.p.name.to_lowercase()),
-            2 => x.threads.len().cmp(&y.threads.len()),
+            2 => x.chat_count().cmp(&y.chat_count()),
             LAST_ACTIVE => x.last.cmp(&y.last),
             4 => rank(x.dot).cmp(&rank(y.dot)),
             _ => std::cmp::Ordering::Equal,
