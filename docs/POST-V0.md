@@ -292,13 +292,16 @@ updates. Eval runs are what the quota scheduler spends spare quota on; results s
 ## Multi-provider: Codex + Gemini via ACP (2026-12-01 discussion, owner choices; nothing built)
 Owner decisions: Claude Code stays the main engine; every Codex path uses **Luna** (ChatGPT Plus); every Gemini path
 uses **Gemini 4 Neon** (Google AI Pro, student plan).
+**Correction 2026-12-03:** `agy` 1.5.21 on this account offers only **Gemini 4 Hydrogen** (Low/Medium/High/XHigh); Neon is
+rejected by `agy models` and `agy -p --model`. Read "Neon" below as "the Gemini model agy offers" (today: Hydrogen). The
+12.8% vs 39% figure was for Neon, not re-checked for Hydrogen.
 - Drive agents through **ACP** (Agent Client Protocol, Zed's open standard: JSON-RPC over stdio, sessions, streamed
   updates, permission requests -> maps onto our permission bridge). The ACP Registry lists Codex, Copilot, OpenCode,
   Gemini CLI, Claude Code (adapter) and more. Keep the native `claude -p` driver for Claude (fork-session,
   rate_limit_event, task tools, fixtures).
 - Gemini: Google's official `antigravity-acp` binary, own Google sign-in, runs headless (Antigravity app not open);
   it is the Antigravity harness, so Neon keeps its harness boost (12.8% bare vs 39% in Antigravity on one benchmark).
-  This is how T3 Code does it. Updated Antigravity terms (Nov 2026, announced by Varun Mohan) explicitly permit the
+  This is how T3 Code does it. Updated Antigravity terms (Dec 1, 2026, announced by Varun Mohan) explicitly permit the
   unmodified harness through supported interfaces: a third-party UI over ACP, calling it as a tool or subagent from
   another harness, the CLI in headless mode, custom agents/MCP/skills/hooks/plugins. So every plan here is allowed:
   Neon chats, `delegate_task`, council, vision proxy, scheduled/idle jobs, eval runs, search, emulated resume.
@@ -325,7 +328,7 @@ Sources: https://agentclientprotocol.com/registry · https://zed.dev/blog/acp-re
 https://discuss.ai.google.dev/t/tos-clarification-is-t3-code-official-antigravity-acp-agent-permitted-under-the-antigravity-terms-of-service/192027 ·
 https://github.com/t3dotgg/tstack · https://enjoy.dev/blog/google-ai-subscription-other-apps/ ·
 https://developers.googleblog.com/an-important-update-transitioning-gemini-cli-to-antigravity-cli/ ·
-Google Antigravity Additional Terms of Service (updated Nov 2026) · https://antigravity.google/docs/features.md
+Google Antigravity Additional Terms of Service (updated Dec 1, 2026) · https://antigravity.google/docs/features.md
 
 ## Neon vision proxy (2026-12-01 idea, owner; nothing built)
 Neon does the looking, Claude does the thinking. Neon gets **`playwright-cli`**.
