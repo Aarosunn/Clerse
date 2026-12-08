@@ -348,16 +348,11 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
                     .map_err(collections::refused)?,
                 None => store.add_project(path, &name).map_err(internal)?,
             };
-            // Adding an archived workspace again brings it back to Recent (picking its folder
-            // restores it, menu.js; formerly trashed ones are archived since migration 0017).
+            // Adding an archived workspace again brings it back to the top of Recent (picking
+            // its folder restores it, menu.js; formerly trashed ones are archived since
+            // migration 0017).
             if p.state == clerse_protocol::ItemState::Archived {
-                let p = chat::update_project(
-                    app,
-                    p.id,
-                    None,
-                    Some(clerse_protocol::ItemState::Active),
-                )?;
-                return to_value(p);
+                return to_value(chat::restore(app, p.id)?);
             }
             to_value(p)
         }

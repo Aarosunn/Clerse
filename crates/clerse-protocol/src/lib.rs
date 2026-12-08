@@ -834,13 +834,22 @@ mod tests {
             project: Project {
                 collection_id: 3,
                 state: ItemState::Archived,
-                ..p
+                ..p.clone()
             },
         };
         let v: Value = serde_json::from_str(&encode(&ev)).unwrap();
         assert_eq!(v["event"], "project_updated");
         assert_eq!(v["project"]["collection_id"], 3);
         assert_eq!(serde_json::from_value::<Event>(v).unwrap(), ev);
+        // A restored workspace says when (H8a fix); absent on a record that never was.
+        assert_eq!(p.restored_at, None);
+        let restored = Project {
+            restored_at: Some(9),
+            ..p
+        };
+        let v = serde_json::to_value(&restored).unwrap();
+        assert_eq!(v["restored_at"], 9);
+        assert_eq!(serde_json::from_value::<Project>(v).unwrap(), restored);
     }
 
     /// H4a: the Hub moves and archives its marked canvases in one call. Each patch goes out as

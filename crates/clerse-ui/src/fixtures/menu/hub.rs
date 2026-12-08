@@ -161,6 +161,7 @@ fn list(name: &str) -> Option<MenuScene> {
                         .find(|p| p.name == "old-experiments")
                         .unwrap();
                     p.state = ItemState::Active;
+                    p.restored_at = Some(LIST_NOW);
                     p.clone()
                 }
             };
@@ -237,6 +238,7 @@ fn canvas(l: &mut Live, name: &str, chats: u32, at: i64, c: CollectionId, state:
         created_at: at - 30 * 24 * 60 * MIN,
         collection_id: c,
         state,
+        restored_at: None,
     });
     let nodes = (0..chats as i64)
         .map(|k| Node {
@@ -381,6 +383,7 @@ fn data() -> Live {
             created_at: NOW - 30 * 24 * HOUR,
             collection_id: c,
             state,
+            restored_at: None,
         });
         // One root message per chat, the newest an hour apart per canvas.
         let nodes = (0..chats)

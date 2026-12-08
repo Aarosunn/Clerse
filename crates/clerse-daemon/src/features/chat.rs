@@ -152,14 +152,32 @@ pub fn update_project(
     Ok(p)
 }
 
-/// A message sent in an archived workspace brings it back to Recent (hub-spec 7): active again,
-/// in the collection it had, with the same `project_updated` as `project.update`. Its last
-/// activity is the sent message itself. An active workspace is left alone (no event).
+/// A message sent in an archived workspace brings it back to the top of Recent (hub-spec 7):
+/// see [`restore`]. An active workspace is left alone (no event).
 pub fn restore_on_send(app: &Arc<App>, project: &Project) -> Result<(), RpcError> {
     if project.state == ItemState::Archived {
-        update_project(app, project.id, None, Some(ItemState::Active))?;
+        restore(app, project.id)?;
     }
     Ok(())
+}
+
+/// Bring archived workspace `id` back (adding its folder again, a send in it): active again, in
+/// the collection it had, stamped `restored_at` so the Hub's Recent shows it on top (even when a
+/// send was refused as busy and made no node), with the same `project_updated` as
+/// `project.update`. An active workspace is returned as it is, no event. Not an archive's undo:
+/// that is `project.update`, which keeps the canvas's old place.
+pub fn restore(app: &Arc<App>, id: ProjectId) -> Result<Project, RpcError> {
+    // Events in store order, with collection.delete / restore moving the same workspace.
+    let _order = app.workspace_changes();
+    let (p, changed) = app
+        .store
+        .restore_project(id)
+        .map_err(internal)?
+        .ok_or_else(|| not_found("workspace", id))?;
+    if changed {
+        app.emit(p.id, Event::ProjectUpdated { project: p.clone() });
+    }
+    Ok(p)
 }
 
 /// `project.update_many`: every patch or none (one store transaction), then one
