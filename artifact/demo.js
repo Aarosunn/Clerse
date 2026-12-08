@@ -714,7 +714,7 @@
     if (gate) { gate.rej("reset"); gate = null; }
     if (linkObs) { linkObs.disconnect(); linkObs = null; }
     fanState = null; lastCam = null; undot(); document.querySelectorAll(".dm-banner").forEach(e => e.remove());
-    M.close(); $("#rl-canvas").click(); window.__demo.reset();
+    M.close(); window.__demo.reset();
     document.activeElement && document.activeElement.blur();
     M.setData("filled"); M.open("home");
   };

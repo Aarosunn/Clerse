@@ -1071,7 +1071,7 @@ echo "pushed"`;
         return moveColl(mid.slice(2), k === '<' ? -1 : 1);
       }
       if (k === 'p') { var pid = sbi[S.sb] && sbi[S.sb].dataset.id; if (pid && pid.indexOf('c:') === 0) return paste(pid.slice(2)); return hubToast('Paste goes into a collection'); }
-      if (k === '/' || k === 'r' || k === ' ' || k === 'v' || k === 'x') return;
+      if (k === '/' || k === ' ' || k === 'v' || k === 'x') return;
     }
     if (k === 'u') { hubRun(HU.st, HU.rd, 'undo'); return; }
     if (k === '/') { if (!S.overlay) { S.search = ''; render(); var si = root.querySelector('.cm-sinput'); if (si) si.focus(); } return; }
@@ -1092,7 +1092,7 @@ echo "pushed"`;
     }
     render();
   }
-  /* Enter / Open / Canvas / Reader on a thread or workspace: tell the host, then close. */
+  /* Enter / Open on a thread or workspace: tell the host, then close. */
   function openCur(mode) {
     var name = null;
     if (S.overlay === 'inbox') { var p0 = pendingShown()[S.icur]; if (p0) name = p0.path[1]; }
