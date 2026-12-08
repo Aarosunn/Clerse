@@ -19,7 +19,7 @@ impl Workbench {
         l.sync_guard();
         let menu = l.model.view == View::Menu;
         // The guard protects the card on screen; the menu has none. A held decision key in the
-        // inbox would answer one request after another, a held `d` trash row after row: dropped.
+        // inbox would answer one request after another, a held `d` archive row after row: dropped.
         let blocked = if menu {
             held && matches!(key, "y" | "a" | "n" | "N" | "d")
         } else {

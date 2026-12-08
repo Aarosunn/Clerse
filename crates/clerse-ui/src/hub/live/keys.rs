@@ -78,29 +78,14 @@ pub fn key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
             st.sidebar_collapsed = !st.sidebar_collapsed;
             None
         }
-        // Star, archive, trash (soft): the workspace under the cursor. Pressing archive or trash
-        // again restores.
-        "*" if flaggable(st) => flag(st, live, Flag::Star),
-        "z" if flaggable(st) => {
+        // `dd`: archive the workspace under the cursor (never a delete). Recent only: in Archive
+        // both d's do nothing (menu.js: no key restores; a send in it will, H5).
+        "d" if archivable(st) && was_d => {
             remember_next(st, live);
-            flag(st, live, Flag::Archive)
+            archive(st, live)
         }
-        // `dd`: trash (soft; Trash empties later). In the Trash view it restores.
-        "d" if flaggable(st) && was_d => {
-            remember_next(st, live);
-            flag(st, live, Flag::Trash)
-        }
-        "d" if flaggable(st) => {
+        "d" if archivable(st) => {
             st.pending_d = true;
-            None
-        }
-        "enter" if st.screen == MenuScreen::Home && st.home_view == HomeView::Trash => {
-            flag(st, live, Flag::Trash)
-        }
-        "v" if st.screen == MenuScreen::Home => {
-            st.home_view = st.home_view.next();
-            st.ws = None;
-            st.row = 0;
             None
         }
         "j" | "down" => {
@@ -122,19 +107,12 @@ pub fn key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
     out
 }
 
-#[derive(Clone, Copy)]
-pub(super) enum Flag {
-    Star,
-    Archive,
-    Trash,
+/// Where `dd` archives: Home's Recent list.
+pub(super) fn archivable(st: &MenuState) -> bool {
+    st.screen == MenuScreen::Home && st.home_view == HomeView::Recent
 }
 
-/// Where `*`, `z` and `dd` act: Home's table (a workspace).
-pub(super) fn flaggable(st: &MenuState) -> bool {
-    st.screen == MenuScreen::Home
-}
-
-/// Before `dd` / `z` on a workspace: the row after it (or before, at the end) becomes the
+/// Before `dd` on a workspace: the row after it (or before, at the end) becomes the
 /// cursor's fallback.
 pub(super) fn remember_next(st: &mut MenuState, live: &Live) {
     let cx = Ctx::new(live, st);
@@ -152,50 +130,21 @@ pub(super) fn remember_next(st: &mut MenuState, live: &Live) {
     st.ws_next = next;
 }
 
-/// What toggling `f` sets: star flips; archive and trash go to that state, or back to active
-/// when already there.
-pub(super) fn toggled(
-    f: Flag,
-    starred: bool,
-    state: ItemState,
-) -> (Option<bool>, Option<ItemState>) {
-    let flip = |to| Some(if state == to { ItemState::Active } else { to });
-    match f {
-        Flag::Star => (Some(!starred), None),
-        Flag::Archive => (None, flip(ItemState::Archived)),
-        Flag::Trash => (None, flip(ItemState::Trashed)),
-    }
-}
-
-/// The words of an entry's label: "star" / "unstar", "archive" / "unarchive", "trash" /
-/// "restore".
-pub(super) fn flag_word(f: Flag, starred: bool, state: ItemState) -> &'static str {
-    match f {
-        Flag::Star if starred => "unstar",
-        Flag::Star => "star",
-        Flag::Archive if state == ItemState::Archived => "unarchive",
-        Flag::Archive => "archive",
-        Flag::Trash if state == ItemState::Trashed => "restore",
-        Flag::Trash => "trash",
-    }
-}
-
-/// `*`, `z`, `dd` on the cursor workspace: an undoable [`Action::Do`] whose undo puts back what
-/// was there.
-pub(super) fn flag(st: &MenuState, live: &Live, f: Flag) -> Option<Action> {
+/// `dd` on the cursor workspace: an undoable [`Action::Do`] that archives it; the undo makes it
+/// active again.
+pub(super) fn archive(st: &MenuState, live: &Live) -> Option<Action> {
     let cx = Ctx::new(live, st);
     let w = cx.ws()?;
-    let (starred, state) = toggled(f, w.p.starred, w.p.state);
-    let ws = |starred, state| Call::ProjectUpdate {
+    let ws = |state| Call::ProjectUpdate {
         project_id: w.p.id,
-        starred,
+        starred: None,
         collection: None,
-        state,
+        state: Some(state),
     };
     Some(Action::Do {
-        label: format!("{} {}", flag_word(f, w.p.starred, w.p.state), w.p.name),
-        undo: vec![ws(starred.map(|_| w.p.starred), state.map(|_| w.p.state))],
-        redo: vec![ws(starred, state)],
+        label: format!("archive {}", w.p.name),
+        undo: vec![ws(w.p.state)],
+        redo: vec![ws(ItemState::Archived)],
     })
 }
 
@@ -238,43 +187,6 @@ pub(super) fn open(st: &mut MenuState, live: &Live) -> Option<Action> {
         MenuScreen::Home => cx.ws().and_then(|w| to(w.p.id, None)),
         MenuScreen::Inbox => cx.request().and_then(|r| to(r.project_id, Some(r.node_id))),
     }
-}
-
-/// Opening a trashed workspace or chat from the Hub takes it out of the trash first (owner
-/// decision, tour v3): the `project.update` / `chat.update` that make it active again. A chat
-/// trash also closed on the canvas reopens through the Open itself (`Model::open_node`).
-pub fn restore_on_open(live: &Live, project: ProjectId, node: Option<NodeId>) -> Vec<Call> {
-    let mut calls = vec![];
-    if live
-        .projects
-        .iter()
-        .any(|p| p.id == project && p.state == ItemState::Trashed)
-    {
-        calls.push(Call::ProjectUpdate {
-            project_id: project,
-            starred: None,
-            collection: None,
-            state: Some(ItemState::Active),
-        });
-    }
-    let nodes = live.nodes.get(&project).map_or(&[][..], Vec::as_slice);
-    let parent = |id: NodeId| nodes.iter().find(|n| n.id == id);
-    let mut root = node.and_then(parent);
-    while let Some(p) = root.and_then(|n| n.parent_id).and_then(parent) {
-        root = Some(p);
-    }
-    if let Some(r) = root.filter(|r| r.content.state == ItemState::Trashed) {
-        calls.push(Call::ChatUpdate {
-            node_id: r.id,
-            title: None,
-            description: None,
-            by: Author::Owner,
-            starred: None,
-            collection: None,
-            state: Some(ItemState::Active),
-        });
-    }
-    calls
 }
 
 pub(super) fn respond(

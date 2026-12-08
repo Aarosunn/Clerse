@@ -72,7 +72,7 @@ pub(super) fn home() -> Home {
     let mut rows = workspaces();
     rows[0].cursor = true;
     Home {
-        title: s("Home"),
+        title: s("Recent"),
         table_head: head("All workspaces", 13),
         table: WsTable {
             columns: ["Name", "Collection", "Chats", "Last active", "Status"]

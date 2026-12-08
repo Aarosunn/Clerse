@@ -358,13 +358,15 @@ fn closed_chats_leave_the_canvas_list() {
     assert!(m.is_off_canvas(4) && !m.is_off_canvas(5));
 }
 
+/// Opening from the Hub never restores (menu.js: an archived canvas comes back only by a send
+/// in it, H5): no `project.update` or `chat.update` goes out; a closed chat still reopens.
 #[test]
-fn opening_a_trashed_chat_from_the_hub_restores_and_reopens_it() {
-    use clerse_protocol::{Author, ItemState};
+fn opening_an_archived_workspace_or_chat_from_the_hub_does_not_restore_it() {
+    use clerse_protocol::ItemState;
     let mut m = model();
     let mut root = node(1, None, Role::User);
     root.content.off_canvas = true;
-    root.content.state = ItemState::Trashed;
+    root.content.state = ItemState::Archived;
     m.upsert(root);
     let calls = m.perform(Action::Open {
         project: 1,
@@ -372,36 +374,24 @@ fn opening_a_trashed_chat_from_the_hub_restores_and_reopens_it() {
     });
     assert_eq!(
         calls,
-        vec![
-            Call::ChatUpdate {
-                node_id: 1,
-                title: None,
-                description: None,
-                by: Author::Owner,
-                starred: None,
-                collection: None,
-                state: Some(ItemState::Active),
-            },
-            Call::ChatCanvas {
-                node_id: 1,
-                off_canvas: false,
-            },
-        ]
+        vec![Call::ChatCanvas {
+            node_id: 1,
+            off_canvas: false,
+        }]
     );
-    // A trashed workspace comes out of the trash too.
     let mut p = m.projects[0].clone();
-    p.state = ItemState::Trashed;
+    p.state = ItemState::Archived;
     m.apply(Event::ProjectUpdated { project: p });
     let calls = m.perform(Action::Open {
         project: 1,
         node: None,
     });
-    assert!(calls.contains(&Call::ProjectUpdate {
-        project_id: 1,
-        starred: None,
-        collection: None,
-        state: Some(ItemState::Active),
-    }));
+    assert!(
+        !calls
+            .iter()
+            .any(|c| matches!(c, Call::ProjectUpdate { .. } | Call::ChatUpdate { .. })),
+        "{calls:?}"
+    );
 }
 
 /// The chat with root 1 answered as closed (`chat.canvas {off_canvas: true}`).

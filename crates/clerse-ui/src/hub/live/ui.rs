@@ -311,8 +311,8 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
     }
 }
 
-/// The sidebar's nav rows before the workspaces: Home, Starred, Archive, Trash.
-const NAV_ROWS: usize = 4;
+/// The sidebar's nav rows before the workspaces: Recent, Archive.
+const NAV_ROWS: usize = HomeView::ALL.len();
 
 /// Sidebar row `i`: a Home view, or an active workspace. A workspace row is navigation, not a
 /// list row: one click switches to that workspace's canvas (the Hub keeps it under the cursor for
@@ -323,12 +323,7 @@ fn nav(st: &mut MenuState, live: &Live, i: usize) -> Option<Action> {
     }
     match i {
         0..NAV_ROWS => {
-            st.home_view = [
-                HomeView::All,
-                HomeView::Starred,
-                HomeView::Archive,
-                HomeView::Trash,
-            ][i];
+            st.home_view = HomeView::ALL[i];
             st.ws = None;
             go(st, MenuScreen::Home);
         }
@@ -338,7 +333,7 @@ fn nav(st: &mut MenuState, live: &Live, i: usize) -> Option<Action> {
                 .filter(|w| w.p.state == ItemState::Active)
                 .nth(n - NAV_ROWS)
                 .map(|w| w.p.id)?;
-            st.home_view = HomeView::All;
+            st.home_view = HomeView::Recent;
             go(st, MenuScreen::Home);
             st.ws = Some(id);
             return Some(Action::Open {

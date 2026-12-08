@@ -28,8 +28,8 @@ pub fn load(name: &str) -> Option<MenuScene> {
     Some(match name {
         "menu-1" => screen(
             shell(
-                Some("Home"),
-                status("Home", "1 of 13", "Sorted by last active", &MENU1_HINTS),
+                Some("Recent"),
+                status("Recent", "1 of 13", "Sorted by last active", &MENU1_HINTS),
             ),
             Main::Home(home()),
             None,
@@ -44,6 +44,7 @@ pub fn load(name: &str) -> Option<MenuScene> {
                     &[("j k", "move"), ("y a n", "decide"), ("↵", "open")],
                 ),
             );
+            sh.top.search_placeholder = s("Search requests");
             // The inbox shows 4 where the other screens show 1.
             if let Some(n) = sh
                 .sidebar
@@ -157,13 +158,10 @@ fn shell(current: Option<&str>, status: StatusLine) -> Shell {
     waiting.alert = true;
     let mut sidebar = Sidebar {
         new_label: s("New"),
+        // menu.js `NAV`: Recent (no count) and Archive (H1 cut Home, Starred, Running, Trash).
         nav: vec![
-            nav(Glyph::Home, "Home", None),
             nav(Glyph::Clock, "Recent", None),
-            nav(Glyph::Star, "Starred", Some(3)),
-            nav(Glyph::Running, "Running", Some(3)),
             nav(Glyph::Archive, "Archive", Some(4)),
-            nav(Glyph::Trash, "Trash", None),
         ],
         collections_header: s("Collections"),
         collections: [
@@ -197,9 +195,10 @@ fn shell(current: Option<&str>, status: StatusLine) -> Shell {
         n.glyph = Glyph::FolderOpen;
     }
     Shell {
+        // The `/` filter (the ctrl-k palette went in H1).
         top: TopBar {
-            search_placeholder: s("Search workspaces, chats and files"),
-            search_key: s("ctrl k"),
+            search_placeholder: s("Search Recent"),
+            search_key: s("/"),
             live: 4,
         },
         sidebar,

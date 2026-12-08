@@ -46,9 +46,8 @@ pub(super) fn menu_page() -> impl IntoElement {
     )
     .child(
         row()
-            .child(button("Star", ButtonKind::Ghost).key("s"))
-            .child(button("Archive", ButtonKind::Ghost).key("a"))
-            .child(button("Move to trash", ButtonKind::Danger).key("d")),
+            .child(button("Archive", ButtonKind::Ghost).key("d"))
+            .child(button("Delete", ButtonKind::Danger).key("x")),
     )
     .child(
         row()
@@ -159,9 +158,8 @@ pub(super) fn menu_page() -> impl IntoElement {
     );
 
     let sidebar = group("sidebar rows, section header, daemon footer", 232.)
-        .child(side_row(Icon::House, "Home", None, false, true))
-        .child(side_row(Icon::Star, "Starred", Some(3), false, false))
-        .child(side_row(Icon::CirclePlay, "Running", Some(3), false, false))
+        .child(side_row(Icon::Clock, "Recent", None, false, true))
+        .child(side_row(Icon::Archive, "Archive", Some(4), false, false))
         .child(side_row(
             Icon::CircleAlert,
             "Waiting on you",
@@ -169,7 +167,6 @@ pub(super) fn menu_page() -> impl IntoElement {
             true,
             false,
         ))
-        .child(side_row(Icon::Trash2, "Trash", None, false, false))
         .child(sidebar_header("Collections", true))
         .child(side_row(Icon::Folder, "Clerse", Some(3), false, false))
         .child(daemon_footer("Daemon running", "13 workspaces, 81 chats"));

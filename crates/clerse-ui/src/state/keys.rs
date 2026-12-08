@@ -152,15 +152,15 @@ impl Model {
                 self.replay.push("ctrl-o");
                 vec![]
             }
+            // Opening never restores an archived workspace (menu.js; a send in it will, H5).
             Action::Open { project, node } => {
-                let mut calls = menu_live::restore_on_open(&self.menu_live(0), project, node);
-                calls.extend(if Some(project) == self.project {
+                let calls = if Some(project) == self.project {
                     node.map_or_else(Vec::new, |n| self.open_node(n))
                 } else {
                     let calls = self.open_project(project);
                     self.select_after_load = node;
                     calls
-                });
+                };
                 self.leave_menu(View::Canvas);
                 calls
             }
@@ -178,7 +178,7 @@ impl Model {
             }
             Action::Send(call) => match &call {
                 Call::PermissionRespond { .. } => vec![call],
-                // Star, collection, archive, trash: the owner's own writes (never the agent's).
+                // Archive and collection: the owner's own writes (never the agent's).
                 Call::ProjectUpdate { .. } => vec![call],
                 Call::ChatUpdate {
                     by: clerse_protocol::Author::Owner,

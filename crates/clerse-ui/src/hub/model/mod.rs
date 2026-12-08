@@ -17,14 +17,10 @@ use crate::canvas::scene::{Dot, Span};
 /// variant (no theme icon yet).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Glyph {
-    Home,
     Clock,
-    Star,
-    Running,
     /// Circle with "!": Waiting on you, Permissions.
     Alert,
     Archive,
-    Trash,
     Folder,
     FolderOpen,
     /// Plain file (settings.toml).

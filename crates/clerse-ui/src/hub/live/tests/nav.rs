@@ -80,7 +80,7 @@ fn a_search_that_matches_a_chat_lists_its_workspace_and_counts_it() {
 fn each_home_view_is_titled_by_its_sidebar_row() {
     let l = three();
     let mut st = MenuState::default();
-    for (row, title) in [(0, "Home"), (1, "Starred"), (2, "Archive"), (3, "Trash")] {
+    for (row, title) in [(0, "Recent"), (1, "Archive")] {
         click(&mut st, &l, Click::Nav(row));
         // (Not `home_of`: an empty view has no cursor row, which `validate` counts.)
         let Some(Main::Home(h)) = scene(&l, &st).screen.map(|s| s.main) else {

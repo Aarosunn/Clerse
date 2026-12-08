@@ -82,7 +82,8 @@ Status per item: [v19] = already in the preview; [P1] = add in phase 1 (preview)
 ## 3. Undo
 - One undo stack per surface; `u` undoes the last action in the focused surface, `ctrl+r` redoes. [v19]
 - Canvas (per workspace): delete of btw / branch / note, chat close, window moves.
-- Hub: archive, trash, star, collection move, rename, and inbox decisions (y/a/n) [P1: inbox decisions].
+- Hub: archive (`dd`) and inbox decisions (y/a/n) [P1: inbox decisions]. (H1 cut trash, star and the collection
+  move; H8b re-points the Hub undo at the new Hub's actions.)
 - Text fields keep their own ctrl+z.
 - No confirm dialogs for undoable deletes (btw delete, branch delete). Daemon deletes become "mark deleted" + restore;
   purged later.
@@ -138,7 +139,8 @@ Code deleted 2026-12-07. The full design (columns, branch reading, selection lin
 - Name "Hub" everywhere. [v19]
 - Remove the Files view and the Columns view, and their palette entries. [P1]
 - Search bar: fix the Ctrl/K hints (they stack vertically and overflow). [P1]
-- `dd` moves a chat or workspace to Trash; `u` undoes; Trash empties later. [P1]
+- `dd` archives the cursor workspace (never a delete; Recent only, nothing in Archive); `u` undoes. Opening an
+  archived workspace does not restore it (H1, menu.js; a send in it will, H5). There is no Trash.
 - Workspace opening -> its own canvas (section 1). New workspace -> project picker (section 1). [P1]
 - Waiting on you (inbox): one chip row, always sorted by time left (no dropdown); "Decided today · n ▸" collapsed line;
   no type word on Pending rows; 3 key hints + `?` key list (exists). [v19]. App: pending permissions across all chats +
@@ -153,7 +155,7 @@ Code deleted 2026-12-07. The full design (columns, branch reading, selection lin
 - **H1 port batch (2026-12-08): the app's Hub cut to what menu.js has.** Gone: the command palette (ctrl-k, `:`) and
   the rail Search entry that opened it, Organize (menu-4), the Suggested cards, Home's filter chips, the workspace
   details card with its chat list, the `m` collection field, and the `s` / `S` sort keys (the column headers still
-  sort). The Organize, details-row and palette fixes above no longer apply. The app had no list / grid / columns
+  sort). Starred and Trash went too (`*`, `z`, `v`): the sidebar views are Recent (no count) and Archive (count). The Organize, details-row and palette fixes above no longer apply. The app had no list / grid / columns
   switcher. H2-H8 build the new Hub (docs/plans/port-run.md).
 
 ## 10. Plan card

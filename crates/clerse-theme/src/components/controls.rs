@@ -20,9 +20,9 @@ pub enum ButtonKind {
     Warm,
     /// "Always allow clippy", "New": filled but quiet.
     Secondary,
-    /// No fill: "Canvas", "Star".
+    /// No fill: "Canvas", "Archive".
     Ghost,
-    /// Ghost with danger-coloured text: "Move to trash".
+    /// Ghost with danger-coloured text: "Delete".
     Danger,
 }
 

@@ -16,14 +16,10 @@ use gpui::{
 /// borrow the nearest one.
 pub fn icon_of(g: Glyph) -> Icon {
     match g {
-        Glyph::Home => Icon::House,
         Glyph::Clock => Icon::Clock,
-        Glyph::Star => Icon::Star,
-        Glyph::Running => Icon::CirclePlay,
         Glyph::Alert => Icon::CircleAlert,
         Glyph::Info => Icon::Info,
         Glyph::Archive => Icon::Archive,
-        Glyph::Trash => Icon::Trash,
         Glyph::Folder | Glyph::FolderOpen => Icon::FolderClosed,
         Glyph::File => Icon::File,
         Glyph::FileText => Icon::FileLines,

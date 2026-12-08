@@ -4,21 +4,21 @@
 //! `control_request`s, `settings.get`) and performs the [`Action`] a key returns.
 //!
 //! SPEC §7.7 "Missing from the backend", here: collections → the table's Collection column shows
-//! the workspace's free-text collection and the sidebar lists workspaces, not collections;
-//! Starred, Archive and Trash are sidebar rows that filter Home (`v` cycles the view; `*` stars,
-//! `z` archives, `dd` trashes the cursor workspace; trash is soft); Recent, Running → not in the
-//! sidebar; agent → "Claude Code" for every row; "N live" chip → hidden (0); allow rules → only
-//! the timeout rule, which is real; settings sheet → the timeout and the model only (misc-7's
-//! other pages, toggles, per-tool timeouts and allow rules have no backend and are not drawn);
-//! `global/claude_bin` is never shown. Gone with the H1 port batch (menu.js has none of them):
-//! the command palette, the Suggested cards, the filter chips, the details card and its chat
-//! list, and the `m` collection field.
+//! the workspace's free-text collection and the sidebar lists workspaces, not collections (H2b
+//! brings collections); Recent and Archive are the sidebar rows that filter Home (`dd` archives
+//! the cursor workspace in Recent; opening an archived one does not restore it); agent → "Claude
+//! Code" for every row; "N live" chip → hidden (0); allow rules → only the timeout rule, which is
+//! real; settings sheet → the timeout and the model only (misc-7's other pages, toggles, per-tool
+//! timeouts and allow rules have no backend and are not drawn); `global/claude_bin` is never
+//! shown. Gone with the H1 port batch (menu.js has none of them): the command palette, Starred,
+//! Trash, the Suggested cards, the filter chips, the details card and its chat list, and the `m`
+//! collection field.
 
 use std::collections::{BTreeSet, HashMap};
 
 use clerse_protocol::{
-    Author, Call, DecidedPermission, Decision, ItemState, Node, NodeId, NodeStatus,
-    PermissionOutcome, PermissionRequest, Project, ProjectId, Role, ToolCall,
+    Call, DecidedPermission, Decision, ItemState, Node, NodeId, NodeStatus, PermissionOutcome,
+    PermissionRequest, Project, ProjectId, Role, ToolCall,
 };
 use serde_json::{Value, json};
 
@@ -41,7 +41,7 @@ use ctx::*;
 use home::*;
 use inbox::*;
 use keys::*;
-pub use keys::{key, pin, restore_on_open};
+pub use keys::{key, pin};
 use parts::*;
 use settings::*;
 pub use ui::*;
@@ -59,7 +59,7 @@ const EXCERPT: usize = 160;
 /// Everything the menu shows, as the daemon reported it. The caller keeps it current.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Live {
-    /// Every workspace, trashed ones included (the Home views filter on `state`).
+    /// Every workspace, archived ones included (the Home views filter on `state`).
     pub projects: Vec<Project>,
     /// The last `node.list` of each project (ADR 0004 "Known limits": other projects are a snapshot refreshed
     /// when the menu opens). A missing entry reads as a project with no nodes.
@@ -85,41 +85,31 @@ pub enum MenuScreen {
     Inbox,
 }
 
-/// Which workspaces Home lists: the sidebar's Home, Starred, Archive and Trash rows.
+/// Which workspaces Home lists: the sidebar's Recent and Archive rows (menu.js `NAV`). A
+/// workspace is in exactly one of them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum HomeView {
     #[default]
-    All,
-    Starred,
+    Recent,
     Archive,
-    Trash,
 }
 
 impl HomeView {
-    fn next(self) -> Self {
-        match self {
-            HomeView::All => HomeView::Starred,
-            HomeView::Starred => HomeView::Archive,
-            HomeView::Archive => HomeView::Trash,
-            HomeView::Trash => HomeView::All,
-        }
-    }
+    /// In sidebar order.
+    pub const ALL: [HomeView; 2] = [HomeView::Recent, HomeView::Archive];
 
     fn passes(self, p: &Project) -> bool {
         match self {
-            HomeView::All => p.state == ItemState::Active,
-            HomeView::Starred => p.starred && p.state != ItemState::Trashed,
-            HomeView::Archive => p.state == ItemState::Archived,
-            HomeView::Trash => p.state == ItemState::Trashed,
+            HomeView::Recent => p.state == ItemState::Active,
+            // Trashed ones too, until migration 0017 makes them archived.
+            HomeView::Archive => p.state != ItemState::Active,
         }
     }
 
     fn label(self) -> &'static str {
         match self {
-            HomeView::All => "Home",
-            HomeView::Starred => "Starred",
+            HomeView::Recent => "Recent",
             HomeView::Archive => "Archive",
-            HomeView::Trash => "Trash",
         }
     }
 }
@@ -149,7 +139,7 @@ pub enum Editing {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MenuState {
     pub screen: MenuScreen,
-    /// Which workspaces Home and the workspace column list (`v`).
+    /// Which workspaces Home lists (the sidebar's Recent / Archive row).
     pub home_view: HomeView,
     pub layer: Layer,
     pub editing: Editing,
@@ -164,10 +154,10 @@ pub struct MenuState {
     pub sidebar_collapsed: bool,
     /// UI-only controls: sort, model pick (see `ui`).
     pub ui: MenuUi,
-    /// The first `d` of `dd` (trash) was pressed; any other key clears it.
+    /// The first `d` of `dd` (archive) was pressed; any other key clears it.
     pub pending_d: bool,
-    /// The row next to the workspace `dd` / `z` acted on: the cursor once that one leaves the
-    /// list (not the first row).
+    /// The row next to the workspace `dd` archived: the cursor once that one leaves the list
+    /// (not the first row).
     pub ws_next: Option<ProjectId>,
     /// The inbox chip that filters the pending list: a request kind ("Command"), None = All.
     pub ikind: Option<&'static str>,
@@ -177,7 +167,7 @@ pub struct MenuState {
     pub held: Vec<Held>,
     /// The answer `u` took back, for `ctrl-r`; any other Hub action clears it.
     pub unheld: Option<Held>,
-    /// One-line notice in the status line ("undid trash clerse"); cleared by the next key.
+    /// One-line notice in the status line ("undid archive clerse"); cleared by the next key.
     pub toast: Option<String>,
 }
 

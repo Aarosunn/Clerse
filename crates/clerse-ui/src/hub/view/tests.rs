@@ -127,7 +127,7 @@ fn the_rail_wordmark_opens_the_hub_like_the_logo(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn dd_trashes_the_cursor_workspace_and_u_ctrl_r_undo_and_redo_it(cx: &mut TestAppContext) {
+fn dd_archives_the_cursor_workspace_and_u_ctrl_r_undo_and_redo_it(cx: &mut TestAppContext) {
     let (wb, cx) = open_menu(cx);
     let sent = |wb: &Entity<Workbench>, cx: &mut gpui::VisualTestContext| {
         wb.update(cx, |t, _| std::mem::take(&mut t.live_mut().unwrap().outbox))
@@ -140,13 +140,13 @@ fn dd_trashes_the_cursor_workspace_and_u_ctrl_r_undo_and_redo_it(cx: &mut TestAp
     };
     // Rows newest first: beta (2) has the cursor.
     cx.simulate_keystrokes("d d");
-    assert_eq!(sent(&wb, cx), [state(clerse_protocol::ItemState::Trashed)]);
+    assert_eq!(sent(&wb, cx), [state(clerse_protocol::ItemState::Archived)]);
     cx.simulate_keystrokes("u");
     assert_eq!(sent(&wb, cx), [state(clerse_protocol::ItemState::Active)]);
     let toast = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.menu.toast.clone());
-    assert_eq!(toast.as_deref(), Some("undid trash beta"));
+    assert_eq!(toast.as_deref(), Some("undid archive beta"));
     cx.simulate_keystrokes("ctrl-r");
-    assert_eq!(sent(&wb, cx), [state(clerse_protocol::ItemState::Trashed)]);
+    assert_eq!(sent(&wb, cx), [state(clerse_protocol::ItemState::Archived)]);
     assert_eq!(wb.read_with(cx, |t, _| t.view()), View::Menu);
 }
 
@@ -216,7 +216,7 @@ fn hovering_a_collapsed_row_opens_its_bulge_and_leaving_closes_it(cx: &mut TestA
         .advance_clock(std::time::Duration::from_millis(450));
     cx.run_until_parked();
     assert!(cx.debug_bounds("menu-bulge").is_none());
-    // Row 1 is the first workspace.
+    // Row 1 is the Archive nav row.
     let row = cx.debug_bounds("menu-icon-row-1").expect("row").center();
     cx.simulate_mouse_move(row, None, Modifiers::default());
     let b = cx.debug_bounds("menu-bulge").expect("bulge open");
@@ -298,11 +298,11 @@ fn a_click_on_the_bulge_does_not_also_click_the_table_row_under_it(cx: &mut Test
         .detach()
     });
     let mut seen = vec![];
-    // Rewritten: the sidebar has four nav rows (Home, Starred, Archive, Trash), so the
-    // first two workspaces are rows 4 and 5. Rewritten again: a workspace row now opens its
-    // canvas on one click, so the Hub is reopened before the second row, and the check is
-    // on the emitted clicks rather than the cursor the click used to leave behind.
-    for row in [4, 5] {
+    // Rewritten: the sidebar has two nav rows (Recent, Archive; H1), so the first two
+    // workspaces are rows 2 and 3. Rewritten before: a workspace row opens its canvas on one
+    // click, so the Hub is reopened before the second row, and the check is on the emitted
+    // clicks rather than the cursor the click used to leave behind.
+    for row in [2, 3] {
         // Back to Home (the table), then hover sidebar row `row` and click its bulge.
         if wb.read_with(cx, |t, _| t.view()) != View::Menu {
             cx.simulate_keystrokes("tab");
@@ -313,7 +313,7 @@ fn a_click_on_the_bulge_does_not_also_click_the_table_row_under_it(cx: &mut Test
         });
         cx.run_until_parked();
         let at = cx
-            .debug_bounds(["menu-icon-row-4", "menu-icon-row-5"][row - 4])
+            .debug_bounds(["menu-icon-row-2", "menu-icon-row-3"][row - 2])
             .expect("row")
             .center();
         cx.simulate_mouse_move(at, None, Modifiers::default());
@@ -321,7 +321,7 @@ fn a_click_on_the_bulge_does_not_also_click_the_table_row_under_it(cx: &mut Test
         let b = cx.debug_bounds("menu-bulge").expect("bulge open");
         // Over the bulge's body, to the right of the label's start: inside the main card,
         // where the workspace table's rows are.
-        // (Row 5's bulge body overlaps the first table row from its middle down.)
+        // (Row 3's bulge body overlaps the first table row from its middle down.)
         let on = gpui::point(b.origin.x + px(BULGE_LEAD + 30.), b.center().y + px(15.));
         got.borrow_mut().clear();
         cx.simulate_click(on, Modifiers::default());

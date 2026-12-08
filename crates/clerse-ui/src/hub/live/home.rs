@@ -56,24 +56,14 @@ pub(super) fn screen(cx: &Ctx, cur: bool) -> Screen {
     }
 }
 
-/// Home's footer keys.
+/// Home's footer keys: Archive has no `dd` (menu.js).
 pub(super) fn home_hints(st: &MenuState) -> Vec<Hint> {
-    if st.home_view == HomeView::Trash {
-        return vec![
-            hint("j k", "move"),
-            hint("↵", "restore"),
-            hint("u", "undo"),
-            hint("/", "search"),
-        ];
+    let mut v = vec![hint("j k", "move"), hint("↵", "open")];
+    if archivable(st) {
+        v.push(hint("d d", "archive"));
     }
-    vec![
-        hint("j k", "move"),
-        hint("↵", "open"),
-        hint("* z", "star archive"),
-        hint("d d", "trash"),
-        hint("u", "undo"),
-        hint("/", "search"),
-    ]
+    v.extend([hint("u", "undo"), hint("/", "search")]);
+    v
 }
 
 /// The sidebar row drawn as the grey pill.
@@ -116,28 +106,15 @@ pub(super) fn shell(cx: &Ctx, current: Current, status: StatusLine) -> Shell {
                     (n > 0).then_some(n)
                 };
                 let here = |v: HomeView| current == Current::Home && view == v;
+                // Recent has no count, Archive counts the archived (hub-spec §1).
                 vec![
-                    nav(Glyph::Home, "Home", None, false, here(HomeView::All)),
-                    nav(
-                        Glyph::Star,
-                        "Starred",
-                        count(HomeView::Starred),
-                        false,
-                        here(HomeView::Starred),
-                    ),
+                    nav(Glyph::Clock, "Recent", None, false, here(HomeView::Recent)),
                     nav(
                         Glyph::Archive,
                         "Archive",
                         count(HomeView::Archive),
                         false,
                         here(HomeView::Archive),
-                    ),
-                    nav(
-                        Glyph::Trash,
-                        "Trash",
-                        count(HomeView::Trash),
-                        false,
-                        here(HomeView::Trash),
                     ),
                 ]
             },
@@ -187,11 +164,7 @@ pub(super) fn shell(cx: &Ctx, current: Current, status: StatusLine) -> Shell {
 
 pub(super) fn ws_row(cx: &Ctx, w: &Ws, cursor: bool) -> WsRow {
     WsRow {
-        name: if w.p.starred {
-            format!("★ {}", w.p.name)
-        } else {
-            w.p.name.clone()
-        },
+        name: w.p.name.clone(),
         collection: w.p.collection.clone().unwrap_or_else(|| s("—")),
         threads: w.chat_count() as u32,
         agent: s(AGENT),
