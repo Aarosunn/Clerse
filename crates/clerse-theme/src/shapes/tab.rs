@@ -40,16 +40,6 @@ impl TabGeom {
         }
     }
 
-    /// The reader view's big tab (58 high in reading-1): same slant, tighter shoulder and corner.
-    pub fn reader(height: Pixels) -> Self {
-        let h = f(height);
-        TabGeom {
-            corner: px(h * 0.14),
-            shoulder: px(h * 0.28),
-            ..Self::for_height(height)
-        }
-    }
-
     /// Horizontal space the right side (slant plus curves) takes; the label area is the rest.
     pub fn slant_width(&self, height: Pixels) -> Pixels {
         px(self.side_run(f(height)) + self.foot_tangent())

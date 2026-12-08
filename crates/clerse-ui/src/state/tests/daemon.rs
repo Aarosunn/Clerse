@@ -471,20 +471,20 @@ fn status_error_flag_and_turn_outcomes() {
 }
 
 #[test]
-fn r_c_tab_switch_the_view_and_keep_the_rest() {
+fn c_tab_switch_the_view_and_keep_the_rest() {
     let mut m = model();
     m.apply(Event::ControlRequest(permission("r9", "Bash", json!({}))));
     m.select(Some(3));
     m.prompt.set("half typed");
     let before = (m.permissions.len(), m.prompt.clone());
-    press(&mut m, &["r"]);
-    assert_eq!(m.view, View::Reader);
+    press(&mut m, &["tab"]);
+    assert_eq!(m.view, View::Menu);
+    press(&mut m, &["c"]);
+    assert_eq!(m.view, View::Canvas, "c leaves the menu for the canvas");
     press(&mut m, &["tab"]);
     assert_eq!(m.view, View::Menu);
     press(&mut m, &["tab"]);
-    assert_eq!(m.view, View::Reader, "tab goes back where it came from");
-    press(&mut m, &["c"]);
-    assert_eq!(m.view, View::Canvas);
+    assert_eq!(m.view, View::Canvas, "tab goes back where it came from");
     // The modal brought its card on screen (node 2 owns it); nothing else moved.
     assert_eq!(m.selected, Some(2));
     assert_eq!((m.permissions.len(), m.prompt.clone()), before);

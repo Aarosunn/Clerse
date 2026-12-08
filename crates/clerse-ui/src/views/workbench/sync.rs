@@ -4,99 +4,14 @@ use super::*;
 
 impl Workbench {
     /// Camera, wheel, drag and the canvas toggles act only while the canvas is shown, so its
-    /// pan, zoom and parked windows are as they were after a round trip through the Reader.
+    /// pan, zoom and parked windows are as they were after a round trip through the menu.
     pub(super) fn on_canvas(&self) -> bool {
         self.view() == View::Canvas
     }
 
     /// Re-derive what the current view shows from the model if anything changed (at most once
-    /// per frame). Reader: returns whether there is a thread to show.
+    /// per frame).
     pub(super) fn refresh(&mut self, cx: &mut Context<Self>) {
-        if self.view() == View::Reader && self.refresh_reader(cx) {
-            return;
-        }
-        self.refresh_canvas(cx);
-    }
-
-    pub(super) fn refresh_reader(&mut self, cx: &mut Context<Self>) -> bool {
-        let input = self.input.clone();
-        let Source::Live(l) = &mut self.source else {
-            return false;
-        };
-        if !l.dirty {
-            return self.reader.is_some();
-        }
-        l.dirty = false;
-        let t = std::time::Instant::now();
-        l.ui.fork_heads = l.model.window_heads();
-        let wide = self.reader.as_ref().is_some_and(|r| r.read(cx).wide);
-        let Some(lr) = crate::reader::reader_scene(&l.model, &l.ui, unix_ms(), wide) else {
-            // Nothing to read (no project, parked thread): back to the canvas, which works.
-            l.model.view = View::Canvas;
-            l.model.status = "nothing to read: no thread selected".into();
-            l.dirty = true;
-            self.reader = None;
-            return false;
-        };
-        l.derives += 1;
-        l.derive_ms = Some(t.elapsed().as_secs_f64() * 1e3);
-        l.node_of_item = lr.node_of_item;
-        l.win_of_node = lr.win_of_node;
-        l.request_of_item.clear(); // canvas cards only: the Reader's card is keys-only
-        let offline = !l.model.connected;
-        let this = cx.entity().downgrade();
-        let reader = self
-            .reader
-            .get_or_insert_with(|| {
-                cx.new(|cx| {
-                    let mut r = ReaderView::live(lr.scene.clone(), input, cx);
-                    r.on_event = Some(std::rc::Rc::new(move |e, w, cx| {
-                        this.update(cx, |t, cx| match e {
-                            super::reader::ReaderEvent::Rail(a) => t.rail(a, w, cx),
-                            super::reader::ReaderEvent::Composer(h) => t.composer_hit(h, w, cx),
-                            super::reader::ReaderEvent::Ui(a) => {
-                                if let UiAction::Toggle(Menu::Context, win, _) = a {
-                                    t.fetch_context(win);
-                                }
-                                t.ui_action(a, w, cx)
-                            }
-                            super::reader::ReaderEvent::Copy(win, i) => t.copy_message(win, i, cx),
-                            super::reader::ReaderEvent::Edit(win, i) => {
-                                t.edit_message(win, i, w, cx)
-                            }
-                            super::reader::ReaderEvent::Tool(win, i, c) => {
-                                t.tool_click(win, i, c, cx)
-                            }
-                            e => t.reader_event(e, w, cx),
-                        })
-                        .ok();
-                    }));
-                    r
-                })
-            })
-            .clone();
-        let controls = self.controls.clone();
-        let turn_times = l.turn_times(lr.win);
-        let node = |i: usize| l.node_of_item.get(&(lr.win, i)).copied();
-        let target = match (lr.card.and_then(node), lr.cursor.and_then(node)) {
-            (Some(n), _) => Some((n as u64, true)),
-            (None, c) => c.map(|n| (n as u64, false)),
-        };
-        let queue = self.queue.paragraphs(lr.win).to_vec();
-        reader.update(cx, |r, cx| {
-            r.target = target;
-            r.set_live(lr.scene, lr.win, lr.cursor, lr.card, offline);
-            r.controls = controls;
-            r.turn_times = turn_times;
-            r.queue = queue;
-            cx.notify();
-        });
-        // The composer follows the selected thread here too; drafts stay per thread.
-        self.move_draft(Some(lr.win), cx);
-        true
-    }
-
-    pub(super) fn refresh_canvas(&mut self, cx: &mut Context<Self>) {
         self.place_torn_off();
         self.return_refused_ask(cx);
         let Source::Live(l) = &mut self.source else {

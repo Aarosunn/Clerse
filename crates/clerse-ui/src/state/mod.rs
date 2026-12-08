@@ -20,11 +20,10 @@ use std::collections::{BTreeSet, HashMap};
 use crate::menu_live::{self, Action, Editing, Layer, MenuState};
 use crate::undo::{Entry, Surface, Undo};
 
-/// The top-level view in live mode (SPEC §7.3: `c`, `r`, `tab`).
+/// The top-level view in live mode (SPEC §7.3: `c`, `tab`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum View {
     Canvas,
-    Reader,
     Menu,
 }
 
@@ -230,7 +229,7 @@ pub struct Model {
     pub new_branch: Option<NodeId>,
     /// Requests this client answered whose `permission_resolved` has not arrived yet.
     answered: Vec<PermissionRequest>,
-    /// `a`: the selected chat's collection panel is open (canvas and Read mode).
+    /// `a`: the selected chat's collection panel is open (canvas).
     pub collection_open: bool,
     /// Undo / redo stacks, one per surface (`u` / `ctrl-r`; `act` records an action).
     pub undo: Undo,

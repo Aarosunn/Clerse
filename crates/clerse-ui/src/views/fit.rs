@@ -1,6 +1,6 @@
 //! Sizing rules that make every screen fit its window (the mockups are 1600 x 1000, where each
 //! rule gives back the mockup's numbers exactly). Pure: no gpui; sizes are design px of the window.
-//! Views call these and apply the result; the reader's own rules live in `crate::reader::fit`.
+//! Views call these and apply the result.
 
 use crate::scene::Rect;
 use clerse_theme::tokens::{FRAME_THICKNESS, RAIL_WIDTH};
@@ -9,7 +9,7 @@ use clerse_theme::tokens::{FRAME_THICKNESS, RAIL_WIDTH};
 pub const DESIGN_W: f32 = 1600.;
 pub const DESIGN_H: f32 = 1000.;
 /// Smallest window every screen stays usable at: the menu with an icon sidebar and no side card,
-/// the Reader with the thread alone, the canvas with every popout (`main.rs` window_min_size).
+/// the canvas with every popout (`main.rs` window_min_size).
 pub const MIN_W: f32 = 760.;
 pub const MIN_H: f32 = 520.;
 

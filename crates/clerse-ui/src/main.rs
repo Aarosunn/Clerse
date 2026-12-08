@@ -30,8 +30,6 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     // Gallery fixtures show the theme components instead of a scene: page 0 canvas, page 1 menu.
     let mut gallery_page = None;
-    // Reader fixtures open a `ReaderView` instead of the workbench.
-    let mut reading = None;
     // Menu and overlay fixtures open a `MenuView`.
     let mut menu = None;
     // `--fixture splash`: the empty canvas with the launch splash over it.
@@ -43,10 +41,6 @@ fn main() {
         let name = args.get(i + 1).cloned().unwrap_or_default();
         if let Some(p) = clerse_ui::fixtures::gallery_page(&name) {
             gallery_page = Some(p);
-            return None;
-        }
-        if let Some(s) = clerse_ui::reader_fixtures::load(&name) {
-            reading = Some(s);
             return None;
         }
         if let Some(s) = clerse_ui::menu_fixtures::load(&name) {
@@ -103,15 +97,6 @@ fn main() {
                 ..Default::default()
             };
             let opened = match fixture {
-                _ if reading.is_some() => {
-                    let scene = reading.take().expect("checked");
-                    clerse_ui::views::bind_keys(cx);
-                    clerse_ui::views::reader::bind_keys(cx);
-                    cx.open_window(options, |window, cx| {
-                        cx.new(|cx| clerse_ui::views::reader::ReaderView::new(scene, window, cx))
-                    })
-                    .map(|_| ())
-                }
                 _ if menu.is_some() => {
                     let scene = menu.take().expect("checked");
                     cx.open_window(options, |window, cx| {

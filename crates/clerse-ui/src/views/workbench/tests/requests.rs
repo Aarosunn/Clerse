@@ -225,3 +225,18 @@ fn a_held_decision_key_in_the_inbox_answers_nothing(cx: &mut TestAppContext) {
     });
     assert_eq!(responses(&sent(&wb, cx)), [("r1".into(), Decision::Allow)]);
 }
+
+#[gpui::test]
+fn a_dropped_esc_leaves_the_focus_in_the_composer(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_keystrokes("enter");
+    // Freeze the guard's clock inside the grace period.
+    wb.update(cx, |t, _| {
+        t.live_mut().unwrap().started =
+            std::time::Instant::now() + std::time::Duration::from_secs(3600)
+    });
+    incoming(&wb, cx, request("r1", 1));
+    cx.simulate_keystrokes("escape");
+    let input = wb.read_with(cx, |t, _| t.input.clone());
+    assert!(cx.update(|w, cx| input.read(cx).focus.is_focused(w)));
+}

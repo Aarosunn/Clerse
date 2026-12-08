@@ -260,11 +260,10 @@ fn waiting<'a>(live: &'a Live, st: &'a MenuState) -> impl Iterator<Item = &'a Pe
 /// What a key asks the caller to do.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
-    /// Leave the menu for this project's canvas (or reader), selecting `node` when given.
+    /// Leave the menu for this project's canvas, selecting `node` when given.
     Open {
         project: ProjectId,
         node: Option<NodeId>,
-        reader: bool,
     },
     /// Send this call: `permission.respond` or `settings.set`. After a `settings.set` succeeds
     /// the caller stores the value in [`Live`].

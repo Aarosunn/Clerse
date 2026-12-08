@@ -21,11 +21,6 @@ pub fn folded(lead: TabLead, title: &str, meta: &str) -> Div {
     folded_tab(lead, title, meta, None, 0., false)
 }
 
-/// [`folded`] whose tab reaches `extra` px further right (Reader side columns).
-pub fn folded_pad(lead: TabLead, title: &str, meta: &str, extra: f32) -> Div {
-    folded_tab(lead, title, meta, None, extra, false)
-}
-
 /// A folded chat that is live, waiting, failed or stopped: `word` in a status pill.
 pub fn folded_pill(title: &str, word: &str, pill: Pill) -> Div {
     folded_tab(
@@ -178,7 +173,6 @@ pub struct StackTab {
 #[derive(IntoElement)]
 pub struct TabStack {
     tabs: Vec<StackTab>,
-    row: Option<(Vec<f32>, bool)>,
     on_tab: Option<TabHandler>,
     on_min: Option<ClickHandler>,
     on_max: Option<ClickHandler>,
@@ -190,7 +184,6 @@ type TabHandler = Rc<dyn Fn(usize, &ClickEvent, &mut Window, &mut App)>;
 pub fn tab_stack(tabs: Vec<StackTab>) -> TabStack {
     TabStack {
         tabs,
-        row: None,
         on_tab: None,
         on_min: None,
         on_max: None,
@@ -217,14 +210,6 @@ impl TabStack {
         self.on_max = Some(Rc::new(max));
         self
     }
-    /// Reader form (reading-2): every tab on one row, the FIRST tab is the front window and
-    /// overlaps the next; `offsets` are each tab's left edge from the stack's left (design px).
-    /// No stepped strips and no window controls. `strong`: the front tab gets the strong outline
-    /// (the column's current stack; reading-2's diff stack).
-    pub fn row(mut self, offsets: Vec<f32>, strong: bool) -> Self {
-        self.row = Some((offsets, strong));
-        self
-    }
 }
 
 impl ParentElement for TabStack {
@@ -235,9 +220,6 @@ impl ParentElement for TabStack {
 
 impl RenderOnce for TabStack {
     fn render(mut self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        if let Some((xs, strong)) = self.row.take() {
-            return self.render_row(xs, strong).into_any_element();
-        }
         let (h, step, x_step, r) = (TAB_STACK, STACK_STEP, 140., 10.);
         let n = self.tabs.len();
         let front = n.saturating_sub(1);
@@ -304,43 +286,6 @@ impl RenderOnce for TabStack {
 }
 
 impl TabStack {
-    fn render_row(mut self, xs: Vec<f32>, strong: bool) -> Div {
-        let h = TAB_STACK;
-        let pad_right = f32::from(TabGeom::for_height(px(h)).slant_width(px(h))) + 0.62 * h - 10.;
-        let body = window_body(false, false)
-            .absolute()
-            .top(u(h))
-            .left_0()
-            .right_0()
-            .bottom_0()
-            .child(
-                div()
-                    .size_full()
-                    .children(std::mem::take(&mut self.children)),
-            );
-        let mut root = div().relative().size_full().child(body);
-        // Back to front: the rightmost tab first, so each tab's slant lies over its right neighbour.
-        for (i, t) in std::mem::take(&mut self.tabs).into_iter().enumerate().rev() {
-            let x = xs.get(i).copied().unwrap_or(0.);
-            let tab = folder_tab(h, false)
-                .strong(strong && i == 0)
-                .back(i > 0)
-                .pad_left(18.)
-                .pad_right(pad_right)
-                .gap(10.)
-                .children(tab_label_at(
-                    false,
-                    TYPE_LABEL,
-                    t.lead,
-                    &t.title,
-                    t.meta.as_ref().map(|m| m.as_ref()),
-                    t.pill,
-                ));
-            root = root.child(self.tab_at(i, div().absolute().top_0().left(u(x)).child(tab)));
-        }
-        root
-    }
-
     /// Tab `i`'s box, clickable when there is a handler.
     fn tab_at(&self, i: usize, tab: Div) -> AnyElement {
         match &self.on_tab {

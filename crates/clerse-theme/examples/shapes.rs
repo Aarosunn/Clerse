@@ -226,13 +226,6 @@ impl Render for Demo {
                     color(WINDOW),
                     color(WINDOW_HAIRLINE),
                 );
-                // Reader tab (reading-1 size) over a short body.
-                paint_tab(
-                    window,
-                    bx(110., 440., 251., 58.),
-                    &TabGeom::reader(px(58.)),
-                    &TabStyle::selected(1.),
-                );
             },
         );
 
@@ -293,7 +286,6 @@ impl Render for Demo {
             text(985., 619., "settings.rs", 13., TEXT),
             text(1100., 657., "settings.rs", 13., TEXT),
             text(1260., 695., "lib.rs", 13., TEXT),
-            text(128., 452., "Reader tab", 24., TEXT),
         ];
         labels.extend(
             FOLDED

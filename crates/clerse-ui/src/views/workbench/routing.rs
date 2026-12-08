@@ -162,15 +162,6 @@ impl Workbench {
         {
             return self.close_btw(window, cx);
         }
-        // Read mode Esc: closes the collection panel, else back from a branch, else leaves.
-        if self.view() == View::Reader
-            && self
-                .live_ref()
-                .is_some_and(|l| l.model.mode == Mode::Normal)
-        {
-            self.reader_escape(cx);
-            return self.after_model(window, cx);
-        }
         // A dropped Esc (the request card's grace period) leaves the focus in the composer too.
         if self.model_key("escape", false, window, cx) {
             window.focus(&self.focus);
@@ -223,20 +214,6 @@ impl Workbench {
             })
         {
             self.start_rename(win, window, cx);
-            return self.after_model(window, cx);
-        }
-        // Reader `e`: widen / narrow the right column (view-only state).
-        if key == "e"
-            && self.view() == View::Reader
-            && self
-                .live_ref()
-                .is_some_and(|l| l.model.mode == Mode::Normal)
-            && let Some(r) = &self.reader
-        {
-            r.update(cx, |r, cx| {
-                r.wide = !r.wide;
-                cx.notify();
-            });
             return self.after_model(window, cx);
         }
         // ctrl-o: add a project by picking its folder (V010-SPEC 1). ctrl-n still types a path.

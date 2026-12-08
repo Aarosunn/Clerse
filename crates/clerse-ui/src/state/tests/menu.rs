@@ -97,7 +97,6 @@ fn the_live_app_starts_on_home_with_every_project_loaded_then_opens_one() {
     m.perform(Action::Open {
         project: 2,
         node: None,
-        reader: false,
     });
     assert_eq!((m.view, m.project), (View::Canvas, Some(2)));
     // A reconnect on the canvas does not reload the others.
@@ -173,11 +172,10 @@ fn menu_open_on_another_project_switches_and_selects_after_load() {
     let calls = m.perform(Action::Open {
         project: 2,
         node: Some(11),
-        reader: true,
     });
     assert_eq!(calls[0], Call::EventsSubscribe { project_id: 2 });
     assert_eq!(calls[1], Call::NodeList { project_id: 2 });
-    assert_eq!((m.view, m.project), (View::Reader, Some(2)));
+    assert_eq!((m.view, m.project), (View::Canvas, Some(2)));
     // The project we left is kept as the menu's snapshot.
     assert_eq!(m.menu_nodes[&1].len(), 4);
     let mut b = vec![
@@ -203,7 +201,6 @@ fn menu_open_on_this_project_selects_and_shows_the_canvas() {
         m.perform(Action::Open {
             project: 1,
             node: Some(3),
-            reader: false
         })
         .is_empty()
     );
@@ -424,7 +421,6 @@ fn a_menu_open_brings_the_new_projects_card_on_screen() {
     m.perform(Action::Open {
         project: 2,
         node: Some(10),
-        reader: false,
     });
     // Its node is not loaded yet: no card, so no request mode (review-p4 high 1).
     assert_ne!(m.mode, Mode::Modal);

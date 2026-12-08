@@ -68,7 +68,7 @@ impl Prose {
         self.color = c;
         self
     }
-    /// Line height relative to the size (default `PROSE_LINE`; Reader bubbles use 1.5).
+    /// Line height relative to the size (default `PROSE_LINE`).
     pub fn line(mut self, l: f32) -> Self {
         self.line = l;
         self
@@ -716,7 +716,7 @@ pub fn attach_button(kind: AttachKind, open: bool) -> Div {
     attach_icon(i, open)
 }
 
-/// [`attach_button`] with any icon (the Reader's side chats, notes and diagrams).
+/// [`attach_button`] with any icon (side chats, notes and diagrams).
 pub fn attach_icon(i: Icon, open: bool) -> Div {
     div()
         .size(u(ATTACH_SIZE))

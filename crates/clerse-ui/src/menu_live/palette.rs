@@ -144,7 +144,6 @@ pub(super) const COMMANDS: &[Command] = &[
         Cmd::Canvas(&["?"]),
     ),
     cmd("Go to", Glyph::Workflow, "Canvas", &["c"], Cmd::Key(&["c"])),
-    cmd("Go to", Glyph::List, "Reader", &["r"], Cmd::Key(&["r"])),
     cmd(
         "Go to",
         Glyph::Home,

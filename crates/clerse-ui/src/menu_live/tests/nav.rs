@@ -20,7 +20,6 @@ fn h_j_k_l_and_enter_walk_workspaces_and_their_chats() {
         Some(Action::Open {
             project: 1,
             node: None,
-            reader: false
         })
     );
     // l: into the details card's chat list; the table loses its cursor.
@@ -31,11 +30,10 @@ fn h_j_k_l_and_enter_walk_workspaces_and_their_chats() {
     key(&mut st, &l, "j");
     assert_eq!(scene(&l, &st).cursors(), ["second"]);
     assert_eq!(
-        key(&mut st, &l, "r"),
+        key(&mut st, &l, "c"),
         Some(Action::Open {
             project: 1,
             node: Some(4),
-            reader: true
         })
     );
     // h (or esc) goes back to the table; esc then leaves the Hub.

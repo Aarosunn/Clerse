@@ -545,11 +545,7 @@ mod tests {
     #[test]
     fn tab_outline_fills_the_requested_box() {
         for (h, two) in [(42., false), (31., false), (58., false), (34., true)] {
-            let mut g = if h == 58. {
-                TabGeom::reader(px(h))
-            } else {
-                TabGeom::for_height(px(h))
-            };
+            let mut g = TabGeom::for_height(px(h));
             g.two_sided = two;
             let o = tab_outline(bx(100., 50., 300., h), &g).unwrap();
             let (lo, hi) = o.extent();

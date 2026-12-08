@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// Size of the first-prompt question (the Reader's title size, one step down).
+/// Size of the first-prompt question.
 const FIRST_PROMPT_TYPE: f32 = 24.;
 
 /// An empty thread's middle: the grey mark (board rule: brick only on the splash) and the

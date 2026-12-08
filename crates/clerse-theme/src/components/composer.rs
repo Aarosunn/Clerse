@@ -73,7 +73,6 @@ pub struct Composer {
     text_area: AnyElement,
     full: Option<FullComposer>,
     large: bool,
-    side: bool,
     on_hit: Option<HitHandler>,
     menu: Option<(ComposerMenu, Vec<PopoverRow>, usize)>,
     queue: Vec<SharedString>,
@@ -87,7 +86,6 @@ impl Composer {
             text_area: text_area.into_any_element(),
             full: Some(state),
             large: false,
-            side: false,
             on_hit: None,
             menu: None,
             queue: vec![],
@@ -100,7 +98,6 @@ impl Composer {
             text_area: text_area.into_any_element(),
             full: None,
             large: false,
-            side: false,
             on_hit: None,
             menu: None,
             queue: vec![],
@@ -109,11 +106,6 @@ impl Composer {
     }
     /// Compact reply box at main-thread size: 50 px tall, body type, 32 px send (front window of
     /// a stack, canvas-2).
-    /// Reply box of a Reader side chat (reading-1 "Ask on the side"): 42 px, 13.3 px text, 28 px send.
-    pub fn side(mut self) -> Self {
-        self.side = true;
-        self
-    }
     pub fn large(mut self) -> Self {
         self.large = true;
         self
@@ -341,9 +333,7 @@ fn mode_tag(mode: &str) -> Div {
 impl RenderOnce for Composer {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let Some(st) = self.full else {
-            let (h, pl, size, send) = if self.side {
-                (42., 12., 13.3, (28., 14., 8.))
-            } else if self.large {
+            let (h, pl, size, send) = if self.large {
                 (50., 16., TYPE_BODY, (32., 16., 8.))
             } else {
                 (38., 13., TYPE_SMALL_WINDOW, (24., 12., 6.))

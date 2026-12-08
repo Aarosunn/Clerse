@@ -164,8 +164,7 @@ pub fn key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
             into(st, live);
             None
         }
-        "enter" | "c" => open(st, live, false),
-        "r" => open(st, live, true),
+        "enter" | "c" => open(st, live),
         "y" | "a" | "n" | "N" if st.screen == MenuScreen::Inbox => decide(st, live, key),
         _ => None,
     };
@@ -402,17 +401,10 @@ pub(super) fn into(st: &mut MenuState, live: &Live) {
     }
 }
 
-/// Enter / c / r: the workspace (its own canvas) or the chat under the cursor, on the canvas or
-/// in the reader.
-pub(super) fn open(st: &mut MenuState, live: &Live, reader: bool) -> Option<Action> {
+/// Enter / c: the workspace (its own canvas) or the chat under the cursor, on the canvas.
+pub(super) fn open(st: &mut MenuState, live: &Live) -> Option<Action> {
     let cx = Ctx::new(live, st);
-    let to = |project, node| {
-        Some(Action::Open {
-            project,
-            node,
-            reader,
-        })
-    };
+    let to = |project, node| Some(Action::Open { project, node });
     match st.screen {
         MenuScreen::Home if st.chats => {
             let w = cx.ws()?;

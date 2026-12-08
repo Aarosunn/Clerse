@@ -645,7 +645,7 @@ impl Model {
             }
             Event::AsideUpdated { aside } => {
                 if Some(aside.project_id) == self.project {
-                    // The canvas has no Reader pane for btw: a finished answer shows on the
+                    // The canvas has no pane for btw: a finished answer shows on the
                     // status line (review-5 #11). Only the streaming -> finished step says it.
                     let was_streaming = self
                         .asides

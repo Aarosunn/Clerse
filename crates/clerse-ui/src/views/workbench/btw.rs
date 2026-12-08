@@ -147,7 +147,7 @@ fn handler(
 
 impl Workbench {
     /// The btw panel's text box has the focus and is on screen (the panel is drawn on the
-    /// canvas only: under the Hub or read mode the keys are theirs).
+    /// canvas only: under the Hub the keys are the Hub's).
     pub(super) fn btw_focused(&self, window: &Window, cx: &App) -> bool {
         self.on_canvas()
             && (self.btw.panel.as_ref()).is_some_and(|p| p.input.read(cx).focus.is_focused(window))

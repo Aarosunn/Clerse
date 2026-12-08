@@ -40,7 +40,6 @@ macro_rules! icons {
 
 icons! {
     GitBranch => "git-branch",
-    BookOpen => "book-open",
     Plus => "plus",
     Search => "search",
     Server => "server",
@@ -77,18 +76,18 @@ icons! {
     PanelTop => "panel-top",
     File => "file",
     FolderTree => "folder-tree",
-    // Drawn on Lucide paths (ISC) for the Reader / menu mockups:
-    // Note with the fold at the bottom-right (reading-1 notes).
+    // Drawn on Lucide paths (ISC) for the menu mockups (and the reading mockup, since removed):
+    // Note with the fold at the bottom-right.
     Note => "note",
-    // Narrow file with two short lines (reading-1 PDF).
+    // Narrow file with two short lines (PDF).
     FileLines => "file-lines",
     // Single-arrow rerun (Lucide rotate-cw).
     RotateCw => "rotate-cw",
     // Edit a sent message (Lucide pencil).
     Pencil => "pencil",
-    // Terminal as a wide rounded rectangle (reading-1 tabs and margin).
+    // Terminal as a wide rounded rectangle (tabs and margin).
     TerminalWide => "terminal-wide",
-    // Two boxes joined by an elbow with clear space (rail Canvas switch, reader controls).
+    // Two boxes joined by an elbow with clear space (rail Canvas button).
     Flow => "flow",
     // Filter funnel (Lucide funnel), for the menu's "All threads" chip.
     Funnel => "funnel",

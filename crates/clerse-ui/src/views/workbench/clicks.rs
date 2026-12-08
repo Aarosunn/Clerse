@@ -3,15 +3,14 @@
 use super::*;
 
 impl Workbench {
-    /// Rail buttons: the keys they stand for (same rules: never while typing). Canvas / Reader
-    /// are `c` / `r`, New opens the Add drawer, Search is the palette (`tab` then ctrl-k), Inbox and Settings
+    /// Rail buttons: the keys they stand for (same rules: never while typing). Canvas
+    /// is `c`, New opens the Add drawer, Search is the palette (`tab` then ctrl-k), Inbox and Settings
     /// open the menu (`tab`) on that screen / sheet, as the palette's commands do.
     pub(super) fn rail(&mut self, a: ui::RailAction, window: &mut Window, cx: &mut Context<Self>) {
         use crate::menu_live::{Layer, MenuScreen};
         use ui::RailAction as R;
         let keys: &[&str] = match a {
             R::Canvas => &["c"],
-            R::Reader => &["r"],
             // `+` opens the Add drawer (ctrl-n and the menu's "Add a workspace" still add one).
             R::New => {
                 if self.on_canvas() {
@@ -31,8 +30,7 @@ impl Workbench {
             R::Daemon => return,
         };
         // A click is explicit, unlike a key typed into the composer: leave the composer (as Esc
-        // would, the draft stays) and act. The Reader's rail and header did nothing until Esc
-        // (F verify4 25b/25d).
+        // would, the draft stays) and act (F verify4 25b/25d).
         self.leave_composer(window, cx);
         for k in keys {
             if !self.model_key(k, false, window, cx) {
@@ -153,7 +151,8 @@ impl Workbench {
         // What is in the input (a recalled prompt too) is this window's draft from here on.
         self.recall = None;
         let text = self.input.read(cx).content.to_string();
-        // Live: the model's threads (the canvas scene is stale while the Reader shows).
+        // Live: the model's threads (the canvas scene is re-derived once a
+        // frame, so it can lag a window that was just created).
         let exists = |w: &WinId| match &self.source {
             Source::Live(l) => l.win_of_node.values().any(|x| x == w),
             Source::Fixture { .. } => self.scene.windows.iter().any(|x| x.id == *w),
@@ -258,12 +257,6 @@ impl Workbench {
 
     /// o: show / hide the attachment windows of the cursor's message.
     pub fn toggle_attachment(&mut self, cx: &mut Context<Self>) {
-        if self.view() == View::Reader {
-            if let Some(r) = &self.reader {
-                r.update(cx, |r, cx| r.toggle_side(cx));
-            }
-            return;
-        }
         if let Some((wid, i)) = self.cursor {
             self.toggle_attachment_at(wid, i, cx);
         }
@@ -386,12 +379,6 @@ impl Workbench {
             }
             WinEvent::Message(id, i) => self.click_window(id, Some(i), cx),
             WinEvent::Park(id) => self.toggle(Toggle::Park(Some(id)), cx),
-            // A chat or branch going fullscreen is read mode (V010 §8); a View keeps its focus.
-            WinEvent::Focus(id)
-                if crate::viewer::view_of_win(id).is_none() && self.live_ref().is_some() =>
-            {
-                self.read_window(id, cx)
-            }
             WinEvent::Focus(_) => self.toggle(Toggle::Focus, cx),
             WinEvent::Attachment(id, i) => self.toggle_attachment_at(id, i, cx),
             WinEvent::Composer(h) => self.composer_hit(h, window, cx),
@@ -414,9 +401,8 @@ impl Workbench {
         }
     }
 
-    /// A click on a tool line of message `item` of thread `win` (live threads; the Reader only
-    /// folds summary lines). A single line does what `o` does for that one tool: its attachment
-    /// window opens or closes.
+    /// A click on a tool line of message `item` of thread `win` (live threads). A single line
+    /// does what `o` does for that one tool: its attachment window opens or closes.
     pub(super) fn tool_click(
         &mut self,
         win: WinId,
@@ -484,7 +470,7 @@ impl Workbench {
         cx.notify();
     }
 
-    /// The copy button under message `item` of thread `win` (canvas or Reader): the message's
+    /// The copy button under message `item` of thread `win`: the message's
     /// own text, as it was sent, goes to the clipboard. Live threads only: a fixture's sample
     /// messages are parsed blocks without their source text.
     pub(super) fn copy_message(&mut self, win: WinId, item: usize, cx: &mut Context<Self>) {

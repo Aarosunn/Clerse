@@ -1,4 +1,4 @@
-//! Item drawing shared by the canvas windows, the Reader and the menu: tool lines, permission
+//! Item drawing shared by the canvas windows and the menu: tool lines, permission
 //! previews, the full composer, copy / edit buttons, turn times and dots.
 
 use std::rc::Rc;
@@ -46,7 +46,7 @@ fn tool_mark(s: crate::scene::ToolState) -> ui::ToolMark {
     }
 }
 
-/// The tool lines of a thread item, for the canvas and the Reader alike. `key` tells this item's
+/// The tool lines of a thread item. `key` tells this item's
 /// lines apart from the others'; `on` is the live click handler (none: lines are plain);
 /// `can_open`: a single line may open its attachment window (canvas only).
 pub fn tool_view(
@@ -235,7 +235,7 @@ pub fn tool_view(
     }
 }
 
-/// The diff under an edit request's file path (canvas and Reader).
+/// The diff under an edit request's file path (canvas).
 pub fn perm_preview(p: &crate::scene::PermissionCard) -> Option<AnyElement> {
     use crate::scene::DiffKind as K;
     (!p.preview.is_empty()).then(|| {
@@ -281,7 +281,7 @@ pub fn hit(h: ComposerHit) -> Option<Hit> {
 }
 
 /// The full composer with this thread's UI-only state (model label, the open
-/// popover) and its clicks going to `on_hit`. Shared by the canvas windows and the Reader.
+/// popover) and its clicks going to `on_hit`.
 pub fn full_composer(
     slot: AnyElement,
     mut state: FullComposer,
@@ -345,7 +345,7 @@ pub const TURN_GROUP: &str = "clerse-turn";
 /// How long a finished turn took, right-aligned in the gap under its reply. It hangs below the
 /// row (no layout height: nothing moves when it appears). It shows for a few seconds after the
 /// turn ends, then only while the pointer is over the row (`TURN_GROUP`); with motion off it
-/// is always shown. Shared by the canvas windows and the Reader.
+/// is always shown.
 pub fn turn_time(t: &TurnTime, big: bool) -> AnyElement {
     use clerse_theme::motion;
     let (size, drop) = if big {
@@ -374,7 +374,7 @@ pub fn turn_time(t: &TurnTime, big: bool) -> AnyElement {
 /// Copy button of a message of the user's: at the right end of the gap under its bubble. It
 /// has no layout height and is as tall as that gap (`h`), so it never reaches the next row
 /// (whose mouse-down would take the click). Hidden until the pointer is over the message row
-/// (`TURN_GROUP`) or over the button. Shared by the canvas windows and the Reader.
+/// (`TURN_GROUP`) or over the button.
 pub fn copy_button(
     h: f32,
     selector: String,

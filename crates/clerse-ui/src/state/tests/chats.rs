@@ -369,7 +369,6 @@ fn opening_a_trashed_chat_from_the_hub_restores_and_reopens_it() {
     let calls = m.perform(Action::Open {
         project: 1,
         node: Some(2),
-        reader: false,
     });
     assert_eq!(
         calls,
@@ -396,7 +395,6 @@ fn opening_a_trashed_chat_from_the_hub_restores_and_reopens_it() {
     let calls = m.perform(Action::Open {
         project: 1,
         node: None,
-        reader: false,
     });
     assert!(calls.contains(&Call::ProjectUpdate {
         project_id: 1,
@@ -568,7 +566,6 @@ fn opening_a_closed_chat_from_the_hub_puts_it_back_on_the_canvas() {
     let calls = m.perform(Action::Open {
         project: 1,
         node: Some(2),
-        reader: false,
     });
     assert_eq!(
         calls,

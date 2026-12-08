@@ -447,7 +447,7 @@ fn canvas_page() -> impl IntoElement {
         ],
     )
     .on_canvas(world)
-    .overlay(rail(false, Some(1)))
+    .overlay(rail(Some(1)))
     .overlay(popout((577., 18., 500., 50.)).child(crumb("clerse", "Permission timeouts", "main")))
     .overlay(popout((634.5, 928., 385., 54.)).child(bottom_bar(72)))
     .overlay(
@@ -484,8 +484,8 @@ impl Render for Gallery {
     }
 }
 
-/// Markdown page: a sample reply using every construct at message width (14 px) and Reader width
-/// (15.75 px), and a reply cut mid-`**bold` with the caret.
+/// Markdown page: a sample reply using every construct at message width (14 px), and a reply cut
+/// mid-`**bold` with the caret.
 fn markdown_page() -> impl IntoElement {
     fn t(x: &str) -> Inline {
         Inline::plain(x)
@@ -623,16 +623,6 @@ fn markdown_page() -> impl IntoElement {
         ))
         .child(panel(
             566.,
-            680.,
-            "Reader width 640 px, 15.75 px text",
-            div().child(
-                markdown(&sample, TYPE_READER_BODY)
-                    .line(1.65)
-                    .id("m-reader"),
-            ),
-        ))
-        .child(panel(
-            1266.,
             300.,
             "streaming: cut mid-**bold",
             div().child(markdown(&streaming, TYPE_BODY).caret(true).id("m-stream")),

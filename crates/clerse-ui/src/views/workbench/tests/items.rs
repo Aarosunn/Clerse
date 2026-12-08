@@ -20,15 +20,6 @@ fn the_copy_button_under_a_message_of_yours_copies_its_text(cx: &mut TestAppCont
     );
     click_on(cx, Box::leak(format!("copy-{win}-{item}").into_boxed_str()));
     assert_eq!(copied(cx).as_deref(), Some(TEXT), "the text as it was sent");
-    // The Reader's bubble has the same button.
-    cx.write_to_clipboard(gpui::ClipboardItem::new_string("other".into()));
-    cx.simulate_keystrokes("r");
-    cx.run_until_parked();
-    click_on(
-        cx,
-        Box::leak(format!("reader-copy-{item}").into_boxed_str()),
-    );
-    assert_eq!(copied(cx).as_deref(), Some(TEXT));
 }
 
 #[gpui::test]
@@ -60,14 +51,6 @@ fn edit_puts_the_message_back_in_the_box_and_enter_resends_it(cx: &mut TestAppCo
             prompt: Some(original)
         }]
     );
-    // The Reader's bubble has the same button.
-    cx.simulate_keystrokes("r");
-    cx.run_until_parked();
-    click_on(
-        cx,
-        Box::leak(format!("reader-edit-{item}").into_boxed_str()),
-    );
-    assert!(wb.read_with(cx, |t, _| t.live_ref().unwrap().model.resend == Some(1)));
 }
 
 #[gpui::test]

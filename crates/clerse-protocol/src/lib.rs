@@ -248,12 +248,12 @@ pub struct Aside {
 }
 
 /// A View: a floating window with tabs (V010-SPEC 4, ADR 0011). Stored by the daemon so the
-/// collection panel and Read mode survive restarts. Geometry is canvas layout, not stored here.
+/// collection panel survives restarts. Geometry is canvas layout, not stored here.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct View {
     pub id: ViewId,
     pub project_id: ProjectId,
-    /// The node (turn) it was made at: Read mode places it there; its chat is that node's root.
+    /// The node (turn) it was made at; its chat is that node's root.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub node_id: Option<NodeId>,
     /// The chat or branch (its window's node) whose context gets this View before each message

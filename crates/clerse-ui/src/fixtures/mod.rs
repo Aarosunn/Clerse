@@ -11,7 +11,6 @@ pub fn names() -> &'static [&'static str] {
 pub fn all_names() -> Vec<&'static str> {
     let mut v = names().to_vec();
     v.extend(DEV);
-    v.extend(READER);
     v.extend(MENU);
     v.extend(GALLERY);
     v
@@ -27,9 +26,6 @@ pub const DEV: [&str; 6] = [
     "canvas-diff",
     "canvas-diff-failed",
 ];
-
-/// Reader-view fixtures: loaded by `reader_fixtures::load`, not [`load`] (they are not a [`Scene`]).
-pub const READER: [&str; 2] = ["reading-1", "reading-2"];
 
 /// Menu and overlay fixtures: loaded by `menu_fixtures::load` (a `MenuScene`, not a [`Scene`]).
 pub const MENU: [&str; 5] = ["menu-1", "menu-4", "misc-5", "misc-6", "misc-7"];
@@ -746,13 +742,7 @@ mod tests {
         assert_eq!(gallery_page("gallery"), Some(0));
         assert_eq!(gallery_page("gallery-menu"), Some(1));
         assert_eq!(gallery_page("canvas-1"), None);
-        for n in [
-            "canvas-1",
-            "reading-1",
-            "reading-2",
-            "gallery",
-            "gallery-menu",
-        ] {
+        for n in ["canvas-1", "gallery", "gallery-menu"] {
             assert!(all_names().contains(&n), "{n}");
         }
     }

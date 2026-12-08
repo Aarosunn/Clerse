@@ -60,7 +60,7 @@ impl Workbench {
             .on_canvas(world)
             .on_canvas(self.side_layer(c, &rects, window, cx))
             .overlay({
-                let rail = ui::rail(false, (self.scene.inbox > 0).then_some(self.scene.inbox))
+                let rail = ui::rail((self.scene.inbox > 0).then_some(self.scene.inbox))
                     .disconnected(offline);
                 let rail = if self.add_open {
                     let (a, b) = (cx.entity().downgrade(), cx.entity().downgrade());

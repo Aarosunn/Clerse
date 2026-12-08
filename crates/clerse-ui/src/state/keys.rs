@@ -25,7 +25,7 @@ impl Model {
         }
     }
 
-    /// `r` Reader, `c` Canvas, `tab` menu and back (SPEC §7.3). Never while typing; a request card
+    /// `c` Canvas, `tab` menu and back (SPEC §7.3). Never while typing; a request card
     /// on screen (Modal) does not block them, none of them is a request key.
     pub(super) fn switch_view(&mut self, key: &str) -> bool {
         if !matches!(self.mode, Mode::Normal | Mode::Modal) {
@@ -41,7 +41,6 @@ impl Model {
                 self.menu.filter.clear();
                 View::Menu
             }
-            ("r", _) => View::Reader,
             ("c", _) => View::Canvas,
             _ => return false,
         };
@@ -161,11 +160,7 @@ impl Model {
                 self.replay.push("ctrl-o");
                 vec![]
             }
-            Action::Open {
-                project,
-                node,
-                reader,
-            } => {
+            Action::Open { project, node } => {
                 let mut calls = menu_live::restore_on_open(&self.menu_live(0), project, node);
                 calls.extend(if Some(project) == self.project {
                     node.map_or_else(Vec::new, |n| self.open_node(n))
@@ -174,7 +169,7 @@ impl Model {
                     self.select_after_load = node;
                     calls
                 });
-                self.leave_menu(if reader { View::Reader } else { View::Canvas });
+                self.leave_menu(View::Canvas);
                 calls
             }
             // V010-SPEC 3: the Hub's own undo stack (`act` / `undo` / `redo` land on

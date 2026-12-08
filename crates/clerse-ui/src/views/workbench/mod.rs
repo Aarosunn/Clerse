@@ -28,7 +28,6 @@ use super::chrome;
 use super::fit;
 use super::input::{HistoryStep, Submitted, TextInput};
 use super::live::{self, Live, Splash, SplashPhase, unix_ms};
-use super::reader::ReaderView;
 use super::stream::Stream;
 use super::window::{Anchor, Anchors, EventHandler, ThreadWindow, WinEvent};
 use super::*;
@@ -145,8 +144,6 @@ pub struct Workbench {
     /// The camera still shows the fitted composition (`fit::initial_camera`): nobody panned or
     /// zoomed since, so a resize fits it again instead of only keeping the centre.
     camera_auto: bool,
-    /// Live Reader view (created the first time `r` is pressed); shares `input`.
-    pub reader: Option<Entity<ReaderView>>,
     /// Live menu (created the first time `tab` is pressed); draws `menu_live::scene`.
     pub menu_view: Option<Entity<super::menu::MenuView>>,
     pub source: Source,
@@ -295,7 +292,6 @@ impl Workbench {
             mid_drag: None,
             last_canvas: None,
             camera_auto: false,
-            reader: None,
             menu_view: None,
             source,
             controls: Controls::default(),
@@ -366,7 +362,6 @@ mod canvas_save;
 mod radial;
 
 mod collection;
-mod read_mode;
 mod view_windows;
 
 mod arrange;
@@ -397,16 +392,11 @@ impl Render for Workbench {
         for i in [&self.input, &self.path_input] {
             i.update(cx, |i, _| i.bounds = gpui::Bounds::default());
         }
-        let reading = self.view() == View::Reader;
         let (adding, help) = match self.live_ref() {
             Some(l) => (l.model.mode == Mode::AddProject, l.model.help),
             None => (false, false),
         };
-        // The Reader replaces the canvas; keys still arrive here (one focus, one keymap).
-        let content = match self.reader.clone() {
-            Some(r) if reading => r.into_any_element(),
-            _ => self.canvas_frame(window, cx),
-        };
+        let content = self.canvas_frame(window, cx);
         let menu = (self.view() == View::Menu).then(|| self.menu(window, cx));
         if menu.is_none()
             && let Some(v) = &self.menu_view
@@ -416,7 +406,7 @@ impl Render for Workbench {
         let win_h = size_f(window.viewport_size()).1;
         let splash = self.splash_overlay(window);
 
-        // A short fade-in from the canvas colour when the view changes (Canvas, Reader, Menu).
+        // A short fade-in from the canvas colour when the view changes (Canvas, Menu).
         // An overlay, not the content's opacity: cached window views would keep a faded paint.
         let view = self.view();
         let fade = (!motion::fast().is_zero()).then(|| {
@@ -513,8 +503,8 @@ impl Render for Workbench {
                     t.save_rename(w, cx);
                 }
             }))
-            // Shift + left-drag pans from anywhere on the canvas (not its chrome, popouts or the
-            // Reader), unless it starts in a text field. Capture phase, so windows never see the
+            // Shift + left-drag pans from anywhere on the canvas (not its chrome, or popouts),
+            // unless it starts in a text field. Capture phase, so windows never see the
             // press; it reuses the left-drag pan below. ponytail: a shift+click on a button inside
             // a window is swallowed too; add a few-px slop before arming if that matters.
             .capture_any_mouse_down(cx.listener(|t, e: &MouseDownEvent, w, cx| {

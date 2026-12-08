@@ -402,7 +402,6 @@ pub(super) fn workspace_card(cx: &Ctx, w: &Ws, cur: bool) -> WorkspaceCard {
         footer: vec![
             btn("↵", "Open", BtnStyle::Raised),
             btn("c", "Canvas", BtnStyle::Ghost),
-            btn("r", "Reader", BtnStyle::Ghost),
         ],
     }
 }

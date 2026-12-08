@@ -1,5 +1,5 @@
-//! Views (V010-SPEC 4, ADR 0011): floating windows with tabs, stored so the collection panel and
-//! Read mode survive restarts. Clients create and change them; delete is soft (undo).
+//! Views (V010-SPEC 4, ADR 0011): floating windows with tabs, stored so the collection panel
+//! survives restarts. Clients create and change them; delete is soft (undo).
 
 use crate::App;
 use crate::claude::{

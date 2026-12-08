@@ -127,7 +127,6 @@ fn inbox_keys_answer_the_cursor_request() {
         Some(Action::Open {
             project: 1,
             node: Some(2),
-            reader: false
         })
     );
 }

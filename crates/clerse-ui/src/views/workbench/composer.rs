@@ -3,7 +3,7 @@
 use super::*;
 
 impl Workbench {
-    /// A full-composer click (canvas or live Reader): send is Enter; the rest is UI-only.
+    /// A full-composer click on the canvas: send is Enter; the rest is UI-only.
     pub(super) fn composer_hit(
         &mut self,
         h: ComposerHit,
@@ -29,7 +29,7 @@ impl Workbench {
             self.input.update(cx, |i, cx| i.submit_now(cx));
             return;
         };
-        if let Some((win, model)) = self.composer_now(cx) {
+        if let Some((win, model)) = self.composer_now() {
             let a = self.controls.hit(h, win, &model);
             self.ui_action(a, window, cx);
         }
@@ -37,7 +37,7 @@ impl Workbench {
 
     /// ctrl-m / ctrl-u: open (or close) a popover on the composer that is showing.
     pub(super) fn open_menu(&mut self, m: Menu, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((win, model)) = self.composer_now(cx) else {
+        let Some((win, model)) = self.composer_now() else {
             return;
         };
         let a = match m {
@@ -52,7 +52,7 @@ impl Workbench {
 
     /// ctrl-l: the permission pill, ask <-> plan, on the composer that is showing.
     pub(super) fn toggle_plan(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some((win, _)) = self.composer_now(cx) {
+        if let Some((win, _)) = self.composer_now() {
             self.ui_action(UiAction::ToggleMode(win), window, cx);
         }
     }
@@ -77,14 +77,11 @@ impl Workbench {
     }
 
     /// The full composer on screen: its window and the scene's model label.
-    pub(super) fn composer_now(&self, cx: &App) -> Option<(WinId, String)> {
+    pub(super) fn composer_now(&self) -> Option<(WinId, String)> {
         let win = self.composer_win?;
-        let composer = match (&self.reader, self.view()) {
-            (Some(r), View::Reader) => r.read(cx).scene.thread.composer.clone(),
-            _ => match &self.scene.windows.iter().find(|w| w.id == win)?.body {
-                Body::Thread { composer, .. } => composer.clone(),
-                _ => return None,
-            },
+        let composer = match &self.scene.windows.iter().find(|w| w.id == win)?.body {
+            Body::Thread { composer, .. } => composer.clone(),
+            _ => return None,
         };
         match composer {
             Composer::Full { model, .. } => Some((win, model)),
@@ -92,7 +89,7 @@ impl Workbench {
         }
     }
 
-    /// Popovers open on the canvas or Reader in normal or insert mode only: never over the menu,
+    /// Popovers open on the canvas in normal or insert mode only: never over the menu,
     /// a modal field, the key sheet, or while a request card has the keys.
     pub(super) fn can_open_popover(&self) -> bool {
         match self.live_ref() {
@@ -126,13 +123,6 @@ impl Workbench {
             window.focus(&self.input.read(cx).focus.clone());
         }
         self.sync(cx);
-        if let Some(r) = &self.reader {
-            let c = self.controls.clone();
-            r.update(cx, |r, cx| {
-                r.controls = c;
-                cx.notify();
-            });
-        }
         if let Some(row) = pick {
             self.attach_row(row, window, cx);
         }

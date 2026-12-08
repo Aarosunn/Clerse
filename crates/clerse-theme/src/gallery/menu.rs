@@ -36,8 +36,7 @@ pub(super) fn menu_page() -> impl IntoElement {
     .child(
         row()
             .child(button("Open", ButtonKind::Primary).key("↵"))
-            .child(button("Canvas", ButtonKind::Ghost).key("c"))
-            .child(button("Reader", ButtonKind::Ghost).key("r")),
+            .child(button("Canvas", ButtonKind::Ghost).key("c")),
     )
     .child(
         row()

@@ -34,9 +34,6 @@ pub struct FolderTab {
     selected: bool,
     plain: bool,
     two_sided: bool,
-    reader: bool,
-    strong: bool,
-    back: bool,
     waiting: bool,
     viewer: bool,
     picked: bool,
@@ -52,9 +49,6 @@ pub fn folder_tab(height: f32, selected: bool) -> FolderTab {
         selected,
         plain: false,
         two_sided: false,
-        reader: false,
-        strong: false,
-        back: false,
         waiting: false,
         viewer: false,
         picked: false,
@@ -73,21 +67,6 @@ impl FolderTab {
     /// Slant on both sides (inner tabs of a stack).
     pub fn two_sided(mut self) -> Self {
         self.two_sided = true;
-        self
-    }
-    /// The Reader view's big title tab (`TabGeom::reader`: tighter corner and shoulder).
-    pub fn reader(mut self) -> Self {
-        self.reader = true;
-        self
-    }
-    /// Grey tab with the strong accent outline (the front tab of a Reader stack).
-    pub fn strong(mut self, on: bool) -> Self {
-        self.strong = on;
-        self
-    }
-    /// A tab behind the front one in a Reader stack: a fainter outline.
-    pub fn back(mut self, on: bool) -> Self {
-        self.back = on;
         self
     }
     /// The tab of a window that waits for the user: outlined in the waiting orange.
@@ -129,13 +108,10 @@ impl ParentElement for FolderTab {
 impl RenderOnce for FolderTab {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let picked = self.picked;
-        let (selected, plain, two_sided, reader, strong, back, waiting, viewer, h) = (
+        let (selected, plain, two_sided, waiting, viewer, h) = (
             self.selected,
             self.plain,
             self.two_sided,
-            self.reader,
-            self.strong,
-            self.back,
             self.waiting,
             self.viewer,
             self.height,
@@ -147,13 +123,6 @@ impl RenderOnce for FolderTab {
                 move |bounds: Bounds<Pixels>, _, window, _| {
                     let k = k(window);
                     let mut style = tab_style(selected, k);
-                    if strong {
-                        style.outline = Some(color(ACCENT_OUTLINE));
-                        style.fill = color(TAB_FRONT);
-                    }
-                    if back {
-                        style.outline = Some(color_a(ACCENT_OUTLINE_BACK_A));
-                    }
                     if plain {
                         style = TabStyle {
                             fill: color(PILL),
@@ -161,11 +130,7 @@ impl RenderOnce for FolderTab {
                             outline_width: px(1.),
                         };
                     }
-                    let mut g = if reader {
-                        TabGeom::reader(bounds.size.height)
-                    } else {
-                        TabGeom::for_height(bounds.size.height)
-                    };
+                    let mut g = TabGeom::for_height(bounds.size.height);
                     g.two_sided = two_sided;
                     if viewer {
                         style.fill = color(if picked { VIEW_TAB_PICKED } else { VIEW_TAB });

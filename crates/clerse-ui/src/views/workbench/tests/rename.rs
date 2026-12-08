@@ -105,7 +105,7 @@ fn typing_in_the_rename_field_never_reaches_the_model(cx: &mut TestAppContext) {
     let p = cx.debug_bounds("win-title").unwrap().center();
     double_click(cx, p);
     assert!(wb.read_with(cx, |t, _| t.renaming.is_some()));
-    // y answers a request, f forks, r opens the Reader, i enters Insert.
+    // y answers a request, f forks, i enters Insert.
     cx.simulate_input("fry i");
     assert!(sent(&wb, cx).is_empty(), "no Call from typing a name");
     assert_eq!(state(&wb, cx), before, "mode and view unchanged");

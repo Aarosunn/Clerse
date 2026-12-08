@@ -7,9 +7,7 @@ use crate::scene::{Composer, Span};
 use crate::state::Model;
 use crate::state::tests::node;
 use crate::views::camera::reveal;
-use clerse_protocol::{
-    Call, Decision, Event, NodeStatus, PermissionRequest, Project, Role, ServerMsg,
-};
+use clerse_protocol::{Call, Decision, Event, PermissionRequest, Project, Role, ServerMsg};
 use gpui::{Modifiers, ScrollDelta, TestAppContext, TouchPhase, VisualTestContext};
 use serde_json::json;
 
@@ -18,7 +16,6 @@ mod composer;
 mod drawer;
 mod held;
 mod items;
-mod read_mode;
 mod rename;
 mod requests;
 mod stream;

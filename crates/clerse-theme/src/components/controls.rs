@@ -20,7 +20,7 @@ pub enum ButtonKind {
     Warm,
     /// "Always allow clippy", "New": filled but quiet.
     Secondary,
-    /// No fill: "Canvas", "Reader", "Star".
+    /// No fill: "Canvas", "Star".
     Ghost,
     /// Ghost with danger-coloured text: "Move to trash".
     Danger,
@@ -204,7 +204,6 @@ pub struct Chip {
     dropdown: bool,
     selected: bool,
     tall: bool,
-    short: bool,
     on_click: Option<(ElementId, Handler)>,
 }
 
@@ -217,7 +216,6 @@ pub fn chip(label: impl Into<SharedString>) -> Chip {
         dropdown: false,
         selected: false,
         tall: false,
-        short: false,
         on_click: None,
     }
 }
@@ -253,11 +251,6 @@ impl Chip {
         self.selected = s;
         self
     }
-    /// 28 px tall (the Reader's hunk chips, reading-2).
-    pub fn short(mut self) -> Self {
-        self.short = true;
-        self
-    }
     /// 36 px tall (the "4 live" chip in the top bar).
     pub fn tall(mut self) -> Self {
         self.tall = true;
@@ -272,15 +265,9 @@ impl RenderOnce for Chip {
         } else {
             (TEXT_SECONDARY, CONTROL_BORDER)
         };
-        let mut b = text(if self.short { 12.2 } else { TYPE_LABEL }, c)
-            .h(u(if self.tall {
-                36.
-            } else if self.short {
-                28.
-            } else {
-                32.
-            }))
-            .px(u(if self.short { 10. } else { 13. }))
+        let mut b = text(TYPE_LABEL, c)
+            .h(u(if self.tall { 36. } else { 32. }))
+            .px(u(13.))
             .flex()
             .items_center()
             .gap(u(7.))

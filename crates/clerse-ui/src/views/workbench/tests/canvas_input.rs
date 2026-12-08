@@ -250,8 +250,8 @@ fn shift_left_drag_pans_from_anywhere_but_a_text_field(cx: &mut TestAppContext) 
     assert_eq!(pan(cx), pan0 + point(40., -25.));
 }
 
-/// Shift is only a pan key on the canvas itself: a shift+click on the bar, the rail or the
-/// Reader's chrome is still a click.
+/// Shift is only a pan key on the canvas itself: a shift+click on the bar or the rail is
+/// still a click.
 fn shift_click(cx: &mut VisualTestContext, sel: &'static str) {
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
@@ -272,16 +272,6 @@ fn shift_click_reaches_the_bar(cx: &mut TestAppContext) {
     let z0 = wb.read_with(cx, |t, _| t.camera.zoom);
     shift_click(cx, "bar-ZoomIn");
     assert!(wb.read_with(cx, |t, _| t.camera.zoom) > z0);
-}
-
-#[gpui::test]
-fn shift_click_works_in_the_reader(cx: &mut TestAppContext) {
-    let (wb, cx) = open_live(cx);
-    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
-    cx.simulate_keystrokes("r");
-    assert_eq!(view_of(&wb, cx), View::Reader);
-    shift_click(cx, "rail-Canvas");
-    assert_eq!(view_of(&wb, cx), View::Canvas);
 }
 
 #[gpui::test]
@@ -389,4 +379,50 @@ fn bottom_bar_and_minimap_clicks(cx: &mut TestAppContext) {
     );
     click_on(cx, "minimap-hide");
     assert!(!wb.read_with(cx, |t, _| t.scene.minimap));
+}
+
+#[gpui::test]
+fn nothing_folds_while_a_window_is_expanded(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    let parked = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, _| t.live_ref().unwrap().ui.parked.len())
+    };
+    cx.simulate_keystrokes("z p");
+    assert_eq!(parked(&wb, cx), 0, "expanded: p does nothing");
+    cx.simulate_keystrokes("z p");
+    assert_eq!(parked(&wb, cx), 1, "back on the canvas: p folds");
+}
+
+#[gpui::test]
+fn palette_view_commands_act_on_the_canvas(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    let state = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, _| (t.live_ref().unwrap().ui.minimap, t.camera.zoom))
+    };
+    let (minimap, zoom) = state(&wb, cx);
+    cx.simulate_keystrokes("tab ctrl-k m i n i m a p enter");
+    assert_eq!(view_of(&wb, cx), View::Canvas);
+    assert_eq!(state(&wb, cx).0, !minimap, "the minimap toggled");
+    cx.simulate_keystrokes("tab ctrl-k z o o m space i n enter");
+    assert!(state(&wb, cx).1 > zoom, "the camera zoomed in");
+}
+
+#[gpui::test]
+fn a_chat_windows_focus_button_flips_focus_like_z_and_stays_on_the_canvas(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    let focus = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, _| t.live_ref().unwrap().ui.focus)
+    };
+    let win = wb.read_with(cx, |t, _| {
+        *t.live_ref().unwrap().win_of_node.values().next().unwrap()
+    });
+    assert!(!focus(&wb, cx));
+    wb.update_in(cx, |t, w, cx| t.win_event(WinEvent::Focus(win), w, cx));
+    assert!(focus(&wb, cx), "the button expanded the window");
+    assert_eq!(view_of(&wb, cx), View::Canvas);
+    cx.simulate_keystrokes("z");
+    assert!(!focus(&wb, cx), "z flips it back");
+    wb.update_in(cx, |t, w, cx| t.win_event(WinEvent::Focus(win), w, cx));
+    wb.update_in(cx, |t, w, cx| t.win_event(WinEvent::Focus(win), w, cx));
+    assert!(!focus(&wb, cx), "two clicks are back where they started");
 }

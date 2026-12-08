@@ -164,7 +164,6 @@ fn suggested_cards_open_their_chat_and_fold_with_p_or_the_label() {
     let Some(Action::Open {
         project,
         node: Some(node),
-        reader: false,
     }) = click(&mut st, &l, Click::Pickup(0))
     else {
         panic!("a card click opens its chat")

@@ -206,20 +206,18 @@ pub(super) fn sort_shown(all: &[Ws], shown: &mut [usize], (col, asc): (usize, bo
 pub enum KeyBtn {
     Enter,
     Canvas,
-    Reader,
     Allow,
     Always,
     Deny,
 }
 
 impl KeyBtn {
-    /// A button's keycap ("↵", "c", "r", "y", "a", "n") to the key it stands for; None for any
+    /// A button's keycap ("↵", "c", "y", "a", "n") to the key it stands for; None for any
     /// other keycap.
     pub fn of(keycap: &str) -> Option<Self> {
         match keycap {
             "↵" => Some(Self::Enter),
             "c" => Some(Self::Canvas),
-            "r" => Some(Self::Reader),
             "y" => Some(Self::Allow),
             "a" => Some(Self::Always),
             "n" => Some(Self::Deny),
@@ -335,7 +333,6 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
             Some(Action::Open {
                 project: w.p.id,
                 node: Some(th.leaf()),
-                reader: false,
             })
         }
         Click::Details => {
@@ -379,7 +376,6 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
             let k = match b {
                 KeyBtn::Enter => "enter",
                 KeyBtn::Canvas => "c",
-                KeyBtn::Reader => "r",
                 KeyBtn::Allow => "y",
                 KeyBtn::Always => "a",
                 KeyBtn::Deny => "n",
@@ -455,7 +451,6 @@ fn nav(st: &mut MenuState, live: &Live, i: usize) -> Option<Action> {
             return Some(Action::Open {
                 project: id,
                 node: None,
-                reader: false,
             });
         }
     }
@@ -506,7 +501,7 @@ fn row(st: &mut MenuState, live: &Live, col: usize, i: usize) -> Option<Action> 
     };
     drop(cx);
     if same {
-        return open(st, live, false);
+        return open(st, live);
     }
     apply(st);
     None

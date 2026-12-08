@@ -51,7 +51,6 @@ fn a_click_on_a_row_moves_the_cursor_and_a_second_opens() {
         Some(Action::Open {
             project: 1,
             node: None,
-            reader: false
         })
     );
 }
@@ -164,7 +163,6 @@ fn sidebar_rows_route_home_workspaces_waiting_and_canvas() {
         Some(Action::Open {
             project: first,
             node: None,
-            reader: false
         })
     );
     assert_eq!(st.screen, MenuScreen::Home);

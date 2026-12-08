@@ -16,7 +16,6 @@ use std::rc::Rc;
 pub enum RailAction {
     Home,
     Canvas,
-    Reader,
     New,
     Search,
     Inbox,
@@ -26,21 +25,19 @@ pub enum RailAction {
 
 type RailHandler = Rc<dyn Fn(RailAction, &mut Window, &mut App)>;
 
-/// The 72 px left rail. Data in (`reader` = which view, `inbox` = pending count), clicks out
+/// The 72 px left rail. Data in (`inbox` = pending count), clicks out
 /// through `on_action`.
 #[derive(IntoElement)]
 pub struct Rail {
     drawer: Option<AddDrawer>,
-    reader: bool,
     inbox: Option<u32>,
     disconnected: bool,
     on_action: Option<RailHandler>,
 }
 
-pub fn rail(reader: bool, inbox: Option<u32>) -> Rail {
+pub fn rail(inbox: Option<u32>) -> Rail {
     Rail {
         drawer: None,
-        reader,
         inbox,
         disconnected: false,
         on_action: None,
@@ -374,10 +371,12 @@ impl RenderOnce for Rail {
             .pb(u(18.))
             .child(logo)
             .child(div().mt(u(18.)).child(label))
-            .child(div().mt(u(24.)).child(rail_group(vec![
-                rail_button(RailAction::Canvas, Icon::Flow, !self.reader, &on),
-                rail_button(RailAction::Reader, Icon::BookOpen, self.reader, &on),
-            ])))
+            .child(div().mt(u(24.)).child(rail_group(vec![rail_button(
+                RailAction::Canvas,
+                Icon::Flow,
+                true,
+                &on,
+            )])))
             .child(div().mt(u(16.)).child(rail_group(vec![
                 new.into_any_element(),
                 rail_button(RailAction::Search, Icon::Search, false, &on),

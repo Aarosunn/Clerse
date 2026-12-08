@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::icons::{Icon, icon};
-use crate::shapes::{self, FadeEdge, TabGeom};
+use crate::shapes::{self, FadeEdge};
 use gpui::{
     AnyElement, App, ClickEvent, ElementId, InteractiveElement, IntoElement, MouseButton,
     MouseDownEvent, ParentElement, RenderOnce, SharedString, StatefulInteractiveElement, Styled,
@@ -105,8 +105,6 @@ pub struct WindowFrame {
     on_title_dbl: Option<ClickHandler>,
     title_field: Option<AnyElement>,
     scroll: Option<(f32, f32)>,
-    tab_pads: Option<(f32, f32, f32)>,
-    big_controls: bool,
     viewer: bool,
     picked: bool,
     children: Vec<AnyElement>,
@@ -131,8 +129,6 @@ pub fn window_frame(selected: bool, title: impl Into<SharedString>) -> WindowFra
         on_title_dbl: None,
         title_field: None,
         scroll: None,
-        tab_pads: None,
-        big_controls: false,
         viewer: false,
         picked: false,
         children: vec![],
@@ -258,17 +254,6 @@ impl WindowFrame {
         self.on_tab_down = Some(Rc::new(f));
         self
     }
-    /// Tab label padding: `left`, icon-to-title `gap`, and `extra` px added to the right side
-    /// (the Reader's side windows line up with its folded items).
-    pub fn tab_pads(mut self, left: f32, gap: f32, extra: f32) -> Self {
-        self.tab_pads = Some((left, gap, extra));
-        self
-    }
-    /// Larger, wider-spaced `-` / maximise glyphs (Reader side windows: 15 px, centres 27 apart).
-    pub fn big_controls(mut self) -> Self {
-        self.big_controls = true;
-        self
-    }
     /// Show a scrollbar thumb: `top` and `height` as fractions (0..1) of the body.
     pub fn scrolled(mut self, top: f32, height: f32) -> Self {
         self.scroll = Some((top, height));
@@ -325,16 +310,12 @@ impl RenderOnce for WindowFrame {
         };
         // A chat that waits for the user lights its whole frame, not just the pill.
         let waiting = self.pill == Some(Pill::Waiting);
-        let mut tab = folder_tab(th, self.selected)
+        let tab = folder_tab(th, self.selected)
             .waiting(waiting)
             .viewer(self.viewer)
             .picked(self.picked)
             .pad_left(pad)
             .gap(if self.selected { 9. } else { 7. });
-        if let Some((l, g, extra)) = self.tab_pads {
-            let slant = f32::from(TabGeom::for_height(px(th)).slant_width(px(th)));
-            tab = tab.pad_left(l).gap(g).pad_right(slant + 0.62 * th + extra);
-        }
         let tsize = if self.selected {
             TYPE_WINDOW_TITLE
         } else {
@@ -387,16 +368,11 @@ impl RenderOnce for WindowFrame {
         } else {
             body.into_any_element()
         };
-        let big = self.big_controls;
-        let ctl = self.show_controls.then(|| {
-            if big {
-                controls_sized(th, 15., 12., 3.5, &self.id, &self.on_min, &self.on_max)
-            } else {
-                controls(th, self.selected, &self.id, &self.on_min, &self.on_max)
-            }
-        });
+        let ctl = self
+            .show_controls
+            .then(|| controls(th, self.selected, &self.id, &self.on_min, &self.on_max));
         let close = self.on_close.clone().filter(|_| self.id.is_some());
-        let isz = if self.selected || big { 14. } else { 11. };
+        let isz = if self.selected { 14. } else { 11. };
         let link = self.on_link.clone().filter(|_| self.id.is_some());
         let ctl = match (ctl, &link) {
             (Some(c), Some((on, click, hover))) => {
@@ -458,7 +434,7 @@ impl RenderOnce for WindowFrame {
                 // The two control glyphs and their gap, plus a little air.
                 if !self.show_controls {
                     0.
-                } else if self.selected || big {
+                } else if self.selected {
                     58.
                 } else {
                     44.

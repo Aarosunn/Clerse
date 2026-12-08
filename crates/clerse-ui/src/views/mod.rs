@@ -11,7 +11,6 @@ pub mod items;
 pub mod live;
 pub mod menu;
 pub mod queue;
-pub mod reader;
 pub mod stats;
 pub mod stream;
 pub mod switcher;
@@ -49,7 +48,7 @@ actions!(
     ]
 );
 
-/// Key context of the workbench (and the fixture Reader) while a popover is open: no canvas key
+/// Key context of the workbench while a popover is open: no canvas key
 /// fires; the view's key handler feeds `ui_state::popover_key`.
 pub const POPOVER: &str = "Popover";
 
@@ -85,15 +84,10 @@ pub fn bind_keys(cx: &mut App) {
         // Chords, so they work while typing too (SPEC §7.3).
         KeyBinding::new("ctrl-m", OpenModelPicker, Some(CONTEXT)),
         KeyBinding::new("ctrl-u", OpenAttachMenu, Some(CONTEXT)),
-        KeyBinding::new("ctrl-m", OpenModelPicker, Some(reader::CONTEXT)),
-        KeyBinding::new("ctrl-u", OpenAttachMenu, Some(reader::CONTEXT)),
         // The context panel (g = gauge) and the ask / plan pill (l).
         KeyBinding::new("ctrl-g", OpenContextPanel, Some(CONTEXT)),
         KeyBinding::new("ctrl-l", TogglePlanMode, Some(CONTEXT)),
-        KeyBinding::new("ctrl-g", OpenContextPanel, Some(reader::CONTEXT)),
-        KeyBinding::new("ctrl-l", TogglePlanMode, Some(reader::CONTEXT)),
         KeyBinding::new("ctrl-v", PasteAttach, Some(CONTEXT)),
-        KeyBinding::new("ctrl-v", PasteAttach, Some(reader::CONTEXT)),
         KeyBinding::new("escape", FocusCanvas, Some(CONTEXT)),
         KeyBinding::new("enter", input::Submit, text),
         KeyBinding::new("backspace", input::Backspace, text),
