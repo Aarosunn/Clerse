@@ -14,7 +14,7 @@ Things the overnight agent could not do or decide alone. Nothing needed sudo.
       `--permission-mode manual` so a global `defaultMode: auto` can't bypass the permission bridge.
 - [ ] **Protocol additions** beyond SPEC §5.2: `turn.cancel`, events `node_created`, `node_updated`,
       `tool_result`, `permission_resolved`; `branch.create` takes `project_id` (+ optional `parent_id`).
-      Run 6 (all on `v0.1`, see `docs/PROTOCOL.md` and ADRs 0005, 0006): `turn.resend`; `turn.send`
+      Run 6 (now on `main`, see `docs/PROTOCOL.md` and ADRs 0005, 0006): `turn.resend`; `turn.send`
       options `model`, `effort`, `permission_mode`; `context.usage` and the `context_usage` event;
       node fields `finished_at`, `end` (EndReason), `api_status`, `resend_of`, `effort`,
       `permission_mode`, `resume_fallback`; `ToolCall.started_at` / `finished_at` / `permission`;
@@ -28,7 +28,7 @@ Things the overnight agent could not do or decide alone. Nothing needed sudo.
       `touch` was denied by the CLI itself (`fixtures/claude/aside_deny.ndjson`), but the bridge is never involved, and
       tools needing no approval (read-only, or covered by your own allow rules) run unseen in the working tree.
       Sign-off needed: this relaxes SPEC §4.4 for btw only.
-- [ ] **Protocol additions, run5-ports (run 6, `v0.1`):** `chat.update`, `project.update`, `project.list {include_trashed}`, event
+- [ ] **Protocol additions, run5-ports (run 6):** `chat.update`, `project.update`, `project.list {include_trashed}`, event
       `project_updated` (crosses projects), `aside_deleted`, `turn.cancel {node_id?}` (`{}` still stops every turn), the
       namespaced permission `request_id` (`<node_id>:<cli id>`), `Project` fields `starred` / `collection` / `state` /
       `trashed_at`, node chat-metadata fields, settings `global/max_concurrent_turns`, `global/max_live_processes`,
@@ -48,7 +48,7 @@ Things the overnight agent could not do or decide alone. Nothing needed sudo.
       `ModalGuard` grace period and `key_modal` path as its key (`Workbench::click_decision`), only on the
       front request's card; a queued card and a question card do nothing. One difference from the keys:
       a click also answers while the composer has the focus. The menu / inbox decision buttons stay
-      keys-only. Tests: `a_decision_click_*` in `views/workbench/tests/`.
+      keys-only. Tests: `a_decision_click_*` in `crates/clerse-ui/src/app/workbench/tests/`.
 
 ## To do yourself
 - [ ] **Persistent processes (ADR 0009), run 6 / review-7:** (1) background shells now die with their parked process
@@ -60,16 +60,15 @@ Things the overnight agent could not do or decide alone. Nothing needed sudo.
       (see "Run 7, your database" below). (5) A state string this build does not know (`ItemState::Unknown`)
       is still written back as `active`/`unknown` on save: keeping the raw string needs a protocol change (a data-carrying
       variant), not built.
-- [ ] **Run 4 review** (2026-11-29): read `docs/archive/plans/` (audit-backend.md, audit-ui.md, the backend plans) and
-      decide: drop permission-mode bypass; ~~retry = sibling branch?~~ (ADR 0005); ~~btw ADR~~ (ADR 0007); allow ~10
-      haiku spike calls the plans ask for; editable Note needs a multi-line editor; a key for New chat (ctrl-n is add-project).
+- [ ] **Run 4 review** (2026-11-29; plans in `docs/archive/plans/`): drop permission-mode bypass (ADR 0006 rejected it,
+      the pill has ask/plan only; CONFLICT: you want Ask/Plan/Auto/Bypass per your notes, so an ADR to bring it back is
+      still to write); a key for New chat (ctrl-n is add-project). (Haiku spike calls: moot, real usage is allowed up to
+      $50. Editable Note: see "Run 7 P3-fix".)
 - [ ] Security findings to decide (`docs/archive/plans/audit-backend.md` I3, I4): "always allow" is per tool name (one Bash approves all
       Bash); `global/claude_bin` can be set by any socket client.
 - [ ] **Use it for three real sessions** (SPEC §8 ship rule): `cargo build --release && target/release/clerse`.
-- [ ] Real quota spent overnight: ~$0.05 total (4 haiku turns to record `fixtures/claude/`, 3 for the
-      real-claude smoke test in `docs/PROGRESS.md`). Tests use `clerse-fake-claude` only.
 - [ ] Review practice suggestion (CLAUDE.md): start with `crates/clerse-daemon/README.md`, then
-      `claude.rs::Turn` (stream parsing + resume planning) and `permissions.rs` (timeout race).
+      `drivers/claude/turn.rs` `Turn` (stream parsing + resume planning) and `control/permissions.rs` (timeout race).
 
 - [ ] **Run 7 P2a (plan, ADR 0010 "As built")**: task list id per CHAT not per branch (forks keep finding their
       tasks; TaskList shows sibling branches' tasks); the `--tools` list incl. WebFetch; plans stored per node
@@ -131,7 +130,7 @@ Things the overnight agent could not do or decide alone. Nothing needed sudo.
       tip), and only a turn sent from that reply gets the note.
 - [ ] **Run 7 P3 (G5), undo for inbox decisions: hold, then send (lead default).** A sent
       `permission.respond` cannot be taken back (no daemon undo), so the Hub holds a y / a / n / N answer for
-      4 to 5 s (5 ticks of the view's 1 s ticker, `menu_live::HOLD_TICKS`; the first tick can come at once) before sending it. While held
+      4 to 5 s (5 ticks of the view's 1 s ticker, `hub::live::HOLD_TICKS`; the first tick can come at once) before sending it. While held
       the request reads as decided in the Hub ("u undo" on its Decided row) and `u` takes it back, `ctrl-r` holds
       it again. It is sent sooner when the request's own deadline is under 2 s away, and dropped when the request
       resolved elsewhere first. Costs: every Hub answer reaches Claude ~5 s later; the canvas card still shows the
@@ -139,13 +138,10 @@ Things the overnight agent could not do or decide alone. Nothing needed sudo.
       before any older Hub action (it is always the newest). Alternatives: send at once and make `u` a no-op with
       a status line; or a shorter hold. Canvas-card answers (y / a / n on the card) are not held.
 
-- [ ] **Run 7 P3-fix, left out (not small).** (1) Add drawer "Note" stays disabled: a note View needs a text
-      editor inside a View tab (none exists; btw "Pin to viewer" notes are read-only), and an empty, uneditable
-      note is useless. Image and File rows now work (picker -> `view.create`, `viewer::user_file_view`); an image
-      tab still draws "image (type)", not the picture. (2) Hub Organize stays fixture-only: it needs a live
-      screen, marking, its bar keys, real collection targets and New collection (a screen port, not a wiring
-      fix on existing RPCs). Both are v0.1 spec items (§4, §9): decide whether they ship in v0.1.0. (Organize: now a
-      v0.1.0 P1 item, V010-SPEC §9.)
+- [ ] **Run 7 P3-fix, left out (not small).** Add drawer "Note" stays disabled: a note View needs a text
+      editor inside a View tab (none exists; btw "Pin to viewer" notes are read-only). Image and File rows work
+      (`viewer::user_file_view`); an image tab still draws "image (type)", not the picture. Decide whether the
+      Note editor ships in v0.1.0 (V010-SPEC §4). (Hub Organize: decided, a v0.1.0 P1 item, V010-SPEC §9.)
 
 ## Known gaps (v0.5 candidates, not bugs)
 - No IME composition; multi-select AskUserQuestion takes one answer.
