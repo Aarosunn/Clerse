@@ -2665,6 +2665,98 @@ async fn project_update_collects_and_archives_softly() {
     assert_eq!(unknown.unwrap_err().0, "not_found");
 }
 
+/// H5 (hub-spec 7): a message sent in an archived canvas brings it back to Recent in its
+/// collection, at the request: a send refused as busy restores it too, a malformed one does not.
+#[tokio::test]
+async fn sending_in_an_archived_canvas_restores_it() {
+    let env = Env::new("deny").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let side = c.call("collection.add", json!({"name": "Side"})).await["id"].clone();
+    c.call(
+        "project.update",
+        json!({"project_id": pid, "collection_id": side}),
+    )
+    .await;
+    // A turn holds the chat, then the canvas is archived.
+    c.call("turn.send", json!({"node_id": root, "prompt": "write"}))
+        .await;
+    let req = c.control_request().await;
+    c.call(
+        "project.update",
+        json!({"project_id": pid, "state": "archived"}),
+    )
+    .await;
+
+    // Malformed (the root is a sent user message now; busy is the answer that wins, as in
+    // `two_chats_stream_at_once_and_one_chat_twice_is_busy`): still archived.
+    let bad = c
+        .try_call("turn.send", json!({"node_id": root, "prompt": "hi"}))
+        .await;
+    assert_eq!(bad.unwrap_err().0, "busy");
+    assert_eq!(
+        c.call("project.list", json!({})).await[0]["state"],
+        "archived"
+    );
+
+    // Busy, but a send: restored, collection kept.
+    let busy = c
+        .try_call("turn.send", json!({"node_id": req.node_id, "prompt": "hi"}))
+        .await;
+    assert_eq!(busy.unwrap_err().0, "busy");
+    c.wait_event(|e| {
+        matches!(e, Event::ProjectUpdated { project }
+            if project.id == pid && project.state == clerse_protocol::ItemState::Active)
+    })
+    .await;
+    let listed = c.call("project.list", json!({})).await;
+    assert!(listed[0].get("state").is_none(), "active: {listed}");
+    assert_eq!(listed[0]["collection_id"], side);
+    // Stamped, so the Hub's Recent puts it on top though the refused send made no node.
+    assert!(listed[0]["restored_at"].is_i64(), "{listed}");
+
+    c.call(
+        "permission.respond",
+        json!({"request_id": req.request_id, "decision": "deny"}),
+    )
+    .await;
+    c.wait_event(|e| matches!(e, Event::Result { .. })).await;
+
+    // Idle and accepted: a send from the reply restores it, and so does a resend of the sent
+    // message; a resend of the reply (not a sent user message) does not.
+    let reply = req.node_id;
+    for (method, params) in [
+        ("turn.send", json!({"node_id": reply, "prompt": "again"})),
+        ("turn.resend", json!({"node_id": root})),
+    ] {
+        c.call(
+            "project.update",
+            json!({"project_id": pid, "state": "archived"}),
+        )
+        .await;
+        let wrong = c.try_call("turn.resend", json!({"node_id": reply})).await;
+        assert_eq!(wrong.unwrap_err().0, "bad_request");
+        assert_eq!(
+            c.call("project.list", json!({})).await[0]["state"],
+            "archived",
+            "{method}"
+        );
+        let started = c.call(method, params).await;
+        let aid = started["assistant_node"]["id"].as_i64().unwrap();
+        let listed = c.call("project.list", json!({})).await;
+        assert!(listed[0].get("state").is_none(), "{method}: {listed}");
+        assert_eq!(listed[0]["collection_id"], side);
+        let req = c.control_request().await;
+        c.call(
+            "permission.respond",
+            json!({"request_id": req.request_id, "decision": "deny"}),
+        )
+        .await;
+        c.wait_event(|e| matches!(e, Event::Result { node_id, .. } if *node_id == aid))
+            .await;
+    }
+}
+
 /// The workspaces of each `project_updated` up to the next `collections_updated`, in order.
 async fn updated_until_list_change(c: &mut Client) -> Vec<i64> {
     let mut ids = vec![];
@@ -4006,9 +4098,63 @@ async fn adding_an_archived_workspace_again_restores_it() {
     let again = c.call("project.add", json!({"path": env.proj()})).await;
     assert_eq!(again["id"], id);
     assert!(again.get("state").is_none_or(|s| s == "active"), "{again}");
+    // Stamped: the Hub's Recent shows it on top.
+    assert!(again["restored_at"].is_i64(), "{again}");
     let listed = c.call("project.list", json!({})).await;
     assert_eq!(listed.as_array().unwrap().len(), 1);
     assert!(listed[0].get("state").is_none(), "{listed}");
+
+    // H8a, the Hub's New with the viewed collection: a new folder is filed there; an archived
+    // workspace ignores it (keeps the Inbox) and is restored with its event; an unknown
+    // collection adds nothing.
+    c.call("events.subscribe", json!({"project_id": id})).await;
+    let work = c.call("collection.add", json!({"name": "Work"})).await["id"].clone();
+    let fresh_dir = env.dir.path().join("fresh");
+    std::fs::create_dir(&fresh_dir).unwrap();
+    let fresh = c
+        .call(
+            "project.add",
+            json!({"path": fresh_dir, "collection_id": work}),
+        )
+        .await;
+    assert_eq!(fresh["collection_id"], work);
+    assert!(fresh.get("restored_at").is_none(), "{fresh}");
+    c.call(
+        "project.update",
+        json!({"project_id": id, "state": "archived"}),
+    )
+    .await;
+    let back = c
+        .call(
+            "project.add",
+            json!({"path": env.proj(), "collection_id": work}),
+        )
+        .await;
+    assert_eq!(back["id"], id);
+    assert!(back.get("collection_id").is_none(), "Inbox kept: {back}");
+    assert!(back.get("state").is_none(), "{back}");
+    c.wait_event(|e| {
+        matches!(e, Event::ProjectUpdated { project }
+            if project.id == id && project.state == clerse_protocol::ItemState::Active)
+    })
+    .await;
+    let gone_dir = env.dir.path().join("gone");
+    std::fs::create_dir(&gone_dir).unwrap();
+    let unknown = c
+        .try_call(
+            "project.add",
+            json!({"path": gone_dir, "collection_id": 99}),
+        )
+        .await;
+    assert_eq!(unknown.unwrap_err().0, "not_found");
+    assert_eq!(
+        c.call("project.list", json!({}))
+            .await
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
 }
 
 #[tokio::test]

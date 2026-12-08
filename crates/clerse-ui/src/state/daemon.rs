@@ -48,6 +48,8 @@ impl Model {
         self.activity.clear();
         self.leave_modal();
         self.menu_list_pending = false;
+        // The Hub's adds in flight died with the socket too.
+        self.menu.adding.clear();
         // A prompt waiting for its root node must not auto-send after reconnect.
         if let Some(p) = self.queued_prompt.take() {
             self.restore_prompt(&p);
@@ -88,6 +90,10 @@ impl Model {
                 if let Some(p) = self.queued_prompt.take() {
                     self.restore_prompt(&p);
                 }
+            }
+            // The Hub's New that never got an answer: nothing to wait for.
+            Call::ProjectAdd { .. } => {
+                menu_live::add_answered(&mut self.menu, call);
             }
             _ => {}
         }
@@ -166,6 +172,13 @@ impl Model {
             .collect()
     }
 
+    /// The answer to `call` is the Hub's when the Hub sent it ([`Model::add_folder`]) and still
+    /// shows; either way the Hub's snapshot for it is used up.
+    fn hub_add(&mut self, call: &Call) -> Option<menu_live::Adding> {
+        let before = menu_live::add_answered(&mut self.menu, call);
+        before.filter(|_| self.view == View::Menu)
+    }
+
     /// The daemon answered `call`. Returns follow-up calls.
     pub fn on_response(&mut self, call: &Call, result: Result<Value, RpcError>) -> Vec<Call> {
         let value = match result {
@@ -191,6 +204,8 @@ impl Model {
                 return vec![];
             }
             Err(e) => {
+                // The Hub's New: taken before `on_send_failed` drops it.
+                let hub = matches!(call, Call::ProjectAdd { .. }) && self.hub_add(call).is_some();
                 // On the Hub the canvas status is not drawn: the error is its toast too, in
                 // place of what the Hub said for the call (a delete's "Deleted ...").
                 self.notice(format!("{}: {}", method_name(call), e.message));
@@ -205,7 +220,9 @@ impl Model {
                     Call::PermissionRespond { request_id, .. } if e.code == ErrorCode::NotFound => {
                         self.drop_permission(request_id);
                     }
-                    Call::ProjectAdd { path } => {
+                    // The Hub's New: the toast says why; no path field opens behind the Hub.
+                    Call::ProjectAdd { .. } if hub => {}
+                    Call::ProjectAdd { path, .. } => {
                         self.path_input.set(path);
                         self.enter_mode(Mode::AddProject);
                     }
@@ -299,9 +316,20 @@ impl Model {
                 vec![]
             }
             Call::ProjectAdd { .. } => {
+                let hub = self.hub_add(call);
                 let Some(project) = parse::<Project>(value) else {
                     return vec![];
                 };
+                if let Some(before) = hub {
+                    // The Hub stays: the canvas is new, existing or restored (hub-spec 6).
+                    match self.projects.iter_mut().find(|p| p.id == project.id) {
+                        Some(p) => *p = project.clone(),
+                        None => self.projects.push(project.clone()),
+                    }
+                    let live = self.menu_live(0);
+                    menu_live::added(&mut self.menu, &live, &project, before);
+                    return vec![];
+                }
                 let status = format!("project {} — Enter to write a prompt", project.name);
                 let id = project.id;
                 if !self.projects.iter().any(|p| p.id == id) {

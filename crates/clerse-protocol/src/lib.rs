@@ -876,13 +876,22 @@ mod tests {
             project: Project {
                 collection_id: 3,
                 state: ItemState::Archived,
-                ..p
+                ..p.clone()
             },
         };
         let v: Value = serde_json::from_str(&encode(&ev)).unwrap();
         assert_eq!(v["event"], "project_updated");
         assert_eq!(v["project"]["collection_id"], 3);
         assert_eq!(serde_json::from_value::<Event>(v).unwrap(), ev);
+        // A restored workspace says when (H8a fix); absent on a record that never was.
+        assert_eq!(p.restored_at, None);
+        let restored = Project {
+            restored_at: Some(9),
+            ..p
+        };
+        let v = serde_json::to_value(&restored).unwrap();
+        assert_eq!(v["restored_at"], 9);
+        assert_eq!(serde_json::from_value::<Project>(v).unwrap(), restored);
     }
 
     /// H4a: the Hub moves and archives its marked canvases in one call. Each patch goes out as
@@ -911,6 +920,33 @@ mod tests {
             }
         );
         assert_eq!(serde_json::to_value(&r).unwrap(), v);
+    }
+
+    /// H8a: the Hub's New puts a new canvas in the viewed collection; without one (an old
+    /// client, `ctrl-n`) the call keeps its old shape.
+    #[test]
+    fn project_add_takes_an_optional_collection() {
+        for (v, collection_id) in [
+            (
+                json!({"id": 1, "method": "project.add", "params": {"path": "/p"}}),
+                None,
+            ),
+            (
+                json!({"id": 2, "method": "project.add",
+                    "params": {"path": "/p", "collection_id": 3}}),
+                Some(3),
+            ),
+        ] {
+            let r = parse(v.clone());
+            assert_eq!(
+                r.call,
+                Call::ProjectAdd {
+                    path: "/p".into(),
+                    collection_id
+                }
+            );
+            assert_eq!(serde_json::to_value(&r).unwrap(), v, "goes out as typed");
+        }
     }
 
     #[test]

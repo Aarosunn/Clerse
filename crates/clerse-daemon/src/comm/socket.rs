@@ -324,7 +324,10 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
                 off_canvas: Some(off_canvas),
             },
         )?),
-        Call::ProjectAdd { path } => {
+        Call::ProjectAdd {
+            path,
+            collection_id,
+        } => {
             let canon =
                 std::fs::canonicalize(&path).map_err(|e| bad_request(format!("{path}: {e}")))?;
             if !canon.is_dir() {
@@ -337,17 +340,19 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_else(|| path.to_owned());
-            let p = store.add_project(path, &name).map_err(internal)?;
-            // Adding an archived workspace again brings it back to Recent (picking its folder
-            // restores it, menu.js; formerly trashed ones are archived since migration 0017).
+            let p = match collection_id {
+                // The Hub's New: a new workspace lands in the collection it views (H8a).
+                Some(c) => store
+                    .add_project_in(path, &name, c)
+                    .map_err(internal)?
+                    .map_err(collections::refused)?,
+                None => store.add_project(path, &name).map_err(internal)?,
+            };
+            // Adding an archived workspace again brings it back to the top of Recent (picking
+            // its folder restores it, menu.js; formerly trashed ones are archived since
+            // migration 0017).
             if p.state == clerse_protocol::ItemState::Archived {
-                let p = chat::update_project(
-                    app,
-                    p.id,
-                    None,
-                    Some(clerse_protocol::ItemState::Active),
-                )?;
-                return to_value(p);
+                return to_value(chat::restore(app, p.id)?);
             }
             to_value(p)
         }

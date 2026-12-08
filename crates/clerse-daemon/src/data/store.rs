@@ -38,6 +38,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/0017_trash_to_archive.sql"),
     include_str!("../../migrations/0018_collections.sql"),
     include_str!("../../migrations/0019_allow_rules.sql"),
+    include_str!("../../migrations/0020_project_restored_at.sql"),
 ];
 
 pub type DbResult<T> = rusqlite::Result<T>;
@@ -321,6 +322,31 @@ impl Store {
         }
         tx.commit()?;
         Ok(Ok(done))
+    }
+
+    /// Bring archived workspace `id` back (adding its folder again, or a send in it): active,
+    /// with `restored_at` = now so the Hub's Recent shows it on top. An active one is returned
+    /// as it is (`false`: nothing changed). Not the undo of an archive: that is
+    /// [`Store::update_project`], which leaves `restored_at` alone. `None` for an unknown id.
+    pub fn restore_project(&self, id: ProjectId) -> DbResult<Option<(Project, bool)>> {
+        let db = self.db();
+        let changed = db.execute(
+            "UPDATE projects SET state = ?2, restored_at = ?3 WHERE id = ?1 AND state = ?4",
+            params![
+                id,
+                enum_str(&ItemState::Active),
+                now_ms(),
+                enum_str(&ItemState::Archived)
+            ],
+        )? > 0;
+        let p = db
+            .query_row(
+                &format!("SELECT {PROJECT_COLS} FROM projects WHERE id = ?1"),
+                [id],
+                project_from_row,
+            )
+            .optional()?;
+        Ok(p.map(|p| (p, changed)))
     }
 
     /// Remember the uuid of the last assistant message of `id`'s turn (the `--resume-session-at` point).
@@ -1015,7 +1041,7 @@ fn migrate(conn: &Connection, migrations: &[&str]) -> DbResult<()> {
     Ok(())
 }
 
-const PROJECT_COLS: &str = "id, path, name, created_at, collection_id, state";
+const PROJECT_COLS: &str = "id, path, name, created_at, collection_id, state, restored_at";
 
 fn save_node_on(db: &Connection, node: &Node) -> DbResult<()> {
     db.execute(
@@ -1043,6 +1069,7 @@ fn project_from_row(r: &Row) -> DbResult<Project> {
         state: serde_json::from_value(Value::String(state)).map_err(|e| {
             rusqlite::Error::FromSqlConversionFailure(5, rusqlite::types::Type::Text, Box::new(e))
         })?,
+        restored_at: r.get(6)?,
     })
 }
 
@@ -1239,6 +1266,40 @@ mod tests {
         assert_eq!(a2.status, NodeStatus::Error);
         assert_eq!(a2.content.text, "hi");
         assert_eq!(s.ancestors(a.id).unwrap(), vec![root]);
+    }
+
+    /// H8a fix: a restore (adding the folder again, a send) stamps `restored_at`; an active
+    /// workspace is left alone, and an archive's undo (`update_project`) keeps the stamp it had,
+    /// so `u` puts a canvas back where it was in Recent.
+    #[test]
+    fn restore_project_stamps_only_an_archived_workspace() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Store::open(&dir.path().join("t.db")).unwrap();
+        let p = s.add_project("/x", "x").unwrap();
+        assert_eq!(p.restored_at, None);
+        assert_eq!(s.restore_project(p.id).unwrap(), Some((p.clone(), false)));
+        assert_eq!(s.restore_project(99).unwrap(), None);
+
+        s.update_project(p.id, None, Some(ItemState::Archived))
+            .unwrap()
+            .unwrap();
+        let t0 = now_ms();
+        let (back, changed) = s.restore_project(p.id).unwrap().unwrap();
+        assert!(changed);
+        assert_eq!(back.state, ItemState::Active);
+        let stamp = back.restored_at.expect("stamped");
+        assert!(stamp >= t0, "{stamp} < {t0}");
+        assert_eq!(s.get_project(p.id).unwrap().unwrap(), back);
+
+        // Archive and undo it: still the first restore's stamp.
+        s.update_project(p.id, None, Some(ItemState::Archived))
+            .unwrap()
+            .unwrap();
+        let (undone, _) = s
+            .update_project(p.id, None, Some(ItemState::Active))
+            .unwrap()
+            .unwrap();
+        assert_eq!(undone.restored_at, Some(stamp));
     }
 
     #[test]
@@ -1441,7 +1502,15 @@ mod tests {
             .unwrap();
         assert_eq!(
             cols,
-            ["id", "path", "name", "created_at", "state", "collection_id"]
+            [
+                "id",
+                "path",
+                "name",
+                "created_at",
+                "state",
+                "collection_id",
+                "restored_at"
+            ]
         );
         let nodes: i64 = db
             .query_row("SELECT COUNT(*) FROM nodes WHERE project_id = 4", [], |r| {
@@ -1449,7 +1518,8 @@ mod tests {
             })
             .unwrap();
         assert_eq!(nodes, 1);
-        // Every migration after 17 ran (0019, H7b's allow rules, came after this test).
+        // Every migration after 17 ran: 0019 (allow rules) and 0020 (`restored_at`) came after
+        // this test.
         let version: i64 = db
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .unwrap();

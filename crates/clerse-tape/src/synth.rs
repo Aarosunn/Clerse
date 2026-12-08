@@ -272,7 +272,10 @@ pub fn synth(n_deltas: usize, threads: usize, gap_ms: u64) -> Tape {
         ..Default::default()
     };
     b.call(
-        Call::ProjectAdd { path: PATH.into() },
+        Call::ProjectAdd {
+            path: PATH.into(),
+            collection_id: None,
+        },
         serde_json::to_value(&project).unwrap(),
     );
     b.t += 1;

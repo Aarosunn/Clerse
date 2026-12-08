@@ -100,9 +100,16 @@ pub enum Call {
     /// `node_id` is not a root, `not_found` if unknown.
     #[serde(rename = "chat.canvas")]
     ChatCanvas { node_id: NodeId, off_canvas: bool },
-    /// → `Project`. Adding an existing path returns the existing project.
+    /// → `Project`. Adding an existing path returns the existing project (an archived one is
+    /// restored to active, with `project_updated`). `collection_id` puts a new workspace in that
+    /// collection (default: the Inbox; `not_found` when it is unknown or deleted); for an
+    /// existing path it is ignored, so the Hub's New never moves a canvas.
     #[serde(rename = "project.add")]
-    ProjectAdd { path: String },
+    ProjectAdd {
+        path: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        collection_id: Option<CollectionId>,
+    },
     /// → `Node[]` in tree preorder (see [`preorder`](crate::preorder)). Deleted branches are left out.
     #[serde(rename = "node.list")]
     NodeList { project_id: ProjectId },

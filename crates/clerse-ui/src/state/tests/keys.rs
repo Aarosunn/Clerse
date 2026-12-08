@@ -467,7 +467,8 @@ fn add_project_flow_prefills_cwd_and_opens_it() {
     assert_eq!(
         calls,
         vec![Call::ProjectAdd {
-            path: "/home/me/code/x".into()
+            path: "/home/me/code/x".into(),
+            collection_id: None,
         }]
     );
     let next = m.on_response(&calls[0], Ok(json!(project(3, "x"))));

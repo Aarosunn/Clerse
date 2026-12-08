@@ -198,6 +198,25 @@ impl Store {
         tx.commit()?;
         Ok(Ok((c, Some(moved))))
     }
+
+    /// [`Store::add_project`] that files a NEW workspace in collection `id` (H8a: the Hub's New
+    /// adds to the viewed collection). A path that is a workspace already returns it as it is,
+    /// in its own collection, whatever `id` is; only a new one needs `id` to be live.
+    pub fn add_project_in(&self, path: &str, name: &str, id: CollectionId) -> Outcome<Project> {
+        let db = self.db();
+        let sql = format!("SELECT {PROJECT_COLS} FROM projects WHERE path = ?1");
+        if let Some(p) = db.query_row(&sql, [path], project_from_row).optional()? {
+            return Ok(Ok(p));
+        }
+        if !is_live(&db, id)? {
+            return Ok(Err(Refusal::NoCollection(id)));
+        }
+        db.execute(
+            "INSERT INTO projects (path, name, created_at, collection_id) VALUES (?1, ?2, ?3, ?4)",
+            params![path, name, now_ms(), id],
+        )?;
+        Ok(Ok(db.query_row(&sql, [path], project_from_row)?))
+    }
 }
 
 /// True when `id` is a collection that is not deleted.
@@ -462,6 +481,63 @@ mod tests {
         assert_eq!(
             s.update_project(42, None, None).unwrap(),
             Err(Refusal::NoProject(42))
+        );
+    }
+
+    /// H8a: the Hub's New files a new workspace in the viewed collection; a path that is a
+    /// workspace already keeps the collection it has, archived or not (its restore is the
+    /// caller's).
+    #[test]
+    fn add_project_in_files_only_a_new_workspace() {
+        let (_d, s) = store();
+        let work = add(&s, "Work");
+        let p = s.add_project_in("/p", "p", work).unwrap().unwrap();
+        assert_eq!(p.collection_id, work);
+        assert_eq!(s.get_project(p.id).unwrap().unwrap(), p);
+        let old = s.add_project("/old", "old").unwrap();
+        s.update_project(old.id, None, Some(ItemState::Archived))
+            .unwrap()
+            .unwrap();
+        let again = s.add_project_in("/old", "old", work).unwrap().unwrap();
+        assert_eq!(
+            (again.id, again.collection_id, again.state),
+            (old.id, INBOX, ItemState::Archived)
+        );
+        // Unknown or deleted: refused, and nothing is added. An existing path is still answered.
+        let gone = add(&s, "Gone");
+        s.delete_collection(gone).unwrap().unwrap();
+        for c in [gone, 99] {
+            assert_eq!(
+                s.add_project_in("/q", "q", c).unwrap(),
+                Err(Refusal::NoCollection(c))
+            );
+        }
+        assert_eq!(s.list_projects().unwrap().len(), 2);
+        assert_eq!(s.add_project_in("/p", "p", 99).unwrap(), Ok(p));
+    }
+
+    /// H5: what a send in an archived canvas does to it (`turn::begin_turn`): back to active in
+    /// the collection it had; an active one does not change (so no `project_updated`).
+    #[test]
+    fn restoring_an_archived_workspace_keeps_its_collection() {
+        let (_d, s) = store();
+        let work = add(&s, "Work");
+        let p = s.add_project("/p", "p").unwrap().id;
+        s.update_project(p, Some(work), Some(ItemState::Archived))
+            .unwrap()
+            .unwrap();
+        let restore = |s: &Store| {
+            let (q, changed) = s
+                .update_project(p, None, Some(ItemState::Active))
+                .unwrap()
+                .unwrap();
+            (q.collection_id, q.state, changed)
+        };
+        assert_eq!(restore(&s), (work, ItemState::Active, true));
+        assert_eq!(
+            restore(&s),
+            (work, ItemState::Active, false),
+            "already active"
         );
     }
 

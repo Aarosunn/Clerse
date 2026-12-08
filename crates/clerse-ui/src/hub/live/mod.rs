@@ -10,7 +10,9 @@
 //! collection are the locations Home lists (opening an archived one does not restore it);
 //! outside Archive the list marks Yazi-style ([`marks`], H4a): `space`, `v`, `x` and `p` move
 //! canvases between collections and `dd` archives the marked ones, else the cursor's; dragging
-//! rows onto a sidebar collection moves them too ([`drag`], H4b);
+//! rows onto a sidebar collection moves them too ([`drag`], H4b); New picks a folder and adds a
+//! canvas in the viewed collection, or finds the one that folder has and opens it ([`added`],
+//! H8a);
 //! agent → "Claude Code" for every row; "N live" chip → hidden (0); settings sheet → Daemon
 //! (status, counts, the real paths), Permissions (H7b: the timeout, what a timeout does, the
 //! model, and the always-allowed tools the daemon stores, removable with `d d` / `x` and `u`;
@@ -31,7 +33,7 @@
 //! for its undo window ([`Held`]) and said on the sheet's own line. Gone with it: misc-6's
 //! inbox screen and request pane, its kind chips and "Decided today".
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 
 use clerse_protocol::{
     AllowRule, Call, ClaudeUsage, Collection, CollectionId, CostReport, Decision, INBOX, ItemState,
@@ -44,6 +46,7 @@ use crate::derive::{str_of, target, threads, title_of};
 use crate::hub::model::*;
 use crate::state::questions;
 
+mod added;
 mod ctx;
 mod drag;
 mod home;
@@ -56,6 +59,9 @@ mod sidebar;
 mod ui;
 mod waiting;
 pub mod when;
+pub use added::{
+    Adding, OPEN_DELAY_MS, Opening, add_answered, added, begin_add, can_add, open_due, open_timer,
+};
 use ctx::*;
 use home::*;
 use keys::*;
@@ -283,6 +289,11 @@ pub struct MenuState {
     /// The `project.update_many` a move or an archive sent, with the marks and the cut it took:
     /// until the daemon answers, to give them back on a refusal ([`update_refused`]).
     pub taken: Option<(Call, marks::Picks)>,
+    /// The Hub's `project.add`s (its New) waiting for the daemon's answer, oldest first, each
+    /// with what the Hub knew when it sent it ([`begin_add`], [`add_answered`]).
+    pub adding: VecDeque<(Call, Adding)>,
+    /// The existing canvas a New found, opening once its toast has shown a while ([`added`]).
+    pub opening: Option<Opening>,
     /// Toasts said so far: the next toast's serial.
     toasts: u64,
 }

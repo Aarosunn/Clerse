@@ -259,7 +259,7 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
             toggle(st);
             None
         }
-        Click::New => Some(Action::PickFolder),
+        Click::New => can_add(st).then_some(Action::PickFolder),
         Click::Nav(_)
         | Click::Collection(_)
         | Click::AddCollection

@@ -419,7 +419,7 @@ pub fn open_waiting(st: &mut MenuState, live: &Live) {
 }
 
 /// Close Waiting: back to the list, its say line gone with it.
-fn close(st: &mut MenuState) {
+pub(super) fn close_waiting(st: &mut MenuState) {
     st.layer = Layer::None;
     st.keys = false;
     st.toast = None;
@@ -465,7 +465,7 @@ pub(super) fn waiting_key(st: &mut MenuState, live: &Live, key: &str) -> Option<
             None
         }
         "escape" => {
-            close(st);
+            close_waiting(st);
             None
         }
         "j" | "down" | "k" | "up" => {

@@ -58,6 +58,11 @@ pub struct Project {
     pub collection_id: CollectionId,
     #[serde(default, skip_serializing_if = "ItemState::is_active")]
     pub state: ItemState,
+    /// Unix milliseconds, UTC: when adding its folder again or a message sent in it last brought
+    /// it back from Archive (an undo of an archive does not count). The Hub's Recent counts it
+    /// as activity, so a restored canvas goes to the top. Omitted on the wire while `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restored_at: Option<i64>,
 }
 
 impl Default for Project {
@@ -71,6 +76,7 @@ impl Default for Project {
             created_at: 0,
             collection_id: INBOX,
             state: ItemState::Active,
+            restored_at: None,
         }
     }
 }
