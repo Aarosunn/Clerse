@@ -23,6 +23,11 @@ fn menu_model() -> Model {
                 scope: "global".into(),
                 key: "permission_on_timeout".into()
             },
+            // H7c: latest Claude plan limits.
+            Call::SettingsGet {
+                scope: "global".into(),
+                key: "usage.claude".into()
+            },
         ]
     );
     // The list answer asks only for the other project; no re-subscribe.
@@ -546,6 +551,46 @@ fn the_hub_loads_the_always_allowed_tools_and_the_timeout_choice() {
     assert_eq!(m.perform(Action::Send(set.clone())), vec![set.clone()]);
     m.on_response(&set, Ok(Value::Null));
     assert_eq!(m.menu_live(0).on_timeout.as_deref(), Some("continue"));
+}
+
+/// H7c: Settings > Usage loads `global/usage.claude` when the Hub opens (or connects on it) and
+/// replaces it from `usage_updated`; null or unreadable values show empty safely.
+#[test]
+fn the_hub_loads_and_updates_claude_usage() {
+    use clerse_protocol::{ClaudeUsage, UsageWindow};
+    let get = Call::SettingsGet {
+        scope: "global".into(),
+        key: USAGE_CLAUDE_KEY.into(),
+    };
+    let mut m = Model::new("/");
+    assert!(!m.on_connected().contains(&get));
+    m.view = View::Menu;
+    for calls in [m.on_connected(), m.menu_refresh()] {
+        assert!(calls.contains(&get));
+    }
+    let mut windows = std::collections::BTreeMap::new();
+    windows.insert(
+        "five_hour".into(),
+        UsageWindow {
+            utilization: 0.34,
+            resets_at: 1_800_000_000_000,
+            status: "allowed".into(),
+        },
+    );
+    let report = ClaudeUsage {
+        windows,
+        received_at: 1_764_000_000_000,
+    };
+    m.on_response(&get, Ok(json!(report)));
+    assert_eq!(m.menu_live(0).claude_usage.as_ref(), Some(&report));
+    m.on_response(&get, Ok(Value::Null));
+    assert_eq!(m.menu_live(0).claude_usage, None);
+    let mut next = report.clone();
+    next.received_at += 60_000;
+    m.apply(Event::UsageUpdated {
+        usage: next.clone(),
+    });
+    assert_eq!(m.menu_live(0).claude_usage.as_ref(), Some(&next));
 }
 
 #[test]

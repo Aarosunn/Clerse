@@ -1,7 +1,7 @@
 //! Server-pushed events (they never carry an `id`).
 
 use crate::records::{
-    AllowRule, Aside, AsideId, Collection, EndReason, Node, NodeId, PermissionOutcome,
+    AllowRule, Aside, AsideId, ClaudeUsage, Collection, EndReason, Node, NodeId, PermissionOutcome,
     PermissionRequest, PlanTask, Project, ProjectId, View, ViewId,
 };
 use serde::{Deserialize, Serialize};
@@ -101,6 +101,12 @@ pub enum Event {
     /// like `collections_updated`.
     AllowRulesUpdated {
         rules: Vec<AllowRule>,
+    },
+    /// Claude Code's plan limits updated (the CLI sent a `rate_limit_event`). Carries the latest
+    /// report (same value stored under `settings` `global/usage.claude`). Sent to every
+    /// connection, subscribed or not, like `allow_rules_updated`.
+    UsageUpdated {
+        usage: ClaudeUsage,
     },
     /// `aside.delete` hid this aside; every connection drops it (not only the caller).
     AsideDeleted {

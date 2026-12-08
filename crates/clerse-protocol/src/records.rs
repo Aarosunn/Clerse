@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 pub type ProjectId = i64;
 pub type CollectionId = i64;
@@ -599,6 +600,31 @@ pub struct AllowRule {
     pub tool: String,
     /// Unix ms: when the answer was given.
     pub created_at: i64,
+}
+
+/// The `global` setting key holding the latest [`ClaudeUsage`] report (`settings.get`).
+pub const USAGE_CLAUDE_KEY: &str = "usage.claude";
+
+/// One rate-limit window from Claude's `rate_limit_event` (`unifiedWindows`).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct UsageWindow {
+    /// 0.0–1.0 fraction reported by the CLI.
+    pub utilization: f64,
+    /// Unix ms, UTC: when this window resets (converted from the CLI's unix-seconds `resetsAt`).
+    pub resets_at: i64,
+    /// `"allowed"`, `"allowed_warning"`, `"rejected"`, or any other value the CLI sends.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub status: String,
+}
+
+/// Latest Claude Code plan usage (`settings.get global/usage.claude`, `Event::UsageUpdated`).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+pub struct ClaudeUsage {
+    /// Latest entry per window key (`"five_hour"`, `"seven_day"`, ...).
+    #[serde(default)]
+    pub windows: BTreeMap<String, UsageWindow>,
+    /// Unix ms, UTC (daemon clock): when the last `rate_limit_event` arrived.
+    pub received_at: i64,
 }
 
 /// One step of a branch's plan, built by the daemon from Claude's `TaskCreate` / `TaskUpdate`

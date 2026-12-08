@@ -26,8 +26,9 @@
 use std::collections::{BTreeSet, HashMap};
 
 use clerse_protocol::{
-    AllowRule, Call, Collection, CollectionId, DecidedPermission, Decision, INBOX, ItemState, Node,
-    NodeId, NodeStatus, PermissionOutcome, PermissionRequest, Project, ProjectId, Role, ToolCall,
+    AllowRule, Call, ClaudeUsage, Collection, CollectionId, DecidedPermission, Decision, INBOX,
+    ItemState, Node, NodeId, NodeStatus, PermissionOutcome, PermissionRequest, Project, ProjectId,
+    Role, ToolCall,
 };
 use serde_json::{Value, json};
 
@@ -110,6 +111,8 @@ pub struct Live {
     pub allow_rules: Vec<AllowRule>,
     /// `global/permission_on_timeout` ("continue" or "stop"); None = the daemon default.
     pub on_timeout: Option<String>,
+    /// `global/usage.claude`: latest Claude Code plan limits from `rate_limit_event`.
+    pub claude_usage: Option<ClaudeUsage>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

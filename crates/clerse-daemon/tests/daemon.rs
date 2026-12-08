@@ -5183,3 +5183,54 @@ async fn a_daemon_shutdown_mid_block_keeps_the_streamed_text() {
     assert_eq!(a.content.text, "Hello");
     assert_eq!(a.content.end, Some(EndReason::DaemonRestarted));
 }
+
+/// H7c: replaying a recorded fixture with `rate_limit_event` merges every `unifiedWindows` entry,
+/// stamps `received_at`, broadcasts `usage_updated` to every connection (subscribed or not), and
+/// keeps the report under `settings.get global/usage.claude` across a daemon restart.
+#[tokio::test]
+async fn rate_limit_event_updates_stored_usage_and_notifies_every_client() {
+    let mut env = Env::new("model_fable_turn").await;
+    let mut c = env.client().await;
+    let mut watcher = env.client().await;
+    let get = json!({"scope": "global", "key": clerse_protocol::USAGE_CLAUDE_KEY});
+    assert_eq!(c.call("settings.get", get.clone()).await, Value::Null);
+
+    let (_, root) = c.setup(&env.proj()).await;
+    c.call("turn.send", json!({"node_id": root, "prompt": "hi"}))
+        .await;
+    let Event::UsageUpdated { usage } = watcher
+        .wait_event(|e| matches!(e, Event::UsageUpdated { .. }))
+        .await
+    else {
+        unreachable!()
+    };
+    c.wait_event(|e| matches!(e, Event::Result { .. })).await;
+    assert!(usage.received_at > 0);
+    assert_eq!(
+        usage.windows["five_hour"],
+        clerse_protocol::UsageWindow {
+            utilization: 0.5,
+            resets_at: 1_800_000_000_000,
+            status: "allowed".into(),
+        }
+    );
+    assert_eq!(
+        usage.windows["seven_day"],
+        clerse_protocol::UsageWindow {
+            utilization: 0.5,
+            resets_at: 1_800_604_800_000,
+            status: "allowed".into(),
+        }
+    );
+    assert!(usage.windows.contains_key("seven_day_overage_included"));
+    let stored: clerse_protocol::ClaudeUsage =
+        serde_json::from_value(c.call("settings.get", get.clone()).await).unwrap();
+    assert_eq!(stored, usage);
+    drop((c, watcher));
+
+    env.restart().await;
+    let mut c = env.client().await;
+    let after: clerse_protocol::ClaudeUsage =
+        serde_json::from_value(c.call("settings.get", get).await).unwrap();
+    assert_eq!(after, usage);
+}

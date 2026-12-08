@@ -531,6 +531,9 @@ impl Run {
                             CliEvent::OtherControl { request_id } => {
                                 let _ = tx.send(permissions::unsupported_line(&request_id));
                             }
+                            CliEvent::RateLimit(windows) => {
+                                crate::features::usage::record(&self.app, windows);
+                            }
                             CliEvent::AssistantText(_)
                             | CliEvent::MessageUuid(_)
                             | CliEvent::ControlResponse { .. } => {}

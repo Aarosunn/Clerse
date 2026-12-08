@@ -1056,6 +1056,9 @@ impl Turn {
             CliEvent::OtherControl { request_id } => {
                 let _ = stdin.send(permissions::unsupported_line(&request_id));
             }
+            CliEvent::RateLimit(windows) => {
+                crate::features::usage::record(&self.app, windows);
+            }
             CliEvent::Result {
                 text,
                 is_error,

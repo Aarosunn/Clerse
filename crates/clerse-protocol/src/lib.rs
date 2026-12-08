@@ -960,4 +960,68 @@ mod tests {
         );
         assert_eq!(serde_json::from_value::<Event>(v).unwrap(), ev);
     }
+
+    /// H7c: Claude plan usage (`global/usage.claude` and `usage_updated`) round-trips and ignores
+    /// unknown fields from a newer daemon.
+    #[test]
+    fn claude_usage_and_usage_updated_round_trip() {
+        let mut windows = std::collections::BTreeMap::new();
+        windows.insert(
+            "five_hour".into(),
+            UsageWindow {
+                utilization: 0.34,
+                resets_at: 1_800_000_000_000,
+                status: "allowed".into(),
+            },
+        );
+        windows.insert(
+            "seven_day".into(),
+            UsageWindow {
+                utilization: 0.21,
+                resets_at: 1_800_604_800_000,
+                status: "allowed_warning".into(),
+            },
+        );
+        let usage = ClaudeUsage {
+            windows,
+            received_at: 1_764_000_000_000,
+        };
+        let ev = Event::UsageUpdated {
+            usage: usage.clone(),
+        };
+        let v: Value = serde_json::from_str(&encode(&ev)).unwrap();
+        assert_eq!(
+            v,
+            json!({
+                "event": "usage_updated",
+                "usage": {
+                    "windows": {
+                        "five_hour": {
+                            "utilization": 0.34,
+                            "resets_at": 1_800_000_000_000_i64,
+                            "status": "allowed"
+                        },
+                        "seven_day": {
+                            "utilization": 0.21,
+                            "resets_at": 1_800_604_800_000_i64,
+                            "status": "allowed_warning"
+                        }
+                    },
+                    "received_at": 1_764_000_000_000_i64
+                }
+            })
+        );
+        assert_eq!(serde_json::from_value::<Event>(v).unwrap(), ev);
+        // Unknown fields and omitted status read cleanly.
+        let extra = json!({
+            "windows": {
+                "five_hour": {"utilization": 0.5, "resets_at": 1000, "extra": true}
+            },
+            "received_at": 500,
+            "future_field": "ignored"
+        });
+        let parsed: ClaudeUsage = serde_json::from_value(extra).unwrap();
+        assert_eq!(parsed.received_at, 500);
+        assert_eq!(parsed.windows["five_hour"].status, "");
+    }
 }

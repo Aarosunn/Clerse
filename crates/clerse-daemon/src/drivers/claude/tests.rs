@@ -450,3 +450,44 @@ fn task_tools_are_never_asked_under_the_daemons_flags() {
     assert!(btw.iter().any(|e| matches!(e,
         CliEvent::ToolResult { content, is_error: false, .. } if content == "Updated task #1 status")));
 }
+
+#[test]
+fn recorded_rate_limit_events_parse_every_unified_window() {
+    let windows = |name: &str| -> Vec<(String, clerse_protocol::UsageWindow)> {
+        fixture(name)
+            .into_iter()
+            .filter_map(|e| match e {
+                CliEvent::RateLimit(w) => Some(w),
+                _ => None,
+            })
+            .flatten()
+            .collect()
+    };
+    let deny = windows("aside_deny");
+    assert_eq!(
+        deny,
+        vec![
+            (
+                "five_hour".into(),
+                clerse_protocol::UsageWindow {
+                    utilization: 0.95,
+                    resets_at: 1_800_000_000_000,
+                    status: "allowed_warning".into(),
+                }
+            ),
+            (
+                "seven_day".into(),
+                clerse_protocol::UsageWindow {
+                    utilization: 0.5,
+                    resets_at: 1_800_604_800_000,
+                    status: "allowed".into(),
+                }
+            ),
+        ]
+    );
+    let fable = windows("model_fable_turn");
+    assert_eq!(
+        fable.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>(),
+        ["five_hour", "seven_day", "seven_day_overage_included"]
+    );
+}

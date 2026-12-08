@@ -26,6 +26,10 @@ impl Model {
                 scope: "global".into(),
                 key: ON_TIMEOUT.into(),
             });
+            calls.push(Call::SettingsGet {
+                scope: "global".into(),
+                key: USAGE_CLAUDE_KEY.into(),
+            });
         }
         calls
     }
@@ -517,6 +521,10 @@ impl Model {
                 self.on_timeout = value.as_str().map(str::to_string);
                 vec![]
             }
+            Call::SettingsGet { scope, key } if scope == "global" && key == USAGE_CLAUDE_KEY => {
+                self.claude_usage = if value.is_null() { None } else { parse(value) };
+                vec![]
+            }
             // The daemon stored a menu setting: show it.
             Call::SettingsSet { scope, key, value } if scope == "global" => {
                 match key.as_str() {
@@ -733,6 +741,7 @@ impl Model {
             }
             Event::CollectionsUpdated { collections } => self.collections = collections,
             Event::AllowRulesUpdated { rules } => self.allow_rules = rules,
+            Event::UsageUpdated { usage } => self.claude_usage = Some(usage),
             Event::ProjectActivity {
                 project_id,
                 running_since,
