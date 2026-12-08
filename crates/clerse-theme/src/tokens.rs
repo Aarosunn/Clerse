@@ -535,6 +535,47 @@ pub const USAGE_BAR_H: f32 = 6.;
 pub const USAGE_BAR_RADIUS: f32 = 3.;
 pub const USAGE_PCT_W: f32 = 36.;
 
+// H7d: Settings > Cost (artifact/menu.js 562-648, artifact/menu.css 438-501; Claude only)
+/// Claude's daily chart block colour (menu.js `CPROV[0].blk`).
+pub const COST_CLAUDE_BLOCK: u32 = 0xB9826D;
+/// Faint horizontal gridlines at quarters behind the daily columns
+/// (`.cs-cols`: `rgba(255,255,255,.05)`; .05 * 255 = 12.75 -> 0x0D).
+pub const COST_GRIDLINE_A: u32 = 0xFFFFFF0D;
+/// Day hover tooltip surface, border, and two-layer shadow (`.cs-tip`, menu.css 473).
+pub const COST_TIP_BG: u32 = 0x252321;
+pub const COST_TIP_BORDER: u32 = 0x353331;
+pub const COST_TIP_SHADOW_A: u32 = 0x00000080;
+pub const COST_TIP_SHADOW_NEAR_A: u32 = 0x0000004D;
+/// Day-vs-average delta colours in the hover tooltip (`.cs-tip .ft .up` / `.dn`).
+pub const COST_ABOVE: u32 = 0xE6957A;
+pub const COST_BELOW: u32 = 0x8FD3B6;
+/// Non-hovered columns dim while the pointer sits on the plot (`.cs-plot:hover .cs-col`).
+pub const COST_DIM_OPACITY: f32 = 0.55;
+/// Cost page typography (design px, menu.css 440-498).
+pub const TYPE_COST_BIG: f32 = 36.;
+pub const TYPE_COST_TOK: f32 = 18.;
+pub const TYPE_COST_TIP_TOTAL: f32 = 17.;
+pub const TYPE_COST_SMALL: f32 = 11.5;
+pub const TYPE_COST_SUB: f32 = 11.;
+pub const TYPE_COST_YMAX: f32 = 10.5;
+/// Cost page geometry (design px, menu.css 442-498, menu.js 49, 596, 643).
+pub const COST_ICON: f32 = 14.;
+pub const COST_PROV_BAR_H: f32 = 4.;
+pub const COST_PLOT_H: f32 = 236.;
+pub const COST_COLS_H: f32 = 210.;
+pub const COST_COL_GAP: f32 = 4.;
+pub const COST_BLOCK_MIN_H: f32 = 4.;
+pub const COST_BLOCK_RADIUS: f32 = 1.5;
+pub const COST_HALO_PAD: f32 = 3.;
+pub const COST_HALO_RADIUS: f32 = 6.;
+pub const COST_TIP_W: f32 = 256.;
+pub const COST_TIP_GAP: f32 = 10.;
+pub const COST_TIP_PCT_W: f32 = 34.;
+pub const COST_ROW_H: f32 = 56.;
+pub const COST_SEG_H: f32 = 26.;
+pub const COST_COL_COST_W: f32 = 84.;
+pub const COST_COL_NUM_W: f32 = 54.;
+
 #[cfg(test)]
 mod tests {
     use super::*;

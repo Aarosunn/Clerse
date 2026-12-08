@@ -295,9 +295,11 @@ fn paint_outline(window: &mut Window, o: Option<Outline>, stroke: Option<Pixels>
     }
 }
 
+mod cost;
 mod frame;
 mod lines;
 mod tab;
+pub use cost::*;
 pub use frame::*;
 pub use lines::*;
 pub use tab::*;
