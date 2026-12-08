@@ -1,7 +1,7 @@
 # Clerse client protocol
 
 The contract between the daemon and any client (GPUI, Quickshell/C++, web, `socat`).
-Source of truth: `crates/clerse-protocol/src/lib.rs`. **If this doc and the Rust types disagree, the Rust types win.**
+Source of truth: the `clerse-protocol` crate, `crates/clerse-protocol/src/` (`records.rs`, `messages.rs`, `events.rs`, socket and data paths in `paths.rs`; `lib.rs` re-exports them). **If this doc and the Rust types disagree, the Rust types win.**
 
 ## Transport
 

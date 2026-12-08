@@ -1,14 +1,18 @@
 # Clerse — agent rules
 
-Clerse is a keyboard-driven canvas for Claude Code: a local Rust daemon owns a branchable conversation DAG in SQLite and drives the official `claude -p` CLI; a GPUI client draws it. Spec: `docs/SPEC.md` (read only the section a task needs). Contract: `docs/PROTOCOL.md`. Decisions/deviations: `docs/decisions/`. Status: `docs/PROGRESS.md`. Blocked-on-human list: `docs/HUMAN.md`.
+Clerse is a keyboard-driven canvas for Claude Code: a local Rust daemon owns a branchable conversation DAG in SQLite and drives the official `claude -p` CLI; a GPUI client draws it. Spec: `docs/SPEC.md` (read only the section a task needs). Active v0.1.0 spec: `docs/V010-SPEC.md` (its "2026-12-07 tour decisions" section wins). Contract: `docs/PROTOCOL.md`. Decisions/deviations: `docs/decisions/`. Status: `docs/PROGRESS.md`. Blocked-on-human list: `docs/HUMAN.md`. Replaced specs and finished plans: `docs/archive/`.
 
 ## Layout
-- `crates/clerse-protocol` — every IPC message (serde) + socket/data paths + `preorder`. No I/O.
-- `crates/clerse-daemon` — `store` (SQLite), `claude` (driver + stream-json parser), `permissions`, `ipc`. Bins: `clerse-daemon`, `clerse-fake-claude` (replay CLI for tests/dev).
-- `crates/clerse-ui` — GPUI client, bin `clerse`. Pure state/keymap logic separate from rendering so it is unit-testable.
+- `artifact/` — the published HTML prototype "Clerse Artifact" (every screen); the design source the Rust app is ported from. `before.html`, `before-menu.css`, `before-menu.js` are a frozen snapshot: never edit.
+- `design/` — token table `HANDOFF.md` + the mockups `clerse-theme/src/tokens.rs` samples colours from.
+- `docs/notes/live-progress.md` — active side-chat queue log. Move, never delete.
+- `crates/clerse-protocol` — records, messages, events, socket/data paths + `preorder` (`records.rs`, `messages.rs`, `events.rs`, `paths.rs`; `lib.rs` re-exports). No I/O.
+- `crates/clerse-daemon` — by core area: `data/store` (SQLite), `control/permissions`, `execution/pool`, `comm/socket`, `drivers/claude/{command,parser,turn}` (driver + stream-json parser), `features/{btw,chat,plan,context,views}`. Bins: `clerse-daemon`, `clerse-fake-claude` (replay CLI for tests/dev).
+- `crates/clerse-ui` — GPUI client, bin `clerse`. Feature folders: `app` (+ `workbench` core), `canvas`, `chat`, `views`, `btw`, `popups`, `hub` (`model`, `live`, `view`, `picker`), `fixtures`, `state`, `derive`, `markdown`, `viewer`. Pure state/keymap logic separate from rendering so it is unit-testable.
 - `crates/clerse-tape` — record/replay of the daemon socket (dev tool + lib; replay is a fake daemon, so the UI still only talks the protocol).
 - `crates/clerse-theme` — UI tokens, bundled Geist fonts, components, shape painters (gpui).
 - `fixtures/claude/` — sanitized real `claude` 2.1.332 stream-json captures. Never hand-edit; re-record.
+- `scripts/` — `e2e-fake.sh`, `smoke-real.sh`, `shot.sh`, `measure.sh`.
 
 ## How to work with me
 I'm building this to get productive with AI while understanding everything we build (SPEC §12). No blind accepting: I need to be able to debug it. So:
@@ -41,7 +45,10 @@ I'm building this to get productive with AI while understanding everything we bu
 - Scrub child env: remove ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, CLAUDE_CODE_OAUTH_TOKEN, CLAUDE_CODE_USE_* so the user's own login is used.
 - Every tool approval goes through the permission bridge. Never pass `--dangerously-skip-permissions` or auto-allow tools the user didn't approve.
 - Do not change a decision in SPEC §4 without writing an ADR in `docs/decisions/` and saying so.
-- Tests use `clerse-fake-claude` + fixtures. Do not burn real quota in tests.
+- Real `claude` usage is allowed (owner, 2026-12-07), capped at $50 total. Two test tiers:
+  - Free tier, on every commit: unit + proptest on pure state, `clerse-fake-claude` fixture replay, tape-driven UI, `scripts/e2e-fake.sh` headless screenshots.
+  - Real tier, opt-in per batch: `#[ignore]` + `CLERSE_REAL=1`, `scripts/smoke-real.sh`. Haiku by default. Each real test logs `total_cost_usd` to a ledger; stop at $50. Real runs also record new fixtures.
+  - `scripts/smoke-real.sh` exists; the cost ledger and the `CLERSE_REAL` tests are still to be added in the port.
 
 ## When to loop vs. stay hands-on (reasoning: SPEC §12)
 - Loop on your own until the check passes for mechanical work: lint/clippy fixes, fixture tests, boilerplate, compile-driven migrations. Show me the final diff, not each attempt.

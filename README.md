@@ -18,7 +18,7 @@ A terminal chat with an agent is one long scroll. The answer you need is somewhe
 
 ## What Clerse does
 
-The clips below come from the design preview, the clickable HTML prototype that the app is built from. They are sped up 1.5 to 3.5×. The app screenshots on this page come from the real Rust app.
+The clips below come from the design preview, the clickable HTML prototype in [`artifact/`](artifact/) that the app is built from. They are sped up 1.5 to 3.5×. The app screenshots on this page come from the real Rust app.
 
 **Tools, plans and diffs as windows.** Tool calls stream live in the chat. The plan and the file you are editing open as Views beside the chat and stay there while the chat scrolls. Every tool approval goes through a permission card.
 
@@ -114,12 +114,15 @@ Checks: `cargo test --workspace` · `cargo clippy --workspace --all-targets -- -
 
 | Path | What it is |
 |---|---|
-| `crates/clerse-protocol` | Every IPC message (serde types), socket and data paths. No I/O. |
-| `crates/clerse-daemon` | SQLite store, `claude` driver and stream-json parser, permission bridge, IPC server. Also `clerse-fake-claude`. |
-| `crates/clerse-ui` | GPUI client (binary `clerse`). Pure state logic is kept apart from rendering so it can be unit tested. |
+| `artifact/` | The clickable HTML prototype (every screen, plus the benchmark data). The design source the app is ported from. |
+| `design/` | Design token table (`HANDOFF.md`) and the mockups the tokens were sampled from. |
+| `crates/clerse-protocol` | Every IPC message, record and event (serde types), socket and data paths. No I/O. |
+| `crates/clerse-daemon` | Organised by area: SQLite store, permission bridge, session pool, socket server, `claude` driver and stream-json parser, features (btw, chat, plan, context, views). Also `clerse-fake-claude`. |
+| `crates/clerse-ui` | GPUI client (binary `clerse`), one folder per feature (canvas, chat, btw, views, hub, …). Pure state logic is kept apart from rendering so it can be unit tested. |
 | `crates/clerse-theme` | Design tokens, bundled Geist fonts, components, shape painters. |
 | `crates/clerse-tape` | Record and replay of the daemon socket, for development. |
 | `fixtures/claude/` | Sanitised recordings of the real `claude` CLI, used by tests. |
-| `docs/` | [`SPEC.md`](docs/SPEC.md) (what and why), [`PROTOCOL.md`](docs/PROTOCOL.md) (the client contract), [`decisions/`](docs/decisions/) (ADRs), [`PROGRESS.md`](docs/PROGRESS.md) (run records). |
+| `scripts/` | End-to-end run against the replay CLI (`e2e-fake.sh`), real-CLI smoke test, screenshot and measuring helpers. |
+| `docs/` | [`SPEC.md`](docs/SPEC.md) (what and why), [`V010-SPEC.md`](docs/V010-SPEC.md) (the v0.1.0 spec), [`PROTOCOL.md`](docs/PROTOCOL.md) (the client contract), [`decisions/`](docs/decisions/) (ADRs), [`PROGRESS.md`](docs/PROGRESS.md) (run records), `archive/` (replaced specs and finished plans). |
 
 License: MIT (declared in `Cargo.toml`).

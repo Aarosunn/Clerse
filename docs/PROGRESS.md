@@ -404,3 +404,36 @@ version `run7/tour/TOUR.html`. 151 commits on `v0.1` since the spec commit; not 
   daemon split plan and test-only code (SUMMARY.md); the three Antigravity preview questions (Hub row, radial start,
   result card straight into the chat); rail shows the "clerse" wordmark, not the workspace name (gpui cannot rotate
   text); then merge `v0.1` into main and tag v0.1.0. Not merged, not pushed, not tagged.
+
+## Cleanup run before the port (2026-12-07/08)
+
+Plan: `docs/plans/cleanup-run.md`, run hands-off; one commit per step, Fable review per batch. Not pushed.
+
+- **What changed (9 commits, 58daee8..this one):**
+  - Artifact source moved out of the git-ignored `target/run-notes/presentation/deck` into tracked `artifact/`
+    (58daee8); the side-chat log to `docs/notes/live-progress.md` (961c988). `target/run-notes/` (251 MB) was
+    backed up to `~/Backups/clerse/run-notes-2026-12-07.tar.zst` (141.9 MB, 5109 entries), then trashed.
+  - Parked post-v0 code deleted: Read mode, the Antigravity task, the page's internal v0 gate from the artifact
+    (92861a4, −488 lines); Read mode from the Rust UI and theme (583d54a, −4716 lines, 41 Read-only tests deleted
+    with it, 710 → 673 tests).
+  - Crates reshaped into the core-area layout, moves only (0ec3707): protocol `records/messages/events/paths`;
+    daemon `data/control/execution/comm/drivers/features`; UI feature folders.
+  - Docs audit (11f664e, −3687 lines): `V0.md` and 7 finished plans archived to `docs/archive/`; outdated
+    mockups, preview page and the Read mode screenshot deleted; cut marks in SPEC, V010-SPEC, ADRs, HANDOFF.
+  - Tracked the design icons, `v0.1-slim.md` and `cleanup-run.md` (80cd05a).
+  - Over-engineering audit fixes, behaviour-neutral (a79594d): constant params, one confusing alias, two private
+    modules, dead artifact paths. No unused dependencies found.
+  - Leftovers: 4 merged branches deleted (`v0.1` and 3 worktree branches); 4 unmerged worktree branches tagged
+    `archive/<name>` and kept; `cargo clean` freed 51 GiB.
+  - This commit: CLAUDE.md (new layout, the two test tiers and $50 real-quota cap), README, PROTOCOL.md source
+    path, `v0.1-slim.md` stale facts.
+- **How verified:** fmt, clippy `-D warnings`, `cargo test --workspace` after every Rust step (673 passed, 2
+  ignored; identical per crate across the moves-only reshape). Artifact: inline-script parse check, then Playwright
+  on every screen, Guide demos and keys with no console errors; each change published (last 1796707178-2179) with
+  live file hashes matching the repo.
+- **Deviations from the plan:** UI fixtures stayed in `crates/clerse-ui/src/fixtures/` (they back the `--fixture`
+  dev screens, not only tests); protocol data types went to `records.rs`; the old `views/canvas.rs` became
+  `canvas/paint.rs`; `docs/plans/core-architecture.md` stays untracked (private business notes, public repo).
+- **Open questions (owner):** `docs/POST-V0.md` (another session's uncommitted edits, untouched) has 8 stale
+  paths; README clips show the old rail and should be re-recorded; HUMAN.md "drop permission-mode bypass" vs the
+  Bypass-wanted decision; ADR 0001–0004 review status; delete the 4 tagged worktree branches or keep them.
