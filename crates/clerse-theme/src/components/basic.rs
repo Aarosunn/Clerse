@@ -218,7 +218,8 @@ pub fn toggle(on: bool) -> Div {
     }
 }
 
-/// Slider: 4 px track, filled up to `fraction` (0..1), 16 px thumb. `width` in design px.
+/// Slider: 4 px track, filled up to `fraction` (0..1), 16 px thumb. `width` in design px. The
+/// fill and thumb are the accent's outline and text tones (menu.css `.slider`).
 pub fn slider(fraction: f32, width: f32) -> Div {
     let f = fraction.clamp(0., 1.);
     let thumb = 16.;
@@ -241,7 +242,7 @@ pub fn slider(fraction: f32, width: f32) -> Div {
                         .h_full()
                         .w(relative(f))
                         .rounded_full()
-                        .bg(color(TEXT_SECONDARY)),
+                        .bg(color(ACCENT_OUTLINE)),
                 ),
         )
         .child(
@@ -251,7 +252,7 @@ pub fn slider(fraction: f32, width: f32) -> Div {
                 .left(u((width - thumb) * f))
                 .size(u(thumb))
                 .rounded_full()
-                .bg(color(TEXT)),
+                .bg(color(ACCENT_TEXT)),
         )
 }
 

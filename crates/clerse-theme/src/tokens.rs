@@ -503,6 +503,26 @@ pub const KEYS_SHADOW_A: u32 = 0x0000008C;
 /// The keycap label on a keys sheet (`.cm-keys .cm-kbd`, Geist Mono).
 pub const TYPE_KEYCAP_LARGE: f32 = 12.0;
 
+// H7b: Settings > Permissions (artifact/menu.css 383-415)
+/// A page row with the keys (`.pm .srow.focus`: `--hl`, rgba(255,255,255,.045); .045 * 255 =
+/// 11.5 -> 0x0B), rounded [`PAGE_ROW_RADIUS`]; its divider hides.
+pub const PAGE_ROW_FOCUS_A: u32 = 0xFFFFFF0B;
+pub const PAGE_ROW_RADIUS: f32 = 10.;
+/// The open choice's menu (`.pm .ddm`): fill, its shadow (`0 14px 36px rgba(0,0,0,.45)`; .45 *
+/// 255 = 115 -> 0x73), and an option under the cursor or the pointer (rgba(255,255,255,.06);
+/// .06 * 255 = 15 -> 0x0F). Its outline is [`STATUS_RULE`] (`--rule`).
+pub const CHOICE_MENU: u32 = 0x252322;
+pub const CHOICE_SHADOW_A: u32 = 0x00000073;
+pub const CHOICE_HOVER_A: u32 = 0xFFFFFF0F;
+/// The menu's width and its top below the button's top (design px).
+pub const CHOICE_MENU_W: f32 = 300.;
+pub const CHOICE_MENU_TOP: f32 = 40.;
+/// An always-allowed tool's row (`.pm .rule`: 52 high, the tool in mono 500 13.5px) and the
+/// list's height before it scrolls (`.pm-rules`: max-height 208, four rows).
+pub const RULE_ROW_H: f32 = 52.;
+pub const TYPE_RULE_TOOL: f32 = 13.5;
+pub const RULES_MAX_H: f32 = 208.;
+
 #[cfg(test)]
 mod tests {
     use super::*;

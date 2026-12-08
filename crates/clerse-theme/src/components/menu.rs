@@ -309,8 +309,8 @@ pub fn settings_card() -> Div {
 }
 
 /// Setting row (68 px): title and description at the left, the control at the right. Rows go in a
-/// [`settings_card`]; `last` drops the divider. `focused` draws the strong accent outline over
-/// the row's edge (keyboard focus), not a fill.
+/// [`settings_card`]; `last` drops the divider. `focused` (the keys are on it) is a faint fill,
+/// rounded, with the divider hidden (menu.css `.pm .srow.focus`).
 pub fn setting_row(
     title: &str,
     description: &str,
@@ -335,21 +335,23 @@ pub fn setting_row(
                 .child(text(TYPE_SETTING_DESC, TEXT_HINT).child(sh(description))),
         )
         .child(control);
-    if focused {
-        // The outline is an overlay over the row's full box, against the card's own edge.
-        r.relative().child(
-            div()
-                .absolute()
-                .top_0()
-                .bottom_0()
-                .left_0()
-                .right_0()
-                .rounded(u(12.))
-                .border_1()
-                .border_color(color(ACCENT_OUTLINE)),
-        )
-    } else if last {
+    page_row(r, focused, last)
+}
+
+/// A row of a settings page in its card (menu.css `.pm .srow`): rounded, a divider under it
+/// unless it is `last`; `focused`, the faint fill with the divider kept but transparent, so the
+/// rows do not move.
+pub fn page_row<E: Styled>(r: E, focused: bool, last: bool) -> E {
+    let r = r.rounded(u(PAGE_ROW_RADIUS));
+    let r = if focused {
+        r.bg(color_a(PAGE_ROW_FOCUS_A))
+    } else {
         r
+    };
+    if last {
+        r
+    } else if focused {
+        r.border_b_1().border_color(gpui::transparent_black())
     } else {
         r.border_b_1().border_color(color(ROW_DIVIDER))
     }

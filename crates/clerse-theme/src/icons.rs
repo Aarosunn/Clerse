@@ -118,6 +118,11 @@ icons! {
     // The settings sheet's Usage and Cost sections (Lucide gauge and coins, ISC).
     Gauge => "gauge",
     Coins => "coins",
+
+    // Always-allowed tools on the Permissions page (menu.js `TOOL_IC`; Lucide file-diff and
+    // book-open, ISC): Edit and Write, WebFetch.
+    FileDiff => "file-diff",
+    BookOpen => "book-open",
 }
 
 impl Icon {
