@@ -278,7 +278,7 @@ fn escape(st: &mut MenuState, live: &Live) {
 }
 
 /// Pin the request Waiting shows selected, so the next decision key answers that one.
-pub fn pin(st: &mut MenuState, live: &Live) {
+pub(super) fn pin(st: &mut MenuState, live: &Live) {
     let cx = Ctx::new(live, st);
     let r = cx.request();
     let row = r.and_then(|r| {

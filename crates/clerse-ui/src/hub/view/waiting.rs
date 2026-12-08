@@ -29,7 +29,6 @@ pub struct WaitUi {
     pub copied: bool,
 }
 
-/// The keys sheet's line beside its title (menu.js `keysSheet`).
 /// A code character's advance (Geist Mono at 12.5 px is 0.6 em wide): wraps are counted with it.
 // ponytail: an estimate, not the laid-out text; a line of wide glyphs (CJK) wraps sooner than
 // counted. Upgrade: measure with `window.text_system().shape_text` at the box's width.

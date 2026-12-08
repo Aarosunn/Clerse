@@ -64,8 +64,8 @@ pub use added::{
 };
 use ctx::*;
 use home::*;
+pub use keys::key;
 use keys::*;
-pub use keys::{key, pin};
 use marks::*;
 pub use marks::{update_answered, update_refused};
 use parts::*;

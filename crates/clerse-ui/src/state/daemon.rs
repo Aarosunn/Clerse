@@ -462,7 +462,8 @@ impl Model {
                 vec![]
             }
             // The daemon writes this answer before the `permission_resolved` broadcast: keep the
-            // request aside so that event can still add it to "Decided today".
+            // request aside so that event can still name it in the status (and, timed out,
+            // on Waiting's say line).
             Call::PermissionRespond { request_id, .. } => {
                 if let Some(req) = self.drop_permission(request_id) {
                     self.answered.push(req);

@@ -147,7 +147,7 @@ Waiting (badge = pending requests) and Canvas (dimmed with a toast when there is
 daemon card reads "Daemon running" or, with the socket down, "Daemon stopped", and under it "{n canvas|canvases},
 {m chat|chats}" from live data (canvases not archived, chats in every canvas; offline: the last counts the UI had).
 A click or Enter on it opens Settings > Daemon. The sidebar collapses to 68 px icons (`[`, chevron, 280 ms; one
-gliding hover label); under 960 px it shows icons until opened there. Status bar: location, `n of m`, then
+hover label); under 960 px it shows icons until opened there. Status bar: location, `n of m`, then
 "Range", "n marked", "n cut"; `? keys` at the right. Messages are toasts (2.2 s, centred, one at a time).
 
 **The list.** Recent (every canvas not archived), Archive, or one collection. Title, a head with the count, then
@@ -175,7 +175,8 @@ it and hands the keys back.
 
 **Undo (H8b).** One Hub stack, separate from each canvas's. `u` undoes, `ctrl r` redoes; at most 60 entries (the
 oldest dropped); a new action clears redo. Toasts: `Undid: {title}`, `Redid: {title}`, `Nothing to undo`, `Nothing
-to redo`. `u` is text in the filter and the collection name field, and does nothing under a keys sheet. Undoable,
+to redo`. `u` is text in every text field (the filter, the collection name, Waiting's deny reason, Settings' Model), and
+does nothing under a keys sheet. Undoable,
 titles verbatim: `move {n canvas|canvases} to {name}` (x + p, sidebar p, drag), `archive {n canvas|canvases}`,
 `delete collection {name}`, `move collection {name}`, and in Settings > Permissions `{tool} in {canvas}` (an
 always-allowed tool removed). Each step is a daemon call (`project.update_many`, `collection.restore` / `delete` /

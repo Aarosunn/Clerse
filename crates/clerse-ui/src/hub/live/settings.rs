@@ -922,8 +922,12 @@ pub(super) fn settings_key(st: &mut MenuState, live: &Live, key: &str) -> Option
             focus_sheet(st, false);
             None
         }
-        SheetZone::Page if st.sheet.section == Section::Usage => usage_key(st, key),
-        SheetZone::Page => permissions_key(st, live, key, armed),
+        SheetZone::Page => match st.sheet.section {
+            Section::Usage => usage_key(st, key),
+            Section::Permissions => permissions_key(st, live, key, armed),
+            // Pages without rows never take the keys (`has_rows`).
+            Section::Daemon | Section::Cost => None,
+        },
     }
 }
 
