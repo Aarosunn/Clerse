@@ -152,6 +152,16 @@ pub fn update_project(
     Ok(p)
 }
 
+/// A message sent in an archived workspace brings it back to Recent (hub-spec 7): active again,
+/// in the collection it had, with the same `project_updated` as `project.update`. Its last
+/// activity is the sent message itself. An active workspace is left alone (no event).
+pub fn restore_on_send(app: &Arc<App>, project: &Project) -> Result<(), RpcError> {
+    if project.state == ItemState::Archived {
+        update_project(app, project.id, None, Some(ItemState::Active))?;
+    }
+    Ok(())
+}
+
 /// `project.update_many`: every patch or none (one store transaction), then one
 /// `project_updated` per workspace that changed, in order. A workspace named twice is a
 /// `bad_request`: which of its patches should win is the caller's to say. No patches: `[]`, no

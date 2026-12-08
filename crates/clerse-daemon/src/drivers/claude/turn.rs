@@ -324,6 +324,16 @@ pub fn resend_turn(
     begin_turn(app, node_id, prompt, true, TurnOptions::default(), vec![])
 }
 
+/// Why `target` is not a node to send (or, `resend`, re-send) from; None when it is.
+fn wrong_target(target: &Node, resend: bool) -> Option<RpcError> {
+    let sent_user = target.role == Role::User && target.status != NodeStatus::Draft;
+    match (resend, sent_user) {
+        (true, false) => Some(bad_request("resend a sent user message")),
+        (false, true) => Some(bad_request("send from the assistant reply or a draft")),
+        _ => None,
+    }
+}
+
 /// Shared by send and resend. `resend`: `node_id` is a sent user node and `prompt` defaults to its
 /// text; otherwise `node_id` is a draft user node or an assistant node and `prompt` is set.
 fn begin_turn(
@@ -346,6 +356,12 @@ fn begin_turn(
         .get_project(target.project_id)
         .map_err(internal)?
         .ok_or_else(|| internal("node's project is missing"))?;
+    // A send in an archived canvas restores it, even one refused as busy below (hub-spec 7);
+    // one from a node nothing can be sent from does not. Busy is still the answer that wins.
+    let wrong = wrong_target(&target, resend);
+    if wrong.is_none() {
+        crate::features::chat::restore_on_send(app, &project)?;
+    }
     // One turn per chat (its root), a few chats at once (ADR 0008).
     let mut chain = app.store.ancestors(target.id).map_err(internal)?;
     let root = root_of(app, target.id)?;
@@ -354,15 +370,15 @@ fn begin_turn(
         app: app.clone(),
         root,
     }; // from here, any early return releases the slot
+    if let Some(e) = wrong {
+        return Err(e);
+    }
     // Read before any node is inserted (an error after that would leave one `streaming`).
     let task_list = task_list_id(app, root)?;
 
     // `resend` = the user message is re-asked: the new user node takes the original's place under
     // its parent, so the chain it continues is the original's ancestors (empty for a root).
     let (prompt, parent, resend_of, is_draft) = if resend {
-        if target.role != Role::User || target.status == NodeStatus::Draft {
-            return Err(bad_request("resend a sent user message"));
-        }
         let prompt = prompt.unwrap_or_else(|| target.content.text.clone());
         check_prompt(&prompt)?;
         options = TurnOptions {
@@ -372,9 +388,6 @@ fn begin_turn(
         };
         (prompt, target.parent_id, Some(target.id), false)
     } else {
-        if target.role == Role::User && target.status != NodeStatus::Draft {
-            return Err(bad_request("send from the assistant reply or a draft"));
-        }
         // A reply still being written has nothing to continue from (and its chat is busy).
         if target.status == NodeStatus::Streaming {
             return Err(RpcError::new(
@@ -382,7 +395,7 @@ fn begin_turn(
                 "that reply is still being written",
             ));
         }
-        let is_draft = target.role == Role::User; // (non-draft users were rejected above)
+        let is_draft = target.role == Role::User; // (non-draft users: `wrong_target`)
         let prompt = prompt.expect("send always has a prompt");
         (prompt, Some(target.id), None, is_draft)
     };

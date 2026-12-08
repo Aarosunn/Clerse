@@ -2534,6 +2534,62 @@ async fn project_update_collects_and_archives_softly() {
     assert_eq!(unknown.unwrap_err().0, "not_found");
 }
 
+/// H5 (hub-spec 7): a message sent in an archived canvas brings it back to Recent in its
+/// collection, at the request: a send refused as busy restores it too, a malformed one does not.
+#[tokio::test]
+async fn sending_in_an_archived_canvas_restores_it() {
+    let env = Env::new("deny").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let side = c.call("collection.add", json!({"name": "Side"})).await["id"].clone();
+    c.call(
+        "project.update",
+        json!({"project_id": pid, "collection_id": side}),
+    )
+    .await;
+    // A turn holds the chat, then the canvas is archived.
+    c.call("turn.send", json!({"node_id": root, "prompt": "write"}))
+        .await;
+    let req = c.control_request().await;
+    c.call(
+        "project.update",
+        json!({"project_id": pid, "state": "archived"}),
+    )
+    .await;
+
+    // Malformed (the root is a sent user message now; busy is the answer that wins, as in
+    // `two_chats_stream_at_once_and_one_chat_twice_is_busy`): still archived.
+    let bad = c
+        .try_call("turn.send", json!({"node_id": root, "prompt": "hi"}))
+        .await;
+    assert_eq!(bad.unwrap_err().0, "busy");
+    assert_eq!(
+        c.call("project.list", json!({})).await[0]["state"],
+        "archived"
+    );
+
+    // Busy, but a send: restored, collection kept.
+    let busy = c
+        .try_call("turn.send", json!({"node_id": req.node_id, "prompt": "hi"}))
+        .await;
+    assert_eq!(busy.unwrap_err().0, "busy");
+    c.wait_event(|e| {
+        matches!(e, Event::ProjectUpdated { project }
+            if project.id == pid && project.state == clerse_protocol::ItemState::Active)
+    })
+    .await;
+    let listed = c.call("project.list", json!({})).await;
+    assert!(listed[0].get("state").is_none(), "active: {listed}");
+    assert_eq!(listed[0]["collection_id"], side);
+
+    c.call(
+        "permission.respond",
+        json!({"request_id": req.request_id, "decision": "deny"}),
+    )
+    .await;
+    c.wait_event(|e| matches!(e, Event::Result { .. })).await;
+}
+
 /// The workspaces of each `project_updated` up to the next `collections_updated`, in order.
 async fn updated_until_list_change(c: &mut Client) -> Vec<i64> {
     let mut ids = vec![];

@@ -465,6 +465,31 @@ mod tests {
         );
     }
 
+    /// H5: what a send in an archived canvas does to it (`turn::begin_turn`): back to active in
+    /// the collection it had; an active one does not change (so no `project_updated`).
+    #[test]
+    fn restoring_an_archived_workspace_keeps_its_collection() {
+        let (_d, s) = store();
+        let work = add(&s, "Work");
+        let p = s.add_project("/p", "p").unwrap().id;
+        s.update_project(p, Some(work), Some(ItemState::Archived))
+            .unwrap()
+            .unwrap();
+        let restore = |s: &Store| {
+            let (q, changed) = s
+                .update_project(p, None, Some(ItemState::Active))
+                .unwrap()
+                .unwrap();
+            (q.collection_id, q.state, changed)
+        };
+        assert_eq!(restore(&s), (work, ItemState::Active, true));
+        assert_eq!(
+            restore(&s),
+            (work, ItemState::Active, false),
+            "already active"
+        );
+    }
+
     /// H4a: the Hub's marked canvases move or archive together. A refusal anywhere in the list
     /// leaves every workspace as it was; otherwise each says whether it changed.
     #[test]
