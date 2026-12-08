@@ -20,6 +20,18 @@ pub fn key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
         menu_key(st, key);
         return None;
     }
+    // A deny reason belongs to its request: if that request left (timed out, answered on the
+    // canvas) the box ends and its text is dropped. A key typed for the box (text, Enter) is
+    // spent on it, so it never answers the request that slid into the row; any other key acts
+    // on Waiting as shown.
+    if st.editing == Editing::Why && Ctx::new(live, st).exact().is_none() {
+        st.editing = Editing::None;
+        st.text.clear();
+        pin(st, live);
+        if typed(key) || key == "enter" {
+            return None;
+        }
+    }
     if st.editing != Editing::None {
         let out = edit_key(st, live, key);
         // Typing in a field leaves the page as drawn (menu.js does not redraw under a field);
@@ -118,10 +130,23 @@ pub fn key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
 
 /// `u` / `ctrl-r`. A held Waiting answer is the newest Hub action: `u` takes it back before
 /// anything on the Hub's stack (and selects its request again), `ctrl-r` holds it again.
+/// Only an answer whose request still waits counts: one whose request left (answered on the
+/// canvas, timed out) would never be sent, so `u` drops it quietly and looks further back.
+/// Either way the selection ends on the request Waiting shows, so the next decision key
+/// answers that one.
 pub(super) fn undo_key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
+    let alive = |h: &Held| {
+        live.pending
+            .iter()
+            .any(|r| r.request_id == h.request.request_id)
+    };
     if key == "u" {
-        let Some(h) = st.held.pop() else {
-            return Some(Action::Undo);
+        let h = loop {
+            match st.held.pop() {
+                Some(h) if alive(&h) => break h,
+                Some(_) => continue,
+                None => return Some(Action::Undo),
+            }
         };
         st.say(format!(
             "undid {}: {}",
@@ -130,22 +155,25 @@ pub(super) fn undo_key(st: &mut MenuState, live: &Live, key: &str) -> Option<Act
         ));
         st.request = Some(h.request.request_id.clone());
         st.unheld = Some(h);
+        pin(st, live);
         return None;
     }
     match st.unheld.take() {
-        Some(mut h)
-            if live
-                .pending
-                .iter()
-                .any(|r| r.request_id == h.request.request_id) =>
-        {
+        Some(mut h) if alive(&h) => {
             st.say(format!(
                 "redid {}: {}",
                 h.word.to_lowercase(),
                 name(&h.request, live.home.as_deref())
             ));
+            // It leaves the list again: the request after it slides into its row (as `leave`).
+            let row = Ctx::new(live, st)
+                .pending()
+                .iter()
+                .position(|r| r.request_id == h.request.request_id);
             h.ticks = HOLD_TICKS;
             st.held.push(h);
+            st.row = row.unwrap_or(st.row);
+            pin(st, live);
             None
         }
         _ => Some(Action::Redo),
@@ -284,15 +312,20 @@ pub(super) fn edit_key(st: &mut MenuState, live: &Live, key: &str) -> Option<Act
                 &mut st.text
             };
             match k {
+                _ if !typed(k) => return None,
                 "backspace" => {
                     text.pop();
                 }
                 "space" => text.push(' '),
-                // A single char or a multi-codepoint cluster: every key name is ASCII.
-                k if k.chars().count() == 1 || !k.is_ascii() => text.push_str(k),
-                _ => return None,
+                k => text.push_str(k),
             }
             None
         }
     }
+}
+
+/// A key a text field takes as typing: a character (a single char, or a multi-codepoint
+/// cluster: every key name is ASCII), space or backspace.
+fn typed(key: &str) -> bool {
+    matches!(key, "backspace" | "space") || key.chars().count() == 1 || !key.is_ascii()
 }

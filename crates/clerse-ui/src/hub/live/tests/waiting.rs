@@ -499,3 +499,84 @@ fn a_command_opens_one_step_per_line_and_paths_read_from_home() {
         ]
     );
 }
+
+#[test]
+fn redo_selects_the_request_shown_so_the_next_key_answers_it() {
+    let l = asks();
+    let mut st = opened(&l);
+    // y holds a, u takes it back, ctrl-r holds it again: b slides into a's row and is open.
+    keys(&mut st, &l, &["y", "u", "ctrl-r"]);
+    let w = waiting_of(&l, &st);
+    assert_eq!(open_row(&w).0, 0);
+    assert_eq!(w.rows[0].text, "make");
+    assert_eq!(st.request.as_deref(), Some("b"));
+    // y answers b, the request shown, not nothing.
+    key(&mut st, &l, "y");
+    assert_eq!(st.toast_text(), Some("Allowed once: Bash make · u undoes"));
+    assert_eq!(
+        sent(&mut st, &l),
+        [
+            respond("a", Decision::Allow, None),
+            respond("b", Decision::Allow, None)
+        ]
+    );
+}
+
+#[test]
+fn u_skips_answers_whose_request_left() {
+    let mut l = asks();
+    let mut st = opened(&l);
+    // y holds a, then j and y hold z (b slid into a's row, z follows it).
+    keys(&mut st, &l, &["y", "j", "y"]);
+    assert_eq!(st.held.len(), 2);
+    // z resolves elsewhere before u: u takes a back, not z, and selects a.
+    l.pending.retain(|r| r.request_id != "z");
+    key(&mut st, &l, "u");
+    assert_eq!(st.toast_text(), Some("undid allowed once: Edit /x/y.rs"));
+    assert!(st.held.is_empty());
+    assert_eq!((st.request.as_deref(), st.row), (Some("a"), 0));
+    // a held again, then a times out: u finds nothing to take back and says nothing; it is
+    // the Hub's own undo, and the dead answer is gone (never sent).
+    key(&mut st, &l, "y");
+    l.pending.retain(|r| r.request_id != "a");
+    st.toast = None;
+    assert_eq!(key(&mut st, &l, "u"), Some(Action::Undo));
+    assert_eq!(st.toast_text(), None);
+    assert!(st.held.is_empty() && st.unheld.is_none());
+}
+
+#[test]
+fn the_reply_box_leaves_with_its_request() {
+    // Two waiting: a reason typed for a, then a times out.
+    let mut l = asks();
+    let mut st = opened(&l);
+    keys(&mut st, &l, &["N", "n", "o"]);
+    l.pending.retain(|r| r.request_id != "a");
+    // b is open in a's row, without a's box.
+    let w = waiting_of(&l, &st);
+    assert_eq!(w.rows[open_row(&w).0].text, "make");
+    assert_eq!(open_row(&w).1.reply, None);
+    // The next typed key is spent on the dead box: it never answers b.
+    assert_eq!(key(&mut st, &l, "y"), None);
+    assert!(st.held.is_empty());
+    assert_eq!(st.editing, Editing::None);
+    assert!(st.text.is_empty());
+    // From then on keys act on Waiting as shown: b is pinned.
+    assert_eq!(st.request.as_deref(), Some("b"));
+    key(&mut st, &l, "y");
+    assert_eq!(st.toast_text(), Some("Allowed once: Bash make · u undoes"));
+
+    // The only request leaves while its box is open: Esc closes Waiting at once.
+    let mut l = asks();
+    l.pending.retain(|r| r.request_id == "b");
+    let mut st = opened(&l);
+    keys(&mut st, &l, &["N", "x"]);
+    l.pending.clear();
+    assert_eq!(
+        waiting_of(&l, &st).empty.as_deref(),
+        Some("Nothing waiting")
+    );
+    key(&mut st, &l, "escape");
+    assert_eq!(st.layer, Layer::None);
+    assert!(st.text.is_empty());
+}

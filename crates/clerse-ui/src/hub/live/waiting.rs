@@ -380,7 +380,9 @@ pub(super) fn waiting_sheet(cx: &Ctx) -> Waiting {
                     .filter(|(id, _)| *id == r.request_id)
                     .map(|&(_, n)| n),
                 buttons: buttons(r),
-                reply: (st.editing == Editing::Why).then(|| st.text.clone()),
+                // The reply box is its request's: never shown under another one.
+                reply: (st.editing == Editing::Why && st.request.as_ref() == Some(&r.request_id))
+                    .then(|| st.text.clone()),
             });
             WaitRow {
                 glyph: glyph(r),
