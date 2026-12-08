@@ -11,9 +11,9 @@
 
 use clerse_protocol::{
     AllowRule, Aside, AsideId, AttachmentInput, Call, CanvasLayout, ClaudeUsage, Collection,
-    DecidedPermission, Decision, EndReason, ErrorCode, Event, Inbox, Node, NodeId, NodeStatus,
-    PermissionOutcome, PermissionRequest, PlanTask, Project, ProjectId, Role, RpcError, ToolCall,
-    ToolPermission, TurnStarted, USAGE_CLAUDE_KEY, ViewId, preorder,
+    CostReport, DecidedPermission, Decision, EndReason, ErrorCode, Event, Inbox, Node, NodeId,
+    NodeStatus, PermissionOutcome, PermissionRequest, PlanTask, Project, ProjectId, Role, RpcError,
+    ToolCall, ToolPermission, TurnStarted, USAGE_CLAUDE_KEY, ViewId, preorder,
 };
 use serde_json::{Map, Value};
 use std::collections::{BTreeSet, HashMap};
@@ -340,6 +340,8 @@ pub struct Model {
     pub on_timeout: Option<String>,
     /// `global/usage.claude`, read when the Hub opens and updated live by `usage_updated`.
     pub claude_usage: Option<ClaudeUsage>,
+    /// `usage.cost`, read when the Hub opens.
+    pub cost_report: Option<CostReport>,
 }
 
 /// What a timed-out request does besides being denied ("continue" or "stop").
@@ -413,6 +415,7 @@ impl Model {
             allow_rules: vec![],
             on_timeout: None,
             claude_usage: None,
+            cost_report: None,
         }
     }
 

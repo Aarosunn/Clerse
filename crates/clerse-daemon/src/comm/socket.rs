@@ -630,6 +630,21 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
             }
             Ok(Value::Null)
         }
+        Call::UsageCost {
+            days,
+            tz_offset_min,
+        } => {
+            if !(1..=365).contains(&days) {
+                return Err(bad_request("days must be 1-365"));
+            }
+            if !(-840..=840).contains(&tz_offset_min) {
+                return Err(bad_request("tz_offset_min must be -840..=840"));
+            }
+            let report = store
+                .cost_report(days, tz_offset_min, crate::data::store::now_ms())
+                .map_err(internal)?;
+            to_value(report)
+        }
     }
 }
 

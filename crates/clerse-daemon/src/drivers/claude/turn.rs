@@ -1089,6 +1089,7 @@ impl Turn {
                 let cost_usd = per_turn_cost(cost_usd, self.cost_base);
                 let c = &mut self.node.content;
                 c.cost_usd = cost_usd;
+                c.usage = clerse_protocol::TurnUsage::from_cli_usage(&usage);
                 if is_error {
                     c.error = Some(if text.is_empty() {
                         "claude reported an error".into()

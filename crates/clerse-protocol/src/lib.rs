@@ -1024,4 +1024,102 @@ mod tests {
         assert_eq!(parsed.received_at, 500);
         assert_eq!(parsed.windows["five_hour"].status, "");
     }
+
+    /// H7d: `usage.cost` request defaults/round-trip, `TurnUsage` extraction/omission on
+    /// `NodeContent`, and `CostReport` with and without tokens.
+    #[test]
+    fn usage_cost_and_turn_usage_round_trip() {
+        let def = parse(json!({"id": 1, "method": "usage.cost", "params": {}}));
+        assert_eq!(
+            def.call,
+            Call::UsageCost {
+                days: 30,
+                tz_offset_min: 0
+            }
+        );
+        let req = Request {
+            id: 2,
+            call: Call::UsageCost {
+                days: 14,
+                tz_offset_min: -300,
+            },
+        };
+        let v: Value = serde_json::from_str(&encode(&req)).unwrap();
+        assert_eq!(
+            v,
+            json!({"id": 2, "method": "usage.cost", "params": {"days": 14, "tz_offset_min": -300}})
+        );
+        assert_eq!(parse(v), req);
+
+        // TurnUsage parses CLI usage and skips all-zero / non-object payloads.
+        assert_eq!(TurnUsage::from_cli_usage(&json!(null)), None);
+        assert_eq!(
+            TurnUsage::from_cli_usage(&json!({
+                "input_tokens": 0,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "output_tokens": 0
+            })),
+            None
+        );
+        let tu = TurnUsage::from_cli_usage(&json!({
+            "input_tokens": 4,
+            "cache_creation_input_tokens": 28_759,
+            "cache_read_input_tokens": 52_299,
+            "output_tokens": 198,
+            "service_tier": "standard"
+        }))
+        .unwrap();
+        assert_eq!(tu.total(), 81_260);
+        // NodeContent omits `usage` when None and keeps it when Some.
+        let bare = serde_json::to_value(NodeContent::default()).unwrap();
+        assert!(bare.get("usage").is_none());
+        let with = NodeContent {
+            usage: Some(tu),
+            ..Default::default()
+        };
+        assert_eq!(
+            serde_json::from_value::<NodeContent>(serde_json::to_value(&with).unwrap()).unwrap(),
+            with
+        );
+
+        let report = CostReport {
+            total_usd: 12.5,
+            days: vec![CostDay {
+                day: "2026-12-08".into(),
+                usd: 12.5,
+            }],
+            tokens: Some(CostTokens {
+                input_uncached: 1_000,
+                input_cached: 9_000,
+                output: 500,
+                cache_saved_usd: Some(4.2),
+            }),
+            by_canvas: vec![CostCanvas {
+                project_id: 1,
+                name: "clerse".into(),
+                chats: 2,
+                branches: 3,
+                usd: 12.5,
+                tokens: Some(10_500),
+            }],
+            by_chat: vec![CostChat {
+                root_node: 10,
+                name: "Permission bridge".into(),
+                project_id: 1,
+                project_name: "clerse".into(),
+                branches: 3,
+                usd: 12.5,
+                tokens: None,
+            }],
+            by_model: vec![CostModel {
+                model: "claude-opus-5-5".into(),
+                usd: 12.5,
+                tokens: Some(10_500),
+            }],
+        };
+        let rv = serde_json::to_value(&report).unwrap();
+        assert!(rv["by_chat"][0].get("tokens").is_none());
+        assert_eq!(serde_json::from_value::<CostReport>(rv).unwrap(), report);
+    }
 }

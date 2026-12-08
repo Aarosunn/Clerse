@@ -11,7 +11,7 @@ prompts, and serves the `clerse-protocol` API as NDJSON on a Unix socket.
 | `execution/pool.rs` | persistent `claude` processes (ADR 0009): `Live` (child + stdin/stdout tasks), `Pool` (idle, LRU cap, idle timer, settle wait) |
 | `drivers/claude/` | `command.rs` (command builder + env scrub), `parser.rs` (`parse_line`: stdout → `CliEvent`), `turn.rs` (`start_turn`, `Turn` runner) |
 | `control/permissions.rs` | pending approvals, deadline timer (and what a timeout does: deny, or deny and stop the turn), always-allowed tools (stored, ADR 0012), control_response lines |
-| `data/store.rs` | rusqlite: migrations (`migrations/*.sql`, `PRAGMA user_version`; run with foreign keys off, each checks them before it commits), projects, nodes, events, settings; `store/collections.rs`: the ordered collections (Inbox first, soft delete); `store/allow_rules.rs`: the always-allowed tools (soft delete, restore by id) |
+| `data/store.rs` | rusqlite: migrations (`migrations/*.sql`, `PRAGMA user_version`; run with foreign keys off, each checks them before it commits), projects, nodes, events, settings; `store/collections.rs`: the ordered collections (Inbox first, soft delete); `store/allow_rules.rs`: the always-allowed tools (soft delete, restore by id); `store/cost.rs`: `usage.cost` SQL aggregation over per-turn `cost_usd` and recorded `usage` |
 | `features/` | `btw.rs` (side questions), `chat.rs`, `collections.rs`, `plan.rs`, `context.rs`, `usage.rs` (Claude plan limits from `rate_limit_event`), `views.rs`: request handlers per feature |
 | `bin/clerse-fake-claude.rs` | replays `fixtures/claude/*.ndjson` in place of `claude`; tests + dev |
 

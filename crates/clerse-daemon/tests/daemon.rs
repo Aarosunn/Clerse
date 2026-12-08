@@ -5234,3 +5234,68 @@ async fn rate_limit_event_updates_stored_usage_and_notifies_every_client() {
         serde_json::from_value(c.call("settings.get", get).await).unwrap();
     assert_eq!(after, usage);
 }
+
+/// H7d: replaying a real fixture persists per-turn `content.usage` on the assistant node, and
+/// `usage.cost` returns the aggregated per-turn spend, tokens, and canvas/chat/model breakdowns
+/// over the socket while refusing out-of-range parameters.
+#[tokio::test]
+async fn usage_cost_reports_persisted_turn_cost_and_tokens() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+
+    let bad_days = c.try_call("usage.cost", json!({"days": 0})).await;
+    assert_eq!(bad_days.unwrap_err().0, wire_code(ErrorCode::BadRequest));
+    let bad_tz = c
+        .try_call("usage.cost", json!({"tz_offset_min": 900}))
+        .await;
+    assert_eq!(bad_tz.unwrap_err().0, wire_code(ErrorCode::BadRequest));
+
+    let empty: clerse_protocol::CostReport =
+        serde_json::from_value(c.call("usage.cost", json!({})).await).unwrap();
+    assert_eq!(empty.total_usd, 0.0);
+    assert_eq!(empty.days.len(), 30);
+    assert!(empty.tokens.is_none());
+
+    let (pid, root) = c.setup(&env.proj()).await;
+    c.call(
+        "turn.send",
+        json!({"node_id": root, "prompt": "check cost"}),
+    )
+    .await;
+    c.wait_event(|e| matches!(e, Event::Result { .. })).await;
+
+    // `allow.ndjson`: cost 0.00637419, in=4, cache_create=28759, cache_read=52299, out=198.
+    let nodes = c.nodes(pid).await;
+    let asst = nodes.iter().find(|n| n.role == Role::Assistant).unwrap();
+    let u = asst
+        .content
+        .usage
+        .expect("usage persisted on assistant node");
+    assert_eq!(u.input_tokens, 4);
+    assert_eq!(u.cache_creation_input_tokens, 28_759);
+    assert_eq!(u.cache_read_input_tokens, 52_299);
+    assert_eq!(u.output_tokens, 198);
+
+    let report: clerse_protocol::CostReport = serde_json::from_value(
+        c.call("usage.cost", json!({"days": 30, "tz_offset_min": 0}))
+            .await,
+    )
+    .unwrap();
+    assert!((report.total_usd - 0.00637419).abs() < 1e-9);
+    assert_eq!(report.days.len(), 30);
+    assert!((report.days[29].usd - 0.00637419).abs() < 1e-9);
+    let toks = report.tokens.expect("tokens aggregated");
+    assert_eq!(toks.input_uncached, 4 + 28_759);
+    assert_eq!(toks.input_cached, 52_299);
+    assert_eq!(toks.output, 198);
+    assert!(toks.cache_saved_usd.unwrap() > 0.0);
+    assert_eq!(report.by_canvas.len(), 1);
+    assert_eq!(report.by_canvas[0].project_id, pid);
+    assert_eq!(report.by_canvas[0].tokens, Some(u.total()));
+    assert_eq!(report.by_chat.len(), 1);
+    assert_eq!(report.by_chat[0].root_node, root);
+    assert_eq!(report.by_chat[0].project_id, pid);
+    assert!(!report.by_chat[0].name.is_empty());
+    assert_eq!(report.by_model.len(), 1);
+    assert_eq!(report.by_model[0].model, "claude-haiku-5-5");
+}

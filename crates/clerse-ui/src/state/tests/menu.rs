@@ -28,6 +28,11 @@ fn menu_model() -> Model {
                 scope: "global".into(),
                 key: "usage.claude".into()
             },
+            // H7d: 30-day aggregated API-equivalent cost.
+            Call::UsageCost {
+                days: 30,
+                tz_offset_min: 0
+            },
         ]
     );
     // The list answer asks only for the other project; no re-subscribe.
@@ -591,6 +596,34 @@ fn the_hub_loads_and_updates_claude_usage() {
         usage: next.clone(),
     });
     assert_eq!(m.menu_live(0).claude_usage.as_ref(), Some(&next));
+}
+
+/// H7d: Settings > Cost requests `usage.cost` with the model's local UTC offset when the Hub
+/// opens (or connects on it) and exposes the returned `CostReport` to `hub::live`.
+#[test]
+fn the_hub_loads_cost_report_with_local_tz_offset() {
+    use clerse_protocol::{CostDay, CostReport};
+    let mut m = Model::new("/");
+    m.tz = crate::hub::live::when::Tz(jiff::tz::TimeZone::fixed(jiff::tz::Offset::constant(-5)));
+    let call = Call::UsageCost {
+        days: 30,
+        tz_offset_min: -300,
+    };
+    assert!(!m.on_connected().contains(&call));
+    m.view = View::Menu;
+    for calls in [m.on_connected(), m.menu_refresh()] {
+        assert!(calls.contains(&call));
+    }
+    let report = CostReport {
+        total_usd: 42.5,
+        days: vec![CostDay {
+            day: "2026-12-08".into(),
+            usd: 42.5,
+        }],
+        ..Default::default()
+    };
+    m.on_response(&call, Ok(json!(report)));
+    assert_eq!(m.menu_live(0).cost_report.as_ref(), Some(&report));
 }
 
 #[test]

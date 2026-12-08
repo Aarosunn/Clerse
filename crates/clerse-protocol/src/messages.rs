@@ -280,6 +280,20 @@ pub enum Call {
         key: String,
         value: Value,
     },
+    /// → [`CostReport`](crate::CostReport): aggregated per-turn `cost_usd` and recorded tokens
+    /// over the last `days` (1–365, default 30) local calendar days using `tz_offset_min`
+    /// (-840..=840, default 0 UTC). Archived canvases are included.
+    #[serde(rename = "usage.cost")]
+    UsageCost {
+        #[serde(default = "default_cost_days")]
+        days: u32,
+        #[serde(default)]
+        tz_offset_min: i32,
+    },
+}
+
+fn default_cost_days() -> u32 {
+    30
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

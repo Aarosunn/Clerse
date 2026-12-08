@@ -49,6 +49,12 @@ impl Model {
         true
     }
 
+    /// Current UTC offset in minutes of `self.tz` (for `usage.cost` local-day bucketing).
+    pub(super) fn tz_offset_min(&self) -> i32 {
+        let off = self.tz.0.to_offset(jiff::Timestamp::now());
+        (off.seconds() / 60).clamp(-840, 840)
+    }
+
     /// Calls that refresh the menu's data; the view sends them when the menu opens. The
     /// `project.list` answer asks for the other projects' nodes (see `on_response`).
     pub fn menu_refresh(&mut self) -> Vec<Call> {
@@ -72,6 +78,10 @@ impl Model {
             Call::SettingsGet {
                 scope: "global".into(),
                 key: USAGE_CLAUDE_KEY.into(),
+            },
+            Call::UsageCost {
+                days: 30,
+                tz_offset_min: self.tz_offset_min(),
             },
         ]
     }
@@ -106,6 +116,7 @@ impl Model {
             allow_rules: self.allow_rules.clone(),
             on_timeout: self.on_timeout.clone(),
             claude_usage: self.claude_usage.clone(),
+            cost_report: self.cost_report.clone(),
         }
     }
 

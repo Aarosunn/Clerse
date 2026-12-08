@@ -14,6 +14,7 @@ use std::sync::{Mutex, MutexGuard};
 
 mod allow_rules;
 mod collections;
+mod cost;
 pub use collections::{Outcome, Refusal};
 
 /// Applied in order; `PRAGMA user_version` records how many have run. Append only.

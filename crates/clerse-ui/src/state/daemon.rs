@@ -30,6 +30,10 @@ impl Model {
                 scope: "global".into(),
                 key: USAGE_CLAUDE_KEY.into(),
             });
+            calls.push(Call::UsageCost {
+                days: 30,
+                tz_offset_min: self.tz_offset_min(),
+            });
         }
         calls
     }
@@ -540,6 +544,12 @@ impl Model {
                     Some(rules) => self.allow_rules = rules,
                     // Keep the list it had rather than show every rule gone.
                     None => self.notice("allow_rule.list: the answer did not read".into()),
+                }
+                vec![]
+            }
+            Call::UsageCost { .. } => {
+                if let Some(report) = parse::<CostReport>(value) {
+                    self.cost_report = Some(report);
                 }
                 vec![]
             }
