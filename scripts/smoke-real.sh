@@ -1,27 +1,130 @@
 #!/usr/bin/env bash
 # Smoke run of the UI against the real daemon driving the REAL `claude` (uses the user's own login
-# and a little quota: 3 turns on haiku). Not a test and not run by CI; run it by hand.
+# and a little quota: 3 turns on haiku, or $CLERSE_REAL_MODEL). Not a test and not run by CI; run
+# it by hand, with CLERSE_REAL=1 (so nothing unattended starts it by accident).
 #   add project -> Write request -> y -> fork + prompt -> Bash request -> n -> daemon restart.
 # Headless in a private sway with a private socket and data dir. Prints the screenshot paths and
 # writes the node tree to <out-dir>/nodes.ndjson.
-# Usage: scripts/smoke-real.sh [out-dir]   (needs `cargo build` first)
+# Real tier budget, the rules of crates/clerse-daemon/tests/real/run.rs: the run holds a lock on
+# docs/status/cost-ledger.csv from start to end (real runs go one at a time). It refuses to start
+# if the ledger is malformed or spent + its reserve ($1 per claude process, at most 3) could pass
+# the $50 cap. The daemon's `claude` runs through scripts/claude-capped.sh: --max-budget-usd 1
+# per process, at most 3 processes, each one's stdout kept. A provisional row charging the whole
+# reserve goes in first, so a killed run still counts; at exit it is replaced by what the
+# processes spent, summed from their kept stdout.
+# Usage: CLERSE_REAL=1 scripts/smoke-real.sh [out-dir]   (needs `cargo build` first)
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 bin=$root/target/debug
 out=$(realpath -m "${1:-$root/target/e2e}")
 scale=${E2E_SCALE:-1}
+
+[ "${CLERSE_REAL:-}" = 1 ] || { echo "smoke-real.sh: spends real quota; run it with CLERSE_REAL=1" >&2; exit 1; }
+ledger=$root/docs/status/cost-ledger.csv
+cap=50.000000
+process_cap=1.000000
+# The three turns start at most 3 claude processes (a turn that continues a live one starts none).
+max_processes=3
+reserve=$(awk -v c="$process_cap" -v n="$max_processes" 'BEGIN { printf "%.6f", c * n }')
+model=${CLERSE_REAL_MODEL:-haiku}
+case $model in *[,\"$'\n'$'\r']*) echo "smoke-real.sh: model '$model' cannot go in the ledger" >&2; exit 1 ;; esac
+# ledger_spent <file>: dollars spent so far (6 decimals). Fails, never prints 0, on an empty file,
+# a last line without its newline, a wrong first line or a malformed row.
+ledger_spent() {
+  [ -s "$1" ] && [ -z "$(tail -c 1 "$1")" ] || { echo "ledger: empty, or its last line has no newline" >&2; return 1; }
+  awk -F, '
+    { sub(/\r$/, "") }
+    NR == 1 { if ($0 != "date,test,model,total_cost_usd") { bad = "first line is not the header" ; exit } next }
+    $0 == "" { next }
+    NF != 4 || $1 == "" || $2 == "" || $3 == "" || $4 !~ /^[0-9]+(\.[0-9]+)?$/ { bad = "line " NR " is malformed: " $0; exit }
+    { micros += int($4 * 1000000 + 0.5) }
+    END {
+      if (NR == 0) bad = "the file is empty"
+      if (bad != "") { print "ledger: " bad > "/dev/stderr"; exit 1 }
+      printf "%d.%06d\n", int(micros / 1000000), micros % 1000000
+    }' "$1"
+}
+# micros <dollars>: whole micro-dollars, so the cap comparison is exact integer arithmetic.
+micros() { awk -v d="$1" 'BEGIN { printf "%d\n", int(d * 1000000 + 0.5) }'; }
+# ledger_row <test> <model> <cost>: one row, one write, on fd 9 (the locked ledger, O_APPEND).
+ledger_row() { printf '%s,%s,%s,%s\n' "$(date '+%FT%T')" "$1" "$2" "$(awk -v c="$3" 'BEGIN { printf "%.6f", c }')" >&9; }
+# process_cost <file>: one process's spend from its kept stdout, the rules of `process_cost` in
+# crates/clerse-daemon/tests/real/run.rs: the last result's total_cost_usd if no turn started after
+# it, else the process cap (or that total if higher). Prints "<usd> <1 if settled, else 0>".
+process_cost() {
+  jq -Rrn --argjson cap "$process_cap" '
+    reduce (inputs | fromjson? | objects) as $m ({total: null, settled: false};
+      if $m.type == "result" then
+        if ($m.total_cost_usd | type) == "number" then {total: $m.total_cost_usd, settled: true}
+        else .settled = false end
+      elif $m.type == "stream_event" or $m.type == "assistant" or $m.type == "user"
+        or ($m.type == "system" and $m.subtype == "init") then .settled = false
+      else . end)
+    | if .settled then "\(.total) 1" else "\([$cap, (.total // 0)] | max) 0" end' "$1"
+}
+
+claude=$(command -v claude) || { echo "smoke-real.sh: no claude on PATH" >&2; exit 1; }
+case $claude in /*) ;; *) echo "smoke-real.sh: claude must resolve to an absolute path, got '$claude'" >&2; exit 1 ;; esac
+[ -f "$ledger" ] || { echo "smoke-real.sh: no cost ledger at $ledger (it is tracked in git)" >&2; exit 1; }
+exec 9>>"$ledger"
+flock -n 9 || { echo "smoke-real.sh: waiting for another real run (ledger lock)" >&2; flock 9; }
+spent=$(ledger_spent "$ledger") || { echo "smoke-real.sh: cannot read the cost ledger $ledger" >&2; exit 1; }
+if [ $(($(micros "$spent") + $(micros "$reserve"))) -gt "$(micros "$cap")" ]; then
+  echo "smoke-real.sh: refused: \$$spent spent and this run may cost up to \$$reserve, which could pass the \$$cap cap ($ledger)" >&2
+  exit 1
+fi
 mkdir -p "$out"
 
 work=$(mktemp -d)
 mkdir -p "$work/project" "$work/data"
 export CLERSE_SOCKET=$work/clerse.sock CLERSE_DATA_DIR=$work/data
-unset CLERSE_CLAUDE_BIN
+# The daemon's `claude` (sway and the UI inherit it too, should the UI start a daemon). The daemon
+# scrubs its env before spawning it.
+printf '#!/usr/bin/env bash\nexec bash %q %q %q %q %q "$@"\n' \
+  "$root/scripts/claude-capped.sh" "$claude" "$process_cap" "$max_processes" "$work" >"$work/claude"
+chmod +x "$work/claude"
+export CLERSE_CLAUDE_BIN=$work/claude
 export FAKE_CLAUDE_DELAY_MS=${FAKE_CLAUDE_DELAY_MS:-40}
 export FAKE_CLAUDE_LOG=$work/fake.log
 
+# The provisional row: the whole reserve. This run holds the lock until it exits, so the row stays
+# the ledger's last line until record_run replaces it.
+start_len=$(stat -c %s "$ledger")
+ledger_row "smoke-real (running or killed; reserve charged)" "$model" "$reserve"
+echo "smoke-real.sh: \$$spent of \$$cap spent before this run, \$$reserve reserved; model $model" >&2
+
 daemon_pid=
+sway_pid=
+# record_run: replace the provisional row with what this run's processes spent (all have ended by
+# now); a run that started no process leaves no row. On any error the provisional row stays.
+record_run() {
+  local f c costs="" usd n unsettled test=smoke-real
+  for f in "$work"/claude-*.ndjson; do
+    [ -e "$f" ] || continue
+    c=$(process_cost "$f") || return 1
+    costs+="$c"$'\n'
+  done
+  truncate -s "$start_len" "$ledger" || return 1
+  [ -n "$costs" ] || { echo "smoke-real.sh: no claude process started; no ledger row" >&2; return 0; }
+  read -r usd n unsettled < <(printf '%s' "$costs" |
+    awk '{ m += int($1 * 1000000 + 0.5); n++; if (!$2) u++ } END { printf "%d.%06d %d %d\n", int(m / 1000000), m % 1000000, n, u }')
+  [ "$unsettled" -eq 0 ] || test="smoke-real ($unsettled of $n processes without a final result; cap charged)"
+  ledger_row "$test" "$model" "$usd"
+  echo "smoke-real.sh: ledger row: $(tail -n 1 "$ledger")" >&2
+}
+cleanup() {
+  [ -n "$sway_pid" ] && kill "$sway_pid" 2>/dev/null || true
+  [ -n "$daemon_pid" ] && kill "$daemon_pid" 2>/dev/null || true
+  wait 2>/dev/null || true
+  record_run || echo "smoke-real.sh: could not record the run; its provisional reserve row stays" >&2
+  cp "$work"/*.log "$work"/claude-*.ndjson "$out"/ 2>/dev/null || true
+  rm -rf "$work"
+}
+trap cleanup EXIT
+
+# Children get no fd 9: a survivor must not keep the ledger locked after this script exits.
 start_daemon() {
-  "$bin/clerse-daemon" >>"$work/daemon.log" 2>&1 &
+  "$bin/clerse-daemon" 9>&- >>"$work/daemon.log" 2>&1 &
   daemon_pid=$!
   for _ in $(seq 50); do [ -S "$CLERSE_SOCKET" ] && break; sleep 0.1; done
   [ -S "$CLERSE_SOCKET" ] || { echo "smoke-real.sh: daemon did not start" >&2; cat "$work/daemon.log" >&2; exit 1; }
@@ -34,16 +137,8 @@ default_border none
 default_floating_border none
 CONF
 WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WAYLAND_DISPLAY= DISPLAY= \
-  sway -c "$work/sway.conf" >"$work/sway.log" 2>&1 &
+  sway -c "$work/sway.conf" 9>&- >"$work/sway.log" 2>&1 &
 sway_pid=$!
-cleanup() {
-  kill "$sway_pid" 2>/dev/null || true
-  [ -n "$daemon_pid" ] && kill "$daemon_pid" 2>/dev/null || true
-  wait 2>/dev/null || true
-  cp "$work"/*.log "$out"/ 2>/dev/null || true
-  rm -rf "$work"
-}
-trap cleanup EXIT
 
 export SWAYSOCK="$XDG_RUNTIME_DIR/sway-ipc.$(id -u).$sway_pid.sock"
 for _ in $(seq 50); do [ -S "$SWAYSOCK" ] && break; sleep 0.1; done
@@ -97,7 +192,9 @@ until_ok() {
 
 assistant_done() { nodes_ok "[.[] | select(.role == \"assistant\" and .status == \"done\")] | length == $1"; }
 dump() { q node.list '{"project_id":1}' | jq -c '.[] | {id, parent_id, role, status, text: .content.text[0:160], tools: [.content.tools[]? | {name, is_error}], model: .content.model, cost: .content.cost_usd}'; }
-q settings.set '{"scope":"global","key":"model","value":"haiku"}' >/dev/null
+# A global/claude_bin setting would run claude without claude-capped.sh (the data dir is fresh).
+[ "$(q settings.get '{"scope":"global","key":"claude_bin"}')" = null ] || fail "global/claude_bin is set: claude would run uncapped"
+q settings.set "$(jq -cn --arg m "$model" '{scope: "global", key: "model", value: $m}')" >/dev/null
 keys -M ctrl n -m ctrl -s 600 -k Return
 until_ok 5 projects_are 1 || fail "project was not added"
 # Turn 1: a tool that needs approval; y allows; the turn continues.
