@@ -73,9 +73,8 @@ fn sh(s: &str) -> SharedString {
 }
 /// How the screens report a mouse click. A click for the model (`Click`) is emitted as an event;
 /// the workbench hands it to `Model::menu_click` -> `hub::live::click` -> `Action`, the same
-/// actions the keys produce. A click on a control the model knows nothing of
-/// (the sheet's fixture toggles, the slider while it moves) is applied to this view's own
-/// [`SheetUi`].
+/// actions the keys produce. A control the model knows nothing of (the slider while it moves)
+/// is applied to this view's own [`SheetUi`].
 #[derive(Clone)]
 pub struct Tx {
     me: WeakEntity<MenuView>,

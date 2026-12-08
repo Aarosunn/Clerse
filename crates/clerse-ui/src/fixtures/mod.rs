@@ -28,7 +28,7 @@ pub const DEV: [&str; 6] = [
 ];
 
 /// Menu and overlay fixtures: loaded by `menu::load` (a `MenuScene`, not a [`Scene`]).
-pub const MENU: [&str; 18] = [
+pub const MENU: [&str; 20] = [
     "menu-1",
     "misc-6",
     "misc-7",
@@ -51,6 +51,9 @@ pub const MENU: [&str; 18] = [
     "hub-settings-daemon",
     "hub-settings-permissions",
     "hub-settings-keys",
+    // Permissions (H7b): its choice open, and no always-allowed tool.
+    "hub-settings-dropdown",
+    "hub-settings-norules",
 ];
 
 const GALLERY: [&str; 3] = ["gallery", "gallery-menu", "gallery-md"];

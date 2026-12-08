@@ -306,7 +306,7 @@ mod tests {
             panic!()
         };
         assert!((p.timeout.fraction() - 0.4545).abs() < 0.001);
-        assert_eq!(p.toggles.iter().filter(|t| t.on).count(), 3);
+        assert_eq!(p.rules.len(), 10);
     }
 
     #[test]

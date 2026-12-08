@@ -1,12 +1,96 @@
 //! The settings sheet: its four sections, the two places the keys can be (the section list and
 //! the page), the pages and the `?` keys sheet (menu.js `setKey`).
 
+use std::ops::RangeInclusive;
+
 use super::*;
 
+/// The timeout as the daemon applies it (it takes 1 s to 24 h).
 pub(super) fn timeout_of(live: &Live) -> u64 {
     live.timeout_secs
         .unwrap_or(TIMEOUT_DEFAULT)
         .clamp(1, TIMEOUT_MAX)
+}
+
+/// The timeout slider's track (menu.js: 10 to 120 s, steps of [`TIMEOUT_STEP`]). A stored value
+/// outside it shows as it is, with the thumb at that end; a key or a drag brings it inside.
+pub const SLIDER: RangeInclusive<u64> = 10..=120;
+
+/// The Permissions page's rows: the card's three, then one per always-allowed tool.
+pub(super) const ROW_TIMEOUT: usize = 0;
+pub(super) const ROW_WHEN: usize = 1;
+pub(super) const ROW_MODEL: usize = 2;
+pub(super) const FIRST_RULE: usize = 3;
+
+/// "When the timeout passes" (menu.js `WHEN`): `(name, what it does, the setting's value)`. The
+/// daemon reads `global/permission_on_timeout`; anything but "stop" keeps going.
+pub const WHEN: [(&str, &str, &str); 2] = [
+    (
+        "Deny and keep going",
+        "Claude carries on without it.",
+        "continue",
+    ),
+    ("Deny and stop", "The turn stops until you're back.", "stop"),
+];
+const ON_TIMEOUT: &str = "permission_on_timeout";
+
+/// The stored choice's index in [`WHEN`].
+pub(super) fn when_index(live: &Live) -> usize {
+    usize::from(live.on_timeout.as_deref() == Some(WHEN[1].2))
+}
+
+pub(super) fn on_permissions(st: &MenuState) -> bool {
+    st.layer == Layer::Settings && st.sheet.section == Section::Permissions
+}
+
+/// The page's last row: the last rule's, else the model's.
+pub(super) fn last_row(live: &Live) -> usize {
+    (FIRST_RULE + live.allow_rules.len())
+        .saturating_sub(1)
+        .max(ROW_MODEL)
+}
+
+pub(super) fn timeout_set(v: u64) -> Action {
+    Action::Send(Call::SettingsSet {
+        scope: s("global"),
+        key: s("permission_timeout_secs"),
+        value: json!(v),
+    })
+}
+
+/// Pick option `i` of the open choice: it closes, and the setting is sent only when it changes.
+pub(super) fn pick_when(st: &mut MenuState, live: &Live, i: usize) -> Option<Action> {
+    st.sheet.when = None;
+    let (_, _, value) = WHEN.get(i)?;
+    (i != when_index(live)).then(|| {
+        Action::Send(Call::SettingsSet {
+            scope: s("global"),
+            key: s(ON_TIMEOUT),
+            value: json!(value),
+        })
+    })
+}
+
+/// Remove the always-allowed tool at `i` of the daemon's list (menu.js `remove`): an undoable
+/// Hub action (`u` restores the same rule, by id), the toast, and the row collapsing where it
+/// was once the daemon's list drops it.
+pub(super) fn remove_rule(st: &mut MenuState, live: &Live, i: usize) -> Option<Action> {
+    let rule = live.allow_rules.get(i)?;
+    let what = format!("{} in {}", rule.tool, project_name(live, rule.project_id));
+    st.say(format!("{what} asks again. u undoes"));
+    st.sheet.leaving = Some((rule.clone(), i));
+    Some(Action::Do {
+        label: what,
+        undo: vec![Call::AllowRuleRestore { rule_id: rule.id }],
+        redo: vec![Call::AllowRuleDelete { rule_id: rule.id }],
+    })
+}
+
+fn project_name(live: &Live, id: ProjectId) -> String {
+    live.projects
+        .iter()
+        .find(|p| p.id == id)
+        .map_or_else(|| format!("workspace {id}"), |p| p.name.clone())
 }
 
 impl Section {
@@ -51,12 +135,18 @@ pub enum SheetZone {
 
 /// The settings sheet's own state. The section stays when the sheet closes: the top bar's button
 /// reopens it there.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct SheetState {
     pub section: Section,
     pub zone: SheetZone,
     /// The `?` keys sheet is over the page.
     pub keys: bool,
+    /// "When the timeout passes" is open: the option under the cursor. It has every key.
+    pub when: Option<usize>,
+    /// The always-allowed tool `d d` (or `x`) just removed, and its index then: drawn
+    /// collapsing in its place once the daemon's list no longer has it, until the next key or
+    /// click (menu.js `.rule.out`).
+    pub leaving: Option<(AllowRule, usize)>,
 }
 
 /// Open the sheet on `section`, or on the one it was last on. The keys start in the section list.
@@ -65,6 +155,8 @@ pub fn open_settings(st: &mut MenuState, section: Option<Section>) {
     st.row = 0;
     st.sheet.zone = SheetZone::Nav;
     st.sheet.keys = false;
+    st.sheet.when = None;
+    st.sheet.leaving = None;
     if let Some(s) = section {
         st.sheet.section = s;
     }
@@ -85,7 +177,7 @@ pub(super) fn settings(cx: &Ctx) -> Settings {
     let (subtitle, page) = match section {
         Section::Daemon => ("", Page::Daemon(daemon_rows(cx))),
         Section::Permissions => (
-            "How long Claude waits for you, and which model it uses.",
+            "How long Claude waits, and what it can do without asking.",
             Page::Permissions(Box::new(permissions(live, st))),
         ),
         Section::Usage => ("", Page::Usage),
@@ -128,29 +220,32 @@ fn daemon_rows(cx: &Ctx) -> Vec<(String, String)> {
     .into()
 }
 
-/// The Permissions page: the two live rows only. misc-7's other rows have no backend (SPEC §7.7:
-/// never invented). The focus mark shows only while the keys are on the page.
+/// The Permissions page (menu.js `makePerms`): the timeout, what a timeout does and the model,
+/// then the always-allowed tools the daemon keeps. misc-7's toggles and per-tool timeouts have no
+/// backend and are gone (SPEC §7.7: never invented). The focus mark shows only while the keys are
+/// on the page.
 fn permissions(live: &Live, st: &MenuState) -> Permissions {
-    let on_page = st.sheet.zone == SheetZone::Page;
+    let row = (st.sheet.zone == SheetZone::Page).then(|| st.row.min(last_row(live)));
     let value = timeout_of(live);
     let editing = st.editing == Editing::Model;
     Permissions {
         timeout: SliderSetting {
             label: s("Approval timeout"),
-            description: s("A pending request is denied when time runs out. 1 s to 24 h."),
-            min: 1,
-            // The track shows the first 10 minutes, longer when the value is past them.
-            max: value.max(600) as u32,
-            value: value as u32,
+            description: s("10 to 120 s"),
+            min: *SLIDER.start() as u32,
+            max: *SLIDER.end() as u32,
+            step: TIMEOUT_STEP as u32,
+            value: value.clamp(*SLIDER.start(), *SLIDER.end()) as u32,
+            shown: value as u32,
             unit: s("s"),
-            focused: on_page && st.row == 0,
+            focused: row == Some(ROW_TIMEOUT),
         },
-        // No timeout action, per-tool timeouts, allow rules or toggles yet (H7b): the view skips
-        // the empty ones.
         when_passes: DropdownSetting {
-            label: String::new(),
-            description: String::new(),
-            value: String::new(),
+            label: s("When the timeout passes"),
+            options: WHEN.iter().map(|(n, d, _)| (s(n), s(d))).collect(),
+            selected: when_index(live),
+            focused: row == Some(ROW_WHEN),
+            open: st.sheet.when,
         },
         model: Some(TextSetting {
             label: s("Model"),
@@ -167,21 +262,57 @@ fn permissions(live: &Live, st: &MenuState) -> Permissions {
                     .unwrap_or_else(|| s("claude's default"))
             },
             editing,
-            focused: on_page && st.row == 1,
+            focused: row == Some(ROW_MODEL),
             menu: st.ui.open.map(|cursor| drop_menu(&st.ui, cursor)),
         }),
-        tool_timeouts: PairList {
-            label: String::new(),
-            rows: vec![],
-            add: String::new(),
-        },
-        always_allow: PairList {
-            label: String::new(),
-            rows: vec![],
-            add: String::new(),
-        },
-        toggles: vec![],
+        rules: rule_rows(live, st, row),
     }
+}
+
+/// The always-allowed tools, newest first, with the one just removed collapsing where it was.
+fn rule_rows(live: &Live, st: &MenuState, row: Option<usize>) -> Vec<AllowedRow> {
+    let tz = &live.tz.0;
+    let local = |ms: i64| {
+        tz.to_datetime(jiff::Timestamp::from_millisecond(ms).unwrap_or(jiff::Timestamp::UNIX_EPOCH))
+    };
+    let now = local(live.now_ms);
+    let row_of = |r: &AllowRule, i: usize, leaving: bool| {
+        let at = local(r.created_at);
+        let since = if at.date() == now.date() {
+            at.strftime("%-H:%M")
+        } else if at.year() == now.year() {
+            at.strftime("%b %-d")
+        } else {
+            at.strftime("%b %-d %Y")
+        };
+        AllowedRow {
+            id: r.id,
+            glyph: match r.tool.as_str() {
+                "Bash" => Glyph::Terminal,
+                "Edit" | "Write" => Glyph::FileDiff,
+                "WebFetch" => Glyph::BookOpen,
+                "WebSearch" => Glyph::Search,
+                _ => Glyph::Wrench,
+            },
+            tool: r.tool.clone(),
+            project: project_name(live, r.project_id),
+            since: since.to_string(),
+            focused: !leaving && row == Some(FIRST_RULE + i),
+            leaving,
+        }
+    };
+    let mut rows: Vec<AllowedRow> = live
+        .allow_rules
+        .iter()
+        .enumerate()
+        .map(|(i, r)| row_of(r, i, false))
+        .collect();
+    if let Some((r, i)) = &st.sheet.leaving
+        && !live.allow_rules.iter().any(|x| x.id == r.id)
+    {
+        rows.insert((*i).min(rows.len()), row_of(r, 0, true));
+    }
+    rows
 }
 
 /// menu.js `SETTINGS_KEYS`.
@@ -254,10 +385,11 @@ pub(super) fn focus_sheet(st: &mut MenuState, page: bool) {
     }
 }
 
-/// Close the model dropdown and drop a half-typed model: what a key could still be going to
-/// while the keys have moved elsewhere (to the section list, under the keys sheet).
+/// Close the dropdowns and drop a half-typed model: what a key could still be going to while the
+/// keys have moved elsewhere (to the section list, under the keys sheet).
 pub(super) fn drop_open_controls(st: &mut MenuState) {
     st.ui.apply(UiAction::Close);
+    st.sheet.when = None;
     if st.editing == Editing::Model {
         st.editing = Editing::None;
         st.text.clear();
@@ -266,6 +398,20 @@ pub(super) fn drop_open_controls(st: &mut MenuState) {
 
 /// A key on the sheet (after an open dropdown or the model field took theirs).
 pub(super) fn settings_key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
+    // `d d` needs its two presses in a row; a removed rule's collapse ends with any key.
+    let armed = st.armed.take();
+    st.sheet.leaving = None;
+    // An open "When the timeout passes" has every key (menu.js `key`: `if (open)`).
+    if let Some(cur) = st.sheet.when {
+        match key {
+            "j" | "down" => st.sheet.when = Some((cur + 1).min(WHEN.len() - 1)),
+            "k" | "up" => st.sheet.when = Some(cur.saturating_sub(1)),
+            "enter" => return pick_when(st, live, cur),
+            "escape" => st.sheet.when = None,
+            _ => {}
+        }
+        return None;
+    }
     if key == "?" {
         st.sheet.keys = !st.sheet.keys;
         return None;
@@ -292,43 +438,62 @@ pub(super) fn settings_key(st: &mut MenuState, live: &Live, key: &str) -> Option
             focus_sheet(st, false);
             None
         }
-        SheetZone::Page => permissions_key(st, live, key),
+        SheetZone::Page => permissions_key(st, live, key, armed),
     }
 }
 
-/// A key on the Permissions page, the only one with rows.
-fn permissions_key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
+/// A key on the Permissions page, the only one with rows (menu.js `makePerms` `key`).
+fn permissions_key(
+    st: &mut MenuState,
+    live: &Live,
+    key: &str,
+    armed: Option<char>,
+) -> Option<Action> {
+    // A rule removed under the cursor leaves it on the row that took its place.
+    let last = last_row(live);
+    st.row = st.row.min(last);
     match key {
         "j" | "down" => {
-            st.row = 1;
+            st.row = (st.row + 1).min(last);
             None
         }
         "k" | "up" => {
-            st.row = 0;
+            st.row = st.row.saturating_sub(1);
             None
         }
-        "h" | "l" | "left" | "right" if st.row == 0 => {
+        "h" | "l" | "left" | "right" if st.row == ROW_TIMEOUT => {
             let v = timeout_of(live);
             let v = if matches!(key, "h" | "left") {
-                v.saturating_sub(TIMEOUT_STEP).max(1)
+                v.saturating_sub(TIMEOUT_STEP)
             } else {
-                (v + TIMEOUT_STEP).min(TIMEOUT_MAX)
+                v + TIMEOUT_STEP
             };
-            Some(Action::Send(Call::SettingsSet {
-                scope: s("global"),
-                key: s("permission_timeout_secs"),
-                value: json!(v),
-            }))
+            Some(timeout_set(v.clamp(*SLIDER.start(), *SLIDER.end())))
         }
         "m" => {
             st.ui.apply(UiAction::Open);
             None
         }
-        "enter" if st.row == 1 => {
+        "enter" if st.row == ROW_WHEN => {
+            st.sheet.when = Some(when_index(live));
+            None
+        }
+        "enter" if st.row == ROW_MODEL => {
             st.editing = Editing::Model;
             st.text = live.model.clone().unwrap_or_default();
             None
         }
+        "d" if st.row >= FIRST_RULE && armed == Some('d') => {
+            remove_rule(st, live, st.row - FIRST_RULE)
+        }
+        "d" if st.row >= FIRST_RULE => {
+            st.armed = Some('d');
+            None
+        }
+        // menu.js `setKey`: `u` on the page takes back the Hub's newest action (a removed rule
+        // comes back), ctrl-r does it again.
+        "u" => Some(Action::Undo),
+        "ctrl-r" => Some(Action::Redo),
         _ => None,
     }
 }

@@ -4,14 +4,15 @@
 use super::Tx;
 use super::sh;
 use super::shell::icon_of;
-use crate::hub::live::{Click, SheetAction, SheetUi, UiAction, WHEN, slider_value, track_fraction};
+use crate::hub::live::{Click, SheetAction, SheetUi, UiAction, slider_value, track_fraction};
 use crate::hub::model::*;
 use clerse_theme::components::*;
 use clerse_theme::tokens::*;
 use clerse_theme::{Icon, icon};
 use gpui::{
     AnyElement, Bounds, Div, InteractiveElement, IntoElement, MouseButton, MouseMoveEvent,
-    MouseUpEvent, ParentElement, Pixels, StatefulInteractiveElement, Styled, canvas, div, relative,
+    MouseUpEvent, ParentElement, Pixels, RenderOnce, ScrollHandle, SharedString,
+    StatefulInteractiveElement, Styled, canvas, div, prelude::FluentBuilder, relative,
 };
 use std::{cell::Cell, rc::Rc};
 
@@ -44,51 +45,6 @@ fn left(nav: &[(Section, NavRow)], narrow: bool, tx: &Tx) -> Div {
                 .on_click(tx.on(Click::Section(*section)))
                 .child(row)
         }))
-}
-
-/// A hairline-bordered card of `(mono name, dim right)` rows ending in an "Add" row.
-fn pair_list(p: &PairList) -> Div {
-    let mono_right = p.rows.iter().all(|(_, r)| r.ends_with(" s"));
-    let cell = |l: &str, r: &str| {
-        let right = if mono_right {
-            mono(TYPE_MONO_SMALL, TEXT_SECONDARY)
-        } else {
-            text(TYPE_META, TEXT_HINT)
-        };
-        div()
-            .h(u(40.))
-            .px(u(17.))
-            .flex()
-            .items_center()
-            .justify_between()
-            .border_b_1()
-            .border_color(color(STATUS_RULE))
-            .child(mono(TYPE_MONO_CODE, TEXT).child(sh(l)))
-            .child(right.child(sh(r)))
-    };
-    div()
-        .flex_1()
-        // A narrow sheet puts the two lists under each other (the row wraps).
-        .min_w(u(260.))
-        .flex()
-        .flex_col()
-        .gap(u(9.))
-        .child(text(TYPE_LABEL, TEXT_HINT).child(sh(&p.label)))
-        .child(
-            settings_card()
-                .border_color(color(SHEET_CARD_BORDER))
-                .children(p.rows.iter().map(|(l, r)| cell(l, r)))
-                .child(
-                    div()
-                        .h(u(40.))
-                        .px(u(17.))
-                        .flex()
-                        .items_center()
-                        .gap(u(10.))
-                        .child(icon(Icon::Plus, u(14.), color(TEXT_HINT)))
-                        .child(text(TYPE_LABEL, TEXT_HINT).child(sh(&p.add))),
-                ),
-        )
 }
 
 /// The footer (`.cm-sfoot`): `? keys` at the right. There is no "Saved to": each change is a
@@ -131,7 +87,7 @@ const THUMB: f32 = 16.;
 fn slider_control(t: &SliderSetting, dragging: bool, tx: &Tx) -> AnyElement {
     let bounds = Rc::new(Cell::new(Bounds::<Pixels>::default()));
     let value_at = {
-        let (b, min, max) = (bounds.clone(), t.min, t.max);
+        let (b, min, max, step) = (bounds.clone(), t.min, t.max, t.step);
         move |x: Pixels| {
             let b = b.get();
             slider_value(
@@ -144,6 +100,7 @@ fn slider_control(t: &SliderSetting, dragging: bool, tx: &Tx) -> AnyElement {
                 ),
                 min,
                 max,
+                step,
             )
         }
     };
@@ -195,7 +152,13 @@ fn slider_control(t: &SliderSetting, dragging: bool, tx: &Tx) -> AnyElement {
                 .child(slider(t.fraction(), TRACK_W))
                 .child(follow),
         )
-        .child(mono(TYPE_LABEL, TEXT).child(sh(&format!("{} {}", t.value, t.unit))))
+        // `.pm .v`: at least 46 wide, right-aligned; the real value, even outside the track.
+        .child(
+            mono(TYPE_LABEL, TEXT)
+                .min_w(u(46.))
+                .text_right()
+                .child(sh(&format!("{} {}", t.shown, t.unit))),
+        )
         .into_any_element()
 }
 
@@ -231,85 +194,251 @@ fn dropdown(
     .into_any_element()
 }
 
-/// The body of the Permissions page: the timeout and model rows in one card, then whatever lists
-/// and toggles the sheet has (none live yet).
+/// A press on page row `i` hands the page the keys, on that row (menu.js: a click on `.pm`).
+/// A press, not a click: the controls in the row (the choice's button, the slider, a rule's `x`)
+/// take their own click after it.
+fn row_press(
+    tx: &Tx,
+    i: usize,
+) -> impl Fn(&gpui::MouseDownEvent, &mut gpui::Window, &mut gpui::App) + 'static {
+    let tx = tx.clone();
+    move |_, w, cx| tx.send(Click::PageRow(i), w, cx)
+}
+
+/// The body of the Permissions page (menu.js `makePerms`): one card with the timeout, what a
+/// timeout does and (live) the model; the always-allowed tools with their count; the note.
 fn permissions(p: &Permissions, tx: &Tx, local: &SheetUi) -> Div {
     let t = &p.timeout;
     let w = &p.when_passes;
+    let when_last = p.model.is_none();
+    let count = p.rules.iter().filter(|r| !r.leaving).count();
     div()
+        .mt(u(22.))
         .flex()
         .flex_col()
+        .debug_selector(|| "settings-permissions".into())
         .child(
             settings_card()
                 .border_color(color(SHEET_CARD_BORDER))
-                .mt(u(22.))
-                .child(setting_row(
-                    &t.label,
-                    &t.description,
-                    slider_control(t, local.dragging, tx),
-                    t.focused,
-                    false,
-                ))
-                .children(p.model.as_ref().map(|m| model_row(m, tx)))
-                // Empty in the live sheet (no misc-7 sample rows).
-                .children((!w.label.is_empty()).then(|| {
-                    let open = local.when_open;
-                    let rows = WHEN
-                        .iter()
-                        .map(|o| popover_row(sh(o)).selected(*o == w.value))
-                        .collect();
-                    let (a, b, c) = (tx.clone(), tx.clone(), tx.clone());
-                    let cursor = WHEN.iter().position(|o| *o == w.value).unwrap_or(0);
+                .child(
+                    setting_row(
+                        &t.label,
+                        &t.description,
+                        slider_control(t, local.dragging, tx),
+                        t.focused,
+                        false,
+                    )
+                    .cursor_pointer()
+                    .debug_selector(|| "settings-row-timeout".into())
+                    .on_mouse_down(MouseButton::Left, row_press(tx, 0)),
+                )
+                .child(
                     setting_row(
                         &w.label,
-                        &w.description,
-                        dropdown(
-                            "settings-when",
-                            &w.value,
-                            DropList { rows, cursor, open },
-                            move |_, _, cx| a.sheet(SheetAction::WhenOpen(!open), cx),
-                            move |i, _, cx| b.sheet(SheetAction::WhenPick(i), cx),
-                            move |_, cx| c.sheet(SheetAction::WhenOpen(false), cx),
-                        ),
-                        false,
-                        true,
+                        w.options.get(w.selected).map_or("", |o| o.1.as_str()),
+                        when_choice(w, tx),
+                        w.focused,
+                        when_last,
                     )
+                    .cursor_pointer()
+                    .debug_selector(|| "settings-row-when".into())
+                    .on_mouse_down(MouseButton::Left, row_press(tx, 1)),
+                )
+                .children(p.model.as_ref().map(|m| {
+                    model_row(m, tx)
+                        .cursor_pointer()
+                        .on_mouse_down(MouseButton::Left, row_press(tx, 2))
                 })),
         )
-        .children((!p.tool_timeouts.label.is_empty()).then(|| {
+        // `.lb`: "Always allowed" and its count.
+        .child(
             div()
-                .mt(u(21.))
+                .mt(u(20.))
+                .mb(u(10.))
                 .flex()
-                .flex_wrap()
-                .gap(u(18.))
-                .child(pair_list(&p.tool_timeouts))
-                .child(pair_list(&p.always_allow))
-        }))
-        .children((!p.toggles.is_empty()).then(|| {
-            settings_card()
-                .border_color(color(SHEET_CARD_BORDER))
-                .mt(u(16.5))
-                .children(p.toggles.iter().enumerate().map(|(i, t)| {
-                    let tx = tx.clone();
-                    let r = div()
-                        .id(("settings-toggle", i))
-                        .cursor_pointer()
-                        .hover(|s| s.bg(color(MENU_HOVER)))
-                        .on_click(move |_, _, cx| tx.sheet(SheetAction::Toggle(i), cx))
-                        .h(u(54.))
-                        .px(u(18.))
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .child(text(14.5, TEXT).child(sh(&t.label)))
-                        .child(toggle(t.on));
-                    if i + 1 < p.toggles.len() {
-                        r.border_b_1().border_color(color(STATUS_RULE))
-                    } else {
-                        r
-                    }
-                }))
-        }))
+                .items_baseline()
+                .gap(u(8.))
+                .child(text(TYPE_LABEL, TEXT_SECONDARY).child("Always allowed"))
+                .child(mono(TYPE_META, TEXT_FAINT).child(sh(&count.to_string()))),
+        )
+        .child(RulesCard {
+            rows: p.rules.clone(),
+            tx: tx.clone(),
+            first_row: if p.model.is_some() { 3 } else { 2 },
+        })
+        .child(
+            text(TYPE_META, TEXT_FAINT)
+                .mt(u(12.))
+                .line_height(relative(1.5))
+                .child("Covers the whole tool in that canvas."),
+        )
+}
+
+/// "When the timeout passes": the choice's button and, open, its menu. A click on the button
+/// opens it (the keys go to its row); a press outside closes it.
+fn when_choice(w: &DropdownSetting, tx: &Tx) -> AnyElement {
+    let open = w.open.is_some();
+    let name = w.options.get(w.selected).map_or("", |o| o.0.as_str());
+    let (a, b, c) = (tx.clone(), tx.clone(), tx.clone());
+    choice(
+        "settings-when",
+        div()
+            .id("settings-when-button")
+            .debug_selector(|| "settings-when-button".into())
+            .on_click(move |_, win, cx| a.send(Click::When(!open), win, cx))
+            .child(choice_button(sh(name), open)),
+        w.options.iter().map(|(n, d)| (sh(n), sh(d))).collect(),
+        w.selected,
+        w.open,
+    )
+    .on_pick(move |i, win, cx| b.send(Click::WhenPick(i), win, cx))
+    .on_dismiss(move |win, cx| c.send(Click::Dismiss, win, cx))
+    .into_any_element()
+}
+
+/// The always-allowed tools' card (`.pm-rules`): four rows tall, then it scrolls. When the keys
+/// move to another rule it is scrolled into view (menu.js `scrollIntoView({block: 'nearest'})`).
+#[derive(IntoElement)]
+struct RulesCard {
+    rows: Vec<AllowedRow>,
+    tx: Tx,
+    /// The page row of the first rule (after the card's rows).
+    first_row: usize,
+}
+
+impl RenderOnce for RulesCard {
+    fn render(self, window: &mut gpui::Window, cx: &mut gpui::App) -> impl IntoElement {
+        let state = window.use_keyed_state("settings-rules-scroll", cx, |_, _| {
+            (ScrollHandle::new(), None::<usize>)
+        });
+        let focused = self.rows.iter().position(|r| r.focused);
+        let handle = state.update(cx, |(h, last), _| {
+            if focused != *last {
+                if let Some(i) = focused {
+                    h.scroll_to_item(i);
+                }
+                *last = focused;
+            }
+            h.clone()
+        });
+        let card = settings_card()
+            .border_color(color(SHEET_CARD_BORDER))
+            .id("settings-rules")
+            .debug_selector(|| "settings-rules".into())
+            .track_scroll(&handle)
+            .max_h(u(RULES_MAX_H))
+            .overflow_y_scroll();
+        if self.rows.is_empty() {
+            // `.empty`: "Nothing yet. [a] in Waiting adds one."
+            return card.child(
+                div()
+                    .px(u(18.))
+                    .py(u(20.))
+                    .flex()
+                    .items_center()
+                    .gap(u(5.))
+                    .debug_selector(|| "settings-rules-empty".into())
+                    .child(
+                        text(TYPE_LABEL, TEXT_HINT)
+                            .line_height(relative(1.5))
+                            .child("Nothing yet."),
+                    )
+                    .child(kbd("a"))
+                    .child(
+                        text(TYPE_LABEL, TEXT_HINT)
+                            .line_height(relative(1.5))
+                            .child("in Waiting adds one."),
+                    ),
+            );
+        }
+        let n = self.rows.len();
+        let mut live = 0;
+        let rows: Vec<AnyElement> = self
+            .rows
+            .into_iter()
+            .enumerate()
+            .map(|(i, r)| {
+                let row = self.first_row + live;
+                if !r.leaving {
+                    live += 1;
+                }
+                rule_row(r, row, i + 1 == n, &self.tx)
+            })
+            .collect();
+        card.children(rows)
+    }
+}
+
+/// One always-allowed tool (`.pm .rule`): its icon, the tool in mono and "in {canvas}" at the
+/// left; "since {time}" and the `x` (shown on hover or focus) at the right. A removed one folds
+/// shut where it was (`.rule.out`).
+fn rule_row(r: AllowedRow, row: usize, last: bool, tx: &Tx) -> AnyElement {
+    let group = SharedString::from(format!("settings-rule-{}", r.id));
+    let x = {
+        let tx = tx.clone();
+        let id = r.id;
+        div()
+            .id(("settings-rule-x", r.id as usize))
+            .debug_selector(move || format!("settings-rule-x-{id}"))
+            .p(u(4.))
+            .rounded(u(6.))
+            .cursor_pointer()
+            .text_color(color(TEXT_HINT))
+            .when(!r.focused, |d| d.opacity(0.))
+            .group_hover(group.clone(), |s| s.opacity(1.))
+            .hover(|s| s.bg(color_a(CHOICE_HOVER_A)).text_color(color(TEXT)))
+            .on_click(move |_, w, cx| tx.send(Click::RemoveRule(id), w, cx))
+            .child(icon(Icon::X, u(12.), color(TEXT_HINT)))
+    };
+    let id = r.id;
+    let el = div()
+        .w_full()
+        .h(u(RULE_ROW_H))
+        .flex_none()
+        .px(u(18.))
+        .flex()
+        .items_center()
+        .justify_between()
+        .cursor_pointer()
+        .group(group)
+        .debug_selector(move || format!("settings-rule-{id}"))
+        .on_mouse_down(MouseButton::Left, row_press(tx, row))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(u(10.))
+                .child(icon(icon_of(r.glyph), u(15.), color(TEXT_HINT)))
+                .child(
+                    mono(TYPE_RULE_TOOL, TEXT)
+                        .font_weight(WEIGHT_MEDIUM)
+                        .child(sh(&r.tool)),
+                )
+                .child(mono(TYPE_MONO_CODE, TEXT_HINT).child(sh(&format!("in {}", r.project)))),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(u(14.))
+                .child(text(TYPE_MONO_CODE, TEXT_HINT).child(sh(&format!("since {}", r.since))))
+                .child(x),
+        );
+    let el = page_row(el, r.focused, last || r.leaving);
+    if !r.leaving {
+        return el.into_any_element();
+    }
+    // Removed: it fades, then folds shut (with motion off it is drawn shut at once).
+    clerse_theme::motion::animate_eased(
+        el.overflow_hidden(),
+        ("settings-rule-out", r.id as usize),
+        clerse_theme::motion::dur(clerse_theme::motion::RULE_OUT_MS),
+        |t| t,
+        |d, t| {
+            let (opacity, height) = clerse_theme::motion::rule_out(t);
+            d.opacity(opacity).h(u(RULE_ROW_H * height))
+        },
+    )
 }
 
 /// The model row: a text field while editing, else the dropdown of presets.
@@ -344,7 +473,8 @@ fn model_row(m: &TextSetting, tx: &Tx) -> Div {
             move |w, cx| c.send(Click::Dismiss, w, cx),
         )
     };
-    setting_row(&m.label, &m.description, control, m.focused, false)
+    // Last in the card (H7b: under the timeout's choice).
+    setting_row(&m.label, &m.description, control, m.focused, true)
 }
 
 /// The Daemon page's card: label at the left, the value in mono at the right, 68 high each

@@ -92,14 +92,11 @@ fn the_model_dropdown_picks_without_sending_and_the_slider_sends_once() {
 
 #[test]
 fn slider_and_sheet_state() {
-    assert_eq!(slider_value(0.5, 1, 601), 301);
-    assert_eq!(slider_value(2., 1, 601), 601);
+    assert_eq!(slider_value(0.5, 1, 601, 1), 301);
+    assert_eq!(slider_value(2., 1, 601, 1), 601);
     assert_eq!(track_fraction(8., 0., 202., 202., 16.), 0.);
     assert_eq!(track_fraction(194., 0., 202., 202., 16.), 1.);
     let mut ui = SheetUi::default();
-    ui.apply(SheetAction::Toggle(1));
-    ui.apply(SheetAction::Toggle(1));
-    assert!(ui.flipped.is_empty());
     ui.apply(SheetAction::DragTo(30));
     ui.apply(SheetAction::DragEnd);
     ui.scene_changed(30, 60);

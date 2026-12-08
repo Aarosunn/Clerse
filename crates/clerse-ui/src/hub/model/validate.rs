@@ -139,9 +139,13 @@ impl Overlay {
                     if p.timeout.focused {
                         row.push(p.timeout.label.clone());
                     }
+                    if p.when_passes.focused {
+                        row.push(p.when_passes.label.clone());
+                    }
                     if let Some(m) = p.model.as_ref().filter(|m| m.focused) {
                         row.push(m.label.clone());
                     }
+                    row.extend(p.rules.iter().filter(|r| r.focused).map(|r| r.tool.clone()));
                 }
                 if row.is_empty() {
                     row.extend(
@@ -165,8 +169,16 @@ impl Overlay {
                     if t.min >= t.max || !(t.min..=t.max).contains(&t.value) {
                         return Err("slider value outside its range".into());
                     }
-                    for t in &p.toggles {
-                        filled("toggle label", &t.label)?;
+                    let w = &p.when_passes;
+                    if w.selected >= w.options.len() || w.open.is_some_and(|c| c >= w.options.len())
+                    {
+                        return Err("dropdown option out of its list".into());
+                    }
+                    if p.rules.iter().any(|r| r.leaving && r.focused) {
+                        return Err("a removed rule cannot hold the cursor".into());
+                    }
+                    for r in &p.rules {
+                        filled("rule tool", &r.tool)?;
                     }
                 }
                 if s.nav.iter().filter(|(_, n)| n.current).count() != 1 {

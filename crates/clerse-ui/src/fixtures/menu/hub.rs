@@ -23,14 +23,17 @@
 //!   adds the keys).
 //! - `hub-settings-daemon`: the settings sheet opened from the daemon card (Daemon page). Shot at
 //!   SHOT_W=900 it is the narrow sheet.
-//! - `hub-settings-permissions`: the sheet on Permissions with the keys on its page (`j l`).
+//! - `hub-settings-permissions`: the sheet on Permissions with the keys on its page (`j l`):
+//!   three always-allowed tools (H7b).
+//! - `hub-settings-dropdown`: the same with "When the timeout passes" open (`j enter`).
+//! - `hub-settings-norules`: Permissions with no always-allowed tool ("Nothing yet").
 //! - `hub-settings-keys`: the `?` keys sheet over the Daemon page.
 
 use crate::hub::live::{self, Click, Live, MenuState};
 use crate::hub::model::{Main, MenuScene};
 use clerse_protocol::{
-    Collection, CollectionId, INBOX, ItemState, Node, NodeContent, NodeStatus, PermissionRequest,
-    Project, Role,
+    AllowRule, Collection, CollectionId, INBOX, ItemState, Node, NodeContent, NodeStatus,
+    PermissionRequest, Project, Role,
 };
 use serde_json::json;
 
@@ -38,7 +41,11 @@ pub fn load(name: &str) -> Option<MenuScene> {
     if name.starts_with("hub-list") {
         return list(name);
     }
-    let l = data();
+    let mut l = data();
+    if name == "hub-settings-norules" {
+        l.allow_rules.clear();
+    }
+    let l = l;
     let mut st = MenuState::default();
     let keys = |st: &mut MenuState, ks: &[&str]| {
         for k in ks {
@@ -56,9 +63,13 @@ pub fn load(name: &str) -> Option<MenuScene> {
         "hub-settings-daemon" => {
             live::click(&mut st, &l, Click::Daemon);
         }
-        "hub-settings-permissions" => {
+        "hub-settings-permissions" | "hub-settings-norules" => {
             live::click(&mut st, &l, Click::Settings);
             keys(&mut st, &["j", "l"]);
+        }
+        "hub-settings-dropdown" => {
+            live::click(&mut st, &l, Click::Settings);
+            keys(&mut st, &["j", "l", "j", "enter"]);
         }
         "hub-settings-keys" => {
             live::click(&mut st, &l, Click::Daemon);
@@ -355,6 +366,25 @@ fn data() -> Live {
             tool_use_id: None,
         })
         .collect();
+    // Three always-allowed tools, newest first (as `allow_rule.list` gives them): two today in
+    // clerse, one two days back in dotfiles.
+    let id_of = |name: &str| {
+        l.projects
+            .iter()
+            .find(|p| p.name == name)
+            .map_or(0, |p| p.id)
+    };
+    let rule = |id, project: &str, tool: &str, ago| AllowRule {
+        id,
+        project_id: id_of(project),
+        tool: tool.into(),
+        created_at: NOW - ago,
+    };
+    l.allow_rules = vec![
+        rule(3, "clerse", "Bash", 20 * MIN),
+        rule(2, "clerse", "Edit", 3 * HOUR),
+        rule(1, "dotfiles", "WebFetch", 48 * HOUR),
+    ];
     l
 }
 

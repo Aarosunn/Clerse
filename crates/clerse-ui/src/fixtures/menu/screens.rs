@@ -304,14 +304,24 @@ pub(super) fn settings() -> Settings {
             },
         )
     };
-    let pairs = |label: &str, rows: &[(&str, &str)], add: &str| PairList {
-        label: s(label),
-        rows: rows.iter().map(|(a, b)| (s(a), s(b))).collect(),
-        add: s(add),
-    };
-    let toggle = |label: &str, on| Toggle {
-        label: s(label),
-        on,
+    // menu.js `RULES`, newest first.
+    let rules = [
+        ("Bash", "clerse", "14:02"),
+        ("Edit", "clerse", "13:40"),
+        ("WebFetch", "dotfiles", "11:15"),
+        ("Write", "clerse", "10:52"),
+        ("Bash", "nvim-config", "10:31"),
+        ("Edit", "quickshell-bar", "10:04"),
+        ("WebSearch", "eecs482-p3-pager", "9:47"),
+        ("Edit", "eecs482-p3-pager", "9:40"),
+        ("Bash", "eecs482-p3-pager", "9:38"),
+        ("Write", "dotfiles", "9:12"),
+    ];
+    let glyph = |tool| match tool {
+        "Bash" => Glyph::Terminal,
+        "Edit" | "Write" => Glyph::FileDiff,
+        "WebFetch" => Glyph::BookOpen,
+        _ => Glyph::Search,
     };
     Settings {
         nav: vec![
@@ -321,49 +331,43 @@ pub(super) fn settings() -> Settings {
             section(Section::Cost, Glyph::Coins, "Cost", false),
         ],
         title: s("Permissions"),
-        subtitle: s("How long Claude waits for you, and what it can do without asking."),
+        subtitle: s("How long Claude waits, and what it can do without asking."),
         page: Page::Permissions(Box::new(Permissions {
             timeout: SliderSetting {
                 label: s("Approval timeout"),
-                description: s("A pending request is denied when time runs out. 10 to 120 s."),
+                description: s("10 to 120 s"),
                 min: 10,
                 max: 120,
+                step: 5,
                 value: 60,
+                shown: 60,
                 unit: s("s"),
                 focused: true,
             },
             when_passes: DropdownSetting {
                 label: s("When the timeout passes"),
-                description: s("What Claude is told about the request."),
-                value: s("Deny and keep going"),
+                options: vec![
+                    (s("Deny and keep going"), s("Claude carries on without it.")),
+                    (s("Deny and stop"), s("The turn stops until you're back.")),
+                ],
+                selected: 0,
+                focused: false,
+                open: None,
             },
             model: None,
-            tool_timeouts: pairs(
-                "Per-tool timeouts",
-                &[
-                    ("Bash", "30 s"),
-                    ("Edit", "120 s"),
-                    ("Write", "120 s"),
-                    ("WebFetch", "45 s"),
-                ],
-                "Add a tool",
-            ),
-            always_allow: pairs(
-                "Always allow",
-                &[
-                    ("cargo test", "clerse"),
-                    ("make test", "eecs482-p3-pager"),
-                    ("git status", "all workspaces"),
-                    ("Edit src/**", "clerse"),
-                ],
-                "Add a rule",
-            ),
-            toggles: vec![
-                toggle("Ask before edits outside the workspace", true),
-                toggle("Ask before network access", true),
-                toggle("Show waiting requests on the desktop bar", true),
-                toggle("Deny pending requests when the daemon restarts", false),
-            ],
+            rules: rules
+                .iter()
+                .zip(1..)
+                .map(|(&(tool, project, since), id)| AllowedRow {
+                    id,
+                    glyph: glyph(tool),
+                    tool: s(tool),
+                    project: s(project),
+                    since: s(since),
+                    focused: false,
+                    leaving: false,
+                })
+                .collect(),
         })),
         keys: None,
     }

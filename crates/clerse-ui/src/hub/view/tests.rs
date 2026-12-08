@@ -708,3 +708,91 @@ fn the_keys_sheet_closes_on_its_dim_and_not_on_its_panel(cx: &mut TestAppContext
     cx.run_until_parked();
     assert_eq!(*got.borrow(), [Click::SheetKeys]);
 }
+
+/// The clicks a view sends, from `subscribe`.
+fn clicks_of(
+    view: &gpui::Entity<MenuView>,
+    cx: &mut gpui::VisualTestContext,
+) -> std::rc::Rc<std::cell::RefCell<Vec<Click>>> {
+    let got = std::rc::Rc::new(std::cell::RefCell::new(vec![]));
+    let sink = got.clone();
+    cx.update(|_, cx| {
+        cx.subscribe(view, move |_, c: &Click, _| {
+            sink.borrow_mut().push(c.clone())
+        })
+        .detach()
+    });
+    got
+}
+
+/// H7b (menu.css 383-415): the card's rows are 68 high and the always-allowed tools 52; a press
+/// on the choice's button puts the keys on its row and opens it, a press on a rule's `x` puts
+/// them on that rule and removes it.
+#[gpui::test]
+fn the_permissions_page_rows_send_their_clicks(cx: &mut TestAppContext) {
+    let scene = menu_fixtures::load("hub-settings-permissions").unwrap();
+    let (view, cx) = cx.add_window_view(|_, _| MenuView::new(scene));
+    cx.simulate_resize(size(px(1600.), px(1000.)));
+    cx.run_until_parked();
+    for (sel, h) in [
+        ("settings-row-timeout", 68.),
+        ("settings-row-when", 68.),
+        ("settings-rule-3", 52.),
+        ("settings-rule-1", 52.),
+    ] {
+        assert_eq!(cx.debug_bounds(sel).expect(sel).size.height, px(h), "{sel}");
+    }
+    // Three rules and the two borders: no scroll yet.
+    let card = cx.debug_bounds("settings-rules").expect("rules");
+    assert_eq!(card.size.height, px(3. * 52. + 2.));
+    let got = clicks_of(&view, cx);
+    for sel in ["settings-when-button", "settings-rule-x-2"] {
+        let at = cx.debug_bounds(sel).expect(sel).center();
+        cx.simulate_click(at, Modifiers::default());
+        cx.run_until_parked();
+    }
+    assert_eq!(
+        *got.borrow(),
+        [
+            Click::PageRow(1),
+            Click::When(true),
+            Click::PageRow(4),
+            Click::RemoveRule(2),
+        ]
+    );
+}
+
+/// The open choice: a press on an option picks it and nothing under the menu hears it; a press
+/// outside it closes it and reaches nothing else.
+#[gpui::test]
+fn the_open_choice_picks_on_a_press_and_closes_on_one_outside(cx: &mut TestAppContext) {
+    let scene = menu_fixtures::load("hub-settings-dropdown").unwrap();
+    let (view, cx) = cx.add_window_view(|_, _| MenuView::new(scene));
+    cx.simulate_resize(size(px(1600.), px(1000.)));
+    cx.run_until_parked();
+    let menu = cx.debug_bounds("choice-option-1").expect("option");
+    let button = cx.debug_bounds("settings-when-button").expect("button");
+    // `.ddm`: right edges aligned, 40 below the button's top, 300 wide less its 6 px padding.
+    assert_eq!(menu.size.width, px(300. - 2. - 12.));
+    assert_eq!(
+        menu.origin.x + menu.size.width,
+        button.origin.x + button.size.width - px(7.)
+    );
+    let got = clicks_of(&view, cx);
+    cx.simulate_click(menu.center(), Modifiers::default());
+    cx.run_until_parked();
+    cx.simulate_click(gpui::point(px(300.), px(500.)), Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(*got.borrow(), [Click::WhenPick(1), Click::Dismiss]);
+}
+
+/// No always-allowed tool: the card says how one is added.
+#[gpui::test]
+fn the_permissions_page_without_rules_says_nothing_yet(cx: &mut TestAppContext) {
+    let scene = menu_fixtures::load("hub-settings-norules").unwrap();
+    let (_, cx) = cx.add_window_view(|_, _| MenuView::new(scene));
+    cx.simulate_resize(size(px(1600.), px(1000.)));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("settings-rules-empty").is_some());
+    assert!(cx.debug_bounds("settings-rule-3").is_none());
+}

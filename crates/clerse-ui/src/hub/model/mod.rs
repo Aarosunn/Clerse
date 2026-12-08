@@ -47,6 +47,10 @@ pub enum Glyph {
     Gauge,
     /// Settings: Cost.
     Coins,
+    /// Always-allowed tools (menu.js `TOOL_IC`): Edit and Write, WebFetch, any other tool.
+    FileDiff,
+    BookOpen,
+    Wrench,
 }
 
 /// What is behind an overlay. `None` for a full screen.
@@ -422,31 +426,42 @@ pub enum Side {
 
 // ---- overlays -----------------------------------------------------------------------------------
 
-/// A slider setting: the highlighted card of misc-7.
+/// A slider setting: a track from `min` to `max` in steps of `step`, and the number beside it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SliderSetting {
     pub label: String,
     pub description: String,
     pub min: u32,
     pub max: u32,
+    pub step: u32,
+    /// Where the thumb is: the value, held inside `min..=max`.
     pub value: u32,
+    /// The number printed beside the track: the real value, which may lie outside it (the
+    /// thumb then sits at that end).
+    pub shown: u32,
     pub unit: String,
-    /// Keyboard focus: strong accent outline.
+    /// Keyboard focus: the row's highlight.
     pub focused: bool,
 }
 
 impl SliderSetting {
     /// Knob position along the track, 0..=1.
     pub fn fraction(&self) -> f32 {
-        (self.value - self.min) as f32 / (self.max - self.min) as f32
+        (self.value.clamp(self.min, self.max) - self.min) as f32 / (self.max - self.min) as f32
     }
 }
 
+/// A choice from a short list (menu.js `.pm .dd`): the button shows the selected option, the
+/// row's second line says what it does.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DropdownSetting {
     pub label: String,
-    pub description: String,
-    pub value: String,
+    /// `(name, what it does)` per option.
+    pub options: Vec<(String, String)>,
+    pub selected: usize,
+    pub focused: bool,
+    /// Open: the cursor's option.
+    pub open: Option<usize>,
 }
 
 /// A free-text setting edited in place (live `global/model`). `value` is the typed text while
@@ -457,25 +472,26 @@ pub struct TextSetting {
     pub description: String,
     pub value: String,
     pub editing: bool,
-    /// Keyboard focus: strong accent outline, like `SliderSetting::focused`.
+    /// Keyboard focus: the row's highlight, like `SliderSetting::focused`.
     pub focused: bool,
     /// The model dropdown, when open (UI-only).
     pub menu: Option<DropMenu>,
 }
 
-/// "Per-tool timeouts" / "Always allow": a labelled card of `(mono name, dim right)` rows
-/// ending in an "Add ..." row.
+/// One always-allowed tool on the Permissions page (menu.js `.pm .rule`).
 #[derive(Debug, Clone, PartialEq)]
-pub struct PairList {
-    pub label: String,
-    pub rows: Vec<(String, String)>,
-    pub add: String,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct Toggle {
-    pub label: String,
-    pub on: bool,
+pub struct AllowedRow {
+    /// The daemon's `AllowRule` id: what the `x` removes.
+    pub id: i64,
+    pub glyph: Glyph,
+    pub tool: String,
+    /// The workspace's name ("in clerse").
+    pub project: String,
+    /// When it was allowed: "14:02" today, else the date ("since ...").
+    pub since: String,
+    pub focused: bool,
+    /// Just removed: drawn collapsing where it was, never focused, not counted.
+    pub leaving: bool,
 }
 
 /// A section of the settings sheet, in nav order (menu.js `SET_NAV`).
@@ -497,16 +513,16 @@ impl Section {
     ];
 }
 
-/// The Permissions page of the settings sheet (misc-7).
+/// The Permissions page of the settings sheet (menu.js `makePerms`): one card with the timeout,
+/// what a timeout does and (live only) the model, then the always-allowed tools.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Permissions {
     pub timeout: SliderSetting,
     pub when_passes: DropdownSetting,
-    /// Live only: the `global/model` row under the timeout.
+    /// Live only: the `global/model` row, last in the card.
     pub model: Option<TextSetting>,
-    pub tool_timeouts: PairList,
-    pub always_allow: PairList,
-    pub toggles: Vec<Toggle>,
+    /// Newest first; empty: "Nothing yet".
+    pub rules: Vec<AllowedRow>,
 }
 
 /// What the sheet's body shows: one page per section.
@@ -599,7 +615,9 @@ mod tests {
             description: String::new(),
             min: 10,
             max: 120,
+            step: 5,
             value: 60,
+            shown: 60,
             unit: "s".into(),
             focused: true,
         };

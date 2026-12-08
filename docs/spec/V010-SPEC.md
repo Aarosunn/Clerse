@@ -197,6 +197,14 @@ Code deleted 2026-12-07. The full design (columns, branch reading, selection lin
   does). Empty lists say why: "No canvases yet" (with New canvas), "No canvases in X", "No canvases match",
   "Nothing archived", "No recent canvases". A click selects a row, a click on the selected row opens it. Marked
   and cut rows have their looks; their keys come in H4a.
+- **H7b port batch (2026-12-08): Settings > Permissions as menu.js draws it.** One card: Approval timeout (a slider
+  10-120 s in steps of 5, h / l; a stored value outside shows its number with the thumb at the end), "When the timeout
+  passes" (Deny and keep going / Deny and stop; Enter opens it, `global/permission_on_timeout`) and the Model row we
+  kept. Then "Always allowed n": the tools `allow_always` stored (ADR 0012: kept until removed, no "until the daemon
+  restarts" caption), each with its canvas and time; `d d` or `x` removes one (it folds shut, toast "{tool} in
+  {canvas} asks again. u undoes"), `u` puts it back on the Hub undo stack; "Nothing yet. [a] in Waiting adds one."
+  when empty; the note "Covers the whole tool in that canvas." misc-7's per-tool timeouts and toggles are gone (no
+  backend).
 
 ## 10. Plan card
 - UI approved (ring n/total, green checks, strikethrough, spinner; Dismiss hides, inline Plan note reopens). Merged
