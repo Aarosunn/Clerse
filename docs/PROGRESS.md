@@ -1,5 +1,7 @@
 # v0 progress
 
+> The 2026-12-07 cleanup removes `target/run-notes/`; paths under it in older records are in the backup `~/Backups/clerse/run-notes-2026-12-07.tar.zst`. The artifact moved to `artifact/`, the side-chat log to `docs/notes/live-progress.md`.
+
 Acceptance criteria: `docs/SPEC.md` §6.1. Orchestrator updates this file; `ALL DONE` at the bottom ends the overnight loop.
 
 ## Tasks
@@ -282,7 +284,7 @@ and `port-map-3-menu.md` (menu). Rules: `target/run-notes/run5/RULES.md`. Previe
 # Run 6: app port, preview designs, experiments, backend v0.1 (2026-11-30, `main` + branch `v0.1`)
 Owner's plan (via side, approved 00:50): port Dsov v6, Before/After, 7 preview designs, 8 experiments ($25 cap),
 backend on a new branch `v0.1` (nothing merges until owner review). Rules: `target/run-notes/run6/RULES.md`; walk-through:
-`target/run-notes/run6/TOUR.md`; log: `target/run-notes/live-progress.md`. Sonnet builders in worktrees, 9 Fable reviews
+`target/run-notes/run6/TOUR.md`; log: `docs/notes/live-progress.md`. Sonnet builders in worktrees, 9 Fable reviews
 (`run6/review-1..7*.md`, `run6/exp-interpretation.md`). One usage-limit pause, resumed after reset.
 
 - **Step 1, app port (main 05380bf..1748f7b):** rename branch and Viewer windows by double-clicking the title (titles in
@@ -337,7 +339,7 @@ backend on a new branch `v0.1` (nothing merges until owner review). Rules: `targ
 
 # Run 7: v0.1.0 on branch `v0.1` (2026-11-30 to 2026-12-01, owner away)
 Spec: `docs/V010-SPEC.md`. Rules: `target/run-notes/run7/RULES.md`; phase notes `run7/PHASE-0..4.md`; log
-`target/run-notes/live-progress.md`. Owner review list: `target/run-notes/run7/TOUR.md` (20 items) and the visual
+`docs/notes/live-progress.md`. Owner review list: `target/run-notes/run7/TOUR.md` (20 items) and the visual
 version `run7/tour/TOUR.html`. 151 commits on `v0.1` since the spec commit; not merged, not tagged.
 
 - **P0 setup:** v0.1.0 spec on main (b8b6d98); `v0.1` rebased on main (clean); live DB backed up

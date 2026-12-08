@@ -510,7 +510,7 @@ When 1 and 3 are recorded, replace the synthetic fixtures in `tests/daemon.rs` (
 stand-ins used as btw fixtures with the recordings, and drop the UNVERIFIED marks in `PROTOCOL.md`, ADR 0007 and
 `claude.rs`.
 
-## Recorded 2026-11-30 (run 6, haiku, ~$0.03; findings in `target/run-notes/run6/recordings/ATTACH-BTW-FINDINGS.md`)
+## Recorded 2026-11-30 (run 6, haiku, ~$0.03; findings in `target/run-notes/run6/recordings/ATTACH-BTW-FINDINGS.md`, now in the run-notes backup `~/Backups/clerse/run-notes-2026-12-07.tar.zst`)
 - U1 true: an image block plus a text block on stdin work (`fixtures/claude/attach.ndjson`).
 - U3, U4 true; U5: option A keeps the cache (read 25,244 / write 337), B and C lose it (read 0 / 649). Daemon switched to A.
 - U6: **no task-list tool exists in a `-p` session** (no `TodoWrite`, and `TaskCreate/Update/List` found nothing via

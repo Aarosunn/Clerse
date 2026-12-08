@@ -1,6 +1,6 @@
 # Experiment to run: native resume vs pasted transcript vs compact (noted 2026-11-29)
 
-Status: run 2026-11-30 (run 6), results at the end. Raw data: `target/run-notes/run6/exp/`, interpretation: `target/run-notes/run6/exp-interpretation.md`. Post-v0 idea from the owner: let Clerse "modify" a chat's history (drop redundant tool calls,
+Status: run 2026-11-30 (run 6), results at the end. Raw data: `target/run-notes/run6/exp/`, interpretation: `target/run-notes/run6/exp-interpretation.md` (both now in the run-notes backup `~/Backups/clerse/run-notes-2026-12-07.tar.zst`). Post-v0 idea from the owner: let Clerse "modify" a chat's history (drop redundant tool calls,
 status lines, unused skills/MCP; apply owner edits to replies) and send the cleaned history at the next cache
 miss, when the full history is paid at full price anyway.
 

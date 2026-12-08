@@ -62,7 +62,7 @@ Things the overnight agent could not do or decide alone. Nothing needed sudo.
       variant), not built.
 - [ ] **Run 5 review** (2026-11-29): try the menu (sidebar `b`, details `i`, hover bulge, Suggested `p`) and the rail
       Add drawer live; check lead calls in the run 5 record (`docs/PROGRESS.md`). Phase B (preview design) was stopped
-      before it started; recon for it is in `target/run-notes/run5/preview-map.md`.
+      before it started; recon for it is in `run5/preview-map.md` in the run-notes backup (`~/Backups/clerse/run-notes-2026-12-07.tar.zst`).
 - [ ] Protocol needed for run 5 skips: chat titles + descriptions; stars / collections / Archive / Trash; an agent field
       per workspace or chat. Plan: `docs/plans/backend-run5-ports.md` (also: concurrent turns for multiple chats;
       the ticking pill needs no backend, the streaming node's `created_at` is its start).

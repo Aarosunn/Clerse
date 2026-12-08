@@ -1,7 +1,8 @@
 # Backend plan: what the run 5 UI port skipped or needs
 
 Date: 2026-11-29 · Status: plan only, nothing built · Repo at `a44e557`.
-Sources: `target/run-notes/run5/port-map-3.md` §3, `port-map-3-menu.md` §3, the run 5 record in `docs/PROGRESS.md`.
+Sources: `target/run-notes/run5/port-map-3.md` §3, `port-map-3-menu.md` §3 (both now in the run-notes backup
+`~/Backups/clerse/run-notes-2026-12-07.tar.zst`), the run 5 record in `docs/PROGRESS.md`.
 Each change here touches the protocol or the daemon, so each is hands-on work (CLAUDE.md): protocol type → test →
 `docs/PROTOCOL.md` → owner review, one small commit each.
 
