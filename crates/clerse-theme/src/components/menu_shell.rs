@@ -30,6 +30,8 @@ fn sized_cell(c: &Column, d: Div) -> AnyElement {
 }
 
 /// [`table_row`] with the wider checkbox-to-icon gap of menu-4 (identical without a checkbox).
+/// `RowKind::Current` is the quiet cursor (the sidebar has the keyboard): the pill behind the
+/// cursor row's text (preview `.sbfoc .cm-tr.cur`).
 pub fn ws_table_row(
     kind: RowKind,
     checked: Option<bool>,
@@ -37,7 +39,7 @@ pub fn ws_table_row(
     columns: &[Column],
     cells: Vec<Cell>,
 ) -> ListRow {
-    let cursor = kind == RowKind::Cursor;
+    let cursor = matches!(kind, RowKind::Cursor | RowKind::Current);
     let mut r = list_row(kind);
     if let Some(c) = checked {
         r = r.child(any(checkbox(c)));
@@ -211,7 +213,7 @@ fn ellipsis(t: impl Into<SharedString>) -> Div {
 
 /// Top-bar search field: 36 px grey pill, as wide as its box up to 560 (menu top bar).
 pub fn top_search(placeholder: &str, key: Option<&str>) -> Div {
-    search_field(placeholder, key, 560.)
+    search_field_sized(placeholder, key, 560., TYPE_SEARCH_HINT)
         .w_full()
         .max_w(u(560.))
         .h(u(36.))
@@ -410,7 +412,7 @@ pub fn menu_status_line(location: &str, position: &str, sort: &str, hints: &[(&s
                     .flex()
                     .items_center()
                     .gap(u(6.))
-                    .children(k.split_whitespace().map(|k| kbd(sh(k)))),
+                    .children(k.split_whitespace().map(|k| kbd(sh(k)).soft())),
             )
             .child(text(TYPE_META, TEXT_HINT).child(sh(a)))
     };
@@ -452,6 +454,75 @@ pub fn menu_status_line(location: &str, position: &str, sort: &str, hints: &[(&s
                 .gap(u(22.))
                 .children(hints.iter().map(hint)),
         )
+}
+
+/// The sidebar's name field for a new collection (menu.css `.cm-addc` in a 38 px row): a grey
+/// pill with an outline, the folder, the name typed so far and the caret, or the placeholder.
+pub fn menu_name_field(typed: &str, placeholder: &str) -> Div {
+    let sh = |s: &str| SharedString::from(s.to_string());
+    let caret = div().w(u(1.5)).h(u(17.)).flex_none().bg(color(ACCENT_TEXT));
+    let body = div()
+        .flex_1()
+        .min_w_0()
+        .overflow_hidden()
+        .flex()
+        .items_center()
+        .children((!typed.is_empty()).then(|| text(TYPE_BODY, TEXT).child(sh(typed))))
+        .child(caret)
+        .children(
+            typed
+                .is_empty()
+                .then(|| text(TYPE_BODY, TEXT_HINT).child(sh(placeholder))),
+        );
+    div().w_full().h(u(38.)).flex().items_center().child(
+        div()
+            .w_full()
+            .h(u(36.))
+            .pl(u(14.))
+            .pr(u(11.))
+            .flex()
+            .items_center()
+            .gap(u(13.))
+            .rounded(u(8.))
+            .bg(color(PILL))
+            .border_1()
+            .border_color(color(KEYCAP_BORDER))
+            .child(icon(Icon::FolderClosed, u(15.), color(TEXT_HINT)))
+            .child(body),
+    )
+}
+
+/// The Hub's toast (menu.css `.cm-toast`): one line, 600 13 px, on the window fill with the
+/// popout outline and a soft drop. The caller places it (centred, [`TOAST_BOTTOM`] up).
+pub fn menu_toast(msg: &str) -> Div {
+    text_w(TYPE_LABEL, TEXT, WEIGHT_SEMIBOLD)
+        .px(u(14.))
+        .py(u(7.))
+        .rounded(u(10.))
+        .bg(color(WINDOW))
+        .border(u(POPOUT_LINE_W))
+        .border_color(color(POPOUT_LINE))
+        // `BoxShadow` takes `Pixels` only (no rems, so not `u()`); the Hub is never zoomed.
+        .shadow(vec![gpui::BoxShadow {
+            color: color_a(TOAST_SHADOW_A),
+            offset: point(px(0.), px(10.)),
+            blur_radius: px(24.),
+            spread_radius: px(0.),
+        }])
+        .child(SharedString::from(msg.to_string()))
+}
+
+/// The keyboard focus ring (menu.css `.cm-new.kfoc`): a 2 px gap in the app's dark, then 2 px of
+/// the text colour, outside the element.
+pub fn focus_ring() -> Vec<gpui::BoxShadow> {
+    // `BoxShadow` takes `Pixels` only (no rems, so not `u()`); the Hub is never zoomed.
+    let ring = |c, spread| gpui::BoxShadow {
+        color: c,
+        offset: point(px(0.), px(0.)),
+        blur_radius: px(0.),
+        spread_radius: px(spread),
+    };
+    vec![ring(color(TEXT), 4.), ring(color(FOCUS_RING_GAP), 2.)]
 }
 
 /// Bulge body height and fillet radius (design px).

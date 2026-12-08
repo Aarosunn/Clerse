@@ -14,6 +14,7 @@ pub struct Kbd {
     label: SharedString,
     warm: bool,
     dim: bool,
+    soft: bool,
 }
 
 pub fn kbd(label: impl Into<SharedString>) -> Kbd {
@@ -21,6 +22,7 @@ pub fn kbd(label: impl Into<SharedString>) -> Kbd {
         label: label.into(),
         warm: false,
         dim: false,
+        soft: false,
     }
 }
 
@@ -35,10 +37,29 @@ impl Kbd {
         self.dim = true;
         self
     }
+    /// The soft keycap of the Hub's status bar (`? keys`): 20 x 20 minimum, no outline, a raised
+    /// fill, the text colour.
+    pub fn soft(mut self) -> Self {
+        self.soft = true;
+        self
+    }
 }
 
 impl RenderOnce for Kbd {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        if self.soft {
+            return mono(TYPE_KEYCAP, TEXT)
+                .h(u(20.))
+                .min_w(u(20.))
+                .px(u(6.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(u(5.))
+                .flex_none()
+                .bg(color(KEYCAP_SOFT))
+                .child(self.label);
+        }
         let (border, c) = if self.warm {
             (TEXT_SECONDARY, TEXT)
         } else {

@@ -411,6 +411,11 @@ impl RenderOnce for Segmented {
 
 /// Search field: icon, placeholder, optional keycap at the right. `width` in design px.
 pub fn search_field(placeholder: &str, key: Option<&str>, width: f32) -> Div {
+    search_field_sized(placeholder, key, width, TYPE_BODY)
+}
+
+/// [`search_field`] with the placeholder at `size` px (the Hub's top bar: 13.5).
+pub fn search_field_sized(placeholder: &str, key: Option<&str>, width: f32, size: f32) -> Div {
     let mut f = div()
         .w(u(width))
         .h(u(42.))
@@ -425,7 +430,7 @@ pub fn search_field(placeholder: &str, key: Option<&str>, width: f32) -> Div {
         .border_color(color(CONTROL_BORDER))
         .child(icon(Icon::Search, u(15.), color(TEXT_HINT)))
         .child(
-            text(TYPE_BODY, TEXT_HINT)
+            text(size, TEXT_HINT)
                 .flex_1()
                 .child(SharedString::from(placeholder.to_string())),
         );

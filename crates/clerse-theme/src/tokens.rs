@@ -454,6 +454,24 @@ pub const VIEWS_DOT_IDLE: u32 = 0x57554F;
 /// Narrower than this (canvas px) a View's diff stacks its rows instead of side by side.
 pub const VIEW_DIFF_STACK_W: f32 = 520.;
 
+// H2b: the Hub sidebar (artifact/menu.css; hub-spec 0, 2)
+/// The soft keycap: no outline, a raised fill (`.cm-status .h .cm-kbd`, the `? keys` hint).
+pub const KEYCAP_SOFT: u32 = 0x2E2C2A;
+/// Keyboard focus ring on the New button: a gap in the app's dark, then the text colour
+/// (`.cm-new.kfoc`: `0 0 0 2px #151413, 0 0 0 4px text`).
+pub const FOCUS_RING_GAP: u32 = 0x151413;
+/// The Canvas row's mark (`.cm-cmark`): the brick of the brand, a step lighter.
+pub const CANVAS_ROW_MARK: u32 = 0xC2553F;
+/// The Hub toast's drop shadow (`.cm-toast`: `0 10px 24px rgba(0,0,0,.4)`); its fill is
+/// [`WINDOW`], its 2 px outline [`POPOUT_LINE`].
+pub const TOAST_SHADOW_A: u32 = 0x00000066;
+/// The toast's bottom edge above the Hub's (design px).
+pub const TOAST_BOTTOM: f32 = 62.;
+/// The Hub's wordmark "clerse" beside the mark (`.cm-brand b`: 600 16.4px).
+pub const TYPE_BRAND: f32 = 16.4;
+/// The Hub's search placeholder ("Search Recent", `.cm-search` 13.5px).
+pub const TYPE_SEARCH_HINT: f32 = 13.5;
+
 #[cfg(test)]
 mod tests {
     use super::*;
