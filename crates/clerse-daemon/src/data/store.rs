@@ -58,15 +58,9 @@ impl Store {
         // WAL lets a second reader (sqlite3 CLI while debugging) look while the daemon writes.
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?; // safe with WAL
-        conn.pragma_update(None, "foreign_keys", "ON")?;
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
-        let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        for (i, sql) in MIGRATIONS.iter().enumerate().skip(version as usize) {
-            let tx = conn.unchecked_transaction()?;
-            tx.execute_batch(sql)?;
-            tx.pragma_update(None, "user_version", i as i64 + 1)?;
-            tx.commit()?;
-        }
+        migrate(&conn, MIGRATIONS)?;
+        conn.pragma_update(None, "foreign_keys", "ON")?;
         Ok(Store {
             conn: Mutex::new(conn),
             live_text: Mutex::default(),
@@ -926,6 +920,44 @@ pub fn cancel_pending(c: &mut NodeContent) {
     }
 }
 
+/// Run the migrations `user_version` says are pending, each in its own transaction.
+///
+/// Foreign keys are OFF while they run (the pragma is a no-op inside a transaction, so the caller
+/// turns them on again after the loop): SQLite refuses some schema changes while they are on, such
+/// as adding a `NOT NULL REFERENCES` column with a default (0018). So each migration checks the
+/// keys itself before it commits, and is refused if it left a dangling key that was not there
+/// before it ran (one already there, from before foreign keys were checked, is not its doing).
+fn migrate(conn: &Connection, migrations: &[&str]) -> DbResult<()> {
+    conn.pragma_update(None, "foreign_keys", "OFF")?;
+    let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    for (i, sql) in migrations.iter().enumerate().skip(version as usize) {
+        let tx = conn.unchecked_transaction()?;
+        let dangling = |db: &Connection| -> DbResult<i64> {
+            db.query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |r| {
+                r.get(0)
+            })
+        };
+        let before = dangling(&tx)?;
+        tx.execute_batch(sql)?;
+        if dangling(&tx)? > before {
+            let (table, rowid): (String, Option<i64>) =
+                tx.query_row("PRAGMA foreign_key_check", [], |r| {
+                    Ok((r.get(0)?, r.get(1)?))
+                })?;
+            return Err(rusqlite::Error::SqliteFailure(
+                rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CONSTRAINT_FOREIGNKEY),
+                Some(format!(
+                    "migration {} left a dangling foreign key (first listed: {table} row {rowid:?})",
+                    i + 1
+                )),
+            ));
+        }
+        tx.pragma_update(None, "user_version", i as i64 + 1)?;
+        tx.commit()?;
+    }
+    Ok(())
+}
+
 const PROJECT_COLS: &str = "id, path, name, created_at, collection, state";
 
 fn save_node_on(db: &Connection, node: &Node) -> DbResult<()> {
@@ -1270,6 +1302,36 @@ mod tests {
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .unwrap();
         assert_eq!(version, 17);
+    }
+
+    #[test]
+    fn a_migration_that_leaves_a_dangling_key_is_refused_and_not_recorded() {
+        // Migrations run with foreign keys off (0018 needs it); each checks them before it commits.
+        let dir = tempfile::tempdir().unwrap();
+        let conn = Connection::open(dir.path().join("m.db")).unwrap();
+        let bad =
+            "INSERT INTO nodes (project_id, role, status, content_json, created_at, updated_at)
+                   VALUES (42, 'user', 'done', '{}', 1, 1);";
+        let err = migrate(&conn, &[MIGRATIONS[0], bad]).unwrap_err();
+        assert!(err.to_string().contains("nodes"), "{err}");
+        let version: i64 = conn
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, 1, "the bad migration rolled back");
+        let n: i64 = conn
+            .query_row("SELECT COUNT(*) FROM nodes", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 0);
+        // A dangling key that was there before a migration is not that migration's fault.
+        conn.execute_batch(bad).unwrap();
+        migrate(&conn, &[MIGRATIONS[0], "SELECT 1;"]).unwrap();
+        // `Store::open` turns foreign keys back on once the migrations ran.
+        let s = Store::open(&dir.path().join("fresh.db")).unwrap();
+        let fk: i64 = s
+            .db()
+            .pragma_query_value(None, "foreign_keys", |r| r.get(0))
+            .unwrap();
+        assert_eq!(fk, 1);
     }
 
     #[test]
