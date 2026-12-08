@@ -137,7 +137,7 @@ pub(crate) fn aside_command(
 }
 
 fn finish_command(mut cmd: Command, cwd: &Path) -> Command {
-    scrub_env(&mut cmd, std::env::vars_os().map(|(k, _)| k));
+    scrub_inherited_env(&mut cmd);
     // Own process group, so a turn's whole process tree can be killed at once (`KillGroup`).
     #[cfg(unix)]
     cmd.process_group(0);
@@ -148,6 +148,12 @@ fn finish_command(mut cmd: Command, cwd: &Path) -> Command {
         // If the turn task is dropped (daemon shutdown), the child must not outlive it.
         .kill_on_drop(true);
     cmd
+}
+
+/// Removes from `cmd` what `claude` must never inherit from this process: [`SCRUBBED_ENV`] and
+/// every variable starting with one of [`SCRUBBED_ENV_PREFIXES`].
+pub(crate) fn scrub_inherited_env(cmd: &mut Command) {
+    scrub_env(cmd, std::env::vars_os().map(|(k, _)| k));
 }
 
 fn scrub_env(cmd: &mut Command, inherited: impl Iterator<Item = std::ffi::OsString>) {

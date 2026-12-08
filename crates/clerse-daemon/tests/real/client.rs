@@ -1,10 +1,12 @@
 //! The real tier's daemon and socket client. `call` is for setup and fails the test on an error;
-//! `ended` returns instead of panicking, so a test can stop the daemon and record its run before
-//! any assert.
+//! `ended` and `aside_ended` return instead of panicking, so a test can stop the daemon and
+//! record its run before any assert. While they wait they deny every permission request: a real
+//! run approves nothing (an approval by tool name alone would also cover a path outside the
+//! scratch project).
 
 use crate::run::RealRun;
 use clerse_daemon::{Config, Handle, start};
-use clerse_protocol::{Event, Node, NodeStatus, Outcome, Request, ServerMsg, encode};
+use clerse_protocol::{Aside, Event, Node, NodeStatus, Outcome, Request, ServerMsg, encode};
 use serde_json::{Value, json};
 use std::collections::VecDeque;
 use std::path::Path;
@@ -74,6 +76,13 @@ impl Client {
 
     /// One request that must succeed. Refuses to set `global/claude_bin` (see `run_daemon`).
     pub async fn call(&mut self, method: &str, params: Value) -> Value {
+        self.try_call(method, params)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    /// One request; an error answer, a closed connection or a stray answer is an `Err`.
+    async fn try_call(&mut self, method: &str, params: Value) -> Result<Value, String> {
         assert!(
             !(method == "settings.set" && params["key"] == "claude_bin"),
             "real tier: setting claude_bin would run claude without the run's cap"
@@ -82,19 +91,25 @@ impl Client {
         self.next_id += 1;
         let req: Request =
             serde_json::from_value(json!({"id": id, "method": method, "params": params})).unwrap();
-        self.wr.write_all(encode(&req).as_bytes()).await.unwrap();
+        self.wr
+            .write_all(encode(&req).as_bytes())
+            .await
+            .map_err(|e| format!("{method}: cannot write to the daemon: {e}"))?;
         loop {
-            match self.next().await.expect("the daemon answers") {
-                ServerMsg::Response(r) if r.id == id => {
+            match self.next().await {
+                Some(ServerMsg::Response(r)) if r.id == id => {
                     return match r.outcome {
-                        Outcome::Result(v) => v,
-                        Outcome::Error(e) => panic!("{method} failed: {}: {}", e.code, e.message),
+                        Outcome::Result(v) => Ok(v),
+                        Outcome::Error(e) => {
+                            Err(format!("{method} failed: {}: {}", e.code, e.message))
+                        }
                     };
                 }
-                ServerMsg::Response(r) => {
-                    panic!("answer to request {} while waiting for {id}", r.id)
+                Some(ServerMsg::Response(r)) => {
+                    return Err(format!("answer to request {} while waiting for {id}", r.id));
                 }
-                ServerMsg::Event(e) => self.events.push_back(*e),
+                Some(ServerMsg::Event(e)) => self.events.push_back(*e),
+                None => return Err(format!("{method}: the daemon closed the connection")),
             }
         }
     }
@@ -114,35 +129,86 @@ impl Client {
 
     /// `turn.send` from `node_id`; returns the reply's (assistant node's) id.
     pub async fn send(&mut self, node_id: i64, prompt: &str) -> i64 {
-        let started = self
-            .call("turn.send", json!({"node_id": node_id, "prompt": prompt}))
-            .await;
+        self.send_with(node_id, prompt, json!({})).await
+    }
+
+    /// `turn.send` with turn options (`model`, `effort`, `permission_mode`) beside the prompt.
+    pub async fn send_with(&mut self, node_id: i64, prompt: &str, options: Value) -> i64 {
+        let mut params = json!({"node_id": node_id, "prompt": prompt});
+        params
+            .as_object_mut()
+            .unwrap()
+            .extend(options.as_object().expect("options is an object").clone());
+        let started = self.call("turn.send", params).await;
         started["assistant_node"]["id"].as_i64().unwrap()
     }
 
+    /// `aside.ask` (a btw) from `node_id`; returns the aside's id.
+    pub async fn aside(&mut self, node_id: i64, prompt: &str) -> i64 {
+        let aside = self
+            .call("aside.ask", json!({"node_id": node_id, "prompt": prompt}))
+            .await;
+        aside["id"].as_i64().unwrap()
+    }
+
     /// Node `id` once it leaves `streaming` (done or error); `None` if that does not happen within
-    /// `wait` or the connection closes first.
+    /// `wait` or the connection closes first. Permission requests meanwhile are denied.
     pub async fn ended(&mut self, id: i64, wait: Duration) -> Option<Node> {
-        let end = |e: Event| match e {
+        self.wait_for(wait, |e| match e {
             Event::NodeUpdated { node }
                 if node.id == id && node.status != NodeStatus::Streaming =>
             {
                 Some(node)
             }
             _ => None,
-        };
-        if let Some(node) = std::mem::take(&mut self.events).into_iter().find_map(&end) {
-            return Some(node);
-        }
+        })
+        .await
+    }
+
+    /// Aside `id` once it leaves `streaming`; like [`ended`](Self::ended) (a btw has no
+    /// permission bridge; the deny is only a backstop).
+    pub async fn aside_ended(&mut self, id: i64, wait: Duration) -> Option<Aside> {
+        self.wait_for(wait, |e| match e {
+            Event::AsideUpdated { aside }
+                if aside.id == id && aside.status != NodeStatus::Streaming =>
+            {
+                Some(aside)
+            }
+            _ => None,
+        })
+        .await
+    }
+
+    /// The first event `done` maps to `Some`, events already queued first; denies permission
+    /// requests on the way. `None` on timeout, a closed connection, or a failed answer.
+    async fn wait_for<T>(
+        &mut self,
+        wait: Duration,
+        mut done: impl FnMut(Event) -> Option<T>,
+    ) -> Option<T> {
         tokio::time::timeout(wait, async {
-            while let Some(msg) = self.next().await {
-                if let ServerMsg::Event(e) = msg
-                    && let Some(node) = end(*e)
-                {
-                    return Some(node);
+            loop {
+                let event = match self.events.pop_front() {
+                    Some(e) => e,
+                    None => match self.next().await? {
+                        ServerMsg::Event(e) => *e,
+                        // Every request of ours is answered inside `try_call`.
+                        ServerMsg::Response(_) => continue,
+                    },
+                };
+                if let Event::ControlRequest(req) = &event {
+                    let decision = json!({"request_id": req.request_id, "decision": "deny",
+                        "message": "real-tier recording: not approved"});
+                    if let Err(e) = self.try_call("permission.respond", decision).await {
+                        eprintln!("real tier: could not answer {}: {e}", req.tool_name);
+                        return None;
+                    }
+                    continue;
+                }
+                if let Some(found) = done(event) {
+                    return Some(found);
                 }
             }
-            None
         })
         .await
         .ok()

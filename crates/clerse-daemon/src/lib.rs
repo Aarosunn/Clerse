@@ -19,6 +19,14 @@ use std::sync::{Arc, Mutex};
 use tokio::sync::{Notify, broadcast};
 use tokio::task::JoinSet;
 
+/// Removes from `cmd` the environment `claude` must never inherit (CLAUDE.md hard rule: the
+/// credential variables, `CLAUDE_CODE_USE_*`, and `CLERSE_*`, which would lead the agent to our
+/// socket). Every spawn of the daemon gets it. Public for the real tier's recorder
+/// (`tests/real/record.rs`), which spawns `claude` itself for flags the daemon cannot pass yet.
+pub fn scrub_claude_env(cmd: &mut tokio::process::Command) {
+    drivers::claude::scrub_inherited_env(cmd);
+}
+
 pub struct Config {
     pub socket: PathBuf,
     pub db_path: PathBuf,

@@ -2,21 +2,23 @@
 //! rules"). One test target, so the helpers and their unit tests compile once; new real tests and
 //! captures are added here as functions or modules.
 //! Run: `CLERSE_REAL=1 cargo test -p clerse-daemon --test real -- --ignored --nocapture`
-//! (`CLERSE_REAL_MODEL=sonnet` to leave Haiku). The free tier runs the unit tests,
-//! `a_turn_through_the_capped_wrapper_is_recorded_from_its_capture` (fake `claude`) and the fixture
-//! scan (`committed_fixtures_hold_no_personal_data`), and lists the real tests as ignored; each
-//! real test also returns early unless `CLERSE_REAL=1`.
+//! (`CLERSE_REAL_MODEL=sonnet` to leave Haiku). The free tier runs the unit tests, the fake-claude
+//! twins below and the fixture scan (`committed_fixtures_hold_no_personal_data`), and lists the
+//! real tests as ignored; each real test also returns early unless `CLERSE_REAL=1`.
 //!
 //! Pattern (copy `real_one_turn_replies_ok`): `RealRun::start(test, max_processes)` first;
 //! `run_daemon(&run)`; drive it with waits that return instead of panicking; stop the daemon;
-//! `run.record()`; then assert. See `run.rs` for the budget rules.
+//! `run.record()`; then assert. See `run.rs` for the budget rules. Captures (`captures.rs`) follow
+//! the same pattern and save each process's stdout as a fixture (`record.rs`), sanitized
+//! (`fixture.rs`).
 
+mod captures;
 mod client;
 mod fixture;
 mod record;
 mod run;
 
-use clerse_protocol::NodeStatus;
+use clerse_protocol::{Node, NodeStatus};
 use client::run_daemon;
 use fixture::{Personal, findings, sanitize};
 use run::RealRun;
@@ -54,11 +56,16 @@ async fn real_one_turn_replies_ok() {
     );
 }
 
-/// Free tier: the same flow with `clerse-fake-claude` as the official binary and a scratch
-/// ledger, so the run's wrapper, the daemon behind it and the capture-based cost are checked on
-/// every commit without quota.
-#[tokio::test]
-async fn a_turn_through_the_capped_wrapper_is_recorded_from_its_capture() {
+/// What one turn through a run's capped wrapper left, with `clerse-fake-claude` as the official
+/// binary (replaying `multiturn.ndjson`) and a scratch ledger.
+struct FakeTurn {
+    reply: Option<Node>,
+    /// The `argv` line `clerse-fake-claude` logged: what the daemon spawned, through the wrapper.
+    argv: String,
+    ledger: String,
+}
+
+async fn fake_turn() -> FakeTurn {
     let scratch = tempfile::tempdir().unwrap();
     let ledger = scratch.path().join("cost-ledger.csv");
     std::fs::write(&ledger, "date,test,model,total_cost_usd\n").unwrap();
@@ -67,9 +74,9 @@ async fn a_turn_through_the_capped_wrapper_is_recorded_from_its_capture() {
     std::fs::write(
         &fake,
         format!(
-            "#!/bin/sh\nFAKE_CLAUDE_LOG='{}' FAKE_CLAUDE_FIXTURE='{}/../../fixtures/claude/multiturn.ndjson' exec '{}' \"$@\"\n",
+            "#!/bin/sh\nFAKE_CLAUDE_LOG='{}' FAKE_CLAUDE_FIXTURE='{}/multiturn.ndjson' exec '{}' \"$@\"\n",
             log.display(),
-            env!("CARGO_MANIFEST_DIR"),
+            record::fixtures_dir().display(),
             env!("CARGO_BIN_EXE_clerse-fake-claude"),
         ),
     )
@@ -86,19 +93,46 @@ async fn a_turn_through_the_capped_wrapper_is_recorded_from_its_capture() {
     daemon.shutdown().await;
     run.record();
 
+    let argv = std::fs::read_to_string(&log).unwrap();
+    FakeTurn {
+        reply,
+        argv: argv
+            .lines()
+            .find(|l| l.starts_with("argv "))
+            .unwrap()
+            .to_owned(),
+        ledger: std::fs::read_to_string(&ledger).unwrap(),
+    }
+}
+
+/// Free tier: the same flow as `real_one_turn_replies_ok` with the fake, so the run's wrapper,
+/// the daemon behind it and the capture-based cost are checked on every commit without quota.
+#[tokio::test]
+async fn a_turn_through_the_capped_wrapper_is_recorded_from_its_capture() {
+    let FakeTurn {
+        reply,
+        argv,
+        ledger,
+    } = fake_turn().await;
     let reply = reply.expect("the turn ended");
     assert_eq!(reply.status, NodeStatus::Done, "{reply:?}");
-    let argv = std::fs::read_to_string(&log).unwrap();
-    let argv = argv.lines().find(|l| l.starts_with("argv ")).unwrap();
     assert!(
         argv.starts_with("argv --max-budget-usd 1.000000 -p "),
         "{argv}"
     );
     assert!(argv.contains(" --model haiku"), "{argv}");
     // multiturn.ndjson's first result: total_cost_usd 0.0052610700000000005.
-    let text = std::fs::read_to_string(&ledger).unwrap();
-    assert!(text.ends_with(",fake_turn,haiku,0.005261\n"), "{text}");
-    assert_eq!(text.lines().count(), 2, "{text}");
+    assert!(ledger.ends_with(",fake_turn,haiku,0.005261\n"), "{ledger}");
+    assert_eq!(ledger.lines().count(), 2, "{ledger}");
+}
+
+/// Free tier: what `record::Direct` runs (`chat_args`) is exactly the daemon's own chat argv,
+/// so a direct capture differs from a daemon one only in the permission mode it names.
+#[tokio::test]
+async fn the_recorders_argv_is_the_daemons() {
+    let FakeTurn { argv, .. } = fake_turn().await;
+    let mirror = record::chat_args("manual", "haiku").join(" ");
+    assert_eq!(argv, format!("argv --max-budget-usd 1.000000 {mirror}"));
 }
 
 /// Free tier: no committed fixture holds this machine's home dir or user name, another

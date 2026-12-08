@@ -398,14 +398,20 @@ impl RealRun {
     /// the most `claude` processes the test starts (a spawn, a fork, a btw each start one; a turn
     /// that continues a live process does not).
     pub fn start(test: &str, max_processes: u32) -> Option<RealRun> {
+        let model = model_from(std::env::var("CLERSE_REAL_MODEL").ok());
+        RealRun::start_with(test, max_processes, &model)
+    }
+
+    /// [`start`](Self::start) on a given model rather than `CLERSE_REAL_MODEL`: for a test about
+    /// one model (a `--model` alias capture). The ledger row names it.
+    pub fn start_with(test: &str, max_processes: u32, model: &str) -> Option<RealRun> {
         if !enabled(std::env::var("CLERSE_REAL").ok().as_deref()) {
             eprintln!("skipped {test}: real tier, set CLERSE_REAL=1 to run it (spends quota)");
             return None;
         }
-        let model = model_from(std::env::var("CLERSE_REAL_MODEL").ok());
         let claude = find_on_path("claude", std::env::var_os("PATH"))
             .expect("real tier: no `claude` in an absolute PATH directory");
-        let run = RealRun::open(test, max_processes, &model, &ledger_path(), &claude);
+        let run = RealRun::open(test, max_processes, model, &ledger_path(), &claude);
         Some(run.unwrap_or_else(|e| panic!("{e}")))
     }
 
