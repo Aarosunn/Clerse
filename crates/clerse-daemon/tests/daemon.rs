@@ -941,6 +941,135 @@ async fn allow_always_is_never_remembered_for_questions() {
     }
 }
 
+/// H7b (ADR 0012): an "allow always" answer is a stored rule. Every connection hears the list,
+/// subscribed or not; the rule still answers after a restart; `allow_rule.delete` and
+/// `.restore` change it by id.
+#[tokio::test]
+async fn allow_always_is_kept_across_a_restart_until_it_is_removed() {
+    let mut env = Env::new("deny").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let mut watcher = env.client().await;
+    c.call("turn.send", json!({"node_id": root, "prompt": "write"}))
+        .await;
+    let req = c.control_request().await;
+    c.call(
+        "permission.respond",
+        json!({"request_id": req.request_id, "decision": "allow_always"}),
+    )
+    .await;
+    let rules_of = |e: Event| match e {
+        Event::AllowRulesUpdated { rules } => rules,
+        _ => unreachable!(),
+    };
+    let is_rules = |e: &Event| matches!(e, Event::AllowRulesUpdated { .. });
+    let rules = rules_of(watcher.wait_event(is_rules).await);
+    assert_eq!(
+        rules
+            .iter()
+            .map(|r| (r.project_id, r.tool.as_str()))
+            .collect::<Vec<_>>(),
+        [(pid, "Write")]
+    );
+    let Event::Result { node_id: a1, .. } =
+        c.wait_event(|e| matches!(e, Event::Result { .. })).await
+    else {
+        unreachable!()
+    };
+    drop((c, watcher));
+
+    env.restart().await;
+    let mut c = env.client().await;
+    c.call("events.subscribe", json!({"project_id": pid})).await;
+    let listed: Vec<clerse_protocol::AllowRule> =
+        serde_json::from_value(c.call("allow_rule.list", json!({})).await).unwrap();
+    assert_eq!(listed, rules);
+    c.call("turn.send", json!({"node_id": a1, "prompt": "write again"}))
+        .await;
+    let ev = c
+        .wait_event(|e| {
+            matches!(
+                e,
+                Event::ControlRequest(_) | Event::PermissionResolved { .. }
+            )
+        })
+        .await;
+    assert!(
+        matches!(
+            ev,
+            Event::PermissionResolved {
+                outcome: Some(PermissionOutcome::Allowed),
+                ..
+            }
+        ),
+        "the rule answers after a restart: {ev:?}"
+    );
+    c.wait_event(|e| matches!(e, Event::Result { .. })).await;
+
+    let id = rules[0].id;
+    c.call("allow_rule.delete", json!({"rule_id": id})).await;
+    assert_eq!(rules_of(c.wait_event(is_rules).await), []);
+    let again = c
+        .try_call("allow_rule.delete", json!({"rule_id": id}))
+        .await;
+    assert_eq!(again.unwrap_err().0, wire_code(ErrorCode::NotFound));
+    c.call("allow_rule.restore", json!({"rule_id": id})).await;
+    assert_eq!(rules_of(c.wait_event(is_rules).await), rules);
+    let unknown = c
+        .try_call("allow_rule.restore", json!({"rule_id": id + 100}))
+        .await;
+    assert_eq!(unknown.unwrap_err().0, wire_code(ErrorCode::NotFound));
+}
+
+/// H7b: `global/permission_on_timeout = stop` ("Deny and stop") times the request out AND stops
+/// its turn, the CLI never answered; anything but `continue`, `stop` or null is refused.
+#[tokio::test]
+async fn a_timeout_set_to_stop_denies_the_request_and_stops_the_turn() {
+    let env = Env::new("deny").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let set = |v: Value| json!({"scope": "global", "key": "permission_on_timeout", "value": v});
+    let bad = c.try_call("settings.set", set(json!("later"))).await;
+    assert_eq!(bad.unwrap_err().0, wire_code(ErrorCode::BadRequest));
+    c.call("settings.set", set(Value::Null)).await;
+    c.call("settings.set", set(json!("stop"))).await;
+    c.call(
+        "settings.set",
+        json!({"scope": "global", "key": "permission_timeout_secs", "value": 1}),
+    )
+    .await;
+    c.call("turn.send", json!({"node_id": root, "prompt": "write"}))
+        .await;
+    c.control_request().await;
+    let (allowed, reason) = c.resolved().await;
+    assert!(!allowed && reason.contains("timed out"), "{reason}");
+    let end = c
+        .wait_event(|e| matches!(e, Event::Error { .. } | Event::Result { .. }))
+        .await;
+    assert!(
+        matches!(
+            end,
+            Event::Error {
+                reason: Some(EndReason::Cancelled),
+                ..
+            }
+        ),
+        "{end:?}"
+    );
+    let nodes = c.nodes(pid).await;
+    let a = nodes.last().unwrap();
+    assert_eq!(
+        (a.status, a.content.end),
+        (NodeStatus::Error, Some(EndReason::Cancelled))
+    );
+    assert_eq!(perm_of(&nodes).outcome, PermissionOutcome::TimedOut);
+    assert!(
+        !env.log().contains("control_response"),
+        "the CLI got no answer to act on:\n{}",
+        env.log()
+    );
+}
+
 #[tokio::test]
 async fn second_daemon_on_same_db_leaves_live_turn_streaming() {
     let env = Env::new("deny").await;

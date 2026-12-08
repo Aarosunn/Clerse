@@ -579,10 +579,26 @@ pub struct DecidedPermission {
 pub enum Decision {
     Allow,
     Deny,
-    /// Allow, and auto-allow this tool for this project until the daemon restarts.
+    /// Allow, and auto-allow this tool in this project from now on: an [`AllowRule`], kept
+    /// until it is removed (ADR 0012).
     AllowAlways,
     /// Phase 2. v0 treats it as deny with a message.
     Defer,
+}
+
+pub type AllowRuleId = i64;
+
+/// An "always allowed" tool (`allow_rule.*`): `permission.respond allow_always` made it, and
+/// every later request for `tool` in `project_id` is allowed without asking (never a question,
+/// a plan approval, or a request in a plan turn). Kept across restarts until removed.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct AllowRule {
+    pub id: AllowRuleId,
+    pub project_id: ProjectId,
+    /// The whole tool, as the CLI names it ("Bash", "Edit", "mcp__x__y").
+    pub tool: String,
+    /// Unix ms: when the answer was given.
+    pub created_at: i64,
 }
 
 /// One step of a branch's plan, built by the daemon from Claude's `TaskCreate` / `TaskUpdate`

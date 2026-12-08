@@ -10,8 +10,8 @@
 //! `"end"`; control chords are `"ctrl-n"` etc.
 
 use clerse_protocol::{
-    Aside, AsideId, AttachmentInput, Call, CanvasLayout, Collection, DecidedPermission, Decision,
-    EndReason, ErrorCode, Event, Inbox, Node, NodeId, NodeStatus, PermissionOutcome,
+    AllowRule, Aside, AsideId, AttachmentInput, Call, CanvasLayout, Collection, DecidedPermission,
+    Decision, EndReason, ErrorCode, Event, Inbox, Node, NodeId, NodeStatus, PermissionOutcome,
     PermissionRequest, PlanTask, Project, ProjectId, Role, RpcError, ToolCall, ToolPermission,
     TurnStarted, ViewId, preorder,
 };
@@ -333,10 +333,18 @@ pub struct Model {
     /// `project_activity` per workspace since connecting (`hub::live::Live::activity`);
     /// cleared on disconnect.
     pub activity: HashMap<ProjectId, Option<i64>>,
+    /// The always-allowed tools (`allow_rule.list` when the Hub opens, then
+    /// `allow_rules_updated`), newest first. Empty until the Hub first shows.
+    pub allow_rules: Vec<AllowRule>,
+    /// `global/permission_on_timeout`, read when the Hub opens; None = the daemon default.
+    pub on_timeout: Option<String>,
 }
 
-/// The two settings the menu may write (SPEC §7.7); `global/claude_bin` never.
-const MENU_SETTINGS: [&str; 2] = ["permission_timeout_secs", "model"];
+/// What a timed-out request does besides being denied ("continue" or "stop").
+const ON_TIMEOUT: &str = "permission_on_timeout";
+
+/// The settings the menu may write (SPEC §7.7); `global/claude_bin` never.
+const MENU_SETTINGS: [&str; 3] = ["permission_timeout_secs", "model", ON_TIMEOUT];
 
 impl Model {
     pub fn new(cwd: &str) -> Self {
@@ -400,6 +408,8 @@ impl Model {
             tz: Default::default(),
             system_tz: false,
             activity: HashMap::new(),
+            allow_rules: vec![],
+            on_timeout: None,
         }
     }
 

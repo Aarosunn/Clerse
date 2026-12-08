@@ -383,7 +383,7 @@ Nothing below needs a protocol change.
 | AskUserQuestion | a `control_request` with `tool_name == "AskUserQuestion"`: same inline card, options listed, j/k + Enter choose (v0 logic kept); answered with `allow` + `updated_input.answers` |
 | Mode tag | `Model.mode` (normal / insert) |
 | Model picker | `settings.get/set global/model` (the daemon already reads it) |
-| Inline permission card | `control_request` → card in the thread that owns `node_id`; `permission.respond`; countdown from `deadline_ms`. Options: Allow once (`allow`), Always allow *tool* (`allow_always`: the whole tool, this project, until the daemon restarts — labelled with the tool name, e.g. "Always allow Bash", never a command name as in the mockup's "clippy"), Deny (`deny`) |
+| Inline permission card | `control_request` → card in the thread that owns `node_id`; `permission.respond`; countdown from `deadline_ms`. Options: Allow once (`allow`), Always allow *tool* (`allow_always`: the whole tool, this project, kept until removed in Settings > Permissions (ADR 0012) — labelled with the tool name, e.g. "Always allow Bash", never a command name as in the mockup's "clippy"), Deny (`deny`) |
 | Which request the keys answer | only a card that is on screen: a request for the current project selects its thread window and enters request mode (after the `ModalGuard` grace period; never while typing). Requests for other projects only raise the inbox badge; they are answered after switching project, or in the inbox (menu). y/n/a/d do nothing in the menu, palette or settings |
 | Inbox badge | count of pending requests (`events.subscribe` returns all projects') |
 | Daemon indicator | socket connected or not |

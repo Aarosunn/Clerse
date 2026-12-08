@@ -919,4 +919,45 @@ mod tests {
             json!(["inbox_locked", "already_exists"])
         );
     }
+
+    /// H7b: the always-allowed tools are listed, removed and put back by id; the list event
+    /// carries every rule.
+    #[test]
+    fn allow_rule_calls_and_the_list_event_round_trip() {
+        let calls = [
+            (
+                json!({"method": "allow_rule.list", "params": {}}),
+                Call::AllowRuleList {},
+            ),
+            (
+                json!({"method": "allow_rule.delete", "params": {"rule_id": 4}}),
+                Call::AllowRuleDelete { rule_id: 4 },
+            ),
+            (
+                json!({"method": "allow_rule.restore", "params": {"rule_id": 4}}),
+                Call::AllowRuleRestore { rule_id: 4 },
+            ),
+        ];
+        for (i, (mut v, call)) in calls.into_iter().enumerate() {
+            v["id"] = json!(i);
+            let r = parse(v.clone());
+            assert_eq!(r.call, call);
+            assert_eq!(serde_json::to_value(&r).unwrap(), v, "goes out as typed");
+        }
+        let ev = Event::AllowRulesUpdated {
+            rules: vec![AllowRule {
+                id: 4,
+                project_id: 2,
+                tool: "Bash".into(),
+                created_at: 1_700,
+            }],
+        };
+        let v: Value = serde_json::from_str(&encode(&ev)).unwrap();
+        assert_eq!(
+            v,
+            json!({"event": "allow_rules_updated", "rules": [
+                {"id": 4, "project_id": 2, "tool": "Bash", "created_at": 1_700}]})
+        );
+        assert_eq!(serde_json::from_value::<Event>(v).unwrap(), ev);
+    }
 }

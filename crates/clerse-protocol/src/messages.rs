@@ -2,8 +2,8 @@
 
 use crate::events::Event;
 use crate::records::{
-    AsideId, AttachmentId, AttachmentInput, Author, CanvasLayout, CollectionId, Decision,
-    ItemState, Node, NodeId, ProjectId, TurnOptions, ViewId, ViewState, ViewTab,
+    AllowRuleId, AsideId, AttachmentId, AttachmentInput, Author, CanvasLayout, CollectionId,
+    Decision, ItemState, Node, NodeId, ProjectId, TurnOptions, ViewId, ViewState, ViewTab,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -257,6 +257,19 @@ pub enum Call {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         message: Option<String>,
     },
+    /// → `AllowRule[]`: every always-allowed tool, any workspace, newest first.
+    #[serde(rename = "allow_rule.list")]
+    AllowRuleList {},
+    /// → `null`. The tool asks again in that workspace. Soft: `allow_rule.restore` undoes it.
+    /// Emits `allow_rules_updated`. `not_found` for an unknown or already removed rule.
+    #[serde(rename = "allow_rule.delete")]
+    AllowRuleDelete { rule_id: AllowRuleId },
+    /// → `null`. Undoes `allow_rule.delete`: the rule comes back with its id and `created_at`,
+    /// so at its old place in the list. A no-op when it is not removed, or when the tool was
+    /// always-allowed again in that workspace meanwhile (that newer rule stays). Emits
+    /// `allow_rules_updated` when it came back. `not_found` for an unknown rule.
+    #[serde(rename = "allow_rule.restore")]
+    AllowRuleRestore { rule_id: AllowRuleId },
     /// → the stored JSON value, or `null`
     #[serde(rename = "settings.get")]
     SettingsGet { scope: String, key: String },

@@ -17,6 +17,12 @@ fn menu_model() -> Model {
                 key: "permission_timeout_secs".into()
             },
             Call::InboxList { since: 0 },
+            // H7b: the always-allowed tools and what a timeout does.
+            Call::AllowRuleList {},
+            Call::SettingsGet {
+                scope: "global".into(),
+                key: "permission_on_timeout".into()
+            },
         ]
     );
     // The list answer asks only for the other project; no re-subscribe.
@@ -489,6 +495,57 @@ fn the_menu_loads_the_collection_list_and_keeps_it_current() {
         collections: vec![inbox.clone()],
     });
     assert_eq!(m.collections, [inbox]);
+}
+
+/// H7b: Settings > Permissions shows the always-allowed tools and the timeout choice: asked for
+/// when the Hub opens (or the window connects on it), the list replaced by
+/// `allow_rules_updated`; the choice is a setting the Hub may write.
+#[test]
+fn the_hub_loads_the_always_allowed_tools_and_the_timeout_choice() {
+    use clerse_protocol::AllowRule;
+    let get = Call::SettingsGet {
+        scope: "global".into(),
+        key: "permission_on_timeout".into(),
+    };
+    let mut m = Model::new("/");
+    assert!(!m.on_connected().contains(&Call::AllowRuleList {}));
+    m.view = View::Menu;
+    for calls in [m.on_connected(), m.menu_refresh()] {
+        assert!(calls.contains(&Call::AllowRuleList {}) && calls.contains(&get));
+    }
+    let rule = AllowRule {
+        id: 4,
+        project_id: 1,
+        tool: "Bash".into(),
+        created_at: 1_700,
+    };
+    m.on_response(&Call::AllowRuleList {}, Ok(json!([rule.clone()])));
+    m.on_response(&get, Ok(json!("stop")));
+    let l = m.menu_live(0);
+    assert_eq!(
+        (l.allow_rules, l.on_timeout.as_deref()),
+        (vec![rule.clone()], Some("stop"))
+    );
+    // An answer that does not read keeps the list it had, and says so.
+    m.on_response(&Call::AllowRuleList {}, Ok(json!({"not": "a list"})));
+    assert_eq!(m.allow_rules, [rule]);
+    assert!(
+        m.error_status
+            .as_deref()
+            .unwrap()
+            .contains("allow_rule.list")
+    );
+    m.apply(Event::AllowRulesUpdated { rules: vec![] });
+    assert!(m.allow_rules.is_empty());
+    // The page's dropdown writes the choice; the stored value shows once the daemon took it.
+    let set = Call::SettingsSet {
+        scope: "global".into(),
+        key: "permission_on_timeout".into(),
+        value: json!("continue"),
+    };
+    assert_eq!(m.perform(Action::Send(set.clone())), vec![set.clone()]);
+    m.on_response(&set, Ok(Value::Null));
+    assert_eq!(m.menu_live(0).on_timeout.as_deref(), Some("continue"));
 }
 
 #[test]

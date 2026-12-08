@@ -64,6 +64,11 @@ impl Model {
                 key: MENU_SETTINGS[0].into(),
             },
             Call::InboxList { since: 0 },
+            Call::AllowRuleList {},
+            Call::SettingsGet {
+                scope: "global".into(),
+                key: ON_TIMEOUT.into(),
+            },
         ]
     }
 
@@ -94,6 +99,8 @@ impl Model {
             activity: self.activity.clone(),
             socket: self.daemon_paths.0.clone(),
             data_dir: self.daemon_paths.1.clone(),
+            allow_rules: self.allow_rules.clone(),
+            on_timeout: self.on_timeout.clone(),
         }
     }
 

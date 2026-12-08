@@ -1,4 +1,5 @@
-//! SQLite persistence: projects and their collections, the node DAG, the event log, settings.
+//! SQLite persistence: projects and their collections, the node DAG, the event log, settings,
+//! always-allowed tools.
 
 use clerse_protocol::{
     Aside, AsideId, Attachment, AttachmentId, AttachmentInput, AttachmentRef, CollectionId,
@@ -11,6 +12,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
+mod allow_rules;
 mod collections;
 pub use collections::{Outcome, Refusal};
 
@@ -34,6 +36,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/0016_aside_fork.sql"),
     include_str!("../../migrations/0017_trash_to_archive.sql"),
     include_str!("../../migrations/0018_collections.sql"),
+    include_str!("../../migrations/0019_allow_rules.sql"),
 ];
 
 pub type DbResult<T> = rusqlite::Result<T>;
@@ -1424,10 +1427,11 @@ mod tests {
             })
             .unwrap();
         assert_eq!(nodes, 1);
+        // Every migration after 17 ran (0019, H7b's allow rules, came after this test).
         let version: i64 = db
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .unwrap();
-        assert_eq!(version, 18);
+        assert_eq!(version, MIGRATIONS.len() as i64);
         // Foreign keys are on again after the migrations: a missing collection is refused, and
         // a workspace added without one lands in the Inbox.
         let fk: i64 = db

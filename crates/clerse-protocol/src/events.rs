@@ -1,8 +1,8 @@
 //! Server-pushed events (they never carry an `id`).
 
 use crate::records::{
-    Aside, AsideId, Collection, EndReason, Node, NodeId, PermissionOutcome, PermissionRequest,
-    PlanTask, Project, ProjectId, View, ViewId,
+    AllowRule, Aside, AsideId, Collection, EndReason, Node, NodeId, PermissionOutcome,
+    PermissionRequest, PlanTask, Project, ProjectId, View, ViewId,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -95,6 +95,12 @@ pub enum Event {
     ProjectActivity {
         project_id: ProjectId,
         running_since: Option<i64>,
+    },
+    /// The always-allowed tools changed (`permission.respond allow_always` added one,
+    /// `allow_rule.delete` / `.restore`): the whole list, newest first. Sent to every connection,
+    /// like `collections_updated`.
+    AllowRulesUpdated {
+        rules: Vec<AllowRule>,
     },
     /// `aside.delete` hid this aside; every connection drops it (not only the caller).
     AsideDeleted {

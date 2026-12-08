@@ -9,10 +9,11 @@
 //! (`< <` / `> >`) and deletes (`d d`) the focused one (H2b, hub-spec 2). Recent, Archive and each
 //! collection are the locations Home lists (`dd` archives the cursor workspace outside Archive;
 //! opening an archived one does not restore it);
-//! agent → "Claude Code" for every row; "N live" chip → hidden (0); allow rules → only the
-//! timeout rule, which is real; settings sheet → Daemon (status, counts, the real paths) and
-//! Permissions (the timeout and the model only: toggles, per-tool timeouts and allow rules have no
-//! backend and are not drawn), Usage and Cost as titles until their data exists (H7c, H7d);
+//! agent → "Claude Code" for every row; "N live" chip → hidden (0); settings sheet → Daemon
+//! (status, counts, the real paths) and Permissions (H7b: the timeout, what a timeout does, the
+//! model, and the always-allowed tools the daemon stores, removable with `d d` / `x` and `u`;
+//! misc-7's toggles and per-tool timeouts have no backend and are gone), Usage and Cost as titles
+//! until their data exists (H7c, H7d);
 //! `global/claude_bin` is never shown. Gone with the H1 port batch (menu.js has none of them):
 //! the command palette, Starred, Trash, the Suggested cards, the filter chips, the details card
 //! and its chat list, and the `m` collection field. Gone with H3: sorting by a column (menu.js
@@ -25,8 +26,8 @@
 use std::collections::{BTreeSet, HashMap};
 
 use clerse_protocol::{
-    Call, Collection, CollectionId, DecidedPermission, Decision, INBOX, ItemState, Node, NodeId,
-    NodeStatus, PermissionOutcome, PermissionRequest, Project, ProjectId, Role, ToolCall,
+    AllowRule, Call, Collection, CollectionId, DecidedPermission, Decision, INBOX, ItemState, Node,
+    NodeId, NodeStatus, PermissionOutcome, PermissionRequest, Project, ProjectId, Role, ToolCall,
 };
 use serde_json::{Value, json};
 
@@ -104,6 +105,11 @@ pub struct Live {
     /// The daemon's socket and data directory as the Daemon page shows them (home as `~`).
     pub socket: String,
     pub data_dir: String,
+    /// The always-allowed tools (`allow_rule.list`, kept current by `allow_rules_updated`),
+    /// newest first.
+    pub allow_rules: Vec<AllowRule>,
+    /// `global/permission_on_timeout` ("continue" or "stop"); None = the daemon default.
+    pub on_timeout: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

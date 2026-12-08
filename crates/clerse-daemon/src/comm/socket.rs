@@ -536,6 +536,15 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
             permissions::respond(app, &request_id, decision, updated_input, message)?;
             Ok(Value::Null)
         }
+        Call::AllowRuleList {} => to_value(permissions::allow_rules(app)?),
+        Call::AllowRuleDelete { rule_id } => {
+            permissions::delete_rule(app, rule_id)?;
+            Ok(Value::Null)
+        }
+        Call::AllowRuleRestore { rule_id } => {
+            permissions::restore_rule(app, rule_id)?;
+            Ok(Value::Null)
+        }
         // ponytail: the layout is one settings row per project (`project:<id>/canvas_layout`),
         // no table of its own: always read and written whole, like the UI's `ui.fork_heads`.
         Call::CanvasGet { project_id } => {
@@ -586,6 +595,18 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
                         return Err(bad_request("max_concurrent_turns must be 1-8 or null"));
                     }
                 }
+            }
+            // What a timed-out request does besides being denied: "continue" or "stop" the turn.
+            if scope == "global"
+                && key == permissions::ON_TIMEOUT_KEY
+                && !value.is_null()
+                && !value
+                    .as_str()
+                    .is_some_and(|v| permissions::ON_TIMEOUT_VALUES.contains(&v))
+            {
+                return Err(bad_request(format!(
+                    "{key} must be \"continue\", \"stop\" or null"
+                )));
             }
             // Persistent processes (ADR 0009): idle ones kept (0-8) and how long (seconds).
             let live_range = match (scope.as_str(), key.as_str()) {

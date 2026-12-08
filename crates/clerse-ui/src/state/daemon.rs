@@ -21,6 +21,11 @@ impl Model {
                 scope: "global".into(),
                 key: MENU_SETTINGS[0].into(),
             });
+            calls.push(Call::AllowRuleList {});
+            calls.push(Call::SettingsGet {
+                scope: "global".into(),
+                key: ON_TIMEOUT.into(),
+            });
         }
         calls
     }
@@ -508,12 +513,25 @@ impl Model {
                 self.timeout_secs = value.as_u64();
                 vec![]
             }
+            Call::SettingsGet { scope, key } if scope == "global" && key == ON_TIMEOUT => {
+                self.on_timeout = value.as_str().map(str::to_string);
+                vec![]
+            }
             // The daemon stored a menu setting: show it.
             Call::SettingsSet { scope, key, value } if scope == "global" => {
                 match key.as_str() {
                     "permission_timeout_secs" => self.timeout_secs = value.as_u64(),
                     "model" => self.model_name = value.as_str().map(str::to_string),
+                    ON_TIMEOUT => self.on_timeout = value.as_str().map(str::to_string),
                     _ => {}
+                }
+                vec![]
+            }
+            Call::AllowRuleList {} => {
+                match parse(value) {
+                    Some(rules) => self.allow_rules = rules,
+                    // Keep the list it had rather than show every rule gone.
+                    None => self.notice("allow_rule.list: the answer did not read".into()),
                 }
                 vec![]
             }
@@ -714,6 +732,7 @@ impl Model {
                 self.projects.sort_by_key(|p| p.id);
             }
             Event::CollectionsUpdated { collections } => self.collections = collections,
+            Event::AllowRulesUpdated { rules } => self.allow_rules = rules,
             Event::ProjectActivity {
                 project_id,
                 running_since,
