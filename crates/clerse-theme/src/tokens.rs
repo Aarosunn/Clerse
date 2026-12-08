@@ -523,6 +523,18 @@ pub const RULE_ROW_H: f32 = 52.;
 pub const TYPE_RULE_TOOL: f32 = 13.5;
 pub const RULES_MAX_H: f32 = 208.;
 
+// H7c: Settings > Usage (artifact/menu.css 416-437; artifact/icon-claude.svg)
+/// Claude's brand mark colour (`artifact/icon-claude.svg`, `design/icons/claude-color.svg`).
+pub const CLAUDE_BRAND: u32 = 0xD97757;
+/// Provider header (`.cm-ulb`: 32 high), window row (`.srow.cm-urow`: 44 high), progress bar
+/// (`.ubar`: 160x6, radius 3), and percentage column (`.srow .v`: 36 wide).
+pub const USAGE_HEADER_H: f32 = 32.;
+pub const USAGE_ROW_H: f32 = 44.;
+pub const USAGE_BAR_W: f32 = 160.;
+pub const USAGE_BAR_H: f32 = 6.;
+pub const USAGE_BAR_RADIUS: f32 = 3.;
+pub const USAGE_PCT_W: f32 = 36.;
+
 #[cfg(test)]
 mod tests {
     use super::*;
