@@ -390,3 +390,91 @@ pub const SHEET_SIDE: u32 = 0x181716;
 pub const SHEET_BORDER: u32 = 0x2E2D2B;
 pub const SHEET_CARD_BORDER: u32 = 0x2C2B2A;
 pub const SHEET_SEARCH_BORDER: u32 = 0x3A3836;
+
+// (H6: `keys_sheet` and `keys_panel` are the same as lane-b's H7a; keep one copy at the merge.)
+
+/// The dim and the bottom-centre placement of a keys sheet (`.cm-keys-wrap`, menu.css 248-258),
+/// around the [`keys_panel`]. The caller adds the click that closes it.
+pub fn keys_sheet(panel: Div) -> Div {
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .flex()
+        .items_end()
+        .justify_center()
+        .pb(u(20.))
+        .bg(color_a(KEYS_SCRIM_A))
+        .child(panel)
+}
+
+/// The panel of a keys sheet: at most 700 wide, 24 from the window's sides; `title` with `hint`
+/// at the right, then the groups side by side, each `(heading, [(keycaps, what it does)])` in
+/// columns of four rows.
+pub fn keys_panel(title: &str, hint: &str, groups: &[(&str, Vec<(String, String)>)]) -> Div {
+    let group =
+        |(heading, rows): &(&str, Vec<(String, String)>)| {
+            let col =
+                |chunk: &[(String, String)]| {
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(u(10.))
+                        // The artifact's grid always has four row tracks, so a group of fewer
+                        // rows keeps the gaps of the empty ones (`repeat(4, auto)`).
+                        .pb(u(10. * 4usize.saturating_sub(chunk.len()) as f32))
+                        .children(chunk.iter().map(|(keys, what)| {
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(u(14.))
+                                .child(
+                                    div().w(u(62.)).flex_none().flex().gap(u(4.)).children(
+                                        keys.split_whitespace().map(|k| kbd(sh(k)).large()),
+                                    ),
+                                )
+                                .child(text(TYPE_LABEL, TEXT_SECONDARY).child(sh(what)))
+                        }))
+                };
+            div()
+                .flex()
+                .flex_col()
+                .child(text(TYPE_META, TEXT_HINT).mb(u(10.)).child(sh(heading)))
+                .child(div().flex().gap(u(28.)).children(rows.chunks(4).map(col)))
+        };
+    div()
+        .w_full()
+        .max_w(u(700.))
+        .mx(u(24.))
+        .p(u(24.))
+        .flex()
+        .flex_col()
+        .gap(u(16.))
+        .rounded(u(14.))
+        .bg(color(MENU_CARD))
+        .border_1()
+        .border_color(color(CONTROL_BORDER))
+        .shadow(vec![gpui::BoxShadow {
+            color: color_a(KEYS_SHADOW_A),
+            offset: gpui::point(gpui::px(0.), gpui::px(16.)),
+            blur_radius: gpui::px(40.),
+            spread_radius: gpui::px(-8.),
+        }])
+        .child(
+            div()
+                .flex()
+                .items_baseline()
+                .justify_between()
+                .child(text_w(TYPE_BODY, TEXT, WEIGHT_MEDIUM).child(sh(title)))
+                .child(text(TYPE_META, TEXT_HINT).child(sh(hint))),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap_x(u(36.))
+                .gap_y(u(20.))
+                .children(groups.iter().map(group)),
+        )
+}

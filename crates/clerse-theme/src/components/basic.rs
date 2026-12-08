@@ -15,6 +15,7 @@ pub struct Kbd {
     warm: bool,
     dim: bool,
     soft: bool,
+    large: bool,
 }
 
 pub fn kbd(label: impl Into<SharedString>) -> Kbd {
@@ -23,6 +24,7 @@ pub fn kbd(label: impl Into<SharedString>) -> Kbd {
         warm: false,
         dim: false,
         soft: false,
+        large: false,
     }
 }
 
@@ -43,19 +45,31 @@ impl Kbd {
         self.soft = true;
         self
     }
+    /// The soft keycap at the size of a keys sheet's (`.cm-keys .cm-kbd`): 24 high, 12 px label.
+    // (H6: the same as lane-b's H7a; keep one copy at the merge.)
+    pub fn large(mut self) -> Self {
+        self.soft = true;
+        self.large = true;
+        self
+    }
 }
 
 impl RenderOnce for Kbd {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         if self.soft {
-            return mono(TYPE_KEYCAP, TEXT)
-                .h(u(20.))
-                .min_w(u(20.))
-                .px(u(6.))
+            let (size, side, px, radius) = if self.large {
+                (TYPE_KEYCAP_LARGE, 24., 7., 6.)
+            } else {
+                (TYPE_KEYCAP, 20., 6., 5.)
+            };
+            return mono(size, TEXT)
+                .h(u(side))
+                .min_w(u(side))
+                .px(u(px))
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(u(5.))
+                .rounded(u(radius))
                 .flex_none()
                 .bg(color(KEYCAP_SOFT))
                 .child(self.label);

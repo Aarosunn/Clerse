@@ -492,6 +492,58 @@ pub const HUB_LINE_HEIGHT: f32 = 1.3;
 pub const MARK_DOT: f32 = 5.;
 pub const MARK_DOT_LEFT: f32 = 4.;
 
+// H7a's keys sheet tokens, also used by H6's Waiting keys sheet (keep one copy at the merge).
+/// The dim under a keys sheet (`.cm-keys-wrap`: rgba(12,12,11,.35); .35 * 255 = 89 -> 0x59).
+pub const KEYS_SCRIM_A: u32 = 0x0C0C0B59;
+/// The keys sheet's drop shadow (`0 16px 40px -8px rgba(0,0,0,.55)`; .55 * 255 = 140 -> 0x8C).
+pub const KEYS_SHADOW_A: u32 = 0x0000008C;
+/// The keycap label on a keys sheet (`.cm-keys .cm-kbd`, Geist Mono).
+pub const TYPE_KEYCAP_LARGE: f32 = 12.0;
+
+// H6: the Waiting sheet (artifact/menu.css 259-344, `.wt`)
+/// The sheet's drop shadow (`0 24px 60px -12px rgba(0,0,0,.6)`; .6 * 255 = 153 -> 0x99).
+pub const WAIT_SHADOW_A: u32 = 0x00000099;
+/// A row under the pointer (`.wr:hover`).
+pub const WAIT_ROW_HOVER: u32 = 0x1F1E1D;
+/// The selected row's body (`.wr.sel`); its header is [`ACCENT`].
+pub const WAIT_ROW_OPEN: u32 = 0x211B19;
+/// The selected row's place text (`.wr.sel .wr-w`).
+pub const WAIT_PLACE_ON_ACCENT: u32 = 0xF3E1DA;
+/// The selected row's clock, and the lit part of an edit or fetch line (`.wr.sel .wr-t`,
+/// `.full .hi`).
+pub const WAIT_LIT: u32 = 0xF6D9CC;
+/// A row's clock and a button's label (`.wr-t`, `.wb`).
+pub const WAIT_MUTED: u32 = 0xB8ABA5;
+/// The countdown: its bar, a clock under a minute, and the code box's operators (`.bar i`,
+/// `.wr-t.soon`, `.full .op`).
+pub const WAIT_COUNTDOWN: u32 = 0xE07A5F;
+/// The bar's track and a button under the pointer (rgba(0,0,0,.25); .25 * 255 = 64 -> 0x40).
+pub const WAIT_TRACK_A: u32 = 0x00000040;
+/// Why Claude asks, and a keycap's label (`.wr-q`, `.wb kbd`).
+pub const WAIT_REASON: u32 = 0xE9DDD8;
+/// A button's keycap (`.wb kbd`); the primary's is [`MODE_REQUEST`] with [`MODE_REQUEST_TEXT`].
+pub const WAIT_KBD: u32 = 0x45403D;
+/// The code box (`.full`); its outline is [`STATUS_RULE`].
+pub const WAIT_CODE: u32 = 0x171615;
+/// The code box's Copy button (`.full .cp`).
+pub const WAIT_COPY: u32 = 0x232120;
+/// Shell colours in the code box (`.s-fl`, `.s-st`, `.s-va`, `.s-cm`); a command word is
+/// [`CREAM`], a keyword [`ACCENT_TEXT`].
+pub const WAIT_FLAG: u32 = 0xA9BA9B;
+pub const WAIT_STRING: u32 = 0xD9A97A;
+pub const WAIT_VAR: u32 = 0xC9A3C9;
+pub const WAIT_COMMENT: u32 = 0x6F6B64;
+/// The reply box (rgba(0,0,0,.28); .28 * 255 = 71 -> 0x47) and its caption (`.rp-h`).
+pub const WAIT_REPLY_A: u32 = 0x00000047;
+pub const WAIT_CAPTION: u32 = 0x8A7F7A;
+/// Geometry (design px): the sheet's width cap and top, a row's header, the code box's height
+/// before it caps (`capAll`: taller than 162 shows its first lines and "Show all").
+pub const WAIT_W: f32 = 800.;
+pub const WAIT_TOP: f32 = 72.;
+pub const WAIT_ROW_H: f32 = 48.;
+pub const WAIT_CODE_CAP: f32 = 162.;
+pub const WAIT_CODE_LINE: f32 = 20.;
+
 #[cfg(test)]
 mod tests {
     use super::*;
