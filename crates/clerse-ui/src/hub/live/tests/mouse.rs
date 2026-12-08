@@ -169,27 +169,19 @@ fn b_and_the_chevron_collapse_the_sidebar() {
     assert!(!collapsed(&st) && st.filter == "b");
 }
 
-// ---- star, collection, archive, trash (run5-ports item 4) --------------------------------------
+// ---- archive (`dd`; H1 cut star and trash) ----------------------------------------------------
 
-fn update(
-    a: &Action,
-) -> (
-    &ProjectId,
-    &Option<bool>,
-    &Option<String>,
-    &Option<ItemState>,
-) {
+fn update(a: &Action) -> (&ProjectId, &Option<String>, &Option<ItemState>) {
     // An undoable Hub action: its redo is the update.
     match a {
         Action::Do { redo, .. } => match &redo[..] {
             [
                 Call::ProjectUpdate {
                     project_id,
-                    starred,
                     collection,
                     state,
                 },
-            ] => (project_id, starred, collection, state),
+            ] => (project_id, collection, state),
             r => panic!("{r:?}"),
         },
         a => panic!("{a:?}"),
@@ -222,16 +214,12 @@ fn dd_archives_in_recent_and_archive_opens_without_restoring() {
     assert!(keys(&mut st, &l, &["d", "j"]).is_empty());
     keys(&mut st, &l, &["k"]);
     let a = keys(&mut st, &l, &["d", "d"]);
-    assert_eq!(
-        update(&a[0]),
-        (&1, &None, &None, &Some(ItemState::Archived))
-    );
+    assert_eq!(update(&a[0]), (&1, &None, &Some(ItemState::Archived)));
     assert!(matches!(&a[0], Action::Do { label, .. } if label == "archive alpha"));
     assert_eq!(
         undo_of(&a[0]),
         [Call::ProjectUpdate {
             project_id: 1,
-            starred: None,
             collection: None,
             state: Some(ItemState::Active),
         }]
@@ -294,14 +282,13 @@ fn hub_actions_carry_their_undo_and_u_ctrl_r_ask_the_stack() {
     let mut l = live(vec![(project(1, "alpha", 0), turn(1, None, "a", NOW))]);
     l.projects[0].collection = Some("Work".into());
     let mut st = MenuState::default();
-    let ws = |starred, collection, state| Call::ProjectUpdate {
+    let ws = |collection, state| Call::ProjectUpdate {
         project_id: 1,
-        starred,
         collection,
         state,
     };
     let a = keys(&mut st, &l, &["d", "d"]);
-    assert_eq!(undo_of(&a[0]), [ws(None, None, Some(ItemState::Active))]);
+    assert_eq!(undo_of(&a[0]), [ws(None, Some(ItemState::Active))]);
     // u / ctrl-r outside a text field go to the Hub's stack; inside one they are text.
     assert_eq!(
         keys(&mut st, &l, &["u", "ctrl-r"]),
@@ -319,24 +306,22 @@ fn the_model_keeps_the_hub_stack_and_shows_what_it_undid() {
     m.view = View::Menu;
     let redo = vec![Call::ProjectUpdate {
         project_id: 1,
-        starred: Some(true),
         collection: None,
-        state: None,
+        state: Some(ItemState::Archived),
     }];
     let undo = vec![Call::ProjectUpdate {
         project_id: 1,
-        starred: Some(false),
         collection: None,
-        state: None,
+        state: Some(ItemState::Active),
     }];
     let sent = m.perform(Action::Do {
-        label: "star alpha".into(),
+        label: "archive alpha".into(),
         undo: undo.clone(),
         redo: redo.clone(),
     });
     assert_eq!(sent, redo);
     assert_eq!(m.perform(Action::Undo), undo);
-    assert_eq!(m.menu.toast.as_deref(), Some("undid star alpha"));
+    assert_eq!(m.menu.toast.as_deref(), Some("undid archive alpha"));
     assert_eq!(m.perform(Action::Redo), redo);
     assert_eq!(m.perform(Action::Redo), Vec::<Call>::new());
     assert_eq!(m.menu.toast.as_deref(), Some("nothing to redo"));
@@ -577,9 +562,9 @@ fn after_dd_the_cursor_goes_to_the_next_row_not_the_first() {
     keys(&mut st, &l, &["j"]);
     let next = cursor(&l, &st);
     keys(&mut st, &l, &["k", "d", "d"]);
-    // The daemon's answer: the middle workspace is trashed and leaves the list.
+    // The daemon's answer: the middle workspace is archived and leaves the list.
     let p = l.projects.iter_mut().find(|p| p.name == middle).unwrap();
-    p.state = ItemState::Trashed;
+    p.state = ItemState::Archived;
     assert_eq!(cursor(&l, &st), next);
 }
 

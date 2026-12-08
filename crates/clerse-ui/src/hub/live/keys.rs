@@ -137,7 +137,6 @@ pub(super) fn archive(st: &MenuState, live: &Live) -> Option<Action> {
     let w = cx.ws()?;
     let ws = |state| Call::ProjectUpdate {
         project_id: w.p.id,
-        starred: None,
         collection: None,
         state: Some(state),
     };

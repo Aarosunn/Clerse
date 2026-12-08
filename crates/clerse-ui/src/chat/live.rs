@@ -460,9 +460,7 @@ mod tests {
         let mut l = Live::new("/w");
         l.model.on_connected();
         l.model.on_response(
-            &Call::ProjectList {
-                include_trashed: true,
-            },
+            &Call::ProjectList {},
             Ok(json!([{"id": 1, "path": "/w", "name": "w", "created_at": 0}])),
         );
         l.model.on_response(

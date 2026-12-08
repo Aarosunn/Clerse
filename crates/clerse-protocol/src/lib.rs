@@ -47,6 +47,24 @@ mod tests {
     }
 
     #[test]
+    fn a_stale_trashed_state_reads_as_archived() {
+        // Trash went in migration 0017 (it became Archive). A tape, an old client or a daemon
+        // that has not migrated yet can still say "trashed": it must land in Archive, not come
+        // back as active (`Unknown` is listed like active).
+        let s: ItemState = serde_json::from_value(json!("trashed")).unwrap();
+        assert_eq!(s, ItemState::Archived);
+        assert_eq!(serde_json::to_value(s).unwrap(), json!("archived"));
+        let p: Project = serde_json::from_value(json!({"id": 1, "path": "/p", "name": "p",
+            "created_at": 1, "state": "trashed", "starred": true, "trashed_at": 9}))
+        .unwrap();
+        assert_eq!(p.state, ItemState::Archived);
+        assert_eq!(
+            serde_json::to_value(&p).unwrap(),
+            json!({"id": 1, "path": "/p", "name": "p", "created_at": 1, "state": "archived"})
+        );
+    }
+
+    #[test]
     fn turn_cancel_with_and_without_a_node_round_trips() {
         let r = parse(json!({"id": 1, "method": "turn.cancel", "params": {"node_id": 7}}));
         assert!(matches!(r.call, Call::TurnCancel { node_id: Some(7) }));
@@ -58,12 +76,7 @@ mod tests {
     fn requests_parse_from_hand_written_json() {
         // What a human types into socat must work, with or without empty params.
         let r = parse(json!({"id": 1, "method": "project.list", "params": {}}));
-        assert_eq!(
-            r.call,
-            Call::ProjectList {
-                include_trashed: false
-            }
-        );
+        assert_eq!(r.call, Call::ProjectList {});
         let r = parse(json!({"id": 2, "method": "branch.create", "params": {"project_id": 1}}));
         assert_eq!(
             r.call,
@@ -721,7 +734,7 @@ mod tests {
     #[test]
     fn chat_and_project_updates_round_trip_and_old_rows_read() {
         let r = parse(json!({"id": 1, "method": "chat.update",
-            "params": {"node_id": 3, "title": "T", "by": "owner", "state": "trashed"}}));
+            "params": {"node_id": 3, "title": "T", "by": "owner", "state": "archived"}}));
         assert_eq!(
             r.call,
             Call::ChatUpdate {
@@ -729,38 +742,35 @@ mod tests {
                 title: Some("T".into()),
                 description: None,
                 by: Author::Owner,
-                starred: None,
                 collection: None,
-                state: Some(ItemState::Trashed),
+                state: Some(ItemState::Archived),
             }
         );
+        // An old client's `starred` is ignored (the star went in migration 0017).
         let r = parse(json!({"id": 2, "method": "project.update",
             "params": {"project_id": 1, "starred": true, "collection": ""}}));
         assert_eq!(
             r.call,
             Call::ProjectUpdate {
                 project_id: 1,
-                starred: Some(true),
                 collection: Some(String::new()),
                 state: None,
             }
         );
-        // `include_trashed` defaults to false.
-        let r = parse(json!({"id": 3, "method": "project.list", "params": {}}));
+        // `project.list` takes no params; an old client's `include_trashed` is ignored, and the
+        // call goes out as `{}`.
+        let r = parse(json!({"id": 3, "method": "project.list",
+            "params": {"include_trashed": true}}));
+        assert_eq!(r.call, Call::ProjectList {});
         assert_eq!(
-            r.call,
-            Call::ProjectList {
-                include_trashed: false
-            }
+            serde_json::to_value(&r).unwrap(),
+            json!({"id": 3, "method": "project.list", "params": {}})
         );
-        // A project from an old daemon (four fields) reads as active, unstarred.
+        // A project from an old daemon (four fields) reads as active.
         let p: Project =
             serde_json::from_value(json!({"id": 1, "path": "/p", "name": "p", "created_at": 5}))
                 .unwrap();
-        assert_eq!(
-            (p.starred, p.state, p.collection.clone()),
-            (false, ItemState::Active, None)
-        );
+        assert_eq!((p.state, p.collection.clone()), (ItemState::Active, None));
         // New fields are omitted while default, so old clients see the old shape.
         assert_eq!(
             serde_json::to_value(&p).unwrap(),
@@ -768,7 +778,7 @@ mod tests {
         );
         let ev = Event::ProjectUpdated {
             project: Project {
-                starred: true,
+                collection: Some("Work".into()),
                 state: ItemState::Archived,
                 ..p
             },

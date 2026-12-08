@@ -123,7 +123,6 @@ fn capital_e_edits_the_chats_description_in_the_composer() {
             title: None,
             description: Some("new words".into()),
             by: clerse_protocol::Author::Owner,
-            starred: None,
             collection: None,
             state: None,
         }]
@@ -192,12 +191,7 @@ fn busy_turn_send_gives_the_prompt_back() {
 fn prompt_in_empty_project_creates_a_root_then_sends() {
     let mut m = Model::new("/");
     m.on_connected();
-    m.on_response(
-        &Call::ProjectList {
-            include_trashed: true,
-        },
-        Ok(json!([project(1, "a")])),
-    );
+    m.on_response(&Call::ProjectList {}, Ok(json!([project(1, "a")])));
     m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!([])));
     press(&mut m, &["enter"]);
     let calls = m.submit("hi");
@@ -468,12 +462,7 @@ fn branch_label_names_the_fork_point() {
 #[test]
 fn add_project_flow_prefills_cwd_and_opens_it() {
     let mut m = Model::new("/home/me/code");
-    m.on_response(
-        &Call::ProjectList {
-            include_trashed: true,
-        },
-        Ok(json!([])),
-    );
+    m.on_response(&Call::ProjectList {}, Ok(json!([])));
     press(&mut m, &["ctrl-n"]);
     assert_eq!(m.mode, Mode::AddProject);
     assert_eq!(m.path_input.text, "/home/me/code");

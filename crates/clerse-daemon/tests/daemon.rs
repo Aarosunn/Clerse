@@ -2329,30 +2329,28 @@ async fn chat_update_checks_its_input_and_announces_changes() {
         .try_call("chat.update", chat(root, json!({"title": long})))
         .await;
     assert_eq!(too_long.unwrap_err().0, "bad_request");
-    let agent_star = c
+    let agent_collection = c
         .try_call(
             "chat.update",
-            chat(root, json!({"by": "agent", "starred": true})),
+            chat(root, json!({"by": "agent", "collection": "Work"})),
         )
         .await;
-    assert_eq!(agent_star.unwrap_err().0, "bad_request");
+    assert_eq!(agent_collection.unwrap_err().0, "bad_request");
     // A change emits node_updated; the same change again emits nothing.
-    c.call(
-        "chat.update",
-        chat(root, json!({"starred": true, "collection": " Work "})),
-    )
-    .await;
+    c.call("chat.update", chat(root, json!({"collection": " Work "})))
+        .await;
     let e = c
-        .wait_event(
-            |e| matches!(e, Event::NodeUpdated { node } if node.id == root && node.content.starred),
-        )
+        .wait_event(|e| {
+            matches!(e, Event::NodeUpdated { node }
+                if node.id == root && node.content.collection.is_some())
+        })
         .await;
     let Event::NodeUpdated { node } = e else {
         unreachable!()
     };
     assert_eq!(node.content.collection.as_deref(), Some("Work"));
     c.events.clear();
-    c.call("chat.update", chat(root, json!({"starred": true})))
+    c.call("chat.update", chat(root, json!({"collection": "Work"})))
         .await;
     c.call("settings.get", json!({"scope": "global", "key": "x"}))
         .await;
@@ -2365,22 +2363,26 @@ async fn chat_update_checks_its_input_and_announces_changes() {
 }
 
 #[tokio::test]
-async fn trashing_a_chat_is_soft_and_stamps_the_time() {
+async fn archiving_a_chat_is_soft_and_a_stale_trashed_reads_as_archived() {
     let env = Env::new("allow").await;
     let mut c = env.client().await;
     let (pid, root) = c.setup(&env.proj()).await;
     c.turn(root, "hi").await;
     let n = c
-        .call("chat.update", chat(root, json!({"state": "trashed"})))
+        .call("chat.update", chat(root, json!({"state": "archived"})))
         .await;
-    assert_eq!(n["content"]["state"], "trashed");
-    assert!(n["content"]["trashed_at"].as_i64().unwrap() > 0);
-    // Nothing is removed from the DAG; restoring clears the stamp.
+    assert_eq!(n["content"]["state"], "archived");
+    // Nothing is removed from the DAG; restoring makes it active (the field is omitted).
     assert_eq!(c.nodes(pid).await.len(), 2);
     let n = c
         .call("chat.update", chat(root, json!({"state": "active"})))
         .await;
-    assert!(n["content"].get("trashed_at").is_none() && n["content"].get("state").is_none());
+    assert!(n["content"].get("state").is_none(), "{n}");
+    // An old client's "trashed" (Trash went in migration 0017) archives.
+    let n = c
+        .call("chat.update", chat(root, json!({"state": "trashed"})))
+        .await;
+    assert_eq!(n["content"]["state"], "archived");
 }
 
 #[tokio::test]
@@ -2428,55 +2430,48 @@ async fn the_agent_describes_a_chat_after_its_first_reply_and_never_over_the_own
 }
 
 #[tokio::test]
-async fn project_update_stars_collects_and_trashes_softly() {
+async fn project_update_collects_and_archives_softly() {
     let mut env = Env::new("allow").await;
     let mut c = env.client().await;
     let (pid, _) = c.setup(&env.proj()).await;
     let p = c
         .call(
             "project.update",
-            json!({"project_id": pid, "starred": true, "collection": " Side "}),
+            json!({"project_id": pid, "collection": " Side "}),
         )
         .await;
-    assert_eq!(
-        (p["starred"].as_bool(), p["collection"].as_str()),
-        (Some(true), Some("Side"))
-    );
-    c.wait_event(
-        |e| matches!(e, Event::ProjectUpdated { project } if project.id == pid && project.starred),
-    )
+    assert_eq!(p["collection"].as_str(), Some("Side"));
+    c.wait_event(|e| {
+        matches!(e, Event::ProjectUpdated { project }
+            if project.id == pid && project.collection.as_deref() == Some("Side"))
+    })
     .await;
     let p = c
         .call(
             "project.update",
-            json!({"project_id": pid, "state": "trashed"}),
+            json!({"project_id": pid, "state": "archived"}),
         )
         .await;
-    assert!(p["trashed_at"].as_i64().unwrap() > 0);
-    // Hidden from the list unless asked; the row (and its chats) is still there.
-    let hidden = c.call("project.list", json!({})).await;
-    assert!(hidden.as_array().unwrap().is_empty());
-    let shown = c
-        .call("project.list", json!({"include_trashed": true}))
-        .await;
-    assert_eq!(shown.as_array().unwrap().len(), 1);
+    assert_eq!(p["state"], "archived");
+    // Still listed (the Hub's Archive shows it); the row and its chats are still there.
+    let listed = c.call("project.list", json!({})).await;
+    assert_eq!(listed.as_array().unwrap().len(), 1);
+    assert_eq!(listed[0]["state"], "archived");
     assert_eq!(c.nodes(pid).await.len(), 1);
-    // Survives a restart (migration 0006 columns); restoring clears the stamp.
+    // Survives a restart; restoring makes it active again.
     drop(c);
     env.restart().await;
     let mut c = env.client().await;
-    let shown = c
-        .call("project.list", json!({"include_trashed": true}))
-        .await;
-    assert_eq!(shown[0]["state"], "trashed");
-    assert_eq!(shown[0]["starred"], true);
+    let listed = c.call("project.list", json!({})).await;
+    assert_eq!(listed[0]["state"], "archived");
+    assert_eq!(listed[0]["collection"], "Side");
     let p = c
         .call(
             "project.update",
             json!({"project_id": pid, "state": "active", "collection": ""}),
         )
         .await;
-    assert!(p.get("trashed_at").is_none() && p.get("collection").is_none());
+    assert!(p.get("state").is_none() && p.get("collection").is_none());
     assert_eq!(
         c.call("project.list", json!({}))
             .await
@@ -2486,7 +2481,10 @@ async fn project_update_stars_collects_and_trashes_softly() {
         1
     );
     let unknown = c
-        .try_call("project.update", json!({"project_id": 99, "starred": true}))
+        .try_call(
+            "project.update",
+            json!({"project_id": 99, "state": "archived"}),
+        )
         .await;
     assert_eq!(unknown.unwrap_err().0, "not_found");
 }
@@ -3422,7 +3420,7 @@ async fn a_resent_first_message_stays_in_its_chats_slot_cancel_and_send_find_it(
 }
 
 #[tokio::test]
-async fn a_resent_first_message_keeps_the_chats_title_star_and_state() {
+async fn a_resent_first_message_keeps_the_chats_title_collection_and_state() {
     let env = Env::new("allow").await;
     let mut c = env.client().await;
     let (pid, root) = c.setup(&env.proj()).await;
@@ -3430,7 +3428,7 @@ async fn a_resent_first_message_keeps_the_chats_title_star_and_state() {
     let _ = a1;
     c.call(
         "chat.update",
-        json!({"node_id": root, "title": "Mine", "by": "owner", "starred": true,
+        json!({"node_id": root, "title": "Mine", "by": "owner",
                "collection": "Work", "state": "archived"}),
     )
     .await;
@@ -3443,35 +3441,31 @@ async fn a_resent_first_message_keeps_the_chats_title_star_and_state() {
     let n = nodes.iter().find(|n| n.id == new_root).unwrap();
     assert_eq!(n.content.title.as_deref(), Some("Mine"));
     assert_eq!(n.content.title_by, Some(clerse_protocol::Author::Owner));
-    assert!(n.content.starred);
     assert_eq!(n.content.collection.as_deref(), Some("Work"));
     assert_eq!(n.content.state, clerse_protocol::ItemState::Archived);
 }
 
 #[tokio::test]
-async fn adding_a_trashed_workspace_again_restores_it() {
+async fn adding_an_archived_workspace_again_restores_it() {
     let env = Env::new("allow").await;
     let mut c = env.client().await;
     let p = c.call("project.add", json!({"path": env.proj()})).await;
     let id = p["id"].as_i64().unwrap();
     c.call(
         "project.update",
-        json!({"project_id": id, "state": "trashed"}),
+        json!({"project_id": id, "state": "archived"}),
     )
     .await;
-    assert_eq!(c.call("project.list", json!({})).await, json!([]));
+    assert_eq!(
+        c.call("project.list", json!({})).await[0]["state"],
+        "archived"
+    );
     let again = c.call("project.add", json!({"path": env.proj()})).await;
     assert_eq!(again["id"], id);
     assert!(again.get("state").is_none_or(|s| s == "active"), "{again}");
-    assert!(again.get("trashed_at").is_none_or(Value::is_null));
-    assert_eq!(
-        c.call("project.list", json!({}))
-            .await
-            .as_array()
-            .unwrap()
-            .len(),
-        1
-    );
+    let listed = c.call("project.list", json!({})).await;
+    assert_eq!(listed.as_array().unwrap().len(), 1);
+    assert!(listed[0].get("state").is_none(), "{listed}");
 }
 
 #[tokio::test]

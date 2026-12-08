@@ -56,9 +56,7 @@ impl Model {
     pub fn menu_refresh(&mut self) -> Vec<Call> {
         self.menu_list_pending = true;
         vec![
-            Call::ProjectList {
-                include_trashed: true,
-            },
+            Call::ProjectList {},
             Call::SettingsGet {
                 scope: "global".into(),
                 key: MENU_SETTINGS[0].into(),
@@ -79,12 +77,7 @@ impl Model {
             fork_heads.insert(p, self.window_heads());
         }
         menu_live::Live {
-            projects: self
-                .projects
-                .iter()
-                .chain(&self.trashed_projects)
-                .cloned()
-                .collect(),
+            projects: self.projects.clone(),
             nodes,
             fork_heads,
             pending: self.permissions.clone(),

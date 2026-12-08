@@ -271,23 +271,17 @@ fn dispatch(
         }
     };
     match call {
-        Call::ProjectList { include_trashed } => {
-            to_value(store.list_projects(include_trashed).map_err(internal)?)
-        }
+        Call::ProjectList {} => to_value(store.list_projects().map_err(internal)?),
         Call::ProjectUpdate {
             project_id,
-            starred,
             collection,
             state,
-        } => to_value(chat::update_project(
-            app, project_id, starred, collection, state,
-        )?),
+        } => to_value(chat::update_project(app, project_id, collection, state)?),
         Call::ChatUpdate {
             node_id,
             title,
             description,
             by,
-            starred,
             collection,
             state,
         } => to_value(chat::update_chat(
@@ -297,7 +291,6 @@ fn dispatch(
                 title,
                 description,
                 by,
-                starred,
                 collection,
                 state,
                 off_canvas: None,
@@ -313,7 +306,6 @@ fn dispatch(
                 title: None,
                 description: None,
                 by: clerse_protocol::Author::Owner,
-                starred: None,
                 collection: None,
                 state: None,
                 off_canvas: Some(off_canvas),
@@ -333,13 +325,12 @@ fn dispatch(
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_else(|| path.to_owned());
             let p = store.add_project(path, &name).map_err(internal)?;
-            // Adding a workspace you trashed brings it back (else it would answer "trashed" and
-            // never show in any list).
-            if p.state == clerse_protocol::ItemState::Trashed {
+            // Adding an archived workspace again brings it back to Recent (picking its folder
+            // restores it, menu.js; formerly trashed ones are archived since migration 0017).
+            if p.state == clerse_protocol::ItemState::Archived {
                 let p = chat::update_project(
                     app,
                     p.id,
-                    None,
                     None,
                     Some(clerse_protocol::ItemState::Active),
                 )?;
@@ -373,7 +364,7 @@ fn dispatch(
             if node.parent_id.is_none() {
                 return Err(err(
                     "bad_request",
-                    "a chat goes to the trash: chat.update with state \"trashed\"",
+                    "a chat goes to the archive: chat.update with state \"archived\"",
                 ));
             }
             let sub = store.subtree(node_id).map_err(internal)?;

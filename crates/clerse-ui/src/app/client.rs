@@ -175,12 +175,7 @@ mod tests {
                 .read_line(&mut line)
                 .unwrap();
             let req: Request = serde_json::from_str(&line).unwrap();
-            assert_eq!(
-                req.call,
-                Call::ProjectList {
-                    include_trashed: true
-                }
-            );
+            assert_eq!(req.call, Call::ProjectList {});
             let resp = Response {
                 id: req.id,
                 outcome: Outcome::Result(serde_json::json!([])),
@@ -195,22 +190,14 @@ mod tests {
         });
 
         let (mut conn, mut rx) = connect(&path).unwrap();
-        conn.send(Call::ProjectList {
-            include_trashed: true,
-        })
-        .unwrap();
+        conn.send(Call::ProjectList {}).unwrap();
         let next = |rx: &mut UnboundedReceiver<Incoming>| {
             futures::executor::block_on(futures::StreamExt::next(rx))
         };
         match next(&mut rx) {
             Some(Incoming::Msg(m)) => match *m {
                 ServerMsg::Response(r) => {
-                    assert_eq!(
-                        conn.take(r.id),
-                        Some(Call::ProjectList {
-                            include_trashed: true
-                        })
-                    );
+                    assert_eq!(conn.take(r.id), Some(Call::ProjectList {}));
                 }
                 _ => panic!("expected a response"),
             },

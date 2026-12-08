@@ -540,18 +540,16 @@ fn begin_turn(
             permission_mode: options.permission_mode,
             ..Default::default()
         };
-        // A re-asked first message makes a new root: the chat keeps its name, star, collection
-        // and state (the old root keeps them too; it is the same chat).
+        // A re-asked first message makes a new root: the chat keeps its name, collection and
+        // state (the old root keeps them too; it is the same chat).
         if resend && target.parent_id.is_none() {
             let t = &target.content;
             content.title = t.title.clone();
             content.title_by = t.title_by;
             content.description = t.description.clone();
             content.described_by = t.described_by;
-            content.starred = t.starred;
             content.collection = t.collection.clone();
             content.state = t.state;
-            content.trashed_at = t.trashed_at;
             content.off_canvas = t.off_canvas;
         }
         let n = app

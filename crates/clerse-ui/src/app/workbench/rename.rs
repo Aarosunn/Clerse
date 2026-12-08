@@ -102,7 +102,6 @@ impl Workbench {
                         title: Some(t),
                         description: None,
                         by: clerse_protocol::Author::Owner,
-                        starred: None,
                         collection: None,
                         state: None,
                     }]);

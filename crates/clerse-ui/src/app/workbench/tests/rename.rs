@@ -62,7 +62,6 @@ fn a_chat_is_renamed_by_double_click_or_e_and_the_name_goes_to_the_daemon(cx: &m
         title: Some(t.into()),
         description: None,
         by: clerse_protocol::Author::Owner,
-        starred: None,
         collection: None,
         state: None,
     };

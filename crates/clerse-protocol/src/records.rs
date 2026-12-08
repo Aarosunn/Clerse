@@ -20,14 +20,17 @@ pub enum Author {
     Unknown,
 }
 
-/// Where a workspace or chat lives in the lists. Trash is soft: nothing is ever deleted.
+/// Where a workspace or chat lives in the lists: Recent (active) or Archive. Archive is soft:
+/// nothing is ever deleted.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum ItemState {
     #[default]
     Active,
+    /// `"trashed"` (Trash, before migration 0017) still reads as archived: a tape, an old client
+    /// or a daemon not yet migrated must not bring a trashed item back as active.
+    #[serde(alias = "trashed")]
     Archived,
-    Trashed,
     /// A value this build does not know (a newer daemon): listed like `Active`.
     #[serde(other)]
     Unknown,
@@ -47,17 +50,11 @@ pub struct Project {
     pub name: String,
     /// Unix milliseconds, UTC.
     pub created_at: i64,
-    /// Starred by the owner. Old daemons omit the field (false).
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub starred: bool,
     /// A free-text collection name (see `project.update`); `None` = no collection.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub collection: Option<String>,
     #[serde(default, skip_serializing_if = "ItemState::is_active")]
     pub state: ItemState,
-    /// Unix ms when `state` became `trashed`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub trashed_at: Option<i64>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
@@ -161,14 +158,10 @@ pub struct NodeContent {
     pub description: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub described_by: Option<Author>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub starred: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub collection: Option<String>,
     #[serde(default, skip_serializing_if = "ItemState::is_active")]
     pub state: ItemState,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub trashed_at: Option<i64>,
     /// The chat was closed: it is not drawn on the canvas but stays in the lists (`chat.canvas`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub off_canvas: bool,

@@ -155,7 +155,8 @@ Code deleted 2026-12-07. The full design (columns, branch reading, selection lin
 - **H1 port batch (2026-12-08): the app's Hub cut to what menu.js has.** Gone: the command palette (ctrl-k, `:`) and
   the rail Search entry that opened it, Organize (menu-4), the Suggested cards, Home's filter chips, the workspace
   details card with its chat list, the `m` collection field, and the `s` / `S` sort keys (the column headers still
-  sort). Starred and Trash went too (`*`, `z`, `v`): the sidebar views are Recent (no count) and Archive (count). The Organize, details-row and palette fixes above no longer apply. The app had no list / grid / columns
+  sort). Starred and Trash went too (`*`, `z`, `v`): the sidebar views are Recent (no count) and Archive (count),
+  and the daemon's migration 0017 turns trashed workspaces and chats into archived ones and drops the star. The Organize, details-row and palette fixes above no longer apply. The app had no list / grid / columns
   switcher. H2-H8 build the new Hub (docs/plans/port-run.md).
 
 ## 10. Plan card

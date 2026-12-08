@@ -10,9 +10,7 @@ fn menu_model() -> Model {
     assert_eq!(
         m.menu_refresh(),
         vec![
-            Call::ProjectList {
-                include_trashed: true
-            },
+            Call::ProjectList {},
             Call::SettingsGet {
                 scope: "global".into(),
                 key: "permission_timeout_secs".into()
@@ -22,9 +20,7 @@ fn menu_model() -> Model {
     );
     // The list answer asks only for the other project; no re-subscribe.
     let calls = m.on_response(
-        &Call::ProjectList {
-            include_trashed: true,
-        },
+        &Call::ProjectList {},
         Ok(json!([project(1, "a"), project(2, "b")])),
     );
     assert_eq!(
@@ -82,9 +78,7 @@ fn the_live_app_starts_on_home_with_every_project_loaded_then_opens_one() {
         key: "permission_timeout_secs".into(),
     }));
     let calls = m.on_response(
-        &Call::ProjectList {
-            include_trashed: true,
-        },
+        &Call::ProjectList {},
         Ok(json!([project(1, "a"), project(2, "b")])),
     );
     // The first project is live underneath; the other is loaded for the menu.
@@ -103,9 +97,7 @@ fn the_live_app_starts_on_home_with_every_project_loaded_then_opens_one() {
     m.on_disconnected("test");
     m.on_connected();
     let calls = m.on_response(
-        &Call::ProjectList {
-            include_trashed: true,
-        },
+        &Call::ProjectList {},
         Ok(json!([project(1, "a"), project(2, "b")])),
     );
     assert!(!calls.contains(&Call::NodeList { project_id: 1 }));
@@ -116,23 +108,13 @@ fn with_no_projects_the_live_app_starts_on_the_canvas_to_add_one() {
     let mut m = Model::new("/w");
     m.start_in_menu();
     m.on_connected();
-    m.on_response(
-        &Call::ProjectList {
-            include_trashed: true,
-        },
-        Ok(json!([])),
-    );
+    m.on_response(&Call::ProjectList {}, Ok(json!([])));
     assert_eq!(m.view, View::Canvas);
     // The Hub opened from there (logo, rail Inbox, tab) stays open on the empty list: its
     // New button is the mouse way to add the first workspace.
     press(&mut m, &["tab"]);
     m.menu_refresh();
-    m.on_response(
-        &Call::ProjectList {
-            include_trashed: true,
-        },
-        Ok(json!([])),
-    );
+    m.on_response(&Call::ProjectList {}, Ok(json!([])));
     assert_eq!(m.view, View::Menu);
     let home = crate::hub::live::scene(&m.menu_live(0), &m.menu)
         .screen
@@ -245,13 +227,12 @@ fn menu_sends_only_answers_and_the_two_settings() {
 }
 
 #[test]
-fn the_menu_sends_project_and_owner_chat_updates_and_keeps_trashed_apart() {
+fn the_menu_sends_project_and_owner_chat_updates_and_keeps_archived_ones() {
     use clerse_protocol::{Author, ItemState};
     let mut m = menu_model();
     let up = Call::ProjectUpdate {
         project_id: 1,
-        starred: Some(true),
-        collection: None,
+        collection: Some("Work".into()),
         state: None,
     };
     assert_eq!(m.perform(Action::Send(up.clone())), vec![up]);
@@ -260,8 +241,7 @@ fn the_menu_sends_project_and_owner_chat_updates_and_keeps_trashed_apart() {
         title: None,
         description: None,
         by,
-        starred: Some(true),
-        collection: None,
+        collection: Some("Work".into()),
         state: None,
     };
     assert_eq!(
@@ -269,27 +249,26 @@ fn the_menu_sends_project_and_owner_chat_updates_and_keeps_trashed_apart() {
         vec![chat(Author::Owner)]
     );
     assert!(m.perform(Action::Send(chat(Author::Agent))).is_empty());
-    // The daemon's `project_updated` moves a workspace to the trash list and back.
+    // The daemon's `project_updated` archives a workspace in place: it stays a workspace (the
+    // Hub's Archive lists it) and comes back active the same way.
+    let n = m.projects.len();
     let mut p = m.projects[0].clone();
     let id = p.id;
-    p.state = ItemState::Trashed;
+    p.state = ItemState::Archived;
     m.apply(Event::ProjectUpdated { project: p.clone() });
-    assert!(m.projects.iter().all(|x| x.id != id));
-    assert_eq!(m.trashed_projects.len(), 1);
-    assert_eq!(m.menu_live(0).projects.len(), m.projects.len() + 1);
+    assert_eq!(m.projects.len(), n);
+    let state = |m: &Model| m.projects.iter().find(|x| x.id == id).unwrap().state;
+    assert_eq!(state(&m), ItemState::Archived);
+    assert_eq!(m.menu_live(0).projects.len(), n);
     p.state = ItemState::Active;
     m.apply(Event::ProjectUpdated { project: p });
-    assert!(m.trashed_projects.is_empty() && m.projects.iter().any(|x| x.id == id));
-    // A project.list answer with a trashed row keeps it out of `projects`.
+    assert_eq!(state(&m), ItemState::Active);
+    // A project.list answer keeps its archived rows.
     let mut gone = m.projects[0].clone();
-    gone.state = ItemState::Trashed;
-    m.on_response(
-        &Call::ProjectList {
-            include_trashed: true,
-        },
-        Ok(json!([gone])),
-    );
-    assert_eq!((m.projects.len(), m.trashed_projects.len()), (0, 1));
+    gone.state = ItemState::Archived;
+    m.on_response(&Call::ProjectList {}, Ok(json!([gone])));
+    assert_eq!(m.projects.len(), 1);
+    assert_eq!(m.projects[0].state, ItemState::Archived);
 }
 
 /// Tour v3: a click on the inbox's Allow is the `y` key: the same held answer, sent by the
@@ -382,9 +361,7 @@ fn a_reconnect_while_the_menu_is_open_subscribes_again() {
     m.on_disconnected("gone");
     let mut calls = m.on_connected();
     calls.extend(m.on_response(
-        &Call::ProjectList {
-            include_trashed: true,
-        },
+        &Call::ProjectList {},
         Ok(json!([project(1, "a"), project(2, "b")])),
     ));
     assert!(

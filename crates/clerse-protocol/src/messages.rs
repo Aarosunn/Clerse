@@ -19,20 +19,16 @@ pub struct Request {
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(tag = "method", content = "params")]
 pub enum Call {
-    /// → `Project[]`, trashed ones left out unless `include_trashed`.
+    /// → `Project[]`: every project, archived ones included (their `state` says so). An old
+    /// client's `include_trashed` is ignored.
     #[serde(rename = "project.list")]
-    ProjectList {
-        #[serde(default)]
-        include_trashed: bool,
-    },
-    /// → `Project`. Sets what is given: `starred`, `collection` (`""` clears it), `state`
-    /// (`trashed` is soft: it stamps `trashed_at`, nothing is deleted). Emits `project_updated`.
-    /// `not_found`; `bad_request` for a collection over 60 characters.
+    ProjectList {},
+    /// → `Project`. Sets what is given: `collection` (`""` clears it), `state` (`archived` is
+    /// soft: nothing is deleted). Emits `project_updated`. `not_found`; `bad_request` for a
+    /// collection over 60 characters.
     #[serde(rename = "project.update")]
     ProjectUpdate {
         project_id: ProjectId,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        starred: Option<bool>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         collection: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -42,7 +38,7 @@ pub enum Call {
     /// `bad_request` when `node_id` is not a root). `by` says who writes `title` / `description`:
     /// an `agent` write never replaces an `owner` one (it succeeds and changes nothing); an
     /// `owner` write replaces anything; `""` clears (a cleared title falls back to the client's
-    /// derived one). Only the owner may set `starred`, `collection` (`""` clears) or `state`.
+    /// derived one). Only the owner may set `collection` (`""` clears) or `state`.
     /// Emits `node_updated` when something changed.
     #[serde(rename = "chat.update")]
     ChatUpdate {
@@ -52,8 +48,6 @@ pub enum Call {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         description: Option<String>,
         by: Author,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        starred: Option<bool>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         collection: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]

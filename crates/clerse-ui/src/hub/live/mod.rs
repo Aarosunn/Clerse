@@ -101,8 +101,7 @@ impl HomeView {
     fn passes(self, p: &Project) -> bool {
         match self {
             HomeView::Recent => p.state == ItemState::Active,
-            // Trashed ones too, until migration 0017 makes them archived.
-            HomeView::Archive => p.state != ItemState::Active,
+            HomeView::Archive => p.state == ItemState::Archived,
         }
     }
 

@@ -145,12 +145,7 @@ fn text_typed_before_the_composer_window_appears_is_kept(cx: &mut TestAppContext
     // A connected model with no project yet: no window, no composer.
     let mut m = Model::new("/w");
     m.on_connected();
-    m.on_response(
-        &Call::ProjectList {
-            include_trashed: true,
-        },
-        Ok(json!([])),
-    );
+    m.on_response(&Call::ProjectList {}, Ok(json!([])));
     cx.update(crate::app::bind_keys);
     let (wb, cx) = cx.add_window_view(|w, cx| Workbench::with_model(m, w, cx));
     cx.run_until_parked();

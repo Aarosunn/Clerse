@@ -1,11 +1,10 @@
-//! Chat and workspace metadata: title, description, star, collection, archive/trash.
+//! Chat and workspace metadata: title, description, collection, archive.
 //!
 //! A chat is the tree under a root node, so its metadata lives in the root node's `content_json`
-//! (no migration). A workspace's lives in new `projects` columns (migration 0006). Trash is soft:
-//! nothing here deletes a row.
+//! (no migration). A workspace's lives in `projects` columns (migrations 0006, 0017). Archive is
+//! soft: nothing here deletes a row.
 
 use crate::App;
-use crate::data::store::now_ms;
 use crate::drivers::claude::{bad_request, internal};
 use clerse_protocol::{Author, Event, ItemState, Node, NodeStatus, Project, ProjectId, RpcError};
 use std::sync::Arc;
@@ -18,7 +17,6 @@ pub struct ChatPatch {
     pub title: Option<String>,
     pub description: Option<String>,
     pub by: Author,
-    pub starred: Option<bool>,
     pub collection: Option<String>,
     pub state: Option<ItemState>,
     pub off_canvas: Option<bool>,
@@ -46,10 +44,7 @@ pub fn update_chat(
         return Err(bad_request("chat.update takes the chat's root node"));
     }
     if p.by == Author::Agent
-        && (p.starred.is_some()
-            || p.collection.is_some()
-            || p.state.is_some()
-            || p.off_canvas.is_some())
+        && (p.collection.is_some() || p.state.is_some() || p.off_canvas.is_some())
     {
         return Err(bad_request(
             "the agent may only write title and description",
@@ -75,9 +70,6 @@ pub fn update_chat(
                     MAX_DESCRIPTION,
                 )?;
             }
-            if let Some(s) = p.starred {
-                c.starred = s;
-            }
             if let Some(o) = p.off_canvas {
                 c.off_canvas = o;
             }
@@ -85,9 +77,6 @@ pub fn update_chat(
                 c.collection = check_collection(col)?;
             }
             if let Some(st) = p.state {
-                if st != c.state {
-                    c.trashed_at = (st == ItemState::Trashed).then(now_ms);
-                }
                 c.state = st;
             }
             changed = node.content != before;
@@ -145,7 +134,6 @@ fn check_collection(c: String) -> Result<Option<String>, RpcError> {
 pub fn update_project(
     app: &Arc<App>,
     id: ProjectId,
-    starred: Option<bool>,
     collection: Option<String>,
     state: Option<ItemState>,
 ) -> Result<Project, RpcError> {
@@ -154,16 +142,10 @@ pub fn update_project(
         .store
         .patch_project(id, |p| {
             let before = p.clone();
-            if let Some(s) = starred {
-                p.starred = s;
-            }
             if let Some(c) = collection {
                 p.collection = check_collection(c)?;
             }
             if let Some(st) = state {
-                if st != p.state {
-                    p.trashed_at = (st == ItemState::Trashed).then(now_ms);
-                }
                 p.state = st;
             }
             changed = *p != before;
@@ -203,7 +185,6 @@ pub fn agent_describe(app: &Arc<App>, reply: &Node) {
         title: Some(shorten(sentence.trim_end_matches(['.', ':']), 60)),
         description: Some(shorten(&sentence, 200)),
         by: Author::Agent,
-        starred: None,
         collection: None,
         state: None,
         off_canvas: None,

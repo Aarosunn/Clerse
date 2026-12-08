@@ -325,7 +325,7 @@ SPEC keys win over the mockups. Every key hint visible in a mockup is listed, wi
 | Up / Down | insert | older / newer message sent in this session (one list for the app, not persisted); Down past the newest restores the draft being typed | owner's preview (run 3). The input is one line, so the arrows have no other meaning there; they never pan the canvas while typing |
 | g g / G | canvas | first / last node | SPEC. **Conflict:** palette mockup shows `g b` for "Open branch map": not bound (it would shadow `g g`'s prefix handling; the action stays palette-only) |
 | y / n / a / d | visible request card | allow / deny / always / defer | SPEC. **Conflict:** mockups label options 1 / 2 / 3 (and 4 in the inbox). We show y / a / n keycaps. `d` (defer; v0 = deny with a fixed message) works but has no button, as in the mockup |
-| : and ctrl-k | canvas, menu | command palette | SPEC has `:`; mockups show `ctrl k`. Both open it |
+| : and ctrl-k | canvas, menu | command palette | Removed in the H1 port batch (the new Hub, artifact menu.js, has no palette): both keys do nothing |
 | / | composer, empty | the mockup says "press / for commands". Typed text beginning with `/` is sent to claude unchanged (slash commands pass through). No command list exists (daemon drops it); listed in §7.7 |
 | ctrl-c | canvas | cancel the running turn | v0 |
 | ctrl-n | canvas, menu | add project by path | v0; §6.1 needs it. Not in the mockups |
@@ -337,11 +337,11 @@ SPEC keys win over the mockups. Every key hint visible in a mockup is listed, wi
 | p | canvas | park / unpark the selected window (fold to its tab) | palette mockup ("Park branch … p") |
 | r / c | canvas, menu | Reader / Canvas | menu mockups ("c Canvas", "r Reader"). Used for the rail switch too. **Cut 2026-12-07** (Read mode removed) |
 | tab | canvas | open the menu (and back) | **Decision** (ADR 0004 D7): no key in the sources for leaving the canvas |
-| ctrl-m | palette | "Switch model for this branch" | mockup hint; opens the model field (global setting, see §7.7) |
+| ctrl-m | palette | "Switch model for this branch" | mockup hint; opens the model field (global setting, see §7.7). Palette removed in H1 |
 | ctrl-u | canvas, Reader (cut) | composer attach menu (`+`): Attach a file, Add a note, Side question | **Decision** (mouse pass): no key in the sources. Rows are disabled, "not available yet" (no backend, §7.7). While a composer popover (this or ctrl-m's model picker) is open it owns the keys: j / k or arrows move, ↵ chooses, esc closes |
-| a | palette | "Browse files and attach" | mockup hint; no backend: listed as inert in §7.7, not bound, so it cannot collide with allow-always |
-| tab (in palette) | palette | "more options" | mockup hint; inert, not bound |
-| h l j k, space, v, y, p, m, /, i, ↵ | menu | out/in, move, mark, range, yank, paste, move, filter, details, open | handoff. Menu `y` / `p` / `m` are menu-only; request keys never act in the menu (§7.7) |
+| a | palette | "Browse files and attach" | mockup hint; no backend: listed as inert in §7.7, not bound, so it cannot collide with allow-always. Palette removed in H1 |
+| tab (in palette) | palette | "more options" | mockup hint; inert, not bound. Palette removed in H1 |
+| h l j k, space, v, y, p, m, /, i, ↵ | menu | out/in, move, mark, range, yank, paste, move, filter, details, open | handoff. Menu `y` / `p` / `m` are menu-only; request keys never act in the menu (§7.7). After the H1 port batch the Hub has j k, ↵, `/`, `d d` (archive), u, ctrl-r, b; H4a adds the yazi marks |
 | 1 2 3 4 | inbox | **Conflict:** mockup decides with digits. We use y / a / n, and `N` for "Deny and tell Claude why" (ADR 0004 D8) |
 | j k, h l, esc | settings sheet | move, change, close | misc-7 |
 
@@ -401,13 +401,13 @@ Nothing below needs a protocol change.
 | Parked threads, sections, window positions | none strictly: UI state can live in `settings.set` (free-form scope/key). ADR 0004 D6 |
 | Thread titles and "merged / done / idle" states | `node.rename` or a `title`/`state` field |
 | Context meter (11.8k) | `usage` is on the live `result` event only; not persisted on the node. Shown after a turn, hidden after restart |
-| Collections, Starred, Archive, Trash, Recent | `collection.*`, flags on `Project` |
+| Collections, Archive, Recent | `collection.*` (H2a); Archive is `state` on `Project` and on a chat's root. Starred and Trash went in the H1 port batch (migration 0017) |
 | Agent column (Claude Code / Codex CLI) | a provider field (SPEC §9.4, Phase 2); we show "Claude Code" for all |
 | Live-session chip ("4 live"), Running across workspaces | the daemon runs one turn per chat, 2 chats at once by default (ADR 0008); cross-project events are permission and workspace-list only |
 | Decision history, per-tool timeouts, allow rules | `permission.history`, `permission.rules.*`; settings keys exist only for `permission_timeout_secs` and `model` |
 | Slash-command list, model list | `system:init` data the daemon drops today. The model picker shows the current `global/model` value and edits it as text; the setting is global, not per branch as the palette mockup words it |
 | "Deny and tell Claude why" | exists: `permission.respond` `deny` + `message`. Built in the inbox detail (menu) |
-| Composer `+` (attach), rail New and Search, bottom-bar Section and Tidy | no backend and no behaviour in the SPEC. Drawn as in the mockups; Tidy re-runs the auto layout; the others are inert and listed here |
+| Composer `+` (attach), rail New (rail Search went in H1), bottom-bar Section and Tidy | no backend and no behaviour in the SPEC. Drawn as in the mockups; Tidy re-runs the auto layout; the others are inert and listed here |
 | Window `–` and `⤢` | UI state only: fold to tab (park) and focus stage |
 | Branch names ("main", "per-tool") | none in the daemon. "main" for the first root's chain, else the thread title |
 | Several threads "writing" at once | one turn per chat, several chats at once (ADR 0008) |

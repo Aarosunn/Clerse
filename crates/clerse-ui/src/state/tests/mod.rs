@@ -38,12 +38,7 @@ fn project(id: ProjectId, name: &str) -> Project {
 fn model() -> Model {
     let mut m = Model::new("/home/me");
     m.on_connected();
-    let calls = m.on_response(
-        &Call::ProjectList {
-            include_trashed: true,
-        },
-        Ok(json!([project(1, "a")])),
-    );
+    let calls = m.on_response(&Call::ProjectList {}, Ok(json!([project(1, "a")])));
     assert_eq!(
         calls,
         vec![

@@ -103,12 +103,7 @@ fn failed_send_restores_prompt_only_into_an_empty_input() {
 fn disconnect_returns_queued_prompt_and_it_never_auto_sends() {
     let mut m = Model::new("/");
     m.on_connected();
-    m.on_response(
-        &Call::ProjectList {
-            include_trashed: true,
-        },
-        Ok(json!([project(1, "a")])),
-    );
+    m.on_response(&Call::ProjectList {}, Ok(json!([project(1, "a")])));
     m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!([])));
     press(&mut m, &["enter"]);
     m.submit("hi");
@@ -434,12 +429,7 @@ fn multi_codepoint_text_is_inserted() {
 #[test]
 fn status_error_flag_and_turn_outcomes() {
     let mut m = model();
-    m.on_response(
-        &Call::ProjectList {
-            include_trashed: true,
-        },
-        Err(rpc("internal")),
-    );
+    m.on_response(&Call::ProjectList {}, Err(rpc("internal")));
     assert!(m.status_is_error());
     m.status = "ok".into();
     assert!(!m.status_is_error());

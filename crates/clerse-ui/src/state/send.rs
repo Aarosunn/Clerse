@@ -81,7 +81,6 @@ impl Model {
                 title: None,
                 description: Some(text.trim().to_owned()),
                 by: clerse_protocol::Author::Owner,
-                starred: None,
                 collection: None,
                 state: None,
             }];

@@ -527,12 +527,7 @@ mod tests {
             created_at: 0,
             ..Default::default()
         };
-        m.on_response(
-            &Call::ProjectList {
-                include_trashed: true,
-            },
-            Ok(json!([p])),
-        );
+        m.on_response(&Call::ProjectList {}, Ok(json!([p])));
         let nodes = vec![node(1, None, Role::User), node(2, Some(1), Role::Assistant)];
         m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
         m.select(Some(2));

@@ -99,12 +99,7 @@ fn open_menu(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut gpui::VisualTe
             ..Default::default()
         })
         .collect();
-    m.on_response(
-        &Call::ProjectList {
-            include_trashed: true,
-        },
-        Ok(json!(ps)),
-    );
+    m.on_response(&Call::ProjectList {}, Ok(json!(ps)));
     let (wb, cx) = cx.add_window_view(|w, cx| Workbench::with_model(m, w, cx));
     cx.run_until_parked();
     cx.simulate_keystrokes("tab");
@@ -134,7 +129,6 @@ fn dd_archives_the_cursor_workspace_and_u_ctrl_r_undo_and_redo_it(cx: &mut TestA
     };
     let state = |s| Call::ProjectUpdate {
         project_id: 2,
-        starred: None,
         collection: None,
         state: Some(s),
     };

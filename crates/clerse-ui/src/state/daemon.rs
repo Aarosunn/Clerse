@@ -9,9 +9,7 @@ impl Model {
         self.connected = true;
         self.status = "connected".into();
         let mut calls = vec![
-            Call::ProjectList {
-                include_trashed: true,
-            },
+            Call::ProjectList {},
             Call::SettingsGet {
                 scope: "global".into(),
                 key: "model".into(),
@@ -178,10 +176,7 @@ impl Model {
         };
         match call {
             Call::ProjectList { .. } => {
-                let all: Vec<Project> = parse(value).unwrap_or_default();
-                (self.trashed_projects, self.projects) = all
-                    .into_iter()
-                    .partition(|p| p.state == clerse_protocol::ItemState::Trashed);
+                self.projects = parse(value).unwrap_or_default();
                 let keep = self
                     .project
                     .filter(|id| self.projects.iter().any(|p| p.id == *id));
@@ -664,16 +659,10 @@ impl Model {
                 }
             }
             Event::ProjectUpdated { project } => {
-                // A workspace moves between the lists (trash) or changes in place (star, ...).
+                // A workspace changes in place (collection, archive).
                 self.projects.retain(|p| p.id != project.id);
-                self.trashed_projects.retain(|p| p.id != project.id);
-                let list = if project.state == clerse_protocol::ItemState::Trashed {
-                    &mut self.trashed_projects
-                } else {
-                    &mut self.projects
-                };
-                list.push(project);
-                list.sort_by_key(|p| p.id);
+                self.projects.push(project);
+                self.projects.sort_by_key(|p| p.id);
             }
             Event::AsideDeleted { aside_id } => self.asides.retain(|a| a.id != aside_id),
             Event::NodeDeleted { node_id } => self.drop_subtree(node_id),

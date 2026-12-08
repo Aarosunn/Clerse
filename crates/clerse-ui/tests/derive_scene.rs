@@ -50,9 +50,7 @@ fn model(nodes: Vec<Node>) -> Model {
         ..Default::default()
     };
     m.on_response(
-        &Call::ProjectList {
-            include_trashed: true,
-        },
+        &Call::ProjectList {},
         Ok(json!([p(1, "clerse"), p(2, "other")])),
     );
     m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));

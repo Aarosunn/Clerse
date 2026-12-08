@@ -178,10 +178,8 @@ impl ModalGuard {
 }
 
 pub struct Model {
-    /// Workspaces not in the trash (archived ones included: the lists filter them).
+    /// Every workspace, archived ones included (the lists filter them).
     pub projects: Vec<Project>,
-    /// Trashed workspaces (the Trash view); `project.list { include_trashed }` brings them.
-    pub trashed_projects: Vec<Project>,
     pub project: Option<ProjectId>,
     /// Current project's nodes in tree preorder; `depth[i]` belongs to `nodes[i]`.
     pub nodes: Vec<Node>,
@@ -297,7 +295,6 @@ impl Model {
     pub fn new(cwd: &str) -> Self {
         Model {
             projects: vec![],
-            trashed_projects: vec![],
             project: None,
             nodes: vec![],
             depth: vec![],

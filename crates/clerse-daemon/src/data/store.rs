@@ -29,6 +29,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/0014_attachment_view.sql"),
     include_str!("../../migrations/0015_events_by_kind.sql"),
     include_str!("../../migrations/0016_aside_fork.sql"),
+    include_str!("../../migrations/0017_trash_to_archive.sql"),
 ];
 
 pub type DbResult<T> = rusqlite::Result<T>;
@@ -153,16 +154,13 @@ impl Store {
 
     // ---------- projects ----------
 
-    pub fn list_projects(&self, include_trashed: bool) -> DbResult<Vec<Project>> {
+    /// Every project, archived ones included.
+    pub fn list_projects(&self) -> DbResult<Vec<Project>> {
         let db = self.db();
-        let mut stmt = db.prepare(&format!(
-            "SELECT {PROJECT_COLS} FROM projects WHERE ?1 OR state != 'trashed' ORDER BY id"
-        ))?;
-        stmt.query_map([include_trashed], project_from_row)?
-            .collect()
+        let mut stmt = db.prepare(&format!("SELECT {PROJECT_COLS} FROM projects ORDER BY id"))?;
+        stmt.query_map([], project_from_row)?.collect()
     }
 
-    /// Writes the owner-set fields (star, collection, state) of `p`.
     pub fn get_project(&self, id: ProjectId) -> DbResult<Option<Project>> {
         self.db()
             .query_row(
@@ -262,7 +260,7 @@ impl Store {
         Ok(Some(Ok(node)))
     }
 
-    /// Same for a project row.
+    /// Same for a project row: writes its owner-set fields (collection, state).
     pub fn patch_project<E>(
         &self,
         id: ProjectId,
@@ -285,8 +283,8 @@ impl Store {
         }
         if p != before {
             db.execute(
-                "UPDATE projects SET starred = ?2, collection = ?3, state = ?4, trashed_at = ?5 WHERE id = ?1",
-                params![p.id, p.starred, p.collection, enum_str(&p.state), p.trashed_at],
+                "UPDATE projects SET collection = ?2, state = ?3 WHERE id = ?1",
+                params![p.id, p.collection, enum_str(&p.state)],
             )?;
         }
         Ok(Some(Ok(p)))
@@ -928,7 +926,7 @@ pub fn cancel_pending(c: &mut NodeContent) {
     }
 }
 
-const PROJECT_COLS: &str = "id, path, name, created_at, starred, collection, state, trashed_at";
+const PROJECT_COLS: &str = "id, path, name, created_at, collection, state";
 
 fn save_node_on(db: &Connection, node: &Node) -> DbResult<()> {
     db.execute(
@@ -946,18 +944,16 @@ fn save_node_on(db: &Connection, node: &Node) -> DbResult<()> {
 }
 
 fn project_from_row(r: &Row) -> DbResult<Project> {
-    let state: String = r.get(6)?;
+    let state: String = r.get(5)?;
     Ok(Project {
         id: r.get(0)?,
         path: r.get(1)?,
         name: r.get(2)?,
         created_at: r.get(3)?,
-        starred: r.get(4)?,
-        collection: r.get(5)?,
+        collection: r.get(4)?,
         state: serde_json::from_value(Value::String(state)).map_err(|e| {
-            rusqlite::Error::FromSqlConversionFailure(6, rusqlite::types::Type::Text, Box::new(e))
+            rusqlite::Error::FromSqlConversionFailure(5, rusqlite::types::Type::Text, Box::new(e))
         })?,
-        trashed_at: r.get(7)?,
     })
 }
 
@@ -1173,6 +1169,92 @@ mod tests {
             .collect::<DbResult<_>>()
             .unwrap();
         assert!(!cols.iter().any(|c| c == "plan_base"), "{cols:?}");
+    }
+
+    #[test]
+    fn migration_17_turns_trash_into_archive_and_drops_the_star() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v16.db");
+        // A version-16 database, built by hand: migrations 0001-0016 have run.
+        let conn = Connection::open(&path).unwrap();
+        for sql in &MIGRATIONS[..16] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 16).unwrap();
+        conn.execute_batch(
+            "INSERT INTO projects (id, path, name, created_at, starred, collection, state, trashed_at)
+             VALUES (1, '/a', 'a', 1, 1, 'Work', 'trashed', 50),
+                    (2, '/b', 'b', 2, 1, NULL, 'active', NULL),
+                    (3, '/c', 'c', 3, 0, NULL, 'archived', NULL);",
+        )
+        .unwrap();
+        let node = |id: i64, parent: Option<i64>, content: &str| {
+            conn.execute(
+                "INSERT INTO nodes (id, project_id, parent_id, role, status, content_json, created_at, updated_at)
+                 VALUES (?1, 1, ?2, 'user', 'done', ?3, 1, 1)",
+                params![id, parent, content],
+            )
+            .unwrap();
+        };
+        // Chat flags live in the root node's content_json.
+        node(
+            1,
+            None,
+            r#"{"text":"t","title":"T","starred":true,"state":"trashed","trashed_at":60,"collection":"Work"}"#,
+        );
+        node(2, None, r#"{"text":"s","starred":true}"#);
+        node(3, None, r#"{"text":"a","state":"archived"}"#);
+        node(4, Some(1), r#"{"text":"reply"}"#);
+        drop(conn);
+
+        let s = Store::open(&path).unwrap();
+        let db = s.db();
+        let projects: Vec<(i64, String, Option<String>)> = db
+            .prepare("SELECT id, state, collection FROM projects ORDER BY id")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<DbResult<_>>()
+            .unwrap();
+        assert_eq!(
+            projects,
+            [
+                (1, "archived".into(), Some("Work".into())),
+                (2, "active".into(), None),
+                (3, "archived".into(), None),
+            ]
+        );
+        let cols: Vec<String> = db
+            .prepare("SELECT name FROM pragma_table_info('projects')")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<DbResult<_>>()
+            .unwrap();
+        assert_eq!(
+            cols,
+            ["id", "path", "name", "created_at", "collection", "state"]
+        );
+        let content = |id: i64| -> Value {
+            let raw: String = db
+                .query_row("SELECT content_json FROM nodes WHERE id = ?1", [id], |r| {
+                    r.get(0)
+                })
+                .unwrap();
+            serde_json::from_str(&raw).unwrap()
+        };
+        use serde_json::json;
+        assert_eq!(
+            content(1),
+            json!({"text": "t", "title": "T", "state": "archived", "collection": "Work"})
+        );
+        assert_eq!(content(2), json!({"text": "s"}));
+        assert_eq!(content(3), json!({"text": "a", "state": "archived"}));
+        assert_eq!(content(4), json!({"text": "reply"}));
+        let version: i64 = db
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, 17);
     }
 
     #[test]
