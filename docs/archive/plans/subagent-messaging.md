@@ -1,5 +1,7 @@
 # Writing to a subagent: experiment results (2026-11-29)
 
+> Archived 2026-12-08: finished experiment; V010-SPEC's subagent decisions cite it.
+
 Setup: `claude` 2.1.332, model haiku, one run per case. Treat as a spike, not a guarantee.
 
 Flags: `-p --input-format stream-json --output-format stream-json --verbose --model haiku

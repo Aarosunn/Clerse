@@ -1,5 +1,7 @@
 # Cleanup run: clean slate before the Rust port (plan, 2026-12-07)
 
+> Archived 2026-12-08: done (run record in docs/PROGRESS.md). Its "Context for the port" list feeds the port plan.
+
 Owner-approved plan. One session runs it **hands-off, start to end**: no questions to the owner unless something
 is impossible or would lose work. The owner sees one final summary artifact (step 12). The Rust port (autonomous overnight runs) is
 planned **after** this cleanup, in a separate session.
