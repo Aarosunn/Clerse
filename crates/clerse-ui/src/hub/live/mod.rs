@@ -56,6 +56,7 @@ use inbox::*;
 use keys::*;
 pub use keys::{key, pin};
 use marks::*;
+pub use marks::{update_answered, update_refused};
 use parts::*;
 use settings::*;
 use sidebar::*;
@@ -257,6 +258,9 @@ pub struct MenuState {
     /// The canvases a row drag is carrying, from [`Click::DragStart`] until its drop ([`drag`]).
     /// A drag released anywhere else leaves it set; the next drag start replaces it.
     pub drag: Option<BTreeSet<ProjectId>>,
+    /// The `project.update_many` a move or an archive sent, with the marks and the cut it took:
+    /// until the daemon answers, to give them back on a refusal ([`update_refused`]).
+    pub taken: Option<(Call, marks::Picks)>,
     /// Toasts said so far: the next toast's serial.
     toasts: u64,
 }
@@ -298,6 +302,7 @@ impl MenuState {
         self.range = None;
         self.cut.clear();
         self.drag = None;
+        self.taken = None;
         if self.home_view == HomeView::Archive {
             self.home_view = HomeView::Recent;
         }

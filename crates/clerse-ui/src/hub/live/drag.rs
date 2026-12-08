@@ -48,6 +48,8 @@ pub(super) fn drop_on(st: &mut MenuState, live: &Live, to: usize) -> Option<Acti
         }
         return None;
     }
+    let before = Picks::of(st);
     st.cut.retain(|id| !moving.iter().any(|&(m, _)| m == *id));
-    Some(move_to(st, live, &moving, target.id, &target.name))
+    let action = move_to(st, live, &moving, target.id, &target.name);
+    remember(st, before, action)
 }

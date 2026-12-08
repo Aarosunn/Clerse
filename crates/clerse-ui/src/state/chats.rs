@@ -57,8 +57,9 @@ impl Model {
             .into();
             return vec![];
         };
+        let e = e.clone();
         let (word, calls) = if back {
-            ("undid", e.undo.clone())
+            ("undid", self.undo_into_live_collections(e.undo.clone()))
         } else {
             ("redid", e.redo.clone())
         };
@@ -70,6 +71,29 @@ impl Model {
                 && Some(*project_id) == self.project
             {
                 self.layout = Some(layout.clone());
+            }
+        }
+        calls
+    }
+
+    /// An undo of a move is one atomic `project.update_many` that puts each canvas back in the
+    /// collection it came from; the daemon refuses all of it if one of those was deleted since.
+    /// Canvases whose collection is not in the list go to the Inbox instead (what the delete
+    /// itself did with them). Nothing changes until the collection list has come.
+    fn undo_into_live_collections(&self, calls: Vec<Call>) -> Vec<Call> {
+        if self.collections.is_empty() {
+            return calls;
+        }
+        let mut calls = calls;
+        for c in &mut calls {
+            if let Call::ProjectUpdateMany { updates } = c {
+                for u in updates {
+                    if let Some(to) = &mut u.collection_id
+                        && !self.collections.iter().any(|k| k.id == *to)
+                    {
+                        *to = clerse_protocol::INBOX;
+                    }
+                }
             }
         }
         calls

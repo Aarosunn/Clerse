@@ -372,10 +372,15 @@ impl Model {
     }
 
     /// `call` did not happen (refused, or offline so never sent): put back what the Hub moved for
-    /// it ahead of the answer (a collection delete's sidebar focus).
+    /// it ahead of the answer (a collection delete's sidebar focus, the marks and the cut a move
+    /// or an archive took).
     pub(super) fn hub_refused(&mut self, call: &Call) {
-        if let Call::CollectionDelete { collection_id } = call {
-            menu_live::collection_refused(&mut self.menu, *collection_id);
+        match call {
+            Call::CollectionDelete { collection_id } => {
+                menu_live::collection_refused(&mut self.menu, *collection_id)
+            }
+            Call::ProjectUpdateMany { .. } => menu_live::update_refused(&mut self.menu, call),
+            _ => {}
         }
     }
 

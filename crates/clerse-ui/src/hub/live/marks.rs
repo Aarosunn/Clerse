@@ -156,8 +156,56 @@ pub(super) fn paste(st: &mut MenuState, live: &Live, c: CollectionId) -> Option<
         st.say(format!("Already in {name}"));
         return None;
     }
+    let before = Picks::of(st);
     st.cut.clear();
-    Some(move_to(st, live, &moving, c, &name))
+    let action = move_to(st, live, &moving, c, &name);
+    remember(st, before, action)
+}
+
+/// The marks, the range and the cut as they were before a move or an archive took them.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Picks {
+    marked: BTreeSet<ProjectId>,
+    range: Option<ProjectId>,
+    cut: BTreeSet<ProjectId>,
+}
+
+impl Picks {
+    pub(super) fn of(st: &MenuState) -> Self {
+        Self {
+            marked: st.marked.clone(),
+            range: st.range,
+            cut: st.cut.clone(),
+        }
+    }
+}
+
+/// A move or an archive says what it did and clears the marks and the cut before the daemon
+/// answers; `before` is kept with the call it sent, to give them back if the daemon refuses
+/// ([`update_refused`]).
+pub(super) fn remember(st: &mut MenuState, before: Picks, action: Action) -> Option<Action> {
+    if let Action::Do { redo, .. } = &action
+        && let [call] = &redo[..]
+    {
+        st.taken = Some((call.clone(), before));
+    }
+    Some(action)
+}
+
+/// The daemon answered the `project.update_many` that took the marks and the cut: they stay
+/// cleared.
+pub fn update_answered(st: &mut MenuState, call: &Call) {
+    st.taken.take_if(|(sent, _)| sent == call);
+}
+
+/// The daemon refused (or never got) the `project.update_many` that took the marks and the cut:
+/// nothing moved, so they come back. The caller says the error, replacing "Moved ...".
+pub fn update_refused(st: &mut MenuState, call: &Call) {
+    if let Some((_, before)) = st.taken.take_if(|(sent, _)| sent == call) {
+        st.marked = before.marked;
+        st.range = before.range;
+        st.cut = before.cut;
+    }
 }
 
 /// Move canvases, each given with the collection it is in, to collection `c` named `name`
@@ -228,6 +276,7 @@ pub(super) fn archive_targets(st: &mut MenuState, live: &Live) -> Option<Action>
     let ids: Vec<ProjectId> = ok.iter().map(|&i| cx.all[i].p.id).collect();
     let (ws, next) = cursor_after(&cx, &ids);
     drop(cx);
+    let before = Picks::of(st);
     st.ws = ws;
     st.ws_next = next;
     st.marked.clear();
@@ -238,16 +287,21 @@ pub(super) fn archive_targets(st: &mut MenuState, live: &Live) -> Option<Action>
         0 => format!("Archived {n}"),
         k => format!("Archived {n}, {k} running kept"),
     });
-    Some(Action::Do {
-        label: format!("archive {n}"),
-        undo: vec![Call::ProjectUpdateMany { updates: undo }],
-        redo: vec![Call::ProjectUpdateMany { updates: redo }],
-    })
+    remember(
+        st,
+        before,
+        Action::Do {
+            label: format!("archive {n}"),
+            undo: vec![Call::ProjectUpdateMany { updates: undo }],
+            redo: vec![Call::ProjectUpdateMany { updates: redo }],
+        },
+    )
 }
 
 /// The cursor's canvas, pinned, and where the cursor goes once the canvases `leaving` leave the
-/// list: the next row that stays, else the nearest one before (menu.js keeps the cursor's row
-/// number, which lands there).
+/// list: the next row that stays, else the nearest one before. (menu.js keeps the cursor's row
+/// number instead, so its cursor jumps to another canvas unless its own row was archived; here
+/// the cursor keeps its canvas.)
 fn cursor_after(cx: &Ctx, leaving: &[ProjectId]) -> (Option<ProjectId>, Option<ProjectId>) {
     let id = |i: usize| cx.all[i].p.id;
     let next = cx.cursor_row().and_then(|sel| {

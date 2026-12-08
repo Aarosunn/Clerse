@@ -758,3 +758,82 @@ fn ctrl_n_in_the_hub_leaves_for_the_add_by_path_field() {
     assert_eq!(m.mode, Mode::AddProject);
     assert_eq!(m.path_input.text, "/home/me");
 }
+
+/// `menu_model()` with the collections Inbox, Work and Other (ids 1 to 3).
+fn filed_model() -> Model {
+    let mut m = menu_model();
+    m.collections = ["Inbox", "Work", "Other"]
+        .iter()
+        .enumerate()
+        .map(|(i, n)| clerse_protocol::Collection {
+            id: i as i64 + 1,
+            name: (*n).into(),
+            position: i as u32,
+        })
+        .collect();
+    m
+}
+
+/// H4 review: a move says "Moved n ..." and clears the cut and the marks before the daemon
+/// answers. A refused `project.update_many` did not move anything: its error is the toast, and
+/// the cut and the marks come back as they were; an answered one keeps them cleared.
+#[test]
+fn a_refused_move_is_the_error_toast_and_gives_the_cut_and_marks_back() {
+    use crate::hub::live::Click;
+    use clerse_protocol::{ErrorCode, RpcError};
+    let mut m = filed_model();
+    // Rows newest first. Cut the first canvas, mark the second, paste into Work.
+    press(&mut m, &["space", "x", "space"]);
+    let (cut, marked) = (m.menu.cut.clone(), m.menu.marked.clone());
+    assert_eq!((cut.len(), marked.len()), (1, 1));
+    m.menu_click(Click::Collection(1));
+    m.menu_click(Click::List);
+    let sent = press(&mut m, &["p"]);
+    let [call @ Call::ProjectUpdateMany { .. }] = &sent[..] else {
+        panic!("{sent:?}");
+    };
+    assert_eq!(m.menu.toast_text(), Some("Moved 1 canvas to Work"));
+    assert!(m.menu.cut.is_empty());
+    m.on_response(call, Err(RpcError::new(ErrorCode::Internal, "disk full")));
+    assert_eq!(m.menu.toast_text(), Some("project.update_many: disk full"));
+    assert_eq!((&m.menu.cut, &m.menu.marked), (&cut, &marked));
+    assert!(press(&mut m, &["u"]).is_empty(), "nothing to undo");
+
+    // Answered: nothing comes back, and a later refusal of the same call (a redo) has no
+    // snapshot to restore.
+    press(&mut m, &["p"]);
+    m.on_response(call, Ok(json!([])));
+    m.on_response(call, Err(RpcError::new(ErrorCode::Internal, "late")));
+    assert!(m.menu.cut.is_empty());
+}
+
+/// H4 review: an undo is one atomic call that puts each canvas back in the collection it came
+/// from. One that was deleted meanwhile would make the daemon refuse the whole undo, so when the
+/// undo runs, a canvas whose old collection is not in the list goes to the Inbox.
+#[test]
+fn undoing_a_move_sends_canvases_whose_old_collection_is_gone_to_the_inbox() {
+    use crate::hub::live::Click;
+    use clerse_protocol::{INBOX, ProjectPatch};
+    let mut m = filed_model();
+    m.projects[0].collection_id = 3;
+    // Both canvases to Work; the first came from Other (3), the second from the Inbox.
+    press(&mut m, &["space", "space", "x"]);
+    m.menu_click(Click::Collection(1));
+    m.menu_click(Click::List);
+    let sent = press(&mut m, &["p"]);
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    // Other is deleted before the undo.
+    m.collections.retain(|c| c.id != 3);
+    let undo = press(&mut m, &["u"]);
+    let patch = |project_id, collection_id| ProjectPatch {
+        project_id,
+        collection_id: Some(collection_id),
+        state: None,
+    };
+    assert_eq!(
+        undo,
+        [Call::ProjectUpdateMany {
+            updates: vec![patch(1, INBOX), patch(2, INBOX)]
+        }]
+    );
+}

@@ -290,6 +290,9 @@ pub struct WsTable {
     pub quiet: bool,
     /// Rows can be dragged onto a sidebar collection (hub-spec 5): every list but Archive's.
     pub draggable: bool,
+    /// How many canvases are picked (marks and the live range, the ones a filter hides too): a
+    /// drag that starts on a marked row takes them all.
+    pub picked: usize,
     pub groups: Vec<WsGroup>,
 }
 

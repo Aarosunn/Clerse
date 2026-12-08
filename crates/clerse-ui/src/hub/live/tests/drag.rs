@@ -168,6 +168,18 @@ fn rows_drag_in_recent_and_in_a_collection() {
     assert!(home_of(&l, &st).table.draggable);
 }
 
+/// The scene says how many canvases a drag from a marked row takes: every picked one, the
+/// ones a filter hides too.
+#[test]
+fn the_table_counts_the_picked_canvases_a_drag_takes() {
+    let l = five();
+    let mut st = MenuState::default();
+    assert_eq!(home_of(&l, &st).table.picked, 0);
+    keys(&mut st, &l, &[" ", " ", "/", "c", "enter"]);
+    assert_eq!(names(&home_of(&l, &st)), ["c"]);
+    assert_eq!(home_of(&l, &st).table.picked, 2);
+}
+
 /// A drag that was never dropped (released elsewhere) leaves nothing behind: the next one
 /// starts fresh.
 #[test]

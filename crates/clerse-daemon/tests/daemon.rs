@@ -2590,6 +2590,11 @@ async fn project_update_many_answers_each_and_announces_only_the_changed() {
     // d did not change: no event for it. The next list change marks the end of the burst.
     c.call("collection.add", json!({"name": "Mark 1"})).await;
     assert_eq!(updated_until_list_change(&mut c).await, [a, b]);
+    // No updates: an empty answer and no event.
+    assert_eq!(
+        c.call("project.update_many", json!({"updates": []})).await,
+        json!([])
+    );
     // A refusal anywhere changes nothing and says nothing.
     let e = c
         .try_call(

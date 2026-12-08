@@ -190,6 +190,7 @@ pub(super) fn home(cx: &Ctx, cur: bool) -> Home {
             // The sidebar has the keyboard: the list's cursor goes quiet.
             quiet: focus_item(cx.live, cx.s).is_some(),
             draggable: drag::draggable(cx),
+            picked: picked.len(),
             groups,
         },
         empty: (n == 0).then(|| empty(cx, collection)),

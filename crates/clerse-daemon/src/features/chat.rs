@@ -154,7 +154,8 @@ pub fn update_project(
 
 /// `project.update_many`: every patch or none (one store transaction), then one
 /// `project_updated` per workspace that changed, in order. A workspace named twice is a
-/// `bad_request`: which of its patches should win is the caller's to say.
+/// `bad_request`: which of its patches should win is the caller's to say. No patches: `[]`, no
+/// event.
 pub fn update_projects(app: &Arc<App>, patches: &[ProjectPatch]) -> Result<Vec<Project>, RpcError> {
     let mut seen = std::collections::HashSet::new();
     if let Some(p) = patches.iter().find(|p| !seen.insert(p.project_id)) {

@@ -245,13 +245,22 @@ fn dd_archives_the_targets_and_keeps_the_running_ones() {
 }
 
 /// The cursor on a row `d d` archives goes to the next row that stays, else the one before.
+/// (menu.js keeps the cursor's row number instead, so its cursor jumps to another canvas unless
+/// its own row was archived; Rust keeps the canvas.)
 #[test]
 fn after_dd_on_a_range_the_cursor_skips_the_archived_rows() {
     let mut l = five();
     let mut st = MenuState::default();
     keys(&mut st, &l, &["j", "j", "j", "v", "j"]);
     let a = keys(&mut st, &l, &["d", "d"]);
-    assert_eq!(many(&a[0]).0, "archive 2 canvases");
+    assert_eq!(
+        many(&a[0]),
+        (
+            "archive 2 canvases",
+            &[state(4, ItemState::Archived), state(5, ItemState::Archived)][..],
+            &[state(4, ItemState::Active), state(5, ItemState::Active)][..]
+        )
+    );
     for p in &mut l.projects[3..] {
         p.state = ItemState::Archived;
     }
@@ -285,6 +294,21 @@ fn marks_outlive_a_filter() {
     assert_eq!((looks(&l, &st).0, extra(&l, &st)), (vec![], s("2 marked")));
     keys(&mut st, &l, &["escape"]);
     assert_eq!(looks(&l, &st).0, ["a", "b"]);
+}
+
+/// `x` acts on every picked canvas, the ones a filter hides too (they are targets, as for the
+/// count the status bar shows).
+#[test]
+fn x_cuts_marked_canvases_a_filter_hides() {
+    let l = five();
+    let mut st = MenuState::default();
+    keys(&mut st, &l, &[" ", " ", "/", "c", "enter", "x"]);
+    assert_eq!(names(&home_of(&l, &st)), ["c"]);
+    assert_eq!(extra(&l, &st), "2 cut");
+    assert_eq!(
+        st.toast_text(),
+        Some("Cut 2 canvases: go to a collection and press p")
+    );
 }
 
 /// A range belongs to the list it was started in: going to another location keeps its rows as

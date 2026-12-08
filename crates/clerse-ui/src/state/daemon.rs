@@ -245,6 +245,11 @@ impl Model {
                 menu_live::collection_deleted(&mut self.menu, *collection_id, moved.len());
                 vec![]
             }
+            // A move or an archive went through: the marks and the cut it took stay cleared.
+            Call::ProjectUpdateMany { .. } => {
+                menu_live::update_answered(&mut self.menu, call);
+                vec![]
+            }
             // The other collection.* changes need no answer here: the daemon sends every
             // connection the `collections_updated` that follows, workspace open or not.
             Call::CollectionList {} => {

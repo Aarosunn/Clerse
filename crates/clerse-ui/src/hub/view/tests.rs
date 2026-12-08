@@ -318,9 +318,16 @@ fn drag(cx: &mut gpui::VisualTestContext, from: &'static str, to: &'static str, 
 fn a_row_dragged_onto_a_collection_sends_one_move_and_onto_recent_none(cx: &mut TestAppContext) {
     let (wb, cx) = open_menu(cx);
     collections(&wb, cx, &["Inbox", "Work"]);
+    let cursor = |wb: &Entity<Workbench>, cx: &mut gpui::VisualTestContext| {
+        wb.read_with(cx, |t, _| (t.view(), t.live_ref().unwrap().model.menu.ws))
+    };
+    let before = cursor(&wb, cx);
     drag(cx, "ws-row-0", "menu-nav-0", true);
     assert!(sent(&wb, cx).is_empty());
     drag(cx, "ws-row-0", "menu-collection-1", true);
+    // A drag never opens the canvas nor moves the cursor.
+    assert_eq!(cursor(&wb, cx), before);
+    assert_eq!(before.0, View::Menu);
     // Rows newest first: beta (2) is row 0. Work is collection 2.
     assert_eq!(
         sent(&wb, cx),
@@ -355,7 +362,7 @@ fn a_dragged_row_lights_the_collection_under_it_until_the_drag_ends(cx: &mut Tes
     let lit = |cx: &mut gpui::VisualTestContext| {
         cx.run_until_parked();
         let at = cx.update(|_, cx| cx.has_active_drag());
-        (at, view.read_with(cx, |v, _| v.drop_over))
+        (at, view.read_with(cx, |v, _| v.dropping()))
     };
     drag(cx, "ws-row-0", "menu-collection-1", false);
     assert_eq!(lit(cx), (true, Some(SideItem::Collection(1))));
@@ -374,6 +381,71 @@ fn a_dragged_row_lights_the_collection_under_it_until_the_drag_ends(cx: &mut Tes
         lit(cx),
         (false, None),
         "released on a row: no drop, no light"
+    );
+}
+
+/// The collapsed sidebar has two drop elements per collection, its icon row and (while shown)
+/// its bulge, and both report every drag move. Each one's "not over" takes back only its own
+/// "over", whichever order they report in.
+#[gpui::test]
+fn the_icon_row_and_its_bulge_do_not_clear_each_others_light(cx: &mut TestAppContext) {
+    let (view, cx) =
+        cx.add_window_view(|_, _| MenuView::new(menu_fixtures::load("hub-list").unwrap()));
+    let work = SideItem::Collection(1);
+    let report = |cx: &mut gpui::VisualTestContext, over: bool, bulge: bool| {
+        view.update(cx, |v, _| v.report_over(work, over, bulge));
+        view.read_with(cx, |v, _| v.dropping())
+    };
+    assert_eq!(report(cx, true, true), Some(work), "the bulge is over it");
+    assert_eq!(report(cx, false, false), Some(work), "the row's 'not over'");
+    assert_eq!(report(cx, true, false), Some(work));
+    assert_eq!(report(cx, false, true), Some(work), "the row still is");
+    assert_eq!(report(cx, false, false), None);
+}
+
+/// The collapsed sidebar's collection icons are drop targets too: lit under the pointer, a drop
+/// there sends the move; its Recent icon takes nothing.
+#[gpui::test]
+fn a_row_dragged_onto_a_collection_icon_lights_it_and_drops_there(cx: &mut TestAppContext) {
+    let (wb, cx) = open_menu(cx);
+    collections(&wb, cx, &["Inbox", "Work"]);
+    cx.simulate_keystrokes("[");
+    // The collapse's slide wrapper leaves the tree when it ends: let it, as the bulge test does.
+    std::thread::sleep(std::time::Duration::from_millis(450));
+    let view = wb.read_with(cx, |t, _| t.menu_view.clone().unwrap());
+    drag(cx, "ws-row-0", "menu-icon-nav-0", false);
+    cx.run_until_parked();
+    assert_eq!(view.read_with(cx, |v, _| v.dropping()), None, "Recent");
+    drag(cx, "ws-row-0", "menu-icon-collection-1", false);
+    cx.run_until_parked();
+    assert_eq!(
+        view.read_with(cx, |v, _| v.dropping()),
+        Some(SideItem::Collection(1))
+    );
+    let at = center(cx, "menu-icon-collection-1");
+    cx.simulate_mouse_up(at, gpui::MouseButton::Left, Modifiers::default());
+    cx.run_until_parked();
+    let sent = sent(&wb, cx);
+    assert!(
+        matches!(&sent[..], [Call::ProjectUpdateMany { updates }] if updates[0].collection_id == Some(2)),
+        "{sent:?}"
+    );
+}
+
+/// The ghost hangs off the pointer's lower right, whatever part of the row was grabbed, so it
+/// never covers the collection under the pointer.
+#[gpui::test]
+fn the_drag_ghost_sits_beside_the_pointer(cx: &mut TestAppContext) {
+    let (wb, cx) = open_menu(cx);
+    collections(&wb, cx, &["Inbox", "Work"]);
+    drag(cx, "ws-row-0", "menu-collection-1", false);
+    cx.run_until_parked();
+    let pointer = center(cx, "menu-collection-1");
+    let ghost = cx.debug_bounds("menu-ghost").expect("ghost drawn");
+    let off = ghost.origin - pointer;
+    assert!(
+        (off.x - px(14.)).abs() < px(0.5) && (off.y - px(14.)).abs() < px(0.5),
+        "{off:?}"
     );
 }
 

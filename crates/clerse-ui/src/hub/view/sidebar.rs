@@ -88,13 +88,13 @@ fn lit(s: &Sidebar, tx: &Tx, i: SideItem, current: bool) -> SideLit {
 /// A sidebar row takes a dropped canvas row when it is a collection: the pointer over it lights
 /// it (`Tx::drag_over`), a drop on it moves the canvases there. Every other row ignores the
 /// drag.
-fn drop_target<E: InteractiveElement>(el: E, item: SideItem, tx: &Tx) -> E {
+fn drop_target<E: InteractiveElement>(el: E, item: SideItem, on_bulge: bool, tx: &Tx) -> E {
     let SideItem::Collection(i) = item else {
         return el;
     };
     let (over, drop) = (tx.clone(), tx.clone());
     el.on_drag_move::<RowDrag>(move |e, _, cx| {
-        over.drag_over(item, e.bounds.contains(&e.event.position), cx);
+        over.drag_over(item, e.bounds.contains(&e.event.position), on_bulge, cx);
     })
     .on_drop::<RowDrag>(move |_, w, cx| drop.dropped(i, w, cx))
 }
@@ -193,7 +193,7 @@ fn row(item: SideItem, tx: &Tx) -> Stateful<Div> {
         .debug_selector(move || format!("menu-{n}"))
         .active(|st| st.bg(color(CONTROL_FILL)))
         .on_click(tx.on(click_of(item)));
-    drop_target(row, item, tx)
+    drop_target(row, item, false, tx)
 }
 
 /// The scrolling rows with labels: Recent, Archive, the header, each collection with its count,
@@ -367,7 +367,7 @@ fn icon_row(item: SideItem, tx: &Tx) -> Stateful<Div> {
         .cursor_pointer()
         .on_hover(move |on, _, cx| hover.hover(item, *on, false, cx))
         .on_click(tx.on(click_of(item)));
-    drop_target(row, item, tx)
+    drop_target(row, item, false, tx)
 }
 
 /// Row `item`'s bulge, its row's top `top` px below its (relatively placed) parent's. It starts
@@ -397,7 +397,7 @@ fn bulge_at(s: &Sidebar, item: SideItem, top: f32, tx: &Tx) -> Option<AnyElement
                 .child(menu_bulge(label, count, alert))
                 // The 52 px body only (not the transparent fillet bands): hover, click, drop, and
                 // `occlude` so a click here never also reaches the table row underneath.
-                .child(drop_target(body, item, tx)),
+                .child(drop_target(body, item, true, tx)),
         )
         .with_priority(1)
         .into_any_element(),

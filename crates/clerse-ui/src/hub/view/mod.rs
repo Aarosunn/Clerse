@@ -47,9 +47,9 @@ pub struct MenuView {
     /// The name field that last closed: what it held, a serial, and when it was first drawn
     /// closing (None: not yet). It slides up for the sidebar's time from that draw (`closing`).
     field_closing: Option<(String, u64, Option<Instant>)>,
-    /// The collection row the pointer is on while a row is dragged (see [`Tx::drag_over`]); only
-    /// read while a drag is on.
-    drop_over: Option<SideItem>,
+    /// The collection row the pointer is on while a row is dragged, as its icon row and its
+    /// bulge each report it (see [`MenuView::report_over`]); only read while a drag is on.
+    drop_over: (Option<SideItem>, Option<SideItem>),
 }
 
 /// The sidebar's name field as the scene has it (None: closed).
@@ -96,24 +96,39 @@ pub struct Tx {
     pub drop: Option<SideItem>,
 }
 
-/// What a row drag carries: the canvas's name, for the ghost. The model holds what is dragged
-/// ([`Click::DragStart`]); a sidebar collection takes this type's drop and nothing else.
+/// What a row drag carries: the ghost's label (the canvas's name, or how many canvases go). The
+/// model holds what is dragged ([`Click::DragStart`]); a sidebar collection takes this type's
+/// drop and nothing else.
 pub struct RowDrag(pub SharedString);
 
-/// The drag's ghost at the pointer (menu.js has the browser's default one): the canvas's name
-/// on the pill fill.
-pub struct DragGhost(SharedString);
+/// Where the ghost sits from the pointer, down and right, so it never covers the row under it.
+const GHOST_GAP: f32 = 14.;
+
+/// The drag's ghost (menu.js has the browser's default one): the label on the pill fill, set
+/// off from the pointer. gpui draws a drag view where the grab point of the row was, so `grab`
+/// is added back to put its corner at the pointer.
+pub struct DragGhost {
+    label: SharedString,
+    grab: Point<Pixels>,
+}
 
 impl Render for DragGhost {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        // Padding, not margin: a margin on the root view is not laid out.
         div()
-            .h(u(30.))
-            .px(u(12.))
-            .flex()
-            .items_center()
-            .rounded(u(8.))
-            .bg(color(PILL))
-            .child(text(TYPE_BODY, TEXT).child(self.0.clone()))
+            .pl(self.grab.x + gpui::px(GHOST_GAP))
+            .pt(self.grab.y + gpui::px(GHOST_GAP))
+            .child(
+                div()
+                    .debug_selector(|| "menu-ghost".into())
+                    .h(u(30.))
+                    .px(u(12.))
+                    .flex()
+                    .items_center()
+                    .rounded(u(8.))
+                    .bg(color(PILL))
+                    .child(text(TYPE_BODY, TEXT).child(self.label.clone())),
+            )
     }
 }
 
@@ -153,30 +168,29 @@ impl Tx {
             .ok();
     }
 
-    /// A drag started on list row `row`: the model takes the dragged canvases; the ghost shows
-    /// `drag`'s name.
+    /// A drag started on list row `row`, grabbed `at` px from the row's corner: the model takes
+    /// the dragged canvases; the ghost shows `drag`'s label.
     pub fn drag_started(
         &self,
         row: usize,
         drag: &RowDrag,
+        at: Point<Pixels>,
         w: &mut Window,
         cx: &mut App,
     ) -> Entity<DragGhost> {
         self.send(Click::DragStart(row), w, cx);
-        cx.new(|_| DragGhost(drag.0.clone()))
+        cx.new(|_| DragGhost {
+            label: drag.0.clone(),
+            grab: at,
+        })
     }
 
-    /// The dragged canvas is over (or left) sidebar row `item`.
-    pub fn drag_over(&self, item: SideItem, over: bool, cx: &mut App) {
+    /// The dragged canvas is over (or left) a drop element of sidebar row `item`: its icon row,
+    /// or `on_bulge` its bulge.
+    pub fn drag_over(&self, item: SideItem, over: bool, on_bulge: bool, cx: &mut App) {
         self.me
             .update(cx, |v, cx| {
-                let now = match (over, v.drop_over) {
-                    (true, _) => Some(item),
-                    (false, Some(i)) if i == item => None,
-                    (_, was) => was,
-                };
-                if now != v.drop_over {
-                    v.drop_over = now;
+                if v.report_over(item, over, on_bulge) {
                     cx.notify();
                 }
             })
@@ -185,7 +199,7 @@ impl Tx {
 
     /// The dragged canvases were dropped on collection `i` of the sidebar.
     pub fn dropped(&self, i: usize, w: &mut Window, cx: &mut App) {
-        self.me.update(cx, |v, _| v.drop_over = None).ok();
+        self.me.update(cx, |v, _| v.drop_over = (None, None)).ok();
         self.send(Click::Drop(i), w, cx);
     }
 
@@ -221,8 +235,31 @@ impl MenuView {
             toast_at: None,
             pointer: None,
             field_closing: None,
-            drop_over: None,
+            drop_over: (None, None),
         }
+    }
+
+    /// The row a dragged canvas is over, from either of its drop elements.
+    pub(crate) fn dropping(&self) -> Option<SideItem> {
+        self.drop_over.0.or(self.drop_over.1)
+    }
+
+    /// A drop element of `item` (its row, or its bulge) says the dragged canvas is over it or
+    /// not. Each element's report is its own slot, like `side_on`: the order the icon row and
+    /// its bulge report in does not matter. True when what is lit changed.
+    fn report_over(&mut self, item: SideItem, over: bool, on_bulge: bool) -> bool {
+        let was = self.dropping();
+        let slot = if on_bulge {
+            &mut self.drop_over.1
+        } else {
+            &mut self.drop_over.0
+        };
+        match (over, *slot) {
+            (true, _) => *slot = Some(item),
+            (false, Some(i)) if i == item => *slot = None,
+            _ => {}
+        }
+        self.dropping() != was
     }
 
     /// The name field sliding closed, while it still slides: what it held and its serial. Timed
@@ -488,7 +525,7 @@ impl Render for MenuView {
         let size = size_f(window.viewport_size());
         // The drag ended, dropped or released anywhere: nothing is over a target any more.
         if !cx.has_active_drag() {
-            self.drop_over = None;
+            self.drop_over = (None, None);
         }
         let tx = Tx {
             me: cx.entity().downgrade(),
@@ -497,7 +534,7 @@ impl Render for MenuView {
             slide: playing(self.side_slide),
             slide_from: self.slide_from,
             closing: self.closing(),
-            drop: self.drop_over,
+            drop: self.dropping(),
         };
         if tx.closing.is_some() {
             self.closing_drawn(cx);

@@ -32,6 +32,16 @@ fn cell(c: &Cell) -> ui::Cell {
     }
 }
 
+/// What the ghost of a drag from row `r` says: the canvas's name, or how many canvases go when
+/// `r` is one of several picked.
+fn ghost_label(r: &WsRow, picked: usize) -> String {
+    if r.marked && picked > 1 {
+        format!("{picked} canvases")
+    } else {
+        r.name.clone()
+    }
+}
+
 /// The list for a table `w` wide: columns shrink, then hide, so cells never overlap
 /// (`fit::hub_columns`). With `tx`, a row click moves the cursor there or, on the cursor row,
 /// opens it; the empty state's button starts a new canvas.
@@ -96,8 +106,9 @@ pub fn ws_table(t: &WsTable, empty: Option<&Empty>, w: f32, tx: Option<&Tx>) -> 
                     // A press that moves starts a drag instead of the click (gpui's threshold).
                     let hit = if t.draggable {
                         let from = tx.clone();
-                        hit.on_drag(RowDrag(r.name.clone().into()), move |d, _, w, cx| {
-                            from.drag_started(index, d, w, cx)
+                        let label = ghost_label(r, t.picked).into();
+                        hit.on_drag(RowDrag(label), move |d, at, w, cx| {
+                            from.drag_started(index, d, at, w, cx)
                         })
                     } else {
                         hit
@@ -133,6 +144,13 @@ mod tests {
             cut: false,
             cursor,
         }
+    }
+
+    #[test]
+    fn the_ghost_names_the_canvas_or_counts_the_picked_ones_it_takes() {
+        assert_eq!(ghost_label(&row(false, false), 3), "a");
+        assert_eq!(ghost_label(&row(false, true), 1), "a");
+        assert_eq!(ghost_label(&row(true, true), 3), "3 canvases");
     }
 
     /// menu.css `.sbfoc .cm-tr.cur`: while the sidebar has the keyboard the list's cursor row
