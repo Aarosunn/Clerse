@@ -43,6 +43,7 @@ pub struct Button {
     kind: ButtonKind,
     key: Option<SharedString>,
     icon: Option<Icon>,
+    icon_size: f32,
     size: ButtonSize,
     focused: bool,
     disabled: bool,
@@ -57,6 +58,7 @@ pub fn button(label: impl Into<SharedString>, kind: ButtonKind) -> Button {
         kind,
         key: None,
         icon: None,
+        icon_size: 16.,
         size: ButtonSize::Default,
         focused: false,
         disabled: false,
@@ -80,6 +82,11 @@ impl Button {
     }
     pub fn icon(mut self, i: Icon) -> Self {
         self.icon = Some(i);
+        self
+    }
+    /// The icon's side in design px (16 unless set; the Hub's `.cm-btn` icons are 14).
+    pub fn icon_size(mut self, px: f32) -> Self {
+        self.icon_size = px;
         self
     }
     pub fn size(mut self, s: ButtonSize) -> Self {
@@ -163,7 +170,7 @@ impl RenderOnce for Button {
             b = b.border_1().border_color(color(c));
         }
         if let Some(i) = self.icon {
-            b = b.child(icon(i, u(16.), color(label_c)));
+            b = b.child(icon(i, u(self.icon_size), color(label_c)));
         }
         if let Some(k) = key {
             b = b.child(k);

@@ -472,6 +472,26 @@ pub const TYPE_BRAND: f32 = 16.4;
 /// The Hub's search placeholder ("Search Recent", `.cm-search` 13.5px).
 pub const TYPE_SEARCH_HINT: f32 = 13.5;
 
+// H3: the Hub list (artifact/menu.css; hub-spec 3)
+/// A canvas name in the list (`.cm-tr .nm`: 500 13.8px).
+pub const TYPE_TABLE_NAME: f32 = 13.8;
+/// The list's head "All canvases" (`.cm-tbl-head`, 13.2px hint; its count is mono 12 faint).
+pub const TYPE_LIST_HEAD: f32 = 13.2;
+/// The empty list's second line ("Open a folder to start your first chat.", `.cm-empty .s`).
+pub const TYPE_EMPTY_SUB: f32 = 12.5;
+/// The filter field's caret (`.cm-sinput` caret-color #c9553f): the brick of the cursor row's
+/// waiting pill.
+pub const SEARCH_CARET: u32 = PILL_ROW_WAITING_CURSOR;
+/// A cut row until it is pasted (`.cm-tr.cut`).
+pub const CUT_OPACITY: f32 = 0.42;
+/// The Hub page's line height (menu.css `body`: 1.3) where stacked lines must land where the
+/// preview's do (the empty list's message and its line); [`text`](crate::components::text)
+/// sets 1.25.
+pub const HUB_LINE_HEIGHT: f32 = 1.3;
+/// A marked row's dot (`.cm-tr .mk`): 5 px, 4 px in from the row's left edge.
+pub const MARK_DOT: f32 = 5.;
+pub const MARK_DOT_LEFT: f32 = 4.;
+
 #[cfg(test)]
 mod tests {
     use super::*;

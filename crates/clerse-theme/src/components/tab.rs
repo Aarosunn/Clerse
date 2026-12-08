@@ -238,7 +238,10 @@ pub(super) enum PillSize {
 pub(super) fn status_pill(pill: Pill, word: &str, size: PillSize) -> Div {
     let big = size == PillSize::Tab;
     let row = matches!(size, PillSize::Row | PillSize::RowCursor);
+    let on_cursor = size == PillSize::RowCursor;
     let (fill, fg, mark) = match pill {
+        // Menu rows: cream, like the waiting pill (preview `.cm-pill`).
+        Pill::Live if row => (color_a(PILL_DARK_A), CREAM, CREAM),
         Pill::Live => (color_a(PILL_DARK_A), PILL_LIVE_TEXT, PILL_LIVE_TEXT),
         // Menu rows: brick, and a lighter brick on the cursor row (the preview's old colouring).
         Pill::Waiting if size == PillSize::RowCursor => {
@@ -271,6 +274,8 @@ pub(super) fn status_pill(pill: Pill, word: &str, size: PillSize) -> Div {
             let b = motion::breath(t);
             slot.child(dot(1. - 0.3 * b).rounded_full().opacity(1. - 0.65 * b))
         }),
+        // On the cursor row's accent the dot does not ping (preview `.cm-tr.cur .cm-pill.ask>i`).
+        Pill::Waiting if on_cursor => slot.child(dot(1.).rounded_full()).into_any_element(),
         // A ring grows 5 px out of the dot and fades, done by 70% of the period.
         Pill::Waiting => motion::pulse(slot, "pill-ping", motion::PING_MS, move |slot, t| {
             let p = (t / 0.7).min(1.);
@@ -293,7 +298,14 @@ pub(super) fn status_pill(pill: Pill, word: &str, size: PillSize) -> Div {
         .flex_none()
         .h(u(h))
         .pl(u(if big { 9. } else { 7. }))
-        .pr(u(if big { 10. } else { 8. }))
+        // A menu row's pill is padded 7 on both sides (preview `.cm-pill`: padding 0 7px).
+        .pr(u(if big {
+            10.
+        } else if row {
+            7.
+        } else {
+            8.
+        }))
         .rounded(u(if row {
             ROW_PILL_RADIUS
         } else {
