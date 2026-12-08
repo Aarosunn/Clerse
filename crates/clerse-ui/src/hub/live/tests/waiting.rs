@@ -169,10 +169,22 @@ fn y_holds_an_allow_once_and_the_next_request_slides_in() {
 fn a_holds_allow_always_and_names_the_tool_and_canvas() {
     let l = asks();
     let mut st = opened(&l);
+    // The rule is per tool, so the button and the toast name the exact tool (never "edits").
+    let w = waiting_of(&l, &st);
+    let a = open_row(&w)
+        .1
+        .buttons
+        .iter()
+        .find(|b| b.key == "a")
+        .cloned();
+    assert_eq!(
+        a.map(|b| b.label),
+        Some("always allow Edit here".to_string())
+    );
     key(&mut st, &l, "a");
     assert_eq!(
         st.toast_text(),
-        Some("Always allowed edits in there: Edit /x/y.rs · u undoes")
+        Some("Always allowed Edit in there: Edit /x/y.rs · u undoes")
     );
     assert_eq!(
         sent(&mut st, &l),

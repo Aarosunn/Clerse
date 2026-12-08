@@ -186,7 +186,8 @@ filter. Waiting keeps its own 5 s answer hold (below), not on this stack.
 
 **Waiting** (H6, menu.js `makeWaiting`): a sheet over the list from the sidebar row or the rail. One list of every
 pending request, soonest deadline first; the selected row opens in place: a countdown bar (from `requested_at`),
-the request as code (capped, `e` shows all), its buttons. Keys: `j k`, `y` allow once, `a` always allow, `n` deny,
+the request as code (capped, `e` shows all), its buttons. Keys: `j k`, `y` allow once, `a` always allow (the button and the
+toast name the exact tool, as the rule does: `always allow Edit here`), `n` deny,
 `N` deny with a reason, `c` copy, `↵` open its thread, `e` more/less, `u` / `ctrl r` take the last answer back /
 again within its 5 s hold (with none held they say `Nothing to undo` / `Nothing to redo`: over Waiting they never
 reach the Hub stack, whose steps include putting back a removed always-allow rule), `?` its keys sheet ("Keys: Waiting"), Esc closes. Questions and plans are only denied or

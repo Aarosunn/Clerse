@@ -55,13 +55,11 @@ pub(super) fn glyph(r: &PermissionRequest) -> Glyph {
     }
 }
 
-/// What "always allow" covers, as the button and the toast say it (menu.js `wtWhat`): edits,
-/// or the tool's name. `allow_always` is the whole tool in that canvas.
-pub(super) fn what(r: &PermissionRequest) -> String {
-    match kind(r) {
-        Kind::Path => s("edits"),
-        _ => r.tool_name.clone(),
-    }
+/// What "always allow" covers, as the button and the toast say it: the exact tool, as the
+/// rule `allow_always` adds is the whole tool in that canvas. (menu.js `wtWhat` says "edits"
+/// for a file edit; Rust names the tool, so the words match the rule: `Edit` allows no `Write`.)
+fn what(r: &PermissionRequest) -> &str {
+    &r.tool_name
 }
 
 fn path_of(r: &PermissionRequest) -> String {
