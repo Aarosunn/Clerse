@@ -1289,6 +1289,64 @@ fn the_hubs_undo_and_redo_toast_verbatim_and_a_refused_step_leaves_the_stack() {
     assert_eq!(toast(&m).as_deref(), Some("Nothing to undo"));
 }
 
+/// Hfix: an undo or redo step that gets no answer (the write failed, or it was in flight when
+/// the socket closed) did not surely happen: its entry leaves the stack, and nothing of it is
+/// left in flight, so a later answer to the same call is never taken for that step (its error
+/// is the toast, not swallowed as a gone step's).
+#[test]
+fn a_step_that_gets_no_answer_leaves_the_stack_and_matches_no_later_answer() {
+    use crate::hub::live::Click;
+    use clerse_protocol::{ErrorCode, RpcError};
+    let mut m = filed_model();
+    let toast = |m: &Model| m.menu.toast_text().map(str::to_string);
+    let move_to_work = |m: &mut Model| {
+        m.menu_click(Click::Nav(0));
+        m.menu_click(Click::List);
+        press(m, &["space", "x"]);
+        m.menu_click(Click::Collection(1));
+        m.menu_click(Click::List);
+        let moved = press(m, &["p"]);
+        m.on_response(&moved[0], Ok(json!([])));
+    };
+    // The undo's write fails.
+    move_to_work(&mut m);
+    let back = press(&mut m, &["u"]);
+    assert_eq!(back.len(), 1);
+    m.on_lost(&back[0]);
+    assert!(
+        press(&mut m, &["ctrl-r"]).is_empty(),
+        "the lost step is dropped"
+    );
+    assert_eq!(toast(&m).as_deref(), Some("Nothing to redo"));
+    // A later refusal of the same call is not taken for that step: its error is the toast.
+    m.on_response(
+        &back[0],
+        Err(RpcError::new(ErrorCode::NotFound, "no canvas 1")),
+    );
+    assert_eq!(
+        toast(&m).as_deref(),
+        Some("project.update_many: no canvas 1")
+    );
+
+    // The socket closes with an undo in flight that no connection drained.
+    move_to_work(&mut m);
+    let back = press(&mut m, &["u"]);
+    m.on_disconnected("gone");
+    m.on_connected();
+    assert!(
+        press(&mut m, &["ctrl-r"]).is_empty(),
+        "the lost step is dropped"
+    );
+    m.on_response(
+        &back[0],
+        Err(RpcError::new(ErrorCode::NotFound, "no canvas 1")),
+    );
+    assert_eq!(
+        toast(&m).as_deref(),
+        Some("project.update_many: no canvas 1")
+    );
+}
+
 /// H8b (hub-spec 8): adding a collection, a new canvas (and one restored from Archive), cut,
 /// marks and the filter are not undoable: the Hub's stack stays empty.
 #[test]

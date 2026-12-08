@@ -48,8 +48,10 @@ impl Model {
         self.activity.clear();
         self.leave_modal();
         self.menu_list_pending = false;
-        // The Hub's adds in flight died with the socket too.
+        // The Hub's adds in flight died with the socket too, and so did any undo or redo step
+        // no connection drained (`on_lost` settles the drained ones first).
         self.menu.adding.clear();
+        self.undo.drop_in_flight();
         // A prompt waiting for its root node must not auto-send after reconnect.
         if let Some(p) = self.queued_prompt.take() {
             self.restore_prompt(&p);
@@ -57,8 +59,19 @@ impl Model {
         }
     }
 
+    /// `call` got no answer and never will: its write failed, or the socket closed with it in
+    /// flight. An undo or redo step it was may or may not have happened, so its entry leaves the
+    /// stack ([`Undo::settle`]); then it is a failed send. (`on_response`'s refusals settle
+    /// before calling [`Model::on_send_failed`] themselves: never this, so nothing settles twice.)
+    ///
+    /// [`Undo::settle`]: crate::undo::Undo::settle
+    pub fn on_lost(&mut self, call: &Call) {
+        self.undo.settle(call, true);
+        self.on_send_failed(call);
+    }
+
     /// A call never reached the daemon (write failed, or the socket closed with
-    /// the call in flight): give a prompt back.
+    /// the call in flight), or the daemon refused it: give a prompt back.
     pub fn on_send_failed(&mut self, call: &Call) {
         match call {
             Call::TurnSend {

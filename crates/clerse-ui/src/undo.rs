@@ -103,6 +103,14 @@ impl Undo {
         true
     }
 
+    /// No call in flight will be answered (the socket closed): each undo or redo still waiting
+    /// is settled as refused ([`Undo::settle`]), as it may or may not have happened.
+    pub fn drop_in_flight(&mut self) {
+        while let Some((call, _)) = self.in_flight.first().cloned() {
+            self.settle(&call, true);
+        }
+    }
+
     /// Take back the newest action of `s`; the caller sends `entry.undo`.
     pub fn undo(&mut self, s: Surface) -> Option<&Entry> {
         let st = self.stacks.get_mut(&s)?;

@@ -115,7 +115,7 @@ impl Live {
                 None => Err("not connected".to_string()),
             };
             if let Err(msg) = res {
-                self.model.on_send_failed(&call); // prompts come back
+                self.model.on_lost(&call); // prompts come back
                 self.model.set_error(msg);
             }
         }
@@ -170,7 +170,7 @@ impl Live {
             Incoming::Closed(why) => {
                 if let Some(mut conn) = self.conn.take() {
                     for call in conn.drain() {
-                        self.model.on_send_failed(&call);
+                        self.model.on_lost(&call);
                     }
                 }
                 self.model.on_disconnected(&why);
