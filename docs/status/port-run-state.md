@@ -7,9 +7,9 @@ Re-read the plan's Rules and Watchdogs at every batch start. Calls = judgement c
 |---|---|---|---|---|---|
 | B1 e2e-fake without Read mode | done | | bfc88eb, 5750212 | B1-e2e-plan.png | e2e passes headless (peak 178 MB). It exposed 2 UI bugs, fixed with tests: follow-tail dropped when a turn started; culling ignored scroll offset. Pre-existing, not fixed: a reopened chat shows its top, not its tail. 678 tests |
 | B2 real tier: helper, ledger, $50 stop | done | | 2ef2baa, eabefd8, c467406 | | Real tier in `crates/clerse-daemon/tests/real/`; every real claude goes through `scripts/claude-capped.sh` (--max-budget-usd 1 per process, process cap, stdout kept); ledger rows are true spend read from the kept stdout; a provisional reserve row covers killed runs. 1 real run, $0.006. 714 tests |
-| B3 shot.sh pointer support | doing | | | | |
+| B3 shot.sh pointer support | done | | f6c4cbb, 666309c | B3-e2e-view-held.png, B3-hover-chip.png | `SHOT_POINTER` steps (hover, click, dblclick, drag, mid-drag `shot`). swaymsg cursor cannot reach gpui on a headless seat, so a stdlib Python virtual-pointer client (`scripts/lib/virtual-pointer.py`) drives sway; e2e now drags a View and checks the saved delta exactly. 714 tests |
 | B4 sanitizer + real captures | todo | B2 | | | |
-| B5 memory baseline | todo | B1 | | | |
+| B5 memory baseline | doing | B1 | | | |
 | H1 delete old Hub screens + migration | todo | | | | |
 | H2a collections store | todo | H1 | | | |
 | H2b sidebar | todo | H2a | | | |
@@ -60,3 +60,5 @@ Re-read the plan's Rules and Watchdogs at every batch start. Calls = judgement c
 ## Log
 (one line per resume, stop or watchdog event; per-step heartbeat goes to `target-port-run/heartbeat.log`)
 - 2026-12-08 01:26 run start (session 1): baseline 673 passed / 2 ignored (test peak 306 MB); MemAvailable 18 GB, disk 46 GB; preview server `port-artifact-http` on 8740; morning page artifact 511c3f1b; cap wrappers in `target-port-run/bin/`.
+- 2026-12-08 03:47 usage limit hit. B3 built (uncommitted in tree: .gitignore, ADR 0002 note, scripts/shot.sh, scripts/e2e-fake.sh, scripts/lib/) and Fable-reviewed; findings in `target-port-run/logs/B3-review.md`. Resume: relay findings to a builder, fix, re-gate, commit per `target-port-run/logs/B3-commits.md`; then B5, B4, H1 (briefs ready in `target-port-run/logs/`).
+- 2026-12-08 04:31 resumed after usage reset (session 1 continues); B3 review fixes next.
