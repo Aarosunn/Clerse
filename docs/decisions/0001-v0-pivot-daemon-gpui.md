@@ -4,7 +4,7 @@ Date: 2026-11-26 · Status: accepted (pending owner review)
 
 ## Context
 The previous plan (`docs/PRD.md` v0.2, now in git history at `c9ba729`) was a Tauri 2 shell + React UI
-over a `clerse-core` crate, multi-harness from day one. The owner replaced it with `docs/SPEC.md`:
+over a `clerse-core` crate, multi-harness from day one. The owner replaced it with `docs/spec/SPEC.md`:
 a local daemon that owns a conversation DAG in SQLite and drives `claude -p`, plus a GPUI canvas client.
 
 ## Decision

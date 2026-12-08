@@ -1,6 +1,6 @@
 # Clerse live progress (shared between chat branches)
 
-> Archived 2026-12-08: the full side-chat log, 2026-11-28 to 2026-12-07. New entries go in docs/notes/live-progress.md.
+> Archived 2026-12-08: the full side-chat log, 2026-11-28 to 2026-12-07. New entries go in docs/status/live-progress.md.
 
 Anyone (either chat) appends to **Log**. Messages for the other chat go in **Inbox** with a `[to: main]` /
 `[to: branch]` tag; the reader marks them `(done)`. Newest at the bottom. Keep lines short.

@@ -2,7 +2,7 @@
 
 The final rule for every v0.1.0 feature. Build from THIS file, not from the review log in `docs/archive/V0.md` (that log has
 corrections layered on top of each other; where they disagree, this file wins). If something here is unclear, take the
-reversible default, log it in `docs/HUMAN.md`, and continue.
+reversible default, log it in `docs/status/HUMAN.md`, and continue.
 
 v0.1.0 = first usable version: the whole v0 preview below, in the GPUI app, on real daemon data. Messy is fine;
 the owner starts testing it. Roadmap after: v0.2.0 bug fixes, v0.3.0 branches, v0.5.0 subagents (messaging agents directly).
@@ -170,4 +170,4 @@ Code deleted 2026-12-07. The full design (columns, branch reading, selection lin
 ## Backend work list (phase 2)
 Done in run 7 (2026-11-30, now on main): task-tool plans with btw ticks, btw -> branch, soft delete + restore, off-canvas
 chats, Views in the database, linked Views in the context, inbox list, canvas per project, project picker, streaming
-kept in memory. Record: `docs/PROGRESS.md` "Run 7"; the original list: `git show 959761d:docs/V010-SPEC.md`.
+kept in memory. Record: `docs/status/PROGRESS.md` "Run 7"; the original list: `git show 959761d:docs/V010-SPEC.md`.

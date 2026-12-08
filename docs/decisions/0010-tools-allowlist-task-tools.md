@@ -1,5 +1,5 @@
 # ADR 0010 — The driver passes an explicit `--tools` allowlist, incl. the Task tools
-Date: 2026-11-30 · Status: accepted for `v0.1` (owner reviews the branch) · Spec: `docs/V010-SPEC.md` section 10
+Date: 2026-11-30 · Status: accepted for `v0.1` (owner reviews the branch) · Spec: `docs/spec/V010-SPEC.md` section 10
 
 `claude -p` has no plan tool by default, so the Plan card has nothing to read. Verified 2026-11-30 (claude 2.1.332):
 passing `--tools ...,TaskCreate,TaskUpdate,TaskList` makes the tools appear in `system:init` and Claude uses them;
@@ -62,4 +62,4 @@ which tools exist, every approval still goes through the permission bridge; it n
   up when the tool finishes), not at the node the btw was asked at: the CLI list is per chat, so that is what the
   Plan card at the tip must show, and the note is taken by the next turn from the tip. Only the status of a btw's
   `TaskUpdate` is applied; creates, deletes and renames are logged, not mirrored (the CLI already ran them; risk in
-  `docs/HUMAN.md`).
+  `docs/status/HUMAN.md`).

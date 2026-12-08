@@ -257,7 +257,7 @@ That's it. Nothing else ships in v0.
 
 **v0.1.0 (first usable version):** the whole v0 preview in the GPUI app on real daemon data: workspaces with their own
 canvas, multiple chats (two can run at once, ADR 0008), undo (`u` / `ctrl+r`), Views, btw, branching, hover radials,
-Read mode (cut 2026-12-07, see V010-SPEC), Hub, Plan card. The definition and its feature list are in `docs/V010-SPEC.md`; where it and this section
+Read mode (cut 2026-12-07, see V010-SPEC), Hub, Plan card. The definition and its feature list are in `docs/spec/V010-SPEC.md`; where it and this section
 disagree, it wins.
 ### 6.1 Acceptance criteria (checklist)
 
@@ -298,7 +298,7 @@ disagree, it wins.
 
 - Public release polish (installer, docs, telemetry opt-in)
 
-- Not in v0.1.0 either (`docs/V010-SPEC.md`): subagent directory (a subagent is one Agent tool row); any terminal;
+- Not in v0.1.0 either (`docs/spec/V010-SPEC.md`): subagent directory (a subagent is one Agent tool row); any terminal;
   a branch line that tracks a scrolled-away message; chat-to-chat messages, image-usage cutting, OpenCode Go models;
   the Hub's Files and Columns views; the "Deferred from v0" list in `docs/archive/V0.md`
 
@@ -309,7 +309,7 @@ Superseded: ADR 0002 chose plain GPUI. Original text: docs/archive/SPEC-v0-2026-
 
 ### 7.2 Layout
 
-Superseded by ADR 0004 and `artifact/` (current layout: docs/V010-SPEC.md). Original: archive §7.2.
+Superseded by ADR 0004 and `artifact/` (current layout: docs/spec/V010-SPEC.md). Original: archive §7.2.
 
 ### 7.3 Keybindings (v0)
 SPEC keys win over the mockups. Every key hint visible in a mockup is listed, with what we do about it. Source column: SPEC, v0 (kept from the first UI), handoff (mockups), or an ADR 0004 decision.

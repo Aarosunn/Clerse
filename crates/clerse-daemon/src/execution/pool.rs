@@ -1,4 +1,4 @@
-//! Persistent `claude` processes (docs/PROGRESS.md P1, ADR 0009).
+//! Persistent `claude` processes (docs/status/PROGRESS.md P1, ADR 0009).
 //!
 //! A `claude -p --input-format stream-json` process takes a second user message after `result`,
 //! so a turn that continues from the node a process last produced can write to its stdin instead

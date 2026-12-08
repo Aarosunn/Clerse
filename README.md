@@ -48,7 +48,7 @@ flowchart LR
 ```
 
 - **The daemon owns the data.** Every message is a node in a graph (DAG) stored in SQLite. A branch is just another child of a message. Claude Code's own transcript files are treated as a disposable resume cache.
-- **The UI is replaceable.** It talks to the daemon only through the socket protocol in [`docs/PROTOCOL.md`](docs/PROTOCOL.md), so another client (web, terminal) could be written against the same contract.
+- **The UI is replaceable.** It talks to the daemon only through the socket protocol in [`docs/spec/PROTOCOL.md`](docs/spec/PROTOCOL.md), so another client (web, terminal) could be written against the same contract.
 - **It drives the real CLI.** Clerse is not a new agent or a model wrapper. It runs `claude -p` with stream-json input and output and forks sessions with `--resume … --fork-session`.
 
 ### Safety rules (hard rules in the code and the review process)
@@ -87,7 +87,7 @@ Known limits:
 - **Multiplayer.** Each person keeps their own Clerse and login, with chats shared peer to peer (for example over Tailscale), so a team works from the same context.
 - **Hackathon teams.** Give beginners the same organised, reviewable agent workflow that experienced teams use.
 
-Design notes for all of this live in [`docs/POST-V0.md`](docs/POST-V0.md).
+Design notes for all of this live in [`docs/plans/POST-V0.md`](docs/plans/POST-V0.md).
 
 ## Try it
 
@@ -123,6 +123,6 @@ Checks: `cargo test --workspace` · `cargo clippy --workspace --all-targets -- -
 | `crates/clerse-tape` | Record and replay of the daemon socket, for development. |
 | `fixtures/claude/` | Sanitised recordings of the real `claude` CLI, used by tests. |
 | `scripts/` | End-to-end run against the replay CLI (`e2e-fake.sh`), real-CLI smoke test, screenshot and measuring helpers. |
-| `docs/` | [`SPEC.md`](docs/SPEC.md) (what and why), [`V010-SPEC.md`](docs/V010-SPEC.md) (the v0.1.0 spec), [`PROTOCOL.md`](docs/PROTOCOL.md) (the client contract), [`decisions/`](docs/decisions/) (ADRs), [`PROGRESS.md`](docs/PROGRESS.md) (run records), `archive/` (replaced specs and finished plans). |
+| `docs/` | [`SPEC.md`](docs/spec/SPEC.md) (what and why), [`V010-SPEC.md`](docs/spec/V010-SPEC.md) (the v0.1.0 spec), [`PROTOCOL.md`](docs/spec/PROTOCOL.md) (the client contract), [`decisions/`](docs/decisions/) (ADRs), [`PROGRESS.md`](docs/status/PROGRESS.md) (run records), `archive/` (replaced specs and finished plans). |
 
 License: MIT (declared in `Cargo.toml`).

@@ -1,5 +1,5 @@
 # ADR 0011 — Views are stored in the daemon's database
-Date: 2026-11-30 · Status: accepted for `v0.1` (owner reviews the branch) · Spec: `docs/V010-SPEC.md` section 4, backend item 6
+Date: 2026-11-30 · Status: accepted for `v0.1` (owner reviews the branch) · Spec: `docs/spec/V010-SPEC.md` section 4, backend item 6
 
 v0.1.0 has one window type, the View: a floating window with tabs (diff, file, output, note, image, progress). The
 collection panel lists every View of a chat with its state, and Read mode places them next to the turn they belong to (Read mode cut 2026-12-07).
@@ -13,7 +13,7 @@ Both must survive a restart of the daemon and of the UI, and a chat can run whil
   node). Notes and user images are stored as their own data.
 - The daemon creates the Views Claude opens (an edit -> diff tab, a read/write -> file tab, a command -> output tab) as
   part of the turn, so they exist even when no UI is attached; the UI creates user Views over the socket. New protocol
-  messages (list / create / update / delete-restore) go protocol type -> test -> `docs/PROTOCOL.md`.
+  messages (list / create / update / delete-restore) go protocol type -> test -> `docs/spec/PROTOCOL.md`.
 - What was last sent to the chat per linked View (for "append when missing or changed", spec item 7) is stored too.
 - Window geometry (position, size, tiling) is canvas layout, stored with the per-project canvas layout (spec item 9),
   not on the View row.

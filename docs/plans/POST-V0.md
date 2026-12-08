@@ -13,7 +13,7 @@ Goal: run commands, dev servers and an editor without leaving Clerse. Each step 
 Open: focus switching between two modal apps; daemon running commands means revisiting socket trust (ADR 0003).
 SPEC currently says Clerse is not a terminal multiplexer.
 
-Project picker: real yazi via `--cwd-file` (decided 2026-11-30, see V0.md); later inside the Clerse terminal.
+Project picker: real yazi via `--cwd-file` (decided 2026-11-30, see ../archive/V0.md); later inside the Clerse terminal.
 
 ## Window edges
 - Left (hover radial): notes (editable, persistent: key info, progress lists) and side chats (list, organise, start).
@@ -66,7 +66,7 @@ Add as soon as real use runs into them.
 
 ## History control (2026-11-29, owner ideas; nothing decided, needs an ADR: it touches the claude driver)
 Clerse owns the history (SQLite), so it can clean, edit and rewind what Claude sees. Experiments and verified
-facts: [plans/transcript-rewrite-experiment.md](plans/transcript-rewrite-experiment.md). Run them before building.
+facts: [archive/plans/transcript-rewrite-experiment.md](../archive/plans/transcript-rewrite-experiment.md). Run them before building.
 
 - **Cleaning at a cache miss.** Drop redundant tool calls, status lines, unused skills/MCP. Show the change in the
   UI at once; send the cleaned history only when a cache miss is due anyway (idle past the cache time, model
@@ -188,7 +188,7 @@ Measure first (ccusage, then Clerse's own cache meter); change one thing at a ti
   - Resume from another folder: does `claude -p --resume <id> --fork-session` find the session when run from a new
     worktree folder (sessions are stored per folder)? Decides whether a branch can move into a worktree mid-life.
 
-- Results (run 6, 2026-11-30; details `docs/plans/transcript-rewrite-experiment.md` and `target/run-notes/run6/exp/`):
+- Results (run 6, 2026-11-30; details `docs/archive/plans/transcript-rewrite-experiment.md` and `run6/exp/` (run-notes backup ~/Backups/clerse/run-notes-2026-12-07.tar.zst)):
   - Copy-on-write `target/`: reflink copy is instant and free (same btrfs; /tmp is tmpfs and fails). Build after: 530
     dependency crates fresh, all 5 own crates recompile (absolute paths in fingerprints), 44 s debug. Worth it.
   - Resume from another folder works (session found by id, any cwd, also from a git worktree); the fork's file lands
@@ -215,10 +215,10 @@ Measure first (ccusage, then Clerse's own cache meter); change one thing at a ti
   turn is running, so the order holds).
 - Builds on the run 4 queue tray (sends during a turn are held, sent on Done). Backend: none for idle queueing
   (UI-held); fast multi-send relies on the existing hold-until-Done, or on concurrent turns per chat
-  (`docs/plans/backend-run5-ports.md` item 3) if sends should go to different chats at once.
+  (`docs/archive/plans/backend-run5-ports.md` item 3) if sends should go to different chats at once.
 
 ## Prefix and token savings (2026-11-30 discussion; nothing built, test after Clerse is in daily use)
-Measured (details: docs/plans/transcript-rewrite-experiment.md):
+Measured (details: docs/archive/plans/transcript-rewrite-experiment.md):
 - Owner's real first-call prefix 39.4k tokens vs ≈20k stripped (`--setting-sources project --strict-mcp-config`; repo
   CLAUDE.md still loads). Extra = skills catalogue (~30k chars of names+descriptions), session-start hook output
   (~13k), MCP server text (~11k), deferred-tool names (~6k). Lazy loading is per item, but the catalogue is paid always.
@@ -466,7 +466,7 @@ Goal: Clerse runs everywhere. Order: Linux first, then Mac, then Windows.
 ## Agent integration development: preview to Rust port workflow (2026-12-05 discussion, owner; nothing built)
 A light pipeline, inspired by CI/CD, so decisions are not lost between the preview and the Rust app:
 1. **Plan** (side chat): decisions held until the owner says "queue".
-2. **Queue**: Inbox entry in `target/run-notes/live-progress.md`; source of truth for decisions.
+2. **Queue**: Inbox entry in `docs/status/live-progress.md`; source of truth for decisions.
 3. **Build** (main chat): change the preview, publish; freeze a settled screen (snapshot like `before.html`).
 4. **Port spec**: per frozen screen, one short checklist in `docs/plans/` (behavior/key, preview file it comes from,
    Rust file to change). The preview is the spec, so nothing is re-decided during the port.

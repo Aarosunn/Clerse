@@ -69,7 +69,7 @@ pub enum Source {
     Live(Box<Live>),
 }
 
-/// The rail Add drawer's rows. Note waits for a note editor (docs/HUMAN.md).
+/// The rail Add drawer's rows. Note waits for a note editor (docs/status/HUMAN.md).
 const ADD_ROWS: [ui::DrawerRow; 5] = [
     ui::DrawerRow::new("Chat", Icon::MessageSquare, false),
     ui::DrawerRow::new("Note", Icon::Note, true),

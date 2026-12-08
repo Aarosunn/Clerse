@@ -7,16 +7,16 @@ Current status plus the latest run records; every run must add a record here (CL
 - The 2026-12-07/08 cleanup is done: `artifact/` tracked, Read mode and the Antigravity task removed, crates reshaped into the core-area layout, old docs archived.
 - Tests: 673 passed, 2 ignored; clippy `-D warnings` and `cargo fmt --check` clean.
 - The commits after 947eb53 (`origin/main`) are not pushed.
-- Next: plan the port of the artifact design to the GPUI app + daemon (`docs/V010-SPEC.md`), see `docs/plans/v0.1-slim.md`.
-- Open owner items live in `docs/HUMAN.md`.
-- Paths under `target/run-notes/` in older records are in the backup `~/Backups/clerse/run-notes-2026-12-07.tar.zst`; the side-chat log is `docs/notes/live-progress.md`.
+- Next: plan the port of the artifact design to the GPUI app + daemon (`docs/spec/V010-SPEC.md`), see `docs/plans/v0.1-slim.md`.
+- Open owner items live in `docs/status/HUMAN.md`.
+- Paths under `target/run-notes/` in older records are in the backup `~/Backups/clerse/run-notes-2026-12-07.tar.zst`; the side-chat log is `docs/status/live-progress.md`.
 
 ## Run 7, phase 2 backend on `v0.1` + review fixes (2026-11-30)
 - **What changed (P2):** `--tools` allowlist with the Task tools (ADR 0010); per-branch plans (`plan.get`,
   `plan_updated`) incl. btw ticks; btw -> branch resuming the btw's own session (`aside.branch`, ADR 0007 amendment);
   soft delete + restore for btws and branches; off-canvas chats; Views in the DB (ADR 0011) and linked Views in the
   context; `inbox.list`; `canvas.get/set`; ctrl-o yazi picker; streaming text kept in memory. Migrations 0008-0015.
-  Details per item: `docs/HUMAN.md` "Run 7 P2a-d".
+  Details per item: `docs/status/HUMAN.md` "Run 7 P2a-d".
 - **Review fixes (`target/run-notes/run7/review-p2.md` "Fixes"):** `AskUserQuestion` / `ExitPlanMode` back in
   `--tools`; a btw's branch hangs under the reply it forked at ask time (migration 0016); btw ticks reach the chat's
   tip and only statuses are mirrored (creates/deletes logged; risk in HUMAN.md); the first turn on a btw branch
@@ -35,7 +35,7 @@ Plan: `docs/archive/plans/cleanup-run.md`, run hands-off; one commit per step, F
 
 - **What changed (9 commits, 58daee8..this one):**
   - Artifact source moved out of the git-ignored `target/run-notes/presentation/deck` into tracked `artifact/`
-    (58daee8); the side-chat log to `docs/notes/live-progress.md` (961c988). `target/run-notes/` (251 MB) was
+    (58daee8); the side-chat log to `docs/status/live-progress.md` (961c988). `target/run-notes/` (251 MB) was
     backed up to `~/Backups/clerse/run-notes-2026-12-07.tar.zst` (141.9 MB, 5109 entries), then trashed.
   - Parked post-v0 code deleted: Read mode, the Antigravity task, the page's internal v0 gate from the artifact
     (92861a4, −488 lines); Read mode from the Rust UI and theme (583d54a, −4716 lines, 41 Read-only tests deleted
@@ -58,6 +58,20 @@ Plan: `docs/archive/plans/cleanup-run.md`, run hands-off; one commit per step, F
 - **Deviations from the plan:** UI fixtures stayed in `crates/clerse-ui/src/fixtures/` (they back the `--fixture`
   dev screens, not only tests); protocol data types went to `records.rs`; the old `views/canvas.rs` became
   `canvas/paint.rs`; `docs/plans/core-architecture.md` stays untracked (private business notes, public repo).
-- **Open questions (owner):** `docs/POST-V0.md` (another session's uncommitted edits, untouched) has 8 stale
-  paths; README clips show the old rail and should be re-recorded; HUMAN.md "drop permission-mode bypass" vs the
-  Bypass-wanted decision; ADR 0001–0004 review status; delete the 4 tagged worktree branches or keep them.
+- **Open questions (owner):** README clips show the old rail and should be re-recorded; HUMAN.md "drop
+  permission-mode bypass" vs the Bypass-wanted decision; ADR 0001–0004 review status; delete the 4 tagged worktree
+  branches or keep them. (POST-V0's stale paths were fixed in the docs regroup below.)
+
+## Docs trim and regroup (2026-12-08)
+
+- **What changed:** outdated parts of SPEC (§7.1/7.2/7.4–7.6, §8, §13), PROGRESS, the side-chat log and two finished
+  plans archived (full copies in `docs/archive/`); V010-SPEC's cut Read mode and done backend list shortened;
+  `design/HANDOFF.md` removed (its rules now in the `clerse-theme` crate doc); the side session's POST-V0 notes
+  committed (3708090). Then `docs/` regrouped by job: `spec/`, `status/`, `plans/`, `decisions/`, `media/`,
+  `archive/`, with a one-line index in `docs/README.md`. File names unchanged; every reference repointed (docs,
+  CLAUDE.md, README, 5 code comments, artifact demo data, memories).
+- **How verified:** link check over docs, CLAUDE.md and READMEs: 0 broken; fmt, clippy `-D warnings`, `cargo test
+  --workspace` 673 passed; artifact scripts parse and the Guide demos run with no new errors (the model popover's
+  `getBoundingClientRect` on null at `index.html:2357` during rapid demo restarts is pre-existing). Fable reviewed each
+  batch.
+- **Left:** `migrations/0007_resume_point.sql` still names `docs/PROGRESS.md` (applied migration, not edited).

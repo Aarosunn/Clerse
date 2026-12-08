@@ -58,4 +58,4 @@ No SPEC §4 decision changes.
   no `ExitPlanMode`); the plan came back as plain text, so the `ExitPlanMode` card never arrives in `-p`. (3) is not
   recorded. The `ExitPlanMode` arm in `is_interactive` and its synthetic test cover a request this CLI does not send;
   they stay as a harmless guard. Whether the unasked plan-file write is acceptable under "every tool approval goes
-  through the bridge" is an owner decision: asked in `docs/HUMAN.md`.
+  through the bridge" is an owner decision: asked in `docs/status/HUMAN.md`.

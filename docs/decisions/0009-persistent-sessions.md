@@ -1,5 +1,5 @@
 # ADR 0009 — Persistent stream-json sessions (amends ADR 0001 #2)
-Date: 2026-11-30 · Status: accepted for `v0.1` (owner reviews the branch) · Plan: `docs/PROGRESS.md` "Next (v0.1)" P1
+Date: 2026-11-30 · Status: accepted for `v0.1` (owner reviews the branch) · Plan: `docs/status/PROGRESS.md` "Next (v0.1)" P1
 
 ADR 0001 #2 said: resume always adds `--fork-session`, so every assistant node has its own session id. That stays true
 for every **spawned** process. What changes: a turn that continues from the node a live process just produced no longer
@@ -46,7 +46,7 @@ several nodes. No SPEC §4 decision changes.
   sent. A parked process that prints any of `assistant`, `result`, `control_request`, `system:init` or
   `system:task_notification` is killed at once (logged), so the next send spawns with `--resume-session-at`. Background
   shells therefore die with their process (when it is killed, evicted, idles out or the daemon stops); owner decision
-  in `docs/HUMAN.md`.
+  in `docs/status/HUMAN.md`.
 - Lowering `max_live_processes` kills the extra idle processes at once (`Pool::trim`, review-7 #4).
 
 ## Costs and risks

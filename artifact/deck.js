@@ -109,7 +109,7 @@
     ["a", "● Update(crates/clerse-daemon/tests/permissions.rs)"], ["", "  ⎿  Added 26 lines"],
     ...pbOk(215, PB_T), ["", "     test permissions::late_answer ... ok"], ["", "     test result: ok. 215 passed; 0 failed"],
     ["u", "> Update PROTOCOL.md for the timeout."],
-    ["a", "● Update(docs/PROTOCOL.md)"], ["", "  ⎿  Added 9 lines"],
+    ["a", "● Update(docs/spec/PROTOCOL.md)"], ["", "  ⎿  Added 9 lines"],
     ["u", "> Commit it."],
     ["a", "● Bash(git commit -am \"permissions time out and deny\")"],
     ["", "  ⎿  [main 4f2c9e1] permissions time out and deny"], ["", "     4 files changed, 61 insertions(+), 41 deletions(-)"],
@@ -487,7 +487,7 @@
 
   /* ---- 11: future work. Step 0 = the contents; odd steps open one section full-slide, even steps come back to the contents with the next title lit.
      Sources: Harness2 paper (docs/Harness2.pdf, arXiv:2610.14224: abstract numbers, "each component is mounted as a file", lessons file);
-     docs/POST-V0.md "Quota scheduler" and "Multiplayer" (nothing built) ---- */
+     docs/plans/POST-V0.md "Quota scheduler" and "Multiplayer" (nothing built) ---- */
   const FW = [
     { t: "Recursive harness", lines: [
         "A harness is everything around the model: prompts, skills, tool rules, helper scripts. Each one is a file.",

@@ -14,7 +14,7 @@ Things the overnight agent could not do or decide alone. Nothing needed sudo.
       `--permission-mode manual` so a global `defaultMode: auto` can't bypass the permission bridge.
 - [ ] **Protocol additions** beyond SPEC §5.2: `turn.cancel`, events `node_created`, `node_updated`,
       `tool_result`, `permission_resolved`; `branch.create` takes `project_id` (+ optional `parent_id`).
-      Run 6 (now on `main`, see `docs/PROTOCOL.md` and ADRs 0005, 0006): `turn.resend`; `turn.send`
+      Run 6 (now on `main`, see `docs/spec/PROTOCOL.md` and ADRs 0005, 0006): `turn.resend`; `turn.send`
       options `model`, `effort`, `permission_mode`; `context.usage` and the `context_usage` event;
       node fields `finished_at`, `end` (EndReason), `api_status`, `resend_of`, `effort`,
       `permission_mode`, `resume_fallback`; `ToolCall.started_at` / `finished_at` / `permission`;

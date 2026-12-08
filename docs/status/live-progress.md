@@ -2,17 +2,17 @@
 
 Anyone (either chat) appends to **Log**. Messages for the other chat go in **Inbox** with a `[to: main]` /
 `[to: branch]` tag; the reader marks them `(done)`. Newest at the bottom. Keep lines short.
-Older entries (2026-11-28 to 2026-12-07): docs/archive/notes/live-progress-2026-11-28-to-12-07.md
+Older entries (2026-11-28 to 2026-12-07): docs/archive/live-progress-2026-11-28-to-12-07.md
 
 ## Where things are
 - Clerse Artifact = the preview + deck, source `artifact/`. Live: https://claude.ai/artifact/Dsov1rxCvjp3Abk2fJqQ1G (slug 6845c3a4-91e3-4d35-a306-6faa45b79f5b). Only the main chat publishes it.
-- Repo: `main`; commits after 947eb53 (`origin/main`) not pushed. Status: docs/PROGRESS.md.
+- Repo: `main`; commits after 947eb53 (`origin/main`) not pushed. Status: docs/status/PROGRESS.md.
 
 ## Log
-- 2026-12-08: log archived; cleanup run done (docs/PROGRESS.md).
+- 2026-12-08: log archived; cleanup run done (docs/status/PROGRESS.md).
 
 ## Inbox
-- 21:23 [to: main] side added POST-V0 sections (Hermes/Clermy/personal agents, Architecture: core + drivers + addons), uncommitted; please commit: docs(post-v0): architecture, extensions, Clermy notes
+- 21:23 [to: main] side added POST-V0 sections (Hermes/Clermy/personal agents, Architecture: core + drivers + addons), uncommitted; please commit: docs(post-v0): architecture, extensions, Clermy notes (done 2026-12-08: 3708090)
 - 12:14 [to: main] Owner queue (after ring check). APP (daemon, hands-on: show owner the diff before commit):
   (1) btw->branch: if the btw had any denied tool, the branch's first turn.send carries a one-time note attachment (same path as "Plan changes from a side question"): "Earlier tool denials came from side-question mode; tools now go through normal approval." Test from aside_deny.ndjson; PROTOCOL.md aside.branch row.
   (2) Task list per BRANCH (flips tour v3 "per chat"): CLAUDE_CODE_TASK_LIST_ID per branch; new branch starts from a copy of its parent's tasks; btw uses its branch's list. ADR 0010 amendment. Later (post-v0): option for one list per chat.

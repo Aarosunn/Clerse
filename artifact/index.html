@@ -2625,7 +2625,7 @@
      "/" rule (owner 2026-12-05): Clerse handles the shortcuts below; everything else is sent to Claude as typed.
      ponytail: fixture lists; the app fills skills from the CLI init slash_commands and files from the workspace. */
   const SUG_FILES = ["crates/clerse-ui/src/views/input.rs", "crates/clerse-ui/src/queue.rs", "crates/clerse-ui/src/views/settings.rs", "crates/clerse-ui/tests/composer.rs",
-    "crates/clerse-daemon/src/store.rs", "crates/clerse-daemon/src/permissions.rs", "crates/clerse-daemon/tests/timeouts.rs", "crates/clerse-protocol/src/lib.rs", "docs/SPEC.md"];
+    "crates/clerse-daemon/src/store.rs", "crates/clerse-daemon/src/permissions.rs", "crates/clerse-daemon/tests/timeouts.rs", "crates/clerse-protocol/src/lib.rs", "docs/spec/SPEC.md"];
   const SLASH_NATIVE = {
     clear: ["clears this chat, fresh session", () => clearSoft()],
     model: ["opens the model picker", () => openModels()],
@@ -2731,9 +2731,9 @@
   const FILE_TEXT = {
     "crates/clerse-daemon/src/store.rs": ["use rusqlite::{params, Connection};", "", "/// One message in the DAG. `parent_id` is None only for a thread's first message.", "pub struct Message {", "    pub id: i64,", "    pub parent_id: Option<i64>,", "    pub role: Role,", "    pub created_ms: i64,", "}", "", "impl Store {", "    pub fn children(&self, id: i64) -> Result<Vec<Message>> {", "        let mut q = self.db.prepare(\"SELECT * FROM messages WHERE parent_id = ?1\")?;", "        q.query_map(params![id], Message::from_row)?.collect()", "    }", "}"],
     "crates/clerse-protocol/src/lib.rs": ["//! Every IPC message. No I/O here.", "", "#[derive(Serialize, Deserialize)]", "pub struct Branch {", "    pub from: i64,     // the reply the new branch grows from", "    pub prompt: String,", "}", "", "pub fn preorder(nodes: &[Node]) -> Vec<i64> { /* ... */ }"],
-    "docs/SPEC.md": ["## 5. The conversation DAG", "", "Every message has at most one parent. A branch is a second", "child of the same reply; nothing is copied.", "", "Our SQLite DAG is the source of truth. Claude's JSONL", "transcripts are a disposable resume cache."],
+    "docs/spec/SPEC.md": ["## 5. The conversation DAG", "", "Every message has at most one parent. A branch is a second", "child of the same reply; nothing is copied.", "", "Our SQLite DAG is the source of truth. Claude's JSONL", "transcripts are a disposable resume cache."],
   };
-  const SEARCH_HITS = ["crates/clerse-daemon/src/store.rs:5   pub parent_id: Option<i64>,", "crates/clerse-daemon/src/store.rs:13  ... WHERE parent_id = ?1", "crates/clerse-daemon/src/ipc.rs:88    let parent_id = req.from;", "crates/clerse-protocol/src/lib.rs:41  pub parent_id: Option<i64>,", "crates/clerse-ui/src/derive.rs:212   by_parent.entry(m.parent_id)", "docs/PROTOCOL.md:57                  parent_id   integer or null"];
+  const SEARCH_HITS = ["crates/clerse-daemon/src/store.rs:5   pub parent_id: Option<i64>,", "crates/clerse-daemon/src/store.rs:13  ... WHERE parent_id = ?1", "crates/clerse-daemon/src/ipc.rs:88    let parent_id = req.from;", "crates/clerse-protocol/src/lib.rs:41  pub parent_id: Option<i64>,", "crates/clerse-ui/src/derive.rs:212   by_parent.entry(m.parent_id)", "docs/spec/PROTOCOL.md:57                  parent_id   integer or null"];
   const CMDS = {
     run: { cmd: "cargo test -p clerse-daemon", secs: 3.2, ok: true, meta: "12 passed", out: ["   Compiling clerse-daemon v0.1.0", "    Finished test [unoptimized + debuginfo] target(s) in 2.71s", "     Running unittests src/lib.rs", "running 12 tests", "test store::tests::branch_is_second_child ... ok", "test store::tests::children_in_order ... ok", "test ipc::tests::unknown_method_is_error ... ok", "...", "test result: ok. 12 passed; 0 failed; 0 ignored"] },
     fail: { cmd: "cargo test -p clerse-ui", secs: 2.6, ok: false, meta: "1 failed", out: ["running 31 tests", "test composer::tests::send_as_switch ... FAILED", "", "failures:", "---- composer::tests::send_as_switch stdout ----", "thread 'composer::tests::send_as_switch' panicked at src/composer.rs:418:9:", "expected the Continue/Branch switch, found none", "", "test result: FAILED. 30 passed; 1 failed; 0 ignored"] },
@@ -3942,7 +3942,7 @@
   const READ_STEPS = [["Read", "crates/clerse-daemon/src/store.rs", 650, `${FILE_TEXT["crates/clerse-daemon/src/store.rs"].length} lines`],
                    ["Read", "crates/clerse-protocol/src/lib.rs", 480, `${FILE_TEXT["crates/clerse-protocol/src/lib.rs"].length} lines`],
                    ["Search", "\"parent_id\" in crates/, docs/", 700, `${SEARCH_HITS.length} hits`],
-                   ["Read", "docs/SPEC.md", 420, `${FILE_TEXT["docs/SPEC.md"].length} lines`]];
+                   ["Read", "docs/spec/SPEC.md", 420, `${FILE_TEXT["docs/spec/SPEC.md"].length} lines`]];
   const runGroup = async (steps, o) => {
     const g = document.createElement("div"); g.className = "tgroup live"; const items = [];
     g.innerHTML = `<button class="tsum" type="button"><span class="ticon">${WRENCH}</span><span class="tk"></span><span class="ta"></span><span class="tm"></span><span class="tst">${SPIN}</span></button><div class="trows"></div>`;
@@ -4635,7 +4635,7 @@
   };
 
   /* ---- top subagent directory (fake data) ---- */
-  const AGT = ["Read crates/clerse-daemon/src/permissions.rs", "Grep \"pending\" in crates/", "Read docs/PROTOCOL.md", "Bash cargo test -p clerse-protocol", "Read crates/clerse-daemon/src/ipc.rs", "Grep \"timeout\" in crates/clerse-daemon", "Edit crates/clerse-daemon/src/permissions.rs", "Bash cargo clippy --workspace"];
+  const AGT = ["Read crates/clerse-daemon/src/permissions.rs", "Grep \"pending\" in crates/", "Read docs/spec/PROTOCOL.md", "Bash cargo test -p clerse-protocol", "Read crates/clerse-daemon/src/ipc.rs", "Grep \"timeout\" in crates/clerse-daemon", "Edit crates/clerse-daemon/src/permissions.rs", "Bash cargo clippy --workspace"];
   const ag = { list: [], open: false, sel: 0, n: 0 };
   const agWrap = document.createElement("div"); agWrap.className = "cagents"; agWrap.hidden = true;
   agWrap.innerHTML = `<div class="ag-panel" hidden><div class="ag-top"><div class="ag-tabs" role="tablist" aria-label="Subagents"></div><button type="button" class="ag-clear" hidden>clear finished</button></div><div class="ag-body"></div></div><button type="button" class="ag-bar" aria-expanded="false" title="Subagents"><i class="ag-eye"></i><span class="ag-sum"></span><span class="ag-seg" aria-hidden="true"></span><span class="ag-chev" aria-hidden="true"></span></button>`;

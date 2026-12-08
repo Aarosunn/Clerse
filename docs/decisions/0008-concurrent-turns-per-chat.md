@@ -22,7 +22,7 @@ No other SPEC §4 decision changes.
 
 ## Costs and risks
 - Two `claude` processes may edit one working directory (two chats in one workspace). Already true across workspaces
-  sharing a path and for forks (SPEC §4.3). Listed in `docs/HUMAN.md` "Known gaps".
+  sharing a path and for forks (SPEC §4.3). Listed in `docs/status/HUMAN.md` "Known gaps".
 - "Allow always" is remembered per (project, tool) (ADR 0001 #8), so an "always" given in chat A also approves that
   tool in chat B of the same workspace, unseen. Not changed here.
 - Rate limits and quota are shared by all running turns.

@@ -1,8 +1,8 @@
 # v0 progress
 
-> Archived 2026-12-08: the full run log from 2026-11-26 to the 2026-12-08 cleanup. Current status and new run records: docs/PROGRESS.md.
+> Archived 2026-12-08: the full run log from 2026-11-26 to the 2026-12-08 cleanup. Current status and new run records: docs/status/PROGRESS.md.
 
-> The 2026-12-07 cleanup removes `target/run-notes/`; paths under it in older records are in the backup `~/Backups/clerse/run-notes-2026-12-07.tar.zst`. The artifact moved to `artifact/`, the side-chat log to `docs/notes/live-progress.md`.
+> The 2026-12-07 cleanup removes `target/run-notes/`; paths under it in older records are in the backup `~/Backups/clerse/run-notes-2026-12-07.tar.zst`. The artifact moved to `artifact/`, the side-chat log to `docs/status/live-progress.md`.
 > Cut 2026-12-07: Read mode, the Antigravity task, and the Hub's Files and Columns views (entries below are history). Their mockups (`reading-*`, `menu-2`, `menu-3`, `canvas-3`, `misc-5`) are deleted (git history); finished plans and `V0.md` moved to `docs/archive/`.
 
 Acceptance criteria: `docs/SPEC.md` §6.1. Orchestrator updates this file; `ALL DONE` at the bottom ends the overnight loop.

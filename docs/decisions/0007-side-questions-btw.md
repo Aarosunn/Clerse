@@ -19,7 +19,7 @@ permission bridge") for one narrow case. No other SPEC §4 decision changes.
   and wrote 337. Safety rests on `--permission-prompts none` (nothing that would prompt runs; no `control_request`
   appeared) plus the daemon's own deny. Tools that need no approval still run: read-only ones in the chat's working
   tree, and (ADR 0010) the Task tools on the chat's shared task list; the daemon mirrors only status ticks
-  (`docs/HUMAN.md`, needs sign-off).
+  (`docs/status/HUMAN.md`, needs sign-off).
 - ~~`--no-session-persistence`: no transcript on disk.~~ Amended 2026-11-30 (below): the transcript is kept.
 - Storage: an `asides` table (migration 0005), not a "side" flag on `nodes`: every reader of `node.list` would
   otherwise have to filter it out. Question and answer are never in the DAG and never in the main session.
@@ -49,7 +49,7 @@ not exercise with these flags. The safety property therefore rests on the CLI's 
 ## Amendment 2026-11-30: btw transcripts are kept (V010-SPEC 5, run 7 P2c)
 - Why: V010-SPEC 5 (owner-reviewed) says "Turn into branch" RESUMES the btw's own forked session: no rerun, cache
   warm, forked from when the btw was asked. With `--no-session-persistence` there is no transcript to resume, so P2b
-  re-asked the question (one more answer, docs/HUMAN.md).
+  re-asked the question (one more answer, docs/status/HUMAN.md).
 - Decision: `aside_command` drops `--no-session-persistence`. The btw's `session_id` (from its init; the rerun's when
   the forked session was gone) is stored on the aside row (migration 0012, store only, not in the protocol).
   `aside.branch` makes the branch's first turn from the btw's question and answer without a model call; its reply
