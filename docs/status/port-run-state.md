@@ -8,9 +8,9 @@ Re-read the plan's Rules and Watchdogs at every batch start. Calls = judgement c
 | B1 e2e-fake without Read mode | done | | bfc88eb, 5750212 | B1-e2e-plan.png | e2e passes headless (peak 178 MB). It exposed 2 UI bugs, fixed with tests: follow-tail dropped when a turn started; culling ignored scroll offset. Pre-existing, not fixed: a reopened chat shows its top, not its tail. 678 tests |
 | B2 real tier: helper, ledger, $50 stop | done | | 2ef2baa, eabefd8, c467406 | | Real tier in `crates/clerse-daemon/tests/real/`; every real claude goes through `scripts/claude-capped.sh` (--max-budget-usd 1 per process, process cap, stdout kept); ledger rows are true spend read from the kept stdout; a provisional reserve row covers killed runs. 1 real run, $0.006. 714 tests |
 | B3 shot.sh pointer support | done | | f6c4cbb, 666309c | B3-e2e-view-held.png, B3-hover-chip.png | `SHOT_POINTER` steps (hover, click, dblclick, drag, mid-drag `shot`). swaymsg cursor cannot reach gpui on a headless seat, so a stdlib Python virtual-pointer client (`scripts/lib/virtual-pointer.py`) drives sway; e2e now drags a View and checks the saved delta exactly. 714 tests |
-| B4 sanitizer + real captures | doing | B2 | | | |
+| B4 sanitizer + real captures | done | B2 | 3ac526a, 45ef9a0, f5df688, 9e81f81, 93bedc9, aef4c03, b6018db | | Sanitizer + free scan (no home/user/mcp names/tokens/billing state); recorder on the real tier; 2.1.339 captures: subagent (`Agent` tool, parent_tool_use_id, task_* system lines, no effort field), modes auto/plan (auto ran Write+Bash with no prompt; plan answered on Sonnet with --model haiku), /clear = new session in-process (cost restarts), aliases (fable = claude-fable-5-2, API accepts it), task tools never prompt. Findings in `fixtures/claude/README.md`. Real spend $0.68 (fable turn $0.51). 754 tests |
 | B5 memory baseline | done | B1 | e65e413 | | `docs/status/memory-baseline.md`: largest peaks clerse-ui lib tests 222 MB, whole gate 306 MB, e2e 187 MB, app shot 167 MB (cap 4 GB). Fable review fixes applied by the coordinator (unit wording, two-rule guidance, re-measure commands) |
-| H1 delete old Hub screens + migration | todo | | | | |
+| H1 delete old Hub screens + migration | doing | | | | |
 | H2a collections store | todo | H1 | | | |
 | H2b sidebar | todo | H2a | | | |
 | H3 list | todo | H1 | | | |
@@ -62,3 +62,4 @@ Re-read the plan's Rules and Watchdogs at every batch start. Calls = judgement c
 - 2026-12-08 01:26 run start (session 1): baseline 673 passed / 2 ignored (test peak 306 MB); MemAvailable 18 GB, disk 46 GB; preview server `port-artifact-http` on 8740; morning page artifact 511c3f1b; cap wrappers in `target-port-run/bin/`.
 - 2026-12-08 03:47 usage limit hit. B3 built (uncommitted in tree: .gitignore, ADR 0002 note, scripts/shot.sh, scripts/e2e-fake.sh, scripts/lib/) and Fable-reviewed; findings in `target-port-run/logs/B3-review.md`. Resume: relay findings to a builder, fix, re-gate, commit per `target-port-run/logs/B3-commits.md`; then B5, B4, H1 (briefs ready in `target-port-run/logs/`).
 - 2026-12-08 04:31 resumed after usage reset (session 1 continues); B3 review fixes next.
+- 2026-12-08 06:10 part B done; end-of-B `scripts/e2e-fake.sh` passed (peak 1.1 GB on the first run after a build; baseline 187 MB, B1 saw the same cold-cache peak).
