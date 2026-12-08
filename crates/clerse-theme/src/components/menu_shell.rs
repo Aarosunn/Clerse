@@ -29,59 +29,101 @@ fn sized_cell(c: &Column, d: Div) -> AnyElement {
     d.overflow_hidden().into_any_element()
 }
 
-/// [`table_row`] with the wider checkbox-to-icon gap of menu-4 (identical without a checkbox).
-/// `RowKind::Current` is the quiet cursor (the sidebar has the keyboard): the pill behind the
-/// cursor row's text (preview `.sbfoc .cm-tr.cur`).
-pub fn ws_table_row(
-    kind: RowKind,
-    checked: Option<bool>,
-    lead: Option<Icon>,
-    columns: &[Column],
-    cells: Vec<Cell>,
-) -> ListRow {
-    let cursor = matches!(kind, RowKind::Cursor | RowKind::Current);
-    let mut r = list_row(kind);
-    if let Some(c) = checked {
-        r = r.child(any(checkbox(c)));
-        // menu-4: the icon sits 16 px further right of the checkbox than the row gap alone gives.
-        r = r.child(any(div().w(u(4.)).flex_none()));
+/// How a Hub list row looks (menu.css `.cm-tr`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RowLook {
+    /// The list's cursor: the accent fill, cursor-coloured text.
+    pub cursor: bool,
+    /// The cursor goes quiet while the sidebar has the keys: the grey pill, not the accent
+    /// (menu.css `.sbfoc .cm-tr.cur`).
+    pub quiet: bool,
+    /// Marked: the grey pill and a 5 px dot at the row's left edge.
+    pub marked: bool,
+    /// Cut, waiting for its paste: faded.
+    pub cut: bool,
+}
+
+/// The agent mark's colour at rest and under the pointer (preview `.cm-ag`): lighter than a
+/// plain icon and brighter on hover; near-white on the cursor row, where hover changes nothing
+/// (`.cm-tr.cur .cm-ag` wins).
+fn mark_colors(cursor: bool) -> (u32, Option<u32>) {
+    if cursor {
+        (AGENT_MARK_ON_ACCENT, None)
+    } else {
+        (TEXT_SECONDARY, Some(TEXT_PROSE))
     }
-    r = r.child(any(div()
-        .w(u(LEAD_W))
+}
+
+/// A Hub list row (menu.js `wsRow`): 40 px, the agent mark centred in its 16 px lead, then the
+/// cells at their columns' widths (the name medium 13.8, the collection 14, counts and times
+/// mono 12, the status pill). The hover fill is the caller's ([`hit`]); a cursor row covers it.
+pub fn hub_row(look: RowLook, lead: Icon, columns: &[Column], cells: Vec<Cell>) -> Div {
+    use gpui::InteractiveElement;
+    let cursor = look.cursor;
+    let fg = |c: u32| if cursor { CURSOR_TEXT } else { c };
+    let mut r = div()
+        .relative()
+        .w_full()
+        .h(u(40.))
         .flex_none()
+        .px(u(14.))
         .flex()
-        .justify_center()
-        .children(lead.map(|i| {
-            // The agent mark is lighter than a plain icon (preview `.cm-ag`), white-ish on the cursor row.
-            let mark = matches!(i, Icon::AgentClaude | Icon::AgentCodex);
-            let c = match (mark, cursor) {
-                (true, true) => AGENT_MARK_ON_ACCENT,
-                (true, false) => TEXT_SECONDARY,
-                (false, true) => CURSOR_TEXT,
-                (false, false) => TEXT_HINT,
-            };
-            icon(i, u(14.), color(c))
-        }))));
+        .items_center()
+        .gap(u(12.))
+        .border_b_1()
+        .border_color(color(ROW_DIVIDER));
+    if cursor {
+        r = r
+            .rounded(u(8.))
+            .border_color(gpui::transparent_black())
+            .bg(color(if look.quiet { PILL } else { ACCENT }));
+    } else if look.marked {
+        r = r.rounded(u(8.)).bg(color(PILL));
+    }
+    if look.cut {
+        r = r.opacity(CUT_OPACITY);
+    }
+    if look.marked {
+        r = r.child(
+            div()
+                .absolute()
+                .left(u(MARK_DOT_LEFT))
+                .top(u((40. - 1. - MARK_DOT) / 2.))
+                .size(u(MARK_DOT))
+                .rounded_full()
+                .bg(color(fg(ACCENT))),
+        );
+    }
+    let (mark, hover) = mark_colors(cursor);
+    let mut mark = icon(lead, u(14.), color(mark));
+    if let Some(h) = hover {
+        mark = mark.hover(move |s| s.text_color(color(h)));
+    }
+    r = r.child(
+        div()
+            .w(u(LEAD_W))
+            .flex_none()
+            .flex()
+            .justify_center()
+            .child(mark),
+    );
     for (c, cell) in columns.iter().zip(cells) {
         let body = match cell {
-            Cell::Text(t) => {
-                let tx = if c.strong {
-                    text_w(13.8, if cursor { CURSOR_TEXT } else { TEXT }, WEIGHT_MEDIUM)
-                } else {
-                    text(
-                        TYPE_TABLE_ROW,
-                        if cursor { CURSOR_TEXT } else { TEXT_SECONDARY },
-                    )
-                };
-                tx.flex().items_center().child(ellipsis(t))
-            }
-            Cell::Mono(t) => mono(TYPE_META, if cursor { CURSOR_TEXT } else { TEXT_HINT })
+            Cell::Text(t) if c.strong => text_w(TYPE_TABLE_NAME, fg(TEXT), WEIGHT_MEDIUM)
                 .flex()
                 .items_center()
                 .child(ellipsis(t)),
-            // Running and waiting rows get the compact pill; any other state keeps dot + word.
-            Cell::Status(d @ (DotState::Running | DotState::Waiting), t) => {
-                div().flex().child(status_pill(
+            Cell::Text(t) => text(TYPE_TABLE_ROW, fg(TEXT_SECONDARY))
+                .flex()
+                .items_center()
+                .child(ellipsis(t)),
+            Cell::Mono(t) => mono(TYPE_META, fg(TEXT_HINT))
+                .flex()
+                .items_center()
+                .child(ellipsis(t)),
+            // The pill is never cut short (menu.css `.cm-pill`): the column keeps room for it.
+            Cell::Status(d, t) => div().flex().child(
+                status_pill(
                     if d == DotState::Waiting {
                         Pill::Waiting
                     } else {
@@ -93,117 +135,71 @@ pub fn ws_table_row(
                     } else {
                         PillSize::Row
                     },
-                ))
-            }
-            Cell::Status(d, t) => text(
-                TYPE_META,
-                if cursor {
-                    CURSOR_TEXT
-                } else if d == DotState::Waiting {
-                    ACCENT_TEXT
-                } else {
-                    TEXT_HINT
-                },
-            )
-            .flex()
-            .items_center()
-            .gap(u(8.))
-            .child(div().w(u(10.)).flex().justify_center().child(dot(
-                // On the accent fill any visible dot must be near-white to read.
-                if cursor && d != DotState::None {
-                    DotState::OnAccent
-                } else {
-                    d
-                },
-            )))
-            .child(ellipsis(t)),
-            Cell::TwoLine(a, b) => div()
-                .flex()
-                .flex_col()
-                .gap(u(3.))
-                .min_w_0()
-                .overflow_hidden()
-                // Long commands and paths end in an ellipsis instead of being cut mid-glyph.
-                .child(mono(TYPE_MONO_CODE, TEXT).w_full().truncate().child(a))
-                .child(
-                    text(TYPE_META, if cursor { TEXT } else { TEXT_HINT })
-                        .w_full()
-                        .truncate()
-                        .child(b),
-                ),
-            Cell::Empty => div(),
+                )
+                .debug_selector(|| "ws-pill".into()),
+            ),
+            Cell::TwoLine(..) | Cell::Empty => div(),
         };
         r = r.child(sized_cell(c, body));
     }
     r
 }
 
-pub fn ws_table_header(columns: &[Column], checkbox_col: bool, sorted: Option<usize>) -> Div {
-    ws_table_header_sort(columns, checkbox_col, sorted.map(|i| (i, false)), None)
-}
-
-/// Called with the index of the clicked header cell (among `columns`).
-pub type SortFn = std::rc::Rc<dyn Fn(usize, &mut gpui::Window, &mut gpui::App)>;
-
-/// [`ws_table_header`] with the sort direction (`sorted` is `(column, ascending)`: the chevron
-/// points up for ascending) and, when `on_sort` is given, clickable column names.
-pub fn ws_table_header_sort(
-    columns: &[Column],
-    checkbox_col: bool,
-    sorted: Option<(usize, bool)>,
-    on_sort: Option<SortFn>,
-) -> Div {
-    use gpui::{InteractiveElement, StatefulInteractiveElement};
-    // Like a plain list row, but the rule under the header is the brighter STATUS_RULE.
+/// The Hub list's column names (menu.css `.cm-th`): 36 px over the brighter rule, 12 px hint,
+/// 2 px above the first row. The name's cell also spans the rows' mark lead (16 + 12 px), so
+/// every later column lines up with [`hub_row`]. The list is not sortable: the names are labels.
+pub fn hub_head(columns: &[Column]) -> Div {
     let mut r = div()
         .w_full()
         .h(u(36.))
         .flex_none()
+        .mb(u(2.))
         .px(u(14.))
         .flex()
         .items_center()
         .gap(u(12.))
         .border_b_1()
         .border_color(color(STATUS_RULE));
-    if checkbox_col {
-        r = r.child(checkbox(false));
-        r = r.child(div().w(u(4.)).flex_none());
-    }
     for (i, c) in columns.iter().enumerate() {
-        let on = sorted.map(|s| s.0) == Some(i);
-        let mut d = text(TYPE_META, if on { TEXT } else { TEXT_HINT })
+        let d = text(TYPE_META, TEXT_HINT)
             .flex()
             .items_center()
-            .gap(u(4.))
+            .overflow_hidden()
             .child(ellipsis(c.name.clone()));
-        if on {
-            let chevron = icon(Icon::ChevronDown, u(12.), color(TEXT));
-            d = d.child(if sorted.is_some_and(|s| s.1) {
-                chevron.with_transformation(gpui::Transformation::rotate(gpui::percentage(0.5)))
-            } else {
-                chevron
-            });
-        }
-        d = match c.width {
-            Some(w) => d.w(u(w + if i == 0 { 28. } else { 0. })).flex_none(),
+        r = r.child(match c.width {
+            Some(w) => d
+                .w(u(w + if i == 0 { LEAD_W + 12. } else { 0. }))
+                .flex_none(),
             None => d.flex_1().min_w_0(),
-        };
-        let d = d.overflow_hidden();
-        r = r.child(match &on_sort {
-            Some(f) => {
-                let f = f.clone();
-                // The name brightens on hover; the cell keeps its size.
-                d.id(("sort", i))
-                    .debug_selector(move || format!("ws-head-{i}"))
-                    .cursor_pointer()
-                    .hover(|s| s.text_color(color(TEXT)))
-                    .on_click(move |_, w, cx| f(i, w, cx))
-                    .into_any_element()
-            }
-            None => d.into_any_element(),
         });
     }
     r
+}
+
+/// An empty Hub list (menu.css `.cm-empty`): the message, its quieter line, and a button
+/// (the caller's, e.g. "New canvas") centred under the column names.
+pub fn hub_empty(message: &str, sub: Option<&str>, button: Option<AnyElement>) -> Div {
+    let sh = |s: &str| SharedString::from(s.to_string());
+    div()
+        .w_full()
+        .py(u(56.))
+        .px(u(24.))
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap(u(8.))
+        .child(
+            text(TYPE_BODY, TEXT_SECONDARY)
+                .line_height(gpui::relative(HUB_LINE_HEIGHT))
+                .child(sh(message)),
+        )
+        .children(sub.map(|s| {
+            text(TYPE_EMPTY_SUB, TEXT_HINT)
+                .line_height(gpui::relative(HUB_LINE_HEIGHT))
+                .mb(u(10.))
+                .child(sh(s))
+        }))
+        .children(button)
 }
 
 /// A one-line text that ends in an ellipsis when its cell is narrower than it.
@@ -213,8 +209,11 @@ fn ellipsis(t: impl Into<SharedString>) -> Div {
 
 /// Top-bar search field: 36 px grey pill, as wide as its box up to 560 (menu top bar).
 pub fn top_search(placeholder: &str, key: Option<&str>) -> Div {
-    search_field_sized(placeholder, key, 560., TYPE_SEARCH_HINT)
-        .w_full()
+    search_bar(search_field_sized(placeholder, key, 560., TYPE_SEARCH_HINT))
+}
+
+fn search_bar(d: Div) -> Div {
+    d.w_full()
         .max_w(u(560.))
         .h(u(36.))
         .px(u(12.))
@@ -222,6 +221,43 @@ pub fn top_search(placeholder: &str, key: Option<&str>) -> Div {
         .border_color(gpui::transparent_black())
         .min_w_0()
         .overflow_hidden()
+}
+
+/// The top bar's search box while the filter is open (menu.js `.cm-sinput`): the text typed in
+/// 14 px, the caret after it while it has the keys, or the placeholder "Filter" when empty.
+pub fn top_filter(typed: &str, typing: bool) -> Div {
+    let sh = |s: &str| SharedString::from(s.to_string());
+    let field = div()
+        .flex_1()
+        .min_w_0()
+        .overflow_hidden()
+        .flex()
+        .items_center()
+        .children((!typed.is_empty()).then(|| text(TYPE_BODY, TEXT).child(sh(typed))))
+        // Like an input's caret the bar takes no room: the placeholder starts under it.
+        .children(typing.then(|| {
+            div()
+                .w(u(0.))
+                .flex_none()
+                .child(div().w(u(1.5)).h(u(17.)).bg(color(SEARCH_CARET)))
+        }))
+        // The input's placeholder (Chrome's own grey, #757575): the hint grey is nearest.
+        .children(
+            typed
+                .is_empty()
+                .then(|| text(TYPE_BODY, TEXT_HINT).child(sh("Filter"))),
+        );
+    search_bar(
+        div()
+            .flex()
+            .items_center()
+            .cursor_text()
+            .rounded(u(10.))
+            .bg(color(PILL))
+            .border_1()
+            .child(icon(Icon::Search, u(15.), color(TEXT_HINT)))
+            .child(field),
+    )
 }
 
 /// Dim over the menu behind the settings sheet (misc-7: #131211 lands on #0D0C0B).
@@ -594,4 +630,17 @@ pub fn menu_bulge(label: &str, count: Option<u32>, alert: bool) -> Div {
                     }
                 })),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// menu.css `.cm-tr .cm-ag:hover` brightens the mark, but `.cm-tr.cur .cm-ag` wins on the
+    /// cursor row: there the pointer leaves it as it is.
+    #[test]
+    fn the_agent_mark_brightens_under_the_pointer_except_on_the_cursor_row() {
+        assert_eq!(mark_colors(false), (TEXT_SECONDARY, Some(TEXT_PROSE)));
+        assert_eq!(mark_colors(true), (AGENT_MARK_ON_ACCENT, None));
+    }
 }

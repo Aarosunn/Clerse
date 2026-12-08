@@ -6,16 +6,34 @@
 //! - `hub-sidebar-icons`: the same, collapsed to icons (hover a row with `SHOT_POINTER`).
 //! - `hub-sidebar-field`: the name field open, "Reading" typed.
 //! - `hub-sidebar-focus`: the sidebar has the keyboard, on Clerse (`ctrl-h j j j`).
+//!
+//! The list (H3), on the preview's list itself (menu.js `WORKSPACES` and `ARCHIVE`: who is in
+//! which collection, the chats, the "Last active" texts) at a fixed clock in UTC:
+//!
+//! - `hub-list`: Recent in its Today / This week / Earlier groups, one canvas waiting and two
+//!   running.
+//! - `hub-list-collection`: the Clerse collection (folder title, no Collection column).
+//! - `hub-list-archive`: Archive.
+//! - `hub-list-empty`: no canvas at all ("No canvases yet" and its New canvas button).
+//! - `hub-list-filter`: `/ee` typed, the field still has the keys.
+//! - `hub-list-filter-open`: `/` alone: the "Filter" placeholder, the list without its groups.
+//! - `hub-list-narrow`: the sidebar opened in a narrow window: shoot at 760 wide, where Chats
+//!   and Collection give way.
+//! - `hub-list-marks`: a cut row and a marked row, the cursor below them (the looks only: H4a
+//!   adds the keys).
 
 use crate::hub::live::{self, Click, Live, MenuState};
-use crate::hub::model::MenuScene;
+use crate::hub::model::{Main, MenuScene};
 use clerse_protocol::{
-    Collection, CollectionId, ItemState, Node, NodeContent, NodeStatus, PermissionRequest, Project,
-    Role,
+    Collection, CollectionId, INBOX, ItemState, Node, NodeContent, NodeStatus, PermissionRequest,
+    Project, Role,
 };
 use serde_json::json;
 
 pub fn load(name: &str) -> Option<MenuScene> {
+    if name.starts_with("hub-list") {
+        return list(name);
+    }
     let l = data();
     let mut st = MenuState::default();
     let keys = |st: &mut MenuState, ks: &[&str]| {
@@ -34,6 +52,183 @@ pub fn load(name: &str) -> Option<MenuScene> {
         _ => return None,
     }
     Some(live::scene(&l, &st))
+}
+
+fn list(name: &str) -> Option<MenuScene> {
+    let l = if name == "hub-list-empty" {
+        empty()
+    } else {
+        list_data()
+    };
+    let mut st = MenuState::default();
+    let keys = |st: &mut MenuState, ks: &[&str]| {
+        for k in ks {
+            live::key(st, &l, k);
+        }
+    };
+    match name {
+        "hub-list" | "hub-list-empty" => {}
+        "hub-list-collection" => {
+            live::click(&mut st, &l, Click::Collection(1));
+            live::click(&mut st, &l, Click::List);
+        }
+        "hub-list-archive" => {
+            live::click(&mut st, &l, Click::Nav(1));
+            live::click(&mut st, &l, Click::List);
+        }
+        "hub-list-filter" => keys(&mut st, &["/", "e", "e"]),
+        "hub-list-filter-open" => keys(&mut st, &["/"]),
+        "hub-list-narrow" => {
+            st.narrow = true;
+            st.wide_anyway = true;
+        }
+        "hub-list-marks" => keys(&mut st, &["j", "j", "j"]),
+        _ => return None,
+    }
+    let mut sc = live::scene(&l, &st);
+    if name == "hub-list-marks"
+        && let Some(Main::Home(h)) = sc.screen.as_mut().map(|s| &mut s.main)
+    {
+        let rows = &mut h.table.groups[0].rows;
+        rows[1].cut = true;
+        rows[2].marked = true;
+    }
+    Some(sc)
+}
+
+/// 2025-12-03, a Wednesday, 14:00 UTC: the preview's "today 9:12", "yesterday", "Nov 25".
+const LIST_NOW: i64 = 1_764_770_400_000;
+const MIN: i64 = 60_000;
+
+/// The preview's canvases, newest first: (name, collection, chats, minutes before
+/// [`LIST_NOW`]). The collections in sidebar order are menu.js's.
+const LIST: [(&str, &str, u32, i64); 13] = [
+    ("clerse", "Clerse", 2, 4),
+    ("quickshell-bar", "Desktop", 5, 12),
+    ("eecs482-p3-pager", "School", 7, 20),
+    ("nvim-config", "Desktop", 3, 65),
+    ("dotfiles", "Desktop", 9, 190),
+    // today 9:12
+    ("eecs482-p4-fs", "Inbox", 2, 288),
+    // yesterday, twice; 2 days ago
+    ("optiver-oa-prep", "Career", 5, 24 * 60 + 60),
+    ("qt-rust-bridge", "Learning", 4, 24 * 60 + 300),
+    ("gpui-playground", "Clerse", 4, 2 * 24 * 60 + 120),
+    // Nov 25, Nov 24, Nov 20, Nov 19
+    ("linalg-notes", "Inbox", 1, 8 * 24 * 60 + 120),
+    ("gitoxide-worktrees", "Learning", 6, 9 * 24 * 60 + 120),
+    ("class-planner", "Inbox", 3, 13 * 24 * 60 + 120),
+    ("cpp-hotpath-ports", "Clerse", 8, 14 * 24 * 60 + 120),
+];
+
+/// menu.js `ARCHIVE`: Oct 12, Oct 3, Sep 28, Sep 14.
+const LIST_ARCHIVED: [(&str, &str, u32, i64); 4] = [
+    ("old-experiments", "Inbox", 2, 52 * 24 * 60),
+    ("advent-of-code", "Learning", 6, 61 * 24 * 60),
+    ("resume-site", "Career", 3, 66 * 24 * 60),
+    ("ocaml-playground", "Learning", 1, 80 * 24 * 60),
+];
+
+const LIST_COLLECTIONS: [&str; 6] = ["Inbox", "Clerse", "Desktop", "School", "Career", "Learning"];
+
+/// A canvas with `chats` root messages, the newest `ago` minutes before `now`, a minute apart.
+fn canvas(l: &mut Live, name: &str, chats: u32, at: i64, c: CollectionId, state: ItemState) {
+    let id = l.projects.len() as i64 + 1;
+    let first = l.nodes.values().map(Vec::len).sum::<usize>() as i64 + 1;
+    l.projects.push(Project {
+        id,
+        path: format!("/home/me/Dev/{name}"),
+        name: name.into(),
+        created_at: at - 30 * 24 * 60 * MIN,
+        collection_id: c,
+        state,
+    });
+    let nodes = (0..chats as i64)
+        .map(|k| Node {
+            id: first + k,
+            project_id: id,
+            parent_id: None,
+            role: Role::User,
+            status: NodeStatus::Done,
+            content: NodeContent {
+                text: format!("chat {k} in {name}"),
+                ..Default::default()
+            },
+            claude_session_id: None,
+            x: 0.,
+            y: 0.,
+            created_at: at - k * MIN,
+        })
+        .collect();
+    l.nodes.insert(id, nodes);
+}
+
+fn list_data() -> Live {
+    let mut l = Live {
+        connected: true,
+        now_ms: LIST_NOW,
+        canvas: Some(1),
+        ..Live::default()
+    };
+    for (i, name) in LIST_COLLECTIONS.iter().enumerate() {
+        l.collections.push(Collection {
+            id: i as CollectionId + 1,
+            name: (*name).into(),
+            position: i as u32,
+        });
+    }
+    let coll = |l: &Live, name: &str| l.collections.iter().find(|c| c.name == name).unwrap().id;
+    for (list, state) in [
+        (&LIST[..], ItemState::Active),
+        (&LIST_ARCHIVED[..], ItemState::Archived),
+    ] {
+        for &(name, c, chats, ago) in list {
+            let c = coll(&l, c);
+            canvas(&mut l, name, chats, LIST_NOW - ago * MIN, c, state);
+        }
+    }
+    // quickshell-bar and eecs482-p3-pager run a turn begun at their last activity (12 and 20
+    // min ago): a streaming reply under their newest chat.
+    for p in [2, 3] {
+        let ns = l.nodes.get_mut(&p).unwrap();
+        let newest = ns[0].clone();
+        ns.push(Node {
+            id: 1000 + p,
+            parent_id: Some(newest.id),
+            role: Role::Assistant,
+            status: NodeStatus::Streaming,
+            ..newest
+        });
+    }
+    // clerse waits on the preview's six requests, the nearest due in 30 s.
+    l.pending = (0..6)
+        .map(|i| PermissionRequest {
+            request_id: format!("r{i}"),
+            project_id: 1,
+            node_id: 1,
+            tool_name: "Bash".into(),
+            input: json!({"command": format!("cargo test -p crate{i}")}),
+            description: None,
+            decision_reason: None,
+            deadline_ms: LIST_NOW + 30_000 + i * 15_000,
+            tool_use_id: None,
+        })
+        .collect();
+    l
+}
+
+/// A fresh daemon: the Inbox and nothing in it.
+fn empty() -> Live {
+    Live {
+        connected: true,
+        now_ms: LIST_NOW,
+        collections: vec![Collection {
+            id: INBOX,
+            name: "Inbox".into(),
+            position: 0,
+        }],
+        ..Live::default()
+    }
 }
 
 const NOW: i64 = 1_765_000_000_000;
@@ -195,6 +390,117 @@ mod tests {
             "hub-sidebar-focus",
         ] {
             assert!(crate::fixtures::all_names().contains(&n), "{n}");
+        }
+    }
+
+    fn home(n: &str) -> crate::hub::model::Home {
+        let sc = load(n).unwrap();
+        assert_eq!(sc.validate(), Ok(()), "{n}");
+        match sc.screen.unwrap().main {
+            Main::Home(h) => h,
+            m => panic!("{m:?}"),
+        }
+    }
+
+    /// The H3 fixtures draw the preview's list: its groups, its "Last active" texts, a waiting
+    /// and two running pills (counted from the fixture's clock), and each other state.
+    #[test]
+    fn the_list_fixtures_show_the_previews_list() {
+        let h = home("hub-list");
+        let groups: Vec<(String, u32)> = h
+            .table
+            .groups
+            .iter()
+            .filter_map(|g| g.header.clone())
+            .collect();
+        assert_eq!(
+            groups,
+            [
+                ("Today".to_string(), 6),
+                ("This week".into(), 3),
+                ("Earlier".into(), 4)
+            ]
+        );
+        let rows: Vec<(&str, &str, &str, Option<&str>)> = h
+            .table
+            .rows()
+            .map(|r| {
+                (
+                    r.name.as_str(),
+                    r.collection.as_str(),
+                    r.last_active.as_str(),
+                    r.status.as_ref().map(|s| s.1.as_str()),
+                )
+            })
+            .collect();
+        assert_eq!(
+            rows[0],
+            ("clerse", "Clerse", "4 min ago", Some("waiting 30 s"))
+        );
+        assert_eq!(rows[1].3, Some("running 12:00"));
+        assert_eq!(rows[2].3, Some("running 20:00"));
+        let last: Vec<&str> = rows.iter().map(|r| r.2).collect();
+        assert_eq!(
+            last,
+            [
+                "4 min ago",
+                "12 min ago",
+                "20 min ago",
+                "1 h ago",
+                "3 h ago",
+                "today 9:12",
+                "yesterday",
+                "yesterday",
+                "2 days ago",
+                "Nov 25",
+                "Nov 24",
+                "Nov 20",
+                "Nov 19"
+            ]
+        );
+        let c = home("hub-list-collection");
+        assert_eq!(
+            (c.title.as_str(), c.folder, c.table.collection),
+            ("Clerse", true, false)
+        );
+        assert_eq!(c.table.rows().count(), 3);
+        let a = home("hub-list-archive");
+        assert_eq!((a.title.as_str(), a.table.rows().count()), ("Archive", 4));
+        let e = home("hub-list-empty");
+        assert_eq!(e.empty.unwrap().message, "No canvases yet");
+        let f = home("hub-list-filter");
+        let names: Vec<&str> = f.table.rows().map(|r| r.name.as_str()).collect();
+        assert_eq!(
+            names,
+            ["eecs482-p3-pager", "eecs482-p4-fs", "gitoxide-worktrees"]
+        );
+        let m = home("hub-list-marks");
+        let looks: Vec<(bool, bool, bool)> = m
+            .table
+            .rows()
+            .take(4)
+            .map(|r| (r.cut, r.marked, r.cursor))
+            .collect();
+        assert_eq!(
+            looks,
+            [
+                (false, false, false),
+                (true, false, false),
+                (false, true, false),
+                (false, false, true)
+            ]
+        );
+        for n in [
+            "hub-list",
+            "hub-list-collection",
+            "hub-list-archive",
+            "hub-list-empty",
+            "hub-list-filter",
+            "hub-list-narrow",
+            "hub-list-marks",
+        ] {
+            assert!(crate::fixtures::all_names().contains(&n), "{n}");
+            assert_eq!(load(n).unwrap().validate(), Ok(()), "{n}");
         }
     }
 }

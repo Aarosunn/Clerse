@@ -1,19 +1,20 @@
-//! menu-1: Home (main card).
+//! Home (main card): the location's title, the list's head and the list (hub-spec 3).
 use super::Tx;
 use super::sh;
 use super::table::ws_table;
 use crate::hub::model::*;
 use clerse_theme::components::*;
 use clerse_theme::tokens::*;
-use gpui::{AnyElement, Div, IntoElement, ParentElement, Styled, div};
+use clerse_theme::{Icon, icon};
+use gpui::{AnyElement, Div, InteractiveElement, IntoElement, ParentElement, Styled, div};
 
-/// Section label with its faint count: "All workspaces 13".
+/// Section label with its faint count: "All canvases 13".
 pub fn head(h: &Head) -> Div {
     let mut d = div()
         .flex()
         .items_baseline()
         .gap(u(8.))
-        .child(text(13.2, TEXT_HINT).child(sh(&h.label)));
+        .child(text(TYPE_LIST_HEAD, TEXT_HINT).child(sh(&h.label)));
     if let Some(n) = h.count {
         d = d.child(mono(TYPE_MONO_SMALL, TEXT_FAINT).child(sh(&n.to_string())));
     }
@@ -23,14 +24,30 @@ pub fn head(h: &Head) -> Div {
     d
 }
 
+/// The title: "Recent", "Archive", or a collection's name after its folder (menu.js: 22 px
+/// folder, 12 px gap).
+fn title(h: &Home) -> Div {
+    let t = page_title(&h.title);
+    if !h.folder {
+        return t;
+    }
+    div()
+        .flex()
+        .items_center()
+        .gap(u(12.))
+        .child(icon(Icon::FolderClosed, u(22.), color(TEXT_SECONDARY)))
+        .child(t)
+}
+
 /// `w`: the card's inner width.
 pub fn main(h: &Home, w: f32, tx: &Tx) -> AnyElement {
     div()
         .w_full()
         .flex()
         .flex_col()
-        .child(page_title(&h.title))
-        .child(div().mt(u(24.)).mb(u(5.)).child(head(&h.table_head)))
-        .child(ws_table(&h.table, h.table.checkbox, w, Some(tx)))
+        .child(title(h).debug_selector(|| "hub-title".into()))
+        // menu.js sets the head's top margin to 28 inline (the stylesheet's 24 is overridden).
+        .child(div().mt(u(28.)).mb(u(5.)).child(head(&h.table_head)))
+        .child(ws_table(&h.table, h.empty.as_ref(), w, Some(tx)))
         .into_any_element()
 }

@@ -5,7 +5,7 @@
 
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use clerse_protocol::{Call, Event, NodeId, NodeStatus, Outcome, ServerMsg, socket_path};
+use clerse_protocol::{Call, Event, NodeId, Outcome, ServerMsg, socket_path};
 use clerse_theme::motion;
 use futures::StreamExt;
 use gpui::{Context, Keystroke, Task, Window};
@@ -380,6 +380,8 @@ pub fn run_connection(window: &Window, cx: &mut Context<Workbench>) -> Task<()> 
 /// has gone quiet.
 pub fn run_ticker(window: &Window, cx: &mut Context<Workbench>) -> Task<()> {
     cx.spawn_in(window, async move |this, cx| {
+        // When this tick last asked for a redraw (`Model::ticks`: the Hub's minute texts).
+        let mut drawn = unix_ms();
         loop {
             cx.background_executor().timer(Duration::from_secs(1)).await;
             let ok = this.update(cx, |v, cx| {
@@ -393,8 +395,9 @@ pub fn run_ticker(window: &Window, cx: &mut Context<Workbench>) -> Task<()> {
                     if !due.is_empty() {
                         l.send_all(due);
                     }
-                    let running = (l.model.nodes.iter()).any(|n| n.status == NodeStatus::Streaming);
-                    if running || !l.model.permissions.is_empty() {
+                    let now = unix_ms();
+                    if l.model.ticks(now, drawn) {
+                        drawn = now;
                         l.dirty = true;
                         cx.notify();
                     }
@@ -444,7 +447,7 @@ mod tests {
     /// A connected model with one project holding a prompt (1) and its reply (2), which
     /// started streaming at `started`.
     fn live_with_streaming_reply(started: i64) -> Live {
-        use clerse_protocol::{Node, NodeContent, Role};
+        use clerse_protocol::{Node, NodeContent, NodeStatus, Role};
         let node = |id, parent, role, status| Node {
             id,
             project_id: 1,

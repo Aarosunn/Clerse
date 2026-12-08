@@ -36,8 +36,8 @@ fn btns(what: &str, bs: &[Btn]) -> Result<(), String> {
 
 impl WsTable {
     fn validate(&self, what: &str) -> Result<(), String> {
-        if self.columns.is_empty() || self.sorted >= self.columns.len() {
-            return Err(format!("{what}: bad columns"));
+        if self.columns.is_empty() {
+            return Err(format!("{what}: no columns"));
         }
         for r in self.rows() {
             filled("workspace name", &r.name)?;
@@ -71,7 +71,18 @@ impl Main {
         match self {
             Main::Home(h) => {
                 filled("home title", &h.title)?;
-                head_is("All workspaces", &h.table_head, h.table.rows().count())?;
+                head_is("home list", &h.table_head, h.table.rows().count())?;
+                // An empty list says why, and only an empty one does.
+                if h.empty.is_some() != (h.table.rows().count() == 0) {
+                    return Err(format!(
+                        "home list: {} rows with empty state {:?}",
+                        h.table.rows().count(),
+                        h.empty
+                    ));
+                }
+                if let Some(e) = &h.empty {
+                    filled("empty message", &e.message)?;
+                }
                 h.table.validate("home table")
             }
             Main::Inbox(i) => {
@@ -174,10 +185,17 @@ impl MenuScene {
             _ => return Err("a scene is a screen, or an overlay over a backdrop".into()),
         }
         // The sidebar's "New" button is solid brick on every screen by the owner's request (run 5,
-        // Q2): it is chrome, not a cursor, so `cursors()` does not count it.
+        // Q2): it is chrome, not a cursor, so `cursors()` does not count it. A list with no row
+        // (its empty state) and no sheet over it has nothing to point at.
         let c = self.cursors();
-        if c.len() != 1 {
-            return Err(format!("expected one cursor, found {}: {c:?}", c.len()));
+        let nothing = self.overlay.is_none()
+            && matches!(&self.screen, Some(Screen { main: Main::Home(h), .. }) if h.empty.is_some());
+        if c.len() != usize::from(!nothing) {
+            return Err(format!(
+                "expected {} cursor, found {}: {c:?}",
+                usize::from(!nothing),
+                c.len()
+            ));
         }
         if let Some(s) = &self.screen {
             let sh = &s.shell;

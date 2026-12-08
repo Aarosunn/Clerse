@@ -120,10 +120,13 @@ pub fn top_bar(
                 // +8): keep the bar clear of it, on both sides so the bar stays centred.
                 .px(u(if icons { 42. } else { 8. }))
                 .child(
-                    top_search(&t.search_placeholder, t.search_key.as_deref())
-                        .id("menu-search")
-                        .debug_selector(|| "menu-search".into())
-                        .on_click(tx.on(Click::Search)),
+                    match &t.filter {
+                        Some(f) => top_filter(&f.text, f.typing),
+                        None => top_search(&t.search_placeholder, t.search_key.as_deref()),
+                    }
+                    .id("menu-search")
+                    .debug_selector(|| "menu-search".into())
+                    .on_click(tx.on(Click::Search)),
                 ),
         )
         .child({

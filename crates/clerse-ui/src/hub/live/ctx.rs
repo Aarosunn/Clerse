@@ -27,11 +27,21 @@ impl Th<'_> {
     }
 }
 
+/// What a canvas is busy with, for its status pill. A canvas that both runs and waits shows
+/// waiting: it is the one that needs the user.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Busy {
+    /// A request waits for an answer; the nearest deadline among its requests (unix ms).
+    Waiting { deadline_ms: i64 },
+    /// A turn is streaming; when the earliest running one started (its reply node's creation).
+    Running { since_ms: i64 },
+}
+
 pub(super) struct Ws<'a> {
     pub(super) p: &'a Project,
     pub(super) threads: Vec<Th<'a>>,
     pub(super) last: i64,
-    pub(super) dot: Dot,
+    pub(super) busy: Option<Busy>,
 }
 
 impl Ws<'_> {
@@ -69,18 +79,27 @@ pub(super) fn ws_of<'a>(live: &'a Live, p: &'a Project) -> Ws<'a> {
             nodes: chain,
         });
     }
-    let dot = if live.pending.iter().any(|r| r.project_id == p.id) {
-        Dot::Waiting
-    } else if nodes.iter().any(|n| n.status == NodeStatus::Streaming) {
-        Dot::Running
-    } else {
-        Dot::Idle
+    let waiting = live
+        .pending
+        .iter()
+        .filter(|r| r.project_id == p.id)
+        .map(|r| r.deadline_ms)
+        .min();
+    let running = nodes
+        .iter()
+        .filter(|n| n.status == NodeStatus::Streaming)
+        .map(|n| n.created_at)
+        .min();
+    let busy = match (waiting, running) {
+        (Some(deadline_ms), _) => Some(Busy::Waiting { deadline_ms }),
+        (None, Some(since_ms)) => Some(Busy::Running { since_ms }),
+        (None, None) => None,
     };
     Ws {
         p,
         last: out.iter().map(|t| t.last).max().unwrap_or(p.created_at),
         threads: out,
-        dot,
+        busy,
     }
 }
 
@@ -127,23 +146,15 @@ impl<'a> Ctx<'a> {
     pub(super) fn new(live: &'a Live, s: &'a MenuState) -> Self {
         let all = workspaces(live);
         let view = location(live, s);
-        let ws_filter = if target_of(s) == Target::Ws {
-            s.filter.as_str()
-        } else {
-            ""
+        let ws_filter = match target_of(s) {
+            Target::Ws => s.filter.as_deref().unwrap_or(""),
+            Target::Pending => "",
         };
-        // A workspace matches by its name or by one of its chats' titles.
-        let mut shown: Vec<usize> = (0..all.len())
-            .filter(|&i| {
-                let w = &all[i];
-                hit(&w.p.name, ws_filter)
-                    || w.threads
-                        .iter()
-                        .any(|t| hit(&format!("{} {}", w.p.name, t.title), ws_filter))
-            })
-            .filter(|&i| view.passes(all[i].p))
+        // The location's canvases whose name holds the filter, any case (hub-spec 3), newest
+        // first.
+        let shown: Vec<usize> = (0..all.len())
+            .filter(|&i| view.passes(all[i].p) && hit(&all[i].p.name, ws_filter))
             .collect();
-        sort_shown(&all, &mut shown, s.ui.sort);
         let sel = shown
             .iter()
             .copied()
@@ -173,10 +184,9 @@ impl<'a> Ctx<'a> {
 
     /// Pending requests, nearest deadline first.
     pub(super) fn pending(&self) -> Vec<&'a PermissionRequest> {
-        let f = if target_of(self.s) == Target::Pending {
-            self.s.filter.as_str()
-        } else {
-            ""
+        let f = match target_of(self.s) {
+            Target::Pending => self.s.filter.as_deref().unwrap_or(""),
+            Target::Ws => "",
         };
         let mut v: Vec<&PermissionRequest> = waiting(self.live, self.s)
             .filter(|r| hit(&ask(r).row, f))

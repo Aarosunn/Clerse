@@ -186,12 +186,23 @@ pub struct Sidebar {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct TopBar {
-    /// "Search Recent", "Search Clerse": the location, or the typed filter.
+    /// "Search Recent", "Search Clerse": what the box says while no filter is open.
     pub search_placeholder: String,
+    /// The open filter (`/`, a click on the box): the box is its text field then.
+    pub filter: Option<Filter>,
     /// A keycap at the box's right end (the live Hub has none, as menu.js).
     pub search_key: Option<String>,
     /// "4 live" chip: the number of running sessions.
     pub live: u32,
+}
+
+/// The top bar's filter field (menu.js `.cm-sinput`): the text typed, and whether it has the
+/// keys (its caret shows; Enter or Down hands them back to the list, the text stays). Empty
+/// text shows the placeholder "Filter".
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Filter {
+    pub text: String,
+    pub typing: bool,
 }
 
 /// Yazi-style status line: location, position, sort or extra text, key hints.
@@ -227,18 +238,21 @@ pub struct Column {
     pub name: String,
 }
 
-/// A workspace row of the "All workspaces" table. `cursor`: solid accent; `marked`: left bar,
-/// tint, filled checkbox.
+/// A canvas row of the list (menu.js `wsRow`). The lead mark is Claude's: the daemon drives only
+/// `claude`. `cursor`: solid accent; `marked`: the pill fill and a dot at its left; `cut`: faded
+/// until it is pasted (the keys that set these two are H4a's).
 #[derive(Debug, Clone, PartialEq)]
 pub struct WsRow {
     pub name: String,
     pub collection: String,
     pub threads: u32,
-    pub agent: String,
+    /// "4 min ago", "today 9:12", "Nov 25".
     pub last_active: String,
-    /// Dot and word ("waiting on you", "running"); None for idle workspaces.
+    /// The status pill: `Dot::Running` ("running 1:03", counting up) or `Dot::Waiting`
+    /// ("waiting 41 s", counting down); None for an idle canvas.
     pub status: Option<(Dot, String)>,
     pub marked: bool,
+    pub cut: bool,
     pub cursor: bool,
 }
 
@@ -257,7 +271,8 @@ impl WsRow {
     }
 }
 
-/// Rows under an optional header ("Today 6"). The Home table has one group without a header.
+/// Rows under an optional header ("Today 6"): Recent's day groups have one; every other list is
+/// one group without.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WsGroup {
     pub header: Option<(String, u32)>,
@@ -266,13 +281,10 @@ pub struct WsGroup {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct WsTable {
+    /// Name, Collection, Chats, Last active, Status (menu.js `COLS`).
     pub columns: Vec<Column>,
-    /// The column drawn bright with a chevron.
-    pub sorted: usize,
-    /// Chevron up: sorted smallest first.
-    pub asc: bool,
-    /// Leading checkbox column (marking rows; none on live data yet).
-    pub checkbox: bool,
+    /// The Collection column shows: not inside a collection, where every row has the same one.
+    pub collection: bool,
     /// The cursor row is drawn quiet (grey, not the accent): the sidebar has the keyboard focus
     /// (menu.js `.sbfoc .cm-tr.cur`). It is still the list's cursor.
     pub quiet: bool,
@@ -287,12 +299,27 @@ impl WsTable {
 
 // ---- main bodies ------------------------------------------------------------------------------
 
+/// The list of one location (menu.js `homeScreen`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Home {
+    /// "Recent", "Archive", or the collection's name.
     pub title: String,
-    /// "All workspaces 13".
+    /// A collection is shown: its folder leads the title.
+    pub folder: bool,
+    /// "All canvases 13", "Canvases 3", "Archive canvases 4": the rows shown.
     pub table_head: Head,
     pub table: WsTable,
+    /// What shows under the column names when there is no row.
+    pub empty: Option<Empty>,
+}
+
+/// An empty list's message (menu.js `empty`): "No canvases yet", its line, and the button that
+/// starts a new canvas ("New canvas", like the sidebar's New) when there is none at all.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Empty {
+    pub message: String,
+    pub sub: Option<String>,
+    pub new_canvas: Option<String>,
 }
 
 /// A pending approval row.

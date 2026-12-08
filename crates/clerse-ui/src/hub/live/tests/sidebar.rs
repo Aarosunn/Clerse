@@ -183,7 +183,10 @@ fn the_toggle_opens_the_sidebar_in_a_narrow_window_too() {
     assert_eq!(state(&st), (false, true));
     // Typing `[` into the filter is text, not the toggle.
     keys(&mut st, &l, &["/", "["]);
-    assert_eq!((state(&st), st.filter.as_str()), ((false, true), "["));
+    assert_eq!(
+        (state(&st), st.filter.as_deref()),
+        ((false, true), Some("["))
+    );
 }
 
 #[test]

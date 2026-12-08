@@ -268,31 +268,50 @@ fn dd_archives_the_cursor_workspace_and_u_ctrl_r_undo_and_redo_it(cx: &mut TestA
     assert_eq!(wb.read_with(cx, |t, _| t.view()), View::Menu);
 }
 
+/// Rewritten (H3): the column names no longer sort (that half went with the sort). A click on a
+/// row puts the cursor there and sends nothing; a click on the cursor row opens it. The day
+/// headers between rows are not rows: row 1 sits under "Earlier", after "Today" and row 0.
 #[gpui::test]
-fn a_click_moves_the_cursor_then_opens_and_a_ui_control_sends_nothing(cx: &mut TestAppContext) {
+fn a_click_moves_the_cursor_then_opens_across_the_day_headers(cx: &mut TestAppContext) {
     let (wb, cx) = open_menu(cx);
+    // alpha was active just now (Today); beta keeps its 1970 add time (Earlier).
+    wb.update(cx, |t, _| {
+        t.live_mut().unwrap().model.projects[0].created_at = crate::chat::live::unix_ms()
+    });
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    let y = |cx: &mut gpui::VisualTestContext, sel: &'static str| center(cx, sel).y;
+    assert!(y(cx, "ws-group-0") < y(cx, "ws-row-0"));
+    assert!(y(cx, "ws-row-0") < y(cx, "ws-group-1"));
+    assert!(y(cx, "ws-group-1") < y(cx, "ws-row-1"));
     let ws = |wb: &Entity<Workbench>, cx: &mut gpui::VisualTestContext| {
         wb.read_with(cx, |t, _| t.live_ref().unwrap().model.menu.ws)
     };
-    // Rows: newest first, so row 1 is alpha (project 1).
-    let at = center(cx, "ws-row-1");
-    cx.simulate_click(at, Modifiers::default());
-    assert_eq!(ws(&wb, cx), Some(1), "first click: the cursor");
+    click_on(cx, "ws-row-1");
+    assert_eq!(ws(&wb, cx), Some(2), "first click: the cursor, on beta");
     assert_eq!(wb.read_with(cx, |t, _| t.view()), View::Menu);
-    // The Name header sorts the table; nothing goes to the daemon.
-    let head = center(cx, "ws-head-0");
-    cx.simulate_click(head, Modifiers::default());
-    let (sort, sent) = wb.update(cx, |t, _| {
-        let l = t.live_mut().unwrap();
-        (l.model.menu.ui.sort, std::mem::take(&mut l.outbox))
-    });
-    assert_eq!(sort, (0, true));
+    let sent = wb.update(cx, |t, _| std::mem::take(&mut t.live_mut().unwrap().outbox));
     assert!(sent.is_empty(), "{sent:?}");
-    assert_eq!(ws(&wb, cx), Some(1), "the cursor stays on alpha");
-    // By name alpha is row 0 now: a second click on the cursor row opens the workspace.
-    let at = center(cx, "ws-row-0");
-    cx.simulate_click(at, Modifiers::default());
+    click_on(cx, "ws-row-1");
     assert_eq!(wb.read_with(cx, |t, _| t.view()), View::Canvas);
+}
+
+/// hub-spec 3's measures, as drawn: the column names' band 36 px, a day header 38, a row 40,
+/// and a status pill 20 (the list at 1600 x 1000).
+#[gpui::test]
+fn the_list_draws_its_head_headers_rows_and_pills_at_their_heights(cx: &mut TestAppContext) {
+    let mut sc = menu_fixtures::load("hub-list").unwrap();
+    sc.toast = None;
+    let (_, cx) = cx.add_window_view(|_, _| MenuView::new(sc));
+    cx.simulate_resize(size(px(1600.), px(1000.)));
+    cx.run_until_parked();
+    let h = |cx: &mut gpui::VisualTestContext, sel: &'static str| {
+        cx.debug_bounds(sel).expect(sel).size.height
+    };
+    assert_eq!(h(cx, "ws-head"), px(36.));
+    assert_eq!(h(cx, "ws-group-0"), px(38.));
+    assert_eq!(h(cx, "ws-row-0"), px(40.));
+    assert_eq!(h(cx, "ws-pill"), px(20.));
 }
 
 /// Rewritten (H2b): the key is `[` (menu.js), not `b`.

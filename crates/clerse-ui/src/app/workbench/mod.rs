@@ -199,6 +199,10 @@ impl Workbench {
         // Launch → Home → a project: the splash plays over the menu's Home.
         model.start_in_menu();
         model.load_prefs(super::prefs::path());
+        // The Hub's days and clock times are the user's own (fixtures and tests stay on UTC),
+        // read again each time the Hub opens.
+        model.system_tz = true;
+        model.tz = crate::hub::live::when::Tz::system();
         let mut this = Self::with_model(model, window, cx);
         this._tasks = vec![
             live::run_connection(window, cx),

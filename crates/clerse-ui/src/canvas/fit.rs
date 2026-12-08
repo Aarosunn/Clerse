@@ -219,20 +219,23 @@ pub enum ColFit {
     Hidden,
 }
 
-/// The workspace table's columns for row width `w` (menu-1): `design` widths (None =
-/// the flexible last column), `min` widths, and `drop` = column indices in the order they hide.
-/// Columns first shrink toward their minimums (the name first), then hide in `drop` order, so
-/// cells never overlap; text in a narrowed cell ends in an ellipsis. `lead` is the row's fixed
-/// part before the columns (padding, icon, checkbox) and `gap` the space before each column.
+/// A table's columns for row width `w` (menu.js `tableFit`): `design` widths (None = the
+/// flexible last column), `min` widths, `hidden` = columns that never show here, and `drop` =
+/// column indices in the order they hide. While the shown columns do not fit at their minimums
+/// the next in `drop` hides; then the fixed ones give up what is still missing at design widths,
+/// first column first, down to their minimums. Cells never overlap; text in a narrowed cell
+/// ends in an ellipsis. `lead` is the row's fixed part before the columns (padding, mark) and
+/// `gap` the space before each column.
 pub fn table_columns(
     w: f32,
     design: &[Option<f32>],
     min: &[f32],
+    hidden: &[usize],
     drop: &[usize],
     lead: f32,
     gap: f32,
 ) -> Vec<ColFit> {
-    let mut shown = vec![true; design.len()];
+    let mut shown: Vec<bool> = (0..design.len()).map(|i| !hidden.contains(&i)).collect();
     let need = |shown: &[bool], at_min: bool| -> f32 {
         lead + design
             .iter()
@@ -264,6 +267,33 @@ pub fn table_columns(
             }
         })
         .collect()
+}
+
+/// The Hub list's columns (hub-spec 3, menu.js `tableFit`): Name, Collection, Chats, Last
+/// active, Status at their design widths; Status takes the rest.
+pub const HUB_DESIGN: [Option<f32>; 5] = [Some(236.), Some(124.), Some(78.), Some(115.), None];
+/// The narrowest each gets before the next one hides.
+pub const HUB_MIN: [f32; 5] = [140., 90., 50., 84., 128.];
+/// Hide order: Chats, Collection, Status, Last active; the name always stays.
+pub const HUB_DROP: [usize; 4] = [2, 1, 4, 3];
+/// Row padding (14 + 14) and the agent mark (16) before the columns, and the gap before each.
+pub const HUB_LEAD: f32 = 44.;
+pub const HUB_GAP: f32 = 12.;
+
+/// The Hub list's columns for a table `w` wide (the main card's inner width, `main_w -
+/// MAIN_PAD`). `collection`: the Collection column shows (not inside a collection, where every
+/// row has the same one).
+pub fn hub_columns(w: f32, collection: bool) -> Vec<ColFit> {
+    let hidden: &[usize] = if collection { &[] } else { &[1] };
+    table_columns(
+        w,
+        &HUB_DESIGN,
+        &HUB_MIN,
+        hidden,
+        &HUB_DROP,
+        HUB_LEAD,
+        HUB_GAP,
+    )
 }
 
 // ---------------------------------------------------------------- overlays
@@ -462,7 +492,7 @@ mod tests {
         let design = [Some(236.), Some(124.), Some(78.), Some(115.), None];
         let min = [140., 90., 50., 80., 90.];
         let drop = [2, 1, 4, 3];
-        let at = |w| table_columns(w, &design, &min, &drop, 44., 12.);
+        let at = |w| table_columns(w, &design, &min, &[], &drop, 44., 12.);
         // Design (924): every column at its mockup width.
         let d = at(924.);
         assert_eq!(d[0], ColFit::Fixed(236.));
@@ -489,6 +519,57 @@ mod tests {
             assert!(used <= w || cols[0] == ColFit::Fixed(140.), "{w}: {used}");
             assert_ne!(cols[0], ColFit::Hidden, "the name always stays");
         }
+    }
+
+    use ColFit::{Fixed as F, Flex, Hidden as H};
+
+    /// hub-spec 3: while the shown columns do not fit at their minimums, Chats hides, then
+    /// Collection, then Status, then Last active; the name never does. The widths are the
+    /// preview's (menu.js `tableFit`, measured at 1600 and 760 with the sidebar open).
+    #[test]
+    fn hub_columns_hide_chats_collection_status_then_last_active() {
+        // 1600 window: main 1344, table 1288; everything at its design width.
+        assert_eq!(
+            hub_columns(1288., true),
+            [F(236.), F(124.), F(78.), F(115.), Flex]
+        );
+        // All five at their minimums need 596.
+        assert_eq!(hub_columns(596., true)[2], F(50.));
+        assert_eq!(hub_columns(595., true)[2], H);
+        assert_eq!(hub_columns(534., true)[1], F(90.));
+        assert_eq!(hub_columns(533., true)[..3], [F(210.), H, H]);
+        // 760 window with the sidebar opened: a 448 table keeps Name, Last active and Status.
+        assert_eq!(hub_columns(448., true), [F(140.), H, H, F(100.), Flex]);
+        assert_eq!(hub_columns(432., true)[4], Flex);
+        assert_eq!(hub_columns(431., true), [F(236.), H, H, F(115.), H]);
+        assert_eq!(hub_columns(292., true)[3], F(84.));
+        assert_eq!(hub_columns(291., true), [F(235.), H, H, H, H]);
+        assert_eq!(hub_columns(100., true), [F(140.), H, H, H, H]);
+    }
+
+    /// What is missing at design widths comes off the name first, down to its 140, then off the
+    /// next fixed column.
+    #[test]
+    fn hub_columns_shrink_the_name_first() {
+        // 595: Chats hid; at design widths the rest need 695, 100 short.
+        assert_eq!(
+            hub_columns(595., true),
+            [F(140.), F(120.), H, F(115.), Flex]
+        );
+        // Nothing hid at 744: the 41 missing come off the name alone.
+        assert_eq!(hub_columns(744., true)[..3], [F(195.), F(124.), F(78.)]);
+    }
+
+    /// Inside a collection the Collection column never shows; the others fit in its room.
+    #[test]
+    fn hub_columns_in_a_collection_have_no_collection_column() {
+        assert_eq!(
+            hub_columns(1288., false),
+            [F(236.), H, F(78.), F(115.), Flex]
+        );
+        // 494 fits all four at their minimums, 493 does not: Chats goes.
+        assert_eq!(hub_columns(494., false)[2], F(50.));
+        assert_eq!(hub_columns(493., false)[2], H);
     }
 
     #[test]

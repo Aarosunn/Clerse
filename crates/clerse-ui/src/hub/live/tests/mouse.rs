@@ -2,21 +2,8 @@ use super::*;
 
 // ---- mouse and UI-only controls ---------------------------------------------------------------
 
-#[test]
-fn clicking_a_column_sorts_and_the_same_column_again_reverses() {
-    let l = three();
-    let mut st = MenuState::default();
-    assert_eq!(names(&home_of(&l, &st)), ["gamma", "beta", "alpha"]);
-    click(&mut st, &l, Click::Ui(UiAction::Sort(0)));
-    assert_eq!(names(&home_of(&l, &st)), ["alpha", "beta", "gamma"]);
-    assert_eq!(home_of(&l, &st).table.sorted, 0);
-    click(&mut st, &l, Click::Ui(UiAction::Sort(0)));
-    assert_eq!(names(&home_of(&l, &st)), ["gamma", "beta", "alpha"]);
-    assert!(!home_of(&l, &st).table.asc);
-    // Back on Last active: newest first, the default.
-    click(&mut st, &l, Click::Ui(UiAction::Sort(3)));
-    assert_eq!(st.ui.sort, MenuUi::default().sort);
-}
+// (H3: the column sort went, with its test `clicking_a_column_sorts_and_the_same_column_again_
+// reverses`: menu.js keeps the list newest first and its column names are labels.)
 
 #[test]
 fn a_click_on_a_row_moves_the_cursor_and_a_second_opens() {
@@ -77,7 +64,7 @@ fn a_decision_click_holds_the_same_answer_as_its_key_and_only_in_the_inbox() {
     // Other clicks on the inbox still never answer.
     let mut st = MenuState::new(MenuScreen::Inbox);
     pin(&mut st, &l);
-    for c in [Click::Row(0), Click::Ui(UiAction::Sort(0)), Click::Search] {
+    for c in [Click::Row(0), Click::List, Click::Search] {
         assert!(!matches!(click(&mut st, &l, c), Some(Action::Send(_))));
     }
     assert!(st.held.is_empty());
@@ -159,7 +146,7 @@ fn bracket_and_the_chevron_collapse_the_sidebar() {
     assert!(!collapsed(&st));
     // Typing `[` into the filter is text, not the toggle.
     keys(&mut st, &l, &["/", "["]);
-    assert!(!collapsed(&st) && st.filter == "[");
+    assert!(!collapsed(&st) && st.filter.as_deref() == Some("["));
     // H2b review: over the inbox `[` does nothing (menu.js: only with no overlay, and the inbox
     // is one there), like ctrl-h.
     let mut st = MenuState::new(MenuScreen::Inbox);
@@ -321,7 +308,7 @@ fn hub_actions_carry_their_undo_and_u_ctrl_r_ask_the_stack() {
         [Action::Undo, Action::Redo]
     );
     keys(&mut st, &l, &["/", "u"]);
-    assert_eq!(st.filter, "u");
+    assert_eq!(st.filter.as_deref(), Some("u"));
 }
 
 #[test]
@@ -539,38 +526,39 @@ fn an_inbox_answer_waits_five_ticks_and_u_takes_it_back() {
     assert!(st.held.is_empty());
 }
 
+/// Rewritten (H3): the box names the location ("Search Recent", "Search Archive") until the
+/// filter opens; then it is the filter's field, with the caret while it has the keys; Enter
+/// hands the keys back to the list with the text kept. (Which canvases a filter keeps:
+/// `the_filter_keeps_canvases_whose_name_holds_its_text`.)
 #[test]
-fn search_matches_a_chat_title_or_a_name_and_names_the_list() {
-    let l = live(vec![
-        (
-            project(1, "alpha", 0),
-            turn(1, None, "parser bug", NOW - MIN),
-        ),
-        (project(2, "beta", 0), turn(3, None, "docs", NOW - 2 * MIN)),
-    ]);
+fn the_search_box_names_the_location_until_the_filter_opens() {
+    let l = three();
     let mut st = MenuState::default();
+    let top = |st: &MenuState| screen_of(&l, st).shell.top;
     assert_eq!(
-        screen_of(&l, &st).shell.top.search_placeholder,
-        "Search Recent"
+        (top(&st).search_placeholder, top(&st).filter),
+        ("Search Recent".to_string(), None)
     );
-    let shown = |st: &MenuState| -> Vec<String> {
-        match scene(&l, st).screen.unwrap().main {
-            Main::Home(h) => names(&h),
-            m => panic!("{m:?}"),
-        }
-    };
-    // By chat title...
-    keys(&mut st, &l, &["/", "p", "a", "r", "s"]);
-    assert_eq!(shown(&st), ["alpha"]);
-    // ...and by workspace name.
-    keys(&mut st, &l, &["escape", "/", "b", "e", "t"]);
-    assert_eq!(shown(&st), ["beta"]);
-    st.filter.clear();
-    st.editing = Editing::None;
-    st.home_view = HomeView::Archive;
+    keys(&mut st, &l, &["/"]);
     assert_eq!(
-        scene(&l, &st).screen.unwrap().shell.top.search_placeholder,
-        "Search Archive"
+        top(&st).filter,
+        Some(Filter {
+            text: String::new(),
+            typing: true
+        })
+    );
+    keys(&mut st, &l, &["l", "enter"]);
+    assert_eq!(
+        top(&st).filter,
+        Some(Filter {
+            text: "l".into(),
+            typing: false
+        })
+    );
+    click(&mut st, &l, Click::Nav(1));
+    assert_eq!(
+        (top(&st).search_placeholder, top(&st).filter),
+        ("Search Archive".to_string(), None)
     );
 }
 
@@ -599,7 +587,7 @@ fn a_click_cancels_a_pending_d() {
     let l = three();
     let mut st = MenuState::default();
     keys(&mut st, &l, &["d"]);
-    click(&mut st, &l, Click::Ui(UiAction::Sort(0)));
+    click(&mut st, &l, Click::List);
     assert!(
         keys(&mut st, &l, &["d"]).is_empty(),
         "one d after a click archives nothing"

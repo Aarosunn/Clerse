@@ -69,6 +69,55 @@ fn the_menu_sees_every_project_and_the_pending_requests() {
     assert_eq!(m.menu_live(0).nodes[&1].len(), 5);
 }
 
+/// The view's 1 s tick runs while something on screen counts: the canvas's streaming turn or a
+/// request's countdown, and on the Hub another canvas's running pill (H3).
+#[test]
+fn the_tick_runs_while_a_shown_pill_or_countdown_moves() {
+    let mut m = menu_model();
+    let t = TICK_AT;
+    assert!(!m.ticks(t, t));
+    m.menu_nodes.get_mut(&2).unwrap()[1].status = NodeStatus::Streaming;
+    assert!(m.ticks(t, t), "b's pill counts up on the Hub");
+    press(&mut m, &["tab"]);
+    assert_eq!(m.view, View::Canvas);
+    assert!(!m.ticks(t, t), "b's pill is not on the canvas");
+    m.apply(Event::ControlRequest(permission("r1", "Bash", json!({}))));
+    assert!(m.ticks(t, t), "the request's countdown");
+}
+
+/// 5 s into a minute (unix ms).
+const TICK_AT: i64 = 1_764_000_000_000 + 5_000;
+
+/// An idle Hub still redraws when the minute turns: its "4 min ago" texts and Today / This
+/// week groups move with the clock (midnight is a minute turning too). Within a minute, and
+/// on the canvas, nothing moves.
+#[test]
+fn an_idle_hub_redraws_when_the_minute_turns() {
+    let mut m = menu_model();
+    let drawn = TICK_AT;
+    assert!(!m.ticks(drawn + 54_999, drawn), "the same minute");
+    assert!(m.ticks(drawn + 55_000, drawn), "the next one");
+    press(&mut m, &["tab"]);
+    assert!(!m.ticks(drawn + 55_000, drawn), "not on the canvas");
+}
+
+/// The live app reads the system zone again each time the Hub opens (cheap), so a trip or a
+/// changed setting shows without a restart; tests and fixtures keep the zone they set.
+#[test]
+fn opening_the_hub_rereads_the_system_zone_in_the_live_app_only() {
+    use crate::hub::live::when::Tz;
+    let odd = Tz(jiff::tz::TimeZone::fixed(
+        jiff::tz::Offset::from_seconds(12_345).unwrap(),
+    ));
+    let mut m = menu_model();
+    m.tz = odd.clone();
+    m.menu_refresh();
+    assert_eq!(m.tz, odd);
+    m.system_tz = true;
+    m.menu_refresh();
+    assert_eq!(m.tz, Tz::system());
+}
+
 #[test]
 fn the_live_app_starts_on_home_with_every_project_loaded_then_opens_one() {
     let mut m = Model::new("/w");

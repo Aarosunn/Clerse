@@ -30,7 +30,7 @@ fn a_project_with_no_nodes_has_zero_threads_its_add_time_and_its_collection() {
         (0, "4 min ago", &None)
     );
     // In the Inbox, by name.
-    assert_eq!((r.agent.as_str(), r.collection.as_str()), (AGENT, "Inbox"));
+    assert_eq!(r.collection, "Inbox");
     assert!(r.cursor);
     l.collections.push(Collection {
         id: 7,
@@ -46,27 +46,228 @@ fn a_project_with_no_nodes_has_zero_threads_its_add_time_and_its_collection() {
     assert_eq!(h.table.rows().next().unwrap().collection, "—");
 }
 
+/// Rewritten (H3): the status is the preview's pill, `running m:ss` counting up from the
+/// streaming turn's start (the oldest, when several chats stream) and `waiting N s` counting down to the nearest request deadline,
+/// both moving with the clock the view's 1 s tick passes (`now_ms`). A canvas that runs and
+/// waits shows waiting (the brief's call).
 #[test]
-fn workspaces_sort_by_last_active_with_status() {
+fn rows_go_newest_first_with_a_pill_that_counts_up_or_down() {
     let mut l = live(vec![
         (project(1, "old", 0), turn(1, None, "a", NOW - 3 * 60 * MIN)),
         (project(2, "new", 0), turn(3, None, "b", NOW - 4 * MIN)),
         (project(3, "mid", 0), turn(5, None, "c", NOW - 20 * MIN)),
+        (project(4, "both", 0), turn(7, None, "d", NOW - 30 * MIN)),
     ]);
-    l.nodes.get_mut(&3).unwrap()[1].status = NodeStatus::Streaming;
+    // mid's reply streams since it was made, 20 min ago, and so does another chat's, begun
+    // 30 min ago: the pill counts from the older start.
+    let mid = l.nodes.get_mut(&3).unwrap();
+    mid[1].status = NodeStatus::Streaming;
+    let mut other = mid[1].clone();
+    (other.id, other.parent_id, other.created_at) = (100, None, NOW - 30 * MIN);
+    mid.push(other);
+    // old waits on two requests: the nearer deadline (41 s) counts.
+    let mut later = req("r2", 1, 2, "Bash", json!({"command": "pwd"}));
+    later.deadline_ms = NOW + 90_000;
+    l.pending.push(later);
     l.pending
         .push(req("r1", 1, 2, "Bash", json!({"command": "ls"})));
-    let h = home_of(&l, &MenuState::default());
-    assert_eq!(names(&h), ["new", "mid", "old"]);
-    let rows: Vec<_> = h.table.rows().collect();
-    assert_eq!(rows[0].last_active, "4 min ago");
-    assert_eq!(rows[0].status, None);
-    assert_eq!(rows[1].status, Some((Dot::Running, "running".into())));
+    // both runs and waits.
+    l.nodes.get_mut(&4).unwrap()[1].status = NodeStatus::Streaming;
+    let mut soon = req("r3", 4, 8, "Bash", json!({"command": "make"}));
+    soon.deadline_ms = NOW + 5_500;
+    l.pending.push(soon);
+    let pills = |l: &Live| -> Vec<(String, Option<(Dot, String)>)> {
+        home_of(l, &MenuState::default())
+            .table
+            .rows()
+            .map(|r| (r.name.clone(), r.status.clone()))
+            .collect()
+    };
+    let p = |name: &str, pill: Option<(Dot, &str)>| {
+        (name.to_string(), pill.map(|(d, t)| (d, t.to_string())))
+    };
     assert_eq!(
-        rows[2].status,
-        Some((Dot::Waiting, "waiting on you".into()))
+        pills(&l),
+        [
+            p("new", None),
+            p("mid", Some((Dot::Running, "running 30:00"))),
+            p("both", Some((Dot::Waiting, "waiting 6 s"))),
+            p("old", Some((Dot::Waiting, "waiting 41 s"))),
+        ]
     );
-    assert_eq!(rows[2].last_active, "3 h ago");
+    // One tick later: up a second, down a second.
+    l.now_ms += 1000;
+    assert_eq!(
+        pills(&l)[1..],
+        [
+            p("mid", Some((Dot::Running, "running 30:01"))),
+            p("both", Some((Dot::Waiting, "waiting 5 s"))),
+            p("old", Some((Dot::Waiting, "waiting 40 s"))),
+        ]
+    );
+    // Past its deadline a pill stays at 0 until the request goes.
+    l.now_ms = NOW + 10_000;
+    assert_eq!(pills(&l)[2], p("both", Some((Dot::Waiting, "waiting 0 s"))));
+}
+
+/// hub-spec 3: Recent groups its rows Today / This week / Earlier (which day is which:
+/// `when::group`'s tests), each header counting its rows. Headers are not rows. A collection,
+/// Archive and an open filter, even an empty one, list without them.
+#[test]
+fn recent_groups_rows_by_day_and_other_lists_do_not() {
+    const DAY: i64 = 24 * 60 * MIN;
+    let at = |id: ProjectId, name: &str, t: i64| (project(id, name, 0), turn(id * 2, None, "x", t));
+    let mut l = live(vec![
+        at(1, "today", NOW - 4 * MIN),
+        at(2, "this-week", NOW - 2 * DAY),
+        at(3, "earlier", NOW - 10 * DAY),
+    ]);
+    type Groups = Vec<(Option<(String, u32)>, Vec<String>)>;
+    let groups = |l: &Live, st: &MenuState| -> Groups {
+        home_of(l, st)
+            .table
+            .groups
+            .iter()
+            .map(|g| {
+                let rows = g.rows.iter().map(|r| r.name.clone()).collect();
+                (g.header.clone(), rows)
+            })
+            .collect()
+    };
+    let g = |h: Option<(&str, u32)>, rows: &[&str]| {
+        (
+            h.map(|(l, n)| (l.to_string(), n)),
+            rows.iter().map(|r| r.to_string()).collect::<Vec<_>>(),
+        )
+    };
+    let mut st = MenuState::default();
+    let recent = [
+        g(Some(("Today", 1)), &["today"]),
+        g(Some(("This week", 1)), &["this-week"]),
+        g(Some(("Earlier", 1)), &["earlier"]),
+    ];
+    assert_eq!(groups(&l, &st), recent);
+    // An open filter, even with nothing typed yet, lists without groups.
+    keys(&mut st, &l, &["/"]);
+    assert_eq!(
+        groups(&l, &st),
+        [g(None, &["today", "this-week", "earlier"])]
+    );
+    keys(&mut st, &l, &["escape"]);
+    assert_eq!(groups(&l, &st), recent);
+    // Inside a collection, and in Archive: one list.
+    l.collections.push(Collection {
+        id: 7,
+        name: "Work".into(),
+        position: 1,
+    });
+    l.projects[0].collection_id = 7;
+    l.projects[2].collection_id = 7;
+    st.home_view = HomeView::Collection(7);
+    assert_eq!(groups(&l, &st), [g(None, &["today", "earlier"])]);
+    l.projects[1].state = ItemState::Archived;
+    st.home_view = HomeView::Archive;
+    assert_eq!(groups(&l, &st), [g(None, &["this-week"])]);
+}
+
+/// The list's head names what it lists and counts the rows shown (menu.js `homeScreen`); a
+/// collection's title leads with its folder and its list drops the Collection column.
+#[test]
+fn each_location_heads_its_list_and_a_collection_drops_its_column() {
+    let mut l = three();
+    l.collections.push(Collection {
+        id: 7,
+        name: "Work".into(),
+        position: 1,
+    });
+    l.projects[0].collection_id = 7;
+    l.projects[1].state = ItemState::Archived;
+    let mut st = MenuState::default();
+    for (view, title, head, n, folder, column) in [
+        (HomeView::Recent, "Recent", "All canvases", 2, false, true),
+        (
+            HomeView::Archive,
+            "Archive",
+            "Archive canvases",
+            1,
+            false,
+            true,
+        ),
+        (HomeView::Collection(7), "Work", "Canvases", 1, true, false),
+    ] {
+        st.home_view = view;
+        let h = home_of(&l, &st);
+        assert_eq!(
+            (
+                h.title.as_str(),
+                h.table_head.label.as_str(),
+                h.table_head.count,
+                h.folder,
+                h.table.collection
+            ),
+            (title, head, Some(n), folder, column),
+            "{view:?}"
+        );
+    }
+}
+
+/// hub-spec 3 (menu.js `homeScreen`): an empty list says why, the first that applies: a
+/// collection with no canvas; no canvas at all (with the button that starts one); a filter
+/// that matches none; an empty Archive or Recent.
+#[test]
+fn an_empty_list_says_why() {
+    let empty_of = |l: &Live, st: &MenuState| {
+        home_of(l, st)
+            .empty
+            .map(|e| (e.message, e.sub, e.new_canvas))
+    };
+    let says = |m: &str, sub: Option<&str>, new: Option<&str>| {
+        Some((
+            m.to_string(),
+            sub.map(str::to_string),
+            new.map(str::to_string),
+        ))
+    };
+    assert_eq!(
+        empty_of(&live(vec![]), &MenuState::default()),
+        says(
+            "No canvases yet",
+            Some("Open a folder to start your first chat."),
+            Some("New canvas")
+        )
+    );
+    let mut l = live(vec![(project(1, "alpha", 0), vec![])]);
+    let mut st = MenuState {
+        home_view: HomeView::Archive,
+        ..MenuState::default()
+    };
+    assert_eq!(empty_of(&l, &st), says("Nothing archived", None, None));
+    l.projects[0].state = ItemState::Archived;
+    assert_eq!(
+        empty_of(&l, &MenuState::default()),
+        says("No recent canvases", None, None)
+    );
+    // A collection whose only canvas is archived has none.
+    l.collections.push(Collection {
+        id: 7,
+        name: "Work".into(),
+        position: 1,
+    });
+    l.projects[0].collection_id = 7;
+    st.home_view = HomeView::Collection(7);
+    assert_eq!(
+        empty_of(&l, &st),
+        says(
+            "No canvases in Work",
+            Some("Select canvases in Recent with space and move them here."),
+            None
+        )
+    );
+    l.projects[0].state = ItemState::Active;
+    keys(&mut st, &l, &["/", "z"]);
+    assert_eq!(empty_of(&l, &st), says("No canvases match", None, None));
+    keys(&mut st, &l, &["escape"]);
+    assert_eq!(empty_of(&l, &st), None);
 }
 
 #[test]
@@ -124,7 +325,10 @@ fn unicode_titles_truncate_by_char_and_filter() {
     st = MenuState::default();
     keys(&mut st, &l, &["/", "П", "Р", "О"]);
     assert_eq!(names(&home_of(&l, &st)), ["Проект"]);
-    assert_eq!(screen_of(&l, &st).shell.top.search_placeholder, "/ПРО");
+    assert_eq!(
+        screen_of(&l, &st).shell.top.filter.map(|f| f.text),
+        Some("ПРО".into())
+    );
 }
 
 #[test]

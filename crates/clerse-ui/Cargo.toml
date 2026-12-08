@@ -25,6 +25,9 @@ gpui.workspace = true
 futures = "0.3"
 pulldown-cmark.workspace = true
 base64 = "0.22"
+# The Hub reads "Last active" and its Today / This week groups on the local calendar: the
+# system time zone (with its DST rules) from the OS's own tz database.
+jiff.workspace = true
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }

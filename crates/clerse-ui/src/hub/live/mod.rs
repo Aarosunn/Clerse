@@ -14,7 +14,12 @@
 //! pages, toggles, per-tool timeouts and allow rules have no backend and are not drawn);
 //! `global/claude_bin` is never shown. Gone with the H1 port batch (menu.js has none of them):
 //! the command palette, Starred, Trash, the Suggested cards, the filter chips, the details card
-//! and its chat list, and the `m` collection field.
+//! and its chat list, and the `m` collection field. Gone with H3: sorting by a column (menu.js
+//! keeps the list newest first) and the filter's match on chat titles (it matches names).
+//!
+//! The list (H3, hub-spec 3): Recent groups its rows by local day ([`when`]); a running canvas
+//! shows `running m:ss` from its streaming turn's start, a waiting one `waiting N s` to its
+//! nearest request deadline (waiting wins), both moving with `now_ms` (the view's 1 s tick).
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -40,6 +45,7 @@ mod parts;
 mod settings;
 mod sidebar;
 mod ui;
+pub mod when;
 use ctx::*;
 use home::*;
 use inbox::*;
@@ -86,6 +92,9 @@ pub struct Live {
     pub decided: Vec<DecidedPermission>,
     /// The workspace the canvas shows; None: there is no canvas to go back to.
     pub canvas: Option<ProjectId>,
+    /// The time zone "Last active" and the day groups read in (UTC unless the app sets the
+    /// system's).
+    pub tz: when::Tz,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -186,7 +195,9 @@ pub struct MenuState {
     pub request: Option<String>,
     /// Cursor in the settings sheet (0 timeout, 1 model).
     pub row: usize,
-    pub filter: String,
+    /// The filter (menu.js `S.search`): None while closed; open, even empty, it is the top
+    /// bar's field and Recent shows no day groups. Typed into while `editing` is `Filter`.
+    pub filter: Option<String>,
     /// Deny-reason, model or collection-name text.
     pub text: String,
     /// The sidebar shows icons only (`[`, the chevron). A UI pref: persisted by the caller.
@@ -204,7 +215,7 @@ pub struct MenuState {
     /// The pointer moved since the last key (menu.js `!S.kbd`): the sidebar's focus mark hides
     /// until the next key.
     pub mouse: bool,
-    /// UI-only controls: sort, model pick (see `ui`).
+    /// UI-only controls: the model pick (see `ui`).
     pub ui: MenuUi,
     /// The first key of a doubled command (`d d`, `< <`, `> >`) was pressed; any other key
     /// clears it.
@@ -256,7 +267,7 @@ impl MenuState {
     pub fn opened(&mut self) {
         self.layer = Layer::None;
         self.editing = Editing::None;
-        self.filter.clear();
+        self.filter = None;
         self.text.clear();
         self.zone = Zone::List;
         self.side = None;

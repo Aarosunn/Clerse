@@ -4,12 +4,10 @@ use super::*;
 
 // ---- workspaces (menu-1) ----------------------------------------------------------------------
 
-#[allow(clippy::too_many_arguments)]
 fn ws(
     name: &str,
     collection: &str,
     threads: u32,
-    agent: &str,
     last: &str,
     status: Option<(Dot, &str)>,
 ) -> WsRow {
@@ -17,74 +15,88 @@ fn ws(
         name: s(name),
         collection: s(collection),
         threads,
-        agent: s(agent),
         last_active: s(last),
         status: status.map(|(d, w)| (d, s(w))),
         marked: false,
+        cut: false,
         cursor: false,
     }
 }
 
-/// The 13 workspaces, most recently active first. menu-1 shows the first 12 at 1600 x 1000 (the
-/// card cuts the list).
-fn workspaces() -> Vec<WsRow> {
-    let cc = "Claude Code";
-    let cx = "Codex CLI";
+/// The 13 workspaces, most recently active first, in Recent's day groups (H3: the preview's
+/// list; the pills as menu.js draws them on load).
+fn workspaces() -> Vec<WsGroup> {
+    let group = |label: &str, rows: Vec<WsRow>| WsGroup {
+        header: Some((s(label), rows.len() as u32)),
+        rows,
+    };
     vec![
-        ws(
-            "clerse",
-            "Clerse",
-            16,
-            cc,
-            "4 min ago",
-            Some((Dot::Waiting, "waiting on you")),
+        group(
+            "Today",
+            vec![
+                ws(
+                    "clerse",
+                    "Clerse",
+                    16,
+                    "4 min ago",
+                    Some((Dot::Waiting, "waiting 30 s")),
+                ),
+                ws(
+                    "quickshell-bar",
+                    "Desktop",
+                    5,
+                    "12 min ago",
+                    Some((Dot::Running, "running 1:03")),
+                ),
+                ws(
+                    "eecs482-p3-pager",
+                    "School",
+                    7,
+                    "20 min ago",
+                    Some((Dot::Running, "running 0:59")),
+                ),
+                ws("nvim-config", "Desktop", 3, "1 h ago", None),
+                ws("dotfiles", "Desktop", 9, "3 h ago", None),
+                ws("eecs482-p4-fs", "Unsorted", 2, "today 9:12", None),
+            ],
         ),
-        ws(
-            "quickshell-bar",
-            "Desktop",
-            5,
-            cx,
-            "12 min ago",
-            Some((Dot::Running, "running")),
+        group(
+            "This week",
+            vec![
+                ws("optiver-oa-prep", "Career", 5, "yesterday", None),
+                ws("qt-rust-bridge", "Learning", 4, "yesterday", None),
+                ws("gpui-playground", "Clerse", 4, "2 days ago", None),
+            ],
         ),
-        ws(
-            "eecs482-p3-pager",
-            "School",
-            7,
-            cc,
-            "20 min ago",
-            Some((Dot::Running, "running")),
+        group(
+            "Earlier",
+            vec![
+                ws("linalg-notes", "Unsorted", 1, "Nov 25", None),
+                ws("gitoxide-worktrees", "Learning", 6, "Nov 24", None),
+                ws("class-planner", "Unsorted", 3, "Nov 20", None),
+                ws("cpp-hotpath-ports", "Clerse", 8, "Nov 19", None),
+            ],
         ),
-        ws("nvim-config", "Desktop", 3, cc, "1 h ago", None),
-        ws("dotfiles", "Desktop", 9, cc, "3 h ago", None),
-        ws("eecs482-p4-fs", "Unsorted", 2, cc, "today 9:12", None),
-        ws("optiver-oa-prep", "Career", 5, cc, "yesterday", None),
-        ws("qt-rust-bridge", "Learning", 4, cx, "yesterday", None),
-        ws("gpui-playground", "Clerse", 4, cc, "2 days ago", None),
-        ws("linalg-notes", "Unsorted", 1, cc, "Nov 25", None),
-        ws("gitoxide-worktrees", "Learning", 6, cc, "Nov 24", None),
-        ws("class-planner", "Unsorted", 3, cx, "Nov 20", None),
-        ws("cpp-hotpath-ports", "Clerse", 8, cc, "Nov 19", None),
     ]
 }
 
 pub(super) fn home() -> Home {
-    let mut rows = workspaces();
-    rows[0].cursor = true;
+    let mut groups = workspaces();
+    groups[0].rows[0].cursor = true;
     Home {
         title: s("Recent"),
-        table_head: head("All workspaces", 13),
+        folder: false,
+        table_head: head("All canvases", 13),
         table: WsTable {
             columns: ["Name", "Collection", "Chats", "Last active", "Status"]
                 .iter()
                 .map(|n| Column { name: s(n) })
                 .collect(),
-            sorted: 3,
-            asc: false,
-            checkbox: false,
+            collection: true,
             quiet: false,
-            groups: vec![WsGroup { header: None, rows }],
+            groups,
         },
+        empty: None,
     }
 }
 

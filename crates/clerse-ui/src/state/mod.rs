@@ -290,6 +290,12 @@ pub struct Model {
     /// The New button asked for the folder picker: the view takes this after each key or click
     /// and opens the system dialog (a view action, so the pure model only flags it).
     pub pick_folder: bool,
+    /// The time zone the Hub's "Last active" and day groups read in: UTC (tests, fixtures)
+    /// until the live app sets the system's.
+    pub tz: crate::hub::live::when::Tz,
+    /// The live app's: [`Self::tz`] is the system zone, read again each time the Hub opens
+    /// ([`Self::menu_refresh`]), so a changed zone shows without a restart.
+    pub system_tz: bool,
 }
 
 /// The two settings the menu may write (SPEC §7.7); `global/claude_bin` never.
@@ -351,6 +357,8 @@ impl Model {
             select_after_load: None,
             menu_list_pending: false,
             pick_folder: false,
+            tz: Default::default(),
+            system_tz: false,
         }
     }
 

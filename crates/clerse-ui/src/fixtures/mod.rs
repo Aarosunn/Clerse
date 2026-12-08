@@ -28,7 +28,7 @@ pub const DEV: [&str; 6] = [
 ];
 
 /// Menu and overlay fixtures: loaded by `menu::load` (a `MenuScene`, not a [`Scene`]).
-pub const MENU: [&str; 7] = [
+pub const MENU: [&str; 15] = [
     "menu-1",
     "misc-6",
     "misc-7",
@@ -37,6 +37,15 @@ pub const MENU: [&str; 7] = [
     "hub-sidebar-icons",
     "hub-sidebar-field",
     "hub-sidebar-focus",
+    // Its list (H3): `menu::hub`.
+    "hub-list",
+    "hub-list-collection",
+    "hub-list-archive",
+    "hub-list-empty",
+    "hub-list-filter",
+    "hub-list-filter-open",
+    "hub-list-narrow",
+    "hub-list-marks",
 ];
 
 const GALLERY: [&str; 3] = ["gallery", "gallery-menu", "gallery-md"];

@@ -856,11 +856,20 @@ mod tests {
         });
         redraw(cx);
         assert!(!wb.update_in(cx, |t, w, cx| t.btw_focused(w, cx)));
+        // Rewritten (H3): Esc never leaves the Hub; with nothing there to take back it does
+        // nothing, and it does not reach the unseen panel either. Tab leaves.
         cx.simulate_keystrokes("escape");
+        redraw(cx);
         assert_eq!(
             wb.read_with(cx, |t, _| t.live_ref().unwrap().model.view),
-            crate::state::View::Canvas,
-            "Esc acts in the Hub (closes it), not on the unseen panel"
+            crate::state::View::Menu,
+            "Esc acts in the Hub, not on the unseen panel"
+        );
+        assert!(wb.read_with(cx, |t, _| t.btw.panel.is_some()));
+        cx.simulate_keystrokes("tab");
+        assert_eq!(
+            wb.read_with(cx, |t, _| t.live_ref().unwrap().model.view),
+            crate::state::View::Canvas
         );
         // A closed chat takes its panel with it.
         cx.simulate_keystrokes("B");

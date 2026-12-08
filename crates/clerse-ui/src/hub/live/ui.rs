@@ -1,4 +1,4 @@
-//! Mouse input for the menu, and the UI-only controls (sort, model pick). Pure: no gpui, no IO.
+//! Mouse input for the menu, and the UI-only control (the model pick). Pure: no gpui, no IO.
 //!
 //! The view turns a click into a [`Click`] and emits it; the workbench hands it to
 //! `Model::menu_click`, which calls [`click`]. A click can only produce what [`click`] returns:
@@ -15,15 +15,9 @@ use serde::{Deserialize, Serialize};
 /// nothing; `global/model` is written only by the text edit on the settings sheet.
 pub const MODELS: [&str; 4] = ["Fable 5.2", "Opus 5.5", "Sonnet 5.5", "Haiku 5.5"];
 
-/// Columns of the workspace table. The agent is a mark before the name, not a column.
+/// Columns of the canvas list (menu.js `COLS`), newest first and not sortable. The agent is a
+/// mark before the name, not a column.
 pub const COLUMNS: [&str; 5] = ["Name", "Collection", "Chats", "Last active", "Status"];
-const LAST_ACTIVE: usize = 3;
-
-/// The first click on a column sorts the way a reader expects: names A to Z, counts and times
-/// biggest / newest first, status waiting first.
-fn natural_asc(col: usize) -> bool {
-    !matches!(col, 2 | LAST_ACTIVE)
-}
 
 /// A UI-only change.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -35,28 +29,14 @@ pub enum UiAction {
     Move(isize),
     /// Choose row `i` of the open dropdown and close it.
     Pick(usize),
-    /// Sort by a column; the same column again reverses.
-    Sort(usize),
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct MenuUi {
-    /// (column, ascending). Default: last active, newest first.
-    pub sort: (usize, bool),
     /// The model dropdown's cursor row while it is open.
     pub open: Option<usize>,
     /// The model picked in the settings dropdown (index into [`MODELS`]).
     pub model: Option<usize>,
-}
-
-impl Default for MenuUi {
-    fn default() -> Self {
-        Self {
-            sort: (LAST_ACTIVE, false),
-            open: None,
-            model: None,
-        }
-    }
 }
 
 impl MenuUi {
@@ -75,41 +55,8 @@ impl MenuUi {
                     self.model = Some(i);
                 }
             }
-            UiAction::Sort(col) if col < COLUMNS.len() => {
-                self.sort = if col == self.sort.0 {
-                    (col, !self.sort.1)
-                } else {
-                    (col, natural_asc(col))
-                };
-            }
-            UiAction::Sort(_) => {}
         }
     }
-}
-
-/// Waiting first, then running, then idle.
-fn rank(d: Dot) -> u8 {
-    match d {
-        Dot::Waiting => 0,
-        Dot::Running => 1,
-        _ => 2,
-    }
-}
-
-/// Sort the shown workspaces (indices into `all`) by the chosen column. Stable: ties keep the
-/// last-active order they came in.
-pub(super) fn sort_shown(all: &[Ws], shown: &mut [usize], (col, asc): (usize, bool)) {
-    shown.sort_by(|&a, &b| {
-        let (x, y) = (&all[a], &all[b]);
-        let o = match col {
-            0 => x.p.name.to_lowercase().cmp(&y.p.name.to_lowercase()),
-            2 => x.chat_count().cmp(&y.chat_count()),
-            LAST_ACTIVE => x.last.cmp(&y.last),
-            4 => rank(x.dot).cmp(&rank(y.dot)),
-            _ => std::cmp::Ordering::Equal,
-        };
-        if asc { o } else { o.reverse() }
-    });
 }
 
 /// The button keys a click may press. The inbox's Allow / Always / Deny (y / a / n, tour v3)
@@ -260,12 +207,14 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
             activate(st, live, f)
         }
         Click::Pointer | Click::FieldAway | Click::List => None,
+        // The box opens the filter like `/`, but keeps what was typed (menu.js: a click focuses
+        // the input; only `/` empties it).
         Click::Search => {
             if st.layer == Layer::None {
-                key(st, live, "/")
-            } else {
-                None
+                st.filter.get_or_insert_default();
+                st.editing = Editing::Filter;
             }
+            None
         }
         Click::Settings => {
             if st.layer == Layer::None {

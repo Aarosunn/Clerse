@@ -208,6 +208,7 @@ fn shell(current: Option<&str>, status: StatusLine) -> Shell {
         // The `/` filter (the ctrl-k palette went in H1).
         top: TopBar {
             search_placeholder: s("Search Recent"),
+            filter: None,
             search_key: Some(s("/")),
             live: 4,
         },

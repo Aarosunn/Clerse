@@ -155,8 +155,8 @@ Code deleted 2026-12-07. The full design (columns, branch reading, selection lin
   labels ("Archive 4", Organize location).
 - **H1 port batch (2026-12-08): the app's Hub cut to what menu.js has.** Gone: the command palette (ctrl-k, `:`) and
   the rail Search entry that opened it, Organize (menu-4), the Suggested cards, Home's filter chips, the workspace
-  details card with its chat list, the `m` collection field, and the `s` / `S` sort keys (the column headers still
-  sort). Starred and Trash went too (`*`, `z`, `v`): the sidebar views are Recent (no count) and Archive (count),
+  details card with its chat list, the `m` collection field, and the `s` / `S` sort keys (the column headers sorted
+  until H3). Starred and Trash went too (`*`, `z`, `v`): the sidebar views are Recent (no count) and Archive (count),
   and the daemon's migration 0017 turns trashed workspaces and chats into archived ones and drops the star. The Organize, details-row and palette fixes above no longer apply. The app had no list / grid / columns
   switcher. H2-H8 build the new Hub (docs/plans/port-run.md).
 - **H2a port batch (2026-12-08): collections are a daemon store.** Ordered rows (`collection.list` / `add` /
@@ -180,6 +180,22 @@ Code deleted 2026-12-07. The full design (columns, branch reading, selection lin
   list is also what the undo restores; a refused or failed collection change is the toast, and a refused delete puts
   the focus back. Status bar: location, `n of m`, `? keys`. Messages are toasts (2.2 s, centred over the Hub). Moves
   and deletes are on the Hub undo stack.
+- **H3 port batch (2026-12-08): the Hub list as menu.js draws it.** Title (a folder icon on a collection), a head
+  with the count ("All canvases" / "Archive canvases" / "Canvases"), column names, then rows: the Claude mark, Name,
+  Collection (not inside a collection), Chats, Last active, Status. Always newest first; the column names do not
+  sort. Recent with no filter open groups rows into Today / This week / Earlier by the local calendar (midnight;
+  day 7 is Earlier). Last active reads "just now", "n min ago", "n h ago" (under 4 h), "today H:MM", "yesterday",
+  "n days ago", then "Mon D" ("Mon D YYYY" in an earlier year). Status is a pill: "waiting n s" counts down to the
+  canvas's nearest request deadline, else "running m:ss" counts up from its oldest streaming reply; it ticks each
+  second, and the app's 1 s tick redraws only while something counts, or on the Hub when the minute
+  turns (the "n min ago" texts and the groups; the app reads the system zone again each time the Hub
+  opens). Columns shrink (Name first) and then hide
+  (Chats, Collection, Status, Last active) so cells never overlap. `/` opens the name filter in the top bar (a
+  fresh one; a click on the box keeps the text); it matches canvas names only and turns the groups off; Down hands
+  the keys back to the list; Esc closes the filter, then goes Home, then does nothing: Esc never leaves the Hub (Tab
+  does). Empty lists say why: "No canvases yet" (with New canvas), "No canvases in X", "No canvases match",
+  "Nothing archived", "No recent canvases". A click selects a row, a click on the selected row opens it. Marked
+  and cut rows have their looks; their keys come in H4a.
 
 ## 10. Plan card
 - UI approved (ring n/total, green checks, strikethrough, spinner; Dismiss hides, inline Plan note reopens). Merged

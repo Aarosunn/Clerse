@@ -72,20 +72,25 @@ pub fn key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
             }
             _ => Some(Action::Redo),
         },
+        // `/` always starts an empty filter (menu.js); a click on the box keeps the text.
         "/" => {
             st.editing = Editing::Filter;
-            st.filter.clear();
+            st.filter = Some(String::new());
             None
         }
-        "escape" if !st.filter.is_empty() => {
-            st.filter.clear();
+        // Esc takes back one thing at a time (hub-spec 3): an open filter, then the inbox goes
+        // back to Home. It never leaves the Hub (menu.js "v0: Esc never leaves the Hub list");
+        // Tab does.
+        "escape" if st.filter.is_some() => {
+            st.filter = None;
             None
         }
         "escape" if st.screen != MenuScreen::Home => {
             go(st, MenuScreen::Home);
             None
         }
-        "escape" | "tab" => Some(Action::Close),
+        "escape" => None,
+        "tab" => Some(Action::Close),
         "ctrl-n" => Some(Action::AddByPath),
         // Home only, like ctrl-h (menu.js: `[` only with no overlay, and the inbox is one there).
         "[" if st.screen == MenuScreen::Home => {
@@ -179,7 +184,7 @@ pub fn pin(st: &mut MenuState, live: &Live) {
 
 pub(super) fn go(st: &mut MenuState, screen: MenuScreen) {
     st.screen = screen;
-    st.filter.clear();
+    st.filter = None;
     st.row = 0;
 }
 
@@ -291,9 +296,14 @@ pub(super) fn edit_key(st: &mut MenuState, live: &Live, key: &str) -> Option<Act
         "escape" => {
             st.editing = Editing::None;
             match field {
-                Editing::Filter => st.filter.clear(),
+                Editing::Filter => st.filter = None,
                 _ => st.text.clear(),
             }
+            None
+        }
+        // Down in the filter hands the keys to the list, like Enter (menu.js `onKey`).
+        "down" if field == Editing::Filter => {
+            st.editing = Editing::None;
             None
         }
         "enter" => {
@@ -332,7 +342,7 @@ pub(super) fn edit_key(st: &mut MenuState, live: &Live, key: &str) -> Option<Act
         }
         k => {
             let text = if field == Editing::Filter {
-                &mut st.filter
+                st.filter.get_or_insert_default()
             } else {
                 &mut st.text
             };

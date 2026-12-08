@@ -53,6 +53,9 @@ impl Model {
     /// `project.list` answer asks for the other projects' nodes (see `on_response`).
     pub fn menu_refresh(&mut self) -> Vec<Call> {
         self.menu_list_pending = true;
+        if self.system_tz {
+            self.tz = crate::hub::live::when::Tz::system();
+        }
         vec![
             Call::ProjectList {},
             Call::CollectionList {},
@@ -87,7 +90,21 @@ impl Model {
             now_ms,
             decided: self.decided.clone(),
             canvas: self.project,
+            tz: self.tz.clone(),
         }
+    }
+
+    /// Whether the view's 1 s tick redraws at `now_ms`, the last redraw it asked for having been
+    /// at `drawn_ms`: every second while something counts (a running turn or a request's
+    /// countdown on the canvas, a status pill on the Hub's list), and on the Hub when the minute
+    /// turns (its "n min ago" texts and day groups read the clock).
+    pub fn ticks(&self, now_ms: i64, drawn_ms: i64) -> bool {
+        let streaming = |ns: &[Node]| ns.iter().any(|n| n.status == NodeStatus::Streaming);
+        let hub = self.view == View::Menu;
+        streaming(&self.nodes)
+            || !self.permissions.is_empty()
+            || hub && self.menu_nodes.values().any(|ns| streaming(ns))
+            || hub && now_ms.div_euclid(60_000) != drawn_ms.div_euclid(60_000)
     }
 
     pub(super) fn menu_key(&mut self, key: &str) -> Vec<Call> {

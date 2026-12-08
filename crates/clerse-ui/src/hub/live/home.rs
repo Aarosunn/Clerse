@@ -63,22 +63,41 @@ pub(super) enum Current {
 }
 
 pub(super) fn shell(cx: &Ctx, current: Current, status: StatusLine) -> Shell {
-    let filtering = cx.s.editing == Editing::Filter || !cx.s.filter.is_empty();
     Shell {
         top: TopBar {
-            // "Search {location}" (menu.js); the typed filter while there is one.
-            search_placeholder: if filtering {
-                format!("/{}", cx.s.filter)
-            } else if cx.s.screen == MenuScreen::Inbox {
+            // "Search {location}" (menu.js `searchHint`) while no filter is open.
+            search_placeholder: if cx.s.screen == MenuScreen::Inbox {
                 s("Search requests")
             } else {
                 format!("Search {}", location_label(cx.live, cx.view))
             },
+            filter: cx.s.filter.as_ref().map(|f| Filter {
+                text: f.clone(),
+                typing: cx.s.editing == Editing::Filter,
+            }),
             search_key: None,
             live: 0,
         },
         sidebar: sidebar(cx, &current),
         status,
+    }
+}
+
+/// The status pill's word and clock (menu.js `pill`): `running 1:03` counts up from the turn's
+/// start, `waiting 41 s` down to the request's deadline (never below 0).
+pub(super) fn pill(busy: Busy, now_ms: i64) -> (Dot, String) {
+    match busy {
+        Busy::Waiting { deadline_ms } => (
+            Dot::Waiting,
+            format!("waiting {} s", parts::secs_until(deadline_ms, now_ms)),
+        ),
+        Busy::Running { since_ms } => (
+            Dot::Running,
+            format!(
+                "running {}",
+                when::clock(((now_ms - since_ms).max(0) / 1000) as u64)
+            ),
+        ),
     }
 }
 
@@ -93,37 +112,115 @@ pub(super) fn ws_row(cx: &Ctx, w: &Ws, cursor: bool) -> WsRow {
             .find(|c| c.id == w.p.collection_id)
             .map_or_else(|| s("—"), |c| c.name.clone()),
         threads: w.chat_count() as u32,
-        agent: s(AGENT),
-        last_active: relative_time(w.last, cx.live.now_ms),
-        status: match w.dot {
-            Dot::Waiting => Some((Dot::Waiting, s("waiting on you"))),
-            Dot::Running => Some((Dot::Running, s("running"))),
-            _ => None,
-        },
+        last_active: when::last_active(w.last, cx.live.now_ms, &cx.live.tz),
+        status: w.busy.map(|b| pill(b, cx.live.now_ms)),
+        // Marking and cutting are H4a's keys.
         marked: false,
+        cut: false,
         cursor,
     }
 }
 
 pub(super) fn home(cx: &Ctx, cur: bool) -> Home {
-    let rows: Vec<WsRow> = cx
+    let rows: Vec<(when::Group, WsRow)> = cx
         .shown
         .iter()
-        .map(|&i| ws_row(cx, &cx.all[i], cur && Some(i) == cx.sel))
+        .map(|&i| {
+            let w = &cx.all[i];
+            (
+                when::group(w.last, cx.live.now_ms, &cx.live.tz),
+                ws_row(cx, w, cur && Some(i) == cx.sel),
+            )
+        })
         .collect();
-    let ui = &cx.s.ui;
+    let n = rows.len();
+    let collection = match cx.view {
+        HomeView::Collection(id) => cx.live.collections.iter().find(|c| c.id == id),
+        _ => None,
+    };
+    // Day groups only on Recent itself with no filter open, even an empty one (menu.js
+    // `grouped`). The rows come newest first, so each group is one run of them.
+    let grouped = cx.view == HomeView::Recent && cx.s.filter.is_none();
+    let mut groups: Vec<WsGroup> = vec![];
+    let mut last = None;
+    for (g, r) in rows {
+        if !grouped {
+            match groups.first_mut() {
+                Some(one) => one.rows.push(r),
+                None => groups.push(WsGroup {
+                    header: None,
+                    rows: vec![r],
+                }),
+            }
+            continue;
+        }
+        if last != Some(g) {
+            last = Some(g);
+            groups.push(WsGroup {
+                header: Some((s(g.label()), 0)),
+                rows: vec![],
+            });
+        }
+        let at = groups.last_mut().expect("pushed above");
+        at.rows.push(r);
+        if let Some((_, count)) = &mut at.header {
+            *count += 1;
+        }
+    }
     Home {
         title: location_label(cx.live, cx.view),
-        table_head: head("All workspaces", rows.len()),
+        folder: collection.is_some(),
+        // menu.js `homeScreen`: the rows shown, after the filter.
+        table_head: head(
+            match cx.view {
+                HomeView::Recent => "All canvases",
+                HomeView::Archive => "Archive canvases",
+                HomeView::Collection(_) => "Canvases",
+            },
+            n,
+        ),
         table: WsTable {
             columns: COLUMNS.iter().map(|n| Column { name: s(n) }).collect(),
-            sorted: ui.sort.0,
-            asc: ui.sort.1,
-            checkbox: false,
+            collection: collection.is_none(),
             // The sidebar has the keyboard: the list's cursor goes quiet.
             quiet: focus_item(cx.live, cx.s).is_some(),
-            groups: vec![WsGroup { header: None, rows }],
+            groups,
         },
+        empty: (n == 0).then(|| empty(cx, collection)),
+    }
+}
+
+/// Why the list is empty (menu.js `homeScreen`, first match): a collection with no canvas in
+/// it; no canvas at all (with the button that starts one); a filter that matches none; an empty
+/// Recent or Archive.
+fn empty(cx: &Ctx, collection: Option<&Collection>) -> Empty {
+    let says = |message: String, sub: Option<&str>| Empty {
+        message,
+        sub: sub.map(s),
+        new_canvas: None,
+    };
+    let filtering = cx.s.filter.as_deref().is_some_and(|f| !f.is_empty());
+    if let Some(c) = collection
+        && !cx.live.projects.iter().any(|p| cx.view.passes(p))
+    {
+        return says(
+            format!("No canvases in {}", c.name),
+            Some("Select canvases in Recent with space and move them here."),
+        );
+    }
+    if cx.view == HomeView::Recent && cx.live.projects.is_empty() {
+        return Empty {
+            new_canvas: Some(s("New canvas")),
+            ..says(
+                s("No canvases yet"),
+                Some("Open a folder to start your first chat."),
+            )
+        };
+    }
+    match cx.view {
+        _ if filtering => says(s("No canvases match"), None),
+        HomeView::Archive => says(s("Nothing archived"), None),
+        _ => says(s("No recent canvases"), None),
     }
 }
 

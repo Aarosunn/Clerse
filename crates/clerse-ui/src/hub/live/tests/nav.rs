@@ -26,8 +26,7 @@ fn j_k_enter_and_c_walk_and_open_workspaces() {
         assert_eq!(key(&mut st, &l, k), None, "{k}");
         assert_eq!(scene(&l, &st).cursors(), ["a"], "{k}");
     }
-    // Esc leaves the Hub.
-    assert_eq!(keys(&mut st, &l, &["escape"]), [Action::Close]);
+    // (H3: Esc no longer leaves the Hub; `esc_closes_the_filter_then_does_nothing` has it.)
 }
 
 #[test]
@@ -45,35 +44,83 @@ fn the_cursor_stays_on_its_workspace_when_rows_re_sort() {
     assert_eq!(scene(&l, &st).cursors(), ["b"]);
 }
 
+/// Rewritten (H3, hub-spec 3): `/` opens the filter in the top bar; it keeps the canvases whose
+/// name holds the text, any case. A chat's title no longer counts (the test that pinned that,
+/// `a_search_that_matches_a_chat_lists_its_workspace_and_counts_it`, went with it). (How the
+/// box shows it, typing or not: `the_search_box_names_the_location_until_the_filter_opens`.)
 #[test]
-fn filter_narrows_the_list_and_esc_clears_it() {
+fn the_filter_keeps_canvases_whose_name_holds_its_text() {
     let l = live(vec![
-        (project(1, "alpha", 0), vec![]),
-        (project(2, "beta", 0), vec![]),
+        (project(1, "alpha", 0), turn(1, None, "beta notes", NOW)),
+        (project(2, "Beta", 0), vec![]),
+        (project(3, "gamma", 0), vec![]),
     ]);
     let mut st = MenuState::default();
-    keys(&mut st, &l, &["/", "b", "e", "x", "backspace", "enter"]);
-    assert_eq!(st.filter, "be");
-    assert_eq!(names(&home_of(&l, &st)), ["beta"]);
-    // j / k move again once Enter ends typing; esc clears the filter, then leaves.
-    assert_eq!(keys(&mut st, &l, &["escape"]), []);
-    assert_eq!(names(&home_of(&l, &st)).len(), 2);
-    assert_eq!(key(&mut st, &l, "escape"), Some(Action::Close));
-}
-
-#[test]
-fn a_search_that_matches_a_chat_lists_its_workspace_and_counts_it() {
-    let l = live(vec![
-        (project(1, "pA", 0), turn(1, None, "branch gamma", NOW)),
-        (project(2, "pB", 0), turn(3, None, "other", NOW)),
-    ]);
-    let mut st = MenuState::default();
-    keys(&mut st, &l, &["/", "g", "a", "m", "enter"]);
+    keys(&mut st, &l, &["/", "E", "T", "x", "backspace"]);
+    assert_eq!(st.filter.as_deref(), Some("ET"));
     let sc = screen_of(&l, &st);
     let Main::Home(h) = &sc.main else { panic!() };
-    // The table and the footer agree.
-    assert_eq!(names(h), ["pA"]);
+    assert_eq!(names(h), ["Beta"]);
+    // The head and the status bar count what is shown.
+    assert_eq!(h.table_head.count, Some(1));
     assert_eq!(sc.shell.status.position, "1 of 1");
+}
+
+/// hub-spec 3: Esc takes back one thing at a time and never leaves the Hub (menu.js "v0: Esc
+/// never leaves the Hub list"). In the field it clears and closes the filter; on the list it
+/// closes an open filter (after range, marks and cut, H4a), then does nothing. Enter or Down
+/// in the field hands the keys back with the text kept. Tab still leaves.
+#[test]
+fn esc_closes_the_filter_then_does_nothing() {
+    let l = three();
+    let mut st = MenuState::default();
+    keys(&mut st, &l, &["/", "b"]);
+    assert_eq!(keys(&mut st, &l, &["escape"]), []);
+    assert_eq!((st.editing, st.filter.clone()), (Editing::None, None));
+    keys(&mut st, &l, &["/", "b", "down"]);
+    assert_eq!(
+        (st.editing, st.filter.as_deref()),
+        (Editing::None, Some("b"))
+    );
+    assert_eq!(names(&home_of(&l, &st)), ["beta"]);
+    assert_eq!(keys(&mut st, &l, &["escape"]), []);
+    assert_eq!(st.filter, None);
+    assert_eq!(names(&home_of(&l, &st)).len(), 3);
+    // An open but empty filter closes the same way.
+    keys(&mut st, &l, &["/", "enter", "escape"]);
+    assert_eq!(st.filter, None);
+    let before = st.clone();
+    assert_eq!(keys(&mut st, &l, &["escape"]), []);
+    assert_eq!(st, before);
+    assert_eq!(keys(&mut st, &l, &["tab"]), [Action::Close]);
+}
+
+/// `/` always starts an empty filter (menu.js resets `S.search`); a click on the box opens it
+/// keeping what was typed. Going to another location, or reopening the Hub, closes it.
+#[test]
+fn slash_starts_afresh_a_click_keeps_the_text_and_a_new_location_closes_it() {
+    let l = three();
+    let mut st = MenuState::default();
+    keys(&mut st, &l, &["/", "a", "enter"]);
+    click(&mut st, &l, Click::Search);
+    assert_eq!(
+        (st.editing, st.filter.as_deref()),
+        (Editing::Filter, Some("a"))
+    );
+    keys(&mut st, &l, &["enter", "/"]);
+    assert_eq!(
+        (st.editing, st.filter.as_deref()),
+        (Editing::Filter, Some(""))
+    );
+    keys(&mut st, &l, &["escape"]);
+    click(&mut st, &l, Click::Search);
+    assert_eq!(st.filter.as_deref(), Some(""));
+    keys(&mut st, &l, &["g", "enter"]);
+    click(&mut st, &l, Click::Nav(1));
+    assert_eq!(st.filter, None);
+    keys(&mut st, &l, &["/", "g"]);
+    st.opened();
+    assert_eq!((st.editing, st.filter.clone()), (Editing::None, None));
 }
 
 #[test]
@@ -82,11 +129,7 @@ fn each_home_view_is_titled_by_its_sidebar_row() {
     let mut st = MenuState::default();
     for (row, title) in [(0, "Recent"), (1, "Archive")] {
         click(&mut st, &l, Click::Nav(row));
-        // (Not `home_of`: an empty view has no cursor row, which `validate` counts.)
-        let Some(Main::Home(h)) = scene(&l, &st).screen.map(|s| s.main) else {
-            panic!()
-        };
-        assert_eq!(h.title, title);
+        assert_eq!(home_of(&l, &st).title, title);
     }
 }
 
