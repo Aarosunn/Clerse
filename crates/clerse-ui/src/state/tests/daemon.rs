@@ -380,6 +380,7 @@ fn project_add_error_reopens_the_input_with_the_path() {
     press(&mut m, &["ctrl-n", "ctrl-u", "~", "/", "x", "enter"]);
     let call = Call::ProjectAdd {
         path: "/home/me/x".into(),
+        collection_id: None,
     };
     m.on_response(&call, Err(rpc(ErrorCode::BadRequest)));
     assert_eq!(m.mode, Mode::AddProject);

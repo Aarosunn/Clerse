@@ -837,3 +837,76 @@ fn undoing_a_move_sends_canvases_whose_old_collection_is_gone_to_the_inbox() {
         }]
     );
 }
+
+/// H8a: the Hub's New sends `project.add` for the picked folder, filed in the viewed
+/// collection; the answer stays on the Hub. An existing canvas opens (and the Hub closes) only
+/// when its timer says so, and not once the Hub has closed. A refusal is the toast, with no
+/// path field behind the Hub; a pick from the canvas (`ctrl-o`) opens the workspace as before.
+#[test]
+fn the_hubs_new_adds_in_the_viewed_collection_and_opens_an_existing_canvas_later() {
+    use crate::hub::live::{Click, HomeView};
+    use clerse_protocol::{ErrorCode, ItemState, RpcError};
+    let mut m = filed_model();
+    m.menu_click(Click::Collection(1));
+    let sent = m.add_folder("/home/me/new".into());
+    let add = Call::ProjectAdd {
+        path: "/home/me/new".into(),
+        collection_id: Some(2),
+    };
+    assert_eq!(sent, std::slice::from_ref(&add));
+    let mut fresh = project(5, "new");
+    fresh.collection_id = 2;
+    assert!(m.on_response(&add, Ok(json!(fresh))).is_empty());
+    assert_eq!((m.view, m.menu.ws), (View::Menu, Some(5)));
+    assert!(m.projects.iter().any(|p| p.id == 5));
+
+    // b was archived; the restore's event lands before the answer.
+    let mut b = project(2, "b");
+    b.state = ItemState::Archived;
+    m.apply(Event::ProjectUpdated { project: b.clone() });
+    let add = m.add_folder("/home/me/b".into()).remove(0);
+    b.state = ItemState::Active;
+    m.apply(Event::ProjectUpdated { project: b.clone() });
+    m.on_response(&add, Ok(json!(b)));
+    assert_eq!(m.menu.home_view, HomeView::Recent);
+    assert_eq!(
+        m.menu.toast_text(),
+        Some("Already a canvas in Inbox, restored from Archive, opening it")
+    );
+    let serial = crate::hub::live::open_timer(&mut m.menu).unwrap();
+    m.menu_open_due(serial);
+    assert_eq!((m.view, m.project), (View::Canvas, Some(2)));
+
+    // The Hub closed before the timer: nothing opens.
+    press(&mut m, &["tab"]);
+    let add = m.add_folder("/home/me/a".into()).remove(0);
+    m.on_response(&add, Ok(json!(project(1, "a"))));
+    let serial = crate::hub::live::open_timer(&mut m.menu).unwrap();
+    press(&mut m, &["tab"]);
+    let at = (m.view, m.project);
+    assert!(m.menu_open_due(serial).is_empty());
+    assert_eq!((m.view, m.project), at);
+
+    // Refused from the Hub: the toast only.
+    press(&mut m, &["tab"]);
+    let add = m.add_folder("/gone".into()).remove(0);
+    m.on_response(
+        &add,
+        Err(RpcError::new(ErrorCode::BadRequest, "no such dir")),
+    );
+    assert_eq!(m.menu.toast_text(), Some("project.add: no such dir"));
+    assert_eq!((m.view, m.mode), (View::Menu, Mode::Normal));
+
+    // From the canvas: no collection, and the answer opens it.
+    press(&mut m, &["tab"]);
+    let add = m.add_folder("/home/me/c".into()).remove(0);
+    assert_eq!(
+        add,
+        Call::ProjectAdd {
+            path: "/home/me/c".into(),
+            collection_id: None
+        }
+    );
+    m.on_response(&add, Ok(json!(project(6, "c"))));
+    assert_eq!((m.view, m.project), (View::Canvas, Some(6)));
+}

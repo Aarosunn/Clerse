@@ -160,8 +160,11 @@ fn text_typed_before_the_composer_window_appears_is_kept(cx: &mut TestAppContext
                 created_at: 0,
                 ..Default::default()
             };
-            l.model
-                .on_response(&Call::ProjectAdd { path: "/w".into() }, Ok(json!(p)));
+            let add = Call::ProjectAdd {
+                path: "/w".into(),
+                collection_id: None,
+            };
+            l.model.on_response(&add, Ok(json!(p)));
             l.model
                 .on_response(&Call::NodeList { project_id: 1 }, Ok(json!([])));
         });

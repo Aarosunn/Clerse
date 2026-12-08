@@ -167,6 +167,9 @@ pub struct Workbench {
     /// run7 G3: the btw panel and history window (`btw`), the hover radials (`radial`).
     pub(crate) btw: crate::btw::Btw,
     pub(crate) radial: crate::popups::radial::Radial,
+    /// The folder picker `pick_project` runs off the UI thread (yazi in `$TERMINAL`); tests put
+    /// a stub here so no terminal or portal opens.
+    pub(crate) folder_picker: fn() -> Result<Option<String>, String>,
 }
 
 impl Workbench {
@@ -311,6 +314,7 @@ impl Workbench {
             _tasks: vec![],
             btw: Default::default(),
             radial: Default::default(),
+            folder_picker: crate::hub::picker::pick_with_yazi,
         }
     }
 

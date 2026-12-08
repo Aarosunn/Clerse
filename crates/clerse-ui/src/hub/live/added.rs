@@ -1,0 +1,104 @@
+//! New canvas, folder first (H8a, hub-spec 6): what the Hub does with the answer to the
+//! `project.add` its folder picker sent (menu.js `fdlgOpen` 909-919, `newCanvas` 857).
+//!
+//! One canvas per folder: the daemon matches the path and answers the canvas it has (restoring
+//! an archived one). The Hub tells the three outcomes apart by the answer's id against what it
+//! knew when it sent the call ([`Adding`]), not against its list at the answer: the restore's
+//! `project_updated` can arrive before the answer.
+//!
+//! - New: it is the cursor's row, at the top of Recent (its last activity is its creation) or
+//!   in the viewed collection it was filed in; Archive gives way to Recent; the filter closes. No
+//!   toast, not undoable, not opened.
+//! - Existing (active or restored from Archive): Recent with no filter, the cursor on it, the
+//!   toast, and [`OPEN_DELAY_MS`] later it opens and the Hub closes ([`Opening`]).
+
+use super::*;
+
+/// menu.js 918: the toast shows this long before the existing canvas opens.
+pub const OPEN_DELAY_MS: u64 = 1100;
+
+/// The Hub's `project.add` in flight: which canvases it knew, and which of them were archived,
+/// when it sent the call.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Adding {
+    known: BTreeSet<ProjectId>,
+    archived: BTreeSet<ProjectId>,
+}
+
+/// An existing canvas the Hub opens once its toast has shown a while. `serial` is that toast's:
+/// the view's timer opens it only if no later add replaced it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Opening {
+    pub project: ProjectId,
+    serial: u64,
+    /// The view started the timer for it ([`open_timer`]).
+    timed: bool,
+}
+
+/// The folder picker answered from the Hub: remember what the Hub knows, and say which
+/// collection a new canvas goes to. `None` = the Inbox (the daemon's default): Recent and
+/// Archive file new canvases there (menu.js `S.coll || 'Inbox'`).
+pub fn begin_add(st: &mut MenuState, live: &Live) -> Option<CollectionId> {
+    st.adding = Some(Adding {
+        known: live.projects.iter().map(|p| p.id).collect(),
+        archived: (live.projects.iter())
+            .filter(|p| p.state == ItemState::Archived)
+            .map(|p| p.id)
+            .collect(),
+    });
+    match location(live, st) {
+        HomeView::Collection(c) => Some(c),
+        HomeView::Recent | HomeView::Archive => None,
+    }
+}
+
+/// The daemon answered the Hub's `project.add` with `p`; `before` is what [`begin_add`] took.
+pub fn added(st: &mut MenuState, live: &Live, p: &Project, before: Adding) {
+    st.screen = MenuScreen::Home;
+    st.filter = None;
+    if st.editing == Editing::Filter {
+        st.editing = Editing::None;
+    }
+    st.ws = Some(p.id);
+    st.ws_next = None;
+    if !before.known.contains(&p.id) {
+        // menu.js 861: the viewed collection stays (the canvas is in it); Archive can't list it.
+        if st.home_view == HomeView::Archive {
+            st.home_view = HomeView::Recent;
+        }
+        return;
+    }
+    st.home_view = HomeView::Recent;
+    let coll = (live.collections.iter())
+        .find(|c| c.id == p.collection_id)
+        .map_or("Inbox", |c| c.name.as_str());
+    let restored = if before.archived.contains(&p.id) {
+        ", restored from Archive"
+    } else {
+        ""
+    };
+    st.say(format!("Already a canvas in {coll}{restored}, opening it"));
+    st.opening = Some(Opening {
+        project: p.id,
+        serial: st.toasts,
+        timed: false,
+    });
+}
+
+/// The toast serial of an [`Opening`] whose timer the view has not started yet; asking marks it
+/// started, so each opening gets one timer.
+pub fn open_timer(st: &mut MenuState) -> Option<u64> {
+    let o = st.opening.as_mut().filter(|o| !o.timed)?;
+    o.timed = true;
+    Some(o.serial)
+}
+
+/// The timer of the opening with toast `serial` ran out: open its canvas, unless the Hub
+/// dropped it since (it closed, or a later add replaced it).
+pub fn open_due(st: &mut MenuState, serial: u64) -> Option<Action> {
+    let o = st.opening.take_if(|o| o.serial == serial)?;
+    Some(Action::Open {
+        project: o.project,
+        node: None,
+    })
+}

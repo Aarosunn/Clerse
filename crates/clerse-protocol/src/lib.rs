@@ -871,6 +871,33 @@ mod tests {
         assert_eq!(serde_json::to_value(&r).unwrap(), v);
     }
 
+    /// H8a: the Hub's New puts a new canvas in the viewed collection; without one (an old
+    /// client, `ctrl-n`) the call keeps its old shape.
+    #[test]
+    fn project_add_takes_an_optional_collection() {
+        for (v, collection_id) in [
+            (
+                json!({"id": 1, "method": "project.add", "params": {"path": "/p"}}),
+                None,
+            ),
+            (
+                json!({"id": 2, "method": "project.add",
+                    "params": {"path": "/p", "collection_id": 3}}),
+                Some(3),
+            ),
+        ] {
+            let r = parse(v.clone());
+            assert_eq!(
+                r.call,
+                Call::ProjectAdd {
+                    path: "/p".into(),
+                    collection_id
+                }
+            );
+            assert_eq!(serde_json::to_value(&r).unwrap(), v, "goes out as typed");
+        }
+    }
+
     #[test]
     fn collection_calls_and_the_list_event_round_trip() {
         // What a human types into socat.

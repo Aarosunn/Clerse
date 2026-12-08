@@ -153,6 +153,13 @@ impl Model {
             .collect()
     }
 
+    /// A `project.add` answer is the Hub's when the Hub sent it ([`Model::add_folder`]) and
+    /// still shows; either way the Hub's snapshot is used up.
+    fn hub_add(&mut self) -> Option<menu_live::Adding> {
+        let before = self.menu.adding.take();
+        before.filter(|_| self.view == View::Menu)
+    }
+
     /// The daemon answered `call`. Returns follow-up calls.
     pub fn on_response(&mut self, call: &Call, result: Result<Value, RpcError>) -> Vec<Call> {
         let value = match result {
@@ -180,7 +187,9 @@ impl Model {
                     Call::PermissionRespond { request_id, .. } if e.code == ErrorCode::NotFound => {
                         self.drop_permission(request_id);
                     }
-                    Call::ProjectAdd { path } => {
+                    // The Hub's New: the toast says why; no path field opens behind the Hub.
+                    Call::ProjectAdd { .. } if self.hub_add().is_some() => {}
+                    Call::ProjectAdd { path, .. } => {
                         self.path_input.set(path);
                         self.enter_mode(Mode::AddProject);
                     }
@@ -274,9 +283,20 @@ impl Model {
                 vec![]
             }
             Call::ProjectAdd { .. } => {
+                let hub = self.hub_add();
                 let Some(project) = parse::<Project>(value) else {
                     return vec![];
                 };
+                if let Some(before) = hub {
+                    // The Hub stays: the canvas is new, existing or restored (hub-spec 6).
+                    match self.projects.iter_mut().find(|p| p.id == project.id) {
+                        Some(p) => *p = project.clone(),
+                        None => self.projects.push(project.clone()),
+                    }
+                    let live = self.menu_live(0);
+                    menu_live::added(&mut self.menu, &live, &project, before);
+                    return vec![];
+                }
                 let status = format!("project {} — Enter to write a prompt", project.name);
                 let id = project.id;
                 if !self.projects.iter().any(|p| p.id == id) {

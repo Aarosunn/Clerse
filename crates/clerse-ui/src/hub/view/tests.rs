@@ -77,6 +77,27 @@ fn each_sidebar_control_sends_its_own_click(cx: &mut TestAppContext) {
     );
 }
 
+/// H8a: the empty list's "New canvas" asks for the same folder picker as the sidebar's New.
+#[gpui::test]
+fn the_empty_lists_new_canvas_button_is_new(cx: &mut TestAppContext) {
+    let scene = menu_fixtures::load("hub-list-empty").unwrap();
+    let (view, cx) = cx.add_window_view(|_, _| MenuView::new(scene));
+    cx.simulate_resize(size(px(1600.), px(1000.)));
+    cx.run_until_parked();
+    let got = std::rc::Rc::new(std::cell::RefCell::new(vec![]));
+    let sink = got.clone();
+    cx.update(|_, cx| {
+        cx.subscribe(&view, move |_, c: &Click, _| {
+            sink.borrow_mut().push(c.clone())
+        })
+        .detach()
+    });
+    let at = cx.debug_bounds("hub-new-canvas").expect("drawn").center();
+    cx.simulate_click(at, Modifiers::default());
+    cx.run_until_parked();
+    assert!(got.borrow().contains(&Click::New), "{:?}", got.borrow());
+}
+
 /// hub-spec 2's measures, at 1600 x 1000: rows 38 tall (their pill 36), New 118 x 44 (icons
 /// 44 x 44), the sidebar 240 or 68, the daemon card its full width.
 #[gpui::test]

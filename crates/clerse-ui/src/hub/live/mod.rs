@@ -10,7 +10,9 @@
 //! collection are the locations Home lists (opening an archived one does not restore it);
 //! outside Archive the list marks Yazi-style ([`marks`], H4a): `space`, `v`, `x` and `p` move
 //! canvases between collections and `dd` archives the marked ones, else the cursor's; dragging
-//! rows onto a sidebar collection moves them too ([`drag`], H4b);
+//! rows onto a sidebar collection moves them too ([`drag`], H4b); New picks a folder and adds a
+//! canvas in the viewed collection, or finds the one that folder has and opens it ([`added`],
+//! H8a);
 //! agent → "Claude Code" for every row; "N live" chip → hidden (0); allow rules → only the
 //! timeout rule, which is real; settings sheet → the timeout and the model only (misc-7's other
 //! pages, toggles, per-tool timeouts and allow rules have no backend and are not drawn);
@@ -39,6 +41,7 @@ use crate::hub::model::*;
 use crate::markdown;
 use crate::state::{is_question, questions};
 
+mod added;
 mod ctx;
 mod drag;
 mod home;
@@ -50,6 +53,7 @@ mod settings;
 mod sidebar;
 mod ui;
 pub mod when;
+pub use added::{Adding, OPEN_DELAY_MS, Opening, added, begin_add, open_due, open_timer};
 use ctx::*;
 use home::*;
 use inbox::*;
@@ -261,6 +265,10 @@ pub struct MenuState {
     /// The `project.update_many` a move or an archive sent, with the marks and the cut it took:
     /// until the daemon answers, to give them back on a refusal ([`update_refused`]).
     pub taken: Option<(Call, marks::Picks)>,
+    /// The Hub's `project.add` (its New) waiting for the daemon's answer ([`added`]).
+    pub adding: Option<Adding>,
+    /// The existing canvas a New found, opening once its toast has shown a while ([`added`]).
+    pub opening: Option<Opening>,
     /// Toasts said so far: the next toast's serial.
     toasts: u64,
 }

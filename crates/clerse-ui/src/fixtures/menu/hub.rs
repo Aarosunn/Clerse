@@ -38,6 +38,14 @@
 //!   else is state).
 //! - `hub-list-dropped`: the same two dragged onto Learning and the daemon's answer: "Moved 2
 //!   canvases to Learning". Shoot with `SHOT_WAIT=1`.
+//!
+//! New, folder first (H8a), each after the picker chose a folder and the daemon answered:
+//!
+//! - `hub-list-new`: `~/Desktop/sketches`, no canvas yet: it tops Recent, the cursor on it.
+//! - `hub-list-existing`: `~/Dev/Projects/clerse`, a canvas already: "Already a canvas in
+//!   Clerse, opening it" (shoot with `SHOT_WAIT=1`).
+//! - `hub-list-restored`: `old-experiments`, archived: "..., restored from Archive, opening it"
+//!   (`SHOT_WAIT=1`).
 
 use crate::hub::live::{self, Action, Click, Live, MenuState};
 use crate::hub::model::MenuScene;
@@ -128,6 +136,35 @@ fn list(name: &str) -> Option<MenuScene> {
         "hub-list-archived" => {
             let done = keys(&mut st, &l, &["j", "j", " ", " ", " ", "d", "d"]);
             answer(&mut l, &done);
+        }
+        "hub-list-new" | "hub-list-existing" | "hub-list-restored" => {
+            let before = {
+                live::begin_add(&mut st, &l);
+                st.adding.take().unwrap()
+            };
+            let p = match name {
+                "hub-list-new" => {
+                    let p = Project {
+                        id: l.projects.len() as i64 + 1,
+                        path: "/home/me/Desktop/sketches".into(),
+                        name: "sketches".into(),
+                        created_at: LIST_NOW,
+                        ..Default::default()
+                    };
+                    l.projects.push(p.clone());
+                    p
+                }
+                "hub-list-existing" => l.projects[0].clone(),
+                _ => {
+                    // The daemon restores it (its `project_updated`) and answers it.
+                    let p = (l.projects.iter_mut())
+                        .find(|p| p.name == "old-experiments")
+                        .unwrap();
+                    p.state = ItemState::Active;
+                    p.clone()
+                }
+            };
+            live::added(&mut st, &l, &p, before);
         }
         _ => return None,
     }

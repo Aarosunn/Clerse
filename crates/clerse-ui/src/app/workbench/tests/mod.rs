@@ -16,6 +16,7 @@ mod composer;
 mod drawer;
 mod held;
 mod items;
+mod new_canvas;
 mod rename;
 mod requests;
 mod stream;

@@ -127,7 +127,28 @@ impl Workbench {
             Mode::Normal if in_input || in_path => window.focus(&canvas),
             _ => {}
         }
+        let open_later = crate::hub::live::open_timer(&mut l.model.menu);
+        if let Some(serial) = open_later {
+            self.open_after_toast(serial, window, cx);
+        }
         cx.notify();
+    }
+
+    /// The Hub's New found an existing canvas (hub-spec 6): its toast shows for
+    /// `OPEN_DELAY_MS`, then the canvas opens and the Hub closes, if nothing dropped it.
+    fn open_after_toast(&mut self, serial: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let wait = std::time::Duration::from_millis(crate::hub::live::OPEN_DELAY_MS);
+        cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            this.update_in(cx, |t, w, cx| {
+                t.with_live(w, cx, |l| {
+                    let calls = l.model.menu_open_due(serial);
+                    l.send_all(calls);
+                })
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Enter / i on the canvas: live mode asks the model (it may answer a question card instead).
@@ -228,9 +249,8 @@ impl Workbench {
     /// yazi in `$TERMINAL` first; when that cannot run, the system folder dialog (desktop portal);
     /// when that fails too, the error says to type the path. A picked folder is `project.add`ed.
     pub(crate) fn pick_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let yazi = cx
-            .background_executor()
-            .spawn(async { crate::hub::picker::pick_with_yazi() });
+        let picker = self.folder_picker;
+        let yazi = cx.background_executor().spawn(async move { picker() });
         cx.spawn_in(window, async move |this, cx| {
             let path = match yazi.await {
                 Ok(p) => p,
@@ -271,7 +291,8 @@ impl Workbench {
             if let Some(path) = path {
                 this.update_in(cx, |t, w, cx| {
                     t.with_live(w, cx, |l| {
-                        l.send_all(vec![clerse_protocol::Call::ProjectAdd { path }])
+                        let calls = l.model.add_folder(path);
+                        l.send_all(calls)
                     })
                 })
                 .ok();
