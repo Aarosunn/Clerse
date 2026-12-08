@@ -915,7 +915,7 @@ echo "pushed"`;
     S.list = 'recent'; S.coll = null; S.search = null;
     S.cur = Math.max(0, rows().map(function (w) { return w.name; }).indexOf(nm));
     hubToast('Already a canvas in ' + ex.coll + (ax ? ', restored from Archive' : '') + ', opening it');   /* one canvas per folder (project.add returns the existing one) */
-    setTimeout(function () { if (root && root.parentNode) openCur('open'); }, 1100);
+    setTimeout(function () { if (root && root.parentNode) openCur(); }, 1100);
   }
   /* Esc or click-away: the field slides back up, then the state clears */
   function cancelField(which) {
@@ -1078,7 +1078,7 @@ echo "pushed"`;
     if (!S.overlay) {   /* settings returned above, so an overlay here is Waiting */
       var r = rows();
       if (dn || up) S.cur = step(k, S.cur, r.length);
-      else if (k === 'Enter') return openCur('open');
+      else if (k === 'Enter') return openCur();
       else if (k === 'd') { if (!twice('dd', k)) return; if (S.list === 'archive' || !r.length) return; return archiveMany(targets()); }
       else if (S.list === 'archive' && (k === ' ' || k === 'v' || k === 'x' || k === 'p')) return;   /* Archive: no marking or moving */
       else if (k === ' ') { var mo = wsOf(r[S.cur]); if (!mo) return; var mi = S.marks.indexOf(mo); if (mi >= 0) S.marks.splice(mi, 1); else S.marks.push(mo); S.cur = Math.min(r.length - 1, S.cur + 1); }
@@ -1093,13 +1093,13 @@ echo "pushed"`;
     render();
   }
   /* Enter / Open on a thread or workspace: tell the host, then close. */
-  function openCur(mode) {
+  function openCur() {
     var name = null;
     if (S.overlay === 'inbox') { var p0 = pendingShown()[S.icur]; if (p0) name = p0.path[1]; }
     else { var r = rows(); if (r[S.cur]) name = r[S.cur].name; }
     if (name == null && blank()) return;
     openedArch = S.list === 'archive' && !S.overlay ? name : null;   /* opening does not restore; a send does (noteSend) */
-    if (typeof onOpenThread === 'function') onOpenThread(name, mode || 'open');
+    if (typeof onOpenThread === 'function') onOpenThread(name);
     close();
   }
   /* Usage: fold or open a provider in place (no redraw, so it animates); i < 0 only moves the highlight */

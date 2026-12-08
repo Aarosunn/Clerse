@@ -20,19 +20,6 @@ pub(super) fn controls(
 ) -> Div {
     // Selected window: 14 px glyphs, centres 28 apart; other windows 11 px, 21 apart (canvas-1).
     let (isz, gap) = if selected { (14., 14.) } else { (11., 10.) };
-    controls_sized(height, isz, gap, 2., id, min, max)
-}
-
-/// Window controls with `isz` px glyphs, `gap` apart, `right` px in from the right edge.
-fn controls_sized(
-    height: f32,
-    isz: f32,
-    gap: f32,
-    right: f32,
-    id: &Option<ElementId>,
-    min: &Option<ClickHandler>,
-    max: &Option<ClickHandler>,
-) -> Div {
     let btn = |i: Icon, name: &'static str, h: &Option<ClickHandler>| -> AnyElement {
         let b = div().child(
             icon(i, u(isz), color(TEXT_HINT)).group_hover(name, |s| s.text_color(color(TEXT))),
@@ -53,7 +40,7 @@ fn controls_sized(
     div()
         .absolute()
         .top_0()
-        .right(u(right))
+        .right(u(2.))
         .h(u(height))
         .flex()
         .items_center()

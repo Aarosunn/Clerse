@@ -7,7 +7,7 @@ use super::parser::{CliEvent, is_resume_miss, parse_line};
 use crate::App;
 use crate::control::permissions::{self, Ask, PermUpdate};
 use crate::data::store::{cancel_pending, now_ms};
-use crate::execution::pool::{self as live, Key, Live};
+use crate::execution::pool::{self, Key, Live};
 use crate::features::context;
 use clerse_protocol::{
     AttachmentInput, AttachmentKind, AttachmentRef, EndReason, Event, Node, NodeContent, NodeId,
@@ -752,8 +752,8 @@ struct Turn {
     key: Key,
     /// The idle process that produced the parent node, to continue in if it is still there.
     reuse_tip: Option<NodeId>,
-    /// Held from the `result` until the process is parked or killed (see `live::Pool::take_wait`).
-    settling: Option<live::Settling>,
+    /// Held from the `result` until the process is parked or killed (see `pool::Pool::take_wait`).
+    settling: Option<pool::Settling>,
     /// Uuid of the last top-level assistant line seen: the node's resume point.
     last_uuid: Option<String>,
     app: Arc<App>,
@@ -901,7 +901,7 @@ impl Turn {
             );
         } else if self.node.status == NodeStatus::Done && !killed && !eof {
             // The process stays up for the next message from this node (idle timer, LRU cap).
-            live::park(&self.app, self.node.id, self.key.clone(), live);
+            pool::park(&self.app, self.node.id, self.key.clone(), live);
         } else {
             drop(live);
         }
@@ -1142,7 +1142,7 @@ impl Turn {
                 // Ask the same process what fills its window; the turn is already saved, so a
                 // missing answer costs only the snapshot. The CLI is still open for input here.
                 if !is_error {
-                    self.settling = Some(live::Pool::settling(&self.app, id));
+                    self.settling = Some(pool::Pool::settling(&self.app, id));
                     let _ = stdin.send(context::request_line(id));
                     self.ctx_req = Some(context::request_id(id));
                     self.ctx_deadline = Some(

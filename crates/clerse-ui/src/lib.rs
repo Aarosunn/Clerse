@@ -13,11 +13,11 @@ pub mod derive;
 pub mod fixtures;
 pub mod hub;
 pub mod markdown;
-pub mod popups;
+mod popups;
 pub mod state;
 pub mod undo;
 pub mod viewer;
-pub mod views;
+mod views;
 
 // The former integration tests (see `autotests` in Cargo.toml): they still use the public
 // `clerse_ui::` paths.

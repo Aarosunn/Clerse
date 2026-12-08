@@ -4643,11 +4643,11 @@
   const agQ = s => agWrap.querySelector(s), agTabs = agQ(".ag-tabs"), agBody = agQ(".ag-body"), agBar = agQ(".ag-bar"), agPanel = agQ(".ag-panel"), agClr = agQ(".ag-clear");
   const agCalls = a => `${a.calls} tool call${a.calls === 1 ? "" : "s"}`;
   const agDraw = () => {
-    const L = ag.list, run = L.filter(a => !a.done && a.st !== "waiting" && a.st !== "signin").length; if (!L.length) ag.open = false;
+    const L = ag.list, run = L.filter(a => !a.done).length; if (!L.length) ag.open = false;
     ag.sel = clampN(ag.sel, 0, Math.max(0, L.length - 1));
     agWrap.hidden = !L.length; C.agTop = L.length ? 26 : 0;
     agWrap.classList.toggle("run", run > 0); agWrap.classList.toggle("open", ag.open); agBar.setAttribute("aria-expanded", String(ag.open)); agPanel.hidden = !ag.open;
-    const need = L.filter(a => a.st === "waiting" || a.st === "signin").length; agQ(".ag-sum").textContent = `${L.length} agent${L.length === 1 ? "" : "s"} · ${run} running` + (need ? ` · ${need} needs you` : ""); agWrap.classList.toggle("need", need > 0);
+    agQ(".ag-sum").textContent = `${L.length} agent${L.length === 1 ? "" : "s"} · ${run} running`;
     agQ(".ag-seg").replaceChildren(...L.flatMap(a => a.steps).map(t => { const i = document.createElement("i"); i.className = t.st; return i; }));   /* one segment per step, filled = done: steps, not percent */
     if (!ag.open) return;
     agClr.hidden = !L.some(a => a.done);
@@ -5134,7 +5134,7 @@
   window.addEventListener("keydown", e => { if (e.key !== "Escape" || !document.fullscreenElement || e.defaultPrevented) return;
     if (escBusy) { if (inField(document.activeElement)) document.activeElement.blur(); return; } goFs(); });
   window.__setFs = on => { document.body.classList.toggle("is-fs", on); window.dispatchEvent(new Event("resize")); };
-  window.__frame = { drawClay, rail, clf, play, inField };   /* what the title and workspace scripts below use */
+  window.__frame = { drawClay, clf, play };   /* what the title and workspace scripts below use */
   new ResizeObserver(drawClay).observe(play); window.addEventListener("resize", drawClay); drawClay();
   /* ? on the canvas: the same keys sheet as the Clerse screens (menu.js), with the canvas's own keys. Typed in a field, ? stays text. */
   /* the canvas's keys, read from its handlers (the ? sheet is built from this table; change both together) */
@@ -5299,7 +5299,6 @@
   .play .ag-row { padding: 2px 0; font: 12px/1.4 var(--mono); color: #A9A7A2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .cm-keyshost .cm-keys .kg { grid-template-rows: repeat(5, auto); }   /* canvas keys sheet: Claude asks has 5 rows, keep it one column */
   .cm-keyshost .cm-keys .kk { width: 104px; }   /* "y a n d" is 4 keys wide */
-  .play .cagents.need .ag-sum { color: var(--st-ask); }
 </style>
 <script src="menu.js?v=1796679100"></script>
 <script src="switcher.js"></script>
