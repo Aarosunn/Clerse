@@ -30,7 +30,7 @@ Status per item: [v19] = already in the preview; [P1] = add in phase 1 (preview)
   M running", one bar segment per step). Click opens one tab per agent: status, task, tool-call count, the agent's
   model and effort, its steps and last 3 tool calls. Esc closes. No message box: to tell an agent something, the user
   asks the main chat, which relays with SendMessage (delivered at the agent's next tool call; a finished agent cannot
-  get it, docs/plans/subagent-messaging.md). Backend to verify with a real capture: the stream carries each subagent's
+  get it, docs/archive/plans/subagent-messaging.md). Backend to verify with a real capture: the stream carries each subagent's
   tool calls (parent_tool_use_id), its model and effort, and its TaskCreate/TaskUpdate steps. No steps -> show the
   tool-call count, no bar. In full screen the tabs drop down over the chat.
 - **Chat description: only the user writes it.** Claude writes it only when asked: "Let Claude write it", a chat
@@ -131,21 +131,8 @@ Status per item: [v19] = already in the preview; [P1] = add in phase 1 (preview)
   Opens after 200 ms hover. [v19]
 
 ## 8. Read mode (CUT from v0.1.0 on 2026-12-07; kept for post-v0)
-- Entered with `r` and also when a chat goes fullscreen (expand). [P1: fullscreen] (2026-12-07: full screen no longer
-  enters read mode; see tour decisions)
-- Centre column = the chat's replies, flexes to fill big screens. [P1]
-- Left column: btw items and notes. Right column: branches and Views. No subagents, no terminal. [P1]
-- Items sit next to the turn they belong to; draggable; if the spot is taken -> next free space -> then push others
-  down. Left and right columns scroll separately. [P1]
-- Views look and behave exactly as outside read mode (no separate card style). Branches show as the small branch
-  window; clicking reads its turns in the centre column with a "from turn N of <parent>" header (Esc back, second Esc
-  leaves). [P1]
-- Selecting a View / branch / btw draws a line to its reply; it follows scrolling and ends at the column's edge when
-  the reply is out of view. [P1]
-- Btw items: no "Ask on the side" box. [P1]
-- Pinned button bottom left of the left column (same icon as the left radial, count badge) opens the collection panel
-  over the left column; the button, `a` or Esc closes it. [P1]
-- Live updates: in the app from daemon events (the preview's polling is preview-only).
+Code deleted 2026-12-07. The full design (columns, branch reading, selection lines, pinned panel) stays in git:
+`git show 959761d:docs/V010-SPEC.md`, section 8.
 
 ## 9. Hub (was "Menu")
 - Name "Hub" everywhere. [v19]
@@ -180,20 +167,7 @@ Status per item: [v19] = already in the preview; [P1] = add in phase 1 (preview)
 - Add a "v0" option that hides post-v0 features instead of deleting them. [P1] (2026-12-07: post-v0 items are hidden
   with `data-postv0` unconditionally; the subagent directory is no longer one of them.)
 
-## Backend work list (phase 2, branch v0.1; protocol type -> test -> PROTOCOL.md each)
-1. Fixtures first: re-record plan.ndjson (task tools via --tools) and a btw session; then TDD per item.
-2. Task-tool plan (section 10), incl. btw ticking.
-3. btw -> branch from the btw's own session (store session id; new RPC).
-4. Soft delete + restore for btws, branches, notes, chats (undo).
-5. Off-canvas flag per chat.
-6. Views stored in the database (tabs, kind, linked chat, turn they were made at, state) so the collection panel and
-   read mode (cut) work across restarts.
-7. Linked View -> context: append changed/missing linked Views before a message (reuse attach), remember what was sent.
-8. Inbox: list pending permissions across chats; store decisions (Decided today).
-9. Canvas layout per project (workspace = own canvas).
-10. Project picker (yazi --cwd-file, portal fallback).
-11. Streaming: stop writing SQLite on every text delta (claude.rs:757 ponytail); keep the live node in memory, save at
-    block end (the T3 Code per-chunk issue).
-Already on v0.1 (run 6): two chats at once, chat titles/descriptions, trash/stars/collections/archive, btw asides,
-retry/timing, context panel, attach, persistent sessions. The owner's ~10 pending v0.1 sign-offs stay open; list them
-in the TOUR.
+## Backend work list (phase 2)
+Done in run 7 (2026-11-30, now on main): task-tool plans with btw ticks, btw -> branch, soft delete + restore, off-canvas
+chats, Views in the database, linked Views in the context, inbox list, canvas per project, project picker, streaming
+kept in memory. Record: `docs/PROGRESS.md` "Run 7"; the original list: `git show 959761d:docs/V010-SPEC.md`.
