@@ -1,7 +1,8 @@
 //! What the menu screens and the three overlays show (menu-1..4, misc-5..7). Pure data, no gpui:
 //! plain structs, one per thing the mockups draw, shaped so a view maps them onto
 //! `clerse_theme::components::{menu, list, controls, basic}` without logic. Text is transcribed
-//! from design/menu/*.png and design/misc/*.png.
+//! from design/menu/*.png and design/misc/*.png (menu-2, menu-3 and misc-5 removed 2026-12-07; in
+//! git history).
 //!
 //! Accent rule (HANDOFF): solid accent appears once per screen. Every element that can carry it
 //! has a `cursor` flag; [`MenuScene::validate`] checks exactly one is set across main, side and

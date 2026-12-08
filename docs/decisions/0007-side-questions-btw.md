@@ -1,5 +1,5 @@
 # ADR 0007 — Side questions ("btw") run without the permission bridge
-Date: 2026-11-30 · Status: proposed, needs owner sign-off (it relaxes SPEC §4.4) · Plan: `docs/plans/backend-attach-btw.md` section 3
+Date: 2026-11-30 · Status: proposed, needs owner sign-off (it relaxes SPEC §4.4) · Plan: `docs/archive/plans/backend-attach-btw.md` section 3
 
 Relaxes ADR 0001 #5 ("one `claude` process at a time") and SPEC §4.4 ("every tool approval goes through the
 permission bridge") for one narrow case. No other SPEC §4 decision changes.
@@ -29,7 +29,7 @@ permission bridge") for one narrow case. No other SPEC §4 decision changes.
 ## What "cannot be granted a tool" means (corrected after review-5)
 It means: **no approval is ever given.** It does not mean no tool runs. Tools the CLI runs without asking (read-only
 ones, anything the user's own allow rules cover) still run in a btw, with no card, in the chat's working tree, and
-their rows are not shown to the user in the Reader. Everything that would need an approval is denied by the CLI itself
+their rows are not shown to the user in the Reader (Reader cut 2026-12-07). Everything that would need an approval is denied by the CLI itself
 (`--permission-prompts none`): recorded in `fixtures/claude/aside_deny.ndjson`, a btw told to Write a file and run
 `touch` got both calls denied by the CLI ("no approval surface"), `permission_denials: [Write, Bash]`, no file created,
 no `control_request`, cache read 77k. The daemon's own deny of a `control_request` is a second layer that the CLI does

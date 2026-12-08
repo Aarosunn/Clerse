@@ -1,6 +1,7 @@
 # v0 progress
 
 > The 2026-12-07 cleanup removes `target/run-notes/`; paths under it in older records are in the backup `~/Backups/clerse/run-notes-2026-12-07.tar.zst`. The artifact moved to `artifact/`, the side-chat log to `docs/notes/live-progress.md`.
+> Cut 2026-12-07: Read mode, the Antigravity task, and the Hub's Files and Columns views (entries below are history). Their mockups (`reading-*`, `menu-2`, `menu-3`, `canvas-3`, `misc-5`) are deleted (git history); finished plans and `V0.md` moved to `docs/archive/`.
 
 Acceptance criteria: `docs/SPEC.md` §6.1. Orchestrator updates this file; `ALL DONE` at the bottom ends the overnight loop.
 
@@ -279,7 +280,7 @@ and `port-map-3-menu.md` (menu). Rules: `target/run-notes/run5/RULES.md`. Previe
   logo press scale/turn, bulge glide between rows, Suggested fold height tween, search focus ring, label fade
   during the sidebar slide, drawer reveal animation, top-bar controls tween.
 - **Blocked on protocol:** chat titles + descriptions; stars, collections, Archive/Trash; agent field (Codex mark
-  shows only in fixtures). Plan: `docs/plans/backend-run5-ports.md` (the ticking pill turned out UI-only).
+  shows only in fixtures). Plan: `docs/archive/plans/backend-run5-ports.md` (the ticking pill turned out UI-only).
 
 # Run 6: app port, preview designs, experiments, backend v0.1 (2026-11-30, `main` + branch `v0.1`)
 Owner's plan (via side, approved 00:50): port Dsov v6, Before/After, 7 preview designs, 8 experiments ($25 cap),
@@ -297,7 +298,7 @@ backend on a new branch `v0.1` (nothing merges until owner review). Rules: `targ
 - **Step 4, experiments (b5b74d3; real cost ≈ $2.9, weekly usage 2% → 11%, stopped under the 12% line):** official
   inputs only (no session-file writer); base session + forks for shared prefixes; cache marker layout; reflink
   `target/`; resume works from another folder; rewind covers Write; PreCompact fires on auto. Results in
-  `docs/plans/transcript-rewrite-experiment.md` and `docs/POST-V0.md`. Skipped: sonnet E-B, owner-run real-prefix probe.
+  `docs/archive/plans/transcript-rewrite-experiment.md` and `docs/POST-V0.md`. Skipped: sonnet E-B, owner-run real-prefix probe.
 - **Step 5, backend on `v0.1` (50 commits on main, tip 0fe105b, rebased on main; NOT merged):**
   retry/edit as sibling turns, daemon timing, typed ends, per-turn cost fix (ADR 0005); context breakdown, ask/plan
   mode, model+effort per turn (ADR 0006); attachments, btw as daemon asides (ADR 0007); concurrent turns per chat,

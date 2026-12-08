@@ -1,4 +1,5 @@
-//! Turning files and Viewer windows into `turn.send` attachments (docs/plans/backend-attach-btw.md).
+//! Turning files and Viewer windows into `turn.send` attachments
+//! (docs/archive/plans/backend-attach-btw.md).
 //! Pure apart from `read_file`: the daemon never opens a user path, so the client reads the bytes.
 
 use base64::Engine;

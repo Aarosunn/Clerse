@@ -1,5 +1,5 @@
 # ADR 0006 — Per-turn model and effort, context usage, per-turn permission mode
-Date: 2026-11-30 · Status: accepted for `v0.1` (owner reviews the branch) · Plan: `docs/plans/backend-context-mode-model.md` (called "ADR 0005" there; 0005 was taken by retry/edit)
+Date: 2026-11-30 · Status: accepted for `v0.1` (owner reviews the branch) · Plan: `docs/archive/plans/backend-context-mode-model.md` (called "ADR 0005" there; 0005 was taken by retry/edit)
 
 Amends ADR 0004 D9 ("the model picker edits `global/model`") and ADR 0004 B1 ("permission mode is always `manual`").
 No SPEC §4 decision changes.

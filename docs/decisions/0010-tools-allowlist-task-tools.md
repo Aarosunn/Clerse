@@ -24,7 +24,7 @@ which tools exist, every approval still goes through the permission bridge; it n
 - The plan is built from `TaskCreate` (subject, description, activeForm) and `TaskUpdate` (taskId, status) tool uses.
   Events with a `parent_tool_use_id` (a subagent's tasks) are skipped. Each branch has its own plan.
 - A btw's `TaskUpdate` becomes a tick overlay on the main chat's plan and a short note on the chat's next turn (the
-  removed `plan_ticks` / `PLAN_HINT` logic, rewritten for the new tool shape; `docs/plans/backend-attach-btw.md`).
+  removed `plan_ticks` / `PLAN_HINT` logic, rewritten for the new tool shape; `docs/archive/plans/backend-attach-btw.md`).
 - Fixtures first: `fixtures/claude/plan.ndjson` is re-recorded with the list; whether `TaskUpdate` runs under the
   btw's `--permission-prompts none` is recorded too (if it is denied, the btw tick is dropped and logged in HUMAN.md).
 

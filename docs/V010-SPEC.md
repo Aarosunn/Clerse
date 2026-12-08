@@ -1,6 +1,6 @@
 # Clerse v0.1.0 spec (written by the side chat 2026-11-30, owner-reviewed decisions)
 
-The final rule for every v0.1.0 feature. Build from THIS file, not from the review log in `docs/V0.md` (that log has
+The final rule for every v0.1.0 feature. Build from THIS file, not from the review log in `docs/archive/V0.md` (that log has
 corrections layered on top of each other; where they disagree, this file wins). If something here is unclear, take the
 reversible default, log it in `docs/HUMAN.md`, and continue.
 
@@ -15,14 +15,14 @@ Status per item: [v19] = already in the preview; [P1] = add in phase 1 (preview)
 
 ## Not in v0.1.0 (do not build)
 - Messaging a subagent directly ("Message this agent" box). The directory itself ships read only (tour decisions).
-- Read mode (`r`, rail Canvas/Reader, Hub `r`). Code kept in the preview for later; section 8 is post-v0.
-- Antigravity task: another model's agent is just another chat window.
+- Read mode (`r`, rail Canvas/Reader, Hub `r`). Code removed 2026-12-07 (preview and app; in git history); section 8 is post-v0.
+- Antigravity task: another model's agent is just another chat window (also removed from the artifact 2026-12-07).
 - Canvas keys beyond the trimmed set (tour decisions). The features stay, mouse only.
 - Terminal of any kind (the terminal View / `t` in v19 gets removed in P1). Real terminal is post-v0.
 - Branch line that tracks a scrolled-away message (Branching review, v0.3.0).
 - Chat-to-chat messages, image-usage cutting, OpenCode Go models (POST-V0 ideas).
 - Files view and Columns view in the Hub.
-- Settings UI beyond what exists. "Deferred from v0" list in V0.md (fallback tool row, long output, plan approval
+- Settings UI beyond what exists. "Deferred from v0" list in archive/V0.md (fallback tool row, long output, plan approval
   card, plan auto-update) waits for real use.
 
 ## 2026-12-07 tour decisions (win over older text)
@@ -156,7 +156,7 @@ Status per item: [v19] = already in the preview; [P1] = add in phase 1 (preview)
 - Waiting on you (inbox): one chip row, always sorted by time left (no dropdown); "Decided today · n ▸" collapsed line;
   no type word on Pending rows; 3 key hints + `?` key list (exists). [v19]. App: pending permissions across all chats +
   a stored decisions history.
-- Fix in P1 (from the Hub review, see V0.md): Archive space crash (menu.js:650); Organize mouse marking and the second
+- Fix in P1 (from the Hub review, see archive/V0.md): Archive space crash (menu.js:650); Organize mouse marking and the second
   click closing the Hub; Organize bar keys s/a/d, v, ctrl+a, Tab, filter, New collection; Organize targets from real
   collections incl. Unsorted; New collection input with collapsed sidebar; crumb shows the right workspace; decided
   request rows; live counts ("n live" chip, sort label in footer); footer "/ search, f filter"; Archive footer hints;
@@ -187,7 +187,7 @@ Status per item: [v19] = already in the preview; [P1] = add in phase 1 (preview)
 4. Soft delete + restore for btws, branches, notes, chats (undo).
 5. Off-canvas flag per chat.
 6. Views stored in the database (tabs, kind, linked chat, turn they were made at, state) so the collection panel and
-   read mode work across restarts.
+   read mode (cut) work across restarts.
 7. Linked View -> context: append changed/missing linked Views before a message (reuse attach), remember what was sent.
 8. Inbox: list pending permissions across chats; store decisions (Decided today).
 9. Canvas layout per project (workspace = own canvas).

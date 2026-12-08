@@ -1569,7 +1569,7 @@
               <li>LOCKED (owner 2026-11-30): the x on a chat closes it off the canvas, no confirm. The chat stays in the Hub chat list (Chats view) with its status dot and a "closed" tag; reopening it (Enter in the Hub) restores its messages, branches and Views in its row. CALL: a closed chat keeps its row, so a new chat goes below it. A running turn keeps running while closed and its dot updates.</li>
               <li>LOCKED (owner 2026-11-30): the preview keeps the closed chat's whole content in memory (hidden, not destroyed). CALL: the app needs an "off canvas" flag on the chat in the daemon store, nothing deleted. CALL: you cannot close the last open chat; the closed chats are not in the crumb switcher or <kbd>[</kbd> <kbd>]</kbd> (the Hub is the list); Reset forgets them.</li>
               <li>CALL: Home &gt; Enter on a thread that is not on the canvas selects the chat that is open (never makes an empty chat of that name). A demo runs on the selected chat, or on the first filled chat when the selected one is empty (never prefills a second copy), and starting a demo stops the one still running.</li>
-              <li>GAP (app): two chats working at once needs per-root busy in the daemon (docs/plans/backend-run5-ports.md item 3).</li>
+              <li>GAP (app): two chats working at once needs per-root busy in the daemon (docs/archive/plans/backend-run5-ports.md item 3).</li>
             </ol></details>
             <details id="dec-btwhist"><summary>btw history</summary><ol>
               <li>LOCKED: a btw is saved automatically when answered; closing only hides it; nothing from a btw goes into the chat; the footer has "Pin to View".</li>

@@ -1,5 +1,5 @@
 # ADR 0005 — Retry and edit-and-resend are sibling turns; a sent node is never rewritten
-Date: 2026-11-30 · Status: accepted for `v0.1` (owner reviews the branch) · Plan: `docs/plans/backend-retry-timing.md` (a)
+Date: 2026-11-30 · Status: accepted for `v0.1` (owner reviews the branch) · Plan: `docs/archive/plans/backend-retry-timing.md` (a)
 
 ## Context
 The UI wants Retry (a failed or unwanted reply) and Edit-and-resend (a user message with new text). Both ask a sent

@@ -2,7 +2,7 @@
 Date: 2026-11-30 · Status: accepted for `v0.1` (owner reviews the branch) · Spec: `docs/V010-SPEC.md` section 4, backend item 6
 
 v0.1.0 has one window type, the View: a floating window with tabs (diff, file, output, note, image, progress). The
-collection panel lists every View of a chat with its state, and Read mode places them next to the turn they belong to.
+collection panel lists every View of a chat with its state, and Read mode places them next to the turn they belong to (Read mode cut 2026-12-07).
 Both must survive a restart of the daemon and of the UI, and a chat can run while no UI is attached.
 
 ## Decision

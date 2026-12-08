@@ -2,11 +2,13 @@
 
 Nov 27, 2026 · Aaron Sun
 
+> Visual source is now `artifact/`; this file stays the token table (2026-11-27 mockups). Cut 2026-12-07: Reader view, Canvas/Reader switch, the menu's Columns and Files views.
+
 ## Overview
 
 Clerse is a keyboard-driven, canvas-native interface that drives the Claude Code CLI. It exists to make long, branching agent work easier to read than a linear terminal transcript. This set has two families of screens:
 
-- **The workspace**: an infinite canvas (and a Reader view) inside a thick clay frame, where chat threads are folder-tab windows joined by lines.
+- **The workspace**: an infinite canvas (and a Reader view, cut 2026-12-07) inside a thick clay frame, where chat threads are folder-tab windows joined by lines.
 - **The menu**: a plain full-screen file manager, modelled on Google Drive and Yazi, for finding and organizing workspaces, threads and files. It has no frame and no canvas.
 
 One workspace is one project folder and one canvas. A collection is a plain folder of workspaces, not a canvas. All numbers and names in the mockups are sample data.
@@ -39,7 +41,7 @@ Dark mode only. Neutral warm greys carry everything; one muted reddish orange ma
 
 The canvas sits inside a thick clay frame (#2F221E, about 18 px, 30 px corner radius). Frame pieces that hold controls grow out of the frame edge in the same colour, joined to it by concave fillets, so they read as part of the frame rather than floating panels.
 
-- **Left rail (72 px):** grey "clerse" label (no dot), Canvas / Reader switch, new and search, inbox badge, daemon and settings at the bottom.
+- **Left rail (72 px):** grey "clerse" label (no dot), Canvas / Reader switch (cut 2026-12-07), new and search, inbox badge, daemon and settings at the bottom.
 - **Top crumb:** a wide popout from the top edge that repeats where you are: workspace / thread / branch. Bigger type than the rest of the chrome.
 - **Bottom bar:** a wide popout from the bottom edge holding canvas tools only: Section, Tidy, zoom.
 - **Minimap:** bottom-right, minimizable with `m`.
@@ -66,14 +68,14 @@ There are two line types, and they answer different questions: what a message pr
 | Attachment | This message produced or uses that thing (a diff, terminal output, PDF, file tree) | Heavy grey, 2.5 px, #8C8985 | The attachment icon in the message margin |
 | Branch | A new thread split off from this message | Thin muted orange, 1.75 px, #86503F | The top of the message it split from |
 
-Weight and colour carry the difference, so the two read apart at a glance. Both are boxy: right angles with rounded corners, no free curves, no circles at the ends. Each branch gets its own lane, so branch lines never overlap each other or cross attachment lines. The Reader view drops the lines entirely, since everything sits in one column.
+Weight and colour carry the difference, so the two read apart at a glance. Both are boxy: right angles with rounded corners, no free curves, no circles at the ends. Each branch gets its own lane, so branch lines never overlap each other or cross attachment lines. (Cut 2026-12-07, post-v0:) The Reader view drops the lines entirely, since everything sits in one column.
 
 ## Parked and Context
 
 - **Parked** items are branch windows folded down to just their tab. They are still separate chat threads, set aside to keep the canvas clear; opening one restores it in place.
 - **Context** items are reference panels, not chats: a PDF, the file tree, notes. They feed the thread but you don't talk to them.
 
-## Reader view
+## Reader view (cut 2026-12-07, post-v0)
 
 The Reader view shows the main thread as one readable column, with no connection lines. Attachments sit in scrollable columns on either side of the chat, on the canvas surface, not in frame-coloured drawers.
 
@@ -86,7 +88,7 @@ The Reader view shows the main thread as one readable column, with no connection
 
 The menu is where you find and organize everything, and it deliberately drops the frame, the canvas and the folder windows. It borrows Drive's layout and Yazi's keyboard model.
 
-- **Layout:** top bar (wordmark, search with `ctrl k`, live-session chip, list / grid / columns switch, settings), a sidebar, then a main card and an optional side card.
+- **Layout:** top bar (wordmark, search with `ctrl k`, live-session chip, list / grid switch, settings), a sidebar, then a main card and an optional side card.
 - **Sidebar:** New; Home, Recent, Starred, Running, Waiting on you, Archive, Trash; then Collections with counts; daemon status at the bottom.
 - **Hierarchy:** collection → workspace → Threads, Files, Notes, Archive (plus real files such as `CLAUDE.md`). Branch threads are listed indented under their parent rather than drawn as lines.
 - **Collections:** plain folders of workspaces. New workspaces land in Unsorted.
@@ -103,16 +105,10 @@ All screens are 1600 × 1000, exported at 2× (3200 × 2000).
 | --- | --- |
 | canvas/canvas-1-workbench | The reference layout: Context, Parked, Main thread, Branches and Changes sections, both line types |
 | canvas/canvas-2-folder-canvas | Main thread with stacked experiment folders and an Ideas section of folded windows |
-| canvas/canvas-3-sections-board | All threads arranged by state: Waiting on you, Running, Exploring, Done |
 | canvas/canvas-4-lanes | Main thread and branches as horizontal lanes, gutter lines on the left, attachments to the right |
 | canvas/canvas-5-focus-stage | One thread centred at full size, everything else dimmed |
-| reading/reading-1-scrolling-sides | One column of chat, attachments in scrolling side columns |
-| reading/reading-2-side-opened | Same, with a side item opened |
 | menu/menu-1-home | Pick-up cards, all-workspaces table, details pane |
-| menu/menu-2-columns | Yazi columns: workspace, folders, thread tree, thread preview |
-| menu/menu-3-files | Every attachment in a workspace as preview cards, grouped by thread, with a diff preview |
 | menu/menu-4-organize | Three marked workspaces, selection bar, Move panel |
-| misc/misc-5-command-palette | `ctrl k` palette scoped to the current thread, over the dimmed canvas |
 | misc/misc-6-permission-inbox | Pending approvals across workspaces, decision history, request detail |
 | misc/misc-7-settings-sheet | Settings as a sheet over the menu, on the Permissions page |
 

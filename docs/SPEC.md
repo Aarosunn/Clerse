@@ -257,7 +257,7 @@ That's it. Nothing else ships in v0.
 
 **v0.1.0 (first usable version):** the whole v0 preview in the GPUI app on real daemon data: workspaces with their own
 canvas, multiple chats (two can run at once, ADR 0008), undo (`u` / `ctrl+r`), Views, btw, branching, hover radials,
-Read mode, Hub, Plan card. The definition and its feature list are in `docs/V010-SPEC.md`; where it and this section
+Read mode (cut 2026-12-07, see V010-SPEC), Hub, Plan card. The definition and its feature list are in `docs/V010-SPEC.md`; where it and this section
 disagree, it wins.
 ### 6.1 Acceptance criteria (checklist)
 
@@ -300,7 +300,7 @@ disagree, it wins.
 
 - Not in v0.1.0 either (`docs/V010-SPEC.md`): subagent directory (a subagent is one Agent tool row); any terminal;
   a branch line that tracks a scrolled-away message; chat-to-chat messages, image-usage cutting, OpenCode Go models;
-  the Hub's Files and Columns views; the "Deferred from v0" list in `docs/V0.md`
+  the Hub's Files and Columns views; the "Deferred from v0" list in `docs/archive/V0.md`
 
 ## 7. GPUI UI Plan (v0)
 ### 7.1 Foundation: use a canvas library, not custom math
@@ -362,10 +362,10 @@ SPEC keys win over the mockups. Every key hint visible in a mockup is listed, wi
 | z | canvas | focus stage on / off | canvas-5 bottom bar |
 | o | canvas | open / close the selected message's attachment | **Decision** (ADR 0004 D7): handoff says margin icons open attachment windows, no key shown; `o` matches menu-3's "o show in thread" family |
 | p | canvas | park / unpark the selected window (fold to its tab) | palette mockup ("Park branch … p") |
-| r / c | canvas, menu | Reader / Canvas | menu mockups ("c Canvas", "r Reader"). Used for the rail switch too |
+| r / c | canvas, menu | Reader / Canvas | menu mockups ("c Canvas", "r Reader"). Used for the rail switch too. **Cut 2026-12-07** (Read mode removed) |
 | tab | canvas | open the menu (and back) | **Decision** (ADR 0004 D7): no key in the sources for leaving the canvas |
 | ctrl-m | palette | "Switch model for this branch" | mockup hint; opens the model field (global setting, see §7.7) |
-| ctrl-u | canvas, Reader | composer attach menu (`+`): Attach a file, Add a note, Side question | **Decision** (mouse pass): no key in the sources. Rows are disabled, "not available yet" (no backend, §7.7). While a composer popover (this or ctrl-m's model picker) is open it owns the keys: j / k or arrows move, ↵ chooses, esc closes |
+| ctrl-u | canvas, Reader (cut) | composer attach menu (`+`): Attach a file, Add a note, Side question | **Decision** (mouse pass): no key in the sources. Rows are disabled, "not available yet" (no backend, §7.7). While a composer popover (this or ctrl-m's model picker) is open it owns the keys: j / k or arrows move, ↵ chooses, esc closes |
 | a | palette | "Browse files and attach" | mockup hint; no backend: listed as inert in §7.7, not bound, so it cannot collide with allow-always |
 | tab (in palette) | palette | "more options" | mockup hint; inert, not bound |
 | h l j k, space, v, y, p, m, /, i, ↵ | menu | out/in, move, mark, range, yank, paste, move, filter, details, open | handoff. Menu `y` / `p` / `m` are menu-only; request keys never act in the menu (§7.7) |
@@ -414,6 +414,8 @@ Everything the UI shows comes from node.list + events.subscribe. The UI never ca
 
 - Drag-to-reposition (v0: nodes are auto-laid-out in a simple grid by depth; positions persisted in nodes.x/y when repositioning is added)
 
+- Antigravity task, Read mode, Files/Columns views: cut 2026-12-07 (V010-SPEC)
+
 ### 7.7 How the UI maps to the protocol
 The handoff-based UI (ADR 0004) draws its screens from the protocol as built. This is the mapping and what the mockups show that the backend cannot yet supply.
 
@@ -443,10 +445,10 @@ Nothing below needs a protocol change.
 | Which request the keys answer | only a card that is on screen: a request for the current project selects its thread window and enters request mode (after the `ModalGuard` grace period; never while typing). Requests for other projects only raise the inbox badge; they are answered after switching project, or in the inbox (menu). y/n/a/d do nothing in the menu, palette or settings |
 | Inbox badge | count of pending requests (`events.subscribe` returns all projects') |
 | Daemon indicator | socket connected or not |
-| Reader view | same scene, one thread as a column, attachments in side columns |
+| Reader view (cut 2026-12-07) | same scene, one thread as a column, attachments in side columns |
 | Menu: workspaces table | `project.list` + one `node.list` per project (thread counts, last active, status) |
 | Menu: thread tree, preview | `node.list` |
-| Menu: files of a workspace | tool calls across the project's nodes |
+| Menu: files of a workspace (cut 2026-12-07, Files view) | tool calls across the project's nodes |
 | Permission inbox: pending | `events.subscribe` result + `control_request` events |
 
 #### Missing from the backend (fixture-backed where a screen shows it; no protocol invented)

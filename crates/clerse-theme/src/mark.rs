@@ -36,7 +36,7 @@ impl MarkPose {
     }
 }
 
-// ---- the launch animation (ported from the owner-approved preview, `waiting.html`) ----
+// ---- the launch animation (ported from the approved preview `waiting.html`; in git history) ----
 // Appear, a short lively pause, rotate away, appear again, settle; an ambient hover throughout,
 // and once settled the eye starts quarter turns. Everything is a function of time.
 // Angles are degrees, clockwise from +x (y is down); lengths are mark units (SVG units / 218).

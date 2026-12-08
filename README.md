@@ -36,11 +36,6 @@ The clips below come from the design preview, the clickable HTML prototype that 
 
 <p align="center"><img src="docs/media/codex.gif" width="800" alt="A Codex branch generating an app icon shown in a View"></p>
 
-**Read mode** shows one chat full height, with its side questions on the left and its branches and Views on the right:
-
-<p align="center"><img src="docs/media/app-read-mode.png" width="800" alt="Read mode in the app: side question on the left, the chat in the middle, a branch with its plan on the right"></p>
-<p align="center"><sub>The app in read mode, replaying recorded Claude output.</sub></p>
-
 ## How it works
 
 ```mermaid
@@ -77,7 +72,7 @@ Caveats are stated on each slide of the presentation. For example, the trim rule
 
 ## Status
 
-**v0.1.0 is the first usable version:** workspaces with their own canvas, multiple chats, branches, side questions (btw) with history, plans and diffs as Views, read mode, the Hub (workspace and chat browser, inbox, search), undo, and the permission card. It is tested with unit tests and an end-to-end script against the replay CLI, plus click-through runs of the real app in a headless Wayland session.
+**v0.1.0 is the first usable version:** workspaces with their own canvas, multiple chats, branches, side questions (btw) with history, plans and diffs as Views, the Hub (workspace and chat browser, inbox, search), undo, and the permission card. It is tested with unit tests and an end-to-end script against the replay CLI, plus click-through runs of the real app in a headless Wayland session.
 
 Known limits:
 - Branches of one workspace share one working directory (no git worktrees yet).

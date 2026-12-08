@@ -1,6 +1,6 @@
 # Backend plan: context breakdown, permission mode, model + effort per turn
 
-Date: 2026-11-29 · Status: plan only (no code changed) · Repo at `bc51b1a` · CLI checked: `claude` 2.1.332
+Date: 2026-11-29 · Status: built (ADR 0006); archived 2026-12-07 · Repo at `bc51b1a` · CLI checked: `claude` 2.1.332
 
 Covers port-map-2 rows 13, 21, 22 and its §5 ("blocked on protocol"), port-map §7 (#13 effort column, #17 mode pill).
 All three touch the protocol and the claude driver, so each is hands-on work (CLAUDE.md): type → test → PROTOCOL.md → owner review.

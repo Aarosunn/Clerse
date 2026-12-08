@@ -1,4 +1,5 @@
-//! menu-1..4 and misc-5..7 as data, transcribed from design/menu/*.png and design/misc/*.png.
+//! menu-1..4 and misc-5..7 as data, transcribed from design/menu/*.png and design/misc/*.png
+//! (menu-2, menu-3, misc-5 and canvas-3 mockups removed 2026-12-07; in git history).
 //! The shell and the workspace rows are built once; each screen applies its own differences
 //! (current sidebar row, view switch, status line) on top.
 

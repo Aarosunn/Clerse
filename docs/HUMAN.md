@@ -60,16 +60,10 @@ Things the overnight agent could not do or decide alone. Nothing needed sudo.
       (see "Run 7, your database" below). (5) A state string this build does not know (`ItemState::Unknown`)
       is still written back as `active`/`unknown` on save: keeping the raw string needs a protocol change (a data-carrying
       variant), not built.
-- [ ] **Run 5 review** (2026-11-29): try the menu (sidebar `b`, details `i`, hover bulge, Suggested `p`) and the rail
-      Add drawer live; check lead calls in the run 5 record (`docs/PROGRESS.md`). Phase B (preview design) was stopped
-      before it started; recon for it is in `run5/preview-map.md` in the run-notes backup (`~/Backups/clerse/run-notes-2026-12-07.tar.zst`).
-- [ ] Protocol needed for run 5 skips: chat titles + descriptions; stars / collections / Archive / Trash; an agent field
-      per workspace or chat. Plan: `docs/plans/backend-run5-ports.md` (also: concurrent turns for multiple chats;
-      the ticking pill needs no backend, the streaming node's `created_at` is its start).
-- [ ] **Run 4 review** (2026-11-29): read `docs/plans/` (audit-backend.md, audit-ui.md, three backend plans) and
-      decide: drop permission-mode bypass; retry = sibling branch?; btw ADR; allow ~10 haiku spike calls the plans
-      ask for; editable Note needs a multi-line editor; a key for New chat (ctrl-n is add-project).
-- [ ] Security findings to decide (audit-backend I3, I4): "always allow" is per tool name (one Bash approves all
+- [ ] **Run 4 review** (2026-11-29): read `docs/archive/plans/` (audit-backend.md, audit-ui.md, the backend plans) and
+      decide: drop permission-mode bypass; ~~retry = sibling branch?~~ (ADR 0005); ~~btw ADR~~ (ADR 0007); allow ~10
+      haiku spike calls the plans ask for; editable Note needs a multi-line editor; a key for New chat (ctrl-n is add-project).
+- [ ] Security findings to decide (`docs/archive/plans/audit-backend.md` I3, I4): "always allow" is per tool name (one Bash approves all
       Bash); `global/claude_bin` can be set by any socket client.
 - [ ] **Use it for three real sessions** (SPEC §8 ship rule): `cargo build --release && target/release/clerse`.
 - [ ] Real quota spent overnight: ~$0.05 total (4 haiku turns to record `fixtures/claude/`, 3 for the
@@ -150,7 +144,8 @@ Things the overnight agent could not do or decide alone. Nothing needed sudo.
       note is useless. Image and File rows now work (picker -> `view.create`, `viewer::user_file_view`); an image
       tab still draws "image (type)", not the picture. (2) Hub Organize stays fixture-only: it needs a live
       screen, marking, its bar keys, real collection targets and New collection (a screen port, not a wiring
-      fix on existing RPCs). Both are v0.1 spec items (§4, §9): decide whether they ship in v0.1.0.
+      fix on existing RPCs). Both are v0.1 spec items (§4, §9): decide whether they ship in v0.1.0. (Organize: now a
+      v0.1.0 P1 item, V010-SPEC §9.)
 
 ## Known gaps (v0.5 candidates, not bugs)
 - No IME composition; multi-select AskUserQuestion takes one answer.

@@ -11,7 +11,7 @@ The UI was rebuilt from `design/HANDOFF.md` and its mockups, which replace SPEC 
 - D4. The replay player is a fake daemon on a socket, not an in-process shortcut, so the UI still reaches data only through the protocol (CLAUDE.md guardrail).
 - D5. j/k keep SPEC semantics (nodes), so a message cursor exists inside the selected window. It is drawn as a lighter grey marker, never orange (accent rule).
 - D6. Fork heads are persisted with `settings.set` (scope `project:<id>`, key `ui.fork_heads`), because thread windows cannot be derived correctly without them (SPEC §7.7). Other UI-only state (parked windows, open attachments, minimap hidden) stays in memory.
-- D7. Keys the sources leave open: `o` attachment, `tab` menu, `r` / `c` Reader / Canvas on the canvas too.
+- D7. Keys the sources leave open: `o` attachment, `tab` menu, `r` / `c` Reader / Canvas on the canvas too (cut 2026-12-07: Read mode removed, V010-SPEC §8).
 - D8. "Deny and tell Claude why" is `deny` + `message` (not `defer`), on `N`, in the inbox detail only.
 - D9. The model picker edits `global/model` as text and is labelled as global.
 
@@ -31,7 +31,7 @@ Inside `clerse-ui`, three layers, one direction of dependency (views → scene �
 
 1. **model** (`state.rs`): pure. `Model::key`, `Model::apply(event)` and `Model::on_response` return `Vec<Call>`.
    No gpui. It owns the SPEC keymap, the permission queue, the reconnect logic and which view is shown.
-2. **scene** (`scene.rs`, `derive.rs`, `layout.rs`, `route.rs`, `reader.rs`, `menu_live.rs`): pure. A scene is
+2. **scene** (`scene.rs`, `derive.rs`, `layout.rs`, `route.rs`, `reader.rs` (removed 2026-12-07), `menu_live.rs`): pure. A scene is
    what one screen shows. Two producers: fixtures (mockup sample data, `--fixture <name>`) and derives from the
    live `Model`. `layout` places windows, `route` turns links plus measured anchors into lane-routed polylines.
    All unit-tested without a window.

@@ -24,7 +24,7 @@ use tokio::sync::{Notify, mpsc};
 use tokio::task::JoinHandle;
 
 const MAX_PROMPT_CHARS: usize = 1_000_000;
-/// Attachment limits (docs/plans/backend-attach-btw.md section 1). Sizes are decoded bytes.
+/// Attachment limits (docs/archive/plans/backend-attach-btw.md section 1). Sizes are decoded bytes.
 const MAX_ATTACHMENTS: usize = 20;
 pub(crate) const MAX_IMAGE_BYTES: u64 = 5 * 1024 * 1024;
 pub(crate) const MAX_TEXT_BYTES: u64 = 256 * 1024;

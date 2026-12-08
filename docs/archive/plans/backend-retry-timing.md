@@ -1,6 +1,6 @@
 # Backend plan: retry / edit-and-resend, tool and turn timing, typed turn ends
 
-Status: proposal, 2026-11-29. Report only: no code changed, nothing committed.
+Status: built (ADR 0005); archived 2026-12-07. Written 2026-11-29 as a proposal.
 Read against commit `bc51b1a`. Every protocol change below follows the CLAUDE.md path:
 protocol type → test → `docs/PROTOCOL.md` → owner review. All three parts touch hands-on areas
 (protocol, claude driver, permission bridge), so each step is one small commit that waits for review.
