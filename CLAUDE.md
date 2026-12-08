@@ -48,7 +48,7 @@ I'm building this to get productive with AI while understanding everything we bu
 - Real `claude` usage is allowed (owner, 2026-12-07), capped at $50 total. Two test tiers:
   - Free tier, on every commit: unit + proptest on pure state, `clerse-fake-claude` fixture replay, tape-driven UI, `scripts/e2e-fake.sh` headless screenshots.
   - Real tier, opt-in per batch: `#[ignore]` + `CLERSE_REAL=1`, `scripts/smoke-real.sh`. Haiku by default. Each real test logs `total_cost_usd` to a ledger; stop at $50. Real runs also record new fixtures.
-  - `scripts/smoke-real.sh` exists; the cost ledger and the `CLERSE_REAL` tests are still to be added in the port.
+  - Ledger: `docs/status/cost-ledger.csv`. Real tests: the `crates/clerse-daemon/tests/real/` target (`run.rs`: gate, $50 check, reserve row, spend from kept stdout; `client.rs`: `run_daemon`); every real `claude` runs through `scripts/claude-capped.sh` (per-process `--max-budget-usd`, process limit). `scripts/smoke-real.sh` follows the same rules.
 
 ## When to loop vs. stay hands-on (reasoning: SPEC §12)
 - Loop on your own until the check passes for mechanical work: lint/clippy fixes, fixture tests, boilerplate, compile-driven migrations. Show me the final diff, not each attempt.
