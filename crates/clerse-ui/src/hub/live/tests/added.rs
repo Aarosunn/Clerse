@@ -172,7 +172,7 @@ fn begin(st: &mut MenuState, l: &Live) -> (Option<CollectionId>, Adding) {
 /// canvas under the cursor, and never answers a request behind it.
 #[test]
 fn an_answered_add_leaves_nothing_open_and_the_list_has_the_keys() {
-    for (layer, existing) in [Layer::Settings, Layer::Waiting]
+    for (layer, existing) in [Layer::None, Layer::Settings, Layer::Waiting]
         .into_iter()
         .flat_map(|layer| [(layer, false), (layer, true)])
     {
@@ -197,10 +197,10 @@ fn an_answered_add_leaves_nothing_open_and_the_list_has_the_keys() {
             (Layer::None, Editing::None, "", Zone::List),
             "{layer:?}, existing: {existing}"
         );
-        // The closed sheet's own keys sheet went with it.
+        // The closed sheet's own keys sheet went with it (on the list: the list's `?` sheet).
         let keys_sheet = match layer {
-            Layer::Waiting => st.keys,
-            _ => st.sheet.keys,
+            Layer::Settings => st.sheet.keys,
+            _ => st.keys,
         };
         assert!(!keys_sheet, "{layer:?}");
         assert_eq!(st.ws, Some(p.id));

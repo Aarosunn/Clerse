@@ -301,13 +301,23 @@ fn the_sidebar_adds_moves_and_deletes_collections_through_the_daemon() {
         }]
     );
     assert_eq!(toast(&m).as_deref(), Some("Undid: delete collection Work"));
-    // Move Play up, then undo.
+    let again = press(&mut m, &["ctrl-r"]);
+    assert_eq!(again, std::slice::from_ref(&delete));
+    assert_eq!(toast(&m).as_deref(), Some("Redid: delete collection Work"));
+    m.on_response(&delete, Ok(json!([2, 5])));
+    assert_eq!(press(&mut m, &["u"]).len(), 1);
+    // Move Play up, then undo, redo and undo again.
     assert!(press(&mut m, &["ctrl-h"]).is_empty());
     let mv = |to| Call::CollectionMove {
         collection_id: 3,
         to,
     };
     assert_eq!(press(&mut m, &["<", "<"]), [mv(1)]);
+    assert_eq!(press(&mut m, &["u"]), [mv(2)]);
+    assert_eq!(toast(&m).as_deref(), Some("Undid: move collection Play"));
+    assert_eq!(press(&mut m, &["ctrl-r"]), [mv(1)]);
+    assert_eq!(toast(&m).as_deref(), Some("Redid: move collection Play"));
+    m.on_response(&mv(1), Ok(json!(null)));
     assert_eq!(press(&mut m, &["u"]), [mv(2)]);
     // A refused move is forgotten: `u` does not take back what did not happen (the delete and
     // the first move are undone already, so nothing is left).
@@ -1262,6 +1272,12 @@ fn the_hubs_undo_and_redo_toast_verbatim_and_a_refused_step_leaves_the_stack() {
     m.on_response(&archived[0], Ok(json!([])));
     let back = press(&mut m, &["u"]);
     assert_eq!(toast(&m).as_deref(), Some("Undid: archive 1 canvas"));
+    m.on_response(&back[0], Ok(json!([])));
+    assert_eq!(press(&mut m, &["ctrl-r"]), archived);
+    assert_eq!(toast(&m).as_deref(), Some("Redid: archive 1 canvas"));
+    m.on_response(&archived[0], Ok(json!([])));
+    let back = press(&mut m, &["u"]);
+    assert_eq!(toast(&m).as_deref(), Some("Undid: archive 1 canvas"));
     m.on_response(
         &back[0],
         Err(RpcError::new(ErrorCode::Internal, "disk full")),
@@ -1358,12 +1374,20 @@ fn what_the_hub_does_not_undo_leaves_its_stack_alone() {
     m.menu_click(Click::AddCollection);
     let add = press(&mut m, &["R", "enter"]);
     assert!(matches!(&add[..], [Call::CollectionAdd { .. }]));
+    m.on_response(&add[0], Ok(json!({"id": 4, "name": "R", "position": 3})));
     m.menu_click(Click::List);
     press(&mut m, &["space", "v", "j", "v", "x", "/", "a", "escape"]);
     let mut b = project(2, "b");
     b.state = ItemState::Archived;
-    m.apply(Event::ProjectUpdated { project: b });
-    assert_eq!(m.add_folder("/home/me/new".into()).len(), 1);
-    assert_eq!(m.add_folder("/home/me/b".into()).len(), 1);
+    m.apply(Event::ProjectUpdated { project: b.clone() });
+    // Their answers push nothing either: a new canvas, and the archived one restored.
+    let new = m.add_folder("/home/me/new".into());
+    assert_eq!(new.len(), 1);
+    let fresh = project(9, "new");
+    m.on_response(&new[0], Ok(serde_json::to_value(&fresh).unwrap()));
+    let again = m.add_folder("/home/me/b".into());
+    assert_eq!(again.len(), 1);
+    b.state = ItemState::Active;
+    m.on_response(&again[0], Ok(serde_json::to_value(&b).unwrap()));
     assert!(!m.undo.can_undo(Surface::Hub) && !m.undo.can_redo(Surface::Hub));
 }
