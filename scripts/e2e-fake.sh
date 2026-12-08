@@ -3,23 +3,26 @@
 #   add project -> prompt -> permission card -> y -> b -> second prompt in a new window
 #   -> kill and restart the daemon -> the tree comes back -> o opens a View of the reply's
 #   tool row -> a prompt whose turn builds a plan from the task tools (plan card) -> B asks a
-#   btw -> btw -> branch -> chat close / reopen -> r read mode.
+#   btw -> btw -> branch -> chat close / reopen (the final state).
 # Mouse-only actions (a chat's x, the btw's "Turn into branch") have no pointer here: their
 # daemon calls go over the socket and the shots show the UI following the events; the clicks
-# themselves are covered by the gpui tests in crates/clerse-ui/src/views/workbench/tests/.
+# themselves are covered by the gpui tests in crates/clerse-ui/src/app/workbench/tests/windows.rs
+# (the x) and crates/clerse-ui/src/popups/radial.rs (Turn into branch).
 # Everything runs headless in a private sway with a private socket and data dir (the user's
 # daemon on the default socket is never touched). Each step is verified against the daemon
 # (node.list / events.subscribe over the socket) and the fake claude's stdin log; any failed
 # check exits 1 with a message. Prints the screenshot paths.
-# Usage: scripts/e2e-fake.sh [out-dir]   (runs `cargo build` first, under a 4 GB memory cap)
+# Usage: scripts/e2e-fake.sh [out-dir]   (runs `cargo build` first, under an 8 GB compile cap)
 # Env: E2E_SCALE (1), FAKE_CLAUDE_DELAY_MS (40).
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 out=$(realpath -m "${1:-$root/target/e2e}")
 scale=${E2E_SCALE:-1}
 # The binaries under test are always the current code (`cargo test` does not build the app).
-systemd-run --user --scope -q -p MemoryMax=4G -p MemorySwapMax=0 \
-  cargo build --manifest-path "$root/Cargo.toml" -q -p clerse-ui -p clerse-daemon
+# Compiling is not running: it gets its own scope (outside any run cap the caller put this
+# script under) with the compile cap of docs/plans/port-run.md, Watchdogs (8 GB, -j 8).
+systemd-run --user --scope -q -p MemoryMax=8G -p MemorySwapMax=0 \
+  cargo build --manifest-path "$root/Cargo.toml" -q -j 8 -p clerse-ui -p clerse-daemon
 for b in clerse clerse-daemon clerse-fake-claude; do
   [ -x "$root/target/debug/$b" ] || { echo "e2e-fake.sh: target/debug/$b not built (cargo build)" >&2; exit 1; }
 done
@@ -120,7 +123,7 @@ keys y                                            # allow once
 until_ok 10 pending_is 0 || fail "request still pending after y"
 [ "$(allows)" = 1 ] || fail "claude did not receive an allow (allows: $(allows))"
 sleep 2
-shot allowed
+shot allowed                                      # card gone, turn done; the replayed deny.ndjson still reads "denied"
 keys b -s 600 second -k Return                    # branch from the reply, prompt in the new window
 until_ok 10 nodes_ok '. as $n | any($n[]; .role == "user" and .content.text == "second" and
      (.parent_id as $p | any($n[]; .id == $p and .role == "assistant")))' ||
@@ -160,10 +163,11 @@ plan_has() { [ "$(q plan.get "{\"node_id\":$(last_reply)}" | jq length)" = "$1" 
 keys -k Return -s 400 plan -k Return              # a turn that makes its plan with TaskCreate / TaskUpdate
 until_ok 15 plan_has 3 || fail "no 3-task plan from the task tools; plan: $(q plan.get "{\"node_id\":$(last_reply)}")"
 until_ok 15 nodes_ok '[.[] | select(.role == "assistant")] | last | .status == "done"' || fail "plan turn did not finish"
-keys r                                            # read mode: the reply in full
 sleep 2
-shot plan                                         # the reply; its plan card is below the fold (no scroll here)
-keys c                                            # back to the canvas
+# The checks above are daemon-side (the plan exists). That its card shows on screen is gated by
+# the gpui tests in crates/clerse-ui/src/app/workbench/tests: stream.rs (the window follows the
+# reply) and items.rs (the card under a long reply is drawn); this shot is for a human look.
+shot plan                                         # the plan turn's reply with its plan card
 
 asides_done() { q aside.list '{"project_id":1}' | jq -e 'length == 1 and .[0].status == "done"' >/dev/null; }
 keys -k Escape -s 300 B -s 600 why -k Return     # B: the btw panel; ask on the side
@@ -175,7 +179,7 @@ count=$(q node.list '{"project_id":1}' | jq length)
 q aside.branch "{\"aside_id\":$aside}" | jq -e '.branch_node_id != null' >/dev/null || fail "aside.branch gave no branch"
 until_ok 5 nodes_ok "length > $count" || fail "btw -> branch: no new nodes"
 sleep 2
-shot btw-branch                                   # its branch window spawns off this camera; the read shot tags the btw "branch"
+shot btw-branch                                   # its branch window opens right of the chat, with its own plan card
 
 chat=$(q node.list '{"project_id":1}' | jq '[.[] | select(.parent_id == null)][0].id')
 q chat.canvas "{\"node_id\":$chat,\"off_canvas\":true}" | jq -e '.content.off_canvas == true' >/dev/null ||
@@ -185,10 +189,8 @@ shot closed                                       # the chat left the canvas
 q chat.canvas "{\"node_id\":$chat,\"off_canvas\":false}" >/dev/null
 nodes_ok "[.[] | select(.id == $chat)][0].content.off_canvas | not" || fail "chat did not reopen"
 sleep 2
-shot reopened                                     # back in its row with its branches
-
-keys -k Escape -s 300 r                           # read mode
-sleep 2
-shot read
+shot reopened                                     # the final state: back in its row with its branches
+# No zoomed-out overview after it: under headless sway a camera glide (the zoom keys) lands
+# seconds late and unevenly (seen: 89% or 80% two seconds after two steps from 90%).
 q node.list '{"project_id":1}' | jq -c '.[] | {id, parent_id, role, status, text: .content.text[0:60], tools: [.content.tools[]? | .name], off: .content.off_canvas}' > "$out/nodes.ndjson"
 echo "e2e-fake.sh: all checks passed" >&2
