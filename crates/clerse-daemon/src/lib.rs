@@ -174,15 +174,19 @@ impl App {
             .remove(&root);
     }
 
-    /// Stop the turn of chat `root`, or every running turn when `None`. Always succeeds; the turn
-    /// task does the cleanup. The slot stays taken until the turn's `Busy` guard drops.
-    pub(crate) fn cancel_turns(&self, root: Option<clerse_protocol::NodeId>) {
+    /// Stop the turn of chat `root`, or every running turn when `None`. Returns `true` if at least
+    /// one turn slot was found and notified. Always succeeds; the turn task does the cleanup. The
+    /// slot stays taken until the turn's `Busy` guard drops.
+    pub(crate) fn cancel_turns(&self, root: Option<clerse_protocol::NodeId>) -> bool {
         let turns = self.turns.lock().unwrap_or_else(|e| e.into_inner());
+        let mut notified = false;
         for (r, n) in turns.iter() {
             if root.is_none_or(|want| want == *r) {
                 n.notify_one(); // stores a permit, so it works even if the reader isn't waiting yet
+                notified = true;
             }
         }
+        notified
     }
 
     pub fn spawn(&self, fut: impl Future<Output = ()> + Send + 'static) {
@@ -190,6 +194,23 @@ impl App {
         // Reap finished tasks so a long-lived daemon doesn't accumulate them.
         while tasks.try_join_next().is_some() {}
         tasks.spawn(fut);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_test(store: data::store::Store) -> Arc<Self> {
+        Arc::new(Self {
+            store,
+            perms: control::permissions::Permissions::default(),
+            events: broadcast::channel(64).0,
+            workspace_changes: Mutex::new(()),
+            usage_changes: Mutex::new(()),
+            activity: Mutex::new(Default::default()),
+            turns: Mutex::new(Default::default()),
+            asides: Mutex::new(Default::default()),
+            live: Default::default(),
+            claude_bin: PathBuf::new(),
+            tasks: Mutex::new(JoinSet::new()),
+        })
     }
 }
 

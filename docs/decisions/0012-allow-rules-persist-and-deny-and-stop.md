@@ -10,7 +10,8 @@ preview's stopgap; the coordinator chose to persist it.
 - **Rules persist.** `permission.respond` with `allow_always` writes an `AllowRule` `{id, project_id, tool,
   created_at}` (migration 0019, table `allow_rules`). The bridge reads the table for each request, so the rules
   survive a restart and the in-memory set is gone. The skips are unchanged: never in a plan turn, never for
-  `AskUserQuestion` or any request the CLI flags as needing the user.
+  `AskUserQuestion` or any request the CLI flags as needing the user. Answering `allow_always` in a plan turn allows
+  that request once and does not persist a rule.
 - **Removable and undoable.** `allow_rule.list`, `allow_rule.delete` (soft: the row keeps its id) and
   `allow_rule.restore` (by id, so the Hub's undo and redo entries stay valid; a no-op when the tool was allowed
   again meanwhile). Every change emits `allow_rules_updated` with the whole list to every connection, like
