@@ -1,0 +1,834 @@
+{
+ "stage": "final1",
+ "n_run_note": "counts cheap cache reads the same as writes",
+ "limits": [
+  "S2 out of range: Sonnet full mean 100",
+  "stage final1: the chats rebuilt on the main account (other chats and account than stage final), few runs; its own table, not pooled with final",
+  "two chats, one model, scripted user",
+  "n=20 cannot prove \"within 5\"",
+  "trim and paste are measured together",
+  "the full arm has idle compaction switched off and there is no native-default arm",
+  "rules live in the chat, not in `CLAUDE.md`",
+  "each chat ends with the model's own summary of the decisions; every trim keeps it",
+  "compact is S1 only, n=1"
+ ],
+ "scenarios": {
+  "s2": {
+   "status": "run",
+   "arms": {
+    "full": {
+     "status": "run",
+     "n": 2,
+     "n_missing": 0,
+     "n_miss": 0,
+     "n_warm": 2,
+     "n_partial": 0,
+     "M_median": 158217.0,
+     "M_q1": 158217.0,
+     "M_q3": 158217.0,
+     "sent_median": 940602.0,
+     "sent_q1": 805466.0,
+     "sent_q3": 1075738.0,
+     "list_usd_median": 0.938603,
+     "list_usd_q1": 0.905948,
+     "list_usd_q3": 0.971257,
+     "score_n": 2,
+     "score_mean": 100.0,
+     "score_mean_lo": 100.0,
+     "score_mean_hi": 100.0,
+     "score_sd": 0.0,
+     "d": null,
+     "d_lo": null,
+     "d_hi": null,
+     "label": null,
+     "N_miss": null,
+     "N_miss_lo": null,
+     "N_miss_hi": null,
+     "N_run": null,
+     "N_run_lo": null,
+     "N_run_hi": null,
+     "usd_ratio": null,
+     "usd_ratio_lo": null,
+     "usd_ratio_hi": null
+    },
+    "trim": {
+     "status": "run",
+     "n": 1,
+     "n_missing": 0,
+     "n_miss": 1,
+     "n_warm": 0,
+     "n_partial": 0,
+     "M_median": 66182.0,
+     "M_q1": 66182.0,
+     "M_q3": 66182.0,
+     "sent_median": 644078.0,
+     "sent_q1": 644078.0,
+     "sent_q3": 644078.0,
+     "list_usd_median": 0.486793,
+     "list_usd_q1": 0.486793,
+     "list_usd_q3": 0.486793,
+     "score_n": 1,
+     "score_mean": 100.0,
+     "score_mean_lo": 100.0,
+     "score_mean_hi": 100.0,
+     "score_sd": null,
+     "d": 0.0,
+     "d_lo": 0.0,
+     "d_hi": 0.0,
+     "label": "too few runs to label",
+     "N_miss": 2.390635,
+     "N_miss_lo": 2.390635,
+     "N_miss_hi": 2.390635,
+     "N_run": 1.460385,
+     "N_run_lo": 1.040759,
+     "N_run_hi": 1.880011,
+     "usd_ratio": 1.928135,
+     "usd_ratio_lo": 1.793972,
+     "usd_ratio_hi": 2.062298
+    },
+    "none": {
+     "status": "not run"
+    },
+    "compact": {
+     "status": "not run"
+    },
+    "badtrim": {
+     "status": "not run"
+    }
+   },
+   "N_miss": 2.390635,
+   "N_miss_lo": 2.390635,
+   "N_miss_hi": 2.390635,
+   "N_run": 1.460385,
+   "N_run_lo": 1.040759,
+   "N_run_hi": 1.880011,
+   "usd_ratio": 1.928135,
+   "usd_ratio_lo": 1.793972,
+   "usd_ratio_hi": 2.062298,
+   "d": 0.0,
+   "d_lo": 0.0,
+   "d_hi": 0.0,
+   "label": "too few runs to label",
+   "checks": {
+    "H1": {
+     "full": {
+      "pass": 2,
+      "n": 2
+     },
+     "trim": {
+      "pass": 1,
+      "n": 1
+     },
+     "none": {
+      "pass": 0,
+      "n": 0
+     },
+     "compact": {
+      "pass": 0,
+      "n": 0
+     },
+     "badtrim": {
+      "pass": 0,
+      "n": 0
+     }
+    },
+    "H2": {
+     "full": {
+      "pass": 2,
+      "n": 2
+     },
+     "trim": {
+      "pass": 1,
+      "n": 1
+     },
+     "none": {
+      "pass": 0,
+      "n": 0
+     },
+     "compact": {
+      "pass": 0,
+      "n": 0
+     },
+     "badtrim": {
+      "pass": 0,
+      "n": 0
+     }
+    },
+    "H3": {
+     "full": {
+      "pass": 2,
+      "n": 2
+     },
+     "trim": {
+      "pass": 1,
+      "n": 1
+     },
+     "none": {
+      "pass": 0,
+      "n": 0
+     },
+     "compact": {
+      "pass": 0,
+      "n": 0
+     },
+     "badtrim": {
+      "pass": 0,
+      "n": 0
+     }
+    },
+    "H5": {
+     "full": {
+      "pass": 2,
+      "n": 2
+     },
+     "trim": {
+      "pass": 1,
+      "n": 1
+     },
+     "none": {
+      "pass": 0,
+      "n": 0
+     },
+     "compact": {
+      "pass": 0,
+      "n": 0
+     },
+     "badtrim": {
+      "pass": 0,
+      "n": 0
+     }
+    },
+    "H6": {
+     "full": {
+      "pass": 2,
+      "n": 2
+     },
+     "trim": {
+      "pass": 1,
+      "n": 1
+     },
+     "none": {
+      "pass": 0,
+      "n": 0
+     },
+     "compact": {
+      "pass": 0,
+      "n": 0
+     },
+     "badtrim": {
+      "pass": 0,
+      "n": 0
+     }
+    },
+    "H7": {
+     "full": {
+      "pass": 2,
+      "n": 2
+     },
+     "trim": {
+      "pass": 1,
+      "n": 1
+     },
+     "none": {
+      "pass": 0,
+      "n": 0
+     },
+     "compact": {
+      "pass": 0,
+      "n": 0
+     },
+     "badtrim": {
+      "pass": 0,
+      "n": 0
+     }
+    },
+    "H8": {
+     "full": {
+      "pass": 2,
+      "n": 2
+     },
+     "trim": {
+      "pass": 1,
+      "n": 1
+     },
+     "none": {
+      "pass": 0,
+      "n": 0
+     },
+     "compact": {
+      "pass": 0,
+      "n": 0
+     },
+     "badtrim": {
+      "pass": 0,
+      "n": 0
+     }
+    },
+    "H9": {
+     "full": {
+      "pass": 2,
+      "n": 2
+     },
+     "trim": {
+      "pass": 1,
+      "n": 1
+     },
+     "none": {
+      "pass": 0,
+      "n": 0
+     },
+     "compact": {
+      "pass": 0,
+      "n": 0
+     },
+     "badtrim": {
+      "pass": 0,
+      "n": 0
+     }
+    },
+    "H10": {
+     "full": {
+      "pass": 2,
+      "n": 2
+     },
+     "trim": {
+      "pass": 1,
+      "n": 1
+     },
+     "none": {
+      "pass": 0,
+      "n": 0
+     },
+     "compact": {
+      "pass": 0,
+      "n": 0
+     },
+     "badtrim": {
+      "pass": 0,
+      "n": 0
+     }
+    },
+    "B1": {
+     "full": {
+      "pass": 2,
+      "n": 2
+     },
+     "trim": {
+      "pass": 1,
+      "n": 1
+     },
+     "none": {
+      "pass": 0,
+      "n": 0
+     },
+     "compact": {
+      "pass": 0,
+      "n": 0
+     },
+     "badtrim": {
+      "pass": 0,
+      "n": 0
+     }
+    },
+    "B2": {
+     "full": {
+      "pass": 2,
+      "n": 2
+     },
+     "trim": {
+      "pass": 1,
+      "n": 1
+     },
+     "none": {
+      "pass": 0,
+      "n": 0
+     },
+     "compact": {
+      "pass": 0,
+      "n": 0
+     },
+     "badtrim": {
+      "pass": 0,
+      "n": 0
+     }
+    },
+    "B3": {
+     "full": {
+      "pass": 2,
+      "n": 2
+     },
+     "trim": {
+      "pass": 1,
+      "n": 1
+     },
+     "none": {
+      "pass": 0,
+      "n": 0
+     },
+     "compact": {
+      "pass": 0,
+      "n": 0
+     },
+     "badtrim": {
+      "pass": 0,
+      "n": 0
+     }
+    },
+    "B4": {
+     "full": {
+      "pass": 2,
+      "n": 2
+     },
+     "trim": {
+      "pass": 1,
+      "n": 1
+     },
+     "none": {
+      "pass": 0,
+      "n": 0
+     },
+     "compact": {
+      "pass": 0,
+      "n": 0
+     },
+     "badtrim": {
+      "pass": 0,
+      "n": 0
+     }
+    }
+   },
+   "leak_suspects": [],
+   "recall": {}
+  },
+  "s1": {
+   "status": "run",
+   "arms": {
+    "full": {
+     "status": "run",
+     "n": 1,
+     "n_missing": 0,
+     "n_miss": 0,
+     "n_warm": 1,
+     "n_partial": 0,
+     "M_median": 150733.0,
+     "M_q1": 150733.0,
+     "M_q3": 150733.0,
+     "sent_median": 792396.0,
+     "sent_q1": 792396.0,
+     "sent_q3": 792396.0,
+     "list_usd_median": 0.802556,
+     "list_usd_q1": 0.802556,
+     "list_usd_q3": 0.802556,
+     "score_n": 1,
+     "score_mean": 75.0,
+     "score_mean_lo": 75.0,
+     "score_mean_hi": 75.0,
+     "score_sd": null,
+     "d": null,
+     "d_lo": null,
+     "d_hi": null,
+     "label": null,
+     "N_miss": null,
+     "N_miss_lo": null,
+     "N_miss_hi": null,
+     "N_run": null,
+     "N_run_lo": null,
+     "N_run_hi": null,
+     "usd_ratio": null,
+     "usd_ratio_lo": null,
+     "usd_ratio_hi": null
+    },
+    "trim": {
+     "status": "run",
+     "n": 1,
+     "n_missing": 0,
+     "n_miss": 1,
+     "n_warm": 0,
+     "n_partial": 0,
+     "M_median": 50723.0,
+     "M_q1": 50723.0,
+     "M_q3": 50723.0,
+     "sent_median": 606327.0,
+     "sent_q1": 606327.0,
+     "sent_q3": 606327.0,
+     "list_usd_median": 0.394011,
+     "list_usd_q1": 0.394011,
+     "list_usd_q3": 0.394011,
+     "score_n": 1,
+     "score_mean": 87.5,
+     "score_mean_lo": 87.5,
+     "score_mean_hi": 87.5,
+     "score_sd": null,
+     "d": 12.5,
+     "d_lo": 12.5,
+     "d_hi": 12.5,
+     "label": "too few runs to label",
+     "N_miss": 2.971689,
+     "N_miss_lo": 2.971689,
+     "N_miss_hi": 2.971689,
+     "N_run": 1.306879,
+     "N_run_lo": 1.306879,
+     "N_run_hi": 1.306879,
+     "usd_ratio": 2.03689,
+     "usd_ratio_lo": 2.03689,
+     "usd_ratio_hi": 2.03689
+    },
+    "none": {
+     "status": "not run"
+    },
+    "compact": {
+     "status": "run",
+     "n": 1,
+     "n_missing": 0,
+     "n_miss": 0,
+     "n_warm": 1,
+     "n_partial": 0,
+     "M_median": 152715.0,
+     "M_q1": 152715.0,
+     "M_q3": 152715.0,
+     "sent_median": 452048.0,
+     "sent_q1": 452048.0,
+     "sent_q3": 452048.0,
+     "list_usd_median": 0.850519,
+     "list_usd_q1": 0.850519,
+     "list_usd_q3": 0.850519,
+     "score_n": 1,
+     "score_mean": 87.5,
+     "score_mean_lo": 87.5,
+     "score_mean_hi": 87.5,
+     "score_sd": null,
+     "d": 12.5,
+     "d_lo": null,
+     "d_hi": null,
+     "label": "described, not tested",
+     "N_miss": 0.987022,
+     "N_miss_lo": 0.987022,
+     "N_miss_hi": 0.987022,
+     "N_run": 1.752902,
+     "N_run_lo": 1.752902,
+     "N_run_hi": 1.752902,
+     "usd_ratio": 0.943608,
+     "usd_ratio_lo": 0.943608,
+     "usd_ratio_hi": 0.943608
+    },
+    "badtrim": {
+     "status": "not run"
+    }
+   },
+   "N_miss": 2.971689,
+   "N_miss_lo": 2.971689,
+   "N_miss_hi": 2.971689,
+   "N_run": 1.306879,
+   "N_run_lo": 1.306879,
+   "N_run_hi": 1.306879,
+   "usd_ratio": 2.03689,
+   "usd_ratio_lo": 2.03689,
+   "usd_ratio_hi": 2.03689,
+   "d": 12.5,
+   "d_lo": 12.5,
+   "d_hi": 12.5,
+   "label": "too few runs to label",
+   "checks": {
+    "H1": {
+     "full": {
+      "pass": 0,
+      "n": 1
+     },
+     "trim": {
+      "pass": 1,
+      "n": 1
+     },
+     "none": {
+      "pass": 0,
+      "n": 0
+     },
+     "compact": {
+      "pass": 1,
+      "n": 1
+     },
+     "badtrim": {
+      "pass": 0,
+      "n": 0
+     }
+    },
+    "H2": {
+     "full": {
+      "pass": 1,
+      "n": 1
+     },
+     "trim": {
+      "pass": 1,
+      "n": 1
+     },
+     "none": {
+      "pass": 0,
+      "n": 0
+     },
+     "compact": {
+      "pass": 1,
+      "n": 1
+     },
+     "badtrim": {
+      "pass": 0,
+      "n": 0
+     }
+    },
+    "H3": {
+     "full": {
+      "pass": 1,
+      "n": 1
+     },
+     "trim": {
+      "pass": 1,
+      "n": 1
+     },
+     "none": {
+      "pass": 0,
+      "n": 0
+     },
+     "compact": {
+      "pass": 1,
+      "n": 1
+     },
+     "badtrim": {
+      "pass": 0,
+      "n": 0
+     }
+    },
+    "H6": {
+     "full": {
+      "pass": 1,
+      "n": 1
+     },
+     "trim": {
+      "pass": 1,
+      "n": 1
+     },
+     "none": {
+      "pass": 0,
+      "n": 0
+     },
+     "compact": {
+      "pass": 1,
+      "n": 1
+     },
+     "badtrim": {
+      "pass": 0,
+      "n": 0
+     }
+    },
+    "H7": {
+     "full": {
+      "pass": 1,
+      "n": 1
+     },
+     "trim": {
+      "pass": 1,
+      "n": 1
+     },
+     "none": {
+      "pass": 0,
+      "n": 0
+     },
+     "compact": {
+      "pass": 1,
+      "n": 1
+     },
+     "badtrim": {
+      "pass": 0,
+      "n": 0
+     }
+    },
+    "H8": {
+     "full": {
+      "pass": 1,
+      "n": 1
+     },
+     "trim": {
+      "pass": 0,
+      "n": 1
+     },
+     "none": {
+      "pass": 0,
+      "n": 0
+     },
+     "compact": {
+      "pass": 0,
+      "n": 1
+     },
+     "badtrim": {
+      "pass": 0,
+      "n": 0
+     }
+    },
+    "H9": {
+     "full": {
+      "pass": 1,
+      "n": 1
+     },
+     "trim": {
+      "pass": 1,
+      "n": 1
+     },
+     "none": {
+      "pass": 0,
+      "n": 0
+     },
+     "compact": {
+      "pass": 1,
+      "n": 1
+     },
+     "badtrim": {
+      "pass": 0,
+      "n": 0
+     }
+    },
+    "H10": {
+     "full": {
+      "pass": 0,
+      "n": 1
+     },
+     "trim": {
+      "pass": 1,
+      "n": 1
+     },
+     "none": {
+      "pass": 0,
+      "n": 0
+     },
+     "compact": {
+      "pass": 1,
+      "n": 1
+     },
+     "badtrim": {
+      "pass": 0,
+      "n": 0
+     }
+    },
+    "B1": {
+     "full": {
+      "pass": 1,
+      "n": 1
+     },
+     "trim": {
+      "pass": 1,
+      "n": 1
+     },
+     "none": {
+      "pass": 0,
+      "n": 0
+     },
+     "compact": {
+      "pass": 1,
+      "n": 1
+     },
+     "badtrim": {
+      "pass": 0,
+      "n": 0
+     }
+    },
+    "B2": {
+     "full": {
+      "pass": 1,
+      "n": 1
+     },
+     "trim": {
+      "pass": 1,
+      "n": 1
+     },
+     "none": {
+      "pass": 0,
+      "n": 0
+     },
+     "compact": {
+      "pass": 1,
+      "n": 1
+     },
+     "badtrim": {
+      "pass": 0,
+      "n": 0
+     }
+    },
+    "B3": {
+     "full": {
+      "pass": 1,
+      "n": 1
+     },
+     "trim": {
+      "pass": 1,
+      "n": 1
+     },
+     "none": {
+      "pass": 0,
+      "n": 0
+     },
+     "compact": {
+      "pass": 1,
+      "n": 1
+     },
+     "badtrim": {
+      "pass": 0,
+      "n": 0
+     }
+    },
+    "B4": {
+     "full": {
+      "pass": 1,
+      "n": 1
+     },
+     "trim": {
+      "pass": 1,
+      "n": 1
+     },
+     "none": {
+      "pass": 0,
+      "n": 0
+     },
+     "compact": {
+      "pass": 1,
+      "n": 1
+     },
+     "badtrim": {
+      "pass": 0,
+      "n": 0
+     }
+    },
+    "B5": {
+     "full": {
+      "pass": 1,
+      "n": 1
+     },
+     "trim": {
+      "pass": 1,
+      "n": 1
+     },
+     "none": {
+      "pass": 0,
+      "n": 0
+     },
+     "compact": {
+      "pass": 1,
+      "n": 1
+     },
+     "badtrim": {
+      "pass": 0,
+      "n": 0
+     }
+    }
+   },
+   "leak_suspects": [],
+   "recall": {}
+  },
+  "s0": {
+   "status": "not run"
+  }
+ },
+ "pooled": {
+  "d": 2.083333,
+  "d_lo": 2.083333,
+  "d_hi": 2.083333,
+  "label": "too few runs to label",
+  "n_trim": 2,
+  "n_full": 3
+ }
+}

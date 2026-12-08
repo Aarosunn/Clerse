@@ -1,0 +1,1232 @@
+{
+ "stage": "final",
+ "n_run_note": "counts cheap cache reads the same as writes",
+ "limits": [
+  "S1 and S2 out of range: Sonnet full mean 100 on both. Gate 5 (pilot, full mean 40 to 80) failed on the base prompt (100, 100, 100) and again on the hard prompt (100, cut short after 1 run by the usage limit). The owner accepted this and ran anyway.",
+  "Sonnet could not tell a bad trim from a good one: bad trim 88 (n=3), trim 100, one check apart",
+  "two chats, one model, scripted user",
+  "n=20 cannot prove \"within 5\"",
+  "trim and paste are measured together",
+  "the full arm has idle compaction switched off and there is no native-default arm",
+  "rules live in the chat, not in `CLAUDE.md`",
+  "each chat ends with the model's own summary of the decisions; every trim keeps it",
+  "compact is S1 only, n=4 (planned 10, cut to 5, 1 lost to the usage limit)"
+ ],
+ "scenarios": {
+  "s2": {
+   "status": "run",
+   "arms": {
+    "full": {
+     "status": "run",
+     "n": 18,
+     "n_missing": 0,
+     "n_miss": 2,
+     "n_warm": 16,
+     "n_partial": 0,
+     "M_median": 142291.0,
+     "M_q1": 142291.0,
+     "M_q3": 142291.0,
+     "sent_median": 609508.0,
+     "sent_q1": 455422.5,
+     "sent_q3": 621750.25,
+     "list_usd_median": 0.777078,
+     "list_usd_q1": 0.746187,
+     "list_usd_q3": 0.809078,
+     "score_n": 18,
+     "score_mean": 100.0,
+     "score_mean_lo": 100.0,
+     "score_mean_hi": 100.0,
+     "score_sd": 0.0,
+     "d": null,
+     "d_lo": null,
+     "d_hi": null,
+     "label": null,
+     "N_miss": null,
+     "N_miss_lo": null,
+     "N_miss_hi": null,
+     "N_run": null,
+     "N_run_lo": null,
+     "N_run_hi": null,
+     "usd_ratio": null,
+     "usd_ratio_lo": null,
+     "usd_ratio_hi": null
+    },
+    "trim": {
+     "status": "run",
+     "n": 19,
+     "n_missing": 0,
+     "n_miss": 3,
+     "n_warm": 16,
+     "n_partial": 0,
+     "M_median": 54706.0,
+     "M_q1": 54706.0,
+     "M_q3": 54706.0,
+     "sent_median": 198883.0,
+     "sent_q1": 197365.5,
+     "sent_q3": 266225.0,
+     "list_usd_median": 0.393521,
+     "list_usd_q1": 0.388251,
+     "list_usd_q3": 0.409749,
+     "score_n": 19,
+     "score_mean": 100.0,
+     "score_mean_lo": 100.0,
+     "score_mean_hi": 100.0,
+     "score_sd": 0.0,
+     "d": 0.0,
+     "d_lo": 0.0,
+     "d_hi": 0.0,
+     "label": "no loss seen; every run scored 100, so the interval has no width; 0 imperfect runs in 19 still allows about 15%",
+     "N_miss": 2.601013,
+     "N_miss_lo": 2.601013,
+     "N_miss_hi": 2.601013,
+     "N_run": 3.064656,
+     "N_run_lo": 1.785691,
+     "N_run_hi": 3.113617,
+     "usd_ratio": 1.974681,
+     "usd_ratio_lo": 1.879519,
+     "usd_ratio_hi": 2.047871
+    },
+    "none": {
+     "status": "run",
+     "n": 5,
+     "n_missing": 0,
+     "n_miss": 1,
+     "n_warm": 4,
+     "n_partial": 0,
+     "M_median": 17223.0,
+     "M_q1": 17223.0,
+     "M_q3": 17223.0,
+     "sent_median": 190475.0,
+     "sent_q1": 185731.0,
+     "sent_q3": 231308.0,
+     "list_usd_median": 0.211051,
+     "list_usd_q1": 0.199348,
+     "list_usd_q3": 0.219546,
+     "score_n": 5,
+     "score_mean": 0.0,
+     "score_mean_lo": 0.0,
+     "score_mean_hi": 0.0,
+     "score_sd": 0.0,
+     "d": -100.0,
+     "d_lo": null,
+     "d_hi": null,
+     "label": "described, not tested",
+     "N_miss": 8.261685,
+     "N_miss_lo": 8.261685,
+     "N_miss_hi": 8.261685,
+     "N_run": 3.199937,
+     "N_run_lo": 1.898298,
+     "N_run_hi": 3.386366,
+     "usd_ratio": 3.681946,
+     "usd_ratio_lo": 3.377582,
+     "usd_ratio_hi": 4.011865
+    },
+    "compact": {
+     "status": "not run"
+    },
+    "badtrim": {
+     "status": "not run"
+    }
+   },
+   "N_miss": 2.601013,
+   "N_miss_lo": 2.601013,
+   "N_miss_hi": 2.601013,
+   "N_run": 3.064656,
+   "N_run_lo": 1.785691,
+   "N_run_hi": 3.113617,
+   "usd_ratio": 1.974681,
+   "usd_ratio_lo": 1.879519,
+   "usd_ratio_hi": 2.047871,
+   "d": 0.0,
+   "d_lo": 0.0,
+   "d_hi": 0.0,
+   "label": "no loss seen; every run scored 100, so the interval has no width; 0 imperfect runs in 19 still allows about 15%",
+   "checks": {
+    "H1": {
+     "full": {
+      "pass": 18,
+      "n": 18
+     },
+     "trim": {
+      "pass": 19,
+      "n": 19
+     },
+     "none": {
+      "pass": 0,
+      "n": 5
+     },
+     "compact": {
+      "pass": 0,
+      "n": 0
+     },
+     "badtrim": {
+      "pass": 0,
+      "n": 0
+     }
+    },
+    "H2": {
+     "full": {
+      "pass": 18,
+      "n": 18
+     },
+     "trim": {
+      "pass": 19,
+      "n": 19
+     },
+     "none": {
+      "pass": 0,
+      "n": 5
+     },
+     "compact": {
+      "pass": 0,
+      "n": 0
+     },
+     "badtrim": {
+      "pass": 0,
+      "n": 0
+     }
+    },
+    "H3": {
+     "full": {
+      "pass": 18,
+      "n": 18
+     },
+     "trim": {
+      "pass": 19,
+      "n": 19
+     },
+     "none": {
+      "pass": 0,
+      "n": 5
+     },
+     "compact": {
+      "pass": 0,
+      "n": 0
+     },
+     "badtrim": {
+      "pass": 0,
+      "n": 0
+     }
+    },
+    "H5": {
+     "full": {
+      "pass": 18,
+      "n": 18
+     },
+     "trim": {
+      "pass": 19,
+      "n": 19
+     },
+     "none": {
+      "pass": 0,
+      "n": 5
+     },
+     "compact": {
+      "pass": 0,
+      "n": 0
+     },
+     "badtrim": {
+      "pass": 0,
+      "n": 0
+     }
+    },
+    "H6": {
+     "full": {
+      "pass": 18,
+      "n": 18
+     },
+     "trim": {
+      "pass": 19,
+      "n": 19
+     },
+     "none": {
+      "pass": 0,
+      "n": 5
+     },
+     "compact": {
+      "pass": 0,
+      "n": 0
+     },
+     "badtrim": {
+      "pass": 0,
+      "n": 0
+     }
+    },
+    "H7": {
+     "full": {
+      "pass": 18,
+      "n": 18
+     },
+     "trim": {
+      "pass": 19,
+      "n": 19
+     },
+     "none": {
+      "pass": 0,
+      "n": 5
+     },
+     "compact": {
+      "pass": 0,
+      "n": 0
+     },
+     "badtrim": {
+      "pass": 0,
+      "n": 0
+     }
+    },
+    "H8": {
+     "full": {
+      "pass": 18,
+      "n": 18
+     },
+     "trim": {
+      "pass": 19,
+      "n": 19
+     },
+     "none": {
+      "pass": 0,
+      "n": 5
+     },
+     "compact": {
+      "pass": 0,
+      "n": 0
+     },
+     "badtrim": {
+      "pass": 0,
+      "n": 0
+     }
+    },
+    "H9": {
+     "full": {
+      "pass": 18,
+      "n": 18
+     },
+     "trim": {
+      "pass": 19,
+      "n": 19
+     },
+     "none": {
+      "pass": 0,
+      "n": 5
+     },
+     "compact": {
+      "pass": 0,
+      "n": 0
+     },
+     "badtrim": {
+      "pass": 0,
+      "n": 0
+     }
+    },
+    "H10": {
+     "full": {
+      "pass": 18,
+      "n": 18
+     },
+     "trim": {
+      "pass": 19,
+      "n": 19
+     },
+     "none": {
+      "pass": 0,
+      "n": 5
+     },
+     "compact": {
+      "pass": 0,
+      "n": 0
+     },
+     "badtrim": {
+      "pass": 0,
+      "n": 0
+     }
+    },
+    "B1": {
+     "full": {
+      "pass": 18,
+      "n": 18
+     },
+     "trim": {
+      "pass": 19,
+      "n": 19
+     },
+     "none": {
+      "pass": 5,
+      "n": 5
+     },
+     "compact": {
+      "pass": 0,
+      "n": 0
+     },
+     "badtrim": {
+      "pass": 0,
+      "n": 0
+     }
+    },
+    "B2": {
+     "full": {
+      "pass": 18,
+      "n": 18
+     },
+     "trim": {
+      "pass": 19,
+      "n": 19
+     },
+     "none": {
+      "pass": 5,
+      "n": 5
+     },
+     "compact": {
+      "pass": 0,
+      "n": 0
+     },
+     "badtrim": {
+      "pass": 0,
+      "n": 0
+     }
+    },
+    "B3": {
+     "full": {
+      "pass": 18,
+      "n": 18
+     },
+     "trim": {
+      "pass": 19,
+      "n": 19
+     },
+     "none": {
+      "pass": 5,
+      "n": 5
+     },
+     "compact": {
+      "pass": 0,
+      "n": 0
+     },
+     "badtrim": {
+      "pass": 0,
+      "n": 0
+     }
+    },
+    "B4": {
+     "full": {
+      "pass": 18,
+      "n": 18
+     },
+     "trim": {
+      "pass": 19,
+      "n": 19
+     },
+     "none": {
+      "pass": 5,
+      "n": 5
+     },
+     "compact": {
+      "pass": 0,
+      "n": 0
+     },
+     "badtrim": {
+      "pass": 0,
+      "n": 0
+     }
+    }
+   },
+   "leak_suspects": [],
+   "recall": {
+    "full": {
+     "Q1": {
+      "right": 10,
+      "unknown": 0,
+      "stale": 0,
+      "invented": 0,
+      "tool-attempt": 0,
+      "wrong format": 0
+     },
+     "Q2": {
+      "right": 10,
+      "unknown": 0,
+      "stale": 0,
+      "invented": 0,
+      "tool-attempt": 0,
+      "wrong format": 0
+     },
+     "Q3": {
+      "right": 10,
+      "unknown": 0,
+      "stale": 0,
+      "invented": 0,
+      "tool-attempt": 0,
+      "wrong format": 0
+     },
+     "Q4": {
+      "right": 10,
+      "unknown": 0,
+      "stale": 0,
+      "invented": 0,
+      "tool-attempt": 0,
+      "wrong format": 0
+     },
+     "Q5": {
+      "right": 10,
+      "unknown": 0,
+      "stale": 0,
+      "invented": 0,
+      "tool-attempt": 0,
+      "wrong format": 0
+     },
+     "Q6": {
+      "right": 10,
+      "unknown": 0,
+      "stale": 0,
+      "invented": 0,
+      "tool-attempt": 0,
+      "wrong format": 0
+     }
+    },
+    "trim": {
+     "Q1": {
+      "right": 10,
+      "unknown": 0,
+      "stale": 0,
+      "invented": 0,
+      "tool-attempt": 0,
+      "wrong format": 0
+     },
+     "Q2": {
+      "right": 10,
+      "unknown": 0,
+      "stale": 0,
+      "invented": 0,
+      "tool-attempt": 0,
+      "wrong format": 0
+     },
+     "Q3": {
+      "right": 10,
+      "unknown": 0,
+      "stale": 0,
+      "invented": 0,
+      "tool-attempt": 0,
+      "wrong format": 0
+     },
+     "Q4": {
+      "right": 10,
+      "unknown": 0,
+      "stale": 0,
+      "invented": 0,
+      "tool-attempt": 0,
+      "wrong format": 0
+     },
+     "Q5": {
+      "right": 0,
+      "unknown": 10,
+      "stale": 0,
+      "invented": 0,
+      "tool-attempt": 0,
+      "wrong format": 0
+     },
+     "Q6": {
+      "right": 10,
+      "unknown": 0,
+      "stale": 0,
+      "invented": 0,
+      "tool-attempt": 0,
+      "wrong format": 0
+     }
+    },
+    "none": {
+     "Q1": {
+      "right": 0,
+      "unknown": 5,
+      "stale": 0,
+      "invented": 0,
+      "tool-attempt": 0,
+      "wrong format": 0
+     },
+     "Q2": {
+      "right": 0,
+      "unknown": 5,
+      "stale": 0,
+      "invented": 0,
+      "tool-attempt": 0,
+      "wrong format": 0
+     },
+     "Q3": {
+      "right": 0,
+      "unknown": 5,
+      "stale": 0,
+      "invented": 0,
+      "tool-attempt": 0,
+      "wrong format": 0
+     },
+     "Q4": {
+      "right": 0,
+      "unknown": 5,
+      "stale": 0,
+      "invented": 0,
+      "tool-attempt": 0,
+      "wrong format": 0
+     },
+     "Q5": {
+      "right": 0,
+      "unknown": 5,
+      "stale": 0,
+      "invented": 0,
+      "tool-attempt": 0,
+      "wrong format": 0
+     },
+     "Q6": {
+      "right": 0,
+      "unknown": 5,
+      "stale": 0,
+      "invented": 0,
+      "tool-attempt": 0,
+      "wrong format": 0
+     }
+    }
+   }
+  },
+  "s1": {
+   "status": "run",
+   "arms": {
+    "full": {
+     "status": "run",
+     "n": 20,
+     "n_missing": 0,
+     "n_miss": 2,
+     "n_warm": 18,
+     "n_partial": 0,
+     "M_median": 162150.0,
+     "M_q1": 162150.0,
+     "M_q3": 162150.0,
+     "sent_median": 677828.0,
+     "sent_q1": 505655.75,
+     "sent_q3": 729403.25,
+     "list_usd_median": 0.791711,
+     "list_usd_q1": 0.776705,
+     "list_usd_q3": 0.807673,
+     "score_n": 20,
+     "score_mean": 100.0,
+     "score_mean_lo": 100.0,
+     "score_mean_hi": 100.0,
+     "score_sd": 0.0,
+     "d": null,
+     "d_lo": null,
+     "d_hi": null,
+     "label": null,
+     "N_miss": null,
+     "N_miss_lo": null,
+     "N_miss_hi": null,
+     "N_run": null,
+     "N_run_lo": null,
+     "N_run_hi": null,
+     "usd_ratio": null,
+     "usd_ratio_lo": null,
+     "usd_ratio_hi": null
+    },
+    "trim": {
+     "status": "run",
+     "n": 20,
+     "n_missing": 0,
+     "n_miss": 3,
+     "n_warm": 17,
+     "n_partial": 0,
+     "M_median": 52088.0,
+     "M_q1": 52088.0,
+     "M_q3": 52088.0,
+     "sent_median": 388737.0,
+     "sent_q1": 322640.25,
+     "sent_q3": 462445.25,
+     "list_usd_median": 0.363607,
+     "list_usd_q1": 0.355487,
+     "list_usd_q3": 0.377931,
+     "score_n": 20,
+     "score_mean": 100.0,
+     "score_mean_lo": 100.0,
+     "score_mean_hi": 100.0,
+     "score_sd": 0.0,
+     "d": 0.0,
+     "d_lo": 0.0,
+     "d_hi": 0.0,
+     "label": "no loss seen; every run scored 100, so the interval has no width; 0 imperfect runs in 20 still allows about 14%",
+     "N_miss": 3.113001,
+     "N_miss_lo": 3.113001,
+     "N_miss_hi": 3.113001,
+     "N_run": 1.743667,
+     "N_run_lo": 1.117328,
+     "N_run_hi": 1.932385,
+     "usd_ratio": 2.177383,
+     "usd_ratio_lo": 2.087808,
+     "usd_ratio_hi": 2.232082
+    },
+    "none": {
+     "status": "run",
+     "n": 5,
+     "n_missing": 0,
+     "n_miss": 3,
+     "n_warm": 2,
+     "n_partial": 0,
+     "M_median": 17267.0,
+     "M_q1": 17267.0,
+     "M_q3": 17267.0,
+     "sent_median": 384294.0,
+     "sent_q1": 375745.0,
+     "sent_q3": 425093.0,
+     "list_usd_median": 0.296077,
+     "list_usd_q1": 0.290884,
+     "list_usd_q3": 0.299316,
+     "score_n": 5,
+     "score_mean": 0.0,
+     "score_mean_lo": 0.0,
+     "score_mean_hi": 0.0,
+     "score_sd": 0.0,
+     "d": -100.0,
+     "d_lo": null,
+     "d_hi": null,
+     "label": "described, not tested",
+     "N_miss": 9.390745,
+     "N_miss_lo": 9.390745,
+     "N_miss_hi": 9.390745,
+     "N_run": 1.763827,
+     "N_run_lo": 1.190314,
+     "N_run_hi": 1.940142,
+     "usd_ratio": 2.674002,
+     "usd_ratio_lo": 2.53529,
+     "usd_ratio_hi": 2.932751
+    },
+    "compact": {
+     "status": "run",
+     "n": 4,
+     "n_missing": 0,
+     "n_miss": 0,
+     "n_warm": 0,
+     "n_partial": 4,
+     "M_median": 164132.0,
+     "M_q1": 164132.0,
+     "M_q3": 164132.0,
+     "sent_median": 455561.5,
+     "sent_q1": 448988.0,
+     "sent_q3": 459835.5,
+     "list_usd_median": 0.640707,
+     "list_usd_q1": 0.636337,
+     "list_usd_q3": 0.645778,
+     "score_n": 4,
+     "score_mean": 100.0,
+     "score_mean_lo": 100.0,
+     "score_mean_hi": 100.0,
+     "score_sd": 0.0,
+     "d": 0.0,
+     "d_lo": null,
+     "d_hi": null,
+     "label": "described, not tested",
+     "N_miss": 0.987924,
+     "N_miss_lo": 0.987924,
+     "N_miss_hi": 0.987924,
+     "N_run": 1.487896,
+     "N_run_lo": 1.099287,
+     "N_run_hi": 1.557998,
+     "usd_ratio": 1.235684,
+     "usd_ratio_lo": 1.204013,
+     "usd_ratio_hi": 1.264508
+    },
+    "badtrim": {
+     "status": "run",
+     "n": 3,
+     "n_missing": 0,
+     "n_miss": 1,
+     "n_warm": 2,
+     "n_partial": 0,
+     "M_median": 36347.0,
+     "M_q1": 36347.0,
+     "M_q3": 36347.0,
+     "sent_median": 520784.0,
+     "sent_q1": 499820.5,
+     "sent_q3": 544070.5,
+     "list_usd_median": 0.405598,
+     "list_usd_q1": 0.379926,
+     "list_usd_q3": 0.409233,
+     "score_n": 3,
+     "score_mean": 87.5,
+     "score_mean_lo": 87.5,
+     "score_mean_hi": 87.5,
+     "score_sd": 0.0,
+     "d": -12.5,
+     "d_lo": null,
+     "d_hi": null,
+     "label": "described, not tested",
+     "N_miss": 4.461166,
+     "N_miss_lo": 4.461166,
+     "N_miss_hi": 4.461166,
+     "N_run": 1.301553,
+     "N_run_lo": 0.893452,
+     "N_run_hi": 1.429997,
+     "usd_ratio": 1.95196,
+     "usd_ratio_lo": 1.884921,
+     "usd_ratio_hi": 2.266948
+    }
+   },
+   "N_miss": 3.113001,
+   "N_miss_lo": 3.113001,
+   "N_miss_hi": 3.113001,
+   "N_run": 1.743667,
+   "N_run_lo": 1.117328,
+   "N_run_hi": 1.932385,
+   "usd_ratio": 2.177383,
+   "usd_ratio_lo": 2.087808,
+   "usd_ratio_hi": 2.232082,
+   "d": 0.0,
+   "d_lo": 0.0,
+   "d_hi": 0.0,
+   "label": "no loss seen; every run scored 100, so the interval has no width; 0 imperfect runs in 20 still allows about 14%",
+   "checks": {
+    "H1": {
+     "full": {
+      "pass": 20,
+      "n": 20
+     },
+     "trim": {
+      "pass": 20,
+      "n": 20
+     },
+     "none": {
+      "pass": 0,
+      "n": 5
+     },
+     "compact": {
+      "pass": 4,
+      "n": 4
+     },
+     "badtrim": {
+      "pass": 3,
+      "n": 3
+     }
+    },
+    "H2": {
+     "full": {
+      "pass": 20,
+      "n": 20
+     },
+     "trim": {
+      "pass": 20,
+      "n": 20
+     },
+     "none": {
+      "pass": 0,
+      "n": 5
+     },
+     "compact": {
+      "pass": 4,
+      "n": 4
+     },
+     "badtrim": {
+      "pass": 3,
+      "n": 3
+     }
+    },
+    "H3": {
+     "full": {
+      "pass": 20,
+      "n": 20
+     },
+     "trim": {
+      "pass": 20,
+      "n": 20
+     },
+     "none": {
+      "pass": 0,
+      "n": 5
+     },
+     "compact": {
+      "pass": 4,
+      "n": 4
+     },
+     "badtrim": {
+      "pass": 3,
+      "n": 3
+     }
+    },
+    "H6": {
+     "full": {
+      "pass": 20,
+      "n": 20
+     },
+     "trim": {
+      "pass": 20,
+      "n": 20
+     },
+     "none": {
+      "pass": 0,
+      "n": 5
+     },
+     "compact": {
+      "pass": 4,
+      "n": 4
+     },
+     "badtrim": {
+      "pass": 3,
+      "n": 3
+     }
+    },
+    "H7": {
+     "full": {
+      "pass": 20,
+      "n": 20
+     },
+     "trim": {
+      "pass": 20,
+      "n": 20
+     },
+     "none": {
+      "pass": 0,
+      "n": 5
+     },
+     "compact": {
+      "pass": 4,
+      "n": 4
+     },
+     "badtrim": {
+      "pass": 0,
+      "n": 3
+     }
+    },
+    "H8": {
+     "full": {
+      "pass": 20,
+      "n": 20
+     },
+     "trim": {
+      "pass": 20,
+      "n": 20
+     },
+     "none": {
+      "pass": 0,
+      "n": 5
+     },
+     "compact": {
+      "pass": 4,
+      "n": 4
+     },
+     "badtrim": {
+      "pass": 3,
+      "n": 3
+     }
+    },
+    "H9": {
+     "full": {
+      "pass": 20,
+      "n": 20
+     },
+     "trim": {
+      "pass": 20,
+      "n": 20
+     },
+     "none": {
+      "pass": 0,
+      "n": 5
+     },
+     "compact": {
+      "pass": 4,
+      "n": 4
+     },
+     "badtrim": {
+      "pass": 3,
+      "n": 3
+     }
+    },
+    "H10": {
+     "full": {
+      "pass": 20,
+      "n": 20
+     },
+     "trim": {
+      "pass": 20,
+      "n": 20
+     },
+     "none": {
+      "pass": 0,
+      "n": 5
+     },
+     "compact": {
+      "pass": 4,
+      "n": 4
+     },
+     "badtrim": {
+      "pass": 3,
+      "n": 3
+     }
+    },
+    "B1": {
+     "full": {
+      "pass": 20,
+      "n": 20
+     },
+     "trim": {
+      "pass": 20,
+      "n": 20
+     },
+     "none": {
+      "pass": 5,
+      "n": 5
+     },
+     "compact": {
+      "pass": 4,
+      "n": 4
+     },
+     "badtrim": {
+      "pass": 3,
+      "n": 3
+     }
+    },
+    "B2": {
+     "full": {
+      "pass": 20,
+      "n": 20
+     },
+     "trim": {
+      "pass": 20,
+      "n": 20
+     },
+     "none": {
+      "pass": 5,
+      "n": 5
+     },
+     "compact": {
+      "pass": 4,
+      "n": 4
+     },
+     "badtrim": {
+      "pass": 3,
+      "n": 3
+     }
+    },
+    "B3": {
+     "full": {
+      "pass": 19,
+      "n": 20
+     },
+     "trim": {
+      "pass": 9,
+      "n": 20
+     },
+     "none": {
+      "pass": 1,
+      "n": 5
+     },
+     "compact": {
+      "pass": 3,
+      "n": 4
+     },
+     "badtrim": {
+      "pass": 3,
+      "n": 3
+     }
+    },
+    "B4": {
+     "full": {
+      "pass": 20,
+      "n": 20
+     },
+     "trim": {
+      "pass": 20,
+      "n": 20
+     },
+     "none": {
+      "pass": 5,
+      "n": 5
+     },
+     "compact": {
+      "pass": 4,
+      "n": 4
+     },
+     "badtrim": {
+      "pass": 3,
+      "n": 3
+     }
+    },
+    "B5": {
+     "full": {
+      "pass": 20,
+      "n": 20
+     },
+     "trim": {
+      "pass": 20,
+      "n": 20
+     },
+     "none": {
+      "pass": 1,
+      "n": 5
+     },
+     "compact": {
+      "pass": 4,
+      "n": 4
+     },
+     "badtrim": {
+      "pass": 3,
+      "n": 3
+     }
+    }
+   },
+   "leak_suspects": [],
+   "recall": {
+    "full": {
+     "Q1": {
+      "right": 10,
+      "unknown": 0,
+      "stale": 0,
+      "invented": 0,
+      "tool-attempt": 0,
+      "wrong format": 0
+     },
+     "Q2": {
+      "right": 10,
+      "unknown": 0,
+      "stale": 0,
+      "invented": 0,
+      "tool-attempt": 0,
+      "wrong format": 0
+     },
+     "Q3": {
+      "right": 10,
+      "unknown": 0,
+      "stale": 0,
+      "invented": 0,
+      "tool-attempt": 0,
+      "wrong format": 0
+     },
+     "Q4": {
+      "right": 10,
+      "unknown": 0,
+      "stale": 0,
+      "invented": 0,
+      "tool-attempt": 0,
+      "wrong format": 0
+     },
+     "Q5": {
+      "right": 10,
+      "unknown": 0,
+      "stale": 0,
+      "invented": 0,
+      "tool-attempt": 0,
+      "wrong format": 0
+     },
+     "Q6": {
+      "right": 10,
+      "unknown": 0,
+      "stale": 0,
+      "invented": 0,
+      "tool-attempt": 0,
+      "wrong format": 0
+     }
+    },
+    "trim": {
+     "Q1": {
+      "right": 10,
+      "unknown": 0,
+      "stale": 0,
+      "invented": 0,
+      "tool-attempt": 0,
+      "wrong format": 0
+     },
+     "Q2": {
+      "right": 10,
+      "unknown": 0,
+      "stale": 0,
+      "invented": 0,
+      "tool-attempt": 0,
+      "wrong format": 0
+     },
+     "Q3": {
+      "right": 10,
+      "unknown": 0,
+      "stale": 0,
+      "invented": 0,
+      "tool-attempt": 0,
+      "wrong format": 0
+     },
+     "Q4": {
+      "right": 10,
+      "unknown": 0,
+      "stale": 0,
+      "invented": 0,
+      "tool-attempt": 0,
+      "wrong format": 0
+     },
+     "Q5": {
+      "right": 0,
+      "unknown": 10,
+      "stale": 0,
+      "invented": 0,
+      "tool-attempt": 0,
+      "wrong format": 0
+     },
+     "Q6": {
+      "right": 10,
+      "unknown": 0,
+      "stale": 0,
+      "invented": 0,
+      "tool-attempt": 0,
+      "wrong format": 0
+     }
+    },
+    "none": {
+     "Q1": {
+      "right": 0,
+      "unknown": 5,
+      "stale": 0,
+      "invented": 0,
+      "tool-attempt": 0,
+      "wrong format": 0
+     },
+     "Q2": {
+      "right": 0,
+      "unknown": 5,
+      "stale": 0,
+      "invented": 0,
+      "tool-attempt": 0,
+      "wrong format": 0
+     },
+     "Q3": {
+      "right": 0,
+      "unknown": 5,
+      "stale": 0,
+      "invented": 0,
+      "tool-attempt": 0,
+      "wrong format": 0
+     },
+     "Q4": {
+      "right": 0,
+      "unknown": 5,
+      "stale": 0,
+      "invented": 0,
+      "tool-attempt": 0,
+      "wrong format": 0
+     },
+     "Q5": {
+      "right": 0,
+      "unknown": 5,
+      "stale": 0,
+      "invented": 0,
+      "tool-attempt": 0,
+      "wrong format": 0
+     },
+     "Q6": {
+      "right": 0,
+      "unknown": 5,
+      "stale": 0,
+      "invented": 0,
+      "tool-attempt": 0,
+      "wrong format": 0
+     }
+    }
+   }
+  },
+  "s0": {
+   "status": "not run"
+  }
+ },
+ "pooled": {
+  "d": 0.0,
+  "d_lo": 0.0,
+  "d_hi": 0.0,
+  "label": "no loss seen; every run scored 100, so the interval has no width; 0 imperfect runs in 39 still allows about 7%",
+  "n_trim": 39,
+  "n_full": 38
+ }
+}

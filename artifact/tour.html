@@ -1,0 +1,644 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Tour: deferred items</title>
+<style>
+  :root { --bg: #131211; --panel: #1B1A19; --line: #393736; --text: #ECEBE7; --dim: #A9A7A2; --faint: #6F6C67; --acc: #C2513F; --acc-soft: #2F221E; --cream: #F1E3C8; --ok: #8DA67E; }
+  * { box-sizing: border-box; }
+  body { margin: 0; height: 100vh; display: grid; grid-template-columns: 290px 1fr; background: var(--bg); color: var(--text); font: 14px/1.55 Geist, system-ui, sans-serif; }
+  nav { border-right: 1px solid var(--line); overflow-y: auto; padding: 18px 10px; }
+  nav h1 { display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 600; color: var(--text); margin: 0 0 6px; padding: 6px 10px; border-radius: 7px; cursor: pointer; user-select: none; }
+  nav h1:hover { background: #242322; }
+  nav h1 .tw { font-size: 11px; color: var(--faint); transition: transform .15s; }
+  nav h1[aria-expanded="false"] .tw { transform: rotate(-90deg); }
+  nav h1 .c { margin-left: auto; font-size: 12px; font-weight: 400; color: var(--faint); }
+  nav button { display: flex; gap: 10px; width: 100%; text-align: left; padding: 7px 10px; border: 0; border-radius: 7px; background: none; color: var(--dim); font: inherit; font-size: 13px; cursor: pointer; }
+  nav button:hover { background: #242322; color: var(--text); }
+  nav button[aria-current="true"] { background: var(--acc-soft); color: var(--cream); }
+  nav .n { width: 18px; color: var(--faint); flex: none; }
+  nav .a { margin-left: auto; font-size: 11px; color: var(--ok); }
+  nav * + h1 { margin-top: 14px; }
+  main { overflow-y: auto; padding: 34px 48px 60px; }
+  .wrap { max-width: 860px; }
+  .kick { font-size: 12px; color: var(--faint); letter-spacing: .02em; }
+  h2 { font-size: 24px; font-weight: 500; margin: 4px 0 14px; }
+  .tag { display: inline-block; font-size: 11px; padding: 1px 8px; border-radius: 99px; border: 1px solid var(--line); color: var(--dim); margin-left: 8px; vertical-align: 4px; }
+  .tag.bug { border-color: var(--acc); color: #E79A8B; }
+  .tag.pend { border-style: dashed; }
+  p { margin: 0 0 12px; color: #D6D4CF; }
+  .vis { margin: 18px 0; padding: 22px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); position: relative; overflow: hidden; }
+  .facts { margin: 0 0 16px; padding-left: 18px; color: var(--dim); font-size: 13px; }
+  .facts li { margin-bottom: 3px; }
+  .live { margin: 0 0 18px; padding: 12px 14px; border-left: 2px solid var(--acc); background: #1E1A18; font-size: 13px; color: #D6D4CF; }
+  .live button, .pager button { font: inherit; font-size: 13px; cursor: pointer; border-radius: 8px; }
+  .live button { margin-top: 8px; padding: 6px 14px; border: 1px solid var(--acc); background: var(--acc-soft); color: var(--cream); }
+  .live .res { margin-top: 8px; color: var(--dim); }
+  .q { font-size: 13px; color: var(--dim); margin: 22px 0 8px; }
+  .opts { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+  .opts button { font: inherit; font-size: 13px; text-align: left; padding: 7px 14px; border: 1px solid var(--line); border-radius: 8px; background: none; color: #D6D4CF; cursor: pointer; }
+  .opts button:hover { background: #242322; }
+  .opts button[aria-pressed="true"] { border-color: var(--acc); background: var(--acc-soft); color: var(--cream); }
+  .opts small { color: var(--faint); }
+  textarea { width: 100%; margin-top: 10px; min-height: 54px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--text); font: inherit; font-size: 13px; resize: vertical; }
+  .pager { display: flex; justify-content: space-between; margin-top: 26px; }
+  .pager button { padding: 7px 16px; border: 1px solid var(--line); background: none; color: var(--dim); }
+  .pager button:hover { color: var(--text); background: #242322; }
+  pre { white-space: pre-wrap; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; font: 12.5px/1.5 ui-monospace, monospace; color: #D6D4CF; }
+  h3 { margin: 22px 0 6px; font-size: 15px; font-weight: 500; color: var(--text); }
+  .note { margin: 0 0 10px; padding: 12px 16px; border: 1px solid var(--line); border-left: 3px solid var(--ok); border-radius: 10px; background: var(--panel); }
+  .note.dec { border-left-color: var(--acc); }
+  .note b { display: block; font-weight: 500; color: var(--text); margin-bottom: 2px; } .note p { margin: 0; }
+  .note .live { margin: 10px 0 0; }
+  table { border-collapse: collapse; font-size: 12.5px; width: 100%; }
+  td, th { text-align: left; padding: 5px 10px; border-bottom: 1px solid #2A2928; }
+  th { color: var(--dim); font-weight: 500; }
+  .y { color: var(--ok); } .no { color: var(--faint); }
+</style></head>
+<body>
+<nav aria-label="Steps"><div id="list"></div></nav>
+<main><div class="wrap" id="step"></div></main>
+<script>
+/* Owner tour: one deferred item per step. Mouse only. Answers stay in this browser (localStorage).
+   "Show me" drives the real v0 canvas / Hub in the parent page (same origin), with a drawn pointer and a caption,
+   then rebuilds the workspace. A demo that does not reproduce its issue says so; it never fakes it. */
+const P = parent, PD = P.document;
+const size = (a, b) => `<table><tr><th></th><th>size</th></tr><tr><td>preview</td><td>${a}</td></tr><tr><td>dev app</td><td>${b}</td></tr></table>`;
+const S = [
+  /* canvas scan 2026-12-07: canvas features not yet ruled for v0 (the Keep list, C1-C8 and Decided cover the rest) */
+];
+const DECIDED = [
+  ["Subagent directory (2026-12-07)", "keep, read only: the strip on the chat's top edge and one tab per agent with its model and effort, steps and last 3 tool calls. No message box: to tell an agent something, ask the main chat (it relays with SendMessage, delivered at the agent's next tool call; a finished agent cannot get it). Type demo subagents in any chat to start three. This reverses the 11-30 cut in docs/V010-SPEC.md."],
+  ["Full screen, was Expand a chat (2026-12-07)", "done: full screen. From any zoom the arrows set the zoom to 80% and the chat fills the canvas between the top crumb and the bottom bar; nothing else moves (branches and other chats keep their spots), Views and the map hide, and the text column widens to 1000 px. The arrows again put the chat, the zoom and the view back where they were. Subagent tabs drop down over the chat in full screen, so nothing moves; closing them never leaves the view offset."],
+  ["Minimap (2026-12-07)", "done: the 250 × 148 map at the bottom right shows every window as a plain tile. Its − folds it to a small Map + tab; click the tab to open it. On a narrow window it narrows (down to 170 px), then folds to the tab instead of vanishing. No key chip."],
+  ["Focus stage (2026-12-07)", "done: bottom bar Focus hides every other chat so only the selected one shows; the lit Focus button leaves. No key chip."],
+  ["Antigravity task (2026-12-07)", "cut: other model agents are just different chat windows, not a separate task (Add menu row and Guide demo hidden; code kept for post-v0)."],
+  ["Read mode (2026-12-07)", "cut: no read mode in v0 (rail Canvas / Reader, r, Hub r and the Guide demo hidden; code kept for post-v0)."],
+  ["Chat description (2026-12-07, changed)", "only you write it (click it to edit). Claude writes it only when you ask: \u201cLet Claude write it\u201d, a chat message or a btw that asks for the description. Never on its own."],
+  ["Retry and edit attempts (2026-12-07)", "keep as is: retry, edit, copy on hover; ‹ 2/2 › flips between attempts."],
+  ["Claude asks a question (2026-12-07)", "keep: a card shows its options; a click (or 1 2 3) answers and the window waits for you. Backend: check the question tool works under claude -p."],
+  ["Note and image Views (2026-12-07)", "keep: Views can hold a note you type or an image, beside diff, file, output and progress."],
+  ["What undo covers (2026-12-07)", "keep the preview's set: u undoes and ctrl+r redoes close chat / View / tab, delete btw / branch, move chat / View / branch, Tidy, hide / show children; 60 steps; layout only, never Claude's work. Tested each one and a 6-step chain both ways. Fixed: Tidy, and moves that pushed other chats or slid branches, now put everything back; a reopened View keeps its place in Tidy order. The Hub keeps its own undo."],
+  ["Rail buttons (2026-12-07)", "keep as is: logo, Add, Waiting on you, outlined Clerse logo, Settings. Search dropped (it only opened the Clerse list's name filter, which / also does); Canvas and Reader went with Read mode."],
+  ["“Also edited in” warning (2026-12-07)", "keep: main's edit row says “also edited in <branch>” (click jumps there), the branch tab gets a warning mark; never blocks."],
+  ["Preview helpers (2026-12-07)", "dev side only, not part of the app: the Guide, design chips, sample tag, Run the demo / Reset and demo messages stay in the preview; the Rust app never ships them."],
+  ["+ menu in the text box (2026-12-07)", "Upload a file, Add an image, New note, btw. Link open Views dropped: Views from a chat start linked, and each View's own chain links or unlinks it."],
+  ["Add menu (2026-12-07)", "Chat, Note, Image, File; Progress dropped (pinning Claude's plan from the chat stays). A View added from the menu starts free: not linked, at the screen centre, on the nearest spot clear of every window; its chain links it to the closest chat. A View added from a chat (text box +, pin, a reply) starts linked; its chain unlinks."],
+  ["Queued message (2026-12-07)", "keep: Enter while Claude works queues it in the tray; it sends when the answer ends; ↑ edits; stop puts it back in the box."],
+  ["Idle process and cache after a fork", "backend: a 4 GB RAM limit replaces the cap of 3 live processes; idle ones close after 1 h, least recently used first; no setting in v0; pin a chat comes after v0."],
+  ["Permission mode", "kept per window (backend work)."],
+  ["Plan mode writes ~/.claude/plans/", "backend: shown as an edit row that opens in a file View."],
+  ["C6 btw history, turn into branch, pin", "keep (history returns as a popup)."],
+  ["btw history buttons out of mouse reach", "replaced: history returns as a popup in the btw panel, so the unreachable buttons go away."],
+  ["C3 chain link", "approved (2026-12-07): Views start linked; hover previews the closest chat, click unlinks / links; unlinked Views leave the chat's section, Tidy and Views list; linking to another chat moves the View into that chat's tiles; each tab goes to a chat once, again only when it changes."],
+  ["C2 tile", "modify: the Tile button goes; Tidy tiles the Views compactly beside the chat."],
+  ["Inbox (\"Waiting\")", "keep as is."],
+  ["Hub rows", "keep as is: archive is d d, restore = send a turn; the dev app Hub is trimmed to the preview's set later."],
+  ["C5 settings page", "match the preview: Permissions, Daemon, Usage (dev app trimmed in the Rust port)."],
+  ["C7 btw TaskUpdate tick overlay", "keep."],
+  ["C8 dev-only tape, gallery, fixtures", "keep clerse-tape; keep the theme gallery and the menu fixtures, merged into one later (Rust port)."],
+  ["Tidy tiles the Views", "approved: Views in 240 px+ squares beside the chat, columns the chat's height, more Views make more columns; u undoes."],
+  ["Tidy glides", "approved: link lines ride with each View during the glide; dragged branches glide back."],
+  ["C1 hover radials (2026-12-07)", "approved: arc fan. A bump grows out of the chat's edge in its own fill and border, two round buttons fan out on an arc (left: btw history, Views; right: New branch with a split icon, hide / show children); no labels, no close button, moving away closes it; opens after 90 ms."],
+  ["Branches (2026-12-07)", "complete: branches are chats (same window, ring, slash menu); they open in the nearest free corner; nudging moves the fewest branches; each branch keeps its spot after a drag and a covered one slides clear; lines run like View lines (parent's side to the branch's near side); drag the right, bottom or corner edge to resize, double-click for the default size with the same glide as a chat."],
+  ["View title by kind", "approved: titled by kind, \"Views\" when mixed, back to the kind; double-click the title to rename (kept). Double-click the header to maximise and back: keep."],
+  ["Dot trail and Section button (2026-12-07)", "keep as is: the brick dot trail behind the pointer on the bare canvas, and the bottom bar's Section button (shows or hides the section frames; the frames stay for dragging)."],
+  ["Left popups (2026-12-07)", "done: btw history (a list in the btw panel: Pin as note, Turn into branch, Delete + u), Views list and Read popup all grow out of the chat's left edge, 300 px wide, to 80% of its height, then scroll; seamless curved joins; opening one closes the others; folding closes them; a toggles Views. A branch's half-ring opens its own lists on its edge (btw: the chat's from before the fork + its own; Views: opened from its replies). btw and Read keep their lighter outline. No terminal in v0.1."],
+];
+const FIXED = [
+];
+const KEY = "clerse-tour-answers";   /* answers keyed by step title, so a step leaving the list never shifts the others; carried over from deferred5 (index-keyed; dot trail, minimap, focus stage, section button sat at 4-7) */
+const OLD5 = [...S.slice(0, 4).map(s => s.t), "Dot trail behind the pointer", "Minimap", "Focus stage", "Section button", ...S.slice(4).map(s => s.t)];
+const A = JSON.parse(localStorage.getItem(KEY) || "null") || Object.fromEntries(Object.entries(JSON.parse(localStorage.getItem("clerse-tour-deferred5") || "{}")).map(([k, v]) => [OLD5[k], v]).filter(([k]) => k));
+const save = () => localStorage.setItem(KEY, JSON.stringify(A));
+let cur = S.length ? 0 : "dec", sub = null;   /* nothing left to review: open on Decided */
+const esc = s => s.replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]);
+const list = document.getElementById("list"), step = document.getElementById("step"), main = document.querySelector("main");
+const SHUT = new Set(JSON.parse(localStorage.getItem("clerse-tour-shut") || "[]"));   /* collapsed sidebar sections */
+const LAST = {};   /* the last Show me result per step */
+
+function nav() {
+  const sec = (h, k, items) => `<h1 data-s="${k}" aria-expanded="${!SHUT.has(k)}"><span class="tw">▾</span>${h}<span class="c">${items.length}</span></h1>` + (SHUT.has(k) ? "" : items.join(""));
+  const item = (i, j, cur_, t) => `<button type="button" data-i="${i}"${j === null ? "" : ` data-j="${j}"`} aria-current="${cur_}"><span class="n">${(j ?? i) + 1}</span>${t}</button>`;
+  list.innerHTML = sec("To review", "todo", S.map((s, i) => item(i, null, i === cur, s.t + (A[s.t]?.pick !== undefined ? '<span class="a">picked</span>' : A[s.t]?.note ? '<span class="a">note</span>' : ""))))
+    + sec("Changes", "fix", FIXED.map((f, j) => item("fix", j, cur === "fix" && sub === j, f.t)))
+    + sec("Decided", "dec", DECIDED.map((d, j) => item("dec", j, cur === "dec" && sub === j, d[0])));
+}
+function show() {
+  nav();
+  if (cur === "dec") {
+    step.innerHTML = `<div class="kick">Notes, no choices</div><h2>Decided</h2>${DECIDED.map(([a, b], j) => `<div class="note dec"><b>${j + 1}. ${a}</b><p>${b}</p></div>`).join("")}`;
+    return;
+  }
+  if (cur === "fix") {
+    step.innerHTML = `<div class="kick">Notes, no choices: fixed and checked</div><h2>Changes</h2>` + FIXED.map((f, j) => `<div class="note"><b>${j + 1}. ${f.t}</b><p>${f.say}</p>${f.demo ? `<div class="live">Show me runs it on the real preview. It stops at the end so you can look; Reset canvas rebuilds it, the bar jumps to any step.<br><button type="button" data-fx="${j}">Show me</button>${LAST["fx" + j] ? `<div class="res">Last run: ${esc(LAST["fx" + j])}</div>` : ""}</div>` : ""}</div>`).join("");
+    return;
+  }
+  const s = S[cur], a = A[s.t] || {};
+  step.innerHTML = `<div class="kick">Step ${cur + 1} of ${S.length}</div>
+    <h2>${s.t}${s.bug ? '<span class="tag bug">bug</span>' : ""}${s.pend ? '<span class="tag pend">context pending</span>' : ""}</h2>
+    <p>${s.say}</p>
+    ${s.vis ? `<div class="vis">${s.vis}</div>` : ""}
+    ${s.facts ? `<ul class="facts">${s.facts.map(f => `<li>${f}</li>`).join("")}</ul>` : ""}
+    ${s.demo ? `<div class="live">Show me runs it on the real preview. It stops at the end so you can look; Reset canvas rebuilds it, the bar jumps to any step.<br><button type="button" id="demo">Show me</button>${LAST[cur] ? `<div class="res">Last run: ${esc(LAST[cur])}</div>` : ""}</div>` : ""}
+    ${s.opts ? `<div class="q">Your pick:</div><div class="opts">${s.opts.map((o, k) => `<button type="button" data-o="${k}" aria-pressed="${a.pick === k}">${o}${k === s.rec ? ' <small>(recommended)</small>' : ""}</button>`).join("")}</div>` : ""}
+    <div class="q">Notes:</div>
+    <textarea id="note" placeholder="Anything about this item">${esc(a.note || "")}</textarea>
+    <div class="pager"><button type="button" id="back" ${cur ? "" : 'style="visibility:hidden"'}>Back</button><button type="button" id="next">${cur === S.length - 1 ? "Changes" : "Next"}</button></div>`;
+}
+list.addEventListener("click", e => { const h = e.target.closest("h1[data-s]"); if (h) { const k = h.dataset.s; SHUT.has(k) ? SHUT.delete(k) : SHUT.add(k); localStorage.setItem("clerse-tour-shut", JSON.stringify([...SHUT])); nav(); return; } const b = e.target.closest("button"); if (!b) return; cur = isNaN(+b.dataset.i) ? b.dataset.i : +b.dataset.i; sub = b.dataset.j ? +b.dataset.j : null; show(); main.scrollTop = 0; if (sub !== null) step.querySelectorAll(".note")[sub]?.scrollIntoView({ block: "start" }); });
+step.addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  if (b.id === "next") { cur = cur === S.length - 1 ? "fix" : cur + 1; sub = cur === "fix" ? 0 : null; show(); main.scrollTop = 0; }
+  else if (b.id === "back") { cur--; show(); main.scrollTop = 0; }
+  else if (b.dataset.o) { const k = +b.dataset.o; const t = S[cur].t; A[t] = { ...A[t], pick: A[t]?.pick === k ? undefined : k }; save(); show(); }   /* a second click clears the pick */
+  else if (b.id === "demo") runDemo(cur, S[cur]);
+  else if (b.dataset.fx) runDemo("fx" + b.dataset.fx, FIXED[+b.dataset.fx]);
+});
+step.addEventListener("input", e => { if (e.target.id === "note") { const t = S[cur].t; A[t] = { ...A[t], note: e.target.value }; save(); } });
+
+/* ---------- Show me: drives the parent page ---------- */
+const STOP = Symbol("stop");
+let run = null;   /* the demo on screen: { stopped, done, i, s, step, ff, keep, texts, fin } */
+let paused = false;   /* Pause: every wait holds until Resume */
+/* timeline: every say() is one step. A jump replays the demo from a fresh canvas with waits skipped (ff) up to the chosen step, then plays on (or stays paused) */
+const STEPS = JSON.parse(localStorage.getItem("clerse-tour-steps") || "{}");   /* demo key -> step captions of its last full run, for the bar's length and tooltips */
+const wait = ms => new Promise((ok, no) => { if (run && run.ff && !run.done) return run.stopped ? no(STOP) : ok(); const tick = () => run && run.stopped ? no(STOP) : paused ? P.setTimeout(tick, 100) : ok(); P.setTimeout(tick, ms); });   /* parent timers: this frame is hidden while a demo runs */
+const rwait = ms => new Promise((ok, no) => P.setTimeout(() => run && run.stopped ? no(STOP) : ok(), ms));   /* a real wait even while jumping: the page's own animations need it */
+const bar = m => PD.querySelector(`.sw-bar button[data-m="${m}"]`).click();
+const R = el => el.getBoundingClientRect();
+const mid = el => { const r = R(el); return [r.left + r.width / 2, r.top + r.height / 2]; };
+const vis = el => !!el && el.offsetParent !== null && R(el).width > 0;
+const $$ = (sel, root = PD) => [...root.querySelectorAll(sel)];
+function overlay() {
+  let o = PD.getElementById("tour-ov"); if (o) return o;
+  const st = PD.createElement("style"); st.id = "tour-ov-css";
+  st.textContent = `#tour-ptr { position: fixed; z-index: 2147483647; width: 22px; height: 22px; left: 50%; top: 50%; pointer-events: none; transition: left .5s cubic-bezier(.3,.7,.3,1), top .5s cubic-bezier(.3,.7,.3,1); filter: drop-shadow(0 2px 4px rgba(0,0,0,.6)); }
+    #tour-ptr.press { transform: scale(.82); }
+    #tour-cap { position: fixed; z-index: 2147483647; left: 50%; bottom: 52px; transform: translateX(-50%); max-width: 720px; padding: 12px 16px; border-radius: 12px; background: #2F221E; border: 1px solid #C2513F; color: #F1E3C8; font: 14px/1.5 Geist, system-ui, sans-serif; box-shadow: 0 12px 30px rgba(0,0,0,.5); display: flex; gap: 14px; align-items: center; }
+    #tour-cap button { font: inherit; font-size: 13px; padding: 5px 12px; border-radius: 8px; border: 1px solid #57554F; background: #1B1A19; color: #ECEBE7; cursor: pointer; white-space: nowrap; }
+    #tour-cap .k { color: #C9B9A6; font-size: 12px; }
+    #tour-cap > div:first-child { flex: 1; min-width: 300px; }
+    #tour-tl { display: flex; gap: 3px; margin-top: 9px; }
+    #tour-tl button { flex: 1; height: 14px; min-width: 14px; padding: 0; border: 0; border-radius: 0; background: none; cursor: pointer; position: relative; }
+    #tour-tl button::after { content: ""; position: absolute; left: 0; right: 0; top: 5px; height: 4px; border-radius: 2px; background: #4A4643; }
+    #tour-tl button:hover::after { top: 4px; height: 6px; background: #8A7A6E; }
+    #tour-tl button.done::after { background: #7E4A3D; } #tour-tl button.on::after { background: #E07B62; top: 4px; height: 6px; }
+    #tour-tl-n { font-size: 11px; color: #C9B9A6; margin-top: 4px; }
+    #tour-reset[hidden], #tour-pause[hidden] { display: none; }
+    #tour-cap.top { bottom: auto; top: 20px; }`;
+  PD.head.appendChild(st);
+  o = PD.createElement("div"); o.id = "tour-ov";
+  o.innerHTML = `<svg id="tour-ptr" viewBox="0 0 24 24"><path d="M4 2l15 9-7 1.5L8.5 20z" fill="#F1E3C8" stroke="#131211" stroke-width="1.5" stroke-linejoin="round"/></svg><div id="tour-cap"><div><div class="k">Show me</div><div id="tour-txt"></div><div id="tour-tl" aria-label="Demo timeline: click a step to jump there"></div><div id="tour-tl-n"></div></div><button type="button" id="tour-pause">Pause</button><button type="button" id="tour-reset" hidden title="Rebuild the canvas as it was before the demo">Reset canvas</button><button type="button" id="tour-btn">Stop</button></div>`;
+  PD.body.appendChild(o);
+  PD.getElementById("tour-pause").addEventListener("click", e => { paused = !paused; e.currentTarget.textContent = paused ? "Resume" : "Pause"; });
+  PD.getElementById("tour-btn").addEventListener("click", () => { if (run && !run.done) run.stopped = true; else back(); });
+  PD.getElementById("tour-reset").addEventListener("click", async e => { if (run && !run.done) return; e.currentTarget.disabled = true; PD.scrollingElement.scrollTop = 0; try { await resetAll(); } catch (x) {} e.currentTarget.disabled = false; say("The canvas was rebuilt."); });
+  PD.getElementById("tour-tl").addEventListener("click", e => { const b = e.target.closest("button"); if (b) jump(+b.dataset.k); });
+  return o;
+}
+function drawBar() {   /* one segment per step; the total comes from the last full run (or the steps seen so far) */
+  const tl = PD.getElementById("tour-tl"); if (!tl || !run) return;
+  const texts = run.texts.length >= (STEPS[run.s.demo] || []).length ? run.texts : STEPS[run.s.demo], n = texts.length, at = run.ff || run.step;
+  tl.innerHTML = texts.map((t, k) => `<button type="button" data-k="${k + 1}" class="${k + 1 < at ? "done" : k + 1 === at ? "on" : ""}" title="${k + 1}. ${esc(t || "")}"></button>`).join("");
+  PD.getElementById("tour-tl-n").textContent = n ? (run.ff ? `Jumping to step ${run.ff} of ${n}…` : `Step ${run.step} of ${n}`) + " · click the bar to jump" : "";
+}
+const say = t => {
+  if (run && !run.done) {
+    run.step++; run.texts[run.step - 1] = t;
+    if (run.ff && run.step >= run.ff) { run.ff = 0; ptr().style.transition = ""; paused = run.keep; PD.getElementById("tour-pause").textContent = paused ? "Resume" : "Pause"; }
+    drawBar();
+  }
+  PD.getElementById("tour-txt").textContent = t;
+};
+const ptr = () => PD.getElementById("tour-ptr");
+const point = async (x, y, ms = 650) => { const p = ptr(); p.style.left = x + "px"; p.style.top = y + "px"; await wait(ms); };
+const pointAt = (el, ms) => point(...mid(el), ms);
+const unlinkedChain = async () => {   /* Views opened from a chat start linked: unlink one first when none is unlinked */
+  const ls = $$(".play .tview .tv-link").filter(vis); let l = ls.find(e => e.getAttribute("aria-pressed") !== "true");
+  if (!l && (l = ls[0])) { say("Views start linked: unlinking one first…"); await pointAt(l); await press(l); l.dispatchEvent(new P.PointerEvent("pointerleave")); await wait(700); }
+  return l;
+};
+const press = async el => { ptr().classList.add("press"); await wait(140); ptr().classList.remove("press"); el.click(); };
+function back() { PD.getElementById("tour-ov")?.remove(); bar("tour"); }
+async function toCanvas() {   /* fresh Prefilled canvas: the demos need its chats, branches and Views. Real waits: a timeline jump replays this part too */
+  if (PD.documentElement.dataset.sw !== "hub" || PD.querySelector(".cm-root")) {   /* already on the canvas (a jump): skip the Hub's open and fade */
+    bar("hub"); await rwait(300); P.ClerseMenu.close(); await rwait(1900);   /* the Hub's fade-out covers the canvas for a while */
+    if (PD.querySelector(".cm-root")) { P.ClerseMenu.close(); await rwait(400); }   /* on a fresh load the Hub opens again late and stayed over the canvas (first Show me failed) */
+  }
+  PD.body.dispatchEvent(new P.PointerEvent("pointerdown", { bubbles: true })); PD.body.dispatchEvent(new P.PointerEvent("pointerup", { bubbles: true }));   /* a menu a finished demo left open (demos no longer rebuild at the end) */
+  PD.scrollingElement.scrollTop = 0; await P.__demo.prefill(); await rwait(600); P.__demo.pick(); P.__demo.fitCur?.(); await rwait(900);
+}
+async function frameChat() {   /* the selected chat alone, at up to 100%, so its text box and menus are big enough to point at */
+  P.__tourEl = P.__chats.cur.el;
+  P.__demo.dk("(e => { const pr = play.getBoundingClientRect(), r = e.getBoundingClientRect(); camFit({ x: (r.left - pr.left - panX) / zoom - 20, y: (r.top - pr.top - panY) / zoom - 30, w: r.width / zoom + 40, h: r.height / zoom + 60 }); })(window.__tourEl)");
+  await rwait(500);
+}
+const cur$ = sel => P.__chats.cur.el.querySelector(sel);
+const sendTo = async (text, C = P.__chats.cur) => { C.input.value = text; C.input.dispatchEvent(new P.Event("input", { bubbles: true })); await wait(400); C.input.dispatchEvent(new P.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); };
+async function tell(text, el, ms = 2200) {   /* one timeline step: caption, settle, point, hold. el may be a function (found after the settle) */
+  if (PD.querySelector(".cm-root")) P.ClerseMenu.close();   /* the Hub can reopen late after the first load and cover the canvas */
+  say(text); await rwait(run && run.ff ? 0 : 250); const e = typeof el === "function" ? el() : el;
+  if (e && vis(e)) PD.getElementById("tour-cap").classList.toggle("top", R(e).bottom > P.innerHeight - 190);   /* the caption moves up when it would cover what it points at */
+  if (e && vis(e)) await pointAt(e); await wait(ms);
+}
+const key = k => PD.dispatchEvent(new P.KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
+async function resetAll() { if (P.ClerseMenu.data === "blank") P.__demo.reset(); else await P.__demo.prefill(); }
+/* synthetic drags: setPointerCapture throws for a pointer that is not really down, so it is made a no-op for the demo; events go straight to the handle */
+const ptrEv = (el, t, x, y) => el.dispatchEvent(new P.PointerEvent(t, { bubbles: true, cancelable: true, pointerId: 1, pointerType: "mouse", isPrimary: true, button: 0, buttons: t === "pointerup" ? 0 : 1, clientX: x, clientY: y }));
+async function withCapture(f) { const E = P.Element.prototype, o = E.setPointerCapture; E.setPointerCapture = function (id) { try { o.call(this, id); } catch (e) {} }; try { return await f(); } finally { E.setPointerCapture = o; } }
+const overlaps = (a, b) => { const p = R(a), q = R(b); return !(p.right <= q.left || q.right <= p.left || p.bottom <= q.top || q.bottom <= p.top); };
+const ring = (sd) => {   /* the current chat's ring: branches are chats now and have rings too */
+  const w = P.__chats?.cur?.el, ex = w && (sd === "l" ? R(w).left : R(w).right), cy = w && R(w).top + R(w).height / 2, d = z => w ? Math.abs(R(z).left + R(z).width / 2 - ex) + Math.abs(R(z).top + R(z).height / 2 - cy) : 0;
+  const z = $$(`.play .rzone[data-side="${sd}"]`).filter(z => z.style.display !== "none" && R(z).width).sort((a, b) => d(a) - d(b))[0]; return z ? { zone: z, ring: z.nextElementSibling } : null;
+};
+async function openRing(sd) {
+  const r = ring(sd); if (!r) return null;
+  await pointAt(r.zone); r.zone.dispatchEvent(new P.PointerEvent("pointerenter")); await wait(320); r.ring.dispatchEvent(new P.PointerEvent("pointerenter"));   /* the ring stays while the pointer is on it */
+  await wait(400); return r;
+}
+const closeRing = r => r && r.ring.dispatchEvent(new P.PointerEvent("pointerleave"));
+
+async function fast(f) {   /* the page's own timers run at 0 ms while f fills data: 14 btws in a moment, not 30 s */
+  const st = P.setTimeout, si = P.setInterval; P.setTimeout = (fn, ms, ...a) => st(fn, 0, ...a); P.setInterval = (fn, ms, ...a) => si(fn, 0, ...a);
+  try { return await f(ms => new Promise(ok => st(ok, ms))); } finally { P.setTimeout = st; P.setInterval = si; }
+}
+async function scrollThrough(el) { const max = el.scrollHeight - el.clientHeight; for (let k = 1; k <= 12; k++) { el.scrollTop = max * k / 12; await wait(110); } await wait(900); el.scrollTop = 0; }
+const BTWQ = ["Is Duration Copy?", "Which file reads the timeout?", "Why clamp at 600?", "Does serde skip None?", "What owns the socket?", "Can two chats share a View?", "Is the DAG append-only?", "What happens on SIGTERM?", "Where do fixtures live?", "Does undo cover btw delete?", "Why unix-ms timestamps?", "Who scrubs the env?", "Is the parser lossy?", "What is a seam here?"];
+
+async function seamCheck(name, el) {   /* a left popup's corner arcs end on the chat's border: the arc band starts 18 px into the corner piece */
+  const w = P.__chats.cur.el; if (!el || !vis(el)) return `Join not checked (${name} closed).`;
+  const z = R(w).width / w.offsetWidth, cs = P.getComputedStyle(el, "::before"), off = Math.abs(R(el).right - (parseFloat(cs.right) + parseFloat(cs.width) - 18) * z - R(w).left);
+  say(`${name}: the curved corners run into the chat's border${off > 1 ? ` (${off.toFixed(1)} px off)` : ""}`); await point(R(el).right - 4, R(el).top - 6); await wait(2200);
+  return off <= 1 ? "Join: corner arcs on the chat's border." : `Not right: join arcs ${off.toFixed(1)} px off the border.`;
+}
+const joinRes = (...p) => (p.some(s => /^Not right|Not working|Not shown/.test(s)) ? "Not right. " : "Works. ") + p.map(s => s.replace(/^Works: /, "")).join(" ");   /* a combined demo: Not right if any part is */
+const DEMOS = {
+  async glitchFix() {   /* the old glitch drag, then a drop right on the sibling; reports what really happened */
+    await toCanvas();
+    const bws = $$(".play .bwin").filter(vis);
+    const pair = bws.map(a => [a, bws.find(b => b !== a && Math.abs(R(b).left - R(a).left) < 2 && R(b).top > R(a).top)]).find(p => p[1]);
+    if (!pair) return "No two stacked branches on this canvas, so nothing to drag. Not shown.";
+    const [a, b] = pair, h = a.querySelector(".bw-head"), b0 = R(b), [x, y] = [R(h).left + 14, R(h).top + R(h).height / 2], dy = R(b).top - R(a).top + 12;
+    say(`Dragging the branch "${a.querySelector("b")?.textContent}" a short way down…`); await point(x, y);
+    let jump = 0, on = false;
+    await withCapture(async () => {
+      ptrEv(h, "pointerdown", x, y);
+      for (let k = 1; k <= 6; k++) { const nx = x + k * 3, ny = y + k * 4; ptrEv(h, "pointermove", nx, ny); await point(nx, ny, 90); }
+      jump = Math.round(R(b).top - b0.top);
+      say(jump ? `The branch below moved ${Math.abs(jump)} px. Not fixed.` : "The branch below stays where it is."); await wait(2000);
+      say("Now dropping it right on top of the branch below…");
+      for (let k = 1; k <= 8; k++) { const nx = x + 18 - k * 2, ny = y + 24 + (dy - 24) * k / 8; ptrEv(h, "pointermove", nx, ny); await point(nx, ny, 90); }
+      on = overlaps(a, b); ptrEv(h, "pointerup", x + 2, y + dy);
+    });
+    say(on ? "Dropped on it: they overlap for a moment…" : "Dropped."); await wait(1600);
+    const still = overlaps(a, b);
+    say(still ? "They still overlap. Not fixed." : "The covered branch slid down: nothing overlaps."); await wait(2400);
+    return !jump && on && !still ? "Fixed: no jump during the drag, and the overlap after the drop was nudged clear." : `Not fixed: ${jump ? `the sibling jumped ${Math.abs(jump)} px` : "no jump"}, ${!on ? "the drop did not land on the sibling" : still ? "the overlap stayed" : "the overlap was cleared"}.`;
+  },
+  async btwPopup() {   /* opens the history from the half-ring, checks each action takes a real click, Delete + u, clock back */
+    await toCanvas();
+    say("Opening the left half-ring on the chat's edge…"); const r = await openRing("l"); if (!r) return "Could not find the chat's left edge ring. Not shown.";
+    const hb = r.ring.querySelector('[data-k="hist"]'); say("btw history"); await pointAt(hb); await press(hb); closeRing(r); await wait(900);
+    const pn = $$(".play .cside").find(e => vis(e) && e.dataset.hv === "list"); if (!pn) return "The btw panel did not open as a list. Not working.";
+    say("The btw panel, now a list of this chat's past btws"); await wait(1800);
+    const rows = () => $$(".hl-e", pn); if (!rows().length) return "The list opened, but this chat has no past btws to open.";
+    const n0 = rows().length; say("Opening one: its actions appear"); await pointAt(rows()[0]); await press(rows()[0]); await wait(700);
+    const acts = $$(".hl-w.open [data-a]", pn).filter(vis), hits = [];
+    for (const btn of acts) {
+      const [x, y] = mid(btn), ov = PD.getElementById("tour-ov"); ov.style.display = "none"; const hit = PD.elementFromPoint(x, y); ov.style.display = "";   /* the caption must not count as a hit */
+      const ok = !!hit && btn.contains(hit); await point(x, y); say(`${btn.textContent.trim()}: a click here ${ok ? "hits the button" : "misses it"}`); hits.push(ok); await wait(1200);
+    }
+    const del = acts.find(b => b.dataset.a === "del"); let n1 = n0, n2 = n0;
+    if (del) {
+      say("Delete: no question asked"); await press(del); await wait(900); n1 = rows().length;
+      say("u brings it back"); PD.dispatchEvent(new P.KeyboardEvent("keydown", { key: "u", bubbles: true, cancelable: true })); await wait(1200); n2 = rows().length;
+    }
+    const ck = pn.querySelector(".cside-hb"); say("The clock again: back to asking"); await pointAt(ck); await press(ck); await wait(1400); const back = !pn.dataset.hv;
+    return acts.length === 3 && hits.every(Boolean) && n1 === n0 - 1 && n2 === n0 && back
+      ? `Works: list opened in the btw panel, all 3 buttons take a click, Delete ${n0} -> ${n1} rows, u back to ${n2}, clock back to asking.`
+      : `Not right: ${hits.filter(Boolean).length} of ${acts.length} buttons reachable; rows ${n0} -> ${n1} -> ${n2}; clock back to asking: ${back ? "yes" : "no"}.`;
+  },
+  async viewsPopout() {   /* opens Views from the half-ring and measures the gap between the panel and the chat */
+    await toCanvas();
+    say("Opening the left half-ring on the chat's edge…"); const r = await openRing("l"); if (!r) return "Could not find the chat's left edge ring. Not shown.";
+    const vb = r.ring.querySelector('[data-k="art"]'); say("Views"); await pointAt(vb); await press(vb); closeRing(r); await wait(900);
+    const lib = $$(".play .vlib").find(vis); if (!lib) return "The Views panel did not open. Not working.";
+    const lr = R(lib), w = $$(".play .cwin").filter(vis).sort((a, b) => Math.abs(R(a).left - lr.right) - Math.abs(R(b).left - lr.right))[0];
+    const gap = w ? Math.round(Math.abs(R(w).left - lr.right)) : null, tile = !!lib.querySelector(".vl-tile");
+    say(`The Views panel, joined to the chat's left edge${gap === null ? "" : ` (${gap} px from it)`}`); await point(lr.right - 4, lr.top + 8); await wait(2600);
+    return gap !== null && gap <= 3 && !tile ? `Works: the panel's right edge is ${gap} px from the chat's left edge, no Tile button.` : `Not right: edge gap ${gap} px, Tile button ${tile ? "still there" : "gone"}.`;
+  },
+  async chainLink() {   /* hover = dashed preview, click = link + chip, click again = unlink */
+    await toCanvas();
+    const l = await unlinkedChain(); if (!l) return "No unlinked View with a chain on this canvas. Not shown.";
+    const dots = $$(".play .tview .tv-in").length;
+    say("Hovering a View's chain…"); await pointAt(l); l.dispatchEvent(new P.PointerEvent("pointerenter")); await wait(500);
+    const pv = $$(".play path.vlink.vprev").find(p => p.style.display !== "none"); say(pv ? "A dashed line shows the closest chat" : "No dashed line appeared"); await wait(2400);
+    l.dispatchEvent(new P.PointerEvent("pointerleave")); await press(l); await wait(700);
+    const linked = l.getAttribute("aria-pressed") === "true", to = (l.title.match(/^Linked to (.*?):/) || [])[1], T = P.__chats.list.find(c => (c.titleEl.textContent.trim() || "New chat") === to), chip = T && T.el.querySelector("#demo-vctx"), cv = chip && !chip.hidden ? chip : null, ct = cv ? cv.textContent.trim() : "";   /* the linked chat's own chip, read while linked */
+    say(linked ? `Linked to ${to}${cv ? `; its text box shows "${ct}"` : ""}` : "The click did not link it"); if (cv) await pointAt(cv); await wait(2800);
+    await pointAt(l); await press(l); await wait(700); const un = l.getAttribute("aria-pressed") !== "true"; say(un ? "Clicked again: unlinked" : "Still linked"); await wait(1600);
+    return pv && linked && cv && un && !dots
+      ? `Works: hover drew a dashed line, the click linked it to ${to} (chip "${ct}"), a second click unlinked it, no per-tab dots.`
+      : `Not right: dashed line ${pv ? "yes" : "no"}, linked ${linked ? "yes" : "no"}, chip ${cv ? "yes" : "no"}, unlinked ${un ? "yes" : "no"}, per-tab dots ${dots}.`;
+  },
+  async tidyTiles() {   /* adds a 4th View, clicks Tidy, checks every column runs from the chat's top to its bottom */
+    await toCanvas();
+    const C = P.__chats.cur; C.addView("note"); PD.activeElement?.blur?.(); await wait(600);
+    const t = PD.querySelector(".pb-tidy"); if (!t) return "No Tidy button on the bottom bar. Not shown.";
+    say("Tidy"); await pointAt(t); await press(t); await wait(1400);
+    const vs = C.vws.filter(v => !v.branch && !v.hid && !v.min), rs = vs.map(v => ({ x: Math.round(parseFloat(v.el.style.left)), y: parseFloat(v.el.style.top), w: v.el.offsetWidth, h: v.el.offsetHeight }));
+    const cols = {}; rs.forEach(r => (cols[r.x] ||= []).push(r)); const cs = Object.values(cols), top = C.box.y, bot = C.box.y + C.box.h;
+    const fit = cs.every(c => Math.abs(Math.min(...c.map(r => r.y)) - top) < 3 && Math.abs(Math.max(...c.map(r => r.y + r.h)) - bot) < 3), small = Math.min(...rs.map(r => Math.min(r.w, r.h)));
+    say(`${vs.length} Views in ${cs.length} column${cs.length > 1 ? "s" : ""}, ${fit ? "each as tall as the chat" : "NOT matching the chat's height"}; smallest side ${small} px`); await wait(3000);
+    return fit && small >= 240 ? `Works: ${vs.length} Views in ${cs.length} columns, each from the chat's top to its bottom, smallest side ${small} px.` : `Not right: ${cs.length} columns, line up with the chat: ${fit ? "yes" : "no"}, smallest side ${small} px.`;
+  },
+  async chainPolish() {   /* link a View, show the broken chain on hover, unlink; then the marching preview on an unlinked chain */
+    await toCanvas();
+    const l = await unlinkedChain(); if (!l) return "No View with a chain on this canvas. Not shown.";
+    say("Linking a View…"); await pointAt(l); await press(l); await wait(700);
+    l.classList.add("hov"); await wait(300); const [ch, br] = l.querySelectorAll("svg"), broken = P.getComputedStyle(br).display !== "none" && P.getComputedStyle(ch).display === "none";
+    say(broken ? "Hovering the linked chain: it shows broken = unlink" : "Hovering the linked chain: no unlink icon"); await wait(2200);
+    await press(l); l.classList.remove("hov"); await wait(600); const un = l.getAttribute("aria-pressed") !== "true"; say(un ? "Clicked: unlinked" : "Still linked"); await wait(1200);
+    l.dispatchEvent(new P.PointerEvent("pointerenter")); await wait(400);
+    const pv = $$(".play path.vlink.vprev").find(p => p.style.display !== "none"), o0 = pv && parseFloat(P.getComputedStyle(pv).strokeDashoffset); await wait(400); const o1 = pv && parseFloat(P.getComputedStyle(pv).strokeDashoffset);
+    const marches = !!pv && P.getComputedStyle(pv).animationName === "vMarch" && o0 !== o1;
+    say(marches ? "Hovering an unlinked chain: the dashes march toward the chat" : "The preview line does not move"); await wait(2600); l.dispatchEvent(new P.PointerEvent("pointerleave"));
+    return broken && un && marches ? "Works: the linked chain shows broken on hover and a click unlinks; the dashed preview marches toward the chat." : `Not right: broken icon ${broken ? "yes" : "no"}, unlinked ${un ? "yes" : "no"}, marching ${marches ? "yes" : "no"}.`;
+  },
+  async tidyGlide() {   /* moves a View and a branch away, then samples every frame of Tidy */
+    await toCanvas();
+    const C = P.__chats.cur, v = C.vws.find(v => !v.branch && !v.hid && !v.min), bw = $$(".play .bwin").find(vis), h = bw?.querySelector(".bw-head, .cwin-head");
+    if (!v) return "No View on this canvas. Not shown.";
+    say("Moving a View and a branch out of place…"); v.el.style.left = parseFloat(v.el.style.left) + 260 + "px"; v.el.style.top = parseFloat(v.el.style.top) + 220 + "px"; v.slot = null; C.vwLink?.();
+    if (h) { const [x, y] = [R(h).left + 14, R(h).top + R(h).height / 2]; await withCapture(async () => { ptrEv(h, "pointerdown", x, y); for (let k = 1; k <= 8; k++) { ptrEv(h, "pointermove", x + k * 22, y + k * 8); await point(x + k * 22, y + k * 8, 60); } ptrEv(h, "pointerup", x + 176, y + 64); }); }
+    await wait(900);
+    const t = PD.querySelector(".pb-tidy"); if (!t) return "No Tidy button. Not shown."; say("Tidy: the line stays on the View, the branch glides back"); await pointAt(t);
+    await press(t);   /* sample after the click, so each frame is read after Tidy's own per-frame line update (rAF callbacks run in order) */
+    const fr = [], t0 = P.performance.now(); let on = true; const smp = () => { const n = (v.line.getAttribute("d") || "").match(/-?[\d.]+/g); fr.push({ L: parseFloat(P.getComputedStyle(v.el).left), X: n ? +n[n.length - 1] : NaN, B: bw ? parseFloat(P.getComputedStyle(bw).left) + "," + parseFloat(P.getComputedStyle(bw).top) : "" }); if (on && P.performance.now() - t0 < 1500) P.requestAnimationFrame(smp); }; P.requestAnimationFrame(smp);
+    await wait(700); on = false; await wait(1500);
+    const moving = fr.filter((f, i) => i && f.L !== fr[i - 1].L), lineOK = moving.length > 2 && moving.every(f => Math.abs(f.X - (f.L - 2)) < 6 || Math.abs(f.X - f.L) < 6), bpos = new Set(fr.map(f => f.B)).size;
+    say(`Line on the View in ${moving.filter(f => Math.abs(f.X - (f.L - 2)) < 6 || Math.abs(f.X - f.L) < 6).length} of ${moving.length} moving frames; branch passed ${bpos} spots`); await wait(2600);
+    return lineOK && (!bw || bpos > 3) ? `Works: the link line stayed on the View in every moving frame (${moving.length}); the branch glided back through ${bpos} spots.` : `Not right: line on the View ${lineOK ? "yes" : "no"} (${moving.length} moving frames: ${moving.slice(0, 4).map(f => `View ${Math.round(f.L)} line ${Math.round(f.X)}`).join("; ")}), branch spots ${bpos}${bw ? "" : " (no branch)"}.`;
+  },
+  async viewTitles() {   /* titles by kind; a mixed View drops to one kind; a rename sticks */
+    await toCanvas();
+    const C = P.__chats.cur, vs = C.vws.filter(v => !v.branch && !v.hid), tb = v => v.el.querySelector(".vtab b"), names = vs.map(v => tb(v).textContent);
+    say(`View titles: ${names.join(", ")}`); await pointAt(tb(vs[0])); await wait(2400);
+    const mixed = vs.find(v => new Set(v.tabs.map(t => t.kind)).size > 1); let back = "";
+    if (mixed) { const x = [...mixed.el.querySelectorAll(".tf-t .tf-tx")].pop(); say(`"${tb(mixed).textContent}" has mixed tabs: closing one`); await pointAt(x);
+      ["pointerdown", "mousedown", "pointerup", "mouseup", "click"].forEach(k => x.dispatchEvent(new (k.startsWith("pointer") ? P.PointerEvent : P.MouseEvent)(k, { bubbles: true, cancelable: true, button: 0 }))); await wait(900);
+      back = tb(mixed).textContent; say(`One kind left: "${back}"`); await wait(1800); }
+    const r = vs.find(v => v !== mixed), b = tb(r); say("Double-click the title to rename"); await pointAt(b); b.dispatchEvent(new P.MouseEvent("dblclick", { bubbles: true })); await wait(500);
+    const inp = r.el.querySelector(".tt-in"); if (inp) { inp.value = "My logs"; await wait(700); inp.dispatchEvent(new P.KeyboardEvent("keydown", { key: "Enter", bubbles: true })); }
+    await wait(400); r.el.querySelector(".tf-t")?.click(); await wait(600); const kept = tb(r).textContent === "My logs";
+    say(kept ? 'Renamed "My logs": kept after the View redraws' : "The rename did not stick"); await wait(2200);
+    return (!mixed || back !== "Views") && kept ? `Works: titles ${names.join(", ")}; ${mixed ? `mixed View became "${back}" after a tab closed; ` : ""}rename kept.` : `Not right: titles ${names.join(", ")}; mixed after close "${back}"; rename kept ${kept ? "yes" : "no"}.`;
+  },
+  /* condensed (owner 2026-12-07): one demo per left popup, chaining the older single-topic demos below, with the join check in between */
+  async btwAll() {   /* btw history: list + actions, join, then 14 btws: grows, centred, scrolls */
+    const a = await DEMOS.btwPopup(), j = await seamCheck("btw history", $$(".play .cside").find(vis)), b = await DEMOS.btwOverflow();
+    return joinRes(a, j, b);
+  },
+  async viewsAll() {   /* Views list: out of the chat's edge, join, a closes it; then 20 Views: grows, scrolls, Tidy columns */
+    const a = await DEMOS.viewsPopout(), lb = $$(".play .vlib").find(vis), j = await seamCheck("Views", lb);
+    PD.body.dispatchEvent(new P.KeyboardEvent("keydown", { key: "a", bubbles: true, cancelable: true })); await wait(600); const aOk = !lb || !vis(lb);
+    say(aOk ? "a closes the Views list again" : "a did not close the Views list"); await wait(1500);
+    const b = await DEMOS.viewsOverflow();
+    return joinRes(a, j, aOk ? "a closes it." : "Not right: a did not close it.", b);
+  },
+  async readAll() {   /* Read popup: on the chat's left edge, join; then 20 files: grows, scrolls; then folding closes it */
+    const a = await DEMOS.readLeft(), j = await seamCheck("Read", $$(".play .tpanel").find(vis)), b = await DEMOS.readOverflow();
+    const fb = P.__chats.cur.el.querySelector("#win-min"); let f = "Fold not checked.";
+    if (fb) { say("Folding the chat closes its left popups"); await pointAt(fb); await press(fb); await wait(900); const left = [".cside", ".vlib", ".tpanel"].filter(s => $$(".play " + s).some(vis)); await wait(1200); await press(fb); await wait(900); f = left.length ? `Not right: still open after fold: ${left.join(" ")}.` : "Folding closed it."; }
+    return joinRes(a, j, b, f);
+  },
+  async branchLists() {   /* a branch's left half-ring: its own btw history (chat's before the fork + its own) and Views list, on the branch's edge */
+    await toCanvas();
+    const C = P.__chats.cur, bw = $$(".play .bwin").find(vis); if (!bw) return "No branch on this canvas. Not shown.";
+    const btn = k => { const r0 = R(bw), d = z => Math.abs(R(z).right - r0.left) + Math.abs(R(z).top + R(z).height / 2 - (r0.top + r0.height / 2)); const z = $$('.play .rzone[data-side="l"]').filter(z => R(z).width).sort((a, b) => d(a) - d(b))[0]; return z?.nextElementSibling.querySelector(`[data-k="${k}"]`); };
+    const rows = () => $$(".play .cside .hl-e b").map(x => x.textContent), near = el => el && vis(el) && Math.abs(R(el).right - R(bw).left) < 6;
+    C.openBtwHistory(); await wait(800); const mainN = rows().length; C.openBtwHistory(); await wait(400);
+    const hb = btn("hist"); if (!hb) return "Could not find the branch's half-ring. Not shown.";
+    say(`The branch "${bw.querySelector("b")?.textContent}": its half-ring's btw history`); await pointAt(bw); await wait(600); hb.click(); await wait(900);
+    const sp = $$(".play .cside").find(vis), onBr = near(sp), brN = rows().length; await pointAt(sp); say(`On the branch's edge: ${brN} of the chat's ${mainN} btws (those from before it forked)`); await wait(2600);
+    say("The clock asks a btw in the branch…"); sp.querySelector(".cside-hb").click(); await wait(500);
+    const inp = sp.querySelector(".cside-in"); inp.value = "Does this branch keep its own btws?"; inp.dispatchEvent(new P.KeyboardEvent("keydown", { key: "Enter", bubbles: true })); await wait(5200);
+    sp.querySelector(".cside-hb").click(); await wait(700); const inBr = rows().includes("Does this branch keep its own btws?"); say(inBr ? "It is in the branch's history" : "It is missing from the branch's history"); await wait(2000);
+    C.openBtwHistory(); await wait(900); const inMain = rows().includes("Does this branch keep its own btws?"); say(inMain ? "The chat's history shows it too (wrong)" : "The chat's own history does not show it"); await pointAt($$(".play .cside").find(vis)); await wait(2200); C.openBtwHistory(); await wait(400);
+    const vb = btn("art"); vb.click(); await wait(900); const lb = $$(".play .vlib").find(vis), vOn = near(lb), vRows = $$(".play .vlib .vl-r b").map(x => x.textContent);
+    say(vRows.length ? `The branch's Views list: ${vRows.join(", ")}` : "The branch's Views list: only Views opened from its replies, none yet"); await pointAt(lb); await wait(2600); vb.click(); await wait(400);
+    const okAll = onBr && brN <= mainN && inBr && !inMain && vOn && !vRows.length;
+    return okAll ? `Works: btw history on the branch's edge (${brN} of the chat's ${mainN} btws), a btw asked there stays in the branch, the chat's history does not show it, Views list on the branch's edge (empty: no Views opened from it yet).` : `Not right: on branch edge ${onBr}, rows ${brN}/${mainN}, branch btw kept ${inBr}, shown in chat ${inMain}, Views on branch ${vOn}, Views rows ${vRows.join(", ") || "none"}.`;
+  },
+  async readLeft() {   /* clicks a "Read N files" line, checks the popup sits on the chat's left edge */
+    await toCanvas();
+    const C = P.__chats.cur, t = $$(".tdone", C.el).find(e => e._items?.length > 1 && vis(e)), k = t?.querySelector(".tsum .tk"); if (!k) return "No multi-file Read line in this chat. Not shown.";
+    k.scrollIntoView({ block: "center" }); await wait(300);
+    say(`Clicking "${t.querySelector(".tsum .tk").textContent}"…`); await pointAt(k); await press(k); await wait(800);
+    const tp = $$(".play .tpanel").find(vis); if (!tp) return "The Read popup did not open. Not working.";
+    const gap = Math.round(R(C.el).left - R(tp).right), side = gap >= -4 && gap <= 4 ? "left" : R(tp).left > R(C.el).right - 4 ? "right" : "elsewhere";
+    say(`The Read popup on the chat's ${side} edge`); await pointAt(tp); await wait(2600);
+    return side === "left" ? `Works: the Read popup's right edge is ${Math.abs(gap)} px from the chat's left edge, ${tp.offsetWidth} px wide.` : `Not right: the popup is on the ${side} side (gap ${gap} px).`;
+  },
+  async unlinkLine() {   /* links a View, unlinks it, checks its line is no longer drawn (display none, zero size), also after the pointer leaves */
+    await toCanvas();
+    const C = P.__chats.cur, v = C.vws.find(v => !v.branch && vis(v.el)), b = v?.el.querySelector(".tv-link"); if (!b) return "No View with a chain on this chat. Not shown.";
+    const drawn = () => v.line.style.display !== "none" && R(v.line).width > 0;
+    if (!v.linked) { say("Linking the View first…"); await pointAt(b); await press(b); await wait(900); }
+    const was = drawn(); say("Now unlinking it: the line should go"); await pointAt(b, 400); await press(b); await wait(700);
+    const hov = drawn(); await point(40, 40); b.dispatchEvent(new P.PointerEvent("pointerleave")); await wait(600); const away = drawn();
+    say(away || hov ? "The line is still drawn" : "Unlinked: no line"); await pointAt(v.el); await wait(1800);
+    const name = v.el.querySelector(".vtab b")?.textContent, untiled = !v.slot;
+    const r = await openRing("l"), vb = r?.ring.querySelector('[data-k="art"]'); if (vb) { say("Views list: the unlinked View is not in it"); await pointAt(vb); await press(vb); closeRing(r); await wait(900); }
+    const lib = $$(".play .vlib").find(vis), inList = !!lib && $$(".vl-r b", lib).some(e => e.textContent === name) && !C.vws.some(o => o !== v && !o.loose && !o.branch && o.el.querySelector(".vtab b")?.textContent === name); if (lib) { await pointAt(lib); await wait(1600); const x = lib.querySelector(".cside-x"); if (x) { await press(x); await wait(400); } }
+    const sec = $$(".play .psection").find(e => +e.dataset.ch === C.id), s0 = sec && R(sec);
+    say("Moving the free View away: the chat's section does not stretch after it"); const p0 = [v.el.style.left, v.el.style.top]; v.el.style.left = parseFloat(v.el.style.left) + 500 + "px"; v.el.style.top = parseFloat(v.el.style.top) + 400 + "px"; await pointAt(v.el); await wait(1000);
+    const s1 = sec && R(sec), still = !!sec && Math.abs(s1.right - s0.right) < 2 && Math.abs(s1.bottom - s0.bottom) < 2, at = [v.el.style.left, v.el.style.top];
+    const t = PD.querySelector(".pb-tidy"); if (t) { say("Tidy: the other Views tile; the free one stays where it is"); await pointAt(t); await press(t); await wait(1400); }
+    const stay = v.el.style.left === at[0] && v.el.style.top === at[1]; await pointAt(v.el); await wait(1400);
+    const ok = was && !hov && !away && untiled && lib && !inList && still && stay;
+    return ok ? `Works: the line went on unlink; "${name}" left the Tidy columns and this chat's Views list; moving it did not stretch the section, and Tidy left it where it was.` : `Not right: linked line ${was ? "drawn" : "missing"}; after unlink ${hov || away ? "still drawn" : "gone"}; untiled ${untiled ? "yes" : "no"}; Views list ${lib ? (inList ? "still lists it" : "ok") : "did not open"}; section ${still ? "kept" : "stretched"}; Tidy ${stay ? "left it" : "moved it"}.`;
+  },
+  async readOverflow() {   /* grows a real Read line to 20 files (stand-in data), opens it, checks the popup caps at 80% and scrolls */
+    await toCanvas();
+    const C = P.__chats.cur, t = $$(".tdone", C.el).find(e => e._items?.length > 1 && vis(e)), k = t?.querySelector(".tsum .tk"); if (!k) return "No multi-file Read line in this chat. Not shown.";
+    const base = t._items.find(it => it.kind === "Read") || t._items[0], dirs = ["src", "src/ui", "src/store", "crates/clerse-daemon/src", "docs"];
+    while (t._items.length < 20) { const n = t._items.length; t._items.push({ ...base, kind: "Read", arg: `${dirs[n % dirs.length]}/file_${n + 1}.rs`, meta: `${40 + n * 7} lines` }); }
+    k.textContent = "Read 20 files"; k.scrollIntoView({ block: "center" }); await wait(300);
+    say('A turn that read 20 files: clicking "Read 20 files"…'); await pointAt(k); await press(k); await wait(800);
+    const tp = $$(".play .tpanel").find(vis), ls = tp?.querySelector(".tp-list"); if (!ls) return "The Read popup did not open. Not working.";
+    const pct = Math.round(100 * tp.offsetHeight / C.box.h), top = Math.round(100 * (R(tp).top - R(C.el).top) / R(C.el).height), over = ls.scrollHeight > ls.clientHeight + 2;
+    say(`20 files: the popup grew to ${pct}% of the chat's height${over ? ", then the list scrolls" : ""}`); await pointAt(ls); if (over) await scrollThrough(ls); await wait(1200);
+    return over && pct >= 75 && pct <= 82 ? `Works: 20 files, the Read popup grew to ${pct}% of the chat's height (top at ${top}% of the chat), then the list scrolls.` : `Not right: 20 files, popup ${pct}% of the chat's height, list ${over ? "scrolls" : "does not scroll"}.`;
+  },
+  async btwOverflow() {   /* asks 14 btws, opens btw history, checks the list caps its height and scrolls */
+    await toCanvas();
+    const C = P.__chats.cur, pl = C.el.querySelector("#plus-side"); if (!pl) return "No btw button on this chat. Not shown.";
+    say(`Asking ${BTWQ.length} btws on the side (fast-forwarded)…`);
+    await fast(async w => { for (const q of BTWQ) { pl.click(); await w(20); const sq = $$("#side-q").find(e => !e.hidden), sIn = sq?.querySelector("#side-in"), acts = sq?.querySelector("#side-acts"); if (!sIn) return;
+      sIn.value = q; sIn.dispatchEvent(new P.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); for (let k = 0; k < 150 && acts.hidden; k++) await w(20); } });
+    say("Opening btw history from the left half-ring…"); const r = await openRing("l"); if (!r) return "Could not find the chat's left edge ring. Not shown.";
+    const hb = r.ring.querySelector('[data-k="hist"]'); await pointAt(hb); await press(hb); closeRing(r); await wait(900);
+    const pn = $$(".play .cside").find(e => vis(e) && e.dataset.hv === "list"), hl = pn?.querySelector(".cside-hl"); if (!hl) return "btw history did not open. Not working.";
+    const n = $$(".hl-e", hl).length, pct = Math.round(100 * pn.offsetHeight / C.box.h), over = hl.scrollHeight > hl.clientHeight + 2;
+    const cr = R(C.el), pr = R(pn), above = Math.round(100 * (pr.top - cr.top) / cr.height), below = Math.round(100 * (cr.bottom - pr.bottom) / cr.height);
+    say(`${n} btws: the panel grew to ${pct}% of the chat's height${over ? ", then the list scrolls" : ""}`); await pointAt(hl); if (over) await scrollThrough(hl); await wait(1200);
+    const ctr = Math.abs(above - below) <= 4;
+    return over && ctr && pct >= 75 && pct <= 82 ? `Works: ${n} btws, the panel grew to ${pct}% of the chat's height, centred (${above}% above, ${below}% below), then the list scrolls.` : `Not right: ${n} btws, panel ${pct}% of the chat's height, ${above}% above / ${below}% below, list ${over ? "scrolls" : "does not scroll"}.`;
+  },
+  async viewsOverflow() {   /* adds 12 notes, opens the Views panel (its list scrolls), then Tidy: how many columns, how many off screen */
+    await toCanvas();
+    const C = P.__chats.cur; say("Adding 20 note Views…"); for (let i = 0; i < 20; i++) { C.addView("note"); await wait(60); } PD.activeElement?.blur?.(); await wait(600);
+    const r = await openRing("l"); if (!r) return "Could not find the chat's left edge ring. Not shown.";
+    const vb = r.ring.querySelector('[data-k="art"]'); say("Views panel"); await pointAt(vb); await press(vb); closeRing(r); await wait(900);
+    const lib = $$(".play .vlib").find(vis), ls = lib?.querySelector(".vl-list"); if (!ls) return "The Views panel did not open. Not working.";
+    const rows = ls.children.length, lh = Math.round(100 * lib.offsetHeight / C.box.h) + "% of the chat's height", over = ls.scrollHeight > ls.clientHeight + 2;
+    say(`${rows} rows: the list grew to ${lh}${over ? ", then scrolls" : ""}`); await pointAt(ls); if (over) await scrollThrough(ls); await wait(800);
+    const x = lib.querySelector(".cside-x"); if (x) { await pointAt(x); await press(x); await wait(500); }
+    const t = PD.querySelector(".pb-tidy"); if (!t) return "No Tidy button. Not shown."; say("Tidy"); await pointAt(t); await press(t); await wait(1500);
+    const vs = C.vws.filter(v => !v.branch && !v.hid && !v.min), cols = new Set(vs.map(v => Math.round(parseFloat(v.el.style.left)))).size, F = R(PD.querySelector(".play"));   /* the canvas frame, not the window */
+    const off = vs.filter(v => { const q = R(v.el); return q.right < F.left || q.left > F.right || q.bottom < F.top || q.top > F.bottom; }).length, part = vs.filter(v => { const q = R(v.el); return q.left < F.left || q.right > F.right || q.top < F.top || q.bottom > F.bottom; }).length - off;
+    say(`${vs.length} Views in ${cols} columns beside the chat; ${off} off screen, ${part} cut by the canvas edge`); await wait(3200);
+    return `Views list: ${rows} rows, grew to ${lh}, ${over ? "then scrolls" : "fits"}. Tidy: ${vs.length} Views in ${cols} columns beside the chat; ${off} fully off screen, ${part} cut by the canvas edge${off + part ? " (pan or zoom out to see them)" : ""}.`;
+  },
+  async radial() {
+    await toCanvas();
+    say("Hold the mouse at the chat's right edge…"); const r = await openRing("r"); if (!r) return "Could not find the chat's right edge ring. Not shown.";
+    say("The arc fan: New branch, and hide or show children"); await wait(2200);
+    const nb = r.ring.querySelector('[data-k="nb"]'); const n0 = $$(".play .bwin").length; await pointAt(nb); say("New branch"); await wait(700); await press(nb); closeRing(r); await wait(1400);
+    const made = $$(".play .bwin").length > n0;
+    say(made ? "A new branch opened from the chat." : "Clicked New branch."); await wait(2600);
+    return made ? "Opened the right arc fan and made one new branch." : "Opened the right arc fan and clicked New branch.";
+  },
+};
+/* pointer tours for the To review items: where it is and what it does, nothing judged. Each starts from a fresh Prefilled canvas */
+const lastBubble = () => [...P.__chats.cur.el.querySelectorAll(".bubble")].filter(vis).pop();
+const visViews = () => $$(".play .tview").filter(v => vis(v) && !v.classList.contains("vmin"));
+async function addRow(k, text) { const rb = PD.getElementById("rl-new"); await tell("The rail's + opens the Add menu", rb, 900); await press(rb); await rwait(350); const row = PD.querySelector(`.pb-menu button[data-k="${k}"]`); await tell(text, row, 1800); await press(row); await rwait(700); }
+Object.assign(DEMOS, {
+  async pRetry() {
+    await toCanvas(); await frameChat();
+    const b = lastBubble(); if (!b) return "No message of yours in this chat. Not shown.";
+    await tell("Your message: hover it and three buttons show under it", b, 1200); b.dispatchEvent(new P.PointerEvent("pointerover", { bubbles: true }));
+    await tell("Retry asks the same message again; the earlier answer is kept", () => cur$('.mact [data-a="retry"]'), 2000);
+    await tell("Edit opens your message to change it; saving runs it as a new attempt the same way. Copy copies it", () => cur$('.mact [data-a="edit"]'), 2400);
+    await press(cur$('.mact [data-a="retry"]')); await rwait(600);
+    const sw = cur$(".batt"); if (!sw) return "Retry did not make a second attempt here. Not shown.";
+    await tell("‹ 2/2 › under the message flips between attempts; one that ran tools says “ran tools” (flipping never undoes them)", sw, 2600);
+    await press(sw.querySelector(".ba-p")); await tell("‹ goes back to attempt 1 and its answer", () => cur$(".batt"), 2200);
+    return "Shown: retry, edit, copy and the attempt switcher.";
+  },
+  async pQueue() {
+    await toCanvas(); await frameChat(); const C = P.__chats.cur;
+    await tell("Send a message: Claude starts working", C.input, 900); await sendTo("Why clamp the timeout at 600? long"); await rwait(500);
+    await tell("Type another and press Enter while Claude works…", C.input, 700); await sendTo("Then add a test for it");
+    await tell("…it waits in a Queue tray on top of the text box", () => cur$(".cqueued"), 2600);
+    await tell("It sends by itself when the answer ends; ↑ in the empty box edits it; stopping puts it back in the box", () => cur$(".cqueued"), 2600);
+    return cur$(".cqueued") ? "Shown: the Queue tray." : "The tray did not show. Not right.";
+  },
+  async pAsk() {
+    await toCanvas(); await frameChat(); const C = P.__chats.cur;
+    await tell("Claude can ask which way to go (sent here as “demo question”)", C.input, 900); await sendTo("demo question");
+    let q = null; for (let k = 0; k < 40 && !(q = cur$(".tq-opts")); k++) await rwait(250);
+    if (!q) return "No question card showed. Not shown.";
+    await tell("A card shows its options; a click (or 1 2 3) answers", q, 2600);
+    await tell("Until you answer, the chat waits for you", () => C.el.querySelector(".ctab") || C.el, 2200);
+    return "Shown: the question card.";
+  },
+  async pNoteImg() {
+    await toCanvas();
+    await addRow("note", "Note: a View you type in (btw history's Pin as note makes one too)");
+    await tell("The new note View, top right of its chat", () => visViews().pop(), 2200);
+    await addRow("image", "Image: a View for an image (pick one or paste it)");
+    await tell("The new image View, waiting for an image", () => visViews().pop(), 2200);
+    return "Shown: a note View and an image View.";
+  },
+  async pAdd() {
+    await toCanvas(); const rb = PD.getElementById("rl-new");
+    await tell("The rail's + (and the bottom bar's Add) opens the Add menu", rb, 900); await press(rb); await rwait(350);
+    const row = k => PD.querySelector(`.pb-menu button[data-k="${k}"]`);
+    await tell("Chat: a new chat with a section of its own", row("chat"), 1800);
+    await tell("Note: a free note View you type in, not linked", row("note"), 1600);
+    await tell("Image: a free empty View waiting for an image", row("image"), 1600);
+    await tell("File: a free empty View waiting for a file", row("file"), 1600);
+    return "Shown: the Add menu's rows.";
+  },
+  async pPlus() {
+    await toCanvas(); await frameChat(); const pl = cur$("#demo-plus");
+    await tell("The + in the text box", pl, 900); await press(pl); await rwait(350);
+    await tell("Upload a file, from any folder", () => cur$("#plus-file"), 1700);
+    await tell("Add an image (or paste one)", () => cur$("#plus-image"), 1600);
+    await tell("New note: a note View", () => cur$("#plus-note"), 1600);
+    await tell("btw: a side question", () => cur$("#plus-side"), 1600);
+    return "Shown: the + menu's rows.";
+  },
+  async pAlso() {
+    await toCanvas();
+    const w = $$(".play .bw-warn").find(e => !e.hidden && vis(e)); if (!w) return "No branch with a shared file on this canvas. Not shown.";
+    await tell("This branch edited a file the main chat also edited: a warning mark on its tab", w, 2400);
+    const a = $$(".play .alsoin")[0], g = a?.closest(".tgroup"); if (g && !vis(a)) { g.querySelector(".tsum")?.click(); await rwait(400); }
+    await tell("Main's edit row says “also edited in” the branch; click it to jump there. A warning only, nothing is blocked", () => $$(".play .alsoin")[0], 2800);
+    return "Shown: the branch mark and main's “also edited in” line.";
+  },
+  async pUndo() {
+    await toCanvas(); const v = visViews()[0]; if (!v) return "No open View on this canvas. Not shown.";
+    await tell("Close a View with its x", v.querySelector(".tv-x"), 1000); await press(v.querySelector(".tv-x")); await rwait(500);
+    await tell("u undoes it: the View is back", null, 400); key("u"); await rwait(600); await pointAt(v); await wait(1600);
+    const h = v.querySelector(".vtab") || v; await tell("Moving a View (or a chat, a branch) is undoable too", h, 900);
+    await withCapture(async () => { const [x, y] = mid(h); ptrEv(h, "pointerdown", x, y); for (let k = 1; k <= 8; k++) { ptrEv(h, "pointermove", x + k * 20, y + k * 6); await rwait(40); } ptrEv(h, "pointerup", x + 160, y + 48); });
+    await pointAt(h); await wait(900);
+    await tell("u puts it back where it was. Tidy's tiling is undone the same way", null, 300); key("u"); await rwait(700); await pointAt(h); await wait(2000);
+    return "Shown: undo of a close and of a move.";
+  },
+  async pRail() {
+    await toCanvas(); const r = id => PD.getElementById(id);
+    await tell("Logo: opens Clerse (the Hub)", r("rl-logo"), 1600);
+    await tell("+: the Add menu", r("rl-new"), 1400);
+    await tell("Waiting on you: permission requests across canvases", r("rl-inbox"), 1700);
+    await tell("Outlined Clerse logo: opens Clerse too, the same as the top logo", r("rl-home"), 2000);
+    await tell("Settings", r("rl-set"), 1400);
+    return "Shown: the rail's buttons.";
+  },
+  async pHelpers() {
+    await toCanvas(); const se = PD.scrollingElement, to = async el => { se.scrollTop = Math.max(0, se.scrollTop + R(el).top - 160); await rwait(350); };
+    await tell("“sample data”: the canvas shows made-up chats", PD.querySelector(".psample"), 2000);
+    const run_ = PD.getElementById("demo-run"); await to(run_);
+    await tell("Run the demo and Reset: drive or rebuild the sample canvas", run_, 2200);
+    const g = PD.querySelector("details.guide"); g.open = true; await rwait(300); await to(g);
+    await tell("The Guide: what every key and gesture does, plus demo buttons (Run 6 designs)", g.querySelector("summary"), 2400);
+    const h3 = [...g.querySelectorAll("h3")], lk = h3.find(e => /Looks to judge/.test(e.textContent)), dr = h3.find(e => /Decisions to review/.test(e.textContent));
+    if (lk) { await to(lk); await tell("Looks to judge: small staged scenes for design calls", lk, 2200); }
+    if (dr) { await to(dr); await tell("Decisions to review: the old LOCKED / CALL notes per feature", dr, 2200); }
+    const ch = PD.getElementById("nx-chips"); if (ch) { await to(ch); await tell("11 design chips with Before / After: each switches one design on or off", ch, 2600); }
+    await tell("And “demo …” messages typed in a chat (demo edit, demo plan, demo question…) play fake turns", null, 2400);
+    return "Shown: the preview helpers. Reset canvas scrolls back up.";
+  },
+});
+async function runDemo(i, s, ff = 0, keep = false) {
+  if (run && !run.done) return;
+  overlay(); paused = false;
+  const r = run = { stopped: false, done: false, i, s, step: 0, ff, keep, texts: [] }; r.fin = new Promise(ok => { r.finish = ok; });
+  PD.getElementById("tour-txt").textContent = ff ? `Jumping to step ${ff}…` : "Starting…"; PD.getElementById("tour-btn").textContent = "Stop";
+  const pb = PD.getElementById("tour-pause"); pb.textContent = "Pause"; pb.hidden = false; PD.getElementById("tour-reset").hidden = true;
+  if (ff) ptr().style.transition = "none";
+  drawBar();
+  let res;
+  try { res = await DEMOS[s.demo](); }
+  catch (e) { res = e === STOP ? "Stopped." : "The demo hit an error: " + (e && e.message); }
+  r.done = true; ptr().style.transition = ""; paused = false; r.finish();
+  if (r.jumped) return;   /* a timeline jump stopped it: the replay takes over the caption */
+  if (!r.stopped && !r.ff) { STEPS[s.demo] = r.texts.slice(); localStorage.setItem("clerse-tour-steps", JSON.stringify(STEPS)); }
+  LAST[i] = res; pb.hidden = true;
+  if (!PD.getElementById("tour-ov")) return;
+  drawBar(); PD.getElementById("tour-tl-n").textContent = `Finished · click the bar to replay from a step`;
+  say(res + " The canvas stays as the demo left it."); PD.getElementById("tour-reset").hidden = false; PD.getElementById("tour-btn").textContent = "Back to Tour";
+  show();
+}
+async function jump(k) {   /* replay from a fresh canvas, skipping waits until step k; a paused demo stays paused there */
+  const r = run; if (!r || !k) return;
+  const keep = paused;
+  if (!r.done) { r.jumped = true; r.stopped = true; paused = false; await r.fin; }
+  runDemo(r.i, r.s, k, keep);
+}
+show();
+</script>
+</body></html>

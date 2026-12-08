@@ -1,0 +1,1092 @@
+{
+ "generated": "2026-12-03 04:03:49",
+ "claude_version": [
+  "2.1.335 (Claude Code)"
+ ],
+ "spent_usd": 7.4133,
+ "prices_per_mtok": {
+  "haiku": [
+   0.1,
+   0.01,
+   0.2,
+   0.5
+  ],
+  "sonnet": [
+   2,
+   0.1,
+   4,
+   10
+  ],
+  "opus": [
+   4,
+   0.2,
+   8,
+   20
+  ],
+  "fable": [
+   8,
+   0.2,
+   16,
+   40
+  ]
+ },
+ "A": {
+  "haiku": {
+   "clean": {
+    "arm1": {
+     "n": 10,
+     "median_s": 1.986,
+     "min_s": 1.378,
+     "max_s": 2.661,
+     "median_result_s": 2.215,
+     "median_tokens": {
+      "input": 2.0,
+      "cache_read": 14614.0,
+      "cache_write": 4987.5,
+      "output": 154.0
+     },
+     "median_prompt_tokens": 19603.5,
+     "median_cost_usd": 0.00122074
+    },
+    "arm2": {
+     "n": 10,
+     "median_s": 1.508,
+     "min_s": 1.371,
+     "max_s": 2.064,
+     "median_result_s": 1.844,
+     "median_tokens": {
+      "input": 2.0,
+      "cache_read": 25826.0,
+      "cache_write": 153.0,
+      "output": 75.5
+     },
+     "median_prompt_tokens": 25981.0,
+     "median_cost_usd": 0.00032660999999999996
+    },
+    "arm3": {
+     "n": 10,
+     "median_s": 1.489,
+     "min_s": 1.353,
+     "max_s": 1.675,
+     "median_result_s": 1.884,
+     "median_tokens": {
+      "input": 2.0,
+      "cache_read": 19601.0,
+      "cache_write": 233.5,
+      "output": 71.0
+     },
+     "median_prompt_tokens": 19815.0,
+     "median_cost_usd": 0.00028055500000000004
+    },
+    "arm4": {
+     "n": 10,
+     "median_s": 0.912,
+     "min_s": 0.834,
+     "max_s": 0.964,
+     "median_result_s": 1.235,
+     "median_tokens": {
+      "input": 2.0,
+      "cache_read": 19601.0,
+      "cache_write": 233.5,
+      "output": 69.5
+     },
+     "median_prompt_tokens": 19814.5,
+     "median_cost_usd": 0.00027790500000000006
+    },
+    "first_fork": {
+     "n": 1,
+     "median_s": 1.844,
+     "min_s": 1.844,
+     "max_s": 1.844,
+     "median_result_s": 2.196,
+     "median_tokens": {
+      "input": 2,
+      "cache_read": 25826,
+      "cache_write": 152,
+      "output": 70
+     },
+     "median_prompt_tokens": 25980,
+     "median_cost_usd": 0.00032386
+    },
+    "pinned": {
+     "n": 1,
+     "median_s": 1.993,
+     "min_s": 1.993,
+     "max_s": 1.993,
+     "median_result_s": 2.088,
+     "median_tokens": {
+      "input": 2,
+      "cache_read": 11839,
+      "cache_write": 13987,
+      "output": 81
+     },
+     "median_prompt_tokens": 25828,
+     "median_cost_usd": 0.0029564900000000004
+    },
+    "arm3_vs_arm4": {
+     "saved_s": 0.577,
+     "pairs": 10,
+     "max_prompt_token_diff": 1,
+     "median_prompt_tokens": [
+      19815.0,
+      19814.5
+     ],
+     "median_cost_usd": [
+      0.00028055500000000004,
+      0.00027790500000000006
+     ]
+    }
+   },
+   "owner": {
+    "arm1": {
+     "n": 10,
+     "median_s": 4.677,
+     "min_s": 3.973,
+     "max_s": 6.204,
+     "median_result_s": 5.425,
+     "median_tokens": {
+      "input": 2.0,
+      "cache_read": 14614.0,
+      "cache_write": 22962.0,
+      "output": 213.5
+     },
+     "median_prompt_tokens": 37578.0,
+     "median_cost_usd": 0.00484539
+    },
+    "arm2": {
+     "n": 10,
+     "median_s": 3.687,
+     "min_s": 2.777,
+     "max_s": 4.659,
+     "median_result_s": 4.514,
+     "median_tokens": {
+      "input": 2.0,
+      "cache_read": 43799.0,
+      "cache_write": 2546.0,
+      "output": 89.0
+     },
+     "median_prompt_tokens": 46347.0,
+     "median_cost_usd": 0.00099189
+    },
+    "arm3": {
+     "n": 10,
+     "median_s": 3.423,
+     "min_s": 2.661,
+     "max_s": 5.659,
+     "median_result_s": 4.415,
+     "median_tokens": {
+      "input": 2.0,
+      "cache_read": 37576.0,
+      "cache_write": 2643.5,
+      "output": 59.5
+     },
+     "median_prompt_tokens": 40237.0,
+     "median_cost_usd": 0.0009358999999999999
+    },
+    "arm4": {
+     "n": 10,
+     "median_s": 2.204,
+     "min_s": 1.41,
+     "max_s": 3.361,
+     "median_result_s": 3.028,
+     "median_tokens": {
+      "input": 2.0,
+      "cache_read": 37576.0,
+      "cache_write": 3444.0,
+      "output": 176.0
+     },
+     "median_prompt_tokens": 41028.0,
+     "median_cost_usd": 0.00114575
+    },
+    "first_fork": {
+     "n": 1,
+     "median_s": 2.72,
+     "min_s": 2.72,
+     "max_s": 2.72,
+     "median_result_s": 3.488,
+     "median_tokens": {
+      "input": 2,
+      "cache_read": 43799,
+      "cache_write": 2546,
+      "output": 76
+     },
+     "median_prompt_tokens": 46347,
+     "median_cost_usd": 0.00098539
+    },
+    "pinned": {
+     "n": 1,
+     "median_s": 3.816,
+     "min_s": 3.816,
+     "max_s": 3.816,
+     "median_result_s": 4.399,
+     "median_tokens": {
+      "input": 2,
+      "cache_read": 14614,
+      "cache_write": 29185,
+      "output": 84
+     },
+     "median_prompt_tokens": 43801,
+     "median_cost_usd": 0.0060253400000000006
+    },
+    "arm3_vs_arm4": {
+     "saved_s": 1.219,
+     "pairs": 10,
+     "max_prompt_token_diff": 1701,
+     "median_prompt_tokens": [
+      40237.0,
+      41028.0
+     ],
+     "median_cost_usd": [
+      0.0009358999999999999,
+      0.00114575
+     ]
+    }
+   }
+  },
+  "fable": {
+   "clean": {
+    "arm1": {
+     "n": 10,
+     "median_s": 1.418,
+     "min_s": 1.222,
+     "max_s": 1.595,
+     "median_result_s": 1.896,
+     "median_tokens": {
+      "input": 2.0,
+      "cache_read": 15245.0,
+      "cache_write": 4962.0,
+      "output": 54.0
+     },
+     "median_prompt_tokens": 20209.0,
+     "median_cost_usd": 0.08461700000000001
+    },
+    "arm2": {
+     "n": 10,
+     "median_s": 1.441,
+     "min_s": 1.282,
+     "max_s": 1.571,
+     "median_result_s": 2.43,
+     "median_tokens": {
+      "input": 4.0,
+      "cache_read": 21973.0,
+      "cache_write": 4515.0,
+      "output": 106.5
+     },
+     "median_prompt_tokens": 26492.0,
+     "median_cost_usd": 0.08092659999999999
+    },
+    "arm3": {
+     "n": 10,
+     "median_s": 1.462,
+     "min_s": 1.231,
+     "max_s": 1.883,
+     "median_result_s": 2.4,
+     "median_tokens": {
+      "input": 4.0,
+      "cache_read": 15750.0,
+      "cache_write": 4542.5,
+      "output": 73.0
+     },
+     "median_prompt_tokens": 20296.5,
+     "median_cost_usd": 0.0787978
+    },
+    "arm4": {
+     "n": 10,
+     "median_s": 0.759,
+     "min_s": 0.572,
+     "max_s": 0.9,
+     "median_result_s": 1.604,
+     "median_tokens": {
+      "input": 4.0,
+      "cache_read": 15750.0,
+      "cache_write": 4542.5,
+      "output": 73.5
+     },
+     "median_prompt_tokens": 20296.0,
+     "median_cost_usd": 0.0787858
+    },
+    "first_fork": {
+     "n": 1,
+     "median_s": 1.27,
+     "min_s": 1.27,
+     "max_s": 1.27,
+     "median_result_s": 2.264,
+     "median_tokens": {
+      "input": 4,
+      "cache_read": 21973,
+      "cache_write": 4514,
+      "output": 106
+     },
+     "median_prompt_tokens": 26491,
+     "median_cost_usd": 0.0808906
+    },
+    "pinned": {
+     "n": 1,
+     "median_s": 1.482,
+     "min_s": 1.482,
+     "max_s": 1.482,
+     "median_result_s": 1.589,
+     "median_tokens": {
+      "input": 2,
+      "cache_read": 11839,
+      "cache_write": 14591,
+      "output": 12
+     },
+     "median_prompt_tokens": 26432,
+     "median_cost_usd": 0.2363198
+    },
+    "arm3_vs_arm4": {
+     "saved_s": 0.703,
+     "pairs": 10,
+     "max_prompt_token_diff": 2,
+     "median_prompt_tokens": [
+      20296.5,
+      20296.0
+     ],
+     "median_cost_usd": [
+      0.0787978,
+      0.0787858
+     ]
+    }
+   },
+   "owner": {
+    "arm1": {
+     "n": 3,
+     "median_s": 5.041,
+     "min_s": 4.079,
+     "max_s": 6.227,
+     "median_result_s": 5.967,
+     "median_tokens": {
+      "input": 2,
+      "cache_read": 15245,
+      "cache_write": 25050,
+      "output": 177
+     },
+     "median_prompt_tokens": 40297,
+     "median_cost_usd": 0.410945
+    },
+    "arm2": {
+     "n": 3,
+     "median_s": 3.665,
+     "min_s": 3.534,
+     "max_s": 3.705,
+     "median_result_s": 4.978,
+     "median_tokens": {
+      "input": 2,
+      "cache_read": 22498,
+      "cache_write": 20470,
+      "output": 148
+     },
+     "median_prompt_tokens": 42970,
+     "median_cost_usd": 0.33795559999999997
+    },
+    "arm3": {
+     "n": 3,
+     "median_s": 3.123,
+     "min_s": 3.012,
+     "max_s": 3.462,
+     "median_result_s": 4.63,
+     "median_tokens": {
+      "input": 2,
+      "cache_read": 40295,
+      "cache_write": 2305,
+      "output": 48
+     },
+     "median_prompt_tokens": 42340,
+     "median_cost_usd": 0.0470376
+    },
+    "arm4": {
+     "n": 3,
+     "median_s": 1.376,
+     "min_s": 1.211,
+     "max_s": 1.622,
+     "median_result_s": 2.764,
+     "median_tokens": {
+      "input": 2,
+      "cache_read": 40295,
+      "cache_write": 1620,
+      "output": 50
+     },
+     "median_prompt_tokens": 41888,
+     "median_cost_usd": 0.036035
+    },
+    "first_fork": {
+     "n": 1,
+     "median_s": 4.659,
+     "min_s": 4.659,
+     "max_s": 4.659,
+     "median_result_s": 5.957,
+     "median_tokens": {
+      "input": 2,
+      "cache_read": 22498,
+      "cache_write": 20470,
+      "output": 156
+     },
+     "median_prompt_tokens": 42970,
+     "median_cost_usd": 0.33827559999999995
+    },
+    "pinned": {
+     "n": 1,
+     "median_s": 3.743,
+     "min_s": 3.743,
+     "max_s": 3.743,
+     "median_result_s": 4.514,
+     "median_tokens": {
+      "input": 2,
+      "cache_read": 15245,
+      "cache_write": 26452,
+      "output": 14
+     },
+     "median_prompt_tokens": 41699,
+     "median_cost_usd": 0.426857
+    },
+    "arm3_vs_arm4": {
+     "saved_s": 1.747,
+     "pairs": 3,
+     "max_prompt_token_diff": 1049,
+     "median_prompt_tokens": [
+      42340,
+      41888
+     ],
+     "median_cost_usd": [
+      0.0470376,
+      0.036035
+     ]
+    }
+   }
+  }
+ },
+ "B1": {
+  "clean": {
+   "reexplained": {
+    "n": 10,
+    "median_s": 2.938,
+    "min_s": 2.262,
+    "max_s": 4.388,
+    "median_result_s": 3.299,
+    "median_tokens": {
+     "input": 2.0,
+     "cache_read": 14614.0,
+     "cache_write": 11231.0,
+     "output": 366.5
+    },
+    "median_prompt_tokens": 25847.0,
+    "median_cost_usd": 0.00257569
+   },
+   "forked": {
+    "n": 10,
+    "median_s": 1.508,
+    "min_s": 1.371,
+    "max_s": 2.064,
+    "median_result_s": 1.844,
+    "median_tokens": {
+     "input": 2.0,
+     "cache_read": 25826.0,
+     "cache_write": 153.0,
+     "output": 75.5
+    },
+    "median_prompt_tokens": 25981.0,
+    "median_cost_usd": 0.00032660999999999996
+   },
+   "forked_costs_fraction": 0.127,
+   "pinned_setup_cost_usd": 0.0032803500000000005
+  },
+  "owner": {
+   "reexplained": {
+    "n": 10,
+    "median_s": 5.265,
+    "min_s": 3.989,
+    "max_s": 6.397,
+    "median_result_s": 6.205,
+    "median_tokens": {
+     "input": 2.0,
+     "cache_read": 14614.0,
+     "cache_write": 29205.0,
+     "output": 389.0
+    },
+    "median_prompt_tokens": 43821.0,
+    "median_cost_usd": 0.006219839999999999
+   },
+   "forked": {
+    "n": 10,
+    "median_s": 3.687,
+    "min_s": 2.777,
+    "max_s": 4.659,
+    "median_result_s": 4.514,
+    "median_tokens": {
+     "input": 2.0,
+     "cache_read": 43799.0,
+     "cache_write": 2546.0,
+     "output": 89.0
+    },
+    "median_prompt_tokens": 46347.0,
+    "median_cost_usd": 0.00099189
+   },
+   "forked_costs_fraction": 0.159,
+   "pinned_setup_cost_usd": 0.007010730000000001
+  }
+ },
+ "B2": {
+  "clean": {
+   "n_forks": 20,
+   "read": [
+    27487,
+    27487,
+    27487,
+    27487,
+    27487,
+    27487,
+    27487,
+    27487,
+    27487,
+    27487,
+    27487,
+    27487,
+    27487,
+    27487,
+    27487,
+    27487,
+    27487,
+    27487,
+    27487,
+    27487
+   ],
+   "written": [
+    516,
+    510,
+    514,
+    515,
+    516,
+    510,
+    512,
+    515,
+    516,
+    511,
+    513,
+    515,
+    517,
+    510,
+    511,
+    517,
+    517,
+    511,
+    513,
+    516
+   ],
+   "input": [
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2
+   ],
+   "output": [
+    111,
+    101,
+    82,
+    86,
+    106,
+    95,
+    91,
+    52,
+    93,
+    90,
+    87,
+    52,
+    97,
+    92,
+    91,
+    70,
+    95,
+    106,
+    87,
+    65
+   ],
+   "cost_haiku_reported": [
+    0.00043377000000000004,
+    0.00042757000000000006,
+    0.00041887,
+    0.00042107000000000006,
+    0.00043127000000000004,
+    0.0004245700000000001,
+    0.00042297000000000005,
+    0.00040407,
+    0.00042477000000000004,
+    0.00042227000000000003,
+    0.00042117,
+    0.00040407,
+    0.00042697000000000004,
+    0.00042307,
+    0.00042277000000000005,
+    0.00041347000000000004,
+    0.00042597000000000007,
+    0.00043027,
+    0.00042117,
+    0.00041077
+   ],
+   "priced_per_fork": {
+    "haiku": [
+     0.000434,
+     0.000428,
+     0.000419,
+     0.000421,
+     0.000431,
+     0.000425,
+     0.000423,
+     0.000404,
+     0.000425,
+     0.000422,
+     0.000421,
+     0.000404,
+     0.000427,
+     0.000423,
+     0.000423,
+     0.000413,
+     0.000426,
+     0.00043,
+     0.000421,
+     0.000411
+    ],
+    "sonnet": [
+     0.005927,
+     0.005803,
+     0.005629,
+     0.005673,
+     0.005877,
+     0.005743,
+     0.005711,
+     0.005333,
+     0.005747,
+     0.005697,
+     0.005675,
+     0.005333,
+     0.005791,
+     0.005713,
+     0.005707,
+     0.005521,
+     0.005771,
+     0.005857,
+     0.005675,
+     0.005467
+    ],
+    "opus": [
+     0.011853,
+     0.011605,
+     0.011257,
+     0.011345,
+     0.011753,
+     0.011485,
+     0.011421,
+     0.010665,
+     0.011493,
+     0.011393,
+     0.011349,
+     0.010665,
+     0.011581,
+     0.011425,
+     0.011413,
+     0.011041,
+     0.011541,
+     0.011713,
+     0.011349,
+     0.010933
+    ],
+    "fable": [
+     0.018209,
+     0.017713,
+     0.017017,
+     0.017193,
+     0.018009,
+     0.017473,
+     0.017345,
+     0.015833,
+     0.017489,
+     0.017289,
+     0.017201,
+     0.015833,
+     0.017665,
+     0.017353,
+     0.017329,
+     0.016585,
+     0.017585,
+     0.017929,
+     0.017201,
+     0.016369
+    ]
+   },
+   "priced_total": {
+    "haiku": 0.00843,
+    "sonnet": 0.11364,
+    "opus": 0.22729,
+    "fable": 0.34463
+   },
+   "parent_turns": [
+    {
+     "input": 2,
+     "cache_read": 14614,
+     "cache_write": 11218,
+     "output": 510,
+     "cost_usd": 0.00264494
+    },
+    {
+     "input": 2,
+     "cache_read": 25832,
+     "cache_write": 575,
+     "output": 335,
+     "cost_usd": 0.00054102
+    },
+    {
+     "input": 2,
+     "cache_read": 26407,
+     "cache_write": 395,
+     "output": 326,
+     "cost_usd": 0.00050627
+    },
+    {
+     "input": 2,
+     "cache_read": 26802,
+     "cache_write": 387,
+     "output": 236,
+     "cost_usd": 0.00046362
+    },
+    {
+     "input": 2,
+     "cache_read": 27189,
+     "cache_write": 298,
+     "output": 459,
+     "cost_usd": 0.00056119
+    }
+   ],
+   "parent_priced_total": {
+    "haiku": 0.00472,
+    "sonnet": 0.08226,
+    "opus": 0.16451,
+    "fable": 0.30486
+   }
+  },
+  "owner": {
+   "n_forks": 20,
+   "read": [
+    48793,
+    48793,
+    48793,
+    48793,
+    48793,
+    48793,
+    48793,
+    48793,
+    48793,
+    48793,
+    48793,
+    48793,
+    48793,
+    48793,
+    48793,
+    48793,
+    48793,
+    48793,
+    48793,
+    48793
+   ],
+   "written": [
+    3614,
+    3607,
+    3611,
+    3612,
+    3614,
+    3607,
+    3611,
+    3614,
+    3614,
+    3607,
+    3610,
+    3613,
+    3613,
+    3606,
+    3608,
+    3612,
+    3205,
+    3608,
+    3609,
+    3612
+   ],
+   "input": [
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2
+   ],
+   "output": [
+    97,
+    63,
+    68,
+    62,
+    238,
+    101,
+    85,
+    90,
+    215,
+    69,
+    87,
+    70,
+    92,
+    177,
+    91,
+    49,
+    232,
+    74,
+    71,
+    52
+   ],
+   "cost_haiku_reported": [
+    0.0012594300000000002,
+    0.0012410300000000002,
+    0.00124433,
+    0.0012415300000000002,
+    0.00132993,
+    0.00126003,
+    0.0012528300000000001,
+    0.0012559300000000002,
+    0.00131843,
+    0.0012440300000000001,
+    0.00125363,
+    0.00124573,
+    0.0012567300000000002,
+    0.00129783,
+    0.00125523,
+    0.0012350300000000002,
+    0.00124513,
+    0.0012467300000000001,
+    0.00124543,
+    0.00123653
+   ],
+   "priced_per_fork": {
+    "haiku": [
+     0.001259,
+     0.001241,
+     0.001244,
+     0.001242,
+     0.00133,
+     0.00126,
+     0.001253,
+     0.001256,
+     0.001318,
+     0.001244,
+     0.001254,
+     0.001246,
+     0.001257,
+     0.001298,
+     0.001255,
+     0.001235,
+     0.001245,
+     0.001247,
+     0.001245,
+     0.001237
+    ],
+    "sonnet": [
+     0.020309,
+     0.019941,
+     0.020007,
+     0.019951,
+     0.021719,
+     0.020321,
+     0.020177,
+     0.020239,
+     0.021489,
+     0.020001,
+     0.020193,
+     0.020035,
+     0.020255,
+     0.021077,
+     0.020225,
+     0.019821,
+     0.020023,
+     0.020055,
+     0.020029,
+     0.019851
+    ],
+    "opus": [
+     0.040619,
+     0.039883,
+     0.040015,
+     0.039903,
+     0.043439,
+     0.040643,
+     0.040355,
+     0.040479,
+     0.042979,
+     0.040003,
+     0.040387,
+     0.040071,
+     0.040511,
+     0.042155,
+     0.040451,
+     0.039643,
+     0.040047,
+     0.040111,
+     0.040059,
+     0.039703
+    ],
+    "fable": [
+     0.071479,
+     0.070007,
+     0.070271,
+     0.070047,
+     0.077119,
+     0.071527,
+     0.070951,
+     0.071199,
+     0.076199,
+     0.070247,
+     0.071015,
+     0.070383,
+     0.071263,
+     0.074551,
+     0.071143,
+     0.069527,
+     0.070335,
+     0.070463,
+     0.070359,
+     0.069647
+    ]
+   },
+   "priced_total": {
+    "haiku": 0.02517,
+    "sonnet": 0.40572,
+    "opus": 0.81145,
+    "fable": 1.42772
+   },
+   "parent_turns": [
+    {
+     "input": 2,
+     "cache_read": 14614,
+     "cache_write": 29192,
+     "output": 358,
+     "cost_usd": 0.006163740000000001
+    },
+    {
+     "input": 2,
+     "cache_read": 43806,
+     "cache_write": 3601,
+     "output": 444,
+     "cost_usd": 0.00138046
+    },
+    {
+     "input": 2,
+     "cache_read": 47407,
+     "cache_write": 577,
+     "output": 319,
+     "cost_usd": 0.00074917
+    },
+    {
+     "input": 2,
+     "cache_read": 47984,
+     "cache_write": 452,
+     "output": 222,
+     "cost_usd": 0.0006814400000000001
+    },
+    {
+     "input": 2,
+     "cache_read": 48436,
+     "cache_write": 357,
+     "output": 495,
+     "cost_usd": 0.0008034600000000001
+    }
+   ],
+   "parent_priced_total": {
+    "haiku": 0.00978,
+    "sonnet": 0.17534,
+    "opus": 0.35068,
+    "fable": 0.66091
+   }
+  }
+ },
+ "B2F": [
+  {
+   "call": "one-turn parent",
+   "model": "fable",
+   "input": 2,
+   "cache_read": 15245,
+   "cache_write": 11191,
+   "output": 199,
+   "estimate_usd": 0.190081,
+   "real_usd": 0.190081,
+   "cli_total_cost_usd": 0.190081
+  },
+  {
+   "call": "first fork",
+   "model": "fable",
+   "input": 4,
+   "cache_read": 21979,
+   "cache_write": 4687,
+   "output": 107,
+   "estimate_usd": 0.0837,
+   "real_usd": 0.0836998,
+   "cli_total_cost_usd": 0.2737808
+  },
+  {
+   "call": "later fork",
+   "model": "fable",
+   "input": 4,
+   "cache_read": 21979,
+   "cache_write": 4683,
+   "output": 88,
+   "estimate_usd": 0.082876,
+   "real_usd": 0.0828758,
+   "cli_total_cost_usd": 0.2729568
+  }
+ ],
+ "price_check": {
+  "haiku": {
+   "calls": 154,
+   "max_relative_diff": 0.0,
+   "matches_table": true,
+   "implied_prices_per_mtok": null
+  },
+  "fable": {
+   "calls": 59,
+   "max_relative_diff": 0.0,
+   "matches_table": true,
+   "implied_prices_per_mtok": null
+  }
+ },
+ "failures": 0,
+ "notes": [
+  "A fable owner arm 1: n=3, fewer than the 10 planned.",
+  "A fable owner arm 2: n=3, fewer than the 10 planned.",
+  "A fable owner arm 3: n=3, fewer than the 10 planned.",
+  "A fable owner arm 4: n=3, fewer than the 10 planned.",
+  "64 calls streamed thinking before text: their first-text time includes thinking."
+ ]
+}

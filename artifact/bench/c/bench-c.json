@@ -1,0 +1,260 @@
+{
+ "run": "final",
+ "model": "claude-sonnet-5-5",
+ "spent_usd": 6.3956257999999995,
+ "labels": {
+  "blind": "No view",
+  "aria": "Text snapshot",
+  "opus_direct": "Claude reads the screenshot",
+  "bridge_neon_low": "Bridge, Neon low",
+  "bridge_neon_medium": "Bridge, Neon medium"
+ },
+ "guesser": 0.3634792626728112,
+ "picture_tokens": 1812,
+ "t1": {
+  "blind": {
+   "calls": 12,
+   "items": 124,
+   "score": 0.41935483870967744,
+   "lo": 0.33064516129032256,
+   "hi": 0.5,
+   "hard": 0.45,
+   "missed": 1,
+   "false_alarms": 0,
+   "view_tokens": 0,
+   "usd": 0.009434025,
+   "s": 5.655583333333333
+  },
+  "aria": {
+   "calls": 12,
+   "items": 124,
+   "score": 0.4838709677419355,
+   "lo": 0.3951612903225806,
+   "hi": 0.5645161290322581,
+   "hard": 0.5,
+   "missed": 1,
+   "false_alarms": 0,
+   "view_tokens": 856,
+   "usd": 0.011838016666666666,
+   "s": 5.388000000000001
+  },
+  "opus_direct": {
+   "calls": 12,
+   "items": 124,
+   "score": 0.8790322580645161,
+   "lo": 0.8198924731182796,
+   "hi": 0.9301075268817205,
+   "hard": 0.8333333333333334,
+   "missed": 0.2894736842105263,
+   "false_alarms": 0,
+   "view_tokens": 2546,
+   "usd": 0.0199181,
+   "s": 9.815833333333332
+  },
+  "bridge_neon_low": {
+   "calls": 12,
+   "items": 124,
+   "score": 0.8709677419354838,
+   "lo": 0.8145161290322581,
+   "hi": 0.924731182795699,
+   "hard": 0.7083333333333333,
+   "missed": 0.3508771929824561,
+   "false_alarms": 0.03508771929824572,
+   "view_tokens": 1500,
+   "usd": 0.025368199999999997,
+   "s": 44.256750000000004
+  },
+  "bridge_neon_medium": {
+   "calls": 12,
+   "items": 124,
+   "score": 0.8655913978494624,
+   "lo": 0.8064516129032258,
+   "hi": 0.9220430107526882,
+   "hard": 0.7166666666666666,
+   "missed": 0.3771929824561403,
+   "false_alarms": 0.01754385964912275,
+   "view_tokens": 1740,
+   "usd": 0.026689366666666662,
+   "s": 83.63850000000001
+  }
+ },
+ "t2": {
+  "blind": {
+   "runs": 2,
+   "score": 0,
+   "lo": null,
+   "hi": null,
+   "min": 0,
+   "max": 0,
+   "looks": 0,
+   "tokens": 86660,
+   "context": 18842,
+   "usd": 0.0995443,
+   "s": 30.0035
+  },
+  "aria": {
+   "runs": 2,
+   "score": 0.14285714285714285,
+   "lo": null,
+   "hi": null,
+   "min": 0.14285714285714285,
+   "max": 0.14285714285714285,
+   "looks": 2.5,
+   "tokens": 129040,
+   "context": 27493,
+   "usd": 0.1262411,
+   "s": 28.698500000000003
+  },
+  "opus_direct": {
+   "runs": 8,
+   "score": 0.8392857142857142,
+   "lo": 0.7946428571428571,
+   "hi": 0.875,
+   "min": 0.7142857142857143,
+   "max": 0.9285714285714286,
+   "looks": 4.875,
+   "tokens": 314895,
+   "context": 33671,
+   "usd": 0.20396993749999998,
+   "s": 57.182249999999996
+  },
+  "bridge_neon_low": {
+   "runs": 8,
+   "score": 0.7946428571428571,
+   "lo": 0.7857142857142857,
+   "hi": 0.8124999999999999,
+   "min": 0.7857142857142857,
+   "max": 0.8571428571428571,
+   "looks": 5.25,
+   "tokens": 198056,
+   "context": 34206,
+   "usd": 0.187989,
+   "s": 216.95362500000002
+  },
+  "bridge_neon_medium": {
+   "runs": 8,
+   "score": 0.8928571428571428,
+   "lo": 0.8660714285714284,
+   "hi": 0.9285714285714286,
+   "min": 0.8571428571428571,
+   "max": 1,
+   "looks": 5.5,
+   "tokens": 232036,
+   "context": 38428,
+   "usd": 0.21117637499999997,
+   "s": 325.72287500000004
+  }
+ },
+ "minus_direct": {
+  "t1": {
+   "bridge_neon_low": {
+    "items": 124,
+    "diff": -0.008064516129032258,
+    "ci95": [
+     -0.05913978494623655,
+     0.043010752688172046
+    ]
+   },
+   "bridge_neon_medium": {
+    "items": 124,
+    "diff": -0.013440860215053765,
+    "ci95": [
+     -0.061827956989247305,
+     0.03225806451612903
+    ]
+   }
+  },
+  "t2": {
+   "bridge_neon_low": {
+    "runs": [
+     8,
+     8
+    ],
+    "diff": -0.044642857142857095,
+    "ci95": [
+     -0.08928571428571419,
+     1.1102230246251565e-16
+    ]
+   },
+   "bridge_neon_medium": {
+    "runs": [
+     8,
+     8
+    ],
+    "diff": 0.0535714285714286,
+    "ci95": [
+     0,
+     0.10714285714285732
+    ]
+   }
+  }
+ },
+ "vision": {
+  "t1, neon low": {
+   "calls": 12,
+   "failed_calls": 0,
+   "calls_with_denied_actions": 0,
+   "mean_wall_s": 38.27716666666667,
+   "mean_report_chars": 3473.4166666666665,
+   "mean_input_tokens": 14591,
+   "mean_output_tokens": 3477.75,
+   "mean_thinking_tokens": 2444.4166666666665
+  },
+  "t1, neon medium": {
+   "calls": 12,
+   "failed_calls": 0,
+   "calls_with_denied_actions": 0,
+   "mean_wall_s": 77.44350000000001,
+   "mean_report_chars": 4021.8333333333335,
+   "mean_input_tokens": 13703.75,
+   "mean_output_tokens": 8182.916666666667,
+   "mean_thinking_tokens": 7004.166666666667
+  },
+  "t2, neon low": {
+   "calls": 42,
+   "failed_calls": 0,
+   "calls_with_denied_actions": 0,
+   "mean_wall_s": 31.918738095238094,
+   "mean_report_chars": 4559.261904761905,
+   "mean_input_tokens": 8919.952380952382,
+   "mean_output_tokens": 2625.404761904762,
+   "mean_thinking_tokens": 1267.0714285714287
+  },
+  "t2, neon medium": {
+   "calls": 44,
+   "failed_calls": 0,
+   "calls_with_denied_actions": 0,
+   "mean_wall_s": 50.41077272727273,
+   "mean_report_chars": 6084.931818181818,
+   "mean_input_tokens": 9208.613636363636,
+   "mean_output_tokens": 4734.272727272727,
+   "mean_thinking_tokens": 3001.159090909091
+  }
+ },
+ "pilot_rules": [
+  {
+   "name": "1. Test 1 cannot be answered blind",
+   "pass": true
+  },
+  {
+   "name": "2. Test 2 cannot be done without the reference views",
+   "pass": true
+  },
+  {
+   "name": "3. Seeing matters on Test 1",
+   "pass": true
+  },
+  {
+   "name": "4. Seeing matters on Test 2",
+   "pass": true
+  },
+  {
+   "name": "5. No ceiling",
+   "pass": true
+  },
+  {
+   "name": "6. Clean run",
+   "pass": true
+  }
+ ]
+}

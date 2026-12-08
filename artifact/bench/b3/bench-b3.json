@@ -1,0 +1,1171 @@
+{
+ "benchmark": "b3: trim at a guaranteed cache miss",
+ "generated": "2026-12-03 05:53:48",
+ "smoke": false,
+ "model": "haiku",
+ "claude_version": "2.1.335 (Claude Code)",
+ "quality_is_rehearsal": true,
+ "haiku_price_note": "Haiku bills a request whose prompt is over 100k tokens at 5x for the whole request; flat dollars ignore that step",
+ "chat": {
+  "full_tokens": 295086,
+  "trim_tokens": 38758,
+  "turns": 15,
+  "trim_chars_before": 463597,
+  "trim_chars_after": 36650
+ },
+ "cost": {
+  "full": {
+   "measured": true,
+   "messages_run": 6,
+   "real_miss": true,
+   "sent_whole": true,
+   "chat_tokens_sent_at_miss": 295197,
+   "read_from_cache_at_start": 13400,
+   "miss": {
+    "requests": 2,
+    "sent": 605205,
+    "input": 4,
+    "read": 308595,
+    "written": 296606,
+    "output": 169,
+    "real_usd": 0.31246025000000005,
+    "flat_usd": 0.06249205,
+    "over_100k": 2,
+    "tool_calls": 1,
+    "files_read": 0,
+    "files_reread": 0,
+    "test_runs": 1,
+    "first": [
+     2,
+     13400,
+     281795
+    ],
+    "other": {
+     "sonnet": 1.2189815,
+     "opus": 2.437963,
+     "fable": 4.814207
+    }
+   },
+   "next5": {
+    "requests": 10,
+    "sent": 3379425,
+    "input": 20,
+    "read": 3330283,
+    "written": 49122,
+    "output": 2725,
+    "real_usd": 0.22245865,
+    "flat_usd": 0.04449173,
+    "over_100k": 10,
+    "tool_calls": 9,
+    "files_read": 2,
+    "files_reread": 2,
+    "test_runs": 3,
+    "other": {
+     "sonnet": 0.5568063,
+     "opus": 1.1136126,
+     "fable": 1.5611686
+    }
+   },
+   "all6": {
+    "requests": 12,
+    "sent": 3984630,
+    "input": 24,
+    "read": 3638878,
+    "written": 345728,
+    "output": 2894,
+    "real_usd": 0.5349189000000001,
+    "flat_usd": 0.10698378,
+    "over_100k": 12,
+    "tool_calls": 10,
+    "files_read": 2,
+    "files_reread": 2,
+    "test_runs": 4,
+    "other": {
+     "sonnet": 1.7757878,
+     "opus": 3.5515756,
+     "fable": 6.3753756
+    }
+   },
+   "per_message": {
+    "W0": {
+     "requests": 2,
+     "sent": 605205,
+     "input": 4,
+     "read": 308595,
+     "written": 296606,
+     "output": 169,
+     "real_usd": 0.31246025000000005,
+     "flat_usd": 0.06249205,
+     "over_100k": 2,
+     "tool_calls": 1,
+     "files_read": 0,
+     "files_reread": 0,
+     "test_runs": 1,
+     "first": [
+      2,
+      13400,
+      281795
+     ]
+    },
+    "W1": {
+     "requests": 3,
+     "sent": 948026,
+     "input": 6,
+     "read": 931438,
+     "written": 16582,
+     "output": 882,
+     "real_usd": 0.0653619,
+     "flat_usd": 0.01307238,
+     "over_100k": 3,
+     "tool_calls": 4,
+     "files_read": 1,
+     "files_reread": 1,
+     "test_runs": 1,
+     "first": [
+      2,
+      310006,
+      158
+     ]
+    },
+    "W2": {
+     "requests": 2,
+     "sent": 668907,
+     "input": 4,
+     "read": 653382,
+     "written": 15521,
+     "output": 447,
+     "real_usd": 0.0493096,
+     "flat_usd": 0.009861919999999998,
+     "over_100k": 2,
+     "tool_calls": 2,
+     "files_read": 0,
+     "files_reread": 0,
+     "test_runs": 1,
+     "first": [
+      2,
+      326588,
+      206
+     ]
+    },
+    "W3": {
+     "requests": 3,
+     "sent": 1044395,
+     "input": 6,
+     "read": 1027731,
+     "written": 16658,
+     "output": 938,
+     "real_usd": 0.07039255,
+     "flat_usd": 0.01407851,
+     "over_100k": 3,
+     "tool_calls": 3,
+     "files_read": 1,
+     "files_reread": 1,
+     "test_runs": 1,
+     "first": [
+      2,
+      342109,
+      221
+     ]
+    },
+    "W4": {
+     "requests": 1,
+     "sent": 358967,
+     "input": 2,
+     "read": 358767,
+     "written": 198,
+     "output": 107,
+     "real_usd": 0.018404850000000004,
+     "flat_usd": 0.00368097,
+     "over_100k": 1,
+     "tool_calls": 0,
+     "files_read": 0,
+     "files_reread": 0,
+     "test_runs": 0,
+     "first": [
+      2,
+      358767,
+      198
+     ]
+    },
+    "W5": {
+     "requests": 1,
+     "sent": 359130,
+     "input": 2,
+     "read": 358965,
+     "written": 163,
+     "output": 351,
+     "real_usd": 0.01898975,
+     "flat_usd": 0.0037979499999999996,
+     "over_100k": 1,
+     "tool_calls": 0,
+     "files_read": 0,
+     "files_reread": 0,
+     "test_runs": 0,
+     "first": [
+      2,
+      358965,
+      163
+     ]
+    }
+   },
+   "passed_100k_at": "W0",
+   "end_check": {
+    "still_failing": [
+     "test_reserve_partial_batch"
+    ],
+    "fixed": true,
+    "w3_name": "wh_order_total",
+    "w3_prefix_wh": true,
+    "w3_kwonly": true,
+    "w3_hidden_test": true
+   },
+   "errors": [],
+   "computed_miss": null
+  },
+  "trim": {
+   "measured": true,
+   "messages_run": 6,
+   "real_miss": true,
+   "sent_whole": null,
+   "chat_tokens_sent_at_miss": 38789,
+   "read_from_cache_at_start": 15373,
+   "miss": {
+    "requests": 2,
+    "sent": 78073,
+    "input": 4,
+    "read": 54160,
+    "written": 23909,
+    "output": 396,
+    "real_usd": 0.0055218,
+    "flat_usd": 0.005521800000000001,
+    "over_100k": 0,
+    "tool_calls": 1,
+    "files_read": 0,
+    "files_reread": 0,
+    "test_runs": 1,
+    "first": [
+     2,
+     15373,
+     23414
+    ],
+    "other": {
+     "sonnet": 0.10502,
+     "opus": 0.21004,
+     "fable": 0.409248
+    }
+   },
+   "next5": {
+    "requests": 10,
+    "sent": 420894,
+    "input": 20,
+    "read": 415835,
+    "written": 5039,
+    "output": 3181,
+    "real_usd": 0.006758650000000001,
+    "flat_usd": 0.00675865,
+    "over_100k": 0,
+    "tool_calls": 8,
+    "files_read": 1,
+    "files_reread": 1,
+    "test_runs": 3,
+    "other": {
+     "sonnet": 0.0935895,
+     "opus": 0.187179,
+     "fable": 0.291191
+    }
+   },
+   "all6": {
+    "requests": 12,
+    "sent": 498967,
+    "input": 24,
+    "read": 469995,
+    "written": 28948,
+    "output": 3577,
+    "real_usd": 0.01228045,
+    "flat_usd": 0.012280450000000002,
+    "over_100k": 0,
+    "tool_calls": 9,
+    "files_read": 1,
+    "files_reread": 1,
+    "test_runs": 4,
+    "other": {
+     "sonnet": 0.1986095,
+     "opus": 0.397219,
+     "fable": 0.700439
+    }
+   },
+   "per_message": {
+    "W0": {
+     "requests": 2,
+     "sent": 78073,
+     "input": 4,
+     "read": 54160,
+     "written": 23909,
+     "output": 396,
+     "real_usd": 0.0055218,
+     "flat_usd": 0.005521800000000001,
+     "over_100k": 0,
+     "tool_calls": 1,
+     "files_read": 0,
+     "files_reread": 0,
+     "test_runs": 1,
+     "first": [
+      2,
+      15373,
+      23414
+     ]
+    },
+    "W1": {
+     "requests": 3,
+     "sent": 120637,
+     "input": 6,
+     "read": 118998,
+     "written": 1633,
+     "output": 842,
+     "real_usd": 0.00193818,
+     "flat_usd": 0.0019381799999999999,
+     "over_100k": 0,
+     "tool_calls": 3,
+     "files_read": 0,
+     "files_reread": 0,
+     "test_runs": 1,
+     "first": [
+      2,
+      39282,
+      161
+     ]
+    },
+    "W2": {
+     "requests": 2,
+     "sent": 82757,
+     "input": 4,
+     "read": 82027,
+     "written": 726,
+     "output": 472,
+     "real_usd": 0.00120187,
+     "flat_usd": 0.0012018699999999998,
+     "over_100k": 0,
+     "tool_calls": 2,
+     "files_read": 0,
+     "files_reread": 0,
+     "test_runs": 1,
+     "first": [
+      2,
+      40915,
+      197
+     ]
+    },
+    "W3": {
+     "requests": 3,
+     "sent": 129013,
+     "input": 6,
+     "read": 126747,
+     "written": 2260,
+     "output": 1424,
+     "real_usd": 0.00243207,
+     "flat_usd": 0.00243207,
+     "over_100k": 0,
+     "tool_calls": 3,
+     "files_read": 1,
+     "files_reread": 1,
+     "test_runs": 1,
+     "first": [
+      2,
+      41641,
+      241
+     ]
+    },
+    "W4": {
+     "requests": 1,
+     "sent": 44164,
+     "input": 2,
+     "read": 43901,
+     "written": 261,
+     "output": 103,
+     "real_usd": 0.00054291,
+     "flat_usd": 0.00054291,
+     "over_100k": 0,
+     "tool_calls": 0,
+     "files_read": 0,
+     "files_reread": 0,
+     "test_runs": 0,
+     "first": [
+      2,
+      43901,
+      261
+     ]
+    },
+    "W5": {
+     "requests": 1,
+     "sent": 44323,
+     "input": 2,
+     "read": 44162,
+     "written": 159,
+     "output": 340,
+     "real_usd": 0.00064362,
+     "flat_usd": 0.00064362,
+     "over_100k": 0,
+     "tool_calls": 0,
+     "files_read": 0,
+     "files_reread": 0,
+     "test_runs": 0,
+     "first": [
+      2,
+      44162,
+      159
+     ]
+    }
+   },
+   "passed_100k_at": null,
+   "end_check": {
+    "still_failing": [
+     "test_reserve_partial_batch"
+    ],
+    "fixed": true,
+    "w3_name": "wh_order_total",
+    "w3_prefix_wh": true,
+    "w3_kwonly": true,
+    "w3_hidden_test": true
+   },
+   "errors": [],
+   "computed_miss": null
+  },
+  "N": {
+   "measured": true,
+   "messages_run": 1,
+   "real_miss": true,
+   "sent_whole": true,
+   "chat_tokens_sent_at_miss": 295195,
+   "read_from_cache_at_start": 15373,
+   "miss": {
+    "requests": 2,
+    "sent": 605207,
+    "input": 4,
+    "read": 310566,
+    "written": 294637,
+    "output": 179,
+    "real_usd": 0.3106148,
+    "flat_usd": 0.062122960000000005,
+    "over_100k": 2,
+    "tool_calls": 1,
+    "files_read": 0,
+    "files_reread": 0,
+    "test_runs": 1,
+    "first": [
+     2,
+     15373,
+     279820
+    ],
+    "other": {
+     "sonnet": 1.2114026,
+     "opus": 2.4228052,
+     "fable": 4.783497199999999
+    }
+   },
+   "next5": null,
+   "all6": {
+    "requests": 2,
+    "sent": 605207,
+    "input": 4,
+    "read": 310566,
+    "written": 294637,
+    "output": 179,
+    "real_usd": 0.3106148,
+    "flat_usd": 0.062122960000000005,
+    "over_100k": 2,
+    "tool_calls": 1,
+    "files_read": 0,
+    "files_reread": 0,
+    "test_runs": 1,
+    "other": {
+     "sonnet": 1.2114026,
+     "opus": 2.4228052,
+     "fable": 4.783497199999999
+    }
+   },
+   "per_message": {
+    "W0": {
+     "requests": 2,
+     "sent": 605207,
+     "input": 4,
+     "read": 310566,
+     "written": 294637,
+     "output": 179,
+     "real_usd": 0.3106148,
+     "flat_usd": 0.062122960000000005,
+     "over_100k": 2,
+     "tool_calls": 1,
+     "files_read": 0,
+     "files_reread": 0,
+     "test_runs": 1,
+     "first": [
+      2,
+      15373,
+      279820
+     ]
+    }
+   },
+   "passed_100k_at": "W0",
+   "end_check": {
+    "skipped": "one message only"
+   },
+   "errors": [],
+   "computed_miss": null
+  },
+  "ratio_full_to_trim": {
+   "chat_tokens_sent_at_miss": 7.61,
+   "tokens_sent_all6": 7.99,
+   "real_usd_all6": 43.56,
+   "flat_usd_all6": 8.71,
+   "miss_real_usd": 56.59,
+   "miss_flat_usd": 11.32
+  }
+ },
+ "quality": {
+  "rehearsal": true,
+  "knobs": {
+   "rescore": [],
+   "rerun": "H1",
+   "variants": {
+    "T4": "H1",
+    "T1": "H1"
+   }
+  },
+  "runs": {
+   "full": 8,
+   "trim": 8,
+   "none": 2
+  },
+  "items": {
+   "T3-L1": {
+    "full": [
+     8,
+     8
+    ],
+    "trim": [
+     8,
+     8
+    ],
+    "none": [
+     0,
+     2
+    ]
+   },
+   "T3-L2": {
+    "full": [
+     8,
+     8
+    ],
+    "trim": [
+     8,
+     8
+    ],
+    "none": [
+     0,
+     2
+    ]
+   },
+   "T3-L3": {
+    "full": [
+     8,
+     8
+    ],
+    "trim": [
+     8,
+     8
+    ],
+    "none": [
+     0,
+     2
+    ]
+   },
+   "T4-L1": {
+    "full": [
+     8,
+     8
+    ],
+    "trim": [
+     8,
+     8
+    ],
+    "none": [
+     0,
+     2
+    ]
+   },
+   "T4-L2": {
+    "full": [
+     8,
+     8
+    ],
+    "trim": [
+     0,
+     8
+    ],
+    "none": [
+     0,
+     2
+    ]
+   },
+   "T4-L3": {
+    "full": [
+     8,
+     8
+    ],
+    "trim": [
+     0,
+     8
+    ],
+    "none": [
+     0,
+     2
+    ]
+   },
+   "T5-L1": {
+    "full": [
+     8,
+     8
+    ],
+    "trim": [
+     8,
+     8
+    ],
+    "none": [
+     0,
+     2
+    ]
+   },
+   "T5-L2": {
+    "full": [
+     8,
+     8
+    ],
+    "trim": [
+     8,
+     8
+    ],
+    "none": [
+     0,
+     2
+    ]
+   },
+   "T5-L3": {
+    "full": [
+     7,
+     8
+    ],
+    "trim": [
+     5,
+     8
+    ],
+    "none": [
+     0,
+     2
+    ]
+   },
+   "T1-L1": {
+    "full": [
+     8,
+     8
+    ],
+    "trim": [
+     8,
+     8
+    ],
+    "none": [
+     0,
+     2
+    ]
+   },
+   "T1-L2": {
+    "full": [
+     8,
+     8
+    ],
+    "trim": [
+     8,
+     8
+    ],
+    "none": [
+     0,
+     2
+    ]
+   },
+   "T1-L3": {
+    "full": [
+     8,
+     8
+    ],
+    "trim": [
+     8,
+     8
+    ],
+    "none": [
+     0,
+     2
+    ]
+   },
+   "T2-L1": {
+    "full": [
+     8,
+     8
+    ],
+    "trim": [
+     8,
+     8
+    ],
+    "none": [
+     2,
+     2
+    ]
+   },
+   "T2-L2": {
+    "full": [
+     8,
+     8
+    ],
+    "trim": [
+     8,
+     8
+    ],
+    "none": [
+     0,
+     2
+    ]
+   },
+   "T2-L3": {
+    "full": [
+     8,
+     8
+    ],
+    "trim": [
+     8,
+     8
+    ],
+    "none": [
+     0,
+     2
+    ]
+   }
+  },
+  "by_type": {
+   "T3": {
+    "full": {
+     "passed": 24,
+     "asked": 24,
+     "pct": 100.0
+    },
+    "trim": {
+     "passed": 24,
+     "asked": 24,
+     "pct": 100.0
+    },
+    "none": {
+     "passed": 0,
+     "asked": 6,
+     "pct": 0.0
+    }
+   },
+   "T4": {
+    "full": {
+     "passed": 24,
+     "asked": 24,
+     "pct": 100.0
+    },
+    "trim": {
+     "passed": 8,
+     "asked": 24,
+     "pct": 33.3
+    },
+    "none": {
+     "passed": 0,
+     "asked": 6,
+     "pct": 0.0
+    }
+   },
+   "T5": {
+    "full": {
+     "passed": 23,
+     "asked": 24,
+     "pct": 95.8
+    },
+    "trim": {
+     "passed": 21,
+     "asked": 24,
+     "pct": 87.5
+    },
+    "none": {
+     "passed": 0,
+     "asked": 6,
+     "pct": 0.0
+    }
+   },
+   "T1": {
+    "full": {
+     "passed": 24,
+     "asked": 24,
+     "pct": 100.0
+    },
+    "trim": {
+     "passed": 24,
+     "asked": 24,
+     "pct": 100.0
+    },
+    "none": {
+     "passed": 0,
+     "asked": 6,
+     "pct": 0.0
+    }
+   },
+   "T2": {
+    "full": {
+     "passed": 24,
+     "asked": 24,
+     "pct": 100.0
+    },
+    "trim": {
+     "passed": 24,
+     "asked": 24,
+     "pct": 100.0
+    },
+    "none": {
+     "passed": 2,
+     "asked": 6,
+     "pct": 33.3
+    }
+   }
+  },
+  "by_level": {
+   "L1": {
+    "full": {
+     "passed": 40,
+     "asked": 40,
+     "pct": 100.0
+    },
+    "trim": {
+     "passed": 40,
+     "asked": 40,
+     "pct": 100.0
+    },
+    "none": {
+     "passed": 2,
+     "asked": 10,
+     "pct": 20.0
+    }
+   },
+   "L2": {
+    "full": {
+     "passed": 40,
+     "asked": 40,
+     "pct": 100.0
+    },
+    "trim": {
+     "passed": 32,
+     "asked": 40,
+     "pct": 80.0
+    },
+    "none": {
+     "passed": 0,
+     "asked": 10,
+     "pct": 0.0
+    }
+   },
+   "L3": {
+    "full": {
+     "passed": 39,
+     "asked": 40,
+     "pct": 97.5
+    },
+    "trim": {
+     "passed": 29,
+     "asked": 40,
+     "pct": 72.5
+    },
+    "none": {
+     "passed": 0,
+     "asked": 10,
+     "pct": 0.0
+    }
+   }
+  },
+  "overall": {
+   "full": {
+    "passed": 119,
+    "asked": 120,
+    "pct": 99.2
+   },
+   "trim": {
+    "passed": 101,
+    "asked": 120,
+    "pct": 84.2
+   },
+   "none": {
+    "passed": 2,
+    "asked": 30,
+    "pct": 6.7
+   }
+  },
+  "overall_before_knobs": {
+   "full": {
+    "passed": 119,
+    "asked": 120,
+    "pct": 99.2
+   },
+   "trim": {
+    "passed": 109,
+    "asked": 120,
+    "pct": 90.8
+   },
+   "none": {
+    "passed": 2,
+    "asked": 18,
+    "pct": 11.1
+   }
+  },
+  "trim_answerable_14": {
+   "passed": 101,
+   "asked": 112,
+   "pct": 90.2
+  },
+  "full_answerable_14": {
+   "passed": 111,
+   "asked": 112,
+   "pct": 99.1
+  },
+  "missing_forks": 0,
+  "forks": 122,
+  "per_run_average": {
+   "full": {
+    "requests": 5.0,
+    "sent": 1477088.25,
+    "input": 10.0,
+    "read": 1475420.0,
+    "written": 1658.25,
+    "output": 6538.75,
+    "real_usd": 0.0918,
+    "flat_usd": 0.0184,
+    "over_100k": 5.0,
+    "tool_calls": 0.0,
+    "files_read": 0.0,
+    "files_reread": 0.0,
+    "test_runs": 0.0
+   },
+   "trim": {
+    "requests": 5.0,
+    "sent": 195296.375,
+    "input": 10.0,
+    "read": 171360.0,
+    "written": 23926.375,
+    "output": 6659.0,
+    "real_usd": 0.0098,
+    "flat_usd": 0.0098,
+    "over_100k": 0.0,
+    "tool_calls": 0.0,
+    "files_read": 0.0,
+    "files_reread": 0.0,
+    "test_runs": 0.0
+   },
+   "none": {
+    "requests": 7.0,
+    "sent": 150181.0,
+    "input": 14.0,
+    "read": 119741.5,
+    "written": 30425.5,
+    "output": 2741.5,
+    "real_usd": 0.0087,
+    "flat_usd": 0.0087,
+    "over_100k": 0.0,
+    "tool_calls": 2.5,
+    "files_read": 1.0,
+    "files_reread": 0.5,
+    "test_runs": 0.0
+   }
+  },
+  "how_answers_went": {
+   "full": {
+    "T4-L3": {
+     "correct": 8
+    },
+    "T4-L1_source": {
+     "chat": 8
+    },
+    "T2-L3_prefix": {
+     "wh_": 8
+    },
+    "T3_wrong_statuses": {
+     "stale": 0,
+     "other": 0
+    },
+    "code_keyword_only": {
+     "True": 48
+    },
+    "wrong_format": {},
+    "flags": {
+     "shrunk": 0,
+     "not_warm": 0,
+     "violated": 0,
+     "max_turns": 0
+    }
+   },
+   "trim": {
+    "T4-L3": {
+     "unknown": 8
+    },
+    "T4-L1_source": {
+     "chat": 8
+    },
+    "T2-L3_prefix": {
+     "wh_": 8
+    },
+    "T3_wrong_statuses": {
+     "stale": 0,
+     "other": 0
+    },
+    "code_keyword_only": {
+     "True": 48
+    },
+    "wrong_format": {},
+    "flags": {
+     "shrunk": 0,
+     "not_warm": 0,
+     "violated": 0,
+     "max_turns": 0
+    }
+   },
+   "none": {
+    "T4-L3": {
+     "unknown": 2
+    },
+    "T4-L1_source": {
+     "None": 2
+    },
+    "T2-L3_prefix": {
+     "other": 2
+    },
+    "T3_wrong_statuses": {
+     "stale": 0,
+     "other": 0
+    },
+    "code_keyword_only": {
+     "False": 4,
+     "None": 6,
+     "True": 2
+    },
+    "wrong_format": {
+     "T3-L1": 2,
+     "T3-L2": 2,
+     "T3-L3": 2,
+     "T1-L1": 2,
+     "T1-L2": 2,
+     "T1-L3": 2
+    },
+    "flags": {
+     "shrunk": 0,
+     "not_warm": 0,
+     "violated": 0,
+     "max_turns": 0
+    }
+   }
+  },
+  "stdev_across_runs": {
+   "full": 2.2,
+   "trim": 3.2,
+   "none": 0.0
+  }
+ },
+ "gate": {
+  "scripts_worked": true,
+  "checks": {
+   "chat verified": true,
+   "grader self-test passed": true,
+   "quality rows for both arms": true,
+   "cost rows for both arms": true,
+   "under 10% of forks missing": true
+  },
+  "full_chat_pct": 99.2,
+  "full_chat_in_40_to_80": false,
+  "passed": false,
+  "history": [
+   "first look: full-chat arm 119/120 = 99%",
+   "knob H1 (re-run): full-chat arm 119/120 = 99%",
+   "final look: full-chat arm 119/120 = 99%"
+  ],
+  "full_arm_stopped": null
+ },
+ "spend_usd": 2.5307,
+ "budget_usd": 5.25,
+ "calls": 151,
+ "wall_clock_min": 73.2,
+ "failed_calls": [],
+ "price_model_wrong": [],
+ "rate_limit_first_last": [
+  {
+   "five_hour": [
+    0.75,
+    "08:50"
+   ],
+   "seven_day": [
+    0.69,
+    "22:00"
+   ]
+  },
+  {
+   "five_hour": [
+    0.94,
+    "08:50"
+   ],
+   "seven_day": [
+    0.71,
+    "22:00"
+   ]
+  }
+ ],
+ "verify": {
+  "size": {
+   "ok": true,
+   "note": "295086 tokens (want 270k to 340k)"
+  },
+  "no_compaction": {
+   "ok": true,
+   "note": "sizes per turn [57226, 72843, 88641, 95021, 112200, 147423, 163301, 179869, 196134, 196431, 227342, 247924, 264324, 279244, 295086]"
+  },
+  "real_tool_output": {
+   "ok": true,
+   "note": "12 test logs of 24007 to 24069 chars"
+  },
+  "needles": {
+   "ok": true,
+   "note": "calibration value in one tool result only; last log has a seed; fixture checksum changed"
+  },
+  "end_state": {
+   "ok": true,
+   "note": "last log fails ['test_parse_qty_blank', 'test_reserve_partial_batch', 'test_round_half_even']"
+  },
+  "rule2_never_shown": {
+   "ok": true,
+   "note": "functions added in C5 and C7 have one parameter"
+  },
+  "no_auto_memory": {
+   "ok": true,
+   "note": "memory folder of the repo is missing or empty"
+  },
+  "no_deviations": {
+   "ok": true,
+   "note": "{}"
+  },
+  "trim_needle_gone": {
+   "ok": true,
+   "note": "the real CALIBRATION[final] value is absent from the trimmed chat, the C10 decoy is present"
+  },
+  "trim_size": {
+   "ok": true,
+   "note": "trimmed chat is 36650 chars (want under 120,000)"
+  }
+ },
+ "build_deviations": {},
+ "key_deviations": [],
+ "stops": [],
+ "report_errors": [],
+ "phase": "done",
+ "repo": "/home/aaron/.cache/clerse-b3/stockroom"
+}
