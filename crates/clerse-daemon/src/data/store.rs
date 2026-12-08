@@ -941,27 +941,31 @@ pub fn cancel_pending(c: &mut NodeContent) {
 /// as adding a `NOT NULL REFERENCES` column with a default (0018). So each migration checks the
 /// keys itself before it commits, and is refused if it left a dangling key that was not there
 /// before it ran (one already there, from before foreign keys were checked, is not its doing).
+/// "Not there" compares the dangling rows themselves (table, rowid, parent, key), not their
+/// number: a migration that mends one and breaks another is refused too. A migration that gave
+/// an old dangling row a new rowid would be refused as well, which errs on the safe side.
 fn migrate(conn: &Connection, migrations: &[&str]) -> DbResult<()> {
+    /// One `PRAGMA foreign_key_check` row: table, rowid (none for a WITHOUT ROWID table), parent
+    /// table, foreign key index.
+    type Dangling = std::collections::BTreeSet<(String, Option<i64>, String, i64)>;
+    fn dangling(db: &Connection) -> DbResult<Dangling> {
+        let mut stmt = db.prepare("PRAGMA foreign_key_check")?;
+        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+            .collect()
+    }
     conn.pragma_update(None, "foreign_keys", "OFF")?;
     let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
     for (i, sql) in migrations.iter().enumerate().skip(version as usize) {
         let tx = conn.unchecked_transaction()?;
-        let dangling = |db: &Connection| -> DbResult<i64> {
-            db.query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |r| {
-                r.get(0)
-            })
-        };
         let before = dangling(&tx)?;
         tx.execute_batch(sql)?;
-        if dangling(&tx)? > before {
-            let (table, rowid): (String, Option<i64>) =
-                tx.query_row("PRAGMA foreign_key_check", [], |r| {
-                    Ok((r.get(0)?, r.get(1)?))
-                })?;
+        let after = dangling(&tx)?;
+        if let Some((table, rowid, parent, _)) = after.difference(&before).next() {
+            let row = rowid.map_or_else(|| "?".to_owned(), |r| r.to_string());
             return Err(rusqlite::Error::SqliteFailure(
                 rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CONSTRAINT_FOREIGNKEY),
                 Some(format!(
-                    "migration {} left a dangling foreign key (first listed: {table} row {rowid:?})",
+                    "migration {} left a dangling foreign key: {table} row {row} -> {parent}",
                     i + 1
                 )),
             ));
@@ -1453,6 +1457,17 @@ mod tests {
         // A dangling key that was there before a migration is not that migration's fault.
         conn.execute_batch(bad).unwrap();
         migrate(&conn, &[MIGRATIONS[0], "SELECT 1;"]).unwrap();
+        // Review fix 6+7: the same number of dangling keys, but not the same ones (one mended,
+        // one made) is still refused, and the error names the new one.
+        let swap = "DELETE FROM nodes WHERE project_id = 42;
+             INSERT INTO nodes (id, project_id, role, status, content_json, created_at, updated_at)
+                    VALUES (7, 43, 'user', 'done', '{}', 1, 1);";
+        let err = migrate(&conn, &[MIGRATIONS[0], "SELECT 1;", swap]).unwrap_err();
+        assert!(err.to_string().contains("nodes row 7 -> projects"), "{err}");
+        let version: i64 = conn
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, 2, "the swap rolled back");
         // `Store::open` turns foreign keys back on once the migrations ran.
         let s = Store::open(&dir.path().join("fresh.db")).unwrap();
         let fk: i64 = s
