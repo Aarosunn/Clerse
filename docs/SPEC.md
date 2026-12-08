@@ -305,38 +305,11 @@ disagree, it wins.
 ## 7. GPUI UI Plan (v0)
 ### 7.1 Foundation: use a canvas library, not custom math
 
-- Primary candidate: bezel-canvas — JSON Canvas data model, pure Rust core with no GPUI dependency in the model layer, CanvasView handles painting and panning, Kinds trait for custom node rendering, Change events for edits (accept/reject at app layer).
+Superseded: ADR 0002 chose plain GPUI. Original text: docs/archive/SPEC-v0-2026-11.md §7.1.
 
-- Alternative: gpui-flow — React-Flow-inspired, includes minimap and viewport culling, more batteries included, more opinionated.
-
-- Alternative: gpui-node-graph — production-oriented, keyboard editing hooks, fit-view.
-
-v0 decision: pick bezel-canvas first for its clean separation and JSON Canvas compatibility (future interoperability with Obsidian/other tools). Swap to gpui-flow if bezel's node rendering proves too limited.
 ### 7.2 Layout
-```text
-```
 
-┌───────────────────────┬────────────────────────────────────────────────┐
-│ Projects              │                                                │
-│ ─────────             │            Infinite canvas                     │
-│ • project-a           │                                                │
-│   ├─ node 1           │   ┌───┐    ┌───┐    ┌───┐                      │
-│   ├─ node 2 ◄─ sel    │   │ n1│───►│ n2│───►│ n4│                      │
-│   │  └─ node 3 ◄─ br  │   └───┘    └───┘    └───┘                      │
-│ • project-b           │                └───►┌───┐                      │
-│                       │                     │ n3│ ◄── forked from n2   │
-│                       │                     └───┘                      │
-├───────────────────────┴────────────────────────────────────────────────┤
-│ > _  [normal mode]  [branch: main]  [model: claude-sonnet]              │
-└────────────────────────────────────────────────────────────────────────┘
-
-- Left sidebar — project list, branch tree (indent by parent_id), selection highlighted.
-
-- Center canvas — nodes and edges; selected node highlighted; pan with h/j/k/l (or arrows), zoom with +/-.
-
-- Bottom status/input line — mode indicator, active branch, model, prompt input.
-
-- Modal overlay — permission requests, interceptors, settings.
+Superseded by design/HANDOFF.md and ADR 0004 (current layout: docs/V010-SPEC.md). Original: archive §7.2.
 
 ### 7.3 Keybindings (v0)
 SPEC keys win over the mockups. Every key hint visible in a mockup is listed, with what we do about it. Source column: SPEC, v0 (kept from the first UI), handoff (mockups), or an ADR 0004 decision.
@@ -374,47 +347,16 @@ SPEC keys win over the mockups. Every key hint visible in a mockup is listed, wi
 
 Multi-key bindings follow GPUI's chord syntax ("g g", "ctrl-enter").
 ### 7.4 State tree (GPUI)
-```text
-```
 
-AppState (Entity)
-├── ProjectList (Entity)     ← subscriptions to project.list
-├── CanvasState (Entity)     ← wraps bezel-canvas Canvas
-├── Selection (Entity)       ← selected node id, focus state
-├── InputBuffer (Entity)     ← current prompt, mode
-├── PermissionQueue (Entity) ← pending control_requests
-└── Settings (Entity)        ← cached settings, hot-reload on events
+Superseded: it described a bezel-canvas entity tree the app never used. Still true: everything the UI shows comes from node.list + events.subscribe; the UI never calls claude directly. Original: archive §7.4.
 
-Everything the UI shows comes from node.list + events.subscribe. The UI never calls claude directly. Streaming updates arrive as events and mutate CanvasState / InputBuffer via cx.notify().
 ### 7.5 Node rendering (v0)
 
-- Card: dark background, subtle border, monospace text, first ~3 lines of content (prompt or response) with ellipsis.
-
-- Selection: accent-colored border, 2px, plus a small ▸ in the corner.
-
-- Streaming: live text append with a subtle cursor block; the node body updates via events.
-
-- Fork marker: a small circle glyph ◯ on the right edge of nodes that have children.
-
-- Edges: simple straight lines (Bézier curves are polish, deferred). Thickness 1px; highlighted on hover or selection-adjacent.
-
-- Custom GPUI element: use div() with a custom canvas element only for edges, to keep v0 simple. Full Element trait implementation deferred.
+Superseded by design/HANDOFF.md and ADR 0004. Original: archive §7.5.
 
 ### 7.6 What's mocked in the concept design (not built in v0)
 
-- Minimap
-
-- Bird's-eye fit-to-view
-
-- Rich artifact previews (Claude web-style inline HTML)
-
-- Multi-select and box-select
-
-- Node search
-
-- Drag-to-reposition (v0: nodes are auto-laid-out in a simple grid by depth; positions persisted in nodes.x/y when repositioning is added)
-
-- Antigravity task, Read mode, Files/Columns views: cut 2026-12-07 (V010-SPEC)
+See V010-SPEC "Not in v0.1.0". Original list: archive §7.6.
 
 ### 7.7 How the UI maps to the protocol
 The handoff-based UI (ADR 0004) draws its screens from the protocol as built. This is the mapping and what the mockups show that the backend cannot yet supply.
@@ -477,55 +419,10 @@ Nothing below needs a protocol change.
 
 ## 8. Build Order (week-by-week mental model, not a schedule commitment)
 
-- Socket + daemon skeleton
+Ship v0 when step 7 (Polish the loop, archive §8) works and you have used it for at least three real sessions.
 
-  - tokio Unix listener, project.list returns [], socat test passes.
+The week-by-week build order is done; original: archive §8.
 
-  - GPUI window opens, connects, shows "0 projects."
-
-- SQLite store + project.add
-
-  - rusqlite bundled, migration runner.
-
-  - UI: Ctrl-N opens a small input to add a project path; list updates.
-
-- Claude driver + turn.send (streaming)
-
-  - Spawn claude -p with stream-json; parse lines; push assistant_delta events.
-
-  - UI: input box appends streaming text to a placeholder node card.
-
-- Node persistence + restart survival
-
-  - Completed turn writes nodes row; node.list returns tree.
-
-  - Restart daemon: tree is intact, cards are placed on canvas.
-
-- Fork primitive
-
-  - branch.create inserts new node with parent_id = selected node.
-
-  - turn.send on the new node walks ancestors into the prompt, spawns CLI with correct --resume or full prompt replay.
-
-  - UI: f visibly creates a child node; two branches can continue independently.
-
-- Permission bridge
-
-  - --permission-prompt-tool stdio; parse control_request; UI modal; permission.respond writes the decision.
-
-  - Verify: a bash tool call can be allowed and denied cleanly.
-
-- Polish the loop
-
-  - Keybindings complete (j/k/f/Enter/Esc/y/n/a).
-
-  - Streaming node card animation.
-
-  - Canvas auto-layout (grid by depth, spacing = 240px × 160px).
-
-  - Status line shows branch name and model.
-
-Ship v0 when step 7 works and you have used it for at least three real sessions.
 ## 9. Phase 2+ Roadmap (Seams Only — Do Not Build Yet)
 
 Each of these is deferred, but v0 has a seam so it can be added later without rearchitecting. Do not implement until v0 is your daily driver.
@@ -684,101 +581,7 @@ This project is also a learning vehicle. Explicit goals, separate from shipping:
 The learning path is: build v0 with heavy AI assistance → read the AI's Rust → identify one hot path → port it to C++ in a personal fork → compare → repeat. Each cycle deepens the Rust reading skill and the C++ porting skill without jeopardizing the released product.
 ## 13. Reference Directory
 
-Quick index for docs, code, and prior art worth reading during the build.
-
-Claude Code CLI
-
-- claude --help, --input-format stream-json, --output-format stream-json, --permission-prompt-tool stdio, --resume, --fork-session
-
-- Hooks: UserPromptSubmit, PreToolUse, PostToolUse, Stop, Notification
-
-Storage / DAG patterns
-
-- LangDAG (Go, DAG conversation store)
-
-- llm-canvas (branching canvas, local-first)
-
-- branchy-chat (tree-stored messages with branch routing)
-
-- Pydantic AI community fork_session design
-
-GPUI / canvas
-
-- GPUI (Zed editor framework)
-
-- bezel-canvas (JSON Canvas + GPUI)
-
-- gpui-flow (React-Flow-inspired)
-
-- gpui-node-graph
-
-- gpui-de (GPUI starter with Wayland/X11 bindings)
-
-- gpui-shell (Hyprland GPUI shell, largely AI-generated)
-
-- Paneflow (GPUI + alacritty_terminal, JSON-RPC control plane)
-
-- gpui-kit-cpp (C++20 port of GPUI architecture — for later)
-
-Terminal / PTY (Phase 2 if reintroduced)
-
-- portable-pty (from WezTerm)
-
-- alacritty_terminal (VT state machine)
-
-- libghostty-vt (pure C ABI, MIT, embedded VT parser)
-
-- Herdr (Rust terminal multiplexer for coding agents, socket API, plugin system)
-
-Multi-harness abstraction
-
-- HarnessRouter (31 harnesses, Unified Harness Protocol)
-
-- corral (subscription CLI abstraction with warm session pool)
-
-- TigerHarness (Claude/Codex/SDK backends behind one trait)
-
-- Agenter (CodingBackend protocol)
-
-- OpenCode (75+ LLM providers, provider/policy separation)
-
-Memory (Phase 2)
-
-- MemGPT, Mem0, Letta, Zep, Cognee (backends)
-
-- L1-Pager, virtual-context, KVMem (context paging)
-
-- STALE, MINTEval, Memora/FAMA (evaluation benchmarks)
-
-- ThoughtDAG (stale-node replay pattern)
-
-- memtrust, memory-arena (eval harnesses)
-
-Code Mode (Phase 2)
-
-- Cloudflare Code Mode
-
-- modebox (Rust host + QuickJS-on-wasmtime + snapshot/restore)
-
-- tactus, onetool (Lua-sandboxed agent runtimes)
-
-- Wippy (Lua runtime rationale, 13 KB per process)
-
-Branching UX prior art
-
-- ThoughtDAG (infinite canvas for branching conversations)
-
-- CodexTree (chat-as-tree)
-
-- Trellis, opencode-context-tree (git-style session trees)
-
-Compliance
-
-- Anthropic Commercial Terms (third-party subscription routing prohibition)
-
-- Anthropic docs on Agent SDK auth and OAuth restriction
-
-- Community reports on CLI OAuth behavior for individual use
+Trimmed 2026-12-08: the reference list moved to docs/archive/SPEC-v0-2026-11.md §13.
 
 ## 14. Closing Note
 
