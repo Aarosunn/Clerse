@@ -1,24 +1,19 @@
-//! Clerse UI library: the pure model (`state`), pure scene data (`scene`, `fixtures`, `route`,
-//! `select`; no gpui), the daemon socket client (`client`) and the gpui `views`.
+//! Clerse UI library, one folder per feature. The pure model (`state`, `derive`) and the pure
+//! scene data (`canvas::scene`, `app::route`, `canvas::select`, `fixtures`; no gpui) sit beside
+//! the gpui code: `app` (workbench entity, daemon socket client, key bindings), `canvas` (camera, layout,
+//! scene), `chat` (windows, composer, live turns), `btw` (side questions), `popups` (radials,
+//! the Views list), `views` (View windows), `hub` (the menu / Home screens) and `viewer`.
 
-pub mod attach;
-pub mod client;
+pub mod app;
+pub mod btw;
+pub mod canvas;
+pub mod chat;
 pub mod derive;
 pub mod fixtures;
-pub mod layout;
+pub mod hub;
 pub mod markdown;
-pub mod menu;
-pub mod menu_fixtures;
-pub mod menu_live;
-pub mod picker;
-pub mod placement;
-pub mod prefs;
-pub mod rename;
-pub mod route;
-pub mod scene;
-pub mod select;
+pub mod popups;
 pub mod state;
-pub mod ui_state;
 pub mod undo;
 pub mod viewer;
 pub mod views;

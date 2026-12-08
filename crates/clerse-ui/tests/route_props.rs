@@ -1,7 +1,7 @@
 //! Property test for `route`: random columnar layouts, checked with an independent geometry check.
 
-use clerse_ui::route::{LinkSpec, Point, TAB_MID, route};
-use clerse_ui::scene::{LinkKind, Rect};
+use clerse_ui::app::route::{LinkSpec, Point, TAB_MID, route};
+use clerse_ui::canvas::scene::{LinkKind, Rect};
 
 /// xorshift64: tiny deterministic PRNG, no dependency.
 struct Rng(u64);

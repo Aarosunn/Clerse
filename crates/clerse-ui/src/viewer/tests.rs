@@ -61,7 +61,7 @@ fn view(id: ViewId, state: ViewState, tabs: Vec<ViewTab>) -> View {
 
 #[test]
 fn long_chip_titles_end_in_an_ellipsis_within_their_chip() {
-    use crate::views::fit::est_text;
+    use crate::canvas::fit::est_text;
     use clerse_theme::tokens::{TYPE_LABEL, VIEW_CHIP_MAX_W};
     assert_eq!(chip_title("plan", 2, 460.), "plan");
     let long = "a long note title that will be cut with an ellipsis";
@@ -202,7 +202,7 @@ fn undoing_a_tab_move_keeps_what_changed_since() {
 
 #[test]
 fn the_chain_links_to_the_closest_chat_and_unlinks() {
-    use crate::scene::{TabStatus, Win};
+    use crate::canvas::scene::{TabStatus, Win};
     let win = |id, x: f32| Win {
         id,
         section: None,

@@ -17,9 +17,9 @@ use serde_json::Value;
 
 use clerse_theme::tokens::{FOLD_TAB, MIN_VIEW_W};
 
-use crate::layout;
+use crate::canvas::layout;
+use crate::canvas::scene::*;
 use crate::markdown;
-use crate::scene::*;
 use crate::state::{Mode, Model, is_question, is_task_tool, questions};
 use crate::viewer;
 
@@ -464,7 +464,7 @@ pub fn derive(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
 
     // The workspace's saved placements (canvas.get), then this session's drags on top.
     if let Some(saved) = &model.layout {
-        crate::placement::apply(saved, &mut d.scene.windows);
+        crate::canvas::placement::apply(saved, &mut d.scene.windows);
     }
     // User overrides of windows (the links below route from the final rects). Chats only ever get
     // one from Tidy's tiling; minimise is for Viewers.

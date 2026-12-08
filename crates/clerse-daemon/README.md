@@ -7,11 +7,12 @@ prompts, and serves the `clerse-protocol` API as NDJSON on a Unix socket.
 | file | owns |
 |---|---|
 | `lib.rs` | `Config`, `start`/`run`/`Handle::shutdown`, shared `App` state, `emit` (persist + broadcast) |
-| `ipc.rs` | socket bind (`<socket>.lock` flock, stale-socket check), one task per connection, request → handler dispatch |
-| `live.rs` | persistent `claude` processes (ADR 0009): `Live` (child + stdin/stdout tasks), `Pool` (idle, LRU cap, idle timer, settle wait) |
-| `claude.rs` | command builder + env scrub, `parse_line` (stdout → `CliEvent`), `start_turn`, `Turn` runner |
-| `permissions.rs` | pending approvals, deadline timer, allow-always memory, control_response lines |
-| `store.rs` | rusqlite: migrations (`migrations/*.sql`, `PRAGMA user_version`), nodes, events, settings |
+| `comm/socket.rs` | socket bind (`<socket>.lock` flock, stale-socket check), one task per connection, request → handler dispatch |
+| `execution/pool.rs` | persistent `claude` processes (ADR 0009): `Live` (child + stdin/stdout tasks), `Pool` (idle, LRU cap, idle timer, settle wait) |
+| `drivers/claude/` | `command.rs` (command builder + env scrub), `parser.rs` (`parse_line`: stdout → `CliEvent`), `turn.rs` (`start_turn`, `Turn` runner) |
+| `control/permissions.rs` | pending approvals, deadline timer, allow-always memory, control_response lines |
+| `data/store.rs` | rusqlite: migrations (`migrations/*.sql`, `PRAGMA user_version`), nodes, events, settings |
+| `features/` | `btw.rs` (side questions), `chat.rs`, `plan.rs`, `context.rs`, `views.rs`: request handlers per feature |
 | `bin/clerse-fake-claude.rs` | replays `fixtures/claude/*.ndjson` in place of `claude`; tests + dev |
 
 ## Turn data flow
@@ -48,7 +49,7 @@ prompts, and serves the `clerse-protocol` API as NDJSON on a Unix socket.
   socket file is removed automatically. "path must be shorter than SUN_LEN": socket path > 108 bytes.
 - **Slow client**: falls >4096 events behind and silently skips some (stderr logs "slow client").
 - Unknown CLI line types are ignored; a CLI wire change shows up as missing events, not crashes.
-  Compare raw output to `parse_line` tests in `claude.rs`.
+  Compare raw output to `parse_line` tests in `drivers/claude/parser.rs`.
 
 ## Debugging
 - Daemon logs go to stderr. The DB is plain SQLite: `sqlite3 <data_dir>/clerse.db 'select kind,

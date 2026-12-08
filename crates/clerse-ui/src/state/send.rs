@@ -26,14 +26,14 @@ impl Model {
     /// Put one more chip above the text box; the next turn carries it.
     pub fn attach(&mut self, a: AttachmentInput) {
         let name = a.name.clone();
-        match crate::attach::push(&mut self.attachments, a) {
+        match crate::chat::attach::push(&mut self.attachments, a) {
             Ok(()) => self.status = format!("attached {name}"),
             Err(e) => self.set_error(e),
         }
     }
 
     pub fn attach_path(&mut self, path: &std::path::Path) {
-        match crate::attach::read_file(path) {
+        match crate::chat::attach::read_file(path) {
             Ok(a) => self.attach(a),
             Err(e) => self.set_error(e),
         }

@@ -1,7 +1,7 @@
 //! Canned scenes with the mockups' sample data, for `clerse --fixture <name>`.
 
+use crate::canvas::scene::*;
 use crate::markdown::{self, paragraph};
-use crate::scene::*;
 
 pub fn names() -> &'static [&'static str] {
     &["canvas-1", "canvas-2", "canvas-3", "canvas-4", "canvas-5"]
@@ -27,7 +27,7 @@ pub const DEV: [&str; 6] = [
     "canvas-diff-failed",
 ];
 
-/// Menu and overlay fixtures: loaded by `menu_fixtures::load` (a `MenuScene`, not a [`Scene`]).
+/// Menu and overlay fixtures: loaded by `menu::load` (a `MenuScene`, not a [`Scene`]).
 pub const MENU: [&str; 5] = ["menu-1", "menu-4", "misc-5", "misc-6", "misc-7"];
 
 const GALLERY: [&str; 3] = ["gallery", "gallery-menu", "gallery-md"];
@@ -118,12 +118,12 @@ fn canvas_turns() -> Scene {
                 asst(vec![s("Editing the settings and the loop")], vec![]),
                 edit_group(false, false),
                 edit_group(true, true),
-                Item::Tool(crate::scene::ToolRow {
+                Item::Tool(crate::canvas::scene::ToolRow {
                     verb: "Edit".into(),
                     target: "src/store.rs".into(),
                     stat: Some("rejected".into()),
                     time: None,
-                    state: crate::scene::ToolState::Failed,
+                    state: crate::canvas::scene::ToolState::Failed,
                     index: 2,
                     opens: false,
                 }),
@@ -162,7 +162,7 @@ fn canvas_viewer_tabs() -> Scene {
         ]
         .iter()
         .enumerate()
-        .map(|(i, t)| crate::scene::WinTab {
+        .map(|(i, t)| crate::canvas::scene::WinTab {
             id: 100 + i as u64,
             title: (*t).into(),
             active: i == 0,
@@ -188,7 +188,7 @@ fn canvas_viewer_min() -> Scene {
 
 /// Dev fixture: Claude's task list as a card in the main chat (a done, a running, a todo step).
 fn canvas_plan() -> Scene {
-    use crate::scene::{PlanState as P, PlanStep};
+    use crate::canvas::scene::{PlanState as P, PlanStep};
     let step = |t: &str, state| PlanStep {
         text: t.into(),
         state,
@@ -204,7 +204,7 @@ fn canvas_plan() -> Scene {
                 asst(vec![s("Here is the plan.")], vec![]),
                 match tool_group() {
                     Item::ToolGroup(g) => {
-                        Item::ToolGroup(crate::scene::ToolGroup { open: true, ..g })
+                        Item::ToolGroup(crate::canvas::scene::ToolGroup { open: true, ..g })
                     }
                     it => it,
                 },
@@ -238,7 +238,7 @@ fn edit_card() -> Item {
 
 /// A fold of file edits: closed "Edited 2 files +34 −6", or one still running.
 fn edit_group(running: bool, open: bool) -> Item {
-    use crate::scene::{ToolRow, ToolState};
+    use crate::canvas::scene::{ToolRow, ToolState};
     let row = |verb: &str, target: &str, stat: &str, index, state| ToolRow {
         verb: verb.into(),
         target: target.into(),
@@ -253,7 +253,7 @@ fn edit_group(running: bool, open: bool) -> Item {
     } else {
         ToolState::Done
     };
-    Item::ToolGroup(crate::scene::ToolGroup {
+    Item::ToolGroup(crate::canvas::scene::ToolGroup {
         lead: if running { "Editing" } else { "Edited 2 files" }.into(),
         rest: if running {
             "settings.rs".into()
@@ -504,12 +504,12 @@ fn thread(items: Vec<Item>, composer: Composer) -> Body {
 }
 
 fn tool(verb: &str, target: &str, stat: Option<&str>) -> Item {
-    Item::Tool(crate::scene::ToolRow {
+    Item::Tool(crate::canvas::scene::ToolRow {
         verb: verb.into(),
         target: target.into(),
         stat: stat.map(Into::into),
         time: None,
-        state: crate::scene::ToolState::Done,
+        state: crate::canvas::scene::ToolState::Done,
         index: 0,
         opens: false,
     })
@@ -517,20 +517,20 @@ fn tool(verb: &str, target: &str, stat: Option<&str>) -> Item {
 
 /// "Read 2 files · 1 search": a folded run of reads, as under a reply that looked around first.
 fn tool_group() -> Item {
-    let row = |verb: &str, target: &str, index| crate::scene::ToolRow {
+    let row = |verb: &str, target: &str, index| crate::canvas::scene::ToolRow {
         verb: verb.into(),
         target: target.into(),
         stat: None,
         time: Some("0.2s".into()),
-        state: crate::scene::ToolState::Done,
+        state: crate::canvas::scene::ToolState::Done,
         index,
         opens: false,
     };
-    Item::ToolGroup(crate::scene::ToolGroup {
+    Item::ToolGroup(crate::canvas::scene::ToolGroup {
         lead: "Read 2 files".into(),
         rest: "\u{b7} 1 search".into(),
         stat: None,
-        state: crate::scene::ToolState::Done,
+        state: crate::canvas::scene::ToolState::Done,
         rows: vec![
             row("Read", "src/permissions.rs", 0),
             row("Search", "per_tool", 1),
@@ -695,6 +695,7 @@ fn folded_col(
 
 mod canvas;
 use canvas::*;
+pub mod menu;
 
 #[cfg(test)]
 mod tests {

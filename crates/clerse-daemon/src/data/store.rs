@@ -1,0 +1,1233 @@
+//! SQLite persistence: projects, the node DAG, the event log, settings.
+
+use clerse_protocol::{
+    Aside, AsideId, Attachment, AttachmentId, AttachmentInput, AttachmentRef, Node, NodeContent,
+    NodeId, NodeStatus, PermissionOutcome, PlanTask, Project, ProjectId, Role, View, ViewId,
+    ViewState, ViewTab,
+};
+use rusqlite::{Connection, OptionalExtension, Row, params};
+use serde_json::Value;
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::{Mutex, MutexGuard};
+
+/// Applied in order; `PRAGMA user_version` records how many have run. Append only.
+const MIGRATIONS: &[&str] = &[
+    include_str!("../../migrations/0001_init.sql"),
+    include_str!("../../migrations/0002_finished_at.sql"),
+    include_str!("../../migrations/0003_end_reason.sql"),
+    include_str!("../../migrations/0004_attachments.sql"),
+    include_str!("../../migrations/0005_asides.sql"),
+    include_str!("../../migrations/0006_project_flags.sql"),
+    include_str!("../../migrations/0007_resume_point.sql"),
+    include_str!("../../migrations/0008_drop_plan_base.sql"),
+    include_str!("../../migrations/0009_plans.sql"),
+    include_str!("../../migrations/0010_aside_branch.sql"),
+    include_str!("../../migrations/0011_soft_delete.sql"),
+    include_str!("../../migrations/0012_aside_session.sql"),
+    include_str!("../../migrations/0013_views.sql"),
+    include_str!("../../migrations/0014_attachment_view.sql"),
+    include_str!("../../migrations/0015_events_by_kind.sql"),
+    include_str!("../../migrations/0016_aside_fork.sql"),
+];
+
+pub type DbResult<T> = rusqlite::Result<T>;
+
+// ponytail: one connection behind a std Mutex, called straight from async code. Every query is
+// tiny and local, so contention is not a concern for one user. Ceiling: a slow query (huge event
+// log scan) would stall the tokio worker; upgrade to a pool + spawn_blocking if that ever shows up.
+pub struct Store {
+    conn: Mutex<Connection>,
+    /// Text of streaming nodes newer than their row (deltas since the last save; backend item
+    /// 11). Node reads overlay it, `save_node` drops it. Only touched while `conn` is held by
+    /// readers and `save_node`, so a read never sees a row older than a dropped entry.
+    live_text: Mutex<HashMap<NodeId, String>>,
+}
+
+pub fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+impl Store {
+    pub fn open(path: &Path) -> DbResult<Store> {
+        let conn = Connection::open(path)?;
+        // WAL lets a second reader (sqlite3 CLI while debugging) look while the daemon writes.
+        conn.pragma_update(None, "journal_mode", "WAL")?;
+        conn.pragma_update(None, "synchronous", "NORMAL")?; // safe with WAL
+        conn.pragma_update(None, "foreign_keys", "ON")?;
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        for (i, sql) in MIGRATIONS.iter().enumerate().skip(version as usize) {
+            let tx = conn.unchecked_transaction()?;
+            tx.execute_batch(sql)?;
+            tx.pragma_update(None, "user_version", i as i64 + 1)?;
+            tx.commit()?;
+        }
+        Ok(Store {
+            conn: Mutex::new(conn),
+            live_text: Mutex::default(),
+        })
+    }
+
+    fn db(&self) -> MutexGuard<'_, Connection> {
+        // A panic while holding the lock leaves SQLite itself consistent; keep going.
+        self.conn.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn live(&self) -> MutexGuard<'_, HashMap<NodeId, String>> {
+        self.live_text.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// A streaming node's text so far, kept in memory until its next `save_node`. Reads of the
+    /// node see it at once; a daemon crash before that save loses it (a clean shutdown saves it,
+    /// see [`Self::flush_live_text`]).
+    pub fn set_live_text(&self, id: NodeId, text: &str) {
+        self.live().insert(id, text.to_owned());
+    }
+
+    /// Clean shutdown: write every in-memory text into its row.
+    pub fn flush_live_text(&self) -> DbResult<()> {
+        let ids: Vec<NodeId> = self.live().keys().copied().collect();
+        for id in ids {
+            if let Some(n) = self.get_node(id)? {
+                self.save_node(&n)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// `n` with its in-memory text, if newer than the row. Call with `conn` held.
+    fn overlay(&self, mut n: Node) -> Node {
+        if let Some(t) = self.live().get(&n.id) {
+            n.content.text.clone_from(t);
+        }
+        n
+    }
+
+    // ---------- plans ----------
+
+    /// The plan at `node`: (tasks, note) of the nearest ancestor-or-self with a row.
+    pub fn plan_at(&self, node: NodeId) -> DbResult<Option<(Vec<PlanTask>, Option<String>)>> {
+        Ok(plan_at(&self.db(), node)?.map(|(_, tasks, note)| (tasks, note)))
+    }
+
+    /// The note of the plan at `node` (nearest ancestor-or-self row), cleared as it is read.
+    pub fn take_plan_note(&self, node: NodeId) -> DbResult<Option<String>> {
+        let db = self.db();
+        let Some((owner, _, Some(note))) = plan_at(&db, node)? else {
+            return Ok(None);
+        };
+        db.execute("UPDATE plans SET note = NULL WHERE node_id = ?1", [owner])?;
+        Ok(Some(note))
+    }
+
+    /// Under one lock: read the plan at `node`, let `f` change it, and when `f` says it did,
+    /// store it as `node`'s own row and return it. A node's first row starts from the plan it
+    /// inherited, without the ancestor's note.
+    pub fn update_plan(
+        &self,
+        node: NodeId,
+        f: impl FnOnce(&mut Vec<PlanTask>, &mut Option<String>) -> bool,
+    ) -> DbResult<Option<Vec<PlanTask>>> {
+        let db = self.db();
+        let own: Option<Option<String>> = db
+            .query_row("SELECT note FROM plans WHERE node_id = ?1", [node], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        let mut tasks = plan_at(&db, node)?.map(|p| p.1).unwrap_or_default();
+        let mut note = own.flatten();
+        if !f(&mut tasks, &mut note) {
+            return Ok(None);
+        }
+        db.execute(
+            "INSERT INTO plans (node_id, tasks_json, note, updated_at) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(node_id) DO UPDATE SET tasks_json = ?2, note = ?3, updated_at = ?4",
+            params![node, to_json(&tasks), note, now_ms()],
+        )?;
+        Ok(Some(tasks))
+    }
+
+    // ---------- projects ----------
+
+    pub fn list_projects(&self, include_trashed: bool) -> DbResult<Vec<Project>> {
+        let db = self.db();
+        let mut stmt = db.prepare(&format!(
+            "SELECT {PROJECT_COLS} FROM projects WHERE ?1 OR state != 'trashed' ORDER BY id"
+        ))?;
+        stmt.query_map([include_trashed], project_from_row)?
+            .collect()
+    }
+
+    /// Writes the owner-set fields (star, collection, state) of `p`.
+    pub fn get_project(&self, id: ProjectId) -> DbResult<Option<Project>> {
+        self.db()
+            .query_row(
+                &format!("SELECT {PROJECT_COLS} FROM projects WHERE id = ?1"),
+                [id],
+                project_from_row,
+            )
+            .optional()
+    }
+
+    /// Idempotent: an existing path returns the existing row.
+    pub fn add_project(&self, path: &str, name: &str) -> DbResult<Project> {
+        let db = self.db();
+        db.execute(
+            "INSERT OR IGNORE INTO projects (path, name, created_at) VALUES (?1, ?2, ?3)",
+            params![path, name, now_ms()],
+        )?;
+        db.query_row(
+            &format!("SELECT {PROJECT_COLS} FROM projects WHERE path = ?1"),
+            [path],
+            project_from_row,
+        )
+    }
+
+    // ---------- nodes ----------
+
+    pub fn insert_node(
+        &self,
+        project_id: ProjectId,
+        parent_id: Option<NodeId>,
+        role: Role,
+        status: NodeStatus,
+        content: NodeContent,
+    ) -> DbResult<Node> {
+        let now = now_ms();
+        let db = self.db();
+        db.execute(
+            "INSERT INTO nodes (project_id, parent_id, role, status, content_json, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)",
+            params![project_id, parent_id, enum_str(&role), enum_str(&status), to_json(&content), now],
+        )?;
+        Ok(Node {
+            id: db.last_insert_rowid(),
+            project_id,
+            parent_id,
+            role,
+            status,
+            content,
+            claude_session_id: None,
+            x: 0.0,
+            y: 0.0,
+            created_at: now,
+        })
+    }
+
+    /// Writes the mutable fields (status, content, session id) of `node`.
+    pub fn save_node(&self, node: &Node) -> DbResult<()> {
+        let db = self.db();
+        save_node_on(&db, node)?;
+        self.live().remove(&node.id);
+        Ok(())
+    }
+
+    /// Read, change and write node `id` under ONE hold of the store lock, so two writers (the
+    /// agent's title and an owner's edit, a draft being sent) cannot overwrite each other's field.
+    /// `Ok(None)`: no such node. The closure's `Err` leaves the row untouched. A row is written
+    /// only if the closure changed it.
+    pub fn patch_node<E>(
+        &self,
+        id: NodeId,
+        f: impl FnOnce(&mut Node) -> Result<(), E>,
+    ) -> DbResult<Option<Result<Node, E>>> {
+        let db = self.db();
+        let Some(mut node) = db
+            .query_row(&format!("{NODE_SELECT} WHERE id = ?1"), [id], node_from_row)
+            .optional()?
+        else {
+            return Ok(None);
+        };
+        let before = (
+            node.status,
+            node.content.clone(),
+            node.claude_session_id.clone(),
+        );
+        if let Err(e) = f(&mut node) {
+            return Ok(Some(Err(e)));
+        }
+        if before
+            != (
+                node.status,
+                node.content.clone(),
+                node.claude_session_id.clone(),
+            )
+        {
+            save_node_on(&db, &node)?;
+        }
+        Ok(Some(Ok(node)))
+    }
+
+    /// Same for a project row.
+    pub fn patch_project<E>(
+        &self,
+        id: ProjectId,
+        f: impl FnOnce(&mut Project) -> Result<(), E>,
+    ) -> DbResult<Option<Result<Project, E>>> {
+        let db = self.db();
+        let Some(mut p) = db
+            .query_row(
+                &format!("SELECT {PROJECT_COLS} FROM projects WHERE id = ?1"),
+                [id],
+                project_from_row,
+            )
+            .optional()?
+        else {
+            return Ok(None);
+        };
+        let before = p.clone();
+        if let Err(e) = f(&mut p) {
+            return Ok(Some(Err(e)));
+        }
+        if p != before {
+            db.execute(
+                "UPDATE projects SET starred = ?2, collection = ?3, state = ?4, trashed_at = ?5 WHERE id = ?1",
+                params![p.id, p.starred, p.collection, enum_str(&p.state), p.trashed_at],
+            )?;
+        }
+        Ok(Some(Ok(p)))
+    }
+
+    /// Remember the uuid of the last assistant message of `id`'s turn (the `--resume-session-at` point).
+    pub fn set_resume_point(&self, id: NodeId, uuid: &str) -> DbResult<()> {
+        self.db().execute(
+            "UPDATE nodes SET last_message_uuid = ?2 WHERE id = ?1",
+            params![id, uuid],
+        )?;
+        Ok(())
+    }
+
+    pub fn resume_point(&self, id: NodeId) -> DbResult<Option<String>> {
+        Ok(self
+            .db()
+            .query_row(
+                "SELECT last_message_uuid FROM nodes WHERE id = ?1",
+                [id],
+                |r| r.get(0),
+            )
+            .optional()?
+            .flatten())
+    }
+
+    /// The largest cumulative `total_cost_usd` any node of session `sid` recorded. A session
+    /// continued by a live process, or forked from one, carries the whole session's total (spike:
+    /// even past a `--resume-session-at` cut), so a turn's own cost is its total minus this.
+    pub fn session_cost_base(&self, sid: &str) -> DbResult<f64> {
+        Ok(self
+            .db()
+            .query_row(
+                "SELECT MAX(COALESCE(json_extract(content_json, '$.session_cost_usd'),
+                                     json_extract(content_json, '$.cost_usd')))
+                 FROM nodes WHERE claude_session_id = ?1",
+                [sid],
+                |r| r.get::<_, Option<f64>>(0),
+            )?
+            .unwrap_or(0.0))
+    }
+
+    pub fn get_node(&self, id: NodeId) -> DbResult<Option<Node>> {
+        let db = self.db();
+        let n = db
+            .query_row(&format!("{NODE_SELECT} WHERE id = ?1"), [id], node_from_row)
+            .optional()?;
+        Ok(n.map(|n| self.overlay(n)))
+    }
+
+    /// The project's nodes minus deleted branches (a stamped node and its whole subtree).
+    /// Unordered; callers order with `clerse_protocol::preorder`.
+    pub fn list_visible_nodes(&self, project_id: ProjectId) -> DbResult<Vec<Node>> {
+        let db = self.db();
+        let mut stmt = db.prepare(&format!(
+            "WITH RECURSIVE gone(id) AS (
+                 SELECT id FROM nodes WHERE project_id = ?1 AND deleted_at IS NOT NULL
+                 UNION SELECT n.id FROM nodes n JOIN gone g ON n.parent_id = g.id)
+             {NODE_SELECT} WHERE project_id = ?1 AND id NOT IN gone"
+        ))?;
+        stmt.query_map([project_id], node_from_row)?
+            .map(|n| n.map(|n| self.overlay(n)))
+            .collect()
+    }
+
+    /// `id` and everything under it, unordered.
+    pub fn subtree(&self, id: NodeId) -> DbResult<Vec<Node>> {
+        let db = self.db();
+        let mut stmt = db.prepare(&format!(
+            "WITH RECURSIVE sub(id) AS (
+                 SELECT ?1 UNION SELECT n.id FROM nodes n JOIN sub ON n.parent_id = sub.id)
+             {NODE_SELECT} WHERE id IN sub"
+        ))?;
+        stmt.query_map([id], node_from_row)?
+            .map(|n| n.map(|n| self.overlay(n)))
+            .collect()
+    }
+
+    /// The newest assistant node on `id`'s own line: from `id` down through each node's
+    /// lowest-id live child that is not a btw's branch (the chain its window draws), deleted
+    /// branches left out. Where a btw's plan tick shows (each branch its own plan, spec 10).
+    /// `None` when there is none.
+    /// ponytail: follows the first child; a retry (`resend_of`, drawn in its original's place)
+    /// or a `b` fork that happens to be the first child is followed like a continuation.
+    /// Upgrade: mirror the UI's `threads` (resends, `ui.fork_heads`) if ticks land on them.
+    pub fn line_tip(&self, id: NodeId) -> DbResult<Option<NodeId>> {
+        self.db().query_row(
+            "WITH RECURSIVE line(id) AS (
+                 SELECT ?1
+                 UNION ALL
+                 SELECT (SELECT MIN(c.id) FROM nodes c
+                         WHERE c.parent_id = line.id AND c.deleted_at IS NULL
+                           AND c.id NOT IN (SELECT branch_node_id FROM asides
+                                            WHERE branch_node_id IS NOT NULL))
+                 FROM line WHERE line.id IS NOT NULL)
+             SELECT MAX(n.id) FROM nodes n JOIN line ON n.id = line.id WHERE n.role = 'assistant'",
+            [id],
+            |r| r.get(0),
+        )
+    }
+
+    /// True when `id` or one of its ancestors is deleted.
+    pub fn is_hidden(&self, id: NodeId) -> DbResult<bool> {
+        self.db().query_row(
+            "WITH RECURSIVE up(id) AS (
+                 SELECT ?1 UNION ALL SELECT n.parent_id FROM nodes n JOIN up ON n.id = up.id
+                 WHERE n.parent_id IS NOT NULL)
+             SELECT EXISTS(SELECT 1 FROM nodes WHERE id IN up AND deleted_at IS NOT NULL)",
+            [id],
+            |r| r.get(0),
+        )
+    }
+
+    /// Stamps `deleted_at`; false when it already was.
+    pub fn soft_delete_node(&self, id: NodeId) -> DbResult<bool> {
+        Ok(self.db().execute(
+            "UPDATE nodes SET deleted_at = ?2 WHERE id = ?1 AND deleted_at IS NULL",
+            params![id, now_ms()],
+        )? > 0)
+    }
+
+    /// Clears `deleted_at`; false when it was not set.
+    pub fn restore_node(&self, id: NodeId) -> DbResult<bool> {
+        Ok(self.db().execute(
+            "UPDATE nodes SET deleted_at = NULL WHERE id = ?1 AND deleted_at IS NOT NULL",
+            [id],
+        )? > 0)
+    }
+
+    /// Hard-deletes what was soft-deleted before `cutoff` (unix ms): btws, Views, and branches with
+    /// their subtree, their plans and the btws asked from them. A btw or View pointing at a purged
+    /// branch loses the link (a View then renders that tab as gone). Returns the rows removed (nodes + asides). Nothing calls it yet.
+    // ponytail: no scheduler; call it from a startup sweep (e.g. 30 days) when trash grows.
+    #[allow(dead_code)] // only the unit test calls it until then
+    pub fn purge_deleted(&self, cutoff: i64) -> DbResult<usize> {
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        tx.execute_batch(
+            "CREATE TEMP TABLE IF NOT EXISTS purge(id INTEGER PRIMARY KEY); DELETE FROM purge;",
+        )?;
+        tx.execute(
+            "WITH RECURSIVE sub(id) AS (
+                 SELECT id FROM nodes WHERE deleted_at < ?1
+                 UNION SELECT n.id FROM nodes n JOIN sub ON n.parent_id = sub.id)
+             INSERT INTO purge SELECT id FROM sub",
+            [cutoff],
+        )?;
+        tx.execute_batch(
+            "DELETE FROM plans WHERE node_id IN purge;
+             UPDATE asides SET branch_node_id = NULL WHERE branch_node_id IN purge;
+             UPDATE views SET node_id = NULL WHERE node_id IN purge;
+             UPDATE views SET linked_id = NULL WHERE linked_id IN purge;",
+        )?;
+        tx.execute("DELETE FROM views WHERE deleted_at < ?1", [cutoff])?;
+        let asides = tx.execute(
+            "DELETE FROM asides WHERE deleted_at < ?1 OR node_id IN purge",
+            [cutoff],
+        )?;
+        let nodes = tx.execute("DELETE FROM nodes WHERE id IN purge", [])?;
+        tx.commit()?;
+        Ok(nodes + asides)
+    }
+
+    /// Ancestors of `id`, root first, excluding `id` itself.
+    pub fn ancestors(&self, id: NodeId) -> DbResult<Vec<Node>> {
+        let mut chain = Vec::new();
+        let mut cur = self.get_node(id)?.and_then(|n| n.parent_id);
+        while let Some(pid) = cur {
+            let Some(n) = self.get_node(pid)? else { break };
+            cur = n.parent_id;
+            chain.push(n);
+        }
+        chain.reverse();
+        Ok(chain)
+    }
+
+    /// Startup recovery: a node still `streaming` belongs to a turn whose process died with us.
+    pub fn fail_streaming_nodes(&self) -> DbResult<usize> {
+        let stuck: Vec<Node> = {
+            let db = self.db();
+            let mut stmt = db.prepare(&format!("{NODE_SELECT} WHERE status = 'streaming'"))?;
+            stmt.query_map([], node_from_row)?
+                .collect::<DbResult<_>>()?
+        };
+        for mut n in stuck.iter().cloned() {
+            n.status = NodeStatus::Error;
+            n.content.error = Some("daemon restarted mid-turn".into());
+            n.content.end = Some(clerse_protocol::EndReason::DaemonRestarted);
+            cancel_pending(&mut n.content); // whoever was being asked died with us
+
+            self.save_node(&n)?;
+        }
+        Ok(stuck.len())
+    }
+
+    // ---------- attachments ----------
+
+    /// Stores `a` as received; `size` is its decoded size (checked by the caller).
+    pub fn insert_attachment(
+        &self,
+        project_id: ProjectId,
+        a: &AttachmentInput,
+        size: u64,
+        view_id: Option<ViewId>,
+    ) -> DbResult<AttachmentRef> {
+        let db = self.db();
+        db.execute(
+            "INSERT INTO attachments (project_id, kind, name, media_type, size, data, created_at, view_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                project_id,
+                enum_str(&a.kind),
+                a.name,
+                a.media_type,
+                size as i64,
+                a.data,
+                now_ms(),
+                view_id
+            ],
+        )?;
+        Ok(AttachmentRef {
+            id: db.last_insert_rowid(),
+            kind: a.kind,
+            name: a.name.clone(),
+            media_type: a.media_type.clone(),
+            size,
+        })
+    }
+
+    /// The attachments among `ids` that a linked View added, in id order, with that View's id.
+    pub fn view_attachments(
+        &self,
+        ids: &[AttachmentId],
+    ) -> DbResult<Vec<(ViewId, AttachmentInput)>> {
+        let db = self.db();
+        let mut stmt = db.prepare(
+            "SELECT view_id, kind, name, media_type, data FROM attachments
+             WHERE view_id IS NOT NULL AND id IN (SELECT value FROM json_each(?1)) ORDER BY id",
+        )?;
+        stmt.query_map([to_json(&ids)], |r| {
+            let kind: String = r.get(1)?;
+            let kind = serde_json::from_value(Value::String(kind)).map_err(|e| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    1,
+                    rusqlite::types::Type::Text,
+                    Box::new(e),
+                )
+            })?;
+            Ok((
+                r.get(0)?,
+                AttachmentInput {
+                    kind,
+                    name: r.get(2)?,
+                    media_type: r.get(3)?,
+                    data: r.get(4)?,
+                },
+            ))
+        })?
+        .collect()
+    }
+
+    pub fn get_attachment(&self, id: AttachmentId) -> DbResult<Option<Attachment>> {
+        self.db()
+            .query_row(
+                "SELECT id, kind, name, media_type, size, data FROM attachments WHERE id = ?1",
+                [id],
+                |r| {
+                    let kind: String = r.get(1)?;
+                    let kind = serde_json::from_value(Value::String(kind)).map_err(|e| {
+                        rusqlite::Error::FromSqlConversionFailure(
+                            1,
+                            rusqlite::types::Type::Text,
+                            Box::new(e),
+                        )
+                    })?;
+                    Ok(Attachment {
+                        attachment: AttachmentRef {
+                            id: r.get(0)?,
+                            kind,
+                            name: r.get(2)?,
+                            media_type: r.get(3)?,
+                            size: r.get::<_, i64>(4)? as u64,
+                        },
+                        data: r.get(5)?,
+                    })
+                },
+            )
+            .optional()
+    }
+
+    // ---------- asides ----------
+
+    pub fn insert_aside(
+        &self,
+        project_id: ProjectId,
+        node_id: Option<NodeId>,
+        fork_node_id: Option<NodeId>,
+        question: &str,
+    ) -> DbResult<Aside> {
+        let now = now_ms();
+        let content = NodeContent::default();
+        let db = self.db();
+        db.execute(
+            "INSERT INTO asides (project_id, node_id, fork_node_id, status, question, content_json, created_at, updated_at)
+             VALUES (?1, ?2, ?3, 'streaming', ?4, ?5, ?6, ?6)",
+            params![project_id, node_id, fork_node_id, question, to_json(&content), now],
+        )?;
+        Ok(Aside {
+            id: db.last_insert_rowid(),
+            project_id,
+            node_id,
+            question: question.into(),
+            status: NodeStatus::Streaming,
+            content,
+            created_at: now,
+            branch_node_id: None,
+        })
+    }
+
+    pub fn set_aside_branch(&self, id: AsideId, node: NodeId) -> DbResult<()> {
+        self.db().execute(
+            "UPDATE asides SET branch_node_id = ?2 WHERE id = ?1",
+            params![id, node],
+        )?;
+        Ok(())
+    }
+
+    /// The btw's own session (from its init), for `aside.branch`.
+    pub fn set_aside_session(&self, id: AsideId, sid: &str) -> DbResult<()> {
+        self.db().execute(
+            "UPDATE asides SET claude_session_id = ?2 WHERE id = ?1",
+            params![id, sid],
+        )?;
+        Ok(())
+    }
+
+    pub fn aside_session(&self, id: AsideId) -> DbResult<Option<String>> {
+        Ok(self
+            .db()
+            .query_row(
+                "SELECT claude_session_id FROM asides WHERE id = ?1",
+                [id],
+                |r| r.get(0),
+            )
+            .optional()?
+            .flatten())
+    }
+
+    /// The reply whose session the btw forked when it was asked (`aside.branch` hangs there).
+    pub fn aside_fork(&self, id: AsideId) -> DbResult<Option<NodeId>> {
+        Ok(self
+            .db()
+            .query_row("SELECT fork_node_id FROM asides WHERE id = ?1", [id], |r| {
+                r.get(0)
+            })
+            .optional()?
+            .flatten())
+    }
+
+    /// True when the btw is soft-deleted (`get_aside` still returns it, for restore).
+    pub fn aside_deleted(&self, id: AsideId) -> DbResult<bool> {
+        Ok(self
+            .db()
+            .query_row(
+                "SELECT deleted_at IS NOT NULL FROM asides WHERE id = ?1",
+                [id],
+                |r| r.get(0),
+            )
+            .optional()?
+            .unwrap_or(false))
+    }
+
+    /// Writes the mutable fields (status, content) of `a`.
+    pub fn save_aside(&self, a: &Aside) -> DbResult<()> {
+        self.db().execute(
+            "UPDATE asides SET status = ?2, content_json = ?3, updated_at = ?4 WHERE id = ?1",
+            params![a.id, enum_str(&a.status), to_json(&a.content), now_ms()],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_aside(&self, id: AsideId) -> DbResult<Option<Aside>> {
+        self.db()
+            .query_row(
+                &format!("{ASIDE_SELECT} WHERE id = ?1"),
+                [id],
+                aside_from_row,
+            )
+            .optional()
+    }
+
+    /// Newest first, deleted ones left out.
+    pub fn list_asides(&self, project_id: ProjectId) -> DbResult<Vec<Aside>> {
+        let db = self.db();
+        let mut stmt = db.prepare(&format!(
+            "{ASIDE_SELECT} WHERE project_id = ?1 AND deleted_at IS NULL ORDER BY id DESC"
+        ))?;
+        stmt.query_map([project_id], aside_from_row)?.collect()
+    }
+
+    /// Stamps `deleted_at`; false when it already was.
+    pub fn soft_delete_aside(&self, id: AsideId) -> DbResult<bool> {
+        Ok(self.db().execute(
+            "UPDATE asides SET deleted_at = ?2 WHERE id = ?1 AND deleted_at IS NULL",
+            params![id, now_ms()],
+        )? > 0)
+    }
+
+    pub fn restore_aside(&self, id: AsideId) -> DbResult<bool> {
+        Ok(self.db().execute(
+            "UPDATE asides SET deleted_at = NULL WHERE id = ?1 AND deleted_at IS NOT NULL",
+            [id],
+        )? > 0)
+    }
+
+    /// Startup recovery, like nodes: an aside still `streaming` lost its process with the daemon.
+    pub fn fail_streaming_asides(&self) -> DbResult<usize> {
+        let stuck: Vec<Aside> = {
+            let db = self.db();
+            let mut stmt = db.prepare(&format!("{ASIDE_SELECT} WHERE status = 'streaming'"))?;
+            stmt.query_map([], aside_from_row)?
+                .collect::<DbResult<_>>()?
+        };
+        for mut a in stuck.iter().cloned() {
+            a.status = NodeStatus::Error;
+            a.content.error = Some("daemon restarted mid-answer".into());
+            a.content.end = Some(clerse_protocol::EndReason::DaemonRestarted);
+            self.save_aside(&a)?;
+        }
+        Ok(stuck.len())
+    }
+
+    // ---------- views ----------
+
+    pub fn insert_view(
+        &self,
+        project_id: ProjectId,
+        node_id: Option<NodeId>,
+        linked_id: Option<NodeId>,
+        state: ViewState,
+        tabs: Vec<ViewTab>,
+    ) -> DbResult<View> {
+        let now = now_ms();
+        let db = self.db();
+        db.execute(
+            "INSERT INTO views (project_id, node_id, linked_id, state, tabs_json, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)",
+            params![project_id, node_id, linked_id, enum_str(&state), to_json(&tabs), now],
+        )?;
+        Ok(View {
+            id: db.last_insert_rowid(),
+            project_id,
+            node_id,
+            linked_id,
+            state,
+            tabs,
+            created_at: now,
+            updated_at: now,
+        })
+    }
+
+    /// A View that is not deleted.
+    pub fn get_view(&self, id: ViewId) -> DbResult<Option<View>> {
+        self.db()
+            .query_row(
+                &format!("{VIEW_SELECT} WHERE id = ?1 AND deleted_at IS NULL"),
+                [id],
+                view_from_row,
+            )
+            .optional()
+    }
+
+    /// Oldest first, deleted ones left out.
+    pub fn list_views(&self, project_id: ProjectId) -> DbResult<Vec<View>> {
+        let db = self.db();
+        let mut stmt = db.prepare(&format!(
+            "{VIEW_SELECT} WHERE project_id = ?1 AND deleted_at IS NULL ORDER BY id"
+        ))?;
+        stmt.query_map([project_id], view_from_row)?.collect()
+    }
+
+    /// Writes the mutable fields (link, state, tabs) and stamps `updated_at` on `v`.
+    pub fn save_view(&self, v: &mut View) -> DbResult<()> {
+        v.updated_at = now_ms();
+        self.db().execute(
+            "UPDATE views SET linked_id = ?2, state = ?3, tabs_json = ?4, updated_at = ?5 WHERE id = ?1",
+            params![v.id, v.linked_id, enum_str(&v.state), to_json(&v.tabs), v.updated_at],
+        )?;
+        Ok(())
+    }
+
+    /// Stamps `deleted_at`; false when unknown or already deleted.
+    pub fn soft_delete_view(&self, id: ViewId) -> DbResult<bool> {
+        Ok(self.db().execute(
+            "UPDATE views SET deleted_at = ?2 WHERE id = ?1 AND deleted_at IS NULL",
+            params![id, now_ms()],
+        )? > 0)
+    }
+
+    pub fn restore_view(&self, id: ViewId) -> DbResult<bool> {
+        Ok(self.db().execute(
+            "UPDATE views SET deleted_at = NULL WHERE id = ?1 AND deleted_at IS NOT NULL",
+            [id],
+        )? > 0)
+    }
+
+    // ---------- events & settings ----------
+
+    pub fn insert_event(&self, node_id: Option<NodeId>, kind: &str, payload: &str) -> DbResult<()> {
+        self.db().execute(
+            "INSERT INTO events (node_id, kind, payload_json, created_at) VALUES (?1, ?2, ?3, ?4)",
+            params![node_id, kind, payload, now_ms()],
+        )?;
+        Ok(())
+    }
+
+    /// (control_request payload, permission_resolved payload) pairs for requests resolved at or
+    /// after `since`, newest first: what the permission bridge already logs, joined on
+    /// `request_id`. Auto-allows have no control_request row, so they are not here.
+    pub fn resolved_permissions(
+        &self,
+        since: i64,
+        limit: usize,
+    ) -> DbResult<Vec<(String, String)>> {
+        let db = self.db();
+        let mut stmt = db.prepare(
+            "SELECT MAX(q.id), q.payload_json, r.payload_json FROM events r
+             JOIN events q ON q.kind = 'control_request' AND q.id < r.id
+              AND json_extract(q.payload_json, '$.request_id') = json_extract(r.payload_json, '$.request_id')
+             WHERE r.kind = 'permission_resolved' AND r.created_at >= ?1
+             GROUP BY r.id ORDER BY r.id DESC LIMIT ?2",
+        )?;
+        stmt.query_map(params![since, limit as i64], |r| Ok((r.get(1)?, r.get(2)?)))?
+            .collect()
+    }
+
+    pub fn get_setting(&self, scope: &str, key: &str) -> DbResult<Option<Value>> {
+        let raw: Option<String> = self
+            .db()
+            .query_row(
+                "SELECT value_json FROM settings WHERE scope = ?1 AND key = ?2",
+                [scope, key],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(raw.and_then(|s| serde_json::from_str(&s).ok()))
+    }
+
+    pub fn set_setting(&self, scope: &str, key: &str, value: &Value) -> DbResult<()> {
+        self.db().execute(
+            "INSERT INTO settings (scope, key, value_json) VALUES (?1, ?2, ?3)
+             ON CONFLICT (scope, key) DO UPDATE SET value_json = excluded.value_json",
+            params![scope, key, value.to_string()],
+        )?;
+        Ok(())
+    }
+}
+
+const NODE_SELECT: &str = "SELECT id, project_id, parent_id, role, status, content_json,
+    claude_session_id, x, y, created_at FROM nodes";
+
+const ASIDE_SELECT: &str = "SELECT id, project_id, node_id, status, question, content_json,
+    created_at, branch_node_id FROM asides";
+
+const VIEW_SELECT: &str = "SELECT id, project_id, node_id, linked_id, state, tabs_json,
+    created_at, updated_at FROM views";
+
+fn view_from_row(r: &Row) -> DbResult<View> {
+    let bad = |i: usize, e: serde_json::Error| {
+        rusqlite::Error::FromSqlConversionFailure(i, rusqlite::types::Type::Text, Box::new(e))
+    };
+    let state: String = r.get(4)?;
+    let tabs: String = r.get(5)?;
+    Ok(View {
+        id: r.get(0)?,
+        project_id: r.get(1)?,
+        node_id: r.get(2)?,
+        linked_id: r.get(3)?,
+        state: serde_json::from_value(Value::String(state)).map_err(|e| bad(4, e))?,
+        tabs: serde_json::from_str(&tabs).map_err(|e| bad(5, e))?,
+        created_at: r.get(6)?,
+        updated_at: r.get(7)?,
+    })
+}
+
+fn aside_from_row(r: &Row) -> DbResult<Aside> {
+    let bad = |i: usize, e: serde_json::Error| {
+        rusqlite::Error::FromSqlConversionFailure(i, rusqlite::types::Type::Text, Box::new(e))
+    };
+    let status: String = r.get(3)?;
+    let content: String = r.get(5)?;
+    Ok(Aside {
+        id: r.get(0)?,
+        project_id: r.get(1)?,
+        node_id: r.get(2)?,
+        status: serde_json::from_value(Value::String(status)).map_err(|e| bad(3, e))?,
+        question: r.get(4)?,
+        content: serde_json::from_str(&content).map_err(|e| bad(5, e))?,
+        created_at: r.get(6)?,
+        branch_node_id: r.get(7)?,
+    })
+}
+
+/// (row's node, tasks, note) of the nearest ancestor-or-self of `node` with a plan row.
+type PlanRow = (NodeId, Vec<PlanTask>, Option<String>);
+
+fn plan_at(db: &Connection, node: NodeId) -> DbResult<Option<PlanRow>> {
+    db.query_row(
+        "WITH RECURSIVE up(id, depth) AS (
+             SELECT ?1, 0
+             UNION ALL SELECT n.parent_id, up.depth + 1 FROM nodes n JOIN up ON n.id = up.id
+             WHERE n.parent_id IS NOT NULL)
+         SELECT p.node_id, p.tasks_json, p.note FROM plans p JOIN up ON p.node_id = up.id
+         ORDER BY up.depth LIMIT 1",
+        [node],
+        |r| {
+            let json: String = r.get(1)?;
+            let tasks = serde_json::from_str(&json).map_err(|e| {
+                rusqlite::Error::FromSqlConversionFailure(1, rusqlite::types::Type::Text, e.into())
+            })?;
+            Ok((r.get(0)?, tasks, r.get(2)?))
+        },
+    )
+    .optional()
+}
+
+/// A turn ended with approvals nobody answered: they become `cancelled`. Resolved at the
+/// time of the call (daemon clock), never before the request.
+pub fn cancel_pending(c: &mut NodeContent) {
+    let now = now_ms();
+    for p in c
+        .tools
+        .iter_mut()
+        .filter_map(|t| t.permission.as_mut())
+        .filter(|p| p.outcome == PermissionOutcome::Pending)
+    {
+        p.outcome = PermissionOutcome::Cancelled;
+        p.resolved_at = Some(now.max(p.requested_at));
+    }
+}
+
+const PROJECT_COLS: &str = "id, path, name, created_at, starred, collection, state, trashed_at";
+
+fn save_node_on(db: &Connection, node: &Node) -> DbResult<()> {
+    db.execute(
+        "UPDATE nodes SET status = ?2, content_json = ?3, claude_session_id = ?4, updated_at = ?5
+         WHERE id = ?1",
+        params![
+            node.id,
+            enum_str(&node.status),
+            to_json(&node.content),
+            node.claude_session_id,
+            now_ms()
+        ],
+    )?;
+    Ok(())
+}
+
+fn project_from_row(r: &Row) -> DbResult<Project> {
+    let state: String = r.get(6)?;
+    Ok(Project {
+        id: r.get(0)?,
+        path: r.get(1)?,
+        name: r.get(2)?,
+        created_at: r.get(3)?,
+        starred: r.get(4)?,
+        collection: r.get(5)?,
+        state: serde_json::from_value(Value::String(state)).map_err(|e| {
+            rusqlite::Error::FromSqlConversionFailure(6, rusqlite::types::Type::Text, Box::new(e))
+        })?,
+        trashed_at: r.get(7)?,
+    })
+}
+
+fn node_from_row(r: &Row) -> DbResult<Node> {
+    let bad = |i: usize, e: serde_json::Error| {
+        rusqlite::Error::FromSqlConversionFailure(i, rusqlite::types::Type::Text, Box::new(e))
+    };
+    let role: String = r.get(3)?;
+    let status: String = r.get(4)?;
+    let content: String = r.get(5)?;
+    Ok(Node {
+        id: r.get(0)?,
+        project_id: r.get(1)?,
+        parent_id: r.get(2)?,
+        role: serde_json::from_value(Value::String(role)).map_err(|e| bad(3, e))?,
+        status: serde_json::from_value(Value::String(status)).map_err(|e| bad(4, e))?,
+        content: serde_json::from_str(&content).map_err(|e| bad(5, e))?,
+        claude_session_id: r.get(6)?,
+        x: r.get(7)?,
+        y: r.get(8)?,
+        created_at: r.get(9)?,
+    })
+}
+
+/// The snake_case wire name of a unit enum (`Role`, `NodeStatus`), so DB text == protocol text.
+fn enum_str<T: serde::Serialize>(v: &T) -> String {
+    match serde_json::to_value(v) {
+        Ok(Value::String(s)) => s,
+        _ => unreachable!("unit enums serialize to strings"),
+    }
+}
+
+fn to_json<T: serde::Serialize>(v: &T) -> String {
+    serde_json::to_string(v).expect("protocol types always serialize")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn patch_node_edits_on_the_row_as_it_is_so_two_writers_keep_both_fields() {
+        // Review-6 #2: each writer used to save its own stale copy of the whole row.
+        let dir = tempfile::tempdir().unwrap();
+        let s = std::sync::Arc::new(Store::open(&dir.path().join("t.db")).unwrap());
+        let p = s.add_project("/x", "x").unwrap();
+        let n = s
+            .insert_node(
+                p.id,
+                None,
+                Role::User,
+                NodeStatus::Done,
+                NodeContent::default(),
+            )
+            .unwrap();
+        let (a, b) = (s.clone(), s.clone());
+        let id = n.id;
+        let t1 = std::thread::spawn(move || {
+            for i in 0..200 {
+                let _ = a.patch_node(id, |n| {
+                    n.content.title = Some(format!("t{i}"));
+                    Ok::<(), ()>(())
+                });
+            }
+        });
+        let t2 = std::thread::spawn(move || {
+            for i in 0..200 {
+                let _ = b.patch_node(id, |n| {
+                    n.content.collection = Some(format!("c{i}"));
+                    Ok::<(), ()>(())
+                });
+            }
+        });
+        t1.join().unwrap();
+        t2.join().unwrap();
+        let got = s.get_node(id).unwrap().unwrap();
+        assert_eq!(got.content.title.as_deref(), Some("t199"));
+        assert_eq!(got.content.collection.as_deref(), Some("c199"));
+        // A closure error writes nothing; a missing row is None.
+        let r = s
+            .patch_node(id, |n| {
+                n.content.title = Some("never".into());
+                Err("no")
+            })
+            .unwrap();
+        assert_eq!(r.unwrap().unwrap_err(), "no");
+        assert_eq!(
+            s.get_node(id).unwrap().unwrap().content.title.as_deref(),
+            Some("t199")
+        );
+        assert!(s.patch_node(999, |_| Ok::<(), ()>(())).unwrap().is_none());
+    }
+
+    #[test]
+    fn purge_removes_what_was_deleted_before_the_cutoff_and_keeps_the_rest() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Store::open(&dir.path().join("t.db")).unwrap();
+        let p = s.add_project("/x", "x").unwrap();
+        let node = |parent| {
+            s.insert_node(
+                p.id,
+                parent,
+                Role::User,
+                NodeStatus::Done,
+                NodeContent::default(),
+            )
+            .unwrap()
+            .id
+        };
+        let (root, a, b) = (node(None), node(None), node(None));
+        let (a1, a2) = (node(Some(a)), node(Some(a)));
+        let _ = root;
+        let a2x = node(Some(a2));
+        let b1 = node(Some(b));
+        s.update_plan(a2x, |_, _| true).unwrap();
+        let on_a1 = s.insert_aside(p.id, Some(a1), None, "q").unwrap();
+        let linked = s.insert_aside(p.id, Some(root), None, "q2").unwrap();
+        s.set_aside_branch(linked.id, a).unwrap();
+        let gone = s.insert_aside(p.id, Some(root), None, "q3").unwrap();
+        let view_on_a2 = s
+            .insert_view(p.id, Some(a2), Some(a), ViewState::Open, vec![])
+            .unwrap();
+        let old_view = s
+            .insert_view(p.id, None, None, ViewState::Open, vec![])
+            .unwrap();
+        assert!(s.soft_delete_view(old_view.id).unwrap());
+        assert!(s.soft_delete_node(a).unwrap());
+        assert!(s.soft_delete_aside(gone.id).unwrap());
+        assert!(!s.soft_delete_aside(gone.id).unwrap(), "already deleted");
+        assert!(s.is_hidden(a2x).unwrap() && !s.is_hidden(root).unwrap());
+        let visible: Vec<_> = s
+            .list_visible_nodes(p.id)
+            .unwrap()
+            .iter()
+            .map(|n| n.id)
+            .collect();
+        assert_eq!(visible.len(), 3, "{visible:?}");
+        // Deleted after the cutoff: kept.
+        assert_eq!(s.purge_deleted(0).unwrap(), 0);
+        s.soft_delete_node(b1).unwrap();
+        let n = s.purge_deleted(now_ms() + 1).unwrap();
+        assert_eq!(
+            n,
+            4 + 1 + 1 + 1,
+            "a-subtree, b1, aside on a1, deleted aside"
+        );
+        assert!(s.get_node(a2x).unwrap().is_none() && s.get_node(b).unwrap().is_some());
+        assert!(s.get_aside(on_a1.id).unwrap().is_none());
+        assert!(s.get_aside(gone.id).unwrap().is_none());
+        assert_eq!(
+            s.get_aside(linked.id).unwrap().unwrap().branch_node_id,
+            None
+        );
+        assert_eq!(s.list_visible_nodes(p.id).unwrap().len(), 2);
+        // A View pointing at a purged branch stays, unlinked; a deleted View is gone.
+        let v = s.get_view(view_on_a2.id).unwrap().unwrap();
+        assert_eq!((v.node_id, v.linked_id), (None, None));
+        assert!(!s.restore_view(old_view.id).unwrap());
+        assert!(s.get_view(old_view.id).unwrap().is_none());
+    }
+
+    #[test]
+    fn migrations_run_once_and_nodes_round_trip() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.db");
+        let s = Store::open(&path).unwrap();
+        let p = s.add_project("/x", "x").unwrap();
+        assert_eq!(s.add_project("/x", "x").unwrap(), p);
+        let root = s
+            .insert_node(
+                p.id,
+                None,
+                Role::User,
+                NodeStatus::Done,
+                NodeContent::default(),
+            )
+            .unwrap();
+        let mut a = s
+            .insert_node(
+                p.id,
+                Some(root.id),
+                Role::Assistant,
+                NodeStatus::Streaming,
+                NodeContent::default(),
+            )
+            .unwrap();
+        a.content.text = "hi".into();
+        s.save_node(&a).unwrap();
+        drop(s);
+
+        let s = Store::open(&path).unwrap(); // re-open: migrations must not re-run
+        assert_eq!(s.fail_streaming_nodes().unwrap(), 1);
+        let a2 = s.get_node(a.id).unwrap().unwrap();
+        assert_eq!(a2.status, NodeStatus::Error);
+        assert_eq!(a2.content.text, "hi");
+        assert_eq!(s.ancestors(a.id).unwrap(), vec![root]);
+    }
+
+    #[test]
+    fn every_migration_file_is_applied() {
+        // 0008 once sat in migrations/ without being listed, so it never ran.
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/migrations");
+        let files = std::fs::read_dir(dir).unwrap().count();
+        assert_eq!(files, MIGRATIONS.len());
+        let tmp = tempfile::tempdir().unwrap();
+        let s = Store::open(&tmp.path().join("m.db")).unwrap();
+        let cols: Vec<String> = s
+            .db()
+            .prepare("SELECT name FROM pragma_table_info('asides')")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<DbResult<_>>()
+            .unwrap();
+        assert!(!cols.iter().any(|c| c == "plan_base"), "{cols:?}");
+    }
+
+    #[test]
+    fn migration_2_backfills_finished_at_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v1.db");
+        // A version-1 database, built by hand: only migration 0001 has run.
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(MIGRATIONS[0]).unwrap();
+        conn.pragma_update(None, "user_version", 1).unwrap();
+        conn.execute("INSERT INTO projects VALUES (1, '/x', 'x', 0)", [])
+            .unwrap();
+        let row = |id: i64, status: &str, content: &str, updated: i64| {
+            conn.execute(
+                "INSERT INTO nodes (id, project_id, role, status, content_json, created_at, updated_at)
+                 VALUES (?1, 1, 'assistant', ?2, ?3, 1, ?4)",
+                params![id, status, content, updated],
+            )
+            .unwrap();
+        };
+        row(1, "done", r#"{"text":"a"}"#, 500);
+        row(2, "error", r#"{"error":"cancelled"}"#, 600);
+        row(3, "error", r#"{"error":"daemon restarted mid-turn"}"#, 700);
+        row(4, "streaming", r#"{}"#, 800);
+        row(5, "error", r#"{"error":"failed to start /x: nope"}"#, 900);
+        row(
+            6,
+            "error",
+            r#"{"error":"claude exited without a result (1)"}"#,
+            900,
+        );
+        row(7, "error", r#"{"error":"turn task failed: panic"}"#, 900);
+        row(8, "error", r#"{"error":"max turns reached"}"#, 900);
+        drop(conn);
+
+        let finished = |s: &Store, id| s.get_node(id).unwrap().unwrap().content.finished_at;
+        let s = Store::open(&path).unwrap();
+        assert_eq!(finished(&s, 1), Some(500));
+        assert_eq!(finished(&s, 2), Some(600));
+        assert_eq!(finished(&s, 3), None, "restart: end time unknown");
+        assert_eq!(finished(&s, 4), None, "still running");
+        // Migration 0003: old error text becomes a typed reason once.
+        let end = |id| s.get_node(id).unwrap().unwrap().content.end;
+        use clerse_protocol::EndReason::*;
+        let want = [Completed, Cancelled, DaemonRestarted];
+        for (i, w) in want.into_iter().enumerate() {
+            assert_eq!(end(i as i64 + 1), Some(w));
+        }
+        assert_eq!(end(4), None, "still running");
+        let want = [SpawnFailed, Crashed, Internal, CliError];
+        for (i, w) in want.into_iter().enumerate() {
+            assert_eq!(end(i as i64 + 5), Some(w));
+        }
+        drop(s);
+        let s = Store::open(&path).unwrap(); // a second open changes nothing
+        assert_eq!(finished(&s, 1), Some(500));
+    }
+}

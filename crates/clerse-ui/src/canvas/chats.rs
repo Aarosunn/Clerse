@@ -1,0 +1,182 @@
+//! Chats on the canvas (V010-SPEC 2, 3, 6): a chat window's x closes the chat (off the canvas,
+//! kept in the Hub), a branch window's bin deletes the branch. No confirm: `u` takes either back
+//! (the model records them, `Model::close_chat` / `delete_branch`). Impls on the
+//! workbench.
+
+use clerse_protocol::NodeId;
+use gpui::{Context, Window};
+
+use crate::app::workbench::Workbench;
+use crate::canvas::scene::WinId;
+
+impl Workbench {
+    /// Whose composer history the input steps through: the chat (root node) of the window the
+    /// composer is in, so a chat and its branches share one list (V010-SPEC 2). Fixtures: the
+    /// window itself.
+    pub(crate) fn history_key(&self) -> WinId {
+        let win = self.composer_win.unwrap_or(crate::derive::EMPTY_WIN);
+        let Some(l) = self.live_ref() else {
+            return win;
+        };
+        let mut n = win as NodeId;
+        while let Some(p) = l
+            .model
+            .nodes
+            .iter()
+            .find(|x| x.id == n)
+            .and_then(|x| x.parent_id)
+        {
+            n = p;
+        }
+        n as WinId
+    }
+
+    /// The x / bin of thread window `id` (its head node).
+    pub(crate) fn close_window(&mut self, id: WinId, window: &mut Window, cx: &mut Context<Self>) {
+        self.with_live(window, cx, |l| {
+            let m = &mut l.model;
+            let node = id as NodeId;
+            let is_chat = m
+                .nodes
+                .iter()
+                .any(|n| n.id == node && n.parent_id.is_none());
+            let calls = if is_chat {
+                // The selection moves to the chat before it, so something stays selected.
+                if m.selected.map(|n| crate::btw::root_of(&m.nodes, n)) == Some(node)
+                    && m.chat_roots().len() > 1
+                {
+                    m.cycle_chat(-1);
+                }
+                m.close_chat(node)
+            } else {
+                // `node_deleted` moves a selection inside the branch to its parent.
+                m.delete_branch(node)
+            };
+            l.send_all(calls);
+            l.dirty = true;
+        });
+        cx.notify();
+    }
+}
+
+// ---- the crumb's chat switcher (V010-SPEC 2; rows and keys in `app::switcher`)
+
+use std::rc::Rc;
+
+use gpui::{AnyElement, IntoElement, div};
+
+use crate::app::switcher;
+use crate::canvas::fit::popout_start;
+use crate::canvas::scene::Rect;
+
+/// A dismiss this soon after opening was the second click of a double click on the title.
+const DOUBLE_CLICK_MS: f64 = 400.;
+
+/// The list's left edge from the crumb popout's (the crumb's own padding, frame.rs `CRUMB_PAD`).
+const SWITCHER_INSET: f32 = 28.;
+
+impl Workbench {
+    /// Live canvas only: a click on the crumb's chat title toggles the list; a double click
+    /// closes it and renames the selected chat or branch (the field `e` opens).
+    pub(crate) fn switcher_handler(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Option<clerse_theme::components::ThreadHandler> {
+        self.live_ref()?;
+        let this = cx.entity().downgrade();
+        Some(Rc::new(move |clicks, w, cx| {
+            this.update(cx, |t, cx| {
+                // The crumb occludes the canvas press that would focus the workbench.
+                w.focus(&t.focus);
+                if clicks >= 2 {
+                    t.rename_chat(w, cx);
+                } else {
+                    t.toggle_switcher();
+                }
+                cx.notify();
+            })
+            .ok();
+        }))
+    }
+
+    /// Close the list and open the rename field of the selected chat or branch.
+    fn rename_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.switcher = None;
+        if let Some(win) = self.scene.selected {
+            self.start_rename(win, window, cx);
+        }
+    }
+
+    fn toggle_switcher(&mut self) {
+        self.switcher_at = self.now_ms();
+        let rows = switcher::rows(&self.scene);
+        self.switcher = match self.switcher {
+            Some(_) => None,
+            None if rows.is_empty() || !self.on_canvas() => None,
+            None => Some(rows.iter().position(|r| r.current).unwrap_or(0)),
+        };
+    }
+
+    /// The open list under the crumb (an empty element while it is closed).
+    pub(crate) fn switcher_overlay(&self, c: Rect, len: f32, cx: &mut Context<Self>) -> AnyElement {
+        let Some(cursor) = self.switcher.filter(|_| self.on_canvas()) else {
+            return div().into_any_element();
+        };
+        let rows = switcher::rows(&self.scene);
+        let (a, b) = (cx.entity().downgrade(), cx.entity().downgrade());
+        switcher::list(
+            &rows,
+            cursor.min(rows.len().saturating_sub(1)),
+            (
+                c.x + popout_start(c, len) + SWITCHER_INSET,
+                c.y + crate::canvas::fit::CRUMB_DEPTH,
+            ),
+            Rc::new(move |i, w, cx| {
+                a.update(cx, |t, cx| t.switcher_pick(i, w, cx)).ok();
+            }),
+            // The list opens under the pointer, so its backdrop takes a double click's second
+            // click: that one renames, as a double click on the title does.
+            Rc::new(move |w, cx| {
+                b.update(cx, |t, cx| {
+                    if t.now_ms() - t.switcher_at < DOUBLE_CLICK_MS {
+                        t.rename_chat(w, cx);
+                    }
+                    t.switcher = None;
+                    cx.notify();
+                })
+                .ok();
+            }),
+        )
+    }
+
+    /// Keys while the list is open: arrows / j k move, Enter picks, Esc closes; the rest close
+    /// it too, so nothing reaches the canvas behind it.
+    pub(crate) fn switcher_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(cursor) = self.switcher else {
+            return;
+        };
+        let n = switcher::rows(&self.scene).len();
+        match (key, switcher::step(cursor, n, key)) {
+            (_, Some(next)) => self.switcher = Some(next),
+            ("enter", _) => return self.switcher_pick(cursor, window, cx),
+            _ => self.switcher = None,
+        }
+        cx.notify();
+    }
+
+    /// Select chat row `i` (its newest reply; the camera follows) and close the list.
+    fn switcher_pick(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.switcher = None;
+        let Some(row) = switcher::rows(&self.scene).get(i).cloned() else {
+            return cx.notify();
+        };
+        // As a click on its window: the chat's newest reply, where a prompt continues it.
+        self.with_live(window, cx, |l| {
+            let pick =
+                crate::btw::pick_node(&l.model.nodes, &l.win_of_node, l.model.selected, row.win);
+            l.model.select(pick.or(Some(row.win as NodeId)));
+            l.dirty = true;
+        });
+        cx.notify();
+    }
+}

@@ -1,7 +1,7 @@
 use super::*;
-use crate::menu_live::MenuScreen;
+use crate::hub::live::MenuScreen;
 
-// ---------- the menu (menu_live) ----------
+// ---------- the menu (hub::live) ----------
 
 /// `model()` with a second project, the menu open and its data loaded.
 fn menu_model() -> Model {
@@ -134,7 +134,7 @@ fn with_no_projects_the_live_app_starts_on_the_canvas_to_add_one() {
         Ok(json!([])),
     );
     assert_eq!(m.view, View::Menu);
-    let home = crate::menu_live::scene(&m.menu_live(0), &m.menu)
+    let home = crate::hub::live::scene(&m.menu_live(0), &m.menu)
         .screen
         .unwrap();
     assert_eq!(home.shell.sidebar.new_label, "New");
@@ -148,17 +148,17 @@ fn with_no_projects_the_live_app_starts_on_the_canvas_to_add_one() {
 fn a_notice_shows_in_the_hub_footer_and_on_the_canvas_status() {
     let mut m = menu_model();
     m.notice("no folder picked".into());
-    let home = crate::menu_live::scene(&m.menu_live(0), &m.menu)
+    let home = crate::hub::live::scene(&m.menu_live(0), &m.menu)
         .screen
         .unwrap();
     assert_eq!(home.shell.status.extra, "no folder picked");
     assert!(m.status_is_error());
     // Like any toast it goes with the next action: a click, or leaving the Hub.
     let toast = |m: &Model| {
-        let home = crate::menu_live::scene(&m.menu_live(0), &m.menu).screen;
+        let home = crate::hub::live::scene(&m.menu_live(0), &m.menu).screen;
         home.unwrap().shell.status.extra == "no folder picked"
     };
-    m.menu_click(crate::menu_live::Click::Dismiss);
+    m.menu_click(crate::hub::live::Click::Dismiss);
     assert!(!toast(&m));
     m.notice("no folder picked".into());
     m.leave_menu(View::Canvas);
@@ -306,16 +306,16 @@ fn an_inbox_allow_click_sends_what_y_sends_after_the_same_hold() {
         m.menu.screen = MenuScreen::Inbox;
         m.menu.request = Some("r1".into());
         let now = if by_click {
-            m.menu_click(crate::menu_live::Click::Key(
-                crate::menu_live::KeyBtn::Allow,
+            m.menu_click(crate::hub::live::Click::Key(
+                crate::hub::live::KeyBtn::Allow,
             ))
         } else {
             press(&mut m, &["y"])
         };
         assert!(now.is_empty(), "held, not sent at once");
         let held = m.menu.held.clone();
-        let sent: Vec<Vec<Call>> = (0..crate::menu_live::HOLD_TICKS)
-            .map(|_| crate::menu_live::due(&mut m.menu, &m.permissions, 0))
+        let sent: Vec<Vec<Call>> = (0..crate::hub::live::HOLD_TICKS)
+            .map(|_| crate::hub::live::due(&mut m.menu, &m.permissions, 0))
             .collect();
         (held, sent)
     };
@@ -346,10 +346,10 @@ fn inbox_y_in_the_menu_answers_and_tab_goes_back() {
     m.menu.screen = MenuScreen::Inbox;
     // Entering the inbox pins the request under the cursor (the palette does this).
     m.menu.request = Some("r1".into());
-    // Held for its undo window (menu_live::Held), then sent by the view's ticker.
+    // Held for its undo window (hub::live::Held), then sent by the view's ticker.
     assert!(press(&mut m, &["y"]).is_empty());
-    let sent: Vec<Call> = (0..crate::menu_live::HOLD_TICKS)
-        .flat_map(|_| crate::menu_live::due(&mut m.menu, &m.permissions, 0))
+    let sent: Vec<Call> = (0..crate::hub::live::HOLD_TICKS)
+        .flat_map(|_| crate::hub::live::due(&mut m.menu, &m.permissions, 0))
         .collect();
     assert_eq!(
         sent,

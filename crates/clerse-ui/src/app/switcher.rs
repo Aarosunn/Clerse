@@ -1,0 +1,156 @@
+//! The crumb's chat switcher (V010-SPEC 2): the chat title and its caret open a list of this
+//! workspace's chats on the canvas (status dot, branch count); arrows / j k move, Enter picks,
+//! Esc closes; a double click on the title renames the chat instead. Rows come from the scene,
+//! so the list shows exactly the chats drawn. Pure except `list`.
+
+use std::rc::Rc;
+
+use clerse_theme::components as ui;
+use clerse_theme::tokens::SWITCHER_W;
+use gpui::{AnyElement, App, IntoElement, Window, div, prelude::*, px};
+
+use crate::canvas::layout::MAIN;
+use crate::canvas::scene::{Dot, Scene, TabStatus, WinId, WinKind};
+
+type OnPick = Rc<dyn Fn(usize, &mut Window, &mut App)>;
+type OnDismiss = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// One chat in the list.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Row {
+    /// The chat's window (its root node).
+    pub win: WinId,
+    pub title: String,
+    pub branches: usize,
+    pub dot: Dot,
+    pub word: String,
+    /// The selection is in this chat (its window or a branch of it).
+    pub current: bool,
+}
+
+/// The chats drawn on the canvas, top row first.
+pub fn rows(scene: &Scene) -> Vec<Row> {
+    let threads = || {
+        scene
+            .windows
+            .iter()
+            .filter(|w| w.kind == WinKind::Thread && w.section.is_some_and(|s| s >= MAIN))
+    };
+    let mut out: Vec<(Option<u32>, Row)> = threads()
+        .filter(|w| w.branch.as_deref() == Some("main"))
+        .map(|w| {
+            let mates = || threads().filter(|o| o.section == w.section);
+            let dot = match &w.status {
+                TabStatus::Waiting => Dot::Waiting,
+                s if s.live() => Dot::Running,
+                _ => Dot::Idle,
+            };
+            let row = Row {
+                win: w.id,
+                title: w.title.clone(),
+                branches: mates().count().saturating_sub(1),
+                dot,
+                word: w.status.word().to_string(),
+                current: mates().any(|o| Some(o.id) == scene.selected),
+            };
+            (w.section, row)
+        })
+        .collect();
+    out.sort_by_key(|(s, _)| *s);
+    out.into_iter().map(|(_, r)| r).collect()
+}
+
+/// The cursor after `key` in a list of `n` rows, or `None` when the key is not a move.
+pub fn step(cursor: usize, n: usize, key: &str) -> Option<usize> {
+    let n = n.max(1);
+    match key {
+        "down" | "j" => Some((cursor + 1) % n),
+        "up" | "k" => Some((cursor + n - 1) % n),
+        _ => None,
+    }
+}
+
+fn branches(n: usize) -> String {
+    match n {
+        1 => "1 branch".into(),
+        n => format!("{n} branches"),
+    }
+}
+
+/// The open list, under the crumb's title at screen point (x, y).
+pub fn list(
+    rows: &[Row],
+    cursor: usize,
+    (x, y): (f32, f32),
+    on_pick: OnPick,
+    on_dismiss: OnDismiss,
+) -> AnyElement {
+    let items: Vec<ui::PopoverRow> = rows
+        .iter()
+        .map(|r| {
+            let right = if r.word.is_empty() {
+                branches(r.branches)
+            } else {
+                format!("{} · {}", branches(r.branches), r.word)
+            };
+            ui::popover_row(r.title.clone())
+                .right(right)
+                .selected(r.current)
+                .dot(crate::chat::items::dot_state(r.dot))
+        })
+        .collect();
+    let anchor = div().w(px(1.)).h(px(1.));
+    div()
+        .absolute()
+        .left(px(x))
+        .top(px(y))
+        .child(
+            ui::popover("chat-switcher", anchor, items, cursor)
+                .below()
+                .width(SWITCHER_W)
+                .on_pick(move |i, w, cx| on_pick(i, w, cx))
+                .on_dismiss(move |w, cx| on_dismiss(w, cx)),
+        )
+        .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fixtures;
+
+    #[test]
+    fn steps_wrap_and_other_keys_are_not_moves() {
+        assert_eq!(step(0, 3, "down"), Some(1));
+        assert_eq!(step(2, 3, "j"), Some(0));
+        assert_eq!(step(0, 3, "up"), Some(2));
+        assert_eq!(step(0, 3, "enter"), None);
+        assert_eq!(step(0, 0, "down"), Some(0));
+    }
+
+    #[test]
+    fn rows_are_the_main_windows_of_chat_sections_with_their_branch_counts() {
+        let mut scene = fixtures::load("canvas-1").unwrap();
+        // Two chat rows: window 1 with a branch, window 9 alone; window 9 is selected.
+        let mut wins = scene.windows.clone();
+        wins.retain(|w| w.kind == WinKind::Thread);
+        let mut a = wins[0].clone();
+        a.id = 1;
+        a.section = Some(MAIN);
+        a.branch = Some("main".into());
+        let mut b = a.clone();
+        b.id = 5;
+        b.branch = Some("try".into());
+        let mut c = a.clone();
+        c.id = 9;
+        c.section = Some(MAIN + 1);
+        c.title = "second".into();
+        scene.windows = vec![c, a, b];
+        scene.selected = Some(9);
+        let r = rows(&scene);
+        assert_eq!(r.iter().map(|r| r.win).collect::<Vec<_>>(), [1, 9]);
+        assert_eq!((r[0].branches, r[1].branches), (1, 0));
+        assert!(!r[0].current && r[1].current);
+        assert_eq!(branches(1), "1 branch");
+    }
+}

@@ -1,19 +1,16 @@
 //! Clerse daemon: owns the conversation DAG in SQLite, drives `claude -p` (one turn per chat, ADR 0008),
 //! bridges permission prompts, and serves the `clerse_protocol` API on a Unix socket.
 //!
-//! Module map: `store` (SQLite) · `aside` (side questions) · `claude` (command builder + line parser + turn runner) · `live` (persistent processes) · `context` (context-usage snapshots) ·
-//! `permissions` (pending approvals) · `view` (Views) · `ipc` (socket server, request dispatch).
+//! Module map: `data` (SQLite store) · `control` (permission bridge) · `execution` (pool of persistent processes) ·
+//! `comm` (socket server, request dispatch) · `drivers` (`claude` command builder, line parser, turn runner) ·
+//! `features` (btw side questions, chat, plan, context snapshots, Views).
 
-mod aside;
-mod chat;
-mod claude;
-mod context;
-mod ipc;
-mod live;
-mod permissions;
-mod plan;
-mod store;
-mod view;
+mod comm;
+mod control;
+mod data;
+mod drivers;
+mod execution;
+mod features;
 
 use clerse_protocol::{Event, ProjectId};
 use std::io;
@@ -31,8 +28,8 @@ pub struct Config {
 
 /// State shared by every connection and turn.
 pub(crate) struct App {
-    pub store: store::Store,
-    pub perms: permissions::Permissions,
+    pub store: data::store::Store,
+    pub perms: control::permissions::Permissions,
     /// Every emitted event, tagged with its project; each connection filters by subscription.
     pub events: broadcast::Sender<(ProjectId, Event)>,
     /// Running turns by chat root (ADR 0008): at most one per chat, at most `max_turns` in all.
@@ -41,7 +38,7 @@ pub(crate) struct App {
     /// Running side questions (ADR 0007): wakes one to kill it. Independent of `turns`.
     pub(crate) asides: Mutex<std::collections::HashMap<clerse_protocol::AsideId, Arc<Notify>>>,
     /// Idle persistent `claude` processes (P1, ADR 0009); running turns hold theirs themselves.
-    pub(crate) live: live::Pool,
+    pub(crate) live: execution::pool::Pool,
     pub claude_bin: PathBuf,
     /// Connections, turns and timers, so shutdown can stop them all (and kill `claude`).
     tasks: Mutex<JoinSet<()>>,
@@ -159,12 +156,12 @@ impl Handle {
 pub async fn start(config: Config) -> io::Result<Handle> {
     // Socket first: a second daemon must fail here, before it can touch (and "recover") the DB
     // of a running one.
-    let (listener, lock) = ipc::bind(&config.socket).await?;
+    let (listener, lock) = comm::socket::bind(&config.socket).await?;
     match open_store(&config) {
         Ok(store) => {
             let app = Arc::new(App {
                 store,
-                perms: permissions::Permissions::default(),
+                perms: control::permissions::Permissions::default(),
                 events: broadcast::channel(4096).0,
                 turns: Mutex::new(Default::default()),
                 asides: Mutex::new(Default::default()),
@@ -172,7 +169,7 @@ pub async fn start(config: Config) -> io::Result<Handle> {
                 claude_bin: config.claude_bin,
                 tasks: Mutex::new(JoinSet::new()),
             });
-            let accept = tokio::spawn(ipc::accept_loop(app.clone(), listener));
+            let accept = tokio::spawn(comm::socket::accept_loop(app.clone(), listener));
             Ok(Handle {
                 app,
                 accept,
@@ -187,7 +184,7 @@ pub async fn start(config: Config) -> io::Result<Handle> {
     }
 }
 
-fn open_store(config: &Config) -> io::Result<store::Store> {
+fn open_store(config: &Config) -> io::Result<data::store::Store> {
     if let Some(dir) = config.db_path.parent() {
         create_private_dir(dir, 0o700)?;
     }
@@ -201,7 +198,7 @@ fn open_store(config: &Config) -> io::Result<store::Store> {
             .mode(0o600)
             .open(&config.db_path)?;
     }
-    let store = store::Store::open(&config.db_path).map_err(io::Error::other)?;
+    let store = data::store::Store::open(&config.db_path).map_err(io::Error::other)?;
     for suffix in ["", "-wal", "-shm"] {
         let mut p = config.db_path.clone().into_os_string();
         p.push(suffix);

@@ -1,0 +1,291 @@
+//! Requests, responses and the envelope the daemon writes to a client.
+
+use crate::events::Event;
+use crate::records::{
+    AsideId, AttachmentId, AttachmentInput, Author, CanvasLayout, Decision, ItemState, Node,
+    NodeId, ProjectId, TurnOptions, ViewId, ViewState, ViewTab,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct Request {
+    pub id: u64,
+    #[serde(flatten)]
+    pub call: Call,
+}
+
+/// Every method. Each doc line says what `result` holds.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(tag = "method", content = "params")]
+pub enum Call {
+    /// → `Project[]`, trashed ones left out unless `include_trashed`.
+    #[serde(rename = "project.list")]
+    ProjectList {
+        #[serde(default)]
+        include_trashed: bool,
+    },
+    /// → `Project`. Sets what is given: `starred`, `collection` (`""` clears it), `state`
+    /// (`trashed` is soft: it stamps `trashed_at`, nothing is deleted). Emits `project_updated`.
+    /// `not_found`; `bad_request` for a collection over 60 characters.
+    #[serde(rename = "project.update")]
+    ProjectUpdate {
+        project_id: ProjectId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        starred: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        collection: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        state: Option<ItemState>,
+    },
+    /// → the chat's root `Node`. Sets what is given on the ROOT node's content (`not_found`;
+    /// `bad_request` when `node_id` is not a root). `by` says who writes `title` / `description`:
+    /// an `agent` write never replaces an `owner` one (it succeeds and changes nothing); an
+    /// `owner` write replaces anything; `""` clears (a cleared title falls back to the client's
+    /// derived one). Only the owner may set `starred`, `collection` (`""` clears) or `state`.
+    /// Emits `node_updated` when something changed.
+    #[serde(rename = "chat.update")]
+    ChatUpdate {
+        node_id: NodeId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        description: Option<String>,
+        by: Author,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        starred: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        collection: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        state: Option<ItemState>,
+    },
+    /// → the chat's root `Node`. Closes (`true`) or reopens (`false`) a chat on the canvas; a
+    /// running turn keeps running. Emits `node_updated` when it changed. `bad_request` when
+    /// `node_id` is not a root, `not_found` if unknown.
+    #[serde(rename = "chat.canvas")]
+    ChatCanvas { node_id: NodeId, off_canvas: bool },
+    /// → `Project`. Adding an existing path returns the existing project.
+    #[serde(rename = "project.add")]
+    ProjectAdd { path: String },
+    /// → `Node[]` in tree preorder (see [`preorder`](crate::preorder)). Deleted branches are left out.
+    #[serde(rename = "node.list")]
+    NodeList { project_id: ProjectId },
+    /// → `null`. Deletes the branch that starts at `node_id` (soft: it and everything under it
+    /// leave `node.list`; `node.restore` undoes). Emits `node_deleted`. `bad_request` for a root
+    /// (trash a chat with `chat.update`) or while a turn runs in it; `not_found` if unknown or hidden.
+    #[serde(rename = "node.delete")]
+    NodeDelete { node_id: NodeId },
+    /// → `Node[]`: what came back, in preorder (`[]` when `node_id` was not deleted). Emits
+    /// `node_created` for each. `not_found` if unknown.
+    #[serde(rename = "node.restore")]
+    NodeRestore { node_id: NodeId },
+    /// → `Node`: a new empty draft user node under `parent_id` (or a new root).
+    #[serde(rename = "branch.create")]
+    BranchCreate {
+        project_id: ProjectId,
+        #[serde(default)]
+        parent_id: Option<NodeId>,
+    },
+    /// → [`TurnStarted`]. Fills `node_id` if it is a draft, else adds a user child to it.
+    /// Progress arrives as events on `events.subscribe`. One turn per chat (root), at most
+    /// `global/max_concurrent_turns` (default 2) across chats; otherwise `busy` (ADR 0008).
+    #[serde(rename = "turn.send")]
+    /// `model` / `effort` (all optional, see [`TurnOptions`]) ride beside `prompt`.
+    TurnSend {
+        node_id: NodeId,
+        prompt: String,
+        #[serde(flatten)]
+        options: TurnOptions,
+        /// Images and text the message carries (see [`AttachmentInput`]); limits in PROTOCOL.md.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        attachments: Vec<AttachmentInput>,
+    },
+    /// → [`Aside`](crate::Aside) (status `streaming`). Never `busy` because a turn runs; `busy` when two asides
+    /// already run. `not_found` for an unknown node.
+    #[serde(rename = "aside.ask")]
+    AsideAsk { node_id: NodeId, prompt: String },
+    /// → `Aside[]` of the project, newest first.
+    #[serde(rename = "aside.list")]
+    AsideList { project_id: ProjectId },
+    /// → `null`. Kills that aside's process; it ends `error` "cancelled". No-op when not running.
+    #[serde(rename = "aside.cancel")]
+    AsideCancel { aside_id: AsideId },
+    /// → `null`. Hides a finished aside (soft: `aside.restore` brings it back). Emits
+    /// `aside_deleted`. `bad_request` while it streams, `not_found` if unknown or already deleted.
+    #[serde(rename = "aside.delete")]
+    AsideDelete { aside_id: AsideId },
+    /// → [`Aside`](crate::Aside). Undoes `aside.delete`; emits `aside_updated` (no-op when not deleted).
+    /// `not_found` if unknown.
+    #[serde(rename = "aside.restore")]
+    AsideRestore { aside_id: AsideId },
+    /// → [`Aside`](crate::Aside) with `branch_node_id`. Makes a branch under the reply the btw forked: a finished
+    /// btw's question + answer, carrying its own session (no model call); without one, the
+    /// question asked again as a turn. A btw that already has a branch returns it unchanged.
+    /// Emits `aside_updated`. `bad_request` before the chat's first reply, `busy` like
+    /// `turn.send` (re-ask only), `not_found`.
+    #[serde(rename = "aside.branch")]
+    AsideBranch { aside_id: AsideId },
+    /// → [`CanvasLayout`] of the project (empty when none was saved). `not_found` for an
+    /// unknown project.
+    #[serde(rename = "canvas.get")]
+    CanvasGet { project_id: ProjectId },
+    /// → `null`. Replaces the project's canvas layout. `not_found` for an unknown project;
+    /// `bad_request` for a non-finite number, a zoom <= 0, a negative size, an `unknown` kind or
+    /// more than 4096 windows.
+    #[serde(rename = "canvas.set")]
+    CanvasSet {
+        project_id: ProjectId,
+        layout: CanvasLayout,
+    },
+    /// → `View[]` of the project, oldest first, deleted ones left out.
+    #[serde(rename = "view.list")]
+    ViewList { project_id: ProjectId },
+    /// → [`View`](crate::View). Emits `view_updated`. `not_found` for an unknown project or a node (`node_id`,
+    /// `linked_id`, a tab's `node_id`) not in it or deleted; `bad_request` for a bad tab.
+    #[serde(rename = "view.create")]
+    ViewCreate {
+        project_id: ProjectId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        node_id: Option<NodeId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        linked_id: Option<NodeId>,
+        #[serde(default)]
+        state: ViewState,
+        tabs: Vec<ViewTab>,
+    },
+    /// → [`View`](crate::View). Sets what is given: `state`, `tabs` (the whole list), `linked_id` (link) or
+    /// `unlink: true` (not both). Emits `view_updated`. Errors as `view.create`; `not_found` for an
+    /// unknown or deleted View.
+    #[serde(rename = "view.update")]
+    ViewUpdate {
+        view_id: ViewId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        state: Option<ViewState>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tabs: Option<Vec<ViewTab>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        linked_id: Option<NodeId>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        unlink: bool,
+    },
+    /// → `null`. Hides a View (soft: `view.restore` brings it back). Emits `view_deleted`.
+    /// `not_found` if unknown or already deleted.
+    #[serde(rename = "view.delete")]
+    ViewDelete { view_id: ViewId },
+    /// → [`View`](crate::View). Undoes `view.delete`; emits `view_updated` (no-op when not deleted).
+    #[serde(rename = "view.restore")]
+    ViewRestore { view_id: ViewId },
+    /// → [`Attachment`](crate::Attachment). `not_found` for an unknown id.
+    #[serde(rename = "attachment.get")]
+    AttachmentGet { id: AttachmentId },
+    /// → [`TurnStarted`]. Asks the sent user message `node_id` again as a NEW SIBLING turn: a new
+    /// user node under the same parent (a new root if `node_id` is a root) with
+    /// `content.resend_of = node_id` and the text `prompt` (default: the original text, i.e. a
+    /// retry; given, i.e. edit-and-resend). The original turn is never changed (ADR 0005).
+    /// Errors: `not_found`, `bad_request` (assistant node, draft, empty prompt), `busy`.
+    #[serde(rename = "turn.resend")]
+    TurnResend {
+        node_id: NodeId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        prompt: Option<String>,
+    },
+    /// → [`ContextUsage`](crate::ContextUsage) snapshot taken when assistant node `node_id`'s turn ended, or `null` when
+    /// it has none (turn failed or cancelled, the CLI did not answer, node older than the feature,
+    /// or not an assistant node). `not_found` for an unknown node.
+    #[serde(rename = "context.usage")]
+    ContextUsage { node_id: NodeId },
+    /// → `PlanTask[]`: the plan of the branch as it stood at `node_id` (the plan of the nearest
+    /// ancestor-or-self that has one; `[]` when none). `not_found` for an unknown node.
+    #[serde(rename = "plan.get")]
+    PlanGet { node_id: NodeId },
+    /// → `null`. Stops the running turn of the chat `node_id` belongs to (kills the `claude`
+    /// process group); its assistant node ends as Error "cancelled". Without `node_id`: every
+    /// running turn (the old meaning, for clients that predate several chats). A chat with no
+    /// running turn is a no-op; `not_found` for an unknown node.
+    #[serde(rename = "turn.cancel")]
+    TurnCancel {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        node_id: Option<NodeId>,
+    },
+    /// → `PermissionRequest[]` still pending. Afterwards this connection receives the
+    /// project's events. Replaces any earlier subscription on the same connection.
+    #[serde(rename = "events.subscribe")]
+    EventsSubscribe { project_id: ProjectId },
+    /// → [`Inbox`](crate::Inbox): pending requests across every project, and the decided ones resolved at or
+    /// after `since` (unix ms; default 0), newest first, at most 200.
+    #[serde(rename = "inbox.list")]
+    InboxList {
+        #[serde(default)]
+        since: i64,
+    },
+    /// → `null`
+    #[serde(rename = "permission.respond")]
+    PermissionRespond {
+        request_id: String,
+        decision: Decision,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        updated_input: Option<Value>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        message: Option<String>,
+    },
+    /// → the stored JSON value, or `null`
+    #[serde(rename = "settings.get")]
+    SettingsGet { scope: String, key: String },
+    /// → `null`
+    #[serde(rename = "settings.set")]
+    SettingsSet {
+        scope: String,
+        key: String,
+        value: Value,
+    },
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct TurnStarted {
+    pub user_node: Node,
+    pub assistant_node: Node,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct Response {
+    pub id: u64,
+    #[serde(flatten)]
+    pub outcome: Outcome,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum Outcome {
+    Result(Value),
+    Error(RpcError),
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct RpcError {
+    /// One of: `bad_request`, `not_found`, `busy`, `internal`.
+    pub code: String,
+    pub message: String,
+}
+
+/// Anything the daemon writes to a client.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(untagged)]
+pub enum ServerMsg {
+    Response(Response),
+    /// Boxed: `Event` is much bigger than `Response` (clippy `large_enum_variant`).
+    Event(Box<Event>),
+}
+
+impl ServerMsg {
+    pub fn event(e: Event) -> Self {
+        ServerMsg::Event(Box::new(e))
+    }
+}
+
+/// Serialize one message as a single NDJSON line (trailing `\n` included).
+pub fn encode<T: Serialize>(msg: &T) -> String {
+    // serde_json escapes newlines inside strings, so one message is always one line.
+    let mut s = serde_json::to_string(msg).expect("protocol types always serialize");
+    s.push('\n');
+    s
+}

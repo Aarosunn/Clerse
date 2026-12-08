@@ -6,8 +6,8 @@
 
 use clerse_protocol::{Call, Node, NodeId, View, ViewId, ViewKind, ViewState, ViewTab};
 
+use crate::canvas::scene::{Body, Rect, WinId, WinKind};
 use crate::derive::{attach_kind, attachment_window, file_name, str_of};
-use crate::scene::{Body, Rect, WinId, WinKind};
 use crate::state::Model;
 
 /// Window ids of Views carry this bit (thread windows are node ids; pinned files use bit 61).
@@ -139,7 +139,7 @@ pub fn chip_title(title: &str, n: usize, view_w: f32) -> String {
     let n = n.max(1) as f32;
     let share = (view_w - 16. - 4. * (n - 1.)) / n;
     let room = (VIEW_CHIP_MAX_W.min(share) - 20.).max(16.);
-    if crate::views::fit::est_text(title, TYPE_LABEL) <= room {
+    if crate::canvas::fit::est_text(title, TYPE_LABEL) <= room {
         return title.to_string();
     }
     let keep = ((room / (TYPE_LABEL * 0.5)) as usize).saturating_sub(1);
@@ -250,7 +250,7 @@ fn tabs_call(view_id: ViewId, tabs: Vec<ViewTab>) -> Call {
 
 /// The chat or branch window closest to a View's rect (V010 §4 "Link": a click on an
 /// unlinked chain links to it): point-to-rect distance from the View's upper middle.
-pub fn closest(view: Rect, windows: &[crate::scene::Win]) -> Option<WinId> {
+pub fn closest(view: Rect, windows: &[crate::canvas::scene::Win]) -> Option<WinId> {
     let (cx, cy) = (view.x + view.w / 2., view.y + view.h.min(200.) / 2.);
     let dist = |r: &Rect| {
         let dx = (r.x - cx).max(cx - (r.x + r.w)).max(0.);
@@ -577,7 +577,7 @@ pub fn user_file_view(
 ) -> Result<Vec<Call>, String> {
     let project_id = model.project.ok_or("add a project first")?;
     let node = node.ok_or("open a chat first: a View belongs to a chat")?;
-    let a = crate::attach::read_file(path)?;
+    let a = crate::chat::attach::read_file(path)?;
     let mut tab = ViewTab {
         kind: ViewKind::File,
         title: cut(&a.name, 200),

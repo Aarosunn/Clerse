@@ -1,8 +1,8 @@
 //! Clerse GPUI client: argument parsing and app bootstrap. The window is a
-//! `clerse_ui::views::Workbench`: live against the daemon socket by default, or a fixture scene
-//! (`--fixture <name>`), or a recorded daemon session (`--replay <tape>`, served on a private
-//! socket). Everything else lives in the library: model (`state`), scene (`derive`, `layout`,
-//! `route`), views.
+//! `clerse_ui::app::Workbench`: live against the daemon socket by default, or a fixture
+//! scene (`--fixture <name>`), or a recorded daemon session (`--replay <tape>`, served on a
+//! private socket). Everything else lives in the library: model (`state`), scene (`derive`,
+//! `canvas::layout`, `app::route`), views.
 
 use gpui::{
     App, AppContext, Application, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size,
@@ -43,7 +43,7 @@ fn main() {
             gallery_page = Some(p);
             return None;
         }
-        if let Some(s) = clerse_ui::menu_fixtures::load(&name) {
+        if let Some(s) = clerse_ui::fixtures::menu::load(&name) {
             menu = Some(s);
             return None;
         }
@@ -77,10 +77,10 @@ fn main() {
         .run(move |cx: &mut App| {
             clerse_theme::init(cx);
             // Opens at the mockups' 1600 x 1000; every screen fits any size down to the minimum
-            // (`views::fit::{MIN_W, MIN_H}`).
+            // (`canvas::fit::{MIN_W, MIN_H}`).
             let (w, h) = (
-                clerse_ui::views::fit::DESIGN_W,
-                clerse_ui::views::fit::DESIGN_H,
+                clerse_ui::canvas::fit::DESIGN_W,
+                clerse_ui::canvas::fit::DESIGN_H,
             );
             let bounds = Bounds::centered(None, size(px(w), px(h)), cx);
             let options = WindowOptions {
@@ -91,8 +91,8 @@ fn main() {
                 }),
                 app_id: Some("clerse".into()),
                 window_min_size: Some(size(
-                    px(clerse_ui::views::fit::MIN_W),
-                    px(clerse_ui::views::fit::MIN_H),
+                    px(clerse_ui::canvas::fit::MIN_W),
+                    px(clerse_ui::canvas::fit::MIN_H),
                 )),
                 ..Default::default()
             };
@@ -100,7 +100,7 @@ fn main() {
                 _ if menu.is_some() => {
                     let scene = menu.take().expect("checked");
                     cx.open_window(options, |window, cx| {
-                        cx.new(|cx| clerse_ui::views::menu::MenuView::new(scene, window, cx))
+                        cx.new(|cx| clerse_ui::hub::view::MenuView::new(scene, window, cx))
                     })
                     .map(|_| ())
                 }
@@ -112,10 +112,10 @@ fn main() {
                     .map(|_| ())
                 }
                 Some(scene) => {
-                    clerse_ui::views::bind_keys(cx);
+                    clerse_ui::app::bind_keys(cx);
                     cx.open_window(options, |window, cx| {
                         cx.new(|cx| {
-                            let mut wb = clerse_ui::views::Workbench::new(scene, window, cx);
+                            let mut wb = clerse_ui::app::Workbench::new(scene, window, cx);
                             if splash {
                                 wb.show_splash();
                             }
@@ -125,11 +125,11 @@ fn main() {
                     .map(|_| ())
                 }
                 None => {
-                    clerse_ui::views::bind_keys(cx);
+                    clerse_ui::app::bind_keys(cx);
                     cx.open_window(options, |window, cx| {
                         // TitlebarOptions alone leaves the title empty on Wayland.
                         window.set_window_title("Clerse");
-                        cx.new(|cx| clerse_ui::views::Workbench::live(window, cx))
+                        cx.new(|cx| clerse_ui::app::Workbench::live(window, cx))
                     })
                     .map(|_| ())
                 }

@@ -1,0 +1,323 @@
+//! Drawing a window: the frame, its tab strip, and the Render impl.
+
+use super::*;
+
+impl Render for ThreadWindow {
+    /// A window fades in when it appears (a new branch, an attachment opened with `o`) and when a
+    /// parked tab unfolds (the key includes `folded`, so the flip restarts it). Closing is
+    /// instant. Opacity only: a rise would move the line anchors under the lines.
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let key = format!("appear-{}-{}", self.win.id, self.win.folded);
+        let rest = if self.win.dimmed { DIM_OPACITY } else { 1. };
+        let el = self.draw(window, cx);
+        clerse_theme::motion::animate(
+            el,
+            gpui::ElementId::Name(key.into()),
+            clerse_theme::motion::base(),
+            move |d, t| d.opacity(rest * t),
+        )
+    }
+}
+
+impl ThreadWindow {
+    pub(super) fn draw(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        // Rendered inside the canvas zoom scope; the window's own scale applies below.
+        let zoom = scale_of(window);
+        let lod = self.lod(zoom);
+        let id = self.win.id;
+        let k = zoom * self.win.scale;
+        let keys = match &self.win.body {
+            Body::Thread { items, .. } => item_keys(items, &self.nodes),
+            _ => vec![],
+        };
+        // A changed item list (tool lines folded) invalidates the index-keyed spacer heights too.
+        self.measure_all = self.laid_out_zoom != k || self.keys != keys;
+        self.laid_out_zoom = k;
+        if self.settled.is_none() {
+            self.settled = Some(keys.iter().copied().collect());
+        }
+        self.keys = keys;
+
+        // Follow the tail: applied during this frame's layout, so no frame lags behind.
+        if self.follow_tail {
+            self.scroll.scroll_to_bottom();
+        }
+        let max = self.scroll.max_offset().height;
+
+        let outer = div()
+            .id(("win", id as usize))
+            .debug_selector(move || format!("win-{id}"))
+            .size_full()
+            .relative()
+            .when(self.win.dimmed, |d| d.opacity(DIM_OPACITY))
+            // Wheel over a window scrolls only its body: the scroll div does not stop
+            // propagation (gpui div.rs:2417), so stop it here, above the body. The body has
+            // already scrolled (bubble phase), so back at the bottom re-arms follow-tail.
+            .on_scroll_wheel(cx.listener(|t, _, _, cx| {
+                let max = t.scroll.max_offset().height;
+                t.follow_tail = near_end(t.scroll.offset().y, max, px(FOLLOW_SLACK));
+                cx.stop_propagation();
+            }))
+            .on_mouse_down(MouseButton::Left, self.emit_down(WinEvent::Select(id)));
+
+        // The window's content scale nests inside the canvas zoom (rem override).
+        let scaled = |e: AnyElement| -> AnyElement {
+            if self.win.scale == 1. {
+                e
+            } else {
+                ZoomScope {
+                    scale: self.win.scale,
+                    child: Some(e),
+                }
+                .into_any_element()
+            }
+        };
+        let w = &self.win;
+        if w.folded && w.kind != WinKind::Thread {
+            // A minimised View: its tab, restore and close; the tab restores too.
+            let word = tab_meta(w).unwrap_or_default();
+            let close = crate::viewer::view_of_win(id).map(|_| {
+                let f = self.emit_click(WinEvent::Close(id));
+                let h: ui::ClickHandler = std::rc::Rc::new(f);
+                h
+            });
+            let row = ui::minimised_view(
+                lead(w),
+                &w.title,
+                &word,
+                std::rc::Rc::new(self.emit_click(WinEvent::Minimise(id))),
+                close,
+            );
+            return outer.child(scaled(row.into_any_element()));
+        }
+        if w.folded {
+            // A parked tab: a click unparks it (p).
+            let word = tab_meta(w).unwrap_or_default();
+            let tab = match pill(&w.status) {
+                Some(p) => ui::folded_pill(&w.title, &word, p),
+                None => ui::folded(lead(w), &w.title, &word),
+            }
+            .id("folded")
+            .group(ui::TAB_GROUP)
+            .cursor_pointer()
+            .on_click(self.emit_click(WinEvent::Park(id)));
+            return outer.child(scaled(tab.into_any_element()));
+        }
+        let body = self.body(lod);
+
+        if !self.stack_back.is_empty() {
+            let tab = |w: &Win| StackTab {
+                lead: lead(w),
+                title: w.title.clone().into(),
+                meta: tab_meta(w).map(Into::into),
+                pill: pill(&w.status),
+            };
+            let mut tabs: Vec<StackTab> = self.stack_back.iter().map(|b| tab(b)).collect();
+            tabs.push(tab(w));
+            // Tab i selects that member; the front's controls park it / focus it.
+            let ids: Vec<WinId> = self.stack_back.iter().map(|b| b.id).chain([id]).collect();
+            let on = self.on_event.clone();
+            // The stack's front body is absolutely placed without a bottom, so give its content
+            // the height left under the tabs.
+            let top = self.stack_back.first().map_or(w.rect.y, |b| b.rect.y);
+            let left = (w.rect.y + w.rect.h - top) / w.scale
+                - TAB_STACK
+                - STACK_STEP * self.stack_back.len() as f32;
+            let stack = ui::tab_stack(tabs)
+                .on_tab(move |i, _, w, cx| {
+                    if let Some(&s) = ids.get(i) {
+                        on(WinEvent::Select(s), w, cx);
+                    }
+                })
+                .on_controls(
+                    self.emit_click(WinEvent::Park(id)),
+                    self.emit_click(WinEvent::Focus(id)),
+                )
+                .child(div().h(u(left.max(0.))).child(body));
+            return outer.child(scaled(stack.into_any_element()));
+        }
+
+        let tab_h = if self.selected {
+            TAB_SELECTED
+        } else {
+            TAB_WINDOW
+        };
+        let mut frame = ui::window_frame(self.selected, w.title.clone())
+            .id(("frame", id as usize))
+            .on_minimize(self.emit_click(WinEvent::Park(id)))
+            .on_maximize(self.emit_click(WinEvent::Focus(id)))
+            // A double click on the tab = z (the first click already selected the window).
+            .on_tab_click({
+                let on = self.on_event.clone();
+                move |e: &ClickEvent, w, cx| {
+                    if e.click_count() == 2 {
+                        on(WinEvent::Focus(id), w, cx);
+                    }
+                }
+            });
+        // A real chat or branch (not the empty project's "New chat") can go: x closes a chat,
+        // the bin deletes a branch.
+        if w.kind == WinKind::Thread && id != crate::derive::EMPTY_WIN {
+            let glyph = if w.branch.as_deref() == Some("main") {
+                Icon::X
+            } else {
+                Icon::Trash2
+            };
+            frame = frame.on_close(glyph, self.emit_click(WinEvent::Close(id)));
+        }
+        if crate::app::rename::can_rename(w) {
+            let on = self.on_event.clone();
+            frame = frame.on_title_double_click(move |_, w, cx| on(WinEvent::Rename(id), w, cx));
+        }
+        if let Some(input) = &self.rename {
+            let field = div()
+                .w_full()
+                .debug_selector(move || format!("rename-{id}"))
+                .child(input.clone());
+            frame = frame.title_field(field, crate::app::rename::field_width(&w.title));
+        }
+        if let Some(i) = kind_icon(w.kind) {
+            frame = frame.icon(i);
+        }
+        if crate::viewer::view_of_win(id).is_some() {
+            let on = self.on_event.clone();
+            frame = frame
+                .on_link(
+                    w.linked,
+                    self.emit_click(WinEvent::Link(id)),
+                    move |h, w, cx| on(WinEvent::LinkHover(id, h), w, cx),
+                )
+                .on_close(Icon::X, self.emit_click(WinEvent::Close(id)));
+        }
+        if w.kind != WinKind::Thread {
+            let on = self.on_event.clone();
+            frame = frame
+                .viewer()
+                .picked(w.picked)
+                .on_minimize(self.emit_click(WinEvent::Minimise(id)))
+                .on_tab_down(move |e, w, cx| {
+                    cx.stop_propagation();
+                    on(WinEvent::Grab(id, e.position), w, cx)
+                });
+        }
+        if let Some(m) = tab_meta(w) {
+            frame = frame.meta(m);
+        }
+        if let Some(p) = pill(&w.status) {
+            frame = frame.pill(p);
+        }
+        if let Some(t) = &w.turn_time {
+            frame = frame.time(t.clone());
+        }
+        // Scrollbar thumb from the scroll handle (one frame late; fine for a thumb), as fractions
+        // of the body under the tab: the scroll viewport's share of it, inset 6 px at each end.
+        let b = f32::from(self.scroll.bounds().size.height);
+        let body_px = w.rect.h * zoom - tab_h * k;
+        if max > px(0.) && b > 0. && body_px > 0. {
+            let content = b + f32::from(max);
+            let inset = 6. * k / body_px;
+            let r = (b / body_px - 2. * inset).max(0.);
+            let off = -f32::from(self.scroll.offset().y);
+            frame = frame.scrolled(inset + r * off / content, r * b / content);
+        }
+        let body = if w.kind == WinKind::Thread {
+            body
+        } else {
+            div()
+                .size_full()
+                .bg(color(VIEWER_SURFACE))
+                .child(body)
+                .into_any_element()
+        };
+        let body = if w.tabs.is_empty() {
+            body
+        } else {
+            self.with_tab_strip(body)
+        };
+        outer.child(scaled(frame.child(body).into_any_element()))
+    }
+
+    /// A tabbed Viewer's body under its strip of tabs; the strip scrolls sideways when long.
+    pub(super) fn with_tab_strip(&self, body: AnyElement) -> AnyElement {
+        // A View's only tab is its handle: dragging it moves the View.
+        let lone = self.win.tabs.len() == 1;
+        let n = self.win.tabs.len();
+        let win = self.win.id;
+        let chips = self.win.tabs.iter().map(|t| {
+            let (on, tab) = (self.on_event.clone(), t.id);
+            let (fill, ink) = if t.active {
+                (VIEWER_SURFACE, TEXT)
+            } else {
+                (VIEWER_TAB_IDLE, VIEW_CHIP_TEXT)
+            };
+            div()
+                .id(("viewer-tab", t.id as usize))
+                .debug_selector({
+                    let id = t.id;
+                    move || format!("viewer-tab-{id}")
+                })
+                // Chips shrink to share the strip; a long title ends in an ellipsis and shows
+                // in full on hover (owner note, run 7).
+                .flex_shrink()
+                .min_w(u(36.))
+                .max_w(u(VIEW_CHIP_MAX_W))
+                .h(u(24.))
+                .px(u(10.))
+                .flex()
+                .items_center()
+                .rounded(u(6.))
+                .bg(color(fill))
+                .when(!t.active, |d| d.hover(|s| s.bg(color(VIEW_CHIP_HOVER))))
+                .cursor_pointer()
+                .tooltip(ui::text_tip(t.title.clone()))
+                .child(
+                    // Cut in code: gpui keeps a no-wrap text's first (unbounded) measurement,
+                    // so `text_ellipsis` never cut it and the chip just clipped the title (run 7).
+                    ui::text(TYPE_LABEL, ink)
+                        .min_w_0()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .child(SharedString::from(crate::viewer::chip_title(
+                            &t.title,
+                            n,
+                            self.win.rect.w,
+                        ))),
+                )
+                .on_mouse_down(MouseButton::Left, move |e, w, cx| {
+                    cx.stop_propagation();
+                    if lone {
+                        on(WinEvent::Select(win), w, cx);
+                        on(WinEvent::Grab(win, e.position), w, cx)
+                    } else {
+                        on(WinEvent::TabGrab(tab, e.position), w, cx)
+                    }
+                })
+                .on_click(self.emit_click(WinEvent::ViewerTab(t.id)))
+        });
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .id(("viewer-tabs", self.win.id as usize))
+                    .flex_none()
+                    .w_full()
+                    .flex()
+                    .gap(u(4.))
+                    .px(u(8.))
+                    .py(u(6.))
+                    .overflow_hidden()
+                    // 1 px hairline between the strip and the code body (V010 §4 look).
+                    .border_b_1()
+                    .border_color(color(WINDOW_HAIRLINE))
+                    .children(chips),
+            )
+            .child(div().flex_1().min_h_0().child(body))
+            .into_any_element()
+    }
+}

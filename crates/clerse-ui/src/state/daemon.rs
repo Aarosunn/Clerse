@@ -56,7 +56,7 @@ impl Model {
                 }
             }
             // The btw panel (or the composer, if no panel asked it) takes it back:
-            // `views::btw::return_refused_ask`. Never straight into the chat's composer.
+            // `btw::return_refused_ask`. Never straight into the chat's composer.
             Call::AsideAsk { node_id, prompt } => {
                 self.refused_ask = Some((*node_id, prompt.clone()));
             }
@@ -638,7 +638,7 @@ impl Model {
                 }
                 self.scope_status(node_id);
             }
-            // The breakdown is fetched by the view layer (`live.rs`) with `context.usage`.
+            // The breakdown is fetched by the view layer (`chat/live.rs`) with `context.usage`.
             Event::ContextUsage { .. } => {}
             Event::PlanUpdated { node_id, tasks } => {
                 self.plans.insert(node_id, tasks);

@@ -1,0 +1,117 @@
+//! Server-pushed events (they never carry an `id`).
+
+use crate::records::{
+    Aside, AsideId, EndReason, Node, NodeId, PermissionOutcome, PermissionRequest, PlanTask,
+    Project, View, ViewId,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(tag = "event", rename_all = "snake_case")]
+pub enum Event {
+    NodeCreated {
+        node: Node,
+    },
+    /// Status or content changed (turn finished, failed, draft filled).
+    NodeUpdated {
+        node: Node,
+    },
+    /// `node.delete` hid this node and everything under it; clients drop them.
+    NodeDeleted {
+        node_id: NodeId,
+    },
+    AssistantDelta {
+        node_id: NodeId,
+        text: String,
+    },
+    ToolUse {
+        node_id: NodeId,
+        id: String,
+        name: String,
+        input: Value,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        started_at: Option<i64>,
+    },
+    ToolResult {
+        node_id: NodeId,
+        tool_use_id: String,
+        content: String,
+        is_error: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        finished_at: Option<i64>,
+    },
+    ControlRequest(PermissionRequest),
+    /// A pending request was answered (by any client) or timed out.
+    PermissionResolved {
+        request_id: String,
+        allowed: bool,
+        /// Display text only; clients branch on `outcome`.
+        reason: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tool_use_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outcome: Option<PermissionOutcome>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        resolved_at: Option<i64>,
+    },
+    Result {
+        node_id: NodeId,
+        text: String,
+        /// This turn's cost (see `NodeContent.cost_usd`).
+        cost_usd: Option<f64>,
+        session_id: Option<String>,
+        #[serde(default)]
+        usage: Value,
+        is_error: bool,
+        /// Same as the node's `content.end`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<EndReason>,
+    },
+    /// A streamed piece of an aside's answer (not persisted into the aside until it finishes).
+    AsideDelta {
+        aside_id: AsideId,
+        text: String,
+    },
+    /// An aside was created, finished or failed (`status`).
+    AsideUpdated {
+        aside: Aside,
+    },
+    /// A workspace changed (`project.update`). Sent to every connection, like permission events,
+    /// because every window lists all workspaces.
+    ProjectUpdated {
+        project: Project,
+    },
+    /// `aside.delete` hid this aside; every connection drops it (not only the caller).
+    AsideDeleted {
+        aside_id: AsideId,
+    },
+    /// A finished turn's context snapshot is stored; fetch the breakdown with `context.usage`.
+    /// Small on purpose: every event is also a database row.
+    ContextUsage {
+        node_id: NodeId,
+        total_tokens: u64,
+        max_tokens: u64,
+    },
+    /// The plan stored at `node_id` changed (a turn's or a btw's `TaskCreate` / `TaskUpdate`
+    /// succeeded). `tasks` is the whole plan, as `plan.get` would return it for that node.
+    PlanUpdated {
+        node_id: NodeId,
+        tasks: Vec<PlanTask>,
+    },
+    /// A View was created, changed or restored; carries the whole [`View`].
+    ViewUpdated {
+        view: View,
+    },
+    /// `view.delete` hid this View; clients drop it.
+    ViewDeleted {
+        view_id: ViewId,
+    },
+    Error {
+        node_id: Option<NodeId>,
+        message: String,
+        /// Same as the node's `content.end`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<EndReason>,
+    },
+}

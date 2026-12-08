@@ -1,0 +1,242 @@
+use super::*;
+
+#[gpui::test]
+fn request_keys_are_ignored_while_typing(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_keystrokes("enter");
+    incoming(&wb, cx, request("r1", 1));
+    std::thread::sleep(std::time::Duration::from_millis(
+        crate::state::MODAL_GRACE_MS + 50,
+    ));
+    cx.simulate_input("y");
+    let input = wb.read_with(cx, |t, _| t.input.clone());
+    assert_eq!(input.read_with(cx, |i, _| i.content.to_string()), "y");
+    assert!(
+        responses(&sent(&wb, cx)).is_empty(),
+        "y was text, not an answer"
+    );
+    // Leave the composer: now y answers the card on screen.
+    cx.simulate_keystrokes("escape y");
+    assert_eq!(
+        responses(&sent(&wb, cx)),
+        vec![("r1".to_string(), Decision::Allow)]
+    );
+    // The card leaves with permission_resolved.
+    incoming(
+        &wb,
+        cx,
+        Incoming::msg(ServerMsg::event(Event::PermissionResolved {
+            request_id: "r1".into(),
+            allowed: true,
+            reason: String::new(),
+            outcome: None,
+            resolved_at: None,
+            tool_use_id: None,
+        })),
+    );
+    wb.read_with(cx, |t, _| {
+        let l = t.live_ref().unwrap();
+        assert!(l.model.permissions.is_empty());
+        assert_eq!(l.model.mode, Mode::Normal);
+    });
+}
+
+#[gpui::test]
+fn request_keys_wait_for_the_grace_period(cx: &mut TestAppContext) {
+    use std::time::{Duration, Instant};
+    let (wb, cx) = open_live(cx);
+    sent(&wb, cx);
+    // Freeze the guard's clock at 0 (elapsed() of a future instant saturates to 0).
+    let set_clock = |wb: &Entity<Workbench>, cx: &mut VisualTestContext, at: Instant| {
+        wb.update(cx, |t, _| t.live_mut().unwrap().started = at)
+    };
+    set_clock(&wb, cx, Instant::now() + Duration::from_secs(3600));
+    incoming(&wb, cx, request("r1", 1));
+    cx.simulate_keystrokes("y");
+    assert!(
+        responses(&sent(&wb, cx)).is_empty(),
+        "too soon after it appeared"
+    );
+    // Ten seconds later.
+    set_clock(&wb, cx, Instant::now() - Duration::from_secs(10));
+    cx.simulate_keystrokes("y");
+    assert_eq!(
+        responses(&sent(&wb, cx)),
+        vec![("r1".to_string(), Decision::Allow)]
+    );
+}
+
+/// Click decision `key` on the canvas card that shows request `id`.
+fn click_decision_of(wb: &Entity<Workbench>, cx: &mut VisualTestContext, id: &str, key: &str) {
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    let (win, item) = wb.read_with(cx, |t, _| {
+        let l = t.live_ref().unwrap();
+        let at = l.request_of_item.iter().find(|(_, r)| r.as_str() == id);
+        *at.expect("the request has a card on the canvas").0
+    });
+    let sel: &'static str = Box::leak(format!("decide-{win}-{item}-{key}").into_boxed_str());
+    click_on(cx, sel);
+}
+
+/// Move the guard's clock: a future origin freezes it at 0, a past one steps it forward.
+fn set_guard_clock(wb: &Entity<Workbench>, cx: &mut VisualTestContext, secs_ago: i64) {
+    use std::time::{Duration, Instant};
+    let at = if secs_ago < 0 {
+        Instant::now() + Duration::from_secs(-secs_ago as u64)
+    } else {
+        Instant::now() - Duration::from_secs(secs_ago as u64)
+    };
+    wb.update(cx, |t, _| t.live_mut().unwrap().started = at);
+}
+
+#[gpui::test]
+fn a_decision_click_waits_for_the_grace_period_then_sends_what_its_key_sends(
+    cx: &mut TestAppContext,
+) {
+    let (wb, cx) = open_live(cx);
+    sent(&wb, cx);
+    set_guard_clock(&wb, cx, -3600);
+    incoming(&wb, cx, request("r1", 1));
+    for key in ["y", "a", "n", "d"] {
+        click_decision_of(&wb, cx, "r1", key);
+    }
+    assert!(
+        responses(&sent(&wb, cx)).is_empty(),
+        "too soon after the card appeared"
+    );
+    // Ten seconds later. The request stays queued until `permission_resolved`, so the
+    // key can be pressed after the click and the two calls compared.
+    set_guard_clock(&wb, cx, 10);
+    for (key, decision) in [
+        ("y", Decision::Allow),
+        ("a", Decision::AllowAlways),
+        ("n", Decision::Deny),
+        ("d", Decision::Defer),
+    ] {
+        click_decision_of(&wb, cx, "r1", key);
+        let by_click = sent(&wb, cx);
+        assert_eq!(
+            responses(&by_click),
+            vec![("r1".to_string(), decision)],
+            "a click on {key}"
+        );
+        cx.simulate_keystrokes(key);
+        assert_eq!(
+            by_click,
+            sent(&wb, cx),
+            "the click on {key} sent what the key sends"
+        );
+    }
+}
+
+#[gpui::test]
+fn a_decision_click_on_a_queued_card_does_nothing(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    sent(&wb, cx);
+    set_guard_clock(&wb, cx, -3600);
+    incoming(&wb, cx, request("r1", 1));
+    incoming(&wb, cx, request("r2", 1));
+    set_guard_clock(&wb, cx, 10);
+    // r2 waits behind r1: its card is drawn, but the keys (and so the clicks) are r1's.
+    for key in ["y", "a", "n", "d"] {
+        click_decision_of(&wb, cx, "r2", key);
+    }
+    assert!(
+        responses(&sent(&wb, cx)).is_empty(),
+        "only the front request answers"
+    );
+    click_decision_of(&wb, cx, "r1", "n");
+    assert_eq!(
+        responses(&sent(&wb, cx)),
+        vec![("r1".to_string(), Decision::Deny)]
+    );
+}
+
+#[gpui::test]
+fn a_decision_click_answers_while_the_composer_has_the_focus(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_keystrokes("enter");
+    set_guard_clock(&wb, cx, -3600);
+    incoming(&wb, cx, request("r1", 1));
+    sent(&wb, cx);
+    click_decision_of(&wb, cx, "r1", "y");
+    assert!(responses(&sent(&wb, cx)).is_empty(), "the grace period");
+    set_guard_clock(&wb, cx, 10);
+    // A typed y is text here (`request_keys_are_ignored_while_typing`); a click is not.
+    click_decision_of(&wb, cx, "r1", "y");
+    assert_eq!(
+        responses(&sent(&wb, cx)),
+        vec![("r1".to_string(), Decision::Allow)]
+    );
+}
+
+#[gpui::test]
+fn a_request_for_another_project_does_not_take_the_keys(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    sent(&wb, cx);
+    incoming(&wb, cx, request("r9", 7));
+    std::thread::sleep(std::time::Duration::from_millis(
+        crate::state::MODAL_GRACE_MS + 50,
+    ));
+    cx.simulate_keystrokes("y n a");
+    assert!(responses(&sent(&wb, cx)).is_empty());
+    wb.read_with(cx, |t, _| {
+        assert_eq!(t.live_ref().unwrap().model.mode, Mode::Normal);
+        assert_eq!(t.scene.inbox, 1, "it only counts in the inbox badge");
+    });
+}
+
+#[gpui::test]
+fn a_held_d_in_the_hub_does_not_trash_row_after_row(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    wb.update(cx, |t, _| t.live_mut().unwrap().model.view = View::Menu);
+    wb.update_in(cx, |t, w, cx| t.model_key("d", false, w, cx));
+    wb.update_in(cx, |t, w, cx| t.model_key("d", true, w, cx));
+    assert!(
+        wb.read_with(cx, |t, _| t.live_ref().unwrap().model.menu.pending_d),
+        "the repeat is dropped: still waiting for a second press"
+    );
+}
+
+#[gpui::test]
+fn a_held_decision_key_in_the_inbox_answers_nothing(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    incoming(&wb, cx, request("r1", 1));
+    wb.update(cx, |t, _| {
+        let m = &mut t.live_mut().unwrap().model;
+        // (tab itself would wait out the card's grace period.)
+        m.view = View::Menu;
+        m.menu.screen = crate::hub::live::MenuScreen::Inbox;
+        m.menu.request = Some("r1".into());
+    });
+    sent(&wb, cx);
+    wb.update_in(cx, |t, w, cx| t.model_key("y", true, w, cx));
+    assert!(responses(&sent(&wb, cx)).is_empty(), "held: dropped");
+    wb.update_in(cx, |t, w, cx| t.model_key("y", false, w, cx));
+    // A fresh press is held for the Hub's undo window, then sent (hub::live::due).
+    assert!(responses(&sent(&wb, cx)).is_empty(), "held for undo");
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let due: Vec<_> = (0..crate::hub::live::HOLD_TICKS)
+            .flat_map(|_| crate::hub::live::due(&mut l.model.menu, &l.model.permissions, 0))
+            .collect();
+        l.send_all(due);
+    });
+    assert_eq!(responses(&sent(&wb, cx)), [("r1".into(), Decision::Allow)]);
+}
+
+#[gpui::test]
+fn a_dropped_esc_leaves_the_focus_in_the_composer(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_keystrokes("enter");
+    // Freeze the guard's clock inside the grace period.
+    wb.update(cx, |t, _| {
+        t.live_mut().unwrap().started =
+            std::time::Instant::now() + std::time::Duration::from_secs(3600)
+    });
+    incoming(&wb, cx, request("r1", 1));
+    cx.simulate_keystrokes("escape");
+    let input = wb.read_with(cx, |t, _| t.input.clone());
+    assert!(cx.update(|w, cx| input.read(cx).focus.is_focused(w)));
+}

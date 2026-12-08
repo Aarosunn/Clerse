@@ -17,7 +17,7 @@ use clerse_protocol::{
 use serde_json::{Map, Value};
 use std::collections::{BTreeSet, HashMap};
 
-use crate::menu_live::{self, Action, Editing, Layer, MenuState};
+use crate::hub::live::{self as menu_live, Action, Editing, Layer, MenuState};
 use crate::undo::{Entry, Surface, Undo};
 
 /// The top-level view in live mode (SPEC §7.3: `c`, `tab`).
@@ -261,11 +261,11 @@ pub struct Model {
     /// Nodes made with `f` (ADR 0004 D6): each starts its own thread window. Persisted per project
     /// with `settings.set project:<id> ui.fork_heads`.
     pub fork_heads: BTreeSet<NodeId>,
-    /// The menu's cursor, screen and text fields (`menu_live`).
+    /// The menu's cursor, screen and text fields (`hub::live`).
     pub menu: MenuState,
     /// UI prefs and the file they persist to; `None` until the real app calls `load_prefs`
     /// (tests never touch the data dir).
-    prefs: Option<(std::path::PathBuf, crate::prefs::UiPrefs)>,
+    prefs: Option<(std::path::PathBuf, crate::app::prefs::UiPrefs)>,
     /// The last `node.list` of every other project and their fork heads, for the menu; refreshed
     /// each time it opens (events arrive for the current project only).
     pub menu_nodes: HashMap<ProjectId, Vec<Node>>,
@@ -285,7 +285,7 @@ pub struct Model {
     pub replay: Vec<&'static str>,
 }
 
-/// Canvas keys that are view actions, not model keys (`views::bind_keys`).
+/// Canvas keys that are view actions, not model keys (`app::bind_keys`).
 const VIEW_KEYS: [&str; 8] = ["m", "z", "p", "o", "+", "-", "0", "ctrl-o"];
 
 /// The two settings the menu may write (SPEC §7.7); `global/claude_bin` never.

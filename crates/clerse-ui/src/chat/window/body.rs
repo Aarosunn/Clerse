@@ -1,0 +1,501 @@
+//! A window's body: items, their arrival, the scroll area and the thread body.
+
+use super::*;
+
+/// Size of the first-prompt question.
+const FIRST_PROMPT_TYPE: f32 = 24.;
+
+/// An empty thread's middle: the grey mark (board rule: brick only on the splash) and the
+/// question, centred in the space the messages will fill.
+fn first_prompt() -> gpui::Div {
+    div()
+        .flex_1()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(u(16.))
+        .child(clerse_theme::mark::mark(u(46.)).mono(color(TEXT_HINT)))
+        .child(
+            ui::text(FIRST_PROMPT_TYPE, TEXT)
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .child("What are we working on?"),
+        )
+}
+
+impl ThreadWindow {
+    /// An item that arrived while the window was open bumps in once (keyed by index, so a
+    /// re-render never restarts it): a message you sent rises into place, a reply fades in.
+    pub(super) fn arriving(&self, i: usize, it: &Item, el: AnyElement) -> AnyElement {
+        use clerse_theme::motion;
+        let Some(k) = self.keys.get(i) else { return el };
+        if self.settled.as_ref().is_none_or(|s| s.contains(k)) {
+            return el;
+        }
+        let key =
+            gpui::ElementId::Name(format!("bump-{}-{}-{}-{}", self.win.id, k.0, k.1, k.2).into());
+        let rises = matches!(it, Item::User(_));
+        motion::animate(
+            div().relative().child(el),
+            key,
+            motion::dur(motion::BUMP_MS),
+            move |d, t| {
+                let (y, o) = motion::bump(t);
+                if rises {
+                    d.top(u(y)).opacity(o)
+                } else {
+                    d.opacity(o)
+                }
+            },
+        )
+    }
+
+    /// One thread item, with its probe, cursor marker and margin buttons. `big`: main-thread
+    /// type; `column`: the message column width when attachments hang in a margin beside it.
+    pub(super) fn item(
+        &self,
+        i: usize,
+        it: &Item,
+        big: bool,
+        column: Option<f32>,
+        last: bool,
+    ) -> AnyElement {
+        let id = self.win.id;
+        let size = if big { TYPE_BODY } else { TYPE_SMALL_WINDOW };
+        let mut attachments: &[crate::canvas::scene::Attachment] = &[];
+        let content: AnyElement = match it {
+            Item::User(blocks) => {
+                ui::bubble_with(ui::markdown(blocks, size).color(TEXT).id(("md", i)), size)
+                    .into_any_element()
+            }
+            Item::Assistant {
+                blocks,
+                attachments: a,
+                streaming,
+            } => {
+                attachments = a;
+                ui::markdown(blocks, size)
+                    .caret(*streaming)
+                    .id(("md", i))
+                    .into_any_element()
+            }
+            Item::Tool(_)
+            | Item::ToolGroup(_)
+            | Item::ToolsFolded(_)
+            | Item::Plan(_)
+            | Item::PlanNote { .. }
+            | Item::Description { .. }
+            | Item::Stopped(_)
+            | Item::Failed(_) => {
+                let on = self.on_event.clone();
+                let handler: ToolHandler =
+                    Rc::new(move |c, w, cx| on(WinEvent::Tool(id, i, c), w, cx));
+                tool_view(
+                    it,
+                    if big { TYPE_TOOL_ROW } else { TYPE_TOOL_LINE },
+                    &format!("{id}-{i}"),
+                    Some(handler),
+                    true,
+                )
+            }
+            Item::Permission(p) => {
+                // A click on a decision is its key (`WinEvent::Decide`): the workbench sends it
+                // through the same grace period and "card on screen" rule as the keyboard.
+                let buttons = p
+                    .options
+                    .iter()
+                    .enumerate()
+                    .map(|(k, o)| {
+                        let kind = match option_role(o) {
+                            OptionRole::Primary => ButtonKind::Warm,
+                            OptionRole::Secondary => ButtonKind::Secondary,
+                            OptionRole::Deny => ButtonKind::Ghost,
+                        };
+                        let b = ui::button(o.label.clone(), kind).key(o.key.clone());
+                        let Some(key) = decision_key(p, o) else {
+                            return b.into_any_element();
+                        };
+                        div()
+                            .debug_selector(move || format!("decide-{id}-{i}-{key}"))
+                            .child(b.on_click(
+                                ("decide", k),
+                                self.emit_click(WinEvent::Decide(id, i, key)),
+                            ))
+                            .into_any_element()
+                    })
+                    .collect();
+                ui::permission_card_with(
+                    &p.title,
+                    &p.command,
+                    &format!("{} s left", p.seconds_left),
+                    buttons,
+                    perm_preview(p),
+                )
+                .into_any_element()
+            }
+        };
+        let mut main = div().relative().child(content);
+        // A request card spans the window's content width, not the text column (canvas-3).
+        main = match column.filter(|_| !matches!(it, Item::Permission(_))) {
+            Some(c) => main.w(u(c)).flex_none(),
+            None => main.flex_1().min_w_0(),
+        };
+        if self.anchored.contains(&i) {
+            // Covers the first text line: branch lines leave level with its middle (canvas-1).
+            main = main.child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right_0()
+                    .h(u(size * PROSE_LINE))
+                    .child(probe(&self.anchors, Anchor::Msg(id, i))),
+            );
+        }
+        if let Some(t) = self.turn_times.iter().find(|t| t.item == i) {
+            main = main.child(turn_time(t, big));
+        }
+        if matches!(it, Item::User(_)) {
+            main = main.child(copy_button(
+                item_gap(big),
+                format!("copy-{id}-{i}"),
+                self.emit_click(WinEvent::Copy(id, i)),
+            ));
+            main = main.child(edit_button(
+                item_gap(big),
+                format!("edit-{id}-{i}"),
+                self.emit_click(WinEvent::Edit(id, i)),
+            ));
+        }
+        if self.cursor == Some(i) {
+            main = main.child(
+                div()
+                    .absolute()
+                    // Clear of the scrollbar thumb, which runs at 2..6 px from the body's edge
+                    // (the list pads 20 / 15 px): 9..11 px in a big window, 8..10 in a small one.
+                    .left(u(if big { -11. } else { -7. }))
+                    .top(u(3.))
+                    .bottom(u(3.))
+                    .w(u(2.))
+                    .rounded_full()
+                    .bg(color(TEXT_HINT)),
+            );
+        }
+        // Mouse down on a message puts the cursor there (it selects the window too).
+        let row = div()
+            .id(("msg", i))
+            .group(TURN_GROUP)
+            .relative()
+            .w_full()
+            .flex_none()
+            .flex()
+            .items_start()
+            .on_mouse_down(MouseButton::Left, self.emit_down(WinEvent::Message(id, i)))
+            .child(main);
+        if attachments.is_empty() {
+            return row.into_any_element();
+        }
+        // In the selected window the margin buttons hang beside the message without changing its
+        // height (canvas-1); small windows have no margin column, so there they take space.
+        let icons = div().flex().flex_col().gap(u(ATTACH_GAP));
+        let n = attachments.len() as f32;
+        let (icons, row) = match column {
+            // The margin icons overhang the following rows (canvas-5); only the last message's
+            // icons count for the scroll height (canvas-4: they reach below its text).
+            Some(c) => (
+                icons.absolute().top_0().left(u(c + 11.)),
+                if last {
+                    row.min_h(u(n * ATTACH_SIZE + (n - 1.) * ATTACH_GAP))
+                } else {
+                    row
+                },
+            ),
+            None => (icons.flex_none().ml(u(11.)), row),
+        };
+        let buttons = attachments.iter().enumerate().map(|(k, a)| {
+            let open = match a.opens {
+                Some(t) => !self.closed.contains(&t),
+                None => a.active,
+            };
+            let base = if open { ATTACH_OPEN } else { WINDOW_RAISED };
+            div()
+                .id(("attach", k))
+                .relative()
+                .cursor_pointer()
+                .child(
+                    ui::attach_button(attach_kind(a.kind), open)
+                        .hover(move |s| s.bg(color(ui::hover_fill(base)))),
+                )
+                .child(probe(&self.anchors, Anchor::Icon(id, i, k)))
+                .on_click(self.emit_click(WinEvent::Attachment(id, i)))
+        });
+        row.child(icons.children(buttons)).into_any_element()
+    }
+
+    /// The scroll container holding `children`, with the Body clamp probe outside it.
+    pub(super) fn scroll_area(&self, children: Vec<AnyElement>, big: bool) -> gpui::Div {
+        let id = self.win.id;
+        let list = div()
+            .id(("scroll", id as usize))
+            .size_full()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .flex()
+            .flex_col();
+        let list = list.gap(u(item_gap(big)));
+        let list = if big {
+            list.pl(u(20.)).pr(u(18.)).pt(u(17.)).pb(u(4.))
+        } else {
+            // Small windows keep a lane free on the right (canvas-1 text stops 44 px short).
+            list.pl(u(15.)).pr(u(44.)).pt(u(12.)).pb(u(12.))
+        };
+        div()
+            .relative()
+            .child(probe(&self.anchors, Anchor::Body(id)))
+            .child(list.children(children))
+    }
+
+    pub(super) fn thread_body(&self, items: &[Item], composer: &Composer, lod: bool) -> AnyElement {
+        let full = matches!(composer, Composer::Full { .. });
+        // The front window of a stack reads at main-thread size too (canvas-2).
+        let big = full || !self.stack_back.is_empty();
+        let column = full.then(|| (self.win.rect.w / self.win.scale - GUTTER).max(40.));
+        let content: Vec<AnyElement> = if lod {
+            vec![lod_body(bar_rows(items, if big { 60 } else { 90 })).into_any_element()]
+        } else {
+            // Far-off items (more than a viewport away) are spacers of their last laid-out
+            // height, so a 500-message thread only builds what is near the view (A6).
+            let view = self.scroll.bounds();
+            let near = |i: usize| -> Option<Pixels> {
+                let b = self.scroll.bounds_for_item(i)?;
+                let margin = view.size.height;
+                let far = b.bottom() < view.top() - margin || b.top() > view.bottom() + margin;
+                (far && !self.measure_all && view.size.height > px(0.)).then_some(b.size.height)
+            };
+            items
+                .iter()
+                .enumerate()
+                .map(|(i, it)| match near(i) {
+                    Some(h) => div().flex_none().h(h).into_any_element(),
+                    None => {
+                        self.arriving(i, it, self.item(i, it, big, column, i + 1 == items.len()))
+                    }
+                })
+                .collect()
+        };
+        match composer {
+            Composer::Full {
+                branch,
+                placeholder,
+                mode,
+                context_tokens,
+                context_fill,
+                context_rows,
+                model,
+            } => {
+                let slot: AnyElement = match &self.input {
+                    Some(i) => i.clone().into_any_element(),
+                    None => ui::text(TYPE_BODY, TEXT_PLACEHOLDER)
+                        .child(SharedString::from(placeholder.clone()))
+                        .into_any_element(),
+                };
+                let state = FullComposer {
+                    busy: self.win.status.live() || self.win.status == TabStatus::Waiting,
+                    branch: branch.clone().into(),
+                    mode: mode.clone().into(),
+                    context_filled: (context_fill.clamp(0., 1.) * 10.).round() as usize,
+                    context_label: context_tokens.clone().into(),
+                    model: model.clone().into(),
+                    permission: "ask".into(),
+                    status: self.status.clone().map(|(s, e)| (s.into(), e)),
+                };
+                let on = self.on_event.clone();
+                let composer = full_composer(
+                    slot,
+                    state,
+                    self.composer_ui.as_ref(),
+                    context_rows,
+                    move |h, w, cx| on(WinEvent::Composer(h), w, cx),
+                )
+                .queue(
+                    self.queue
+                        .iter()
+                        .map(|l| SharedString::from(l.clone()))
+                        .collect(),
+                );
+                // A thread with nothing in it yet asks what we are working on (owner's preview,
+                // after Claude's first-prompt screen); the composer stays where it will be.
+                let content = if items.is_empty() && !lod {
+                    vec![first_prompt().into_any_element()]
+                } else {
+                    content
+                };
+                div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .pb(u(15.))
+                    .child(self.scroll_area(content, true).flex_1().min_h_0())
+                    .child(div().px(u(15.)).child(composer))
+                    .into_any_element()
+            }
+            Composer::Compact { placeholder } => {
+                let (reserve, inset) = if big { (66., 15.) } else { (47., 10.) };
+                let size = if big { TYPE_BODY } else { TYPE_SMALL_WINDOW };
+                let mut c = ui::Composer::compact(
+                    ui::text(size, TEXT_HINT).child(SharedString::from(placeholder.clone())),
+                );
+                if big {
+                    c = c.large();
+                }
+                div()
+                    .size_full()
+                    .relative()
+                    .child(
+                        self.scroll_area(content, big)
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .right_0()
+                            .bottom(u(reserve)),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .left(u(inset))
+                            .right(u(inset))
+                            .bottom(u(if big { 12. } else { 9. }))
+                            .child(c),
+                    )
+                    .into_any_element()
+            }
+        }
+    }
+
+    pub(super) fn body(&self, lod: bool) -> AnyElement {
+        match &self.win.body {
+            Body::Thread { items, composer } => self.thread_body(items, composer, lod),
+            Body::Diff { before, after } => {
+                ui::diff_block(diff_lines(before), diff_lines(after)).into_any_element()
+            }
+            Body::Unified { path, rows, banner } => {
+                let mut v = vec![ui::diff_path(path).into_any_element()];
+                v.extend(banner.iter().map(|b| ui::diff_banner(b).into_any_element()));
+                // Side by side, stacked when the window is narrow (V010 §4).
+                let rows = diff_lines(rows);
+                let rows = if self.win.rect.w < VIEW_DIFF_STACK_W {
+                    ui::diff_stacked(rows)
+                } else {
+                    ui::diff_split(rows)
+                };
+                v.extend(rows.into_iter().map(IntoElement::into_any_element));
+                div()
+                    .id(("scroll", self.win.id as usize))
+                    .size_full()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .flex()
+                    .flex_col()
+                    .pb(u(8.))
+                    .children(v)
+                    .into_any_element()
+            }
+            Body::Terminal { lines, footer } => {
+                let rows = lines.iter().map(|l| {
+                    ui::mono(TYPE_MONO_DIFF, TEXT_SECONDARY)
+                        .child(SharedString::from(l.replace(' ', "\u{a0}")))
+                        .into_any_element()
+                });
+                let mut v: Vec<AnyElement> = rows.collect();
+                if let Some(f) = footer {
+                    v.push(
+                        ui::mono(TYPE_MONO_TINY, TEXT_HINT)
+                            .mt(u(6.))
+                            .child(SharedString::from(f.clone()))
+                            .into_any_element(),
+                    );
+                }
+                self.scroll_area(v, false).size_full().into_any_element()
+            }
+            Body::Summary {
+                spans,
+                streaming,
+                meta,
+                note,
+                added,
+                removed,
+            } => {
+                let mut footer =
+                    div().flex().items_center().gap(u(13.)).child(
+                        ui::text(TYPE_META, TEXT_HINT).child(SharedString::from(meta.clone())),
+                    );
+                if let Some(n) = note {
+                    footer = footer
+                        .child(ui::text(TYPE_META, TEXT_HINT).child(SharedString::from(n.clone())));
+                }
+                if let Some(a) = added {
+                    footer = footer
+                        .child(ui::mono(TYPE_META, SUCCESS).child(SharedString::from(a.clone())));
+                }
+                if let Some(r) = removed {
+                    footer = footer
+                        .child(ui::mono(TYPE_META, DANGER).child(SharedString::from(r.clone())));
+                }
+                div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .px(u(15.))
+                    .pt(u(12.))
+                    .pb(u(12.))
+                    .gap(u(10.))
+                    // Board cards: plain mono for code, secondary text (canvas-3).
+                    .child(
+                        div().flex_1().min_h_0().overflow_hidden().child(
+                            prose(TYPE_LABEL, spans, *streaming)
+                                .plain_code()
+                                .color(TEXT_SECONDARY),
+                        ),
+                    )
+                    .child(footer)
+                    .into_any_element()
+            }
+            Body::Progress { plan, mine } => {
+                use crate::canvas::scene::PlanState as P;
+                let size = TYPE_BODY;
+                let id = self.win.id;
+                let mut v = vec![];
+                if !plan.is_empty() {
+                    let rows = plan
+                        .iter()
+                        .map(|s| {
+                            let m = match s.state {
+                                P::Todo => ui::PlanMark::Todo,
+                                P::Doing => ui::PlanMark::Doing,
+                                P::Done => ui::PlanMark::Done,
+                            };
+                            (s.text.clone(), m)
+                        })
+                        .collect();
+                    v.push(ui::plan_card(size, rows, id as usize, None).into_any_element());
+                }
+                let (on, add) = (self.on_event.clone(), self.on_event.clone());
+                v.push(
+                    ui::progress_items(
+                        size,
+                        mine.clone(),
+                        Rc::new(move |i, w, cx| on(WinEvent::ProgressItem(id, i), w, cx)),
+                        Rc::new(move |w, cx| add(WinEvent::Rename(id), w, cx)),
+                    )
+                    .mt(u(10.))
+                    .into_any_element(),
+                );
+                self.scroll_area(v, false)
+                    .size_full()
+                    .p(u(10.))
+                    .into_any_element()
+            }
+            Body::Empty => div().into_any_element(),
+        }
+    }
+}

@@ -142,7 +142,7 @@ impl Model {
             .iter()
             .find(|a| a.id == aside_id)
             .and_then(|a| a.branch_node_id)
-            // A deleted branch is gone from `nodes`: the daemon makes a new one (aside.rs).
+            // A deleted branch is gone from `nodes`: the daemon makes a new one (features/btw.rs).
             .filter(|&id| self.index_of(id).is_some());
         match existing {
             Some(id) => {

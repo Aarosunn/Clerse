@@ -1,0 +1,557 @@
+//! Clicks: rail, drawer, crumb, windows, attachments and the buttons under items.
+
+use super::*;
+
+impl Workbench {
+    /// Rail buttons: the keys they stand for (same rules: never while typing). Canvas
+    /// is `c`, New opens the Add drawer, Search is the palette (`tab` then ctrl-k), Inbox and Settings
+    /// open the menu (`tab`) on that screen / sheet, as the palette's commands do.
+    pub(crate) fn rail(&mut self, a: ui::RailAction, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::hub::live::{Layer, MenuScreen};
+        use ui::RailAction as R;
+        let keys: &[&str] = match a {
+            R::Canvas => &["c"],
+            // `+` opens the Add drawer (ctrl-n and the menu's "Add a workspace" still add one).
+            R::New => {
+                if self.on_canvas() {
+                    self.add_open = !self.add_open;
+                    if self.add_open {
+                        // The rail click already blurred the composer: leave Insert with it.
+                        self.focus_canvas(window, cx);
+                    }
+                    cx.notify();
+                }
+                return;
+            }
+            R::Search => &["tab", "ctrl-k"],
+            R::Inbox | R::Settings => &["tab"],
+            // The logo is the crumb's workspace name: one path to the menu home.
+            R::Home => return self.crumb_home(window, cx),
+            R::Daemon => return,
+        };
+        // A click is explicit, unlike a key typed into the composer: leave the composer (as Esc
+        // would, the draft stays) and act (F verify4 25b/25d).
+        self.leave_composer(window, cx);
+        for k in keys {
+            if !self.model_key(k, false, window, cx) {
+                return;
+            }
+        }
+        if let Some(l) = self.live_mut()
+            && l.model.view == View::Menu
+        {
+            match a {
+                R::Inbox => {
+                    l.model.menu.screen = MenuScreen::Inbox;
+                    l.model.menu.row = 0;
+                    let live = l.model.menu_live(0);
+                    crate::hub::live::pin(&mut l.model.menu, &live);
+                }
+                R::Settings => l.model.menu.layer = Layer::Settings,
+                // The palette over the surface it was opened from, not over the Hub.
+                R::Search => l.model.menu.palette_only = true,
+                _ => {}
+            }
+            cx.notify();
+        }
+    }
+
+    /// A click on chrome while the composer has the keys: out of it first, as Esc would. Insert
+    /// mode counts even when the press already took the focus (the keys would be text).
+    fn leave_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let typing = self
+            .live_ref()
+            .is_some_and(|l| l.model.mode == Mode::Insert);
+        if typing || self.input.read(cx).focus.is_focused(window) {
+            self.focus_canvas(window, cx);
+        }
+    }
+
+    /// A row of the Add drawer: Chat starts a new root chat, Progress shows the chat's progress
+    /// tab, Image / File pick a file into a new View at the selected message.
+    pub(crate) fn add_pick(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if ADD_ROWS.get(row).is_none_or(|r| r.disabled) {
+            return;
+        }
+        self.add_open = false;
+        match ADD_ROWS[row].label {
+            "Progress" => return self.add_progress(cx),
+            "Image" | "File" => return self.add_file_view(window, cx),
+            _ => {}
+        }
+        self.with_live(window, cx, |l| {
+            let calls = l.model.new_root_chat();
+            l.send_all(calls);
+        });
+        cx.notify();
+    }
+
+    /// The Add drawer's Image / File: the system file picker, then a View holding the file.
+    pub(crate) fn add_file_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: None,
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let paths = match rx.await {
+                Ok(Ok(Some(paths))) => paths,
+                // No picker (no desktop portal): say why nothing opens.
+                Ok(Err(e)) => {
+                    let msg = format!("no file picker: {e}");
+                    this.update_in(cx, |t, w, cx| {
+                        t.with_live(w, cx, |l| l.model.set_error(msg))
+                    })
+                    .ok();
+                    return;
+                }
+                _ => return, // cancelled: nothing to make
+            };
+            this.update_in(cx, |t, w, cx| {
+                t.with_live(w, cx, |l| {
+                    let node = l.model.live_selected();
+                    for p in &paths {
+                        match crate::viewer::user_file_view(&l.model, node, p) {
+                            Ok(calls) => l.send_all(calls),
+                            Err(e) => l.model.set_error(e),
+                        }
+                    }
+                });
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Crumb workspace name: the menu's home (`tab`).
+    pub(crate) fn crumb_home(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.leave_composer(window, cx);
+        if !self.model_key("tab", false, window, cx) {
+            return;
+        }
+        if let Some(l) = self.live_mut()
+            && l.model.view == View::Menu
+        {
+            l.model.menu.screen = crate::hub::live::MenuScreen::Home;
+            l.model.menu.row = 0;
+            cx.notify();
+        }
+    }
+
+    /// The composer moved to `to` (or left): stash the input's text under the window it was
+    /// typed in and bring back `to`'s own draft (or nothing). The scene is re-derived lazily (at
+    /// render), so keys can land in the input before the move is seen: text typed while there was
+    /// no composer window, or in a window that no longer exists (the "New chat" stand-in became
+    /// the real thread), stays in the input instead of being dropped.
+    pub(crate) fn move_draft(&mut self, to: Option<WinId>, cx: &mut Context<Self>) {
+        if to == self.composer_win {
+            return;
+        }
+        // What is in the input (a recalled prompt too) is this window's draft from here on.
+        self.recall = None;
+        let text = self.input.read(cx).content.to_string();
+        // Live: the model's threads (the canvas scene is re-derived once a
+        // frame, so it can lag a window that was just created).
+        let exists = |w: &WinId| match &self.source {
+            Source::Live(l) => l.win_of_node.values().any(|x| x == w),
+            Source::Fixture { .. } => self.scene.windows.iter().any(|x| x.id == *w),
+        };
+        let from = self.composer_win.filter(exists);
+        self.composer_win = to;
+        let Some(from) = from else {
+            if text.is_empty()
+                && let Some(d) = to.and_then(|w| self.drafts.remove(&w))
+            {
+                self.input.update(cx, |i, cx| {
+                    i.set_text(d);
+                    cx.notify();
+                });
+            }
+            return;
+        };
+        if text.is_empty() {
+            self.drafts.remove(&from);
+        } else {
+            self.drafts.insert(from, text);
+        }
+        let restored = to.and_then(|w| self.drafts.remove(&w)).unwrap_or_default();
+        self.input.update(cx, |i, cx| {
+            i.set_text(restored);
+            cx.notify();
+        });
+    }
+
+    /// A click on window `id` (`item`: on that message, else anywhere): select it and put the
+    /// message cursor on `item` or its last message, as j / k would.
+    pub(crate) fn click_window(&mut self, id: WinId, item: Option<usize>, cx: &mut Context<Self>) {
+        let last = match self.scene.windows.iter().find(|w| w.id == id) {
+            Some(Win {
+                body: Body::Thread { items, .. },
+                folded: false,
+                ..
+            }) if !items.is_empty() => Some((
+                id,
+                item.filter(|&i| i < items.len()).unwrap_or(items.len() - 1),
+            )),
+            _ => None,
+        };
+        if item.is_some() && last.is_some() {
+            self.cursor_shown = true;
+        }
+        match &mut self.source {
+            Source::Fixture { saved } => {
+                if let Some(c) = last {
+                    self.cursor = Some(c);
+                }
+                select_window(&mut self.scene, id, saved);
+                self.sync(cx);
+            }
+            Source::Live(l) => {
+                // The model's selection moves to the window's last message; derive follows.
+                if let Some(n) = last.and_then(|c| l.node_of_item.get(&c).copied()) {
+                    l.model.select(Some(n));
+                    l.dirty = true;
+                    cx.notify();
+                }
+            }
+        }
+    }
+
+    /// Scroll window `w` so item `i` is visible (not in LOD, where items are one element).
+    pub(crate) fn scroll_to(&mut self, w: WinId, i: usize, cx: &mut Context<Self>) {
+        let zoom = self.camera.zoom;
+        if let Some(e) = self.windows.get(&w) {
+            e.update(cx, |t, _| {
+                if !t.lod(zoom) {
+                    t.follow_tail = false;
+                    t.scroll.scroll_to_item(i);
+                }
+            });
+        }
+    }
+
+    /// j / k: next / previous message across windows; its window becomes the selected one.
+    pub fn move_cursor(&mut self, delta: i32, window: &mut Window, cx: &mut Context<Self>) {
+        if self.live_ref().is_some() {
+            self.model_key(if delta > 0 { "j" } else { "k" }, false, window, cx);
+            return;
+        }
+        let order = message_order(&self.scene, &self.hidden);
+        if order.is_empty() {
+            return;
+        }
+        let next = match self.cursor.and_then(|c| order.iter().position(|o| *o == c)) {
+            Some(i) => (i as i32 + delta).clamp(0, order.len() as i32 - 1) as usize,
+            None => 0,
+        };
+        let (w, i) = order[next];
+        self.cursor = Some((w, i));
+        self.cursor_shown = true;
+        if let Source::Fixture { saved } = &mut self.source {
+            select_window(&mut self.scene, w, saved);
+        }
+        self.sync(cx);
+        self.scroll_to(w, i, cx);
+    }
+
+    /// o: show / hide the attachment windows of the cursor's message.
+    pub fn toggle_attachment(&mut self, cx: &mut Context<Self>) {
+        if let Some((wid, i)) = self.cursor {
+            self.toggle_attachment_at(wid, i, cx);
+        }
+    }
+
+    /// `shift-p` on a reply: pin the first file its tool uses touch that is not pinned yet; when
+    /// all are pinned, unpin them. Reads the file from disk once (read-only viewer window).
+    pub(crate) fn pin_file(&mut self, cx: &mut Context<Self>) {
+        let Some((wid, i)) = self.cursor else { return };
+        if !self.on_canvas() {
+            return;
+        }
+        let Source::Live(l) = &mut self.source else {
+            return;
+        };
+        let Some(node) = l.node_of_item.get(&(wid, i)).copied() else {
+            return;
+        };
+        let Some(n) = l.model.nodes.iter().find(|n| n.id == node) else {
+            return;
+        };
+        let mut paths: Vec<String> = n
+            .content
+            .tools
+            .iter()
+            .map(|t| crate::derive::str_of(&t.input, "file_path"))
+            .filter(|p| !p.is_empty())
+            .collect();
+        paths.dedup();
+        let pinned = &mut l.ui.pinned_files;
+        match paths.iter().find(|p| !pinned.iter().any(|f| &f.path == *p)) {
+            Some(p) => pinned.push(crate::derive::PinnedFile::read(p)),
+            None => pinned.retain(|f| !paths.contains(&f.path)),
+        }
+        // An unpinned file's name goes with it.
+        let ui = &mut l.ui;
+        ui.titles.retain(|k, _| match k {
+            crate::derive::TitleKey::File(p) => ui.pinned_files.iter().any(|f| &f.path == p),
+            _ => true,
+        });
+        l.dirty = true;
+        cx.notify();
+    }
+
+    /// `o` on message `i` of window `wid` (also its margin icons' click).
+    pub(crate) fn toggle_attachment_at(&mut self, wid: WinId, i: usize, cx: &mut Context<Self>) {
+        if !self.on_canvas() {
+            return;
+        }
+        if let Source::Live(l) = &mut self.source {
+            let Some(node) = l.node_of_item.get(&(wid, i)).copied() else {
+                return;
+            };
+            return self.toggle_message_views(node, cx);
+        }
+        let Some(w) = self.scene.windows.iter().find(|w| w.id == wid) else {
+            return;
+        };
+        let Body::Thread { items, .. } = &w.body else {
+            return;
+        };
+        let Some(Item::Assistant { attachments, .. }) = items.get(i) else {
+            return;
+        };
+        let targets: Vec<WinId> = attachments.iter().filter_map(|a| a.opens).collect();
+        if targets.is_empty() {
+            return;
+        }
+        let any_shown = targets.iter().any(|t| !self.hidden.contains(t));
+        for t in targets {
+            if any_shown {
+                self.hidden.insert(t);
+            } else {
+                self.hidden.remove(&t);
+            }
+        }
+        self.sync(cx);
+    }
+
+    /// m / z / p: UI-only toggles (live: `UiState`; fixture: the scene's own flags).
+    pub(crate) fn toggle(&mut self, what: Toggle, cx: &mut Context<Self>) {
+        if !self.on_canvas() {
+            return;
+        }
+        let selected = self.scene.selected;
+        match &mut self.source {
+            Source::Live(l) => {
+                match what {
+                    Toggle::Minimap => l.ui.minimap = !l.ui.minimap,
+                    Toggle::Focus => l.ui.focus = !l.ui.focus,
+                    // No folding while a window is expanded (owner's preview): leave focus first.
+                    Toggle::Park(_) if l.ui.focus => return,
+                    Toggle::Park(win) => {
+                        // WinId is the thread's head node (ADR 0004 "Streaming").
+                        if let Some(head) = win.or(selected).map(|w| w as NodeId)
+                            && !l.ui.parked.remove(&head)
+                        {
+                            l.ui.parked.insert(head);
+                        }
+                    }
+                }
+                l.dirty = true;
+            }
+            Source::Fixture { .. } => match what {
+                Toggle::Minimap => self.scene.minimap = !self.scene.minimap,
+                Toggle::Focus => self.scene.focus = !self.scene.focus,
+                // ponytail: fixtures have no park state; their folded windows are data.
+                Toggle::Park(_) => {}
+            },
+        }
+        cx.notify();
+    }
+
+    /// A click in a canvas window: the same action its key would take, on that window.
+    pub(crate) fn win_event(&mut self, ev: WinEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match ev {
+            WinEvent::Select(id) => {
+                self.pick_view(id);
+                self.click_window(id, None, cx)
+            }
+            WinEvent::Message(id, i) => self.click_window(id, Some(i), cx),
+            WinEvent::Park(id) => self.toggle(Toggle::Park(Some(id)), cx),
+            WinEvent::Focus(_) => self.toggle(Toggle::Focus, cx),
+            WinEvent::Attachment(id, i) => self.toggle_attachment_at(id, i, cx),
+            WinEvent::Composer(h) => self.composer_hit(h, window, cx),
+            WinEvent::Decide(id, i, key) => self.click_decision(id, i, key, window, cx),
+            WinEvent::Copy(id, i) => self.copy_message(id, i, cx),
+            WinEvent::Edit(id, i) => self.edit_message(id, i, window, cx),
+            WinEvent::Tool(id, i, c) => self.tool_click(id, i, c, cx),
+            WinEvent::Grab(id, at) => self.win_drag = Some((id, at)),
+            WinEvent::Minimise(id) => self.minimise(id, cx),
+            WinEvent::ViewerTab(tab) => self.show_tab(tab, cx),
+            WinEvent::TabGrab(tab, at) => self.tab_drag = Some((tab, at)),
+            WinEvent::Rename(id) => self.start_rename(id, window, cx),
+            WinEvent::Link(id) => self.toggle_link(id, cx),
+            WinEvent::ProgressItem(id, i) => self.toggle_item(id, i, cx),
+            WinEvent::LinkHover(id, on) => self.link_hover(id, on, cx),
+            WinEvent::Close(id) if crate::viewer::view_of_win(id).is_some() => {
+                self.close_view(id, cx)
+            }
+            WinEvent::Close(id) => self.close_window(id, window, cx),
+        }
+    }
+
+    /// A click on a tool line of message `item` of thread `win` (live threads). A single line
+    /// does what `o` does for that one tool: its attachment window opens or closes.
+    pub(crate) fn tool_click(
+        &mut self,
+        win: WinId,
+        item: usize,
+        c: crate::chat::items::ToolClick,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::chat::items::ToolClick;
+        let canvas = self.on_canvas();
+        let Source::Live(l) = &mut self.source else {
+            return;
+        };
+        if matches!(c, ToolClick::Minimise | ToolClick::Restore) {
+            l.ui.tools_min = c == ToolClick::Minimise;
+            l.dirty = true;
+            return cx.notify();
+        }
+        let Some(node) = l.node_of_item.get(&(win, item)).copied() else {
+            return;
+        };
+        if c == ToolClick::Plan {
+            let restored = l.ui.plan_hidden.remove(&node);
+            if !restored {
+                l.ui.plan_hidden.insert(node);
+            }
+            l.dirty = true;
+            // The card is much taller than its note: bring it into view (F verify4 05: it sat
+            // half under the composer). Same item index; the scroll applies at the next layout.
+            if restored {
+                self.scroll_to(win, item, cx);
+            }
+            return cx.notify();
+        }
+        if let ToolClick::Open(t) = c
+            && canvas
+        {
+            return self.open_tool(node, t, cx);
+        }
+        if c == ToolClick::Retry {
+            // The failed reply's prompt, asked again as a new sibling turn.
+            let prompt = l
+                .model
+                .nodes
+                .iter()
+                .find(|n| n.id == node)
+                .and_then(|n| n.parent_id);
+            let calls = prompt.map(|p| l.model.retry(p)).unwrap_or_default();
+            l.send_all(calls);
+            return cx.notify();
+        }
+        let (set, key) = match c {
+            ToolClick::Group(k) => (&mut l.ui.tools_open, (node, k)),
+            ToolClick::Open(_)
+            | ToolClick::Minimise
+            | ToolClick::Restore
+            | ToolClick::Plan
+            | ToolClick::Retry => {
+                return;
+            }
+        };
+        if !set.remove(&key) {
+            set.insert(key);
+        }
+        l.dirty = true;
+        cx.notify();
+    }
+
+    /// The copy button under message `item` of thread `win`: the message's
+    /// own text, as it was sent, goes to the clipboard. Live threads only: a fixture's sample
+    /// messages are parsed blocks without their source text.
+    pub(crate) fn copy_message(&mut self, win: WinId, item: usize, cx: &mut Context<Self>) {
+        let Source::Live(l) = &mut self.source else {
+            return;
+        };
+        let node = l.node_of_item.get(&(win, item));
+        let Some(n) = node.and_then(|id| l.model.nodes.iter().find(|n| n.id == *id)) else {
+            return;
+        };
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(n.content.text.clone()));
+        l.model.status = "message copied".into();
+        l.dirty = true;
+        cx.notify();
+    }
+
+    /// The edit button under the user's message `item` of thread `win`: its text goes into the
+    /// box, and the next send is `turn.resend` of that message with the edited text (a new
+    /// sibling turn; the original stays). Live threads only.
+    pub(crate) fn edit_message(
+        &mut self,
+        win: WinId,
+        item: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let input = self.input.clone();
+        let Source::Live(l) = &mut self.source else {
+            return;
+        };
+        let Some(id) = l.node_of_item.get(&(win, item)).copied() else {
+            return;
+        };
+        let Some(text) = l.model.edit_resend(id) else {
+            return cx.notify();
+        };
+        l.dirty = true;
+        input.update(cx, |i, cx| {
+            i.set_text(text);
+            cx.notify();
+        });
+        self.after_model(window, cx);
+    }
+
+    /// A click on a decision of the canvas request card at (`win`, `item`): the same as pressing
+    /// its key, through `model_key` (the `ModalGuard` grace period, then the model's "only the
+    /// card on screen answers" rule). Nothing happens unless that card is the one the keys
+    /// would answer: the front request of this project, on the canvas, with no popover or key
+    /// sheet over it. A queued card and a question card never answer a click.
+    /// One difference from the keys: a click also answers while the composer has the focus
+    /// (there a key is text; a click on the button is not).
+    pub(crate) fn click_decision(
+        &mut self,
+        win: WinId,
+        item: usize,
+        key: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.controls.open.is_some() {
+            return;
+        }
+        let Some(l) = self.live_ref() else {
+            return;
+        };
+        let m = &l.model;
+        let front = m.front_request();
+        let clicked = l.request_of_item.get(&(win, item)).map(String::as_str);
+        let question = m
+            .permissions
+            .iter()
+            .any(|p| Some(p.request_id.as_str()) == front && crate::state::is_question(p));
+        if m.view != View::Canvas
+            || m.mode != Mode::Modal
+            || m.help
+            || front.is_none()
+            || clicked != front
+            || question
+        {
+            return;
+        }
+        self.model_key(key, false, window, cx);
+    }
+}

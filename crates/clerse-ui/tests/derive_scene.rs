@@ -4,10 +4,10 @@ use clerse_protocol::{
     Call, Event, Node, NodeContent, NodeId, NodeStatus, PermissionOutcome, PermissionRequest,
     Project, Role, ToolCall, ToolPermission,
 };
+use clerse_ui::canvas::scene::*;
 use clerse_ui::derive::{
     Derived, PinnedFile, UiState, derive, format_duration, pinned_win, relative_time,
 };
-use clerse_ui::scene::*;
 use clerse_ui::state::Model;
 use serde_json::{Value, json};
 
@@ -260,7 +260,10 @@ fn second_root_is_another_thread() {
     let d = run(&model(nodes), &UiState::default());
     assert_eq!(threads(&d), [1, 7]);
     // Rows = chats: the second chat has a row (section) of its own, below the first.
-    assert_eq!(win(&d, 7).section, Some(clerse_ui::layout::chat_section(1)));
+    assert_eq!(
+        win(&d, 7).section,
+        Some(clerse_ui::canvas::layout::chat_section(1))
+    );
     assert_eq!(win(&d, 7).rect.x, win(&d, 1).rect.x);
     assert!(win(&d, 7).rect.y > win(&d, 1).rect.y + win(&d, 1).rect.h);
     assert!(d.scene.links.is_empty());
@@ -276,7 +279,7 @@ fn a_closed_chat_is_not_drawn_and_its_row_goes() {
     let d = run(&m, &UiState::default());
     // Chat 1 is closed: only chat 7 is drawn, in the first row; nothing maps to chat 1.
     assert_eq!(threads(&d), [7]);
-    assert_eq!(win(&d, 7).section, Some(clerse_ui::layout::MAIN));
+    assert_eq!(win(&d, 7).section, Some(clerse_ui::canvas::layout::MAIN));
     assert!(!d.win_of_node.contains_key(&3));
     assert_eq!(
         d.scene.selected, None,

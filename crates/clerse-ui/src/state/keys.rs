@@ -67,10 +67,10 @@ impl Model {
         ]
     }
 
-    /// What the menu shows, as `menu_live` takes it.
+    /// What the menu shows, as `hub::live` takes it.
     // ponytail: copies every loaded node per call (one per menu key, one per menu frame while it
     // shows): O(all nodes) each time, fine for thousands of nodes. Ceiling: workspaces with tens
-    // of thousands of nodes. Upgrade: make `menu_live::Live` borrow (`Live<'a>` over slices).
+    // of thousands of nodes. Upgrade: make `hub::live::Live` borrow (`Live<'a>` over slices).
     pub fn menu_live(&self, now_ms: i64) -> menu_live::Live {
         let mut nodes = self.menu_nodes.clone();
         let mut fork_heads = self.menu_forks.clone();
@@ -110,7 +110,7 @@ impl Model {
     /// The real app's start: restore the UI prefs from `path` (missing or broken = defaults) and
     /// write them back there when the menu changes one.
     pub fn load_prefs(&mut self, path: std::path::PathBuf) {
-        let p = crate::prefs::UiPrefs::load(&path);
+        let p = crate::app::prefs::UiPrefs::load(&path);
         self.menu.sidebar_collapsed = p.sidebar_collapsed;
         self.menu.details_collapsed = p.details_collapsed;
         self.menu.suggested_collapsed = p.suggested_collapsed;
@@ -118,7 +118,7 @@ impl Model {
     }
 
     pub(super) fn save_prefs(&mut self) {
-        let now = crate::prefs::UiPrefs {
+        let now = crate::app::prefs::UiPrefs {
             sidebar_collapsed: self.menu.sidebar_collapsed,
             details_collapsed: self.menu.details_collapsed,
             suggested_collapsed: self.menu.suggested_collapsed,
