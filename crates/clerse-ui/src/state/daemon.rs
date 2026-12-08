@@ -178,6 +178,18 @@ impl Model {
             {
                 return vec![];
             }
+            // Undo/redo of an allow-rule call whose rule is already gone (e.g. redo after a no-op
+            // restore because the tool was allowed again meanwhile): a quiet no-op, no error toast,
+            // and drop the stale undo entry.
+            Err(e)
+                if matches!(
+                    call,
+                    Call::AllowRuleDelete { .. } | Call::AllowRuleRestore { .. }
+                ) && e.code == ErrorCode::NotFound =>
+            {
+                self.undo.forget(call);
+                return vec![];
+            }
             Err(e) => {
                 // On the Hub the canvas status is not drawn: the error is its toast too, in
                 // place of what the Hub said for the call (a delete's "Deleted ...").

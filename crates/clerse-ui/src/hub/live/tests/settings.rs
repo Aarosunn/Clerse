@@ -736,7 +736,94 @@ fn the_usage_page_shows_reported_windows_or_the_empty_state() {
         .get_mut("five_hour")
         .unwrap();
     w.resets_at = NOW - 10_000;
-    assert_eq!(usage_page(&l, &st).rows[0].resets, "Resets now");
+    w.utilization = 0.95;
+    let u = usage_page(&l, &st);
+    assert_eq!(
+        (u.rows[0].resets.as_str(), u.rows[0].percent),
+        ("Reset, no report since", 0)
+    );
+}
+
+/// H7fix #3: advancing the fake clock past a Usage window's `resets_at` replaces its stale
+/// percentage and old weekday with `0%` and `Reset, no report since` (including in the folded
+/// summary).
+#[test]
+fn expired_usage_windows_show_zero_percent_and_stale_reset_line() {
+    use clerse_protocol::{ClaudeUsage, UsageWindow};
+    let mut l = live(vec![]);
+    let mut windows = std::collections::BTreeMap::new();
+    let five_end = NOW + 10 * MIN;
+    let seven_end = NOW + 2 * 60 * MIN;
+    windows.insert(
+        "five_hour".into(),
+        UsageWindow {
+            utilization: 0.95,
+            resets_at: five_end,
+            status: "allowed_warning".into(),
+        },
+    );
+    windows.insert(
+        "seven_day".into(),
+        UsageWindow {
+            utilization: 0.62,
+            resets_at: seven_end,
+            status: "allowed".into(),
+        },
+    );
+    l.claude_usage = Some(ClaudeUsage {
+        windows,
+        received_at: NOW - 5 * MIN,
+    });
+    let mut st = opened(Section::Usage);
+
+    // Before either window expires: live values show.
+    l.now_ms = NOW;
+    let before = usage_page(&l, &st);
+    assert_eq!(
+        before.rows,
+        vec![
+            UsageRow {
+                label: "Current session".into(),
+                resets: "Resets in 10 min".into(),
+                percent: 95,
+            },
+            UsageRow {
+                label: "This week".into(),
+                resets: "Resets Mon 18:00".into(),
+                percent: 62,
+            },
+        ]
+    );
+
+    // At the exact five_hour reset boundary: five_hour resets to 0% / stale line; seven_day stays.
+    l.now_ms = five_end;
+    st.sheet.usage_shut = true;
+    let mid = usage_page(&l, &st);
+    assert_eq!(mid.rows[0].percent, 0);
+    assert_eq!(mid.rows[0].resets, "Reset, no report since");
+    assert_eq!(mid.rows[1].percent, 62);
+    assert_eq!(mid.rows[1].resets, "Resets Mon 18:00");
+    assert_eq!(mid.summary, "0% \u{00b7} 62%");
+
+    // Past seven_day reset too: no stale percent or old weekday remains.
+    l.now_ms = seven_end + 60 * MIN;
+    let after = usage_page(&l, &st);
+    assert_eq!(
+        after.rows,
+        vec![
+            UsageRow {
+                label: "Current session".into(),
+                resets: "Reset, no report since".into(),
+                percent: 0,
+            },
+            UsageRow {
+                label: "This week".into(),
+                resets: "Reset, no report since".into(),
+                percent: 0,
+            },
+        ]
+    );
+    assert_eq!(after.summary, "0% \u{00b7} 0%");
 }
 
 /// H7c (menu.js `setKey` 1136-1144, `ufold` 984): entering Usage puts focus on the provider

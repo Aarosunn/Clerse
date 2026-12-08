@@ -558,6 +558,63 @@ fn the_hub_loads_the_always_allowed_tools_and_the_timeout_choice() {
     assert_eq!(m.menu_live(0).on_timeout.as_deref(), Some("continue"));
 }
 
+/// H7fix #7: undo/redo of an allow-rule call answered `not_found` (e.g. redo after a no-op
+/// restore because the tool was allowed again meanwhile) is a quiet no-op with no error toast;
+/// other errors still surface.
+#[test]
+fn allow_rule_undo_redo_not_found_is_a_quiet_no_op() {
+    use clerse_protocol::{AllowRule, ErrorCode, RpcError};
+    let mut m = menu_model();
+    m.allow_rules = vec![AllowRule {
+        id: 6,
+        project_id: 1,
+        tool: "Bash".into(),
+        created_at: 1_700,
+    }];
+    let del = Call::AllowRuleDelete { rule_id: 6 };
+    let restore = Call::AllowRuleRestore { rule_id: 6 };
+    let sent = m.perform(Action::Do {
+        label: "Bash in a".into(),
+        undo: vec![restore.clone()],
+        redo: vec![del.clone()],
+    });
+    assert_eq!(sent, vec![del.clone()]);
+    m.on_response(&del, Ok(Value::Null));
+
+    // Undo restores (daemon no-op because tool was allowed again), then redo sends delete for
+    // the old id and receives `not_found`: quiet no-op, no error toast, stale entry forgotten.
+    assert_eq!(m.perform(Action::Undo), vec![restore.clone()]);
+    m.on_response(&restore, Ok(Value::Null));
+    assert_eq!(m.perform(Action::Redo), vec![del.clone()]);
+    m.on_response(
+        &del,
+        Err(RpcError::new(
+            ErrorCode::NotFound,
+            "no always-allowed tool 6",
+        )),
+    );
+    assert_eq!(m.error_status, None);
+    assert_eq!(m.menu.toast_text(), Some("redid Bash in a"));
+    assert!(m.undo().is_empty(), "stale rule entry is forgotten");
+
+    // Undo answered `not_found` is a quiet no-op too.
+    m.menu.say("undid Bash in a");
+    m.on_response(
+        &restore,
+        Err(RpcError::new(
+            ErrorCode::NotFound,
+            "no always-allowed tool 6",
+        )),
+    );
+    assert_eq!(m.error_status, None);
+    assert_eq!(m.menu.toast_text(), Some("undid Bash in a"));
+
+    // Non-`not_found` failures still show an error toast.
+    m.on_response(&del, Err(RpcError::new(ErrorCode::Internal, "db locked")));
+    assert_eq!(m.menu.toast_text(), Some("allow_rule.delete: db locked"));
+    assert!(m.error_status.is_some());
+}
+
 /// H7c: Settings > Usage loads `global/usage.claude` when the Hub opens (or connects on it) and
 /// replaces it from `usage_updated`; null or unreadable values show empty safely.
 #[test]

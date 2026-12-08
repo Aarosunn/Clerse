@@ -325,6 +325,9 @@ fn rule_rows(live: &Live, st: &MenuState, row: Option<usize>) -> Vec<AllowedRow>
     rows
 }
 
+/// Shown on a Usage row once its `resets_at` has passed with no newer CLI report.
+const RESET_STALE: &str = "Reset, no report since";
+
 /// The Usage page (menu.js 739-746, Claude only): `Current session` (`five_hour`) and `This week`
 /// (`seven_day`) when the CLI has reported them, else empty.
 fn usage(live: &Live, st: &MenuState) -> Usage {
@@ -334,17 +337,27 @@ fn usage(live: &Live, st: &MenuState) -> Usage {
     let mut updated = String::new();
     if let Some(u) = &live.claude_usage {
         if let Some(w) = u.windows.get("five_hour") {
+            let expired = w.resets_at <= live.now_ms;
             rows.push(UsageRow {
                 label: s("Current session"),
-                resets: reset_in(w.resets_at, live.now_ms),
-                percent: pct_of(w.utilization),
+                resets: if expired {
+                    s(RESET_STALE)
+                } else {
+                    reset_in(w.resets_at, live.now_ms)
+                },
+                percent: if expired { 0 } else { pct_of(w.utilization) },
             });
         }
         if let Some(w) = u.windows.get("seven_day") {
+            let expired = w.resets_at <= live.now_ms;
             rows.push(UsageRow {
                 label: s("This week"),
-                resets: reset_at(w.resets_at, &live.tz.0),
-                percent: pct_of(w.utilization),
+                resets: if expired {
+                    s(RESET_STALE)
+                } else {
+                    reset_at(w.resets_at, &live.tz.0)
+                },
+                percent: if expired { 0 } else { pct_of(w.utilization) },
             });
         }
         if !rows.is_empty() {
@@ -381,7 +394,7 @@ fn pct_of(u: f64) -> u8 {
 fn reset_in(resets_at: i64, now_ms: i64) -> String {
     let diff = resets_at - now_ms;
     if diff <= 0 {
-        return s("Resets now");
+        return s(RESET_STALE);
     }
     let mins = (diff / 60_000).max(1);
     match (mins / 60, mins % 60) {
