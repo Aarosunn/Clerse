@@ -3,11 +3,12 @@
 Current status plus the latest run records; every run must add a record here (CLAUDE.md). Older records: `docs/archive/PROGRESS-2026-11.md` (code and ADRs that cite PROGRESS "Next (v0.1)" P1, the persistent-sessions plan, mean that section there).
 
 ## Status (2026-12-08)
-- v0 and run 7's v0.1 work are on `main`; the `v0.1` branch was merged and deleted in the cleanup.
-- The 2026-12-07/08 cleanup is done: `artifact/` tracked, Read mode and the Antigravity task removed, crates reshaped into the core-area layout, old docs archived.
-- Tests: 673 passed, 2 ignored; clippy `-D warnings` and `cargo fmt --check` clean.
+- The overnight port run (`docs/plans/port-run.md`) is in progress or just stopped: its state table is
+  `docs/status/port-run-state.md`, its record is the "Port run, night 1" section below, and its morning page is the
+  private artifact "Clerse port run, night 1".
+- v0 and run 7's v0.1 work are on `main`; the cleanup before the port is done.
+- Tests: see the latest port-run record below; clippy `-D warnings` and `cargo fmt --check` clean on every commit.
 - The commits after 947eb53 (`origin/main`) are not pushed.
-- Next: plan the port of the artifact design to the GPUI app + daemon (`docs/spec/V010-SPEC.md`), see `docs/plans/v0.1-slim.md`.
 - Open owner items live in `docs/status/HUMAN.md`.
 - Paths under `target/run-notes/` in older records are in the backup `~/Backups/clerse/run-notes-2026-12-07.tar.zst`; the side-chat log is `docs/status/live-progress.md`.
 
@@ -75,3 +76,26 @@ Plan: `docs/archive/plans/cleanup-run.md`, run hands-off; one commit per step, F
   `getBoundingClientRect` on null at `index.html:2357` during rapid demo restarts is pre-existing). Fable reviewed each
   batch.
 - **Left:** `migrations/0007_resume_point.sql` still names `docs/PROGRESS.md` (applied migration, not edited).
+
+## Port run, night 1 (2026-12-08)
+
+Plan: `docs/plans/port-run.md` (owner-approved, hands-off). State: `docs/status/port-run-state.md` (batch table with
+commits and judgement calls). Each batch: Opus builder, Fable reviewer, fixes, gate, commit. Not pushed.
+
+- **What changed (batches done so far):**
+  - B1 `scripts/e2e-fake.sh` without Read mode; two UI bugs it exposed fixed with tests (follow-tail dropped when a turn
+    started; culling ignored the scroll offset).
+  - B2 real tier: `crates/clerse-daemon/tests/real/`, `scripts/claude-capped.sh` (per-process `--max-budget-usd 1`),
+    `docs/status/cost-ledger.csv` (true spend, provisional reserve row, $50 stop); `smoke-real.sh` behind `CLERSE_REAL=1`.
+  - B3 `SHOT_POINTER` pointer steps for headless shots (Python Wayland virtual pointer); e2e drags a View.
+  - B4 fixture sanitizer + free personal-data scan, recorder, CLI 2.1.339 captures; findings in `fixtures/claude/README.md`.
+  - B5 `docs/status/memory-baseline.md`.
+  - H1 old Hub screens and star/trash data removed (migration 0017; `dd` archives; Recent/Archive).
+  - H2a collections store (migration 0018, `collection.*` RPCs, `collections_updated` broadcast, typed `ErrorCode`).
+- **How verified:** fmt, clippy `-D warnings`, `cargo test --workspace` under the run's memory caps on every commit
+  (673 → 751 passed); `scripts/e2e-fake.sh` at the end of part B and after flow changes; a separate Fable review of
+  every batch with its findings fixed before commit; UI batches compare a Rust shot with a preview shot of the same
+  state. Real `claude` spend $0.68 of $50.
+- **Open questions:** a reopened chat shows its top, not its tail (pre-existing); an aside's TaskUpdate changes the
+  parent chat's plan (C27); the daemon's btw cost base; plan mode answered on Sonnet with `--model haiku` (affects
+  C23). Judgement calls to veto: the morning page's "Calls made" list and the state table's notes.
