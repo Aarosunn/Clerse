@@ -15,13 +15,13 @@ Re-read the plan's Rules and Watchdogs at every batch start. Calls = judgement c
 | H2b sidebar | done | H2a | 45f142e, f8b6c44 | H2b-sidebar-preview.png, H2b-sidebar-rust.png, H2b-icons-hover-preview.png, H2b-icons-hover-rust.png | Sidebar per menu.js: New, Recent, Archive, collections with counts, New collection + slide-in/out name field, Waiting, Canvas, daemon card, `[` collapse 240↔68 with hover pill, ctrl-h focus + j/k, `<<`/`>>`, `d d` delete (toast + undo from the daemon's answer; rollback on refusal), toasts 2.2 s. Refused calls on the Hub show as toasts. Not built: pill reveal/glide motion. Geometry matches preview to the pixel. 777 tests |
 | H3 list | done | H1 | d3fb37e, 26c28a1, d782540 | H3-recent-preview.png, H3-recent-rust.png, H3-narrow-preview.png, H3-narrow-rust.png | Five columns fitted like menu.js tableFit, Today / This week / Earlier at local midnight (jiff; zone re-read on Hub open), live pills (waiting wins; running from the oldest streaming reply), name-only `/` filter, empty states, idle Hub redraws each minute. New `project_activity {project_id, running_since}` broadcast keeps other canvases' running pills true. Column sort and chat-title search removed. 799 tests |
 | H4a yazi marking | done (reviewed; fixes 5bb988a) | H2a, H3 | 652f1c9, 3e2d3c6, 85dab14 | H4a-range-preview.png, H4a-range-rust.png, H4a-archive-toast-preview.png, H4a-archived-rust.png | space / v / x / p / `d d` over the marked set per menu.js; new atomic `project.update_many` (one undo entry per action); busy canvases kept (UI decides from the pill source); marks/cut held by canvas id; a location change keeps a live range as marks (preview keeps a row-number range: looks like a bug); after `d d` the cursor stays on its canvas. Not built: destination count pulse. 816 tests | H4b drag onto a collection | done (reviewed; fixes 5bb988a) | H4a, H2b | ae6879d | H4b-over-preview.png, H4b-over-rust.png, H4b-dropped-preview.png, H4b-dropped-rust.png | Drag rows (Recent, collection view; not Archive) onto sidebar collections incl. Inbox and the icon sidebar; same `move_to` as `p` (one update_many, one undo); dragged set held by id; gpui 2 px threshold; small name-pill ghost. 826 tests |
-| H5 archived restores on send | todo | H1 | | | |
-| H6 Waiting list | doing (lane A) | | | | |
+| H5 archived restores on send | done on lane-c (818d4fc; claude2 Opus, 836 pass) | H1 | | | |
+| H6 Waiting list | done (7e1ab4d, b6890b6, a0c7ae1; 851 pass, e2e ok); review R-A1 (Neon xhigh) running | | | | |
 | H7a Settings shell + Daemon | done on lane-b (823d2aa, 5c2aa73; merges to main at a lane-A boundary) | | | | |
-| H7b always-allow rules | doing (lane B) | H7a | | | |
-| H7c Usage | todo | H7a | | | |
-| H7d Cost | todo | H7a | | | |
-| H8a new canvas folder-first | todo | | | | |
+| H7b always-allow rules | done on lane-b (ebc10f9, 9ba3838, 8e7aaeb; review grouped with H7c-d) | H7a | | | |
+| H7c Usage | done on lane-b (2d618c2, 2da3996, 3135b83; Neon; review grouped H7b-d) | H7a | | | |
+| H7d Cost | done on lane-b (9250cd9, 1852f18, 02f9189; Neon, 856 pass); review R-B1 H7b-d (claude2 Opus) running | H7a | | | |
+| H8a new canvas folder-first | done on lane-c (2cf27cb; claude2 Opus, 847 pass, e2e ok); review R-C1 (Neon xhigh) running | | | | |
 | H8b Hub undo, daemon card, V010 §9 | todo | H4a | | | |
 | C1 rail | todo | H1 | | | |
 | C2a Add menu | todo | | | | |
@@ -71,4 +71,11 @@ Re-read the plan's Rules and Watchdogs at every batch start. Calls = judgement c
   H6 · H8a+H5). Disk guard: lane B stops under 15G free.
 - 2026-12-08 12:40 merge flow: lane-b is rebased onto main in wt-B (lane B resolves conflicts there), then main fast-forwards to lane-b at a lane-A boundary when the root tree is clean.
 - 2026-12-08 14:50 rebalance: lane A takes H6 then H8a (on main) after the H4 review fixes; lane B keeps H7b → H7c → H7d → H5. H8b runs last, after lane-b is merged into main, so its V010 §9 rewrite covers everything.
-
+- 2026-12-08 15:10 owner: route builders and reviews to the owner's second Claude account (`target-port-run/bin/run-c2`, Sonnet/Opus) and Antigravity (`target-port-run/bin/run-agy`, Gemini 4 Neon; also Claude models on its own quota) to save this session's usage; one Fable review of all of H at the end. Both launchers smoke-tested (allow lists; rm/destructive git refused).
+- 2026-12-08 15:40 external agents run with bypass (owner) + deny lists (hold under bypass, tested) + `target-port-run/bin/watch-agents.py` (kills on rm -r/destructive git/credential paths/writes outside repo; tested); HEAD saved as refs/port-safe/<name> per launch. H7c on agy Neon high.
+- 2026-12-08 15:50 owner: no Claude models on agy (Gemini only); external accounts first, this session only when both are out; `target-port-run/bin/run-retry` waits for a usage reset and resumes the same conversation (LIMIT/RETRY/GAVEUP in logs/watch.log). Routing: builders H8a on Neon high, H7d/H5/H8b on claude2 Opus (or Neon when claude2 is limited); group reviews on Neon xhigh read-only; one Fable review of all H here at the end.
+- 2026-12-08 15:22 lane C (worktree target-port-run/wt-C, branch lane-c, target-C, -j 4, MemAvailable >= 6G guard; rules target-port-run/LANE-C.md) so claude2 is not idle: H5 there on claude2 Opus via run-retry. H8a brief written (Neon, after H6).
+- 2026-12-08 15:55 H5 done on lane-c (818d4fc). H8a moved to lane C on claude2 (free now; Neon on H7d, lane A on H6). Launchers now write DONE at process exit (claude -p emits a result while background work still runs); external prefix requires foreground builds.
+- 2026-12-08 16:05 H8a committed on lane-c (2cf27cb, squashed: commit 1 alone would not build). Open: restored-by-folder-pick canvas keeps its old Recent position (no restored-at field) → H8b decides. Review R-C1 (H5+H8a) on Neon xhigh read-only.
+- 2026-12-08 16:35 R-B1 (H7b-d, claude2 Opus) fix-then-ship → H7fix on Neon (lane B). R-C1 (H5+H8a, Neon) fix-then-ship → H8afix on claude2 (lane C), incl. restored_at migration 0020 (lane-b has 0019; resolve order at merge).
+- 2026-12-08 16:45 H6 committed on main. Merge note: H6 copied H7a's keys sheet/large keycap/tildify (keep one copy), removed MenuScreen (lane B has one use), left Model.decided + fit.rs side-card param for the merge.
