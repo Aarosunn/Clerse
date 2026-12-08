@@ -13,8 +13,8 @@ Re-read the plan's Rules and Watchdogs at every batch start. Calls = judgement c
 | H1 delete old Hub screens + migration | done | | b8f6c41, d737d7a, 072671c, 188bc13, 9b7520d | H1-preview.png, H1-rust.png | Palette, rail Search, Organize, Suggested, chips, details card, Starred, Trash gone; Recent/Archive; dd archives; open from Archive does not restore. Protocol: Trashed/starred/trashed_at/include_trashed removed (serde alias reads stale "trashed" as Archived); migration 0017. Launch opens the first non-archived workspace. Rust still shows the old sidebar/list look (H2b/H3). 732 tests |
 | H2a collections store | done | H1 | 8ba37f6, e102994, 3e02eb8, d5fbe36 | | Migration 0018: `collections` (Inbox id 1, soft delete, `sort_order` so restores land between their old neighbours in any order); `collection.list/add/move/delete/restore`, `project.update {collection_id}`, `collections_updated` to every connection (all connections now hear "to all" events without subscribing); typed `ErrorCode`; migrations run with FKs off and refuse any new dangling key (set compare). Change+emit serialized by one App mutex. 751 tests |
 | H2b sidebar | done | H2a | 45f142e, f8b6c44 | H2b-sidebar-preview.png, H2b-sidebar-rust.png, H2b-icons-hover-preview.png, H2b-icons-hover-rust.png | Sidebar per menu.js: New, Recent, Archive, collections with counts, New collection + slide-in/out name field, Waiting, Canvas, daemon card, `[` collapse 240↔68 with hover pill, ctrl-h focus + j/k, `<<`/`>>`, `d d` delete (toast + undo from the daemon's answer; rollback on refusal), toasts 2.2 s. Refused calls on the Hub show as toasts. Not built: pill reveal/glide motion. Geometry matches preview to the pixel. 777 tests |
-| H3 list | doing | H1 | | | |
-| H4a yazi marking | todo | H2a, H3 | | | |
+| H3 list | done | H1 | d3fb37e, 26c28a1, d782540 | H3-recent-preview.png, H3-recent-rust.png, H3-narrow-preview.png, H3-narrow-rust.png | Five columns fitted like menu.js tableFit, Today / This week / Earlier at local midnight (jiff; zone re-read on Hub open), live pills (waiting wins; running from the oldest streaming reply), name-only `/` filter, empty states, idle Hub redraws each minute. New `project_activity {project_id, running_since}` broadcast keeps other canvases' running pills true. Column sort and chat-title search removed. 799 tests |
+| H4a yazi marking | doing | H2a, H3 | | | |
 | H4b drag onto a collection | todo | H4a, H2b | | | |
 | H5 archived restores on send | todo | H1 | | | |
 | H6 Waiting list | todo | | | | |
@@ -63,3 +63,11 @@ Re-read the plan's Rules and Watchdogs at every batch start. Calls = judgement c
 - 2026-12-08 03:47 usage limit hit. B3 built (uncommitted in tree: .gitignore, ADR 0002 note, scripts/shot.sh, scripts/e2e-fake.sh, scripts/lib/) and Fable-reviewed; findings in `target-port-run/logs/B3-review.md`. Resume: relay findings to a builder, fix, re-gate, commit per `target-port-run/logs/B3-commits.md`; then B5, B4, H1 (briefs ready in `target-port-run/logs/`).
 - 2026-12-08 04:31 resumed after usage reset (session 1 continues); B3 review fixes next.
 - 2026-12-08 06:10 part B done; end-of-B `scripts/e2e-fake.sh` passed (peak 1.1 GB on the first run after a build; baseline 187 MB, B1 saw the same cold-cache peak).
+- 2026-12-08 10:55 owner: run ends after part H (H8b + end-of-H e2e-fake); part C is a later run.
+- 2026-12-08 11:00 owner: two lanes until H ends. Lane A on `main`: H3 → H4a → H4b → H8b. Lane B in worktree
+  `target-port-run/wt-B` (branch `lane-b`, target dir `target-port-run/target-B`, -j 6, rules `target-port-run/LANE-B.md`):
+  H7a → H7b, H7c, H7d → H6 → H8a → H5. Sonnet builds the small batches (H7b-d, H5); Haiku takes preview shots ahead.
+  Lane B commits are cherry-picked onto `main` only when main's tree is clean; `lane-b` then rebases onto `main`.
+  Reviews: one long-lived Fable reviewer per lane, resumed per review group (A: H3 · H4a+H4b · H8b; B: H7a · H7b-d ·
+  H6 · H8a+H5). Disk guard: lane B stops under 15G free.
+
