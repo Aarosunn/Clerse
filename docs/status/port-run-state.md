@@ -6,8 +6,8 @@ Re-read the plan's Rules and Watchdogs at every batch start. Calls = judgement c
 | Batch | Status | Depends on | Commits | Shots | Calls / notes |
 |---|---|---|---|---|---|
 | B1 e2e-fake without Read mode | done | | bfc88eb, 5750212 | B1-e2e-plan.png | e2e passes headless (peak 178 MB). It exposed 2 UI bugs, fixed with tests: follow-tail dropped when a turn started; culling ignored scroll offset. Pre-existing, not fixed: a reopened chat shows its top, not its tail. 678 tests |
-| B2 real tier: helper, ledger, $50 stop | todo | | | | |
-| B3 shot.sh pointer support | todo | | | | |
+| B2 real tier: helper, ledger, $50 stop | done | | 2ef2baa, eabefd8, c467406 | | Real tier in `crates/clerse-daemon/tests/real/`; every real claude goes through `scripts/claude-capped.sh` (--max-budget-usd 1 per process, process cap, stdout kept); ledger rows are true spend read from the kept stdout; a provisional reserve row covers killed runs. 1 real run, $0.006. 714 tests |
+| B3 shot.sh pointer support | doing | | | | |
 | B4 sanitizer + real captures | todo | B2 | | | |
 | B5 memory baseline | todo | B1 | | | |
 | H1 delete old Hub screens + migration | todo | | | | |
