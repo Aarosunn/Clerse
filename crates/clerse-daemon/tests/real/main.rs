@@ -2,21 +2,26 @@
 //! rules"). One test target, so the helpers and their unit tests compile once; new real tests and
 //! captures are added here as functions or modules.
 //! Run: `CLERSE_REAL=1 cargo test -p clerse-daemon --test real -- --ignored --nocapture`
-//! (`CLERSE_REAL_MODEL=sonnet` to leave Haiku). The free tier runs the unit tests and
-//! `a_turn_through_the_capped_wrapper_is_recorded_from_its_capture` (fake `claude`), and lists the
-//! real tests as ignored; each real test also returns early unless `CLERSE_REAL=1`.
+//! (`CLERSE_REAL_MODEL=sonnet` to leave Haiku). The free tier runs the unit tests,
+//! `a_turn_through_the_capped_wrapper_is_recorded_from_its_capture` (fake `claude`) and the fixture
+//! scan (`committed_fixtures_hold_no_personal_data`), and lists the real tests as ignored; each
+//! real test also returns early unless `CLERSE_REAL=1`.
 //!
 //! Pattern (copy `real_one_turn_replies_ok`): `RealRun::start(test, max_processes)` first;
 //! `run_daemon(&run)`; drive it with waits that return instead of panicking; stop the daemon;
 //! `run.record()`; then assert. See `run.rs` for the budget rules.
 
 mod client;
+mod fixture;
+mod record;
 mod run;
 
 use clerse_protocol::NodeStatus;
 use client::run_daemon;
+use fixture::{Personal, findings, sanitize};
 use run::RealRun;
 use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
 use std::time::Duration;
 
 /// Bounds a hung turn. A one-line Haiku reply takes seconds, most of it `claude` starting up.
@@ -94,4 +99,89 @@ async fn a_turn_through_the_capped_wrapper_is_recorded_from_its_capture() {
     let text = std::fs::read_to_string(&ledger).unwrap();
     assert!(text.ends_with(",fake_turn,haiku,0.005261\n"), "{text}");
     assert_eq!(text.lines().count(), 2, "{text}");
+}
+
+/// Free tier: no committed fixture holds this machine's home dir or user name, another
+/// `/home/<name>`, an MCP name, the user's own plugin/skill names, an email or a token-looking
+/// string (`fixture.rs` has the rules), and each one is already sanitized (a fixed point of
+/// `sanitize`), so nothing was committed around the sanitizer.
+#[test]
+fn committed_fixtures_hold_no_personal_data() {
+    let me = Personal::of_this_machine();
+    let mut paths: Vec<_> = std::fs::read_dir(record::fixtures_dir())
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.is_file())
+        .collect();
+    paths.sort();
+    let mut bad = Vec::new();
+    for path in &paths {
+        let name = path.file_name().unwrap().to_string_lossy();
+        let Ok(text) = std::fs::read_to_string(path) else {
+            bad.push(format!("{name}: not UTF-8 text"));
+            continue;
+        };
+        bad.extend(
+            findings(&text, &me)
+                .into_iter()
+                .map(|f| format!("{name}: {f}")),
+        );
+        let clean = sanitize(&text, &me, None);
+        if let Some((n, was, now)) = text
+            .lines()
+            .zip(clean.lines())
+            .enumerate()
+            .find(|(_, (a, b))| a != b)
+            .map(|(i, (a, b))| (i + 1, a, b))
+        {
+            bad.push(format!(
+                "{name}: not sanitized (re-record it, or see `sanitize_committed_fixtures`); \
+                 line {n} was\n{was}\nand sanitizes to\n{now}"
+            ));
+        }
+    }
+    assert!(paths.len() >= 18, "{paths:?}");
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// A tool, not a check, and free: re-sanitizes with the committed sanitizer, after a rule was
+/// added. First every raw capture kept in `record::raw_dir()` becomes its fixture again (from the
+/// raw text, with its project path); then every committed fixture is sanitized in place (a no-op
+/// for one that is already clean). Run:
+/// `CLERSE_SANITIZE=1 cargo test -p clerse-daemon --test real sanitize_committed_fixtures -- --ignored`
+#[test]
+#[ignore = "tool: rewrites fixtures/claude/ in place, needs CLERSE_SANITIZE=1"]
+fn sanitize_committed_fixtures() {
+    if std::env::var("CLERSE_SANITIZE").as_deref() != Ok("1") {
+        eprintln!("skipped sanitize_committed_fixtures: set CLERSE_SANITIZE=1 to run it");
+        return;
+    }
+    let mut errors = Vec::new();
+    for entry in std::fs::read_dir(record::raw_dir()).into_iter().flatten() {
+        let raw = entry.unwrap().path();
+        let (Some(name), Some("ndjson")) = (
+            raw.file_stem().and_then(|s| s.to_str()),
+            raw.extension().and_then(|s| s.to_str()),
+        ) else {
+            continue;
+        };
+        let project = std::fs::read_to_string(raw.with_extension("cwd")).unwrap();
+        let text = std::fs::read_to_string(&raw).unwrap();
+        if let Err(e) = record::write_fixture(name, &text, Path::new(&project)) {
+            errors.push(e);
+        }
+    }
+    let me = Personal::of_this_machine();
+    for entry in std::fs::read_dir(record::fixtures_dir()).unwrap() {
+        let path = entry.unwrap().path();
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let clean = sanitize(&text, &me, None);
+        if clean != text {
+            std::fs::write(&path, &clean).unwrap();
+            eprintln!("sanitized {}", path.display());
+        }
+    }
+    assert!(errors.is_empty(), "{}", errors.join("\n"));
 }
