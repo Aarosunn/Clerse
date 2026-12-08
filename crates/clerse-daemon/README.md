@@ -59,3 +59,20 @@ prompts, and serves the `clerse-protocol` API as NDJSON on a Unix socket.
   `socat - UNIX-CONNECT:/tmp/c.sock` and type `{"id":1,"method":"project.list","params":{}}`.
 - Fake CLI env: `FAKE_CLAUDE_FIXTURE`, `FAKE_CLAUDE_DELAY_MS`, `FAKE_CLAUDE_LOG` (argv + stdin).
 - Tests: `cargo test -p clerse-daemon` (never spawns real `claude`).
+
+## Real tier (opt-in, spends quota)
+- `tests/real/` is one test target: `#[ignore]` tests that drive the official `claude` through the
+  daemon. Run with `CLERSE_REAL=1 cargo test -p clerse-daemon --test real -- --ignored --nocapture`
+  (`CLERSE_REAL_MODEL` to leave Haiku). Without `CLERSE_REAL=1` they print a skip line and return.
+  New real tests and captures go in this target; copy `real_one_turn_replies_ok`.
+- `run.rs` (`RealRun::start(test, max_processes)`): locks `docs/status/cost-ledger.csv` for the
+  whole run (real runs go one at a time). Refuses the run if the ledger is malformed or spent +
+  reserve ($1 × max_processes) could pass $50. Writes a provisional reserve row first, so a killed
+  run still counts, and `record` (or `Drop`) replaces it with the real spend.
+- The run's `claude` goes through `scripts/claude-capped.sh` (spawned by the daemon, so
+  env-scrubbed): `--max-budget-usd 1` per process, at most `max_processes`, each process's stdout
+  kept in the run's dir. The spend is summed from that stdout: per process, the last `result`'s
+  `total_cost_usd`, or $1 if a turn was still running.
+- `client.rs`: `run_daemon(&run)` refuses a `global/claude_bin` setting (it would bypass the
+  wrapper); `Client::ended` waits without panicking, so the run is recorded before any assert.
+  `scripts/smoke-real.sh` follows the same rules.
