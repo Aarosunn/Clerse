@@ -5,19 +5,61 @@ corrections layered on top of each other; where they disagree, this file wins). 
 reversible default, log it in `docs/HUMAN.md`, and continue.
 
 v0.1.0 = first usable version: the whole v0 preview below, in the GPUI app, on real daemon data. Messy is fine;
-the owner starts testing it. Roadmap after: v0.2.0 bug fixes, v0.3.0 branches, v0.5.0 subagents.
+the owner starts testing it. Roadmap after: v0.2.0 bug fixes, v0.3.0 branches, v0.5.0 subagents (messaging agents directly).
+
+**Updated 2026-12-07 (canvas tour, owner picks).** The section "2026-12-07 tour decisions" below wins over older text
+in this file. The preview's Tour screen (Decided list) has the full wording.
 
 Preview: https://claude.ai/artifact/Dsov1rxCvjp3Abk2fJqQ1G (v19 already has batches 1 and 2; phase 1 adds the rest).
 Status per item: [v19] = already in the preview; [P1] = add in phase 1 (preview); everything goes into the app.
 
 ## Not in v0.1.0 (do not build)
-- Subagent directory (strip, panel, "Message this agent", `s` key, its demo). A subagent shows as one Agent tool row.
+- Messaging a subagent directly ("Message this agent" box). The directory itself ships read only (tour decisions).
+- Read mode (`r`, rail Canvas/Reader, Hub `r`). Code kept in the preview for later; section 8 is post-v0.
+- Antigravity task: another model's agent is just another chat window.
+- Canvas keys beyond the trimmed set (tour decisions). The features stay, mouse only.
 - Terminal of any kind (the terminal View / `t` in v19 gets removed in P1). Real terminal is post-v0.
 - Branch line that tracks a scrolled-away message (Branching review, v0.3.0).
 - Chat-to-chat messages, image-usage cutting, OpenCode Go models (POST-V0 ideas).
 - Files view and Columns view in the Hub.
 - Settings UI beyond what exists. "Deferred from v0" list in V0.md (fallback tool row, long output, plan approval
   card, plan auto-update) waits for real use.
+
+## 2026-12-07 tour decisions (win over older text)
+- **Subagent directory: keep, read only.** A chat with subagents gets a slim strip on its top edge (eye, "N agents ·
+  M running", one bar segment per step). Click opens one tab per agent: status, task, tool-call count, the agent's
+  model and effort, its steps and last 3 tool calls. Esc closes. No message box: to tell an agent something, the user
+  asks the main chat, which relays with SendMessage (delivered at the agent's next tool call; a finished agent cannot
+  get it, docs/plans/subagent-messaging.md). Backend to verify with a real capture: the stream carries each subagent's
+  tool calls (parent_tool_use_id), its model and effort, and its TaskCreate/TaskUpdate steps. No steps -> show the
+  tool-call count, no bar. In full screen the tabs drop down over the chat.
+- **Chat description: only the user writes it.** Claude writes it only when asked: "Let Claude write it", a chat
+  message or a btw that asks for it. Never automatic. Backend: Claude needs a way to set it on request (for example a
+  describe tool over `chat.describe` with `by: agent`); no auto summary, no first-sentence rule.
+- **Full screen (was Expand):** from any zoom the arrows set zoom to 80% and the chat fills the canvas between the
+  top crumb and the bottom bar. Nothing else moves; Views and the minimap hide; text column widens to 1000 px. The
+  arrows again restore the chat, the zoom and the camera. Replaces "fullscreen enters read mode".
+- **Canvas keys (trimmed):** permission card y a n d, r reply; 1-9 answer a question; ctrl+c stop the turn; ctrl+m
+  model and effort; text box Enter / Shift+Enter / `/` / Up-Down; u undo, ctrl+r redo, Esc close, `?` key sheet
+  (also a `?` button on the rail). Every other canvas key is removed (`[` `]`, b, e, a, s, m, z, j/k, ...).
+- **Minimap:** bottom-right map of every window as a tile; its − folds it to a "Map +" tab; on narrow screens it
+  narrows to 170 px, then folds instead of vanishing.
+- **Focus stage:** the bottom bar's Focus hides every other chat.
+- **Add menu:** Chat, Note, Image, File (no Progress). A View added from the menu starts unlinked at the screen centre
+  on the nearest clear spot; a View made from a chat starts linked.
+- **+ menu in the text box:** Upload a file, Add an image, New note, btw (no "Link open Views").
+- **Undo covers:** close chat / View / tab, delete btw / branch, move chat / View / branch, Tidy, hide / show
+  children; 60 steps; layout only, never Claude's work. The Hub keeps its own undo.
+- **Rail:** logo, Add, `?` keys, Waiting on you, Clerse, Settings. No Search, no Canvas/Reader.
+- **Kept as is:** retry and edit attempts, Claude asks a question card, note and image Views, queued message,
+  "also edited in" warning, dot trail, Section button.
+- **Tile button gone:** Tidy tiles the Views beside the chat (240 px+ squares, columns the chat's height).
+- **Hover radials:** arc fan out of the chat's edge, two round buttons per side, no labels, opens after 90 ms
+  (replaces the half-ring look in section 7).
+- **Left popups:** btw history (a list in the btw panel), Views list and Read popup grow out of the chat's left edge,
+  300 px wide; one open at a time.
+- **Branches are chats:** same window, ring and slash menu; open in the nearest free corner; nudging moves the fewest.
+- Preview helpers (Guide, demo buttons, typed `demo ...` messages, sample tag) are dev side only; the app never ships them.
 
 ## 1. Workspaces and canvas
 - Each workspace (= daemon project) has its OWN canvas: its chats, branches, Views, positions, camera. Opening a
@@ -88,8 +130,9 @@ Status per item: [v19] = already in the preview; [P1] = add in phase 1 (preview)
   raised hover, small same-style labels, muted badges (brick only when something needs you), clip-reveal open.
   Opens after 200 ms hover. [v19]
 
-## 8. Read mode
-- Entered with `r` and also when a chat goes fullscreen (expand). [P1: fullscreen]
+## 8. Read mode (CUT from v0.1.0 on 2026-12-07; kept for post-v0)
+- Entered with `r` and also when a chat goes fullscreen (expand). [P1: fullscreen] (2026-12-07: full screen no longer
+  enters read mode; see tour decisions)
 - Centre column = the chat's replies, flexes to fill big screens. [P1]
 - Left column: btw items and notes. Right column: branches and Views. No subagents, no terminal. [P1]
 - Items sit next to the turn they belong to; draggable; if the spot is taken -> next free space -> then push others
@@ -134,7 +177,8 @@ Status per item: [v19] = already in the preview; [P1] = add in phase 1 (preview)
   Check that TaskUpdate passes under `--permission-prompts none`.
 
 ## 11. Before/After switch in the preview
-- Add a "v0" option that hides post-v0 features (subagent directory first) instead of deleting them. [P1]
+- Add a "v0" option that hides post-v0 features instead of deleting them. [P1] (2026-12-07: post-v0 items are hidden
+  with `data-postv0` unconditionally; the subagent directory is no longer one of them.)
 
 ## Backend work list (phase 2, branch v0.1; protocol type -> test -> PROTOCOL.md each)
 1. Fixtures first: re-record plan.ndjson (task tools via --tools) and a btw session; then TDD per item.
