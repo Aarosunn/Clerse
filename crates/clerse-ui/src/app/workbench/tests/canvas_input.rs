@@ -394,20 +394,6 @@ fn nothing_folds_while_a_window_is_expanded(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn palette_view_commands_act_on_the_canvas(cx: &mut TestAppContext) {
-    let (wb, cx) = open_live(cx);
-    let state = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
-        wb.read_with(cx, |t, _| (t.live_ref().unwrap().ui.minimap, t.camera.zoom))
-    };
-    let (minimap, zoom) = state(&wb, cx);
-    cx.simulate_keystrokes("tab ctrl-k m i n i m a p enter");
-    assert_eq!(view_of(&wb, cx), View::Canvas);
-    assert_eq!(state(&wb, cx).0, !minimap, "the minimap toggled");
-    cx.simulate_keystrokes("tab ctrl-k z o o m space i n enter");
-    assert!(state(&wb, cx).1 > zoom, "the camera zoomed in");
-}
-
-#[gpui::test]
 fn a_chat_windows_focus_button_flips_focus_like_z_and_stays_on_the_canvas(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
     let focus = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {

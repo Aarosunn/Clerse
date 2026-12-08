@@ -1,5 +1,6 @@
-//! menu-1..4 and misc-5..7 as data, transcribed from design/menu/*.png and design/misc/*.png
-//! (menu-2, menu-3, misc-5 and canvas-3 mockups removed 2026-12-07; in git history).
+//! menu-1, menu-4, misc-6 and misc-7 as data, transcribed from design/menu/*.png and
+//! design/misc/*.png (menu-2, menu-3, misc-5 and canvas-3 mockups removed 2026-12-07; in git
+//! history; the misc-5 palette fixture went with the palette in the H1 port batch).
 //! The shell and the workspace rows are built once; each screen applies its own differences
 //! (current sidebar row, view switch, status line) on top.
 
@@ -61,7 +62,6 @@ pub fn load(name: &str) -> Option<MenuScene> {
             Main::Organize(organize()),
             Some(Side::Move(move_panel())),
         ),
-        "misc-5" => overlay(Backdrop::Canvas1, Overlay::Palette(palette())),
         "misc-6" => {
             let mut sh = shell(
                 Some("Waiting on you"),
@@ -276,7 +276,7 @@ mod tests {
     use super::*;
     use crate::fixtures::all_names;
 
-    const NAMES: [&str; 5] = ["menu-1", "menu-4", "misc-5", "misc-6", "misc-7"];
+    const NAMES: [&str; 4] = ["menu-1", "menu-4", "misc-6", "misc-7"];
 
     fn scene(n: &str) -> MenuScene {
         load(n).unwrap_or_else(|| panic!("{n}"))
@@ -287,7 +287,7 @@ mod tests {
     }
 
     #[test]
-    fn all_five_validate_and_are_listed() {
+    fn all_validate_and_are_listed() {
         for n in NAMES {
             assert_eq!(scene(n).validate(), Ok(()), "{n}");
             assert!(all_names().contains(&n), "{n}");
@@ -300,7 +300,6 @@ mod tests {
         for (n, want) in [
             ("menu-1", "clerse"),
             ("menu-4", "School"),
-            ("misc-5", "Branch from this message"),
             ("misc-6", "cargo clippy -p clerse-daemon -- -D warnings"),
             ("misc-7", "Approval timeout"),
         ] {
@@ -310,7 +309,6 @@ mod tests {
 
     #[test]
     fn overlays_name_their_backdrop() {
-        assert_eq!(scene("misc-5").backdrop, Backdrop::Canvas1);
         assert_eq!(scene("misc-7").backdrop, Backdrop::Menu1);
         assert_eq!(scene("menu-1").backdrop, Backdrop::None);
     }
@@ -372,23 +370,6 @@ mod tests {
         let school = m.collections.iter().find(|c| c.name == "School").unwrap();
         let moving = m.after.iter().filter(|a| a.note == "moving in").count() as u32;
         assert_eq!(school.count + moving, m.after_head.count.unwrap());
-    }
-
-    #[test]
-    fn palette_lists_nine_rows_for_nine_matches() {
-        let Some(Overlay::Palette(p)) = scene("misc-5").overlay else {
-            panic!()
-        };
-        assert_eq!(p.groups.iter().map(|g| g.rows.len()).sum::<usize>(), 9);
-        assert_eq!(p.matches, 9);
-        let attach = &p.groups[1].rows[1];
-        assert_eq!(
-            attach
-                .label
-                .get(attach.matched.unwrap().0..attach.matched.unwrap().1),
-            Some("br")
-        );
-        assert_eq!(attach.matched, Some((16, 18)));
     }
 
     #[test]

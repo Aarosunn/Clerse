@@ -6,7 +6,6 @@ mod home;
 mod inbox;
 mod mouse;
 mod nav;
-mod palette;
 mod settings;
 
 const NOW: i64 = 1_764_000_000_000;

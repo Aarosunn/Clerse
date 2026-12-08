@@ -28,7 +28,7 @@ pub const DEV: [&str; 6] = [
 ];
 
 /// Menu and overlay fixtures: loaded by `menu::load` (a `MenuScene`, not a [`Scene`]).
-pub const MENU: [&str; 5] = ["menu-1", "menu-4", "misc-5", "misc-6", "misc-7"];
+pub const MENU: [&str; 4] = ["menu-1", "menu-4", "misc-6", "misc-7"];
 
 const GALLERY: [&str; 3] = ["gallery", "gallery-menu", "gallery-md"];
 

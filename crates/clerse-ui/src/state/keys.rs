@@ -35,7 +35,7 @@ impl Model {
             ("tab", View::Menu) => self.view_before_menu,
             ("tab", v) => {
                 self.view_before_menu = v;
-                // A fresh menu: no half-typed filter, palette or reason from last time.
+                // A fresh menu: no half-typed filter or reason, no sheet from last time.
                 self.menu.layer = Layer::None;
                 self.menu.editing = Editing::None;
                 self.menu.filter.clear();
@@ -151,10 +151,7 @@ impl Model {
             }
             Action::Run(keys) => {
                 self.leave_menu(self.view_before_menu);
-                let (view, model): (Vec<&str>, Vec<&str>) =
-                    keys.iter().partition(|k| VIEW_KEYS.contains(k));
-                self.replay.extend(view);
-                model.iter().flat_map(|k| self.key(k)).collect()
+                keys.iter().flat_map(|k| self.key(k)).collect()
             }
             Action::PickFolder => {
                 self.replay.push("ctrl-o");

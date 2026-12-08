@@ -99,8 +99,8 @@ fn main() {
             let opened = match fixture {
                 _ if menu.is_some() => {
                     let scene = menu.take().expect("checked");
-                    cx.open_window(options, |window, cx| {
-                        cx.new(|cx| clerse_ui::hub::view::MenuView::new(scene, window, cx))
+                    cx.open_window(options, |_, cx| {
+                        cx.new(|_| clerse_ui::hub::view::MenuView::new(scene))
                     })
                     .map(|_| ())
                 }

@@ -175,3 +175,59 @@ fn request_keys_do_nothing_outside_the_inbox() {
         );
     }
 }
+
+#[test]
+fn a_resolved_request_is_never_answered_by_a_key_meant_for_it() {
+    let mut l = live(vec![(project(1, "p", 0), turn(1, None, "go", NOW))]);
+    let mut second = req("r2", 1, 2, "Bash", json!({"command": "b"}));
+    second.deadline_ms += 1;
+    l.pending = vec![req("r1", 1, 2, "Bash", json!({"command": "a"})), second];
+    // The sidebar's "Waiting on you" pins the request under the cursor. (Moved from the palette
+    // tests, which went with the palette in H1: the palette's "Waiting on you" did the same.)
+    let mut st = MenuState::default();
+    click(&mut st, &l, Click::Waiting);
+    assert_eq!(
+        (st.screen, st.request.as_deref()),
+        (MenuScreen::Inbox, Some("r1"))
+    );
+    // r1 times out before y lands: y answers nothing and pins r2, the one now shown.
+    l.pending.remove(0);
+    assert_eq!(key(&mut st, &l, "y"), None);
+    assert!(st.held.is_empty());
+    assert_eq!(st.request.as_deref(), Some("r2"));
+    // A reason typed for r2 is dropped if r2 resolves before Enter.
+    keys(&mut st, &l, &["N", "n", "o"]);
+    l.pending.clear();
+    l.pending
+        .push(req("r3", 1, 2, "Bash", json!({"command": "c"})));
+    assert_eq!(key(&mut st, &l, "enter"), None);
+    assert!(st.held.is_empty());
+}
+
+#[test]
+fn changes_list_only_finished_edits() {
+    let mut ns = turn(1, None, "go", NOW);
+    ns[1].content.tools = vec![
+        tool(
+            "Edit",
+            json!({"file_path": "/r/done.rs", "old_string": "a", "new_string": "b"}),
+            Some("ok"),
+        ),
+        // The Write waiting for this approval: no result yet.
+        tool(
+            "Write",
+            json!({"file_path": "/r/new.rs", "content": "x"}),
+            None,
+        ),
+    ];
+    let l = Live {
+        pending: vec![req("r", 1, 2, "Write", json!({"file_path": "/r/new.rs"}))],
+        ..live(vec![(project(1, "p", 0), ns)])
+    };
+    let s = screen_of(&l, &MenuState::new(MenuScreen::Inbox));
+    let Some(Side::Request(r)) = s.side else {
+        panic!()
+    };
+    let names: Vec<_> = r.changes.iter().map(|f| f.name.as_str()).collect();
+    assert_eq!(names, ["/r/done.rs"]);
+}

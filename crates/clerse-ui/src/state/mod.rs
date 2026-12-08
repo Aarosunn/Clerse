@@ -285,13 +285,10 @@ pub struct Model {
     /// `menu_refresh` sent a `project.list` whose answer should load the other projects instead
     /// of (re)opening the current one. Cleared on disconnect: a reconnect's list must subscribe.
     menu_list_pending: bool,
-    /// Palette commands the view runs itself (camera, minimap, park, attachments): the view
+    /// View actions a menu action asks for (the New button's folder picker, `ctrl-o`): the view
     /// drains this after each key, as if the key had been pressed on the canvas.
     pub replay: Vec<&'static str>,
 }
-
-/// Canvas keys that are view actions, not model keys (`app::bind_keys`).
-const VIEW_KEYS: [&str; 8] = ["m", "z", "p", "o", "+", "-", "0", "ctrl-o"];
 
 /// The two settings the menu may write (SPEC §7.7); `global/claude_bin` never.
 const MENU_SETTINGS: [&str; 2] = ["permission_timeout_secs", "model"];

@@ -181,13 +181,6 @@ impl Side {
 impl Overlay {
     fn cursors(&self, out: &mut Vec<String>) {
         match self {
-            Overlay::Palette(p) => out.extend(
-                p.groups
-                    .iter()
-                    .flat_map(|g| &g.rows)
-                    .filter(|r| r.cursor)
-                    .map(|r| r.label.clone()),
-            ),
             Overlay::Settings(s) => {
                 if s.timeout.focused {
                     out.push(s.timeout.label.clone());
@@ -201,20 +194,6 @@ impl Overlay {
 
     fn validate(&self) -> Result<(), String> {
         match self {
-            Overlay::Palette(p) => {
-                let rows: Vec<&PaletteRow> = p.groups.iter().flat_map(|g| &g.rows).collect();
-                same("palette matches", p.matches, rows.len())?;
-                for r in rows {
-                    filled("palette label", &r.label)?;
-                    if let Some((a, b)) = r.matched {
-                        let m = r.label.get(a..b).unwrap_or("");
-                        if !m.eq_ignore_ascii_case(&p.typed) {
-                            return Err(format!("{}: matched range is {m:?}", r.label));
-                        }
-                    }
-                }
-                Ok(())
-            }
             Overlay::Settings(s) => {
                 let t = &s.timeout;
                 if t.min >= t.max || !(t.min..=t.max).contains(&t.value) {
@@ -252,7 +231,7 @@ impl MenuScene {
     pub fn validate(&self) -> Result<(), String> {
         match (&self.screen, &self.overlay, self.backdrop) {
             (Some(_), None, Backdrop::None)
-            | (None, Some(_), Backdrop::Canvas1 | Backdrop::Menu1 | Backdrop::Live)
+            | (None, Some(_), Backdrop::Menu1)
             | (Some(_), Some(_), Backdrop::Live) => {}
             _ => return Err("a scene is a screen, or an overlay over a backdrop".into()),
         }

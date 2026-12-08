@@ -87,13 +87,13 @@ fn a_decision_click_holds_the_same_answer_as_its_key_and_only_in_the_inbox() {
         key(&mut by_click, &l, "u");
         assert!(by_click.held.is_empty());
     }
-    // Off the inbox (or under the palette) a decision click does nothing.
+    // Off the inbox (or under the settings sheet) a decision click does nothing.
     let mut st = MenuState::new(MenuScreen::Home);
     assert_eq!(click(&mut st, &l, Click::Key(KeyBtn::Always)), None);
     assert!(st.held.is_empty());
     let mut st = MenuState::new(MenuScreen::Inbox);
     pin(&mut st, &l);
-    st.layer = Layer::Palette;
+    st.layer = Layer::Settings;
     click(&mut st, &l, Click::Key(KeyBtn::Allow));
     assert!(st.held.is_empty());
     // Other clicks on the inbox still never answer.
@@ -117,7 +117,7 @@ fn the_model_dropdown_picks_without_sending_and_the_slider_sends_once() {
     assert_eq!(key(&mut st, &l, "m"), None);
     keys(&mut st, &l, &["j", "j", "enter"]);
     assert_eq!(st.ui.model, Some(2));
-    let Overlay::Settings(s) = scene(&l, &st).overlay.unwrap() else {
+    let Some(Overlay::Settings(s)) = scene(&l, &st).overlay else {
         panic!()
     };
     assert_eq!(s.model.unwrap().value, "Sonnet 5.5");
@@ -508,8 +508,8 @@ fn the_model_keeps_the_hub_stack_and_shows_what_it_undid() {
 
 #[test]
 fn new_workspace_is_the_folder_picker() {
-    // The New button (and the Workspaces "+") and the palette row replay ctrl-o, which the view
-    // turns into the picker. New keeps the Hub open, like ctrl-o pressed in the Hub.
+    // The New button (and the Workspaces "+") replay ctrl-o, which the view turns into the
+    // picker. New keeps the Hub open, like ctrl-o pressed in the Hub.
     let l = live(vec![]);
     let mut st = MenuState::default();
     let a = click(&mut st, &l, Click::New).unwrap();
@@ -520,8 +520,6 @@ fn new_workspace_is_the_folder_picker() {
     assert!(m.perform(a).is_empty());
     assert_eq!(m.replay, ["ctrl-o"]);
     assert_eq!(m.view, crate::state::View::Menu);
-    let found = matching("new workspace");
-    assert_eq!(found[0].0.cmd, Cmd::Canvas(&["ctrl-o"]));
 }
 
 #[test]

@@ -17,7 +17,6 @@ pub enum RailAction {
     Home,
     Canvas,
     New,
-    Search,
     Inbox,
     Daemon,
     Settings,
@@ -377,10 +376,11 @@ impl RenderOnce for Rail {
                 true,
                 &on,
             )])))
-            .child(div().mt(u(16.)).child(rail_group(vec![
-                new.into_any_element(),
-                rail_button(RailAction::Search, Icon::Search, false, &on),
-            ])))
+            .child(
+                div()
+                    .mt(u(16.))
+                    .child(rail_group(vec![new.into_any_element()])),
+            )
             .child(div().flex_1())
             .child(div().mb(u(11.)).child(inbox))
             .children(

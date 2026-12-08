@@ -4,7 +4,7 @@ use gpui::{Modifiers, TestAppContext, px, size};
 #[gpui::test]
 fn the_side_card_and_the_sidebar_give_way_as_the_window_narrows(cx: &mut TestAppContext) {
     let scene = menu_fixtures::load("menu-1").unwrap();
-    let (_, cx) = cx.add_window_view(|w, cx| MenuView::new(scene, w, cx));
+    let (_, cx) = cx.add_window_view(|_, _| MenuView::new(scene));
     for (w, h, side, sidebar_w) in [
         (2240., 1300., true, fit::SIDEBAR_W),
         (1600., 1000., true, fit::SIDEBAR_W),
@@ -31,7 +31,7 @@ fn the_side_card_and_the_sidebar_give_way_as_the_window_narrows(cx: &mut TestApp
 #[gpui::test]
 fn new_and_the_workspaces_plus_both_ask_for_a_new_workspace(cx: &mut TestAppContext) {
     let scene = menu_fixtures::load("menu-1").unwrap();
-    let (view, cx) = cx.add_window_view(|w, cx| MenuView::new(scene, w, cx));
+    let (view, cx) = cx.add_window_view(|_, _| MenuView::new(scene));
     cx.simulate_resize(size(px(1600.), px(1000.)));
     cx.run_until_parked();
     let got = std::rc::Rc::new(std::cell::RefCell::new(vec![]));
@@ -54,7 +54,7 @@ fn new_and_the_workspaces_plus_both_ask_for_a_new_workspace(cx: &mut TestAppCont
 fn the_search_bar_centres_over_the_main_card_in_both_sidebar_states(cx: &mut TestAppContext) {
     for fixture in ["menu-1", "menu-1-collapsed"] {
         let scene = menu_fixtures::load(fixture).unwrap();
-        let (_, cx) = cx.add_window_view(|w, cx| MenuView::new(scene, w, cx));
+        let (_, cx) = cx.add_window_view(|_, _| MenuView::new(scene));
         for (w, h) in [
             (2240., 1300.),
             (1600., 1000.),
@@ -76,8 +76,10 @@ fn the_search_bar_centres_over_the_main_card_in_both_sidebar_states(cx: &mut Tes
     }
 }
 
+use crate::app::workbench::Workbench;
 use crate::state::{Model, View};
 use clerse_protocol::{Call, Project};
+use gpui::Entity;
 use serde_json::json;
 
 /// A connected model with two workspaces, the menu open.
@@ -120,42 +122,6 @@ fn the_rail_wordmark_opens_the_hub_like_the_logo(cx: &mut TestAppContext) {
     let at = center(cx, "rail-wordmark");
     cx.simulate_click(at, Modifiers::default());
     assert_eq!(wb.read_with(cx, |t, _| t.view()), View::Menu);
-}
-
-#[gpui::test]
-fn rail_search_opens_the_palette_over_the_canvas_and_esc_or_a_click_beside_returns(
-    cx: &mut TestAppContext,
-) {
-    let (wb, cx) = open_menu(cx);
-    cx.simulate_resize(size(px(1600.), px(1000.)));
-    let hub_drawn = |wb: &Entity<Workbench>, cx: &mut gpui::VisualTestContext| {
-        wb.read_with(cx, |t, _| {
-            let l = t.live_ref().unwrap();
-            crate::hub::live::scene(&l.model.menu_live(0), &l.model.menu)
-                .screen
-                .is_some()
-        })
-    };
-    for close in ["escape", "click"] {
-        cx.simulate_keystrokes("tab");
-        assert_eq!(wb.read_with(cx, |t, _| t.view()), View::Canvas);
-        let at = center(cx, "rail-Search");
-        cx.simulate_click(at, Modifiers::default());
-        let layer = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.menu.layer);
-        assert_eq!(layer, crate::hub::live::Layer::Palette);
-        assert!(!hub_drawn(&wb, cx), "no Hub screen behind the palette");
-        if close == "escape" {
-            cx.simulate_keystrokes("escape");
-        } else {
-            cx.run_until_parked();
-            cx.simulate_click(gpui::point(px(800.), px(900.)), Modifiers::default());
-        }
-        assert_eq!(wb.read_with(cx, |t, _| t.view()), View::Canvas, "{close}");
-        cx.simulate_keystrokes("tab");
-    }
-    // The Hub's own ctrl-k keeps the Hub behind the palette.
-    cx.simulate_keystrokes("ctrl-k");
-    assert!(hub_drawn(&wb, cx));
 }
 
 #[gpui::test]
@@ -292,23 +258,6 @@ fn i_and_the_chevrons_collapse_the_side_card_to_a_strip_and_the_choice_is_saved(
         "the first i opened it; the typed one did not close it"
     );
     let _ = std::fs::remove_file(&file);
-}
-
-#[gpui::test]
-fn the_palette_drops_from_the_top_bar_over_a_live_screen(cx: &mut TestAppContext) {
-    let (_, cx) = open_menu(cx);
-    cx.simulate_resize(size(px(1600.), px(1000.)));
-    cx.simulate_keystrokes("ctrl-k");
-    // (gpui animations run on the real clock: let the 200 ms reveal finish.)
-    std::thread::sleep(std::time::Duration::from_millis(300));
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
-    let want = fit::palette_drop(1000., &fit::menu(1600., Some(352.)));
-    let b = cx.debug_bounds("menu-palette-drop").expect("palette");
-    assert_eq!(
-        (b.origin.x, b.origin.y, b.size.width, b.size.height),
-        (px(want.x), px(want.y), px(want.w), px(want.h))
-    );
 }
 
 #[gpui::test]

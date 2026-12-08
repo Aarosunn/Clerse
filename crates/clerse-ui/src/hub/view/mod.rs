@@ -1,11 +1,10 @@
-//! The menu screens (menu-1..4) and the two overlays (misc-5, misc-7) as one root view.
+//! The menu screens (menu-1, menu-4, misc-6) and the settings overlay (misc-7) as one root view.
 //!
 //! Layout contract: `MenuView` draws the top bar, sidebar, the main card (rounded `MENU_CARD`
 //! surface), the optional side card and the status line. The main card's content gets 28 px side
 //! padding and 22 px top padding from here; a side card's content gets NONE (it pads itself, so
 //! its tab divider can run edge to edge). Each screen module returns only that content.
 
-use crate::app::workbench::Workbench;
 use crate::canvas::fit::{self, MenuFit};
 use crate::canvas::paint::size_f;
 use crate::fixtures::menu as menu_fixtures;
@@ -15,14 +14,13 @@ use clerse_theme::components::*;
 use clerse_theme::motion;
 use clerse_theme::tokens::*;
 use gpui::{
-    AnyElement, App, AppContext, ClickEvent, Context, Entity, InteractiveElement, IntoElement,
-    MouseButton, ParentElement, Render, SharedString, Styled, WeakEntity, Window, div,
+    AnyElement, App, ClickEvent, Context, InteractiveElement, IntoElement, MouseButton,
+    ParentElement, Render, SharedString, Styled, WeakEntity, Window, div,
 };
 
 pub mod home;
 pub mod inbox;
 pub mod organize;
-pub mod palette;
 pub mod settings;
 pub mod shell;
 pub mod table;
@@ -31,8 +29,6 @@ impl gpui::EventEmitter<Click> for MenuView {}
 
 pub struct MenuView {
     scene: MenuScene,
-    /// The canvas-1 scene behind the palette (misc-5).
-    canvas: Option<Entity<Workbench>>,
     /// What the settings sheet keeps by itself (fixture controls, the slider while dragged).
     local: SheetUi,
     /// Collapsed sidebar: the row under the pointer, and its list's scroll.
@@ -121,14 +117,10 @@ impl Tx {
 }
 
 impl MenuView {
-    pub fn new(scene: MenuScene, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let canvas = (scene.backdrop == Backdrop::Canvas1)
-            .then(|| crate::fixtures::load("canvas-1"))
-            .flatten()
-            .map(|s| cx.new(|cx| Workbench::new(s, window, cx)));
+    /// A menu drawing a fixture scene (`--fixture`, the view tests).
+    pub fn new(scene: MenuScene) -> Self {
         Self {
             scene,
-            canvas,
             local: SheetUi::default(),
             // Shots have no pointer: `CLERSE_SHOT_HOT=<row>` (fixtures only) opens that row's bulge.
             side_on: (
@@ -149,7 +141,6 @@ impl MenuView {
     pub fn live(scene: MenuScene) -> Self {
         Self {
             scene,
-            canvas: None,
             local: SheetUi::default(),
             side_on: (None, None),
             side_scroll: Default::default(),
@@ -223,57 +214,20 @@ impl MenuView {
     }
 }
 
-/// An overlay in a `w` x `h` window: at its mockup place at 1600 x 1000 (palette 360,132;
-/// settings 240,84), centred and at most the window minus margins otherwise (`fit::overlay`).
-///
-/// `behind`: the menu screen's layout when one is drawn behind. The palette then drops from the
-/// top bar (`fit::palette_drop`) with a reveal from the top instead of the centred rise.
-fn overlay_at(
-    o: &Overlay,
-    (w, h): (f32, f32),
-    behind: Option<&MenuFit>,
-    tx: &Tx,
-    local: &SheetUi,
-) -> AnyElement {
-    if let (Overlay::Palette(p), Some(m)) = (o, behind) {
-        let r = fit::palette_drop(h, m);
-        let panel = div()
-            .absolute()
-            .left(u(r.x))
-            .top(u(r.y))
-            .w(u(r.w))
-            .overflow_hidden()
-            .occlude()
-            .debug_selector(|| "menu-palette-drop".into())
-            .child(palette::overlay(p, (r.w, r.h), tx));
-        // 200 ms: the clip grows from the top edge while it fades from .4 to 1.
-        return motion::animate(panel, "menu-palette-drop", motion::dur(200), move |d, t| {
-            d.h(u(r.h * t)).opacity(0.4 + 0.6 * t)
-        });
-    }
-    let (r, el) = match o {
-        Overlay::Palette(p) => {
-            let r = fit::overlay(w, h, palette::SIZE, 132.);
-            (r, palette::overlay(p, (r.w, r.h), tx))
-        }
-        Overlay::Settings(s) => {
-            let r = fit::overlay(w, h, settings::SIZE, 84.);
-            let mut s = (**s).clone();
-            local.apply_to(&mut s);
-            (r, settings::overlay(&s, (r.w, r.h), tx, local))
-        }
-    };
+/// The settings sheet in a `w` x `h` window: at its mockup place at 1600 x 1000 (240,84), centred
+/// and at most the window minus margins otherwise (`fit::overlay`).
+fn overlay_at(o: &Overlay, (w, h): (f32, f32), tx: &Tx, local: &SheetUi) -> AnyElement {
+    let Overlay::Settings(s) = o;
+    let r = fit::overlay(w, h, settings::SIZE, 84.);
+    let mut s = (**s).clone();
+    local.apply_to(&mut s);
+    let el = settings::overlay(&s, (r.w, r.h), tx, local);
     // `occlude`: a click on the panel is the panel's, not the scrim's behind it. Motion: the
-    // palette fades in and rises a few px (FAST), the sheet fades in (BASE). Keys and clicks act
-    // on the final state at once; only the drawing eases.
-    let (palette, d) = match o {
-        Overlay::Palette(_) => (true, motion::fast()),
-        Overlay::Settings(_) => (false, motion::base()),
-    };
+    // sheet fades in (BASE). Keys and clicks act on the final state at once; only the drawing
+    // eases.
     let panel = div().absolute().left(u(r.x)).occlude().child(el);
-    motion::animate(panel, "menu-overlay", d, move |p, t| {
-        let rise = if palette { motion::RISE * (1. - t) } else { 0. };
-        p.top(u(r.y + rise)).opacity(t)
+    motion::animate(panel, "menu-overlay", motion::base(), move |p, t| {
+        p.top(u(r.y)).opacity(t)
     })
 }
 
@@ -512,78 +466,37 @@ impl Render for MenuView {
             details_slide: playing(self.details_slide),
         };
         let local = self.local.clone();
-        // The screen behind an overlay, for the palette's drop.
-        let behind = match (&self.scene.screen, self.scene.backdrop) {
-            (Some(s), _) => Some(fit_of(s, size.0)),
+        // The screen: the live one, or the fixture's backdrop (misc-7 dims menu-1).
+        let back = match (&self.scene.screen, self.scene.backdrop) {
+            (Some(s), _) => Some(screen(s, size.0, &tx)),
             (None, Backdrop::Menu1) => menu_fixtures::load("menu-1")
                 .and_then(|m| m.screen)
-                .map(|s| fit_of(&s, size.0)),
+                .map(|s| screen(&s, size.0, &tx)),
             _ => None,
         };
-        let root = div().size_full().relative();
-        if self.scene.backdrop == Backdrop::Live {
-            // Over a live screen, or (no screen) over whatever the caller draws behind: the
-            // canvas, so no background of our own.
-            let root = match &self.scene.screen {
-                Some(s) => {
-                    // The scrim takes the clicks aimed at the screen behind it; a click on it
-                    // closes the palette or the sheet.
-                    let dismiss = tx.clone();
-                    let scrim = menu_scrim()
-                        .occlude()
-                        .on_mouse_down(MouseButton::Left, move |_, w, cx| {
-                            dismiss.send(Click::Dismiss, w, cx)
-                        });
-                    let scrim =
-                        motion::animate(scrim, "menu-scrim", motion::base(), |s, t| s.opacity(t));
-                    root.bg(color(MENU_APP))
-                        .child(screen(s, size.0, &tx))
-                        .child(if self.scene.overlay.is_some() {
-                            scrim
-                        } else {
-                            div().into_any_element()
-                        })
-                }
-                None => {
-                    // A click beside the palette closes it, as over a screen.
-                    let dismiss = tx.clone();
-                    root.on_mouse_down(MouseButton::Left, move |_, w, cx| {
+        let overlay = self.scene.overlay.as_ref();
+        // Over a live screen the scrim takes the clicks aimed at the screen behind it; a click on
+        // it closes the sheet.
+        let scrim = overlay.map(|_| {
+            if self.scene.backdrop == Backdrop::Live {
+                let dismiss = tx.clone();
+                let scrim = menu_scrim()
+                    .occlude()
+                    .on_mouse_down(MouseButton::Left, move |_, w, cx| {
                         dismiss.send(Click::Dismiss, w, cx)
-                    })
-                    .child(canvas_scrim())
-                }
-            };
-            return root.children(
-                self.scene
-                    .overlay
-                    .as_ref()
-                    .map(|o| overlay_at(o, size, behind.as_ref(), &tx, &local)),
-            );
-        }
-        let root = root.bg(color(MENU_APP));
-        match (&self.scene.screen, &self.scene.overlay) {
-            (Some(s), _) => root.child(screen(s, size.0, &tx)),
-            (None, overlay) => {
-                let back = match (self.scene.backdrop, &self.canvas) {
-                    (Backdrop::Menu1, _) => menu_fixtures::load("menu-1")
-                        .and_then(|m| m.screen)
-                        .map(|s| screen(&s, size.0, &tx)),
-                    (Backdrop::Canvas1, Some(c)) => Some(c.clone().into_any_element()),
-                    _ => None,
-                };
-                root.children(back)
-                    .child(if self.scene.backdrop == Backdrop::Canvas1 {
-                        canvas_scrim()
-                    } else {
-                        menu_scrim()
-                    })
-                    .children(
-                        overlay
-                            .as_ref()
-                            .map(|o| overlay_at(o, size, behind.as_ref(), &tx, &local)),
-                    )
+                    });
+                motion::animate(scrim, "menu-scrim", motion::base(), |s, t| s.opacity(t))
+            } else {
+                menu_scrim().into_any_element()
             }
-        }
+        });
+        div()
+            .size_full()
+            .relative()
+            .bg(color(MENU_APP))
+            .children(back)
+            .children(scrim)
+            .children(overlay.map(|o| overlay_at(o, size, &tx, &local)))
     }
 }
 

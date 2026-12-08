@@ -104,3 +104,20 @@ fn each_home_view_is_titled_by_its_sidebar_row() {
         assert_eq!(h.title, title);
     }
 }
+
+/// The Hub has no command palette (menu.js: "ctrl k and : open nothing"): both keys leave the
+/// Hub as it was, on Home and in the inbox.
+#[test]
+fn ctrl_k_and_colon_do_nothing_in_the_hub() {
+    let l = three();
+    for screen in [MenuScreen::Home, MenuScreen::Inbox] {
+        let mut st = MenuState::new(screen);
+        key(&mut st, &l, "j");
+        let before = st.clone();
+        for k in ["ctrl-k", ":"] {
+            assert_eq!(key(&mut st, &l, k), None, "{k}");
+            assert_eq!(st, before, "{k}");
+            assert_eq!(scene(&l, &st).overlay, None, "{k}");
+        }
+    }
+}

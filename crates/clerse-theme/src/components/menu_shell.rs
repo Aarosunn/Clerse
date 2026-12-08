@@ -302,23 +302,8 @@ fn status_text(status: &str, c: u32) -> Div {
     }
 }
 
-/// Dim over the canvas behind the palette (misc-5: canvas #141313 lands on #0F0E0D).
-pub const SCRIM_CANVAS_A: u32 = 0x0C0C_0BA4;
 /// Dim over the menu behind the settings sheet (misc-7: #131211 lands on #0D0C0B).
 pub const SCRIM_MENU_A: u32 = 0x0C0C_0BAD;
-
-/// The canvas dim: covers the canvas card only (the rail and the outer frame stay bright in
-/// misc-5), 72 px from the left and 18 px from the other edges, with the card's rounded corners.
-pub fn canvas_scrim() -> Div {
-    div()
-        .absolute()
-        .top(u(18.))
-        .left(u(72.))
-        .right(u(19.))
-        .bottom(u(18.))
-        .rounded(u(28.))
-        .bg(color_a(SCRIM_CANVAS_A))
-}
 
 /// The menu dim: the whole window.
 pub fn menu_scrim() -> Div {

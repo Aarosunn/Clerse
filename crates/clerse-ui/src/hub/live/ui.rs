@@ -261,14 +261,9 @@ pub enum Click {
     Chip(usize),
     /// The "Decided today · n ▸" line: show or hide the decided rows.
     Decided,
-    /// A palette row: hover moves the cursor, a click runs it.
-    Palette {
-        i: usize,
-        run: bool,
-    },
     /// Slider released: the timeout value, seconds.
     Timeout(u64),
-    /// Click outside the palette or the sheet.
+    /// Click outside the sheet.
     Dismiss,
     Ui(UiAction),
 }
@@ -279,8 +274,8 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
     st.toast = None;
     // A click between the two `d`s of `dd` cancels it, as any other key does.
     st.pending_d = false;
-    // A click ends text entry, like Enter would (the typed filter stays applied); the palette and
-    // the model text belong to their layers.
+    // A click ends text entry, like Enter would (the typed filter stays applied); the model text
+    // belongs to its sheet.
     if st.editing == Editing::Filter {
         st.editing = Editing::None;
     }
@@ -381,24 +376,12 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
                 KeyBtn::Deny => "n",
             };
             // A decision button is drawn only on the inbox's request pane: elsewhere (or under
-            // the palette / a sheet) its key could mean something else, so the click does nothing.
+            // a sheet) its key could mean something else, so the click does nothing.
             let decision = matches!(b, KeyBtn::Allow | KeyBtn::Always | KeyBtn::Deny);
             if decision && (st.screen != MenuScreen::Inbox || st.layer != Layer::None) {
                 return None;
             }
             key(st, live, k)
-        }
-        Click::Palette { i, run: exec } => {
-            if st.layer != Layer::Palette {
-                return None;
-            }
-            st.row = i.min(matching(&st.text).len().saturating_sub(1));
-            if exec {
-                st.editing = Editing::None;
-                run(st, live)
-            } else {
-                None
-            }
         }
         Click::Timeout(v) => {
             if st.layer != Layer::Settings {

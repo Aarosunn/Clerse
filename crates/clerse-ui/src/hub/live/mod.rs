@@ -36,7 +36,6 @@ mod ctx;
 mod home;
 mod inbox;
 mod keys;
-mod palette;
 mod parts;
 mod settings;
 mod ui;
@@ -45,7 +44,6 @@ use home::*;
 use inbox::*;
 use keys::*;
 pub use keys::{key, pin, restore_on_open};
-use palette::*;
 use parts::*;
 use settings::*;
 pub use ui::*;
@@ -134,7 +132,6 @@ impl HomeView {
 pub enum Layer {
     #[default]
     None,
-    Palette,
     Settings,
 }
 
@@ -145,8 +142,6 @@ pub enum Editing {
     None,
     /// `/` on a list.
     Filter,
-    /// The palette input (always on while the palette is open).
-    Palette,
     /// `N` in the inbox: the reason sent with the deny.
     Why,
     /// Enter on the model row of the settings sheet.
@@ -156,7 +151,7 @@ pub enum Editing {
 }
 
 /// Where the menu cursor is. Workspaces, threads and requests are held by id, so a row stays
-/// under the cursor while live data re-sorts; file cards, palette rows and settings rows by index.
+/// under the cursor while live data re-sorts; settings rows by index.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MenuState {
     pub screen: MenuScreen,
@@ -170,10 +165,10 @@ pub struct MenuState {
     /// The chat (its root node) under the chat-list cursor.
     pub thread: Option<NodeId>,
     pub request: Option<String>,
-    /// Cursor in the palette or the settings sheet (0 timeout, 1 model).
+    /// Cursor in the settings sheet (0 timeout, 1 model).
     pub row: usize,
     pub filter: String,
-    /// Palette, deny-reason or model text.
+    /// Deny-reason, model or collection text.
     pub text: String,
     /// The sidebar shows icons only (`b`, the chevron). A UI pref: persisted by the caller.
     pub sidebar_collapsed: bool,
@@ -198,9 +193,6 @@ pub struct MenuState {
     pub unheld: Option<Held>,
     /// One-line notice in the status line ("undid trash clerse"); cleared by the next key.
     pub toast: Option<String>,
-    /// The palette was opened from another surface (the rail's Search): no Hub screen is drawn
-    /// behind it, and Esc goes back to that surface. Running a command clears it.
-    pub palette_only: bool,
 }
 
 impl MenuState {
@@ -278,8 +270,7 @@ pub enum Action {
     /// `u` / `ctrl-r` outside a text field: the Hub stack's undo / redo (`Model::undo/redo`).
     Undo,
     Redo,
-    /// Leave the menu, then run these canvas keys as if pressed there (palette canvas
-    /// commands): some are model keys, some are the view's own (camera, minimap).
+    /// Leave the menu, then run these canvas keys as if pressed there (`ctrl-n` in the Hub).
     Run(&'static [&'static str]),
     /// The folder picker for a new workspace (the view's `ctrl-o`); the Hub stays open, as it
     /// does for `ctrl-o` pressed there.
@@ -296,12 +287,9 @@ pub fn scene(live: &Live, s: &MenuState) -> MenuScene {
     let cx = Ctx::new(live, s);
     let overlay = match s.layer {
         Layer::None => None,
-        Layer::Palette => Some(Overlay::Palette(palette(&cx))),
         Layer::Settings => Some(Overlay::Settings(Box::new(settings(live, s)))),
     };
-    // The palette over another surface: no screen, so the view draws over the canvas behind.
-    let over_surface = s.palette_only && s.layer == Layer::Palette;
-    let screen = (!over_surface).then(|| screen(&cx, overlay.is_none()));
+    let screen = Some(screen(&cx, overlay.is_none()));
     MenuScene {
         backdrop: if overlay.is_some() {
             Backdrop::Live

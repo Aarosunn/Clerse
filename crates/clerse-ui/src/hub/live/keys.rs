@@ -59,14 +59,6 @@ pub fn key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
             }
             _ => Some(Action::Redo),
         },
-        ":" | "ctrl-k" => {
-            st.layer = Layer::Palette;
-            st.palette_only = false;
-            st.editing = Editing::Palette;
-            st.text.clear();
-            st.row = 0;
-            None
-        }
         "/" => {
             st.editing = Editing::Filter;
             st.filter.clear();
@@ -533,14 +525,6 @@ pub(super) fn edit_key(st: &mut MenuState, live: &Live, key: &str) -> Option<Act
             st.editing = Editing::None;
             match field {
                 Editing::Filter => st.filter.clear(),
-                Editing::Palette => {
-                    st.layer = Layer::None;
-                    st.text.clear();
-                    // Opened over another surface: back there, not to a Hub never shown.
-                    if std::mem::take(&mut st.palette_only) {
-                        return Some(Action::Close);
-                    }
-                }
                 _ => st.text.clear(),
             }
             None
@@ -549,7 +533,6 @@ pub(super) fn edit_key(st: &mut MenuState, live: &Live, key: &str) -> Option<Act
             st.editing = Editing::None;
             match field {
                 Editing::Filter => None,
-                Editing::Palette => run(st, live),
                 Editing::Why => {
                     let msg = std::mem::take(&mut st.text).trim().to_string();
                     let cx = Ctx::new(live, st);
@@ -603,14 +586,6 @@ pub(super) fn edit_key(st: &mut MenuState, live: &Live, key: &str) -> Option<Act
                 Editing::None => None,
             }
         }
-        "down" | "ctrl-n" if field == Editing::Palette => {
-            st.row = (st.row + 1).min(matching(&st.text).len().saturating_sub(1));
-            None
-        }
-        "up" | "ctrl-p" if field == Editing::Palette => {
-            st.row = st.row.saturating_sub(1);
-            None
-        }
         k => {
             let text = if field == Editing::Filter {
                 &mut st.filter
@@ -625,51 +600,6 @@ pub(super) fn edit_key(st: &mut MenuState, live: &Live, key: &str) -> Option<Act
                 // A single char or a multi-codepoint cluster: every key name is ASCII.
                 k if k.chars().count() == 1 || !k.is_ascii() => text.push_str(k),
                 _ => return None,
-            }
-            if field == Editing::Palette {
-                st.row = 0;
-            }
-            None
-        }
-    }
-}
-
-/// Enter in the palette: the command under the cursor.
-pub(super) fn run(st: &mut MenuState, live: &Live) -> Option<Action> {
-    let found = matching(&st.text);
-    let (c, _) = found.get(st.row.min(found.len().checked_sub(1)?))?;
-    st.layer = Layer::None;
-    st.palette_only = false;
-    st.text.clear();
-    st.row = 0;
-    match c.cmd {
-        Cmd::Canvas(keys) => Some(Action::Run(keys)),
-        Cmd::Key(keys) => keys.first().and_then(|k| key(st, live, k)),
-        Cmd::Screen(screen) => {
-            go(st, screen);
-            if screen == MenuScreen::Inbox {
-                pin(st, live);
-            }
-            None
-        }
-        Cmd::List(k) => {
-            if st.screen != MenuScreen::Home {
-                go(st, MenuScreen::Home);
-            }
-            key(st, live, k)
-        }
-        Cmd::ModelList => {
-            st.layer = Layer::Settings;
-            st.row = 1;
-            st.ui.apply(UiAction::Open(MenuKind::Model));
-            None
-        }
-        Cmd::Settings | Cmd::Model => {
-            st.layer = Layer::Settings;
-            if c.cmd == Cmd::Model {
-                st.row = 1;
-                st.editing = Editing::Model;
-                st.text = live.model.clone().unwrap_or_default();
             }
             None
         }

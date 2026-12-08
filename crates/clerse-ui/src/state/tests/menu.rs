@@ -344,7 +344,7 @@ fn inbox_y_in_the_menu_answers_and_tab_goes_back() {
     // y on Home does nothing; in the inbox it answers the cursor request.
     assert!(press(&mut m, &["y"]).is_empty());
     m.menu.screen = MenuScreen::Inbox;
-    // Entering the inbox pins the request under the cursor (the palette does this).
+    // Entering the inbox pins the request under the cursor (the Waiting row does this).
     m.menu.request = Some("r1".into());
     // Held for its undo window (hub::live::Held), then sent by the view's ticker.
     assert!(press(&mut m, &["y"]).is_empty());
@@ -375,15 +375,6 @@ fn inbox_y_in_the_menu_answers_and_tab_goes_back() {
 }
 
 #[test]
-fn a_palette_canvas_command_leaves_the_menu_and_runs() {
-    let mut m = menu_model();
-    assert!(!m.help);
-    press(&mut m, &[":", "k", "e", "y", " ", "h", "enter"]);
-    assert_eq!(m.view, View::Canvas);
-    assert!(m.help, "? ran on the canvas");
-}
-
-#[test]
 fn a_reconnect_while_the_menu_is_open_subscribes_again() {
     let mut m = menu_model();
     // The menu's own list was in flight when the socket dropped.
@@ -401,14 +392,6 @@ fn a_reconnect_while_the_menu_is_open_subscribes_again() {
         "{calls:?}"
     );
     assert_eq!(m.view, View::Menu);
-}
-
-#[test]
-fn palette_view_commands_are_left_for_the_view() {
-    let mut m = menu_model();
-    press(&mut m, &[":", "m", "i", "n", "i", "m", "a", "p", "enter"]);
-    assert_eq!(m.view, View::Canvas);
-    assert_eq!(m.replay, ["m"]);
 }
 
 #[test]

@@ -302,21 +302,6 @@ pub fn overlay(w: f32, h: f32, size: (f32, f32), design_top: f32) -> Rect {
     }
 }
 
-/// Where the palette drops from the top bar over a menu screen (preview `palPos`): 56 px down,
-/// its left edge under the search bar's, as wide as the bar or 640 (never wider than the main
-/// card, and kept inside it), at most 584 high and 80 px short of the window's foot.
-pub fn palette_drop(h: f32, m: &MenuFit) -> Rect {
-    let bar = m.main_w.min(560.);
-    let w = bar.max(640.).min(m.main_w);
-    let left = (m.sidebar_w + (m.main_w - bar) / 2.).min(m.sidebar_w + m.main_w - w);
-    Rect {
-        x: left,
-        y: 56.,
-        w,
-        h: (h - 80.).clamp(0., 584.),
-    }
-}
-
 /// A sheet of unknown height `design_top` px from the top at 1000 px: the top shrinks with a
 /// shorter window, and the sheet may use the rest down to the margin (its content scrolls).
 pub fn sheet_top(h: f32, design_top: f32) -> (f32, f32) {
@@ -450,28 +435,6 @@ mod tests {
     }
 
     #[test]
-    fn the_palette_drops_under_the_search_bar() {
-        // 1600 x 1000 with a side card: main card 240..1220, bar 560 centred, palette 640 wide
-        // starting at the bar's left edge, at most 584 high.
-        let m = menu(1600., Some(352.));
-        let r = palette_drop(1000., &m);
-        assert_eq!(
-            (r.x, r.y, r.w, r.h),
-            (240. + (980. - 560.) / 2., 56., 640., 584.)
-        );
-        // Never out of the main card, however narrow.
-        for w in [MIN_W, 900., 1280., 2240.] {
-            let m = menu(w, Some(352.));
-            let r = palette_drop(MIN_H, &m);
-            assert!(
-                r.x >= m.sidebar_w && r.x + r.w <= m.sidebar_w + m.main_w,
-                "{w}"
-            );
-            assert_eq!(r.h, MIN_H - 80.);
-        }
-    }
-
-    #[test]
     fn menu_columns_give_way_in_order() {
         // Design: full sidebar, side card, the mockup's main card (1600 - 240 - 352 - 28).
         let d = menu(1600., Some(352.));
@@ -553,7 +516,7 @@ mod tests {
 
     #[test]
     fn overlays_sit_at_their_mockup_place_and_fit_smaller_windows() {
-        // misc-5 palette at 360,132 and misc-7 sheet at 240,84.
+        // An 880 x 584 panel at 360,132 and misc-7's sheet at 240,84.
         let p = overlay(1600., 1000., (880., 584.), 132.);
         assert_eq!((p.x, p.y, p.w, p.h), (360., 132., 880., 584.));
         let s = overlay(1600., 1000., (1120., 848.), 84.);

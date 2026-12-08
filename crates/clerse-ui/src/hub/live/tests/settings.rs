@@ -76,21 +76,9 @@ fn settings_edit_the_timeout_and_the_model_only() {
 }
 
 #[test]
-fn ctrl_m_in_the_palette_opens_the_model_field() {
-    let l = Live {
-        model: Some("sonnet".into()),
-        ..live(vec![])
-    };
-    let mut st = MenuState::default();
-    keys(&mut st, &l, &[":", "m", "o", "d", "e", "l", "enter"]);
-    assert_eq!((st.layer, st.editing), (Layer::Settings, Editing::Model));
-    assert_eq!(sheet(&l, &st).model.unwrap().value, "sonnet");
-}
-
-#[test]
 fn fixture_scenes_are_untouched() {
     // The live additions are None / empty in every fixture.
-    for n in ["menu-1", "menu-4", "misc-5", "misc-6", "misc-7"] {
+    for n in ["menu-1", "menu-4", "misc-6", "misc-7"] {
         let sc = menu_fixtures::load(n).unwrap();
         assert_eq!(sc.validate(), Ok(()), "{n}");
         assert_ne!(sc.backdrop, Backdrop::Live);
@@ -109,11 +97,12 @@ fn the_bare_sheet_shows_the_two_live_rows() {
         row: 1,
         ..MenuState::default()
     };
-    let s = live_sheet(bare_settings(), &live(vec![]), &st);
+    let l = live(vec![]);
+    let s = live_sheet(bare_settings(), &l, &st);
+    // Over the live screen, as the Hub draws it.
     let sc = MenuScene {
-        backdrop: Backdrop::Live,
-        screen: None,
         overlay: Some(Overlay::Settings(Box::new(s.clone()))),
+        ..scene(&l, &st)
     };
     assert_eq!(sc.validate(), Ok(()));
     assert_eq!(sc.cursors(), ["Model"]);

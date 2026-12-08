@@ -1,4 +1,5 @@
-//! What the menu screens and the three overlays show (menu-1..4, misc-5..7). Pure data, no gpui:
+//! What the menu screens and the settings overlay show (menu-1, menu-4, misc-6, misc-7; the
+//! misc-5 command palette went in the H1 port batch: menu.js has none). Pure data, no gpui:
 //! plain structs, one per thing the mockups draw, shaped so a view maps them onto
 //! `clerse_theme::components::{menu, list, controls, basic}` without logic. Text is transcribed
 //! from design/menu/*.png and design/misc/*.png (menu-2, menu-3 and misc-5 removed 2026-12-07; in
@@ -33,20 +34,12 @@ pub enum Glyph {
     Terminal,
     Search,
     Check,
-    X,
-    Plus,
     /// Circle with "i" (rules, About). No theme icon yet.
     Info,
-    /// Funnel ("All chats"). No theme icon yet.
-    Filter,
     Message,
     Note,
-    Branch,
-    ChevronDown,
     /// Two linked boxes: Open branch map, Canvas, Fork DAG.
     Workflow,
-    FolderTree,
-    Refresh,
     Gear,
     Server,
     List,
@@ -57,12 +50,9 @@ pub enum Glyph {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Backdrop {
     None,
-    /// misc-5: the canvas-1 scene, dimmed.
-    Canvas1,
     /// misc-7: the menu-1 screen, dimmed.
     Menu1,
-    /// Live data (`hub::live`): the overlay sits over `screen` when there is one, else over
-    /// whatever the caller draws behind (the canvas).
+    /// Live data (`hub::live`): the overlay sits over the live `screen`.
     Live,
 }
 
@@ -492,40 +482,6 @@ pub enum Side {
 
 // ---- overlays -----------------------------------------------------------------------------------
 
-/// A command palette row. `matched` is the byte range of the typed text inside `label`
-/// (drawn bold); `hint` is the dim text after the label.
-#[derive(Debug, Clone, PartialEq)]
-pub struct PaletteRow {
-    pub glyph: Glyph,
-    pub label: String,
-    pub matched: Option<(usize, usize)>,
-    pub hint: Option<String>,
-    /// Right-hand keycaps, one cap each ("ctrl", "b").
-    pub keys: Vec<String>,
-    pub cursor: bool,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct PaletteGroup {
-    pub label: String,
-    pub rows: Vec<PaletteRow>,
-}
-
-/// misc-5.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Palette {
-    /// "Permission timeouts, turn 12".
-    pub scope: String,
-    pub typed: String,
-    /// The "esc" keycap at the right of the input.
-    pub esc: String,
-    pub groups: Vec<PaletteGroup>,
-    /// "↵ run", "tab more options", "ctrl k search everything".
-    pub hints: Vec<Hint>,
-    /// The "9 matches" count shown.
-    pub matches: u32,
-}
-
 /// A slider setting: the highlighted card of misc-7.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SliderSetting {
@@ -605,7 +561,6 @@ pub struct Settings {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Overlay {
-    Palette(Palette),
     Settings(Box<Settings>),
 }
 

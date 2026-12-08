@@ -4,8 +4,8 @@ use super::*;
 
 impl Workbench {
     /// Rail buttons: the keys they stand for (same rules: never while typing). Canvas
-    /// is `c`, New opens the Add drawer, Search is the palette (`tab` then ctrl-k), Inbox and Settings
-    /// open the menu (`tab`) on that screen / sheet, as the palette's commands do.
+    /// is `c`, New opens the Add drawer, Inbox and Settings open the menu (`tab`) on that screen /
+    /// sheet.
     pub(crate) fn rail(&mut self, a: ui::RailAction, window: &mut Window, cx: &mut Context<Self>) {
         use crate::hub::live::{Layer, MenuScreen};
         use ui::RailAction as R;
@@ -23,7 +23,6 @@ impl Workbench {
                 }
                 return;
             }
-            R::Search => &["tab", "ctrl-k"],
             R::Inbox | R::Settings => &["tab"],
             // The logo is the crumb's workspace name: one path to the menu home.
             R::Home => return self.crumb_home(window, cx),
@@ -48,8 +47,6 @@ impl Workbench {
                     crate::hub::live::pin(&mut l.model.menu, &live);
                 }
                 R::Settings => l.model.menu.layer = Layer::Settings,
-                // The palette over the surface it was opened from, not over the Hub.
-                R::Search => l.model.menu.palette_only = true,
                 _ => {}
             }
             cx.notify();

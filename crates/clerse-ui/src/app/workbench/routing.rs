@@ -50,7 +50,7 @@ impl Workbench {
         l.sync_guard();
         let replay = std::mem::take(&mut l.model.replay);
         self.after_model(window, cx);
-        // Palette commands that are view actions: run them as their keys would on the canvas.
+        // View actions the menu asked for (the folder picker), as their keys would on the canvas.
         for k in replay {
             self.view_key(k, window, cx);
         }
@@ -82,19 +82,11 @@ impl Workbench {
         cx.notify();
     }
 
-    /// The canvas keys bound to view actions (`app::bind_keys`), by key name.
+    /// A view action the menu asked for (`Model::replay`), by its canvas key name.
     pub(crate) fn view_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
-        match key {
-            "m" => self.toggle(Toggle::Minimap, cx),
-            "z" => self.toggle(Toggle::Focus, cx),
-            "p" => self.toggle(Toggle::Park(None), cx),
-            "o" => self.toggle_attachment(cx),
-            "+" => self.zoom_step(1., window, cx),
-            "-" => self.zoom_step(-1., window, cx),
-            "0" => self.zoom_step(0., window, cx),
-            // The Hub's "New workspace" (button, palette): the folder picker.
-            "ctrl-o" => self.pick_project(window, cx),
-            _ => {}
+        // The Hub's New button: the folder picker.
+        if key == "ctrl-o" {
+            self.pick_project(window, cx);
         }
     }
 
