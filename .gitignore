@@ -7,3 +7,4 @@ target-*
 .claude/settings.local.json
 .playwright-mcp/
 docs/Harness2.pdf
+__pycache__/
