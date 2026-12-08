@@ -143,9 +143,15 @@ Code deleted 2026-12-07. The full design (columns, branch reading, selection lin
 - `dd` archives the cursor workspace (never a delete; Recent only, nothing in Archive); `u` undoes. Opening an
   archived workspace does not restore it (H1, menu.js; a send in it will, H5). There is no Trash.
 - Workspace opening -> its own canvas (section 1). New workspace -> project picker (section 1). [P1]
-- Waiting on you (inbox): one chip row, always sorted by time left (no dropdown); "Decided today · n ▸" collapsed line;
-  no type word on Pending rows; 3 key hints + `?` key list (exists). [v19]. App: pending permissions across all chats +
-  a stored decisions history.
+- Waiting on you (H6, menu.js `makeWaiting`): a sheet over the Hub list, opened from the sidebar's Waiting row or the
+  rail. One list of every pending request across all chats, soonest deadline first (no chips, no "Decided today"); the
+  selected row opens in place: a countdown bar (from the request's `requested_at` to its deadline; no bar without it),
+  the request as code (capped, `e` shows all), its buttons. Keys: j k move, y allow once, a always allow (`allow_always`),
+  n deny, N deny with a reason, `c` copies the request, `↵` opens its thread, e more/less, u / ctrl-r take the last answer
+  back / redo it (5 s hold), `?` the keys sheet, esc closes. Moved keys: `↵` no longer means anything else here; `c` is
+  copy over Waiting (on the list it still opens, as `↵` does). Questions (AskUserQuestion) and plans (ExitPlanMode) are
+  only denied or opened here (no y / a). Answers and timeouts are said on the sheet's line ("Allowed once: Bash make ·
+  u undoes", "Timed out, denied: …"). The app keeps the stored decisions history; the sheet does not show it.
 - Fix in P1 (from the Hub review, see archive/V0.md): Archive space crash (menu.js:650); Organize mouse marking and the second
   click closing the Hub; Organize bar keys s/a/d, v, ctrl+a, Tab, filter, New collection; Organize targets from real
   collections incl. Unsorted; New collection input with collapsed sidebar; crumb shows the right workspace; decided

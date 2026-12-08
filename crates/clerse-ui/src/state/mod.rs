@@ -155,6 +155,23 @@ pub fn expand_tilde(path: &str, home: Option<&str>) -> String {
     }
 }
 
+/// The inverse of [`expand_tilde`] for display: a path under `home` starts with `~`; anything
+/// else is unchanged.
+// (H6: the same function as lane-b's H7a; keep one copy at the merge.)
+pub fn tildify(path: &str, home: Option<&str>) -> String {
+    let Some(h) = home
+        .map(|h| h.trim_end_matches('/'))
+        .filter(|h| !h.is_empty())
+    else {
+        return path.to_string();
+    };
+    match path.strip_prefix(h) {
+        Some("") => "~".to_string(),
+        Some(rest) if rest.starts_with('/') => format!("~{rest}"),
+        _ => path.to_string(),
+    }
+}
+
 /// Ignores keys right after a permission modal's front request changes, so a
 /// keystroke aimed at something else can't answer it. Clock is injected.
 pub const MODAL_GRACE_MS: u64 = 600;
@@ -290,6 +307,9 @@ pub struct Model {
     /// The New button asked for the folder picker: the view takes this after each key or click
     /// and opens the system dialog (a view action, so the pure model only flags it).
     pub pick_folder: bool,
+    /// Waiting's `c` asked to copy this text: the view takes it after each key or click and puts
+    /// it on the clipboard (a view action, like `pick_folder`).
+    pub clipboard: Option<String>,
     /// The time zone the Hub's "Last active" and day groups read in: UTC (tests, fixtures)
     /// until the live app sets the system's.
     pub tz: crate::hub::live::when::Tz,
@@ -360,6 +380,7 @@ impl Model {
             select_after_load: None,
             menu_list_pending: false,
             pick_folder: false,
+            clipboard: None,
             tz: Default::default(),
             system_tz: false,
             activity: HashMap::new(),

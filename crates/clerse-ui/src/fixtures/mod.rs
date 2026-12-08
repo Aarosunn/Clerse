@@ -28,9 +28,8 @@ pub const DEV: [&str; 6] = [
 ];
 
 /// Menu and overlay fixtures: loaded by `menu::load` (a `MenuScene`, not a [`Scene`]).
-pub const MENU: [&str; 21] = [
+pub const MENU: [&str; 24] = [
     "menu-1",
-    "misc-6",
     "misc-7",
     // The live Hub's sidebar (H2b): `menu::hub`.
     "hub-sidebar",
@@ -54,6 +53,11 @@ pub const MENU: [&str; 21] = [
     // Dragging rows onto a collection (H4b): `menu::hub`.
     "hub-list-drag",
     "hub-list-dropped",
+    // Waiting (H6): `menu::hub`.
+    "hub-waiting",
+    "hub-waiting-open",
+    "hub-waiting-keys",
+    "hub-waiting-empty",
 ];
 
 const GALLERY: [&str; 3] = ["gallery", "gallery-menu", "gallery-md"];

@@ -1,17 +1,19 @@
-//! What the menu screens and the settings overlay show (menu-1, misc-6, misc-7; the misc-5
-//! command palette and menu-4's Organize went in the H1 port batch: menu.js has neither; menu-1's
-//! Suggested cards, filter chips and details card went with them). Pure data, no gpui:
+//! What the menu screen and its sheets show (menu-1, misc-7, and the artifact's Waiting sheet;
+//! the misc-5 command palette and menu-4's Organize went in the H1 port batch: menu.js has
+//! neither; menu-1's Suggested cards, filter chips and details card went with them; H6 replaced
+//! misc-6's inbox screen and its request pane with the Waiting sheet). Pure data, no gpui:
 //! plain structs, one per thing the mockups draw, shaped so a view maps them onto
 //! `clerse_theme::components::{menu, list, controls, basic}` without logic. Text is transcribed
 //! from design/menu/*.png and design/misc/*.png (menu-2, menu-3 and misc-5 removed 2026-12-07; in
-//! git history).
+//! git history) and artifact/menu.js.
 //!
 //! Accent rule (`clerse_theme` crate doc): solid accent appears once per screen. Every element that can carry it
-//! has a `cursor` flag; [`MenuScene::validate`] checks exactly one is set across main, side and
-//! overlay. The settings sheet is the exception in how it looks, not in count: its highlighted
-//! card is a strong accent outline (`SliderSetting::focused`), counted as that screen's one.
+//! has a `cursor` flag; [`MenuScene::validate`] checks exactly one is set across the screen and
+//! its overlay. The settings sheet is the exception in how it looks, not in count: its
+//! highlighted card is a strong accent outline (`SliderSetting::focused`), counted as that
+//! screen's one; Waiting's is its selected row (the one open).
 
-use crate::canvas::scene::{Dot, Span};
+use crate::canvas::scene::Dot;
 
 /// Icon kinds the menu screens use. 1:1 with `clerse_theme::Icon` except where noted on the
 /// variant (no theme icon yet).
@@ -43,6 +45,8 @@ pub enum Glyph {
     PanelTop,
     /// "New collection".
     Plus,
+    /// A tool with no glyph of its own (menu.js `TOOL_IC`'s fallback): MCP tools and the like.
+    Wrench,
 }
 
 /// What is behind an overlay. `None` for a full screen.
@@ -79,15 +83,6 @@ pub struct Hint {
     pub label: String,
 }
 
-/// An inbox kind chip: All 4, Commands 2, Edits 1.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Chip {
-    pub label: String,
-    pub count: Option<u32>,
-    pub glyph: Option<Glyph>,
-    pub selected: bool,
-}
-
 /// An open dropdown: its rows `(label, chosen)` and the cursor row.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DropMenu {
@@ -95,32 +90,12 @@ pub struct DropMenu {
     pub cursor: usize,
 }
 
-/// A section label with an optional count and unit: "Recent chats 16", "Changes in this
-/// chat 2 files".
+/// A section label with an optional count and unit: "All canvases 13".
 #[derive(Debug, Clone, PartialEq)]
 pub struct Head {
     pub label: String,
     pub count: Option<u32>,
     pub unit: Option<String>,
-}
-
-/// Right-hand part of a file row.
-#[derive(Debug, Clone, PartialEq)]
-pub enum RowMeta {
-    None,
-    Text(String),
-    /// "+38 −12": additions, deletions.
-    Delta(u32, u32),
-}
-
-/// A file in a list: diff, terminal run, PDF. `hint` is the dim text after the name (a path,
-/// "14 passed").
-#[derive(Debug, Clone, PartialEq)]
-pub struct FileRow {
-    pub glyph: Glyph,
-    pub name: String,
-    pub hint: Option<String>,
-    pub meta: RowMeta,
 }
 
 // ---- shell ----------------------------------------------------------------------------------
@@ -327,98 +302,139 @@ pub struct Empty {
     pub new_canvas: Option<String>,
 }
 
-/// A pending approval row.
-#[derive(Debug, Clone, PartialEq)]
-pub struct PendingRow {
-    pub glyph: Glyph,
-    /// Mono: the command, "Edit ~/.config/...", "Fetch wiki...".
-    pub command: String,
-    /// "clerse / Permission timeouts, Claude Code".
-    pub sub: String,
-    /// "0:41".
-    pub left: String,
-    pub cursor: bool,
-}
+// ---- Waiting (artifact/menu.js `makeWaiting`) -------------------------------------------------
 
-/// How a request was decided. `Rule` is drawn quiet grey, the others green / red with a word.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Verdict {
-    Allowed,
-    Rule,
-    Denied,
-}
-
-/// A decided request: the "Decided today" rows (`workspace` set) and "Earlier in this chat"
-/// rows (`workspace` None, word after the command).
-#[derive(Debug, Clone, PartialEq)]
-pub struct Decided {
-    pub verdict: Verdict,
-    pub word: String,
-    pub command: String,
-    pub workspace: Option<String>,
-    pub time: String,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct Inbox {
-    /// "Waiting on you 4".
-    pub head: Head,
-    /// All 4, Commands 2, Edits 1, Network 1.
-    pub filters: Vec<Chip>,
-    pub pending_label: String,
-    pub pending: Vec<PendingRow>,
-    /// "Decided today 6".
-    pub decided_head: Head,
-    pub decided: Vec<Decided>,
-    /// The decided rows show; `decided_head` is a "Decided today · n ▸" line that toggles them.
-    pub decided_open: bool,
-    /// Title and line shown when no pending row is left ("Nothing is waiting on you").
-    pub empty: Option<(String, String)>,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub enum Main {
-    Home(Home),
-    Inbox(Inbox),
-}
-
-// ---- side cards ---------------------------------------------------------------------------------
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct RuleRow {
-    pub glyph: Glyph,
-    pub spans: Vec<Span>,
-}
-
-/// misc-6: the request detail.
-#[derive(Debug, Clone, PartialEq)]
-pub struct RequestPane {
-    /// "clerse / Permission timeouts".
-    pub path: Vec<String>,
-    pub left: String,
-    pub title: String,
-    /// Fraction of the countdown bar still filled (41 of 60 s).
+/// A request's countdown at the scene's clock: the share of its whole span still left, and the
+/// time left. The view drains the bar from `fraction` to empty over `left_ms` (menu.js `drain`),
+/// so it moves every frame without a new scene.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Countdown {
     pub fraction: f32,
-    pub command: String,
-    pub said_label: String,
-    pub said: Vec<Span>,
-    /// "Changes in this chat 2 files".
-    pub changes_head: Head,
-    pub changes: Vec<FileRow>,
-    pub rules_label: String,
-    pub rules: Vec<RuleRow>,
-    /// Decision buttons, one inner vec per line.
-    pub buttons: Vec<Vec<Btn>>,
-    /// "Earlier in this chat 3".
-    pub earlier_head: Head,
-    pub earlier: Vec<Decided>,
-    /// "Deny and tell Claude why": the message being typed (`N`), None when not typing.
-    pub why: Option<String>,
+    pub left_ms: u64,
 }
 
+/// How a piece of the open request's code box is coloured (menu.css `.s-*`, `.op`, `.dim`,
+/// `.hi`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tone {
+    Plain,
+    /// The first word of a shell step (`.s-cmd`).
+    Command,
+    /// `-x`, `--flag` (`.s-fl`).
+    Flag,
+    /// A quoted string (`.s-st`).
+    Str,
+    /// `$x`, `${x}`, `$(` (`.s-va`).
+    Var,
+    /// `if`, `for`, `done`, ... (`.s-kw`).
+    Keyword,
+    /// `# ...` to the line's end (`.s-cm`).
+    Comment,
+    /// `&&`, `||`, `|`, `;`, redirections (`.op`).
+    Op,
+    /// The quiet part of an edit or fetch line: its tool word, folder, scheme and query (`.dim`).
+    Dim,
+    /// What an edit or fetch line is about: the file name, the host (`.hi`).
+    Lit,
+}
+
+/// One coloured run of a code line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tok {
+    pub text: String,
+    pub tone: Tone,
+}
+
+/// The whole request as its open row shows it (menu.js `wtFull`): a command one step per line,
+/// a script with numbered lines, an edit's path, a fetch's URL.
 #[derive(Debug, Clone, PartialEq)]
-pub enum Side {
-    Request(RequestPane),
+pub struct Code {
+    pub lines: Vec<Vec<Tok>>,
+    /// Every line carries its number (a script).
+    pub numbered: bool,
+    /// `e` opened all of a long request: the box is not capped to its first lines. The view
+    /// decides whether it is long (menu.js `capAll`: taller than 162 px as laid out).
+    pub expanded: bool,
+}
+
+/// The selected request, open in place under its row (menu.js `.wr-x`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct WaitOpen {
+    /// The countdown bar; None when the request does not say when it was asked (a row from an
+    /// older daemon): its span is unknown, so no bar is drawn rather than a guessed one.
+    pub bar: Option<Countdown>,
+    /// Why Claude asks (the request's `description`), when it said.
+    pub reason: Option<String>,
+    pub code: Code,
+    /// The Copy button flipped to "Copied" (`c`, or its click): that copy's serial; the view
+    /// shows it for [`COPIED_MS`] from when it first draws it, like a toast.
+    pub copied: Option<u64>,
+    /// y allow once (the primary), a always allow, n deny, N deny with a reason, ↵ open thread;
+    /// a question or a plan has no y or a (its answer is given on the canvas).
+    pub buttons: Vec<Btn>,
+    /// The deny reason being typed after `N`; None while its box is closed.
+    pub reply: Option<String>,
+}
+
+/// One pending request (menu.js `row`): glyph, one-line text, where it waits and its clock.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WaitRow {
+    pub glyph: Glyph,
+    /// The request in one line (menu.js `wtRowText`): a command's start, a script's first real
+    /// step, an edit's shortened path, a fetch's shortened URL. Hidden while the row is open.
+    pub text: String,
+    /// "12 lines": a multi-line script's length (menu.js `wtLines`).
+    pub tag: Option<String>,
+    /// "{canvas} / {chat}".
+    pub place: String,
+    /// The time left, "0:41".
+    pub clock: String,
+    /// Under a minute left: the clock turns the countdown's colour (`.wr-t.soon`).
+    pub soon: bool,
+    /// The selected row is open: the cursor (the accent header) and its body.
+    pub open: Option<WaitOpen>,
+}
+
+/// The Waiting sheet over the Hub (menu.js `makeWaiting`): every pending request in one list,
+/// soonest deadline first, the selected one open in place.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Waiting {
+    /// "Waiting".
+    pub title: String,
+    /// How many wait, beside the title; None (blank) at zero (menu.js 456).
+    pub count: Option<u32>,
+    /// The header's right end: `?` keys.
+    pub keys_hint: Hint,
+    pub rows: Vec<WaitRow>,
+    /// "Nothing waiting", when no row is left.
+    pub empty: Option<String>,
+    /// The line under the list that says what a decision did (menu.js `say`); the view shows it
+    /// for [`SAY_MS`] from when it first draws it. Waiting's toast: the Hub's own does not show
+    /// over the sheet.
+    pub say: Option<Toast>,
+    /// The `?` keys sheet over it.
+    pub keys: Option<KeysSheet>,
+}
+
+/// How long the say line shows (menu.js `say`: 3200 ms).
+pub const SAY_MS: u64 = 3200;
+/// How long the Copy button reads "Copied" (menu.js `wtCopy`: 1400 ms).
+pub const COPIED_MS: u64 = 1400;
+
+/// One group of the `?` keys sheet: its heading and `(keycaps, what it does)` rows. A keycap
+/// string is the keys separated by spaces.
+#[derive(Debug, Clone, PartialEq)]
+pub struct KeyGroup {
+    pub title: String,
+    pub rows: Vec<(String, String)>,
+}
+
+/// The `?` sheet over a Hub sheet (menu.js `keysSheet`): one component for every view, each
+/// handing it its own groups.
+#[derive(Debug, Clone, PartialEq)]
+pub struct KeysSheet {
+    pub title: String,
+    pub groups: Vec<KeyGroup>,
 }
 
 // ---- overlays -----------------------------------------------------------------------------------
@@ -500,24 +516,26 @@ pub struct Settings {
     pub hints: Vec<Hint>,
 }
 
+/// A sheet over the Hub's list, which stays drawn (dimmed) behind it.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Overlay {
     Settings(Box<Settings>),
+    Waiting(Box<Waiting>),
 }
 
 // ---- scene ------------------------------------------------------------------------------------
 
-/// A full menu screen: shell, main body, optional side card (the inbox's request pane).
+/// The Hub screen: shell and the list of one location (menu.js: the Clerse list is the only
+/// screen; Waiting and Settings are sheets over it).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Screen {
     pub shell: Shell,
-    pub main: Main,
-    pub side: Option<Side>,
+    pub main: Home,
 }
 
-/// A one-line notice floating over the bottom of the Hub (hub-spec 0): it shows for
-/// [`TOAST_MS`] from when the view first draws it. `serial` tells two toasts with the same
-/// text apart, so a repeated notice shows again.
+/// A one-line notice floating over the bottom of the Hub (hub-spec 0), or Waiting's say line:
+/// it shows for [`TOAST_MS`] ([`SAY_MS`]) from when the view first draws it. `serial` tells two
+/// toasts with the same text apart, so a repeated notice shows again.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Toast {
     pub text: String,

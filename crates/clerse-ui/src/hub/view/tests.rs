@@ -2,28 +2,25 @@ use super::*;
 use gpui::{Modifiers, TestAppContext, px, size};
 
 #[gpui::test]
-fn the_side_card_and_the_sidebar_give_way_as_the_window_narrows(cx: &mut TestAppContext) {
-    // misc-6: the inbox's 692 px request pane is the side card left (menu-1's went in H1).
-    let scene = menu_fixtures::load("misc-6").unwrap();
+fn the_sidebar_gives_way_as_the_window_narrows(cx: &mut TestAppContext) {
+    // Rewritten (H6): the inbox's side card (misc-6) went with the inbox; the main card takes
+    // the width beside the sidebar, which shrinks to its icons at the smallest window.
+    let scene = menu_fixtures::load("hub-list").unwrap();
     let (_, cx) = cx.add_window_view(|_, _| MenuView::new(scene));
-    for (w, h, side, sidebar_w) in [
-        (2240., 1300., true, fit::SIDEBAR_W),
-        (1600., 1000., true, fit::SIDEBAR_W),
-        (1280., 800., false, fit::SIDEBAR_W),
-        (1000., 640., false, fit::SIDEBAR_W),
-        (fit::MIN_W, fit::MIN_H, false, fit::SIDEBAR_ICONS_W),
+    for (w, h, sidebar_w) in [
+        (2240., 1300., fit::SIDEBAR_W),
+        (1600., 1000., fit::SIDEBAR_W),
+        (1280., 800., fit::SIDEBAR_W),
+        (1000., 640., fit::SIDEBAR_W),
+        (fit::MIN_W, fit::MIN_H, fit::SIDEBAR_ICONS_W),
     ] {
         cx.simulate_resize(size(px(w), px(h)));
         cx.run_until_parked();
-        // (gpui keeps a selector's last bounds after it stops drawing: check the main card.)
-        let m = fit::menu(w, Some(692.));
-        assert_eq!(m.side, side, "{w}");
+        let m = fit::menu(w, None);
+        assert!(!m.side, "{w}");
         let main = cx.debug_bounds("menu-main-card").expect("main card");
         assert_eq!(main.size.width, px(m.main_w), "{w}");
-        if side {
-            let b = cx.debug_bounds("menu-side-card").expect("side card");
-            assert_eq!(b.origin.x + b.size.width, px(w - 16.), "{w}");
-        }
+        assert_eq!(main.origin.x + main.size.width, px(w - 16.), "{w}");
         let b = cx.debug_bounds("menu-sidebar").expect("sidebar");
         assert_eq!(b.size.width, px(sidebar_w), "{w}");
     }
@@ -153,33 +150,6 @@ fn the_sidebar_has_the_previews_measures(cx: &mut TestAppContext) {
         assert_eq!(archive.origin.y, recent.origin.y + px(38.), "{fixture}");
         // The pinned rows sit on the daemon card.
         assert_eq!(b(rows[5]).origin.y + px(38.), daemon.origin.y, "{fixture}");
-    }
-}
-
-#[gpui::test]
-fn the_search_bar_centres_over_the_main_card_in_both_sidebar_states(cx: &mut TestAppContext) {
-    // misc-6: the screen with a side card (the search bar centres over the main card then).
-    for fixture in ["misc-6", "misc-6-collapsed"] {
-        let scene = menu_fixtures::load(fixture).unwrap();
-        let (_, cx) = cx.add_window_view(|_, _| MenuView::new(scene));
-        for (w, h) in [
-            (2240., 1300.),
-            (1600., 1000.),
-            (1280., 800.),
-            (fit::MIN_W, fit::MIN_H),
-        ] {
-            cx.simulate_resize(size(px(w), px(h)));
-            cx.run_until_parked();
-            let m = fit::menu_with(w, Some(692.), fixture.ends_with("collapsed"), false);
-            let bar = cx.debug_bounds("menu-search").expect("search bar");
-            assert!(bar.size.width <= px(560.), "{fixture} {w}");
-            if m.side {
-                let main = cx.debug_bounds("menu-main-card").expect("main card");
-                let (a, b) = (bar.center().x, main.center().x);
-                assert!((a - b).abs() < px(0.5), "{fixture} {w}: {a:?} vs {b:?}");
-                assert_eq!(bar.size.width, px(560.), "{fixture} {w}");
-            }
-        }
     }
 }
 
@@ -813,4 +783,137 @@ fn a_narrow_window_shows_icons_until_the_sidebar_is_opened_there(cx: &mut TestAp
     assert_eq!(width(cx), px(fit::SIDEBAR_W));
     cx.simulate_keystrokes("[");
     assert_eq!(width(cx), px(fit::SIDEBAR_ICONS_W));
+}
+
+// ---- Waiting (H6): wiring and geometry; its behaviour is in hub::live::tests::waiting ----------
+
+/// The menu with two requests waiting on the real clock (the bar reads it): a command asked
+/// 30 s ago with 30 s left, then a 12-line script with 90 s left. Waiting opened from its row.
+fn open_waiting(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut gpui::VisualTestContext) {
+    let (wb, cx) = open_menu(cx);
+    let now = crate::chat::live::unix_ms();
+    let script: Vec<String> = (1..=12).map(|i| format!("echo step {i}")).collect();
+    let ask = |id: &str, command: String, left: i64| clerse_protocol::PermissionRequest {
+        request_id: id.into(),
+        project_id: 1,
+        node_id: 2,
+        tool_name: "Bash".into(),
+        input: json!({ "command": command }),
+        description: None,
+        decision_reason: None,
+        requested_at: Some(now - 30_000),
+        deadline_ms: now + left,
+        tool_use_id: None,
+    };
+    wb.update(cx, |t, cx| {
+        let m = &mut t.live_mut().unwrap().model;
+        m.apply(clerse_protocol::Event::ControlRequest(ask(
+            "r1",
+            "cargo test".into(),
+            30_000,
+        )));
+        m.apply(clerse_protocol::Event::ControlRequest(ask(
+            "r2",
+            script.join("\n"),
+            90_000,
+        )));
+        cx.notify();
+    });
+    cx.run_until_parked();
+    click_on(cx, "menu-waiting");
+    (wb, cx)
+}
+
+/// The open row: the scene's body and the drawn sheet's width.
+fn open_row(wb: &Entity<Workbench>, cx: &mut gpui::VisualTestContext) -> (WaitOpen, f32) {
+    let Some(Overlay::Waiting(w)) = menu_scene(wb, cx).overlay else {
+        panic!("Waiting is not up")
+    };
+    let open = w
+        .rows
+        .iter()
+        .find_map(|r| r.open.clone())
+        .expect("a row open");
+    let sheet = cx.debug_bounds("wait-sheet").expect("sheet drawn");
+    (open, f32::from(sheet.size.width))
+}
+
+#[gpui::test]
+fn the_bar_is_drawn_its_share_of_the_sheet_wide(cx: &mut TestAppContext) {
+    let (_, cx) = open_waiting(cx);
+    let sheet = cx.debug_bounds("wait-sheet").expect("sheet drawn");
+    let win = cx.update(|w, _| w.viewport_size());
+    assert_eq!(sheet.size.width, px(waiting::width(f32::from(win.width))));
+    let track = cx.debug_bounds("wait-bar").expect("track");
+    assert_eq!(track.size.width, sheet.size.width - px(2.));
+    // Half the span left: half the track, less at most the second it drains (1/60 of it).
+    let fill = f32::from(cx.debug_bounds("wait-bar-fill").expect("fill").size.width);
+    let share = fill / f32::from(track.size.width);
+    assert!((0.47..=0.505).contains(&share), "{share}");
+}
+
+/// menu.css `.ch`: the buttons 28 tall, 8 apart; "open thread" at the row's right end.
+#[gpui::test]
+fn the_open_rows_buttons_sit_eight_apart(cx: &mut TestAppContext) {
+    let (_, cx) = open_waiting(cx);
+    let b = |cx: &mut gpui::VisualTestContext, k: &str| {
+        cx.debug_bounds(Box::leak(format!("wait-btn-{k}").into_boxed_str()))
+            .unwrap_or_else(|| panic!("{k}"))
+    };
+    let (y, a) = (b(cx, "y"), b(cx, "a"));
+    assert_eq!(y.size.height, px(28.));
+    assert_eq!(a.origin.x - (y.origin.x + y.size.width), px(8.));
+    // "open thread" ends 10 px past the body's 20 px padding (its own `margin-right: -10px`),
+    // like "? keys" in the header ends at the padding.
+    let sheet = cx.debug_bounds("wait-sheet").expect("sheet");
+    let inner = sheet.origin.x + sheet.size.width - px(1. + 20.);
+    let open = b(cx, "↵");
+    assert_eq!(open.origin.x + open.size.width, inner + px(10.));
+    let keys = cx.debug_bounds("wait-keys").expect("keys hint");
+    assert_eq!(keys.origin.x + keys.size.width, inner);
+}
+
+#[gpui::test]
+fn the_open_row_is_as_tall_as_its_parts_capped_until_e(cx: &mut TestAppContext) {
+    let (wb, cx) = open_waiting(cx);
+    let h = |cx: &mut gpui::VisualTestContext| {
+        cx.run_until_parked();
+        f32::from(cx.debug_bounds("wait-open").expect("open row").size.height)
+    };
+    // One short command: no cap, no "show more".
+    let (o, w) = open_row(&wb, cx);
+    assert!(!waiting::long(&o.code, waiting::code_w(w)));
+    assert!(
+        (h(cx) - waiting::open_h(&o, w)).abs() < 1.,
+        "{} vs {}",
+        h(cx),
+        waiting::open_h(&o, w)
+    );
+    // The script is capped at seven rows with its footer; e opens all twelve.
+    cx.simulate_keystrokes("j");
+    let (o, w) = open_row(&wb, cx);
+    assert!(waiting::long(&o.code, waiting::code_w(w)));
+    let capped = h(cx);
+    assert!((capped - waiting::open_h(&o, w)).abs() < 1., "{capped}");
+    cx.simulate_keystrokes("e");
+    let (o, w) = open_row(&wb, cx);
+    assert!(o.code.expanded);
+    let all = h(cx);
+    assert!((all - waiting::open_h(&o, w)).abs() < 1., "{all}");
+    assert!(
+        (all - capped - 5. * WAIT_CODE_LINE).abs() < 1.,
+        "{all} vs {capped}"
+    );
+}
+
+#[gpui::test]
+fn c_and_the_copy_button_put_the_request_on_the_clipboard(cx: &mut TestAppContext) {
+    let (_, cx) = open_waiting(cx);
+    let clip = |cx: &mut gpui::VisualTestContext| cx.read_from_clipboard().and_then(|c| c.text());
+    cx.simulate_keystrokes("c");
+    cx.run_until_parked();
+    assert_eq!(clip(cx).as_deref(), Some("cargo test"));
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string("other".into()));
+    click_on(cx, "wait-copy");
+    assert_eq!(clip(cx).as_deref(), Some("cargo test"));
 }

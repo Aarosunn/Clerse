@@ -1,5 +1,5 @@
 use super::*;
-use crate::hub::live::MenuScreen;
+use crate::hub::live::Layer;
 
 // ---------- the menu (hub::live) ----------
 
@@ -536,10 +536,10 @@ fn the_menu_sends_project_and_owner_chat_updates_and_keeps_archived_ones() {
     assert_eq!(m.projects[0].state, ItemState::Archived);
 }
 
-/// Tour v3: a click on the inbox's Allow is the `y` key: the same held answer, sent by the
+/// Tour v3: a click on Waiting's Allow is the `y` key: the same held answer, sent by the
 /// same ticker with the same request id and decision.
 #[test]
-fn an_inbox_allow_click_sends_what_y_sends_after_the_same_hold() {
+fn a_waiting_allow_click_sends_what_y_sends_after_the_same_hold() {
     let run = |by_click: bool| {
         let mut m = menu_model();
         m.apply(Event::ControlRequest(permission(
@@ -547,7 +547,7 @@ fn an_inbox_allow_click_sends_what_y_sends_after_the_same_hold() {
             "Bash",
             json!({"command": "ls"}),
         )));
-        m.menu.screen = MenuScreen::Inbox;
+        m.menu.layer = Layer::Waiting;
         m.menu.request = Some("r1".into());
         let now = if by_click {
             m.menu_click(crate::hub::live::Click::Key(
@@ -577,18 +577,47 @@ fn an_inbox_allow_click_sends_what_y_sends_after_the_same_hold() {
     );
 }
 
+/// H6: `c` over Waiting leaves the request's text for the workbench to put on the clipboard
+/// (routing.rs takes `clipboard` after each key), and a request the daemon timed out while
+/// Waiting is up is said on its say line.
 #[test]
-fn inbox_y_in_the_menu_answers_and_tab_goes_back() {
+fn waiting_c_leaves_text_for_the_clipboard_and_a_timeout_is_said() {
+    let mut m = menu_model();
+    m.apply(Event::ControlRequest(permission(
+        "r1",
+        "Bash",
+        json!({"command": "cargo test"}),
+    )));
+    assert_eq!(m.clipboard, None);
+    m.menu.layer = Layer::Waiting;
+    assert!(press(&mut m, &["c"]).is_empty());
+    assert_eq!(m.clipboard.as_deref(), Some("cargo test"));
+    m.apply(Event::PermissionResolved {
+        request_id: "r1".into(),
+        allowed: false,
+        reason: "timed out".into(),
+        outcome: Some(clerse_protocol::PermissionOutcome::TimedOut),
+        resolved_at: None,
+        tool_use_id: None,
+    });
+    assert_eq!(
+        m.menu.toast_text(),
+        Some("Timed out, denied: Bash cargo test")
+    );
+}
+
+#[test]
+fn waiting_y_in_the_menu_answers_and_tab_goes_back() {
     let mut m = menu_model();
     m.apply(Event::ControlRequest(permission(
         "r1",
         "Bash",
         json!({"command": "ls"}),
     )));
-    // y on Home does nothing; in the inbox it answers the cursor request.
+    // y on Home does nothing; over Waiting it answers the open request.
     assert!(press(&mut m, &["y"]).is_empty());
-    m.menu.screen = MenuScreen::Inbox;
-    // Entering the inbox pins the request under the cursor (the Waiting row does this).
+    m.menu.layer = Layer::Waiting;
+    // Opening Waiting pins the request under the cursor (the Waiting row does this).
     m.menu.request = Some("r1".into());
     // Held for its undo window (hub::live::Held), then sent by the view's ticker.
     assert!(press(&mut m, &["y"]).is_empty());

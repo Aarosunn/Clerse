@@ -1,9 +1,10 @@
-//! The menu screens (menu-1, misc-6) and the settings overlay (misc-7) as one root view.
+//! The menu screen (menu-1) and its sheets, settings (misc-7) and Waiting (artifact/menu.js
+//! `makeWaiting`), as one root view.
 //!
 //! Layout contract: `MenuView` draws the top bar, sidebar, the main card (rounded `MENU_CARD`
-//! surface), the optional side card (the inbox's request pane) and the status line. The main
-//! card's content gets 28 px side padding and 22 px top padding from here; a side card's content
-//! gets NONE (it pads itself). Each screen module returns only that content.
+//! surface) and the status line. The main card's content gets 28 px side padding and 22 px top
+//! padding from here. Each screen module returns only that content. A sheet draws over a scrim
+//! at its own place.
 
 use crate::canvas::fit::{self, MenuFit};
 use crate::canvas::paint::size_f;
@@ -21,11 +22,11 @@ use gpui::{
 use std::time::{Duration, Instant};
 
 pub mod home;
-pub mod inbox;
 pub mod settings;
 pub mod shell;
 pub mod sidebar;
 pub mod table;
+pub mod waiting;
 
 impl gpui::EventEmitter<Click> for MenuView {}
 
@@ -42,6 +43,9 @@ pub struct MenuView {
     slide_from: (bool, bool),
     /// The toast on screen: its serial and when it was first drawn (it shows for `TOAST_MS`).
     toast_at: Option<(u64, Instant)>,
+    /// Waiting's say line and "Copied" on screen: like `toast_at`.
+    say_at: Option<(u64, Instant)>,
+    copied_at: Option<(u64, Instant)>,
     /// Where the pointer was at its last move.
     pointer: Option<Point<Pixels>>,
     /// The name field that last closed: what it held, a serial, and when it was first drawn
@@ -233,6 +237,8 @@ impl MenuView {
             side_scroll: Default::default(),
             side_slide: None,
             toast_at: None,
+            say_at: None,
+            copied_at: None,
             pointer: None,
             field_closing: None,
             drop_over: (None, None),
@@ -287,18 +293,24 @@ impl MenuView {
     /// The toast to draw: the scene's, for `TOAST_MS` from when it was first drawn. A new one (a
     /// new serial) starts its time and asks for the redraw that takes it down.
     fn toast(&mut self, cx: &mut Context<Self>) -> Option<String> {
-        let t = self.scene.toast.as_ref()?;
-        if self.toast_at.map(|(n, _)| n) != Some(t.serial) {
-            self.toast_at = Some((t.serial, Instant::now()));
-            let wait = Duration::from_millis(TOAST_MS + 20);
-            cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(wait).await;
-                this.update(cx, |_, cx| cx.notify()).ok();
-            })
-            .detach();
+        let t = self.scene.toast.clone()?;
+        showing(&mut self.toast_at, t.serial, TOAST_MS, cx).then_some(t.text)
+    }
+
+    /// What Waiting shows for a while from when it is first drawn: its say line ([`SAY_MS`])
+    /// and the open row's "Copied" ([`COPIED_MS`]).
+    fn wait_ui(&mut self, cx: &mut Context<Self>) -> waiting::WaitUi {
+        let Some(Overlay::Waiting(w)) = &self.scene.overlay else {
+            return Default::default();
+        };
+        let say = w.say.clone();
+        let copied = w.rows.iter().find_map(|r| r.open.as_ref()?.copied);
+        waiting::WaitUi {
+            say: say
+                .filter(|t| showing(&mut self.say_at, t.serial, SAY_MS, cx))
+                .map(|t| t.text),
+            copied: copied.is_some_and(|n| showing(&mut self.copied_at, n, COPIED_MS, cx)),
         }
-        let (_, at) = self.toast_at?;
-        (at.elapsed() < Duration::from_millis(TOAST_MS)).then(|| t.text.clone())
     }
 
     /// The pointer moved: a real move (3 px or more, menu.js) while the keyboard's focus mark
@@ -372,10 +384,40 @@ impl MenuView {
     }
 }
 
-/// The settings sheet in a `w` x `h` window: at its mockup place at 1600 x 1000 (240,84), centred
-/// and at most the window minus margins otherwise (`fit::overlay`).
-fn overlay_at(o: &Overlay, (w, h): (f32, f32), tx: &Tx, local: &SheetUi) -> AnyElement {
-    let Overlay::Settings(s) = o;
+/// Whether a notice with `serial` still shows, `ms` from when it was first drawn (`at` keeps
+/// that). A new serial starts its time and asks for the redraw that takes it down.
+fn showing(
+    at: &mut Option<(u64, Instant)>,
+    serial: u64,
+    ms: u64,
+    cx: &mut Context<MenuView>,
+) -> bool {
+    if at.map(|(n, _)| n) != Some(serial) {
+        *at = Some((serial, Instant::now()));
+        let wait = Duration::from_millis(ms + 20);
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            this.update(cx, |_, cx| cx.notify()).ok();
+        })
+        .detach();
+    }
+    at.is_some_and(|(_, t)| t.elapsed() < Duration::from_millis(ms))
+}
+
+/// The sheet in a `w` x `h` window. Settings: at its mockup place at 1600 x 1000 (240,84),
+/// centred and at most the window minus margins otherwise (`fit::overlay`). Waiting: centred,
+/// 72 from the top (menu.css `.wt`).
+fn overlay_at(
+    o: &Overlay,
+    (w, h): (f32, f32),
+    tx: &Tx,
+    local: &SheetUi,
+    wait: &waiting::WaitUi,
+) -> AnyElement {
+    let s = match o {
+        Overlay::Settings(s) => s,
+        Overlay::Waiting(x) => return waiting::sheet(x, (w, h), tx, wait),
+    };
     let r = fit::overlay(w, h, settings::SIZE, 84.);
     let mut s = (**s).clone();
     local.apply_to(&mut s);
@@ -399,33 +441,21 @@ fn card() -> gpui::Div {
         .overflow_hidden()
 }
 
-/// The side card's width: misc-6's request pane is 692.
-fn side_w(s: &Screen) -> Option<f32> {
-    s.side.as_ref().map(|Side::Request(_)| 692.)
-}
-
+// (`fit::menu_with` still takes a side card's width: none since H6 removed the inbox's request
+// pane. Left in place to stay clear of H7a's edits to fit.rs; drop it after the merge.)
 fn fit_of(s: &Screen, w: f32) -> MenuFit {
     let sb = &s.shell.sidebar;
-    fit::menu_with(w, side_w(s), sb.collapsed, sb.wide_anyway)
+    fit::menu_with(w, None, sb.collapsed, sb.wide_anyway)
 }
 
 /// `s` in a window `w` px wide.
 fn screen(s: &Screen, w: f32, tx: &Tx) -> AnyElement {
     let m: MenuFit = fit_of(s, w);
     let inner = m.main_w - fit::MAIN_PAD;
-    let main = match &s.main {
-        Main::Home(h) => home::main(h, inner, tx),
-        Main::Inbox(i) => inbox::main(i, tx),
-    };
-    let side = s
-        .side
-        .as_ref()
-        .filter(|_| m.side)
-        .map(|Side::Request(r)| inbox::side(r, tx));
-    let side_px = side_w(s).unwrap_or(0.);
+    let main = home::main(&s.main, inner, tx);
     // The sidebar's width before the running slide (its old state in this window).
     let (was_collapsed, was_wide) = tx.slide_from;
-    let from = fit::menu_with(w, side_w(s), was_collapsed, was_wide).sidebar_w;
+    let from = fit::menu_with(w, None, was_collapsed, was_wide).sidebar_w;
     let list = tx.clone();
     div()
         .size_full()
@@ -435,7 +465,7 @@ fn screen(s: &Screen, w: f32, tx: &Tx) -> AnyElement {
         .child(shell::top_bar(
             &s.shell.top,
             &m,
-            fit::top_ctl_w(&m, side_px),
+            fit::top_ctl_w(&m, 0.),
             tx.slide.map(|_| from),
             tx,
         ))
@@ -467,8 +497,7 @@ fn screen(s: &Screen, w: f32, tx: &Tx) -> AnyElement {
                         })
                         .child(shell::status(&s.shell.status, m.main_w)),
                 )
-                .children(side.map(|side| side_card(side, side_px)))
-                .when_no_side(!m.side),
+                .pr(u(16.)),
         )
         .into_any_element()
 }
@@ -496,28 +525,6 @@ pub(super) fn tween_eased(
     f: impl Fn(gpui::Div, f32) -> gpui::Div + 'static,
 ) -> AnyElement {
     motion::animate_eased(el, id, motion::sidebar(), motion::ease_in_out, f)
-}
-
-/// The side card at its width, with the mockup's margins (12 left, 16 right).
-fn side_card(content: AnyElement, side_w: f32) -> AnyElement {
-    card()
-        .debug_selector(|| "menu-side-card".into())
-        .flex_none()
-        .w(u(side_w))
-        .ml(u(12.))
-        .mr(u(16.))
-        .child(div().w(u(side_w)).h_full().flex_none().child(content))
-        .into_any_element()
-}
-
-/// Right margin when there is no side card.
-trait NoSide {
-    fn when_no_side(self, none: bool) -> Self;
-}
-impl NoSide for gpui::Div {
-    fn when_no_side(self, none: bool) -> Self {
-        if none { self.pr(u(16.)) } else { self }
-    }
 }
 
 impl Render for MenuView {
@@ -552,6 +559,7 @@ impl Render for MenuView {
                 .child(menu_toast(&t).debug_selector(|| "menu-toast".into()))
         });
         let local = self.local.clone();
+        let wait = self.wait_ui(cx);
         // The screen: the live one, or the fixture's backdrop (misc-7 dims menu-1).
         let back = match (&self.scene.screen, self.scene.backdrop) {
             (Some(s), _) => Some(screen(s, size.0, &tx)),
@@ -585,7 +593,7 @@ impl Render for MenuView {
             )
             .children(back)
             .children(scrim)
-            .children(overlay.map(|o| overlay_at(o, size, &tx, &local)))
+            .children(overlay.map(|o| overlay_at(o, size, &tx, &local, &wait)))
             .children(toast)
     }
 }

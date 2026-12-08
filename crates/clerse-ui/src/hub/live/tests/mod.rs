@@ -4,12 +4,12 @@ use clerse_protocol::{Collection, CollectionId, INBOX, NodeContent};
 
 mod drag;
 mod home;
-mod inbox;
 mod marks;
 mod mouse;
 mod nav;
 mod settings;
 mod sidebar;
+mod waiting;
 
 const NOW: i64 = 1_764_000_000_000;
 const MIN: i64 = 60_000;
@@ -48,17 +48,6 @@ fn user(id: NodeId, parent: Option<NodeId>, text: &str, at: i64) -> Node {
 
 fn reply(id: NodeId, parent: NodeId, text: &str, at: i64) -> Node {
     node(id, Some(parent), Role::Assistant, text, at)
-}
-
-fn tool(name: &str, input: Value, result: Option<&str>) -> ToolCall {
-    ToolCall {
-        id: format!("t-{name}"),
-        name: name.into(),
-        input,
-        result: result.map(str::to_string),
-        is_error: false,
-        ..Default::default()
-    }
 }
 
 fn req(id: &str, project: ProjectId, node: NodeId, tool: &str, input: Value) -> PermissionRequest {
@@ -114,9 +103,16 @@ fn screen_of(l: &Live, st: &MenuState) -> Screen {
 }
 
 fn home_of(l: &Live, st: &MenuState) -> Home {
-    match screen_of(l, st).main {
-        Main::Home(h) => h,
-        m => panic!("{m:?}"),
+    screen_of(l, st).main
+}
+
+/// The Waiting sheet as the scene shows it (checked by `validate`).
+fn waiting_of(l: &Live, st: &MenuState) -> Waiting {
+    let sc = scene(l, st);
+    assert_eq!(sc.validate(), Ok(()));
+    match sc.overlay {
+        Some(Overlay::Waiting(w)) => *w,
+        o => panic!("{o:?}"),
     }
 }
 

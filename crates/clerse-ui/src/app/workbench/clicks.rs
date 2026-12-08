@@ -4,10 +4,10 @@ use super::*;
 
 impl Workbench {
     /// Rail buttons: the keys they stand for (same rules: never while typing). Canvas
-    /// is `c`, New opens the Add drawer, Inbox and Settings open the menu (`tab`) on that screen /
-    /// sheet.
+    /// is `c`, New opens the Add drawer, Inbox and Settings open the menu (`tab`) with their sheet
+    /// up (Waiting, H6; Settings).
     pub(crate) fn rail(&mut self, a: ui::RailAction, window: &mut Window, cx: &mut Context<Self>) {
-        use crate::hub::live::{Layer, MenuScreen};
+        use crate::hub::live::Layer;
         use ui::RailAction as R;
         let keys: &[&str] = match a {
             R::Canvas => &["c"],
@@ -41,10 +41,8 @@ impl Workbench {
         {
             match a {
                 R::Inbox => {
-                    l.model.menu.screen = MenuScreen::Inbox;
-                    l.model.menu.row = 0;
                     let live = l.model.menu_live(0);
-                    crate::hub::live::pin(&mut l.model.menu, &live);
+                    crate::hub::live::open_waiting(&mut l.model.menu, &live);
                 }
                 R::Settings => l.model.menu.layer = Layer::Settings,
                 _ => {}
@@ -130,7 +128,7 @@ impl Workbench {
         if let Some(l) = self.live_mut()
             && l.model.view == View::Menu
         {
-            l.model.menu.screen = crate::hub::live::MenuScreen::Home;
+            l.model.menu.layer = crate::hub::live::Layer::None;
             l.model.menu.row = 0;
             cx.notify();
         }

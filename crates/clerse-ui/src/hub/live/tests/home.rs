@@ -8,10 +8,9 @@ fn no_projects_is_an_empty_home_without_a_cursor() {
     let sc = scene(&l, &MenuState::default());
     assert!(sc.cursors().is_empty());
     let s = sc.screen.unwrap();
-    let Main::Home(h) = s.main else { panic!() };
+    let h = s.main;
     assert_eq!(h.table.rows().count(), 0);
     assert_eq!(h.table_head.count, Some(0));
-    assert!(s.side.is_none());
     // H2b: the daemon card counts canvases (menu.js `counts`).
     assert_eq!(s.shell.sidebar.daemon_detail, "0 canvases, 0 chats");
     assert_eq!(s.shell.top.live, 0);
@@ -318,7 +317,7 @@ fn thread_counts_are_heads_and_fork_heads_count() {
     assert_eq!(counts(&l), (3, 1));
 }
 
-/// A long Unicode chat title is cut by char where the Hub shows it (the inbox row's sub-line), and
+/// A long Unicode chat title is cut by char where the Hub shows it (Waiting's place line), and
 /// `/` filters the workspaces case-insensitively in Cyrillic.
 #[test]
 fn unicode_titles_truncate_by_char_and_filter() {
@@ -327,17 +326,15 @@ fn unicode_titles_truncate_by_char_and_filter() {
         (project(1, "Проект", 0), turn(1, None, long, NOW)),
         (project(2, "other", 0), turn(3, None, "x", NOW - MIN)),
     ]);
-    // The chat's title, where the Hub shows it (the inbox row's sub-line), is cut by char.
+    // The chat's title, where the Hub shows it (Waiting's place line), is cut by char.
     let mut l = l;
     l.pending = vec![req("r1", 1, 2, "Bash", json!({"command": "ls"}))];
-    let mut st = MenuState::new(MenuScreen::Inbox);
-    let Main::Inbox(i) = screen_of(&l, &st).main else {
-        panic!()
-    };
-    let sub = &i.pending[0].sub;
+    let mut st = MenuState::default();
+    click(&mut st, &l, Click::Waiting);
+    let w = waiting_of(&l, &st);
+    let sub = &w.rows[0].place;
     let title = sub
         .strip_prefix("Проект / ")
-        .and_then(|t| t.strip_suffix(&format!(", {AGENT}")))
         .unwrap_or_else(|| panic!("{sub}"));
     assert!(
         title.ends_with('…') && title.chars().count() <= 40,

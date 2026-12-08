@@ -2,8 +2,8 @@
 
 use super::*;
 
-/// One thread of a workspace: the Hub reads its title (search, the inbox), its chat-ness (the
-/// Chats count), its last activity and its file tools (the inbox's Changes).
+/// One thread of a workspace: the Hub reads its title (Waiting's place), its chat-ness (the
+/// Chats count) and its last activity.
 pub(super) struct Th<'a> {
     pub(super) nodes: Vec<&'a Node>,
     pub(super) title: String,
@@ -14,16 +14,6 @@ impl Th<'_> {
     /// A chat is a thread that starts at a root; a branch (starts at a fork) is not one.
     pub(super) fn is_chat(&self) -> bool {
         self.nodes.first().is_some_and(|n| n.parent_id.is_none())
-    }
-
-    pub(super) fn tools(&self) -> impl Iterator<Item = (&Node, &ToolCall)> {
-        self.nodes.iter().flat_map(|n| {
-            n.content
-                .tools
-                .iter()
-                .filter(|t| attach_kind(&t.name).is_some())
-                .map(move |t| (*n, t))
-        })
     }
 }
 
@@ -113,20 +103,6 @@ pub(super) fn workspaces(live: &Live) -> Vec<Ws<'_>> {
     v
 }
 
-/// The list `/` filters on the current screen.
-#[derive(PartialEq)]
-pub(super) enum Target {
-    Ws,
-    Pending,
-}
-
-pub(super) fn target_of(s: &MenuState) -> Target {
-    match s.screen {
-        MenuScreen::Home => Target::Ws,
-        MenuScreen::Inbox => Target::Pending,
-    }
-}
-
 pub(super) fn hit(label: &str, filter: &str) -> bool {
     filter.is_empty() || label.to_lowercase().contains(&filter.to_lowercase())
 }
@@ -149,10 +125,7 @@ impl<'a> Ctx<'a> {
     pub(super) fn new(live: &'a Live, s: &'a MenuState) -> Self {
         let all = workspaces(live);
         let view = location(live, s);
-        let ws_filter = match target_of(s) {
-            Target::Ws => s.filter.as_deref().unwrap_or(""),
-            Target::Pending => "",
-        };
+        let ws_filter = s.filter.as_deref().unwrap_or("");
         // The location's canvases whose name holds the filter, any case (hub-spec 3), newest
         // first.
         let shown: Vec<usize> = (0..all.len())
@@ -185,16 +158,9 @@ impl<'a> Ctx<'a> {
         self.sel.map(|i| &self.all[i])
     }
 
-    /// Pending requests, nearest deadline first.
+    /// Pending requests, soonest deadline first (menu.js keeps the list in time-left order).
     pub(super) fn pending(&self) -> Vec<&'a PermissionRequest> {
-        let f = match target_of(self.s) {
-            Target::Pending => self.s.filter.as_deref().unwrap_or(""),
-            Target::Ws => "",
-        };
-        let mut v: Vec<&PermissionRequest> = waiting(self.live, self.s)
-            .filter(|r| hit(&ask(r).row, f))
-            .filter(|r| self.s.ikind.is_none_or(|k| ask(r).kind == k))
-            .collect();
+        let mut v: Vec<&PermissionRequest> = waiting(self.live, self.s).collect();
         v.sort_by(|a, b| {
             a.deadline_ms
                 .cmp(&b.deadline_ms)
@@ -210,12 +176,15 @@ impl<'a> Ctx<'a> {
         waiting(self.live, self.s).find(|r| &r.request_id == id)
     }
 
+    /// The request Waiting shows selected: the pinned one, else (it left the list: answered,
+    /// timed out) the one now at its row, else the last (menu.js `leave`: the index stays, so
+    /// the next request slides into place and opens).
     pub(super) fn request(&self) -> Option<&'a PermissionRequest> {
         let p = self.pending();
         p.iter()
             .copied()
             .find(|r| Some(&r.request_id) == self.s.request.as_ref())
-            .or_else(|| p.first().copied())
+            .or_else(|| p.get(self.s.row.min(p.len().checked_sub(1)?)).copied())
     }
 
     /// The workspace and thread a request belongs to (either may be unknown: a project not in

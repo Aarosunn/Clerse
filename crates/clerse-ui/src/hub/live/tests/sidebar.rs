@@ -114,11 +114,21 @@ fn the_sidebar_lists_collections_in_order_with_their_counts_and_a_new_collection
     assert_eq!((sb.waiting.count, sb.waiting.alert), (Some(1), true));
     assert!(sb.canvas_off);
     assert_eq!(sb.daemon, "Daemon stopped");
-    // H2b review: Waiting is never the current row, not even over the inbox (hub-spec 2).
-    let over = MenuState::new(MenuScreen::Inbox);
+    // H2b review: Waiting is never the current row, not even with its sheet open (hub-spec 2).
+    // H6: the sheet sits over the list, so the list's location (Recent) stays current behind
+    // it (menu.js `go('inbox')` sets only the overlay).
+    let mut over = MenuState::default();
+    click(&mut over, &l, Click::Waiting);
     let sb = sidebar_of(&l, &over);
     assert!(!sb.waiting.current);
-    assert!(sb.nav.iter().chain(&sb.collections).all(|r| !r.current));
+    let current: Vec<_> = sb
+        .nav
+        .iter()
+        .chain(&sb.collections)
+        .filter(|r| r.current)
+        .collect();
+    assert_eq!(current.len(), 1);
+    assert!(sb.nav[0].current);
     // One canvas with one chat reads singular.
     let one = live(vec![(project(1, "a", 0), turn(1, None, "x", NOW))]);
     assert_eq!(
@@ -136,7 +146,7 @@ fn a_collection_row_is_a_location_for_the_list_the_title_the_status_and_the_sear
     assert_eq!(st.home_view, HomeView::Collection(2));
     let sc = screen_of(&l, &st);
     // Clerse lists alpha, not the archived beta.
-    let Main::Home(h) = &sc.main else { panic!() };
+    let h = &sc.main;
     assert_eq!(names(h), ["alpha"]);
     assert_eq!(h.title, "Clerse");
     assert_eq!(sc.shell.status.location, "Clerse");
@@ -317,8 +327,12 @@ fn ctrl_h_focuses_the_current_row_and_j_k_walk_every_sidebar_item() {
     assert_eq!(st.zone, Zone::Side, "the sidebar keeps the keys");
     key(&mut st, &l, "j");
     assert_eq!(focus(&l, &st), Some(Nav(1)));
-    // Over the inbox the sidebar takes no keys (menu.js: the inbox is an overlay there).
-    let mut st = MenuState::new(MenuScreen::Inbox);
+    // Over Waiting the sidebar takes no keys (menu.js: Waiting is an overlay).
+    // (The click on the Waiting row gave the sidebar the keys, as any row click does; hand them
+    // to the list to see ctrl-h take nothing back.)
+    let mut st = MenuState::default();
+    click(&mut st, &l, Click::Waiting);
+    st.zone = Zone::List;
     key(&mut st, &l, "ctrl-h");
     assert_eq!((st.zone, focus(&l, &st)), (Zone::List, None));
 }
@@ -342,7 +356,7 @@ fn enter_on_a_sidebar_item_clicks_it_and_hands_the_keys_to_the_list() {
     assert_eq!(st.editing, Editing::Collection);
     let mut st = focused(&l, SideItem::Waiting);
     key(&mut st, &l, "enter");
-    assert_eq!(st.screen, MenuScreen::Inbox);
+    assert_eq!(st.layer, Layer::Waiting);
     let mut st = focused(&l, SideItem::Canvas);
     assert_eq!(key(&mut st, &l, "enter"), Some(Action::Close));
     let mut st = focused(&l, SideItem::Daemon);

@@ -78,7 +78,7 @@ fn settings_edit_the_timeout_and_the_model_only() {
 #[test]
 fn fixture_scenes_are_untouched() {
     // The live additions are None / empty in every fixture.
-    for n in ["menu-1", "misc-6", "misc-7"] {
+    for n in ["menu-1", "misc-7"] {
         let sc = menu_fixtures::load(n).unwrap();
         assert_eq!(sc.validate(), Ok(()), "{n}");
         assert_ne!(sc.backdrop, Backdrop::Live);

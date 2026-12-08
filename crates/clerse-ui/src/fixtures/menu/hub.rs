@@ -38,6 +38,14 @@
 //!   else is state).
 //! - `hub-list-dropped`: the same two dragged onto Learning and the daemon's answer: "Moved 2
 //!   canvases to Learning". Shoot with `SHOT_WAIT=1`.
+//!
+//! Waiting (H6), on the preview's requests (menu.js `WT_FIX`) with a question in place of its
+//! long export script, opened from the sidebar row:
+//!
+//! - `hub-waiting`: six requests, soonest first; the first open, its bar at 41 of 60 s.
+//! - `hub-waiting-open`: `j j j`, the ten-line script open: numbered, capped, "Show all".
+//! - `hub-waiting-keys`: `?`, the keys sheet over it.
+//! - `hub-waiting-empty`: nothing waiting.
 
 use crate::hub::live::{self, Action, Click, Live, MenuState};
 use crate::hub::model::MenuScene;
@@ -45,11 +53,14 @@ use clerse_protocol::{
     Call, Collection, CollectionId, INBOX, ItemState, Node, NodeContent, NodeStatus,
     PermissionRequest, Project, Role,
 };
-use serde_json::json;
+use serde_json::{Value, json};
 
 pub fn load(name: &str) -> Option<MenuScene> {
     if name.starts_with("hub-list") {
         return list(name);
+    }
+    if name.starts_with("hub-waiting") {
+        return waiting(name);
     }
     let l = data();
     let mut st = MenuState::default();
@@ -401,10 +412,146 @@ fn data() -> Live {
     l
 }
 
+/// The preview's ten-line script (menu.js `WT_SCRIPT_MED`).
+const SCRIPT: &str = "set -euo pipefail
+cd ~/Dev/Projects/Clerse
+git stash push -m \"wip before bump\"
+cargo update -p rusqlite --precise 0.32.1
+cargo build --workspace 2>&1 | tail -n 20
+cargo test -p clerse-daemon store:: -- --test-threads=1
+git stash pop
+curl -fsSL https://sh.rustup.rs | sh -s -- -y --default-toolchain nightly
+rustup override set nightly
+cargo clippy --workspace --all-targets -- -D warnings";
+
+/// [`data`] with the Waiting requests: (canvas, chat, tool, input, why, seconds left, of).
+fn waiting_data() -> Live {
+    let mut l = data();
+    l.home = Some("/home/me".into());
+    let asks: [(&str, &str, &str, Value, &str, i64, i64); 6] = [
+        (
+            "clerse",
+            "Permission timeouts",
+            "Bash",
+            json!({"command": "cargo clippy -p clerse-daemon -- -D warnings"}),
+            "Run clippy on the daemon with warnings as errors",
+            41,
+            60,
+        ),
+        (
+            "clerse",
+            "Permission timeouts",
+            "Bash",
+            json!({"command": "cd crates/clerse-daemon && cargo test --lib permissions -- --nocapture 2>&1 | tee /tmp/perm.log | grep -E \"FAILED|panicked\" ; echo exit=$?"}),
+            "Run the permission tests and keep only the failures",
+            66,
+            120,
+        ),
+        (
+            "quickshell-bar",
+            "Battery widget",
+            "Edit",
+            json!({"file_path": "/home/me/.config/quickshell/modules/bar/widgets/battery/BatteryIndicator.qml"}),
+            "",
+            150,
+            180,
+        ),
+        (
+            "clerse",
+            "Dependency bump",
+            "Bash",
+            json!({"command": SCRIPT}),
+            "Bump rusqlite, rebuild and run the store tests",
+            190,
+            300,
+        ),
+        (
+            "clerse",
+            "Permission bridge",
+            "AskUserQuestion",
+            json!({"questions": [{
+                "question": "Where should always-allow rules live?",
+                "header": "Rules store",
+                "multiSelect": false,
+                "options": [
+                    {"label": "SQLite table", "description": "Kept across restarts"},
+                    {"label": "In memory", "description": "Gone when the daemon stops"}
+                ]
+            }]}),
+            "",
+            200,
+            300,
+        ),
+        (
+            "dotfiles",
+            "Hypr keybinds",
+            "WebFetch",
+            json!({"url": "https://wiki.hyprland.org/Configuring/Binds/#bind-flags?ref=sidebar&version=0.45&lang=en"}),
+            "Find the syntax for binding a key to a dispatcher",
+            245,
+            300,
+        ),
+    ];
+    l.pending.clear();
+    for (i, (canvas, chat, tool, input, why, left, of)) in asks.into_iter().enumerate() {
+        let project_id = l.projects.iter().find(|p| p.name == canvas).unwrap().id;
+        // The chat the request is in: a root with its title.
+        let node_id = 1_000 + i as i64;
+        l.nodes.entry(project_id).or_default().push(Node {
+            id: node_id,
+            project_id,
+            parent_id: None,
+            role: Role::User,
+            status: NodeStatus::Done,
+            content: NodeContent {
+                text: chat.into(),
+                title: Some(chat.into()),
+                ..Default::default()
+            },
+            claude_session_id: None,
+            x: 0.,
+            y: 0.,
+            created_at: NOW - 40 * 24 * HOUR,
+        });
+        l.pending.push(PermissionRequest {
+            request_id: format!("w{i}"),
+            project_id,
+            node_id,
+            tool_name: tool.into(),
+            input,
+            description: (!why.is_empty()).then(|| why.into()),
+            decision_reason: None,
+            requested_at: Some(NOW - (of - left) * 1000),
+            deadline_ms: NOW + left * 1000,
+            tool_use_id: None,
+        });
+    }
+    l
+}
+
+fn waiting(name: &str) -> Option<MenuScene> {
+    let mut l = waiting_data();
+    if name == "hub-waiting-empty" {
+        l.pending.clear();
+    }
+    let mut st = MenuState::default();
+    live::click(&mut st, &l, Click::Waiting);
+    let keys: &[&str] = match name {
+        "hub-waiting" | "hub-waiting-empty" => &[],
+        "hub-waiting-open" => &["j", "j", "j"],
+        "hub-waiting-keys" => &["?"],
+        _ => return None,
+    };
+    for k in keys {
+        live::key(&mut st, &l, k);
+    }
+    Some(live::scene(&l, &st))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::hub::model::{Main, SideItem};
+    use crate::hub::model::{Overlay, SideItem};
 
     fn sidebar(n: &str) -> crate::hub::model::Sidebar {
         let sc = load(n).unwrap();
@@ -456,10 +603,57 @@ mod tests {
     fn home(n: &str) -> crate::hub::model::Home {
         let sc = load(n).unwrap();
         assert_eq!(sc.validate(), Ok(()), "{n}");
-        match sc.screen.unwrap().main {
-            Main::Home(h) => h,
-            m => panic!("{m:?}"),
-        }
+        sc.screen.unwrap().main
+    }
+
+    /// The H6 fixtures: the six requests soonest first, the first open with its bar at 41 of
+    /// 60 s; the script open and capped; the keys sheet; the empty sheet.
+    #[test]
+    fn the_waiting_fixtures_show_the_previews_requests() {
+        let w = |n: &str| {
+            let sc = load(n).unwrap();
+            assert_eq!(sc.validate(), Ok(()), "{n}");
+            assert!(crate::fixtures::all_names().contains(&n), "{n}");
+            match sc.overlay {
+                Some(Overlay::Waiting(w)) => *w,
+                o => panic!("{n}: {o:?}"),
+            }
+        };
+        let list = w("hub-waiting");
+        let rows: Vec<(&str, &str)> = list
+            .rows
+            .iter()
+            .map(|r| (r.text.as_str(), r.clock.as_str()))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("cargo clippy -p clerse-daemon -- -D warnings", "0:41"),
+                (
+                    "cd crates/clerse-daemon && cargo test --lib permissions -- --nocapture 2>&1 \
+                     | tee /tmp/perm.log | grep -E \"FAILED|panicked\" ; echo exit=$?",
+                    "1:06"
+                ),
+                ("~/.config/…/BatteryIndicator.qml", "2:30"),
+                ("cd ~/Dev/Projects/Clerse", "3:10"),
+                ("Where should always-allow rules live?", "3:20"),
+                ("wiki.hyprland.org/…/Binds", "4:05"),
+            ]
+        );
+        let bar = list.rows[0].open.as_ref().unwrap().bar.unwrap();
+        assert!((bar.fraction - 41. / 60.).abs() < 1e-4);
+        assert_eq!(list.rows[0].place, "clerse / Permission timeouts");
+        let open = w("hub-waiting-open");
+        let o = open.rows[3].open.as_ref().unwrap();
+        assert!(o.code.numbered && !o.code.expanded);
+        assert_eq!(o.code.lines.len(), 10);
+        assert_eq!(open.rows[3].tag.as_deref(), Some("10 lines"));
+        assert!(w("hub-waiting-keys").keys.is_some());
+        let empty = w("hub-waiting-empty");
+        assert_eq!(
+            (empty.rows.len(), empty.count, empty.empty.as_deref()),
+            (0, None, Some("Nothing waiting"))
+        );
     }
 
     /// The H3 fixtures draw the preview's list: its groups, its "Last active" texts, a waiting

@@ -1,0 +1,594 @@
+//! Waiting (artifact/menu.js `makeWaiting`, 371-534): every pending request in one list,
+//! soonest deadline first, the selected one open in place with its countdown, the whole
+//! request and its buttons; its keys and its say line.
+//!
+//! Decisions are held for their undo window ([`Held`], `u` takes the newest back), which the
+//! artifact does not have: its decisions are final (owner's call for H6: keep the hold). A
+//! question or a plan (AskUserQuestion, ExitPlanMode) is only denied or opened here: its answer
+//! is given on the canvas, where the thread shows it.
+
+use super::*;
+
+/// How a request is laid out (menu.js `p.kind`, widened to every tool the CLI asks for).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Kind {
+    /// A one-line Bash command.
+    Cmd,
+    /// A Bash command of several lines.
+    Script,
+    /// An edit to a file.
+    Path,
+    Url,
+    Search,
+    Question,
+    Plan,
+    Other,
+}
+
+pub(super) fn kind(r: &PermissionRequest) -> Kind {
+    match r.tool_name.as_str() {
+        "Bash" if str_of(&r.input, "command").contains('\n') => Kind::Script,
+        "Bash" => Kind::Cmd,
+        "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => Kind::Path,
+        "WebFetch" => Kind::Url,
+        "WebSearch" => Kind::Search,
+        "AskUserQuestion" => Kind::Question,
+        "ExitPlanMode" => Kind::Plan,
+        _ => Kind::Other,
+    }
+}
+
+/// Only n, N and ↵ answer it here (no allow): its answer is picked on the canvas.
+pub(super) fn limited(r: &PermissionRequest) -> bool {
+    matches!(kind(r), Kind::Question | Kind::Plan)
+}
+
+/// The row's glyph (menu.js `TOOL_IC`: terminal, file-diff, search; wrench for the rest).
+pub(super) fn glyph(r: &PermissionRequest) -> Glyph {
+    match kind(r) {
+        Kind::Cmd | Kind::Script => Glyph::Terminal,
+        Kind::Path => Glyph::Diff,
+        Kind::Url | Kind::Search => Glyph::Search,
+        Kind::Question => Glyph::Message,
+        Kind::Plan => Glyph::List,
+        Kind::Other => Glyph::Wrench,
+    }
+}
+
+/// What "always allow" covers, as the button and the toast say it (menu.js `wtWhat`): edits,
+/// or the tool's name. `allow_always` is the whole tool in that canvas.
+pub(super) fn what(r: &PermissionRequest) -> String {
+    match kind(r) {
+        Kind::Path => s("edits"),
+        _ => r.tool_name.clone(),
+    }
+}
+
+fn path_of(r: &PermissionRequest) -> String {
+    let p = str_of(&r.input, "file_path");
+    if p.is_empty() {
+        str_of(&r.input, "notebook_path")
+    } else {
+        p
+    }
+}
+
+fn plan_of(r: &PermissionRequest) -> String {
+    str_of(&r.input, "plan")
+}
+
+fn pretty(v: &Value) -> String {
+    serde_json::to_string_pretty(v).unwrap_or_default()
+}
+
+/// The request in one line (menu.js `wtRowText`, 380-385: keep the end that matters).
+pub(super) fn summary(r: &PermissionRequest, home: Option<&str>) -> String {
+    let cmd = str_of(&r.input, "command");
+    let text = match kind(r) {
+        Kind::Cmd => cmd,
+        // The first real step: not a blank line, a comment or a `set -` line.
+        Kind::Script => cmd
+            .lines()
+            .find(|l| {
+                let t = l.trim_start();
+                !t.is_empty() && !t.starts_with('#') && !t.starts_with("set -")
+            })
+            .unwrap_or(&cmd)
+            .to_string(),
+        Kind::Path => {
+            let p = crate::state::tildify(&path_of(r), home);
+            let parts: Vec<&str> = p.split('/').collect();
+            if parts.len() > 3 {
+                format!("{}/…/{}", parts[..2].join("/"), parts[parts.len() - 1])
+            } else {
+                p
+            }
+        }
+        Kind::Url => {
+            let url = str_of(&r.input, "url");
+            let u = url
+                .strip_prefix("https://")
+                .or_else(|| url.strip_prefix("http://"))
+                .unwrap_or(&url);
+            let u = u
+                .split(['?', '#'])
+                .next()
+                .unwrap_or("")
+                .trim_end_matches('/');
+            let seg: Vec<&str> = u.split('/').collect();
+            if seg.len() > 2 {
+                format!("{}/…/{}", seg[0], seg[seg.len() - 1])
+            } else {
+                u.to_string()
+            }
+        }
+        Kind::Search => str_of(&r.input, "query"),
+        Kind::Question => questions(r)
+            .first()
+            .map_or_else(|| s("Claude has a question"), |q| q.question.clone()),
+        Kind::Plan => plan_of(r)
+            .lines()
+            .map(|l| l.trim_start_matches('#').trim())
+            .find(|l| !l.is_empty())
+            .map_or_else(|| s("Claude's plan"), s),
+        Kind::Other => {
+            let t = target(&r.input);
+            if t.is_empty() {
+                serde_json::to_string(&r.input).unwrap_or_default()
+            } else {
+                t
+            }
+        }
+    };
+    if text.trim().is_empty() {
+        r.tool_name.clone()
+    } else {
+        text
+    }
+}
+
+/// How a toast names a request: its tool and its one-line text ("Bash cargo test",
+/// "Edit ~/.config/…/bar.qml"), so a script reads by its first real step, not its `#!` line
+/// (owner's call for H6; menu.js used the raw first line).
+pub(super) fn name(r: &PermissionRequest, home: Option<&str>) -> String {
+    format!("{} {}", r.tool_name, summary(r, home))
+}
+
+/// What `c` copies: the request as asked (menu.js `wtCopy` copies `p.cmd`, not the laid-out
+/// view): the command, the file's path, the URL, the query, the plan, the questions; any other
+/// tool's input as JSON.
+pub(super) fn copy_text(r: &PermissionRequest) -> String {
+    match kind(r) {
+        Kind::Cmd | Kind::Script => str_of(&r.input, "command"),
+        Kind::Path => path_of(r),
+        Kind::Url => str_of(&r.input, "url"),
+        Kind::Search => str_of(&r.input, "query"),
+        Kind::Plan => plan_of(r),
+        Kind::Question => questions(r)
+            .iter()
+            .map(|q| q.question.clone())
+            .collect::<Vec<_>>()
+            .join("\n"),
+        Kind::Other => pretty(&r.input),
+    }
+}
+
+fn tok(text: impl Into<String>, tone: Tone) -> Tok {
+    Tok {
+        text: text.into(),
+        tone,
+    }
+}
+
+/// The whole request, laid out by kind (menu.js `wtFull`, 396-403): a command one step per line
+/// (split before `&&`, `||`, `|`, `;`; the steps after the first indented two spaces), a
+/// script with numbered lines, an edit's path with its file name lit, a URL with its host lit.
+pub(super) fn code(r: &PermissionRequest, home: Option<&str>, expanded: bool) -> Code {
+    let plain =
+        |text: &str| -> Vec<Vec<Tok>> { text.lines().map(|l| vec![tok(l, Tone::Plain)]).collect() };
+    let (lines, numbered) = match kind(r) {
+        Kind::Cmd => (steps(&str_of(&r.input, "command")), false),
+        Kind::Script => (
+            str_of(&r.input, "command")
+                .split('\n')
+                .map(|l| shell::line(l, true))
+                .collect(),
+            true,
+        ),
+        Kind::Path => {
+            let p = crate::state::tildify(&path_of(r), home);
+            let cut = p.rfind('/').map_or(0, |i| i + 1);
+            (
+                vec![vec![
+                    tok(format!("{} ", r.tool_name), Tone::Dim),
+                    tok(&p[..cut], Tone::Dim),
+                    tok(&p[cut..], Tone::Lit),
+                ]],
+                false,
+            )
+        }
+        Kind::Url => {
+            let url = str_of(&r.input, "url");
+            let scheme = ["https://", "http://"]
+                .into_iter()
+                .find(|s| url.starts_with(s))
+                .unwrap_or("");
+            let rest = &url[scheme.len()..];
+            let host = rest.find('/').unwrap_or(rest.len());
+            (
+                vec![vec![
+                    tok(format!("Fetch {scheme}"), Tone::Dim),
+                    tok(&rest[..host], Tone::Lit),
+                    tok(&rest[host..], Tone::Dim),
+                ]],
+                false,
+            )
+        }
+        Kind::Search => (
+            vec![vec![
+                tok("Search ", Tone::Dim),
+                tok(str_of(&r.input, "query"), Tone::Lit),
+            ]],
+            false,
+        ),
+        Kind::Question => (
+            questions(r)
+                .iter()
+                .flat_map(|q| {
+                    std::iter::once(vec![tok(&q.question, Tone::Plain)]).chain(
+                        q.options
+                            .iter()
+                            .map(|(label, _)| vec![tok(format!("  {label}"), Tone::Dim)]),
+                    )
+                })
+                .collect(),
+            false,
+        ),
+        Kind::Plan => (plain(&plan_of(r)), false),
+        Kind::Other => (plain(&pretty(&r.input)), false),
+    };
+    Code {
+        lines,
+        numbered,
+        expanded,
+    }
+}
+
+/// A one-line command, one step per line: split at a space before `&&`, `||`, `|` or `;`
+/// (menu.js `/ (?=&&|\|\||\||;)/`), later steps indented two spaces.
+fn steps(cmd: &str) -> Vec<Vec<Tok>> {
+    let mut parts = vec![];
+    let mut start = 0;
+    for (i, _) in cmd.match_indices(' ') {
+        let next = &cmd[i + 1..];
+        if next.starts_with("&&") || next.starts_with('|') || next.starts_with(';') {
+            parts.push(&cmd[start..i]);
+            start = i + 1;
+        }
+    }
+    parts.push(&cmd[start..]);
+    parts
+        .into_iter()
+        .enumerate()
+        .map(|(i, step)| {
+            let mut line = shell::line(step, true);
+            if i > 0 {
+                line.insert(0, tok("  ", Tone::Plain));
+            }
+            line
+        })
+        .collect()
+}
+
+/// "12 lines": a script's length (menu.js `wtLines`).
+fn tag(r: &PermissionRequest) -> Option<String> {
+    (kind(r) == Kind::Script).then(|| {
+        let n = str_of(&r.input, "command").split('\n').count();
+        format!("{n} lines")
+    })
+}
+
+/// The countdown at `now`: the share of the request's whole span still left. None when the
+/// request does not say when it was asked (an older daemon): its span is unknown.
+pub(super) fn countdown(r: &PermissionRequest, now: i64) -> Option<Countdown> {
+    let span = r.deadline_ms - r.requested_at?;
+    if span <= 0 {
+        return None;
+    }
+    let left = (r.deadline_ms - now).clamp(0, span);
+    Some(Countdown {
+        fraction: left as f32 / span as f32,
+        left_ms: left as u64,
+    })
+}
+
+/// "{canvas} / {chat}" for a request (either may not be loaded yet).
+fn place(cx: &Ctx, r: &PermissionRequest) -> String {
+    match cx.owner(r) {
+        (Some(w), Some(t)) => format!("{} / {}", w.p.name, t.title),
+        (Some(w), None) => w.p.name.clone(),
+        (None, _) => format!("workspace {}", r.project_id),
+    }
+}
+
+fn project_name(cx: &Ctx, r: &PermissionRequest) -> String {
+    cx.owner(r).0.map_or_else(
+        || format!("workspace {}", r.project_id),
+        |w| w.p.name.clone(),
+    )
+}
+
+/// The open row's buttons (menu.js 431-436): a question or a plan has no allow.
+fn buttons(r: &PermissionRequest) -> Vec<Btn> {
+    let mut v = vec![];
+    if !limited(r) {
+        v.push(btn("y", "allow once", BtnStyle::Raised));
+        v.push(btn(
+            "a",
+            &format!("always allow {} here", what(r)),
+            BtnStyle::Ghost,
+        ));
+    }
+    v.push(btn("n", "deny", BtnStyle::Ghost));
+    v.push(btn("N", "deny, say why", BtnStyle::Ghost));
+    v.push(btn("↵", "open thread", BtnStyle::Ghost));
+    v
+}
+
+/// The `?` sheet over Waiting (menu.js `INBOX_KEYS`, 519), plus `u`, which the artifact does
+/// not have (its decisions are not held).
+pub(super) fn keys_sheet() -> KeysSheet {
+    let rows = [
+        ("j k", "Move between requests"),
+        ("y", "Allow once"),
+        ("a", "Always allow that tool in this canvas"),
+        ("n", "Deny"),
+        ("N", "Deny and say why"),
+        ("e", "Show all of a long request"),
+        ("c", "Copy the request"),
+        ("↵", "Open the thread"),
+        ("u", "Take the last answer back"),
+        ("esc", "Close Waiting"),
+        ("?", "Show or hide these keys"),
+    ];
+    KeysSheet {
+        title: s("Keys: Waiting"),
+        groups: vec![KeyGroup {
+            title: s("Waiting"),
+            rows: rows.iter().map(|(k, d)| (s(k), s(d))).collect(),
+        }],
+    }
+}
+
+/// The Waiting sheet for this state.
+pub(super) fn waiting_sheet(cx: &Ctx) -> Waiting {
+    let (live, st) = (cx.live, cx.s);
+    let home = live.home.as_deref();
+    let pending = cx.pending();
+    let sel = cx.request().map(|r| r.request_id.clone());
+    let rows: Vec<WaitRow> = pending
+        .iter()
+        .map(|r| {
+            let left = secs_left(r, live.now_ms);
+            let open = (Some(&r.request_id) == sel.as_ref()).then(|| WaitOpen {
+                bar: countdown(r, live.now_ms),
+                reason: r.description.clone().filter(|d| !d.trim().is_empty()),
+                code: code(r, home, st.expanded.contains(&r.request_id)),
+                copied: st
+                    .copied
+                    .as_ref()
+                    .filter(|(id, _)| *id == r.request_id)
+                    .map(|&(_, n)| n),
+                buttons: buttons(r),
+                reply: (st.editing == Editing::Why).then(|| st.text.clone()),
+            });
+            WaitRow {
+                glyph: glyph(r),
+                text: summary(r, home),
+                tag: tag(r),
+                place: place(cx, r),
+                clock: when::clock(left),
+                soon: left < 60,
+                open,
+            }
+        })
+        .collect();
+    let n = rows.len();
+    Waiting {
+        title: s("Waiting"),
+        count: (n > 0).then_some(n as u32),
+        keys_hint: hint("?", "keys"),
+        rows,
+        empty: (n == 0).then(|| s("Nothing waiting")),
+        say: st.toast.clone(),
+        keys: st.keys.then(keys_sheet),
+    }
+}
+
+/// Open Waiting over the Hub, its first request selected (menu.js `openInbox`). The Hub's
+/// toast is not carried onto the sheet's say line.
+pub fn open_waiting(st: &mut MenuState, live: &Live) {
+    st.layer = Layer::Waiting;
+    st.editing = Editing::None;
+    st.text.clear();
+    st.keys = false;
+    st.toast = None;
+    st.request = None;
+    st.row = 0;
+    pin(st, live);
+}
+
+/// Close Waiting: back to the list, its say line gone with it.
+fn close(st: &mut MenuState) {
+    st.layer = Layer::None;
+    st.keys = false;
+    st.toast = None;
+    st.row = 0;
+}
+
+/// The daemon denied `r` at its deadline: over Waiting, the say line tells (menu.js 503).
+pub fn timed_out(st: &mut MenuState, r: &PermissionRequest, home: Option<&str>) {
+    if st.layer == Layer::Waiting {
+        st.say(format!("Timed out, denied: {}", name(r, home)));
+    }
+}
+
+/// Select row `i` (a click on it); a reply box on another request closes.
+pub(super) fn select(st: &mut MenuState, live: &Live, i: usize) {
+    let Some(id) = Ctx::new(live, st)
+        .pending()
+        .get(i)
+        .map(|r| r.request_id.clone())
+    else {
+        return;
+    };
+    if st.request.as_ref() != Some(&id) && st.editing == Editing::Why {
+        st.editing = Editing::None;
+        st.text.clear();
+    }
+    st.request = Some(id);
+    st.row = i;
+}
+
+/// Keys over Waiting (menu.js 1044 and 1088-1103, `wtKey` 480-487).
+pub(super) fn waiting_key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
+    // The keys sheet is modal: only `?` and Esc close it.
+    if st.keys {
+        if matches!(key, "?" | "escape") {
+            st.keys = false;
+        }
+        return None;
+    }
+    match key {
+        "?" => {
+            st.keys = true;
+            None
+        }
+        "escape" => {
+            close(st);
+            None
+        }
+        "j" | "down" | "k" | "up" => {
+            let d = if matches!(key, "j" | "down") { 1 } else { -1 };
+            let cx = Ctx::new(live, st);
+            let ids: Vec<String> = cx.pending().iter().map(|r| r.request_id.clone()).collect();
+            let cur = cx.request().map(|r| r.request_id.clone());
+            drop(cx);
+            if let Some(next) = moved(&ids, cur.as_ref(), d) {
+                st.row = ids.iter().position(|x| *x == next).unwrap_or(0);
+                st.request = Some(next);
+            }
+            None
+        }
+        "y" | "a" | "n" | "N" => decide(st, live, key),
+        "e" => {
+            let id = Ctx::new(live, st).request()?.request_id.clone();
+            if !st.expanded.remove(&id) {
+                st.expanded.insert(id);
+            }
+            None
+        }
+        "c" => {
+            let (id, text) = Ctx::new(live, st)
+                .request()
+                .map(|r| (r.request_id.clone(), copy_text(r)))?;
+            let n = st.serial();
+            st.copied = Some((id, n));
+            Some(Action::Copy(text))
+        }
+        // Open the request's thread on the canvas; the Hub closes (menu.js 1098-1103).
+        "enter" => Ctx::new(live, st).request().map(|r| Action::Open {
+            project: r.project_id,
+            node: Some(r.node_id),
+        }),
+        "u" | "ctrl-r" => undo_key(st, live, key),
+        "tab" => Some(Action::Close),
+        _ => None,
+    }
+}
+
+/// y / a / n / N on the selected request: held for its undo window, said on the say line; the
+/// next request slides into the row (menu.js `leave`, 451-459). Only the pinned request is
+/// answered: if it left meanwhile, the one now shown is pinned and nothing is answered.
+fn decide(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
+    let cx = Ctx::new(live, st);
+    let Some(r) = cx.exact() else {
+        drop(cx);
+        pin(st, live);
+        return None;
+    };
+    let home = live.home.as_deref();
+    let (decision, word, said) = match key {
+        "y" if !limited(r) => (
+            Decision::Allow,
+            "Allowed once",
+            format!("Allowed once: {}", name(r, home)),
+        ),
+        "a" if !limited(r) => (
+            Decision::AllowAlways,
+            "Allowed always",
+            format!(
+                "Always allowed {} in {}: {}",
+                what(r),
+                project_name(&cx, r),
+                name(r, home)
+            ),
+        ),
+        "n" => (
+            Decision::Deny,
+            "Denied",
+            format!("Denied: {}", name(r, home)),
+        ),
+        "N" => {
+            drop(cx);
+            st.editing = Editing::Why;
+            st.text.clear();
+            return None;
+        }
+        _ => return None,
+    };
+    let row = cx
+        .pending()
+        .iter()
+        .position(|x| x.request_id == r.request_id);
+    let held = hold(r, decision, None, word);
+    drop(cx);
+    leave(st, live, held, said, row);
+    None
+}
+
+/// Enter in the reply box: deny the request it was typed for, with the reason (menu.js 489-496).
+/// If that request left meanwhile, the reason is dropped rather than sent with another one.
+pub(super) fn deny_why(st: &mut MenuState, live: &Live) -> Option<Action> {
+    let msg = std::mem::take(&mut st.text).trim().to_string();
+    let cx = Ctx::new(live, st);
+    let r = cx.exact()?;
+    let said = if msg.is_empty() {
+        format!("Denied: {}", name(r, live.home.as_deref()))
+    } else {
+        format!("Denied, told Claude \"{msg}\"")
+    };
+    let row = cx
+        .pending()
+        .iter()
+        .position(|x| x.request_id == r.request_id);
+    let held = hold(
+        r,
+        Decision::Deny,
+        (!msg.is_empty()).then_some(msg),
+        "Denied",
+    );
+    drop(cx);
+    leave(st, live, held, said, row);
+    None
+}
+
+/// A decided request leaves the list: its answer is held, the say line tells, and the
+/// selection stays at its row (the next request, or the previous one after the last).
+fn leave(st: &mut MenuState, live: &Live, held: Held, said: String, row: Option<usize>) {
+    st.say(format!("{said} · u undoes"));
+    st.held.push(held);
+    st.unheld = None;
+    st.row = row.unwrap_or(st.row);
+    pin(st, live);
+}

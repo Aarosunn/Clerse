@@ -9,7 +9,7 @@ use super::*;
 
 /// Rows drag on Recent and a collection's list, never on Archive, and not under a sheet.
 pub(super) fn draggable(cx: &Ctx) -> bool {
-    cx.s.screen == MenuScreen::Home && cx.s.layer == Layer::None && cx.view != HomeView::Archive
+    cx.s.layer == Layer::None && cx.view != HomeView::Archive
 }
 
 /// A drag starts on list row `row`: it takes the picked canvases when that row is one of them,

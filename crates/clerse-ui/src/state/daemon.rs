@@ -627,6 +627,10 @@ impl Model {
                 let Some(req) = self.drop_permission(&request_id).or(answered) else {
                     return;
                 };
+                // Over Waiting, its say line tells (menu.js 503).
+                if outcome == Some(PermissionOutcome::TimedOut) {
+                    crate::hub::live::timed_out(&mut self.menu, &req, self.home.as_deref());
+                }
                 // The Hub's "Decided today" (cancelled requests never waited on a decision).
                 if let (
                     Some(

@@ -1,76 +1,30 @@
-//! Home: the shell, workspace rows, and the inbox's chips and decided rows.
+//! Home: the shell and the canvas rows.
 
 use super::*;
 
+/// The Hub screen: the list of one location. `cur`: no sheet is up, so the list has the
+/// cursor.
 pub(super) fn screen(cx: &Ctx, cur: bool) -> Screen {
-    let n = |len: usize, i: Option<usize>| match i {
-        Some(i) if len > 0 => format!("{} of {len}", i + 1),
-        _ => plural(len, "item"),
-    };
-    let (main, side, current, status) = match cx.s.screen {
-        MenuScreen::Home => {
-            let pos = cx.sel.and_then(|i| cx.shown.iter().position(|&j| j == i));
-            (
-                Main::Home(home(cx, cur)),
-                None,
-                Current::Home,
-                // menu.js `status`: where you are, `n of m`, the extras (Range, marked, cut),
-                // and the one `?` hint.
-                StatusLine {
-                    location: location_label(cx.live, cx.view),
-                    position: format!("{} of {}", pos.map_or(0, |i| i + 1), cx.shown.len()),
-                    extra: extras(cx),
-                    hints: vec![hint("?", "keys")],
-                },
-            )
-        }
-        MenuScreen::Inbox => {
-            let p = cx.pending();
-            let r = cx.request();
-            let pos = r.and_then(|r| p.iter().position(|x| x.request_id == r.request_id));
-            (
-                Main::Inbox(inbox(cx, &p, r, cur)),
-                r.map(|r| Side::Request(request_pane(cx, r))),
-                Current::Inbox,
-                // The Waiting screen keeps its own status until H6 redraws it.
-                StatusLine {
-                    location: s("Waiting on you"),
-                    position: n(p.len(), pos),
-                    extra: s("Sorted by time left"),
-                    // The mockup's three (misc-6): with more, the hints ran into "Sorted by time
-                    // left" at 1600 px. `N` keeps its keycap on the request pane's button.
-                    hints: vec![
-                        hint("j k", "move"),
-                        hint("y a n", "decide"),
-                        hint("↵", "open"),
-                    ],
-                },
-            )
-        }
+    let pos = cx.sel.and_then(|i| cx.shown.iter().position(|&j| j == i));
+    // menu.js `status`: where you are, `n of m`, the extras (Range, marked, cut), and the one
+    // `?` hint.
+    let status = StatusLine {
+        location: location_label(cx.live, cx.view),
+        position: format!("{} of {}", pos.map_or(0, |i| i + 1), cx.shown.len()),
+        extra: extras(cx),
+        hints: vec![hint("?", "keys")],
     };
     Screen {
-        shell: shell(cx, current, status),
-        main,
-        side,
+        shell: shell(cx, status),
+        main: home(cx, cur),
     }
 }
 
-/// The sidebar row drawn as the grey pill.
-#[derive(PartialEq)]
-pub(super) enum Current {
-    Home,
-    Inbox,
-}
-
-pub(super) fn shell(cx: &Ctx, current: Current, status: StatusLine) -> Shell {
+pub(super) fn shell(cx: &Ctx, status: StatusLine) -> Shell {
     Shell {
         top: TopBar {
             // "Search {location}" (menu.js `searchHint`) while no filter is open.
-            search_placeholder: if cx.s.screen == MenuScreen::Inbox {
-                s("Search requests")
-            } else {
-                format!("Search {}", location_label(cx.live, cx.view))
-            },
+            search_placeholder: format!("Search {}", location_label(cx.live, cx.view)),
             filter: cx.s.filter.as_ref().map(|f| Filter {
                 text: f.clone(),
                 typing: cx.s.editing == Editing::Filter,
@@ -78,7 +32,7 @@ pub(super) fn shell(cx: &Ctx, current: Current, status: StatusLine) -> Shell {
             search_key: None,
             live: 0,
         },
-        sidebar: sidebar(cx, &current),
+        sidebar: sidebar(cx),
         status,
     }
 }
@@ -228,66 +182,5 @@ fn empty(cx: &Ctx, collection: Option<&Collection>) -> Empty {
         _ if filtering => says(s("No canvases match"), None),
         HomeView::Archive => says(s("Nothing archived"), None),
         _ => says(s("No recent canvases"), None),
-    }
-}
-
-/// The inbox chips after All: label, kind word, glyph. Only kinds with a waiting request show.
-pub(super) const KINDS: [(&str, &str, Glyph); 5] = [
-    ("Commands", "Command", Glyph::Terminal),
-    ("Edits", "Edit", Glyph::Diff),
-    ("Network", "Network", Glyph::Search),
-    ("Questions", "Question", Glyph::Message),
-    ("Other", "Other", Glyph::Info),
-];
-
-/// The chips the inbox draws: All, then the kinds that have a waiting request (their kind
-/// word, None for All), in [`KINDS`] order. A chosen kind stays while nothing of it waits, so
-/// its empty text can say so.
-pub(super) fn chips(
-    live: &Live,
-    st: &MenuState,
-) -> Vec<(&'static str, Option<&'static str>, Option<Glyph>)> {
-    let mut v = vec![("All", None, None)];
-    for (label, kind, g) in KINDS {
-        let n = waiting(live, st).filter(|r| ask(r).kind == kind).count();
-        if n > 0 || st.ikind == Some(kind) {
-            v.push((label, Some(kind), Some(g)));
-        }
-    }
-    v
-}
-
-/// Decided requests of the last day: the inbox's "Decided today".
-// ponytail: a rolling 24 h, not the local calendar day (no time-zone data in the UI); the
-// daemon's `since` is 0 and the list is cut here. Upgrade: local midnight from the OS offset.
-pub(super) fn decided_today(live: &Live) -> impl Iterator<Item = &DecidedPermission> {
-    let since = live.now_ms - 86_400_000;
-    live.decided.iter().filter(move |d| d.resolved_at >= since)
-}
-
-/// A decided request as a row: verdict, word, command; `workspace` for the inbox list.
-pub(super) fn decided_row(cx: &Ctx, d: &DecidedPermission, workspace: bool) -> Decided {
-    let (verdict, word) = match d.outcome {
-        PermissionOutcome::Allowed if d.reason.contains("always") => {
-            (Verdict::Rule, "Allowed always")
-        }
-        PermissionOutcome::Allowed => (Verdict::Allowed, "Allowed once"),
-        PermissionOutcome::TimedOut => (Verdict::Denied, "Timed out, denied"),
-        _ => (Verdict::Denied, "Denied"),
-    };
-    Decided {
-        verdict,
-        word: s(word),
-        command: ask(&d.request).row,
-        workspace: workspace.then(|| {
-            cx.all
-                .iter()
-                .find(|w| w.p.id == d.request.project_id)
-                .map_or_else(
-                    || format!("workspace {}", d.request.project_id),
-                    |w| w.p.name.clone(),
-                )
-        }),
-        time: short(d.resolved_at, cx.live.now_ms),
     }
 }

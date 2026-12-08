@@ -66,10 +66,10 @@ pub(super) fn items(live: &Live) -> Vec<SideFocus> {
     v
 }
 
-/// The sidebar takes keys: it has the keyboard on Home with no sheet up (menu.js: not under an
-/// overlay, and the inbox is one there).
+/// The sidebar takes keys: it has the keyboard with no sheet up (menu.js: not under an
+/// overlay, and Waiting is one).
 pub(super) fn side_keys(st: &MenuState) -> bool {
-    st.zone == Zone::Side && st.screen == MenuScreen::Home && st.layer == Layer::None
+    st.zone == Zone::Side && st.layer == Layer::None
 }
 
 /// The item the sidebar's keyboard is on: the one it was last on while that still exists, else
@@ -164,7 +164,7 @@ pub(super) fn activate(st: &mut MenuState, live: &Live, item: SideFocus) -> Opti
         SideFocus::New => Some(Action::PickFolder),
         SideFocus::View(v) => {
             // First, so a live range ends over the list it was started in.
-            go(st, live, MenuScreen::Home);
+            go(st, live);
             st.home_view = v;
             st.ws = None;
             None
@@ -174,8 +174,7 @@ pub(super) fn activate(st: &mut MenuState, live: &Live, item: SideFocus) -> Opti
             None
         }
         SideFocus::Waiting => {
-            go(st, live, MenuScreen::Inbox);
-            pin(st, live);
+            open_waiting(st, live);
             None
         }
         SideFocus::Canvas => {
@@ -312,8 +311,8 @@ fn move_by(live: &Live, id: CollectionId, d: isize) -> Option<Action> {
     })
 }
 
-/// The sidebar as the scene draws it. `current`: which row is the grey pill.
-pub(super) fn sidebar(cx: &Ctx, current: &Current) -> Sidebar {
+/// The sidebar as the scene draws it: the location's row is the grey pill.
+pub(super) fn sidebar(cx: &Ctx) -> Sidebar {
     let (live, st) = (cx.live, cx.s);
     let row = |glyph, label: &str, count, current| NavRow {
         glyph,
@@ -322,7 +321,7 @@ pub(super) fn sidebar(cx: &Ctx, current: &Current) -> Sidebar {
         alert: false,
         current,
     };
-    let here = |v: HomeView| *current == Current::Home && cx.view == v;
+    let here = |v: HomeView| cx.view == v;
     let archived = live
         .projects
         .iter()
@@ -356,7 +355,8 @@ pub(super) fn sidebar(cx: &Ctx, current: &Current) -> Sidebar {
             .collect(),
         add_collection: s("New collection"),
         name_field: (st.editing == Editing::Collection).then(|| st.text.clone()),
-        // Never the current row, not even over the inbox (hub-spec 2; H6 redraws Waiting).
+        // Never the current row, not even with its sheet open (hub-spec 2). The badge counts
+        // the requests still waiting (a held answer reads as decided).
         waiting: NavRow {
             alert: waiting > 0,
             ..row(

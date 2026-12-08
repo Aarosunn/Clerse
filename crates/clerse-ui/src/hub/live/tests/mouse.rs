@@ -20,14 +20,15 @@ fn a_click_on_a_row_moves_the_cursor_and_a_second_opens() {
     );
 }
 
-/// Tour v3: the inbox's Allow / Always / Deny buttons are clickable, through exactly the key's
-/// path: the same held answer (same request id, decision, undo window) and the same toast.
+/// Tour v3: Waiting's Allow / Always / Deny buttons are clickable, through exactly the key's
+/// path: the same held answer (same request id, decision, undo window) and the same toast. H6:
+/// "deny, say why" is a button too (menu.js: every `[data-k]` button runs its key).
 #[test]
-fn a_decision_click_holds_the_same_answer_as_its_key_and_only_in_the_inbox() {
+fn a_decision_click_holds_the_same_answer_as_its_key_and_only_in_waiting() {
     assert_eq!(KeyBtn::of("y"), Some(KeyBtn::Allow));
     assert_eq!(KeyBtn::of("a"), Some(KeyBtn::Always));
     assert_eq!(KeyBtn::of("n"), Some(KeyBtn::Deny));
-    assert_eq!(KeyBtn::of("N"), None, "deny with a reason stays keys only");
+    assert_eq!(KeyBtn::of("N"), Some(KeyBtn::Why));
     let mut l = three();
     l.pending
         .push(req("r1", 2, 3, "Bash", json!({"command": "ls"})));
@@ -36,8 +37,8 @@ fn a_decision_click_holds_the_same_answer_as_its_key_and_only_in_the_inbox() {
         ("a", KeyBtn::Always),
         ("n", KeyBtn::Deny),
     ] {
-        let mut by_key = MenuState::new(MenuScreen::Inbox);
-        pin(&mut by_key, &l);
+        let mut by_key = MenuState::default();
+        click(&mut by_key, &l, Click::Waiting);
         let mut by_click = by_key.clone();
         assert_eq!(key(&mut by_key, &l, k), None);
         assert_eq!(
@@ -52,18 +53,18 @@ fn a_decision_click_holds_the_same_answer_as_its_key_and_only_in_the_inbox() {
         key(&mut by_click, &l, "u");
         assert!(by_click.held.is_empty());
     }
-    // Off the inbox (or under the settings sheet) a decision click does nothing.
-    let mut st = MenuState::new(MenuScreen::Home);
+    // Off Waiting (on the list, or under the settings sheet) a decision click does nothing.
+    let mut st = MenuState::default();
     assert_eq!(click(&mut st, &l, Click::Key(KeyBtn::Always)), None);
     assert!(st.held.is_empty());
-    let mut st = MenuState::new(MenuScreen::Inbox);
-    pin(&mut st, &l);
+    let mut st = MenuState::default();
+    click(&mut st, &l, Click::Waiting);
     st.layer = Layer::Settings;
     click(&mut st, &l, Click::Key(KeyBtn::Allow));
     assert!(st.held.is_empty());
-    // Other clicks on the inbox still never answer.
-    let mut st = MenuState::new(MenuScreen::Inbox);
-    pin(&mut st, &l);
+    // Other clicks over Waiting still never answer.
+    let mut st = MenuState::default();
+    click(&mut st, &l, Click::Waiting);
     for c in [Click::Row(0), Click::List, Click::Search] {
         assert!(!matches!(click(&mut st, &l, c), Some(Action::Send(_))));
     }
@@ -116,18 +117,18 @@ fn sidebar_rows_route_home_waiting_and_canvas() {
     assert_eq!(sb.nav.len(), 2, "Recent, Archive");
     assert_eq!((sb.waiting.count, sb.waiting.alert), (Some(1), true));
     assert_eq!(sb.canvas_label, "Canvas");
+    // H6: Waiting is a sheet over the list; under it the sidebar takes no click, and the scrim
+    // closes it.
     assert_eq!(click(&mut st, &l, Click::Waiting), None);
-    assert_eq!(st.screen, MenuScreen::Inbox);
+    assert_eq!(st.layer, Layer::Waiting);
+    assert_eq!(click(&mut st, &l, Click::Nav(1)), None);
+    assert_eq!((st.layer, st.home_view), (Layer::Waiting, HomeView::Recent));
+    click(&mut st, &l, Click::Dismiss);
     assert_eq!(click(&mut st, &l, Click::Nav(2)), None);
-    assert_eq!(st.screen, MenuScreen::Inbox, "no third nav row");
-    assert_eq!(click(&mut st, &l, Click::Nav(0)), None);
-    assert_eq!(st.screen, MenuScreen::Home);
+    assert_eq!(st.home_view, HomeView::Recent, "no third nav row");
     // Archive is a Home view.
     assert_eq!(click(&mut st, &l, Click::Nav(1)), None);
-    assert_eq!(
-        (st.screen, st.home_view),
-        (MenuScreen::Home, HomeView::Archive)
-    );
+    assert_eq!((st.layer, st.home_view), (Layer::None, HomeView::Archive));
     click(&mut st, &l, Click::Nav(0));
     assert_eq!(st.home_view, HomeView::Recent);
     assert_eq!(click(&mut st, &l, Click::Canvas), Some(Action::Close));
@@ -147,9 +148,10 @@ fn bracket_and_the_chevron_collapse_the_sidebar() {
     // Typing `[` into the filter is text, not the toggle.
     keys(&mut st, &l, &["/", "["]);
     assert!(!collapsed(&st) && st.filter.as_deref() == Some("["));
-    // H2b review: over the inbox `[` does nothing (menu.js: only with no overlay, and the inbox
-    // is one there), like ctrl-h.
-    let mut st = MenuState::new(MenuScreen::Inbox);
+    // H2b review: over Waiting `[` does nothing (menu.js: only with no overlay, and Waiting is
+    // one), like ctrl-h.
+    let mut st = MenuState::default();
+    click(&mut st, &l, Click::Waiting);
     assert_eq!(key(&mut st, &l, "["), None);
     assert!(!st.sidebar_collapsed);
 }
@@ -283,10 +285,8 @@ fn an_unknown_workspace_state_lists_under_recent_like_active() {
     assert_eq!(screen_of(&l, &st).shell.sidebar.nav[1].count, None);
     click(&mut st, &l, Click::Nav(1));
     // (An empty table has no cursor, so `home_of`'s one-cursor check does not apply here.)
-    match scene(&l, &st).screen.map(|s| s.main) {
-        Some(Main::Home(h)) => assert!(names(&h).is_empty()),
-        m => panic!("{m:?}"),
-    }
+    let h = scene(&l, &st).screen.unwrap().main;
+    assert!(names(&h).is_empty());
 }
 
 #[test]
@@ -352,139 +352,20 @@ fn new_workspace_is_the_folder_picker() {
 }
 
 #[test]
-fn inbox_chips_filter_the_list_and_say_what_is_empty() {
-    let mut l = live(vec![(project(1, "p", 0), turn(1, None, "go", NOW))]);
-    l.pending = vec![
-        req("a", 1, 2, "Bash", json!({"command": "make"})),
-        req("b", 1, 2, "Edit", json!({"file_path": "/x"})),
-    ];
-    let mut st = MenuState::new(MenuScreen::Inbox);
-    fn inbox(l: &Live, st: &MenuState) -> Inbox {
-        // (`scene`, not `screen_of`: an emptied list has no cursor to validate.)
-        match scene(l, st).screen.unwrap().main {
-            Main::Inbox(i) => i,
-            m => panic!("{m:?}"),
-        }
-    }
-    let i = inbox(&l, &st);
-    let chips: Vec<_> = i
-        .filters
-        .iter()
-        .map(|c| (c.label.as_str(), c.count, c.selected))
-        .collect();
-    assert_eq!(
-        chips,
-        [
-            ("All", Some(2), true),
-            ("Commands", Some(1), false),
-            ("Edits", Some(1), false)
-        ]
-    );
-    // Edits: only the edit is listed, and the cursor follows it.
-    click(&mut st, &l, Click::Chip(2));
-    let i = inbox(&l, &st);
-    assert_eq!(i.pending.len(), 1);
-    assert_eq!(i.pending[0].command, "Edit /x");
-    assert_eq!(st.request.as_deref(), Some("b"));
-    assert!(scene(&l, &st).validate().is_ok());
-    // The edit is answered elsewhere: its chip stays chosen and says why the list is empty.
-    l.pending.truncate(1);
-    let i = inbox(&l, &st);
-    assert_eq!(
-        i.empty,
-        Some((
-            "No edits waiting".into(),
-            "1 other request is waiting under All.".into()
-        ))
-    );
-    click(&mut st, &l, Click::Chip(0));
-    assert_eq!(inbox(&l, &st).empty, None);
-}
-
-#[test]
-fn decided_today_lists_the_last_day_collapsed_and_earlier_in_this_chat() {
-    let mut l = live(vec![(project(1, "p", 0), turn(1, None, "go", NOW))]);
-    let done = |id: &str, outcome, reason: &str, at| DecidedPermission {
-        request: req(id, 1, 2, "Bash", json!({"command": id})),
-        outcome,
-        reason: reason.into(),
-        resolved_at: at,
-    };
-    l.decided = vec![
-        done(
-            "ls",
-            PermissionOutcome::Allowed,
-            "allowed always",
-            NOW - 4 * MIN,
-        ),
-        done(
-            "rm",
-            PermissionOutcome::TimedOut,
-            "timed out",
-            NOW - 60 * MIN,
-        ),
-        done(
-            "old",
-            PermissionOutcome::Denied,
-            "denied",
-            NOW - 25 * 60 * MIN,
-        ),
-    ];
-    l.pending = vec![req("p", 1, 2, "Bash", json!({"command": "make"}))];
-    let mut st = MenuState::new(MenuScreen::Inbox);
-    let s = screen_of(&l, &st);
-    let Main::Inbox(i) = &s.main else { panic!() };
-    let rows: Vec<_> = i
-        .decided
-        .iter()
-        .map(|d| {
-            (
-                d.verdict,
-                d.word.as_str(),
-                d.command.as_str(),
-                d.time.as_str(),
-            )
-        })
-        .collect();
-    assert_eq!(
-        rows,
-        [
-            (Verdict::Rule, "Allowed always", "ls", "4 min"),
-            (Verdict::Denied, "Timed out, denied", "rm", "1 h"),
-        ]
-    );
-    assert_eq!(i.decided[0].workspace.as_deref(), Some("p"));
-    assert!(!i.decided_open, "collapsed until clicked");
-    click(&mut st, &l, Click::Decided);
-    assert!(st.decided_open);
-    // The request pane lists this chat's earlier decisions (all of them, any day).
-    let Some(Side::Request(r)) = &s.side else {
-        panic!()
-    };
-    assert_eq!(r.earlier.len(), 3);
-    assert_eq!(r.earlier_head.count, Some(3));
-    assert_eq!(r.earlier[0].workspace, None);
-}
-
-#[test]
-fn an_inbox_answer_waits_five_ticks_and_u_takes_it_back() {
+fn a_waiting_answer_waits_five_ticks_and_u_takes_it_back() {
     let mut l = live(vec![(project(1, "p", 0), turn(1, None, "go", NOW))]);
     let mut late = req("r2", 1, 2, "Bash", json!({"command": "b"}));
     late.deadline_ms = NOW + 60_000;
     l.pending = vec![req("r1", 1, 2, "Bash", json!({"command": "a"})), late];
-    let mut st = MenuState::new(MenuScreen::Inbox);
-    pin(&mut st, &l);
+    let mut st = MenuState::default();
+    click(&mut st, &l, Click::Waiting);
     key(&mut st, &l, "y");
-    // Decided at once in the Hub: off the pending list, first in Decided today.
-    let Main::Inbox(i) = screen_of(&l, &st).main else {
+    // Decided at once in the Hub: off Waiting's list.
+    let Some(Overlay::Waiting(w)) = scene(&l, &st).overlay else {
         panic!()
     };
-    assert_eq!(i.pending.len(), 1);
-    assert_eq!(
-        (i.decided[0].word.as_str(), i.decided[0].time.as_str()),
-        ("Allowed once", "u undo")
-    );
-    assert_eq!(st.toast_text(), Some("Allowed once: a, u undoes"));
+    assert_eq!(w.rows.len(), 1);
+    assert_eq!(st.toast_text(), Some("Allowed once: Bash a · u undoes"));
     // u takes it back (nothing sent), ctrl-r holds it again, u again drops it.
     assert_eq!(key(&mut st, &l, "u"), None);
     assert!(st.held.is_empty());
@@ -493,7 +374,7 @@ fn an_inbox_answer_waits_five_ticks_and_u_takes_it_back() {
         Some("r1"),
         "the cursor is back on it"
     );
-    assert_eq!(st.toast_text(), Some("undid allowed once: a"));
+    assert_eq!(st.toast_text(), Some("undid allowed once: Bash a"));
     assert_eq!(key(&mut st, &l, "ctrl-r"), None);
     assert_eq!(st.held.len(), 1);
     // Four ticks hold it, the fifth sends it.

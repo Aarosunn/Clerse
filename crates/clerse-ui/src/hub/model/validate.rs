@@ -52,78 +52,63 @@ impl WsTable {
     }
 }
 
-impl Main {
+impl Home {
     fn cursors(&self, out: &mut Vec<String>) {
-        match self {
-            Main::Home(h) => {
-                out.extend(h.table.rows().filter(|r| r.cursor).map(|r| r.name.clone()))
-            }
-            Main::Inbox(i) => out.extend(
-                i.pending
-                    .iter()
-                    .filter(|r| r.cursor)
-                    .map(|r| r.command.clone()),
-            ),
-        }
+        out.extend(
+            self.table
+                .rows()
+                .filter(|r| r.cursor)
+                .map(|r| r.name.clone()),
+        )
     }
 
     fn validate(&self) -> Result<(), String> {
-        match self {
-            Main::Home(h) => {
-                filled("home title", &h.title)?;
-                head_is("home list", &h.table_head, h.table.rows().count())?;
-                // An empty list says why, and only an empty one does.
-                if h.empty.is_some() != (h.table.rows().count() == 0) {
-                    return Err(format!(
-                        "home list: {} rows with empty state {:?}",
-                        h.table.rows().count(),
-                        h.empty
-                    ));
-                }
-                if let Some(e) = &h.empty {
-                    filled("empty message", &e.message)?;
-                }
-                h.table.validate("home table")
-            }
-            Main::Inbox(i) => {
-                head_is("Waiting on you", &i.head, i.pending.len())?;
-                head_is("Decided today", &i.decided_head, i.decided.len())?;
-                let all = i.filters.first().and_then(|k| k.count).unwrap_or(0);
-                let rest: u32 = i.filters.iter().skip(1).filter_map(|k| k.count).sum();
-                if all != rest {
-                    return Err(format!(
-                        "inbox filters: All {all}, the others sum to {rest}"
-                    ));
-                }
-                // All lists every pending request; a kind chip lists only its own.
-                if i.filters.first().is_some_and(|c| c.selected) {
-                    same("All filter", all, i.pending.len())?;
-                }
-                for p in &i.pending {
-                    filled("pending command", &p.command)?;
-                    filled("pending time", &p.left)?;
-                }
-                for d in &i.decided {
-                    filled("decided command", &d.command)?;
-                }
-                Ok(())
-            }
+        filled("home title", &self.title)?;
+        head_is("home list", &self.table_head, self.table.rows().count())?;
+        // An empty list says why, and only an empty one does.
+        if self.empty.is_some() != (self.table.rows().count() == 0) {
+            return Err(format!(
+                "home list: {} rows with empty state {:?}",
+                self.table.rows().count(),
+                self.empty
+            ));
         }
+        if let Some(e) = &self.empty {
+            filled("empty message", &e.message)?;
+        }
+        self.table.validate("home table")
     }
 }
 
-impl Side {
+impl Waiting {
     fn validate(&self) -> Result<(), String> {
-        let Side::Request(r) = self;
-        filled("request title", &r.title)?;
-        filled("request command", &r.command)?;
-        if !(0.0..=1.0).contains(&r.fraction) {
-            return Err("countdown fraction outside 0..1".into());
+        filled("waiting title", &self.title)?;
+        // The count beside the title is the rows', blank at zero.
+        let n = self.rows.len();
+        if self.count != (n > 0).then_some(n as u32) {
+            return Err(format!("waiting: count {:?}, {n} rows", self.count));
         }
-        head_is("Changes in this chat", &r.changes_head, r.changes.len())?;
-        head_is("Earlier in this chat", &r.earlier_head, r.earlier.len())?;
-        for row in &r.buttons {
-            btns("decision buttons", row)?;
+        // An empty list says so, and only an empty one does.
+        if self.empty.is_some() != (n == 0) {
+            return Err(format!(
+                "waiting: {n} rows with empty state {:?}",
+                self.empty
+            ));
+        }
+        for r in &self.rows {
+            filled("waiting row text", &r.text)?;
+            filled("waiting row clock", &r.clock)?;
+            if let Some(o) = &r.open {
+                btns("waiting buttons", &o.buttons)?;
+                if let Some(c) = o.bar
+                    && !(0.0..=1.0).contains(&c.fraction)
+                {
+                    return Err("countdown fraction outside 0..1".into());
+                }
+            }
+        }
+        if let Some(k) = &self.keys {
+            filled("keys sheet title", &k.title)?;
         }
         Ok(())
     }
@@ -140,7 +125,19 @@ impl Overlay {
                     out.push(m.label.clone());
                 }
             }
+            // The selected row is the open one (its header is the accent).
+            Overlay::Waiting(w) => out.extend(
+                w.rows
+                    .iter()
+                    .filter(|r| r.open.is_some())
+                    .map(|r| r.text.clone()),
+            ),
         }
+    }
+
+    /// The sheet has nothing to point at: an empty Waiting.
+    fn nothing(&self) -> bool {
+        matches!(self, Overlay::Waiting(w) if w.rows.is_empty())
     }
 
     fn validate(&self) -> Result<(), String> {
@@ -159,6 +156,7 @@ impl Overlay {
                 }
                 Ok(())
             }
+            Overlay::Waiting(w) => w.validate(),
         }
     }
 }
@@ -168,7 +166,6 @@ impl MenuScene {
     pub fn cursors(&self) -> Vec<String> {
         let mut out = vec![];
         if let Some(s) = &self.screen {
-            // (The request pane has no cursor of its own: the pending list holds it.)
             s.main.cursors(&mut out);
         }
         if let Some(o) = &self.overlay {
@@ -186,10 +183,13 @@ impl MenuScene {
         }
         // The sidebar's "New" button is solid brick on every screen by the owner's request (run 5,
         // Q2): it is chrome, not a cursor, so `cursors()` does not count it. A list with no row
-        // (its empty state) and no sheet over it has nothing to point at.
+        // (its empty state) and no sheet over it has nothing to point at, nor has an empty
+        // Waiting (the list behind a sheet never has the cursor).
         let c = self.cursors();
-        let nothing = self.overlay.is_none()
-            && matches!(&self.screen, Some(Screen { main: Main::Home(h), .. }) if h.empty.is_some());
+        let nothing = match &self.overlay {
+            Some(o) => o.nothing(),
+            None => matches!(&self.screen, Some(s) if s.main.empty.is_some()),
+        };
         if c.len() != usize::from(!nothing) {
             return Err(format!(
                 "expected {} cursor, found {}: {c:?}",
@@ -211,23 +211,16 @@ impl MenuScene {
                 filled("sidebar label", &n.label)?;
             }
             // Home's location is one row (Recent, Archive or a collection); Waiting is never
-            // current (hub-spec 2), so over the inbox no row is.
+            // current (hub-spec 2), not even with its sheet open.
             let current = rows().filter(|n| n.current).count();
-            let want = match s.main {
-                Main::Inbox(_) => 0,
-                _ => 1,
-            };
-            if current != want || sh.sidebar.waiting.current {
+            if current != 1 || sh.sidebar.waiting.current {
                 return Err(format!(
-                    "sidebar needs {want} current row, found {current} (Waiting current: {})",
+                    "sidebar needs 1 current row, found {current} (Waiting current: {})",
                     sh.sidebar.waiting.current
                 ));
             }
             filled("status location", &sh.status.location)?;
             s.main.validate()?;
-            if let Some(side) = &s.side {
-                side.validate()?;
-            }
         }
         if let Some(o) = &self.overlay {
             o.validate()?;

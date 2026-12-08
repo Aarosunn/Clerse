@@ -22,37 +22,40 @@
 //! The list (H3, hub-spec 3): Recent groups its rows by local day ([`when`]); a running canvas
 //! shows `running m:ss` from its streaming turn's start, a waiting one `waiting N s` to its
 //! nearest request deadline (waiting wins), both moving with `now_ms` (the view's 1 s tick).
+//!
+//! Waiting (H6, artifact/menu.js `makeWaiting`) is a sheet over the list ([`Layer::Waiting`]):
+//! every pending request in one list, soonest deadline first, the selected one open in place
+//! with its countdown, the whole request, and its buttons ([`waiting`]). A decision is held
+//! for its undo window ([`Held`]) and said on the sheet's own line. Gone with it: misc-6's
+//! inbox screen and request pane, its kind chips and "Decided today".
 
 use std::collections::{BTreeSet, HashMap};
 
 use clerse_protocol::{
-    Call, Collection, CollectionId, DecidedPermission, Decision, INBOX, ItemState, Node, NodeId,
-    NodeStatus, PermissionOutcome, PermissionRequest, Project, ProjectId, Role, ToolCall,
+    Call, Collection, CollectionId, Decision, INBOX, ItemState, Node, NodeId, NodeStatus,
+    PermissionRequest, Project, ProjectId, Role,
 };
 use serde_json::{Value, json};
 
-use crate::canvas::scene::{Dot, Span, WinKind};
-use crate::derive::{
-    attach_kind, edit_strings, file_name, relative_time, str_of, target, threads, title_of,
-};
+use crate::canvas::scene::Dot;
+use crate::derive::{str_of, target, threads, title_of};
 use crate::hub::model::*;
-use crate::markdown;
-use crate::state::{is_question, questions};
+use crate::state::questions;
 
 mod ctx;
 mod drag;
 mod home;
-mod inbox;
 mod keys;
 mod marks;
 mod parts;
 mod settings;
+mod shell;
 mod sidebar;
 mod ui;
+mod waiting;
 pub mod when;
 use ctx::*;
 use home::*;
-use inbox::*;
 use keys::*;
 pub use keys::{key, pin};
 use marks::*;
@@ -62,6 +65,8 @@ use settings::*;
 use sidebar::*;
 pub use sidebar::{collection_deleted, collection_refused};
 pub use ui::*;
+use waiting::*;
+pub use waiting::{open_waiting, timed_out};
 
 /// Agent column and tag: the daemon has no provider field (SPEC §7.7).
 pub const AGENT: &str = "Claude Code";
@@ -70,8 +75,6 @@ pub const TIMEOUT_DEFAULT: u64 = 60;
 pub const TIMEOUT_MAX: u64 = 86_400;
 /// h / l on the timeout slider.
 pub const TIMEOUT_STEP: u64 = 5;
-/// Characters of a reply excerpt.
-const EXCERPT: usize = 160;
 
 /// Everything the menu shows, as the daemon reported it. The caller keeps it current.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -94,8 +97,8 @@ pub struct Live {
     pub model: Option<String>,
     pub connected: bool,
     pub now_ms: i64,
-    /// Answered requests (`inbox.list` + `permission_resolved`), newest first.
-    pub decided: Vec<DecidedPermission>,
+    /// The user's home folder: Waiting writes paths under it as `~/...` (menu.js shows them so).
+    pub home: Option<String>,
     /// The workspace the canvas shows; None: there is no canvas to go back to.
     pub canvas: Option<ProjectId>,
     /// The time zone "Last active" and the day groups read in (UTC unless the app sets the
@@ -105,13 +108,6 @@ pub struct Live {
     /// started, `None` once none runs. It beats the node snapshot, which is only as new as the
     /// Hub's opening; a workspace without one reads its snapshot.
     pub activity: HashMap<ProjectId, Option<i64>>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum MenuScreen {
-    #[default]
-    Home,
-    Inbox,
 }
 
 /// Where Home is, the location (hub-spec 2): the sidebar's Recent or Archive row (menu.js `NAV`),
@@ -170,11 +166,14 @@ pub struct Deleting {
     pub focus: Option<SideFocus>,
 }
 
+/// The sheet over the Hub's list, if any.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Layer {
     #[default]
     None,
     Settings,
+    /// The sidebar's Waiting row (or the rail's inbox button): the pending requests.
+    Waiting,
 }
 
 /// Which text field takes typed characters.
@@ -184,7 +183,7 @@ pub enum Editing {
     None,
     /// `/` on a list.
     Filter,
-    /// `N` in the inbox: the reason sent with the deny.
+    /// `N` in Waiting: the reason sent with the deny (the open row's reply box).
     Why,
     /// Enter on the model row of the settings sheet.
     Model,
@@ -196,15 +195,24 @@ pub enum Editing {
 /// cursor while live data re-sorts; settings rows by index.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MenuState {
-    pub screen: MenuScreen,
     /// Where Home is: the sidebar's Recent / Archive row or a collection.
     pub home_view: HomeView,
     pub layer: Layer,
     pub editing: Editing,
     pub ws: Option<ProjectId>,
+    /// Waiting's selected request. Decisions answer only this one ([`pin`]).
     pub request: Option<String>,
-    /// Cursor in the settings sheet (0 timeout, 1 model).
+    /// Cursor in the settings sheet (0 timeout, 1 model); in Waiting, the selected row's index,
+    /// where the selection falls when its request leaves the list (menu.js `leave`: the next
+    /// one slides into place).
     pub row: usize,
+    /// Waiting's requests shown whole (`e`), by id.
+    pub expanded: BTreeSet<String>,
+    /// The request whose Copy button reads "Copied", and that copy's serial (from the toast
+    /// counter, so a second copy shows again).
+    pub copied: Option<(String, u64)>,
+    /// Waiting's `?` keys sheet is up: only `?` and Esc work under it (menu.js 1044).
+    pub keys: bool,
     /// The filter (menu.js `S.search`): None while closed; open, even empty, it is the top
     /// bar's field and Recent shows no day groups. Typed into while `editing` is `Filter`.
     pub filter: Option<String>,
@@ -233,11 +241,7 @@ pub struct MenuState {
     /// The row next to the workspace `dd` archived: the cursor once that one leaves the list
     /// (not the first row).
     pub ws_next: Option<ProjectId>,
-    /// The inbox chip that filters the pending list: a request kind ("Command"), None = All.
-    pub ikind: Option<&'static str>,
-    /// "Decided today" is expanded.
-    pub decided_open: bool,
-    /// Inbox answers waiting out their undo window, oldest first (see [`Held`]).
+    /// Waiting's answers waiting out their undo window, oldest first (see [`Held`]).
     pub held: Vec<Held>,
     /// The answer `u` took back, for `ctrl-r`; any other Hub action clears it.
     pub unheld: Option<Held>,
@@ -266,20 +270,19 @@ pub struct MenuState {
 }
 
 impl MenuState {
-    pub fn new(screen: MenuScreen) -> Self {
-        Self {
-            screen,
-            ..Self::default()
-        }
-    }
-
-    /// Show `text` as the toast; it replaces the one showing (one toast at a time).
+    /// Show `text` as the toast; it replaces the one showing (one toast at a time). Over
+    /// Waiting it shows on the sheet's say line instead.
     pub fn say(&mut self, text: impl Into<String>) {
-        self.toasts += 1;
         self.toast = Some(Toast {
             text: text.into(),
-            serial: self.toasts,
+            serial: self.serial(),
         });
+    }
+
+    /// A new serial for a toast or a copy.
+    fn serial(&mut self) -> u64 {
+        self.toasts += 1;
+        self.toasts
     }
 
     pub fn toast_text(&self) -> Option<&str> {
@@ -303,16 +306,17 @@ impl MenuState {
         self.cut.clear();
         self.drag = None;
         self.taken = None;
+        self.keys = false;
         if self.home_view == HomeView::Archive {
             self.home_view = HomeView::Recent;
         }
     }
 }
 
-/// Ticks (the view's 1 s ticker, [`due`]) an inbox answer is held before it is sent.
+/// Ticks (the view's 1 s ticker, [`due`]) a Waiting answer is held before it is sent.
 pub const HOLD_TICKS: u8 = 5;
 
-/// An inbox answer (y / a / n / N) held for its undo window. A sent `permission.respond`
+/// A Waiting answer (y / a / n / N) held for its undo window. A sent `permission.respond`
 /// cannot be taken back (the daemon has no undo for it), so the Hub keeps the answer for
 /// [`HOLD_TICKS`] seconds: `u` drops it, [`due`] sends it (sooner when the request's own
 /// deadline is near). Lead default, logged in docs/status/HUMAN.md.
@@ -380,6 +384,8 @@ pub enum Action {
     /// The folder picker for a new workspace (the view's `ctrl-o`); the Hub stays open, as it
     /// does for `ctrl-o` pressed there.
     PickFolder,
+    /// Waiting's `c`: put this text on the clipboard (the request as asked, not as laid out).
+    Copy(String),
     /// Leave the menu.
     Close,
 }
@@ -393,6 +399,7 @@ pub fn scene(live: &Live, s: &MenuState) -> MenuScene {
     let overlay = match s.layer {
         Layer::None => None,
         Layer::Settings => Some(Overlay::Settings(Box::new(settings(live, s)))),
+        Layer::Waiting => Some(Overlay::Waiting(Box::new(waiting_sheet(&cx)))),
     };
     let screen = Some(screen(&cx, overlay.is_none()));
     MenuScene {
@@ -403,7 +410,8 @@ pub fn scene(live: &Live, s: &MenuState) -> MenuScene {
         },
         screen,
         overlay,
-        toast: s.toast.clone(),
+        // Waiting says it on its own line.
+        toast: s.toast.clone().filter(|_| s.layer != Layer::Waiting),
     }
 }
 

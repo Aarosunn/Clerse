@@ -59,7 +59,7 @@ fn the_filter_keeps_canvases_whose_name_holds_its_text() {
     keys(&mut st, &l, &["/", "E", "T", "x", "backspace"]);
     assert_eq!(st.filter.as_deref(), Some("ET"));
     let sc = screen_of(&l, &st);
-    let Main::Home(h) = &sc.main else { panic!() };
+    let h = &sc.main;
     assert_eq!(names(h), ["Beta"]);
     // The head and the status bar count what is shown.
     assert_eq!(h.table_head.count, Some(1));
@@ -134,18 +134,22 @@ fn each_home_view_is_titled_by_its_sidebar_row() {
 }
 
 /// The Hub has no command palette (menu.js: "ctrl k and : open nothing"): both keys leave the
-/// Hub as it was, on Home and in the inbox.
+/// Hub as it was, on the list and over Waiting.
 #[test]
 fn ctrl_k_and_colon_do_nothing_in_the_hub() {
     let l = three();
-    for screen in [MenuScreen::Home, MenuScreen::Inbox] {
-        let mut st = MenuState::new(screen);
+    for waiting in [false, true] {
+        let mut st = MenuState::default();
+        if waiting {
+            click(&mut st, &l, Click::Waiting);
+        }
         key(&mut st, &l, "j");
         let before = st.clone();
+        let overlay = scene(&l, &st).overlay;
         for k in ["ctrl-k", ":"] {
             assert_eq!(key(&mut st, &l, k), None, "{k}");
             assert_eq!(st, before, "{k}");
-            assert_eq!(scene(&l, &st).overlay, None, "{k}");
+            assert_eq!(scene(&l, &st).overlay, overlay, "{k}");
         }
     }
 }
