@@ -4,8 +4,8 @@
 use super::*;
 use crate::icons::{Icon, icon};
 use gpui::{
-    AnyElement, Bounds, IntoElement, ParentElement, PathBuilder, Pixels, SharedString, Styled,
-    canvas, div, point, px,
+    AnyElement, Bounds, InteractiveElement, IntoElement, ParentElement, PathBuilder, Pixels,
+    SharedString, Styled, canvas, div, point, px,
 };
 
 /// Text on the cursor row (menu-1: #F7EEEA, a warm near-white).
@@ -43,6 +43,18 @@ pub struct RowLook {
     pub cut: bool,
 }
 
+/// A row's fill (menu.css `.cm-tr`): the accent under the cursor (the pill while the sidebar has
+/// the keys), the pill when marked. `.cm-tr.marked` comes after `.cm-tr.cur`, so a marked
+/// cursor row keeps the pill; its text and dot stay cursor-coloured. None: no fill.
+fn row_fill(look: RowLook) -> Option<u32> {
+    match (look.marked, look.cursor) {
+        (true, _) => Some(PILL),
+        (false, true) if look.quiet => Some(PILL),
+        (false, true) => Some(ACCENT),
+        (false, false) => None,
+    }
+}
+
 /// The agent mark's colour at rest and under the pointer (preview `.cm-ag`): lighter than a
 /// plain icon and brighter on hover; near-white on the cursor row, where hover changes nothing
 /// (`.cm-tr.cur .cm-ag` wins).
@@ -73,12 +85,10 @@ pub fn hub_row(look: RowLook, lead: Icon, columns: &[Column], cells: Vec<Cell>) 
         .border_b_1()
         .border_color(color(ROW_DIVIDER));
     if cursor {
-        r = r
-            .rounded(u(8.))
-            .border_color(gpui::transparent_black())
-            .bg(color(if look.quiet { PILL } else { ACCENT }));
-    } else if look.marked {
-        r = r.rounded(u(8.)).bg(color(PILL));
+        r = r.border_color(gpui::transparent_black());
+    }
+    if let Some(fill) = row_fill(look) {
+        r = r.rounded(u(8.)).bg(color(fill));
     }
     if look.cut {
         r = r.opacity(CUT_OPACITY);
@@ -477,6 +487,7 @@ pub fn menu_status_line(location: &str, position: &str, sort: &str, hints: &[(&s
                 .child(text(TYPE_META, TEXT_HINT).flex_none().child(sh(position)))
                 .child(
                     text(TYPE_META, TEXT_HINT)
+                        .debug_selector(|| "menu-status-extra".into())
                         .min_w_0()
                         .truncate()
                         .child(sh(sort)),
@@ -642,5 +653,32 @@ mod tests {
     fn the_agent_mark_brightens_under_the_pointer_except_on_the_cursor_row() {
         assert_eq!(mark_colors(false), (TEXT_SECONDARY, Some(TEXT_PROSE)));
         assert_eq!(mark_colors(true), (AGENT_MARK_ON_ACCENT, None));
+    }
+
+    /// H4a: a marked row has the pill, under the cursor too (menu.css `.cm-tr.marked` follows
+    /// `.cm-tr.cur`); a cut row fades whole, cursor fill and all (`.cm-tr.cut`).
+    #[test]
+    fn a_marked_row_keeps_the_pill_under_the_cursor_and_a_cut_row_fades() {
+        let look = |cursor, quiet, marked, cut| RowLook {
+            cursor,
+            quiet,
+            marked,
+            cut,
+        };
+        assert_eq!(row_fill(look(false, false, false, false)), None);
+        assert_eq!(row_fill(look(true, false, false, false)), Some(ACCENT));
+        assert_eq!(row_fill(look(true, true, false, false)), Some(PILL));
+        assert_eq!(row_fill(look(false, false, true, false)), Some(PILL));
+        assert_eq!(row_fill(look(true, false, true, false)), Some(PILL));
+        let opacity = |cut| {
+            let mut r = hub_row(
+                look(true, false, false, cut),
+                Icon::AgentClaude,
+                &[],
+                vec![],
+            );
+            gpui::Styled::style(&mut r).opacity
+        };
+        assert_eq!((opacity(true), opacity(false)), (Some(CUT_OPACITY), None));
     }
 }
