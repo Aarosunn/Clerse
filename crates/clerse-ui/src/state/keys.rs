@@ -137,12 +137,12 @@ impl Model {
                 self.leave_menu(self.view_before_menu);
                 vec![]
             }
-            Action::Run(keys) => {
+            Action::AddByPath => {
                 self.leave_menu(self.view_before_menu);
-                keys.iter().flat_map(|k| self.key(k)).collect()
+                self.key("ctrl-n")
             }
             Action::PickFolder => {
-                self.replay.push("ctrl-o");
+                self.pick_folder = true;
                 vec![]
             }
             // Opening never restores an archived workspace (menu.js; a send in it will, H5).
@@ -228,7 +228,6 @@ impl Model {
             // V010-SPEC 2: cycle the chats; workspaces switch in the Hub.
             "[" => self.cycle_chat(-1),
             "]" => self.cycle_chat(1),
-            ":" => self.status = "command palette: not in v0".into(),
             "ctrl-c" => {
                 // Stops the selected chat's turn (several chats may run at once, ADR 0008). With
                 // nothing selected it sends nothing: `turn.cancel {}` stops every turn in every

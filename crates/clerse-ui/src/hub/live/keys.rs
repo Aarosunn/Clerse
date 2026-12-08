@@ -1,4 +1,4 @@
-//! The key reducer: moves, flags, open, decisions, edits and commands.
+//! The key reducer: moves, archive, open, decisions and text edits (filter, why, model).
 
 use super::*;
 
@@ -73,7 +73,7 @@ pub fn key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
             None
         }
         "escape" | "tab" => Some(Action::Close),
-        "ctrl-n" => Some(Action::Run(&["ctrl-n"])),
+        "ctrl-n" => Some(Action::AddByPath),
         "b" => {
             st.sidebar_collapsed = !st.sidebar_collapsed;
             None

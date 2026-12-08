@@ -16,9 +16,11 @@ fn no_projects_is_an_empty_home_without_a_cursor() {
     assert_eq!(s.shell.top.live, 0);
 }
 
+/// Rewritten (H1 review): also pins that a live `project.collection` reaches the Collection
+/// column (the test that did, `m_types_a_collection_and_the_table_shows_it`, went with `m`).
 #[test]
-fn a_project_with_no_nodes_has_zero_threads_and_its_add_time() {
-    let l = live(vec![(project(1, "fresh", NOW - 4 * MIN), vec![])]);
+fn a_project_with_no_nodes_has_zero_threads_its_add_time_and_its_collection() {
+    let mut l = live(vec![(project(1, "fresh", NOW - 4 * MIN), vec![])]);
     let h = home_of(&l, &MenuState::default());
     let r = h.table.rows().next().unwrap();
     assert_eq!(
@@ -27,6 +29,9 @@ fn a_project_with_no_nodes_has_zero_threads_and_its_add_time() {
     );
     assert_eq!((r.agent.as_str(), r.collection.as_str()), (AGENT, "—"));
     assert!(r.cursor);
+    l.projects[0].collection = Some("Work".into());
+    let h = home_of(&l, &MenuState::default());
+    assert_eq!(h.table.rows().next().unwrap().collection, "Work");
 }
 
 #[test]
@@ -78,7 +83,8 @@ fn thread_counts_are_heads_and_fork_heads_count() {
     assert_eq!(counts(&l), (3, 1));
 }
 
-/// Suggested lists chats, like the Hub's counts: a newer branch is not a card next to them.
+/// A long Unicode chat title is cut by char where the Hub shows it (the inbox row's sub-line), and
+/// `/` filters the workspaces case-insensitively in Cyrillic.
 #[test]
 fn unicode_titles_truncate_by_char_and_filter() {
     let long = "Привет, мир 🌍 — это очень длинный заголовок для проверки";

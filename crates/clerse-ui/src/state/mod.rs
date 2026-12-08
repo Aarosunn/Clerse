@@ -283,9 +283,9 @@ pub struct Model {
     /// `menu_refresh` sent a `project.list` whose answer should load the other projects instead
     /// of (re)opening the current one. Cleared on disconnect: a reconnect's list must subscribe.
     menu_list_pending: bool,
-    /// View actions a menu action asks for (the New button's folder picker, `ctrl-o`): the view
-    /// drains this after each key, as if the key had been pressed on the canvas.
-    pub replay: Vec<&'static str>,
+    /// The New button asked for the folder picker: the view takes this after each key or click
+    /// and opens the system dialog (a view action, so the pure model only flags it).
+    pub pick_folder: bool,
 }
 
 /// The two settings the menu may write (SPEC §7.7); `global/claude_bin` never.
@@ -345,7 +345,7 @@ impl Model {
             timeout_secs: None,
             select_after_load: None,
             menu_list_pending: false,
-            replay: vec![],
+            pick_folder: false,
         }
     }
 

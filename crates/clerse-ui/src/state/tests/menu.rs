@@ -485,3 +485,14 @@ fn an_armed_edit_does_not_follow_a_click_to_another_thread() {
     // The text box stays (the user may still send it as an ordinary message there).
     assert_eq!(m.mode, Mode::Insert);
 }
+
+/// ctrl-n in the Hub leaves it for the canvas's add-by-path field (the field the canvas's own
+/// ctrl-n opens), filled with the start directory.
+#[test]
+fn ctrl_n_in_the_hub_leaves_for_the_add_by_path_field() {
+    let mut m = menu_model();
+    assert!(press(&mut m, &["ctrl-n"]).is_empty());
+    assert_eq!(m.view, View::Canvas);
+    assert_eq!(m.mode, Mode::AddProject);
+    assert_eq!(m.path_input.text, "/home/me");
+}

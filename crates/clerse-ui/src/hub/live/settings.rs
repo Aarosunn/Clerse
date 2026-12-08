@@ -45,10 +45,7 @@ pub(super) fn live_sheet(mut sheet: Settings, live: &Live, st: &MenuState) -> Se
         },
         editing,
         focused: st.row == 1,
-        menu: match st.ui.open {
-            Some((MenuKind::Model, cursor)) => Some(drop_menu(&st.ui, MenuKind::Model, cursor)),
-            _ => None,
-        },
+        menu: st.ui.open.map(|cursor| drop_menu(&st.ui, cursor)),
     });
     sheet.saved_to = s("the daemon, global scope");
     sheet.hints = vec![
@@ -61,13 +58,13 @@ pub(super) fn live_sheet(mut sheet: Settings, live: &Live, st: &MenuState) -> Se
     sheet
 }
 
-/// The rows of the open dropdown `kind`.
-pub(super) fn drop_menu(ui: &MenuUi, kind: MenuKind, cursor: usize) -> DropMenu {
+/// The rows of the open model dropdown.
+pub(super) fn drop_menu(ui: &MenuUi, cursor: usize) -> DropMenu {
     DropMenu {
-        rows: options(kind)
+        rows: MODELS
             .iter()
             .enumerate()
-            .map(|(i, o)| (s(o), ui.chosen(kind) == Some(i)))
+            .map(|(i, o)| (s(o), ui.model == Some(i)))
             .collect(),
         cursor,
     }
@@ -145,7 +142,7 @@ pub(super) fn settings_key(st: &mut MenuState, live: &Live, key: &str) -> Option
             }))
         }
         "m" => {
-            st.ui.apply(UiAction::Open(MenuKind::Model));
+            st.ui.apply(UiAction::Open);
             None
         }
         "enter" if st.row == 1 => {

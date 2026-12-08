@@ -188,7 +188,7 @@ fn a_request_for_another_project_does_not_take_the_keys(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
-fn a_held_d_in_the_hub_does_not_trash_row_after_row(cx: &mut TestAppContext) {
+fn a_held_d_in_the_hub_does_not_archive_row_after_row(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
     wb.update(cx, |t, _| t.live_mut().unwrap().model.view = View::Menu);
     wb.update_in(cx, |t, w, cx| t.model_key("d", false, w, cx));

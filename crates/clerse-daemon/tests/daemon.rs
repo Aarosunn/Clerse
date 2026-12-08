@@ -4064,7 +4064,7 @@ async fn a_deleted_branch_hides_until_restored() {
         .unwrap_err();
     assert_eq!(
         err.0, "bad_request",
-        "a chat goes to the trash (chat.update)"
+        "a chat goes to the archive (chat.update)"
     );
     c.call("node.delete", json!({"node_id": u3})).await;
     c.wait_event(|e| matches!(e, Event::NodeDeleted { node_id } if *node_id == u3))

@@ -277,6 +277,27 @@ fn recent_lists_active_workspaces_and_archive_the_archived_with_its_count() {
     assert_eq!(sc.shell.sidebar.nav[1].count, None);
 }
 
+/// H1 review: a state this client does not know (a newer daemon's) reads as `Unknown`, which
+/// lists like Active (records.rs): Recent and the sidebar's workspace rows show it, Archive not.
+#[test]
+fn an_unknown_workspace_state_lists_under_recent_like_active() {
+    let mut l = live(vec![
+        (project(1, "a", 0), turn(1, None, "a", NOW)),
+        (project(2, "b", 0), turn(3, None, "b", NOW - MIN)),
+    ]);
+    l.projects[1].state = ItemState::Unknown;
+    let mut st = MenuState::default();
+    assert_eq!(names(&home_of(&l, &st)), ["a", "b"]);
+    assert_eq!(screen_of(&l, &st).shell.sidebar.collections.len(), 2);
+    assert_eq!(screen_of(&l, &st).shell.sidebar.nav[1].count, None);
+    click(&mut st, &l, Click::Nav(1));
+    // (An empty table has no cursor, so `home_of`'s one-cursor check does not apply here.)
+    match scene(&l, &st).screen.map(|s| s.main) {
+        Some(Main::Home(h)) => assert!(names(&h).is_empty()),
+        m => panic!("{m:?}"),
+    }
+}
+
 #[test]
 fn hub_actions_carry_their_undo_and_u_ctrl_r_ask_the_stack() {
     let mut l = live(vec![(project(1, "alpha", 0), turn(1, None, "a", NOW))]);
@@ -329,8 +350,8 @@ fn the_model_keeps_the_hub_stack_and_shows_what_it_undid() {
 
 #[test]
 fn new_workspace_is_the_folder_picker() {
-    // The New button (and the Workspaces "+") replay ctrl-o, which the view turns into the
-    // picker. New keeps the Hub open, like ctrl-o pressed in the Hub.
+    // The New button (and the Workspaces "+") flag the folder picker, which the view opens.
+    // New keeps the Hub open, like ctrl-o pressed in the Hub.
     let l = live(vec![]);
     let mut st = MenuState::default();
     let a = click(&mut st, &l, Click::New).unwrap();
@@ -339,7 +360,7 @@ fn new_workspace_is_the_folder_picker() {
     m.on_connected();
     m.view = crate::state::View::Menu;
     assert!(m.perform(a).is_empty());
-    assert_eq!(m.replay, ["ctrl-o"]);
+    assert!(m.pick_folder);
     assert_eq!(m.view, crate::state::View::Menu);
 }
 
@@ -576,6 +597,6 @@ fn a_click_cancels_a_pending_d() {
     click(&mut st, &l, Click::Ui(UiAction::Sort(0)));
     assert!(
         keys(&mut st, &l, &["d"]).is_empty(),
-        "one d after a click trashes nothing"
+        "one d after a click archives nothing"
     );
 }

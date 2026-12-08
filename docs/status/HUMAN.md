@@ -35,6 +35,13 @@ Things the overnight agent could not do or decide alone. Nothing needed sudo.
       `global/live_idle_secs`; `Author` / `ItemState` gained an `unknown` value for newer daemons. `project.add` of a
       trashed path restores it. ADRs 0008, 0009 (persistent sessions: `--resume-session-at`, one live `claude` per
       branch tip).
+- [ ] **Protocol removals, H1 port batch (new Hub, artifact menu.js has no Trash and no star):** the run-6 line
+      above is no longer the current contract. Removed: `project.list {include_trashed}` (now `{}`, every project,
+      archived ones included), `Project.starred` / `trashed_at`, the chat `starred` / `trashed_at` fields,
+      `chat.update` / `project.update` `starred`, `ItemState::trashed` (a stale `"trashed"` reads as `archived`),
+      and the trashed-path restore of `project.add` (it now restores an archived path). Migration 0017 turns
+      trashed workspaces and chats into archived ones and drops the two columns. Review the current
+      `docs/spec/PROTOCOL.md`.
 - [ ] **Protocol additions, attach/btw (run 6):** `turn.send.attachments`, `attachment.get`, `content.attachments`;
       `aside.ask/list/cancel/delete` and events `aside_updated`, `aside_delta`.
 

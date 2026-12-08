@@ -417,7 +417,7 @@ impl Store {
     /// Hard-deletes what was soft-deleted before `cutoff` (unix ms): btws, Views, and branches with
     /// their subtree, their plans and the btws asked from them. A btw or View pointing at a purged
     /// branch loses the link (a View then renders that tab as gone). Returns the rows removed (nodes + asides). Nothing calls it yet.
-    // ponytail: no scheduler; call it from a startup sweep (e.g. 30 days) when trash grows.
+    // ponytail: no scheduler; call it from a startup sweep (e.g. 30 days) when soft-deleted rows grow.
     #[allow(dead_code)] // only the unit test calls it until then
     pub fn purge_deleted(&self, cutoff: i64) -> DbResult<usize> {
         let mut db = self.db();
@@ -1205,6 +1205,14 @@ mod tests {
         node(2, None, r#"{"text":"s","starred":true}"#);
         node(3, None, r#"{"text":"a","state":"archived"}"#);
         node(4, Some(1), r#"{"text":"reply"}"#);
+        // A non-root node carrying a stale trashed state is rewritten too (no "trashed" survives),
+        // and a row that is not JSON at all is left alone instead of failing the migration.
+        node(
+            5,
+            Some(4),
+            r#"{"text":"odd","state":"trashed","starred":false}"#,
+        );
+        node(6, Some(4), "not json");
         drop(conn);
 
         let s = Store::open(&path).unwrap();
@@ -1251,6 +1259,13 @@ mod tests {
         assert_eq!(content(2), json!({"text": "s"}));
         assert_eq!(content(3), json!({"text": "a", "state": "archived"}));
         assert_eq!(content(4), json!({"text": "reply"}));
+        assert_eq!(content(5), json!({"text": "odd", "state": "archived"}));
+        let raw: String = db
+            .query_row("SELECT content_json FROM nodes WHERE id = 6", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(raw, "not json");
         let version: i64 = db
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .unwrap();

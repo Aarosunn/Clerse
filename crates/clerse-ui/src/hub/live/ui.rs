@@ -19,19 +19,6 @@ pub const MODELS: [&str; 4] = ["Fable 5.2", "Opus 5.5", "Sonnet 5.5", "Haiku 5.5
 pub const COLUMNS: [&str; 5] = ["Name", "Collection", "Chats", "Last active", "Status"];
 const LAST_ACTIVE: usize = 3;
 
-/// A dropdown: the settings model row (the only one today).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum MenuKind {
-    Model,
-}
-
-/// The rows of a dropdown.
-pub fn options(kind: MenuKind) -> Vec<&'static str> {
-    match kind {
-        MenuKind::Model => MODELS.to_vec(),
-    }
-}
-
 /// The first click on a column sorts the way a reader expects: names A to Z, counts and times
 /// biggest / newest first, status waiting first.
 fn natural_asc(col: usize) -> bool {
@@ -41,7 +28,8 @@ fn natural_asc(col: usize) -> bool {
 /// A UI-only change.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum UiAction {
-    Open(MenuKind),
+    /// Open the settings sheet's model dropdown (the Hub's only dropdown).
+    Open,
     Close,
     /// Move the dropdown cursor.
     Move(isize),
@@ -55,8 +43,8 @@ pub enum UiAction {
 pub struct MenuUi {
     /// (column, ascending). Default: last active, newest first.
     pub sort: (usize, bool),
-    /// The open dropdown and its cursor row.
-    pub open: Option<(MenuKind, usize)>,
+    /// The model dropdown's cursor row while it is open.
+    pub open: Option<usize>,
     /// The model picked in the settings dropdown (index into [`MODELS`]).
     pub model: Option<usize>,
 }
@@ -72,30 +60,19 @@ impl Default for MenuUi {
 }
 
 impl MenuUi {
-    /// The row a dropdown shows as chosen.
-    pub fn chosen(&self, kind: MenuKind) -> Option<usize> {
-        match kind {
-            MenuKind::Model => self.model,
-        }
-    }
-
     pub fn apply(&mut self, a: UiAction) {
         match a {
-            UiAction::Open(k) => self.open = Some((k, self.chosen(k).unwrap_or(0))),
+            UiAction::Open => self.open = Some(self.model.unwrap_or(0)),
             UiAction::Close => self.open = None,
             UiAction::Move(d) => {
-                if let Some((k, c)) = self.open {
-                    let last = options(k).len() as isize - 1;
-                    self.open = Some((k, (c as isize + d).clamp(0, last) as usize));
+                if let Some(c) = self.open {
+                    let last = MODELS.len() as isize - 1;
+                    self.open = Some((c as isize + d).clamp(0, last) as usize);
                 }
             }
             UiAction::Pick(i) => {
-                if let Some((k, _)) = self.open.take()
-                    && i < options(k).len()
-                {
-                    match k {
-                        MenuKind::Model => self.model = Some(i),
-                    }
+                if self.open.take().is_some() && i < MODELS.len() {
+                    self.model = Some(i);
                 }
             }
             UiAction::Sort(col) if col < COLUMNS.len() => {
@@ -173,7 +150,7 @@ impl KeyBtn {
 /// What a click asks for.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Click {
-    /// Sidebar row (or collapsed icon): 0 Home, 1.. the workspaces.
+    /// Sidebar row (or collapsed icon): 0 Recent, 1 Archive, then the workspaces.
     Nav(usize),
     /// The top-bar chevron: collapse or expand the sidebar, like `b`.
     Sidebar,
@@ -215,7 +192,7 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
     }
     match c {
         Click::Ui(a) => {
-            if matches!(a, UiAction::Open(MenuKind::Model)) && st.editing == Editing::Model {
+            if a == UiAction::Open && st.editing == Editing::Model {
                 st.editing = Editing::None;
                 st.text.clear();
             }
@@ -330,7 +307,7 @@ fn nav(st: &mut MenuState, live: &Live, i: usize) -> Option<Action> {
         n => {
             let id = workspaces(live)
                 .iter()
-                .filter(|w| w.p.state == ItemState::Active)
+                .filter(|w| HomeView::Recent.passes(w.p))
                 .nth(n - NAV_ROWS)
                 .map(|w| w.p.id)?;
             st.home_view = HomeView::Recent;
@@ -378,7 +355,7 @@ pub(super) fn menu_key(st: &mut MenuState, key: &str) {
         "j" | "down" => st.ui.apply(UiAction::Move(1)),
         "k" | "up" => st.ui.apply(UiAction::Move(-1)),
         "enter" => {
-            if let Some((_, c)) = st.ui.open {
+            if let Some(c) = st.ui.open {
                 st.ui.apply(UiAction::Pick(c));
             }
         }

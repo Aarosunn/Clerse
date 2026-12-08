@@ -122,7 +122,7 @@ pub(super) fn shell(cx: &Ctx, current: Current, status: StatusLine) -> Shell {
             collections: cx
                 .all
                 .iter()
-                .filter(|w| w.p.state == ItemState::Active)
+                .filter(|w| HomeView::Recent.passes(w.p))
                 .map(|w| {
                     let on = current == Current::Ws(w.p.id);
                     nav(

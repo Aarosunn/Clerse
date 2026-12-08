@@ -98,9 +98,11 @@ impl HomeView {
     /// In sidebar order.
     pub const ALL: [HomeView; 2] = [HomeView::Recent, HomeView::Archive];
 
-    fn passes(self, p: &Project) -> bool {
+    /// Recent takes every state but Archived: `Unknown` (a newer daemon's state) lists like
+    /// Active, as records.rs promises.
+    pub(super) fn passes(self, p: &Project) -> bool {
         match self {
-            HomeView::Recent => p.state == ItemState::Active,
+            HomeView::Recent => p.state.is_active(),
             HomeView::Archive => p.state == ItemState::Archived,
         }
     }
@@ -245,8 +247,8 @@ pub enum Action {
     /// `u` / `ctrl-r` outside a text field: the Hub stack's undo / redo (`Model::undo/redo`).
     Undo,
     Redo,
-    /// Leave the menu, then run these canvas keys as if pressed there (`ctrl-n` in the Hub).
-    Run(&'static [&'static str]),
+    /// `ctrl-n` in the Hub: leave the menu for the canvas's add-by-path field.
+    AddByPath,
     /// The folder picker for a new workspace (the view's `ctrl-o`); the Hub stays open, as it
     /// does for `ctrl-o` pressed there.
     PickFolder,

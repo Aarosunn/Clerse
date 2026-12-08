@@ -109,11 +109,7 @@ pub(super) fn menu_page() -> impl IntoElement {
                 )),
         )
         .child(row().gap(u(16.)).child(seg_icons(0)).child(seg_icons(2)))
-        .child(search_field(
-            "Search workspaces, chats and files",
-            Some("ctrl k"),
-            400.,
-        ));
+        .child(search_field("Search Recent", Some("/"), 400.));
     let atoms = spaced(
         "checkbox, toggle, slider, dropdown, meter, badge, dots, keycaps",
         300.,
@@ -153,7 +149,7 @@ pub(super) fn menu_page() -> impl IntoElement {
             .child(kbd("j"))
             .child(kbd("k"))
             .child(kbd("space"))
-            .child(kbd("ctrl k"))
+            .child(kbd("ctrl r"))
             .child(kbd_icon(Icon::CornerDownLeft)),
     );
 

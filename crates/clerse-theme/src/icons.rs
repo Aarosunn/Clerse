@@ -56,7 +56,6 @@ icons! {
     Folder => "folder",
     FolderOpen => "folder-open",
     Clock => "clock",
-    Star => "star",
     CirclePlay => "circle-play",
     CircleAlert => "circle-alert",
     Archive => "archive",
@@ -89,18 +88,12 @@ icons! {
     TerminalWide => "terminal-wide",
     // Two boxes joined by an elbow with clear space (rail Canvas button).
     Flow => "flow",
-    // Filter funnel (Lucide funnel), for the menu's "All threads" chip.
-    Funnel => "funnel",
     // Closed folder with the tab bar (Lucide folder-closed): menu collections and breadcrumbs.
     FolderClosed => "folder-closed",
-    // Plain trash can without the inner bars (Lucide trash).
-    Trash => "trash",
     // Info circle (Lucide info): settings "About".
     Info => "info",
     // Wide rounded window with a header line (Lucide app-window, ticks removed): "Appearance".
     AppWindow => "app-window",
-    // Branch with three nodes (Lucide git-branch plus a node at the top of the stem): palette rows.
-    GitBranch3 => "git-branch-3",
     // Two stacked sheets (Lucide copy): the copy button under a message of yours.
     Copy => "copy",
     // Tool lines of a thread (owner's preview): the wrench before each, the ring that turns while one runs.

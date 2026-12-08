@@ -573,3 +573,26 @@ fn only_a_turn_start_marks_its_reply_followed() {
     m.apply(Event::NodeCreated { node: other });
     assert_eq!((m.selected, m.followed), (Some(8), Some(8)));
 }
+
+/// H1 review: migration 0017 turned old trashed projects into archived ones, and `project.list`
+/// now returns them too. Launch opens the first workspace not archived, and only falls back to an
+/// archived one when every workspace is archived.
+#[test]
+fn launch_opens_the_first_unarchived_workspace_and_falls_back_to_an_archived_one() {
+    let archived = |id, name| Project {
+        state: clerse_protocol::ItemState::Archived,
+        ..project(id, name)
+    };
+    let mut m = Model::new("/");
+    m.on_connected();
+    let list = json!([archived(1, "old"), project(2, "live"), project(3, "next")]);
+    let calls = m.on_response(&Call::ProjectList {}, Ok(list));
+    assert_eq!(m.project, Some(2));
+    assert_eq!(calls[0], Call::EventsSubscribe { project_id: 2 });
+
+    let mut m = Model::new("/");
+    m.on_connected();
+    let list = json!([archived(1, "old"), archived(2, "older")]);
+    m.on_response(&Call::ProjectList {}, Ok(list));
+    assert_eq!(m.project, Some(1));
+}

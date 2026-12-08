@@ -48,11 +48,11 @@ impl Workbench {
             l.send_all(refresh);
         }
         l.sync_guard();
-        let replay = std::mem::take(&mut l.model.replay);
+        let pick = std::mem::take(&mut l.model.pick_folder);
         self.after_model(window, cx);
-        // View actions the menu asked for (the folder picker), as their keys would on the canvas.
-        for k in replay {
-            self.view_key(k, window, cx);
+        // The New button asked for the folder picker (a view action).
+        if pick {
+            self.pick_project(window, cx);
         }
         true
     }
@@ -74,20 +74,12 @@ impl Workbench {
         let calls = l.model.menu_click(click);
         l.send_all(calls);
         l.sync_guard();
-        let replay = std::mem::take(&mut l.model.replay);
+        let pick = std::mem::take(&mut l.model.pick_folder);
         self.after_model(window, cx);
-        for k in replay {
-            self.view_key(k, window, cx);
-        }
-        cx.notify();
-    }
-
-    /// A view action the menu asked for (`Model::replay`), by its canvas key name.
-    pub(crate) fn view_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
-        // The Hub's New button: the folder picker.
-        if key == "ctrl-o" {
+        if pick {
             self.pick_project(window, cx);
         }
+        cx.notify();
     }
 
     /// The view follows the model: focus goes where the mode says, a refused prompt goes back

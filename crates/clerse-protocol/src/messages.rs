@@ -66,7 +66,7 @@ pub enum Call {
     NodeList { project_id: ProjectId },
     /// → `null`. Deletes the branch that starts at `node_id` (soft: it and everything under it
     /// leave `node.list`; `node.restore` undoes). Emits `node_deleted`. `bad_request` for a root
-    /// (trash a chat with `chat.update`) or while a turn runs in it; `not_found` if unknown or hidden.
+    /// (archive a chat with `chat.update`) or while a turn runs in it; `not_found` if unknown or hidden.
     #[serde(rename = "node.delete")]
     NodeDelete { node_id: NodeId },
     /// → `Node[]`: what came back, in preorder (`[]` when `node_id` was not deleted). Emits

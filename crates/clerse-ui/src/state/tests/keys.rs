@@ -510,3 +510,17 @@ fn input_edits_respect_utf8_boundaries() {
     i.edit("delete");
     assert_eq!(i.text, "y");
 }
+
+/// SPEC §7.3: `:` and ctrl-k open no command palette (removed in H1): on the canvas both keys do
+/// nothing at all, not even a "not in v0" status line.
+#[test]
+fn colon_and_ctrl_k_do_nothing_on_the_canvas() {
+    let mut m = model();
+    m.status = "ready".into();
+    let (mode, sel) = (m.mode, m.selected);
+    for k in [":", "ctrl-k"] {
+        assert!(m.key(k).is_empty(), "{k}");
+        assert_eq!(m.status, "ready", "{k}");
+        assert_eq!((m.mode, m.selected), (mode, sel), "{k}");
+    }
+}

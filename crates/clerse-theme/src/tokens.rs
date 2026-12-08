@@ -204,13 +204,13 @@ pub const PILL_FAILED_DOT: u32 = 0xFF7B66;
 pub const TITLE_FIELD_FILL_A: u32 = 0x00000038;
 /// Selected text in the title field (preview `.tt-in::selection`: rgba(241,227,200,.35)).
 pub const TITLE_SELECTION_A: u32 = 0xF1E3C859;
-/// Selection bar in the menu. Sampled from design/menu/menu-4-organize.png at (1220,190); not in the handoff table.
+/// The settings sheet's highlighted card (the only user since H1 cut Organize, whose selection bar it was). Sampled from design/menu/menu-4-organize.png at (1220,190); not in the handoff table.
 pub const SELECTION_BAR: u32 = 0x242322;
-/// Marked row tint. Sampled from design/menu/menu-4-organize.png at (1400,975); not in the handoff table.
+/// Marked row tint (`ws_table` rows with `marked`; Hub marks return in H4a). Sampled from design/menu/menu-4-organize.png at (1400,975); not in the handoff table.
 pub const MARKED_TINT: u32 = 0x251F1D;
-/// Filled checkbox. Sampled from design/menu/menu-4-organize.png at (570,975); not in the handoff table.
+/// Filled checkbox (the `checkbox` atom, markdown task lists). Sampled from design/menu/menu-4-organize.png at (570,975); not in the handoff table.
 pub const CHECKBOX_FILL: u32 = 0xDEDCD7;
-/// Empty checkbox outline. Sampled from design/menu/menu-4-organize.png at (564,415); not in the handoff table.
+/// Empty checkbox outline (the `checkbox` atom, markdown task lists, a window's scrollbar). Sampled from design/menu/menu-4-organize.png at (564,415); not in the handoff table.
 pub const CHECKBOX_BORDER: u32 = 0x4A4846;
 /// Toggle on track. Sampled from design/misc/misc-7-settings-sheet.png at (2548,1228); not in the handoff table.
 pub const TOGGLE_ON: u32 = 0xD9D7D2;
@@ -240,9 +240,9 @@ pub const COUNTDOWN_FILL: u32 = 0xDCA197;
 
 /// Minimap tile inside the viewport. Sampled from design/canvas/canvas-1-workbench.png at (2900,1782); not in the handoff table.
 pub const MINIMAP_TILE_IN_VIEW: u32 = 0x4E4C49;
-/// Raised button fill (the selection bar's focused "Move to"). Sampled from design/menu/menu-4-organize.png at (600,190); not in the handoff table.
+/// Raised button fill (`ButtonKind::Raised`, the composer's hover and pressed controls; first seen on Organize's "Move to", cut in H1). Sampled from design/menu/menu-4-organize.png at (600,190); not in the handoff table.
 pub const RAISED_BUTTON_FILL: u32 = 0x3A3836;
-/// Raised button outline. Sampled from design/menu/menu-4-organize.png at (583,190); not in the handoff table.
+/// Raised button outline (`ButtonKind::Raised`). Sampled from design/menu/menu-4-organize.png at (583,190); not in the handoff table.
 pub const RAISED_BUTTON_BORDER: u32 = 0x524F4B;
 
 /// Open attachment chip (its window is showing). Sampled from design/canvas/canvas-1-workbench.png at (1720,1142); not in the handoff table.

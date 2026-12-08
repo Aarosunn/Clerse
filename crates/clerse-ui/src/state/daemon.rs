@@ -185,7 +185,15 @@ impl Model {
                     // The menu opened: the current project is live already; load the others.
                     return self.load_others(cur);
                 }
-                match keep.or(self.projects.first().map(|p| p.id)) {
+                // Launch prefers a workspace not archived (old trashed ones are archived since
+                // migration 0017); an all-archived list still opens its first.
+                let launch = self
+                    .projects
+                    .iter()
+                    .find(|p| p.state.is_active())
+                    .or(self.projects.first())
+                    .map(|p| p.id);
+                match keep.or(launch) {
                     Some(id) => {
                         self.status = "ready — ? for keys".into();
                         let mut calls = self.open_project(id);

@@ -4,9 +4,7 @@ use super::Tx;
 use super::sh;
 use super::shell::icon_of;
 use crate::canvas::fit;
-use crate::hub::live::{
-    Click, MenuKind, SheetAction, SheetUi, UiAction, WHEN, slider_value, track_fraction,
-};
+use crate::hub::live::{Click, SheetAction, SheetUi, UiAction, WHEN, slider_value, track_fraction};
 use crate::hub::model::*;
 use clerse_theme::components::*;
 use clerse_theme::tokens::*;
@@ -344,7 +342,7 @@ fn right(s: &Settings, pane_w: f32, tx: &Tx, local: &SheetUi) -> Div {
                             a.on(Click::Ui(if open {
                                 UiAction::Close
                             } else {
-                                UiAction::Open(MenuKind::Model)
+                                UiAction::Open
                             })),
                             move |i, w, cx| b.send(Click::Ui(UiAction::Pick(i)), w, cx),
                             move |w, cx| c.send(Click::Dismiss, w, cx),
