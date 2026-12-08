@@ -1,0 +1,230 @@
+# fixtures/claude
+
+Real `claude` stdout (stream-json, one JSON value per line), sanitized. Never hand-edited
+(CLAUDE.md): re-record instead. `clerse-fake-claude` replays them; parser and daemon tests read
+them (`crates/clerse-daemon/src/drivers/claude/tests.rs`, `tests/daemon.rs`).
+
+## How a fixture is made
+
+- **Recorder**: the real-tier capture tests in `crates/clerse-daemon/tests/real/captures.rs`
+  (helpers in `record.rs`). Each capture is one `RealRun` (`run.rs`): gated by `CLERSE_REAL=1`,
+  every `claude` process capped at $1 through `scripts/claude-capped.sh`, one row per run in
+  `docs/status/cost-ledger.csv`, refused if spent + reserve could pass $50.
+- **Two routes**: through the daemon (`client::run_daemon`: the daemon's own argv, env scrub and
+  permission bridge), or `record::Direct` for a flag the daemon cannot pass yet: the daemon's chat
+  argv (`record::chat_args`, checked against the daemon's real spawn by the free test
+  `the_recorders_argv_is_the_daemons`) with another `--permission-mode` or extra flags, env
+  scrubbed by `clerse_daemon::scrub_claude_env`.
+- **Approvals**: none, in every capture. Every `can_use_tool` is denied ("real-tier recording:
+  not approved"). No capture needed an approval: the subagent's spawn and its Glob/Read inside
+  the project were never asked.
+- **Run one**: `CLERSE_REAL=1 cargo test -p clerse-daemon --test real real_capture_subagent --
+  --ignored --nocapture`.
+- **Raw stdout** is kept in `target/tmp/fixture-raw/` (build dir, never committed; it holds the
+  unsanitized text), with the run's project path beside it (`<name>.cwd`), so a fixture can be
+  re-sanitized after a rule change without spending again. Run exactly:
+  `CLERSE_SANITIZE=1 cargo test -p clerse-daemon --test real sanitize_committed_fixtures --
+  --ignored` (it also re-sanitizes every committed file in place). Rewritten lines are printed
+  with sorted keys by the sanitizer itself, so the output does not depend on which serde_json
+  features a build unifies (`preserve_order`); keep to this `-p` invocation anyway.
+- **Scratch project**: an empty `proj` dir in the run's temp dir, written as
+  `/tmp/clerse-fixture-proj` (its transcript key as `-tmp-clerse-fixture-proj`).
+- **Left on the recording machine**: the run's temp dir is deleted, but the CLI keeps each
+  session's transcript under `~/.claude/projects/-tmp-clerse-real-*`. That is outside the repo;
+  the recorder does not delete it.
+
+## Sanitizer (`crates/clerse-daemon/tests/real/fixture.rs`)
+
+The free check `committed_fixtures_hold_no_personal_data` fails if any file here (this one too)
+has: this machine's `$HOME`, or `$USER` or its host name as a word; a home dir other than
+`/home/user`; an MCP tool name (the `mcp` + `__` prefix); an email; a key that may name the
+account (containing organization, account or email, `org_id`, or ending in `uuid` other than the
+CLI's message ids); a token-looking string (a provider key prefix from `CREDENTIAL_PREFIXES`, the
+o-auth word in any case, a run of 40+ chars mixing case and digits, or 40+ hex chars with a
+digit; signature and base64 blobs are exempt; `msg_…`, `toolu_…` ids and uuids are short enough;
+this file cannot spell those words out); or anything the sanitizer would still change. Each file
+must also be a fixed point of `sanitize`. Neither the check nor the sanitizer reads `~/.claude`.
+
+`sanitize` works line by line. An unchanged line is kept byte for byte; a changed line is
+re-serialized with sorted keys and every number as recorded (its own JSON reader parses floats
+with Rust's correctly rounded parser; serde_json's default one can be one ULP off, and its
+`float_roundtrip` feature would change float parsing for the whole workspace's tests). Non-JSON
+lines are kept as they are. Rules:
+
+- **Paths**: the run's project becomes `/tmp/clerse-fixture-proj`; `$HOME` and any other home
+  dir become `/home/user`; `messaging_socket_path` becomes `/run/user/1000/cc-socks/0.sock`
+  (it holds a pid).
+- **Credentials**: `credential_expires_at` is removed.
+- **Hook lines are dropped** (`system` subtypes `hook_started`, `hook_response`, …): they name
+  the user's hooks and carry their exit codes and output. Nothing in Clerse reads them.
+- **Config echo**, in `system` and `control_response` lines only: `mcp_servers`, `mcpTools`,
+  `mcpInstructions` are emptied and any list entry with an MCP name is dropped.
+- **Built-in names (the rule)**: `slash_commands`, `terminal_slash_commands` and `skills` keep
+  only the names in the committed built-in list for the capture's CLI version
+  (`crates/clerse-daemon/tests/real/builtin-<version>.txt`, else the newest list), and
+  `agents` only that list's agents. A list is made from the recordings, never by hand: its
+  `[commands]` are exactly the names and aliases that version's `commands_changed` lines mark
+  `builtin: true`, which the free test `the_builtin_lists_are_the_recorded_marks` checks. A
+  capture on a new CLI version fails that test until its list is committed (then re-sanitize
+  from the raw capture). `commands` keeps the `builtin: true` entries the list names;
+  `skillFrontmatter` keeps `source: "built-in"`; `plugins` keeps `path: "builtin"`;
+  `memoryFiles` keeps only `type: "Project"` entries.
+- **Context sizes** (the `get_context_usage` answer): a category for something dropped carries
+  only what is kept: `mcp_*` categories 0, `custom_agents`, `memory_files` and `skills` the
+  tokens of the kept entries (and `skills.totalSkills`/`includedSkills` their count); `gridRows`
+  squares follow their category; `messageBreakdown.attachmentsByType` entries named `mcp_*` or
+  `hook_*` are 0. A ToolSearch result's `tool_use_result.total_deferred_tools` is 0 (it counts
+  the user's MCP tools).
+- **Rate limits**: a `rate_limit_event` keeps its shape (every key; `status` and
+  `rateLimitType` as recorded) with placeholder values: `utilization` 0.5 (0.95 when its
+  window's `status` is `allowed_warning`, 1.0 when `rejected`), `resetsAt` 1800000000 for
+  `five_hour` and other windows, 1800604800 for `seven_day`, `surpassedThreshold` 0.9,
+  `overageStatus` `rejected`, `overageDisabledReason` `redacted`, `isUsingOverage` and
+  `overageEnabled` false.
+- **Left alone**: ids; the context answer's aggregates (`totalTokens`, `percentage`,
+  `apiUsage`), `slashCommands` counts and the other attachment sizes: sizes of a mix of the CLI's
+  and the user's config, with no names in them; `apiKeySource: "none"`.
+
+## The fixtures
+
+Cost is the CLI's own `total_cost_usd` (cumulative per session) from the file's `result` lines.
+
+### CLI 2.1.339 (batch B4, 2026-12-08, Haiku unless named)
+
+| fixture | route and flags | cost | shows |
+|---|---|---|---|
+| `subagent` | daemon chat turn (`--permission-mode manual`, stdio bridge, `--tools` allowlist) | 0.011148 | a general-purpose subagent on haiku: TaskCreate, Glob, Read, TaskUpdate |
+| `mode_auto` | Direct, `--permission-mode auto` | 0.007713 | a Write and a Bash with no control_request |
+| `mode_plan` | daemon turn with `permission_mode: plan` (`--permission-mode plan --model haiku`) | 0.127040 | plan mode answers on Sonnet |
+| `session_clear` | Direct, manual: a turn, then the literal `/clear`, then a question | 0.008804 (4390 + 4414 micro-dollars, two sessions) | `/clear` in `-p` mode |
+| `session_resumed` | Direct, manual, `--resume <session_clear's first session> --fork-session` | 0.005206 (0.000816 for its turn) | the fork remembers |
+| `session_fresh` | Direct, manual | 0.003897 | a fresh session does not |
+| `model_haiku`, `model_sonnet`, `model_opus`, `model_fable` | Direct, manual, `--model <alias>`, prompt `/model` | 0 each | the alias each init reports |
+| `model_fable_turn` | Direct, manual, `--model fable`, a one-word turn | 0.505104 | the API accepts `fable` |
+| `tasks_chat` | daemon chat turn | 0.006917 | TaskCreate and TaskUpdate, never asked |
+| `tasks_btw` | daemon btw on that turn (`aside.ask`: `--permission-prompts none`, forks the chat's session, same task list) | 0.003601 | TaskUpdate in a btw, never asked |
+
+Ledger rows `real_capture_*`: one per run (11 runs) plus one correction row. B4's rows add up to
+$0.679430, of which $0.004390 is counted twice (see `session_clear` below), so B4 really spent
+$0.675040.
+
+### Older captures (sanitized by earlier recorders)
+
+| fixture | CLI | shows |
+|---|---|---|
+| `allow`, `deny`, `ask`, `resume` | 2.1.332 | Bash allowed; Write denied; AskUserQuestion as a `can_use_tool`; a `--resume` turn |
+| `multiturn`, `fork_at` | not kept (init reduced) | two turns in one live process (cumulative totals); `--resume-session-at` fork |
+| `api_error` | not kept | `--model no-such-model`: `is_error: true`, `api_error_status` 404 |
+| `gone`, `gone_uuid` | not kept | `--resume` of a missing session / uuid |
+| `attach`, `aside_A`, `aside_deny` | not kept | image attachment; btw with the chat's tool list; btw Write denied by the CLI |
+| `bg_idle`, `plan` | 2.1.332 | a parked process woken by a background shell; plan mode writes its plan file unasked |
+| `plan_tasks`, `btw_tasks`, `btw_fork_notasks` | 2.1.333 | Task tools in a chat; btw with and without `CLAUDE_CODE_TASK_LIST_ID` |
+| `context_usage.json` | not kept | the `get_context_usage` control_response |
+
+Git history note: commits before B4 of `api_error`, `aside_A`, `aside_deny`, `attach`,
+`bg_idle`, `fork_at`, `multiturn`, `plan` still hold `credential_expires_at` and a pid-based
+`messaging_socket_path`; those of `aside_A`, `aside_deny`, `attach`, `btw_fork_notasks`,
+`btw_tasks`, `plan`, `plan_tasks` hold real rate-limit values, and those of `btw_fork_notasks`,
+`btw_tasks`, `plan_tasks` hook lines. History is not rewritten.
+
+## Findings on CLI 2.1.339
+
+**(a) Subagent stream** (`subagent`)
+- The init's `tools` lists `Task`, but the call is a top-level `tool_use` named `Agent`, input
+  `{description, subagent_type: "general-purpose", model: "haiku", run_in_background: false,
+  prompt}`.
+- The subagent's own lines are `user`/`assistant` lines whose `parent_tool_use_id` is that call's
+  id (13 here): first its prompt as a `user` text line, then one `assistant` line per tool call
+  (`message.model: "claude-haiku-5-5"`), then a `user` `tool_result` line per call. No
+  `stream_event` deltas for the subagent. Its four first calls (ToolSearch, Glob, Read, Read) all
+  arrived before their four results.
+- Lifecycle, as top-level `system` lines: `task_started` (`task_id`, `run_id`, `tool_use_id`,
+  `description`, `subagent_type`, `is_backgrounded: false`, `spawn_depth: 1`,
+  `task_type: "local_agent"`, `prompt`); one `task_progress` per subagent tool call, written just
+  before that call's `assistant` line (`description` such as "Reading a.txt", `usage`
+  `{total_tokens, tool_uses, duration_ms}`, `last_tool_name`); `task_updated`
+  (`patch: {status: "completed", end_time}`); `task_notification` (`status: "completed"`,
+  `summary`, `output_file`, `usage`).
+- The spawn's result line carries `tool_use_result` with `agentType`, `resolvedModel:
+  "claude-haiku-5-5"`, `toolsUsed`, `totalDurationMs`, `totalTokens`, `totalToolUseCount`,
+  `toolStats`, `usage`. No effort is reported anywhere (the init has
+  `per_turn_effort_active: true`).
+- The subagent can use the Task tools (it created and completed task #1). Nothing was asked:
+  no control_request for the spawn, Glob, Read or the Task tools under `manual`.
+- `parse_line` drops every line with a `parent_tool_use_id`, so the daemon sees only the
+  `Agent` call, its result and the main reply.
+
+**(b) Permission modes** (`mode_auto`, `mode_plan`)
+- `--permission-mode auto`: init `permissionMode: "auto"` (not mapped to `acceptEdits`). A Write
+  of `probe.txt` and a Bash `cat probe.txt` ran with no control_request (the file existed
+  afterwards): auto skips the permission bridge for these.
+- `--permission-mode plan` with `--model haiku`: init `permissionMode: "plan"`. The init says
+  `model: "claude-haiku-5-5"`, but the reply's `message.model` is `claude-sonnet-5-5` and
+  `modelUsage` has only Sonnet. Two samples (`mode_plan` on 2.1.339 and `plan` on 2.1.332):
+  plan mode answered on Sonnet with `--model haiku`. Plan mode with `--model sonnet`, `opus` or
+  `fable` is untested. A one-word reply cost $0.127 (31,749 cache-creation tokens on Sonnet).
+- The daemon's `--permission-mode manual` reads back as `permissionMode: "default"`.
+
+**(c) Sessions and `/clear`** (`session_*`)
+- Fresh: one init with a new `session_id`; asked for the code word, it answers NONE.
+- `--resume S --fork-session` after S's process exited: a new `session_id` (not S), and it
+  remembers (PINEAPPLE). Its `total_cost_usd` (0.00520582) includes the source session's
+  (0.00438981; output tokens 76 = 66 + 10), as `per_turn_cost` assumes.
+- A btw forked from a live chat does not: `tasks_btw`'s total (0.00360085) is below
+  `tasks_chat`'s (0.00691687), so it is the btw's own turn only. **Open question** (not fixed
+  here): which cost base does the daemon use for a btw fork of a live chat? If it subtracts the
+  chat's total, as for a resumed fork, the btw's cost comes out as 0.
+- The literal `/clear` sent as a user message in `-p` stream-json mode: after the previous
+  `result` comes a `conversation_reset` line (`trigger: "clear"`, `new_conversation_id`,
+  `user_message_uuid`, `timestamp`), a `system:background_tasks_changed` (`tasks: []`), a
+  `system:init` with a new `session_id`, and a `result` with `result: ""`,
+  `local_command: "clear"`, `num_turns: 0`, `total_cost_usd: 0` in the new session. The next
+  message gets another init (same new id) and has no memory (NONE). `new_conversation_id` is
+  not the new `session_id`.
+- The new session's totals start again from 0, so a process's spend is the sum of each
+  session's last total. The ledger's `process_cost` (and `scripts/smoke-real.sh`) now add the
+  total before each `conversation_reset`, so a process that clears is never undercounted.
+- Ledger note: this capture's own row (0.013517) was not short. Its second process,
+  `session_resumed`, forked the first session after it exited and re-reported that session's
+  $0.004390 in its own total. The correction row appended afterwards (the row whose test field
+  says "correction: the spend before its /clear") therefore counts that $0.004390 a second
+  time: the ledger is conservative by $0.004390. The ledger is append-only, so the row stays.
+- If the daemon ever sends a literal `/clear`, `per_turn_cost`'s base must reset at the new
+  session id.
+- Files: the transcript dir held `<S1>.jsonl` and `memory` before `/clear`; after it, `<S1>.jsonl`
+  is still there and `<S2>.jsonl` is added. Nothing was deleted. No control_request.
+
+**(d) `--model` aliases** (`model_*`)
+- init `model`: haiku is `claude-haiku-5-5`, sonnet `claude-sonnet-5-5`, opus `claude-opus-5-5`,
+  fable `claude-fable-5-2`.
+- `/model` is answered locally, with no model call: a synthetic `assistant` line
+  (`model: "<synthetic>"`) and a `result` with `local_command: "model"`, `total_cost_usd: 0`, and
+  text such as "Current model: `Fable 5.2` (effort: low)", then the usage line: "Available:
+  sonnet, opus, haiku, fable, best, sonnet[1m], opus[1m], fable[1m], opusplan, default, or a
+  full model ID." Default effort shown: haiku medium, sonnet medium, opus xhigh, fable low.
+- The API accepts `fable` (`model_fable_turn`): a one-word turn answered OK from
+  `message.model: "claude-fable-5-2"`, `is_error: false`. It cost $0.505104: 31,558
+  cache-creation tokens on Fable (`costUSD` in `modelUsage`), far more than the cents expected.
+  Budget any real Fable test accordingly.
+- `/cost` (an alias of the built-in `usage`) is local and free too, but it prints the account's
+  usage (reset times in the local time zone, request counts, top MCP servers): recorded once,
+  not committed.
+
+**(e) Task tools under the daemon's flags** (`tasks_chat`, `tasks_btw`)
+- Chat (`manual` + `--permission-prompt-tool stdio`): ToolSearch (`select:TaskCreate,TaskUpdate`),
+  TaskCreate ("Task #1 created successfully: probe"), TaskUpdate; zero control_requests.
+- Btw (`manual` + `--permission-prompts none`, forked from the chat, same task list):
+  ToolSearch, TaskUpdate ("Updated task #1 status"); zero control_requests.
+- The Task tools are deferred: the model loads them with ToolSearch first (`tool_reference`
+  results).
+
+**Also seen on 2.1.339**
+- Without the sanitizer, the init lists the user's MCP servers and tools, plugin-namespaced
+  skills and agents, and non-built-in plugins with their paths; `commands_changed` lines list
+  every command with its description.
+- New on most lines: `written_at`. New init fields: `per_turn_effort_active`,
+  `memory_paths.auto`, `messaging_socket_path`.
+
+**Still unknown**: whether a describe tool can be offered without changing the `--tools`
+allowlist (ADR 0010: the btw's cache prefix); writes after a plan is approved; plan mode's model
+with `--model` other than haiku; Bypass (never run for real: fake-claude only).

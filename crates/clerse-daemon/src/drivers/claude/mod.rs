@@ -1,7 +1,8 @@
 //! Driving `claude -p`: building the command (`command`), parsing its stream-json stdout
 //! (`parser`), running one turn (`turn`).
 //!
-//! Wire format verified against claude 2.1.332; see `fixtures/claude/` and ADR 0001.
+//! Wire format verified against claude 2.1.332, and re-checked on 2.1.339 by the captures listed
+//! in `fixtures/claude/README.md` (replayed in `tests.rs`); see ADR 0001.
 
 mod command;
 mod parser;

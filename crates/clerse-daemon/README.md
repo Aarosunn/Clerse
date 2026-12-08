@@ -72,7 +72,16 @@ prompts, and serves the `clerse-protocol` API as NDJSON on a Unix socket.
 - The run's `claude` goes through `scripts/claude-capped.sh` (spawned by the daemon, so
   env-scrubbed): `--max-budget-usd 1` per process, at most `max_processes`, each process's stdout
   kept in the run's dir. The spend is summed from that stdout: per process, the last `result`'s
-  `total_cost_usd`, or $1 if a turn was still running.
+  `total_cost_usd`, or $1 if a turn was still running, plus the last total before each
+  `conversation_reset` (a literal `/clear` restarts the session's totals).
 - `client.rs`: `run_daemon(&run)` refuses a `global/claude_bin` setting (it would bypass the
-  wrapper); `Client::ended` waits without panicking, so the run is recorded before any assert.
+  wrapper); `Client::ended` / `aside_ended` wait without panicking (denying every permission
+  request), so the run is recorded before any assert.
   `scripts/smoke-real.sh` follows the same rules.
+- Fixtures: `captures.rs` records `fixtures/claude/*.ndjson` (the recorder is `record.rs`: through
+  the daemon, or `record::Direct` with the daemon's argv for a flag the daemon cannot pass yet);
+  `fixture.rs` sanitizes them against the committed built-in name lists (`builtin-<version>.txt`;
+  nothing reads `~/.claude`), and the free test `committed_fixtures_hold_no_personal_data` scans
+  every committed fixture. Raw captures stay in `target/tmp/fixture-raw/` for a free re-sanitize
+  (`sanitize_committed_fixtures`). How each fixture was made, the sanitizer rule and the CLI
+  findings: `fixtures/claude/README.md`.

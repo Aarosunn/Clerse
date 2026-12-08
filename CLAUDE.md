@@ -11,7 +11,7 @@ Clerse is a keyboard-driven canvas for Claude Code: a local Rust daemon owns a b
 - `crates/clerse-ui` — GPUI client, bin `clerse`. Feature folders: `app` (+ `workbench` core), `canvas`, `chat`, `views`, `btw`, `popups`, `hub` (`model`, `live`, `view`, `picker`), `fixtures`, `state`, `derive`, `markdown`, `viewer`. Pure state/keymap logic separate from rendering so it is unit-testable.
 - `crates/clerse-tape` — record/replay of the daemon socket (dev tool + lib; replay is a fake daemon, so the UI still only talks the protocol).
 - `crates/clerse-theme` — UI tokens, bundled Geist fonts, components, shape painters (gpui).
-- `fixtures/claude/` — sanitized real `claude` 2.1.332 stream-json captures. Never hand-edit; re-record.
+- `fixtures/claude/` — sanitized real `claude` stream-json captures (2.1.332–2.1.339; what each is and how it was recorded: its `README.md`). Never hand-edit; re-record (recorder + sanitizer in `crates/clerse-daemon/tests/real/`).
 - `scripts/` — `e2e-fake.sh`, `smoke-real.sh`, `shot.sh`, `measure.sh`.
 
 ## How to work with me
