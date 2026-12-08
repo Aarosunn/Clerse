@@ -10,8 +10,8 @@ Re-read the plan's Rules and Watchdogs at every batch start. Calls = judgement c
 | B3 shot.sh pointer support | done | | f6c4cbb, 666309c | B3-e2e-view-held.png, B3-hover-chip.png | `SHOT_POINTER` steps (hover, click, dblclick, drag, mid-drag `shot`). swaymsg cursor cannot reach gpui on a headless seat, so a stdlib Python virtual-pointer client (`scripts/lib/virtual-pointer.py`) drives sway; e2e now drags a View and checks the saved delta exactly. 714 tests |
 | B4 sanitizer + real captures | done | B2 | 3ac526a, 45ef9a0, f5df688, 9e81f81, 93bedc9, aef4c03, b6018db | | Sanitizer + free scan (no home/user/mcp names/tokens/billing state); recorder on the real tier; 2.1.339 captures: subagent (`Agent` tool, parent_tool_use_id, task_* system lines, no effort field), modes auto/plan (auto ran Write+Bash with no prompt; plan answered on Sonnet with --model haiku), /clear = new session in-process (cost restarts), aliases (fable = claude-fable-5-2, API accepts it), task tools never prompt. Findings in `fixtures/claude/README.md`. Real spend $0.68 (fable turn $0.51). 754 tests |
 | B5 memory baseline | done | B1 | e65e413 | | `docs/status/memory-baseline.md`: largest peaks clerse-ui lib tests 222 MB, whole gate 306 MB, e2e 187 MB, app shot 167 MB (cap 4 GB). Fable review fixes applied by the coordinator (unit wording, two-rule guidance, re-measure commands) |
-| H1 delete old Hub screens + migration | doing | | | | |
-| H2a collections store | todo | H1 | | | |
+| H1 delete old Hub screens + migration | done | | b8f6c41, d737d7a, 072671c, 188bc13, 9b7520d | H1-preview.png, H1-rust.png | Palette, rail Search, Organize, Suggested, chips, details card, Starred, Trash gone; Recent/Archive; dd archives; open from Archive does not restore. Protocol: Trashed/starred/trashed_at/include_trashed removed (serde alias reads stale "trashed" as Archived); migration 0017. Launch opens the first non-archived workspace. Rust still shows the old sidebar/list look (H2b/H3). 732 tests |
+| H2a collections store | doing | H1 | | | |
 | H2b sidebar | todo | H2a | | | |
 | H3 list | todo | H1 | | | |
 | H4a yazi marking | todo | H2a, H3 | | | |
