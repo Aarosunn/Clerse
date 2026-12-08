@@ -97,6 +97,9 @@ pub struct Tx {
     pub closing: Option<(String, u64)>,
     /// The collection row a dragged canvas is over: drawn in the accent, the drop's target.
     pub drop: Option<SideItem>,
+    /// A sheet (Waiting, Settings, a `?` keys sheet) covers the sidebar (menu.css 369): no row
+    /// opens its bulge, which is deferred and would paint and take clicks above the dim.
+    pub covered: bool,
 }
 
 /// What a row drag carries: the ghost's label (the canvas's name, or how many canvases go). The
@@ -578,6 +581,7 @@ impl Render for MenuView {
             slide_from: self.slide_from,
             closing: self.closing(),
             drop: self.dropping(),
+            covered: self.scene.overlay.is_some() || self.scene.keys.is_some(),
         };
         if tx.closing.is_some() {
             self.closing_drawn(cx);

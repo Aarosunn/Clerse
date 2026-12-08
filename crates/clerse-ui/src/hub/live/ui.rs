@@ -180,6 +180,11 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
     if c == Click::Pointer {
         return None;
     }
+    // The list's keys sheet is modal (menu.css 369: it covers the list and the icon sidebar):
+    // only its dim's click, which closes it, gets through.
+    if st.layer == Layer::None && st.keys && c != Click::SheetKeys {
+        return None;
+    }
     // A click between the two keys of `d d` (or `< <`, `> >`) cancels it, as any other key does.
     st.armed = None;
     // A rule removed before this click has finished collapsing (see `SheetState::leaving`).
@@ -307,7 +312,7 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
                 st.sheet.keys = !st.sheet.keys;
                 // Keys go to the sheet now, not to a field or list that was open under it.
                 if st.sheet.keys {
-                    drop_open_controls(st);
+                    st.drop_open_controls();
                 }
             } else {
                 // The list's and Waiting's sheets: only their dim sends this, to close them.

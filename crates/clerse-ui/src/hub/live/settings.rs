@@ -154,11 +154,11 @@ pub struct SheetState {
     pub cost_by: CostBy,
 }
 
-/// Open the sheet on `section`, or on the one it was last on. The keys start in the section list.
-/// An existing canvas still waiting out its toast stays shut (its open would close the sheet).
+/// Open the sheet on `section`, or on the one it was last on. The keys start in the section list;
+/// nothing of the list's keeps them (its `?` sheet, a text field: [`MenuState::cover_list`]).
 pub fn open_settings(st: &mut MenuState, section: Option<Section>) {
+    st.cover_list();
     st.layer = Layer::Settings;
-    st.opening = None;
     st.row = 0;
     st.sheet.zone = SheetZone::Nav;
     st.sheet.keys = false;
@@ -863,7 +863,7 @@ pub(super) fn drop_menu(ui: &MenuUi, cursor: usize) -> DropMenu {
 /// ctrl-h and ctrl-l, caught before every other key while the sheet shows (menu.js `onKey`): the
 /// keys go to the section list or the page. A page that has no rows stays where it is, and
 /// ctrl-l on the page does nothing. Leaving the page drops what it had open (see
-/// [`drop_open_controls`]).
+/// [`MenuState::drop_open_controls`]).
 pub(super) fn focus_sheet(st: &mut MenuState, page: bool) {
     if page {
         if st.sheet.section.has_rows() && st.sheet.zone != SheetZone::Page {
@@ -872,18 +872,7 @@ pub(super) fn focus_sheet(st: &mut MenuState, page: bool) {
         }
     } else {
         st.sheet.zone = SheetZone::Nav;
-        drop_open_controls(st);
-    }
-}
-
-/// Close the dropdowns and drop a half-typed model: what a key could still be going to while the
-/// keys have moved elsewhere (to the section list, under the keys sheet).
-pub(super) fn drop_open_controls(st: &mut MenuState) {
-    st.ui.apply(UiAction::Close);
-    st.sheet.when = None;
-    if st.editing == Editing::Model {
-        st.editing = Editing::None;
-        st.text.clear();
+        st.drop_open_controls();
     }
 }
 

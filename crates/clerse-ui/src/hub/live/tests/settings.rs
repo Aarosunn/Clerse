@@ -512,6 +512,49 @@ fn the_keys_sheet_takes_the_keys_from_a_field_open_under_it() {
     assert_eq!((st.layer, st.sheet.keys), (Layer::Settings, false));
 }
 
+/// Hfix: an open dropdown or timeout choice never keeps the keys behind a sheet that closed:
+/// the Hub reopening, or Waiting opening, drops them (with a half-typed model).
+#[test]
+fn reopening_the_hub_or_opening_waiting_drops_the_open_controls() {
+    let l = with_rules();
+    let open = || {
+        let mut st = on_page();
+        keys(&mut st, &l, &["m"]);
+        assert!(st.ui.open.is_some());
+        st.sheet.when = Some(0);
+        st
+    };
+    let mut st = open();
+    st.opened();
+    assert_eq!((st.ui.open, st.sheet.when), (None, None));
+    assert_eq!(key(&mut st, &l, "?"), None);
+    assert!(st.keys, "the list has the keys, not a dropdown");
+    let mut st = open();
+    open_waiting(&mut st, &l);
+    assert_eq!((st.ui.open, st.sheet.when), (None, None));
+}
+
+/// Hfix: Settings opens with nothing of the list's still taking the keys: its `?` sheet, a
+/// text field and its text close.
+#[test]
+fn opening_settings_closes_the_lists_keys_sheet_and_field() {
+    let l = live(vec![]);
+    let mut st = MenuState {
+        keys: true,
+        editing: Editing::Collection,
+        text: "Wor".into(),
+        ..MenuState::default()
+    };
+    open_settings(&mut st, None);
+    assert_eq!(
+        (st.keys, st.editing, st.text.as_str()),
+        (false, Editing::None, "")
+    );
+    // Its keys go to the sheet: Esc closes it, and the list's sheet does not come back.
+    key(&mut st, &l, "escape");
+    assert_eq!((st.layer, st.keys), (Layer::None, false));
+}
+
 #[test]
 fn a_press_on_the_scrim_closes_the_sheet_and_drops_a_half_typed_model() {
     let l = live(vec![]);

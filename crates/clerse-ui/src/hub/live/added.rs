@@ -35,11 +35,17 @@ pub struct Opening {
     timed: bool,
 }
 
+/// Nothing is open over the list: no sheet (Waiting, Settings, the list's own `?` sheet) and no
+/// text field taking the keys.
+fn list_free(st: &MenuState) -> bool {
+    st.layer == Layer::None && !st.keys && st.editing == Editing::None
+}
+
 /// New (the sidebar's or the empty list's button, `ctrl-o`) asks the folder picker only while
-/// nothing is open over the list: no settings sheet, no text field taking the keys (a click ends
-/// the filter first; `ctrl-o` is not typed into it).
+/// nothing is open over the list ([`list_free`]; a click ends the filter first, `ctrl-o` is not
+/// typed into it).
 pub fn can_add(st: &MenuState) -> bool {
-    st.layer == Layer::None && st.editing == Editing::None
+    list_free(st)
 }
 
 /// The folder picker answered `path` from the Hub: the `project.add` to send, filing a new
@@ -130,10 +136,11 @@ pub fn open_timer(st: &mut MenuState) -> Option<u64> {
 }
 
 /// The timer of the opening with toast `serial` ran out: open its canvas, unless the Hub
-/// dropped it since (it closed, or a later add replaced it).
+/// dropped it since (it closed, or a later add replaced it) or something opened over the list
+/// meanwhile ([`list_free`]): the user moved on, and the opening is dropped.
 pub fn open_due(st: &mut MenuState, serial: u64) -> Option<Action> {
     let o = st.opening.take_if(|o| o.serial == serial)?;
-    Some(Action::Open {
+    list_free(st).then_some(Action::Open {
         project: o.project,
         node: None,
     })

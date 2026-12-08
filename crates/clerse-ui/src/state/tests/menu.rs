@@ -1184,6 +1184,18 @@ fn each_hub_add_in_flight_is_answered_on_the_hub() {
     assert!(m.menu.adding.is_empty());
 }
 
+/// Hfix: leaving the Hub drops a dropdown open on its settings sheet, so it never takes the
+/// keys when the Hub opens again.
+#[test]
+fn leaving_the_hub_drops_an_open_dropdown() {
+    let mut m = filed_model();
+    m.menu.layer = Layer::Settings;
+    m.menu.ui.apply(crate::hub::live::UiAction::Open);
+    m.menu.sheet.when = Some(0);
+    m.leave_menu(View::Canvas);
+    assert_eq!((m.menu.ui.open, m.menu.sheet.when), (None, None));
+}
+
 /// H8afix: `ctrl-o` asks for a folder only while nothing is open over the Hub's list.
 #[test]
 fn ctrl_o_waits_for_the_hubs_sheet_and_fields_to_close() {
@@ -1196,6 +1208,12 @@ fn ctrl_o_waits_for_the_hubs_sheet_and_fields_to_close() {
     m.menu.editing = Editing::Why;
     assert!(!m.can_pick_folder());
     m.menu.editing = Editing::None;
+    // The list's own `?` sheet is modal too.
+    press(&mut m, &["?"]);
+    assert!(m.menu.keys);
+    assert!(!m.can_pick_folder());
+    press(&mut m, &["?"]);
+    assert!(m.can_pick_folder());
     press(&mut m, &["tab"]);
     assert_eq!(m.view, View::Canvas);
     m.menu.editing = Editing::Why;

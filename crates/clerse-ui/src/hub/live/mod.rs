@@ -319,10 +319,33 @@ impl MenuState {
         self.toast.as_ref().map(|t| t.text.as_str())
     }
 
-    /// The Hub opened (menu.js `open()`): no half-typed filter or name, no sheet, no marks, range
-    /// or cut, the list has the keyboard and the keyboard is in use. Archive goes back to Recent;
-    /// a viewed collection stays (menu.js keeps `S.coll`).
+    /// Close the dropdowns and drop a half-typed model: what a key could still be going to while the
+    /// keys have moved elsewhere (to the section list, under the keys sheet, off a closed sheet).
+    pub fn drop_open_controls(&mut self) {
+        self.ui.apply(UiAction::Close);
+        self.sheet.when = None;
+        if self.editing == Editing::Model {
+            self.editing = Editing::None;
+            self.text.clear();
+        }
+    }
+
+    /// A sheet (Waiting, Settings) opens over the list: nothing under it keeps the keys (an open
+    /// dropdown, the list's `?` sheet, a text field and its text), and an existing canvas still
+    /// waiting out its toast stays shut (its open would close the sheet).
+    pub(super) fn cover_list(&mut self) {
+        self.drop_open_controls();
+        self.keys = false;
+        self.editing = Editing::None;
+        self.text.clear();
+        self.opening = None;
+    }
+
+    /// The Hub opened (menu.js `open()`): no half-typed filter or name, no sheet or open dropdown,
+    /// no marks, range or cut, the list has the keyboard and the keyboard is in use. Archive goes
+    /// back to Recent; a viewed collection stays (menu.js keeps `S.coll`).
     pub fn opened(&mut self) {
+        self.drop_open_controls();
         self.layer = Layer::None;
         self.sheet.keys = false;
         self.editing = Editing::None;

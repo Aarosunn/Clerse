@@ -574,6 +574,22 @@ fn hovering_a_collapsed_row_opens_its_bulge_and_leaving_closes_it(cx: &mut TestA
     assert_eq!(hot(&wb, cx), None);
 }
 
+/// Hfix (menu.css 369: an open sheet covers the icon sidebar): the hover label is deferred, so
+/// it would paint and take clicks above the `?` sheet's dim. With the sheet up it is not drawn,
+/// though the keyboard's focus keeps a row open.
+#[gpui::test]
+fn no_bulge_shows_over_the_keys_sheet(cx: &mut TestAppContext) {
+    let (_wb, cx) = open_menu(cx);
+    cx.simulate_keystrokes("[");
+    std::thread::sleep(std::time::Duration::from_millis(450));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(450));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("ctrl-h ?");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("menu-bulge").is_none());
+}
+
 #[gpui::test]
 fn a_finished_slide_does_not_replay_and_a_stale_hot_row_is_dropped(cx: &mut TestAppContext) {
     let (wb, cx) = open_menu(cx);

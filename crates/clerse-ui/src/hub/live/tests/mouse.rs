@@ -290,6 +290,43 @@ fn an_unknown_workspace_state_lists_under_recent_like_active() {
     assert!(names(&h).is_empty());
 }
 
+/// Hfix (menu.css 369: the keys sheet covers the list and the icon sidebar): while the list's
+/// `?` sheet is up, no click under it does anything; only its dim's click closes it.
+#[test]
+fn clicks_under_the_lists_keys_sheet_do_nothing() {
+    let l = live(vec![(project(1, "alpha", 0), turn(1, None, "a", NOW))]);
+    let under = [
+        Click::AddCollection,
+        Click::New,
+        Click::Row(0),
+        Click::Nav(1),
+        Click::Collection(0),
+        Click::Sidebar,
+        Click::Search,
+        Click::Settings,
+        Click::Waiting,
+        Click::Canvas,
+        Click::Daemon,
+        Click::List,
+    ];
+    for c in under {
+        let mut st = MenuState::default();
+        key(&mut st, &l, "?");
+        let before = MenuState {
+            mouse: true,
+            ..st.clone()
+        };
+        assert_eq!(click(&mut st, &l, c.clone()), None, "{c:?}");
+        assert_eq!(st, before, "{c:?}: nothing changed but the pointer in use");
+    }
+    let mut st = MenuState::default();
+    key(&mut st, &l, "?");
+    assert_eq!(click(&mut st, &l, Click::Pointer), None);
+    assert!(st.keys);
+    click(&mut st, &l, Click::SheetKeys);
+    assert!(!st.keys);
+}
+
 #[test]
 fn hub_actions_carry_their_undo_and_u_ctrl_r_ask_the_stack() {
     let mut l = live(vec![(project(1, "alpha", 0), turn(1, None, "a", NOW))]);

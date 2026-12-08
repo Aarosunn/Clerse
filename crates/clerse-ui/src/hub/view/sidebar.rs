@@ -100,7 +100,11 @@ fn drop_target<E: InteractiveElement>(el: E, item: SideItem, on_bulge: bool, tx:
 }
 
 /// The icon layout's open row: the keyboard's focus (it keeps its label up), else the pointer's.
+/// None while a sheet covers the sidebar ([`Tx::covered`]).
 fn hot(s: &Sidebar, tx: &Tx) -> Option<SideItem> {
+    if tx.covered {
+        return None;
+    }
     s.focus.or(tx.hot).filter(|i| bulge_of(s, *i).is_some())
 }
 

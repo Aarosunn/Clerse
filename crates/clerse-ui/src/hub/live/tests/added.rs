@@ -248,6 +248,28 @@ fn opening_waiting_or_settings_cancels_the_pending_open() {
     }
 }
 
+/// Hfix: the timer opens the canvas only while nothing is open over the list (a sheet, the
+/// list's `?` sheet, a text field): the user moved on, and the opening is dropped.
+#[test]
+fn the_pending_open_waits_for_nothing_over_the_list() {
+    let set: [fn(&mut MenuState); 4] = [
+        |st| st.layer = Layer::Waiting,
+        |st| st.layer = Layer::Settings,
+        |st| st.keys = true,
+        |st| st.editing = Editing::Filter,
+    ];
+    for (i, over) in set.into_iter().enumerate() {
+        let l = filed();
+        let mut st = MenuState::default();
+        let (_, before) = begin(&mut st, &l);
+        added(&mut st, &l, &l.projects[0].clone(), before);
+        let serial = open_timer(&mut st).unwrap();
+        over(&mut st);
+        assert_eq!(open_due(&mut st, serial), None, "case {i}");
+        assert_eq!(st.opening, None, "case {i}: dropped");
+    }
+}
+
 /// H8afix: the cursor jumps to the added canvas, so a live `v` range ends when the add goes out
 /// (its rows join the marks) and one started while the picker was up is dropped.
 #[test]
@@ -297,6 +319,13 @@ fn new_is_ignored_while_a_sheet_or_a_field_is_open() {
         assert!(!can_add(&st));
         assert_eq!(click(&mut st, &l, Click::New), None, "{layer:?}");
     }
+    // The list's own `?` sheet is modal: New waits for it to close.
+    let mut st = MenuState {
+        keys: true,
+        ..MenuState::default()
+    };
+    assert!(!can_add(&st));
+    assert_eq!(click(&mut st, &l, Click::New), None);
     for e in [Editing::Why, Editing::Model, Editing::Collection] {
         let mut st = MenuState {
             editing: e,
