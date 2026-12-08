@@ -2,7 +2,7 @@
 
 Nov 27, 2026 · Aaron Sun
 
-> Visual source is now `artifact/`; this file stays the token table (2026-11-27 mockups). Cut 2026-12-07: Reader view, Canvas/Reader switch, the menu's Columns and Files views.
+> Visual source is now `artifact/`; this file stays the token table (2026-11-27 mockups). Cut 2026-12-07: Reader view, Canvas/Reader switch, the menu's Columns and Files views (Reader text: `git show 959761d:design/HANDOFF.md`).
 
 ## Overview
 
@@ -68,21 +68,12 @@ There are two line types, and they answer different questions: what a message pr
 | Attachment | This message produced or uses that thing (a diff, terminal output, PDF, file tree) | Heavy grey, 2.5 px, #8C8985 | The attachment icon in the message margin |
 | Branch | A new thread split off from this message | Thin muted orange, 1.75 px, #86503F | The top of the message it split from |
 
-Weight and colour carry the difference, so the two read apart at a glance. Both are boxy: right angles with rounded corners, no free curves, no circles at the ends. Each branch gets its own lane, so branch lines never overlap each other or cross attachment lines. (Cut 2026-12-07, post-v0:) The Reader view drops the lines entirely, since everything sits in one column.
+Weight and colour carry the difference, so the two read apart at a glance. Both are boxy: right angles with rounded corners, no free curves, no circles at the ends. Each branch gets its own lane, so branch lines never overlap each other or cross attachment lines.
 
 ## Parked and Context
 
 - **Parked** items are branch windows folded down to just their tab. They are still separate chat threads, set aside to keep the canvas clear; opening one restores it in place.
 - **Context** items are reference panels, not chats: a PDF, the file tree, notes. They feed the thread but you don't talk to them.
-
-## Reader view (cut 2026-12-07, post-v0)
-
-The Reader view shows the main thread as one readable column, with no connection lines. Attachments sit in scrollable columns on either side of the chat, on the canvas surface, not in frame-coloured drawers.
-
-- Each side item lines up level with the message it belongs to, and stacks below the previous item when that would overlap.
-- Side columns scroll on their own and show a thin scrollbar thumb, so more artifacts fit than the screen height.
-- Messages carry small margin icons for their attachments; the open one is marked.
-- Stacked items of one kind (several diffs) use offset folder tabs.
 
 ## Menu (file manager)
 
