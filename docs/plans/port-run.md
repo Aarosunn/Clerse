@@ -61,7 +61,7 @@ point reviewable, and the next night continues from the state file.
 - Commit on `main`, small commits, one concern each, Conventional Commits, body = what, why, review hotspots, ending
   with the Co-Authored-By line. No push, no tags. Commit the state file with each batch.
 - Gate before every commit, all under the caps below: `cargo fmt --check`; `cargo clippy --workspace --all-targets
-  -- -D warnings`; `cargo test --workspace`. Never weaken a test, lint or assertion. A test of a feature the batch
+  -- -D warnings`; `cargo nextest run --workspace` + `cargo test --workspace --doc` (owner, 2026-12-08). Never weaken a test, lint or assertion. A test of a feature the batch
   deliberately removes is deleted with it and the commit says so. `scripts/e2e-fake.sh` runs at the end of each part
   (B, H, C) and after any batch that changes a flow it drives; the batch that changes the flow updates the script.
 - TDD: write the failing test first (unit / proptest on pure state, gpui `VisualTestContext` for clicks and drags,

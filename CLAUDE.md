@@ -26,7 +26,7 @@ I'm building this to get productive with AI while understanding everything we bu
 - When I ask for review practice, don't reveal your findings until I've given mine.
 
 ## Commands (repo root)
-- Checks: `cargo test --workspace` · `cargo clippy --workspace --all-targets -- -D warnings` · `cargo fmt --check`
+- Checks: `cargo nextest run --workspace` + `cargo test --workspace --doc` (same tests as `cargo test --workspace`, faster) · `cargo clippy --workspace --all-targets -- -D warnings` · `cargo fmt --check`
 - Daemon: `cargo run -p clerse-daemon` · UI: `cargo build && target/debug/clerse` (starts the daemon beside it if no socket answers; `cargo run -p clerse-ui` alone doesn't build the daemon)
 - Dev without quota: `CLERSE_CLAUDE_BIN=target/debug/clerse-fake-claude cargo run -p clerse-daemon`
 - Poke the socket: `socat - UNIX-CONNECT:$XDG_RUNTIME_DIR/clerse/clerse.sock` then `{"id":1,"method":"project.list","params":{}}`

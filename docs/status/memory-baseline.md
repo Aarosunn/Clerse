@@ -39,3 +39,23 @@ How to use it (`docs/plans/port-run.md` Watchdog 2):
   else was in the unit (cargo compiling under the run cap, parallel test binaries, a leftover sway or daemon).
 - No cap hit, but a peak above 1.5x its row on repeated reruns → early warning: investigate before it grows.
 - Re-measure a row when its test count changes materially (rows go stale as batches add tests).
+
+## Build speed (2026-12-08, port-run checkpoint after H2b, commit f8b6c44 + this change)
+
+Owner installed mold 3.0.0 and cargo-nextest 0.9.151. Changes: dependencies built without debug info
+(`[profile.dev.package."*"] debug = false` in `Cargo.toml`; Clerse's own crates keep full debug info); mold as the
+linker via the owner's machine-local `~/.cargo/config.toml` (`linker = "clang"`, `-fuse-ld=mold`; the repo does not
+require mold); the gate runs tests with nextest plus `cargo test --doc`. Same machine, same tree, under the run's caps.
+
+| Step | Before | After |
+|---|---|---|
+| Touch `clerse-ui/src/hub/live/mod.rs`, `cap-build cargo test --workspace --no-run -j 8` (rebuild + link) | 9.3 s | 6.2 s, 5.8 s |
+| Tests: `cargo test --workspace -j 8` (777 passed, 14 ignored) | 62.1 s, peak 350.3M | 58.3 s, peak 274.7M |
+| Tests: `cargo nextest run --workspace` (777 passed, 13 skipped) + `cargo test --doc` (1 ignored) | n/a | 43.3 s + 2.5 s, peak 213.1M |
+| Cold rebuild of every test target after the change (cache invalidated once) | n/a | 245 s |
+
+Linker check: the clerse-ui test binary's `.comment` section names `mold 3.0.0` (before: `Linker: LLD`). `target/` is
+24G after the change because the old artifacts are still there; `cargo clean` once reclaims them (costs one cold build).
+Rows above this section were measured with `cargo test`; nextest's per-test processes changed the whole-gate peak
+(306M → 213M), so re-measure rows against nextest when they go stale.
+

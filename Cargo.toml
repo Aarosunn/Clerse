@@ -17,6 +17,11 @@ serde_json = "1"
 directories = "6"
 pulldown-cmark = { version = "0.13", default-features = false }
 
+# Dependencies (gpui and friends) without debug info: faster links, smaller target/.
+# Our own crates keep full debug info, so stepping through Clerse code is unchanged.
+[profile.dev.package."*"]
+debug = false
+
 [profile.release]
 codegen-units = 1
 lto = true
