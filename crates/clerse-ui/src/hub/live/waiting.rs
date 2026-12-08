@@ -150,15 +150,22 @@ pub(super) fn summary(r: &PermissionRequest, home: Option<&str>) -> String {
 /// How a toast names a request: its tool and its one-line text ("Bash cargo test",
 /// "Edit ~/.config/…/bar.qml"), so a script reads by its first real step, not its `#!` line
 /// (owner's call for H6; menu.js used the raw first line).
+/// A request with nothing to show but its tool is named once ("Bash", not "Bash Bash").
 pub(super) fn name(r: &PermissionRequest, home: Option<&str>) -> String {
-    format!("{} {}", r.tool_name, summary(r, home))
+    let text = summary(r, home);
+    if text == r.tool_name {
+        text
+    } else {
+        format!("{} {}", r.tool_name, text)
+    }
 }
 
 /// What `c` copies: the request as asked (menu.js `wtCopy` copies `p.cmd`, not the laid-out
 /// view): the command, the file's path, the URL, the query, the plan, the questions; any other
-/// tool's input as JSON.
+/// tool's input as JSON. A plan or question with no text of its own copies its input as JSON,
+/// as its code box shows it.
 pub(super) fn copy_text(r: &PermissionRequest) -> String {
-    match kind(r) {
+    let text = match kind(r) {
         Kind::Cmd | Kind::Script => str_of(&r.input, "command"),
         Kind::Path => path_of(r),
         Kind::Url => str_of(&r.input, "url"),
@@ -170,6 +177,11 @@ pub(super) fn copy_text(r: &PermissionRequest) -> String {
             .collect::<Vec<_>>()
             .join("\n"),
         Kind::Other => pretty(&r.input),
+    };
+    if text.is_empty() && limited(r) {
+        pretty(&r.input)
+    } else {
+        text
     }
 }
 
@@ -183,6 +195,7 @@ fn tok(text: impl Into<String>, tone: Tone) -> Tok {
 /// The whole request, laid out by kind (menu.js `wtFull`, 396-403): a command one step per line
 /// (split before `&&`, `||`, `|`, `;`; the steps after the first indented two spaces), a
 /// script with numbered lines, an edit's path with its file name lit, a URL with its host lit.
+/// A plan or question with no text of its own (no `plan`, no questions) shows its input as JSON.
 pub(super) fn code(r: &PermissionRequest, home: Option<&str>, expanded: bool) -> Code {
     let plain =
         |text: &str| -> Vec<Vec<Tok>> { text.lines().map(|l| vec![tok(l, Tone::Plain)]).collect() };
@@ -246,6 +259,11 @@ pub(super) fn code(r: &PermissionRequest, home: Option<&str>, expanded: bool) ->
         ),
         Kind::Plan => (plain(&plan_of(r)), false),
         Kind::Other => (plain(&pretty(&r.input)), false),
+    };
+    let lines = if lines.is_empty() && limited(r) {
+        plain(&pretty(&r.input))
+    } else {
+        lines
     };
     Code {
         lines,

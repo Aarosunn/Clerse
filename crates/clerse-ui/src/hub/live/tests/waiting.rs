@@ -580,3 +580,42 @@ fn the_reply_box_leaves_with_its_request() {
     assert_eq!(st.layer, Layer::None);
     assert!(st.text.is_empty());
 }
+
+#[test]
+fn a_plan_or_question_with_no_text_shows_and_copies_its_input() {
+    let input = json!({"allowedPrompts": [{"tool": "Bash", "prompt": "run tests"}]});
+    let mut q = req("q", 1, 2, "AskUserQuestion", json!({"questions": []}));
+    q.deadline_ms += 1;
+    let l = Live {
+        pending: vec![req("p", 1, 2, "ExitPlanMode", input.clone()), q],
+        ..live(vec![(project(1, "p", 0), turn(1, None, "go", NOW))])
+    };
+    let mut st = opened(&l);
+    let json = serde_json::to_string_pretty(&input).unwrap();
+    let code: Vec<String> = open_row(&waiting_of(&l, &st))
+        .1
+        .code
+        .lines
+        .iter()
+        .map(|l| l.iter().map(|t| t.text.as_str()).collect())
+        .collect();
+    assert_eq!(code, json.lines().collect::<Vec<_>>());
+    assert_eq!(key(&mut st, &l, "c"), Some(Action::Copy(json)));
+    keys(&mut st, &l, &["j"]);
+    assert!(!open_row(&waiting_of(&l, &st)).1.code.lines.is_empty());
+    assert_eq!(
+        key(&mut st, &l, "c"),
+        Some(Action::Copy("{\n  \"questions\": []\n}".into()))
+    );
+}
+
+#[test]
+fn a_request_with_only_its_tool_is_named_once() {
+    let l = Live {
+        pending: vec![req("b", 1, 2, "Bash", json!({"command": ""}))],
+        ..live(vec![(project(1, "p", 0), turn(1, None, "go", NOW))])
+    };
+    let mut st = opened(&l);
+    key(&mut st, &l, "n");
+    assert_eq!(st.toast_text(), Some("Denied: Bash · u undoes"));
+}
