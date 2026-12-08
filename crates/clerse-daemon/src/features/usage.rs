@@ -2,16 +2,10 @@
 //! stored `global/usage.claude` setting, stamps `received_at`, and fans out `usage_updated`.
 
 use crate::App;
+use crate::data::store::now_ms;
 use clerse_protocol::{ClaudeUsage, Event, USAGE_CLAUDE_KEY, UsageWindow};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 const SETTING_SCOPE: &str = "global";
-
-fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as i64)
-}
 
 /// Merge `windows` into `prev` at `at_ms`. Returns `None` when nothing changed (empty `windows` or
 /// identical state and timestamp).
