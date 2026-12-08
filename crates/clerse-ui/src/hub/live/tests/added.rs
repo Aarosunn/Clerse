@@ -231,6 +231,23 @@ fn a_later_add_drops_the_opening_that_was_waiting() {
     assert_eq!(open_due(&mut st, serial), None);
 }
 
+/// MERGE-C doubt: opening Waiting or Settings while an existing canvas waits out its toast
+/// cancels that open: its timer must not close the sheet the user just opened.
+#[test]
+fn opening_waiting_or_settings_cancels_the_pending_open() {
+    for c in [Click::Waiting, Click::Settings, Click::Daemon] {
+        let l = filed();
+        let mut st = MenuState::default();
+        let (_, before) = begin(&mut st, &l);
+        added(&mut st, &l, &l.projects[0].clone(), before);
+        let serial = open_timer(&mut st).unwrap();
+        click_on(&mut st, &l, c.clone());
+        assert_ne!(st.layer, Layer::None, "{c:?}");
+        assert_eq!(st.opening, None, "{c:?}");
+        assert_eq!(open_due(&mut st, serial), None, "{c:?}");
+    }
+}
+
 /// H8afix: the cursor jumps to the added canvas, so a live `v` range ends when the add goes out
 /// (its rows join the marks) and one started while the picker was up is dropped.
 #[test]

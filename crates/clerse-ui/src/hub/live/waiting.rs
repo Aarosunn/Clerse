@@ -426,9 +426,11 @@ pub(super) fn waiting_sheet(cx: &Ctx) -> Waiting {
 }
 
 /// Open Waiting over the Hub, its first request selected (menu.js `openInbox`). The Hub's
-/// toast is not carried onto the sheet's say line.
+/// toast is not carried onto the sheet's say line. An existing canvas still waiting out its
+/// toast stays shut (its open would close the sheet).
 pub fn open_waiting(st: &mut MenuState, live: &Live) {
     st.layer = Layer::Waiting;
+    st.opening = None;
     st.editing = Editing::None;
     st.text.clear();
     st.keys = false;

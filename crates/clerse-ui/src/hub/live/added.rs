@@ -87,6 +87,8 @@ pub fn added(st: &mut MenuState, live: &Live, p: &Project, before: Adding) {
         Layer::Waiting => close_waiting(st),
         Layer::None => {}
     }
+    // The list's own keys sheet too.
+    st.keys = false;
     st.editing = Editing::None;
     st.text.clear();
     st.filter = None;

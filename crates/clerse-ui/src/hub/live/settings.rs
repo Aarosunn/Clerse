@@ -155,8 +155,10 @@ pub struct SheetState {
 }
 
 /// Open the sheet on `section`, or on the one it was last on. The keys start in the section list.
+/// An existing canvas still waiting out its toast stays shut (its open would close the sheet).
 pub fn open_settings(st: &mut MenuState, section: Option<Section>) {
     st.layer = Layer::Settings;
+    st.opening = None;
     st.row = 0;
     st.sheet.zone = SheetZone::Nav;
     st.sheet.keys = false;
