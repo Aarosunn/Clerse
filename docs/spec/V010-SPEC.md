@@ -193,10 +193,19 @@ Code deleted 2026-12-07. The full design (columns, branch reading, selection lin
   opens). Columns shrink (Name first) and then hide
   (Chats, Collection, Status, Last active) so cells never overlap. `/` opens the name filter in the top bar (a
   fresh one; a click on the box keeps the text); it matches canvas names only and turns the groups off; Down hands
-  the keys back to the list; Esc closes the filter, then goes Home, then does nothing: Esc never leaves the Hub (Tab
-  does). Empty lists say why: "No canvases yet" (with New canvas), "No canvases in X", "No canvases match",
-  "Nothing archived", "No recent canvases". A click selects a row, a click on the selected row opens it. Marked
-  and cut rows have their looks; their keys come in H4a.
+  the keys back to the list; Esc ends a live range (its rows stay marked), then clears the marks and the cut, then
+  closes the filter, then goes Home, then does nothing: Esc never leaves the Hub (Tab does). Empty lists say why:
+  "No canvases yet" (with New canvas), "No canvases in X", "No canvases match", "Nothing archived", "No recent
+  canvases". A click selects a row, a click on the selected row opens it.
+- Marking (H4a, Yazi-style, menu.js 256-292): outside Archive `space` marks the cursor row and steps down, `v`
+  marks a live range to the cursor (a second `v`, Esc or another location keeps its rows as marks), `x` cuts the
+  marked canvases (else the cursor's) and `p` pastes them into the collection on screen, or the sidebar's focused
+  collection ("Already in X", "Nothing cut", "Paste goes into a collection" otherwise). `d d` archives the marked
+  canvases, else the cursor's, all but the running or waiting ones (the status pill's source): "Archived n
+  canvases, k running kept"; when all are busy, "Chat is running, can't archive" and nothing changes. Marks and
+  the cut are held by canvas, so they outlive a filter and a change of location; reopening the Hub clears them.
+  Marked rows have the pill fill (under the cursor too), cut rows fade to .42, and the status line counts "Range",
+  "n marked", "n cut". A move or an archive is one `project.update_many` (all or nothing) and one undo entry.
 
 ## 10. Plan card
 - UI approved (ring n/total, green checks, strikethrough, spinner; Dismiss hides, inline Plan note reopens). Merged

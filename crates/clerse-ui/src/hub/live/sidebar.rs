@@ -1,5 +1,5 @@
 //! The sidebar (hub-spec 2, menu.js `sidebarRaw`): its rows, the name field, collapse, keyboard
-//! focus, and the collection keys (`< <` / `> >` move, `d d` deletes).
+//! focus, and the collection keys (`< <` / `> >` move, `d d` deletes, `p` pastes the cut).
 //!
 //! Focus is held by item, not index ([`SideFocus`]), so it stays on a collection when the list
 //! re-orders under it; [`focus_item`] turns it into the scene's row index.
@@ -101,7 +101,7 @@ pub(super) fn focus_item(live: &Live, st: &MenuState) -> Option<SideItem> {
 }
 
 /// A key while the sidebar has the keyboard (hub-spec 2, menu.js 1057: j k move, Enter opens and
-/// hands the keys back, `< <` / `> >` / `d d` on a collection). `Some`: the sidebar took it (its
+/// hands the keys back, `< <` / `> >` / `d d` / `p` on a collection). `Some`: the sidebar took it (its
 /// answer inside); `None`: the key works as on the list (`u`, Esc, ...). `armed` is the first
 /// key of a doubled command pressed just before.
 pub(super) fn side_key(
@@ -143,6 +143,15 @@ pub(super) fn side_key(
                 _ => move_by(live, id, 1),
             }
         }
+        // `p` pastes the cut into the focused collection (hub-spec 4b); elsewhere it says where
+        // a paste goes.
+        "p" => match collection {
+            Some(id) => paste(st, live, id),
+            None => {
+                st.say("Paste goes into a collection");
+                None
+            }
+        },
         // The list's own keys do nothing here (menu.js).
         "/" | " " | "space" | "v" | "x" => None,
         _ => return None,
@@ -154,9 +163,10 @@ pub(super) fn activate(st: &mut MenuState, live: &Live, item: SideFocus) -> Opti
     match item {
         SideFocus::New => Some(Action::PickFolder),
         SideFocus::View(v) => {
+            // First, so a live range ends over the list it was started in.
+            go(st, live, MenuScreen::Home);
             st.home_view = v;
             st.ws = None;
-            go(st, MenuScreen::Home);
             None
         }
         SideFocus::AddCollection => {
@@ -164,7 +174,7 @@ pub(super) fn activate(st: &mut MenuState, live: &Live, item: SideFocus) -> Opti
             None
         }
         SideFocus::Waiting => {
-            go(st, MenuScreen::Inbox);
+            go(st, live, MenuScreen::Inbox);
             pin(st, live);
             None
         }

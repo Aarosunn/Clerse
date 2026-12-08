@@ -238,10 +238,14 @@ fn dd_archives_the_cursor_workspace_and_u_ctrl_r_undo_and_redo_it(cx: &mut TestA
     let sent = |wb: &Entity<Workbench>, cx: &mut gpui::VisualTestContext| {
         wb.update(cx, |t, _| std::mem::take(&mut t.live_mut().unwrap().outbox))
     };
-    let state = |s| Call::ProjectUpdate {
-        project_id: 2,
-        collection_id: None,
-        state: Some(s),
+    // Rewritten (H4a): `d d` archives the marked canvases, else the cursor's, in one
+    // `project.update_many`, labelled with the count.
+    let state = |s| Call::ProjectUpdateMany {
+        updates: vec![clerse_protocol::ProjectPatch {
+            project_id: 2,
+            collection_id: None,
+            state: Some(s),
+        }],
     };
     // Rows newest first: beta (2) has the cursor.
     cx.simulate_keystrokes("d d");
@@ -256,7 +260,7 @@ fn dd_archives_the_cursor_workspace_and_u_ctrl_r_undo_and_redo_it(cx: &mut TestA
             .toast_text()
             .map(str::to_string)
     });
-    assert_eq!(toast.as_deref(), Some("undid archive beta"));
+    assert_eq!(toast.as_deref(), Some("undid archive 1 canvas"));
     // The toast floats over the Hub (menu.css `.cm-toast`): centred, 62 px up from its foot.
     cx.run_until_parked();
     let at = cx.debug_bounds("menu-toast").expect("toast drawn");
@@ -266,6 +270,26 @@ fn dd_archives_the_cursor_workspace_and_u_ctrl_r_undo_and_redo_it(cx: &mut TestA
     cx.simulate_keystrokes("ctrl-r");
     assert_eq!(sent(&wb, cx), [state(clerse_protocol::ItemState::Archived)]);
     assert_eq!(wb.read_with(cx, |t, _| t.view()), View::Menu);
+}
+
+/// H4a wiring: the space bar reaches the list as its mark key, and the status line draws the
+/// counts after the position (menu.js `status`), "1 marked" then "1 cut".
+#[gpui::test]
+fn space_marks_and_x_cuts_and_the_status_line_draws_the_counts(cx: &mut TestAppContext) {
+    let (wb, cx) = open_menu(cx);
+    let drawn = |cx: &mut gpui::VisualTestContext| {
+        cx.run_until_parked();
+        let at = cx.debug_bounds("menu-status-extra").expect("extras drawn");
+        at.size.width > px(0.)
+    };
+    assert!(!drawn(cx), "nothing marked, nothing drawn");
+    cx.simulate_keystrokes("space");
+    assert_eq!(status(&wb, cx).extra, "1 marked");
+    assert!(drawn(cx));
+    cx.simulate_keystrokes("x");
+    assert_eq!(status(&wb, cx).extra, "1 cut");
+    assert!(drawn(cx));
+    assert!(sent(&wb, cx).is_empty(), "nothing moves before p");
 }
 
 /// Rewritten (H3): the column names no longer sort (that half went with the sort). A click on a

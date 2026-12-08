@@ -7,8 +7,9 @@
 //! SPEC §7.7 "Missing from the backend", here: collections → the daemon stores them (H2a); the
 //! sidebar lists them in order with their counts, adds one through its name field, and reorders
 //! (`< <` / `> >`) and deletes (`d d`) the focused one (H2b, hub-spec 2). Recent, Archive and each
-//! collection are the locations Home lists (`dd` archives the cursor workspace outside Archive;
-//! opening an archived one does not restore it);
+//! collection are the locations Home lists (opening an archived one does not restore it);
+//! outside Archive the list marks Yazi-style ([`marks`], H4a): `space`, `v`, `x` and `p` move
+//! canvases between collections and `dd` archives the marked ones, else the cursor's;
 //! agent → "Claude Code" for every row; "N live" chip → hidden (0); allow rules → only the
 //! timeout rule, which is real; settings sheet → the timeout and the model only (misc-7's other
 //! pages, toggles, per-tool timeouts and allow rules have no backend and are not drawn);
@@ -41,6 +42,7 @@ mod ctx;
 mod home;
 mod inbox;
 mod keys;
+mod marks;
 mod parts;
 mod settings;
 mod sidebar;
@@ -51,6 +53,7 @@ use home::*;
 use inbox::*;
 use keys::*;
 pub use keys::{key, pin};
+use marks::*;
 use parts::*;
 use settings::*;
 use sidebar::*;
@@ -240,6 +243,15 @@ pub struct MenuState {
     pub toast: Option<Toast>,
     /// A `d d` on a collection the daemon has not answered yet (see [`Deleting`]).
     pub deleting: Option<Deleting>,
+    /// `space` marks and ended `v` ranges (hub-spec 4): canvases, so they outlive a filter and
+    /// a change of location. Only canvases that are listed and not archived count ([`marks`]).
+    pub marked: BTreeSet<ProjectId>,
+    /// The live `v` range: the canvas it started on. Its rows run from there to the cursor in
+    /// the list on screen; the status bar says "Range".
+    pub range: Option<ProjectId>,
+    /// `x`: the canvases waiting for `p`. Kept across locations (cut in Recent, paste in a
+    /// collection); drawn faded.
+    pub cut: BTreeSet<ProjectId>,
     /// Toasts said so far: the next toast's serial.
     toasts: u64,
 }
@@ -265,9 +277,9 @@ impl MenuState {
         self.toast.as_ref().map(|t| t.text.as_str())
     }
 
-    /// The Hub opened (menu.js `open()`): no half-typed filter or name, no sheet, the list has the
-    /// keyboard and the keyboard is in use. Archive goes back to Recent; a viewed collection
-    /// stays (menu.js keeps `S.coll`).
+    /// The Hub opened (menu.js `open()`): no half-typed filter or name, no sheet, no marks, range
+    /// or cut, the list has the keyboard and the keyboard is in use. Archive goes back to Recent;
+    /// a viewed collection stays (menu.js keeps `S.coll`).
     pub fn opened(&mut self) {
         self.layer = Layer::None;
         self.editing = Editing::None;
@@ -277,6 +289,9 @@ impl MenuState {
         self.side = None;
         self.mouse = false;
         self.armed = None;
+        self.marked.clear();
+        self.range = None;
+        self.cut.clear();
         if self.home_view == HomeView::Archive {
             self.home_view = HomeView::Recent;
         }

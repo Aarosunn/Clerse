@@ -28,7 +28,7 @@ pub const DEV: [&str; 6] = [
 ];
 
 /// Menu and overlay fixtures: loaded by `menu::load` (a `MenuScene`, not a [`Scene`]).
-pub const MENU: [&str; 15] = [
+pub const MENU: [&str; 19] = [
     "menu-1",
     "misc-6",
     "misc-7",
@@ -46,6 +46,11 @@ pub const MENU: [&str; 15] = [
     "hub-list-filter-open",
     "hub-list-narrow",
     "hub-list-marks",
+    // Its marking keys (H4a): `menu::hub`.
+    "hub-list-range",
+    "hub-list-cut",
+    "hub-list-refused",
+    "hub-list-archived",
 ];
 
 const GALLERY: [&str; 3] = ["gallery", "gallery-menu", "gallery-md"];

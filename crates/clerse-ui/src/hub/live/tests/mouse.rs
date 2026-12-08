@@ -156,19 +156,22 @@ fn bracket_and_the_chevron_collapse_the_sidebar() {
 
 // ---- archive (`dd`; H1 cut star and trash) ----------------------------------------------------
 
-fn update(a: &Action) -> (&ProjectId, &Option<CollectionId>, &Option<ItemState>) {
-    // An undoable Hub action: its redo is the update.
+/// `project.update_many` setting the state of one workspace (H4a: `d d` archives the marked
+/// canvases, else the cursor's, in one call).
+fn set_state(project_id: ProjectId, state: ItemState) -> Call {
+    Call::ProjectUpdateMany {
+        updates: vec![clerse_protocol::ProjectPatch {
+            project_id,
+            collection_id: None,
+            state: Some(state),
+        }],
+    }
+}
+
+/// The redo calls of an [`Action::Do`].
+fn redo_of(a: &Action) -> &[Call] {
     match a {
-        Action::Do { redo, .. } => match &redo[..] {
-            [
-                Call::ProjectUpdate {
-                    project_id,
-                    collection_id,
-                    state,
-                },
-            ] => (project_id, collection_id, state),
-            r => panic!("{r:?}"),
-        },
+        Action::Do { redo, .. } => redo,
         a => panic!("{a:?}"),
     }
 }
@@ -188,27 +191,23 @@ fn dd_archives_in_recent_and_archive_opens_without_restoring() {
         (project(2, "beta", 0), turn(3, None, "b", NOW - 2 * MIN)),
     ]);
     let mut st = MenuState::default();
-    // The star, old-archive and view-cycle keys are gone (H1).
-    for k in ["*", "z", "v"] {
+    // The star and old-archive keys are gone (H1). (`v`, H1's view cycle, marks a range since
+    // H4a.)
+    for k in ["*", "z"] {
         let before = st.clone();
         assert_eq!(key(&mut st, &l, k), None, "{k}");
         assert_eq!(st, before, "{k}");
     }
     // One `d` alone does nothing; `dd` archives the cursor workspace, and its undo makes it
-    // active again.
+    // active again. Rewritten (H4a): one `project.update_many` for the marked set or the cursor
+    // row, labelled and toasted with its count (menu.js `archiveMany`).
     assert!(keys(&mut st, &l, &["d", "j"]).is_empty());
     keys(&mut st, &l, &["k"]);
     let a = keys(&mut st, &l, &["d", "d"]);
-    assert_eq!(update(&a[0]), (&1, &None, &Some(ItemState::Archived)));
-    assert!(matches!(&a[0], Action::Do { label, .. } if label == "archive alpha"));
-    assert_eq!(
-        undo_of(&a[0]),
-        [Call::ProjectUpdate {
-            project_id: 1,
-            collection_id: None,
-            state: Some(ItemState::Active),
-        }]
-    );
+    assert_eq!(redo_of(&a[0]), [set_state(1, ItemState::Archived)]);
+    assert!(matches!(&a[0], Action::Do { label, .. } if label == "archive 1 canvas"));
+    assert_eq!(st.toast_text(), Some("Archived 1 canvas"));
+    assert_eq!(undo_of(&a[0]), [set_state(1, ItemState::Active)]);
     // The daemon's answer: alpha is archived. Recent hides it; Archive lists it.
     l.projects[0].state = ItemState::Archived;
     assert_eq!(names(&home_of(&l, &st)), ["beta"]);
@@ -295,13 +294,9 @@ fn hub_actions_carry_their_undo_and_u_ctrl_r_ask_the_stack() {
     let mut l = live(vec![(project(1, "alpha", 0), turn(1, None, "a", NOW))]);
     l.projects[0].collection_id = 7;
     let mut st = MenuState::default();
-    let ws = |collection_id, state| Call::ProjectUpdate {
-        project_id: 1,
-        collection_id,
-        state,
-    };
     let a = keys(&mut st, &l, &["d", "d"]);
-    assert_eq!(undo_of(&a[0]), [ws(None, Some(ItemState::Active))]);
+    // (Rewritten, H4a: the undo is one `project.update_many`.)
+    assert_eq!(undo_of(&a[0]), [set_state(1, ItemState::Active)]);
     // u / ctrl-r outside a text field go to the Hub's stack; inside one they are text.
     assert_eq!(
         keys(&mut st, &l, &["u", "ctrl-r"]),

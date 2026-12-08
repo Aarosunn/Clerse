@@ -239,8 +239,8 @@ pub struct Column {
 }
 
 /// A canvas row of the list (menu.js `wsRow`). The lead mark is Claude's: the daemon drives only
-/// `claude`. `cursor`: solid accent; `marked`: the pill fill and a dot at its left; `cut`: faded
-/// until it is pasted (the keys that set these two are H4a's).
+/// `claude`. `cursor`: solid accent; `marked` (a mark or the live range, `space` / `v`): the pill
+/// fill, under the cursor too, and a dot at its left; `cut` (`x`): faded until it is pasted.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WsRow {
     pub name: String,

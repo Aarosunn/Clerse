@@ -14,12 +14,12 @@ pub(super) fn screen(cx: &Ctx, cur: bool) -> Screen {
                 Main::Home(home(cx, cur)),
                 None,
                 Current::Home,
-                // menu.js `status`: where you are, `n of m`, the extras (Range, marked, cut:
-                // H4a), and the one `?` hint.
+                // menu.js `status`: where you are, `n of m`, the extras (Range, marked, cut),
+                // and the one `?` hint.
                 StatusLine {
                     location: location_label(cx.live, cx.view),
                     position: format!("{} of {}", pos.map_or(0, |i| i + 1), cx.shown.len()),
-                    extra: String::new(),
+                    extra: extras(cx),
                     hints: vec![hint("?", "keys")],
                 },
             )
@@ -101,7 +101,8 @@ pub(super) fn pill(busy: Busy, now_ms: i64) -> (Dot, String) {
     }
 }
 
-pub(super) fn ws_row(cx: &Ctx, w: &Ws, cursor: bool) -> WsRow {
+/// The row of canvas `w`. `marked`: picked (a mark or the live range); `cut`: waiting for `p`.
+pub(super) fn ws_row(cx: &Ctx, w: &Ws, cursor: bool, marked: bool, cut: bool) -> WsRow {
     WsRow {
         name: w.p.name.clone(),
         // Named by the daemon's list; "—" until it has come (or for an id it does not have).
@@ -114,23 +115,27 @@ pub(super) fn ws_row(cx: &Ctx, w: &Ws, cursor: bool) -> WsRow {
         threads: w.chat_count() as u32,
         last_active: when::last_active(w.last, cx.live.now_ms, &cx.live.tz),
         status: w.busy.map(|b| pill(b, cx.live.now_ms)),
-        // Marking and cutting are H4a's keys.
-        marked: false,
-        cut: false,
+        marked,
+        cut,
         cursor,
     }
 }
 
 pub(super) fn home(cx: &Ctx, cur: bool) -> Home {
+    let (picked, cut) = (cx.picked(), cx.cut_rows());
     let rows: Vec<(when::Group, WsRow)> = cx
         .shown
         .iter()
         .map(|&i| {
             let w = &cx.all[i];
-            (
-                when::group(w.last, cx.live.now_ms, &cx.live.tz),
-                ws_row(cx, w, cur && Some(i) == cx.sel),
-            )
+            let row = ws_row(
+                cx,
+                w,
+                cur && Some(i) == cx.sel,
+                picked.contains(&i),
+                cut.contains(&i),
+            );
+            (when::group(w.last, cx.live.now_ms, &cx.live.tz), row)
         })
         .collect();
     let n = rows.len();

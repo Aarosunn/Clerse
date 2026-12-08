@@ -4,6 +4,7 @@ use clerse_protocol::{Collection, CollectionId, INBOX, NodeContent};
 
 mod home;
 mod inbox;
+mod marks;
 mod mouse;
 mod nav;
 mod settings;

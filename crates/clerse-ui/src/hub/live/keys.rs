@@ -78,18 +78,10 @@ pub fn key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
             st.filter = Some(String::new());
             None
         }
-        // Esc takes back one thing at a time (hub-spec 3): an open filter, then the inbox goes
-        // back to Home. It never leaves the Hub (menu.js "v0: Esc never leaves the Hub list");
-        // Tab does.
-        "escape" if st.filter.is_some() => {
-            st.filter = None;
+        "escape" => {
+            escape(st, live);
             None
         }
-        "escape" if st.screen != MenuScreen::Home => {
-            go(st, MenuScreen::Home);
-            None
-        }
-        "escape" => None,
         "tab" => Some(Action::Close),
         "ctrl-n" => Some(Action::AddByPath),
         // Home only, like ctrl-h (menu.js: `[` only with no overlay, and the inbox is one there).
@@ -107,16 +99,34 @@ pub fn key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
             st.zone = Zone::List;
             None
         }
-        // `dd`: archive the workspace under the cursor (never a delete). Not in Archive: there
-        // both d's do nothing (menu.js: no key restores; a send in it will, H5).
-        "d" if archivable(st) && armed == Some('d') => {
-            remember_next(st, live);
-            archive(st, live)
-        }
-        "d" if archivable(st) => {
+        // `dd`: archive the marked canvases, else the cursor's (never a delete). Not in Archive:
+        // there both d's do nothing (menu.js: no key restores; a send in it will, H5).
+        "d" if marking(st) && armed == Some('d') => archive_targets(st, live),
+        "d" if marking(st) => {
             st.armed = Some('d');
             None
         }
+        // Marking (hub-spec 4): `space` marks, `v` a range, `x` cuts, `p` pastes into the
+        // collection on screen (Recent says where a paste goes).
+        " " | "space" if marking(st) => {
+            toggle_mark(st, live);
+            None
+        }
+        "v" if marking(st) => {
+            range_key(st, live);
+            None
+        }
+        "x" if marking(st) => {
+            cut_targets(st, live);
+            None
+        }
+        "p" if marking(st) => match location(live, st) {
+            HomeView::Collection(c) => paste(st, live, c),
+            _ => {
+                st.say("Paste goes into a collection: ctrl h, pick one, p");
+                None
+            }
+        },
         "j" | "down" => {
             step(st, live, 1);
             None
@@ -136,44 +146,28 @@ pub fn key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
     out
 }
 
-/// Where `dd` archives: Home's Recent list, or a collection's.
-pub(super) fn archivable(st: &MenuState) -> bool {
+/// Where the list's marking keys and `dd` work: Home's Recent list, or a collection's. Archive
+/// takes none of them (menu.js: no marking or moving there).
+pub(super) fn marking(st: &MenuState) -> bool {
     st.screen == MenuScreen::Home && st.home_view != HomeView::Archive
 }
 
-/// Before `dd` on a workspace: the row after it (or before, at the end) becomes the
-/// cursor's fallback.
-pub(super) fn remember_next(st: &mut MenuState, live: &Live) {
-    let cx = Ctx::new(live, st);
-    let next = cx.sel.and_then(|sel| {
-        let at = cx.shown.iter().position(|&i| i == sel)?;
-        let n = cx
-            .shown
-            .get(at + 1)
-            .or_else(|| cx.shown.get(at.checked_sub(1)?))?;
-        Some(cx.all[*n].p.id)
-    });
-    let ws = cx.ws().map(|w| w.p.id);
-    drop(cx);
-    st.ws = ws;
-    st.ws_next = next;
-}
-
-/// `dd` on the cursor workspace: an undoable [`Action::Do`] that archives it; the undo makes it
-/// active again.
-pub(super) fn archive(st: &MenuState, live: &Live) -> Option<Action> {
-    let cx = Ctx::new(live, st);
-    let w = cx.ws()?;
-    let ws = |state| Call::ProjectUpdate {
-        project_id: w.p.id,
-        collection_id: None,
-        state: Some(state),
-    };
-    Some(Action::Do {
-        label: format!("archive {}", w.p.name),
-        undo: vec![ws(w.p.state)],
-        redo: vec![ws(ItemState::Archived)],
-    })
+/// Esc takes back one thing at a time (hub-spec 4, menu.js 1056): on Home the live range (its
+/// rows stay marked), then the marks and the cut together, then an open filter; the inbox goes
+/// back to Home. It never leaves the Hub (menu.js "v0: Esc never leaves the Hub list"); Tab
+/// does.
+fn escape(st: &mut MenuState, live: &Live) {
+    let home = st.screen == MenuScreen::Home;
+    if home && st.range.is_some() {
+        end_range(st, live);
+    } else if home && has_picks(st, live) {
+        st.marked.clear();
+        st.cut.clear();
+    } else if st.filter.is_some() {
+        st.filter = None;
+    } else if !home {
+        go(st, live, MenuScreen::Home);
+    }
 }
 
 /// Pin the request the inbox cursor shows, so the next decision key answers that one.
@@ -182,7 +176,10 @@ pub fn pin(st: &mut MenuState, live: &Live) {
     st.request = id;
 }
 
-pub(super) fn go(st: &mut MenuState, screen: MenuScreen) {
+/// Show `screen`, from the top and with the filter closed. A live range ends first, its rows
+/// marked: it belongs to the list it was started in.
+pub(super) fn go(st: &mut MenuState, live: &Live, screen: MenuScreen) {
+    end_range(st, live);
     st.screen = screen;
     st.filter = None;
     st.row = 0;

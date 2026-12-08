@@ -148,9 +148,10 @@ fn a_collection_row_is_a_location_for_the_list_the_title_the_status_and_the_sear
     assert!(sc.shell.sidebar.collections[1].current);
     assert!(!sc.shell.sidebar.nav[0].current);
     // `dd` archives in a collection as in Recent (the list has the keys after a press on it).
+    // Rewritten (H4a): the label counts the canvases (hub-spec 8), it no longer names one.
     click(&mut st, &l, Click::List);
     let a = keys(&mut st, &l, &["d", "d"]);
-    assert!(matches!(&a[..], [Action::Do { label, .. }] if label == "archive alpha"));
+    assert!(matches!(&a[..], [Action::Do { label, .. }] if label == "archive 1 canvas"));
     // Deleted elsewhere: the location reads Recent.
     l.collections.remove(1);
     let sc = screen_of(&l, &st);
@@ -535,6 +536,15 @@ fn the_hub_reopens_on_the_list_with_no_field_and_archive_goes_back_to_recent() {
     st.home_view = HomeView::Collection(3);
     st.opened();
     assert_eq!(st.home_view, HomeView::Collection(3));
+    // H4a: marks, the range and the cut start afresh (menu.js `open()`).
+    st.home_view = HomeView::Recent;
+    keys(&mut st, &l, &["x", " ", "v"]);
+    st.opened();
+    assert_eq!(
+        (st.marked.len(), st.range, st.cut.len()),
+        (0, None, 0),
+        "{st:?}"
+    );
 }
 
 #[test]

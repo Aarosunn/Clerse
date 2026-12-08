@@ -19,14 +19,23 @@
 //! - `hub-list-filter-open`: `/` alone: the "Filter" placeholder, the list without its groups.
 //! - `hub-list-narrow`: the sidebar opened in a narrow window: shoot at 760 wide, where Chats
 //!   and Collection give way.
-//! - `hub-list-marks`: a cut row and a marked row, the cursor below them (the looks only: H4a
-//!   adds the keys).
+//! - `hub-list-marks`: a cut row and a marked row, the cursor below them (`j x j space`).
+//!
+//! The marking keys (H4a), with the keys of the preview's reference shots
+//! (target-port-run/shots/H4a-preview-notes.md):
+//!
+//! - `hub-list-range`: `j space v j j`, a mark and a live range ("Range · 4 marked").
+//! - `hub-list-cut`: `j space v j j escape x`, four rows cut ("4 cut") and the cut's toast.
+//! - `hub-list-refused`: `space space space d d`, three busy canvases marked: "Chat is running,
+//!   can't archive", the marks kept.
+//! - `hub-list-archived`: `j j space space space d d` and the daemon's answer: two archived, "1
+//!   running kept". Shoot with `SHOT_WAIT=1`: the toast shows for 2.2 s.
 
-use crate::hub::live::{self, Click, Live, MenuState};
-use crate::hub::model::{Main, MenuScene};
+use crate::hub::live::{self, Action, Click, Live, MenuState};
+use crate::hub::model::MenuScene;
 use clerse_protocol::{
-    Collection, CollectionId, INBOX, ItemState, Node, NodeContent, NodeStatus, PermissionRequest,
-    Project, Role,
+    Call, Collection, CollectionId, INBOX, ItemState, Node, NodeContent, NodeStatus,
+    PermissionRequest, Project, Role,
 };
 use serde_json::json;
 
@@ -55,16 +64,14 @@ pub fn load(name: &str) -> Option<MenuScene> {
 }
 
 fn list(name: &str) -> Option<MenuScene> {
-    let l = if name == "hub-list-empty" {
+    let mut l = if name == "hub-list-empty" {
         empty()
     } else {
         list_data()
     };
     let mut st = MenuState::default();
-    let keys = |st: &mut MenuState, ks: &[&str]| {
-        for k in ks {
-            live::key(st, &l, k);
-        }
+    let keys = |st: &mut MenuState, l: &Live, ks: &[&str]| -> Vec<Action> {
+        ks.iter().filter_map(|k| live::key(st, l, k)).collect()
     };
     match name {
         "hub-list" | "hub-list-empty" => {}
@@ -76,24 +83,55 @@ fn list(name: &str) -> Option<MenuScene> {
             live::click(&mut st, &l, Click::Nav(1));
             live::click(&mut st, &l, Click::List);
         }
-        "hub-list-filter" => keys(&mut st, &["/", "e", "e"]),
-        "hub-list-filter-open" => keys(&mut st, &["/"]),
+        "hub-list-filter" => {
+            keys(&mut st, &l, &["/", "e", "e"]);
+        }
+        "hub-list-filter-open" => {
+            keys(&mut st, &l, &["/"]);
+        }
         "hub-list-narrow" => {
             st.narrow = true;
             st.wide_anyway = true;
         }
-        "hub-list-marks" => keys(&mut st, &["j", "j", "j"]),
+        "hub-list-marks" => {
+            keys(&mut st, &l, &["j", "x", "j", " "]);
+        }
+        "hub-list-range" => {
+            keys(&mut st, &l, &["j", " ", "v", "j", "j"]);
+        }
+        "hub-list-cut" => {
+            keys(&mut st, &l, &["j", " ", "v", "j", "j", "escape", "x"]);
+        }
+        "hub-list-refused" => {
+            keys(&mut st, &l, &[" ", " ", " ", "d", "d"]);
+        }
+        "hub-list-archived" => {
+            let done = keys(&mut st, &l, &["j", "j", " ", " ", " ", "d", "d"]);
+            answer(&mut l, &done);
+        }
         _ => return None,
     }
-    let mut sc = live::scene(&l, &st);
-    if name == "hub-list-marks"
-        && let Some(Main::Home(h)) = sc.screen.as_mut().map(|s| &mut s.main)
-    {
-        let rows = &mut h.table.groups[0].rows;
-        rows[1].cut = true;
-        rows[2].marked = true;
+    Some(live::scene(&l, &st))
+}
+
+/// The daemon's part in a fixture: the `project.update_many`s that `actions` asked for, applied
+/// to `l`.
+fn answer(l: &mut Live, actions: &[Action]) {
+    for a in actions {
+        let Action::Do { redo, .. } = a else { continue };
+        for c in redo {
+            let Call::ProjectUpdateMany { updates } = c else {
+                continue;
+            };
+            for u in updates {
+                let Some(p) = l.projects.iter_mut().find(|p| p.id == u.project_id) else {
+                    continue;
+                };
+                p.collection_id = u.collection_id.unwrap_or(p.collection_id);
+                p.state = u.state.unwrap_or(p.state);
+            }
+        }
     }
-    Some(sc)
 }
 
 /// 2025-12-03, a Wednesday, 14:00 UTC: the preview's "today 9:12", "yesterday", "Nov 25".
@@ -344,7 +382,7 @@ fn data() -> Live {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::hub::model::SideItem;
+    use crate::hub::model::{Main, SideItem};
 
     fn sidebar(n: &str) -> crate::hub::model::Sidebar {
         let sc = load(n).unwrap();
@@ -502,5 +540,80 @@ mod tests {
             assert!(crate::fixtures::all_names().contains(&n), "{n}");
             assert_eq!(load(n).unwrap().validate(), Ok(()), "{n}");
         }
+    }
+
+    /// The H4a fixtures reach the preview's reference states (H4a-preview-notes.md): its
+    /// position, extras and toast, and the rows marked or cut. Where the preview's cursor keeps
+    /// its row number after `d d` ("6 of 11"), ours stays on its canvas ("4 of 11").
+    #[test]
+    fn the_marking_fixtures_reach_the_previews_states() {
+        let state = |n: &str| {
+            let sc = load(n).unwrap();
+            assert_eq!(sc.validate(), Ok(()), "{n}");
+            assert!(crate::fixtures::all_names().contains(&n), "{n}");
+            let st = sc.screen.unwrap().shell.status;
+            (st.position, st.extra, sc.toast.map(|t| t.text))
+        };
+        let s = |t: &str| t.to_string();
+        assert_eq!(
+            state("hub-list-range"),
+            (s("5 of 13"), s("Range · 4 marked"), None)
+        );
+        assert_eq!(
+            state("hub-list-cut"),
+            (
+                s("5 of 13"),
+                s("4 cut"),
+                Some(s("Cut 4 canvases: go to a collection and press p"))
+            )
+        );
+        assert_eq!(
+            state("hub-list-refused"),
+            (
+                s("4 of 13"),
+                s("3 marked"),
+                Some(s("Chat is running, can't archive"))
+            )
+        );
+        assert_eq!(
+            state("hub-list-archived"),
+            (
+                s("4 of 11"),
+                s(""),
+                Some(s("Archived 2 canvases, 1 running kept"))
+            )
+        );
+        let rows = |n: &str, f: fn(&crate::hub::model::WsRow) -> bool| -> Vec<String> {
+            home(n)
+                .table
+                .rows()
+                .filter(|r| f(r))
+                .map(|r| r.name.clone())
+                .collect()
+        };
+        assert_eq!(
+            rows("hub-list-range", |r| r.marked),
+            [
+                "quickshell-bar",
+                "eecs482-p3-pager",
+                "nvim-config",
+                "dotfiles"
+            ]
+        );
+        assert_eq!(
+            rows("hub-list-cut", |r| r.cut),
+            [
+                "quickshell-bar",
+                "eecs482-p3-pager",
+                "nvim-config",
+                "dotfiles"
+            ]
+        );
+        let archived = rows("hub-list-archived", |_| true);
+        assert!(
+            !archived
+                .iter()
+                .any(|n| n == "nvim-config" || n == "dotfiles")
+        );
     }
 }
