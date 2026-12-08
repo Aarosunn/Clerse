@@ -1,6 +1,6 @@
 use super::*;
 use crate::fixtures::menu as menu_fixtures;
-use clerse_protocol::NodeContent;
+use clerse_protocol::{Collection, CollectionId, INBOX, NodeContent};
 
 mod home;
 mod inbox;
@@ -72,11 +72,16 @@ fn req(id: &str, project: ProjectId, node: NodeId, tool: &str, input: Value) -> 
     }
 }
 
-/// Projects with their nodes (project ids filled in).
+/// Projects with their nodes (project ids filled in), and the collection list a fresh daemon has.
 fn live(ps: Vec<(Project, Vec<Node>)>) -> Live {
     let mut l = Live {
         connected: true,
         now_ms: NOW,
+        collections: vec![Collection {
+            id: INBOX,
+            name: "Inbox".into(),
+            position: 0,
+        }],
         ..Live::default()
     };
     for (p, mut ns) in ps {

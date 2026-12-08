@@ -11,6 +11,7 @@ fn menu_model() -> Model {
         m.menu_refresh(),
         vec![
             Call::ProjectList {},
+            Call::CollectionList {},
             Call::SettingsGet {
                 scope: "global".into(),
                 key: "permission_timeout_secs".into()
@@ -226,13 +227,62 @@ fn menu_sends_only_answers_and_the_two_settings() {
     );
 }
 
+/// H2a: the Hub names each workspace's collection, so the model keeps the daemon's list: asked
+/// for when the Hub opens (or the window connects on it), replaced by `collections_updated`.
+#[test]
+fn the_menu_loads_the_collection_list_and_keeps_it_current() {
+    use clerse_protocol::{Collection, INBOX};
+    let mut m = Model::new("/");
+    assert!(
+        !m.on_connected().contains(&Call::CollectionList {}),
+        "the canvas does not show collections"
+    );
+    m.view = View::Menu;
+    assert!(m.on_connected().contains(&Call::CollectionList {}));
+    assert!(m.menu_refresh().contains(&Call::CollectionList {}));
+    let inbox = Collection {
+        id: INBOX,
+        name: "Inbox".into(),
+        position: 0,
+    };
+    let work = Collection {
+        id: 2,
+        name: "Work".into(),
+        position: 1,
+    };
+    let calls = m.on_response(
+        &Call::CollectionList {},
+        Ok(json!([inbox.clone(), work.clone()])),
+    );
+    assert!(calls.is_empty());
+    assert_eq!(m.collections, [inbox.clone(), work.clone()]);
+    assert_eq!(m.menu_live(0).collections, m.collections);
+    // Review fix 9: an answer that does not read keeps the list it had, and says so.
+    assert!(m.error_status.is_none());
+    m.on_response(&Call::CollectionList {}, Ok(json!({"not": "a list"})));
+    assert_eq!(m.collections, [inbox.clone(), work]);
+    assert!(
+        m.error_status
+            .as_deref()
+            .unwrap()
+            .contains("collection.list")
+    );
+    // The daemon's event carries the whole list (after an add, a move, a delete). Review fix 5:
+    // it reaches a window with no workspace open too (the daemon sends it to every connection).
+    assert_eq!(m.project, None);
+    m.apply(Event::CollectionsUpdated {
+        collections: vec![inbox.clone()],
+    });
+    assert_eq!(m.collections, [inbox]);
+}
+
 #[test]
 fn the_menu_sends_project_and_owner_chat_updates_and_keeps_archived_ones() {
     use clerse_protocol::{Author, ItemState};
     let mut m = menu_model();
     let up = Call::ProjectUpdate {
         project_id: 1,
-        collection: Some("Work".into()),
+        collection_id: Some(2),
         state: None,
     };
     assert_eq!(m.perform(Action::Send(up.clone())), vec![up]);

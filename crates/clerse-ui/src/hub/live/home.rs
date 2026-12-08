@@ -165,7 +165,13 @@ pub(super) fn shell(cx: &Ctx, current: Current, status: StatusLine) -> Shell {
 pub(super) fn ws_row(cx: &Ctx, w: &Ws, cursor: bool) -> WsRow {
     WsRow {
         name: w.p.name.clone(),
-        collection: w.p.collection.clone().unwrap_or_else(|| s("—")),
+        // Named by the daemon's list; "—" until it has come (or for an id it does not have).
+        collection: cx
+            .live
+            .collections
+            .iter()
+            .find(|c| c.id == w.p.collection_id)
+            .map_or_else(|| s("—"), |c| c.name.clone()),
         threads: w.chat_count() as u32,
         agent: s(AGENT),
         last_active: relative_time(w.last, cx.live.now_ms),

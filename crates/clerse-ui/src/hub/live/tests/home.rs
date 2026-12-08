@@ -16,8 +16,9 @@ fn no_projects_is_an_empty_home_without_a_cursor() {
     assert_eq!(s.shell.top.live, 0);
 }
 
-/// Rewritten (H1 review): also pins that a live `project.collection` reaches the Collection
+/// Rewritten (H1 review): also pins that a live workspace's collection reaches the Collection
 /// column (the test that did, `m_types_a_collection_and_the_table_shows_it`, went with `m`).
+/// H2a: the column shows the name of the collection the workspace's `collection_id` names.
 #[test]
 fn a_project_with_no_nodes_has_zero_threads_its_add_time_and_its_collection() {
     let mut l = live(vec![(project(1, "fresh", NOW - 4 * MIN), vec![])]);
@@ -27,11 +28,21 @@ fn a_project_with_no_nodes_has_zero_threads_its_add_time_and_its_collection() {
         (r.threads, r.last_active.as_str(), &r.status),
         (0, "4 min ago", &None)
     );
-    assert_eq!((r.agent.as_str(), r.collection.as_str()), (AGENT, "—"));
+    // In the Inbox, by name.
+    assert_eq!((r.agent.as_str(), r.collection.as_str()), (AGENT, "Inbox"));
     assert!(r.cursor);
-    l.projects[0].collection = Some("Work".into());
+    l.collections.push(Collection {
+        id: 7,
+        name: "Work".into(),
+        position: 1,
+    });
+    l.projects[0].collection_id = 7;
     let h = home_of(&l, &MenuState::default());
     assert_eq!(h.table.rows().next().unwrap().collection, "Work");
+    // Before the list has come (or for an id it does not have), the name is not known yet.
+    l.collections.clear();
+    let h = home_of(&l, &MenuState::default());
+    assert_eq!(h.table.rows().next().unwrap().collection, "—");
 }
 
 #[test]

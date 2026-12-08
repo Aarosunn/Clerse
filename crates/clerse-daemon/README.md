@@ -6,13 +6,13 @@ prompts, and serves the `clerse-protocol` API as NDJSON on a Unix socket.
 ## Module map (`src/`)
 | file | owns |
 |---|---|
-| `lib.rs` | `Config`, `start`/`run`/`Handle::shutdown`, shared `App` state, `emit` (persist + broadcast) |
+| `lib.rs` | `Config`, `start`/`run`/`Handle::shutdown`, shared `App` state, `emit` (persist + broadcast), `emit_to_all` (events about no one project) |
 | `comm/socket.rs` | socket bind (`<socket>.lock` flock, stale-socket check), one task per connection, request → handler dispatch |
 | `execution/pool.rs` | persistent `claude` processes (ADR 0009): `Live` (child + stdin/stdout tasks), `Pool` (idle, LRU cap, idle timer, settle wait) |
 | `drivers/claude/` | `command.rs` (command builder + env scrub), `parser.rs` (`parse_line`: stdout → `CliEvent`), `turn.rs` (`start_turn`, `Turn` runner) |
 | `control/permissions.rs` | pending approvals, deadline timer, allow-always memory, control_response lines |
-| `data/store.rs` | rusqlite: migrations (`migrations/*.sql`, `PRAGMA user_version`), nodes, events, settings |
-| `features/` | `btw.rs` (side questions), `chat.rs`, `plan.rs`, `context.rs`, `views.rs`: request handlers per feature |
+| `data/store.rs` | rusqlite: migrations (`migrations/*.sql`, `PRAGMA user_version`; run with foreign keys off, each checks them before it commits), projects, nodes, events, settings; `store/collections.rs`: the ordered collections (Inbox first, soft delete) |
+| `features/` | `btw.rs` (side questions), `chat.rs`, `collections.rs`, `plan.rs`, `context.rs`, `views.rs`: request handlers per feature |
 | `bin/clerse-fake-claude.rs` | replays `fixtures/claude/*.ndjson` in place of `claude`; tests + dev |
 
 ## Turn data flow
@@ -33,7 +33,7 @@ prompts, and serves the `clerse-protocol` API as NDJSON on a Unix socket.
    a `done` turn's process is parked in the pool after the context answer (ADR 0009), anything else is killed.
 6. `turn.cancel` → `App::cancel_turn` notifies the turn's reader: kill the group, pending permissions
    resolve ("turn cancelled"), node `error` "cancelled", `busy` released before the events go out.
-7. Each connection loop forwards broadcast events for the project it subscribed to, plus all `control_request`/`permission_resolved` events (any project).
+7. Each connection listens from the moment it connects: events tagged `NO_PROJECT` (`App::emit_to_all`: `collections_updated`) always; once subscribed, also the events of its project plus all `control_request`/`permission_resolved`/`project_updated` events (any project) — `comm::socket::forwards`. Workspace and collection changes emit under `App::workspace_changes`, so their events go out in store order.
 
 ## Failure modes (and where to look)
 - **`claude` won't start** (bad path, `global/claude_bin` setting): node `error`, `error` event with

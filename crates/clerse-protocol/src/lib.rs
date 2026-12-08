@@ -771,14 +771,14 @@ mod tests {
                 state: Some(ItemState::Archived),
             }
         );
-        // An old client's `starred` is ignored (the star went in migration 0017).
+        // An old client's `starred` (migration 0017) and free-text `collection` (0018) are ignored.
         let r = parse(json!({"id": 2, "method": "project.update",
-            "params": {"project_id": 1, "starred": true, "collection": ""}}));
+            "params": {"project_id": 1, "starred": true, "collection": "Work", "collection_id": 3}}));
         assert_eq!(
             r.call,
             Call::ProjectUpdate {
                 project_id: 1,
-                collection: Some(String::new()),
+                collection_id: Some(3),
                 state: None,
             }
         );
@@ -791,11 +791,16 @@ mod tests {
             serde_json::to_value(&r).unwrap(),
             json!({"id": 3, "method": "project.list", "params": {}})
         );
-        // A project from an old daemon (four fields) reads as active.
+        // A project from an old daemon (four fields) reads as active, in the Inbox.
         let p: Project =
             serde_json::from_value(json!({"id": 1, "path": "/p", "name": "p", "created_at": 5}))
                 .unwrap();
-        assert_eq!((p.state, p.collection.clone()), (ItemState::Active, None));
+        assert_eq!((p.state, p.collection_id), (ItemState::Active, INBOX));
+        assert_eq!(
+            Project::default().collection_id,
+            INBOX,
+            "a default record is in the Inbox: collection 0 never exists"
+        );
         // New fields are omitted while default, so old clients see the old shape.
         assert_eq!(
             serde_json::to_value(&p).unwrap(),
@@ -803,13 +808,91 @@ mod tests {
         );
         let ev = Event::ProjectUpdated {
             project: Project {
-                collection: Some("Work".into()),
+                collection_id: 3,
                 state: ItemState::Archived,
                 ..p
             },
         };
         let v: Value = serde_json::from_str(&encode(&ev)).unwrap();
         assert_eq!(v["event"], "project_updated");
+        assert_eq!(v["project"]["collection_id"], 3);
         assert_eq!(serde_json::from_value::<Event>(v).unwrap(), ev);
+    }
+
+    #[test]
+    fn collection_calls_and_the_list_event_round_trip() {
+        // What a human types into socat.
+        let calls = [
+            (
+                json!({"method": "collection.list", "params": {}}),
+                Call::CollectionList {},
+            ),
+            (
+                json!({"method": "collection.add", "params": {"name": "Work"}}),
+                Call::CollectionAdd {
+                    name: "Work".into(),
+                },
+            ),
+            (
+                json!({"method": "collection.move", "params": {"collection_id": 2, "to": 1}}),
+                Call::CollectionMove {
+                    collection_id: 2,
+                    to: 1,
+                },
+            ),
+            (
+                json!({"method": "collection.delete", "params": {"collection_id": 2}}),
+                Call::CollectionDelete { collection_id: 2 },
+            ),
+            (
+                json!({"method": "collection.restore",
+                    "params": {"collection_id": 2, "project_ids": [3, 4]}}),
+                Call::CollectionRestore {
+                    collection_id: 2,
+                    project_ids: vec![3, 4],
+                },
+            ),
+            // `project_ids` may be left out (an empty collection comes back empty).
+            (
+                json!({"method": "collection.restore", "params": {"collection_id": 2}}),
+                Call::CollectionRestore {
+                    collection_id: 2,
+                    project_ids: vec![],
+                },
+            ),
+        ];
+        for (i, (mut v, call)) in calls.into_iter().enumerate() {
+            v["id"] = json!(i);
+            let r = parse(v.clone());
+            assert_eq!(r.call, call);
+            assert_eq!(serde_json::to_value(&r).unwrap(), v, "goes out as typed");
+        }
+        let ev = Event::CollectionsUpdated {
+            collections: vec![
+                Collection {
+                    id: INBOX,
+                    name: "Inbox".into(),
+                    position: 0,
+                },
+                Collection {
+                    id: 7,
+                    name: "Work".into(),
+                    position: 1,
+                },
+            ],
+        };
+        let v: Value = serde_json::from_str(&encode(&ev)).unwrap();
+        assert_eq!(
+            v,
+            json!({"event": "collections_updated", "collections": [
+                {"id": 1, "name": "Inbox", "position": 0},
+                {"id": 7, "name": "Work", "position": 1}]})
+        );
+        assert_eq!(serde_json::from_value::<Event>(v).unwrap(), ev);
+        // The two refusals collections add to the error codes.
+        assert_eq!(
+            serde_json::to_value([ErrorCode::InboxLocked, ErrorCode::AlreadyExists]).unwrap(),
+            json!(["inbox_locked", "already_exists"])
+        );
     }
 }

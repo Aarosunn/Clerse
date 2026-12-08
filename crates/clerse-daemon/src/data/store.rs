@@ -1,15 +1,18 @@
-//! SQLite persistence: projects, the node DAG, the event log, settings.
+//! SQLite persistence: projects and their collections, the node DAG, the event log, settings.
 
 use clerse_protocol::{
-    Aside, AsideId, Attachment, AttachmentId, AttachmentInput, AttachmentRef, Node, NodeContent,
-    NodeId, NodeStatus, PermissionOutcome, PlanTask, Project, ProjectId, Role, View, ViewId,
-    ViewState, ViewTab,
+    Aside, AsideId, Attachment, AttachmentId, AttachmentInput, AttachmentRef, CollectionId,
+    ItemState, Node, NodeContent, NodeId, NodeStatus, PermissionOutcome, PlanTask, Project,
+    ProjectId, Role, View, ViewId, ViewState, ViewTab,
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
+
+mod collections;
+pub use collections::{Outcome, Refusal};
 
 /// Applied in order; `PRAGMA user_version` records how many have run. Append only.
 const MIGRATIONS: &[&str] = &[
@@ -30,6 +33,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/0015_events_by_kind.sql"),
     include_str!("../../migrations/0016_aside_fork.sql"),
     include_str!("../../migrations/0017_trash_to_archive.sql"),
+    include_str!("../../migrations/0018_collections.sql"),
 ];
 
 pub type DbResult<T> = rusqlite::Result<T>;
@@ -254,12 +258,15 @@ impl Store {
         Ok(Some(Ok(node)))
     }
 
-    /// Same for a project row: writes its owner-set fields (collection, state).
-    pub fn patch_project<E>(
+    /// Set what is given of a workspace's owner fields: the collection it is in, its state. Read,
+    /// checked and written under ONE hold of the store lock, so a collection deleted meanwhile
+    /// cannot be set. The `bool` says something changed (the row is written only then).
+    pub fn update_project(
         &self,
         id: ProjectId,
-        f: impl FnOnce(&mut Project) -> Result<(), E>,
-    ) -> DbResult<Option<Result<Project, E>>> {
+        collection_id: Option<CollectionId>,
+        state: Option<ItemState>,
+    ) -> Outcome<(Project, bool)> {
         let db = self.db();
         let Some(mut p) = db
             .query_row(
@@ -269,19 +276,26 @@ impl Store {
             )
             .optional()?
         else {
-            return Ok(None);
+            return Ok(Err(Refusal::NoProject(id)));
         };
         let before = p.clone();
-        if let Err(e) = f(&mut p) {
-            return Ok(Some(Err(e)));
+        if let Some(c) = collection_id {
+            if !collections::is_live(&db, c)? {
+                return Ok(Err(Refusal::NoCollection(c)));
+            }
+            p.collection_id = c;
         }
-        if p != before {
+        if let Some(s) = state {
+            p.state = s;
+        }
+        let changed = p != before;
+        if changed {
             db.execute(
-                "UPDATE projects SET collection = ?2, state = ?3 WHERE id = ?1",
-                params![p.id, p.collection, enum_str(&p.state)],
+                "UPDATE projects SET collection_id = ?2, state = ?3 WHERE id = ?1",
+                params![p.id, p.collection_id, enum_str(&p.state)],
             )?;
         }
-        Ok(Some(Ok(p)))
+        Ok(Ok((p, changed)))
     }
 
     /// Remember the uuid of the last assistant message of `id`'s turn (the `--resume-session-at` point).
@@ -958,7 +972,7 @@ fn migrate(conn: &Connection, migrations: &[&str]) -> DbResult<()> {
     Ok(())
 }
 
-const PROJECT_COLS: &str = "id, path, name, created_at, collection, state";
+const PROJECT_COLS: &str = "id, path, name, created_at, collection_id, state";
 
 fn save_node_on(db: &Connection, node: &Node) -> DbResult<()> {
     db.execute(
@@ -982,7 +996,7 @@ fn project_from_row(r: &Row) -> DbResult<Project> {
         path: r.get(1)?,
         name: r.get(2)?,
         created_at: r.get(3)?,
-        collection: r.get(4)?,
+        collection_id: r.get(4)?,
         state: serde_json::from_value(Value::String(state)).map_err(|e| {
             rusqlite::Error::FromSqlConversionFailure(5, rusqlite::types::Type::Text, Box::new(e))
         })?,
@@ -1245,10 +1259,10 @@ mod tests {
             r#"{"text":"odd","state":"trashed","starred":false}"#,
         );
         node(6, Some(4), "not json");
-        drop(conn);
 
-        let s = Store::open(&path).unwrap();
-        let db = s.db();
+        // Only 0017 runs: 0018 replaces the `collection` column checked here.
+        migrate(&conn, &MIGRATIONS[..17]).unwrap();
+        let db = &conn;
         let projects: Vec<(i64, String, Option<String>)> = db
             .prepare("SELECT id, state, collection FROM projects ORDER BY id")
             .unwrap()
@@ -1302,6 +1316,120 @@ mod tests {
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .unwrap();
         assert_eq!(version, 17);
+    }
+
+    #[test]
+    fn migration_18_turns_free_text_collections_into_ordered_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v17.db");
+        // A version-17 database, built by hand: migrations 0001-0017 have run.
+        let conn = Connection::open(&path).unwrap();
+        for sql in &MIGRATIONS[..17] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 17).unwrap();
+        // Mixed free text: repeats, empty and NULL, untrimmed, a case variant, the name "Inbox",
+        // and an archived workspace (it keeps its collection).
+        conn.execute_batch(
+            "INSERT INTO projects (id, path, name, created_at, collection, state)
+             VALUES (1, '/a', 'a', 1, 'Work', 'active'),
+                    (2, '/b', 'b', 2, NULL, 'active'),
+                    (3, '/c', 'c', 3, '', 'active'),
+                    (4, '/d', 'd', 4, 'School', 'archived'),
+                    (5, '/e', 'e', 5, 'Work', 'active'),
+                    (6, '/f', 'f', 6, 'Inbox', 'active'),
+                    (7, '/g', 'g', 7, '  Desk ', 'active'),
+                    (8, '/h', 'h', 8, 'Desk', 'active'),
+                    (9, '/i', 'i', 9, 'work', 'active');
+             INSERT INTO nodes (id, project_id, role, status, content_json, created_at, updated_at)
+             VALUES (1, 4, 'user', 'done', '{\"text\":\"t\"}', 1, 1);",
+        )
+        .unwrap();
+        drop(conn);
+
+        let s = Store::open(&path).unwrap();
+        let db = s.db();
+        // Inbox first, then each distinct name in the order its first workspace (by id) has it.
+        let rows: Vec<(i64, String, i64)> = db
+            .prepare("SELECT id, name, sort_order FROM collections ORDER BY sort_order")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<DbResult<_>>()
+            .unwrap();
+        let want = [
+            (1, "Inbox", 0),
+            (2, "Work", 1),
+            (3, "School", 2),
+            (4, "Desk", 3),
+            (5, "work", 4),
+        ];
+        assert_eq!(rows, want.map(|(i, n, p)| (i, n.to_owned(), p)));
+        let projects: Vec<(i64, i64, String)> = db
+            .prepare("SELECT id, collection_id, state FROM projects ORDER BY id")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<DbResult<_>>()
+            .unwrap();
+        let ids: Vec<(i64, i64)> = projects.iter().map(|p| (p.0, p.1)).collect();
+        assert_eq!(
+            ids,
+            [
+                (1, 2),
+                (2, 1),
+                (3, 1),
+                (4, 3),
+                (5, 2),
+                (6, 1),
+                (7, 4),
+                (8, 4),
+                (9, 5)
+            ]
+        );
+        assert_eq!(projects[3].2, "archived", "state untouched");
+        // The text column is gone; the node of project 4 is untouched.
+        let cols: Vec<String> = db
+            .prepare("SELECT name FROM pragma_table_info('projects')")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<DbResult<_>>()
+            .unwrap();
+        assert_eq!(
+            cols,
+            ["id", "path", "name", "created_at", "state", "collection_id"]
+        );
+        let nodes: i64 = db
+            .query_row("SELECT COUNT(*) FROM nodes WHERE project_id = 4", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(nodes, 1);
+        let version: i64 = db
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, 18);
+        // Foreign keys are on again after the migrations: a missing collection is refused, and
+        // a workspace added without one lands in the Inbox.
+        let fk: i64 = db
+            .pragma_query_value(None, "foreign_keys", |r| r.get(0))
+            .unwrap();
+        assert_eq!(fk, 1);
+        assert!(
+            db.execute(
+                "INSERT INTO projects (path, name, created_at, collection_id) VALUES ('/z', 'z', 1, 99)",
+                [],
+            )
+            .is_err()
+        );
+        drop(db);
+        assert_eq!(
+            s.add_project("/new", "new").unwrap().collection_id,
+            clerse_protocol::INBOX
+        );
+        // The next collection gets a fresh id, after the migrated ones.
+        assert_eq!(s.add_collection("Next").unwrap().unwrap().id, 6);
     }
 
     #[test]

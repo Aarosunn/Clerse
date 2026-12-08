@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub type ProjectId = i64;
+pub type CollectionId = i64;
 pub type NodeId = i64;
 pub type AttachmentId = i64;
 pub type AsideId = i64;
@@ -42,7 +43,7 @@ impl ItemState {
     }
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct Project {
     pub id: ProjectId,
     /// Absolute path of the working directory `claude` runs in.
@@ -50,11 +51,51 @@ pub struct Project {
     pub name: String,
     /// Unix milliseconds, UTC.
     pub created_at: i64,
-    /// A free-text collection name (see `project.update`); `None` = no collection.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub collection: Option<String>,
+    /// The collection it is in: [`INBOX`] unless it was given another (`project.update`).
+    /// Archived workspaces keep theirs. Omitted on the wire while it is the Inbox.
+    #[serde(default = "inbox", skip_serializing_if = "is_inbox")]
+    pub collection_id: CollectionId,
     #[serde(default, skip_serializing_if = "ItemState::is_active")]
     pub state: ItemState,
+}
+
+impl Default for Project {
+    /// An empty record in the Inbox (a derived default would put it in collection 0, which
+    /// never exists).
+    fn default() -> Project {
+        Project {
+            id: 0,
+            path: String::new(),
+            name: String::new(),
+            created_at: 0,
+            collection_id: INBOX,
+            state: ItemState::Active,
+        }
+    }
+}
+
+/// The Inbox: always the first collection, never deleted or moved. A workspace that was given no
+/// other collection is in it, and deleting a collection moves that collection's workspaces here.
+/// Migration 0018 seeds it with this id.
+pub const INBOX: CollectionId = 1;
+
+fn inbox() -> CollectionId {
+    INBOX
+}
+
+fn is_inbox(id: &CollectionId) -> bool {
+    *id == INBOX
+}
+
+/// A named group of workspaces, in the Hub sidebar's order (`collection.*`). Every workspace is in
+/// exactly one ([`Project::collection_id`]); a collection may be empty. How many workspaces it
+/// holds is not stored: clients count their `project.list`.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct Collection {
+    pub id: CollectionId,
+    pub name: String,
+    /// Its place in the list: 0 is the Inbox, then 1, 2, ... with no gaps.
+    pub position: u32,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]

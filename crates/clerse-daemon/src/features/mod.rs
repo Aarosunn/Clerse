@@ -1,7 +1,9 @@
-//! FEATURES: what users do on top of the DAG (chat edits, btw side questions, plans, context, Views).
+//! FEATURES: what users do on top of the DAG (chat edits, btw side questions, plans, context, Views)
+//! and around it (the collections workspaces are grouped in).
 
 pub mod btw;
 pub mod chat;
+pub mod collections;
 pub mod context;
 pub mod plan;
 pub mod views;

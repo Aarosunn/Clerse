@@ -158,6 +158,12 @@ Code deleted 2026-12-07. The full design (columns, branch reading, selection lin
   sort). Starred and Trash went too (`*`, `z`, `v`): the sidebar views are Recent (no count) and Archive (count),
   and the daemon's migration 0017 turns trashed workspaces and chats into archived ones and drops the star. The Organize, details-row and palette fixes above no longer apply. The app had no list / grid / columns
   switcher. H2-H8 build the new Hub (docs/plans/port-run.md).
+- **H2a port batch (2026-12-08): collections are a daemon store.** Ordered rows (`collection.list` / `add` /
+  `move` / `delete` / `restore`, PROTOCOL.md), empty ones allowed; the Inbox is built in, first, never deleted or
+  moved; a workspace is in exactly one (`collection_id`, archived ones keep theirs); deleting a collection moves its
+  workspaces to the Inbox (soft: restore is the undo, in any order: it returns between its old neighbours, with
+  those workspaces still in the Inbox). No rename. Migration 0018 turns the old free-text
+  collections into rows. The sidebar's collection rows come in H2b.
 
 ## 10. Plan card
 - UI approved (ring n/total, green checks, strikethrough, spinner; Dismiss hides, inline Plan note reopens). Merged

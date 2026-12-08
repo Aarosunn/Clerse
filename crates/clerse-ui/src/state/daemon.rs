@@ -16,6 +16,7 @@ impl Model {
             },
         ];
         if self.view == View::Menu {
+            calls.push(Call::CollectionList {});
             calls.push(Call::SettingsGet {
                 scope: "global".into(),
                 key: MENU_SETTINGS[0].into(),
@@ -213,6 +214,16 @@ impl Model {
                         vec![]
                     }
                 }
+            }
+            // The collection.* changes need no answer here: the daemon sends every connection
+            // the `collections_updated` that follows, workspace open or not.
+            Call::CollectionList {} => {
+                match parse(value) {
+                    Some(list) => self.collections = list,
+                    // Keep the list it had: an empty one would show every workspace as "—".
+                    None => self.notice("collection.list: the answer did not read".into()),
+                }
+                vec![]
             }
             // The updated chat root: shown at once (current project) or in the menu's snapshot.
             Call::ChatUpdate { .. } => {
@@ -672,6 +683,7 @@ impl Model {
                 self.projects.push(project);
                 self.projects.sort_by_key(|p| p.id);
             }
+            Event::CollectionsUpdated { collections } => self.collections = collections,
             Event::AsideDeleted { aside_id } => self.asides.retain(|a| a.id != aside_id),
             Event::NodeDeleted { node_id } => self.drop_subtree(node_id),
             Event::ViewUpdated { view } => self.upsert_view(view),

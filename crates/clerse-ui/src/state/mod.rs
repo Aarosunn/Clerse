@@ -10,10 +10,10 @@
 //! `"end"`; control chords are `"ctrl-n"` etc.
 
 use clerse_protocol::{
-    Aside, AsideId, AttachmentInput, Call, CanvasLayout, DecidedPermission, Decision, EndReason,
-    ErrorCode, Event, Inbox, Node, NodeId, NodeStatus, PermissionOutcome, PermissionRequest,
-    PlanTask, Project, ProjectId, Role, RpcError, ToolCall, ToolPermission, TurnStarted, ViewId,
-    preorder,
+    Aside, AsideId, AttachmentInput, Call, CanvasLayout, Collection, DecidedPermission, Decision,
+    EndReason, ErrorCode, Event, Inbox, Node, NodeId, NodeStatus, PermissionOutcome,
+    PermissionRequest, PlanTask, Project, ProjectId, Role, RpcError, ToolCall, ToolPermission,
+    TurnStarted, ViewId, preorder,
 };
 use serde_json::{Map, Value};
 use std::collections::{BTreeSet, HashMap};
@@ -181,6 +181,9 @@ impl ModalGuard {
 pub struct Model {
     /// Every workspace, archived ones included (the lists filter them).
     pub projects: Vec<Project>,
+    /// The collections workspaces are in (`collection.list`, then `collections_updated`), in list
+    /// order. Loaded for the Hub: empty until it first shows.
+    pub collections: Vec<Collection>,
     pub project: Option<ProjectId>,
     /// Current project's nodes in tree preorder; `depth[i]` belongs to `nodes[i]`.
     pub nodes: Vec<Node>,
@@ -296,6 +299,7 @@ impl Model {
     pub fn new(cwd: &str) -> Self {
         Model {
             projects: vec![],
+            collections: vec![],
             project: None,
             nodes: vec![],
             depth: vec![],

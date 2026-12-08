@@ -171,17 +171,17 @@ fn b_and_the_chevron_collapse_the_sidebar() {
 
 // ---- archive (`dd`; H1 cut star and trash) ----------------------------------------------------
 
-fn update(a: &Action) -> (&ProjectId, &Option<String>, &Option<ItemState>) {
+fn update(a: &Action) -> (&ProjectId, &Option<CollectionId>, &Option<ItemState>) {
     // An undoable Hub action: its redo is the update.
     match a {
         Action::Do { redo, .. } => match &redo[..] {
             [
                 Call::ProjectUpdate {
                     project_id,
-                    collection,
+                    collection_id,
                     state,
                 },
-            ] => (project_id, collection, state),
+            ] => (project_id, collection_id, state),
             r => panic!("{r:?}"),
         },
         a => panic!("{a:?}"),
@@ -220,7 +220,7 @@ fn dd_archives_in_recent_and_archive_opens_without_restoring() {
         undo_of(&a[0]),
         [Call::ProjectUpdate {
             project_id: 1,
-            collection: None,
+            collection_id: None,
             state: Some(ItemState::Active),
         }]
     );
@@ -301,11 +301,11 @@ fn an_unknown_workspace_state_lists_under_recent_like_active() {
 #[test]
 fn hub_actions_carry_their_undo_and_u_ctrl_r_ask_the_stack() {
     let mut l = live(vec![(project(1, "alpha", 0), turn(1, None, "a", NOW))]);
-    l.projects[0].collection = Some("Work".into());
+    l.projects[0].collection_id = 7;
     let mut st = MenuState::default();
-    let ws = |collection, state| Call::ProjectUpdate {
+    let ws = |collection_id, state| Call::ProjectUpdate {
         project_id: 1,
-        collection,
+        collection_id,
         state,
     };
     let a = keys(&mut st, &l, &["d", "d"]);
@@ -327,12 +327,12 @@ fn the_model_keeps_the_hub_stack_and_shows_what_it_undid() {
     m.view = View::Menu;
     let redo = vec![Call::ProjectUpdate {
         project_id: 1,
-        collection: None,
+        collection_id: None,
         state: Some(ItemState::Archived),
     }];
     let undo = vec![Call::ProjectUpdate {
         project_id: 1,
-        collection: None,
+        collection_id: None,
         state: Some(ItemState::Active),
     }];
     let sent = m.perform(Action::Do {

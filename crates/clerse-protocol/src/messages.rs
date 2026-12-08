@@ -2,8 +2,8 @@
 
 use crate::events::Event;
 use crate::records::{
-    AsideId, AttachmentId, AttachmentInput, Author, CanvasLayout, Decision, ItemState, Node,
-    NodeId, ProjectId, TurnOptions, ViewId, ViewState, ViewTab,
+    AsideId, AttachmentId, AttachmentInput, Author, CanvasLayout, CollectionId, Decision,
+    ItemState, Node, NodeId, ProjectId, TurnOptions, ViewId, ViewState, ViewTab,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -23,16 +23,51 @@ pub enum Call {
     /// client's `include_trashed` is ignored.
     #[serde(rename = "project.list")]
     ProjectList {},
-    /// → `Project`. Sets what is given: `collection` (`""` clears it), `state` (`archived` is
-    /// soft: nothing is deleted). Emits `project_updated`. `not_found`; `bad_request` for a
-    /// collection over 60 characters.
+    /// → `Project`. Sets what is given: `collection_id` (the collection it moves to), `state`
+    /// (`archived` is soft: nothing is deleted). Emits `project_updated` when something changed.
+    /// `not_found` for an unknown workspace, or a collection that is unknown or deleted.
     #[serde(rename = "project.update")]
     ProjectUpdate {
         project_id: ProjectId,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        collection: Option<String>,
+        collection_id: Option<CollectionId>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         state: Option<ItemState>,
+    },
+    /// → `Collection[]`: every collection in list order, the Inbox first.
+    #[serde(rename = "collection.list")]
+    CollectionList {},
+    /// → the new `Collection`, last in the list. `name` is trimmed: `bad_request` when it is
+    /// then empty, over 60 characters or has a control character; `already_exists` when another
+    /// collection has exactly that name (case counts). Emits `collections_updated`.
+    #[serde(rename = "collection.add")]
+    CollectionAdd { name: String },
+    /// → the `Collection` at its new `position`: it moves to index `to`, and the ones in between
+    /// shift over by one. `inbox_locked` for the Inbox or `to: 0`; `bad_request` for a `to` past
+    /// the end; `not_found` for an unknown or deleted collection. Emits `collections_updated`
+    /// when it moved.
+    #[serde(rename = "collection.move")]
+    CollectionMove {
+        collection_id: CollectionId,
+        to: u32,
+    },
+    /// → `ProjectId[]`: the workspaces it held (archived ones too), moved to the Inbox. Soft:
+    /// `collection.restore` undoes it. Emits `project_updated` for each, then
+    /// `collections_updated`. `inbox_locked` for the Inbox; `not_found` for an unknown or
+    /// already deleted collection.
+    #[serde(rename = "collection.delete")]
+    CollectionDelete { collection_id: CollectionId },
+    /// → the `Collection`. Undoes `collection.delete`: it comes back with its id at its old
+    /// position (last, if the list is shorter now), and the workspaces `project_ids` (the
+    /// delete's answer) move back into it. A no-op when it is not deleted. `already_exists`
+    /// when another collection took its name meanwhile; `not_found` for an unknown collection or
+    /// workspace. Emits `project_updated` for each workspace that moved, then
+    /// `collections_updated`.
+    #[serde(rename = "collection.restore")]
+    CollectionRestore {
+        collection_id: CollectionId,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        project_ids: Vec<ProjectId>,
     },
     /// → the chat's root `Node`. Sets what is given on the ROOT node's content (`not_found`;
     /// `bad_request` when `node_id` is not a root). `by` says who writes `title` / `description`:
@@ -280,6 +315,10 @@ pub enum ErrorCode {
     /// That chat already runs a turn, or `global/max_concurrent_turns` turns run (ADR 0008).
     Busy,
     Internal,
+    /// The Inbox stays first: it cannot be deleted or moved, and nothing moves before it.
+    InboxLocked,
+    /// Another collection already has exactly that name.
+    AlreadyExists,
     /// A code this build does not know (a newer daemon): a failure; show `message`.
     #[serde(other)]
     Unknown,

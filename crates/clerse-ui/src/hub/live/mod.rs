@@ -1,24 +1,25 @@
 //! The menu on live data: protocol records → [`MenuScene`] (SPEC §7.7 is the spec), and the menu
 //! keys (SPEC §7.3) as a pure reducer over [`MenuState`]. No gpui, no IO: the caller fills [`Live`]
-//! from the daemon (`project.list`, one `node.list` per project, `events.subscribe` +
-//! `control_request`s, `settings.get`) and performs the [`Action`] a key returns.
+//! from the daemon (`project.list`, `collection.list`, one `node.list` per project,
+//! `events.subscribe` + `control_request`s, `settings.get`) and performs the [`Action`] a key
+//! returns.
 //!
-//! SPEC §7.7 "Missing from the backend", here: collections → the table's Collection column shows
-//! the workspace's free-text collection and the sidebar lists workspaces, not collections (H2b
-//! brings collections); Recent and Archive are the sidebar rows that filter Home (`dd` archives
-//! the cursor workspace in Recent; opening an archived one does not restore it); agent → "Claude
-//! Code" for every row; "N live" chip → hidden (0); allow rules → only the timeout rule, which is
-//! real; settings sheet → the timeout and the model only (misc-7's other pages, toggles, per-tool
-//! timeouts and allow rules have no backend and are not drawn); `global/claude_bin` is never
-//! shown. Gone with the H1 port batch (menu.js has none of them): the command palette, Starred,
-//! Trash, the Suggested cards, the filter chips, the details card and its chat list, and the `m`
-//! collection field.
+//! SPEC §7.7 "Missing from the backend", here: collections → the daemon stores them (H2a) and the
+//! table's Collection column names the workspace's, but the sidebar still lists workspaces, not
+//! collections (H2b draws them); Recent and Archive are the sidebar rows that filter Home (`dd`
+//! archives the cursor workspace in Recent; opening an archived one does not restore it);
+//! agent → "Claude Code" for every row; "N live" chip → hidden (0); allow rules → only the
+//! timeout rule, which is real; settings sheet → the timeout and the model only (misc-7's other
+//! pages, toggles, per-tool timeouts and allow rules have no backend and are not drawn);
+//! `global/claude_bin` is never shown. Gone with the H1 port batch (menu.js has none of them):
+//! the command palette, Starred, Trash, the Suggested cards, the filter chips, the details card
+//! and its chat list, and the `m` collection field.
 
 use std::collections::{BTreeSet, HashMap};
 
 use clerse_protocol::{
-    Call, DecidedPermission, Decision, ItemState, Node, NodeId, NodeStatus, PermissionOutcome,
-    PermissionRequest, Project, ProjectId, Role, ToolCall,
+    Call, Collection, DecidedPermission, Decision, ItemState, Node, NodeId, NodeStatus,
+    PermissionOutcome, PermissionRequest, Project, ProjectId, Role, ToolCall,
 };
 use serde_json::{Value, json};
 
@@ -61,6 +62,9 @@ const EXCERPT: usize = 160;
 pub struct Live {
     /// Every workspace, archived ones included (the Home views filter on `state`).
     pub projects: Vec<Project>,
+    /// `collection.list`, kept current by `collections_updated`: in list order, the Inbox first.
+    /// Empty until the daemon answered.
+    pub collections: Vec<Collection>,
     /// The last `node.list` of each project (ADR 0004 "Known limits": other projects are a snapshot refreshed
     /// when the menu opens). A missing entry reads as a project with no nodes.
     pub nodes: HashMap<ProjectId, Vec<Node>>,

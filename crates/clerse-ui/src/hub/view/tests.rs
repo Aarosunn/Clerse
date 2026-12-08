@@ -129,7 +129,7 @@ fn dd_archives_the_cursor_workspace_and_u_ctrl_r_undo_and_redo_it(cx: &mut TestA
     };
     let state = |s| Call::ProjectUpdate {
         project_id: 2,
-        collection: None,
+        collection_id: None,
         state: Some(s),
     };
     // Rows newest first: beta (2) has the cursor.

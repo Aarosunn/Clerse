@@ -34,12 +34,19 @@ pub struct Config {
     pub claude_bin: PathBuf,
 }
 
+/// The tag of an event about no one workspace ([`App::emit_to_all`]): every connection gets it.
+/// Workspace ids start at 1.
+pub(crate) const NO_PROJECT: ProjectId = 0;
+
 /// State shared by every connection and turn.
 pub(crate) struct App {
     pub store: data::store::Store,
     pub perms: control::permissions::Permissions,
-    /// Every emitted event, tagged with its project; each connection filters by subscription.
+    /// Every emitted event, tagged with its project (or [`NO_PROJECT`]); each connection filters
+    /// by subscription.
     pub events: broadcast::Sender<(ProjectId, Event)>,
+    /// See [`App::workspace_changes`].
+    workspace_changes: Mutex<()>,
     /// Running turns by chat root (ADR 0008): at most one per chat, at most `max_turns` in all.
     /// The `Notify` wakes that turn's reader on `turn.cancel`.
     turns: Mutex<std::collections::HashMap<clerse_protocol::NodeId, Arc<Notify>>>,
@@ -81,6 +88,22 @@ impl App {
         }
         // Err only means nobody is subscribed right now; the event is still in the DB.
         let _ = self.events.send((project_id, event));
+    }
+
+    /// Persist and fan out an event that is about no one workspace (the collection list): tagged
+    /// [`NO_PROJECT`], which `comm::socket::next_event` sends to every connection, subscribed to
+    /// a workspace or not.
+    pub fn emit_to_all(&self, event: Event) {
+        self.emit(NO_PROJECT, event);
+    }
+
+    /// Hold while changing workspaces or collections and emitting what changed, so those events
+    /// go out in the order the changes were stored: a `project_updated` snapshot can never
+    /// overtake a newer one. Taken before the store lock, never inside it.
+    pub(crate) fn workspace_changes(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.workspace_changes
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
     }
 
     /// Claim the turn slot of chat `root`: `busy` if that chat already runs a turn, or if `max`
@@ -168,6 +191,7 @@ pub async fn start(config: Config) -> io::Result<Handle> {
                 store,
                 perms: control::permissions::Permissions::default(),
                 events: broadcast::channel(4096).0,
+                workspace_changes: Mutex::new(()),
                 turns: Mutex::new(Default::default()),
                 asides: Mutex::new(Default::default()),
                 live: Default::default(),

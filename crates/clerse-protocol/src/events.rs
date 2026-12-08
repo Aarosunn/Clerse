@@ -1,8 +1,8 @@
 //! Server-pushed events (they never carry an `id`).
 
 use crate::records::{
-    Aside, AsideId, EndReason, Node, NodeId, PermissionOutcome, PermissionRequest, PlanTask,
-    Project, View, ViewId,
+    Aside, AsideId, Collection, EndReason, Node, NodeId, PermissionOutcome, PermissionRequest,
+    PlanTask, Project, View, ViewId,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -77,10 +77,16 @@ pub enum Event {
     AsideUpdated {
         aside: Aside,
     },
-    /// A workspace changed (`project.update`). Sent to every connection, like permission events,
-    /// because every window lists all workspaces.
+    /// A workspace changed (`project.update`, or a collection it was in was deleted or restored).
+    /// Sent to every connection, like permission events, because every window lists all
+    /// workspaces.
     ProjectUpdated {
         project: Project,
+    },
+    /// The collection list changed (`collection.add`, `.move`, `.delete`, `.restore`): the whole
+    /// list, in order. Sent to every connection, like `project_updated`.
+    CollectionsUpdated {
+        collections: Vec<Collection>,
     },
     /// `aside.delete` hid this aside; every connection drops it (not only the caller).
     AsideDeleted {

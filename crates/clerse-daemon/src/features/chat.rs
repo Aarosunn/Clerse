@@ -1,12 +1,16 @@
 //! Chat and workspace metadata: title, description, collection, archive.
 //!
 //! A chat is the tree under a root node, so its metadata lives in the root node's `content_json`
-//! (no migration). A workspace's lives in `projects` columns (migrations 0006, 0017). Archive is
+//! (no migration); its `collection` is still free text. A workspace's lives in `projects`
+//! columns (migrations 0006, 0017, 0018: its collection is a row of `collections`). Archive is
 //! soft: nothing here deletes a row.
 
 use crate::App;
 use crate::drivers::claude::{bad_request, internal};
-use clerse_protocol::{Author, Event, ItemState, Node, NodeStatus, Project, ProjectId, RpcError};
+use crate::features::collections;
+use clerse_protocol::{
+    Author, CollectionId, Event, ItemState, Node, NodeStatus, Project, ProjectId, RpcError,
+};
 use std::sync::Arc;
 
 const MAX_TITLE: usize = 120;
@@ -127,29 +131,20 @@ fn check_collection(c: String) -> Result<Option<String>, RpcError> {
     Ok((!c.is_empty()).then(|| c.to_owned()))
 }
 
-/// `project.update`.
+/// `project.update`: the collection it moves to (one that exists and is not deleted), its state.
 pub fn update_project(
     app: &Arc<App>,
     id: ProjectId,
-    collection: Option<String>,
+    collection_id: Option<CollectionId>,
     state: Option<ItemState>,
 ) -> Result<Project, RpcError> {
-    let mut changed = false;
-    let p = app
+    // Events in store order, with collection.delete / restore moving the same workspace.
+    let _order = app.workspace_changes();
+    let (p, changed) = app
         .store
-        .patch_project(id, |p| {
-            let before = p.clone();
-            if let Some(c) = collection {
-                p.collection = check_collection(c)?;
-            }
-            if let Some(st) = state {
-                p.state = st;
-            }
-            changed = *p != before;
-            Ok::<(), RpcError>(())
-        })
+        .update_project(id, collection_id, state)
         .map_err(internal)?
-        .ok_or_else(|| not_found("project", id))??;
+        .map_err(collections::refused)?;
     if changed {
         app.emit(p.id, Event::ProjectUpdated { project: p.clone() });
     }

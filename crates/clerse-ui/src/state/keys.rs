@@ -57,6 +57,7 @@ impl Model {
         self.menu_list_pending = true;
         vec![
             Call::ProjectList {},
+            Call::CollectionList {},
             Call::SettingsGet {
                 scope: "global".into(),
                 key: MENU_SETTINGS[0].into(),
@@ -78,6 +79,7 @@ impl Model {
         }
         menu_live::Live {
             projects: self.projects.clone(),
+            collections: self.collections.clone(),
             nodes,
             fork_heads,
             pending: self.permissions.clone(),

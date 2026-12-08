@@ -2,8 +2,8 @@
 
 use crate::control::permissions;
 use crate::drivers::claude::{self, bad_request, internal, not_found};
-use crate::features::{chat, context};
-use crate::{App, execution};
+use crate::features::{chat, collections, context};
+use crate::{App, NO_PROJECT, execution};
 use clerse_protocol::{
     Call, CanvasLayout, Event, Node, NodeContent, NodeStatus, Outcome, ProjectId, Request,
     Response, Role, RpcError, encode, preorder,
@@ -90,13 +90,16 @@ async fn serve(app: Arc<App>, stream: UnixStream) {
     let (rd, mut wr) = stream.into_split();
     let mut rd = BufReader::new(rd);
     let mut buf = Vec::new();
-    let mut sub: Option<(ProjectId, broadcast::Receiver<(ProjectId, Event)>)> = None;
+    let mut sub = Sub {
+        project: None,
+        rx: Some(app.events.subscribe()),
+    };
     loop {
         let out = tokio::select! {
             biased;
             ev = next_event(&mut sub) => match ev {
                 Some(ev) => encode(&ev),
-                None => { sub = None; continue } // channel closed; don't spin on it
+                None => { sub.rx = None; continue } // channel closed; don't spin on it
             },
             line = read_line(&mut rd, &mut buf) => match line {
                 Line::Got(line) if line.trim().is_empty() => continue,
@@ -163,28 +166,40 @@ async fn read_line(rd: &mut BufReader<tokio::net::unix::OwnedReadHalf>, buf: &mu
     }
 }
 
-/// Next event for the subscribed project; pends forever while unsubscribed.
-async fn next_event(
-    sub: &mut Option<(ProjectId, broadcast::Receiver<(ProjectId, Event)>)>,
-) -> Option<Event> {
-    let Some((want, rx)) = sub else {
+/// What one connection receives. It listens from the moment it connects, for the events about no
+/// one workspace ([`NO_PROJECT`], e.g. `collections_updated`: a Hub with no workspace open still
+/// needs them); `events.subscribe` adds a workspace (see [`forwards`]).
+struct Sub {
+    project: Option<ProjectId>,
+    /// `None` once the channel closed (the daemon is going away).
+    rx: Option<broadcast::Receiver<(ProjectId, Event)>>,
+}
+
+/// Whether a connection subscribed to `want` (if any) gets an event tagged `pid`. Permission
+/// events go to every subscribed client: a user viewing project B must be able to approve a tool
+/// for a turn running in A. So do workspace changes: every window lists all workspaces.
+fn forwards(want: Option<ProjectId>, pid: ProjectId, ev: &Event) -> bool {
+    pid == NO_PROJECT
+        || want.is_some_and(|want| {
+            pid == want
+                || matches!(
+                    ev,
+                    Event::ControlRequest(_)
+                        | Event::PermissionResolved { .. }
+                        | Event::ProjectUpdated { .. }
+                )
+        })
+}
+
+/// Next event this connection gets; pends forever once the channel closed.
+async fn next_event(sub: &mut Sub) -> Option<Event> {
+    let Sub { project, rx } = sub;
+    let Some(rx) = rx else {
         return std::future::pending().await;
     };
     loop {
         match rx.recv().await {
-            // Permission events go to every client: a user viewing project B must be able to approve
-            // a tool for a turn running in A.
-            Ok((pid, ev))
-                if pid == *want
-                    || matches!(
-                        ev,
-                        Event::ControlRequest(_)
-                            | Event::PermissionResolved { .. }
-                            | Event::ProjectUpdated { .. }
-                    ) =>
-            {
-                return Some(ev);
-            }
+            Ok((pid, ev)) if forwards(*project, pid, &ev) => return Some(ev),
             Ok(_) => continue,
             // ponytail: a client this far behind silently misses events. Upgrade path: send it a
             // "resync" error event so it re-runs node.list.
@@ -197,11 +212,7 @@ async fn next_event(
     }
 }
 
-fn handle_line(
-    app: &Arc<App>,
-    line: &str,
-    sub: &mut Option<(ProjectId, broadcast::Receiver<(ProjectId, Event)>)>,
-) -> Response {
+fn handle_line(app: &Arc<App>, line: &str, sub: &mut Sub) -> Response {
     let outcome = |r: Result<Value, RpcError>| match r {
         Ok(v) => Outcome::Result(v),
         Err(e) => Outcome::Error(e),
@@ -251,11 +262,7 @@ fn to_value<T: serde::Serialize>(v: T) -> Result<Value, RpcError> {
     serde_json::to_value(v).map_err(internal)
 }
 
-fn dispatch(
-    app: &Arc<App>,
-    call: Call,
-    sub: &mut Option<(ProjectId, broadcast::Receiver<(ProjectId, Event)>)>,
-) -> Result<Value, RpcError> {
+fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError> {
     let store = &app.store;
     let project_exists = |id: ProjectId| -> Result<(), RpcError> {
         match store.get_project(id).map_err(internal)? {
@@ -267,9 +274,21 @@ fn dispatch(
         Call::ProjectList {} => to_value(store.list_projects().map_err(internal)?),
         Call::ProjectUpdate {
             project_id,
-            collection,
+            collection_id,
             state,
-        } => to_value(chat::update_project(app, project_id, collection, state)?),
+        } => to_value(chat::update_project(app, project_id, collection_id, state)?),
+        Call::CollectionList {} => to_value(collections::list(app)?),
+        Call::CollectionAdd { name } => to_value(collections::add(app, &name)?),
+        Call::CollectionMove { collection_id, to } => {
+            to_value(collections::move_to(app, collection_id, to)?)
+        }
+        Call::CollectionDelete { collection_id } => {
+            to_value(collections::delete(app, collection_id)?)
+        }
+        Call::CollectionRestore {
+            collection_id,
+            project_ids,
+        } => to_value(collections::restore(app, collection_id, &project_ids)?),
         Call::ChatUpdate {
             node_id,
             title,
@@ -502,8 +521,9 @@ fn dispatch(
         }
         Call::EventsSubscribe { project_id } => {
             project_exists(project_id)?;
-            // Subscribe before snapshotting, so a request raised in between is not lost.
-            *sub = Some((project_id, app.events.subscribe()));
+            // The connection has listened since it connected, so a request raised before the
+            // snapshot below is not lost.
+            sub.project = Some(project_id);
             to_value(app.perms.pending())
         }
         Call::InboxList { since } => to_value(permissions::inbox(app, since)?),
@@ -589,5 +609,30 @@ fn dispatch(
             }
             Ok(Value::Null)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Review fix 4: an event tagged `NO_PROJECT` reaches every connection, subscribed or not,
+    /// whatever the event; nothing else reaches one that has not subscribed.
+    #[test]
+    fn a_no_project_event_reaches_every_connection_and_nothing_else_an_unsubscribed_one() {
+        let any = Event::NodeDeleted { node_id: 1 };
+        let ws = Event::ProjectUpdated {
+            project: Default::default(),
+        };
+        assert!(forwards(None, NO_PROJECT, &any));
+        assert!(forwards(Some(5), NO_PROJECT, &any));
+        assert!(!forwards(None, 5, &any));
+        assert!(!forwards(None, 5, &ws));
+        assert!(forwards(Some(5), 5, &any));
+        assert!(!forwards(Some(5), 6, &any));
+        assert!(
+            forwards(Some(5), 6, &ws),
+            "workspace changes reach every subscriber"
+        );
     }
 }
