@@ -926,7 +926,8 @@ mod tests {
         assert!(o.code.numbered && !o.code.expanded);
         assert_eq!(o.code.lines.len(), 10);
         assert_eq!(open.rows[3].tag.as_deref(), Some("10 lines"));
-        assert!(w("hub-waiting-keys").keys.is_some());
+        w("hub-waiting-keys");
+        assert!(load("hub-waiting-keys").unwrap().keys.is_some());
         let empty = w("hub-waiting-empty");
         assert_eq!(
             (empty.rows.len(), empty.count, empty.empty.as_deref()),

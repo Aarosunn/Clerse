@@ -142,7 +142,8 @@ pub enum Click {
     Settings,
     /// Section `s` of the open settings sheet.
     Section(Section),
-    /// The sheet's "? keys" footer, and a press on the keys sheet's scrim: show or hide the keys.
+    /// The settings sheet's "? keys" footer, and a press on any keys sheet's dim: show or hide
+    /// the keys.
     SheetKeys,
     /// Row `i` of the list on top: the canvases, or Waiting's requests.
     Row(usize),
@@ -308,6 +309,9 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
                 if st.sheet.keys {
                     drop_open_controls(st);
                 }
+            } else {
+                // The list's and Waiting's sheets: only their dim sends this, to close them.
+                st.keys = false;
             }
             None
         }

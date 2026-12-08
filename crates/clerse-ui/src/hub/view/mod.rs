@@ -545,6 +545,32 @@ pub(super) fn tween_eased(
     motion::animate_eased(el, id, motion::sidebar(), motion::ease_in_out, f)
 }
 
+/// The `?` keys sheet over the window, the list's, Waiting's or the settings sheet's (menu.js
+/// `keysSheet`: one look, each with its own keys). Only a press on its dim closes it (menu.js
+/// 531 `e.target === el`): the panel's hitbox blocks the mouse, so the dim's below it is not
+/// hovered and its mouse-down does not fire.
+fn keys_sheet_over(k: &KeysSheet, tx: &Tx) -> AnyElement {
+    let groups: Vec<(&str, Vec<(String, String)>)> = k
+        .groups
+        .iter()
+        .map(|g| (g.title.as_str(), g.rows.clone()))
+        .collect();
+    let close = tx.clone();
+    let panel = keys_panel(&k.title, "? or esc closes", &groups)
+        .occlude()
+        .debug_selector(|| "keys-panel".into());
+    let wrap = keys_sheet(panel)
+        .id("keys-sheet")
+        .debug_selector(|| "keys-sheet".into())
+        .occlude()
+        .on_mouse_down(MouseButton::Left, move |_, w, cx| {
+            close.send(Click::SheetKeys, w, cx)
+        });
+    motion::animate(wrap, "keys-sheet", motion::base(), |w, t| {
+        w.pb(u(20. - 16. * (1. - t))).opacity(t)
+    })
+}
+
 impl Render for MenuView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let size = size_f(window.viewport_size());
@@ -612,10 +638,7 @@ impl Render for MenuView {
             .children(back)
             .children(scrim)
             .children(overlay.map(|o| overlay_at(o, size, &tx, &local, &wait)))
-            .children(overlay.and_then(|o| match o {
-                Overlay::Settings(s) => s.keys.as_ref().map(|k| settings::keys(k, &tx)),
-                Overlay::Waiting(_) => None,
-            }))
+            .children(self.scene.keys.as_ref().map(|k| keys_sheet_over(k, &tx)))
             .children(toast)
     }
 }

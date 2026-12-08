@@ -421,8 +421,6 @@ pub struct Waiting {
     /// for [`SAY_MS`] from when it first draws it. Waiting's toast: the Hub's own does not show
     /// over the sheet.
     pub say: Option<Toast>,
-    /// The `?` keys sheet over it.
-    pub keys: Option<KeysSheet>,
 }
 
 /// How long the say line shows (menu.js `say`: 3200 ms).
@@ -675,7 +673,6 @@ pub struct Settings {
     /// Under the title; empty for none.
     pub subtitle: String,
     pub page: Page,
-    pub keys: Option<KeysSheet>,
 }
 
 /// A sheet over the Hub's list, which stays drawn (dimmed) behind it.
@@ -715,6 +712,9 @@ pub struct MenuScene {
     pub backdrop: Backdrop,
     pub screen: Option<Screen>,
     pub overlay: Option<Overlay>,
+    /// The `?` keys sheet over whatever shows: the list's, Waiting's or the settings sheet's
+    /// (each lists its own keys; one sheet look, menu.js `keysSheet`).
+    pub keys: Option<KeysSheet>,
     /// The toast, over whatever shows.
     pub toast: Option<Toast>,
 }
@@ -747,6 +747,7 @@ mod tests {
             backdrop: Backdrop::None,
             screen: None,
             overlay: None,
+            keys: None,
             toast: None,
         };
         assert!(s.validate().is_err());

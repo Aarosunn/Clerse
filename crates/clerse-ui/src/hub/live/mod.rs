@@ -235,7 +235,8 @@ pub struct MenuState {
     /// The request whose Copy button reads "Copied", and that copy's serial (from the toast
     /// counter, so a second copy shows again).
     pub copied: Option<(String, u64)>,
-    /// Waiting's `?` keys sheet is up: only `?` and Esc work under it (menu.js 1044).
+    /// The list's or Waiting's `?` keys sheet is up: only `?` and Esc work under it (menu.js
+    /// 1044). The settings sheet keeps its own ([`SheetState::keys`]).
     pub keys: bool,
     /// The filter (menu.js `S.search`): None while closed; open, even empty, it is the top
     /// bar's field and Recent shows no day groups. Typed into while `editing` is `Filter`.
@@ -431,6 +432,11 @@ pub fn scene(live: &Live, s: &MenuState) -> MenuScene {
         Layer::Settings => Some(Overlay::Settings(Box::new(settings(&cx)))),
         Layer::Waiting => Some(Overlay::Waiting(Box::new(waiting_sheet(&cx)))),
     };
+    let keys = match s.layer {
+        Layer::None => s.keys.then(list_keys),
+        Layer::Waiting => s.keys.then(waiting_keys),
+        Layer::Settings => s.sheet.keys.then(settings_keys),
+    };
     let screen = Some(screen(&cx, overlay.is_none()));
     MenuScene {
         backdrop: if overlay.is_some() {
@@ -440,6 +446,7 @@ pub fn scene(live: &Live, s: &MenuState) -> MenuScene {
         },
         screen,
         overlay,
+        keys,
         // Waiting says it on its own line.
         toast: s.toast.clone().filter(|_| s.layer != Layer::Waiting),
     }

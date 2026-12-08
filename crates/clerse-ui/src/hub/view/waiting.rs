@@ -9,7 +9,7 @@ use super::Tx;
 use super::shell::icon_of;
 use crate::hub::live::{Click, KeyBtn};
 use crate::hub::model::*;
-use clerse_theme::components::{self as ui, kbd, keys_panel, keys_sheet, mono, text, text_w};
+use clerse_theme::components::{self as ui, kbd, mono, text, text_w};
 use clerse_theme::tokens::*;
 use clerse_theme::{Icon, icon, motion};
 use gpui::{
@@ -30,7 +30,6 @@ pub struct WaitUi {
 }
 
 /// The keys sheet's line beside its title (menu.js `keysSheet`).
-const KEYS_HINT: &str = "? or esc closes";
 /// A code character's advance (Geist Mono at 12.5 px is 0.6 em wide): wraps are counted with it.
 // ponytail: an estimate, not the laid-out text; a line of wide glyphs (CJK) wraps sooner than
 // counted. Upgrade: measure with `window.text_system().shape_text` at the box's width.
@@ -585,32 +584,11 @@ pub fn sheet(s: &Waiting, (w, h): (f32, f32), tx: &Tx, ui_: &WaitUi) -> AnyEleme
     let placed = motion::animate(placed, "wait-sheet", motion::base(), |p, t| {
         p.top(u(WAIT_TOP + (1. - t) * motion::RISE)).opacity(t)
     });
-    let keys = s.keys.as_ref().map(|k| {
-        let groups: Vec<(&str, Vec<(String, String)>)> = k
-            .groups
-            .iter()
-            .map(|g| (g.title.as_str(), g.rows.clone()))
-            .collect();
-        let close = tx.clone();
-        keys_sheet(
-            keys_panel(&k.title, KEYS_HINT, &groups)
-                .debug_selector(|| "wait-keys-sheet".into())
-                // Only a click on the scrim closes it (menu.js 531 `e.target === el`): the
-                // panel's hitbox blocks the mouse, so the scrim's below it is not hovered and
-                // its mouse-down does not fire.
-                .occlude(),
-        )
-        .occlude()
-        .on_mouse_down(gpui::MouseButton::Left, move |_, w, cx| {
-            close.send(Click::Dismiss, w, cx)
-        })
-    });
     div()
         .absolute()
         .top_0()
         .left_0()
         .size_full()
         .child(placed)
-        .children(keys)
         .into_any_element()
 }

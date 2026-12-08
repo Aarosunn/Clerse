@@ -179,6 +179,5 @@ pub(super) fn settings() -> Settings {
                 })
                 .collect(),
         })),
-        keys: None,
     }
 }

@@ -377,8 +377,7 @@ fn the_keys_sheet_is_modal() {
     let l = asks();
     let mut st = opened(&l);
     key(&mut st, &l, "?");
-    let w = waiting_of(&l, &st);
-    let k = w.keys.expect("the keys sheet is up");
+    let k = scene(&l, &st).keys.expect("the keys sheet is up");
     assert_eq!(k.title, "Keys: Waiting");
     assert_eq!(k.groups[0].rows[6], ("c".into(), "Copy the request".into()));
     // Under it no key acts and no row takes a click; Esc closes only the sheet.
@@ -387,7 +386,7 @@ fn the_keys_sheet_is_modal() {
     assert!(st.held.is_empty());
     assert_eq!(open_row(&waiting_of(&l, &st)).0, 0);
     key(&mut st, &l, "escape");
-    assert!(waiting_of(&l, &st).keys.is_none());
+    assert!(scene(&l, &st).keys.is_none());
     assert_eq!(st.layer, Layer::Waiting);
     // `?` toggles it, and so does the header's "? keys"; a click beside it closes it.
     click(&mut st, &l, Click::Key(KeyBtn::Keys));

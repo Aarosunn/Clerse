@@ -526,9 +526,9 @@ fn a_press_on_the_scrim_closes_the_sheet_and_drops_a_half_typed_model() {
 fn question_mark_shows_the_keys_sheet_which_takes_every_key_and_esc_closes_it_first() {
     let l = live(vec![]);
     let mut st = opened(Section::Daemon);
-    assert!(sheet(&l, &st).keys.is_none());
+    assert!(scene(&l, &st).keys.is_none());
     key(&mut st, &l, "?");
-    let k = sheet(&l, &st).keys.unwrap();
+    let k = scene(&l, &st).keys.unwrap();
     assert_eq!(k.title, "Keys: Settings");
     assert_eq!(
         k.groups

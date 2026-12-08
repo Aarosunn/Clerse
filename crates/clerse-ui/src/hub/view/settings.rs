@@ -1355,30 +1355,3 @@ pub fn overlay(s: &Settings, (w, h): (f32, f32), tx: &Tx, local: &SheetUi) -> An
         .child(right(s, tx, local))
         .into_any_element()
 }
-
-/// The `?` sheet over the window: a press anywhere shows or hides it again (the panel keeps its
-/// own presses).
-pub fn keys(k: &KeysSheet, tx: &Tx) -> AnyElement {
-    let groups: Vec<(&str, Vec<(String, String)>)> = k
-        .groups
-        .iter()
-        .map(|g| (g.title.as_str(), g.rows.clone()))
-        .collect();
-    let close = tx.clone();
-    let panel = keys_panel(&k.title, "? or esc closes", &groups)
-        .occlude()
-        .debug_selector(|| "settings-keys-panel".into());
-    let wrap = keys_sheet(panel)
-        .id("settings-keys-sheet")
-        .debug_selector(|| "settings-keys-sheet".into())
-        .occlude()
-        .on_mouse_down(MouseButton::Left, move |_, w, cx| {
-            close.send(Click::SheetKeys, w, cx)
-        });
-    clerse_theme::motion::animate(
-        wrap,
-        "settings-keys",
-        clerse_theme::motion::base(),
-        |w, t| w.pb(u(20. - 16. * (1. - t))).opacity(t),
-    )
-}

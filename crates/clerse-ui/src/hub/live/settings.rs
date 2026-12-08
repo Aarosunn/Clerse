@@ -211,7 +211,6 @@ pub(super) fn settings(cx: &Ctx) -> Settings {
         title: s(section.label()),
         subtitle,
         page,
-        keys: st.sheet.keys.then(keys_sheet),
     }
 }
 
@@ -806,7 +805,7 @@ fn cost_rows(rep: &clerse_protocol::CostReport, tot: f64, by: CostBy) -> Vec<Cos
 }
 
 /// menu.js `SETTINGS_KEYS`.
-fn keys_sheet() -> KeysSheet {
+pub(super) fn settings_keys() -> KeysSheet {
     let group = |title: &str, rows: &[(&str, &str)]| KeyGroup {
         title: s(title),
         rows: rows.iter().map(|(k, d)| (s(k), s(d))).collect(),

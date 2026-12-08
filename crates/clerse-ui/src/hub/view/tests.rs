@@ -891,10 +891,7 @@ fn the_keys_sheet_closes_on_its_dim_and_not_on_its_panel(cx: &mut TestAppContext
         })
         .detach()
     });
-    let at = cx
-        .debug_bounds("settings-keys-panel")
-        .expect("panel")
-        .center();
+    let at = cx.debug_bounds("keys-panel").expect("panel").center();
     cx.simulate_click(at, Modifiers::default());
     cx.run_until_parked();
     assert_eq!(*got.borrow(), []);
@@ -1240,19 +1237,21 @@ fn the_capped_codes_fade_ends_where_show_all_begins(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_click_inside_the_keys_panel_keeps_it_up(cx: &mut TestAppContext) {
     let (wb, cx) = open_waiting(cx);
-    let keys_up =
-        |wb: &Entity<Workbench>, cx: &mut gpui::VisualTestContext| match menu_scene(wb, cx).overlay
-        {
-            Some(Overlay::Waiting(w)) => w.keys.is_some(),
-            _ => panic!("Waiting is not up"),
-        };
+    let keys_up = |wb: &Entity<Workbench>, cx: &mut gpui::VisualTestContext| {
+        let sc = menu_scene(wb, cx);
+        assert!(
+            matches!(sc.overlay, Some(Overlay::Waiting(_))),
+            "Waiting is not up"
+        );
+        sc.keys.is_some()
+    };
     cx.simulate_keystrokes("?");
     cx.run_until_parked();
     assert!(keys_up(&wb, cx));
-    click_on(cx, "wait-keys-sheet");
+    click_on(cx, "keys-panel");
     assert!(keys_up(&wb, cx), "a click on the panel closed it");
     // The scrim above the panel closes it.
-    let panel = cx.debug_bounds("wait-keys-sheet").expect("panel");
+    let panel = cx.debug_bounds("keys-panel").expect("panel");
     cx.simulate_click(
         gpui::point(panel.center().x, panel.origin.y - px(10.)),
         Modifiers::default(),

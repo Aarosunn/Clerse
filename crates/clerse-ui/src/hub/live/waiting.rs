@@ -356,7 +356,7 @@ fn buttons(r: &PermissionRequest) -> Vec<Btn> {
 
 /// The `?` sheet over Waiting (menu.js `INBOX_KEYS`, 519), plus `u`, which the artifact does
 /// not have (its decisions are not held).
-pub(super) fn keys_sheet() -> KeysSheet {
+pub(super) fn waiting_keys() -> KeysSheet {
     let rows = [
         ("j k", "Move between requests"),
         ("y", "Allow once"),
@@ -422,7 +422,6 @@ pub(super) fn waiting_sheet(cx: &Ctx) -> Waiting {
         rows,
         empty: (n == 0).then(|| s("Nothing waiting")),
         say: st.toast.clone(),
-        keys: st.keys.then(keys_sheet),
     }
 }
 

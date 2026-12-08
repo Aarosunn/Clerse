@@ -23,12 +23,14 @@ pub fn load(name: &str) -> Option<MenuScene> {
         backdrop: Backdrop::None,
         screen: Some(Screen { shell, main }),
         overlay: None,
+        keys: None,
         toast: None,
     };
     let overlay = |backdrop, o| MenuScene {
         backdrop,
         screen: None,
         overlay: Some(o),
+        keys: None,
         toast: None,
     };
     Some(match name {

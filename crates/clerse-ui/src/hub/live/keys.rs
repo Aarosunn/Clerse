@@ -53,6 +53,18 @@ pub fn key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
     }
     // `d d`, `< <` and `> >` need their two presses in a row.
     let armed = st.armed.take();
+    // The keys sheet is modal: only `?` and Esc close it (menu.js 1044). A `?` typed in a field
+    // went to the field above.
+    if st.keys {
+        if matches!(key, "?" | "escape") {
+            st.keys = false;
+        }
+        return None;
+    }
+    if key == "?" {
+        st.keys = true;
+        return None;
+    }
     if side_keys(st)
         && let Some(out) = side_key(st, live, key, armed)
     {
@@ -131,6 +143,54 @@ pub fn key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
         st.unheld = None;
     }
     out
+}
+
+/// The list's `?` sheet (menu.js `HUB_KEYS`, verbatim).
+pub(super) fn list_keys() -> KeysSheet {
+    let group = |title: &str, rows: &[(&str, &str)]| KeyGroup {
+        title: s(title),
+        rows: rows.iter().map(|(k, d)| (s(k), s(d))).collect(),
+    };
+    KeysSheet {
+        title: s("Keys"),
+        groups: vec![
+            group(
+                "Keys here",
+                &[
+                    ("j k", "Move"),
+                    ("↵", "Open"),
+                    ("/", "Filter"),
+                    ("space", "Mark or unmark"),
+                    ("v", "Mark a range"),
+                    ("x", "Cut the marked canvases"),
+                    ("p", "Paste into this collection"),
+                    ("d d", "Archive"),
+                    ("[", "Sidebar"),
+                    ("ctrl h", "Focus the sidebar"),
+                    ("ctrl l", "Focus the list"),
+                ],
+            ),
+            group(
+                "On a collection",
+                &[
+                    ("p", "Paste the cut canvases here"),
+                    ("d d", "Delete (canvases go to Inbox)"),
+                    ("< <", "Move up"),
+                    ("> >", "Move down"),
+                    ("drag", "Drop canvases here"),
+                ],
+            ),
+            group(
+                "Everywhere",
+                &[
+                    ("u", "Undo"),
+                    ("ctrl r", "Redo"),
+                    ("?", "Show or hide these keys"),
+                    ("esc", "Clear marks, close the filter"),
+                ],
+            ),
+        ],
+    }
 }
 
 /// `u` / `ctrl-r`. A held Waiting answer is the newest Hub action: `u` takes it back before

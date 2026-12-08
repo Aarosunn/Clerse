@@ -107,9 +107,6 @@ impl Waiting {
                 }
             }
         }
-        if let Some(k) = &self.keys {
-            filled("keys sheet title", &k.title)?;
-        }
         Ok(())
     }
 }
@@ -280,6 +277,9 @@ impl MenuScene {
         }
         if let Some(o) = &self.overlay {
             o.validate()?;
+        }
+        if let Some(k) = &self.keys {
+            filled("keys sheet title", &k.title)?;
         }
         Ok(())
     }
