@@ -186,6 +186,7 @@ pub fn on_request(
             .ok()
             .flatten(),
     );
+    let asked = now_ms();
     let req = PermissionRequest {
         request_id: public_id.clone(),
         project_id,
@@ -195,7 +196,8 @@ pub fn on_request(
         tool_use_id: ask.tool_use_id,
         description: ask.description,
         decision_reason: ask.decision_reason,
-        deadline_ms: now_ms() + (secs * 1000.0) as i64,
+        requested_at: Some(asked),
+        deadline_ms: asked + (secs * 1000.0) as i64,
     };
     app.perms.lock().pending.insert(
         req.request_id.clone(),

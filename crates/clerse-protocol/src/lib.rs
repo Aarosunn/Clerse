@@ -184,6 +184,7 @@ mod tests {
             input: json!({"file_path": "a"}),
             description: None,
             decision_reason: None,
+            requested_at: None,
             deadline_ms: 5,
             tool_use_id: None,
         });
@@ -191,6 +192,46 @@ mod tests {
         assert_eq!(v["event"], "control_request");
         assert_eq!(v["tool_name"], "Write");
         assert_eq!(serde_json::from_value::<Event>(v).unwrap(), ev);
+    }
+
+    /// A request carries when it was asked, so a client draws its countdown over its own span
+    /// (H6); a row stored before the field existed still reads, without it.
+    #[test]
+    fn a_permission_request_carries_when_it_was_asked() {
+        let asked = PermissionRequest {
+            request_id: "4:1".into(),
+            project_id: 1,
+            node_id: 4,
+            tool_name: "Bash".into(),
+            input: json!({"command": "ls"}),
+            tool_use_id: None,
+            description: None,
+            decision_reason: None,
+            requested_at: Some(1_000),
+            deadline_ms: 61_000,
+        };
+        let v = serde_json::to_value(&asked).unwrap();
+        assert_eq!(v["requested_at"], 1_000);
+        assert_eq!(
+            serde_json::from_value::<PermissionRequest>(v).unwrap(),
+            asked
+        );
+        let old: PermissionRequest = serde_json::from_value(json!({
+            "request_id": "4:1", "project_id": 1, "node_id": 4, "tool_name": "Bash",
+            "input": {}, "deadline_ms": 61_000
+        }))
+        .unwrap();
+        assert_eq!(old.requested_at, None);
+        let unset = PermissionRequest {
+            requested_at: None,
+            ..asked
+        };
+        assert!(
+            serde_json::to_value(&unset)
+                .unwrap()
+                .get("requested_at")
+                .is_none()
+        );
     }
 
     #[test]
@@ -640,6 +681,7 @@ mod tests {
             tool_use_id: None,
             description: None,
             decision_reason: None,
+            requested_at: None,
             deadline_ms: 9,
         };
         let inbox = Inbox {

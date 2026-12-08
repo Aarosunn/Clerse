@@ -268,6 +268,7 @@ fn list_data() -> Live {
             input: json!({"command": format!("cargo test -p crate{i}")}),
             description: None,
             decision_reason: None,
+            requested_at: None,
             deadline_ms: LIST_NOW + 30_000 + i * 15_000,
             tool_use_id: None,
         })
@@ -392,6 +393,7 @@ fn data() -> Live {
             input: json!({"command": format!("cargo test -p crate{i}")}),
             description: None,
             decision_reason: None,
+            requested_at: Some(NOW),
             deadline_ms: NOW + 60_000,
             tool_use_id: None,
         })

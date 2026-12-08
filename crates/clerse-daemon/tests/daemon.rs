@@ -695,6 +695,8 @@ async fn unanswered_request_is_denied_after_timeout() {
         .await;
     let req = c.control_request().await;
     assert!(req.deadline_ms - clerse_now() <= 1100);
+    // The request says when it was asked: its whole span is the 1 s timeout (H6's bar).
+    assert_eq!(req.requested_at.map(|at| req.deadline_ms - at), Some(1000));
     let (allowed, reason) = c.resolved().await;
     assert!(!allowed && reason.contains("timed out"), "{reason}");
     c.wait_event(|e| matches!(e, Event::Result { .. })).await;
