@@ -212,6 +212,15 @@ Code deleted 2026-12-07. The full design (columns, branch reading, selection lin
   `five_hour` with `Resets in {h} h {m} min` and `This week` `seven_day` with `Resets {Wkd H:MM}`, 160x6 bars), or
   `No report yet. Usage appears after your first chat.` before any report arrives. No per-model Fable row and no
   Antigravity/Codex blocks.
+- **H7d port batch (2026-12-08): Settings > Cost (Claude only).** The daemon persists each turn's `result.usage`
+  token counts on `NodeContent.usage` going forward and aggregates the last `days` local calendar days (client
+  `tz_offset_min`) via `usage.cost` over assistant nodes' per-turn `cost_usd` (never `session_cost_usd`), including
+  archived canvases. Turns without recorded tokens contribute dollars but not tokens; when no tokens are recorded at
+  all, the token card and Tokens column show `—`. The page shows the 30-day date range, headline total, Claude Code
+  100% tile, 3-cell token card (`Input · uncached`, `Input · cached`, `Output`), custom-painted daily bar chart with
+  nearest-column hover halo and floating tooltip (with average comparison), and "Where it went" top-5 + `Other` table
+  by `Canvas` / `Section` / `Model` (cycled with `c` or pill clicks), or `No cost yet. It appears after your first
+  chat.` when empty. No Codex or Antigravity series.
 
 ## 10. Plan card
 - UI approved (ring n/total, green checks, strikethrough, spinner; Dismiss hides, inline Plan note reopens). Merged

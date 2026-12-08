@@ -379,7 +379,7 @@ fn the_sheet_has_four_sections_and_opens_on_daemon() {
     assert_eq!((s.title.as_str(), s.subtitle.as_str()), ("Daemon", ""));
     // Cost is still its title only until H7d.
     let st = opened(Section::Cost);
-    assert_eq!(sheet(&l, &st).page, Page::Cost);
+    assert!(matches!(sheet(&l, &st).page, Page::Cost(_)));
     assert_eq!(sheet(&l, &st).title, "Cost");
 }
 
@@ -807,4 +807,213 @@ fn the_usage_header_folds_by_keys_and_click_and_summarises_when_shut() {
     assert_eq!(usage_page(&l, &st).summary, "");
     key(&mut st, &l, "ctrl-h");
     assert_eq!(st.sheet.zone, SheetZone::Nav);
+}
+
+fn cost_page(l: &Live, st: &MenuState) -> (String, Cost) {
+    let sh = sheet(l, st);
+    let Page::Cost(c) = sh.page else {
+        panic!("expected Cost page");
+    };
+    (sh.subtitle, *c)
+}
+
+/// H7d: formatting helpers (`cents`, `money`, `ctok`) match `artifact/menu.js` 585-587, with
+/// sub-dollar headline precision so small real spend does not read `$0`.
+#[test]
+fn cost_formatting_matches_artifact_and_small_real_spend() {
+    use crate::hub::live::settings::{format_cents, format_money, format_tokens};
+    assert_eq!(format_cents(0.0), "$0.00");
+    assert_eq!(format_cents(14.824), "$14.82");
+    assert_eq!(format_cents(1_234.56), "$1,234.56");
+    assert_eq!(format_cents(1_234_567.89), "$1,234,567.89");
+    assert_eq!(format_money(0.0), "$0");
+    assert_eq!(format_money(0.42), "$0.42");
+    assert_eq!(format_money(285.4), "$285");
+    assert_eq!(format_money(1_240.0), "$1.2k");
+    assert_eq!(format_tokens(620), "620");
+    assert_eq!(format_tokens(5_200), "5k");
+    assert_eq!(format_tokens(190_000), "190k");
+    assert_eq!(format_tokens(14_300_000), "14.3M");
+    assert_eq!(format_tokens(2_400_000_000), "2.4B");
+}
+
+/// H7d: Cost empty state, populated state with tokens, missing-token `—` fallback, top 5 + Other
+/// grouping, weekly axis ticks, average comparison deltas, `c` key and pill clicks.
+#[test]
+fn the_cost_page_renders_empty_populated_and_no_token_states_and_cycles_with_c() {
+    use clerse_protocol::{CostCanvas, CostChat, CostDay, CostModel, CostReport, CostTokens};
+
+    let mut l = live(vec![]);
+    let mut st = opened(Section::Cost);
+    // Read-only: l / ctrl-l / Enter stay in Nav.
+    keys(&mut st, &l, &["l", "ctrl-l", "enter"]);
+    assert_eq!(st.sheet.zone, SheetZone::Nav);
+    assert_eq!(scene(&l, &st).cursors(), ["Cost"]);
+
+    // Empty state before any report still shows a 30-day date range subtitle.
+    let (sub, c) = cost_page(&l, &st);
+    assert!(c.empty);
+    assert!(sub.contains('\u{2013}') && sub.contains(','), "{sub}");
+
+    // Populated report with 30 days, tokens, 7 canvases, 6 chats, 4 models.
+    let start = "2026-11-09".parse::<jiff::civil::Date>().unwrap();
+    let days: Vec<CostDay> = (0..30)
+        .map(|i| {
+            let dt = start.checked_add(jiff::Span::new().days(i)).unwrap();
+            let usd = match i {
+                0 => 0.0,
+                14 => 10.0, // right on average of 10.0
+                20 => 20.0, // 100% above average
+                _ => 10.0,
+            };
+            CostDay {
+                day: dt.to_string(),
+                usd,
+            }
+        })
+        .collect();
+    let total_usd: f64 = days.iter().map(|d| d.usd).sum(); // 29*10 + 10 = 300.0 -> avg = 10.0
+    assert!((total_usd - 300.0).abs() < 1e-9);
+    let report = CostReport {
+        total_usd,
+        days,
+        tokens: Some(CostTokens {
+            input_uncached: 1_500_000,
+            input_cached: 48_500_000,
+            output: 200_000,
+            cache_saved_usd: Some(1_300.0),
+        }),
+        by_canvas: (1..=7)
+            .map(|i| CostCanvas {
+                project_id: i,
+                name: format!("proj-{i}"),
+                chats: if i == 1 { 1 } else { i as u32 },
+                branches: if i == 1 {
+                    0
+                } else if i == 2 {
+                    1
+                } else {
+                    3
+                },
+                usd: 100.0 - i as f64 * 10.0,
+                tokens: if i == 7 {
+                    None
+                } else {
+                    Some(i as u64 * 1_000_000)
+                },
+            })
+            .collect(),
+        by_chat: (1..=6)
+            .map(|i| CostChat {
+                root_node: i,
+                name: format!("Chat {i}"),
+                project_id: 1,
+                project_name: "clerse".into(),
+                branches: if i == 1 { 0 } else { 2 },
+                usd: 60.0 - i as f64 * 5.0,
+                tokens: Some(500_000),
+            })
+            .collect(),
+        by_model: vec![
+            CostModel {
+                model: "claude-opus-5-5".into(),
+                usd: 200.0,
+                tokens: Some(30_000_000),
+            },
+            CostModel {
+                model: "claude-sonnet-5-5".into(),
+                usd: 100.0,
+                tokens: None,
+            },
+        ],
+    };
+    l.cost_report = Some(report.clone());
+    assert_eq!(scene(&l, &st).validate(), Ok(()));
+
+    let (sub, c) = cost_page(&l, &st);
+    assert!(!c.empty);
+    assert_eq!(sub, "Nov 9 \u{2013} Dec 8, 2026");
+    assert_eq!(c.total, "$300");
+    assert_eq!(c.provider_sub, "100% \u{00b7} 50.2M tokens");
+    assert_eq!(c.token_cells[0].value, "1.5M");
+    assert_eq!(c.token_cells[0].sub, "3% of input");
+    assert_eq!(c.token_cells[1].value, "48.5M");
+    assert_eq!(c.token_cells[1].sub, "97% of input \u{00b7} saved $1.3k");
+    assert_eq!(c.token_cells[2].value, "200k");
+    assert_eq!(c.token_cells[2].sub, "");
+    assert_eq!(c.y_max, "$20");
+    assert_eq!(c.avg_cents, "$10.00");
+    // Weekly axis labels every 7th day counting back from today (indices 1, 8, 15, 22, 29).
+    let labeled: Vec<(usize, &str)> = c
+        .days
+        .iter()
+        .enumerate()
+        .filter(|(_, d)| !d.axis.is_empty())
+        .map(|(i, d)| (i, d.axis.as_str()))
+        .collect();
+    assert_eq!(
+        labeled,
+        [
+            (1, "Nov 10"),
+            (8, "Nov 17"),
+            (15, "Nov 24"),
+            (22, "Dec 1"),
+            (29, "Dec 8")
+        ]
+    );
+    assert_eq!(c.days[0].vs_avg_pct, -100);
+    assert_eq!(c.days[14].vs_avg_pct, 0);
+    assert_eq!(c.days[20].vs_avg_pct, 100);
+    assert_eq!(c.days[29].tip_date, "Tue, Dec 8");
+
+    // Canvas view: top 5 + Other ("2 more canvases"), singular/plural details.
+    assert_eq!(c.by, CostBy::Canvas);
+    assert_eq!(c.rows.len(), 6);
+    assert_eq!(c.rows[0].detail, "1 chat");
+    assert_eq!(c.rows[1].detail, "2 chats \u{00b7} 1 branch");
+    assert_eq!(c.rows[2].detail, "3 chats \u{00b7} 3 branches");
+    assert_eq!(c.rows[5].name, "Other");
+    assert_eq!(c.rows[5].detail, "2 more canvases");
+    assert_eq!(c.rows[5].tokens, "6.0M");
+    assert!(c.rows[5].other);
+
+    // `c` cycles Canvas -> Section -> Model -> Canvas.
+    key(&mut st, &l, "c");
+    let (_, c) = cost_page(&l, &st);
+    assert_eq!(c.by, CostBy::Section);
+    assert_eq!(c.rows.len(), 6);
+    assert_eq!(c.rows[0].detail, "clerse");
+    assert_eq!(c.rows[1].detail, "clerse \u{00b7} 2 branches");
+    assert_eq!(c.rows[5].detail, "1 more chat");
+
+    key(&mut st, &l, "c");
+    let (_, c) = cost_page(&l, &st);
+    assert_eq!(c.by, CostBy::Model);
+    assert_eq!(c.rows.len(), 2);
+    assert!(c.rows[0].show_icon);
+    assert_eq!(c.rows[0].detail, "Claude Code");
+    assert_eq!(c.rows[1].tokens, "\u{2014}");
+
+    key(&mut st, &l, "c");
+    assert_eq!(st.sheet.cost_by, CostBy::Canvas);
+
+    // Click pill selects directly.
+    click(&mut st, &l, Click::CostBy(CostBy::Model));
+    assert_eq!(st.sheet.cost_by, CostBy::Model);
+
+    // No recorded tokens at all -> token card and Tokens column show `—`, provider tile shows `100%`.
+    let mut no_tok = report;
+    no_tok.tokens = None;
+    for m in &mut no_tok.by_model {
+        m.tokens = None;
+    }
+    l.cost_report = Some(no_tok);
+    let (_, c) = cost_page(&l, &st);
+    assert_eq!(c.provider_sub, "100%");
+    assert!(
+        c.token_cells
+            .iter()
+            .all(|cell| cell.value == "\u{2014}" && cell.sub.is_empty())
+    );
+    assert!(c.rows.iter().all(|r| r.tokens == "\u{2014}"));
 }

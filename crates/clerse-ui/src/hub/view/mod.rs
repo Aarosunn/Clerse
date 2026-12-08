@@ -246,9 +246,25 @@ impl MenuView {
                 },
                 _ => None,
             };
+            let cost_days = |s: &MenuScene| match &s.overlay {
+                Some(Overlay::Settings(x)) => match &x.page {
+                    Page::Cost(c) if !c.empty => Some(c.days.len()),
+                    _ => None,
+                },
+                _ => None,
+            };
+            let keep_hover = (cost_days(&scene).is_some()
+                && cost_days(&scene) == cost_days(&self.scene))
+            .then_some(self.local.cost_hover)
+            .flatten();
             match (timeout(&scene), timeout(&self.scene)) {
                 (Some(now), Some(before)) => self.local.scene_changed(now, before),
-                (None, _) => self.local = SheetUi::default(),
+                (None, _) => {
+                    self.local = SheetUi {
+                        cost_hover: keep_hover,
+                        ..SheetUi::default()
+                    };
+                }
                 _ => {}
             }
             if let (Some(now), Some(before)) = (side_state(&scene), side_state(&self.scene))

@@ -548,6 +548,92 @@ pub struct Usage {
     pub rows: Vec<UsageRow>,
 }
 
+/// "Where it went" grouping on Settings > Cost (menu.js `S.set.cby`, `LBL`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub enum CostBy {
+    #[default]
+    Canvas,
+    Section,
+    Model,
+}
+
+impl CostBy {
+    pub const ALL: [CostBy; 3] = [CostBy::Canvas, CostBy::Section, CostBy::Model];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            CostBy::Canvas => "Canvas",
+            CostBy::Section => "Section",
+            CostBy::Model => "Model",
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            CostBy::Canvas => CostBy::Section,
+            CostBy::Section => CostBy::Model,
+            CostBy::Model => CostBy::Canvas,
+        }
+    }
+}
+
+/// One cell of the 3-cell token breakdown card (`.cs-tok`, menu.js 616-618).
+#[derive(Debug, Clone, PartialEq)]
+pub struct CostTokenCell {
+    pub label: String,
+    /// Formatted token count or `"—"` when no tokens were recorded.
+    pub value: String,
+    /// Sub-line (`"97% of input · saved $1.3k"`), empty when none.
+    pub sub: String,
+}
+
+/// One day column of the Daily cost chart (menu.js 597-646).
+#[derive(Debug, Clone, PartialEq)]
+pub struct CostDayBar {
+    pub usd: f64,
+    /// Exact formatted USD (`"$14.82"`) for the hover tooltip.
+    pub cents: String,
+    /// Axis label (`"Nov 17"`) every 7th day counting back from today, else empty.
+    pub axis: String,
+    /// Tooltip date header (`"Sun, Nov 23"`).
+    pub tip_date: String,
+    /// Rounded percentage delta vs the window average (`> 0` above, `< 0` below, `0` right on).
+    pub vs_avg_pct: i64,
+}
+
+/// One row of the "Where it went" table (`.cs-row`, menu.js 623-625).
+#[derive(Debug, Clone, PartialEq)]
+pub struct CostRow {
+    pub name: String,
+    pub detail: String,
+    pub cost: String,
+    pub share: String,
+    /// Formatted tokens (`"8.4M"`) or `"—"` when unknown.
+    pub tokens: String,
+    /// Model rows (except Other) show the Claude icon before `name`.
+    pub show_icon: bool,
+    /// The folded tail row ("Other").
+    pub other: bool,
+}
+
+/// The Cost page of the settings sheet (menu.js `costHtml`, Claude only).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Cost {
+    /// True when total spend is 0 or no report exists yet (empty-state card only).
+    pub empty: bool,
+    pub total: String,
+    /// Claude tile sub-line (`"100% · 14.3M tokens"`, or `"100%"` when tokens unknown).
+    pub provider_sub: String,
+    /// `Input · uncached`, `Input · cached`, `Output`.
+    pub token_cells: [CostTokenCell; 3],
+    pub y_max: String,
+    pub max_day_usd: f64,
+    pub avg_cents: String,
+    pub days: Vec<CostDayBar>,
+    pub by: CostBy,
+    pub rows: Vec<CostRow>,
+}
+
 /// What the sheet's body shows: one page per section.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Page {
@@ -555,8 +641,7 @@ pub enum Page {
     Daemon(Vec<(String, String)>),
     Permissions(Box<Permissions>),
     Usage(Usage),
-    /// Title only until Cost has its content.
-    Cost,
+    Cost(Box<Cost>),
 }
 
 /// One group of the `?` keys sheet: its heading and `(keycaps, what it does)` rows. A keycap

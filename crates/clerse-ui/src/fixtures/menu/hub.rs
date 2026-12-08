@@ -31,12 +31,15 @@
 //! - `hub-settings-usage`: Settings > Usage with both bars (H7c).
 //! - `hub-settings-usage-folded`: Usage with the Claude Code header folded and focused.
 //! - `hub-settings-usage-empty`: Usage before any `rate_limit_event` arrived.
+//! - `hub-settings-cost`: Settings > Cost with 30 days of Claude fixture data (H7d).
+//! - `hub-settings-cost-empty`: Cost before any turn has recorded cost.
 
 use crate::hub::live::{self, Click, Live, MenuState};
 use crate::hub::model::{Main, MenuScene};
 use clerse_protocol::{
-    AllowRule, ClaudeUsage, Collection, CollectionId, INBOX, ItemState, Node, NodeContent,
-    NodeStatus, PermissionRequest, Project, Role, UsageWindow,
+    AllowRule, ClaudeUsage, Collection, CollectionId, CostCanvas, CostChat, CostDay, CostModel,
+    CostReport, CostTokens, INBOX, ItemState, Node, NodeContent, NodeStatus, PermissionRequest,
+    Project, Role, UsageWindow,
 };
 use serde_json::json;
 
@@ -50,6 +53,9 @@ pub fn load(name: &str) -> Option<MenuScene> {
     }
     if name == "hub-settings-usage-empty" {
         l.claude_usage = None;
+    }
+    if name == "hub-settings-cost-empty" {
+        l.cost_report = None;
     }
     let l = l;
     let mut st = MenuState::default();
@@ -88,6 +94,10 @@ pub fn load(name: &str) -> Option<MenuScene> {
         "hub-settings-usage-folded" => {
             live::click(&mut st, &l, Click::Settings);
             keys(&mut st, &["j", "j", "l", "enter"]);
+        }
+        "hub-settings-cost" | "hub-settings-cost-empty" => {
+            live::click(&mut st, &l, Click::Settings);
+            keys(&mut st, &["j", "j", "j"]);
         }
         _ => return None,
     }
@@ -422,7 +432,150 @@ fn data() -> Live {
         windows,
         received_at: NOW - 2 * MIN,
     });
+    l.cost_report = Some(cost_fixture(&l));
     l
+}
+
+/// 30 days of seeded Claude-only cost data matching `artifact/menu.js` 566-583's Claude series
+/// and canvas/section/model breakdown, ending on 2025-12-03 (`NOW`).
+fn cost_fixture(l: &Live) -> CostReport {
+    let mut seed: u64 = 7;
+    let mut next_rnd = || -> f64 {
+        seed = (seed * 9301 + 49297) % 233280;
+        seed as f64 / 233280.0
+    };
+    let mut c = 4.0_f64;
+    let mut all_c = Vec::with_capacity(90);
+    for i in 0..90 {
+        let wk = if i % 7 < 5 { 1.0 } else { 0.8 };
+        let r = next_rnd();
+        let _q = next_rnd();
+        let _t = next_rnd();
+        c = c * 0.72 + (2.0 + r * 7.0 + if r > 0.95 { 30.0 } else { 0.0 }) * 0.28;
+        all_c.push(c * wk);
+    }
+    let last_30 = &all_c[60..90];
+    let end = jiff::Timestamp::from_millisecond(NOW)
+        .unwrap()
+        .to_zoned(jiff::tz::TimeZone::UTC)
+        .date();
+    let start = end.checked_sub(jiff::Span::new().days(29)).unwrap();
+    let days: Vec<CostDay> = last_30
+        .iter()
+        .enumerate()
+        .map(|(i, &usd)| {
+            let dt = start.checked_add(jiff::Span::new().days(i as i64)).unwrap();
+            CostDay {
+                day: dt.to_string(),
+                usd,
+            }
+        })
+        .collect();
+    let tot: f64 = days.iter().map(|d| d.usd).sum();
+    let per_usd = 195_820.0; // menu.js CTOK: 190k cached + 5.2k uncached + 620 output
+    let id_of = |name: &str| {
+        l.projects
+            .iter()
+            .find(|p| p.name == name)
+            .map_or(1, |p| p.id)
+    };
+    let canvas_spec: [(&str, u32, u32, f64); 5] = [
+        ("clerse", 4, 11, 0.44),
+        ("eecs482-p3-pager", 3, 5, 0.21),
+        ("dotfiles", 2, 0, 0.11),
+        ("quickshell-bar", 1, 3, 0.09),
+        ("nvim-config", 2, 0, 0.05),
+    ];
+    let mut by_canvas: Vec<CostCanvas> = canvas_spec
+        .iter()
+        .map(|&(name, chats, branches, share)| {
+            let usd = tot * share;
+            CostCanvas {
+                project_id: id_of(name),
+                name: name.into(),
+                chats,
+                branches,
+                usd,
+                tokens: Some((usd * per_usd).round() as u64),
+            }
+        })
+        .collect();
+    // 8 more canvases sharing the remaining 10% so "Other" reads "8 more canvases".
+    let rem_canvas = tot * 0.10 / 8.0;
+    for k in 0..8 {
+        by_canvas.push(CostCanvas {
+            project_id: 100 + k,
+            name: format!("other-canvas-{k}"),
+            chats: 1,
+            branches: 0,
+            usd: rem_canvas,
+            tokens: Some((rem_canvas * per_usd).round() as u64),
+        });
+    }
+    let chat_spec: [(&str, &str, u32, f64); 5] = [
+        ("Permission bridge", "clerse", 4, 0.17),
+        ("Pager eviction bug", "eecs482-p3-pager", 2, 0.13),
+        ("Stream-json parser", "clerse", 0, 0.09),
+        ("Waybar to quickshell", "quickshell-bar", 3, 0.07),
+        ("Resume after crash", "clerse", 2, 0.06),
+    ];
+    let mut by_chat: Vec<CostChat> = chat_spec
+        .iter()
+        .enumerate()
+        .map(|(i, &(name, proj, branches, share))| {
+            let usd = tot * share;
+            CostChat {
+                root_node: 500 + i as i64,
+                name: name.into(),
+                project_id: id_of(proj),
+                project_name: proj.into(),
+                branches,
+                usd,
+                tokens: Some((usd * per_usd).round() as u64),
+            }
+        })
+        .collect();
+    let rem_chat = tot * 0.48 / 12.0;
+    for k in 0..12 {
+        by_chat.push(CostChat {
+            root_node: 600 + k,
+            name: format!("Earlier chat {k}"),
+            project_id: id_of("clerse"),
+            project_name: "clerse".into(),
+            branches: 0,
+            usd: rem_chat,
+            tokens: Some((rem_chat * per_usd).round() as u64),
+        });
+    }
+    let by_model = [
+        ("claude-opus-5-5", 0.62),
+        ("claude-fable-5-2", 0.24),
+        ("claude-sonnet-5-5", 0.12),
+        ("claude-haiku-5-5", 0.02),
+    ]
+    .into_iter()
+    .map(|(m, share)| {
+        let usd = tot * share;
+        CostModel {
+            model: m.into(),
+            usd,
+            tokens: Some((usd * per_usd).round() as u64),
+        }
+    })
+    .collect();
+    CostReport {
+        total_usd: tot,
+        days,
+        tokens: Some(CostTokens {
+            input_uncached: (tot * 5_200.0).round() as u64,
+            input_cached: (tot * 190_000.0).round() as u64,
+            output: (tot * 620.0).round() as u64,
+            cache_saved_usd: Some(tot * 4.6),
+        }),
+        by_canvas,
+        by_chat,
+        by_model,
+    }
 }
 
 #[cfg(test)]

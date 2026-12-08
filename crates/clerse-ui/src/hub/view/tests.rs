@@ -849,3 +849,54 @@ fn the_usage_page_measures_and_clicks_match_the_spec(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("settings-usage-empty").is_some());
     assert!(cx.debug_bounds("settings-usage-updated").is_none());
 }
+
+/// H7d (menu.css 438-501): Cost plot is 236 high, table rows 56 high; clicking a segmented pill
+/// emits `Click::CostBy`; moving the pointer over the plot shows the floating tooltip and leaving
+/// hides it; empty state renders the empty notice.
+#[gpui::test]
+fn the_cost_page_measures_pills_and_hover_tooltip_match_the_spec(cx: &mut TestAppContext) {
+    let scene = menu_fixtures::load("hub-settings-cost").unwrap();
+    let (view, cx) = cx.add_window_view(|_, _| MenuView::new(scene));
+    cx.simulate_resize(size(px(1600.), px(1000.)));
+    cx.run_until_parked();
+
+    let plot = cx.debug_bounds("settings-cost-plot").expect("cost plot");
+    assert_eq!(plot.size.height, px(236.));
+    assert_eq!(
+        cx.debug_bounds("settings-cost-row-0")
+            .expect("row 0")
+            .size
+            .height,
+        px(56.)
+    );
+    assert!(cx.debug_bounds("settings-cost-tip").is_none());
+
+    // Hovering inside the plot opens the day tooltip; moving away closes it.
+    cx.simulate_mouse_move(plot.center(), None, Modifiers::default());
+    cx.run_until_parked();
+    let tip = cx.debug_bounds("settings-cost-tip").expect("hover tip");
+    assert_eq!(tip.size.width, px(256.));
+
+    cx.simulate_mouse_move(gpui::point(px(10.), px(10.)), None, Modifiers::default());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("settings-cost-tip").is_none());
+
+    // Clicking the Section and Model pills emits Click::CostBy.
+    let got = clicks_of(&view, cx);
+    for (sel, want) in [
+        ("settings-cost-by-1", Click::CostBy(CostBy::Section)),
+        ("settings-cost-by-2", Click::CostBy(CostBy::Model)),
+    ] {
+        let at = cx.debug_bounds(sel).expect(sel).center();
+        cx.simulate_click(at, Modifiers::default());
+        cx.run_until_parked();
+        assert_eq!(got.borrow().last(), Some(&want), "{sel}");
+    }
+
+    let empty = menu_fixtures::load("hub-settings-cost-empty").unwrap();
+    let (_, cx) = cx.add_window_view(|_, _| MenuView::new(empty));
+    cx.simulate_resize(size(px(1600.), px(1000.)));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("settings-cost-empty").is_some());
+    assert!(cx.debug_bounds("settings-cost-plot").is_none());
+}

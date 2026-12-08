@@ -140,6 +140,8 @@ pub enum Click {
     Dismiss,
     /// Settings > Usage provider header: fold or open its card (menu.js `ufold`).
     UsageFold,
+    /// Settings > Cost "Where it went" segmented control (menu.js `cby`).
+    CostBy(CostBy),
     Ui(UiAction),
 }
 
@@ -351,6 +353,13 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
             }
             None
         }
+        Click::CostBy(by) => {
+            // menu.js 983: Cost is read-only (no page zone); pill clicks switch the table view.
+            if st.layer == Layer::Settings && st.sheet.section == Section::Cost {
+                st.sheet.cost_by = by;
+            }
+            None
+        }
     }
 }
 
@@ -418,12 +427,15 @@ pub struct SheetUi {
     /// The slider's value while it is held, and after release until the model catches up.
     pub drag: Option<u32>,
     pub dragging: bool,
+    /// Settings > Cost daily chart: hovered column index (view-only, never in the model).
+    pub cost_hover: Option<usize>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SheetAction {
     DragTo(u32),
     DragEnd,
+    CostHover(Option<usize>),
 }
 
 impl SheetUi {
@@ -434,6 +446,7 @@ impl SheetUi {
                 self.dragging = true;
             }
             SheetAction::DragEnd => self.dragging = false,
+            SheetAction::CostHover(i) => self.cost_hover = i,
         }
     }
 

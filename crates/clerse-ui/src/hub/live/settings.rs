@@ -149,6 +149,8 @@ pub struct SheetState {
     pub leaving: Option<(AllowRule, usize)>,
     /// Usage page: Claude Code provider block folded (menu.js `S.set.ushut[0]`).
     pub usage_shut: bool,
+    /// Cost page: "Where it went" grouping (`Canvas`, `Section`, `Model`; menu.js `S.set.cby`).
+    pub cost_by: CostBy,
 }
 
 /// Open the sheet on `section`, or on the one it was last on. The keys start in the section list.
@@ -177,16 +179,19 @@ pub(super) fn settings(cx: &Ctx) -> Settings {
     let (live, st) = (cx.live, cx.s);
     let section = st.sheet.section;
     let (subtitle, page) = match section {
-        Section::Daemon => ("", Page::Daemon(daemon_rows(cx))),
+        Section::Daemon => (String::new(), Page::Daemon(daemon_rows(cx))),
         Section::Permissions => (
-            "How long Claude waits, and what it can do without asking.",
+            s("How long Claude waits, and what it can do without asking."),
             Page::Permissions(Box::new(permissions(live, st))),
         ),
         Section::Usage => (
-            "Your plan limits, as each provider's CLI reports them.",
+            s("Your plan limits, as each provider's CLI reports them."),
             Page::Usage(usage(live, st)),
         ),
-        Section::Cost => ("", Page::Cost),
+        Section::Cost => {
+            let (range, c) = cost_section(live, st);
+            (range, Page::Cost(Box::new(c)))
+        }
     };
     Settings {
         nav: Section::ALL
@@ -203,7 +208,7 @@ pub(super) fn settings(cx: &Ctx) -> Settings {
             })
             .collect(),
         title: s(section.label()),
-        subtitle: s(subtitle),
+        subtitle,
         page,
         keys: st.sheet.keys.then(keys_sheet),
     }
@@ -394,6 +399,398 @@ fn reset_at(resets_at: i64, tz: &jiff::tz::TimeZone) -> String {
     format!("Resets {}", at.strftime("%a %-H:%M"))
 }
 
+const EM_DASH: &str = "\u{2014}";
+const COST_TOP_ROWS: usize = 5;
+
+/// Exact USD with thousands commas for table cells and tooltips (menu.js `cents` 585).
+pub(super) fn format_cents(v: f64) -> String {
+    let v = if v.is_finite() && v > 0.0 { v } else { 0.0 };
+    let total_cents = (v * 100.0).round() as u64;
+    let dollars = total_cents / 100;
+    let cents = total_cents % 100;
+    format!("${}.{cents:02}", with_commas(dollars))
+}
+
+fn with_commas(n: u64) -> String {
+    let digits = n.to_string();
+    let len = digits.len();
+    let mut out = String::with_capacity(len + len / 3);
+    for (i, ch) in digits.chars().enumerate() {
+        if i > 0 && (len - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+/// Headline USD: `$1.2k` at >= 1000, rounded whole dollars at >= 1, exact cents for small real
+/// spend under $1 so a first cheap turn does not read `$0` (menu.js `money` 586).
+pub(super) fn format_money(v: f64) -> String {
+    if !v.is_finite() || v <= 0.0 {
+        return s("$0");
+    }
+    if v >= 1_000.0 {
+        format!("${:.1}k", v / 1_000.0)
+    } else if v >= 1.0 {
+        format!("${}", v.round() as u64)
+    } else {
+        format_cents(v)
+    }
+}
+
+/// Compact token count (menu.js `ctok` 587).
+pub(super) fn format_tokens(v: u64) -> String {
+    if v >= 1_000_000_000 {
+        format!("{:.1}B", v as f64 / 1e9)
+    } else if v >= 1_000_000 {
+        format!("{:.1}M", v as f64 / 1e6)
+    } else if v >= 1_000 {
+        format!("{}k", (v as f64 / 1e3).round() as u64)
+    } else {
+        v.to_string()
+    }
+}
+
+fn plural(n: usize, one: &str, many: &str) -> String {
+    if n == 1 {
+        format!("1 {one}")
+    } else {
+        format!("{n} {many}")
+    }
+}
+
+fn format_range(first: jiff::civil::Date, last: jiff::civil::Date) -> String {
+    format!(
+        "{} \u{2013} {}, {}",
+        first.strftime("%b %-d"),
+        last.strftime("%b %-d"),
+        last.year()
+    )
+}
+
+fn default_date_range(now_ms: i64, tz: &jiff::tz::TimeZone) -> String {
+    let last = tz
+        .to_datetime(
+            jiff::Timestamp::from_millisecond(now_ms).unwrap_or(jiff::Timestamp::UNIX_EPOCH),
+        )
+        .date();
+    let first = last.checked_sub(jiff::Span::new().days(29)).unwrap_or(last);
+    format_range(first, last)
+}
+
+/// The Cost page and its date-range subtitle (menu.js `costHtml` 589-626, Claude only).
+fn cost_section(live: &Live, st: &MenuState) -> (String, Cost) {
+    let by = st.sheet.cost_by;
+    let empty_cost = || Cost {
+        empty: true,
+        total: s("$0"),
+        provider_sub: s("100%"),
+        token_cells: [
+            CostTokenCell {
+                label: s("Input \u{00b7} uncached"),
+                value: s(EM_DASH),
+                sub: String::new(),
+            },
+            CostTokenCell {
+                label: s("Input \u{00b7} cached"),
+                value: s(EM_DASH),
+                sub: String::new(),
+            },
+            CostTokenCell {
+                label: s("Output"),
+                value: s(EM_DASH),
+                sub: String::new(),
+            },
+        ],
+        y_max: s("$0"),
+        max_day_usd: 0.0,
+        avg_cents: s("$0.00"),
+        days: vec![],
+        by,
+        rows: vec![],
+    };
+
+    let Some(rep) = &live.cost_report else {
+        return (default_date_range(live.now_ms, &live.tz.0), empty_cost());
+    };
+    let parsed_dates: Vec<Option<jiff::civil::Date>> = rep
+        .days
+        .iter()
+        .map(|d| d.day.parse::<jiff::civil::Date>().ok())
+        .collect();
+    let range = match (
+        parsed_dates.first().copied().flatten(),
+        parsed_dates.last().copied().flatten(),
+    ) {
+        (Some(first), Some(last)) => format_range(first, last),
+        _ => default_date_range(live.now_ms, &live.tz.0),
+    };
+    if !rep.total_usd.is_finite() || rep.total_usd <= 0.0 || rep.days.is_empty() {
+        return (range, empty_cost());
+    }
+
+    let tot = rep.total_usd;
+    let n = rep.days.len();
+    let avg = tot / n as f64;
+    let max_day_usd = rep
+        .days
+        .iter()
+        .map(|d| d.usd)
+        .fold(0.0_f64, |a, b| if b.is_finite() { a.max(b) } else { a });
+
+    let (provider_sub, token_cells) = match &rep.tokens {
+        Some(t) => {
+            let inp = t.input_uncached.saturating_add(t.input_cached);
+            let uncached_sub = if inp > 0 {
+                format!(
+                    "{}% of input",
+                    (t.input_uncached as f64 / inp as f64 * 100.0).round() as u64
+                )
+            } else {
+                String::new()
+            };
+            let cached_sub = if inp > 0 {
+                let pct = (t.input_cached as f64 / inp as f64 * 100.0).round() as u64;
+                match t.cache_saved_usd.filter(|&s| s.is_finite() && s >= 0.5) {
+                    Some(saved) => {
+                        format!("{pct}% of input \u{00b7} saved {}", format_money(saved))
+                    }
+                    None => format!("{pct}% of input"),
+                }
+            } else {
+                String::new()
+            };
+            (
+                format!("100% \u{00b7} {} tokens", format_tokens(t.total())),
+                [
+                    CostTokenCell {
+                        label: s("Input \u{00b7} uncached"),
+                        value: format_tokens(t.input_uncached),
+                        sub: uncached_sub,
+                    },
+                    CostTokenCell {
+                        label: s("Input \u{00b7} cached"),
+                        value: format_tokens(t.input_cached),
+                        sub: cached_sub,
+                    },
+                    CostTokenCell {
+                        label: s("Output"),
+                        value: format_tokens(t.output),
+                        sub: String::new(),
+                    },
+                ],
+            )
+        }
+        None => (
+            s("100%"),
+            [
+                CostTokenCell {
+                    label: s("Input \u{00b7} uncached"),
+                    value: s(EM_DASH),
+                    sub: String::new(),
+                },
+                CostTokenCell {
+                    label: s("Input \u{00b7} cached"),
+                    value: s(EM_DASH),
+                    sub: String::new(),
+                },
+                CostTokenCell {
+                    label: s("Output"),
+                    value: s(EM_DASH),
+                    sub: String::new(),
+                },
+            ],
+        ),
+    };
+
+    let days: Vec<CostDayBar> = rep
+        .days
+        .iter()
+        .enumerate()
+        .map(|(i, d)| {
+            let usd = if d.usd.is_finite() && d.usd > 0.0 {
+                d.usd
+            } else {
+                0.0
+            };
+            let date = parsed_dates[i];
+            let axis = if (n - 1 - i).is_multiple_of(7) {
+                date.map_or_else(|| d.day.clone(), |dt| dt.strftime("%b %-d").to_string())
+            } else {
+                String::new()
+            };
+            let tip_date =
+                date.map_or_else(|| d.day.clone(), |dt| dt.strftime("%a, %b %-d").to_string());
+            let vs_avg_pct = if avg > 0.0 {
+                ((usd / avg - 1.0) * 100.0).round() as i64
+            } else {
+                0
+            };
+            CostDayBar {
+                usd,
+                cents: format_cents(usd),
+                axis,
+                tip_date,
+                vs_avg_pct,
+            }
+        })
+        .collect();
+
+    let rows = cost_rows(rep, tot, by);
+
+    (
+        range,
+        Cost {
+            empty: false,
+            total: format_money(tot),
+            provider_sub,
+            token_cells,
+            y_max: format_money(max_day_usd),
+            max_day_usd,
+            avg_cents: format_cents(avg),
+            days,
+            by,
+            rows,
+        },
+    )
+}
+
+/// Top 5 rows plus an optional folded "Other" tail (menu.js 600-609).
+fn cost_rows(rep: &clerse_protocol::CostReport, tot: f64, by: CostBy) -> Vec<CostRow> {
+    let make = |name: String,
+                detail: String,
+                usd: f64,
+                tokens: Option<u64>,
+                show_icon: bool,
+                other: bool| CostRow {
+        name,
+        detail,
+        cost: format_cents(usd),
+        share: format!("{:.1}%", if tot > 0.0 { usd / tot * 100.0 } else { 0.0 }),
+        tokens: tokens.map_or_else(|| s(EM_DASH), format_tokens),
+        show_icon,
+        other,
+    };
+    let tail_tokens = |iter: &[Option<u64>]| -> Option<u64> {
+        let mut any = false;
+        let mut sum = 0_u64;
+        for &t in iter {
+            if let Some(v) = t {
+                any = true;
+                sum = sum.saturating_add(v);
+            }
+        }
+        any.then_some(sum)
+    };
+    match by {
+        CostBy::Canvas => {
+            let mut rows: Vec<CostRow> = rep
+                .by_canvas
+                .iter()
+                .take(COST_TOP_ROWS)
+                .map(|c| {
+                    let chats = plural(c.chats as usize, "chat", "chats");
+                    let detail = if c.branches > 0 {
+                        format!(
+                            "{chats} \u{00b7} {}",
+                            plural(c.branches as usize, "branch", "branches")
+                        )
+                    } else {
+                        chats
+                    };
+                    make(c.name.clone(), detail, c.usd, c.tokens, false, false)
+                })
+                .collect();
+            if rep.by_canvas.len() > COST_TOP_ROWS {
+                let rest = &rep.by_canvas[COST_TOP_ROWS..];
+                let usd: f64 = rest.iter().map(|c| c.usd).sum();
+                let toks: Vec<Option<u64>> = rest.iter().map(|c| c.tokens).collect();
+                rows.push(make(
+                    s("Other"),
+                    format!(
+                        "{} more {}",
+                        rest.len(),
+                        if rest.len() == 1 {
+                            "canvas"
+                        } else {
+                            "canvases"
+                        }
+                    ),
+                    usd,
+                    tail_tokens(&toks),
+                    false,
+                    true,
+                ));
+            }
+            rows
+        }
+        CostBy::Section => {
+            let mut rows: Vec<CostRow> = rep
+                .by_chat
+                .iter()
+                .take(COST_TOP_ROWS)
+                .map(|c| {
+                    let detail = if c.branches > 0 {
+                        format!(
+                            "{} \u{00b7} {}",
+                            c.project_name,
+                            plural(c.branches as usize, "branch", "branches")
+                        )
+                    } else {
+                        c.project_name.clone()
+                    };
+                    make(c.name.clone(), detail, c.usd, c.tokens, false, false)
+                })
+                .collect();
+            if rep.by_chat.len() > COST_TOP_ROWS {
+                let rest = &rep.by_chat[COST_TOP_ROWS..];
+                let usd: f64 = rest.iter().map(|c| c.usd).sum();
+                let toks: Vec<Option<u64>> = rest.iter().map(|c| c.tokens).collect();
+                rows.push(make(
+                    s("Other"),
+                    format!(
+                        "{} more {}",
+                        rest.len(),
+                        if rest.len() == 1 { "chat" } else { "chats" }
+                    ),
+                    usd,
+                    tail_tokens(&toks),
+                    false,
+                    true,
+                ));
+            }
+            rows
+        }
+        CostBy::Model => {
+            let mut rows: Vec<CostRow> = rep
+                .by_model
+                .iter()
+                .take(COST_TOP_ROWS)
+                .map(|m| make(m.model.clone(), s(AGENT), m.usd, m.tokens, true, false))
+                .collect();
+            if rep.by_model.len() > COST_TOP_ROWS {
+                let rest = &rep.by_model[COST_TOP_ROWS..];
+                let usd: f64 = rest.iter().map(|m| m.usd).sum();
+                let toks: Vec<Option<u64>> = rest.iter().map(|m| m.tokens).collect();
+                rows.push(make(
+                    s("Other"),
+                    format!(
+                        "{} more {}",
+                        rest.len(),
+                        if rest.len() == 1 { "model" } else { "models" }
+                    ),
+                    usd,
+                    tail_tokens(&toks),
+                    false,
+                    true,
+                ));
+            }
+            rows
+        }
+    }
+}
+
 /// menu.js `SETTINGS_KEYS`.
 fn keys_sheet() -> KeysSheet {
     let group = |title: &str, rows: &[(&str, &str)]| KeyGroup {
@@ -507,6 +904,10 @@ pub(super) fn settings_key(st: &mut MenuState, live: &Live, key: &str) -> Option
             match key {
                 "j" | "down" => st.sheet.section = st.sheet.section.moved(1),
                 "k" | "up" => st.sheet.section = st.sheet.section.moved(-1),
+                // menu.js 1130: `c` on Cost cycles Canvas -> Section -> Model.
+                "c" if st.sheet.section == Section::Cost => {
+                    st.sheet.cost_by = st.sheet.cost_by.next();
+                }
                 "l" | "right" | "enter" => focus_sheet(st, true),
                 "escape" => close_settings(st),
                 _ => {}

@@ -192,6 +192,22 @@ impl Overlay {
                             return Err("usage percent over 100".into());
                         }
                     }
+                } else if let Page::Cost(c) = &s.page
+                    && !c.empty
+                {
+                    filled("cost total", &c.total)?;
+                    if c.days.is_empty() {
+                        return Err("non-empty cost page needs daily bars".into());
+                    }
+                    for cell in &c.token_cells {
+                        filled("cost token label", &cell.label)?;
+                        filled("cost token value", &cell.value)?;
+                    }
+                    for r in &c.rows {
+                        filled("cost row name", &r.name)?;
+                        filled("cost row cost", &r.cost)?;
+                        filled("cost row tokens", &r.tokens)?;
+                    }
                 }
                 if s.nav.iter().filter(|(_, n)| n.current).count() != 1 {
                     return Err("settings nav needs one current page".into());

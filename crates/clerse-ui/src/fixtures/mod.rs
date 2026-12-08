@@ -28,7 +28,7 @@ pub const DEV: [&str; 6] = [
 ];
 
 /// Menu and overlay fixtures: loaded by `menu::load` (a `MenuScene`, not a [`Scene`]).
-pub const MENU: [&str; 23] = [
+pub const MENU: [&str; 25] = [
     "menu-1",
     "misc-6",
     "misc-7",
@@ -58,6 +58,9 @@ pub const MENU: [&str; 23] = [
     "hub-settings-usage",
     "hub-settings-usage-folded",
     "hub-settings-usage-empty",
+    // Cost (H7d): 30-day Claude spend and empty state.
+    "hub-settings-cost",
+    "hub-settings-cost-empty",
 ];
 
 const GALLERY: [&str; 3] = ["gallery", "gallery-menu", "gallery-md"];
