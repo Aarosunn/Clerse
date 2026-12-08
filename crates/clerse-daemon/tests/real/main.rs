@@ -20,8 +20,10 @@ mod run;
 
 use clerse_protocol::{Node, NodeStatus};
 use client::run_daemon;
-use fixture::{Personal, findings, sanitize};
+use fixture::{Personal, builtin_lists, findings, sanitize};
 use run::RealRun;
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::time::Duration;
@@ -176,6 +178,62 @@ fn committed_fixtures_hold_no_personal_data() {
     }
     assert!(paths.len() >= 18, "{paths:?}");
     assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// Free tier: each committed built-in list (`fixture::BUILTIN_LISTS`) is exactly the names and
+/// aliases its CLI version's fixtures mark `builtin: true` (`commands_changed`), and every
+/// version with such marks has its own list. So a capture on a new CLI version fails here until
+/// its list is committed (then re-sanitize it from its raw capture), and no list holds a guess.
+#[test]
+fn the_builtin_lists_are_the_recorded_marks() {
+    let mut marks: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for entry in std::fs::read_dir(record::fixtures_dir()).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().and_then(|e| e.to_str()) != Some("ndjson") {
+            continue;
+        }
+        let lines: Vec<Value> = std::fs::read_to_string(&path)
+            .unwrap()
+            .lines()
+            .filter_map(|l| serde_json::from_str(l).ok())
+            .collect();
+        let Some(version) = lines
+            .iter()
+            .find(|v| v["type"] == "system" && v["subtype"] == "init")
+            .and_then(|v| v["claude_code_version"].as_str())
+        else {
+            continue;
+        };
+        let commands = lines
+            .iter()
+            .filter(|v| v["type"] == "system" && v["subtype"] == "commands_changed")
+            .flat_map(|v| v["commands"].as_array().cloned().unwrap_or_default())
+            .filter(|c| c["builtin"] == true);
+        for c in commands {
+            let aliases = c["aliases"].as_array().cloned().unwrap_or_default();
+            let names = std::iter::once(c["name"].clone()).chain(aliases);
+            marks
+                .entry(version.to_owned())
+                .or_default()
+                .extend(names.filter_map(|n| n.as_str().map(str::to_owned)));
+        }
+    }
+    let lists: BTreeMap<String, BTreeSet<String>> = builtin_lists()
+        .into_iter()
+        .map(|l| {
+            let names = l.commands.iter().map(|n| n.to_string()).collect();
+            (l.version.to_owned(), names)
+        })
+        .collect();
+    assert!(!marks.is_empty());
+    for (version, recorded) in &marks {
+        assert_eq!(
+            lists.get(version),
+            Some(recorded),
+            "CLI {version}: commit crates/clerse-daemon/tests/real/builtin-{version}.txt with \
+             exactly these [commands] and add it to fixture::BUILTIN_LISTS"
+        );
+    }
 }
 
 /// A tool, not a check, and free: re-sanitizes with the committed sanitizer, after a rule was

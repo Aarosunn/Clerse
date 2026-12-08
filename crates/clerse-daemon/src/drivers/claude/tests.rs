@@ -4,17 +4,50 @@ use super::command::unlisted_tools;
 use super::parser::{CliEvent, parse_line};
 use super::turn::{classify, per_turn_cost};
 use clerse_protocol::EndReason;
+use serde_json::Value;
 
-fn fixture(name: &str) -> Vec<CliEvent> {
+fn fixture_text(name: &str) -> String {
     let path = format!(
         "{}/../../fixtures/claude/{name}.ndjson",
         env!("CARGO_MANIFEST_DIR")
     );
-    std::fs::read_to_string(path)
-        .unwrap()
+    std::fs::read_to_string(path).unwrap()
+}
+
+fn fixture(name: &str) -> Vec<CliEvent> {
+    fixture_text(name).lines().flat_map(parse_line).collect()
+}
+
+/// The fixture's lines as JSON, for fields the parser does not keep.
+fn raw(name: &str) -> Vec<Value> {
+    fixture_text(name)
         .lines()
-        .flat_map(parse_line)
+        .map(|l| serde_json::from_str(l).unwrap())
         .collect()
+}
+
+/// The `system:init` lines' `field`, in order.
+fn inits<'a>(lines: &'a [Value], field: &str) -> Vec<&'a Value> {
+    lines
+        .iter()
+        .filter(|v| v["type"] == "system" && v["subtype"] == "init")
+        .map(|v| &v[field])
+        .collect()
+}
+
+fn tool_uses(evs: &[CliEvent]) -> Vec<&str> {
+    evs.iter()
+        .filter_map(|e| match e {
+            CliEvent::ToolUse { name, .. } => Some(name.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn asks(evs: &[CliEvent]) -> usize {
+    evs.iter()
+        .filter(|e| matches!(e, CliEvent::CanUseTool(_)))
+        .count()
 }
 
 fn deltas(evs: &[CliEvent]) -> String {
@@ -194,4 +227,134 @@ fn resume_fixture_is_plain_text() {
     let evs = fixture("resume");
     assert_eq!(deltas(&evs), "note.txt");
     assert_eq!(result_text(&evs), "note.txt");
+}
+
+// ---------- CLI 2.1.339 captures (B4; fixtures/claude/README.md) ----------
+
+#[test]
+fn permission_mode_fixtures_echo_the_mode_in_init() {
+    // The daemon's `--permission-mode manual` reads back as "default".
+    for (name, mode) in [
+        ("mode_auto", "auto"),
+        ("mode_plan", "plan"),
+        ("session_fresh", "default"),
+        ("tasks_btw", "default"),
+    ] {
+        assert_eq!(inits(&raw(name), "permissionMode"), [mode], "{name}");
+    }
+    // Auto: the Write and the Bash ran with no control_request.
+    let evs = fixture("mode_auto");
+    assert_eq!(tool_uses(&evs), ["Write", "Bash"]);
+    assert_eq!(asks(&evs), 0);
+    assert_eq!(result_text(&evs), "DONE");
+    // Plan with `--model haiku`: the init says Haiku, the reply comes from Sonnet.
+    let plan = raw("mode_plan");
+    assert_eq!(inits(&plan, "model"), ["claude-haiku-5-5"]);
+    let models: Vec<&Value> = plan
+        .iter()
+        .filter(|v| v["type"] == "assistant")
+        .map(|v| &v["message"]["model"])
+        .collect();
+    assert_eq!(models, ["claude-sonnet-5-5"]);
+}
+
+#[test]
+fn model_alias_fixtures_echo_the_resolved_model() {
+    for (alias, model, label) in [
+        ("haiku", "claude-haiku-5-5", "Haiku 5.5"),
+        ("sonnet", "claude-sonnet-5-5", "Sonnet 5.5"),
+        ("opus", "claude-opus-5-5", "Opus 5.5"),
+        ("fable", "claude-fable-5-2", "Fable 5.2"),
+    ] {
+        let name = format!("model_{alias}");
+        let evs = fixture(&name);
+        assert!(
+            matches!(&evs[0], CliEvent::Init { model: Some(m), .. } if m == model),
+            "{name}"
+        );
+        // `/model` is answered locally: a result with no model call.
+        assert!(result_text(&evs).starts_with(&format!("Current model: `{label}`")));
+        assert_eq!(costs(&evs), [0.0], "{name}");
+        let result = raw(&name).pop().unwrap();
+        assert_eq!(result["local_command"], "model", "{name}");
+    }
+}
+
+/// A recorded `total_cost_usd` in micro-dollars, as the ledger counts it.
+fn micros(usd: f64) -> i64 {
+    (usd * 1e6).round() as i64
+}
+
+#[test]
+fn clear_starts_a_new_session_in_the_same_process() {
+    let lines = raw("session_clear");
+    let ids: Vec<&str> = inits(&lines, "session_id")
+        .into_iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert_eq!(ids.len(), 3, "{ids:?}");
+    assert!(ids[0] != ids[1] && ids[1] == ids[2], "{ids:?}");
+    let reset = lines
+        .iter()
+        .position(|v| v["type"] == "conversation_reset")
+        .unwrap();
+    assert_eq!(lines[reset]["trigger"], "clear");
+    // The `/clear` itself ends with an empty, free, local result in the new session.
+    let evs = fixture("session_clear");
+    let results: Vec<_> = evs
+        .iter()
+        .filter_map(|e| match e {
+            CliEvent::Result {
+                text,
+                session_id,
+                cost_usd,
+                ..
+            } => Some((text.as_str(), session_id.as_deref(), *cost_usd)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(results.len(), 3);
+    assert_eq!(results[0].1, Some(ids[0]));
+    assert_eq!(results[1], ("", Some(ids[1]), Some(0.0)));
+    // The new session's totals start again: 0.00441356 is its own turn, not 0.00438981 + it.
+    assert_eq!((results[2].0, results[2].1), ("NONE", Some(ids[1])));
+    assert_eq!(micros(results[0].2.unwrap()), 4390);
+    assert_eq!(micros(results[2].2.unwrap()), 4414);
+}
+
+#[test]
+fn a_resumed_fork_remembers_and_a_fresh_session_does_not() {
+    // session_resumed: `--resume <first session of session_clear> --fork-session`.
+    let resumed = fixture("session_resumed");
+    let clear_first = inits(&raw("session_clear"), "session_id")[0].clone();
+    assert_ne!(
+        inits(&raw("session_resumed"), "session_id")[0],
+        &clear_first
+    );
+    assert_eq!(result_text(&resumed), "PINEAPPLE");
+    assert_eq!(result_text(&fixture("session_fresh")), "NONE");
+    // A fork resumed after its source process exited: its total includes the source session's
+    // (0.00438981 there, 0.00520582 here; output tokens 66 there, 76 here).
+    let source = costs(&fixture("session_clear"))[0];
+    let total = costs(&resumed)[0];
+    assert_eq!((micros(source), micros(total)), (4390, 5206));
+    assert_eq!(micros(per_turn_cost(Some(total), source).unwrap()), 816);
+    // A btw forked from a live chat (its process parked, ADR 0009) does not: tasks_btw's total
+    // 0.00360085 is below tasks_chat's 0.00691687, so it is the btw's own turn only.
+    let chat = costs(&fixture("tasks_chat"))[0];
+    let btw = costs(&fixture("tasks_btw"))[0];
+    assert_eq!((micros(chat), micros(btw)), (6917, 3601));
+}
+
+#[test]
+fn task_tools_are_never_asked_under_the_daemons_flags() {
+    let chat = fixture("tasks_chat");
+    assert_eq!(tool_uses(&chat), ["ToolSearch", "TaskCreate", "TaskUpdate"]);
+    assert_eq!(asks(&chat), 0);
+    let btw = fixture("tasks_btw");
+    assert_eq!(tool_uses(&btw), ["ToolSearch", "TaskUpdate"]);
+    assert_eq!(asks(&btw), 0);
+    // The btw forked the chat's session, so task #1 was there to update.
+    assert!(btw.iter().any(|e| matches!(e,
+        CliEvent::ToolResult { content, is_error: false, .. } if content == "Updated task #1 status")));
 }
