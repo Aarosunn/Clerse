@@ -5,7 +5,7 @@ Re-read the plan's Rules and Watchdogs at every batch start. Calls = judgement c
 
 | Batch | Status | Depends on | Commits | Shots | Calls / notes |
 |---|---|---|---|---|---|
-| B1 e2e-fake without Read mode | todo | | | | |
+| B1 e2e-fake without Read mode | done | | bfc88eb, 5750212 | B1-e2e-plan.png | e2e passes headless (peak 178 MB). It exposed 2 UI bugs, fixed with tests: follow-tail dropped when a turn started; culling ignored scroll offset. Pre-existing, not fixed: a reopened chat shows its top, not its tail. 678 tests |
 | B2 real tier: helper, ledger, $50 stop | todo | | | | |
 | B3 shot.sh pointer support | todo | | | | |
 | B4 sanitizer + real captures | todo | B2 | | | |
@@ -59,3 +59,4 @@ Re-read the plan's Rules and Watchdogs at every batch start. Calls = judgement c
 
 ## Log
 (one line per resume, stop or watchdog event; per-step heartbeat goes to `target-port-run/heartbeat.log`)
+- 2026-12-08 01:26 run start (session 1): baseline 673 passed / 2 ignored (test peak 306 MB); MemAvailable 18 GB, disk 46 GB; preview server `port-artifact-http` on 8740; morning page artifact 511c3f1b; cap wrappers in `target-port-run/bin/`.
