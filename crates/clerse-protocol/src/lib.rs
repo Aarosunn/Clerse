@@ -756,6 +756,30 @@ mod tests {
         assert_eq!((c.kind, c.id, c.items.len()), (ContextKind::Other, None, 0));
     }
 
+    /// `project_activity` names the workspace and when its oldest running turn started, or
+    /// `null` once none runs (never omitted: `null` is the news).
+    #[test]
+    fn project_activity_round_trips_with_an_explicit_null() {
+        for (running_since, wire) in [
+            (
+                Some(1_700),
+                json!({"event": "project_activity", "project_id": 3, "running_since": 1_700}),
+            ),
+            (
+                None,
+                json!({"event": "project_activity", "project_id": 3, "running_since": null}),
+            ),
+        ] {
+            let ev = Event::ProjectActivity {
+                project_id: 3,
+                running_since,
+            };
+            let v: Value = serde_json::from_str(&encode(&ev)).unwrap();
+            assert_eq!(v, wire);
+            assert_eq!(serde_json::from_value::<Event>(v).unwrap(), ev);
+        }
+    }
+
     #[test]
     fn chat_and_project_updates_round_trip_and_old_rows_read() {
         let r = parse(json!({"id": 1, "method": "chat.update",

@@ -2,7 +2,7 @@
 
 use crate::records::{
     Aside, AsideId, Collection, EndReason, Node, NodeId, PermissionOutcome, PermissionRequest,
-    PlanTask, Project, View, ViewId,
+    PlanTask, Project, ProjectId, View, ViewId,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -87,6 +87,14 @@ pub enum Event {
     /// list, in order. Sent to every connection, like `project_updated`.
     CollectionsUpdated {
         collections: Vec<Collection>,
+    },
+    /// A workspace started or stopped running turns, or its oldest running turn changed:
+    /// `running_since` is the `created_at` of its oldest `streaming` reply, `None` once none
+    /// streams. Sent to every connection, subscribed or not, only when the value changes, so a
+    /// Hub's status pills follow every workspace without loading its nodes.
+    ProjectActivity {
+        project_id: ProjectId,
+        running_since: Option<i64>,
     },
     /// `aside.delete` hid this aside; every connection drops it (not only the caller).
     AsideDeleted {

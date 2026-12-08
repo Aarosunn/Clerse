@@ -91,6 +91,7 @@ impl Model {
             decided: self.decided.clone(),
             canvas: self.project,
             tz: self.tz.clone(),
+            activity: self.activity.clone(),
         }
     }
 
@@ -100,10 +101,14 @@ impl Model {
     /// turns (its "n min ago" texts and day groups read the clock).
     pub fn ticks(&self, now_ms: i64, drawn_ms: i64) -> bool {
         let streaming = |ns: &[Node]| ns.iter().any(|n| n.status == NodeStatus::Streaming);
+        // Another canvas runs as its last `project_activity` says, else as its snapshot.
+        let hub_pill = self.activity.values().any(Option::is_some)
+            || (self.menu_nodes.iter())
+                .any(|(p, ns)| !self.activity.contains_key(p) && streaming(ns));
         let hub = self.view == View::Menu;
         streaming(&self.nodes)
             || !self.permissions.is_empty()
-            || hub && self.menu_nodes.values().any(|ns| streaming(ns))
+            || hub && hub_pill
             || hub && now_ms.div_euclid(60_000) != drawn_ms.div_euclid(60_000)
     }
 

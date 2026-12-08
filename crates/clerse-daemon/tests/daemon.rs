@@ -1243,6 +1243,40 @@ async fn permission_events_cross_projects_and_node_list_is_live() {
     assert!(!a.resolved().await.0);
 }
 
+/// `project_activity` reaches every connection, subscribed or not: a Hub that never loaded a
+/// workspace's nodes still sees its turn start (the reply's `created_at`) and end (`null`). It
+/// goes out when the value changes, not for every node event of the turn in between.
+#[tokio::test]
+async fn a_running_turn_is_announced_to_every_connection() {
+    let env = Env::synthetic(&[
+        init_line(),
+        text_start_line(),
+        delta_line("ok"),
+        result_line("ok"),
+    ])
+    .await;
+    let mut watcher = env.client().await; // never subscribes
+    let mut a = env.client().await;
+    let (pid, root) = a.setup(&env.proj()).await;
+    let aid = a.turn(root, "hi").await;
+    let started = a.nodes(pid).await.into_iter().find(|n| n.id == aid);
+    let activity = |e: &Event| matches!(e, Event::ProjectActivity { .. });
+    assert_eq!(
+        watcher.wait_event(activity).await,
+        Event::ProjectActivity {
+            project_id: pid,
+            running_since: Some(started.unwrap().created_at),
+        }
+    );
+    assert_eq!(
+        watcher.wait_event(activity).await,
+        Event::ProjectActivity {
+            project_id: pid,
+            running_since: None,
+        }
+    );
+}
+
 #[tokio::test]
 async fn error_result_with_api_status_is_typed() {
     // Synthetic: no recorded fixture has an error result yet (shape UNVERIFIED against the real CLI).

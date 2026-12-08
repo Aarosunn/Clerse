@@ -296,6 +296,9 @@ pub struct Model {
     /// The live app's: [`Self::tz`] is the system zone, read again each time the Hub opens
     /// ([`Self::menu_refresh`]), so a changed zone shows without a restart.
     pub system_tz: bool,
+    /// `project_activity` per workspace since connecting (`hub::live::Live::activity`);
+    /// cleared on disconnect.
+    pub activity: HashMap<ProjectId, Option<i64>>,
 }
 
 /// The two settings the menu may write (SPEC §7.7); `global/claude_bin` never.
@@ -359,6 +362,7 @@ impl Model {
             pick_folder: false,
             tz: Default::default(),
             system_tz: false,
+            activity: HashMap::new(),
         }
     }
 

@@ -110,6 +110,28 @@ fn rows_go_newest_first_with_a_pill_that_counts_up_or_down() {
     assert_eq!(pills(&l)[2], p("both", Some((Dot::Waiting, "waiting 0 s"))));
 }
 
+/// A canvas runs as its last `project_activity` says, whatever its node snapshot (loaded when
+/// the Hub opened) still shows; a canvas with none since connecting reads the snapshot.
+#[test]
+fn a_canvas_runs_as_its_last_activity_says_else_as_its_snapshot() {
+    let mut l = live(vec![
+        (project(1, "ended", 0), turn(1, None, "a", NOW - 4 * MIN)),
+        (project(2, "started", 0), turn(3, None, "b", NOW - 5 * MIN)),
+        (project(3, "snap", 0), turn(5, None, "c", NOW - 20 * MIN)),
+    ]);
+    l.nodes.get_mut(&1).unwrap()[1].status = NodeStatus::Streaming;
+    l.nodes.get_mut(&3).unwrap()[1].status = NodeStatus::Streaming;
+    l.activity.insert(1, None);
+    l.activity.insert(2, Some(NOW - 65_000));
+    let pills: Vec<Option<String>> = home_of(&l, &MenuState::default())
+        .table
+        .rows()
+        .map(|r| r.status.clone().map(|(_, t)| t))
+        .collect();
+    let running = |t: &str| Some(format!("running {t}"));
+    assert_eq!(pills, [None, running("1:05"), running("20:00")]);
+}
+
 /// hub-spec 3: Recent groups its rows Today / This week / Earlier (which day is which:
 /// `when::group`'s tests), each header counting its rows. Headers are not rows. A collection,
 /// Archive and an open filter, even an empty one, list without them.

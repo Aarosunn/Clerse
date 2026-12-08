@@ -88,6 +88,37 @@ fn the_tick_runs_while_a_shown_pill_or_countdown_moves() {
 /// 5 s into a minute (unix ms).
 const TICK_AT: i64 = 1_764_000_000_000 + 5_000;
 
+/// `project_activity` keeps another canvas's pill current on the Hub without reloading its
+/// nodes: the Hub reads it, its 1 s tick runs while one says running, and a lost connection
+/// forgets them all (a restarted daemon fails what was streaming).
+#[test]
+fn project_activity_drives_the_hubs_pills_until_the_connection_drops() {
+    let mut m = menu_model();
+    let t = TICK_AT;
+    let pill = |m: &Model| {
+        let live = m.menu_live(t);
+        live.activity.get(&2).copied()
+    };
+    m.apply(Event::ProjectActivity {
+        project_id: 2,
+        running_since: Some(t - 65_000),
+    });
+    assert_eq!(pill(&m), Some(Some(t - 65_000)));
+    assert!(m.ticks(t, t), "b's pill counts up");
+    m.apply(Event::ProjectActivity {
+        project_id: 2,
+        running_since: None,
+    });
+    assert_eq!(pill(&m), Some(None));
+    assert!(!m.ticks(t, t));
+    m.apply(Event::ProjectActivity {
+        project_id: 2,
+        running_since: Some(t),
+    });
+    m.on_disconnected("test");
+    assert_eq!(pill(&m), None);
+}
+
 /// An idle Hub still redraws when the minute turns: its "4 min ago" texts and Today / This
 /// week groups move with the clock (midnight is a minute turning too). Within a minute, and
 /// on the canvas, nothing moves.

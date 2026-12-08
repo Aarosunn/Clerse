@@ -85,11 +85,14 @@ pub(super) fn ws_of<'a>(live: &'a Live, p: &'a Project) -> Ws<'a> {
         .filter(|r| r.project_id == p.id)
         .map(|r| r.deadline_ms)
         .min();
-    let running = nodes
-        .iter()
-        .filter(|n| n.status == NodeStatus::Streaming)
-        .map(|n| n.created_at)
-        .min();
+    // The daemon's word since connecting, else the snapshot's oldest streaming reply.
+    let running = live.activity.get(&p.id).copied().unwrap_or_else(|| {
+        nodes
+            .iter()
+            .filter(|n| n.status == NodeStatus::Streaming)
+            .map(|n| n.created_at)
+            .min()
+    });
     let busy = match (waiting, running) {
         (Some(deadline_ms), _) => Some(Busy::Waiting { deadline_ms }),
         (None, Some(since_ms)) => Some(Busy::Running { since_ms }),

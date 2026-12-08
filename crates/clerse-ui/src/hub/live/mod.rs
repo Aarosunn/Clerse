@@ -95,6 +95,10 @@ pub struct Live {
     /// The time zone "Last active" and the day groups read in (UTC unless the app sets the
     /// system's).
     pub tz: when::Tz,
+    /// The last `project_activity` per workspace since connecting: when its oldest running turn
+    /// started, `None` once none runs. It beats the node snapshot, which is only as new as the
+    /// Hub's opening; a workspace without one reads its snapshot.
+    pub activity: HashMap<ProjectId, Option<i64>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

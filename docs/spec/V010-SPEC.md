@@ -186,7 +186,8 @@ Code deleted 2026-12-07. The full design (columns, branch reading, selection lin
   sort. Recent with no filter open groups rows into Today / This week / Earlier by the local calendar (midnight;
   day 7 is Earlier). Last active reads "just now", "n min ago", "n h ago" (under 4 h), "today H:MM", "yesterday",
   "n days ago", then "Mon D" ("Mon D YYYY" in an earlier year). Status is a pill: "waiting n s" counts down to the
-  canvas's nearest request deadline, else "running m:ss" counts up from its oldest streaming reply; it ticks each
+  canvas's nearest request deadline, else "running m:ss" counts up from its oldest streaming reply (kept current
+  for every canvas by the daemon's `project_activity`, PROTOCOL.md); it ticks each
   second, and the app's 1 s tick redraws only while something counts, or on the Hub when the minute
   turns (the "n min ago" texts and the groups; the app reads the system zone again each time the Hub
   opens). Columns shrink (Name first) and then hide

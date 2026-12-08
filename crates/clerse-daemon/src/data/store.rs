@@ -358,6 +358,20 @@ impl Store {
             .collect()
     }
 
+    /// When the project's oldest `streaming` node outside deleted branches was made (what
+    /// `project_activity` carries), or None when none streams.
+    pub fn running_since(&self, project_id: ProjectId) -> DbResult<Option<i64>> {
+        self.db().query_row(
+            "WITH RECURSIVE gone(id) AS (
+                 SELECT id FROM nodes WHERE project_id = ?1 AND deleted_at IS NOT NULL
+                 UNION SELECT n.id FROM nodes n JOIN gone g ON n.parent_id = g.id)
+             SELECT MIN(created_at) FROM nodes
+             WHERE project_id = ?1 AND status = 'streaming' AND id NOT IN gone",
+            [project_id],
+            |r| r.get(0),
+        )
+    }
+
     /// `id` and everything under it, unordered.
     pub fn subtree(&self, id: NodeId) -> DbResult<Vec<Node>> {
         let db = self.db();

@@ -31,6 +31,8 @@ impl Model {
         // Requests in flight died with the socket; the daemon re-sends pending
         // permissions on the next events.subscribe.
         self.permissions.clear();
+        // What ran may have died with the daemon; the snapshots tell until the next change.
+        self.activity.clear();
         self.leave_modal();
         self.menu_list_pending = false;
         // A prompt waiting for its root node must not auto-send after reconnect.
@@ -712,6 +714,12 @@ impl Model {
                 self.projects.sort_by_key(|p| p.id);
             }
             Event::CollectionsUpdated { collections } => self.collections = collections,
+            Event::ProjectActivity {
+                project_id,
+                running_since,
+            } => {
+                self.activity.insert(project_id, running_since);
+            }
             Event::AsideDeleted { aside_id } => self.asides.retain(|a| a.id != aside_id),
             Event::NodeDeleted { node_id } => self.drop_subtree(node_id),
             Event::ViewUpdated { view } => self.upsert_view(view),

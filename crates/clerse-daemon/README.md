@@ -33,7 +33,7 @@ prompts, and serves the `clerse-protocol` API as NDJSON on a Unix socket.
    a `done` turn's process is parked in the pool after the context answer (ADR 0009), anything else is killed.
 6. `turn.cancel` → `App::cancel_turn` notifies the turn's reader: kill the group, pending permissions
    resolve ("turn cancelled"), node `error` "cancelled", `busy` released before the events go out.
-7. Each connection listens from the moment it connects: events tagged `NO_PROJECT` (`App::emit_to_all`: `collections_updated`) always; once subscribed, also the events of its project plus all `control_request`/`permission_resolved`/`project_updated` events (any project) — `comm::socket::forwards`. Workspace and collection changes emit under `App::workspace_changes`, so their events go out in store order.
+7. Each connection listens from the moment it connects: events tagged `NO_PROJECT` (`App::emit_to_all`: `collections_updated`, and `project_activity`, which `App::emit` sends after a node event when the workspace's oldest streaming node changed) always; once subscribed, also the events of its project plus all `control_request`/`permission_resolved`/`project_updated` events (any project) — `comm::socket::forwards`. Workspace and collection changes emit under `App::workspace_changes`, so their events go out in store order.
 
 ## Failure modes (and where to look)
 - **`claude` won't start** (bad path, `global/claude_bin` setting): node `error`, `error` event with

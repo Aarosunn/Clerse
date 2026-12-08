@@ -47,6 +47,9 @@ pub(crate) struct App {
     pub events: broadcast::Sender<(ProjectId, Event)>,
     /// See [`App::workspace_changes`].
     workspace_changes: Mutex<()>,
+    /// The last `project_activity` value sent per workspace (absent: none sent, reads as
+    /// `None`). Held while one is worked out and sent, so a workspace's go out in order.
+    activity: Mutex<std::collections::HashMap<ProjectId, Option<i64>>>,
     /// Running turns by chat root (ADR 0008): at most one per chat, at most `max_turns` in all.
     /// The `Notify` wakes that turn's reader on `turn.cancel`.
     turns: Mutex<std::collections::HashMap<clerse_protocol::NodeId, Arc<Notify>>>,
@@ -86,8 +89,36 @@ impl App {
         {
             eprintln!("clerse-daemon: could not persist {kind} event: {e}");
         }
+        // A node's change may start or end the workspace's running state: every Hub hears of it.
+        let node_change = matches!(
+            event,
+            Event::NodeCreated { .. } | Event::NodeUpdated { .. } | Event::NodeDeleted { .. }
+        );
         // Err only means nobody is subscribed right now; the event is still in the DB.
         let _ = self.events.send((project_id, event));
+        if node_change && project_id != NO_PROJECT {
+            self.note_activity(project_id);
+        }
+    }
+
+    /// Send `project_activity` for `project_id` if its running state differs from the last one
+    /// sent (none sent reads as `None`: a daemon starts with nothing streaming).
+    fn note_activity(&self, project_id: ProjectId) {
+        let mut sent = self.activity.lock().unwrap_or_else(|e| e.into_inner());
+        let now = match self.store.running_since(project_id) {
+            Ok(v) => v,
+            Err(e) => {
+                eprintln!("clerse-daemon: could not read project {project_id}'s activity: {e}");
+                return;
+            }
+        };
+        if sent.get(&project_id).copied().flatten() != now {
+            sent.insert(project_id, now);
+            self.emit_to_all(Event::ProjectActivity {
+                project_id,
+                running_since: now,
+            });
+        }
     }
 
     /// Persist and fan out an event that is about no one workspace (the collection list): tagged
@@ -192,6 +223,7 @@ pub async fn start(config: Config) -> io::Result<Handle> {
                 perms: control::permissions::Permissions::default(),
                 events: broadcast::channel(4096).0,
                 workspace_changes: Mutex::new(()),
+                activity: Mutex::new(Default::default()),
                 turns: Mutex::new(Default::default()),
                 asides: Mutex::new(Default::default()),
                 live: Default::default(),
