@@ -35,6 +35,8 @@ impl Model {
         self.activity.clear();
         self.leave_modal();
         self.menu_list_pending = false;
+        // The Hub's adds in flight died with the socket too.
+        self.menu.adding.clear();
         // A prompt waiting for its root node must not auto-send after reconnect.
         if let Some(p) = self.queued_prompt.take() {
             self.restore_prompt(&p);
@@ -75,6 +77,10 @@ impl Model {
                 if let Some(p) = self.queued_prompt.take() {
                     self.restore_prompt(&p);
                 }
+            }
+            // The Hub's New that never got an answer: nothing to wait for.
+            Call::ProjectAdd { .. } => {
+                menu_live::add_answered(&mut self.menu, call);
             }
             _ => {}
         }
@@ -153,10 +159,10 @@ impl Model {
             .collect()
     }
 
-    /// A `project.add` answer is the Hub's when the Hub sent it ([`Model::add_folder`]) and
-    /// still shows; either way the Hub's snapshot is used up.
-    fn hub_add(&mut self) -> Option<menu_live::Adding> {
-        let before = self.menu.adding.take();
+    /// The answer to `call` is the Hub's when the Hub sent it ([`Model::add_folder`]) and still
+    /// shows; either way the Hub's snapshot for it is used up.
+    fn hub_add(&mut self, call: &Call) -> Option<menu_live::Adding> {
+        let before = menu_live::add_answered(&mut self.menu, call);
         before.filter(|_| self.view == View::Menu)
     }
 
@@ -173,6 +179,8 @@ impl Model {
                 return vec![];
             }
             Err(e) => {
+                // The Hub's New: taken before `on_send_failed` drops it.
+                let hub = matches!(call, Call::ProjectAdd { .. }) && self.hub_add(call).is_some();
                 // On the Hub the canvas status is not drawn: the error is its toast too, in
                 // place of what the Hub said for the call (a delete's "Deleted ...").
                 self.notice(format!("{}: {}", method_name(call), e.message));
@@ -188,7 +196,7 @@ impl Model {
                         self.drop_permission(request_id);
                     }
                     // The Hub's New: the toast says why; no path field opens behind the Hub.
-                    Call::ProjectAdd { .. } if self.hub_add().is_some() => {}
+                    Call::ProjectAdd { .. } if hub => {}
                     Call::ProjectAdd { path, .. } => {
                         self.path_input.set(path);
                         self.enter_mode(Mode::AddProject);
@@ -283,7 +291,7 @@ impl Model {
                 vec![]
             }
             Call::ProjectAdd { .. } => {
-                let hub = self.hub_add();
+                let hub = self.hub_add(call);
                 let Some(project) = parse::<Project>(value) else {
                     return vec![];
                 };

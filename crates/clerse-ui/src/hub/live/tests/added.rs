@@ -37,7 +37,7 @@ fn a_new_canvas_goes_to_the_viewed_collection_else_the_inbox() {
     ] {
         let mut st = MenuState::default();
         click_on(&mut st, &l, click.clone());
-        assert_eq!(begin_add(&mut st, &l), want, "{click:?}");
+        assert_eq!(begin(&mut st, &l).0, want, "{click:?}");
     }
 }
 
@@ -46,10 +46,7 @@ fn a_new_canvas_is_the_cursors_row_at_the_top_of_recent_and_stays_shut() {
     let mut l = filed();
     let mut st = MenuState::default();
     keys(&mut st, &l, &["j", "/", "a"]);
-    let before = {
-        begin_add(&mut st, &l);
-        st.adding.take().unwrap()
-    };
+    let (_, before) = begin(&mut st, &l);
     let p = fresh(&mut l, INBOX);
     added(&mut st, &l, &p, before);
     assert_eq!((st.filter.as_deref(), st.editing), (None, Editing::None));
@@ -66,18 +63,16 @@ fn a_new_canvas_from_archive_shows_in_recent_and_from_a_collection_stays_there()
     let mut l = filed();
     let mut st = MenuState::default();
     click_on(&mut st, &l, Click::Nav(1));
-    begin_add(&mut st, &l);
+    let (_, before) = begin(&mut st, &l);
     let p = fresh(&mut l, INBOX);
-    let before = st.adding.take().unwrap();
     added(&mut st, &l, &p, before);
     assert_eq!(st.home_view, HomeView::Recent);
 
     let mut l = filed();
     let mut st = MenuState::default();
     click_on(&mut st, &l, Click::Collection(1));
-    let c = begin_add(&mut st, &l).unwrap();
-    let p = fresh(&mut l, c);
-    let before = st.adding.take().unwrap();
+    let (c, before) = begin(&mut st, &l);
+    let p = fresh(&mut l, c.unwrap());
     added(&mut st, &l, &p, before);
     assert_eq!(st.home_view, HomeView::Collection(2));
     let h = home_of(&l, &st);
@@ -90,11 +85,9 @@ fn an_existing_canvas_is_shown_in_recent_said_and_opened_after_the_toast() {
     let l = filed();
     let mut st = MenuState::default();
     click_on(&mut st, &l, Click::Collection(1));
-    keys(&mut st, &l, &["/", "x", "escape"]);
-    let before = {
-        begin_add(&mut st, &l);
-        st.adding.take().unwrap()
-    };
+    keys(&mut st, &l, &["/", "x", "enter"]);
+    assert_eq!(st.filter.as_deref(), Some("x"));
+    let (_, before) = begin(&mut st, &l);
     // alpha (in Work): the daemon answers the canvas it has for the path.
     added(&mut st, &l, &l.projects[0].clone(), before);
     assert_eq!(
@@ -127,11 +120,11 @@ fn an_archived_canvas_says_it_was_restored() {
     let mut l = filed();
     let mut st = MenuState::default();
     click_on(&mut st, &l, Click::Nav(1));
-    begin_add(&mut st, &l);
-    let before = st.adding.take().unwrap();
+    let (_, before) = begin(&mut st, &l);
     // The restore's `project_updated` may land before the answer: what counts is the call's
     // time.
     l.projects[3].state = ItemState::Active;
+    l.projects[3].restored_at = Some(NOW);
     let p = l.projects[3].clone();
     added(&mut st, &l, &p, before);
     assert_eq!(st.home_view, HomeView::Recent);
@@ -139,8 +132,10 @@ fn an_archived_canvas_says_it_was_restored() {
         st.toast_text(),
         Some("Already a canvas in Inbox, restored from Archive, opening it")
     );
+    // Restored now: the top of Recent, though it has no message newer than the others'.
     let h = home_of(&l, &st);
-    assert_eq!(h.table.rows().find(|r| r.cursor).unwrap().name, "delta");
+    assert_eq!(names(&h)[0], "delta");
+    assert_eq!(h.table.rows().position(|r| r.cursor), Some(0));
     assert!(st.opening.is_some());
 }
 
@@ -151,8 +146,7 @@ fn a_second_existing_canvas_replaces_the_first_opening() {
     let mut st = MenuState::default();
     let mut serials = vec![];
     for i in [0, 1] {
-        begin_add(&mut st, &l);
-        let before = st.adding.take().unwrap();
+        let (_, before) = begin(&mut st, &l);
         added(&mut st, &l, &l.projects[i].clone(), before);
         serials.push(open_timer(&mut st).unwrap());
     }
@@ -161,6 +155,151 @@ fn a_second_existing_canvas_replaces_the_first_opening() {
         open_due(&mut st, serials[1]),
         Some(Action::Open { project: 2, .. })
     ));
+}
+
+/// The Hub asks the folder picker's answer to be added: the collection it files a new canvas in,
+/// and its snapshot as the daemon's answer finds it.
+fn begin(st: &mut MenuState, l: &Live) -> (Option<CollectionId>, Adding) {
+    let call = begin_add(st, l, "/home/me/picked".into());
+    let Call::ProjectAdd { collection_id, .. } = call else {
+        panic!("{call:?}")
+    };
+    (collection_id, add_answered(st, &call).expect("in flight"))
+}
+
+/// H8afix: whatever was open when the add went out (a sheet, a text field, the sidebar's keys,
+/// the inbox) is closed when its answer comes, new canvas or existing: Enter then opens the
+/// canvas under the cursor, and never answers a request behind it.
+#[test]
+fn an_answered_add_leaves_nothing_open_and_the_list_has_the_keys() {
+    for existing in [false, true] {
+        let mut l = filed();
+        let mut st = MenuState::default();
+        keys(&mut st, &l, &["ctrl-h"]);
+        assert_eq!(st.zone, Zone::Side);
+        let (_, before) = begin(&mut st, &l);
+        // Opened while the picker was up.
+        st.screen = MenuScreen::Inbox;
+        st.layer = Layer::Settings;
+        st.editing = Editing::Why;
+        st.text = "not now".into();
+        let p = match existing {
+            true => l.projects[1].clone(),
+            false => fresh(&mut l, INBOX),
+        };
+        added(&mut st, &l, &p, before);
+        assert_eq!(
+            (st.screen, st.layer, st.editing, st.text.as_str(), st.zone),
+            (MenuScreen::Home, Layer::None, Editing::None, "", Zone::List),
+            "existing: {existing}"
+        );
+        assert_eq!(st.ws, Some(p.id));
+    }
+}
+
+/// H8afix: an existing canvas waiting to open is dropped by the next add, sent or answered: its
+/// timer must not open it behind the new canvas.
+#[test]
+fn a_later_add_drops_the_opening_that_was_waiting() {
+    let mut l = filed();
+    let mut st = MenuState::default();
+    let (_, before) = begin(&mut st, &l);
+    added(&mut st, &l, &l.projects[0].clone(), before);
+    let serial = open_timer(&mut st).unwrap();
+    begin(&mut st, &l);
+    assert_eq!(st.opening, None, "dropped when the next add goes out");
+    assert_eq!(open_due(&mut st, serial), None);
+
+    // Two adds out at once; the existing one's answer comes first.
+    let (_, first) = begin(&mut st, &l);
+    let (_, second) = begin(&mut st, &l);
+    added(&mut st, &l, &l.projects[0].clone(), first);
+    let serial = open_timer(&mut st).unwrap();
+    let p = fresh(&mut l, INBOX);
+    added(&mut st, &l, &p, second);
+    assert_eq!(st.opening, None);
+    assert_eq!(open_due(&mut st, serial), None);
+}
+
+/// H8afix: the cursor jumps to the added canvas, so a live `v` range ends when the add goes out
+/// (its rows join the marks) and one started while the picker was up is dropped.
+#[test]
+fn an_add_ends_the_range() {
+    let mut l = filed();
+    let mut st = MenuState::default();
+    keys(&mut st, &l, &["v", "j"]);
+    let (_, before) = begin(&mut st, &l);
+    assert_eq!(st.range, None);
+    assert_eq!(st.marked, BTreeSet::from([3, 2]));
+    keys(&mut st, &l, &["v"]);
+    let p = fresh(&mut l, INBOX);
+    added(&mut st, &l, &p, before);
+    assert_eq!(st.range, None);
+    assert_eq!(st.marked, BTreeSet::from([3, 2]));
+}
+
+/// H8afix (hub-spec 6: the viewed collection, else the Inbox): from Waiting or over the settings
+/// sheet no collection is viewed, though Home behind still names one; the new canvas goes to the
+/// Inbox and the Hub lands on Recent, where it shows.
+#[test]
+fn a_new_canvas_from_waiting_or_settings_goes_to_the_inbox_and_recent() {
+    for over in [Click::Waiting, Click::Settings] {
+        let mut l = filed();
+        let mut st = MenuState::default();
+        click_on(&mut st, &l, Click::Collection(1));
+        click(&mut st, &l, over.clone());
+        let (c, before) = begin(&mut st, &l);
+        assert_eq!(c, None, "{over:?}");
+        let p = fresh(&mut l, INBOX);
+        added(&mut st, &l, &p, before);
+        assert_eq!(st.home_view, HomeView::Recent, "{over:?}");
+        let h = home_of(&l, &st);
+        assert_eq!(h.table.rows().find(|r| r.cursor).unwrap().name, "fresh");
+    }
+}
+
+/// H8afix: New is a click away from nothing open: not over the settings sheet or while a text
+/// field other than the filter (which the click ends) takes the keys.
+#[test]
+fn new_is_ignored_while_a_sheet_or_a_field_is_open() {
+    let l = filed();
+    let mut st = MenuState::default();
+    assert!(can_add(&st));
+    st.layer = Layer::Settings;
+    assert!(!can_add(&st));
+    assert_eq!(click(&mut st, &l, Click::New), None);
+    for e in [Editing::Why, Editing::Model, Editing::Collection] {
+        let mut st = MenuState {
+            editing: e,
+            ..MenuState::default()
+        };
+        assert!(!can_add(&st));
+        assert_eq!(click(&mut st, &l, Click::New), None, "{e:?}");
+    }
+    let mut st = MenuState::default();
+    keys(&mut st, &l, &["/", "a"]);
+    assert_eq!(click(&mut st, &l, Click::New), Some(Action::PickFolder));
+}
+
+/// H8afix: each add in flight is answered with the snapshot taken when it went out, matched by
+/// its call; one never answered (refused, never sent) is dropped with its call.
+#[test]
+fn adds_in_flight_are_matched_by_their_call() {
+    let mut l = filed();
+    let mut st = MenuState::default();
+    let first = begin_add(&mut st, &l, "/a".into());
+    l.projects[3].state = ItemState::Active;
+    let second = begin_add(&mut st, &l, "/b".into());
+    let other = Call::ProjectAdd {
+        path: "/c".into(),
+        collection_id: None,
+    };
+    assert_eq!(add_answered(&mut st, &other), None);
+    let b = add_answered(&mut st, &second).unwrap();
+    let a = add_answered(&mut st, &first).unwrap();
+    assert_ne!(a, b, "delta was archived when the first went out only");
+    assert_eq!(add_answered(&mut st, &first), None, "answered once");
+    assert!(st.adding.is_empty());
 }
 
 fn click_on(st: &mut MenuState, l: &Live, c: Click) {

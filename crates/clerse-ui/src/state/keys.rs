@@ -157,17 +157,20 @@ impl Model {
     /// Hub a new canvas is filed in the viewed collection and the answer is the Hub's
     /// ([`menu_live::added`]); elsewhere the answer opens the workspace as before.
     pub fn add_folder(&mut self, path: String) -> Vec<Call> {
-        let collection_id = if self.view == View::Menu {
+        if self.view == View::Menu {
             let live = self.menu_live(0);
-            menu_live::begin_add(&mut self.menu, &live)
-        } else {
-            self.menu.adding = None;
-            None
-        };
+            return vec![menu_live::begin_add(&mut self.menu, &live, path)];
+        }
         vec![Call::ProjectAdd {
             path,
-            collection_id,
+            collection_id: None,
         }]
+    }
+
+    /// `ctrl-o` may open the folder picker: in Normal mode, and on the Hub only while nothing is
+    /// open over its list ([`menu_live::can_add`]).
+    pub fn can_pick_folder(&self) -> bool {
+        self.mode == Mode::Normal && (self.view != View::Menu || menu_live::can_add(&self.menu))
     }
 
     /// The Hub's timer for the existing canvas a New found ran out (`OPEN_DELAY_MS`): open it,

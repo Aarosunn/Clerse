@@ -35,35 +35,67 @@ pub struct Opening {
     timed: bool,
 }
 
-/// The folder picker answered from the Hub: remember what the Hub knows, and say which
-/// collection a new canvas goes to. `None` = the Inbox (the daemon's default): Recent and
-/// Archive file new canvases there (menu.js `S.coll || 'Inbox'`).
-pub fn begin_add(st: &mut MenuState, live: &Live) -> Option<CollectionId> {
-    st.adding = Some(Adding {
+/// New (the sidebar's or the empty list's button, `ctrl-o`) asks the folder picker only while
+/// nothing is open over the list: no settings sheet, no text field taking the keys (a click ends
+/// the filter first; `ctrl-o` is not typed into it).
+pub fn can_add(st: &MenuState) -> bool {
+    st.layer == Layer::None && st.editing == Editing::None
+}
+
+/// The folder picker answered `path` from the Hub: the `project.add` to send, filing a new
+/// canvas in the viewed collection. Recent and Archive, and the Hub showing no location (the
+/// inbox, the settings sheet), file it in the Inbox, the daemon's default (hub-spec 6, menu.js
+/// `S.coll || 'Inbox'`). The call is kept with what the Hub knows now until its answer
+/// ([`add_answered`]); a live range ends, as the cursor is about to jump, and an existing canvas
+/// still waiting to open stays shut.
+pub fn begin_add(st: &mut MenuState, live: &Live, path: String) -> Call {
+    marks::end_range(st, live);
+    st.opening = None;
+    let viewing = st.screen == MenuScreen::Home && st.layer == Layer::None;
+    let collection_id = match location(live, st) {
+        HomeView::Collection(c) if viewing => Some(c),
+        _ => None,
+    };
+    let call = Call::ProjectAdd {
+        path,
+        collection_id,
+    };
+    let before = Adding {
         known: live.projects.iter().map(|p| p.id).collect(),
         archived: (live.projects.iter())
             .filter(|p| p.state == ItemState::Archived)
             .map(|p| p.id)
             .collect(),
-    });
-    match location(live, st) {
-        HomeView::Collection(c) => Some(c),
-        HomeView::Recent | HomeView::Archive => None,
-    }
+    };
+    st.adding.push_back((call.clone(), before));
+    call
+}
+
+/// The Hub's `project.add` `call` was answered, refused or never sent: its snapshot, which is
+/// then used up. `None` when the Hub did not send it.
+pub fn add_answered(st: &mut MenuState, call: &Call) -> Option<Adding> {
+    let i = st.adding.iter().position(|(sent, _)| sent == call)?;
+    st.adding.remove(i).map(|(_, before)| before)
 }
 
 /// The daemon answered the Hub's `project.add` with `p`; `before` is what [`begin_add`] took.
+/// Whatever opened over the list meanwhile closes (a sheet, a text field, the inbox), and the
+/// list has the keys, on `p`.
 pub fn added(st: &mut MenuState, live: &Live, p: &Project, before: Adding) {
+    st.opening = None;
     st.screen = MenuScreen::Home;
+    st.layer = Layer::None;
+    st.editing = Editing::None;
+    st.text.clear();
     st.filter = None;
-    if st.editing == Editing::Filter {
-        st.editing = Editing::None;
-    }
+    st.range = None;
+    st.zone = Zone::List;
     st.ws = Some(p.id);
     st.ws_next = None;
     if !before.known.contains(&p.id) {
-        // menu.js 861: the viewed collection stays (the canvas is in it); Archive can't list it.
-        if st.home_view == HomeView::Archive {
+        // menu.js 861: the viewed collection stays when the canvas is in it; anywhere else
+        // (Archive, the collection behind the inbox) cannot list it: Recent does.
+        if location(live, st) != HomeView::Collection(p.collection_id) {
             st.home_view = HomeView::Recent;
         }
         return;

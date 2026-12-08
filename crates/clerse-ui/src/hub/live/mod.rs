@@ -25,7 +25,7 @@
 //! shows `running m:ss` from its streaming turn's start, a waiting one `waiting N s` to its
 //! nearest request deadline (waiting wins), both moving with `now_ms` (the view's 1 s tick).
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 
 use clerse_protocol::{
     Call, Collection, CollectionId, DecidedPermission, Decision, INBOX, ItemState, Node, NodeId,
@@ -53,7 +53,9 @@ mod settings;
 mod sidebar;
 mod ui;
 pub mod when;
-pub use added::{Adding, OPEN_DELAY_MS, Opening, added, begin_add, open_due, open_timer};
+pub use added::{
+    Adding, OPEN_DELAY_MS, Opening, add_answered, added, begin_add, can_add, open_due, open_timer,
+};
 use ctx::*;
 use home::*;
 use inbox::*;
@@ -265,8 +267,9 @@ pub struct MenuState {
     /// The `project.update_many` a move or an archive sent, with the marks and the cut it took:
     /// until the daemon answers, to give them back on a refusal ([`update_refused`]).
     pub taken: Option<(Call, marks::Picks)>,
-    /// The Hub's `project.add` (its New) waiting for the daemon's answer ([`added`]).
-    pub adding: Option<Adding>,
+    /// The Hub's `project.add`s (its New) waiting for the daemon's answer, oldest first, each
+    /// with what the Hub knew when it sent it ([`begin_add`], [`add_answered`]).
+    pub adding: VecDeque<(Call, Adding)>,
     /// The existing canvas a New found, opening once its toast has shown a while ([`added`]).
     pub opening: Option<Opening>,
     /// Toasts said so far: the next toast's serial.

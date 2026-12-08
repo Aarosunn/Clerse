@@ -910,3 +910,54 @@ fn the_hubs_new_adds_in_the_viewed_collection_and_opens_an_existing_canvas_later
     m.on_response(&add, Ok(json!(project(6, "c"))));
     assert_eq!((m.view, m.project), (View::Canvas, Some(6)));
 }
+
+/// H8afix: every Hub add in flight is answered as the Hub's, matched by its call: a second add
+/// before the first answer never falls through to the canvas path (opening the workspace behind
+/// the Hub, or the path field on a refusal). One that never got an answer (send failed, socket
+/// closed) is dropped.
+#[test]
+fn each_hub_add_in_flight_is_answered_on_the_hub() {
+    use clerse_protocol::{ErrorCode, RpcError};
+    let mut m = filed_model();
+    let first = m.add_folder("/home/me/x".into()).remove(0);
+    let second = m.add_folder("/home/me/y".into()).remove(0);
+    assert_eq!(m.menu.adding.len(), 2);
+    m.on_response(&first, Ok(json!(project(7, "x"))));
+    m.on_response(
+        &second,
+        Err(RpcError::new(ErrorCode::BadRequest, "no such dir")),
+    );
+    assert_eq!(
+        (m.view, m.mode, m.menu.ws),
+        (View::Menu, Mode::Normal, Some(7))
+    );
+    assert!(m.menu.adding.is_empty());
+
+    let lost = m.add_folder("/home/me/z".into()).remove(0);
+    m.on_send_failed(&lost);
+    assert!(m.menu.adding.is_empty());
+    m.add_folder("/home/me/z".into());
+    m.on_disconnected("gone");
+    assert!(m.menu.adding.is_empty());
+}
+
+/// H8afix: `ctrl-o` asks for a folder only while nothing is open over the Hub's list.
+#[test]
+fn ctrl_o_waits_for_the_hubs_sheet_and_fields_to_close() {
+    use crate::hub::live::{Editing, Layer};
+    let mut m = filed_model();
+    assert!(m.can_pick_folder());
+    m.menu.layer = Layer::Settings;
+    assert!(!m.can_pick_folder());
+    m.menu.layer = Layer::None;
+    m.menu.editing = Editing::Why;
+    assert!(!m.can_pick_folder());
+    m.menu.editing = Editing::None;
+    press(&mut m, &["tab"]);
+    assert_eq!(m.view, View::Canvas);
+    m.menu.editing = Editing::Why;
+    assert!(
+        m.can_pick_folder(),
+        "the canvas: the Hub's state does not count"
+    );
+}

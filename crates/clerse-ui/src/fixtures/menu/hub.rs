@@ -138,10 +138,8 @@ fn list(name: &str) -> Option<MenuScene> {
             answer(&mut l, &done);
         }
         "hub-list-new" | "hub-list-existing" | "hub-list-restored" => {
-            let before = {
-                live::begin_add(&mut st, &l);
-                st.adding.take().unwrap()
-            };
+            let call = live::begin_add(&mut st, &l, "/home/me/Desktop/sketches".into());
+            let before = live::add_answered(&mut st, &call).unwrap();
             let p = match name {
                 "hub-list-new" => {
                     let p = Project {

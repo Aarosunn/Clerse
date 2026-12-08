@@ -232,11 +232,7 @@ impl Workbench {
             return self.after_model(window, cx);
         }
         // ctrl-o: add a project by picking its folder (V010-SPEC 1). ctrl-n still types a path.
-        if key == "ctrl-o"
-            && self
-                .live_ref()
-                .is_some_and(|l| l.model.mode == Mode::Normal)
-        {
+        if key == "ctrl-o" && self.live_ref().is_some_and(|l| l.model.can_pick_folder()) {
             return self.pick_project(window, cx);
         }
         // Handled here, the keystroke is not also typed into the box it may have just focused.
