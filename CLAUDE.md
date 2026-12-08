@@ -4,7 +4,7 @@ Clerse is a keyboard-driven canvas for Claude Code: a local Rust daemon owns a b
 
 ## Layout
 - `artifact/` — the published HTML prototype "Clerse Artifact" (every screen); the design source the Rust app is ported from. `before.html`, `before-menu.css`, `before-menu.js` are a frozen snapshot: never edit.
-- `design/` — token table `HANDOFF.md` + the mockups `clerse-theme/src/tokens.rs` samples colours from.
+- `design/` — the mockups `clerse-theme/src/tokens.rs` sampled colours from, and provider icons. Design rules (accent, type, avoid): `clerse-theme/src/lib.rs` doc.
 - `docs/notes/live-progress.md` — active side-chat queue log. Move, never delete.
 - `crates/clerse-protocol` — records, messages, events, socket/data paths + `preorder` (`records.rs`, `messages.rs`, `events.rs`, `paths.rs`; `lib.rs` re-exports). No I/O.
 - `crates/clerse-daemon` — by core area: `data/store` (SQLite), `control/permissions`, `execution/pool`, `comm/socket`, `drivers/claude/{command,parser,turn}` (driver + stream-json parser), `features/{btw,chat,plan,context,views}`. Bins: `clerse-daemon`, `clerse-fake-claude` (replay CLI for tests/dev).

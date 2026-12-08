@@ -309,7 +309,7 @@ Superseded: ADR 0002 chose plain GPUI. Original text: docs/archive/SPEC-v0-2026-
 
 ### 7.2 Layout
 
-Superseded by design/HANDOFF.md and ADR 0004 (current layout: docs/V010-SPEC.md). Original: archive §7.2.
+Superseded by ADR 0004 and `artifact/` (current layout: docs/V010-SPEC.md). Original: archive §7.2.
 
 ### 7.3 Keybindings (v0)
 SPEC keys win over the mockups. Every key hint visible in a mockup is listed, with what we do about it. Source column: SPEC, v0 (kept from the first UI), handoff (mockups), or an ADR 0004 decision.
@@ -352,7 +352,7 @@ Superseded: it described a bezel-canvas entity tree the app never used. Still tr
 
 ### 7.5 Node rendering (v0)
 
-Superseded by design/HANDOFF.md and ADR 0004. Original: archive §7.5.
+Superseded by ADR 0004 and `artifact/`. Original: archive §7.5.
 
 ### 7.6 What's mocked in the concept design (not built in v0)
 

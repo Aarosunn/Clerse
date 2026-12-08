@@ -1,4 +1,5 @@
-//! Design tokens from `design/HANDOFF.md` (dark mode only), plus measured type scale.
+//! Design tokens (dark mode only) from the 2026-11-27 design handoff (removed 2026-12-08; in git
+//! history as `design/HANDOFF.md`) and the `design/` mockups, plus measured type scale.
 //!
 //! Colours are `u32`: `0xRRGGBB`, or `0xRRGGBBAA` for the `_A` ones. Use `color`/`color_a` to get an
 //! `Hsla` for `.bg()` / `.text_color()` / `.border_color()`.

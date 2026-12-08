@@ -4,7 +4,7 @@
 //! from design/menu/*.png and design/misc/*.png (menu-2, menu-3 and misc-5 removed 2026-12-07; in
 //! git history).
 //!
-//! Accent rule (HANDOFF): solid accent appears once per screen. Every element that can carry it
+//! Accent rule (`clerse_theme` crate doc): solid accent appears once per screen. Every element that can carry it
 //! has a `cursor` flag; [`MenuScene::validate`] checks exactly one is set across main, side and
 //! overlay. The settings sheet is the exception in how it looks, not in count: its highlighted
 //! card is a strong accent outline (`SliderSetting::focused`), counted as that screen's one.

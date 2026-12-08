@@ -2,7 +2,7 @@
 Date: 2026-11-27 · Status: accepted (B1 pending owner review)
 
 ## Context
-The UI was rebuilt from `design/HANDOFF.md` and its mockups, which replace SPEC §7.2 and §7.5 visually. Behaviour still comes from the SPEC and the daemon as built. The sources left some things open, and one daemon change was needed for safety. The mapping from UI to protocol is SPEC §7.7; the keys are SPEC §7.3; the canvas choice is ADR 0002.
+The UI was rebuilt from `design/HANDOFF.md` (removed 2026-12-08, in git history; its rules now sit in the `clerse-theme` crate doc) and its mockups, which replace SPEC §7.2 and §7.5 visually. Behaviour still comes from the SPEC and the daemon as built. The sources left some things open, and one daemon change was needed for safety. The mapping from UI to protocol is SPEC §7.7; the keys are SPEC §7.3; the canvas choice is ADR 0002.
 
 ## Decisions
 - D1. Headless screenshots use sway's headless backend + grim instead of Xvfb + `import` (Xvfb is not installed; installing needs root). Same output: 1600×1000 PNG.

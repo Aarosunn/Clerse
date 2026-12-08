@@ -115,7 +115,7 @@ Checks: `cargo test --workspace` · `cargo clippy --workspace --all-targets -- -
 | Path | What it is |
 |---|---|
 | `artifact/` | The clickable HTML prototype (every screen, plus the benchmark data). The design source the app is ported from. |
-| `design/` | Design token table (`HANDOFF.md`) and the mockups the tokens were sampled from. |
+| `design/` | The mockups the colour tokens were sampled from, and provider icons. |
 | `crates/clerse-protocol` | Every IPC message, record and event (serde types), socket and data paths. No I/O. |
 | `crates/clerse-daemon` | Organised by area: SQLite store, permission bridge, session pool, socket server, `claude` driver and stream-json parser, features (btw, chat, plan, context, views). Also `clerse-fake-claude`. |
 | `crates/clerse-ui` | GPUI client (binary `clerse`), one folder per feature (canvas, chat, btw, views, hub, …). Pure state logic is kept apart from rendering so it can be unit tested. |
