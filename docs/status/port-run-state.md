@@ -8,8 +8,8 @@ Re-read the plan's Rules and Watchdogs at every batch start. Calls = judgement c
 | B1 e2e-fake without Read mode | done | | bfc88eb, 5750212 | B1-e2e-plan.png | e2e passes headless (peak 178 MB). It exposed 2 UI bugs, fixed with tests: follow-tail dropped when a turn started; culling ignored scroll offset. Pre-existing, not fixed: a reopened chat shows its top, not its tail. 678 tests |
 | B2 real tier: helper, ledger, $50 stop | done | | 2ef2baa, eabefd8, c467406 | | Real tier in `crates/clerse-daemon/tests/real/`; every real claude goes through `scripts/claude-capped.sh` (--max-budget-usd 1 per process, process cap, stdout kept); ledger rows are true spend read from the kept stdout; a provisional reserve row covers killed runs. 1 real run, $0.006. 714 tests |
 | B3 shot.sh pointer support | done | | f6c4cbb, 666309c | B3-e2e-view-held.png, B3-hover-chip.png | `SHOT_POINTER` steps (hover, click, dblclick, drag, mid-drag `shot`). swaymsg cursor cannot reach gpui on a headless seat, so a stdlib Python virtual-pointer client (`scripts/lib/virtual-pointer.py`) drives sway; e2e now drags a View and checks the saved delta exactly. 714 tests |
-| B4 sanitizer + real captures | todo | B2 | | | |
-| B5 memory baseline | doing | B1 | | | |
+| B4 sanitizer + real captures | doing | B2 | | | |
+| B5 memory baseline | done | B1 | e65e413 | | `docs/status/memory-baseline.md`: largest peaks clerse-ui lib tests 222 MB, whole gate 306 MB, e2e 187 MB, app shot 167 MB (cap 4 GB). Fable review fixes applied by the coordinator (unit wording, two-rule guidance, re-measure commands) |
 | H1 delete old Hub screens + migration | todo | | | | |
 | H2a collections store | todo | H1 | | | |
 | H2b sidebar | todo | H2a | | | |
