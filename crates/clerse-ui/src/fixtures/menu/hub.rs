@@ -111,6 +111,11 @@ pub fn load(name: &str) -> Option<MenuScene> {
             keys(&mut st, &["R", "e", "a", "d", "i", "n", "g"]);
         }
         "hub-sidebar-focus" => keys(&mut st, &["ctrl-h", "j", "j", "j"]),
+        // H8b: the daemon card is the sidebar's last control in j / k order.
+        "hub-sidebar-daemon" => {
+            keys(&mut st, &["ctrl-h"]);
+            keys(&mut st, &["j"; 14]);
+        }
         "hub-settings-daemon" => {
             live::click(&mut st, &l, Click::Daemon);
         }
@@ -200,6 +205,27 @@ fn list(name: &str) -> Option<MenuScene> {
         "hub-list-archived" => {
             let done = keys(&mut st, &l, &["j", "j", " ", " ", " ", "d", "d"]);
             answer(&mut l, &done);
+        }
+        // H8b: `d d` archived dotfiles, then `u` put it back (the daemon answered both).
+        "hub-list-undone" => {
+            let done = keys(&mut st, &l, &["j", "j", "j", "j", "d", "d"]);
+            answer(&mut l, &done);
+            let undone: Vec<Action> = (done.into_iter())
+                .filter_map(|a| match a {
+                    Action::Do { label, undo, redo } => Some(Action::Do {
+                        label,
+                        undo: redo,
+                        redo: undo,
+                    }),
+                    _ => None,
+                })
+                .collect();
+            answer(&mut l, &undone);
+            let [Action::Do { label, .. }] = &undone[..] else {
+                return None;
+            };
+            // What the Model says for `u` on the Hub (`Model::undo`).
+            st.say(format!("Undid: {label}"));
         }
         "hub-list-new" | "hub-list-existing" | "hub-list-restored" => {
             let call = live::begin_add(&mut st, &l, "/home/me/Desktop/sketches".into());
@@ -860,6 +886,7 @@ mod tests {
         assert_eq!(sb.waiting.count, Some(6));
         assert_eq!(sb.daemon_detail, "13 canvases, 81 chats");
         assert!(sidebar("hub-sidebar-icons").collapsed);
+        assert_eq!(sidebar("hub-sidebar-daemon").focus, Some(SideItem::Daemon));
         assert_eq!(
             sidebar("hub-sidebar-field").name_field.as_deref(),
             Some("Reading")
@@ -1077,6 +1104,10 @@ mod tests {
                 s(""),
                 Some(s("Archived 2 canvases, 1 running kept"))
             )
+        );
+        assert_eq!(
+            state("hub-list-undone"),
+            (s("5 of 13"), s(""), Some(s("Undid: archive 1 canvas")))
         );
         assert_eq!(state("hub-list-drag"), (s("6 of 13"), s("2 marked"), None));
         assert_eq!(

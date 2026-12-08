@@ -28,7 +28,7 @@ pub const DEV: [&str; 6] = [
 ];
 
 /// Menu and overlay fixtures: loaded by `menu::load` (a `MenuScene`, not a [`Scene`]).
-pub const MENU: [&str; 37] = [
+pub const MENU: [&str; 39] = [
     "menu-1",
     "misc-7",
     // The live Hub's sidebar (H2b): `menu::hub`.
@@ -36,6 +36,8 @@ pub const MENU: [&str; 37] = [
     "hub-sidebar-icons",
     "hub-sidebar-field",
     "hub-sidebar-focus",
+    // Its daemon card focused (H8b).
+    "hub-sidebar-daemon",
     // Its list (H3): `menu::hub`.
     "hub-list",
     "hub-list-collection",
@@ -50,6 +52,8 @@ pub const MENU: [&str; 37] = [
     "hub-list-cut",
     "hub-list-refused",
     "hub-list-archived",
+    // An archive taken back with `u` (H8b).
+    "hub-list-undone",
     // Dragging rows onto a collection (H4b): `menu::hub`.
     "hub-list-drag",
     "hub-list-dropped",
