@@ -15,15 +15,20 @@ pub fn load(name: &str) -> Option<MenuScene> {
         sc.screen.as_mut()?.shell.sidebar.collapsed = true;
         return Some(sc);
     }
+    if let Some(sc) = hub::load(name) {
+        return Some(sc);
+    }
     let screen = |shell, main, side| MenuScene {
         backdrop: Backdrop::None,
         screen: Some(Screen { shell, main, side }),
         overlay: None,
+        toast: None,
     };
     let overlay = |backdrop, o| MenuScene {
         backdrop,
         screen: None,
         overlay: Some(o),
+        toast: None,
     };
     Some(match name {
         "menu-1" => screen(
@@ -35,8 +40,9 @@ pub fn load(name: &str) -> Option<MenuScene> {
             None,
         ),
         "misc-6" => {
+            // H2b review: Waiting is never the current row (hub-spec 2), so no row is here.
             let mut sh = shell(
-                Some("Waiting on you"),
+                None,
                 status(
                     "Waiting on you",
                     "1 of 4",
@@ -175,12 +181,16 @@ fn shell(current: Option<&str>, status: StatusLine) -> Shell {
         .iter()
         .map(|(n, k)| nav(Glyph::Folder, n, Some(*k)))
         .collect(),
+        add_collection: s("New collection"),
+        name_field: None,
         waiting,
         canvas_label: s("Canvas"),
+        canvas_off: false,
         collapsed: false,
+        wide_anyway: false,
+        focus: None,
         daemon: s("Daemon running"),
         daemon_detail: s("13 workspaces, 81 chats"),
-        note: s("sample data"),
     };
     for n in sidebar
         .nav
@@ -198,7 +208,7 @@ fn shell(current: Option<&str>, status: StatusLine) -> Shell {
         // The `/` filter (the ctrl-k palette went in H1).
         top: TopBar {
             search_placeholder: s("Search Recent"),
-            search_key: s("/"),
+            search_key: Some(s("/")),
             live: 4,
         },
         sidebar,
@@ -206,6 +216,7 @@ fn shell(current: Option<&str>, status: StatusLine) -> Shell {
     }
 }
 
+mod hub;
 mod screens;
 use screens::*;
 

@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UiPrefs {
-    /// The menu sidebar shows icons only (`b`, the top-bar chevron).
+    /// The menu sidebar shows icons only (`[`, the top-bar chevron).
     pub sidebar_collapsed: bool,
 }
 

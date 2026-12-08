@@ -84,6 +84,19 @@ impl Undo {
         }
     }
 
+    /// The daemon's answer to `call` says what taking it back needs (`collection.delete` answers
+    /// with the workspaces it moved): it becomes the undo of the newest entry `call` did, on any
+    /// surface, taken back or not.
+    pub fn amend(&mut self, call: &Call, undo: Vec<Call>) {
+        for st in self.stacks.values_mut() {
+            let mut entries = st.done.iter_mut().rev().chain(st.undone.iter_mut().rev());
+            if let Some(e) = entries.find(|e| e.redo.contains(call)) {
+                e.undo = undo;
+                return;
+            }
+        }
+    }
+
     pub fn can_undo(&self, s: Surface) -> bool {
         self.stacks.get(&s).is_some_and(|st| !st.done.is_empty())
     }
@@ -163,5 +176,33 @@ mod tests {
         u.forget(&Call::NodeDelete { node_id: 1 });
         assert_eq!(u.undo(c).unwrap().redo, [Call::NodeDelete { node_id: 2 }]);
         assert!(u.undo(c).is_none(), "entry 1 is gone");
+    }
+
+    /// H2b review: the daemon's answer can say what the undo must send (`collection.delete`
+    /// answers with the workspaces it moved); it replaces the entry's undo, taken back or not.
+    #[test]
+    fn an_answer_amends_the_undo_of_the_entry_its_call_did() {
+        let mut u = Undo::default();
+        let h = Surface::Hub;
+        let restore = |ids: Vec<i64>| Call::CollectionRestore {
+            collection_id: 2,
+            project_ids: ids,
+        };
+        let delete = Call::CollectionDelete { collection_id: 2 };
+        u.push(
+            h,
+            Entry::new("delete", vec![restore(vec![1])], vec![delete.clone()]),
+        );
+        u.push(h, del(9));
+        u.amend(&delete, vec![restore(vec![1, 4])]);
+        u.undo(h);
+        assert_eq!(u.undo(h).unwrap().undo, [restore(vec![1, 4])]);
+        // Already taken back (the answer came after `u`): the redo's next undo has it.
+        u.amend(&delete, vec![restore(vec![4])]);
+        u.redo(h);
+        assert_eq!(u.undo(h).unwrap().undo, [restore(vec![4])]);
+        // A call no entry did changes nothing.
+        u.amend(&Call::CollectionDelete { collection_id: 7 }, vec![]);
+        assert_eq!(u.redo(h).unwrap().undo, [restore(vec![4])]);
     }
 }

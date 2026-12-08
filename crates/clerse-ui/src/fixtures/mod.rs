@@ -28,7 +28,16 @@ pub const DEV: [&str; 6] = [
 ];
 
 /// Menu and overlay fixtures: loaded by `menu::load` (a `MenuScene`, not a [`Scene`]).
-pub const MENU: [&str; 3] = ["menu-1", "misc-6", "misc-7"];
+pub const MENU: [&str; 7] = [
+    "menu-1",
+    "misc-6",
+    "misc-7",
+    // The live Hub's sidebar (H2b): `menu::hub`.
+    "hub-sidebar",
+    "hub-sidebar-icons",
+    "hub-sidebar-field",
+    "hub-sidebar-focus",
+];
 
 const GALLERY: [&str; 3] = ["gallery", "gallery-menu", "gallery-md"];
 

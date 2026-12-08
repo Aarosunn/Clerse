@@ -194,7 +194,8 @@ fn a_held_d_in_the_hub_does_not_archive_row_after_row(cx: &mut TestAppContext) {
     wb.update_in(cx, |t, w, cx| t.model_key("d", false, w, cx));
     wb.update_in(cx, |t, w, cx| t.model_key("d", true, w, cx));
     assert!(
-        wb.read_with(cx, |t, _| t.live_ref().unwrap().model.menu.pending_d),
+        wb.read_with(cx, |t, _| t.live_ref().unwrap().model.menu.armed
+            == Some('d')),
         "the repeat is dropped: still waiting for a second press"
     );
 }

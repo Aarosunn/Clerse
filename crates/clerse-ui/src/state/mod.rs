@@ -359,11 +359,19 @@ impl Model {
         self.error_status = Some(msg);
     }
 
+    /// `call` did not happen (refused, or offline so never sent): put back what the Hub moved for
+    /// it ahead of the answer (a collection delete's sidebar focus).
+    pub(super) fn hub_refused(&mut self, call: &Call) {
+        if let Call::CollectionDelete { collection_id } = call {
+            menu_live::collection_refused(&mut self.menu, *collection_id);
+        }
+    }
+
     /// An error the user must see wherever they are: the canvas status line and, while the Hub
-    /// shows, its footer toast (the Hub does not draw the canvas status).
+    /// shows, its toast (the Hub does not draw the canvas status).
     pub fn notice(&mut self, msg: String) {
         if self.view == View::Menu {
-            self.menu.toast = Some(msg.clone());
+            self.menu.say(msg.clone());
         }
         self.set_error(msg);
     }
@@ -456,6 +464,7 @@ impl Model {
     /// connection then loads every project for it, not only the current one.
     pub fn start_in_menu(&mut self) {
         self.view = View::Menu;
+        self.menu.opened();
     }
 }
 

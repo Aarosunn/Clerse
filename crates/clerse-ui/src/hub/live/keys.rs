@@ -12,25 +12,38 @@ pub(super) fn moved<T: PartialEq + Clone>(ids: &[T], cur: Option<&T>, d: isize) 
 
 /// One key press. Typed text goes to the active field (`Editing`); the caller does the IO.
 pub fn key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
+    // The keyboard is in use again: the sidebar's focus mark shows (menu.js `S.kbd`).
+    let mouse = std::mem::replace(&mut st.mouse, false);
     // An open dropdown owns the keys.
     if st.ui.open.is_some() {
         menu_key(st, key);
         return None;
     }
     if st.editing != Editing::None {
-        return edit_key(st, live, key);
+        let out = edit_key(st, live, key);
+        // Typing in a field leaves the page as drawn (menu.js does not redraw under a field);
+        // the mark is back once the field closes.
+        if st.editing != Editing::None {
+            st.mouse = mouse;
+        }
+        return out;
     }
     if st.layer == Layer::Settings {
         return settings_key(st, live, key);
     }
-    st.toast = None;
-    let was_d = std::mem::take(&mut st.pending_d);
+    // `d d`, `< <` and `> >` need their two presses in a row.
+    let armed = st.armed.take();
+    if side_keys(st)
+        && let Some(out) = side_key(st, live, key, armed)
+    {
+        return out;
+    }
     let out = match key {
         // A held inbox answer is the newest Hub action: `u` takes it back before anything on
         // the Hub's stack, `ctrl-r` holds it again.
         "u" => match st.held.pop() {
             Some(h) => {
-                st.toast = Some(format!(
+                st.say(format!(
                     "undid {}: {}",
                     h.word.to_lowercase(),
                     ask(&h.request).row
@@ -48,7 +61,7 @@ pub fn key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
                     .iter()
                     .any(|r| r.request_id == h.request.request_id) =>
             {
-                st.toast = Some(format!(
+                st.say(format!(
                     "redid {}: {}",
                     h.word.to_lowercase(),
                     ask(&h.request).row
@@ -74,18 +87,29 @@ pub fn key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
         }
         "escape" | "tab" => Some(Action::Close),
         "ctrl-n" => Some(Action::AddByPath),
-        "b" => {
-            st.sidebar_collapsed = !st.sidebar_collapsed;
+        // Home only, like ctrl-h (menu.js: `[` only with no overlay, and the inbox is one there).
+        "[" if st.screen == MenuScreen::Home => {
+            toggle(st);
             None
         }
-        // `dd`: archive the workspace under the cursor (never a delete). Recent only: in Archive
+        // ctrl-h: the sidebar has the keys, on the row it was on (or the location's); ctrl-l:
+        // the list. Home only: over the inbox the sidebar takes no keys (menu.js: an overlay).
+        "ctrl-h" if st.screen == MenuScreen::Home => {
+            st.zone = Zone::Side;
+            None
+        }
+        "ctrl-l" => {
+            st.zone = Zone::List;
+            None
+        }
+        // `dd`: archive the workspace under the cursor (never a delete). Not in Archive: there
         // both d's do nothing (menu.js: no key restores; a send in it will, H5).
-        "d" if archivable(st) && was_d => {
+        "d" if archivable(st) && armed == Some('d') => {
             remember_next(st, live);
             archive(st, live)
         }
         "d" if archivable(st) => {
-            st.pending_d = true;
+            st.armed = Some('d');
             None
         }
         "j" | "down" => {
@@ -107,9 +131,9 @@ pub fn key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
     out
 }
 
-/// Where `dd` archives: Home's Recent list.
+/// Where `dd` archives: Home's Recent list, or a collection's.
 pub(super) fn archivable(st: &MenuState) -> bool {
-    st.screen == MenuScreen::Home && st.home_view == HomeView::Recent
+    st.screen == MenuScreen::Home && st.home_view != HomeView::Archive
 }
 
 /// Before `dd` on a workspace: the row after it (or before, at the end) becomes the
@@ -237,7 +261,7 @@ pub(super) fn decide(st: &mut MenuState, live: &Live, key: &str) -> Option<Actio
     let held = hold(r, decision, None, word);
     drop(cx);
     st.request = next;
-    st.toast = Some(format!("{word}: {}, u undoes", ask(&held.request).row));
+    st.say(format!("{word}: {}, u undoes", ask(&held.request).row));
     st.held.push(held);
     st.unheld = None;
     None
@@ -289,7 +313,7 @@ pub(super) fn edit_key(st: &mut MenuState, live: &Live, key: &str) -> Option<Act
                         "Denied",
                     );
                     drop(cx);
-                    st.toast = Some(format!("Denied: {}, u undoes", ask(&held.request).row));
+                    st.say(format!("Denied: {}, u undoes", ask(&held.request).row));
                     st.held.push(held);
                     st.unheld = None;
                     None
@@ -302,6 +326,7 @@ pub(super) fn edit_key(st: &mut MenuState, live: &Live, key: &str) -> Option<Act
                         value: if m.is_empty() { Value::Null } else { json!(m) },
                     }))
                 }
+                Editing::Collection => add(st, live),
                 Editing::None => None,
             }
         }

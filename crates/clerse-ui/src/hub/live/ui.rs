@@ -85,16 +85,6 @@ impl MenuUi {
             UiAction::Sort(_) => {}
         }
     }
-
-    /// "Sorted by last active", "Sorted by name ↑".
-    pub fn sort_label(&self) -> String {
-        let (col, asc) = self.sort;
-        let name = COLUMNS[col].to_lowercase();
-        if self.sort == MenuUi::default().sort {
-            return format!("Sorted by {name}");
-        }
-        format!("Sorted by {name} {}", if asc { "↑" } else { "↓" })
-    }
 }
 
 /// Waiting first, then running, then idle.
@@ -150,16 +140,28 @@ impl KeyBtn {
 /// What a click asks for.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Click {
-    /// Sidebar row (or collapsed icon): 0 Recent, 1 Archive, then the workspaces.
+    /// Sidebar nav row (or its icon): 0 Recent, 1 Archive.
     Nav(usize),
-    /// The top-bar chevron: collapse or expand the sidebar, like `b`.
+    /// Collection row `i` of the sidebar, in list order (0 is the Inbox).
+    Collection(usize),
+    /// "New collection": open the name field.
+    AddCollection,
+    /// A press outside the open name field: it closes, nothing added.
+    FieldAway,
+    /// The top-bar chevron: collapse or expand the sidebar, like `[`.
     Sidebar,
-    /// The pinned "Waiting on you" row.
+    /// The pinned "Waiting" row.
     Waiting,
-    /// The "Canvas" row and the top-bar logo: back to the canvas.
+    /// The "Canvas" row and the top-bar brand: back to the canvas.
     Canvas,
-    /// "New" and the Workspaces header's "+": a new workspace, from the folder picker (`ctrl-o`).
+    /// The daemon card at the sidebar's foot.
+    Daemon,
+    /// "New": a new workspace, from the folder picker.
     New,
+    /// The pointer moved (3 px or more) while the keyboard's focus mark shows: hide it.
+    Pointer,
+    /// A press on the list's card: the list has the keys.
+    List,
     /// The top search field: `/`.
     Search,
     /// The top-bar settings icon.
@@ -181,14 +183,37 @@ pub enum Click {
 
 /// Carry out a click: the same state changes and `Action`s the keys make.
 pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
-    // A toast lasts until the next action, a click as much as a key (`key` clears it too).
-    st.toast = None;
-    // A click between the two `d`s of `dd` cancels it, as any other key does.
-    st.pending_d = false;
+    // The pointer is in use: the sidebar's focus mark hides until the next key (menu.js `S.kbd`).
+    st.mouse = true;
+    if c == Click::Pointer {
+        return None;
+    }
+    // A click between the two keys of `d d` (or `< <`, `> >`) cancels it, as any other key does.
+    st.armed = None;
     // A click ends text entry, like Enter would (the typed filter stays applied); the model text
     // belongs to its sheet.
     if st.editing == Editing::Filter {
         st.editing = Editing::None;
+    }
+    // A press away from the name field closes it, nothing added (menu.js: focusout).
+    if c == Click::FieldAway {
+        if st.editing == Editing::Collection {
+            st.editing = Editing::None;
+            st.text.clear();
+        }
+        return None;
+    }
+    // A click puts the keys where it lands: a sidebar row, or the list (menu.js `onClick`). Not
+    // over the inbox or a sheet, where the sidebar takes no keys.
+    if st.screen == MenuScreen::Home && st.layer == Layer::None {
+        match side_item(live, &c) {
+            Some(f) => {
+                st.zone = Zone::Side;
+                st.side = Some(f);
+            }
+            None if matches!(c, Click::List | Click::Row(_)) => st.zone = Zone::List,
+            None => {}
+        }
     }
     match c {
         Click::Ui(a) => {
@@ -214,20 +239,27 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
                 None
             }
         }
-        Click::Nav(i) => nav(st, live, i),
-        Click::Waiting => {
-            if st.layer == Layer::None {
-                go(st, MenuScreen::Inbox);
-                pin(st, live);
-            }
-            None
-        }
         Click::Sidebar => {
-            st.sidebar_collapsed = !st.sidebar_collapsed;
+            toggle(st);
             None
         }
-        Click::Canvas => (st.layer == Layer::None).then_some(Action::Close),
         Click::New => Some(Action::PickFolder),
+        Click::Nav(_)
+        | Click::Collection(_)
+        | Click::AddCollection
+        | Click::Waiting
+        | Click::Canvas
+        | Click::Daemon => {
+            let f = match c {
+                Click::Daemon => SideFocus::Daemon,
+                _ => side_item(live, &c)?,
+            };
+            if st.layer != Layer::None {
+                return None;
+            }
+            activate(st, live, f)
+        }
+        Click::Pointer | Click::FieldAway | Click::List => None,
         Click::Search => {
             if st.layer == Layer::None {
                 key(st, live, "/")
@@ -288,38 +320,17 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
     }
 }
 
-/// The sidebar's nav rows before the workspaces: Recent, Archive.
-const NAV_ROWS: usize = HomeView::ALL.len();
-
-/// Sidebar row `i`: a Home view, or an active workspace. A workspace row is navigation, not a
-/// list row: one click switches to that workspace's canvas (the Hub keeps it under the cursor for
-/// the next visit). List rows keep cursor-then-open (`row`).
-fn nav(st: &mut MenuState, live: &Live, i: usize) -> Option<Action> {
-    if st.layer != Layer::None {
-        return None;
-    }
-    match i {
-        0..NAV_ROWS => {
-            st.home_view = HomeView::ALL[i];
-            st.ws = None;
-            go(st, MenuScreen::Home);
-        }
-        n => {
-            let id = workspaces(live)
-                .iter()
-                .filter(|w| HomeView::Recent.passes(w.p))
-                .nth(n - NAV_ROWS)
-                .map(|w| w.p.id)?;
-            st.home_view = HomeView::Recent;
-            go(st, MenuScreen::Home);
-            st.ws = Some(id);
-            return Some(Action::Open {
-                project: id,
-                node: None,
-            });
-        }
-    }
-    None
+/// The sidebar row a click is on (menu.js `.cm-nav.cm-hit`: New and the daemon card are not
+/// rows, so a click on them leaves the keys where they are). None for an index past the list.
+fn side_item(live: &Live, c: &Click) -> Option<SideFocus> {
+    Some(match *c {
+        Click::Nav(i) => SideFocus::View(*HomeView::NAV.get(i)?),
+        Click::Collection(i) => SideFocus::View(HomeView::Collection(live.collections.get(i)?.id)),
+        Click::AddCollection => SideFocus::AddCollection,
+        Click::Waiting => SideFocus::Waiting,
+        Click::Canvas => SideFocus::Canvas,
+        _ => return None,
+    })
 }
 
 /// A click on a list row. On the row under the cursor it opens, like Enter (not in the inbox,

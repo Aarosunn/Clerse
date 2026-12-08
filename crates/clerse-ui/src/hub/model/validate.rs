@@ -192,9 +192,18 @@ impl MenuScene {
             for n in rows() {
                 filled("sidebar label", &n.label)?;
             }
+            // Home's location is one row (Recent, Archive or a collection); Waiting is never
+            // current (hub-spec 2), so over the inbox no row is.
             let current = rows().filter(|n| n.current).count();
-            if current != 1 {
-                return Err(format!("sidebar needs one current row, found {current}"));
+            let want = match s.main {
+                Main::Inbox(_) => 0,
+                _ => 1,
+            };
+            if current != want || sh.sidebar.waiting.current {
+                return Err(format!(
+                    "sidebar needs {want} current row, found {current} (Waiting current: {})",
+                    sh.sidebar.waiting.current
+                ));
             }
             filled("status location", &sh.status.location)?;
             s.main.validate()?;

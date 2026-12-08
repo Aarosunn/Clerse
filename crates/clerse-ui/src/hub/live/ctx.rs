@@ -119,11 +119,14 @@ pub(super) struct Ctx<'a> {
     pub(super) shown: Vec<usize>,
     /// Cursor workspace, an index into `all`.
     pub(super) sel: Option<usize>,
+    /// Where Home is ([`location`]: a collection that is gone reads Recent).
+    pub(super) view: HomeView,
 }
 
 impl<'a> Ctx<'a> {
     pub(super) fn new(live: &'a Live, s: &'a MenuState) -> Self {
         let all = workspaces(live);
+        let view = location(live, s);
         let ws_filter = if target_of(s) == Target::Ws {
             s.filter.as_str()
         } else {
@@ -138,7 +141,7 @@ impl<'a> Ctx<'a> {
                         .iter()
                         .any(|t| hit(&format!("{} {}", w.p.name, t.title), ws_filter))
             })
-            .filter(|&i| s.home_view.passes(all[i].p))
+            .filter(|&i| view.passes(all[i].p))
             .collect();
         sort_shown(&all, &mut shown, s.ui.sort);
         let sel = shown
@@ -160,6 +163,7 @@ impl<'a> Ctx<'a> {
             all,
             shown,
             sel,
+            view,
         }
     }
 

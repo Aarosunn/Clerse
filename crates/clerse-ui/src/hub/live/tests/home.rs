@@ -12,7 +12,8 @@ fn no_projects_is_an_empty_home_without_a_cursor() {
     assert_eq!(h.table.rows().count(), 0);
     assert_eq!(h.table_head.count, Some(0));
     assert!(s.side.is_none());
-    assert_eq!(s.shell.sidebar.daemon_detail, "0 workspaces, 0 chats");
+    // H2b: the daemon card counts canvases (menu.js `counts`).
+    assert_eq!(s.shell.sidebar.daemon_detail, "0 canvases, 0 chats");
     assert_eq!(s.shell.top.live, 0);
 }
 

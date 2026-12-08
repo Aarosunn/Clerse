@@ -127,26 +127,161 @@ fn with_no_projects_the_live_app_starts_on_the_canvas_to_add_one() {
     );
 }
 
+/// Rewritten (H2b): a notice is the Hub's toast (menu.js `hubToast`, over the bottom of the Hub),
+/// not the footer's extra text, and a click no longer takes it down (the view does, after
+/// `TOAST_MS`). Leaving the Hub still does.
 #[test]
-fn a_notice_shows_in_the_hub_footer_and_on_the_canvas_status() {
+fn a_notice_shows_as_the_hub_toast_and_on_the_canvas_status() {
     let mut m = menu_model();
     m.notice("no folder picked".into());
-    let home = crate::hub::live::scene(&m.menu_live(0), &m.menu)
-        .screen
-        .unwrap();
-    assert_eq!(home.shell.status.extra, "no folder picked");
+    let scene = |m: &Model| crate::hub::live::scene(&m.menu_live(0), &m.menu);
+    let toast = |m: &Model| scene(m).toast.map(|t| t.text);
+    assert_eq!(toast(&m).as_deref(), Some("no folder picked"));
+    assert_eq!(scene(&m).screen.unwrap().shell.status.extra, "");
     assert!(m.status_is_error());
-    // Like any toast it goes with the next action: a click, or leaving the Hub.
-    let toast = |m: &Model| {
-        let home = crate::hub::live::scene(&m.menu_live(0), &m.menu).screen;
-        home.unwrap().shell.status.extra == "no folder picked"
-    };
     m.menu_click(crate::hub::live::Click::Dismiss);
-    assert!(!toast(&m));
-    m.notice("no folder picked".into());
+    assert_eq!(toast(&m).as_deref(), Some("no folder picked"));
     m.leave_menu(View::Canvas);
     m.view = View::Menu;
-    assert!(!toast(&m));
+    assert_eq!(toast(&m), None);
+}
+
+/// H2b: the sidebar's name field adds through `collection.add`; a name the daemon refuses is a
+/// quiet no-op (no error in the status); `d d` and `< <` on a collection go through the Hub's
+/// undo stack, so `u` restores or moves it back.
+#[test]
+fn the_sidebar_adds_moves_and_deletes_collections_through_the_daemon() {
+    use crate::hub::live::Click;
+    use clerse_protocol::{Collection, ErrorCode, INBOX, RpcError};
+    let mut m = menu_model();
+    m.collections = ["Inbox", "Work", "Play"]
+        .iter()
+        .enumerate()
+        .map(|(i, n)| Collection {
+            id: INBOX + i as i64,
+            name: (*n).into(),
+            position: i as u32,
+        })
+        .collect();
+    m.projects[1].collection_id = 2;
+    // Add.
+    assert!(m.menu_click(Click::AddCollection).is_empty());
+    let add = Call::CollectionAdd {
+        name: "Reading".into(),
+    };
+    assert_eq!(
+        press(&mut m, &["R", "e", "a", "d", "i", "n", "g", "enter"]),
+        std::slice::from_ref(&add)
+    );
+    for code in [ErrorCode::AlreadyExists, ErrorCode::BadRequest] {
+        m.status = "ready".into();
+        m.on_response(&add, Err(RpcError::new(code, "no")));
+        assert_eq!(
+            (m.status.as_str(), m.error_status.as_deref()),
+            ("ready", None)
+        );
+    }
+    // Any other failure still says so.
+    m.on_response(&add, Err(RpcError::new(ErrorCode::Internal, "disk")));
+    assert!(m.status_is_error());
+    // Delete Work (it holds workspace 2), then undo. The click on "New collection" left the
+    // sidebar's keys there: Play, then Work, are above it.
+    assert!(press(&mut m, &["ctrl-h", "k", "k"]).is_empty());
+    let delete = Call::CollectionDelete { collection_id: 2 };
+    assert_eq!(press(&mut m, &["d", "d"]), std::slice::from_ref(&delete));
+    let toast = |m: &Model| m.menu.toast_text().map(str::to_string);
+    // H2b review: the answer names what moved (workspace 5 joined Work on another connection),
+    // for the toast and for the undo.
+    m.on_response(&delete, Ok(json!([2, 5])));
+    assert_eq!(
+        toast(&m).as_deref(),
+        Some("Deleted Work, 2 canvases moved to Inbox · u undoes")
+    );
+    assert_eq!(
+        press(&mut m, &["u"]),
+        [Call::CollectionRestore {
+            collection_id: 2,
+            project_ids: vec![2, 5],
+        }]
+    );
+    assert_eq!(toast(&m).as_deref(), Some("undid delete collection Work"));
+    // Move Play up, then undo.
+    assert!(press(&mut m, &["ctrl-h"]).is_empty());
+    let mv = |to| Call::CollectionMove {
+        collection_id: 3,
+        to,
+    };
+    assert_eq!(press(&mut m, &["<", "<"]), [mv(1)]);
+    assert_eq!(press(&mut m, &["u"]), [mv(2)]);
+    // A refused move is forgotten: `u` does not take back what did not happen (the delete and
+    // the first move are undone already, so nothing is left).
+    assert_eq!(press(&mut m, &["<", "<"]), [mv(1)]);
+    m.on_response(&mv(1), Err(RpcError::new(ErrorCode::InboxLocked, "no")));
+    assert!(press(&mut m, &["u"]).is_empty());
+}
+
+/// H2b review: on the Hub the canvas status line is not drawn, so a refused or failed
+/// collection change is the toast (it replaces the reducer's, e.g. a delete's), and a refused
+/// delete puts the sidebar's focus back on its collection.
+#[test]
+fn a_refused_collection_change_is_the_hub_toast_and_a_refused_delete_rolls_back() {
+    use crate::hub::live::{Click, HomeView, SideFocus};
+    use clerse_protocol::{Collection, ErrorCode, INBOX, RpcError};
+    let mut m = menu_model();
+    m.collections = ["Inbox", "Work"]
+        .iter()
+        .enumerate()
+        .map(|(i, n)| Collection {
+            id: INBOX + i as i64,
+            name: (*n).into(),
+            position: i as u32,
+        })
+        .collect();
+    let toast = |m: &Model| m.menu.toast_text().map(str::to_string);
+    // Viewing Work, its row focused: `d d`, refused.
+    m.menu_click(Click::Collection(1));
+    assert!(press(&mut m, &["k", "j"]).is_empty());
+    let delete = Call::CollectionDelete { collection_id: 2 };
+    assert_eq!(press(&mut m, &["d", "d"]), std::slice::from_ref(&delete));
+    m.on_response(
+        &delete,
+        Err(RpcError::new(ErrorCode::NotFound, "no such collection")),
+    );
+    assert_eq!(
+        toast(&m).as_deref(),
+        Some("collection.delete: no such collection")
+    );
+    let work = HomeView::Collection(2);
+    assert_eq!(
+        (m.menu.side, m.menu.home_view),
+        (Some(SideFocus::View(work)), work)
+    );
+    assert!(press(&mut m, &["u"]).is_empty(), "nothing to undo");
+    // A refused move, a failed add: their errors are the toast too.
+    m.on_response(
+        &Call::CollectionMove {
+            collection_id: 2,
+            to: 0,
+        },
+        Err(RpcError::new(
+            ErrorCode::InboxLocked,
+            "the Inbox stays first",
+        )),
+    );
+    assert_eq!(
+        toast(&m).as_deref(),
+        Some("collection.move: the Inbox stays first")
+    );
+    let add = Call::CollectionAdd {
+        name: "Reading".into(),
+    };
+    m.on_response(&add, Err(RpcError::new(ErrorCode::Internal, "disk full")));
+    assert_eq!(toast(&m).as_deref(), Some("collection.add: disk full"));
+    // Offline nothing is sent: the focus goes back too, and the toast says why.
+    m.connected = false;
+    assert!(press(&mut m, &["d", "d"]).is_empty());
+    assert_eq!(m.menu.side, Some(SideFocus::View(work)));
+    assert_eq!(toast(&m).as_deref(), Some("not connected"));
 }
 
 #[test]

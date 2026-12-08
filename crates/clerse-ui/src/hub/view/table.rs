@@ -3,7 +3,7 @@ use super::Tx;
 use crate::canvas::fit::{ColFit, table_columns};
 use crate::chat::items::dot_state;
 use crate::hub::live::{Click, UiAction};
-use crate::hub::model::{Cell, WsTable};
+use crate::hub::model::{Cell, WsRow, WsTable};
 use clerse_theme::Icon;
 use clerse_theme::components::{self as ui, RowKind};
 use gpui::{
@@ -23,6 +23,17 @@ const DROP: [usize; 4] = [2, 1, 4, 3];
 const LEAD: f32 = 44.;
 const CHECKBOX_LEAD: f32 = 32.;
 const GAP: f32 = 12.;
+
+/// The row's look: the cursor is the accent, or the grey pill while `quiet` (the sidebar has the
+/// keyboard: menu.css `.sbfoc .cm-tr.cur`).
+fn row_kind(r: &WsRow, quiet: bool) -> RowKind {
+    match (r.cursor, quiet) {
+        (true, false) => RowKind::Cursor,
+        (true, true) => RowKind::Current,
+        _ if r.marked => RowKind::Marked,
+        _ => RowKind::Plain,
+    }
+}
 
 fn cell(c: &Cell) -> ui::Cell {
     match c {
@@ -99,13 +110,7 @@ pub fn ws_table(t: &WsTable, checkbox: bool, w: f32, tx: Option<&Tx>) -> AnyElem
             out = out.child(ui::menu_group_header(label, *n));
         }
         for r in &g.rows {
-            let kind = if r.cursor {
-                RowKind::Cursor
-            } else if r.marked {
-                RowKind::Marked
-            } else {
-                RowKind::Plain
-            };
+            let kind = row_kind(r, t.quiet);
             let mut cells = vec![ui::cell_text(r.name.clone())];
             cells.extend(r.cells().iter().map(cell));
             let cells: Vec<ui::Cell> = cells
@@ -139,4 +144,32 @@ pub fn ws_table(t: &WsTable, checkbox: bool, w: f32, tx: Option<&Tx>) -> AnyElem
         }
     }
     out.into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(cursor: bool, marked: bool) -> WsRow {
+        WsRow {
+            name: "a".into(),
+            collection: "Inbox".into(),
+            threads: 1,
+            agent: "claude".into(),
+            last_active: "now".into(),
+            status: None,
+            marked,
+            cursor,
+        }
+    }
+
+    /// menu.css `.sbfoc .cm-tr.cur`: while the sidebar has the keyboard the list's cursor row
+    /// turns the grey pill (cursor text kept), not the accent.
+    #[test]
+    fn the_cursor_row_goes_quiet_while_the_sidebar_has_the_keys() {
+        assert_eq!(row_kind(&row(true, false), false), RowKind::Cursor);
+        assert_eq!(row_kind(&row(true, true), true), RowKind::Current);
+        assert_eq!(row_kind(&row(false, true), true), RowKind::Marked);
+        assert_eq!(row_kind(&row(false, false), true), RowKind::Plain);
+    }
 }

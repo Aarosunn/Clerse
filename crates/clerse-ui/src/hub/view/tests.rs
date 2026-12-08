@@ -29,9 +29,11 @@ fn the_side_card_and_the_sidebar_give_way_as_the_window_narrows(cx: &mut TestApp
     }
 }
 
+/// Rewritten (H2b): the header's "+" went (menu.js has none); "New" asks for a new workspace,
+/// "New collection" for the name field, each sidebar row for its own `Click`.
 #[gpui::test]
-fn new_and_the_workspaces_plus_both_ask_for_a_new_workspace(cx: &mut TestAppContext) {
-    let scene = menu_fixtures::load("menu-1").unwrap();
+fn each_sidebar_control_sends_its_own_click(cx: &mut TestAppContext) {
+    let scene = menu_fixtures::load("hub-sidebar").unwrap();
     let (view, cx) = cx.add_window_view(|_, _| MenuView::new(scene));
     cx.simulate_resize(size(px(1600.), px(1000.)));
     cx.run_until_parked();
@@ -39,16 +41,119 @@ fn new_and_the_workspaces_plus_both_ask_for_a_new_workspace(cx: &mut TestAppCont
     let sink = got.clone();
     cx.update(|_, cx| {
         cx.subscribe(&view, move |_, c: &Click, _| {
-            sink.borrow_mut().push(c.clone())
+            // A press also tells the list it has the keys when it lands on the card.
+            if *c != Click::List {
+                sink.borrow_mut().push(c.clone())
+            }
         })
         .detach()
     });
-    for sel in ["menu-new", "menu-ws-add"] {
+    for sel in [
+        "menu-new",
+        "menu-nav-1",
+        "menu-collection-2",
+        "menu-add-collection",
+        "menu-waiting",
+        "menu-canvas",
+        "menu-daemon",
+        "menu-logo",
+    ] {
         let at = cx.debug_bounds(sel).expect(sel).center();
         cx.simulate_click(at, Modifiers::default());
         cx.run_until_parked();
     }
-    assert_eq!(*got.borrow(), [Click::New, Click::New]);
+    assert_eq!(
+        *got.borrow(),
+        [
+            Click::New,
+            Click::Nav(1),
+            Click::Collection(2),
+            Click::AddCollection,
+            Click::Waiting,
+            Click::Canvas,
+            Click::Daemon,
+            Click::Canvas,
+        ]
+    );
+}
+
+/// hub-spec 2's measures, at 1600 x 1000: rows 38 tall (their pill 36), New 118 x 44 (icons
+/// 44 x 44), the sidebar 240 or 68, the daemon card its full width.
+#[gpui::test]
+fn the_sidebar_has_the_previews_measures(cx: &mut TestAppContext) {
+    // Rows: Recent, Archive, the last collection, New collection, Waiting, Canvas.
+    const LABELS: [&str; 6] = [
+        "menu-nav-0",
+        "menu-nav-1",
+        "menu-collection-5",
+        "menu-add-collection",
+        "menu-waiting",
+        "menu-canvas",
+    ];
+    const ICONS: [&str; 6] = [
+        "menu-icon-nav-0",
+        "menu-icon-nav-1",
+        "menu-icon-collection-5",
+        "menu-icon-add-collection",
+        "menu-icon-waiting",
+        "menu-icon-canvas",
+    ];
+    // The daemon card: labels the sidebar's full width; icons inside its 12 px padding (menu.css
+    // `.ic .cm-daemon` margin 0), 14 + 2 + 13 + 14 tall with its rule, 20 off the foot. The search
+    // bar: centred between the sidebar and the 67 px controls, 8 px clear of each (`.cm-sw`).
+    for (fixture, w, new_w, rows, (daemon_x, daemon_w), daemon_foot, search_x) in [
+        (
+            "hub-sidebar",
+            fit::SIDEBAR_W,
+            118.,
+            LABELS,
+            (0., fit::SIDEBAR_W),
+            0.,
+            606.5,
+        ),
+        (
+            "hub-sidebar-icons",
+            fit::SIDEBAR_ICONS_W,
+            44.,
+            ICONS,
+            (12., 44.),
+            20.,
+            520.5,
+        ),
+    ] {
+        let scene = menu_fixtures::load(fixture).unwrap();
+        let (_, cx) = cx.add_window_view(|_, _| MenuView::new(scene));
+        cx.simulate_resize(size(px(1600.), px(1000.)));
+        cx.run_until_parked();
+        let mut b = |sel: &'static str| cx.debug_bounds(sel).expect(sel);
+        assert_eq!(b("menu-sidebar").size.width, px(w), "{fixture}");
+        let new = b("menu-new");
+        assert_eq!((new.size.width, new.size.height), (px(new_w), px(44.)));
+        let daemon = b("menu-daemon");
+        assert_eq!(
+            (daemon.origin.x, daemon.size.width),
+            (px(daemon_x), px(daemon_w)),
+            "{fixture}"
+        );
+        assert_eq!(
+            daemon.origin.y + daemon.size.height,
+            px(1000. - daemon_foot),
+            "{fixture}"
+        );
+        if fixture == "hub-sidebar-icons" {
+            assert_eq!(daemon.size.height, px(44.));
+        }
+        assert_eq!(b("menu-search").origin.x, px(search_x), "{fixture}");
+        for row in rows {
+            assert_eq!(b(row).size.height, px(38.), "{row}");
+        }
+        // Recent starts under New (5 + 44 + 14), Archive right under it.
+        let (recent, archive) = (b(rows[0]), b(rows[1]));
+        assert_eq!(recent.origin.y, px(64. + 5. + 44. + 14.), "{fixture}");
+        assert_eq!(archive.origin.y, recent.origin.y + px(38.), "{fixture}");
+        // The pinned rows sit on the daemon card.
+        assert_eq!(b(rows[5]).origin.y + px(38.), daemon.origin.y, "{fixture}");
+    }
 }
 
 #[gpui::test]
@@ -65,7 +170,7 @@ fn the_search_bar_centres_over_the_main_card_in_both_sidebar_states(cx: &mut Tes
         ] {
             cx.simulate_resize(size(px(w), px(h)));
             cx.run_until_parked();
-            let m = fit::menu_with(w, Some(692.), fixture.ends_with("collapsed"));
+            let m = fit::menu_with(w, Some(692.), fixture.ends_with("collapsed"), false);
             let bar = cx.debug_bounds("menu-search").expect("search bar");
             assert!(bar.size.width <= px(560.), "{fixture} {w}");
             if m.side {
@@ -111,6 +216,12 @@ fn center(cx: &mut gpui::VisualTestContext, sel: &'static str) -> gpui::Point<gp
     cx.debug_bounds(sel).expect(sel).center()
 }
 
+fn click_on(cx: &mut gpui::VisualTestContext, sel: &'static str) {
+    let at = center(cx, sel);
+    cx.simulate_click(at, Modifiers::default());
+    cx.run_until_parked();
+}
+
 #[gpui::test]
 fn the_rail_wordmark_opens_the_hub_like_the_logo(cx: &mut TestAppContext) {
     let (wb, cx) = open_menu(cx);
@@ -137,8 +248,21 @@ fn dd_archives_the_cursor_workspace_and_u_ctrl_r_undo_and_redo_it(cx: &mut TestA
     assert_eq!(sent(&wb, cx), [state(clerse_protocol::ItemState::Archived)]);
     cx.simulate_keystrokes("u");
     assert_eq!(sent(&wb, cx), [state(clerse_protocol::ItemState::Active)]);
-    let toast = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.menu.toast.clone());
+    let toast = wb.read_with(cx, |t, _| {
+        t.live_ref()
+            .unwrap()
+            .model
+            .menu
+            .toast_text()
+            .map(str::to_string)
+    });
     assert_eq!(toast.as_deref(), Some("undid archive beta"));
+    // The toast floats over the Hub (menu.css `.cm-toast`): centred, 62 px up from its foot.
+    cx.run_until_parked();
+    let at = cx.debug_bounds("menu-toast").expect("toast drawn");
+    let win = cx.update(|w, _| w.viewport_size());
+    assert!((at.center().x - win.width / 2.).abs() < px(1.), "{at:?}");
+    assert_eq!(at.origin.y + at.size.height, win.height - px(TOAST_BOTTOM));
     cx.simulate_keystrokes("ctrl-r");
     assert_eq!(sent(&wb, cx), [state(clerse_protocol::ItemState::Archived)]);
     assert_eq!(wb.read_with(cx, |t, _| t.view()), View::Menu);
@@ -171,8 +295,9 @@ fn a_click_moves_the_cursor_then_opens_and_a_ui_control_sends_nothing(cx: &mut T
     assert_eq!(wb.read_with(cx, |t, _| t.view()), View::Canvas);
 }
 
+/// Rewritten (H2b): the key is `[` (menu.js), not `b`.
 #[gpui::test]
-fn b_and_the_chevron_collapse_the_sidebar_and_the_choice_is_saved(cx: &mut TestAppContext) {
+fn bracket_and_the_chevron_collapse_the_sidebar_and_the_choice_is_saved(cx: &mut TestAppContext) {
     let (wb, cx) = open_menu(cx);
     let file = std::env::temp_dir().join(format!("clerse-ui-prefs-{}.json", std::process::id()));
     let _ = std::fs::remove_file(&file);
@@ -184,7 +309,7 @@ fn b_and_the_chevron_collapse_the_sidebar_and_the_choice_is_saved(cx: &mut TestA
     };
     let saved = || crate::app::prefs::UiPrefs::load(&file).sidebar_collapsed;
     assert_eq!(width(cx), px(fit::SIDEBAR_W));
-    cx.simulate_keystrokes("b");
+    cx.simulate_keystrokes("[");
     assert_eq!(width(cx), px(fit::SIDEBAR_ICONS_W));
     assert!(saved());
     // The chevron sits past the icon column and expands it again. (The brand block slides
@@ -202,7 +327,7 @@ fn b_and_the_chevron_collapse_the_sidebar_and_the_choice_is_saved(cx: &mut TestA
 #[gpui::test]
 fn hovering_a_collapsed_row_opens_its_bulge_and_leaving_closes_it(cx: &mut TestAppContext) {
     let (wb, cx) = open_menu(cx);
-    cx.simulate_keystrokes("b");
+    cx.simulate_keystrokes("[");
     // Let the slide end first: its wrapper leaving the tree resets the bulge's hover state,
     // which made this test flaky.
     std::thread::sleep(std::time::Duration::from_millis(450));
@@ -210,8 +335,7 @@ fn hovering_a_collapsed_row_opens_its_bulge_and_leaving_closes_it(cx: &mut TestA
         .advance_clock(std::time::Duration::from_millis(450));
     cx.run_until_parked();
     assert!(cx.debug_bounds("menu-bulge").is_none());
-    // Row 1 is the Archive nav row.
-    let row = cx.debug_bounds("menu-icon-row-1").expect("row").center();
+    let row = cx.debug_bounds("menu-icon-nav-1").expect("row").center();
     cx.simulate_mouse_move(row, None, Modifiers::default());
     let b = cx.debug_bounds("menu-bulge").expect("bulge open");
     // Its body starts at the sidebar's right edge (after the 12 px lead) and is 52 px tall
@@ -229,7 +353,7 @@ fn hovering_a_collapsed_row_opens_its_bulge_and_leaving_closes_it(cx: &mut TestA
             t.menu_view.as_ref().unwrap().read(cx).side_hot()
         })
     };
-    assert_eq!(hot(&wb, cx), Some(1));
+    assert_eq!(hot(&wb, cx), Some(SideItem::Nav(1)));
     // Out over the main card: closed.
     let away = gpui::point(px(700.), px(500.));
     cx.simulate_mouse_move(away, None, Modifiers::default());
@@ -240,7 +364,7 @@ fn hovering_a_collapsed_row_opens_its_bulge_and_leaving_closes_it(cx: &mut TestA
 #[gpui::test]
 fn a_finished_slide_does_not_replay_and_a_stale_hot_row_is_dropped(cx: &mut TestAppContext) {
     let (wb, cx) = open_menu(cx);
-    cx.simulate_keystrokes("b");
+    cx.simulate_keystrokes("[");
     std::thread::sleep(std::time::Duration::from_millis(450));
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
@@ -262,20 +386,26 @@ fn a_finished_slide_does_not_replay_and_a_stale_hot_row_is_dropped(cx: &mut Test
         "resized across 960"
     );
     // A hot row left over from before the menu closed is dropped, wherever the pointer is.
-    let row = cx.debug_bounds("menu-icon-row-1").expect("row").center();
+    let row = cx.debug_bounds("menu-icon-nav-1").expect("row").center();
     cx.simulate_mouse_move(row, None, Modifiers::default());
     let view = wb.read_with(cx, |t, _| t.menu_view.clone().unwrap());
-    assert_eq!(view.read_with(cx, |v, _| v.side_hot()), Some(1));
+    assert_eq!(
+        view.read_with(cx, |v, _| v.side_hot()),
+        Some(SideItem::Nav(1))
+    );
     cx.simulate_keystrokes("tab");
     cx.simulate_mouse_move(gpui::point(px(200.), px(300.)), None, Modifiers::default());
     cx.simulate_keystrokes("tab");
     assert_eq!(view.read_with(cx, |v, _| v.side_hot()), None);
 }
 
+/// Rewritten (H2b): the sidebar's rows below the nav are collections (a click shows one), not
+/// workspaces (a click opened one); the bulge still must not pass the click to the table.
 #[gpui::test]
 fn a_click_on_the_bulge_does_not_also_click_the_table_row_under_it(cx: &mut TestAppContext) {
     let (wb, cx) = open_menu(cx);
-    cx.simulate_keystrokes("b");
+    collections(&wb, cx, &["Inbox", "Work"]);
+    cx.simulate_keystrokes("[");
     // Let the collapse slide end first (its wrapper leaves the tree when it does, which
     // would swallow a click that straddles it).
     std::thread::sleep(std::time::Duration::from_millis(450));
@@ -291,23 +421,9 @@ fn a_click_on_the_bulge_does_not_also_click_the_table_row_under_it(cx: &mut Test
         })
         .detach()
     });
-    let mut seen = vec![];
-    // Rewritten: the sidebar has two nav rows (Recent, Archive; H1), so the first two
-    // workspaces are rows 2 and 3. Rewritten before: a workspace row opens its canvas on one
-    // click, so the Hub is reopened before the second row, and the check is on the emitted
-    // clicks rather than the cursor the click used to leave behind.
-    for row in [2, 3] {
-        // Back to Home (the table), then hover sidebar row `row` and click its bulge.
-        if wb.read_with(cx, |t, _| t.view()) != View::Menu {
-            cx.simulate_keystrokes("tab");
-        }
-        wb.update(cx, |t, _| {
-            let l = t.live_mut().unwrap();
-            l.model.menu.screen = crate::hub::live::MenuScreen::Home;
-        });
-        cx.run_until_parked();
+    for (row, name) in [(0, "Inbox"), (1, "Work")] {
         let at = cx
-            .debug_bounds(["menu-icon-row-2", "menu-icon-row-3"][row - 2])
+            .debug_bounds(["menu-icon-collection-0", "menu-icon-collection-1"][row])
             .expect("row")
             .center();
         cx.simulate_mouse_move(at, None, Modifiers::default());
@@ -315,18 +431,163 @@ fn a_click_on_the_bulge_does_not_also_click_the_table_row_under_it(cx: &mut Test
         let b = cx.debug_bounds("menu-bulge").expect("bulge open");
         // Over the bulge's body, to the right of the label's start: inside the main card,
         // where the workspace table's rows are.
-        // (Row 3's bulge body overlaps the first table row from its middle down.)
         let on = gpui::point(b.origin.x + px(BULGE_LEAD + 30.), b.center().y + px(15.));
         got.borrow_mut().clear();
         cx.simulate_click(on, Modifiers::default());
         cx.run_until_parked();
-        // Only the sidebar row's click: had it fallen through to the table row beneath, a
-        // `Click::Row` would follow it.
-        assert_eq!(*got.borrow(), [Click::Nav(row)], "row {row}");
-        let (view, project) =
-            wb.read_with(cx, |t, _| (t.view(), t.live_ref().unwrap().model.project));
-        assert_eq!(view, View::Canvas, "row {row} opens its workspace");
-        seen.push(project);
+        // Only the sidebar row's click: had it fallen through to the card beneath, a
+        // `Click::List` (and maybe a `Click::Row`) would come with it.
+        assert_eq!(*got.borrow(), [Click::Collection(row)], "row {row}");
+        assert_eq!(
+            status(&wb, cx).location,
+            name,
+            "row {row} shows its collection"
+        );
     }
-    assert_ne!(seen[0], seen[1], "{seen:?}");
+}
+
+/// `names` as the daemon's collection list (the Inbox first).
+fn collections(wb: &Entity<Workbench>, cx: &mut gpui::VisualTestContext, names: &[&str]) {
+    wb.update(cx, |t, cx| {
+        t.live_mut().unwrap().model.collections = names
+            .iter()
+            .enumerate()
+            .map(|(i, n)| clerse_protocol::Collection {
+                id: i as i64 + 1,
+                name: (*n).into(),
+                position: i as u32,
+            })
+            .collect();
+        cx.notify();
+    });
+    cx.run_until_parked();
+}
+
+fn menu_scene(wb: &Entity<Workbench>, cx: &mut gpui::VisualTestContext) -> MenuScene {
+    wb.read_with(cx, |t, _| {
+        let m = &t.live_ref().unwrap().model;
+        crate::hub::live::scene(&m.menu_live(0), &m.menu)
+    })
+}
+
+fn status(wb: &Entity<Workbench>, cx: &mut gpui::VisualTestContext) -> StatusLine {
+    menu_scene(wb, cx).screen.unwrap().shell.status
+}
+
+fn sent(wb: &Entity<Workbench>, cx: &mut gpui::VisualTestContext) -> Vec<Call> {
+    wb.update(cx, |t, _| std::mem::take(&mut t.live_mut().unwrap().outbox))
+}
+
+#[gpui::test]
+fn new_collection_opens_the_name_field_and_enter_adds_it(cx: &mut TestAppContext) {
+    let (wb, cx) = open_menu(cx);
+    collections(&wb, cx, &["Inbox"]);
+    assert!(cx.debug_bounds("menu-name-field").is_none());
+    let at = center(cx, "menu-add-collection");
+    cx.simulate_click(at, Modifiers::default());
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("menu-name-field").is_some(),
+        "the field is open"
+    );
+    // Keys are its text, `[` and `d` too; Enter adds the name.
+    cx.simulate_keystrokes("w o r k [ d backspace backspace enter");
+    assert_eq!(
+        sent(&wb, cx),
+        [Call::CollectionAdd {
+            name: "work".into()
+        }]
+    );
+    let sb = menu_scene(&wb, cx).screen.unwrap().shell.sidebar;
+    assert_eq!((sb.name_field, sb.collapsed), (None, false));
+    // A press anywhere else closes a field that is open, nothing added.
+    click_on(cx, "menu-add-collection");
+    cx.simulate_keystrokes("x");
+    click_on(cx, "menu-main-card");
+    let sb = menu_scene(&wb, cx).screen.unwrap().shell.sidebar;
+    assert_eq!(sb.name_field, None);
+    assert!(sent(&wb, cx).is_empty());
+}
+
+/// H2b review: a closing name field slides back up over the sidebar's time (hub-spec 2,
+/// `.cm-slide` reversed) with what was typed, timed from its first draw, then leaves the tree.
+/// Read from the view's state: the test window's debug bounds can lag a frame behind under load.
+#[gpui::test]
+fn the_name_field_slides_back_up_when_it_closes(cx: &mut TestAppContext) {
+    let (wb, cx) = open_menu(cx);
+    click_on(cx, "menu-add-collection");
+    cx.simulate_keystrokes("x");
+    let view = wb.read_with(cx, |t, _| t.menu_view.clone().unwrap());
+    assert_eq!(view.read_with(cx, |v, _| v.closing()), None);
+    cx.simulate_keystrokes("escape");
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    // It slides with what was typed; its time started when a frame drew it.
+    let (typed, drawn) = view.read_with(cx, |v, _| {
+        let c = v.field_closing.as_ref().unwrap();
+        (c.0.clone(), c.2.is_some())
+    });
+    assert_eq!((typed.as_str(), drawn), ("x", true));
+    std::thread::sleep(std::time::Duration::from_millis(450));
+    assert_eq!(view.read_with(cx, |v, _| v.closing()), None, "slid away");
+}
+
+#[gpui::test]
+fn a_click_on_archive_or_a_collection_changes_the_location(cx: &mut TestAppContext) {
+    let (wb, cx) = open_menu(cx);
+    collections(&wb, cx, &["Inbox", "Work"]);
+    click_on(cx, "menu-nav-1");
+    let sc = menu_scene(&wb, cx).screen.unwrap();
+    assert_eq!(
+        (
+            sc.shell.status.location.as_str(),
+            sc.shell.top.search_placeholder.as_str()
+        ),
+        ("Archive", "Search Archive")
+    );
+    click_on(cx, "menu-collection-0");
+    let sc = menu_scene(&wb, cx).screen.unwrap();
+    assert_eq!(sc.shell.status.location, "Inbox");
+    assert_eq!(sc.shell.status.position, "1 of 2");
+    assert_eq!(sc.shell.top.search_placeholder, "Search Inbox");
+}
+
+#[gpui::test]
+fn ctrl_h_focuses_the_sidebar_and_a_pointer_move_hides_the_mark(cx: &mut TestAppContext) {
+    let (wb, cx) = open_menu(cx);
+    collections(&wb, cx, &["Inbox", "Work"]);
+    let focus = |wb: &Entity<Workbench>, cx: &mut gpui::VisualTestContext| {
+        menu_scene(wb, cx).screen.unwrap().shell.sidebar.focus
+    };
+    cx.simulate_keystrokes("ctrl-h j j j");
+    assert_eq!(focus(&wb, cx), Some(SideItem::Collection(1)));
+    // `< <` on Work would move it before the Inbox: refused, nothing sent. `d d` deletes it.
+    cx.simulate_keystrokes("< <");
+    assert!(sent(&wb, cx).is_empty());
+    cx.simulate_keystrokes("d d");
+    assert_eq!(sent(&wb, cx), [Call::CollectionDelete { collection_id: 2 }]);
+    // A real pointer move hides the mark; the keys stay with the sidebar, and come back on a key.
+    cx.simulate_mouse_move(gpui::point(px(700.), px(400.)), None, Modifiers::default());
+    cx.simulate_mouse_move(gpui::point(px(720.), px(410.)), None, Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(focus(&wb, cx), None);
+    cx.simulate_keystrokes("k");
+    assert!(focus(&wb, cx).is_some());
+    cx.simulate_keystrokes("ctrl-l");
+    assert_eq!(focus(&wb, cx), None);
+}
+
+#[gpui::test]
+fn a_narrow_window_shows_icons_until_the_sidebar_is_opened_there(cx: &mut TestAppContext) {
+    let (_, cx) = open_menu(cx);
+    cx.simulate_resize(size(px(900.), px(800.)));
+    cx.run_until_parked();
+    let width = |cx: &mut gpui::VisualTestContext| {
+        cx.debug_bounds("menu-sidebar").expect("sidebar").size.width
+    };
+    assert_eq!(width(cx), px(fit::SIDEBAR_ICONS_W));
+    cx.simulate_keystrokes("[");
+    assert_eq!(width(cx), px(fit::SIDEBAR_W));
+    cx.simulate_keystrokes("[");
+    assert_eq!(width(cx), px(fit::SIDEBAR_ICONS_W));
 }

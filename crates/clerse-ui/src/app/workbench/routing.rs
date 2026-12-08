@@ -2,6 +2,12 @@
 
 use super::*;
 
+/// The window is under the width where the Hub's sidebar shows icons unless the user opens it
+/// (the reducer's `MenuState::narrow`; the view decides the same from the same width).
+fn menu_narrow(window: &Window) -> bool {
+    crate::canvas::paint::size_f(window.viewport_size()).0 < crate::canvas::fit::SIDEBAR_BREAK
+}
+
 impl Workbench {
     /// One key for the model. While a request card has the keys, keys right after it appeared
     /// (the `ModalGuard` grace period) and held keys are dropped.
@@ -27,6 +33,9 @@ impl Workbench {
         };
         if blocked {
             return false;
+        }
+        if menu {
+            l.model.menu.narrow = menu_narrow(window);
         }
         // The Views panel is open: g tiles the chat's open Views, Esc closes the panel.
         let panel = !menu && l.model.mode == Mode::Normal && l.model.collection_open;
@@ -71,6 +80,7 @@ impl Workbench {
         if l.model.view != View::Menu {
             return;
         }
+        l.model.menu.narrow = menu_narrow(window);
         let calls = l.model.menu_click(click);
         l.send_all(calls);
         l.sync_guard();

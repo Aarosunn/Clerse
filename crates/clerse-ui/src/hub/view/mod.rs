@@ -15,13 +15,16 @@ use clerse_theme::motion;
 use clerse_theme::tokens::*;
 use gpui::{
     AnyElement, App, ClickEvent, Context, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, Render, SharedString, Styled, WeakEntity, Window, div,
+    MouseMoveEvent, ParentElement, Pixels, Point, Render, SharedString, Styled, WeakEntity, Window,
+    div,
 };
+use std::time::{Duration, Instant};
 
 pub mod home;
 pub mod inbox;
 pub mod settings;
 pub mod shell;
+pub mod sidebar;
 pub mod table;
 
 impl gpui::EventEmitter<Click> for MenuView {}
@@ -30,18 +33,38 @@ pub struct MenuView {
     scene: MenuScene,
     /// What the settings sheet keeps by itself (fixture controls, the slider while dragged).
     local: SheetUi,
-    /// Collapsed sidebar: the row under the pointer, and its list's scroll.
-    side_on: (Option<usize>, Option<usize>),
+    /// Icon sidebar: the row under the pointer (on its icon, on its bulge), and its list's scroll.
+    side_on: (Option<SideItem>, Option<SideItem>),
     side_scroll: gpui::ScrollHandle,
     /// Counts collapse/expand toggles; `None` until the first, so a fresh menu does not animate.
-    side_slide: Option<(u64, std::time::Instant)>,
+    side_slide: Option<(u64, Instant)>,
+    /// The sidebar the running slide started from: (collapsed, wide_anyway).
+    slide_from: (bool, bool),
+    /// The toast on screen: its serial and when it was first drawn (it shows for `TOAST_MS`).
+    toast_at: Option<(u64, Instant)>,
+    /// Where the pointer was at its last move.
+    pointer: Option<Point<Pixels>>,
+    /// The name field that last closed: what it held, a serial, and when it was first drawn
+    /// closing (None: not yet). It slides up for the sidebar's time from that draw (`closing`).
+    field_closing: Option<(String, u64, Option<Instant>)>,
+}
+
+/// The sidebar's name field as the scene has it (None: closed).
+fn name_field(s: &MenuScene) -> Option<&str> {
+    s.screen.as_ref()?.shell.sidebar.name_field.as_deref()
 }
 
 /// A toggle's serial while its slide can still be playing: the animation's state is dropped when
 /// its element is not drawn, so an old serial would replay on reopen or resize. Afterwards `None`.
-fn playing(s: Option<(u64, std::time::Instant)>) -> Option<u64> {
-    s.filter(|(_, at)| at.elapsed() < std::time::Duration::from_millis(motion::SIDEBAR_MS + 50))
+fn playing(s: Option<(u64, Instant)>) -> Option<u64> {
+    s.filter(|(_, at)| at.elapsed() < Duration::from_millis(motion::SIDEBAR_MS + 50))
         .map(|(n, _)| n)
+}
+
+/// The sidebar's drawn state: collapsed, and opened in a narrow window anyway.
+fn side_state(s: &MenuScene) -> Option<(bool, bool)> {
+    let sb = &s.screen.as_ref()?.shell.sidebar;
+    Some((sb.collapsed, sb.wide_anyway))
 }
 
 /// `&str` to `SharedString`, for the screens.
@@ -56,12 +79,16 @@ fn sh(s: &str) -> SharedString {
 #[derive(Clone)]
 pub struct Tx {
     me: WeakEntity<MenuView>,
-    /// The collapsed sidebar row the pointer is on (its bulge shows), see `shell::icon_sidebar`.
-    pub hot: Option<usize>,
+    /// The icon sidebar's row the pointer is on (its bulge shows), see `shell::icon_sidebar`.
+    pub hot: Option<SideItem>,
     /// The collapsed sidebar list's scroll, so the bulge follows its row.
     pub scroll: gpui::ScrollHandle,
     /// The sidebar was just collapsed or expanded: animate its width (the serial restarts it).
     pub slide: Option<u64>,
+    /// The sidebar state the slide starts from: (collapsed, wide_anyway).
+    pub slide_from: (bool, bool),
+    /// The name field that just closed, sliding back up: what was typed and its serial.
+    pub closing: Option<(String, u64)>,
 }
 
 impl Tx {
@@ -79,7 +106,7 @@ impl Tx {
     /// The pointer entered or left sidebar row `i` (`on_bulge`: its bulge rather than its icon).
     /// The row is open while the pointer is on either, tracked apart so the order two hover events
     /// arrive in (leave the icon, enter the bulge) does not matter.
-    pub fn hover(&self, i: usize, on: bool, on_bulge: bool, cx: &mut App) {
+    pub fn hover(&self, i: SideItem, on: bool, on_bulge: bool, cx: &mut App) {
         self.me
             .update(cx, |v, cx| {
                 let was = v.side_hot();
@@ -112,21 +139,10 @@ impl Tx {
 }
 
 impl MenuView {
-    /// A menu drawing a fixture scene (`--fixture`, the view tests).
+    /// A menu drawing a fixture scene (`--fixture`, the view tests). Shots hover a row with
+    /// `SHOT_POINTER` (scripts/shot.sh).
     pub fn new(scene: MenuScene) -> Self {
-        Self {
-            scene,
-            local: SheetUi::default(),
-            // Shots have no pointer: `CLERSE_SHOT_HOT=<row>` (fixtures only) opens that row's bulge.
-            side_on: (
-                std::env::var("CLERSE_SHOT_HOT")
-                    .ok()
-                    .and_then(|v| v.parse().ok()),
-                None,
-            ),
-            side_scroll: Default::default(),
-            side_slide: None,
-        }
+        Self::live(scene)
     }
 
     /// A menu drawing live data: the scene comes from `hub::live::scene(&live, &state)` and is
@@ -134,17 +150,72 @@ impl MenuView {
     /// `hub::live::key` in the caller, which performs the returned `Action`; this view only draws.
     pub fn live(scene: MenuScene) -> Self {
         Self {
+            slide_from: side_state(&scene).unwrap_or_default(),
             scene,
             local: SheetUi::default(),
             side_on: (None, None),
             side_scroll: Default::default(),
             side_slide: None,
+            toast_at: None,
+            pointer: None,
+            field_closing: None,
         }
     }
 
-    /// The sidebar row whose bulge shows.
-    pub(crate) fn side_hot(&self) -> Option<usize> {
+    /// The name field sliding closed, while it still slides: what it held and its serial. Timed
+    /// from its first draw, so a slow frame can not skip it.
+    fn closing(&self) -> Option<(String, u64)> {
+        let (text, n, at) = self.field_closing.as_ref()?;
+        at.is_none_or(|at| at.elapsed() < Duration::from_millis(motion::SIDEBAR_MS + 50))
+            .then(|| (text.clone(), *n))
+    }
+
+    /// The closing field is being drawn: its time starts now (once), and the redraw that takes
+    /// it away is asked for.
+    fn closing_drawn(&mut self, cx: &mut Context<Self>) {
+        if let Some((_, _, at @ None)) = self.field_closing.as_mut() {
+            *at = Some(Instant::now());
+            Self::redraw_after_slide(cx);
+        }
+    }
+
+    /// The sidebar row whose bulge shows for the pointer.
+    pub(crate) fn side_hot(&self) -> Option<SideItem> {
         self.side_on.0.or(self.side_on.1)
+    }
+
+    /// The toast to draw: the scene's, for `TOAST_MS` from when it was first drawn. A new one (a
+    /// new serial) starts its time and asks for the redraw that takes it down.
+    fn toast(&mut self, cx: &mut Context<Self>) -> Option<String> {
+        let t = self.scene.toast.as_ref()?;
+        if self.toast_at.map(|(n, _)| n) != Some(t.serial) {
+            self.toast_at = Some((t.serial, Instant::now()));
+            let wait = Duration::from_millis(TOAST_MS + 20);
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(wait).await;
+                this.update(cx, |_, cx| cx.notify()).ok();
+            })
+            .detach();
+        }
+        let (_, at) = self.toast_at?;
+        (at.elapsed() < Duration::from_millis(TOAST_MS)).then(|| t.text.clone())
+    }
+
+    /// The pointer moved: a real move (3 px or more, menu.js) while the keyboard's focus mark
+    /// shows hides it, through the model (`Click::Pointer`).
+    fn pointer_moved(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        let before = self.pointer.replace(at);
+        let mark = self
+            .scene
+            .screen
+            .as_ref()
+            .is_some_and(|s| s.shell.sidebar.focus.is_some());
+        if let Some(b) = before
+            && mark
+            && f32::from((at.x - b.x).abs() + (at.y - b.y).abs()) >= 3.
+        {
+            cx.emit(Click::Pointer);
+        }
     }
 
     /// Redraw once the slide window ends: `playing` stops answering then, and the wrapper only
@@ -163,6 +234,8 @@ impl MenuView {
     /// the hovered row would still be open when the menu comes back.
     pub fn leave(&mut self) {
         self.side_on = (None, None);
+        // Nor should a field that closed as the Hub went slide on its return.
+        self.field_closing = None;
     }
 
     pub fn set_scene(&mut self, scene: MenuScene, cx: &mut Context<Self>) {
@@ -176,11 +249,10 @@ impl MenuView {
                 (None, _) => self.local = SheetUi::default(),
                 _ => {}
             }
-            let collapsed = |s: &MenuScene| s.screen.as_ref().map(|s| s.shell.sidebar.collapsed);
-            if collapsed(&scene).is_some()
-                && collapsed(&self.scene).is_some()
-                && collapsed(&scene) != collapsed(&self.scene)
+            if let (Some(now), Some(before)) = (side_state(&scene), side_state(&self.scene))
+                && now != before
             {
+                self.slide_from = before;
                 self.side_slide = Some((
                     self.side_slide.map_or(0, |(n, _)| n + 1),
                     std::time::Instant::now(),
@@ -188,6 +260,11 @@ impl MenuView {
                 Self::redraw_after_slide(cx);
                 // The row under the pointer is not the one it was.
                 self.side_on = (None, None);
+            }
+            // The name field closed (Enter, Esc, a press elsewhere): it slides back up.
+            if let (Some(typed), None) = (name_field(&self.scene), name_field(&scene)) {
+                let n = self.field_closing.as_ref().map_or(0, |c| c.1 + 1);
+                self.field_closing = Some((typed.to_string(), n, None));
             }
             self.scene = scene;
             cx.notify();
@@ -228,7 +305,8 @@ fn side_w(s: &Screen) -> Option<f32> {
 }
 
 fn fit_of(s: &Screen, w: f32) -> MenuFit {
-    fit::menu_with(w, side_w(s), s.shell.sidebar.collapsed)
+    let sb = &s.shell.sidebar;
+    fit::menu_with(w, side_w(s), sb.collapsed, sb.wide_anyway)
 }
 
 /// `s` in a window `w` px wide.
@@ -245,6 +323,10 @@ fn screen(s: &Screen, w: f32, tx: &Tx) -> AnyElement {
         .filter(|_| m.side)
         .map(|Side::Request(r)| inbox::side(r, tx));
     let side_px = side_w(s).unwrap_or(0.);
+    // The sidebar's width before the running slide (its old state in this window).
+    let (was_collapsed, was_wide) = tx.slide_from;
+    let from = fit::menu_with(w, side_w(s), was_collapsed, was_wide).sidebar_w;
+    let list = tx.clone();
     div()
         .size_full()
         .flex()
@@ -254,8 +336,7 @@ fn screen(s: &Screen, w: f32, tx: &Tx) -> AnyElement {
             &s.shell.top,
             &m,
             fit::top_ctl_w(&m, side_px),
-            tx.slide
-                .map(|_| fit::menu_with(w, side_w(s), !s.shell.sidebar.collapsed).sidebar_w),
+            tx.slide.map(|_| from),
             tx,
         ))
         .child(
@@ -266,13 +347,17 @@ fn screen(s: &Screen, w: f32, tx: &Tx) -> AnyElement {
                 .child(sidebar_slid(
                     shell::sidebar(&s.shell.sidebar, m.icons, tx)
                         .debug_selector(|| "menu-sidebar".into()),
-                    (w, side_w(s), s.shell.sidebar.collapsed),
+                    from,
                     m.sidebar_w,
                     tx,
                 ))
                 .child(
                     card()
                         .debug_selector(|| "menu-main-card".into())
+                        // A press on the list's card gives the list the keys (menu.js `onClick`).
+                        .on_mouse_down(MouseButton::Left, move |_, w, cx| {
+                            list.send(Click::List, w, cx)
+                        })
                         .flex_1()
                         .min_w_0()
                         .child({
@@ -290,15 +375,8 @@ fn screen(s: &Screen, w: f32, tx: &Tx) -> AnyElement {
 
 /// While the sidebar collapses or expands, a clipping box whose width tweens from the old width
 /// to the new one; the sidebar inside keeps its final layout and width (labels are clipped away or
-/// revealed, never reflowed mid-slide). `(w, side, collapsed)` is the window and the new state:
-/// the old width is what the opposite state would have been.
-fn sidebar_slid(
-    side: gpui::Div,
-    (w, side_w, collapsed): (f32, Option<f32>, bool),
-    to: f32,
-    tx: &Tx,
-) -> AnyElement {
-    let from = fit::menu_with(w, side_w, !collapsed).sidebar_w;
+/// revealed, never reflowed mid-slide).
+fn sidebar_slid(side: gpui::Div, from: f32, to: f32, tx: &Tx) -> AnyElement {
     match tx.slide {
         Some(n) if from != to => motion::animate_eased(
             div().h_full().flex_none().overflow_hidden().child(side),
@@ -350,7 +428,24 @@ impl Render for MenuView {
             hot: self.side_hot(),
             scroll: self.side_scroll.clone(),
             slide: playing(self.side_slide),
+            slide_from: self.slide_from,
+            closing: self.closing(),
         };
+        if tx.closing.is_some() {
+            self.closing_drawn(cx);
+        }
+        let toast = self.toast(cx).map(|t| {
+            // Over everything, centred, `TOAST_BOTTOM` up (menu.css `.cm-toast`); clicks go
+            // through it.
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom(u(TOAST_BOTTOM))
+                .flex()
+                .justify_center()
+                .child(menu_toast(&t).debug_selector(|| "menu-toast".into()))
+        });
         let local = self.local.clone();
         // The screen: the live one, or the fixture's backdrop (misc-7 dims menu-1).
         let back = match (&self.scene.screen, self.scene.backdrop) {
@@ -380,9 +475,13 @@ impl Render for MenuView {
             .size_full()
             .relative()
             .bg(color(MENU_APP))
+            .on_mouse_move(
+                cx.listener(|v, e: &MouseMoveEvent, _, cx| v.pointer_moved(e.position, cx)),
+            )
             .children(back)
             .children(scrim)
             .children(overlay.map(|o| overlay_at(o, size, &tx, &local)))
+            .children(toast)
     }
 }
 

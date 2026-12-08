@@ -7,6 +7,7 @@ mod inbox;
 mod mouse;
 mod nav;
 mod settings;
+mod sidebar;
 
 const NOW: i64 = 1_764_000_000_000;
 const MIN: i64 = 60_000;

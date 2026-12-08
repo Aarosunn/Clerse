@@ -82,6 +82,7 @@ pub(super) fn home() -> Home {
             sorted: 3,
             asc: false,
             checkbox: false,
+            quiet: false,
             groups: vec![WsGroup { header: None, rows }],
         },
     }

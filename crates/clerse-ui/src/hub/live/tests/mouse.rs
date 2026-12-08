@@ -115,32 +115,24 @@ fn slider_and_sheet_state() {
     assert_eq!(ui.drag, None);
 }
 
+/// Rewritten (H2b): the sidebar lists collections, not workspaces, so no row opens a workspace;
+/// `Nav` past Recent and Archive is nothing. The Canvas row needs a canvas to go back to.
 #[test]
-fn sidebar_rows_route_home_workspaces_waiting_and_canvas() {
+fn sidebar_rows_route_home_waiting_and_canvas() {
     let mut l = three();
+    l.canvas = Some(1);
     l.pending
         .push(req("r1", 2, 3, "Bash", json!({"command": "ls"})));
     let mut st = MenuState::default();
-    // Waiting on you is pinned under the list, with its count as the badge.
+    // Waiting is pinned under the list, with its count as the badge.
     let sb = scene(&l, &st).screen.unwrap().shell.sidebar;
     assert_eq!(sb.nav.len(), 2, "Recent, Archive");
     assert_eq!((sb.waiting.count, sb.waiting.alert), (Some(1), true));
     assert_eq!(sb.canvas_label, "Canvas");
     assert_eq!(click(&mut st, &l, Click::Waiting), None);
     assert_eq!(st.screen, MenuScreen::Inbox);
-    // Nav(2) is the first workspace, after the two nav rows. Rewritten: one click used to only
-    // put it under the cursor; a workspace row now switches to its canvas at once (the Hub keeps
-    // it under the cursor for the next visit).
-    let first = workspaces(&l)[0].p.id;
-    assert_eq!(
-        click(&mut st, &l, Click::Nav(2)),
-        Some(Action::Open {
-            project: first,
-            node: None,
-        })
-    );
-    assert_eq!(st.screen, MenuScreen::Home);
-    assert_eq!(st.ws, Some(first));
+    assert_eq!(click(&mut st, &l, Click::Nav(2)), None);
+    assert_eq!(st.screen, MenuScreen::Inbox, "no third nav row");
     assert_eq!(click(&mut st, &l, Click::Nav(0)), None);
     assert_eq!(st.screen, MenuScreen::Home);
     // Archive is a Home view.
@@ -154,19 +146,25 @@ fn sidebar_rows_route_home_workspaces_waiting_and_canvas() {
     assert_eq!(click(&mut st, &l, Click::Canvas), Some(Action::Close));
 }
 
+/// Rewritten (H2b): the toggle key is `[` (menu.js), not `b`.
 #[test]
-fn b_and_the_chevron_collapse_the_sidebar() {
+fn bracket_and_the_chevron_collapse_the_sidebar() {
     let l = three();
     let mut st = MenuState::default();
     let collapsed = |st: &MenuState| scene(&l, st).screen.unwrap().shell.sidebar.collapsed;
     assert!(!collapsed(&st));
-    assert_eq!(key(&mut st, &l, "b"), None);
+    assert_eq!(key(&mut st, &l, "["), None);
     assert!(collapsed(&st));
     assert_eq!(click(&mut st, &l, Click::Sidebar), None);
     assert!(!collapsed(&st));
-    // Typing `b` into the filter is text, not the toggle.
-    keys(&mut st, &l, &["/", "b"]);
-    assert!(!collapsed(&st) && st.filter == "b");
+    // Typing `[` into the filter is text, not the toggle.
+    keys(&mut st, &l, &["/", "["]);
+    assert!(!collapsed(&st) && st.filter == "[");
+    // H2b review: over the inbox `[` does nothing (menu.js: only with no overlay, and the inbox
+    // is one there), like ctrl-h.
+    let mut st = MenuState::new(MenuScreen::Inbox);
+    assert_eq!(key(&mut st, &l, "["), None);
+    assert!(!st.sidebar_collapsed);
 }
 
 // ---- archive (`dd`; H1 cut star and trash) ----------------------------------------------------
@@ -229,6 +227,8 @@ fn dd_archives_in_recent_and_archive_opens_without_restoring() {
     assert_eq!(names(&home_of(&l, &st)), ["beta"]);
     click(&mut st, &l, Click::Nav(1));
     assert_eq!(names(&home_of(&l, &st)), ["alpha"]);
+    // (H2b: the sidebar click gave the sidebar the keys; a press on the list takes them back.)
+    click(&mut st, &l, Click::List);
     // In Archive `dd` does nothing (no key restores), and Enter only opens it.
     assert!(keys(&mut st, &l, &["d", "d"]).is_empty());
     assert_eq!(
@@ -260,8 +260,9 @@ fn recent_lists_active_workspaces_and_archive_the_archived_with_its_count() {
         .collect();
     // Recent has no count; Archive counts the archived.
     assert_eq!(nav, [("Recent", None, true), ("Archive", Some(2), false)]);
-    // Only active workspaces are listed in the sidebar's workspace rows.
-    assert_eq!(sc.shell.sidebar.collections.len(), 1);
+    // Rewritten (H2b): the sidebar lists collections, not workspaces; a collection counts only
+    // its active workspaces.
+    assert_eq!(sc.shell.sidebar.collections[0].count, Some(1));
     assert_eq!(names(&home_of(&l, &st)), ["a"]);
     assert_eq!(home_of(&l, &st).title, "Recent");
     click(&mut st, &l, Click::Nav(1));
@@ -288,7 +289,11 @@ fn an_unknown_workspace_state_lists_under_recent_like_active() {
     l.projects[1].state = ItemState::Unknown;
     let mut st = MenuState::default();
     assert_eq!(names(&home_of(&l, &st)), ["a", "b"]);
-    assert_eq!(screen_of(&l, &st).shell.sidebar.collections.len(), 2);
+    // Rewritten (H2b): the Inbox's count, not a workspace row, takes it in.
+    assert_eq!(
+        screen_of(&l, &st).shell.sidebar.collections[0].count,
+        Some(2)
+    );
     assert_eq!(screen_of(&l, &st).shell.sidebar.nav[1].count, None);
     click(&mut st, &l, Click::Nav(1));
     // (An empty table has no cursor, so `home_of`'s one-cursor check does not apply here.)
@@ -342,10 +347,10 @@ fn the_model_keeps_the_hub_stack_and_shows_what_it_undid() {
     });
     assert_eq!(sent, redo);
     assert_eq!(m.perform(Action::Undo), undo);
-    assert_eq!(m.menu.toast.as_deref(), Some("undid archive alpha"));
+    assert_eq!(m.menu.toast_text(), Some("undid archive alpha"));
     assert_eq!(m.perform(Action::Redo), redo);
     assert_eq!(m.perform(Action::Redo), Vec::<Call>::new());
-    assert_eq!(m.menu.toast.as_deref(), Some("nothing to redo"));
+    assert_eq!(m.menu.toast_text(), Some("nothing to redo"));
 }
 
 #[test]
@@ -497,7 +502,7 @@ fn an_inbox_answer_waits_five_ticks_and_u_takes_it_back() {
         (i.decided[0].word.as_str(), i.decided[0].time.as_str()),
         ("Allowed once", "u undo")
     );
-    assert_eq!(st.toast.as_deref(), Some("Allowed once: a, u undoes"));
+    assert_eq!(st.toast_text(), Some("Allowed once: a, u undoes"));
     // u takes it back (nothing sent), ctrl-r holds it again, u again drops it.
     assert_eq!(key(&mut st, &l, "u"), None);
     assert!(st.held.is_empty());
@@ -506,7 +511,7 @@ fn an_inbox_answer_waits_five_ticks_and_u_takes_it_back() {
         Some("r1"),
         "the cursor is back on it"
     );
-    assert_eq!(st.toast.as_deref(), Some("undid allowed once: a"));
+    assert_eq!(st.toast_text(), Some("undid allowed once: a"));
     assert_eq!(key(&mut st, &l, "ctrl-r"), None);
     assert_eq!(st.held.len(), 1);
     // Four ticks hold it, the fifth sends it.

@@ -35,10 +35,8 @@ impl Model {
             ("tab", View::Menu) => self.view_before_menu,
             ("tab", v) => {
                 self.view_before_menu = v;
-                // A fresh menu: no half-typed filter or reason, no sheet from last time.
-                self.menu.layer = Layer::None;
-                self.menu.editing = Editing::None;
-                self.menu.filter.clear();
+                // A fresh menu: no half-typed filter, reason or name, no sheet from last time.
+                self.menu.opened();
                 View::Menu
             }
             ("c", _) => View::Canvas,
@@ -88,6 +86,7 @@ impl Model {
             connected: self.connected,
             now_ms,
             decided: self.decided.clone(),
+            canvas: self.project,
         }
     }
 
@@ -161,20 +160,32 @@ impl Model {
             }
             // V010-SPEC 3: the Hub's own undo stack (`act` / `undo` / `redo` land on
             // `Surface::Hub` while the Hub shows); the status says what was taken back.
-            Action::Do { label, undo, redo } => self.act(&label, undo, redo),
+            Action::Do { label, undo, redo } => {
+                let calls = self.act(&label, undo, redo.clone());
+                // Not connected: nothing was done, whatever the reducer moved or said for it.
+                if calls.is_empty() {
+                    for c in &redo {
+                        self.hub_refused(c);
+                    }
+                    self.menu.say(self.status.clone());
+                }
+                calls
+            }
             Action::Undo | Action::Redo => {
                 let calls = if action == Action::Undo {
                     self.undo()
                 } else {
                     self.redo()
                 };
-                self.menu.toast = Some(self.status.clone());
+                self.menu.say(self.status.clone());
                 calls
             }
             Action::Send(call) => match &call {
                 Call::PermissionRespond { .. } => vec![call],
                 // Archive and collection: the owner's own writes (never the agent's).
                 Call::ProjectUpdate { .. } => vec![call],
+                // The sidebar's name field (its move and delete go through `Do`).
+                Call::CollectionAdd { .. } => vec![call],
                 Call::ChatUpdate {
                     by: clerse_protocol::Author::Owner,
                     ..

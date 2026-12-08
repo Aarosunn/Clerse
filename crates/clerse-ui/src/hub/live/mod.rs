@@ -4,10 +4,11 @@
 //! `events.subscribe` + `control_request`s, `settings.get`) and performs the [`Action`] a key
 //! returns.
 //!
-//! SPEC §7.7 "Missing from the backend", here: collections → the daemon stores them (H2a) and the
-//! table's Collection column names the workspace's, but the sidebar still lists workspaces, not
-//! collections (H2b draws them); Recent and Archive are the sidebar rows that filter Home (`dd`
-//! archives the cursor workspace in Recent; opening an archived one does not restore it);
+//! SPEC §7.7 "Missing from the backend", here: collections → the daemon stores them (H2a); the
+//! sidebar lists them in order with their counts, adds one through its name field, and reorders
+//! (`< <` / `> >`) and deletes (`d d`) the focused one (H2b, hub-spec 2). Recent, Archive and each
+//! collection are the locations Home lists (`dd` archives the cursor workspace outside Archive;
+//! opening an archived one does not restore it);
 //! agent → "Claude Code" for every row; "N live" chip → hidden (0); allow rules → only the
 //! timeout rule, which is real; settings sheet → the timeout and the model only (misc-7's other
 //! pages, toggles, per-tool timeouts and allow rules have no backend and are not drawn);
@@ -18,8 +19,8 @@
 use std::collections::{BTreeSet, HashMap};
 
 use clerse_protocol::{
-    Call, Collection, DecidedPermission, Decision, ItemState, Node, NodeId, NodeStatus,
-    PermissionOutcome, PermissionRequest, Project, ProjectId, Role, ToolCall,
+    Call, Collection, CollectionId, DecidedPermission, Decision, INBOX, ItemState, Node, NodeId,
+    NodeStatus, PermissionOutcome, PermissionRequest, Project, ProjectId, Role, ToolCall,
 };
 use serde_json::{Value, json};
 
@@ -37,6 +38,7 @@ mod inbox;
 mod keys;
 mod parts;
 mod settings;
+mod sidebar;
 mod ui;
 use ctx::*;
 use home::*;
@@ -45,6 +47,8 @@ use keys::*;
 pub use keys::{key, pin};
 use parts::*;
 use settings::*;
+use sidebar::*;
+pub use sidebar::{collection_deleted, collection_refused};
 pub use ui::*;
 
 /// Agent column and tag: the daemon has no provider field (SPEC §7.7).
@@ -80,6 +84,8 @@ pub struct Live {
     pub now_ms: i64,
     /// Answered requests (`inbox.list` + `permission_resolved`), newest first.
     pub decided: Vec<DecidedPermission>,
+    /// The workspace the canvas shows; None: there is no canvas to go back to.
+    pub canvas: Option<ProjectId>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -89,18 +95,20 @@ pub enum MenuScreen {
     Inbox,
 }
 
-/// Which workspaces Home lists: the sidebar's Recent and Archive rows (menu.js `NAV`). A
-/// workspace is in exactly one of them.
+/// Where Home is, the location (hub-spec 2): the sidebar's Recent or Archive row (menu.js `NAV`),
+/// or one collection. A workspace is in exactly one of Recent and Archive; a collection lists its
+/// workspaces that are not archived (menu.js `rows`: a collection is Recent filtered to it).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum HomeView {
     #[default]
     Recent,
     Archive,
+    Collection(CollectionId),
 }
 
 impl HomeView {
-    /// In sidebar order.
-    pub const ALL: [HomeView; 2] = [HomeView::Recent, HomeView::Archive];
+    /// The sidebar's nav rows, in order.
+    pub const NAV: [HomeView; 2] = [HomeView::Recent, HomeView::Archive];
 
     /// Recent takes every state but Archived: `Unknown` (a newer daemon's state) lists like
     /// Active, as records.rs promises.
@@ -108,15 +116,39 @@ impl HomeView {
         match self {
             HomeView::Recent => p.state.is_active(),
             HomeView::Archive => p.state == ItemState::Archived,
+            HomeView::Collection(c) => p.state.is_active() && p.collection_id == c,
         }
     }
+}
 
-    fn label(self) -> &'static str {
-        match self {
-            HomeView::Recent => "Recent",
-            HomeView::Archive => "Archive",
-        }
-    }
+/// Which side has the keyboard (menu.js `S.zone`): the list, or the sidebar (ctrl-h, ctrl-l).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Zone {
+    #[default]
+    List,
+    Side,
+}
+
+/// A sidebar control the keyboard can be on (menu.js `sbItems`). A collection is held by its id
+/// (`View(Collection(id))`), so the focus stays on its row when the list re-orders.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SideFocus {
+    New,
+    View(HomeView),
+    AddCollection,
+    Waiting,
+    Canvas,
+    Daemon,
+}
+
+/// A collection `d d` sent `collection.delete` for, until the daemon answers: the name for the
+/// toast the answer brings ([`collection_deleted`]), and where the delete moved the sidebar's
+/// focus, put back if the daemon refuses ([`collection_refused`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Deleting {
+    pub id: CollectionId,
+    pub name: String,
+    pub focus: Option<SideFocus>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -137,6 +169,8 @@ pub enum Editing {
     Why,
     /// Enter on the model row of the settings sheet.
     Model,
+    /// The sidebar's name field: a new collection's name.
+    Collection,
 }
 
 /// Where the menu cursor is. Workspaces and requests are held by id, so a row stays under the
@@ -144,7 +178,7 @@ pub enum Editing {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MenuState {
     pub screen: MenuScreen,
-    /// Which workspaces Home lists (the sidebar's Recent / Archive row).
+    /// Where Home is: the sidebar's Recent / Archive row or a collection.
     pub home_view: HomeView,
     pub layer: Layer,
     pub editing: Editing,
@@ -153,14 +187,28 @@ pub struct MenuState {
     /// Cursor in the settings sheet (0 timeout, 1 model).
     pub row: usize,
     pub filter: String,
-    /// Deny-reason or model text.
+    /// Deny-reason, model or collection-name text.
     pub text: String,
-    /// The sidebar shows icons only (`b`, the chevron). A UI pref: persisted by the caller.
+    /// The sidebar shows icons only (`[`, the chevron). A UI pref: persisted by the caller.
     pub sidebar_collapsed: bool,
+    /// The window is under the 960 px break, where the sidebar shows icons unless the user opens
+    /// it. Not the reducer's to change: the caller sets it from the window before a key or click.
+    pub narrow: bool,
+    /// The user opened the sidebar in a narrow window (menu.js `wideAnyway`): it shows labels
+    /// there all the same, until it is collapsed again. Not persisted.
+    pub wide_anyway: bool,
+    /// Which side has the keyboard: the list or the sidebar.
+    pub zone: Zone,
+    /// The sidebar item the keyboard is on. None: the row of the location, where ctrl-h starts.
+    pub side: Option<SideFocus>,
+    /// The pointer moved since the last key (menu.js `!S.kbd`): the sidebar's focus mark hides
+    /// until the next key.
+    pub mouse: bool,
     /// UI-only controls: sort, model pick (see `ui`).
     pub ui: MenuUi,
-    /// The first `d` of `dd` (archive) was pressed; any other key clears it.
-    pub pending_d: bool,
+    /// The first key of a doubled command (`d d`, `< <`, `> >`) was pressed; any other key
+    /// clears it.
+    pub armed: Option<char>,
     /// The row next to the workspace `dd` archived: the cursor once that one leaves the list
     /// (not the first row).
     pub ws_next: Option<ProjectId>,
@@ -172,8 +220,13 @@ pub struct MenuState {
     pub held: Vec<Held>,
     /// The answer `u` took back, for `ctrl-r`; any other Hub action clears it.
     pub unheld: Option<Held>,
-    /// One-line notice in the status line ("undid archive clerse"); cleared by the next key.
-    pub toast: Option<String>,
+    /// The toast ("undid archive clerse", "Inbox can't be deleted"); set it with [`MenuState::say`].
+    /// The view shows it for its `TOAST_MS`; a key does not clear it.
+    pub toast: Option<Toast>,
+    /// A `d d` on a collection the daemon has not answered yet (see [`Deleting`]).
+    pub deleting: Option<Deleting>,
+    /// Toasts said so far: the next toast's serial.
+    toasts: u64,
 }
 
 impl MenuState {
@@ -181,6 +234,36 @@ impl MenuState {
         Self {
             screen,
             ..Self::default()
+        }
+    }
+
+    /// Show `text` as the toast; it replaces the one showing (one toast at a time).
+    pub fn say(&mut self, text: impl Into<String>) {
+        self.toasts += 1;
+        self.toast = Some(Toast {
+            text: text.into(),
+            serial: self.toasts,
+        });
+    }
+
+    pub fn toast_text(&self) -> Option<&str> {
+        self.toast.as_ref().map(|t| t.text.as_str())
+    }
+
+    /// The Hub opened (menu.js `open()`): no half-typed filter or name, no sheet, the list has the
+    /// keyboard and the keyboard is in use. Archive goes back to Recent; a viewed collection
+    /// stays (menu.js keeps `S.coll`).
+    pub fn opened(&mut self) {
+        self.layer = Layer::None;
+        self.editing = Editing::None;
+        self.filter.clear();
+        self.text.clear();
+        self.zone = Zone::List;
+        self.side = None;
+        self.mouse = false;
+        self.armed = None;
+        if self.home_view == HomeView::Archive {
+            self.home_view = HomeView::Recent;
         }
     }
 }
@@ -279,6 +362,7 @@ pub fn scene(live: &Live, s: &MenuState) -> MenuScene {
         },
         screen,
         overlay,
+        toast: s.toast.clone(),
     }
 }
 

@@ -155,10 +155,22 @@ impl Model {
     pub fn on_response(&mut self, call: &Call, result: Result<Value, RpcError>) -> Vec<Call> {
         let value = match result {
             Ok(v) => v,
+            // The name field's add, refused for its name (taken, empty, too long): a quiet no-op,
+            // as menu.js ignores a name the list has (hub-spec 1).
+            Err(e)
+                if matches!(call, Call::CollectionAdd { .. })
+                    && matches!(e.code, ErrorCode::AlreadyExists | ErrorCode::BadRequest) =>
+            {
+                return vec![];
+            }
             Err(e) => {
-                self.set_error(format!("{}: {}", method_name(call), e.message));
-                // A refused delete / close / move did not happen: `u` must not take it back.
+                // On the Hub the canvas status is not drawn: the error is its toast too, in
+                // place of what the Hub said for the call (a delete's "Deleted ...").
+                self.notice(format!("{}: {}", method_name(call), e.message));
+                // A refused delete / close / move did not happen: `u` must not take it back,
+                // and what the Hub moved for it goes back.
                 self.undo.forget(call);
+                self.hub_refused(call);
                 // Don't lose a prompt the daemon refused (e.g. `busy`).
                 self.on_send_failed(call);
                 match call {
@@ -215,8 +227,24 @@ impl Model {
                     }
                 }
             }
-            // The collection.* changes need no answer here: the daemon sends every connection
-            // the `collections_updated` that follows, workspace open or not.
+            // `d d`'s answer: the workspaces the daemon moved to the Inbox (PROTOCOL.md). The
+            // undo restores exactly those (the reducer's were this client's view), and the toast
+            // counts them.
+            Call::CollectionDelete { collection_id } => {
+                let Some(moved) = parse::<Vec<ProjectId>>(value) else {
+                    self.notice("collection.delete: the answer did not read".into());
+                    return vec![];
+                };
+                let restore = Call::CollectionRestore {
+                    collection_id: *collection_id,
+                    project_ids: moved.clone(),
+                };
+                self.undo.amend(call, vec![restore]);
+                menu_live::collection_deleted(&mut self.menu, *collection_id, moved.len());
+                vec![]
+            }
+            // The other collection.* changes need no answer here: the daemon sends every
+            // connection the `collections_updated` that follows, workspace open or not.
             Call::CollectionList {} => {
                 match parse(value) {
                     Some(list) => self.collections = list,

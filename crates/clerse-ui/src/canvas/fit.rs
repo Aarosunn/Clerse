@@ -143,7 +143,8 @@ pub struct MenuFit {
     pub icons: bool,
     /// The side card is drawn (one was asked for, and the main card keeps [`MAIN_MIN`]).
     pub side: bool,
-    /// The window is narrow enough to force the icon sidebar (the collapse toggle does nothing).
+    /// The window is narrow enough to force the icon sidebar, and the user did not open it there
+    /// (`[` and the chevron still do).
     pub forced: bool,
     /// The main card's outer width.
     pub main_w: f32,
@@ -151,13 +152,14 @@ pub struct MenuFit {
 
 /// `side_w`: the side card the screen asks for (692 for a request), if any.
 pub fn menu(w: f32, side_w: Option<f32>) -> MenuFit {
-    menu_with(w, side_w, false)
+    menu_with(w, side_w, false, false)
 }
 
-/// [`menu`] with the user's choice: icons when `collapsed`, and a narrow window collapses
-/// regardless (the forced collapse always wins).
-pub fn menu_with(w: f32, side_w: Option<f32>, collapsed: bool) -> MenuFit {
-    let icons = collapsed || w < SIDEBAR_BREAK;
+/// [`menu`] with the user's choice: icons when `collapsed`; a narrow window collapses too,
+/// unless the user opened the sidebar there (`wide_anyway`, menu.js `wideAnyway`).
+pub fn menu_with(w: f32, side_w: Option<f32>, collapsed: bool, wide_anyway: bool) -> MenuFit {
+    let forced = w < SIDEBAR_BREAK && !wide_anyway;
+    let icons = collapsed || forced;
     let sidebar_w = if icons { SIDEBAR_ICONS_W } else { SIDEBAR_W };
     let with_side = side_w.map(|s| w - sidebar_w - s - SIDE_MARGINS);
     let side = with_side.is_some_and(|m| m >= MAIN_MIN);
@@ -169,7 +171,7 @@ pub fn menu_with(w: f32, side_w: Option<f32>, collapsed: bool) -> MenuFit {
         sidebar_w,
         icons,
         side,
-        forced: w < SIDEBAR_BREAK,
+        forced,
         main_w,
     }
 }
@@ -388,7 +390,7 @@ mod tests {
             (1280., true),
             (1000., false),
         ] {
-            let m = menu_with(w, Some(352.), collapsed);
+            let m = menu_with(w, Some(352.), collapsed, false);
             match top_ctl_w(&m, 352.) {
                 // Sidebar + main card + this block fill the window: the search bar's space
                 // (between brand and block) is the main card.
@@ -397,6 +399,26 @@ mod tests {
             }
         }
         assert!(menu(959., None).forced && !menu(960., None).forced);
+    }
+
+    /// H2b (menu.js `wideAnyway`): under the break the sidebar shows icons unless the user opened
+    /// it there; then it has its full width and the main card gives way.
+    #[test]
+    fn a_narrow_window_shows_icons_unless_the_sidebar_was_opened_there() {
+        let forced = menu_with(900., None, false, false);
+        assert_eq!(
+            (forced.icons, forced.forced, forced.sidebar_w),
+            (true, true, SIDEBAR_ICONS_W)
+        );
+        let open = menu_with(900., None, false, true);
+        assert_eq!(
+            (open.icons, open.forced, open.sidebar_w, open.main_w),
+            (false, false, SIDEBAR_W, 900. - SIDEBAR_W - NO_SIDE_MARGIN)
+        );
+        // Wide, it changes nothing; collapsed is icons either way.
+        assert_eq!(menu_with(1600., None, false, true), menu(1600., None));
+        assert!(menu_with(900., None, true, true).icons);
+        assert!(menu_with(1600., None, true, false).icons);
     }
 
     #[test]

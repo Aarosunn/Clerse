@@ -14,11 +14,13 @@ pub(super) fn screen(cx: &Ctx, cur: bool) -> Screen {
                 Main::Home(home(cx, cur)),
                 None,
                 Current::Home,
+                // menu.js `status`: where you are, `n of m`, the extras (Range, marked, cut:
+                // H4a), and the one `?` hint.
                 StatusLine {
-                    location: s(cx.s.home_view.label()),
-                    position: n(cx.shown.len(), pos),
-                    extra: cx.s.toast.clone().unwrap_or_else(|| cx.s.ui.sort_label()),
-                    hints: home_hints(cx.s),
+                    location: location_label(cx.live, cx.view),
+                    position: format!("{} of {}", pos.map_or(0, |i| i + 1), cx.shown.len()),
+                    extra: String::new(),
+                    hints: vec![hint("?", "keys")],
                 },
             )
         }
@@ -30,14 +32,11 @@ pub(super) fn screen(cx: &Ctx, cur: bool) -> Screen {
                 Main::Inbox(inbox(cx, &p, r, cur)),
                 r.map(|r| Side::Request(request_pane(cx, r))),
                 Current::Inbox,
+                // The Waiting screen keeps its own status until H6 redraws it.
                 StatusLine {
                     location: s("Waiting on you"),
                     position: n(p.len(), pos),
-                    extra: cx
-                        .s
-                        .toast
-                        .clone()
-                        .unwrap_or_else(|| s("Sorted by time left")),
+                    extra: s("Sorted by time left"),
                     // The mockup's three (misc-6): with more, the hints ran into "Sorted by time
                     // left" at 1600 px. `N` keeps its keycap on the request pane's button.
                     hints: vec![
@@ -56,108 +55,29 @@ pub(super) fn screen(cx: &Ctx, cur: bool) -> Screen {
     }
 }
 
-/// Home's footer keys: Archive has no `dd` (menu.js).
-pub(super) fn home_hints(st: &MenuState) -> Vec<Hint> {
-    let mut v = vec![hint("j k", "move"), hint("↵", "open")];
-    if archivable(st) {
-        v.push(hint("d d", "archive"));
-    }
-    v.extend([hint("u", "undo"), hint("/", "search")]);
-    v
-}
-
 /// The sidebar row drawn as the grey pill.
 #[derive(PartialEq)]
 pub(super) enum Current {
     Home,
     Inbox,
-    Ws(ProjectId),
 }
 
 pub(super) fn shell(cx: &Ctx, current: Current, status: StatusLine) -> Shell {
-    let live = cx.live;
-    let nav = |glyph, label: &str, count, alert, current| NavRow {
-        glyph,
-        label: s(label),
-        count,
-        alert,
-        current,
-    };
-    let threads: usize = cx.all.iter().map(Ws::chat_count).sum();
     let filtering = cx.s.editing == Editing::Filter || !cx.s.filter.is_empty();
     Shell {
         top: TopBar {
+            // "Search {location}" (menu.js); the typed filter while there is one.
             search_placeholder: if filtering {
                 format!("/{}", cx.s.filter)
             } else if cx.s.screen == MenuScreen::Inbox {
                 s("Search requests")
             } else {
-                format!("Search {}", cx.s.home_view.label())
+                format!("Search {}", location_label(cx.live, cx.view))
             },
-            search_key: s("/"),
+            search_key: None,
             live: 0,
         },
-        sidebar: Sidebar {
-            new_label: s("New"),
-            nav: {
-                let view = cx.s.home_view;
-                let count = |v: HomeView| {
-                    let n = live.projects.iter().filter(|p| v.passes(p)).count() as u32;
-                    (n > 0).then_some(n)
-                };
-                let here = |v: HomeView| current == Current::Home && view == v;
-                // Recent has no count, Archive counts the archived (hub-spec §1).
-                vec![
-                    nav(Glyph::Clock, "Recent", None, false, here(HomeView::Recent)),
-                    nav(
-                        Glyph::Archive,
-                        "Archive",
-                        count(HomeView::Archive),
-                        false,
-                        here(HomeView::Archive),
-                    ),
-                ]
-            },
-            collections_header: s("Workspaces"),
-            collections: cx
-                .all
-                .iter()
-                .filter(|w| HomeView::Recent.passes(w.p))
-                .map(|w| {
-                    let on = current == Current::Ws(w.p.id);
-                    nav(
-                        if on { Glyph::FolderOpen } else { Glyph::Folder },
-                        &w.p.name,
-                        Some(w.chat_count() as u32),
-                        false,
-                        on,
-                    )
-                })
-                .collect(),
-            waiting: {
-                let n = waiting(live, cx.s).count();
-                nav(
-                    Glyph::Alert,
-                    "Waiting on you",
-                    (n > 0).then_some(n as u32),
-                    n > 0,
-                    current == Current::Inbox,
-                )
-            },
-            canvas_label: s("Canvas"),
-            collapsed: cx.s.sidebar_collapsed,
-            daemon: s(if live.connected {
-                "Daemon running"
-            } else {
-                "Daemon not connected"
-            }),
-            daemon_detail: format!(
-                "{}, {}",
-                plural(cx.all.len(), "workspace"),
-                plural(threads, "chat")
-            ),
-            note: String::new(),
-        },
+        sidebar: sidebar(cx, &current),
         status,
     }
 }
@@ -193,13 +113,15 @@ pub(super) fn home(cx: &Ctx, cur: bool) -> Home {
         .collect();
     let ui = &cx.s.ui;
     Home {
-        title: s(cx.s.home_view.label()),
+        title: location_label(cx.live, cx.view),
         table_head: head("All workspaces", rows.len()),
         table: WsTable {
             columns: COLUMNS.iter().map(|n| Column { name: s(n) }).collect(),
             sorted: ui.sort.0,
             asc: ui.sort.1,
             checkbox: false,
+            // The sidebar has the keyboard: the list's cursor goes quiet.
+            quiet: focus_item(cx.live, cx.s).is_some(),
             groups: vec![WsGroup { header: None, rows }],
         },
     }

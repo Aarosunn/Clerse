@@ -82,8 +82,9 @@ Status per item: [v19] = already in the preview; [P1] = add in phase 1 (preview)
 ## 3. Undo
 - One undo stack per surface; `u` undoes the last action in the focused surface, `ctrl+r` redoes. [v19]
 - Canvas (per workspace): delete of btw / branch / note, chat close, window moves.
-- Hub: archive (`dd`) and inbox decisions (y/a/n) [P1: inbox decisions]. (H1 cut trash, star and the collection
-  move; H8b re-points the Hub undo at the new Hub's actions.)
+- Hub: archive (`dd`) and inbox decisions (y/a/n) [P1: inbox decisions]; collection move (`< <` / `> >`) and delete
+  (`d d`) from the sidebar (H2b). (H1 cut trash, star and the old collection move; H8b re-points the Hub undo at the
+  new Hub's actions.)
 - Text fields keep their own ctrl+z.
 - No confirm dialogs for undoable deletes (btw delete, branch delete). Daemon deletes become "mark deleted" + restore;
   purged later.
@@ -164,6 +165,21 @@ Code deleted 2026-12-07. The full design (columns, branch reading, selection lin
   workspaces to the Inbox (soft: restore is the undo, in any order: it returns between its old neighbours, with
   those workspaces still in the Inbox). No rename. Migration 0018 turns the old free-text
   collections into rows. The sidebar's collection rows come in H2b.
+- **H2b port batch (2026-12-08): the Hub sidebar as menu.js draws it.** `+ New`, Recent, Archive (count when > 0),
+  "Collections" with one row per collection in list order and its count of non-archived workspaces (0 shown), "New
+  collection" (a name field slides open and back; Enter adds through `collection.add`, empty or existing names send
+  nothing, Esc or a press elsewhere cancels; on the icon sidebar it opens the sidebar first), pinned Waiting (badge;
+  never the current row) and Canvas (back to the canvas; a toast when there is none), and the daemon card ("Daemon running" / "Daemon stopped", "n
+  canvases, n chats"; a click opens Settings until H7a). A collection row is a location: the list, the title, the
+  status bar and the search placeholder ("Search {location}") follow it. `[` (on Home) and the top-bar chevron collapse to
+  icons (240 <-> 68 px, 280 ms; a hover-label pill in icons mode); in a window under 960 px the sidebar shows icons
+  until it is opened there. ctrl-h gives the sidebar the keys on Home (not over the inbox or a sheet): j k walk every
+  row, Enter clicks it and hands the keys back to the list (ctrl-l too), the list's cursor goes quiet (grey pill),
+  and on a collection `< <` / `> >` move it and `d d` deletes it (Inbox refusals are toasts). A delete's toast ("Deleted
+  X, n canvases moved to Inbox · u undoes") and Home's switch to Recent wait for the daemon's answer, whose workspace
+  list is also what the undo restores; a refused or failed collection change is the toast, and a refused delete puts
+  the focus back. Status bar: location, `n of m`, `? keys`. Messages are toasts (2.2 s, centred over the Hub). Moves
+  and deletes are on the Hub undo stack.
 
 ## 10. Plan card
 - UI approved (ring n/total, green checks, strikethrough, spinner; Dismiss hides, inline Plan note reopens). Merged

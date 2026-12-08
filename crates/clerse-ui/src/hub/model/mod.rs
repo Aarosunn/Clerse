@@ -41,6 +41,8 @@ pub enum Glyph {
     Server,
     List,
     PanelTop,
+    /// "New collection".
+    Plus,
 }
 
 /// What is behind an overlay. `None` for a full screen.
@@ -130,34 +132,64 @@ pub struct NavRow {
     pub label: String,
     pub count: Option<u32>,
     pub alert: bool,
-    /// The grey pill; not the accent.
+    /// The grey pill: the row of the location shown (menu.js `cur`); not the accent.
     pub current: bool,
 }
 
+/// A sidebar control the keyboard can focus (menu.js `sbItems`), top to bottom: New, the nav
+/// rows, each collection, New collection, Waiting, Canvas, the daemon card. Indices are into
+/// [`Sidebar::nav`] and [`Sidebar::collections`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SideItem {
+    New,
+    Nav(usize),
+    Collection(usize),
+    AddCollection,
+    Waiting,
+    Canvas,
+    Daemon,
+}
+
+/// The Hub sidebar (hub-spec 2, menu.js `sidebarRaw`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Sidebar {
     /// The "New" button.
     pub new_label: String,
+    /// Recent and Archive.
     pub nav: Vec<NavRow>,
-    /// "Collections" (drawn with a + at the right).
+    /// "Collections".
     pub collections_header: String,
+    /// One row per collection, in list order (the Inbox first), each with its count.
     pub collections: Vec<NavRow>,
-    /// "Waiting on you": pinned under the scrolling rows; its count is a badge, not text.
+    /// "New collection": the last row of the list; it opens the name field.
+    pub add_collection: String,
+    /// The name field, slid in above "New collection" while it is open: the text typed so far.
+    pub name_field: Option<String>,
+    /// "Waiting": pinned under the scrolling rows; its count is a badge, not text.
     pub waiting: NavRow,
     /// "Canvas": the row under it, back to the canvas.
     pub canvas_label: String,
-    /// The user's collapse choice (`b` / the chevron); a narrow window collapses regardless.
+    /// There is no canvas to go back to: the Canvas row is dimmed and a click says so.
+    pub canvas_off: bool,
+    /// The user's collapse choice (`[` / the chevron); a narrow window collapses too, unless
+    /// `wide_anyway`.
     pub collapsed: bool,
-    /// Daemon footer: "Daemon running" / "13 workspaces, 81 chats" / "sample data".
+    /// The user opened the sidebar in a window narrow enough to force icons (menu.js
+    /// `wideAnyway`): it shows labels there all the same.
+    pub wide_anyway: bool,
+    /// The sidebar's keyboard focus (ctrl-h), drawn only while the keyboard is in use.
+    pub focus: Option<SideItem>,
+    /// The daemon card: "Daemon running" and "{n} canvases, {m} chats".
     pub daemon: String,
     pub daemon_detail: String,
-    pub note: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct TopBar {
+    /// "Search Recent", "Search Clerse": the location, or the typed filter.
     pub search_placeholder: String,
-    pub search_key: String,
+    /// A keycap at the box's right end (the live Hub has none, as menu.js).
+    pub search_key: Option<String>,
     /// "4 live" chip: the number of running sessions.
     pub live: u32,
 }
@@ -241,6 +273,9 @@ pub struct WsTable {
     pub asc: bool,
     /// Leading checkbox column (marking rows; none on live data yet).
     pub checkbox: bool,
+    /// The cursor row is drawn quiet (grey, not the accent): the sidebar has the keyboard focus
+    /// (menu.js `.sbfoc .cm-tr.cur`). It is still the list's cursor.
+    pub quiet: bool,
     pub groups: Vec<WsGroup>,
 }
 
@@ -448,6 +483,18 @@ pub struct Screen {
     pub side: Option<Side>,
 }
 
+/// A one-line notice floating over the bottom of the Hub (hub-spec 0): it shows for
+/// [`TOAST_MS`] from when the view first draws it. `serial` tells two toasts with the same
+/// text apart, so a repeated notice shows again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Toast {
+    pub text: String,
+    pub serial: u64,
+}
+
+/// How long a toast stays up (menu.js `hubToast`).
+pub const TOAST_MS: u64 = 2200;
+
 /// Everything one menu or overlay screen shows. A full screen has `screen` and no overlay; an
 /// overlay scene has `overlay` and a `backdrop` naming what is dimmed behind it (the backdrop is
 /// loaded by its own name, not duplicated here).
@@ -456,6 +503,8 @@ pub struct MenuScene {
     pub backdrop: Backdrop,
     pub screen: Option<Screen>,
     pub overlay: Option<Overlay>,
+    /// The toast, over whatever shows.
+    pub toast: Option<Toast>,
 }
 
 mod validate;
@@ -484,6 +533,7 @@ mod tests {
             backdrop: Backdrop::None,
             screen: None,
             overlay: None,
+            toast: None,
         };
         assert!(s.validate().is_err());
     }
