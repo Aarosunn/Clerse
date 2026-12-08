@@ -361,6 +361,15 @@ fn model_alias_fixtures_echo_the_resolved_model() {
         let result = raw(&name).pop().unwrap();
         assert_eq!(result["local_command"], "model", "{name}");
     }
+    // `/model` never reached the API; one real turn on `--model fable` did, and was answered.
+    let turn = fixture("model_fable_turn");
+    assert_eq!(result_text(&turn), "OK");
+    let models: Vec<Value> = raw("model_fable_turn")
+        .into_iter()
+        .filter(|v| v["type"] == "assistant")
+        .map(|v| v["message"]["model"].clone())
+        .collect();
+    assert_eq!(models, ["claude-fable-5-2"]);
 }
 
 /// A recorded `total_cost_usd` in micro-dollars, as the ledger counts it.

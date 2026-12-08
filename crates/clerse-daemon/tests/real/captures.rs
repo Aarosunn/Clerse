@@ -337,6 +337,46 @@ async fn real_capture_model_alias_fable() {
     capture_model_alias("fable").await;
 }
 
+/// (d) `/model` answers `--model fable` locally, so the API never saw the alias: one one-word
+/// turn on it, to record whether the API accepts it (a reply) or not (an error result).
+#[tokio::test]
+#[ignore = "real tier: spends quota, needs CLERSE_REAL=1"]
+async fn real_capture_model_fable_turn() {
+    let Some(run) = RealRun::start_with("real_capture_model_fable_turn", 1, "fable") else {
+        return;
+    };
+    let proj = record::project(&run);
+    let mut p = Direct::spawn(&run, &proj, &chat_args("manual", "fable"));
+    p.send("Reply with exactly the word OK and nothing else.")
+        .await;
+    let turn = p.turn(TURN).await;
+    p.close().await;
+    let saved = record::save(&run, 1, "model_fable_turn");
+    run.record();
+
+    let text = saved.unwrap_or_else(|e| panic!("{e}"));
+    let models: Vec<Value> = text
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter(|v| v["type"] == "assistant")
+        .map(|v| v["message"]["model"].clone())
+        .collect();
+    fact("fable turn: assistant models", &models);
+    fact(
+        "fable turn: result",
+        turn.result.as_ref().map(|r| {
+            (
+                &r["is_error"],
+                &r["result"],
+                &r["api_error_status"],
+                &r["total_cost_usd"],
+                &r["modelUsage"],
+            )
+        }),
+    );
+    assert!(turn.ended, "no result");
+}
+
 /// (e) TaskCreate / TaskUpdate under the daemon's own permission flags: a chat turn (`manual` +
 /// the stdio bridge) and then a btw on it (`--permission-prompts none`, the chat's task list).
 /// Nothing is approved: a control request for a Task tool would show up denied in the capture.
