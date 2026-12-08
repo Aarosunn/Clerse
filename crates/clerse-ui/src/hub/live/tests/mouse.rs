@@ -388,11 +388,9 @@ fn a_waiting_answer_waits_five_ticks_and_u_takes_it_back() {
         matches!(&sent[..], [Call::PermissionRespond { request_id, decision: Decision::Allow, .. }] if request_id == "r1")
     );
     assert!(st.held.is_empty());
-    // With nothing held, u / ctrl-r go to the Hub's stack.
-    assert_eq!(
-        keys(&mut st, &l, &["u", "ctrl-r"]),
-        [Action::Undo, Action::Redo]
-    );
+    // With nothing held, u / ctrl-r over Waiting say so: they never reach the Hub's stack.
+    assert!(keys(&mut st, &l, &["u", "ctrl-r"]).is_empty());
+    assert_eq!(st.toast_text(), Some("Nothing to redo"));
     // A request near its deadline goes at once; one resolved elsewhere is dropped.
     st.request = Some("r2".into());
     key(&mut st, &l, "n");

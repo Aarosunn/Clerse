@@ -225,11 +225,15 @@ fn u_takes_the_last_answer_back_and_selects_it_again() {
     let w = waiting_of(&l, &st);
     assert_eq!((w.count, open_row(&w).0), (Some(3), 1));
     assert!(sent(&mut st, &l).is_empty());
-    // ctrl-r holds it again; with nothing held, u is the Hub's own undo.
+    // ctrl-r holds it again. With nothing held, u and ctrl-r stay on Waiting's answers: they
+    // never reach the Hub's stack (which could restore a removed always-allow rule).
     key(&mut st, &l, "ctrl-r");
     assert_eq!(st.toast_text(), Some("redid allowed once: Bash make"));
     assert_eq!(sent(&mut st, &l), [respond("b", Decision::Allow, None)]);
-    assert_eq!(key(&mut st, &l, "u"), Some(Action::Undo));
+    assert_eq!(key(&mut st, &l, "u"), None);
+    assert_eq!(st.toast_text(), Some("Nothing to undo"));
+    assert_eq!(key(&mut st, &l, "ctrl-r"), None);
+    assert_eq!(st.toast_text(), Some("Nothing to redo"));
 }
 
 #[test]
@@ -535,13 +539,13 @@ fn u_skips_answers_whose_request_left() {
     assert_eq!(st.toast_text(), Some("undid allowed once: Edit /x/y.rs"));
     assert!(st.held.is_empty());
     assert_eq!((st.request.as_deref(), st.row), (Some("a"), 0));
-    // a held again, then a times out: u finds nothing to take back and says nothing; it is
-    // the Hub's own undo, and the dead answer is gone (never sent).
+    // a held again, then a times out: u finds nothing to take back and says so (it never
+    // reaches the Hub's stack), and the dead answer is gone (never sent).
     key(&mut st, &l, "y");
     l.pending.retain(|r| r.request_id != "a");
     st.toast = None;
-    assert_eq!(key(&mut st, &l, "u"), Some(Action::Undo));
-    assert_eq!(st.toast_text(), None);
+    assert_eq!(key(&mut st, &l, "u"), None);
+    assert_eq!(st.toast_text(), Some("Nothing to undo"));
     assert!(st.held.is_empty() && st.unheld.is_none());
 }
 

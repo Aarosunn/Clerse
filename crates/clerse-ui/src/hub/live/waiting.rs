@@ -523,7 +523,7 @@ pub(super) fn waiting_key(st: &mut MenuState, live: &Live, key: &str) -> Option<
             project: r.project_id,
             node: Some(r.node_id),
         }),
-        "u" | "ctrl-r" => undo_key(st, live, key),
+        "u" | "ctrl-r" => undo_key(st, live, key, false),
         "tab" => Some(Action::Close),
         _ => None,
     }

@@ -71,7 +71,7 @@ pub fn key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
         return out;
     }
     let out = match key {
-        "u" | "ctrl-r" => undo_key(st, live, key),
+        "u" | "ctrl-r" => undo_key(st, live, key, true),
         // `/` always starts an empty filter (menu.js); a click on the box keeps the text.
         "/" => {
             st.editing = Editing::Filter;
@@ -199,7 +199,11 @@ pub(super) fn list_keys() -> KeysSheet {
 /// canvas, timed out) would never be sent, so `u` drops it quietly and looks further back.
 /// Either way the selection ends on the request Waiting shows, so the next decision key
 /// answers that one.
-pub(super) fn undo_key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
+///
+/// Over Waiting (`stack` false) the keys act only on its held answers: with none, they say
+/// so and never reach the Hub's stack, whose steps (restoring a removed always-allow rule)
+/// are not Waiting's to take back unseen. The list and Settings pass `stack` true.
+pub(super) fn undo_key(st: &mut MenuState, live: &Live, key: &str, stack: bool) -> Option<Action> {
     let alive = |h: &Held| {
         live.pending
             .iter()
@@ -210,7 +214,11 @@ pub(super) fn undo_key(st: &mut MenuState, live: &Live, key: &str) -> Option<Act
             match st.held.pop() {
                 Some(h) if alive(&h) => break h,
                 Some(_) => continue,
-                None => return Some(Action::Undo),
+                None if stack => return Some(Action::Undo),
+                None => {
+                    st.say("Nothing to undo");
+                    return None;
+                }
             }
         };
         st.say(format!(
@@ -241,7 +249,11 @@ pub(super) fn undo_key(st: &mut MenuState, live: &Live, key: &str) -> Option<Act
             pin(st, live);
             None
         }
-        _ => Some(Action::Redo),
+        _ if stack => Some(Action::Redo),
+        _ => {
+            st.say("Nothing to redo");
+            None
+        }
     }
 }
 
