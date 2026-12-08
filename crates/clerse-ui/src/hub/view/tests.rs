@@ -16,8 +16,7 @@ fn the_sidebar_gives_way_as_the_window_narrows(cx: &mut TestAppContext) {
     ] {
         cx.simulate_resize(size(px(w), px(h)));
         cx.run_until_parked();
-        let m = fit::menu(w, None);
-        assert!(!m.side, "{w}");
+        let m = fit::menu(w);
         let main = cx.debug_bounds("menu-main-card").expect("main card");
         assert_eq!(main.size.width, px(m.main_w), "{w}");
         assert_eq!(main.origin.x + main.size.width, px(w - 16.), "{w}");

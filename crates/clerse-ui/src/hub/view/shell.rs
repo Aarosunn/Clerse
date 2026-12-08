@@ -44,16 +44,9 @@ pub fn icon_of(g: Glyph) -> Icon {
     }
 }
 
-/// `m`: the sidebar's width and icon state; `ctl_w`: the right block's width when a side card is
-/// shown (see `fit::top_ctl_w`). The brand block is exactly the sidebar's width in both states
+/// `m`: the sidebar's width and icon state. The brand block is exactly the sidebar's width in both states
 /// (the toggle hangs out past it), so the search bar centres over the main card.
-pub fn top_bar(
-    t: &TopBar,
-    m: &fit::MenuFit,
-    ctl_w: Option<f32>,
-    brand_from: Option<f32>,
-    tx: &Tx,
-) -> Div {
+pub fn top_bar(t: &TopBar, m: &fit::MenuFit, brand_from: Option<f32>, tx: &Tx) -> Div {
     let icons = m.icons;
     let brand =
         div()
@@ -135,39 +128,38 @@ pub fn top_bar(
                 ),
         )
         .child({
-            // The controls keep their real width (the search bar never slides under them); with
-            // a side card the block is as wide as the card so the bar spans the main card.
-            let ctl = div().flex_none().h(u(36.)).flex().items_center();
-            match ctl_w {
-                Some(w) => ctl.w(u(w)).justify_end(),
-                None => ctl,
-            }
-            // Live data has no session count (SPEC §7.7): 0 hides the chip, and its gap.
-            .children((t.live > 0).then(|| {
-                div().flex_none().mr(u(15.)).child(
-                    chip(format!("{} live", t.live))
-                        .dot(DotState::Running)
-                        .tall(),
+            // The controls keep their real width (the search bar never slides under them).
+            div()
+                .flex_none()
+                .h(u(36.))
+                .flex()
+                .items_center()
+                // Live data has no session count (SPEC §7.7): 0 hides the chip, and its gap.
+                .children((t.live > 0).then(|| {
+                    div().flex_none().mr(u(15.)).child(
+                        chip(format!("{} live", t.live))
+                            .dot(DotState::Running)
+                            .tall(),
+                    )
+                }))
+                // menu.css `.cm-ctl`: the 43 px settings button, then 24 to the edge (67 in all).
+                .child(
+                    div()
+                        .id("menu-settings")
+                        .group("menu-settings")
+                        .w(u(43.))
+                        .flex_none()
+                        .flex()
+                        .justify_end()
+                        .pr(u(2.))
+                        .cursor_pointer()
+                        .on_click(tx.on(Click::Settings))
+                        .child(
+                            icon(Icon::Settings, u(16.), color(TEXT_HINT))
+                                .group_hover("menu-settings", |s| s.text_color(color(TEXT))),
+                        ),
                 )
-            }))
-            // menu.css `.cm-ctl`: the 43 px settings button, then 24 to the edge (67 in all).
-            .child(
-                div()
-                    .id("menu-settings")
-                    .group("menu-settings")
-                    .w(u(43.))
-                    .flex_none()
-                    .flex()
-                    .justify_end()
-                    .pr(u(2.))
-                    .cursor_pointer()
-                    .on_click(tx.on(Click::Settings))
-                    .child(
-                        icon(Icon::Settings, u(16.), color(TEXT_HINT))
-                            .group_hover("menu-settings", |s| s.text_color(color(TEXT))),
-                    ),
-            )
-            .child(div().w(u(24.)).flex_none())
+                .child(div().w(u(24.)).flex_none())
         })
 }
 

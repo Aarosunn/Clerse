@@ -127,11 +127,8 @@ pub const SIDEBAR_W: f32 = 240.;
 pub const SIDEBAR_ICONS_W: f32 = 68.;
 /// Window width under which the sidebar shows icons only.
 pub const SIDEBAR_BREAK: f32 = 960.;
-/// The main card never gets narrower than this while a side card is shown.
-pub const MAIN_MIN: f32 = 560.;
-/// Side card margins (12 left, 16 right) and the right margin without one.
-const SIDE_MARGINS: f32 = 28.;
-const NO_SIDE_MARGIN: f32 = 16.;
+/// The main card's right margin.
+const RIGHT_MARGIN: f32 = 16.;
 /// The main card's content padding (28 each side).
 pub const MAIN_PAD: f32 = 56.;
 
@@ -141,8 +138,6 @@ pub struct MenuFit {
     pub sidebar_w: f32,
     /// The sidebar shows icons only.
     pub icons: bool,
-    /// The side card is drawn (one was asked for, and the main card keeps [`MAIN_MIN`]).
-    pub side: bool,
     /// The window is narrow enough to force the icon sidebar, and the user did not open it there
     /// (`[` and the chevron still do).
     pub forced: bool,
@@ -150,37 +145,23 @@ pub struct MenuFit {
     pub main_w: f32,
 }
 
-/// `side_w`: the side card the screen asks for (692 for a request), if any.
-pub fn menu(w: f32, side_w: Option<f32>) -> MenuFit {
-    menu_with(w, side_w, false, false)
+/// The menu's columns in a window `w` wide, the sidebar as wide as it goes there.
+pub fn menu(w: f32) -> MenuFit {
+    menu_with(w, false, false)
 }
 
 /// [`menu`] with the user's choice: icons when `collapsed`; a narrow window collapses too,
 /// unless the user opened the sidebar there (`wide_anyway`, menu.js `wideAnyway`).
-pub fn menu_with(w: f32, side_w: Option<f32>, collapsed: bool, wide_anyway: bool) -> MenuFit {
+pub fn menu_with(w: f32, collapsed: bool, wide_anyway: bool) -> MenuFit {
     let forced = w < SIDEBAR_BREAK && !wide_anyway;
     let icons = collapsed || forced;
     let sidebar_w = if icons { SIDEBAR_ICONS_W } else { SIDEBAR_W };
-    let with_side = side_w.map(|s| w - sidebar_w - s - SIDE_MARGINS);
-    let side = with_side.is_some_and(|m| m >= MAIN_MIN);
-    let main_w = match with_side {
-        Some(m) if side => m,
-        _ => w - sidebar_w - NO_SIDE_MARGIN,
-    };
     MenuFit {
         sidebar_w,
         icons,
-        side,
         forced,
-        main_w,
+        main_w: w - sidebar_w - RIGHT_MARGIN,
     }
-}
-
-/// The top bar's right block when the side card is shown: as wide as the card plus its margins,
-/// so the search bar's space is exactly the main card's. Without a side card the controls take
-/// their own width and the search bar centres in what is left.
-pub fn top_ctl_w(m: &MenuFit, side_w: f32) -> Option<f32> {
-    m.side.then_some(side_w + SIDE_MARGINS)
 }
 
 /// Rough width of `s` in a UI font of `size` px: Geist averages ~0.475 em on the menus' labels
@@ -412,70 +393,33 @@ mod tests {
         assert!(p.crumb_len <= m.w && p.bar_len <= m.w);
     }
 
-    #[test]
-    fn the_top_bars_right_block_is_exactly_the_side_card_and_its_margins() {
-        for (w, collapsed) in [
-            (2240., false),
-            (1600., false),
-            (1280., true),
-            (1000., false),
-        ] {
-            let m = menu_with(w, Some(352.), collapsed, false);
-            match top_ctl_w(&m, 352.) {
-                // Sidebar + main card + this block fill the window: the search bar's space
-                // (between brand and block) is the main card.
-                Some(c) => assert_eq!(m.sidebar_w + m.main_w + c, w, "{w}"),
-                None => assert!(!m.side, "{w}"),
-            }
-        }
-        assert!(menu(959., None).forced && !menu(960., None).forced);
-    }
-
     /// H2b (menu.js `wideAnyway`): under the break the sidebar shows icons unless the user opened
     /// it there; then it has its full width and the main card gives way.
     #[test]
     fn a_narrow_window_shows_icons_unless_the_sidebar_was_opened_there() {
-        let forced = menu_with(900., None, false, false);
+        assert!(menu(959.).forced && !menu(960.).forced);
+        let forced = menu_with(900., false, false);
         assert_eq!(
             (forced.icons, forced.forced, forced.sidebar_w),
             (true, true, SIDEBAR_ICONS_W)
         );
-        let open = menu_with(900., None, false, true);
+        let open = menu_with(900., false, true);
         assert_eq!(
             (open.icons, open.forced, open.sidebar_w, open.main_w),
-            (false, false, SIDEBAR_W, 900. - SIDEBAR_W - NO_SIDE_MARGIN)
+            (false, false, SIDEBAR_W, 900. - SIDEBAR_W - RIGHT_MARGIN)
         );
         // Wide, it changes nothing; collapsed is icons either way.
-        assert_eq!(menu_with(1600., None, false, true), menu(1600., None));
-        assert!(menu_with(900., None, true, true).icons);
-        assert!(menu_with(1600., None, true, false).icons);
+        assert_eq!(menu_with(1600., false, true), menu(1600.));
+        assert!(menu_with(900., true, true).icons);
+        assert!(menu_with(1600., true, false).icons);
     }
 
     #[test]
-    fn menu_columns_give_way_in_order() {
-        // Full sidebar, a 352 side card (the fit is generic), main card 1600 - 240 - 352 - 28.
-        let d = menu(1600., Some(352.));
-        assert_eq!(
-            (d.sidebar_w, d.icons, d.side, d.main_w),
-            (240., false, true, 980.)
-        );
-        // misc-6's request pane at design.
-        assert_eq!(menu(1600., Some(692.)).main_w, 640.);
-        // 1280: a 352 card stays, the request pane would squeeze the list: it hides.
-        assert!(menu(1280., Some(352.)).side);
-        let r = menu(1280., Some(692.));
-        assert!(!r.side);
-        assert_eq!(r.main_w, 1280. - 240. - 16.);
-        // 1000: the side card hides before the sidebar narrows.
-        let s = menu(1000., Some(352.));
-        assert!(!s.side && !s.icons);
-        // Narrow: icons.
-        let n = menu(MIN_W, Some(352.));
-        assert!(n.icons && !n.side);
+    fn the_main_card_takes_what_the_sidebar_leaves() {
+        assert_eq!(menu(1600.).main_w, 1600. - 240. - 16.);
+        let n = menu(MIN_W);
+        assert!(n.icons);
         assert_eq!(n.main_w, MIN_W - SIDEBAR_ICONS_W - 16.);
-        // Large: everything shown, the main card takes the rest.
-        assert_eq!(menu(2240., Some(352.)).main_w, 2240. - 240. - 352. - 28.);
-        assert_eq!(menu(1600., None).main_w, 1600. - 240. - 16.);
     }
 
     #[test]

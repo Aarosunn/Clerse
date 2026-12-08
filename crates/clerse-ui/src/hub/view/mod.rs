@@ -459,11 +459,9 @@ fn card() -> gpui::Div {
         .overflow_hidden()
 }
 
-// (`fit::menu_with` still takes a side card's width: none since H6 removed the inbox's request
-// pane. Left in place to stay clear of H7a's edits to fit.rs; drop it after the merge.)
 fn fit_of(s: &Screen, w: f32) -> MenuFit {
     let sb = &s.shell.sidebar;
-    fit::menu_with(w, None, sb.collapsed, sb.wide_anyway)
+    fit::menu_with(w, sb.collapsed, sb.wide_anyway)
 }
 
 /// `s` in a window `w` px wide.
@@ -473,20 +471,14 @@ fn screen(s: &Screen, w: f32, tx: &Tx) -> AnyElement {
     let main = home::main(&s.main, inner, tx);
     // The sidebar's width before the running slide (its old state in this window).
     let (was_collapsed, was_wide) = tx.slide_from;
-    let from = fit::menu_with(w, None, was_collapsed, was_wide).sidebar_w;
+    let from = fit::menu_with(w, was_collapsed, was_wide).sidebar_w;
     let list = tx.clone();
     div()
         .size_full()
         .flex()
         .flex_col()
         .bg(color(MENU_APP))
-        .child(shell::top_bar(
-            &s.shell.top,
-            &m,
-            fit::top_ctl_w(&m, 0.),
-            tx.slide.map(|_| from),
-            tx,
-        ))
+        .child(shell::top_bar(&s.shell.top, &m, tx.slide.map(|_| from), tx))
         .child(
             div()
                 .flex_1()
