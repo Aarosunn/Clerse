@@ -272,6 +272,7 @@ impl Model {
         self.context.retain(|k, _| !gone.contains(k));
         if self.selected.is_some_and(|s| gone.contains(&s)) {
             self.selected = None;
+            self.followed = None;
             self.select(parent);
         }
     }

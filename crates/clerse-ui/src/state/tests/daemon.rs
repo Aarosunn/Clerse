@@ -545,3 +545,41 @@ fn esc_in_request_mode_brings_the_card_on_screen() {
     press(&mut m, &["escape"]);
     assert_eq!(m.selected, Some(2), "the card's thread is selected");
 }
+
+/// Only a turn's start marks its reply followed (the view then follows its stream); the user
+/// moving onto a streaming reply just selects it.
+#[test]
+fn only_a_turn_start_marks_its_reply_followed() {
+    let mut m = model();
+    m.select(Some(2));
+    let send = Call::TurnSend {
+        node_id: 2,
+        prompt: "p".into(),
+        options: Default::default(),
+        attachments: vec![],
+    };
+    let mut reply = node(6, Some(5), Role::Assistant);
+    reply.status = NodeStatus::Streaming;
+    let started = TurnStarted {
+        user_node: node(5, Some(2), Role::User),
+        assistant_node: reply,
+    };
+    m.on_response(&send, Ok(json!(started)));
+    assert_eq!((m.selected, m.followed), (Some(6), Some(6)));
+    m.select(Some(5));
+    assert_eq!(m.followed, None, "moved off it");
+    m.select(Some(6));
+    assert_eq!(
+        (m.selected, m.followed),
+        (Some(6), None),
+        "moved back: selected only"
+    );
+    // A turn started elsewhere (another client, the socket) is followed too.
+    let mut other = node(8, Some(7), Role::Assistant);
+    other.status = NodeStatus::Streaming;
+    m.apply(Event::NodeCreated {
+        node: node(7, Some(6), Role::User),
+    });
+    m.apply(Event::NodeCreated { node: other });
+    assert_eq!((m.selected, m.followed), (Some(8), Some(8)));
+}

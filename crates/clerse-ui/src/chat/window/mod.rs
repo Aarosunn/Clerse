@@ -144,6 +144,12 @@ pub struct ThreadWindow {
     /// px from the previous layout).
     laid_out_zoom: f32,
     measure_all: bool,
+    /// The item the last `scroll_to_item` went to. A culled item is a spacer of its last laid-out
+    /// height, stale if the item changed while culled (a plan note that became the card); the
+    /// target is exempt from culling because the scroll lands on it and goes by its height.
+    /// Dropped by a draw that builds every item anyway or follows the tail; until then, one item
+    /// more than culling needs is built if the user scrolls away from it.
+    scroll_target: Option<usize>,
     /// Node id of each thread item (live; empty in fixtures), set by the workbench.
     pub nodes: Vec<Option<clerse_protocol::NodeId>>,
     /// Identity of each item as of the last draw ([`item_keys`]): bump animations and spacer
@@ -247,6 +253,12 @@ impl ThreadWindow {
     pub fn lod(&self, canvas_zoom: f32) -> bool {
         canvas_zoom * self.win.scale < LOD_ZOOM
     }
+    /// Scroll item `i` into view; the window stops following its tail.
+    pub fn scroll_to_item(&mut self, i: usize) {
+        self.follow_tail = false;
+        self.scroll_target = Some(i);
+        self.scroll.scroll_to_item(i);
+    }
 }
 
 impl ThreadWindow {
@@ -274,6 +286,7 @@ impl ThreadWindow {
             follow_tail,
             laid_out_zoom: 0.,
             measure_all: true,
+            scroll_target: None,
         }
     }
 }

@@ -23,6 +23,26 @@ fn first_prompt() -> gpui::Div {
         )
 }
 
+/// Culling (`thread_body`) goes by the scroll offset a draw starts from, but gpui applies a
+/// pending scroll (`scroll_to_item`, `scroll_to_bottom`) later, when the body lays out, and asks
+/// for no further draw. Placed after the scroll list, this sees the offset that landed. No item
+/// a draw culled is nearer than `margin` to the view it started from, so only a jump of `margin`
+/// or more can leave culled spacers in view: then the window draws once more.
+fn redraw_after_jump(scroll: gpui::ScrollHandle, culled_at: Pixels, margin: Pixels) -> AnyElement {
+    gpui::canvas(
+        move |_, window, cx| {
+            if (scroll.offset().y - culled_at).abs() >= margin {
+                let view = window.current_view();
+                cx.defer(move |cx| cx.notify(view));
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .size_0()
+    .into_any_element()
+}
+
 impl ThreadWindow {
     /// An item that arrived while the window was open bumps in once (keyed by index, so a
     /// re-render never restarts it): a message you sent rises into place, a reply fades in.
@@ -260,28 +280,39 @@ impl ThreadWindow {
         // The front window of a stack reads at main-thread size too (canvas-2).
         let big = full || !self.stack_back.is_empty();
         let column = full.then(|| (self.win.rect.w / self.win.scale - GUTTER).max(40.));
-        let content: Vec<AnyElement> = if lod {
-            vec![lod_body(bar_rows(items, if big { 60 } else { 90 })).into_any_element()]
+        // With items culled, a check after layout (`redraw_after_jump`).
+        let (content, recheck): (Vec<AnyElement>, Option<AnyElement>) = if lod {
+            let bars = lod_body(bar_rows(items, if big { 60 } else { 90 }));
+            (vec![bars.into_any_element()], None)
         } else {
             // Far-off items (more than a viewport away) are spacers of their last laid-out
             // height, so a 500-message thread only builds what is near the view (A6).
             let view = self.scroll.bounds();
-            let near = |i: usize| -> Option<Pixels> {
+            let margin = view.size.height;
+            // gpui keeps child bounds unscrolled: the offset places them where they show.
+            let off = self.scroll.offset().y;
+            let spacer = |i: usize| -> Option<Pixels> {
                 let b = self.scroll.bounds_for_item(i)?;
-                let margin = view.size.height;
-                let far = b.bottom() < view.top() - margin || b.top() > view.bottom() + margin;
-                (far && !self.measure_all && view.size.height > px(0.)).then_some(b.size.height)
+                let far = b.bottom() + off < view.top() - margin
+                    || b.top() + off > view.bottom() + margin;
+                let cull = far && !self.measure_all && self.scroll_target != Some(i);
+                (cull && margin > px(0.)).then_some(b.size.height)
             };
-            items
+            let spacers: Vec<Option<Pixels>> = (0..items.len()).map(spacer).collect();
+            let recheck = (spacers.iter().any(Option::is_some))
+                .then(|| redraw_after_jump(self.scroll.clone(), off, margin));
+            let content = items
                 .iter()
+                .zip(spacers)
                 .enumerate()
-                .map(|(i, it)| match near(i) {
+                .map(|(i, (it, spacer))| match spacer {
                     Some(h) => div().flex_none().h(h).into_any_element(),
                     None => {
                         self.arriving(i, it, self.item(i, it, big, column, i + 1 == items.len()))
                     }
                 })
-                .collect()
+                .collect();
+            (content, recheck)
         };
         match composer {
             Composer::Full {
@@ -335,7 +366,7 @@ impl ThreadWindow {
                     .flex()
                     .flex_col()
                     .pb(u(15.))
-                    .child(self.scroll_area(content, true).flex_1().min_h_0())
+                    .child((self.scroll_area(content, true).flex_1().min_h_0()).children(recheck))
                     .child(div().px(u(15.)).child(composer))
                     .into_any_element()
             }
@@ -357,7 +388,8 @@ impl ThreadWindow {
                             .top_0()
                             .left_0()
                             .right_0()
-                            .bottom(u(reserve)),
+                            .bottom(u(reserve))
+                            .children(recheck),
                     )
                     .child(
                         div()

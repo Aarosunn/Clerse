@@ -108,6 +108,7 @@ impl Model {
             self.collection_open = false;
             self.depth.clear();
             self.selected = None;
+            self.followed = None;
             self.fork_heads.clear();
         }
         // A pending menu Open for another project is void once a different one opens.
@@ -417,7 +418,7 @@ impl Model {
                         .live_selected()
                         .is_none_or(|s| self.on_one_chain(s, from));
                     if here {
-                        self.select(Some(id));
+                        self.follow_turn(id);
                         self.status = "streaming…".into();
                         self.scope_status(id);
                     }
@@ -490,7 +491,9 @@ impl Model {
                         && self.mode == Mode::Normal;
                     self.upsert(node);
                     // Or nothing selected (an empty project filled from elsewhere): land on it.
-                    if starts || self.selected.is_none() {
+                    if starts {
+                        self.follow_turn(id);
+                    } else if self.selected.is_none() {
                         self.select(Some(id));
                     }
                     // Started elsewhere (the socket, another client): say so as a local send

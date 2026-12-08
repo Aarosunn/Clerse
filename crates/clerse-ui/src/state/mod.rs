@@ -187,6 +187,11 @@ pub struct Model {
     pub nodes: Vec<Node>,
     pub depth: Vec<usize>,
     pub selected: Option<NodeId>,
+    /// The reply the selection just moved to by itself because its turn started (`follow_turn`):
+    /// the view takes it (`Workbench::refresh`) and follows that reply's stream. A user move
+    /// (`select`: j/k, a click) drops it, and moving onto a streaming reply never sets it, so
+    /// that move only scrolls to the reply.
+    pub followed: Option<NodeId>,
     pub mode: Mode,
     pub view: View,
     /// Where `tab` in the menu goes back to.
@@ -300,6 +305,7 @@ impl Model {
             nodes: vec![],
             depth: vec![],
             selected: None,
+            followed: None,
             mode: Mode::Normal,
             view: View::Canvas,
             view_before_menu: View::Canvas,

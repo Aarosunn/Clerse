@@ -11,6 +11,101 @@ fn a_replayed_turn_keeps_the_full_composer_on_its_window(cx: &mut TestAppContext
     assert_eq!(full_windows(&wb, cx), vec![1]);
 }
 
+/// Sends "plan" from window 1; the turn starts with user node 3 and streaming reply 4.
+fn start_turn(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("plan");
+    cx.simulate_keystrokes("enter");
+    let calls = sent(wb, cx);
+    let mut reply = node(4, Some(3), Role::Assistant);
+    reply.status = clerse_protocol::NodeStatus::Streaming;
+    let started = clerse_protocol::TurnStarted {
+        user_node: node(3, Some(2), Role::User),
+        assistant_node: reply,
+    };
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            l.model.on_response(&calls[0], Ok(json!(started)));
+        })
+    });
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+}
+
+/// Reply 4 streams 80 more lines, and the window draws them.
+fn stream_lines(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
+    let delta = Event::AssistantDelta {
+        node_id: 4,
+        text: "a line\n\n".repeat(80),
+    };
+    incoming(wb, cx, Incoming::msg(ServerMsg::event(delta)));
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+}
+
+/// Window 1: following its tail, scroll offset, largest offset.
+fn follow_state(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> (bool, Pixels, Pixels) {
+    wb.read_with(cx, |t, cx| {
+        let w = t.windows[&1].read(cx);
+        let s = &w.scroll;
+        (w.follow_tail, s.offset().y, s.max_offset().height)
+    })
+}
+
+/// The reply of a sent turn grows past the window's bottom: the window keeps following it. The
+/// model selecting the new reply when the turn starts moves the cursor, and that move must not
+/// stop the follow (found by `scripts/e2e-fake.sh`: the plan card stayed below the fold).
+#[gpui::test]
+fn a_sent_turn_keeps_following_its_reply_past_the_window_bottom(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    start_turn(&wb, cx);
+    let (selected, followed) = wb.read_with(cx, |t, _| {
+        let m = &t.live_ref().unwrap().model;
+        (m.selected, m.followed)
+    });
+    assert_eq!(selected, Some(4), "the reply is selected");
+    assert_eq!(followed, None, "the view took the follow, once");
+    stream_lines(&wb, cx);
+    let (follow, off, max) = follow_state(&wb, cx);
+    assert!(max > px(0.), "the reply overflows the window");
+    assert!(follow, "the window still follows the stream");
+    assert_eq!(off, -max, "scrolled to the reply's end");
+}
+
+/// The user moving onto a streaming reply (k then j, after scrolling up to read) only scrolls to
+/// it: the window does not follow the stream again, so where they read stays put.
+#[gpui::test]
+fn moving_onto_a_streaming_reply_does_not_follow_it(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    start_turn(&wb, cx);
+    stream_lines(&wb, cx);
+    // The user scrolls up to read: the follow stops.
+    wb.update(cx, |t, cx| {
+        t.windows[&1].update(cx, |w, _| {
+            w.follow_tail = false;
+            w.scroll.set_offset(point(px(0.), px(0.)));
+        })
+    });
+    for key in ["k", "j"] {
+        cx.simulate_keystrokes(key);
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+    }
+    assert_eq!(
+        wb.read_with(cx, |t, _| t.live_ref().unwrap().model.selected),
+        Some(4),
+        "back on the reply"
+    );
+    assert!(!follow_state(&wb, cx).0, "not following");
+    stream_lines(&wb, cx);
+    let (follow, off, max) = follow_state(&wb, cx);
+    assert!(!follow, "still not following");
+    assert!(
+        off > -max,
+        "the new lines did not pull the view down: {off:?} vs {max:?}"
+    );
+}
+
 #[gpui::test]
 fn the_streaming_window_is_brought_into_view(cx: &mut TestAppContext) {
     cx.update(crate::app::bind_keys);

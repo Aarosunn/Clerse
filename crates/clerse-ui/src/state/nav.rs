@@ -63,7 +63,15 @@ impl Model {
                 self.status = "edit cancelled: you moved to another thread".into();
             }
             self.selected = Some(id);
+            self.followed = None;
         }
+    }
+
+    /// The selection follows a turn that just started onto its streaming reply `id`; the view
+    /// follows the stream from there (`followed`).
+    pub(super) fn follow_turn(&mut self, id: NodeId) {
+        self.select(Some(id));
+        self.followed = Some(id);
     }
 
     /// `a` is `b` or an ancestor of it, or the other way round.

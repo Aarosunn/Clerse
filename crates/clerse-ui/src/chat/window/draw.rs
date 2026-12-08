@@ -36,6 +36,9 @@ impl ThreadWindow {
         };
         // A changed item list (tool lines folded) invalidates the index-keyed spacer heights too.
         self.measure_all = self.laid_out_zoom != k || self.keys != keys;
+        if self.measure_all || self.follow_tail {
+            self.scroll_target = None;
+        }
         self.laid_out_zoom = k;
         if self.settled.is_none() {
             self.settled = Some(keys.iter().copied().collect());

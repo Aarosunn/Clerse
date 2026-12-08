@@ -39,7 +39,17 @@ impl Workbench {
         l.win_of_node = d.win_of_node;
         l.request_of_item = d.request_of_item;
         l.title_key = d.title_key;
-        let moved = at(&l.node_of_item, d.cursor) != was;
+        let now = at(&l.node_of_item, d.cursor);
+        let moved = now != was;
+        // The selection followed a turn that just started onto its reply (not the user's move):
+        // the window follows the stream instead of scrolling to where the reply begins. Taken
+        // once, so a later move onto the same reply (its chat closed and reopened) is a plain
+        // move again.
+        let followed =
+            moved && l.model.followed.is_some() && now.and_then(|(_, n)| n) == l.model.followed;
+        if followed {
+            l.model.followed = None;
+        }
         self.cursor = d.cursor;
         self.cursor_shown = true;
         self.scene = scene;
@@ -52,7 +62,11 @@ impl Workbench {
         self.add_link_preview();
         self.sync(cx);
         if moved && let Some((w, i)) = self.cursor {
-            self.scroll_to(w, i, cx);
+            if followed {
+                self.follow_tail(w, cx);
+            } else {
+                self.scroll_to(w, i, cx);
+            }
         }
     }
 

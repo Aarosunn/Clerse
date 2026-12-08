@@ -189,11 +189,10 @@ fn a_tool_summary_line_unfolds_and_a_single_line_opens_its_window(cx: &mut TestA
     cx.run_until_parked();
 }
 
-#[gpui::test]
-fn the_plan_card_dismisses_to_a_note_and_the_note_reopens_it(cx: &mut TestAppContext) {
-    let (wb, cx) = open_live(cx);
+/// Reply 2 makes a plan with its Task tools: "a" done, "b" to do.
+fn add_plan(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     incoming(
-        &wb,
+        wb,
         cx,
         Incoming::msg(ServerMsg::event(Event::ToolUse {
             node_id: 2,
@@ -211,7 +210,7 @@ fn the_plan_card_dismisses_to_a_note_and_the_note_reopens_it(cx: &mut TestAppCon
         status,
     };
     incoming(
-        &wb,
+        wb,
         cx,
         Incoming::msg(ServerMsg::event(Event::PlanUpdated {
             node_id: 2,
@@ -221,6 +220,132 @@ fn the_plan_card_dismisses_to_a_note_and_the_note_reopens_it(cx: &mut TestAppCon
             ],
         })),
     );
+}
+
+/// Reply 2 grows far taller than its window, which is read from the top.
+fn long_reply_read_from_top(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
+    wb.update(cx, |t, cx| {
+        let l = t.live_mut().unwrap();
+        let n = l.model.nodes.iter_mut().find(|n| n.id == 2).unwrap();
+        n.content.text = "a line\n\n".repeat(80);
+        l.dirty = true;
+        t.windows[&1].update(cx, |w, _| {
+            w.follow_tail = false;
+            w.scroll.set_offset(point(px(0.), px(0.)));
+        });
+    });
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+}
+
+/// Index of the first item of window 1 that `pick` matches.
+fn item_of(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    pick: fn(&Item) -> bool,
+) -> Option<usize> {
+    wb.read_with(cx, |t, _| {
+        let w = t.scene.windows.iter().find(|w| w.id == 1).unwrap();
+        let Body::Thread { items, .. } = &w.body else {
+            panic!()
+        };
+        items.iter().position(pick)
+    })
+}
+
+/// Item `i` of window 1 as it shows (top, bottom; child bounds are unscrolled, so the offset is
+/// added) and the window body's view.
+fn shown(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    i: usize,
+) -> (Pixels, Pixels, gpui::Bounds<Pixels>) {
+    wb.read_with(cx, |t, cx| {
+        let s = t.windows[&1].read(cx).scroll.clone();
+        let (b, off) = (s.bounds_for_item(i).unwrap(), s.offset().y);
+        (b.top() + off, b.bottom() + off, s.bounds())
+    })
+}
+
+/// Far-off items are culled to spacers (A6) by where they show, scroll included: read at the
+/// end of a long reply, the plan card under it is drawn, not left a blank spacer (found by
+/// `scripts/e2e-fake.sh`: the plan turn's window showed an empty gap where its card was).
+#[gpui::test]
+fn the_plan_card_under_a_long_reply_is_drawn_when_scrolled_to(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    // The card arrives under a long reply read from the top, so it is not drawn in view yet
+    // (gpui keeps the last painted bounds of a selector).
+    long_reply_read_from_top(&wb, cx);
+    add_plan(&wb, cx);
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    assert!(item_of(&wb, cx, |i| matches!(i, Item::Plan(_))).is_some());
+    let view = wb.read_with(cx, |t, cx| t.windows[&1].read(cx).scroll.bounds());
+    let card = cx.debug_bounds("plan-dismiss");
+    assert!(
+        card.is_none_or(|b| b.top() > view.bottom()),
+        "not drawn in view yet: {card:?} vs {view:?}"
+    );
+    // Follow re-armed on a settled thread: one draw, which culls by the top and then jumps to
+    // the end. The window draws again by itself; nothing else asks for a frame here.
+    wb.update(cx, |t, cx| {
+        t.windows[&1].update(cx, |w, cx| {
+            w.follow_tail = true;
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    let (off, max) = wb.read_with(cx, |t, cx| {
+        let s = &t.windows[&1].read(cx).scroll;
+        (s.offset().y, s.max_offset().height)
+    });
+    assert!(max > px(0.), "the reply overflows the window");
+    assert_eq!(off, -max, "read at the end");
+    let card = cx.debug_bounds("plan-dismiss");
+    assert!(
+        card.is_some_and(|b| b.top() >= view.top() && b.bottom() <= view.bottom()),
+        "the card is drawn in view: {card:?} vs {view:?}"
+    );
+}
+
+/// `scroll_to_item` onto an item that changed while it was culled (a 1-line plan note that
+/// became the 3-line card): the scroll goes by the card's height, not the note's stale spacer,
+/// so the whole card lands in view.
+#[gpui::test]
+fn scrolling_to_an_item_that_grew_while_culled_shows_all_of_it(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    add_plan(&wb, cx);
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    click_on(cx, "plan-dismiss");
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    let note = item_of(&wb, cx, |i| matches!(i, Item::PlanNote { .. })).expect("the note");
+    long_reply_read_from_top(&wb, cx);
+    // The note's click brings the card back and scrolls to it (it is below the fold, so not
+    // through the pointer).
+    wb.update(cx, |t, cx| {
+        t.tool_click(1, note, crate::chat::items::ToolClick::Plan, cx)
+    });
+    cx.run_until_parked();
+    let card = item_of(&wb, cx, |i| matches!(i, Item::Plan(_))).expect("the card");
+    let (top, bottom, view) = shown(&wb, cx, card);
+    assert!(
+        top >= view.top() && bottom <= view.bottom(),
+        "{top:?}..{bottom:?} in {view:?}"
+    );
+    // Its x was painted there (a stale paint from when the card sat near the top would not be).
+    let x = cx.debug_bounds("plan-dismiss");
+    assert!(
+        x.is_some_and(|b| b.top() >= top && b.bottom() <= bottom),
+        "the card is drawn there: {x:?}"
+    );
+}
+
+#[gpui::test]
+fn the_plan_card_dismisses_to_a_note_and_the_note_reopens_it(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    add_plan(&wb, cx);
     let has = |wb: &Entity<Workbench>, cx: &mut VisualTestContext, plan: bool| {
         wb.read_with(cx, |t, _| {
             t.scene.windows.iter().any(|w| match &w.body {
@@ -241,52 +366,19 @@ fn the_plan_card_dismisses_to_a_note_and_the_note_reopens_it(cx: &mut TestAppCon
     cx.run_until_parked();
     assert!(has(&wb, cx, false), "the card became the note");
     // A long reply above, read from the top: the card would come back below the fold.
-    wb.update(cx, |t, cx| {
-        let l = t.live_mut().unwrap();
-        let n = l.model.nodes.iter_mut().find(|n| n.id == 2).unwrap();
-        n.content.text = "a line\n\n".repeat(80);
-        l.dirty = true;
-        t.windows[&1].update(cx, |w, _| {
-            w.follow_tail = false;
-            w.scroll.set_offset(point(px(0.), px(0.)));
-        });
-    });
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    long_reply_read_from_top(&wb, cx);
     // The note's own click (it is below the fold here, so not through the pointer).
-    let note = wb.read_with(cx, |t, _| {
-        let w = t.scene.windows.iter().find(|w| w.id == 1).unwrap();
-        let Body::Thread { items, .. } = &w.body else {
-            panic!()
-        };
-        (items.iter())
-            .position(|i| matches!(i, Item::PlanNote { .. }))
-            .unwrap()
-    });
+    let note = item_of(&wb, cx, |i| matches!(i, Item::PlanNote { .. })).unwrap();
     wb.update(cx, |t, cx| {
         t.tool_click(1, note, crate::chat::items::ToolClick::Plan, cx)
     });
     cx.run_until_parked();
     assert!(has(&wb, cx, true), "the note brought the card back");
     // ...scrolled into view (F verify4 05), not left under the composer.
-    let item = wb.read_with(cx, |t, _| {
-        let w = t.scene.windows.iter().find(|w| w.id == 1).unwrap();
-        let Body::Thread { items, .. } = &w.body else {
-            panic!()
-        };
-        items
-            .iter()
-            .position(|i| matches!(i, Item::Plan(_)))
-            .unwrap()
-    });
+    let item = item_of(&wb, cx, |i| matches!(i, Item::Plan(_))).unwrap();
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
-    let (top, bottom, view) = wb.read_with(cx, |t, cx| {
-        let s = t.windows[&1].read(cx).scroll.clone();
-        // Child bounds are unscrolled: add the offset for where the card shows.
-        let (b, off) = (s.bounds_for_item(item).unwrap(), s.offset().y);
-        (b.origin.y + off, b.bottom() + off, s.bounds())
-    });
+    let (top, bottom, view) = shown(&wb, cx, item);
     assert!(
         top >= view.origin.y && bottom <= view.bottom(),
         "{top:?}..{bottom:?} in {view:?}"
