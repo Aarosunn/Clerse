@@ -100,7 +100,7 @@ impl Waiting {
             filled("waiting row clock", &r.clock)?;
             if let Some(o) = &r.open {
                 btns("waiting buttons", &o.buttons)?;
-                if let Some(c) = o.bar
+                if let Some(c) = &o.bar
                     && !(0.0..=1.0).contains(&c.fraction)
                 {
                     return Err("countdown fraction outside 0..1".into());

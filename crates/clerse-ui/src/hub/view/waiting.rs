@@ -72,21 +72,25 @@ pub fn long(c: &Code, w: f32) -> bool {
     code_rows(c, w) > CAP_ROWS
 }
 
-/// The open row's height in the sheet, from its parts (design px): its 48 header, the 2 px bar,
-/// the body's padding (16 top, 20 bottom) and gaps of 16 between why, the code box and the
-/// buttons (28), the reply box when it is open. Used by the geometry test.
-pub fn open_h(o: &WaitOpen, sheet_w: f32) -> f32 {
+/// The open row's height in the sheet, from its parts (design px): the 1 px divider above every
+/// row but the first, its 48 header, the 2 px bar when it has one, the body's padding (16 top,
+/// 20 bottom) and gaps of 16 between why, the code box and the buttons (28), the reply box when
+/// it is open. Used by the geometry test.
+pub fn open_h(o: &WaitOpen, sheet_w: f32, first: bool) -> f32 {
     let w = code_w(sheet_w);
     let rows = if o.code.expanded || !long(&o.code, w) {
         code_rows(&o.code, w)
     } else {
         CAP_ROWS
     };
-    let more = if long(&o.code, w) { 33. } else { 0. };
+    // "Show all" / "Show less": 32 tall, its top border inside it.
+    let more = if long(&o.code, w) { 32. } else { 0. };
     let code = rows as f32 * WAIT_CODE_LINE + 20. + 2. + more;
+    let divider = if first { 0. } else { 1. };
+    let bar = if o.bar.is_some() { 2. } else { 0. };
     let reason = o.reason.as_ref().map_or(0., |_| 20. + 16.);
     let reply = o.reply.as_ref().map_or(0., |_| 16. + 38. + 8. + 14.);
-    WAIT_ROW_H + 2. + 16. + reason + code + 16. + 28. + reply + 20.
+    divider + WAIT_ROW_H + bar + 16. + reason + code + 16. + 28. + reply + 20.
 }
 
 fn tone(t: Tone) -> (u32, FontWeight) {
@@ -171,10 +175,28 @@ fn code_box(c: &Code, sheet_w: f32, copied: bool, tx: &Tx) -> Div {
         .flex_col()
         .overflow_hidden()
         .children(lines);
+    // Capped: its first rows, the last ones under a 40 px fade at its own bottom (menu.css
+    // `.full.cap pre::after`).
     let pre = if capped {
-        pre.max_h(u(CAP_ROWS as f32 * WAIT_CODE_LINE + 20.))
+        div()
+            .relative()
+            .child(pre.max_h(u(CAP_ROWS as f32 * WAIT_CODE_LINE + 20.)))
+            .child(
+                div()
+                    .debug_selector(|| "wait-fade".into())
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .bottom_0()
+                    .h(u(40.))
+                    .bg(gpui::linear_gradient(
+                        180.,
+                        gpui::linear_color_stop(color_a(WAIT_CODE << 8), 0.),
+                        gpui::linear_color_stop(color(WAIT_CODE), 1.),
+                    )),
+            )
     } else {
-        pre
+        div().child(pre)
     };
     let (copy_c, copy_label) = if copied {
         (SUCCESS, "Copied")
@@ -209,24 +231,8 @@ fn code_box(c: &Code, sheet_w: f32, copied: bool, tx: &Tx) -> Div {
         .border_1()
         .border_color(color(STATUS_RULE))
         .overflow_hidden()
-        .child(pre)
+        .child(pre.debug_selector(|| "wait-pre".into()))
         .child(copy);
-    if capped {
-        // The fade over the last rows (menu.css `.full.cap pre::after`: 40 px, above the line).
-        b = b.child(
-            div()
-                .absolute()
-                .left_0()
-                .right_0()
-                .bottom(u(33.))
-                .h(u(40.))
-                .bg(gpui::linear_gradient(
-                    180.,
-                    gpui::linear_color_stop(color_a(WAIT_CODE << 8), 0.),
-                    gpui::linear_color_stop(color(WAIT_CODE), 1.),
-                )),
-        );
-    }
     if long {
         let n = c.lines.len();
         let label = if c.expanded {
@@ -262,6 +268,28 @@ fn code_box(c: &Code, sheet_w: f32, copied: bool, tx: &Tx) -> Div {
         );
     }
     b
+}
+
+/// The countdown's drain: one per scene, keyed by its request and its time left, so a scene
+/// drawn mid-second starts its own drain from its own value (no time taken off twice, no snap
+/// back at the next tick) and two requests never share one.
+pub fn drain_id(c: &Countdown) -> gpui::ElementId {
+    gpui::ElementId::NamedInteger(sh(&format!("wait-bar-{}", c.request)), c.left_ms)
+}
+
+/// The bar's fill `t` of the way through its drain: from the scene's share of the `full` track
+/// to empty, over the time left (menu.js `drain`).
+pub fn bar_w(full: f32, fraction: f32, t: f32) -> f32 {
+    full * fraction * (1. - t)
+}
+
+/// Text at `size` in the UI face that takes its colour from its parent.
+fn text_inherit(size: f32) -> Div {
+    div()
+        .font_family(ui_font())
+        .text_size(u(size))
+        .line_height(gpui::relative(1.25))
+        .whitespace_nowrap()
 }
 
 /// A decision button (menu.css `.ch button`): its keycap, then its label; the primary's keycap
@@ -307,7 +335,8 @@ fn button(b: &Btn, tx: &Tx) -> AnyElement {
         .cursor_pointer()
         .hover(|d| d.bg(color_a(WAIT_TRACK_A)).text_color(color(CREAM)))
         .child(cap)
-        .child(text(TYPE_MONO_CODE, WAIT_MUTED).child(sh(&b.label)));
+        // The label takes the button's colour, so it lights with the hover (menu.css 294).
+        .child(text_inherit(TYPE_MONO_CODE).child(sh(&b.label)));
     // "open thread" sits at the right end (menu.css `.ch button:last-child`; the row puts a
     // spacer before it, see `open_body`).
     let el = if b.key == "↵" { el.mr(u(-10.)) } else { el };
@@ -320,20 +349,17 @@ fn button(b: &Btn, tx: &Tx) -> AnyElement {
 /// The selected row's body (menu.js `.wr-x`): the bar, then why, the code box, the buttons and
 /// the reply box.
 fn open_body(o: &WaitOpen, sheet_w: f32, ui_: &WaitUi, tx: &Tx) -> Div {
-    let bar = o.bar.map(|c| {
+    let bar = o.bar.as_ref().map(|c| {
         let full = sheet_w - 2.;
-        let left = c.left_ms.max(1) as f32;
-        // One second at a time from the scene's value, keyed by the second, so each new scene
-        // (the 1 s ticker) carries on from where the last left off.
-        let d = c.left_ms.min(1000);
+        let fraction = c.fraction;
         let fill = motion::drain(
             div()
                 .debug_selector(|| "wait-bar-fill".into())
                 .h_full()
                 .bg(color(WAIT_COUNTDOWN)),
-            ("wait-bar", (c.left_ms / 1000) as usize),
-            d,
-            move |el, t| el.w(u(full * c.fraction * (1. - t * d as f32 / left))),
+            drain_id(c),
+            c.left_ms,
+            move |el, t| el.w(u(bar_w(full, fraction, t))),
         );
         div()
             .debug_selector(|| "wait-bar".into())
@@ -569,6 +595,9 @@ pub fn sheet(s: &Waiting, (w, h): (f32, f32), tx: &Tx, ui_: &WaitUi) -> AnyEleme
         keys_sheet(
             keys_panel(&k.title, KEYS_HINT, &groups)
                 .debug_selector(|| "wait-keys-sheet".into())
+                // Only a click on the scrim closes it (menu.js 531 `e.target === el`): the
+                // panel's hitbox blocks the mouse, so the scrim's below it is not hovered and
+                // its mouse-down does not fire.
                 .occlude(),
         )
         .occlude()

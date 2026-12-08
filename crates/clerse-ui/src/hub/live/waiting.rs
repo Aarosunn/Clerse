@@ -315,6 +315,7 @@ pub(super) fn countdown(r: &PermissionRequest, now: i64) -> Option<Countdown> {
     }
     let left = (r.deadline_ms - now).clamp(0, span);
     Some(Countdown {
+        request: r.request_id.clone(),
         fraction: left as f32 / span as f32,
         left_ms: left as u64,
     })

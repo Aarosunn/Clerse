@@ -640,7 +640,7 @@ mod tests {
                 ("wiki.hyprland.org/…/Binds", "4:05"),
             ]
         );
-        let bar = list.rows[0].open.as_ref().unwrap().bar.unwrap();
+        let bar = list.rows[0].open.as_ref().unwrap().bar.clone().unwrap();
         assert!((bar.fraction - 41. / 60.).abs() < 1e-4);
         assert_eq!(list.rows[0].place, "clerse / Permission timeouts");
         let open = w("hub-waiting-open");

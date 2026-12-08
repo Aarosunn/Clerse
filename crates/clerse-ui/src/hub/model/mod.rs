@@ -307,8 +307,10 @@ pub struct Empty {
 /// A request's countdown at the scene's clock: the share of its whole span still left, and the
 /// time left. The view drains the bar from `fraction` to empty over `left_ms` (menu.js `drain`),
 /// so it moves every frame without a new scene.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Countdown {
+    /// The request it counts down (the view keys the drain by it).
+    pub request: String,
     pub fraction: f32,
     pub left_ms: u64,
 }

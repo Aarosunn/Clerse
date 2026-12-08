@@ -337,6 +337,7 @@ fn the_bar_is_the_share_of_the_requests_span_left() {
     assert_eq!(
         bar(&l),
         Some(Countdown {
+            request: "b".into(),
             fraction: 0.,
             left_ms: 0
         })

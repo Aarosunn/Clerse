@@ -884,26 +884,95 @@ fn the_open_row_is_as_tall_as_its_parts_capped_until_e(cx: &mut TestAppContext) 
     let (o, w) = open_row(&wb, cx);
     assert!(!waiting::long(&o.code, waiting::code_w(w)));
     assert!(
-        (h(cx) - waiting::open_h(&o, w)).abs() < 1.,
+        (h(cx) - waiting::open_h(&o, w, true)).abs() < 1.,
         "{} vs {}",
         h(cx),
-        waiting::open_h(&o, w)
+        waiting::open_h(&o, w, true)
     );
     // The script is capped at seven rows with its footer; e opens all twelve.
     cx.simulate_keystrokes("j");
     let (o, w) = open_row(&wb, cx);
     assert!(waiting::long(&o.code, waiting::code_w(w)));
     let capped = h(cx);
-    assert!((capped - waiting::open_h(&o, w)).abs() < 1., "{capped}");
+    assert!(
+        (capped - waiting::open_h(&o, w, false)).abs() < 1.,
+        "{capped}"
+    );
     cx.simulate_keystrokes("e");
     let (o, w) = open_row(&wb, cx);
     assert!(o.code.expanded);
     let all = h(cx);
-    assert!((all - waiting::open_h(&o, w)).abs() < 1., "{all}");
+    assert!((all - waiting::open_h(&o, w, false)).abs() < 1., "{all}");
     assert!(
         (all - capped - 5. * WAIT_CODE_LINE).abs() < 1.,
         "{all} vs {capped}"
     );
+}
+
+/// menu.css `.full.cap pre::after`: the fade covers the capped box's last 40 px, down to the
+/// "Show all" line, with no bare strip between.
+#[gpui::test]
+fn the_capped_codes_fade_ends_where_show_all_begins(cx: &mut TestAppContext) {
+    let (_, cx) = open_waiting(cx);
+    cx.simulate_keystrokes("j");
+    cx.run_until_parked();
+    let fade = cx.debug_bounds("wait-fade").expect("fade");
+    let pre = cx.debug_bounds("wait-pre").expect("pre");
+    let more = cx.debug_bounds("wait-more").expect("show all");
+    assert_eq!(fade.size.height, px(40.));
+    assert_eq!(fade.bottom(), pre.bottom());
+    assert_eq!(fade.bottom(), more.origin.y);
+    assert_eq!(more.size.height, px(32.));
+}
+
+/// menu.js 531: only a click on the scrim closes the keys sheet, not one on its panel.
+#[gpui::test]
+fn a_click_inside_the_keys_panel_keeps_it_up(cx: &mut TestAppContext) {
+    let (wb, cx) = open_waiting(cx);
+    let keys_up =
+        |wb: &Entity<Workbench>, cx: &mut gpui::VisualTestContext| match menu_scene(wb, cx).overlay
+        {
+            Some(Overlay::Waiting(w)) => w.keys.is_some(),
+            _ => panic!("Waiting is not up"),
+        };
+    cx.simulate_keystrokes("?");
+    cx.run_until_parked();
+    assert!(keys_up(&wb, cx));
+    click_on(cx, "wait-keys-sheet");
+    assert!(keys_up(&wb, cx), "a click on the panel closed it");
+    // The scrim above the panel closes it.
+    let panel = cx.debug_bounds("wait-keys-sheet").expect("panel");
+    cx.simulate_click(
+        gpui::point(panel.center().x, panel.origin.y - px(10.)),
+        Modifiers::default(),
+    );
+    cx.run_until_parked();
+    assert!(!keys_up(&wb, cx));
+}
+
+/// A scene drawn mid-drain starts its own drain where the last one has got to (no time taken
+/// off twice, no snap back), and two requests never share a drain.
+#[test]
+fn the_bar_drains_on_from_each_new_scene() {
+    let at = |left_ms: u64| Countdown {
+        request: "r1".into(),
+        fraction: left_ms as f32 / 60_000.,
+        left_ms,
+    };
+    let (first, later) = (at(30_000), at(29_600));
+    // 400 ms into the first scene's drain is where the later scene starts.
+    let t = 400. / first.left_ms as f32;
+    let full = 798.;
+    let was = waiting::bar_w(full, first.fraction, t);
+    assert!((was - waiting::bar_w(full, later.fraction, 0.)).abs() < 1e-3);
+    assert_ne!(waiting::drain_id(&first), waiting::drain_id(&later));
+    // And it ends empty at the deadline.
+    assert_eq!(waiting::bar_w(full, later.fraction, 1.), 0.);
+    let other = Countdown {
+        request: "r2".into(),
+        ..first.clone()
+    };
+    assert_ne!(waiting::drain_id(&first), waiting::drain_id(&other));
 }
 
 #[gpui::test]
