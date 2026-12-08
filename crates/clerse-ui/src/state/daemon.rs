@@ -162,7 +162,7 @@ impl Model {
                 self.on_send_failed(call);
                 match call {
                     // Gone already (timed out, another window answered): same as resolved.
-                    Call::PermissionRespond { request_id, .. } if e.code == "not_found" => {
+                    Call::PermissionRespond { request_id, .. } if e.code == ErrorCode::NotFound => {
                         self.drop_permission(request_id);
                     }
                     Call::ProjectAdd { path } => {

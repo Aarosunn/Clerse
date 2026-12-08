@@ -256,9 +256,33 @@ pub enum Outcome {
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct RpcError {
-    /// One of: `bad_request`, `not_found`, `busy`, `internal`.
-    pub code: String,
+    pub code: ErrorCode,
+    /// Display text only: clients branch on `code`.
     pub message: String,
+}
+
+impl RpcError {
+    pub fn new(code: ErrorCode, message: impl Into<String>) -> RpcError {
+        RpcError {
+            code,
+            message: message.into(),
+        }
+    }
+}
+
+/// What kind of failure an [`RpcError`] is. On the wire: the snake_case name.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ErrorCode {
+    /// Malformed or invalid params, an unknown method, or a request the method refuses.
+    BadRequest,
+    NotFound,
+    /// That chat already runs a turn, or `global/max_concurrent_turns` turns run (ADR 0008).
+    Busy,
+    Internal,
+    /// A code this build does not know (a newer daemon): a failure; show `message`.
+    #[serde(other)]
+    Unknown,
 }
 
 /// Anything the daemon writes to a client.

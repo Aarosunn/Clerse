@@ -90,10 +90,7 @@ impl App {
         root: clerse_protocol::NodeId,
         max: usize,
     ) -> Result<Arc<Notify>, clerse_protocol::RpcError> {
-        let busy = |m: String| clerse_protocol::RpcError {
-            code: "busy".into(),
-            message: m,
-        };
+        let busy = |m: String| clerse_protocol::RpcError::new(clerse_protocol::ErrorCode::Busy, m);
         let mut turns = self.turns.lock().unwrap_or_else(|e| e.into_inner());
         if turns.contains_key(&root) {
             return Err(busy("this chat already has a turn running".into()));

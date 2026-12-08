@@ -101,7 +101,7 @@ impl Client {
                     return match r.outcome {
                         Outcome::Result(v) => Ok(v),
                         Outcome::Error(e) => {
-                            Err(format!("{method} failed: {}: {}", e.code, e.message))
+                            Err(format!("{method} failed: {:?}: {}", e.code, e.message))
                         }
                     };
                 }

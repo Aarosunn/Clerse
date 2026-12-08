@@ -10,8 +10,8 @@ use crate::data::store::{cancel_pending, now_ms};
 use crate::execution::pool::{self, Key, Live};
 use crate::features::context;
 use clerse_protocol::{
-    AttachmentInput, AttachmentKind, AttachmentRef, EndReason, Event, Node, NodeContent, NodeId,
-    NodeStatus, PermissionMode, PermissionOutcome, ProjectId, Role, RpcError, ToolCall,
+    AttachmentInput, AttachmentKind, AttachmentRef, EndReason, ErrorCode, Event, Node, NodeContent,
+    NodeId, NodeStatus, PermissionMode, PermissionOutcome, ProjectId, Role, RpcError, ToolCall,
     ToolPermission, TurnOptions, TurnStarted,
 };
 use serde_json::{Value, json};
@@ -92,17 +92,15 @@ pub(crate) fn classify(is_error: bool, api_status: Option<u16>) -> EndReason {
 // ---------- turn.send ----------
 
 pub(crate) fn bad_request(msg: impl Into<String>) -> RpcError {
-    RpcError {
-        code: "bad_request".into(),
-        message: msg.into(),
-    }
+    RpcError::new(ErrorCode::BadRequest, msg)
+}
+
+pub(crate) fn not_found(msg: impl Into<String>) -> RpcError {
+    RpcError::new(ErrorCode::NotFound, msg)
 }
 
 pub fn internal(e: impl std::fmt::Display) -> RpcError {
-    RpcError {
-        code: "internal".into(),
-        message: e.to_string(),
-    }
+    RpcError::new(ErrorCode::Internal, e.to_string())
 }
 
 /// Releases a chat's turn slot when dropped (turn finished, failed, or aborted).
@@ -128,10 +126,7 @@ pub(crate) fn root_of(app: &App, id: NodeId) -> Result<NodeId, RpcError> {
             .store
             .get_node(id)
             .map_err(internal)?
-            .ok_or_else(|| RpcError {
-                code: "not_found".into(),
-                message: format!("no node {id}"),
-            })?;
+            .ok_or_else(|| not_found(format!("no node {id}")))?;
         let ancestors = app.store.ancestors(node.id).map_err(internal)?;
         let root = ancestors.first().unwrap_or(&node);
         match root.content.resend_of {
@@ -145,10 +140,7 @@ pub(crate) fn root_of(app: &App, id: NodeId) -> Result<NodeId, RpcError> {
 /// `not_found` for a node in a deleted branch: nothing grows there until it is restored.
 pub(crate) fn not_hidden(app: &App, id: NodeId) -> Result<(), RpcError> {
     if app.store.is_hidden(id).map_err(internal)? {
-        return Err(RpcError {
-            code: "not_found".into(),
-            message: format!("node {id} is in a deleted branch"),
-        });
+        return Err(not_found(format!("node {id} is in a deleted branch")));
     }
     Ok(())
 }
@@ -347,10 +339,7 @@ fn begin_turn(
         .store
         .get_node(node_id)
         .map_err(internal)?
-        .ok_or_else(|| RpcError {
-            code: "not_found".into(),
-            message: format!("no node {node_id}"),
-        })?;
+        .ok_or_else(|| not_found(format!("no node {node_id}")))?;
     not_hidden(app, node_id)?;
     let project = app
         .store
@@ -388,10 +377,10 @@ fn begin_turn(
         }
         // A reply still being written has nothing to continue from (and its chat is busy).
         if target.status == NodeStatus::Streaming {
-            return Err(RpcError {
-                code: "busy".into(),
-                message: "that reply is still being written".into(),
-            });
+            return Err(RpcError::new(
+                ErrorCode::Busy,
+                "that reply is still being written",
+            ));
         }
         let is_draft = target.role == Role::User; // (non-draft users were rejected above)
         let prompt = prompt.expect("send always has a prompt");
@@ -1288,7 +1277,11 @@ mod tests {
             "a\tb",
             "a".repeat(101).as_str(),
         ] {
-            assert_eq!(check_model(bad).unwrap_err().code, "bad_request", "{bad:?}");
+            assert_eq!(
+                check_model(bad).unwrap_err().code,
+                ErrorCode::BadRequest,
+                "{bad:?}"
+            );
         }
     }
 }

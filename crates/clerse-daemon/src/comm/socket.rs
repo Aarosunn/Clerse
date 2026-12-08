@@ -1,7 +1,7 @@
 //! Unix-socket server: NDJSON requests in, responses + subscribed events out.
 
 use crate::control::permissions;
-use crate::drivers::claude::{self, internal};
+use crate::drivers::claude::{self, bad_request, internal, not_found};
 use crate::features::{chat, context};
 use crate::{App, execution};
 use clerse_protocol::{
@@ -105,10 +105,10 @@ async fn serve(app: Arc<App>, stream: UnixStream) {
                     // Answer, then drop the connection: the rest of the line cannot be trusted.
                     let r = Response {
                         id: 0,
-                        outcome: Outcome::Error(err(
-                            "bad_request",
-                            format!("request line over {} MB", MAX_LINE >> 20),
-                        )),
+                        outcome: Outcome::Error(bad_request(format!(
+                            "request line over {} MB",
+                            MAX_LINE >> 20
+                        ))),
                     };
                     let _ = wr.write_all(encode(&r).as_bytes()).await;
                     // Discard what is still coming (not buffered), or closing with unread data
@@ -219,22 +219,15 @@ fn handle_line(
                 .unwrap_or(0);
             Response {
                 id,
-                outcome: Outcome::Error(err("bad_request", format!("invalid request: {e}"))),
+                outcome: Outcome::Error(bad_request(format!("invalid request: {e}"))),
             }
         }
     }
 }
 
-fn err(code: &str, message: impl Into<String>) -> RpcError {
-    RpcError {
-        code: code.into(),
-        message: message.into(),
-    }
-}
-
 /// `canvas.set` input: finite numbers, zoom > 0, sizes >= 0, known kinds, at most 4096 windows.
 fn check_layout(l: &CanvasLayout) -> Result<(), RpcError> {
-    let bad = |m: &str| Err(err("bad_request", m));
+    let bad = |m: &str| Err(bad_request(m));
     if l.windows.len() > 4096 {
         return bad("at most 4096 windows");
     }
@@ -267,7 +260,7 @@ fn dispatch(
     let project_exists = |id: ProjectId| -> Result<(), RpcError> {
         match store.get_project(id).map_err(internal)? {
             Some(_) => Ok(()),
-            None => Err(err("not_found", format!("no project {id}"))),
+            None => Err(not_found(format!("no project {id}"))),
         }
     };
     match call {
@@ -312,14 +305,14 @@ fn dispatch(
             },
         )?),
         Call::ProjectAdd { path } => {
-            let canon = std::fs::canonicalize(&path)
-                .map_err(|e| err("bad_request", format!("{path}: {e}")))?;
+            let canon =
+                std::fs::canonicalize(&path).map_err(|e| bad_request(format!("{path}: {e}")))?;
             if !canon.is_dir() {
-                return Err(err("bad_request", format!("{path} is not a directory")));
+                return Err(bad_request(format!("{path} is not a directory")));
             }
             let path = canon
                 .to_str()
-                .ok_or_else(|| err("bad_request", "path is not valid UTF-8"))?;
+                .ok_or_else(|| bad_request("path is not valid UTF-8"))?;
             let name = canon
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
@@ -342,7 +335,7 @@ fn dispatch(
             store
                 .get_node(node_id)
                 .map_err(internal)?
-                .ok_or_else(|| err("not_found", format!("no node {node_id}")))?;
+                .ok_or_else(|| not_found(format!("no node {node_id}")))?;
             let tasks = store.plan_at(node_id).map_err(internal)?;
             to_value(tasks.map(|p| p.0).unwrap_or_default())
         }
@@ -359,20 +352,16 @@ fn dispatch(
             let node = store
                 .get_node(node_id)
                 .map_err(internal)?
-                .ok_or_else(|| err("not_found", format!("no node {node_id}")))?;
+                .ok_or_else(|| not_found(format!("no node {node_id}")))?;
             claude::not_hidden(app, node_id)?;
             if node.parent_id.is_none() {
-                return Err(err(
-                    "bad_request",
+                return Err(bad_request(
                     "a chat goes to the archive: chat.update with state \"archived\"",
                 ));
             }
             let sub = store.subtree(node_id).map_err(internal)?;
             if sub.iter().any(|n| n.status == NodeStatus::Streaming) {
-                return Err(err(
-                    "bad_request",
-                    "stop the branch's turn before deleting it",
-                ));
+                return Err(bad_request("stop the branch's turn before deleting it"));
             }
             store.soft_delete_node(node_id).map_err(internal)?;
             app.emit(node.project_id, Event::NodeDeleted { node_id });
@@ -382,7 +371,7 @@ fn dispatch(
             let node = store
                 .get_node(node_id)
                 .map_err(internal)?
-                .ok_or_else(|| err("not_found", format!("no node {node_id}")))?;
+                .ok_or_else(|| not_found(format!("no node {node_id}")))?;
             if !store.restore_node(node_id).map_err(internal)? {
                 return to_value(Vec::<Node>::new());
             }
@@ -414,10 +403,7 @@ fn dispatch(
             if let Some(pid) = parent_id {
                 let parent = store.get_node(pid).map_err(internal)?;
                 if parent.is_none_or(|p| p.project_id != project_id) {
-                    return Err(err(
-                        "not_found",
-                        format!("no node {pid} in project {project_id}"),
-                    ));
+                    return Err(not_found(format!("no node {pid} in project {project_id}")));
                 }
                 claude::not_hidden(app, pid)?;
             }
@@ -491,7 +477,7 @@ fn dispatch(
         Call::ViewRestore { view_id } => to_value(crate::features::views::restore(app, view_id)?),
         Call::AttachmentGet { id } => match store.get_attachment(id).map_err(internal)? {
             Some(a) => to_value(a),
-            None => Err(err("not_found", format!("no attachment {id}"))),
+            None => Err(not_found(format!("no attachment {id}"))),
         },
         Call::TurnResend { node_id, prompt } => {
             to_value(claude::resend_turn(app, node_id, prompt)?)
@@ -500,7 +486,7 @@ fn dispatch(
             let node = store
                 .get_node(node_id)
                 .map_err(internal)?
-                .ok_or_else(|| err("not_found", format!("no node {node_id}")))?;
+                .ok_or_else(|| not_found(format!("no node {node_id}")))?;
             let stored = store
                 .get_setting(&context::setting_scope(node.id), context::SETTING_KEY)
                 .map_err(internal)?;
@@ -568,7 +554,7 @@ fn dispatch(
                     Value::Null => {}
                     Value::String(m) if m.is_empty() => {}
                     Value::String(m) => claude::check_model(m)?,
-                    _ => return Err(err("bad_request", "model must be a string or null")),
+                    _ => return Err(bad_request("model must be a string or null")),
                 }
             }
             // How many chats may run a turn at once (ADR 0008): a whole number 1-8, or null for 2.
@@ -577,10 +563,7 @@ fn dispatch(
                     Some(1..=8) => {}
                     _ if value.is_null() => {}
                     _ => {
-                        return Err(err(
-                            "bad_request",
-                            "max_concurrent_turns must be 1-8 or null",
-                        ));
+                        return Err(bad_request("max_concurrent_turns must be 1-8 or null"));
                     }
                 }
             }
@@ -594,10 +577,11 @@ fn dispatch(
                 && !value.is_null()
                 && !value.as_u64().is_some_and(|n| range.contains(&n))
             {
-                return Err(err(
-                    "bad_request",
-                    format!("{key} must be {}-{} or null", range.start(), range.end()),
-                ));
+                return Err(bad_request(format!(
+                    "{key} must be {}-{} or null",
+                    range.start(),
+                    range.end()
+                )));
             }
             store.set_setting(&scope, &key, &value).map_err(internal)?;
             if key == "max_live_processes" {

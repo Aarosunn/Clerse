@@ -94,7 +94,7 @@ fn failed_send_restores_prompt_only_into_an_empty_input() {
     m.on_send_failed(&call);
     assert_eq!(m.prompt.text, "newer");
     // A late busy reply doesn't clobber a newer draft either.
-    m.on_response(&call, Err(rpc("busy")));
+    m.on_response(&call, Err(rpc(ErrorCode::Busy)));
     assert_eq!(m.prompt.text, "newer");
     assert!(m.status_is_error());
 }
@@ -352,7 +352,7 @@ fn malformed_question_falls_back_to_yes_no_and_decline_works() {
 
 #[test]
 fn permission_respond_reply_removes_the_request() {
-    for result in [Ok(json!(null)), Err(rpc("not_found"))] {
+    for result in [Ok(json!(null)), Err(rpc(ErrorCode::NotFound))] {
         let mut m = model();
         m.apply(Event::ControlRequest(permission("r1", "Bash", json!({}))));
         m.apply(Event::ControlRequest(permission("r2", "Bash", json!({}))));
@@ -365,7 +365,7 @@ fn permission_respond_reply_removes_the_request() {
     // Other errors keep the modal answerable.
     let mut m = model();
     m.apply(Event::ControlRequest(permission("r1", "Bash", json!({}))));
-    m.on_response(&respond_call("r1"), Err(rpc("internal")));
+    m.on_response(&respond_call("r1"), Err(rpc(ErrorCode::Internal)));
     assert_eq!(m.mode, Mode::Modal);
     assert_eq!(m.permissions.len(), 1);
     assert!(m.status_is_error());
@@ -381,7 +381,7 @@ fn project_add_error_reopens_the_input_with_the_path() {
     let call = Call::ProjectAdd {
         path: "/home/me/x".into(),
     };
-    m.on_response(&call, Err(rpc("bad_request")));
+    m.on_response(&call, Err(rpc(ErrorCode::BadRequest)));
     assert_eq!(m.mode, Mode::AddProject);
     assert_eq!(m.path_input.text, "/home/me/x");
 }
@@ -429,7 +429,7 @@ fn multi_codepoint_text_is_inserted() {
 #[test]
 fn status_error_flag_and_turn_outcomes() {
     let mut m = model();
-    m.on_response(&Call::ProjectList {}, Err(rpc("internal")));
+    m.on_response(&Call::ProjectList {}, Err(rpc(ErrorCode::Internal)));
     assert!(m.status_is_error());
     m.status = "ok".into();
     assert!(!m.status_is_error());

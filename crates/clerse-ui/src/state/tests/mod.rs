@@ -1,5 +1,5 @@
 use super::*;
-use clerse_protocol::NodeContent;
+use clerse_protocol::{ErrorCode, NodeContent};
 use serde_json::json;
 
 mod chats;
@@ -107,11 +107,8 @@ fn permission(id: &str, tool: &str, input: Value) -> PermissionRequest {
     }
 }
 
-fn rpc(code: &str) -> RpcError {
-    RpcError {
-        code: code.into(),
-        message: "boom".into(),
-    }
+fn rpc(code: ErrorCode) -> RpcError {
+    RpcError::new(code, "boom")
 }
 
 fn respond_call(id: &str) -> Call {

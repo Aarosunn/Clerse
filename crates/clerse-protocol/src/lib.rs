@@ -150,6 +150,31 @@ mod tests {
     }
 
     #[test]
+    fn error_codes_are_typed_and_an_unknown_one_reads() {
+        // The wire text is unchanged (snake_case strings); a client branches on the enum.
+        let e: RpcError =
+            serde_json::from_value(json!({"code": "not_found", "message": "no node 3"})).unwrap();
+        assert_eq!(e, RpcError::new(ErrorCode::NotFound, "no node 3"));
+        for (code, text) in [
+            (ErrorCode::BadRequest, "bad_request"),
+            (ErrorCode::NotFound, "not_found"),
+            (ErrorCode::Busy, "busy"),
+            (ErrorCode::Internal, "internal"),
+        ] {
+            assert_eq!(serde_json::to_value(code).unwrap(), json!(text));
+        }
+        // A code a newer daemon adds is a failure this build does not know, not a parse error
+        // that would lose the whole response.
+        let r: Response =
+            serde_json::from_value(json!({"id": 4, "error": {"code": "someday", "message": "m"}}))
+                .unwrap();
+        assert_eq!(
+            r.outcome,
+            Outcome::Error(RpcError::new(ErrorCode::Unknown, "m"))
+        );
+    }
+
+    #[test]
     fn control_request_event_is_flat() {
         let ev = Event::ControlRequest(PermissionRequest {
             request_id: "r1".into(),

@@ -7,12 +7,12 @@ use crate::control::permissions;
 use crate::data::store::now_ms;
 use crate::drivers::claude::{
     AbortOnDrop, CliEvent, KillGroup, STDERR_TAIL_BYTES, TASK_LIST_ENV, aside_command, bad_request,
-    check_model, check_prompt, classify, internal, parse_line, per_turn_cost, replay_text,
-    setting_str, task_list_id,
+    check_model, check_prompt, classify, internal, not_found, parse_line, per_turn_cost,
+    replay_text, setting_str, task_list_id,
 };
 use clerse_protocol::{
-    Aside, AsideId, EndReason, Event, Node, NodeContent, NodeId, NodeStatus, Role, RpcError,
-    ToolCall, TurnOptions,
+    Aside, AsideId, EndReason, ErrorCode, Event, Node, NodeContent, NodeId, NodeStatus, Role,
+    RpcError, ToolCall, TurnOptions,
 };
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -36,10 +36,7 @@ pub fn ask(app: &Arc<App>, node_id: NodeId, prompt: String) -> Result<Aside, Rpc
         .store
         .get_node(node_id)
         .map_err(internal)?
-        .ok_or_else(|| RpcError {
-            code: "not_found".into(),
-            message: format!("no node {node_id}"),
-        })?;
+        .ok_or_else(|| not_found(format!("no node {node_id}")))?;
     crate::drivers::claude::not_hidden(app, node_id)?;
     let project = app
         .store
@@ -98,10 +95,10 @@ pub fn ask(app: &Arc<App>, node_id: NodeId, prompt: String) -> Result<Aside, Rpc
     let cancel = Arc::new(Notify::new());
     let mut running = app.asides.lock().unwrap_or_else(|e| e.into_inner());
     if running.len() >= MAX_RUNNING {
-        return Err(RpcError {
-            code: "busy".into(),
-            message: format!("{MAX_RUNNING} side questions are already running"),
-        });
+        return Err(RpcError::new(
+            ErrorCode::Busy,
+            format!("{MAX_RUNNING} side questions are already running"),
+        ));
     }
     let aside = app
         .store
@@ -172,18 +169,12 @@ pub fn delete(app: &App, id: AsideId) -> Result<(), RpcError> {
         .store
         .get_aside(id)
         .map_err(internal)?
-        .ok_or_else(|| RpcError {
-            code: "not_found".into(),
-            message: format!("no aside {id}"),
-        })?;
+        .ok_or_else(|| not_found(format!("no aside {id}")))?;
     if a.status == NodeStatus::Streaming {
         return Err(bad_request("cancel the aside before deleting it"));
     }
     if !app.store.soft_delete_aside(id).map_err(internal)? {
-        return Err(RpcError {
-            code: "not_found".into(),
-            message: format!("aside {id} is already deleted"),
-        });
+        return Err(not_found(format!("aside {id} is already deleted")));
     }
     app.emit(a.project_id, Event::AsideDeleted { aside_id: id });
     Ok(())
@@ -195,10 +186,7 @@ pub fn restore(app: &App, id: AsideId) -> Result<Aside, RpcError> {
         .store
         .get_aside(id)
         .map_err(internal)?
-        .ok_or_else(|| RpcError {
-            code: "not_found".into(),
-            message: format!("no aside {id}"),
-        })?;
+        .ok_or_else(|| not_found(format!("no aside {id}")))?;
     if app.store.restore_aside(id).map_err(internal)? {
         app.emit(a.project_id, Event::AsideUpdated { aside: a.clone() });
     }
@@ -219,15 +207,9 @@ pub fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
         .store
         .get_aside(id)
         .map_err(internal)?
-        .ok_or_else(|| RpcError {
-            code: "not_found".into(),
-            message: format!("no aside {id}"),
-        })?;
+        .ok_or_else(|| not_found(format!("no aside {id}")))?;
     if app.store.aside_deleted(id).map_err(internal)? {
-        return Err(RpcError {
-            code: "not_found".into(),
-            message: format!("aside {id} is deleted"),
-        });
+        return Err(not_found(format!("aside {id} is deleted")));
     }
     // Its answer and session exist only once it ends; its end event would also clear the link.
     if a.status == NodeStatus::Streaming {

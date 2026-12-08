@@ -3,7 +3,8 @@
 
 use crate::App;
 use crate::drivers::claude::{
-    IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_TEXT_BYTES, bad_request, base64_len, internal, truncate,
+    IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_TEXT_BYTES, bad_request, base64_len, internal, not_found,
+    truncate,
 };
 use clerse_protocol::{
     AttachmentInput, AttachmentKind, Event, Node, NodeId, NodeStatus, ProjectId, Role, RpcError,
@@ -13,13 +14,6 @@ use std::collections::HashMap;
 
 const MAX_TABS: usize = 32;
 const MAX_TITLE: usize = 200;
-
-fn not_found(what: String) -> RpcError {
-    RpcError {
-        code: "not_found".into(),
-        message: what,
-    }
-}
 
 /// A node of `project` that is not in a deleted branch.
 fn check_node(app: &App, project: ProjectId, id: NodeId) -> Result<(), RpcError> {

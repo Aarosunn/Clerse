@@ -210,7 +210,10 @@ fn deletes_and_close_are_undone_and_redone_with_their_calls() {
     assert_eq!(m.undo(), vec![Call::AsideRestore { aside_id: 8 }]);
     assert_eq!(m.redo(), vec![Call::AsideDelete { aside_id: 8 }]);
     // A refused delete is forgotten: the next undo skips it.
-    m.on_response(&Call::AsideDelete { aside_id: 8 }, Err(rpc("not_found")));
+    m.on_response(
+        &Call::AsideDelete { aside_id: 8 },
+        Err(rpc(ErrorCode::NotFound)),
+    );
     assert_eq!(m.undo(), vec![Call::NodeRestore { node_id: 3 }]);
     assert_eq!(m.undo(), vec![]);
     assert_eq!(m.status, "nothing to undo");

@@ -178,10 +178,7 @@ fn busy_turn_send_gives_the_prompt_back() {
     let calls = m.submit("x");
     m.on_response(
         &calls[0],
-        Err(RpcError {
-            code: "busy".into(),
-            message: "a turn is running".into(),
-        }),
+        Err(RpcError::new(ErrorCode::Busy, "a turn is running")),
     );
     assert_eq!(m.prompt.text, "x");
     assert!(m.status.contains("turn.send"));

@@ -315,10 +315,10 @@ fn enter_focuses_the_composer_and_its_text_reaches_submit(cx: &mut TestAppContex
         t.with_live(w, cx, |l| {
             l.model.on_response(
                 &call,
-                Err(clerse_protocol::RpcError {
-                    code: "busy".into(),
-                    message: "a turn is running".into(),
-                }),
+                Err(clerse_protocol::RpcError::new(
+                    clerse_protocol::ErrorCode::Busy,
+                    "a turn is running",
+                )),
             );
         })
     });

@@ -451,10 +451,7 @@ fn a_refused_edit_stays_an_edit() {
     };
     m.on_response(
         call,
-        Err(RpcError {
-            code: "busy".into(),
-            message: "a turn is already running".into(),
-        }),
+        Err(RpcError::new(ErrorCode::Busy, "a turn is already running")),
     );
     assert_eq!(m.prompt.text, "edited", "the text is back");
     assert_eq!(

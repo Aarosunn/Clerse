@@ -6,8 +6,8 @@
 use crate::App;
 use crate::data::store::now_ms;
 use clerse_protocol::{
-    DecidedPermission, Decision, Event, Inbox, NodeId, PermissionOutcome, PermissionRequest,
-    ProjectId, RpcError,
+    DecidedPermission, Decision, ErrorCode, Event, Inbox, NodeId, PermissionOutcome,
+    PermissionRequest, ProjectId, RpcError,
 };
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
@@ -240,10 +240,10 @@ pub fn respond(
     if resolve(app, request_id, decision, updated_input, message, outcome) {
         Ok(())
     } else {
-        Err(RpcError {
-            code: "not_found".into(),
-            message: format!("no pending permission request {request_id}"),
-        })
+        Err(RpcError::new(
+            ErrorCode::NotFound,
+            format!("no pending permission request {request_id}"),
+        ))
     }
 }
 

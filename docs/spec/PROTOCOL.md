@@ -27,7 +27,7 @@ Event (daemon to client), tagged by `"event"`, flat fields, never has `id`:
 
 To tell them apart: has `event` = event; else has `id` = response (then `error` present = failure, else `result`). A `result` of `null` is a valid success.
 
-Error codes (`error.code`): `bad_request`, `not_found`, `busy`, `internal`. `busy` = that chat already has a turn running, or `global/max_concurrent_turns` turns run (ADR 0008). Unknown methods or malformed params are a `bad_request` (clients must not rely on message text). A line that is not valid JSON, or has no readable `id`, is answered with `id: 0`.
+Error codes (`error.code`, the `ErrorCode` enum): `bad_request`, `not_found`, `busy`, `internal`. `busy` = that chat already has a turn running, or `global/max_concurrent_turns` turns run (ADR 0008). Unknown methods or malformed params are a `bad_request`. Clients branch on `code`, never on `message`, which is display text; a code a client does not know is still a failure (the Rust type reads it as `unknown`). A line that is not valid JSON, or has no readable `id`, is answered with `id: 0`.
 
 ## Methods
 

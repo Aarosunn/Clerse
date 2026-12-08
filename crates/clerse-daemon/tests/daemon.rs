@@ -2,8 +2,8 @@
 
 use clerse_daemon::{Config, Handle, start};
 use clerse_protocol::{
-    EndReason, Event, Node, NodeStatus, Outcome, PermissionOutcome, Request, Response, Role,
-    ServerMsg, ToolPermission, ViewState, encode,
+    EndReason, ErrorCode, Event, Node, NodeStatus, Outcome, PermissionOutcome, Request, Response,
+    Role, ServerMsg, ToolPermission, ViewState, encode,
 };
 use serde_json::{Value, json};
 use std::collections::VecDeque;
@@ -150,6 +150,15 @@ impl Env {
     }
 }
 
+/// An error code as it is spelled on the wire (`bad_request`, `not_found`, ...): these tests pin
+/// the protocol text a client sees, not only the Rust type.
+fn wire_code(code: ErrorCode) -> String {
+    match serde_json::to_value(code) {
+        Ok(Value::String(s)) => s,
+        other => panic!("an error code serializes to a string: {other:?}"),
+    }
+}
+
 struct Client {
     lines: Lines<BufReader<OwnedReadHalf>>,
     wr: OwnedWriteHalf,
@@ -187,7 +196,7 @@ impl Client {
         assert_eq!(r.id, id);
         match r.outcome {
             Outcome::Result(v) => Ok(v),
-            Outcome::Error(e) => Err((e.code, e.message)),
+            Outcome::Error(e) => Err((wire_code(e.code), e.message)),
         }
     }
 
@@ -801,7 +810,7 @@ async fn bad_input_is_rejected() {
 
     let junk = c.raw("this is not json\n").await;
     assert!(
-        matches!(junk, Response { id: 0, outcome: Outcome::Error(e) } if e.code == "bad_request")
+        matches!(junk, Response { id: 0, outcome: Outcome::Error(e) } if e.code == ErrorCode::BadRequest)
     );
     let unknown = c.raw("{\"id\":42,\"method\":\"nope\"}\n").await;
     assert!(matches!(

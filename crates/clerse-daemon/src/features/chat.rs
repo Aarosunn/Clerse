@@ -23,10 +23,7 @@ pub struct ChatPatch {
 }
 
 fn not_found(what: &str, id: i64) -> RpcError {
-    RpcError {
-        code: "not_found".into(),
-        message: format!("no {what} {id}"),
-    }
+    crate::drivers::claude::not_found(format!("no {what} {id}"))
 }
 
 /// `chat.update`.

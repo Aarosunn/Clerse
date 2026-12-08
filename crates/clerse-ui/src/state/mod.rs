@@ -11,8 +11,9 @@
 
 use clerse_protocol::{
     Aside, AsideId, AttachmentInput, Call, CanvasLayout, DecidedPermission, Decision, EndReason,
-    Event, Inbox, Node, NodeId, NodeStatus, PermissionOutcome, PermissionRequest, PlanTask,
-    Project, ProjectId, Role, RpcError, ToolCall, ToolPermission, TurnStarted, ViewId, preorder,
+    ErrorCode, Event, Inbox, Node, NodeId, NodeStatus, PermissionOutcome, PermissionRequest,
+    PlanTask, Project, ProjectId, Role, RpcError, ToolCall, ToolPermission, TurnStarted, ViewId,
+    preorder,
 };
 use serde_json::{Map, Value};
 use std::collections::{BTreeSet, HashMap};

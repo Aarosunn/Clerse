@@ -824,10 +824,10 @@ mod tests {
             let l = t.live_mut().unwrap();
             l.model.on_response(
                 &calls[0],
-                Err(clerse_protocol::RpcError {
-                    code: "busy".into(),
-                    message: "3 btws run".into(),
-                }),
+                Err(clerse_protocol::RpcError::new(
+                    clerse_protocol::ErrorCode::Busy,
+                    "3 btws run",
+                )),
             );
             l.dirty = true;
         });
