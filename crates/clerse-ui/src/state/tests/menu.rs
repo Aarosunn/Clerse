@@ -758,3 +758,17 @@ fn ctrl_n_in_the_hub_leaves_for_the_add_by_path_field() {
     assert_eq!(m.mode, Mode::AddProject);
     assert_eq!(m.path_input.text, "/home/me");
 }
+
+#[test]
+fn the_menu_carries_the_daemon_paths_resolved_at_start() {
+    let mut m = Model::new("/w");
+    m.daemon_paths = (
+        "/run/user/1/clerse.sock".into(),
+        "~/.local/share/clerse".into(),
+    );
+    let l = m.menu_live(0);
+    assert_eq!(
+        (l.socket.as_str(), l.data_dir.as_str()),
+        ("/run/user/1/clerse.sock", "~/.local/share/clerse")
+    );
+}

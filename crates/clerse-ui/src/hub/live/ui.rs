@@ -113,6 +113,10 @@ pub enum Click {
     Search,
     /// The top-bar settings icon.
     Settings,
+    /// Section `s` of the open settings sheet.
+    Section(Section),
+    /// The sheet's "? keys" footer, and a press on the keys sheet's scrim: show or hide the keys.
+    SheetKeys,
     /// Row `i` of the screen's list (workspaces, requests).
     Row(usize),
     /// A button that stands for a key.
@@ -164,9 +168,17 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
     }
     match c {
         Click::Ui(a) => {
-            if a == UiAction::Open && st.editing == Editing::Model {
-                st.editing = Editing::None;
-                st.text.clear();
+            if a == UiAction::Open {
+                if st.editing == Editing::Model {
+                    st.editing = Editing::None;
+                    st.text.clear();
+                }
+                // A click on the model row puts the keys on it (menu.js: a click on a page row
+                // sets the page zone).
+                if st.layer == Layer::Settings && st.sheet.section.has_rows() {
+                    st.sheet.zone = SheetZone::Page;
+                    st.row = 1;
+                }
             }
             st.ui.apply(a);
             None
@@ -181,7 +193,8 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
                 st.ui.apply(UiAction::Close);
                 None
             } else if st.layer != Layer::None {
-                key(st, live, "escape")
+                close_settings(st);
+                None
             } else {
                 None
             }
@@ -218,8 +231,24 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
         }
         Click::Settings => {
             if st.layer == Layer::None {
-                st.layer = Layer::Settings;
-                st.row = 0;
+                open_settings(st, None);
+            }
+            None
+        }
+        Click::Section(section) => {
+            if st.layer == Layer::Settings {
+                st.sheet.section = section;
+                focus_sheet(st, false);
+            }
+            None
+        }
+        Click::SheetKeys => {
+            if st.layer == Layer::Settings {
+                st.sheet.keys = !st.sheet.keys;
+                // Keys go to the sheet now, not to a field or list that was open under it.
+                if st.sheet.keys {
+                    drop_open_controls(st);
+                }
             }
             None
         }
@@ -256,9 +285,10 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
             key(st, live, k)
         }
         Click::Timeout(v) => {
-            if st.layer != Layer::Settings {
+            if st.layer != Layer::Settings || st.sheet.section != Section::Permissions {
                 return None;
             }
+            st.sheet.zone = SheetZone::Page;
             st.row = 0;
             Some(Action::Send(Call::SettingsSet {
                 scope: s("global"),
@@ -337,8 +367,6 @@ pub const WHEN: [&str; 3] = [
 /// controls (section, toggles, the timeout action) and the slider while it is dragged.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SheetUi {
-    /// Nav row shown, when not the scene's own.
-    pub section: Option<usize>,
     /// Toggles flipped from the scene's value.
     pub flipped: std::collections::BTreeSet<usize>,
     pub when: Option<usize>,
@@ -350,7 +378,6 @@ pub struct SheetUi {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SheetAction {
-    Section(usize),
     Toggle(usize),
     WhenOpen(bool),
     WhenPick(usize),
@@ -361,7 +388,6 @@ pub enum SheetAction {
 impl SheetUi {
     pub fn apply(&mut self, a: SheetAction) {
         match a {
-            SheetAction::Section(i) => self.section = Some(i),
             SheetAction::Toggle(i) => {
                 if !self.flipped.remove(&i) {
                     self.flipped.insert(i);
@@ -392,27 +418,19 @@ impl SheetUi {
 
     /// `sheet` as this sheet shows it.
     pub fn apply_to(&self, sheet: &mut Settings) {
+        let Page::Permissions(p) = &mut sheet.page else {
+            return;
+        };
         for &i in &self.flipped {
-            if let Some(t) = sheet.toggles.get_mut(i) {
+            if let Some(t) = p.toggles.get_mut(i) {
                 t.on = !t.on;
             }
         }
         if let Some(i) = self.when {
-            sheet.when_passes.value = s(WHEN[i]);
+            p.when_passes.value = s(WHEN[i]);
         }
         if let Some(v) = self.drag {
-            sheet.timeout.value = v.clamp(sheet.timeout.min, sheet.timeout.max);
-        }
-        if let Some(i) = self.section.filter(|&i| i < sheet.nav.len()) {
-            let shown = sheet.nav.iter().position(|n| n.current);
-            if shown != Some(i) {
-                for (j, n) in sheet.nav.iter_mut().enumerate() {
-                    n.current = j == i;
-                }
-                sheet.title = sheet.nav[i].label.clone();
-                sheet.subtitle = String::new();
-                sheet.empty = true;
-            }
+            p.timeout.value = v.clamp(p.timeout.min, p.timeout.max);
         }
     }
 }

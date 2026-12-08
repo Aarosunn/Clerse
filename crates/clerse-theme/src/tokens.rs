@@ -492,6 +492,17 @@ pub const HUB_LINE_HEIGHT: f32 = 1.3;
 pub const MARK_DOT: f32 = 5.;
 pub const MARK_DOT_LEFT: f32 = 4.;
 
+// H7a: the settings sheet (artifact/menu.css)
+/// The current section in the settings nav: accent at 22% over the nav's own fill
+/// (`.cm-sl .sn.cur`: `color-mix(in srgb, accent 22%, transparent)`; .22 * 255 = 56 -> 0x38).
+pub const SHEET_NAV_CURRENT_A: u32 = 0x8A4A3B38;
+/// The dim under a keys sheet (`.cm-keys-wrap`: rgba(12,12,11,.35); .35 * 255 = 89 -> 0x59).
+pub const KEYS_SCRIM_A: u32 = 0x0C0C0B59;
+/// The keys sheet's drop shadow (`0 16px 40px -8px rgba(0,0,0,.55)`; .55 * 255 = 140 -> 0x8C).
+pub const KEYS_SHADOW_A: u32 = 0x0000008C;
+/// The keycap label on a keys sheet (`.cm-keys .cm-kbd`, Geist Mono).
+pub const TYPE_KEYCAP_LARGE: f32 = 12.0;
+
 #[cfg(test)]
 mod tests {
     use super::*;

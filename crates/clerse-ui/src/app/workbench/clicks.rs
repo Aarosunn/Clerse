@@ -7,7 +7,7 @@ impl Workbench {
     /// is `c`, New opens the Add drawer, Inbox and Settings open the menu (`tab`) on that screen /
     /// sheet.
     pub(crate) fn rail(&mut self, a: ui::RailAction, window: &mut Window, cx: &mut Context<Self>) {
-        use crate::hub::live::{Layer, MenuScreen};
+        use crate::hub::live::MenuScreen;
         use ui::RailAction as R;
         let keys: &[&str] = match a {
             R::Canvas => &["c"],
@@ -46,7 +46,7 @@ impl Workbench {
                     let live = l.model.menu_live(0);
                     crate::hub::live::pin(&mut l.model.menu, &live);
                 }
-                R::Settings => l.model.menu.layer = Layer::Settings,
+                R::Settings => crate::hub::live::open_settings(&mut l.model.menu, None),
                 _ => {}
             }
             cx.notify();

@@ -14,6 +14,11 @@ pub(super) fn moved<T: PartialEq + Clone>(ids: &[T], cur: Option<&T>, d: isize) 
 pub fn key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
     // The keyboard is in use again: the sidebar's focus mark shows (menu.js `S.kbd`).
     let mouse = std::mem::replace(&mut st.mouse, false);
+    // ctrl-h / ctrl-l move between the sheet's section list and its page whatever else is open.
+    if st.layer == Layer::Settings && !st.sheet.keys && matches!(key, "ctrl-h" | "ctrl-l") {
+        focus_sheet(st, key == "ctrl-l");
+        return None;
+    }
     // An open dropdown owns the keys.
     if st.ui.open.is_some() {
         menu_key(st, key);

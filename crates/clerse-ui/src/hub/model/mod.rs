@@ -43,6 +43,10 @@ pub enum Glyph {
     PanelTop,
     /// "New collection".
     Plus,
+    /// Settings: Usage.
+    Gauge,
+    /// Settings: Cost.
+    Coins,
 }
 
 /// What is behind an overlay. `None` for a full screen.
@@ -474,15 +478,28 @@ pub struct Toggle {
     pub on: bool,
 }
 
-/// misc-7: the Permissions page of the settings sheet.
+/// A section of the settings sheet, in nav order (menu.js `SET_NAV`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub enum Section {
+    #[default]
+    Daemon,
+    Permissions,
+    Usage,
+    Cost,
+}
+
+impl Section {
+    pub const ALL: [Section; 4] = [
+        Section::Daemon,
+        Section::Permissions,
+        Section::Usage,
+        Section::Cost,
+    ];
+}
+
+/// The Permissions page of the settings sheet (misc-7).
 #[derive(Debug, Clone, PartialEq)]
-pub struct Settings {
-    pub search_placeholder: String,
-    pub nav: Vec<NavRow>,
-    pub title: String,
-    pub subtitle: String,
-    /// A section with nothing to set: the sheet shows the title and "Nothing to set yet".
-    pub empty: bool,
+pub struct Permissions {
     pub timeout: SliderSetting,
     pub when_passes: DropdownSetting,
     /// Live only: the `global/model` row under the timeout.
@@ -490,9 +507,44 @@ pub struct Settings {
     pub tool_timeouts: PairList,
     pub always_allow: PairList,
     pub toggles: Vec<Toggle>,
-    /// "Saved to" and the mono path.
-    pub saved_to: String,
-    pub hints: Vec<Hint>,
+}
+
+/// What the sheet's body shows: one page per section.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Page {
+    /// `(label, mono value)` rows of the one card.
+    Daemon(Vec<(String, String)>),
+    Permissions(Box<Permissions>),
+    /// Title only until the section has its content.
+    Usage,
+    Cost,
+}
+
+/// One group of the `?` keys sheet: its heading and `(keycaps, what it does)` rows. A keycap
+/// string is the keys separated by spaces.
+#[derive(Debug, Clone, PartialEq)]
+pub struct KeyGroup {
+    pub title: String,
+    pub rows: Vec<(String, String)>,
+}
+
+/// The `?` sheet over the settings sheet.
+#[derive(Debug, Clone, PartialEq)]
+pub struct KeysSheet {
+    pub title: String,
+    pub groups: Vec<KeyGroup>,
+}
+
+/// misc-7: the settings sheet.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Settings {
+    /// The sections, each with its nav row; exactly one is current.
+    pub nav: Vec<(Section, NavRow)>,
+    pub title: String,
+    /// Under the title; empty for none.
+    pub subtitle: String,
+    pub page: Page,
+    pub keys: Option<KeysSheet>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

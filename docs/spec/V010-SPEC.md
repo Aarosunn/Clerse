@@ -170,7 +170,7 @@ Code deleted 2026-12-07. The full design (columns, branch reading, selection lin
   collection" (a name field slides open and back; Enter adds through `collection.add`, empty or existing names send
   nothing, Esc or a press elsewhere cancels; on the icon sidebar it opens the sidebar first), pinned Waiting (badge;
   never the current row) and Canvas (back to the canvas; a toast when there is none), and the daemon card ("Daemon running" / "Daemon stopped", "n
-  canvases, n chats"; a click opens Settings until H7a). A collection row is a location: the list, the title, the
+  canvases, n chats"; a click opens Settings on its Daemon section). A collection row is a location: the list, the title, the
   status bar and the search placeholder ("Search {location}") follow it. `[` (on Home) and the top-bar chevron collapse to
   icons (240 <-> 68 px, 280 ms; a hover-label pill in icons mode); in a window under 960 px the sidebar shows icons
   until it is opened there. ctrl-h gives the sidebar the keys on Home (not over the inbox or a sheet): j k walk every

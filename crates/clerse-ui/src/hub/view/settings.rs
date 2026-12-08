@@ -1,9 +1,9 @@
-//! misc-7: the settings sheet (Permissions page). The root dims menu-1 and places this
-//! 1120 x 848 sheet; in misc-7 it sits at x 240, y 84 of 1600 x 1000.
+//! The settings sheet (misc-7, artifact `settingsSheet`): a section list at the left, the page of
+//! the current section at the right, a footer with `? keys`. The root dims the Hub and places
+//! this 1120 x 848 sheet; at 1600 x 1000 it sits at x 240, y 84.
 use super::Tx;
 use super::sh;
 use super::shell::icon_of;
-use crate::canvas::fit;
 use crate::hub::live::{Click, SheetAction, SheetUi, UiAction, WHEN, slider_value, track_fraction};
 use crate::hub::model::*;
 use clerse_theme::components::*;
@@ -17,64 +17,32 @@ use std::{cell::Cell, rc::Rc};
 
 pub const SIZE: (f32, f32) = (1120., 848.);
 
-fn nav_icon(g: Glyph) -> Icon {
-    match g {
-        Glyph::Info => Icon::Info,
-        Glyph::PanelTop => Icon::AppWindow,
-        Glyph::Workflow => Icon::Flow,
-        g => icon_of(g),
-    }
-}
+/// Below this sheet width the section list shrinks (`.cm-sheet.narrow`: the window under 948 px).
+const NARROW_BELOW: f32 = 900.;
 
-/// 38 px search field (the theme's `search_field` is the 42 px top-bar one).
-fn search(placeholder: &str) -> Div {
+/// The section list: 236 wide, 172 in a narrow sheet (menu.css 112-115, 371-372).
+fn left(nav: &[(Section, NavRow)], narrow: bool, tx: &Tx) -> Div {
+    let side = if narrow { 10. } else { 14. };
     div()
-        .w(u(211.))
-        .h(u(38.))
-        .px(u(11.5))
-        .flex()
-        .items_center()
-        .gap(u(10.5))
-        .rounded(u(10.))
-        .cursor_text()
-        .bg(color(SELECTION_BAR))
-        .border_1()
-        .border_color(color(SHEET_SEARCH_BORDER))
-        .child(icon(Icon::Search, u(15.), color(TEXT_HINT)))
-        .child(text(TYPE_LABEL, TEXT_HINT).child(sh(placeholder)))
-}
-
-fn left(s: &Settings, tx: &Tx) -> Div {
-    div()
-        .w(u(236.))
+        .w(u(if narrow { 172. } else { 236. }))
         .h_full()
         .flex_none()
         .flex()
         .flex_col()
         .gap(u(2.))
-        .px(u(14.))
+        .px(u(side))
         .pt(u(19.))
         .bg(color(SHEET_SIDE))
         .border_r_1()
         .border_color(color(STATUS_RULE))
-        .child(div().pb(u(11.)).child(search(&s.search_placeholder)))
-        .children(s.nav.iter().enumerate().map(|(i, n)| {
-            let (kind, ic) = if n.current {
-                (RowKind::Current, TEXT)
-            } else {
-                (RowKind::Bare, TEXT_HINT)
-            };
-            let c = if n.current { TEXT } else { TEXT_SECONDARY };
-            // A section switches in place: the sheet's own state, nothing for the model.
-            let tx = tx.clone();
+        .debug_selector(|| "settings-nav".into())
+        .children(nav.iter().enumerate().map(|(i, (section, n))| {
+            let row = sheet_nav_row(icon_of(n.glyph), &n.label, n.current, narrow);
+            // A click picks the section in the model (the keys move with it).
             hit(("settings-nav", i))
-                .on_click(move |_, _, cx| tx.sheet(SheetAction::Section(i), cx))
-                .child(
-                    list_row(kind)
-                        .height(36.)
-                        .child(any(icon(nav_icon(n.glyph), u(15.), color(ic))))
-                        .child(any(text(13.75, c).child(sh(&n.label)))),
-                )
+                .debug_selector(move || format!("settings-nav-{i}"))
+                .on_click(tx.on(Click::Section(*section)))
+                .child(row)
         }))
 }
 
@@ -123,54 +91,28 @@ fn pair_list(p: &PairList) -> Div {
         )
 }
 
-/// `w`: the footer's width; hints that would reach "Saved to" drop from the right.
-fn footer(s: &Settings, w: f32) -> Div {
-    let left = fit::est_text("Saved to", TYPE_META) + fit::est_text(&s.saved_to, 12.) + 5.;
-    let widths: Vec<f32> = s
-        .hints
-        .iter()
-        .map(|h| {
-            h.keys.split_whitespace().map(fit::est_kbd).sum::<f32>()
-                + 12.
-                + fit::est_text(&h.label, TYPE_META)
-        })
-        .collect();
-    // `hints_that_fit` counts 40 px of padding and 22 px gaps; this footer has none and 18.
-    let n = fit::hints_that_fit(w + 40., left, &widths);
+/// The footer (`.cm-sfoot`): `? keys` at the right. There is no "Saved to": each change is a
+/// `settings.set` to the daemon.
+fn footer(tx: &Tx) -> Div {
     div()
-        .h(u(53.))
+        .h(u(36.))
         .flex_none()
         .flex()
         .items_center()
-        .justify_between()
+        .justify_end()
         .border_t_1()
         .border_color(color(STATUS_RULE))
         .child(
             div()
+                .id("settings-keys")
+                .debug_selector(|| "settings-keys".into())
+                .cursor_pointer()
                 .flex()
                 .items_center()
-                .gap(u(5.))
-                .child(text(TYPE_META, TEXT_HINT).child(sh("Saved to")))
-                .child(mono(TYPE_MONO_SMALL, TEXT_SECONDARY).child(sh(&s.saved_to))),
-        )
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(u(18.))
-                .children(s.hints.iter().take(n).map(|h| {
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(u(6.))
-                        .child(
-                            div()
-                                .flex()
-                                .gap(u(6.))
-                                .children(h.keys.split_whitespace().map(|k| kbd(sh(k)))),
-                        )
-                        .child(text(TYPE_META, TEXT_HINT).child(sh(&h.label)))
-                })),
+                .gap(u(7.))
+                .on_click(tx.on(Click::SheetKeys))
+                .child(kbd("?").soft())
+                .child(text(TYPE_META, TEXT_HINT).child("keys")),
         )
 }
 
@@ -285,72 +227,27 @@ fn dropdown(
     .into_any_element()
 }
 
-/// `w`: the pane's width.
-fn right(s: &Settings, pane_w: f32, tx: &Tx, local: &SheetUi) -> Div {
-    let t = &s.timeout;
-    let slider_ctl = slider_control(t, local.dragging, tx);
-    let w = &s.when_passes;
-    // A short sheet scrolls its body; the footer stays.
-    let body = div()
-        .id("settings-body")
-        .flex_1()
-        .min_h_0()
-        .overflow_y_scroll()
+/// The body of the Permissions page: the timeout and model rows in one card, then whatever lists
+/// and toggles the sheet has (none live yet).
+fn permissions(p: &Permissions, tx: &Tx, local: &SheetUi) -> Div {
+    let t = &p.timeout;
+    let w = &p.when_passes;
+    div()
         .flex()
         .flex_col()
-        .child(text_w(22., TEXT, WEIGHT_SEMIBOLD).child(sh(&s.title)))
-        .child(text(13.2, TEXT_HINT).mt(u(4.5)).child(sh(&s.subtitle)))
-        .children(s.empty.then(|| {
-            // A section the backend has nothing for (SPEC §7.7).
-            text(TYPE_LABEL, TEXT_HINT)
-                .mt(u(22.))
-                .child("Nothing to set yet")
-        }))
-        .children((!s.empty).then(|| {
+        .child(
             settings_card()
                 .border_color(color(SHEET_CARD_BORDER))
                 .mt(u(22.))
                 .child(setting_row(
                     &t.label,
                     &t.description,
-                    slider_ctl,
+                    slider_control(t, local.dragging, tx),
                     t.focused,
                     false,
                 ))
-                .children(s.model.as_ref().map(|m| {
-                    let control = if m.editing {
-                        any(mono(TYPE_LABEL, TEXT).child(sh(&format!("{}\u{258F}", m.value))))
-                    } else {
-                        // UI-only: the list shows a pick, nothing is sent (`global/model` is
-                        // written by the text edit, ↵ on this row).
-                        let open = m.menu.is_some();
-                        let rows = m.menu.as_ref().map_or(vec![], |d| {
-                            d.rows
-                                .iter()
-                                .map(|(l, on)| popover_row(sh(l)).selected(*on))
-                                .collect()
-                        });
-                        let (a, b, c) = (tx.clone(), tx.clone(), tx.clone());
-                        dropdown(
-                            "settings-model",
-                            &m.value,
-                            DropList {
-                                rows,
-                                cursor: m.menu.as_ref().map_or(0, |d| d.cursor),
-                                open,
-                            },
-                            a.on(Click::Ui(if open {
-                                UiAction::Close
-                            } else {
-                                UiAction::Open
-                            })),
-                            move |i, w, cx| b.send(Click::Ui(UiAction::Pick(i)), w, cx),
-                            move |w, cx| c.send(Click::Dismiss, w, cx),
-                        )
-                    };
-                    setting_row(&m.label, &m.description, control, m.focused, false)
-                }))
-                // Empty in the bare live sheet (no misc-7 sample rows).
+                .children(p.model.as_ref().map(|m| model_row(m, tx)))
+                // Empty in the live sheet (no misc-7 sample rows).
                 .children((!w.label.is_empty()).then(|| {
                     let open = local.when_open;
                     let rows = WHEN
@@ -373,22 +270,22 @@ fn right(s: &Settings, pane_w: f32, tx: &Tx, local: &SheetUi) -> Div {
                         false,
                         true,
                     )
-                }))
-        }))
-        .children((!s.empty && !s.tool_timeouts.label.is_empty()).then(|| {
+                })),
+        )
+        .children((!p.tool_timeouts.label.is_empty()).then(|| {
             div()
                 .mt(u(21.))
                 .flex()
                 .flex_wrap()
                 .gap(u(18.))
-                .child(pair_list(&s.tool_timeouts))
-                .child(pair_list(&s.always_allow))
+                .child(pair_list(&p.tool_timeouts))
+                .child(pair_list(&p.always_allow))
         }))
-        .children((!s.empty && !s.toggles.is_empty()).then(|| {
+        .children((!p.toggles.is_empty()).then(|| {
             settings_card()
                 .border_color(color(SHEET_CARD_BORDER))
                 .mt(u(16.5))
-                .children(s.toggles.iter().enumerate().map(|(i, t)| {
+                .children(p.toggles.iter().enumerate().map(|(i, t)| {
                     let tx = tx.clone();
                     let r = div()
                         .id(("settings-toggle", i))
@@ -402,13 +299,84 @@ fn right(s: &Settings, pane_w: f32, tx: &Tx, local: &SheetUi) -> Div {
                         .justify_between()
                         .child(text(14.5, TEXT).child(sh(&t.label)))
                         .child(toggle(t.on));
-                    if i + 1 < s.toggles.len() {
+                    if i + 1 < p.toggles.len() {
                         r.border_b_1().border_color(color(STATUS_RULE))
                     } else {
                         r
                     }
                 }))
-        }));
+        }))
+}
+
+/// The model row: a text field while editing, else the dropdown of presets.
+fn model_row(m: &TextSetting, tx: &Tx) -> Div {
+    let control = if m.editing {
+        any(mono(TYPE_LABEL, TEXT).child(sh(&format!("{}\u{258F}", m.value))))
+    } else {
+        // UI-only: the list shows a pick, nothing is sent (`global/model` is written by the text
+        // edit, ↵ on this row).
+        let open = m.menu.is_some();
+        let rows = m.menu.as_ref().map_or(vec![], |d| {
+            d.rows
+                .iter()
+                .map(|(l, on)| popover_row(sh(l)).selected(*on))
+                .collect()
+        });
+        let (a, b, c) = (tx.clone(), tx.clone(), tx.clone());
+        dropdown(
+            "settings-model",
+            &m.value,
+            DropList {
+                rows,
+                cursor: m.menu.as_ref().map_or(0, |d| d.cursor),
+                open,
+            },
+            a.on(Click::Ui(if open {
+                UiAction::Close
+            } else {
+                UiAction::Open
+            })),
+            move |i, w, cx| b.send(Click::Ui(UiAction::Pick(i)), w, cx),
+            move |w, cx| c.send(Click::Dismiss, w, cx),
+        )
+    };
+    setting_row(&m.label, &m.description, control, m.focused, false)
+}
+
+/// The Daemon page's card: label at the left, the value in mono at the right, 68 high each
+/// (`.cm-scard` with `.srow`s, menu.js 738-740).
+fn daemon(rows: &[(String, String)]) -> Div {
+    settings_card()
+        .border_color(color(SHEET_CARD_BORDER))
+        .mt(u(22.))
+        .children(rows.iter().enumerate().map(|(i, (label, value))| {
+            let row = div()
+                .w_full()
+                .h(u(68.))
+                .px(u(18.))
+                .flex()
+                .items_center()
+                .justify_between()
+                .debug_selector(move || format!("settings-daemon-row-{i}"))
+                .child(text_w(TYPE_BODY, TEXT, WEIGHT_MEDIUM).child(sh(label)))
+                .child(mono(TYPE_MONO_CODE, TEXT_SECONDARY).child(sh(value)));
+            if i + 1 < rows.len() {
+                row.border_b_1().border_color(color(ROW_DIVIDER))
+            } else {
+                row
+            }
+        }))
+}
+
+/// The page: title, subtitle, the section's body; then the footer, which stays when a short sheet
+/// scrolls its body.
+fn right(s: &Settings, tx: &Tx, local: &SheetUi) -> Div {
+    let body = match &s.page {
+        Page::Daemon(rows) => daemon(rows),
+        Page::Permissions(p) => permissions(p, tx, local),
+        // Their content arrives with their data (H7c, H7d): the title alone until then.
+        Page::Usage | Page::Cost => div(),
+    };
     div()
         .flex_1()
         .min_w_0()
@@ -417,17 +385,31 @@ fn right(s: &Settings, pane_w: f32, tx: &Tx, local: &SheetUi) -> Div {
         .flex_col()
         .px(u(36.))
         .pt(u(28.))
-        .child(body)
-        .child(footer(s, pane_w - 72.))
+        .child(
+            div()
+                // One scroll state per section: a new section starts at the top.
+                .id((
+                    "settings-body",
+                    s.nav.iter().position(|(_, n)| n.current).unwrap_or(0),
+                ))
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .flex()
+                .flex_col()
+                .child(text_w(22., TEXT, WEIGHT_SEMIBOLD).child(sh(&s.title)))
+                .children(
+                    (!s.subtitle.is_empty())
+                        .then(|| text(13.2, TEXT_HINT).mt(u(4.5)).child(sh(&s.subtitle))),
+                )
+                .child(body),
+        )
+        .child(footer(tx))
 }
-
-/// Below this sheet width the settings nav column goes (the page stays).
-const NAV_MIN_SHEET: f32 = 900.;
 
 /// `(w, h)`: the sheet's size (`fit::overlay`: [`SIZE`] at 1600 x 1000, less in a smaller
 /// window).
 pub fn overlay(s: &Settings, (w, h): (f32, f32), tx: &Tx, local: &SheetUi) -> AnyElement {
-    let nav = w >= NAV_MIN_SHEET;
     sheet()
         .border_color(color(SHEET_BORDER))
         .shadow(sheet_shadow())
@@ -435,7 +417,35 @@ pub fn overlay(s: &Settings, (w, h): (f32, f32), tx: &Tx, local: &SheetUi) -> An
         .h(u(h))
         .flex_row()
         .overflow_hidden()
-        .children(nav.then(|| left(s, tx)))
-        .child(right(s, if nav { w - 236. } else { w }, tx, local))
+        .debug_selector(|| "settings-sheet".into())
+        .child(left(&s.nav, w < NARROW_BELOW, tx))
+        .child(right(s, tx, local))
         .into_any_element()
+}
+
+/// The `?` sheet over the window: a press anywhere shows or hides it again (the panel keeps its
+/// own presses).
+pub fn keys(k: &KeysSheet, tx: &Tx) -> AnyElement {
+    let groups: Vec<(&str, Vec<(String, String)>)> = k
+        .groups
+        .iter()
+        .map(|g| (g.title.as_str(), g.rows.clone()))
+        .collect();
+    let close = tx.clone();
+    let panel = keys_panel(&k.title, "? or esc closes", &groups)
+        .occlude()
+        .debug_selector(|| "settings-keys-panel".into());
+    let wrap = keys_sheet(panel)
+        .id("settings-keys-sheet")
+        .debug_selector(|| "settings-keys-sheet".into())
+        .occlude()
+        .on_mouse_down(MouseButton::Left, move |_, w, cx| {
+            close.send(Click::SheetKeys, w, cx)
+        });
+    clerse_theme::motion::animate(
+        wrap,
+        "settings-keys",
+        clerse_theme::motion::base(),
+        |w, t| w.pb(u(20. - 16. * (1. - t))).opacity(t),
+    )
 }

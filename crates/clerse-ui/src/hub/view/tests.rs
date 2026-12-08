@@ -610,3 +610,101 @@ fn a_narrow_window_shows_icons_until_the_sidebar_is_opened_there(cx: &mut TestAp
     cx.simulate_keystrokes("[");
     assert_eq!(width(cx), px(fit::SIDEBAR_ICONS_W));
 }
+
+/// menu.css `.cm-sheet`: 1120 x 848 at 1600 x 1000 with its section list 236 wide; a window under
+/// 948 px wide shrinks the list to 172 instead of hiding it; the Daemon card's rows are 68 high.
+#[gpui::test]
+fn the_settings_sheet_keeps_its_size_and_shrinks_its_section_list(cx: &mut TestAppContext) {
+    let scene = menu_fixtures::load("hub-settings-daemon").unwrap();
+    let (_, cx) = cx.add_window_view(|_, _| MenuView::new(scene));
+    for (w, h, sheet_w, sheet_h, nav_w) in [
+        (1600., 1000., 1120., 848., 236.),
+        // The list shrinks when the sheet is under 900 wide: a window under 948.
+        (948., 700., 900., 592., 236.),
+        (947., 700., 899., 592., 172.),
+        (900., 700., 852., 592., 172.),
+    ] {
+        cx.simulate_resize(size(px(w), px(h)));
+        cx.run_until_parked();
+        let b = cx.debug_bounds("settings-sheet").expect("sheet");
+        assert_eq!(
+            (b.size.width, b.size.height),
+            (px(sheet_w), px(sheet_h)),
+            "{w}"
+        );
+        assert_eq!(
+            (b.origin.x, b.origin.y),
+            (px((w - sheet_w) / 2.), px(84.)),
+            "{w}"
+        );
+        let nav = cx.debug_bounds("settings-nav").expect("nav");
+        assert_eq!(nav.size.width, px(nav_w), "{w}");
+        for sel in [
+            "settings-daemon-row-0",
+            "settings-daemon-row-1",
+            "settings-daemon-row-2",
+            "settings-daemon-row-3",
+        ] {
+            let row = cx.debug_bounds(sel).expect(sel);
+            assert_eq!(row.size.height, px(68.), "{w} {sel}");
+        }
+    }
+}
+
+/// A press on a section row and on the footer's `? keys` each send their own `Click`.
+#[gpui::test]
+fn the_settings_nav_and_footer_send_their_clicks(cx: &mut TestAppContext) {
+    let scene = menu_fixtures::load("hub-settings-daemon").unwrap();
+    let (view, cx) = cx.add_window_view(|_, _| MenuView::new(scene));
+    cx.simulate_resize(size(px(1600.), px(1000.)));
+    cx.run_until_parked();
+    let got = std::rc::Rc::new(std::cell::RefCell::new(vec![]));
+    let sink = got.clone();
+    cx.update(|_, cx| {
+        cx.subscribe(&view, move |_, c: &Click, _| {
+            sink.borrow_mut().push(c.clone())
+        })
+        .detach()
+    });
+    for sel in ["settings-nav-1", "settings-nav-3", "settings-keys"] {
+        let at = cx.debug_bounds(sel).expect(sel).center();
+        cx.simulate_click(at, Modifiers::default());
+        cx.run_until_parked();
+    }
+    assert_eq!(
+        *got.borrow(),
+        [
+            Click::Section(Section::Permissions),
+            Click::Section(Section::Cost),
+            Click::SheetKeys,
+        ]
+    );
+}
+
+/// A press on the keys sheet's dim shows or hides it again; a press on its panel does nothing.
+#[gpui::test]
+fn the_keys_sheet_closes_on_its_dim_and_not_on_its_panel(cx: &mut TestAppContext) {
+    let scene = menu_fixtures::load("hub-settings-keys").unwrap();
+    let (view, cx) = cx.add_window_view(|_, _| MenuView::new(scene));
+    cx.simulate_resize(size(px(1600.), px(1000.)));
+    cx.run_until_parked();
+    let got = std::rc::Rc::new(std::cell::RefCell::new(vec![]));
+    let sink = got.clone();
+    cx.update(|_, cx| {
+        cx.subscribe(&view, move |_, c: &Click, _| {
+            sink.borrow_mut().push(c.clone())
+        })
+        .detach()
+    });
+    let at = cx
+        .debug_bounds("settings-keys-panel")
+        .expect("panel")
+        .center();
+    cx.simulate_click(at, Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(*got.borrow(), []);
+    // Top left of the window: the dim, over the sheet and the Hub.
+    cx.simulate_click(gpui::point(px(300.), px(120.)), Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(*got.borrow(), [Click::SheetKeys]);
+}

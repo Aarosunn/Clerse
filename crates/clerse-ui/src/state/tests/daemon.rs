@@ -396,6 +396,23 @@ fn tilde_expands_only_at_the_start() {
 }
 
 #[test]
+fn tildify_shortens_only_paths_under_home() {
+    assert_eq!(
+        tildify("/h/.local/share/clerse", Some("/h")),
+        "~/.local/share/clerse"
+    );
+    assert_eq!(tildify("/h/", Some("/h/")), "~/");
+    assert_eq!(tildify("/h", Some("/h")), "~");
+    assert_eq!(tildify("/hx/a", Some("/h")), "/hx/a");
+    assert_eq!(
+        tildify("/run/user/1/clerse.sock", Some("/h")),
+        "/run/user/1/clerse.sock"
+    );
+    assert_eq!(tildify("/h/a", None), "/h/a");
+    assert_eq!(tildify("/a", Some("")), "/a");
+}
+
+#[test]
 fn b_on_a_draft_or_its_parent_reuses_the_empty_draft() {
     let mut m = model();
     let mut draft = node(9, Some(3), Role::User);

@@ -241,7 +241,10 @@ impl MenuView {
     pub fn set_scene(&mut self, scene: MenuScene, cx: &mut Context<Self>) {
         if self.scene != scene {
             let timeout = |s: &MenuScene| match &s.overlay {
-                Some(Overlay::Settings(x)) => Some(x.timeout.value),
+                Some(Overlay::Settings(x)) => match &x.page {
+                    Page::Permissions(p) => Some(p.timeout.value),
+                    _ => None,
+                },
                 _ => None,
             };
             match (timeout(&scene), timeout(&self.scene)) {
@@ -272,8 +275,8 @@ impl MenuView {
     }
 }
 
-/// The settings sheet in a `w` x `h` window: at its mockup place at 1600 x 1000 (240,84), centred
-/// and at most the window minus margins otherwise (`fit::overlay`).
+/// The settings sheet in a `w` x `h` window: 84 from the top, centred across (240 at 1600 wide),
+/// at most the window minus the margins wide and `h - 108` high (`fit::overlay`).
 fn overlay_at(o: &Overlay, (w, h): (f32, f32), tx: &Tx, local: &SheetUi) -> AnyElement {
     let Overlay::Settings(s) = o;
     let r = fit::overlay(w, h, settings::SIZE, 84.);
@@ -481,6 +484,11 @@ impl Render for MenuView {
             .children(back)
             .children(scrim)
             .children(overlay.map(|o| overlay_at(o, size, &tx, &local)))
+            .children(
+                overlay.and_then(|Overlay::Settings(s)| {
+                    s.keys.as_ref().map(|k| settings::keys(k, &tx))
+                }),
+            )
             .children(toast)
     }
 }

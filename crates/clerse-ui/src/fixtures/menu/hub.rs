@@ -21,6 +21,10 @@
 //!   and Collection give way.
 //! - `hub-list-marks`: a cut row and a marked row, the cursor below them (the looks only: H4a
 //!   adds the keys).
+//! - `hub-settings-daemon`: the settings sheet opened from the daemon card (Daemon page). Shot at
+//!   SHOT_W=900 it is the narrow sheet.
+//! - `hub-settings-permissions`: the sheet on Permissions with the keys on its page (`j l`).
+//! - `hub-settings-keys`: the `?` keys sheet over the Daemon page.
 
 use crate::hub::live::{self, Click, Live, MenuState};
 use crate::hub::model::{Main, MenuScene};
@@ -49,6 +53,17 @@ pub fn load(name: &str) -> Option<MenuScene> {
             keys(&mut st, &["R", "e", "a", "d", "i", "n", "g"]);
         }
         "hub-sidebar-focus" => keys(&mut st, &["ctrl-h", "j", "j", "j"]),
+        "hub-settings-daemon" => {
+            live::click(&mut st, &l, Click::Daemon);
+        }
+        "hub-settings-permissions" => {
+            live::click(&mut st, &l, Click::Settings);
+            keys(&mut st, &["j", "l"]);
+        }
+        "hub-settings-keys" => {
+            live::click(&mut st, &l, Click::Daemon);
+            keys(&mut st, &["?"]);
+        }
         _ => return None,
     }
     Some(live::scene(&l, &st))
@@ -274,6 +289,8 @@ fn data() -> Live {
         connected: true,
         now_ms: NOW,
         canvas: Some(1),
+        socket: "/run/user/1000/clerse/clerse.sock".into(),
+        data_dir: "~/.local/share/clerse".into(),
         ..Live::default()
     };
     let mut node_id = 0;

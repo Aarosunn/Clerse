@@ -10,8 +10,9 @@
 //! collection are the locations Home lists (`dd` archives the cursor workspace outside Archive;
 //! opening an archived one does not restore it);
 //! agent → "Claude Code" for every row; "N live" chip → hidden (0); allow rules → only the
-//! timeout rule, which is real; settings sheet → the timeout and the model only (misc-7's other
-//! pages, toggles, per-tool timeouts and allow rules have no backend and are not drawn);
+//! timeout rule, which is real; settings sheet → Daemon (status, counts, the real paths) and
+//! Permissions (the timeout and the model only: toggles, per-tool timeouts and allow rules have no
+//! backend and are not drawn), Usage and Cost as titles until their data exists (H7c, H7d);
 //! `global/claude_bin` is never shown. Gone with the H1 port batch (menu.js has none of them):
 //! the command palette, Starred, Trash, the Suggested cards, the filter chips, the details card
 //! and its chat list, and the `m` collection field. Gone with H3: sorting by a column (menu.js
@@ -53,6 +54,7 @@ use keys::*;
 pub use keys::{key, pin};
 use parts::*;
 use settings::*;
+pub use settings::{SheetState, SheetZone, open_settings};
 use sidebar::*;
 pub use sidebar::{collection_deleted, collection_refused};
 pub use ui::*;
@@ -99,6 +101,9 @@ pub struct Live {
     /// started, `None` once none runs. It beats the node snapshot, which is only as new as the
     /// Hub's opening; a workspace without one reads its snapshot.
     pub activity: HashMap<ProjectId, Option<i64>>,
+    /// The daemon's socket and data directory as the Daemon page shows them (home as `~`).
+    pub socket: String,
+    pub data_dir: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -197,8 +202,11 @@ pub struct MenuState {
     pub editing: Editing,
     pub ws: Option<ProjectId>,
     pub request: Option<String>,
-    /// Cursor in the settings sheet (0 timeout, 1 model).
+    /// Cursor on the settings sheet's Permissions page (0 timeout, 1 model).
     pub row: usize,
+    /// The settings sheet's section, focus and keys sheet; the section outlives the sheet, which
+    /// reopens on it.
+    pub sheet: SheetState,
     /// The filter (menu.js `S.search`): None while closed; open, even empty, it is the top
     /// bar's field and Recent shows no day groups. Typed into while `editing` is `Filter`.
     pub filter: Option<String>,
@@ -270,6 +278,7 @@ impl MenuState {
     /// stays (menu.js keeps `S.coll`).
     pub fn opened(&mut self) {
         self.layer = Layer::None;
+        self.sheet.keys = false;
         self.editing = Editing::None;
         self.filter = None;
         self.text.clear();
@@ -366,7 +375,7 @@ pub fn scene(live: &Live, s: &MenuState) -> MenuScene {
     let cx = Ctx::new(live, s);
     let overlay = match s.layer {
         Layer::None => None,
-        Layer::Settings => Some(Overlay::Settings(Box::new(settings(live, s)))),
+        Layer::Settings => Some(Overlay::Settings(Box::new(settings(&cx)))),
     };
     let screen = Some(screen(&cx, overlay.is_none()));
     MenuScene {

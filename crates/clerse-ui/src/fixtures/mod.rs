@@ -28,7 +28,7 @@ pub const DEV: [&str; 6] = [
 ];
 
 /// Menu and overlay fixtures: loaded by `menu::load` (a `MenuScene`, not a [`Scene`]).
-pub const MENU: [&str; 15] = [
+pub const MENU: [&str; 18] = [
     "menu-1",
     "misc-6",
     "misc-7",
@@ -46,6 +46,11 @@ pub const MENU: [&str; 15] = [
     "hub-list-filter-open",
     "hub-list-narrow",
     "hub-list-marks",
+    // The settings sheet (H7a): Daemon, Permissions, and Daemon in a narrow window (shoot it at
+    // SHOT_W=900).
+    "hub-settings-daemon",
+    "hub-settings-permissions",
+    "hub-settings-keys",
 ];
 
 const GALLERY: [&str; 3] = ["gallery", "gallery-menu", "gallery-md"];

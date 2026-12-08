@@ -114,6 +114,10 @@ icons! {
 
     // A View's link control (Lucide link, ISC).
     Link => "link",
+
+    // The settings sheet's Usage and Cost sections (Lucide gauge and coins, ISC).
+    Gauge => "gauge",
+    Coins => "coins",
 }
 
 impl Icon {

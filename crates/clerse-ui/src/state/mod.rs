@@ -155,6 +155,36 @@ pub fn expand_tilde(path: &str, home: Option<&str>) -> String {
     }
 }
 
+/// The socket and data paths for display. `clerse_protocol` panics when it has neither a home
+/// nor an override, so those cases show nothing.
+fn daemon_paths(home: Option<&str>) -> (String, String) {
+    let set = |k| std::env::var_os(k).is_some();
+    if home.is_none() && !(set("CLERSE_SOCKET") && set("CLERSE_DATA_DIR")) {
+        return Default::default();
+    }
+    let shown = |p: std::path::PathBuf| tildify(&p.display().to_string(), home);
+    (
+        shown(clerse_protocol::socket_path()),
+        shown(clerse_protocol::data_dir()),
+    )
+}
+
+/// The inverse of [`expand_tilde`] for display: a path under `home` starts with `~`; anything
+/// else is unchanged.
+pub fn tildify(path: &str, home: Option<&str>) -> String {
+    let Some(h) = home
+        .map(|h| h.trim_end_matches('/'))
+        .filter(|h| !h.is_empty())
+    else {
+        return path.to_string();
+    };
+    match path.strip_prefix(h) {
+        Some("") => "~".to_string(),
+        Some(rest) if rest.starts_with('/') => format!("~{rest}"),
+        _ => path.to_string(),
+    }
+}
+
 /// Ignores keys right after a permission modal's front request changes, so a
 /// keystroke aimed at something else can't answer it. Clock is injected.
 pub const MODAL_GRACE_MS: u64 = 600;
@@ -261,6 +291,10 @@ pub struct Model {
     cwd: String,
     /// For expanding `~` in the add-project path.
     pub home: Option<String>,
+    /// The daemon's socket and data directory as the Hub's Daemon page shows them (home as `~`),
+    /// resolved once at start (`CLERSE_SOCKET` is set by then). Empty where they cannot be
+    /// resolved (no home and no override). Tests set them.
+    pub daemon_paths: (String, String),
     /// The status text that is an error, if the current status is one.
     error_status: Option<String>,
     /// The status text that belongs to one node's window (a turn's "streaming…"), with it.
@@ -306,6 +340,8 @@ const MENU_SETTINGS: [&str; 2] = ["permission_timeout_secs", "model"];
 
 impl Model {
     pub fn new(cwd: &str) -> Self {
+        let home = directories::BaseDirs::new().map(|d| d.home_dir().display().to_string());
+        let daemon_paths = daemon_paths(home.as_deref());
         Model {
             projects: vec![],
             collections: vec![],
@@ -347,7 +383,8 @@ impl Model {
             queued_prompt: None,
             resend: None,
             cwd: cwd.to_string(),
-            home: directories::BaseDirs::new().map(|d| d.home_dir().display().to_string()),
+            home,
+            daemon_paths,
             error_status: None,
             status_node: None,
             fork_heads: BTreeSet::new(),

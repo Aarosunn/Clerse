@@ -295,9 +295,14 @@ pub(super) fn request() -> RequestPane {
 // ---- misc-7: settings -----------------------------------------------------------------------------
 
 pub(super) fn settings() -> Settings {
-    let page = |glyph, label: &str, current| NavRow {
-        current,
-        ..nav(glyph, label, None)
+    let section = |which, glyph, label: &str, current| {
+        (
+            which,
+            NavRow {
+                current,
+                ..nav(glyph, label, None)
+            },
+        )
     };
     let pairs = |label: &str, rows: &[(&str, &str)], add: &str| PairList {
         label: s(label),
@@ -309,66 +314,57 @@ pub(super) fn settings() -> Settings {
         on,
     };
     Settings {
-        search_placeholder: s("Search settings"),
         nav: vec![
-            page(Glyph::Gear, "General", false),
-            page(Glyph::Message, "Agents and models", false),
-            page(Glyph::Alert, "Permissions", true),
-            page(Glyph::List, "Keybinds", false),
-            page(Glyph::Workflow, "Canvas", false),
-            page(Glyph::Server, "Daemon", false),
-            page(Glyph::PanelTop, "Appearance", false),
-            page(Glyph::Info, "About", false),
+            section(Section::Daemon, Glyph::Server, "Daemon", false),
+            section(Section::Permissions, Glyph::Alert, "Permissions", true),
+            section(Section::Usage, Glyph::Gauge, "Usage", false),
+            section(Section::Cost, Glyph::Coins, "Cost", false),
         ],
         title: s("Permissions"),
         subtitle: s("How long Claude waits for you, and what it can do without asking."),
-        empty: false,
-        timeout: SliderSetting {
-            label: s("Approval timeout"),
-            description: s("A pending request is denied when time runs out. 10 to 120 s."),
-            min: 10,
-            max: 120,
-            value: 60,
-            unit: s("s"),
-            focused: true,
-        },
-        when_passes: DropdownSetting {
-            label: s("When the timeout passes"),
-            description: s("What Claude is told about the request."),
-            value: s("Deny and keep going"),
-        },
-        model: None,
-        tool_timeouts: pairs(
-            "Per-tool timeouts",
-            &[
-                ("Bash", "30 s"),
-                ("Edit", "120 s"),
-                ("Write", "120 s"),
-                ("WebFetch", "45 s"),
+        page: Page::Permissions(Box::new(Permissions {
+            timeout: SliderSetting {
+                label: s("Approval timeout"),
+                description: s("A pending request is denied when time runs out. 10 to 120 s."),
+                min: 10,
+                max: 120,
+                value: 60,
+                unit: s("s"),
+                focused: true,
+            },
+            when_passes: DropdownSetting {
+                label: s("When the timeout passes"),
+                description: s("What Claude is told about the request."),
+                value: s("Deny and keep going"),
+            },
+            model: None,
+            tool_timeouts: pairs(
+                "Per-tool timeouts",
+                &[
+                    ("Bash", "30 s"),
+                    ("Edit", "120 s"),
+                    ("Write", "120 s"),
+                    ("WebFetch", "45 s"),
+                ],
+                "Add a tool",
+            ),
+            always_allow: pairs(
+                "Always allow",
+                &[
+                    ("cargo test", "clerse"),
+                    ("make test", "eecs482-p3-pager"),
+                    ("git status", "all workspaces"),
+                    ("Edit src/**", "clerse"),
+                ],
+                "Add a rule",
+            ),
+            toggles: vec![
+                toggle("Ask before edits outside the workspace", true),
+                toggle("Ask before network access", true),
+                toggle("Show waiting requests on the desktop bar", true),
+                toggle("Deny pending requests when the daemon restarts", false),
             ],
-            "Add a tool",
-        ),
-        always_allow: pairs(
-            "Always allow",
-            &[
-                ("cargo test", "clerse"),
-                ("make test", "eecs482-p3-pager"),
-                ("git status", "all workspaces"),
-                ("Edit src/**", "clerse"),
-            ],
-            "Add a rule",
-        ),
-        toggles: vec![
-            toggle("Ask before edits outside the workspace", true),
-            toggle("Ask before network access", true),
-            toggle("Show waiting requests on the desktop bar", true),
-            toggle("Deny pending requests when the daemon restarts", false),
-        ],
-        saved_to: s("~/.config/clerse/settings.toml"),
-        hints: vec![
-            hint("j k", "move"),
-            hint("h l", "change"),
-            hint("esc", "close"),
-        ],
+        })),
+        keys: None,
     }
 }

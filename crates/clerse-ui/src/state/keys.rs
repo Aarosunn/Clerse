@@ -92,6 +92,8 @@ impl Model {
             canvas: self.project,
             tz: self.tz.clone(),
             activity: self.activity.clone(),
+            socket: self.daemon_paths.0.clone(),
+            data_dir: self.daemon_paths.1.clone(),
         }
     }
 
