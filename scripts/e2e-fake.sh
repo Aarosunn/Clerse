@@ -2,12 +2,15 @@
 # End-to-end run of the UI against the real daemon driving clerse-fake-claude (no quota):
 #   add project -> prompt -> permission card -> y -> b -> second prompt in a new window
 #   -> kill and restart the daemon -> the tree comes back -> o opens a View of the reply's
-#   tool row -> a prompt whose turn builds a plan from the task tools (plan card) -> B asks a
-#   btw -> btw -> branch -> chat close / reopen (the final state).
-# Mouse-only actions (a chat's x, the btw's "Turn into branch") have no pointer here: their
-# daemon calls go over the socket and the shots show the UI following the events; the clicks
-# themselves are covered by the gpui tests in crates/clerse-ui/src/app/workbench/tests/windows.rs
-# (the x) and crates/clerse-ui/src/popups/radial.rs (Turn into branch).
+#   tool row -> the pointer drags the View by its head (its spot is saved), then nudges it (the
+#   spot moves by the pointer's move) -> a prompt whose turn builds a plan from the task tools
+#   (plan card) -> B asks a btw -> btw -> branch -> chat close / reopen (the final state).
+# The pointer is a virtual device on the headless seat (scripts/lib/drive.sh, as in shot.sh);
+# its coordinates are the View's spot in the `view` shot. Two other mouse-only actions (a chat's
+# x, the btw's "Turn into branch") still make their daemon calls over the socket and the shots
+# show the UI following the events; those clicks are covered by the gpui tests in
+# crates/clerse-ui/src/app/workbench/tests/windows.rs (the x) and crates/clerse-ui/src/popups/radial.rs
+# (Turn into branch).
 # Everything runs headless in a private sway with a private socket and data dir (the user's
 # daemon on the default socket is never touched). Each step is verified against the daemon
 # (node.list / events.subscribe over the socket) and the fake claude's stdin log; any failed
@@ -64,6 +67,8 @@ trap cleanup EXIT
 export SWAYSOCK="$XDG_RUNTIME_DIR/sway-ipc.$(id -u).$sway_pid.sock"
 for _ in $(seq 50); do [ -S "$SWAYSOCK" ] && break; sleep 0.1; done
 [ -S "$SWAYSOCK" ] || { echo "e2e-fake.sh: sway did not start" >&2; cat "$work/sway.log" >&2; exit 1; }
+source "$root/scripts/lib/drive.sh" # capture, keys, the pointer verbs (shared with shot.sh)
+drive_init "$work"
 
 start_daemon
 swaymsg -q exec "cd $work/project && env CLERSE_SOCKET=$CLERSE_SOCKET CLERSE_DATA_DIR=$CLERSE_DATA_DIR $root/target/debug/clerse >$work/ui.log 2>&1"
@@ -71,22 +76,11 @@ for _ in $(seq 100); do swaymsg -t get_tree | grep -q '"app_id": "clerse"' && br
 swaymsg -t get_tree | grep -q '"app_id": "clerse"' || { echo "e2e-fake.sh: no clerse window" >&2; cat "$work/ui.log" >&2; exit 1; }
 sleep 2
 
-# keys <wtype args>: type into the UI. Each wtype run brings a new virtual keyboard and keymap,
-# and the first key or two after it are dropped while the client switches keymaps (seen in the
-# UI log: the Shift and the next key never arrive), so two bare Shifts go first.
-keys() {
-  rm -f "$work/keys.done"
-  swaymsg -q exec "wtype -d 30 -k Shift_L -s 300 -k Shift_L -s 300 $* && touch $work/keys.done"
-  for _ in $(seq 200); do [ -e "$work/keys.done" ] && break; sleep 0.1; done
-}
 n=0
 shot() {
   n=$((n + 1))
   local f="$out/e2e-$n-$1.png"
-  rm -f "$work/shot.done" "$f"
-  swaymsg -q exec "grim $work/shot.png && touch $work/shot.done"
-  for _ in $(seq 100); do [ -e "$work/shot.done" ] && break; sleep 0.1; done
-  mv "$work/shot.png" "$f"
+  capture "$f"
   echo "$f"
 }
 
@@ -157,6 +151,44 @@ keys o                                            # the cursor's reply: its Writ
 until_ok 5 views_are 1 || fail "o: no View from the tool row; views: $(q view.list '{"project_id":1}')"
 sleep 1
 shot view
+
+# Drag the View by its head with the pointer (scripts/lib/drive.sh): shot half-way with the
+# button held, then dropped; the drop saves the View's spot in the canvas layout (canvas.set).
+# Then a measured nudge from where the head was dropped: the saved spot must move by exactly the
+# pointer's move over the zoom. The press point is fixed px from the view shot: before its first
+# drag a View has no placement in canvas.get (the UI derives its spot) and the saved camera lags
+# the screen by up to a second, so the daemon cannot say where the head is drawn.
+view_id=$(q view.list '{"project_id":1}' | jq '.[0].id')
+view_at() { q canvas.get '{"project_id":1}' | jq -c --argjson v "$view_id" '[.windows[] | select(.kind == "view" and .id == $v) | {x, y}][0]'; }
+view_spot=$(view_at)
+view_moved() { [ "$(view_at)" != null ] && [ "$(view_at)" != "$view_spot" ]; }
+# view_moved_by DX DY: the saved spot is $view_spot moved by DX DY screen px (1 px slack), at the
+# camera's zoom.
+view_moved_by() {
+  q canvas.get '{"project_id":1}' | jq -e --argjson v "$view_id" --argjson from "$view_spot" \
+    --argjson dx "$1" --argjson dy "$2" '.camera.zoom as $z
+      | [.windows[] | select(.kind == "view" and .id == $v)][0]
+      | ((.x - $from.x) * $z - $dx | fabs) <= 1 and ((.y - $from.y) * $z - $dy | fabs) <= 1' >/dev/null
+}
+park() { pointer_move 4 500; }                    # the page margin left of the rail: nothing hovers there
+pointer_start
+pointer_hover 965 98                              # the View's head, top right in the view shot
+pointer_down
+pointer_glide 915 248
+sleep 0.5
+shot view-held                                    # half-way: the View follows the held pointer
+pointer_glide 865 398
+pointer_up
+park
+until_ok 5 view_moved ||
+  fail "drag: the View's spot was not saved (head no longer at 965,98, or the pointer not bound yet?); layout: $(q canvas.get '{"project_id":1}')"
+sleep 1
+shot view-dropped                                 # 100 px left, 300 px down from the view shot
+view_spot=$(view_at)
+pointer_drag 865 398 965 248                      # the nudge: +100, -150 px
+park
+until_ok 5 view_moved_by 100 -150 ||
+  fail "nudge: the View's spot did not move by (+100, -150) px at the zoom; was $view_spot, layout: $(q canvas.get '{"project_id":1}')"
 
 last_reply() { q node.list '{"project_id":1}' | jq '[.[] | select(.role == "assistant")] | last | .id'; }
 plan_has() { [ "$(q plan.get "{\"node_id\":$(last_reply)}" | jq length)" = "$1" ]; }
