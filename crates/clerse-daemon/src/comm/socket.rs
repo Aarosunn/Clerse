@@ -277,6 +277,7 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
             collection_id,
             state,
         } => to_value(chat::update_project(app, project_id, collection_id, state)?),
+        Call::ProjectUpdateMany { updates } => to_value(chat::update_projects(app, &updates)?),
         Call::CollectionList {} => to_value(collections::list(app)?),
         Call::CollectionAdd { name } => to_value(collections::add(app, &name)?),
         Call::CollectionMove { collection_id, to } => {

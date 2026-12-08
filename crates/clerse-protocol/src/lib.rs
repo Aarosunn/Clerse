@@ -843,6 +843,34 @@ mod tests {
         assert_eq!(serde_json::from_value::<Event>(v).unwrap(), ev);
     }
 
+    /// H4a: the Hub moves and archives its marked canvases in one call. Each patch goes out as
+    /// typed: only what it sets.
+    #[test]
+    fn project_update_many_round_trips_each_patch_as_typed() {
+        let v = json!({"id": 4, "method": "project.update_many", "params": {"updates": [
+            {"project_id": 1, "collection_id": 3},
+            {"project_id": 2, "state": "archived"},
+            {"project_id": 5, "collection_id": 1, "state": "active"},
+        ]}});
+        let r = parse(v.clone());
+        let patch = |project_id, collection_id, state| ProjectPatch {
+            project_id,
+            collection_id,
+            state,
+        };
+        assert_eq!(
+            r.call,
+            Call::ProjectUpdateMany {
+                updates: vec![
+                    patch(1, Some(3), None),
+                    patch(2, None, Some(ItemState::Archived)),
+                    patch(5, Some(INBOX), Some(ItemState::Active)),
+                ],
+            }
+        );
+        assert_eq!(serde_json::to_value(&r).unwrap(), v);
+    }
+
     #[test]
     fn collection_calls_and_the_list_event_round_trip() {
         // What a human types into socat.

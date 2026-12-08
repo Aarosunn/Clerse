@@ -3,7 +3,7 @@
 use clerse_protocol::{
     Aside, AsideId, Attachment, AttachmentId, AttachmentInput, AttachmentRef, CollectionId,
     ItemState, Node, NodeContent, NodeId, NodeStatus, PermissionOutcome, PlanTask, Project,
-    ProjectId, Role, View, ViewId, ViewState, ViewTab,
+    ProjectId, ProjectPatch, Role, View, ViewId, ViewState, ViewTab,
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::Value;
@@ -258,44 +258,65 @@ impl Store {
         Ok(Some(Ok(node)))
     }
 
-    /// Set what is given of a workspace's owner fields: the collection it is in, its state. Read,
-    /// checked and written under ONE hold of the store lock, so a collection deleted meanwhile
-    /// cannot be set. The `bool` says something changed (the row is written only then).
+    /// Set what is given of a workspace's owner fields: the collection it is in, its state. The
+    /// `bool` says something changed. One patch of [`Self::update_projects`].
     pub fn update_project(
         &self,
         id: ProjectId,
         collection_id: Option<CollectionId>,
         state: Option<ItemState>,
     ) -> Outcome<(Project, bool)> {
-        let db = self.db();
-        let Some(mut p) = db
-            .query_row(
-                &format!("SELECT {PROJECT_COLS} FROM projects WHERE id = ?1"),
-                [id],
-                project_from_row,
-            )
-            .optional()?
-        else {
-            return Ok(Err(Refusal::NoProject(id)));
+        let patch = ProjectPatch {
+            project_id: id,
+            collection_id,
+            state,
         };
-        let before = p.clone();
-        if let Some(c) = collection_id {
-            if !collections::is_live(&db, c)? {
-                return Ok(Err(Refusal::NoCollection(c)));
+        Ok(self
+            .update_projects(&[patch])?
+            .map(|mut done| done.pop().expect("one patch, one answer")))
+    }
+
+    /// Apply each patch in order (`project.update_many`): every one is read, checked and written
+    /// under ONE hold of the store lock and in one transaction, so a collection deleted meanwhile
+    /// cannot be set, and a refusal anywhere leaves every workspace as it was. Returns each
+    /// workspace as it is now, with whether it changed (its row is written only then).
+    pub fn update_projects(&self, patches: &[ProjectPatch]) -> Outcome<Vec<(Project, bool)>> {
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        let mut done = Vec::with_capacity(patches.len());
+        for patch in patches {
+            let Some(mut p) = tx
+                .query_row(
+                    &format!("SELECT {PROJECT_COLS} FROM projects WHERE id = ?1"),
+                    [patch.project_id],
+                    project_from_row,
+                )
+                .optional()?
+            else {
+                // Dropping `tx` rolls back the patches before this one.
+                return Ok(Err(Refusal::NoProject(patch.project_id)));
+            };
+            let before = p.clone();
+            if let Some(c) = patch.collection_id {
+                if !collections::is_live(&tx, c)? {
+                    return Ok(Err(Refusal::NoCollection(c)));
+                }
+                p.collection_id = c;
             }
-            p.collection_id = c;
+            if let Some(s) = patch.state {
+                p.state = s;
+            }
+            let changed = p != before;
+            if changed {
+                tx.execute(
+                    "UPDATE projects SET collection_id = ?2, state = ?3 WHERE id = ?1",
+                    params![p.id, p.collection_id, enum_str(&p.state)],
+                )?;
+            }
+            done.push((p, changed));
         }
-        if let Some(s) = state {
-            p.state = s;
-        }
-        let changed = p != before;
-        if changed {
-            db.execute(
-                "UPDATE projects SET collection_id = ?2, state = ?3 WHERE id = ?1",
-                params![p.id, p.collection_id, enum_str(&p.state)],
-            )?;
-        }
-        Ok(Ok((p, changed)))
+        tx.commit()?;
+        Ok(Ok(done))
     }
 
     /// Remember the uuid of the last assistant message of `id`'s turn (the `--resume-session-at` point).
