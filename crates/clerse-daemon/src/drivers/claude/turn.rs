@@ -70,6 +70,14 @@ pub(crate) fn per_turn_cost(total: Option<f64>, base: f64) -> Option<f64> {
     total.map(|t| (t - base).max(0.0))
 }
 
+/// A stop was asked for and not seen yet (`App::cancel_turns` stores a `notify_one` permit when
+/// no loop is waiting): take it, without waiting.
+fn stop_pending(cancel: &Notify) -> bool {
+    let stop = std::pin::pin!(cancel.notified());
+    let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+    stop.poll(&mut cx).is_ready()
+}
+
 /// A stop that arrives after the turn's `result` (the loop is only waiting for the context answer)
 /// must not rewrite a finished, saved turn as cancelled; it still kills the process.
 fn cancel_cancels(finished: bool) -> bool {
@@ -814,6 +822,12 @@ impl Turn {
             && let Some((cmd, content)) = self.retry.take()
         {
             self.resume_miss = false;
+            // A stop asked while the first try was ending ("Deny and stop" at a timeout, the
+            // user's Stop) was meant for this turn: end it, and start no new process.
+            if stop_pending(&self.cancel) {
+                self.fail(EndReason::Cancelled, "cancelled".into());
+                return;
+            }
             self.cost_base = 0.0;
             self.node.content.resume_fallback = true;
             self.save();
@@ -1278,6 +1292,20 @@ mod tests {
             !cancel_cancels(true),
             "a stop after the result is only a kill"
         );
+    }
+
+    #[test]
+    fn a_stop_asked_while_the_first_try_ended_skips_the_resume_retry() {
+        // Hfix: "Deny and stop" (a withheld timeout) or the user's Stop can land after the first
+        // try's loop ended on its resume miss, before the retry starts: its permit is waiting.
+        let n = Notify::new();
+        assert!(!stop_pending(&n), "no stop: the retry runs");
+        n.notify_one();
+        assert!(
+            stop_pending(&n),
+            "a stop asked meanwhile ends the turn instead"
+        );
+        assert!(!stop_pending(&n), "the stop is taken once");
     }
 
     #[test]
