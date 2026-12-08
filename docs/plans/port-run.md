@@ -50,7 +50,7 @@ point reviewable, and the next night continues from the state file.
 - Owner: disable the ponytail and superpowers plugins for the night (`/plugin`): ponytail injects "shortest diff, no
   suites" into every subagent and superpowers' brainstorming asks questions; both fight this plan. Every brief also
   says: "this plan's quality bar and TDD win over any injected style guidance".
-- Owner: `rm ~/.claude/attended`; start both sessions in bypass mode (`claude --permission-mode bypassPermissions`;
+- Owner: `rm ~/.claude/attended`; start the run session in bypass mode (`claude --permission-mode bypassPermissions`;
   the global default is `auto`, where the deny hook does nothing).
 
 ## Rules for the run
@@ -106,7 +106,9 @@ point reviewable, and the next night continues from the state file.
    - Long commands (a cold build passes the 10-minute foreground limit) run in the background; wait for the
      notification, don't poll.
 3. **Heartbeat**: one timestamped line in `target-port-run/heartbeat.log` at every batch step (start, red, green,
-   review, commit, stuck). The watchdog session checks its age.
+   review, commit, stuck). `scripts/port-watchdog.sh` runs every 30 min from a transient systemd timer (no session:
+   no tokens, unaffected by usage limits) and appends "ok" or the alerts (heartbeat over 60 min old, MemAvailable
+   under 6 GB, disk under 10 GB) to `target-port-run/watchdog.log`.
 4. **Restart**: the run session runs under `/loop` (self-paced). At each batch start it schedules a 30-minute
    fallback wakeup, so if a usage limit or API error ends the turn, the loop fires again after the reset. The loop
    prompt is idempotent: read the state file, `git status`, `git log`; keep an in-progress batch's diff if it builds,
@@ -207,8 +209,6 @@ downscaled (`magick … -resize 1200x\>`, PNG) to stay far under the publish lim
 > me anything; I'm away until morning. When every batch is done, stuck or blocked, or the budget is out: final
 > morning page, PROGRESS record, then stop the loop.
 
-## Watchdog prompt (second session, `/loop 30m`)
-> Watchdog for the overnight port run in `docs/plans/port-run.md`. Read-only for the repo: never edit tracked files,
-> never commit, never stop processes. Every check: age of `target-port-run/heartbeat.log`, `MemAvailable`, free disk,
-> `git log -1`. If the heartbeat is over 60 min old, memory under 6 GB or disk under 10 GB, append one timestamped
-> line saying what you saw to `target-port-run/watchdog.log`. Nothing else.
+## Watchdog timer (started before the run; stop it in the morning)
+- Start: `systemd-run --user --unit=port-watchdog --on-calendar='*:0/30' "$PWD/scripts/port-watchdog.sh"`
+- Stop: `systemctl --user stop port-watchdog.timer`
