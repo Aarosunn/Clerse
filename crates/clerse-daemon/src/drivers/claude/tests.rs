@@ -232,6 +232,89 @@ fn resume_fixture_is_plain_text() {
 // ---------- CLI 2.1.339 captures (B4; fixtures/claude/README.md) ----------
 
 #[test]
+fn subagent_fixture_shows_only_the_spawn_at_the_top_level() {
+    // `--tools Task` exposes `Task` in the init, but the call is named `Agent`.
+    let evs = fixture("subagent");
+    assert!(matches!(&evs[0], CliEvent::Init { tools, .. } if tools.iter().any(|t| t == "Task")));
+    assert_eq!(
+        tool_uses(&evs),
+        ["Agent"],
+        "the subagent's own calls are dropped"
+    );
+    let Some(CliEvent::ToolUse { id, input, .. }) =
+        evs.iter().find(|e| matches!(e, CliEvent::ToolUse { .. }))
+    else {
+        unreachable!()
+    };
+    assert_eq!(input["subagent_type"], "general-purpose");
+    assert_eq!(input["model"], "haiku");
+    assert!(evs.iter().any(|e| matches!(e,
+        CliEvent::ToolResult { tool_use_id, is_error: false, .. } if tool_use_id == id)));
+    assert_eq!(asks(&evs), 0, "Glob and Read in the project are not asked");
+    assert_eq!(result_text(&evs), "a.txt: `alpha`, b.txt: `bravo`");
+
+    // What the parser drops: the subagent's lines carry the spawn's id.
+    let lines = raw("subagent");
+    let sub: Vec<&Value> = lines
+        .iter()
+        .filter(|v| v["parent_tool_use_id"] == *id)
+        .collect();
+    let calls: Vec<&str> = sub
+        .iter()
+        .flat_map(|v| v["message"]["content"].as_array().into_iter().flatten())
+        .filter(|b| b["type"] == "tool_use")
+        .filter_map(|b| b["name"].as_str())
+        .collect();
+    assert_eq!(
+        calls,
+        [
+            "ToolSearch",
+            "Glob",
+            "Read",
+            "Read",
+            "TaskCreate",
+            "TaskUpdate"
+        ]
+    );
+    assert!(sub.iter().all(|v| v["type"] == "user"
+        || v["type"] == "assistant" && v["message"]["model"] == "claude-haiku-5-5"));
+    // Its lifecycle comes as top-level `system` lines keyed by the same tool_use_id.
+    let task = |subtype: &str| {
+        lines
+            .iter()
+            .find(|v| v["type"] == "system" && v["subtype"] == subtype)
+            .unwrap_or_else(|| panic!("no {subtype}"))
+    };
+    assert_eq!(task("task_started")["tool_use_id"], *id);
+    assert_eq!(task("task_started")["task_type"], "local_agent");
+    assert_eq!(task("task_notification")["status"], "completed");
+    assert_eq!(task("task_updated")["patch"]["status"], "completed");
+    // The spawn's tool_use_result names the model; no subagent effort is reported: past the
+    // init's `per_turn_effort_active`, no line has an effort key.
+    let done = lines
+        .iter()
+        .find(|v| v["tool_use_result"]["agentType"] == "general-purpose")
+        .unwrap();
+    assert_eq!(done["tool_use_result"]["resolvedModel"], "claude-haiku-5-5");
+    fn has_effort_key(v: &Value) -> bool {
+        match v {
+            Value::Object(m) => m
+                .iter()
+                .any(|(k, v)| k.to_lowercase().contains("effort") || has_effort_key(v)),
+            Value::Array(a) => a.iter().any(has_effort_key),
+            _ => false,
+        }
+    }
+    assert_eq!(inits(&lines, "per_turn_effort_active"), [true]);
+    assert!(
+        !lines
+            .iter()
+            .filter(|v| v["subtype"] != "init")
+            .any(has_effort_key)
+    );
+}
+
+#[test]
 fn permission_mode_fixtures_echo_the_mode_in_init() {
     // The daemon's `--permission-mode manual` reads back as "default".
     for (name, mode) in [
