@@ -48,11 +48,14 @@ impl Model {
         } else {
             self.undo.redo(s)
         };
+        // The Hub's toasts are menu.js `hubRun`'s, verbatim; the canvas status line is lower case.
+        let hub = s == Surface::Hub;
         let Some(e) = e else {
-            self.status = if back {
-                "nothing to undo"
-            } else {
-                "nothing to redo"
+            self.status = match (hub, back) {
+                (true, true) => "Nothing to undo",
+                (true, false) => "Nothing to redo",
+                (false, true) => "nothing to undo",
+                (false, false) => "nothing to redo",
             }
             .into();
             return vec![];
@@ -63,8 +66,14 @@ impl Model {
         } else {
             ("redid", e.redo.clone())
         };
-        self.status = format!("{word} {}", e.label);
+        self.status = match (hub, back) {
+            (true, true) => format!("Undid: {}", e.label),
+            (true, false) => format!("Redid: {}", e.label),
+            (false, _) => format!("{word} {}", e.label),
+        };
         let calls = crate::viewer::rebase_tabs(self, calls);
+        // A refusal of what goes out now drops the entry (`on_response`).
+        self.undo.sent(e.id(), &calls);
         // `canvas.set` has no event: the layout it puts back shows at once.
         for c in &calls {
             if let Call::CanvasSet { project_id, layout } = c

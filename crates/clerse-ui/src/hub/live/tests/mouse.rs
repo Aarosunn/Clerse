@@ -330,10 +330,10 @@ fn the_model_keeps_the_hub_stack_and_shows_what_it_undid() {
     });
     assert_eq!(sent, redo);
     assert_eq!(m.perform(Action::Undo), undo);
-    assert_eq!(m.menu.toast_text(), Some("undid archive alpha"));
+    assert_eq!(m.menu.toast_text(), Some("Undid: archive alpha"));
     assert_eq!(m.perform(Action::Redo), redo);
     assert_eq!(m.perform(Action::Redo), Vec::<Call>::new());
-    assert_eq!(m.menu.toast_text(), Some("nothing to redo"));
+    assert_eq!(m.menu.toast_text(), Some("Nothing to redo"));
 }
 
 #[test]

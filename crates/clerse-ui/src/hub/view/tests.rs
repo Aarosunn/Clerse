@@ -250,7 +250,7 @@ fn dd_archives_the_cursor_workspace_and_u_ctrl_r_undo_and_redo_it(cx: &mut TestA
             .toast_text()
             .map(str::to_string)
     });
-    assert_eq!(toast.as_deref(), Some("undid archive 1 canvas"));
+    assert_eq!(toast.as_deref(), Some("Undid: archive 1 canvas"));
     // The toast floats over the Hub (menu.css `.cm-toast`): centred, 62 px up from its foot.
     cx.run_until_parked();
     let at = cx.debug_bounds("menu-toast").expect("toast drawn");

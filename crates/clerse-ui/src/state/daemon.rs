@@ -181,6 +181,12 @@ impl Model {
 
     /// The daemon answered `call`. Returns follow-up calls.
     pub fn on_response(&mut self, call: &Call, result: Result<Value, RpcError>) -> Vec<Call> {
+        // An undo or redo the daemon refused leaves the stack (no half state); one whose target
+        // is already gone (`not_found`) does so quietly: there is nothing left to take back.
+        let step = self.undo.settle(call, result.is_err());
+        if step && matches!(&result, Err(e) if e.code == ErrorCode::NotFound) {
+            return vec![];
+        }
         let value = match result {
             Ok(v) => v,
             // The name field's add, refused for its name (taken, empty, too long): a quiet no-op,
@@ -191,18 +197,6 @@ impl Model {
             {
                 return vec![];
             }
-            // Undo/redo of an allow-rule call whose rule is already gone (e.g. redo after a no-op
-            // restore because the tool was allowed again meanwhile): a quiet no-op, no error toast,
-            // and drop the stale undo entry.
-            Err(e)
-                if matches!(
-                    call,
-                    Call::AllowRuleDelete { .. } | Call::AllowRuleRestore { .. }
-                ) && e.code == ErrorCode::NotFound =>
-            {
-                self.undo.forget(call);
-                return vec![];
-            }
             Err(e) => {
                 // The Hub's New: taken before `on_send_failed` drops it.
                 let hub = matches!(call, Call::ProjectAdd { .. }) && self.hub_add(call).is_some();
@@ -210,8 +204,10 @@ impl Model {
                 // place of what the Hub said for the call (a delete's "Deleted ...").
                 self.notice(format!("{}: {}", method_name(call), e.message));
                 // A refused delete / close / move did not happen: `u` must not take it back,
-                // and what the Hub moved for it goes back.
-                self.undo.forget(call);
+                // and what the Hub moved for it goes back. (A refused step left above.)
+                if !step {
+                    self.undo.forget(call);
+                }
                 self.hub_refused(call);
                 // Don't lose a prompt the daemon refused (e.g. `busy`).
                 self.on_send_failed(call);

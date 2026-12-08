@@ -605,3 +605,46 @@ fn a_toast_shows_again_when_said_again_and_a_key_leaves_it() {
     assert_eq!(again.text, first.text);
     assert_ne!(again.serial, first.serial, "a new toast, so it shows again");
 }
+
+/// H8b (hub-spec 8): `u` and `ctrl-r` are the Hub's undo and redo, except where they are text
+/// (the filter, the collection name) or under the `?` sheet, which is modal.
+#[test]
+fn u_is_ignored_in_a_text_field_and_under_the_keys_sheet() {
+    let l = filed();
+    let mut st = MenuState::default();
+    assert_eq!(
+        keys(&mut st, &l, &["u", "ctrl-r"]),
+        [Action::Undo, Action::Redo]
+    );
+    assert_eq!(keys(&mut st, &l, &["/", "u"]), []);
+    assert_eq!(st.filter.as_deref(), Some("u"));
+    key(&mut st, &l, "escape");
+    click(&mut st, &l, Click::AddCollection);
+    assert_eq!(keys(&mut st, &l, &["u", "ctrl-r"]), []);
+    assert_eq!(st.text, "u");
+    key(&mut st, &l, "escape");
+    // The list's keys sheet: `?` shows it, nothing acts under it, `?` or Esc closes it.
+    let mut st = MenuState::default();
+    key(&mut st, &l, "?");
+    let k = scene(&l, &st).keys.expect("the keys sheet is up");
+    assert_eq!(k.title, "Keys");
+    assert_eq!(
+        k.groups
+            .iter()
+            .map(|g| g.title.as_str())
+            .collect::<Vec<_>>(),
+        ["Keys here", "On a collection", "Everywhere"]
+    );
+    assert_eq!(k.groups[2].rows[0], ("u".into(), "Undo".into()));
+    assert_eq!(keys(&mut st, &l, &["u", "ctrl-r", "j", "d", "d"]), []);
+    assert_eq!(st.ws, None, "j did not move");
+    key(&mut st, &l, "escape");
+    assert!(scene(&l, &st).keys.is_none());
+    key(&mut st, &l, "?");
+    key(&mut st, &l, "?");
+    assert!(!st.keys);
+    // A press on its dim closes it.
+    key(&mut st, &l, "?");
+    click(&mut st, &l, Click::SheetKeys);
+    assert!(!st.keys);
+}

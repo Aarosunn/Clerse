@@ -300,7 +300,7 @@ fn the_sidebar_adds_moves_and_deletes_collections_through_the_daemon() {
             project_ids: vec![2, 5],
         }]
     );
-    assert_eq!(toast(&m).as_deref(), Some("undid delete collection Work"));
+    assert_eq!(toast(&m).as_deref(), Some("Undid: delete collection Work"));
     // Move Play up, then undo.
     assert!(press(&mut m, &["ctrl-h"]).is_empty());
     let mv = |to| Call::CollectionMove {
@@ -594,11 +594,18 @@ fn allow_rule_undo_redo_not_found_is_a_quiet_no_op() {
         )),
     );
     assert_eq!(m.error_status, None);
-    assert_eq!(m.menu.toast_text(), Some("redid Bash in a"));
+    assert_eq!(m.menu.toast_text(), Some("Redid: Bash in a"));
     assert!(m.undo().is_empty(), "stale rule entry is forgotten");
 
-    // Undo answered `not_found` is a quiet no-op too.
-    m.menu.say("undid Bash in a");
+    // Undo answered `not_found` is a quiet no-op too, and its entry is dropped (H8b: the undo
+    // now goes out for real, as the stack only knows steps it sent).
+    m.perform(Action::Do {
+        label: "Bash in a".into(),
+        undo: vec![restore.clone()],
+        redo: vec![del.clone()],
+    });
+    m.on_response(&del, Ok(Value::Null));
+    assert_eq!(m.perform(Action::Undo), vec![restore.clone()]);
     m.on_response(
         &restore,
         Err(RpcError::new(
@@ -607,7 +614,8 @@ fn allow_rule_undo_redo_not_found_is_a_quiet_no_op() {
         )),
     );
     assert_eq!(m.error_status, None);
-    assert_eq!(m.menu.toast_text(), Some("undid Bash in a"));
+    assert_eq!(m.menu.toast_text(), Some("Undid: Bash in a"));
+    assert!(m.redo().is_empty(), "the gone rule's entry is dropped");
 
     // Non-`not_found` failures still show an error toast.
     m.on_response(&del, Err(RpcError::new(ErrorCode::Internal, "db locked")));
@@ -1195,4 +1203,91 @@ fn ctrl_o_waits_for_the_hubs_sheet_and_fields_to_close() {
         m.can_pick_folder(),
         "the canvas: the Hub's state does not count"
     );
+}
+
+/// H8b (hub-spec 8): `u` and `ctrl-r` on the Hub say verbatim toasts, each step is the
+/// entry's daemon call, and a step the daemon refuses is the error toast and leaves the stack.
+#[test]
+fn the_hubs_undo_and_redo_toast_verbatim_and_a_refused_step_leaves_the_stack() {
+    use crate::hub::live::Click;
+    use clerse_protocol::{ErrorCode, RpcError};
+    let mut m = filed_model();
+    let toast = |m: &Model| m.menu.toast_text().map(str::to_string);
+    assert!(press(&mut m, &["u"]).is_empty());
+    assert_eq!(toast(&m).as_deref(), Some("Nothing to undo"));
+    assert!(press(&mut m, &["ctrl-r"]).is_empty());
+    assert_eq!(toast(&m).as_deref(), Some("Nothing to redo"));
+
+    // Move (x then p): its title, its undo and its redo.
+    press(&mut m, &["space", "x"]);
+    m.menu_click(Click::Collection(1));
+    m.menu_click(Click::List);
+    let moved = press(&mut m, &["p"]);
+    m.on_response(&moved[0], Ok(json!([])));
+    let back = press(&mut m, &["u"]);
+    assert_eq!(toast(&m).as_deref(), Some("Undid: move 1 canvas to Work"));
+    assert!(matches!(&back[..], [Call::ProjectUpdateMany { .. }]) && back != moved);
+    m.on_response(&back[0], Ok(json!([])));
+    assert_eq!(press(&mut m, &["ctrl-r"]), moved);
+    assert_eq!(toast(&m).as_deref(), Some("Redid: move 1 canvas to Work"));
+    m.on_response(&moved[0], Ok(json!([])));
+
+    // Archive (d d in Recent; Work lists nothing, no `project_updated` came): the undo is
+    // refused. Its error is the toast and the entry is gone:
+    // no redo of it, and the next `u` takes back the move.
+    m.menu_click(Click::Nav(0));
+    m.menu_click(Click::List);
+    let archived = press(&mut m, &["d", "d"]);
+    let [Call::ProjectUpdateMany { .. }] = &archived[..] else {
+        panic!("{archived:?}");
+    };
+    m.on_response(&archived[0], Ok(json!([])));
+    let back = press(&mut m, &["u"]);
+    assert_eq!(toast(&m).as_deref(), Some("Undid: archive 1 canvas"));
+    m.on_response(
+        &back[0],
+        Err(RpcError::new(ErrorCode::Internal, "disk full")),
+    );
+    assert_eq!(toast(&m).as_deref(), Some("project.update_many: disk full"));
+    assert!(
+        press(&mut m, &["ctrl-r"]).is_empty(),
+        "the refused step is dropped"
+    );
+    assert_eq!(press(&mut m, &["u"]).len(), 1);
+    assert_eq!(toast(&m).as_deref(), Some("Undid: move 1 canvas to Work"));
+
+    // A redo whose target is gone (not_found): quiet, the entry dropped.
+    let again = press(&mut m, &["ctrl-r"]);
+    let said = m.error_status.clone();
+    m.on_response(
+        &again[0],
+        Err(RpcError::new(ErrorCode::NotFound, "no canvas 1")),
+    );
+    assert_eq!(
+        (toast(&m).as_deref(), m.error_status.as_deref()),
+        (Some("Redid: move 1 canvas to Work"), said.as_deref())
+    );
+    assert!(press(&mut m, &["u"]).is_empty());
+    assert_eq!(toast(&m).as_deref(), Some("Nothing to undo"));
+}
+
+/// H8b (hub-spec 8): adding a collection, a new canvas (and one restored from Archive), cut,
+/// marks and the filter are not undoable: the Hub's stack stays empty.
+#[test]
+fn what_the_hub_does_not_undo_leaves_its_stack_alone() {
+    use crate::hub::live::Click;
+    use crate::undo::Surface;
+    use clerse_protocol::ItemState;
+    let mut m = filed_model();
+    m.menu_click(Click::AddCollection);
+    let add = press(&mut m, &["R", "enter"]);
+    assert!(matches!(&add[..], [Call::CollectionAdd { .. }]));
+    m.menu_click(Click::List);
+    press(&mut m, &["space", "v", "j", "v", "x", "/", "a", "escape"]);
+    let mut b = project(2, "b");
+    b.state = ItemState::Archived;
+    m.apply(Event::ProjectUpdated { project: b });
+    assert_eq!(m.add_folder("/home/me/new".into()).len(), 1);
+    assert_eq!(m.add_folder("/home/me/b".into()).len(), 1);
+    assert!(!m.undo.can_undo(Surface::Hub) && !m.undo.can_redo(Surface::Hub));
 }

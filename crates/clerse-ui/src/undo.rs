@@ -16,10 +16,12 @@ pub enum Surface {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entry {
-    /// For the status line: "undid <label>".
+    /// For the status line ("undid <label>") or the Hub's toast ("Undid: <label>").
     pub label: String,
     pub undo: Vec<Call>,
     pub redo: Vec<Call>,
+    /// Given by [`Undo::push`]: which entry an undo or redo in flight belongs to.
+    id: u64,
 }
 
 impl Entry {
@@ -28,12 +30,26 @@ impl Entry {
             label: label.into(),
             undo,
             redo,
+            id: 0,
         }
+    }
+
+    pub fn id(&self) -> u64 {
+        self.id
     }
 }
 
-/// Entries kept per surface; the oldest fall off.
+/// Entries kept per canvas; the oldest fall off.
 const CAP: usize = 100;
+/// Entries the Hub keeps (menu.js `hubPush`: 60).
+pub const HUB_CAP: usize = 60;
+
+fn cap(s: Surface) -> usize {
+    match s {
+        Surface::Hub => HUB_CAP,
+        Surface::Canvas(_) => CAP,
+    }
+}
 
 #[derive(Debug, Default)]
 struct Stack {
@@ -44,17 +60,47 @@ struct Stack {
 #[derive(Debug, Default)]
 pub struct Undo {
     stacks: HashMap<Surface, Stack>,
+    /// The last id given.
+    ids: u64,
+    /// Calls an undo or redo sent, with their entry's id, until the daemon answers them
+    /// ([`Undo::sent`], [`Undo::settle`]).
+    in_flight: Vec<(Call, u64)>,
 }
 
 impl Undo {
     /// A new action: it is the next to undo, and the redo list is void.
-    pub fn push(&mut self, s: Surface, e: Entry) {
+    pub fn push(&mut self, s: Surface, mut e: Entry) {
+        self.ids += 1;
+        e.id = self.ids;
         let st = self.stacks.entry(s).or_default();
         st.undone.clear();
         st.done.push(e);
-        if st.done.len() > CAP {
+        if st.done.len() > cap(s) {
             st.done.remove(0);
         }
+    }
+
+    /// `calls` went out as the undo or redo of entry `id` (as sent: the caller may have
+    /// rewritten the entry's calls).
+    pub fn sent(&mut self, id: u64, calls: &[Call]) {
+        self.in_flight.extend(calls.iter().map(|c| (c.clone(), id)));
+    }
+
+    /// The daemon answered `call`. Returns whether it was an undo or a redo ([`Undo::sent`]); if
+    /// it was and the daemon `refused` it, its entry is dropped from either list: the step did
+    /// not happen, and taking it back or doing it again would act on a state that is not there.
+    pub fn settle(&mut self, call: &Call, refused: bool) -> bool {
+        let Some(i) = self.in_flight.iter().position(|(c, _)| c == call) else {
+            return false;
+        };
+        let (_, id) = self.in_flight.remove(i);
+        if refused {
+            for st in self.stacks.values_mut() {
+                st.done.retain(|e| e.id != id);
+                st.undone.retain(|e| e.id != id);
+            }
+        }
+        true
     }
 
     /// Take back the newest action of `s`; the caller sends `entry.undo`.
@@ -176,6 +222,50 @@ mod tests {
         u.forget(&Call::NodeDelete { node_id: 1 });
         assert_eq!(u.undo(c).unwrap().redo, [Call::NodeDelete { node_id: 2 }]);
         assert!(u.undo(c).is_none(), "entry 1 is gone");
+    }
+
+    /// H8b: the Hub keeps 60 (menu.js `hubPush`), the oldest dropped; a canvas keeps its own
+    /// [`CAP`].
+    #[test]
+    fn the_hub_keeps_sixty_entries() {
+        let mut u = Undo::default();
+        for i in 0..(HUB_CAP as i64 + 1) {
+            u.push(Surface::Hub, del(i));
+        }
+        let mut last = None;
+        let mut n = 0;
+        while let Some(e) = u.undo(Surface::Hub) {
+            last = Some(e.redo.clone());
+            n += 1;
+        }
+        assert_eq!(n, HUB_CAP);
+        assert_eq!(
+            last.unwrap(),
+            [Call::NodeDelete { node_id: 1 }],
+            "0 fell off"
+        );
+    }
+
+    /// H8b: an undo or redo the daemon refuses drops its entry, from whichever list it is in;
+    /// one it answers keeps it. A call no step sent is not a step.
+    #[test]
+    fn a_refused_step_drops_its_entry() {
+        let mut u = Undo::default();
+        let h = Surface::Hub;
+        u.push(h, del(1));
+        u.push(h, del(2));
+        let id = u.undo(h).unwrap().id();
+        u.sent(id, &[Call::NodeRestore { node_id: 2 }]);
+        assert!(!u.settle(&Call::NodeRestore { node_id: 7 }, true));
+        assert!(u.settle(&Call::NodeRestore { node_id: 2 }, true));
+        assert!(!u.can_redo(h), "the refused undo is gone");
+        assert_eq!(u.undo(h).unwrap().redo, [Call::NodeDelete { node_id: 1 }]);
+        // A redo answered: the entry stays, and its call is no longer in flight.
+        let id = u.redo(h).unwrap().id();
+        u.sent(id, &[Call::NodeDelete { node_id: 1 }]);
+        assert!(u.settle(&Call::NodeDelete { node_id: 1 }, false));
+        assert!(!u.settle(&Call::NodeDelete { node_id: 1 }, true));
+        assert!(u.can_undo(h));
     }
 
     /// H2b review: the daemon's answer can say what the undo must send (`collection.delete`
