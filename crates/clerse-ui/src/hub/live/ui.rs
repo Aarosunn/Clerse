@@ -1,5 +1,4 @@
-//! Mouse input for the menu, and the UI-only controls (sort, filter dropdowns, side-card tab,
-//! model pick). Pure: no gpui, no IO.
+//! Mouse input for the menu, and the UI-only controls (sort, model pick). Pure: no gpui, no IO.
 //!
 //! The view turns a click into a [`Click`] and emits it; the workbench hands it to
 //! `Model::menu_click`, which calls [`click`]. A click can only produce what [`click`] returns:
@@ -16,29 +15,20 @@ use serde::{Deserialize, Serialize};
 /// nothing; `global/model` is written only by the text edit on the settings sheet.
 pub const MODELS: [&str; 4] = ["Fable 5.2", "Opus 5.5", "Sonnet 5.5", "Haiku 5.5"];
 
-/// The Home filter chips, in the order they are drawn. Type and Collection are gone (the daemon
-/// has neither); Agent is drawn but all rows are Claude Code today.
-pub const FILTERS: [&str; 2] = ["Status", "Agent"];
-/// Index of the Status chip: the only one that filters.
-pub const STATUS: usize = 0;
-
 /// Columns of the workspace table. The agent is a mark before the name, not a column.
 pub const COLUMNS: [&str; 5] = ["Name", "Collection", "Chats", "Last active", "Status"];
 const LAST_ACTIVE: usize = 3;
 
-/// A dropdown: one of the Home filter chips (by index in [`FILTERS`]), or the settings model row.
+/// A dropdown: the settings model row (the only one today).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MenuKind {
-    Filter(usize),
     Model,
 }
 
-/// The rows of a dropdown. Filters: "All" first, then the values that really exist.
+/// The rows of a dropdown.
 pub fn options(kind: MenuKind) -> Vec<&'static str> {
     match kind {
         MenuKind::Model => MODELS.to_vec(),
-        MenuKind::Filter(0) => vec!["All", "Waiting on you", "Running", "Idle"],
-        MenuKind::Filter(_) => vec!["All", AGENT],
     }
 }
 
@@ -59,21 +49,14 @@ pub enum UiAction {
     Pick(usize),
     /// Sort by a column; the same column again reverses.
     Sort(usize),
-    SortNext,
-    SortFlip,
-    /// Side card tab (0 Details, 1 Activity).
-    Tab(usize),
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct MenuUi {
     /// (column, ascending). Default: last active, newest first.
     pub sort: (usize, bool),
-    /// The chosen row of each filter chip; 0 is "All".
-    pub filters: [usize; 2],
     /// The open dropdown and its cursor row.
     pub open: Option<(MenuKind, usize)>,
-    pub tab: usize,
     /// The model picked in the settings dropdown (index into [`MODELS`]).
     pub model: Option<usize>,
 }
@@ -82,9 +65,7 @@ impl Default for MenuUi {
     fn default() -> Self {
         Self {
             sort: (LAST_ACTIVE, false),
-            filters: [0; 2],
             open: None,
-            tab: 0,
             model: None,
         }
     }
@@ -94,19 +75,13 @@ impl MenuUi {
     /// The row a dropdown shows as chosen.
     pub fn chosen(&self, kind: MenuKind) -> Option<usize> {
         match kind {
-            MenuKind::Filter(f) => self.filters.get(f).copied(),
             MenuKind::Model => self.model,
         }
     }
 
     pub fn apply(&mut self, a: UiAction) {
         match a {
-            UiAction::Open(k) => {
-                if matches!(k, MenuKind::Filter(f) if f >= FILTERS.len()) {
-                    return;
-                }
-                self.open = Some((k, self.chosen(k).unwrap_or(0)));
-            }
+            UiAction::Open(k) => self.open = Some((k, self.chosen(k).unwrap_or(0))),
             UiAction::Close => self.open = None,
             UiAction::Move(d) => {
                 if let Some((k, c)) = self.open {
@@ -119,7 +94,6 @@ impl MenuUi {
                     && i < options(k).len()
                 {
                     match k {
-                        MenuKind::Filter(f) => self.filters[f] = i,
                         MenuKind::Model => self.model = Some(i),
                     }
                 }
@@ -132,24 +106,6 @@ impl MenuUi {
                 };
             }
             UiAction::Sort(_) => {}
-            UiAction::SortNext => {
-                let col = (self.sort.0 + 1) % COLUMNS.len();
-                self.sort = (col, natural_asc(col));
-            }
-            UiAction::SortFlip => self.sort.1 = !self.sort.1,
-            UiAction::Tab(i) => self.tab = i.min(1),
-        }
-    }
-
-    /// The Home chip's label: its name, or "Name: choice" once a row is chosen.
-    pub fn chip_label(&self, f: usize) -> String {
-        match self.filters[f] {
-            0 => s(FILTERS[f]),
-            i => format!(
-                "{}: {}",
-                FILTERS[f],
-                options(MenuKind::Filter(f)).get(i).unwrap_or(&"")
-            ),
         }
     }
 
@@ -161,16 +117,6 @@ impl MenuUi {
             return format!("Sorted by {name}");
         }
         format!("Sorted by {name} {}", if asc { "↑" } else { "↓" })
-    }
-
-    /// Does this workspace pass the chips? Only Status can filter.
-    pub(super) fn passes(&self, dot: Dot) -> bool {
-        match self.filters[STATUS] {
-            1 => dot == Dot::Waiting,
-            2 => dot == Dot::Running,
-            3 => dot == Dot::Idle,
-            _ => true,
-        }
     }
 }
 
@@ -205,19 +151,17 @@ pub(super) fn sort_shown(all: &[Ws], shown: &mut [usize], (col, asc): (usize, bo
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum KeyBtn {
     Enter,
-    Canvas,
     Allow,
     Always,
     Deny,
 }
 
 impl KeyBtn {
-    /// A button's keycap ("↵", "c", "y", "a", "n") to the key it stands for; None for any
-    /// other keycap.
+    /// A button's keycap ("↵", "y", "a", "n") to the key it stands for; None for any other
+    /// keycap.
     pub fn of(keycap: &str) -> Option<Self> {
         match keycap {
             "↵" => Some(Self::Enter),
-            "c" => Some(Self::Canvas),
             "y" => Some(Self::Allow),
             "a" => Some(Self::Always),
             "n" => Some(Self::Deny),
@@ -233,12 +177,6 @@ pub enum Click {
     Nav(usize),
     /// The top-bar chevron: collapse or expand the sidebar, like `b`.
     Sidebar,
-    /// The side card's chevron and its strip's open button: collapse or open it, like `i`.
-    Details,
-    /// The "Suggested" label: show or hide the cards, like `p`.
-    Suggested,
-    /// Suggested card `i`: open its chat on the canvas.
-    Pickup(usize),
     /// The pinned "Waiting on you" row.
     Waiting,
     /// The "Canvas" row and the top-bar logo: back to the canvas.
@@ -249,12 +187,8 @@ pub enum Click {
     Search,
     /// The top-bar settings icon.
     Settings,
-    /// A list row: `col` 0 the main list (workspaces, requests), 1 the details card's chats;
-    /// row `i` of what that list shows.
-    Row {
-        col: usize,
-        i: usize,
-    },
+    /// Row `i` of the screen's list (workspaces, requests).
+    Row(usize),
     /// A button that stands for a key.
     Key(KeyBtn),
     /// Inbox chip `i` (0 All, then the kinds that have a waiting request): filter the list.
@@ -315,25 +249,6 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
             st.sidebar_collapsed = !st.sidebar_collapsed;
             None
         }
-        Click::Suggested => {
-            st.suggested_collapsed = !st.suggested_collapsed;
-            None
-        }
-        Click::Pickup(i) => {
-            if st.layer != Layer::None {
-                return None;
-            }
-            let cx = Ctx::new(live, st);
-            let (w, th) = *pickup_picks(&cx).get(i)?;
-            Some(Action::Open {
-                project: w.p.id,
-                node: Some(th.leaf()),
-            })
-        }
-        Click::Details => {
-            st.details_collapsed = !st.details_collapsed;
-            None
-        }
         Click::Canvas => (st.layer == Layer::None).then_some(Action::Close),
         Click::New => Some(Action::PickFolder),
         Click::Search => {
@@ -350,7 +265,7 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
             }
             None
         }
-        Click::Row { col, i } => row(st, live, col, i),
+        Click::Row(i) => row(st, live, i),
         Click::Chip(i) => {
             if st.layer == Layer::None
                 && st.screen == MenuScreen::Inbox
@@ -370,7 +285,6 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
         Click::Key(b) => {
             let k = match b {
                 KeyBtn::Enter => "enter",
-                KeyBtn::Canvas => "c",
                 KeyBtn::Allow => "y",
                 KeyBtn::Always => "a",
                 KeyBtn::Deny => "n",
@@ -401,8 +315,8 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
 const NAV_ROWS: usize = 4;
 
 /// Sidebar row `i`: a Home view, or an active workspace. A workspace row is navigation, not a
-/// list row: one click switches to that workspace's canvas (the Hub keeps it under the cursor,
-/// its chat list open, for the next visit). List rows keep cursor-then-open (`row`).
+/// list row: one click switches to that workspace's canvas (the Hub keeps it under the cursor for
+/// the next visit). List rows keep cursor-then-open (`row`).
 fn nav(st: &mut MenuState, live: &Live, i: usize) -> Option<Action> {
     if st.layer != Layer::None {
         return None;
@@ -427,10 +341,6 @@ fn nav(st: &mut MenuState, live: &Live, i: usize) -> Option<Action> {
             st.home_view = HomeView::All;
             go(st, MenuScreen::Home);
             st.ws = Some(id);
-            st.thread = None;
-            // Its chats: the details card's list takes the cursor (as `l` would).
-            st.chats = true;
-            st.details_collapsed = false;
             return Some(Action::Open {
                 project: id,
                 node: None,
@@ -440,53 +350,29 @@ fn nav(st: &mut MenuState, live: &Live, i: usize) -> Option<Action> {
     None
 }
 
-/// A deferred change to the menu state (the row click's effect, applied once the borrow ends).
-type Apply = Box<dyn FnOnce(&mut MenuState)>;
-
 /// A click on a list row. On the row under the cursor it opens, like Enter (not in the inbox,
 /// where Enter's "Open thread" has its own button); elsewhere the cursor moves there.
-fn row(st: &mut MenuState, live: &Live, col: usize, i: usize) -> Option<Action> {
+fn row(st: &mut MenuState, live: &Live, i: usize) -> Option<Action> {
     if st.layer != Layer::None {
         return None;
     }
     let cx = Ctx::new(live, st);
-    let (same, apply): (bool, Apply) = match (st.screen, col) {
-        (MenuScreen::Home, 1) => {
-            let w = cx.ws()?;
-            let head = w.threads[*cx.chats().get(i)?].head;
-            let same = st.chats && cx.chat().map(|t| w.threads[t].head) == Some(head);
-            (
-                same,
-                Box::new(move |st| {
-                    st.chats = true;
-                    st.thread = Some(head);
-                }),
-            )
-        }
-        (MenuScreen::Home, _) => {
+    match st.screen {
+        MenuScreen::Home => {
             let id = cx.shown.get(i).map(|&j| cx.all[j].p.id)?;
-            let same = !st.chats && cx.sel.map(|j| cx.all[j].p.id) == Some(id);
-            (
-                same,
-                Box::new(move |st| {
-                    st.ws = Some(id);
-                    st.thread = None;
-                    st.chats = false;
-                }),
-            )
+            let same = cx.sel.map(|j| cx.all[j].p.id) == Some(id);
+            drop(cx);
+            if same {
+                return open(st, live);
+            }
+            st.ws = Some(id);
         }
-        (MenuScreen::Inbox, _) => {
+        MenuScreen::Inbox => {
             let id = cx.pending().get(i)?.request_id.clone();
             drop(cx);
             st.request = Some(id);
-            return None;
         }
-    };
-    drop(cx);
-    if same {
-        return open(st, live);
     }
-    apply(st);
     None
 }
 

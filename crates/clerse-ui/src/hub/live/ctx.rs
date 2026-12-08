@@ -2,75 +2,18 @@
 
 use super::*;
 
+/// One thread of a workspace: the Hub reads its title (search, the inbox), its chat-ness (the
+/// Chats count), its last activity and its file tools (the inbox's Changes).
 pub(super) struct Th<'a> {
-    pub(super) head: NodeId,
     pub(super) nodes: Vec<&'a Node>,
     pub(super) title: String,
-    /// The chat's own flags (its root node's content); a branch has none.
-    pub(super) starred: bool,
-    pub(super) state: ItemState,
-    /// Closed on the canvas (`chat.canvas`): still listed, tagged "closed".
-    pub(super) off_canvas: bool,
     pub(super) last: i64,
-    pub(super) dot: Dot,
-    /// The thread's request with the nearest deadline.
-    pub(super) request: Option<&'a PermissionRequest>,
 }
 
 impl Th<'_> {
-    pub(super) fn failed(&self) -> bool {
-        self.nodes
-            .last()
-            .is_some_and(|n| n.status == NodeStatus::Error)
-    }
-
-    pub(super) fn leaf(&self) -> NodeId {
-        self.nodes.last().map_or(self.head, |n| n.id)
-    }
-
     /// A chat is a thread that starts at a root; a branch (starts at a fork) is not one.
     pub(super) fn is_chat(&self) -> bool {
         self.nodes.first().is_some_and(|n| n.parent_id.is_none())
-    }
-
-    /// How long the running reply has been going ("12s", "1m 5s"): the daemon creates the reply
-    /// node when the turn starts, so its age is the turn's. `None` when nothing streams.
-    pub(super) fn running_for(&self, now: i64) -> Option<String> {
-        self.nodes
-            .iter()
-            .find(|n| n.status == NodeStatus::Streaming)
-            .map(|n| format_duration(now - n.created_at))
-    }
-
-    /// "waiting", the running time ("12s"), "failed", "stopped", or "4 min".
-    pub(super) fn right(&self, now: i64) -> String {
-        if self.request.is_some() {
-            "waiting".into()
-        } else if let Some(t) = self.running_for(now) {
-            t
-        } else if self.state != ItemState::Active {
-            match self.state {
-                ItemState::Trashed => "trashed".into(),
-                _ => "archived".into(),
-            }
-        } else if self.failed() {
-            // A cancelled turn (Stop, or trashing the chat while it ran) is an error node too;
-            // say "stopped" as its window does, not "failed".
-            match self.nodes.last() {
-                Some(n) if crate::derive::was_cancelled(n) => "stopped".into(),
-                _ => "failed".into(),
-            }
-        } else {
-            short(self.last, now)
-        }
-    }
-
-    pub(super) fn reply(&self) -> Option<&str> {
-        self.nodes
-            .iter()
-            .rev()
-            .find(|n| n.role == Role::Assistant && !n.content.text.trim().is_empty())
-            .map(|n| n.content.text.as_str())
     }
 
     pub(super) fn tools(&self) -> impl Iterator<Item = (&Node, &ToolCall)> {
@@ -105,13 +48,6 @@ pub(super) fn ws_of<'a>(live: &'a Live, p: &'a Project) -> Ws<'a> {
     let mut out: Vec<Th> = vec![];
     for t in threads(nodes, forks) {
         let chain: Vec<&Node> = t.nodes.iter().map(|&i| &nodes[i]).collect();
-        let ids: BTreeSet<NodeId> = chain.iter().map(|n| n.id).collect();
-        let request = live
-            .pending
-            .iter()
-            .filter(|r| r.project_id == p.id && ids.contains(&r.node_id))
-            .min_by_key(|r| r.deadline_ms);
-        let streaming = chain.iter().any(|n| n.status == NodeStatus::Streaming);
         // A chat's stored title (on its root node) beats the first message.
         let root = chain.first().copied().filter(|n| n.parent_id.is_none());
         let title = root
@@ -123,28 +59,13 @@ pub(super) fn ws_of<'a>(live: &'a Live, p: &'a Project) -> Ws<'a> {
                     .map(|n| title_of(&n.content.text))
             })
             .unwrap_or_else(|| "New chat".into());
-        let (starred, state, off_canvas) = root.map_or((false, ItemState::Active, false), |n| {
-            (n.content.starred, n.content.state, n.content.off_canvas)
-        });
         out.push(Th {
-            head: t.head,
             title,
-            starred,
-            state,
-            off_canvas,
             last: chain
                 .iter()
                 .map(|n| n.created_at)
                 .max()
                 .unwrap_or(p.created_at),
-            dot: if request.is_some() {
-                Dot::Waiting
-            } else if streaming {
-                Dot::Running
-            } else {
-                Dot::Idle
-            },
-            request,
             nodes: chain,
         });
     }
@@ -208,9 +129,7 @@ impl<'a> Ctx<'a> {
         } else {
             ""
         };
-        let on_home = s.screen == MenuScreen::Home;
-        // A workspace matches by its name or by one of its chats (the same text the Suggested
-        // cards match on), so a card the search shows always has its row, and the count agrees.
+        // A workspace matches by its name or by one of its chats' titles.
         let mut shown: Vec<usize> = (0..all.len())
             .filter(|&i| {
                 let w = &all[i];
@@ -220,7 +139,6 @@ impl<'a> Ctx<'a> {
                         .any(|t| hit(&format!("{} {}", w.p.name, t.title), ws_filter))
             })
             .filter(|&i| s.home_view.passes(all[i].p))
-            .filter(|&i| !on_home || s.ui.passes(all[i].dot))
             .collect();
         sort_shown(&all, &mut shown, s.ui.sort);
         let sel = shown
@@ -247,29 +165,6 @@ impl<'a> Ctx<'a> {
 
     pub(super) fn ws(&self) -> Option<&Ws<'a>> {
         self.sel.map(|i| &self.all[i])
-    }
-
-    /// The cursor workspace's chats (threads that start at a root), most recent first: the
-    /// details card's chat list. Branches are not listed (V010-SPEC 9: "Chats on this canvas").
-    pub(super) fn chats(&self) -> Vec<usize> {
-        self.ws().map_or(vec![], |w| {
-            let mut v: Vec<usize> = (0..w.threads.len())
-                .filter(|&i| w.threads[i].is_chat())
-                .collect();
-            v.sort_by_key(|&i| (-w.threads[i].last, w.threads[i].head));
-            v
-        })
-    }
-
-    /// The chat under the chat-list cursor (an index into the workspace's threads).
-    pub(super) fn chat(&self) -> Option<usize> {
-        let w = self.ws()?;
-        let shown = self.chats();
-        shown
-            .iter()
-            .copied()
-            .find(|&i| Some(w.threads[i].head) == self.s.thread)
-            .or_else(|| shown.first().copied())
     }
 
     /// Pending requests, nearest deadline first.

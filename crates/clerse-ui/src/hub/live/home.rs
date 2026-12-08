@@ -1,4 +1,4 @@
-//! Home: the shell, workspace rows and cards, pickups, chips and decided rows.
+//! Home: the shell, workspace rows, and the inbox's chips and decided rows.
 
 use super::*;
 
@@ -11,9 +11,8 @@ pub(super) fn screen(cx: &Ctx, cur: bool) -> Screen {
         MenuScreen::Home => {
             let pos = cx.sel.and_then(|i| cx.shown.iter().position(|&j| j == i));
             (
-                Main::Home(home(cx, cur && !cx.s.chats)),
-                cx.ws()
-                    .map(|w| Side::Workspace(workspace_card(cx, w, cur && cx.s.chats))),
+                Main::Home(home(cx, cur)),
+                None,
                 Current::Home,
                 StatusLine {
                     location: s(cx.s.home_view.label()),
@@ -54,13 +53,12 @@ pub(super) fn screen(cx: &Ctx, cur: bool) -> Screen {
         shell: shell(cx, current, status),
         main,
         side,
-        side_open: !cx.s.details_collapsed,
     }
 }
 
-/// Home's footer keys: the chat list's own while it has the cursor.
+/// Home's footer keys.
 pub(super) fn home_hints(st: &MenuState) -> Vec<Hint> {
-    if st.home_view == HomeView::Trash && !st.chats {
+    if st.home_view == HomeView::Trash {
         return vec![
             hint("j k", "move"),
             hint("↵", "restore"),
@@ -68,24 +66,13 @@ pub(super) fn home_hints(st: &MenuState) -> Vec<Hint> {
             hint("/", "search"),
         ];
     }
-    if st.chats {
-        return vec![
-            hint("j k", "move"),
-            hint("↵", "open"),
-            hint("* z", "star archive"),
-            hint("d d", "trash"),
-            hint("h", "back"),
-        ];
-    }
     vec![
         hint("j k", "move"),
         hint("↵", "open"),
-        hint("l", "chats"),
-        hint("* z m", "star archive collection"),
+        hint("* z", "star archive"),
         hint("d d", "trash"),
         hint("u", "undo"),
         hint("/", "search"),
-        hint("f", "filter"),
     ]
 }
 
@@ -110,9 +97,7 @@ pub(super) fn shell(cx: &Ctx, current: Current, status: StatusLine) -> Shell {
     let filtering = cx.s.editing == Editing::Filter || !cx.s.filter.is_empty();
     Shell {
         top: TopBar {
-            search_placeholder: if cx.s.editing == Editing::Collection {
-                format!("collection: {}", cx.s.text)
-            } else if filtering {
+            search_placeholder: if filtering {
                 format!("/{}", cx.s.filter)
             } else if cx.s.screen == MenuScreen::Inbox {
                 s("Search requests")
@@ -228,181 +213,16 @@ pub(super) fn home(cx: &Ctx, cur: bool) -> Home {
         .map(|&i| ws_row(cx, &cx.all[i], cur && Some(i) == cx.sel))
         .collect();
     let ui = &cx.s.ui;
-    let menu = match ui.open {
-        Some((MenuKind::Filter(f), cursor)) => {
-            Some((f, drop_menu(ui, MenuKind::Filter(f), cursor)))
-        }
-        _ => None,
-    };
     Home {
         title: s(cx.s.home_view.label()),
-        filters: (0..FILTERS.len())
-            .map(|f| Chip {
-                label: ui.chip_label(f),
-                count: None,
-                glyph: None,
-                dropdown: true,
-                selected: ui.filters[f] != 0,
-            })
-            .collect(),
-        menu,
-        pickup_label: s("Suggested"),
-        pickups: pickups(cx),
-        pickups_open: !cx.s.suggested_collapsed,
         table_head: head("All workspaces", rows.len()),
         table: WsTable {
-            columns: ["Name", "Collection", "Chats", "Last active", "Status"]
-                .iter()
-                .map(|n| Column { name: s(n) })
-                .collect(),
+            columns: COLUMNS.iter().map(|n| Column { name: s(n) }).collect(),
             sorted: ui.sort.0,
             asc: ui.sort.1,
             checkbox: false,
             groups: vec![WsGroup { header: None, rows }],
         },
-    }
-}
-
-/// The rows of the open dropdown `kind`.
-pub(super) fn drop_menu(ui: &MenuUi, kind: MenuKind, cursor: usize) -> DropMenu {
-    DropMenu {
-        rows: options(kind)
-            .iter()
-            .enumerate()
-            .map(|(i, o)| (s(o), ui.chosen(kind) == Some(i)))
-            .collect(),
-        cursor,
-    }
-}
-
-/// The three most recent threads, those waiting on you or running first. Home's search
-/// filters them too (workspace or chat name), like the table (V010-SPEC 9).
-pub(super) fn pickup_picks<'a>(cx: &'a Ctx) -> Vec<(&'a Ws<'a>, &'a Th<'a>)> {
-    let f = if target_of(cx.s) == Target::Ws {
-        cx.s.filter.as_str()
-    } else {
-        ""
-    };
-    // The page's own workspaces (the table's rows: Starred lists starred workspaces), and on
-    // Home and Starred only live chats: a trashed or archived chat is not suggested there.
-    let live_only = matches!(cx.s.home_view, HomeView::All | HomeView::Starred);
-    let fits = |t: &Th| !live_only || t.state == ItemState::Active;
-    let mut all: Vec<(&Ws, &Th)> = (cx.shown.iter())
-        .map(|&i| &cx.all[i])
-        .flat_map(|w| w.threads.iter().map(move |t| (w, t)))
-        // Chats only, as the Hub counts them: a branch is not a card of its own.
-        .filter(|(_, t)| t.is_chat() && fits(t))
-        .filter(|(w, t)| hit(&format!("{} {}", w.p.name, t.title), f))
-        .collect();
-    all.sort_by_key(|(w, t)| (t.dot == Dot::Idle, -t.last, w.p.id, t.head));
-    all.truncate(3);
-    all
-}
-
-pub(super) fn pickups(cx: &Ctx) -> Vec<Pickup> {
-    let now = cx.live.now_ms;
-    pickup_picks(cx)
-        .into_iter()
-        .map(|(w, th)| {
-            let body = match th.request {
-                Some(r) => vec![t("Waiting for approval: "), c(&ask(r).command)],
-                None => th
-                    .reply()
-                    .map(|r| markdown::excerpt(r, EXCERPT))
-                    .unwrap_or_default(),
-            };
-            Pickup {
-                workspace: w.p.name.clone(),
-                collection: String::new(),
-                dot: th.dot,
-                title: th.title.clone(),
-                body,
-                status: s(status_word(th.dot)),
-                time: match th.request {
-                    Some(r) => format!("{} s left", secs_left(r, now)),
-                    None => th.running_for(now).unwrap_or_else(|| short(th.last, now)),
-                },
-            }
-        })
-        .collect()
-}
-
-pub(super) fn workspace_card(cx: &Ctx, w: &Ws, cur: bool) -> WorkspaceCard {
-    let now = cx.live.now_ms;
-    let chats = cx.chats();
-    let at = cx.chat();
-    let here = cx.live.current == Some(w.p.id);
-    let closed = chats.iter().filter(|&&i| w.threads[i].off_canvas).count();
-    let mut files: Vec<(&Node, &ToolCall)> = w.threads.iter().flat_map(|t| t.tools()).collect();
-    files.sort_by_key(|(n, _)| -n.created_at);
-    let agent = match cx.live.model.as_deref().filter(|m| !m.is_empty()) {
-        Some(m) => format!("{AGENT}, {m}"),
-        None => s(AGENT),
-    };
-    let kv = |k: &str, v: String, mono| Kv {
-        key: s(k),
-        value: v,
-        mono,
-    };
-    WorkspaceCard {
-        title: w.p.name.clone(),
-        path: w.p.path.clone(),
-        tabs: Tabs {
-            items: vec![s("Details"), s("Activity")],
-            selected: cx.s.ui.tab,
-        },
-        recent_head: head(
-            if here {
-                "Chats on this canvas"
-            } else {
-                "Chats"
-            },
-            chats.len(),
-        ),
-        recent: chats
-            .iter()
-            .map(|&i| {
-                let th = &w.threads[i];
-                ThreadRow {
-                    dot: th.dot,
-                    agent: s(AGENT),
-                    name: if th.starred {
-                        format!("★ {}", th.title)
-                    } else {
-                        th.title.clone()
-                    },
-                    note: th.off_canvas.then(|| s("closed")),
-                    right: th.right(now),
-                    cursor: cur && Some(i) == at,
-                }
-            })
-            .collect(),
-        details: vec![
-            kv(
-                "Collection",
-                w.p.collection.clone().unwrap_or_else(|| s("—")),
-                false,
-            ),
-            kv("Agent", agent, false),
-            kv(
-                "Chats",
-                if here {
-                    format!("{}, {closed} closed", chats.len())
-                } else {
-                    chats.len().to_string()
-                },
-                false,
-            ),
-            kv("Files", format!("{} attached", files.len()), false),
-            kv("Last active", relative_time(w.last, now), false),
-            kv("Created", relative_time(w.p.created_at, now), false),
-        ],
-        latest_head: head("Latest files", files.len()),
-        latest: files.iter().take(4).map(|(_, t)| file_row(t)).collect(),
-        footer: vec![
-            btn("↵", "Open", BtnStyle::Raised),
-            btn("c", "Canvas", BtnStyle::Ghost),
-        ],
     }
 }
 

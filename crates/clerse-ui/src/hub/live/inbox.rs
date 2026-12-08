@@ -20,7 +20,6 @@ pub(super) fn inbox(
             label: s(label),
             count: Some(count(kind) as u32),
             glyph,
-            dropdown: false,
             selected: cx.s.ikind == kind,
         })
         .collect();

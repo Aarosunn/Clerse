@@ -1,5 +1,6 @@
-//! What the menu screens and the settings overlay show (menu-1, menu-4, misc-6, misc-7; the
-//! misc-5 command palette went in the H1 port batch: menu.js has none). Pure data, no gpui:
+//! What the menu screens and the settings overlay show (menu-1, misc-6, misc-7; the misc-5
+//! command palette and menu-4's Organize went in the H1 port batch: menu.js has neither; menu-1's
+//! Suggested cards, filter chips and details card went with them). Pure data, no gpui:
 //! plain structs, one per thing the mockups draw, shaped so a view maps them onto
 //! `clerse_theme::components::{menu, list, controls, basic}` without logic. Text is transcribed
 //! from design/menu/*.png and design/misc/*.png (menu-2, menu-3 and misc-5 removed 2026-12-07; in
@@ -80,13 +81,12 @@ pub struct Hint {
     pub label: String,
 }
 
-/// A filter or sort chip, also the kind filters and the "Group by chat" dropdown.
+/// An inbox kind chip: All 4, Commands 2, Edits 1.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Chip {
     pub label: String,
     pub count: Option<u32>,
     pub glyph: Option<Glyph>,
-    pub dropdown: bool,
     pub selected: bool,
 }
 
@@ -106,21 +106,6 @@ pub struct Head {
     pub unit: Option<String>,
 }
 
-/// Key / value row of a details pane.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Kv {
-    pub key: String,
-    pub value: String,
-    pub mono: bool,
-}
-
-/// Tabs under a side card title; `selected` indexes `items`.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Tabs {
-    pub items: Vec<String>,
-    pub selected: usize,
-}
-
 /// Right-hand part of a file row.
 #[derive(Debug, Clone, PartialEq)]
 pub enum RowMeta {
@@ -138,20 +123,6 @@ pub struct FileRow {
     pub name: String,
     pub hint: Option<String>,
     pub meta: RowMeta,
-}
-
-/// A chat in a list: agent mark, name, optional dim note, mono right-hand text ("waiting",
-/// "1 h", "4 min").
-#[derive(Debug, Clone, PartialEq)]
-pub struct ThreadRow {
-    /// Drives the waiting colour of `right`; the row itself leads with the agent's mark.
-    pub dot: Dot,
-    pub agent: String,
-    pub name: String,
-    pub note: Option<String>,
-    pub right: String,
-    /// The details card's chat list has the cursor on this row (`l`).
-    pub cursor: bool,
 }
 
 // ---- shell ----------------------------------------------------------------------------------
@@ -272,7 +243,7 @@ pub struct WsTable {
     pub sorted: usize,
     /// Chevron up: sorted smallest first.
     pub asc: bool,
-    /// Leading checkbox column (organize).
+    /// Leading checkbox column (marking rows; none on live data yet).
     pub checkbox: bool,
     pub groups: Vec<WsGroup>,
 }
@@ -285,47 +256,11 @@ impl WsTable {
 
 // ---- main bodies ------------------------------------------------------------------------------
 
-/// A suggested card: a chat to pick up (a click opens it).
-#[derive(Debug, Clone, PartialEq)]
-pub struct Pickup {
-    pub workspace: String,
-    pub collection: String,
-    pub dot: Dot,
-    pub title: String,
-    pub body: Vec<Span>,
-    pub status: String,
-    pub time: String,
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct Home {
     pub title: String,
-    pub filters: Vec<Chip>,
-    /// The open dropdown of a filter chip: the chip's index and its rows.
-    pub menu: Option<(usize, DropMenu)>,
-    pub pickup_label: String,
-    pub pickups: Vec<Pickup>,
-    /// The suggested cards are shown (`p`, the label's chevron).
-    pub pickups_open: bool,
     /// "All workspaces 13".
     pub table_head: Head,
-    pub table: WsTable,
-}
-
-/// The selection bar that replaces the header while rows are marked.
-#[derive(Debug, Clone, PartialEq)]
-pub struct SelectionBar {
-    pub count: u32,
-    /// First is the focused, raised one.
-    pub actions: Vec<Btn>,
-    /// "ctrl a" "Select all".
-    pub trailing: Hint,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct Organize {
-    pub selection: SelectionBar,
-    pub head: Head,
     pub table: WsTable,
 }
 
@@ -381,65 +316,10 @@ pub struct Inbox {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Main {
     Home(Home),
-    Organize(Organize),
     Inbox(Inbox),
 }
 
 // ---- side cards ---------------------------------------------------------------------------------
-
-/// menu-1: workspace details.
-#[derive(Debug, Clone, PartialEq)]
-pub struct WorkspaceCard {
-    pub title: String,
-    pub path: String,
-    pub tabs: Tabs,
-    /// "Recent chats 16": more than the rows shown.
-    pub recent_head: Head,
-    pub recent: Vec<ThreadRow>,
-    pub details: Vec<Kv>,
-    /// "Latest files 23": more than the rows shown.
-    pub latest_head: Head,
-    pub latest: Vec<FileRow>,
-    pub footer: Vec<Btn>,
-}
-
-/// A text field: placeholder, caret, keycap at the right.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Field {
-    pub placeholder: String,
-    pub caret: bool,
-    pub key: String,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct CollectionRow {
-    pub name: String,
-    pub count: u32,
-    pub cursor: bool,
-}
-
-/// "School after the move" row; `note` is "already here" / "moving in".
-#[derive(Debug, Clone, PartialEq)]
-pub struct AfterRow {
-    pub name: String,
-    pub note: String,
-}
-
-/// menu-4: the Move panel.
-#[derive(Debug, Clone, PartialEq)]
-pub struct MovePanel {
-    pub title: String,
-    /// The marked workspaces and the collection each is in now.
-    pub items: Vec<(String, String)>,
-    pub filter: Field,
-    pub collections_label: String,
-    pub collections: Vec<CollectionRow>,
-    pub new_collection: String,
-    /// "School after the move 4".
-    pub after_head: Head,
-    pub after: Vec<AfterRow>,
-    pub footer: Vec<Btn>,
-}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct RuleRow {
@@ -475,8 +355,6 @@ pub struct RequestPane {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Side {
-    Workspace(WorkspaceCard),
-    Move(MovePanel),
     Request(RequestPane),
 }
 
@@ -566,15 +444,12 @@ pub enum Overlay {
 
 // ---- scene ------------------------------------------------------------------------------------
 
-/// A full menu screen: shell, main body, optional side card.
+/// A full menu screen: shell, main body, optional side card (the inbox's request pane).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Screen {
     pub shell: Shell,
     pub main: Main,
     pub side: Option<Side>,
-    /// The user's choice to show the side card (`i`, its chevron); false leaves a 40 px strip with
-    /// an open button. A request pane (the inbox) cannot be collapsed and ignores it.
-    pub side_open: bool,
 }
 
 /// Everything one menu or overlay screen shows. A full screen has `screen` and no overlay; an
@@ -585,13 +460,6 @@ pub struct MenuScene {
     pub backdrop: Backdrop,
     pub screen: Option<Screen>,
     pub overlay: Option<Overlay>,
-}
-
-/// The number in "Move 3 workspaces".
-fn digits(s: &str) -> u32 {
-    s.split_whitespace()
-        .find_map(|w| w.parse().ok())
-        .unwrap_or(0)
 }
 
 mod validate;
@@ -612,12 +480,6 @@ mod tests {
             focused: true,
         };
         assert!((s.fraction() - 50.0 / 110.0).abs() < 1e-6);
-    }
-
-    #[test]
-    fn digits_finds_the_number() {
-        assert_eq!(digits("Move 3 workspaces"), 3);
-        assert_eq!(digits("Move"), 0);
     }
 
     #[test]

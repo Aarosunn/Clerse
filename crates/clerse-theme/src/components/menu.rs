@@ -276,25 +276,6 @@ pub fn table_row(
     r
 }
 
-/// Thread line in a details list: dot, name, right-aligned mono meta ("waiting" reads as accent text).
-pub fn thread_row(state: DotState, name: &str, meta: &str) -> ListRow {
-    let waiting = state == DotState::Waiting;
-    list_row(RowKind::Plain)
-        .height(34.)
-        .child(any(div()
-            .w(u(10.))
-            .flex()
-            .justify_center()
-            .child(dot(state))))
-        .child(any(text_w(TYPE_LABEL, TEXT, WEIGHT_MEDIUM).child(sh(name))))
-        .child(any(div().flex_1()))
-        .child(any(mono(
-            TYPE_MONO_SMALL,
-            if waiting { ACCENT_TEXT } else { TEXT_HINT },
-        )
-        .child(sh(meta))))
-}
-
 /// Decided request on a 44 px pitch: check or cross with its word, the command in mono, the
 /// workspace it came from, the time at the right.
 pub fn decided_row(ok: bool, word: &str, command: &str, workspace: &str, time: &str) -> ListRow {
@@ -314,135 +295,6 @@ pub fn decided_row(ok: bool, word: &str, command: &str, workspace: &str, time: &
         .child(any(mono(TYPE_META, TEXT_HINT).child(sh(workspace))))
         .child(any(div().flex_1()))
         .child(any(mono(TYPE_META, TEXT_HINT).child(sh(time))))
-}
-
-/// Selection bar that replaces a header while rows are marked: clear, count, actions
-/// (`(key, label, kind)`; the first is the focused, raised one), then a trailing hint.
-pub fn selection_bar(
-    count: u32,
-    actions: Vec<(&str, &str, ButtonKind)>,
-    trailing: (&str, &str),
-) -> Div {
-    div()
-        .w_full()
-        .h(u(52.))
-        .px(u(16.))
-        .flex()
-        .items_center()
-        .gap(u(12.))
-        .rounded(u(10.))
-        .bg(color(SELECTION_BAR))
-        .child(icon(Icon::X, u(15.), color(TEXT_HINT)))
-        .child(
-            text_w(TYPE_BODY, TEXT, WEIGHT_SEMIBOLD)
-                .mr(u(4.))
-                .child(sh(&format!("{count} selected"))),
-        )
-        .children(actions.into_iter().enumerate().map(|(i, (k, l, kind))| {
-            button(
-                l.to_string(),
-                if i == 0 { ButtonKind::Raised } else { kind },
-            )
-            .key(k.to_string())
-        }))
-        .child(div().flex_1())
-        .child(kbd(sh(trailing.0)))
-        .child(text(TYPE_META, TEXT_HINT).child(sh(trailing.1)))
-}
-
-/// Underline tabs ("Details", "Activity"): the selected one is bright with a 2 px underline.
-pub fn underline_tabs(items: &[&str], selected: usize) -> Div {
-    div()
-        .w_full()
-        .flex()
-        .gap(u(24.))
-        .border_b_1()
-        .border_color(color(ROW_DIVIDER))
-        .children(items.iter().enumerate().map(|(i, t)| {
-            let on = i == selected;
-            div()
-                .h(u(34.))
-                .flex()
-                .items_center()
-                .border_b_2()
-                .border_color(if on {
-                    color(TEXT)
-                } else {
-                    gpui::transparent_black()
-                })
-                .child(text(TYPE_LABEL, if on { TEXT } else { TEXT_HINT }).child(sh(t)))
-        }))
-}
-
-/// Pick-up card on the menu home: workspace and collection, thread title with state dot, a
-/// summary (`body`, sized by its content), then state text and a mono time. The parent sizes it.
-pub fn pickup_card(
-    workspace: &str,
-    collection: &str,
-    state: DotState,
-    title: &str,
-    body: impl IntoElement,
-    status: &str,
-    time: &str,
-) -> Div {
-    let waiting = state == DotState::Waiting;
-    div()
-        .w_full()
-        .p(u(16.))
-        .flex()
-        .flex_col()
-        .gap(u(9.))
-        .rounded(u(12.))
-        .bg(color(WINDOW))
-        .border_1()
-        .border_color(color(CONTROL_BORDER))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(u(9.))
-                .child(icon(Icon::Folder, u(14.), color(TEXT_HINT)))
-                .child(text(TYPE_LABEL, TEXT_SECONDARY).child(sh(workspace)))
-                .child(div().flex_1())
-                .child(text(TYPE_META, TEXT_FAINT).child(sh(collection))),
-        )
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(u(8.))
-                .child(div().w(u(10.)).flex().justify_center().child(dot(state)))
-                .child(text_w(TYPE_BODY, TEXT, WEIGHT_SEMIBOLD).child(sh(title))),
-        )
-        .child(body)
-        .child(
-            div()
-                .mt(u(6.))
-                .flex()
-                .items_center()
-                .justify_between()
-                .child(
-                    text(TYPE_META, if waiting { ACCENT_TEXT } else { TEXT_HINT })
-                        .child(sh(status)),
-                )
-                .child(mono(TYPE_META, TEXT_FAINT).child(sh(time))),
-        )
-}
-
-/// Key / value row of a details pane. `mono_value` for paths and times.
-pub fn kv_row(key: &str, value: &str, mono_value: bool) -> Div {
-    let v = if mono_value {
-        mono(TYPE_MONO_SMALL, TEXT)
-    } else {
-        text(TYPE_LABEL, TEXT)
-    };
-    div()
-        .w_full()
-        .h(u(27.))
-        .flex()
-        .items_center()
-        .child(text(TYPE_LABEL, TEXT_HINT).w(u(104.)).child(sh(key)))
-        .child(v.child(sh(value)))
 }
 
 /// Card holding setting rows: one rounded card with hairline dividers between rows.
@@ -513,46 +365,6 @@ pub fn sheet() -> Div {
         .bg(color(MENU_CARD))
         .border_1()
         .border_color(color(CONTROL_BORDER))
-}
-
-// Organize screen additions: the selection bar laid out as menu-4 draws it.
-
-/// Selection bar (menu-4): like [`selection_bar`] with the mockup's paddings and tighter button
-/// gaps, so the trailing "ctrl a Select all" stays inside the bar.
-pub fn organize_bar(
-    count: u32,
-    actions: Vec<(&str, &str, ButtonKind)>,
-    trailing: (&str, &str),
-) -> Div {
-    let sh = |s: &str| SharedString::from(s.to_string());
-    div()
-        .w_full()
-        .h(u(52.))
-        .pl(u(19.5))
-        .pr(u(16.))
-        .flex()
-        .items_center()
-        .gap(u(8.))
-        .rounded(u(10.))
-        .bg(color(SELECTION_BAR))
-        .child(icon(Icon::X, u(15.), color(TEXT_HINT)))
-        .child(
-            text_w(TYPE_BODY, TEXT, WEIGHT_SEMIBOLD)
-                .ml(u(5.))
-                .mr(u(8.))
-                .child(sh(&format!("{count} selected"))),
-        )
-        .children(actions.into_iter().enumerate().map(|(i, (k, l, kind))| {
-            let b = button(
-                l.to_string(),
-                if i == 0 { ButtonKind::Raised } else { kind },
-            )
-            .key(k.to_string());
-            div().ml(u(if i == 0 { 2.5 } else { 0. })).child(b)
-        }))
-        .child(div().flex_1().min_w_0())
-        .child(kbd(sh(trailing.0)))
-        .child(text(12.8, TEXT_HINT).child(sh(trailing.1)))
 }
 
 /// Count / sub-line on the accent cursor row (menu-4 School count, misc-6 cursor sub-line).

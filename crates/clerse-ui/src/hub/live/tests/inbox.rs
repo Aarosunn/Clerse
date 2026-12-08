@@ -163,17 +163,12 @@ fn request_keys_do_nothing_outside_the_inbox() {
         pending: vec![req("r", 1, 2, "Bash", json!({"command": "x"}))],
         ..live(vec![(project(1, "p", 0), turn(1, None, "go", NOW))])
     };
-    for chats in [false, true] {
-        let mut st = MenuState {
-            chats,
-            ..MenuState::default()
-        };
-        let acts = keys(&mut st, &l, &["y", "a", "N"]);
-        assert!(
-            acts.iter().all(|a| !matches!(a, Action::Send(_))),
-            "chats {chats}: {acts:?}"
-        );
-    }
+    let mut st = MenuState::default();
+    let acts = keys(&mut st, &l, &["y", "a", "N"]);
+    assert!(
+        acts.iter().all(|a| !matches!(a, Action::Send(_))),
+        "{acts:?}"
+    );
 }
 
 #[test]

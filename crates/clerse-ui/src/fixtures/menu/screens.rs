@@ -1,8 +1,8 @@
-//! The menu mockup screens: workspaces, Home, Organize, inbox, settings.
+//! The menu mockup screens: workspaces, Home, inbox, settings.
 
 use super::*;
 
-// ---- workspaces (menu-1, menu-4) --------------------------------------------------------------
+// ---- workspaces (menu-1) ----------------------------------------------------------------------
 
 #[allow(clippy::too_many_arguments)]
 fn ws(
@@ -25,8 +25,8 @@ fn ws(
     }
 }
 
-/// The 13 workspaces, most recently active first. menu-1 shows the first 12 (the card cuts the
-/// list); the 13th is menu-4's last row.
+/// The 13 workspaces, most recently active first. menu-1 shows the first 12 at 1600 x 1000 (the
+/// card cuts the list).
 fn workspaces() -> Vec<WsRow> {
     let cc = "Claude Code";
     let cx = "Codex CLI";
@@ -68,231 +68,22 @@ fn workspaces() -> Vec<WsRow> {
     ]
 }
 
-fn table(checkbox: bool, groups: Vec<WsGroup>) -> WsTable {
-    let col = |n: &str| Column { name: s(n) };
-    WsTable {
-        columns: ["Name", "Collection", "Chats", "Last active", "Status"]
-            .iter()
-            .map(|n| col(n))
-            .collect(),
-        sorted: 3,
-        asc: false,
-        checkbox,
-        groups,
-    }
-}
-
-fn pickup(
-    workspace: &str,
-    collection: &str,
-    dot: Dot,
-    title: &str,
-    body: Vec<Span>,
-    status: &str,
-    time: &str,
-) -> Pickup {
-    Pickup {
-        workspace: s(workspace),
-        collection: s(collection),
-        dot,
-        title: s(title),
-        body,
-        status: s(status),
-        time: s(time),
-    }
-}
-
 pub(super) fn home() -> Home {
     let mut rows = workspaces();
     rows[0].cursor = true;
     Home {
         title: s("Home"),
-        filters: ["Status", "Agent"].iter().map(|n| dropdown(n)).collect(),
-        menu: None,
-        pickup_label: s("Suggested"),
-        pickups_open: true,
-        pickups: vec![
-            pickup(
-                "clerse",
-                "Clerse",
-                Dot::Waiting,
-                "Permission timeouts",
-                vec![
-                    t("Wants to run "),
-                    c("cargo clippy"),
-                    t(" before it finishes. Settings change is done."),
-                ],
-                "Waiting on you",
-                "41 s left",
-            ),
-            pickup(
-                "eecs482-p3-pager",
-                "School",
-                Dot::Running,
-                "Clock algorithm",
-                vec![t(
-                    "Second-chance clock over resident pages. make test is running, 11 of 14 passing.",
-                )],
-                "Running",
-                "0:48",
-            ),
-            pickup(
-                "quickshell-bar",
-                "Desktop",
-                Dot::Running,
-                "Battery widget",
-                vec![t(
-                    "Reading UPower over D-Bus so the bar updates without polling.",
-                )],
-                "Running in Codex CLI",
-                "0:52",
-            ),
-        ],
         table_head: head("All workspaces", 13),
-        table: table(false, vec![WsGroup { header: None, rows }]),
-    }
-}
-
-fn thread(dot: Dot, name: &str, right: &str) -> ThreadRow {
-    ThreadRow {
-        dot,
-        agent: s("Claude Code"),
-        name: s(name),
-        note: None,
-        right: s(right),
-        cursor: false,
-    }
-}
-
-pub(super) fn workspace_card() -> WorkspaceCard {
-    WorkspaceCard {
-        title: s("clerse"),
-        path: s("~/code/clerse"),
-        tabs: tabs(&["Details", "Activity"]),
-        recent_head: head("Recent chats", 16),
-        recent: vec![
-            thread(Dot::Waiting, "Permission timeouts", "waiting"),
-            thread(Dot::Running, "Per-tool timeouts", "writing"),
-            thread(Dot::Idle, "Survive a daemon restart", "1 h"),
-            thread(Dot::Idle, "Permission bridge", "3 h"),
-            thread(Dot::Idle, "Fork primitive", "1 d"),
-        ],
-        details: vec![
-            kv("Collection", "Clerse", false),
-            kv("Agent", "Claude Code, Opus 5.5", false),
-            kv("Chats", "16, with 3 branches open", false),
-            kv("Files", "23 attached", false),
-            kv("Last opened", "4 min ago", false),
-            kv("Created", "Nov 2", false),
-        ],
-        latest_head: head("Latest files", 23),
-        latest: vec![
-            file(Glyph::Diff, "ipc.rs", None, RowMeta::Delta(38, 12)),
-            file(Glyph::Diff, "settings.rs", None, RowMeta::Delta(22, 4)),
-            file(
-                Glyph::Terminal,
-                "cargo test",
-                None,
-                RowMeta::Text(s("14 passed")),
-            ),
-            file(
-                Glyph::FileText,
-                "design-v0.pdf",
-                None,
-                RowMeta::Text(s("12 pages")),
-            ),
-        ],
-        footer: vec![
-            btn("↵", "Open", BtnStyle::Raised),
-            btn("c", "Canvas", BtnStyle::Ghost),
-        ],
-    }
-}
-
-// ---- Organize (menu-2) ----------------------------------------------------------------------------
-
-pub(super) fn organize() -> Organize {
-    let mut rows = workspaces();
-    for r in &mut rows {
-        r.marked = ["eecs482-p4-fs", "linalg-notes", "class-planner"].contains(&r.name.as_str());
-    }
-    let mut it = rows.into_iter();
-    let mut take = |n: usize| it.by_ref().take(n).collect::<Vec<_>>();
-    let groups = vec![
-        WsGroup {
-            header: Some((s("Today"), 6)),
-            rows: take(6),
+        table: WsTable {
+            columns: ["Name", "Collection", "Chats", "Last active", "Status"]
+                .iter()
+                .map(|n| Column { name: s(n) })
+                .collect(),
+            sorted: 3,
+            asc: false,
+            checkbox: false,
+            groups: vec![WsGroup { header: None, rows }],
         },
-        WsGroup {
-            header: Some((s("This week"), 5)),
-            rows: take(5),
-        },
-        WsGroup {
-            header: Some((s("Earlier"), 2)),
-            rows: take(2),
-        },
-    ];
-    Organize {
-        selection: SelectionBar {
-            count: 3,
-            actions: vec![
-                btn("m", "Move to", BtnStyle::Raised),
-                btn("s", "Star", BtnStyle::Ghost),
-                btn("a", "Archive", BtnStyle::Ghost),
-                btn("d", "Move to trash", BtnStyle::Danger),
-            ],
-            trailing: hint("ctrl a", "Select all"),
-        },
-        head: head("All workspaces", 13),
-        table: table(true, groups),
-    }
-}
-
-pub(super) fn move_panel() -> MovePanel {
-    let coll = |n: &str, k: u32, cursor: bool| CollectionRow {
-        name: s(n),
-        count: k,
-        cursor,
-    };
-    let after = |n: &str, note: &str| AfterRow {
-        name: s(n),
-        note: s(note),
-    };
-    MovePanel {
-        title: s("Move 3 workspaces"),
-        items: [
-            ("eecs482-p4-fs", "Unsorted"),
-            ("linalg-notes", "Unsorted"),
-            ("class-planner", "Unsorted"),
-        ]
-        .iter()
-        .map(|(a, b)| (s(a), s(b)))
-        .collect(),
-        filter: Field {
-            placeholder: s("Filter collections"),
-            caret: true,
-            key: s("esc"),
-        },
-        collections_label: s("Collections"),
-        collections: vec![
-            coll("School", 1, true),
-            coll("Clerse", 3, false),
-            coll("Desktop", 3, false),
-            coll("Career", 1, false),
-            coll("Learning", 2, false),
-        ],
-        new_collection: s("New collection"),
-        after_head: head("School after the move", 4),
-        after: vec![
-            after("eecs482-p3-pager", "already here"),
-            after("eecs482-p4-fs", "moving in"),
-            after("linalg-notes", "moving in"),
-            after("class-planner", "moving in"),
-        ],
-        footer: vec![
-            btn("↵", "Move here", BtnStyle::Raised),
-            btn("tab", "Open folder", BtnStyle::Ghost),
-        ],
     }
 }
 

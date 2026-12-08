@@ -10,10 +10,6 @@ pub(super) fn t(x: &str) -> Span {
     Span::plain(x)
 }
 
-pub(super) fn c(x: &str) -> Span {
-    Span::plain(x).code()
-}
-
 pub(super) fn btn(key: &str, label: &str, style: BtnStyle) -> Btn {
     Btn {
         key: s(key),
@@ -177,13 +173,5 @@ pub(super) fn file_row(tool: &ToolCall) -> FileRow {
         name,
         hint,
         meta,
-    }
-}
-
-pub(super) fn status_word(dot: Dot) -> &'static str {
-    match dot {
-        Dot::Waiting => "Waiting on you",
-        Dot::Running => "Running",
-        _ => "Idle",
     }
 }

@@ -68,10 +68,6 @@ pub fn key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
             st.filter.clear();
             None
         }
-        "escape" if st.chats => {
-            st.chats = false;
-            None
-        }
         "escape" if st.screen != MenuScreen::Home => {
             go(st, MenuScreen::Home);
             None
@@ -82,17 +78,8 @@ pub fn key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
             st.sidebar_collapsed = !st.sidebar_collapsed;
             None
         }
-        // Only the screens with a collapsible side card (not the inbox's request pane).
-        "p" if st.screen == MenuScreen::Home => {
-            st.suggested_collapsed = !st.suggested_collapsed;
-            None
-        }
-        "i" if st.screen == MenuScreen::Home => {
-            st.details_collapsed = !st.details_collapsed;
-            None
-        }
-        // Star, archive, trash (soft), collection: the workspace under the cursor, or in the chats
-        // column the chat under it. Pressing archive or trash again restores.
+        // Star, archive, trash (soft): the workspace under the cursor. Pressing archive or trash
+        // again restores.
         "*" if flaggable(st) => flag(st, live, Flag::Star),
         "z" if flaggable(st) => {
             remember_next(st, live);
@@ -107,37 +94,13 @@ pub fn key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
             st.pending_d = true;
             None
         }
-        "enter"
-            if st.screen == MenuScreen::Home && st.home_view == HomeView::Trash && !st.chats =>
-        {
+        "enter" if st.screen == MenuScreen::Home && st.home_view == HomeView::Trash => {
             flag(st, live, Flag::Trash)
-        }
-        "m" if flaggable(st) && !st.chats => {
-            let cx = Ctx::new(live, st);
-            let (id, current) = cx.ws().map(|w| (w.p.id, w.p.collection.clone()))?;
-            drop(cx);
-            st.ws = Some(id);
-            st.editing = Editing::Collection;
-            st.text = current.unwrap_or_default();
-            None
         }
         "v" if st.screen == MenuScreen::Home => {
             st.home_view = st.home_view.next();
             st.ws = None;
             st.row = 0;
-            None
-        }
-        // Home's list: sort by the next column, reverse, open the Status filter.
-        "s" if home_list(st) => {
-            st.ui.apply(UiAction::SortNext);
-            None
-        }
-        "S" if home_list(st) => {
-            st.ui.apply(UiAction::SortFlip);
-            None
-        }
-        "f" if st.screen == MenuScreen::Home => {
-            st.ui.apply(UiAction::Open(MenuKind::Filter(STATUS)));
             None
         }
         "j" | "down" => {
@@ -146,14 +109,6 @@ pub fn key(st: &mut MenuState, live: &Live, key: &str) -> Option<Action> {
         }
         "k" | "up" => {
             step(st, live, -1);
-            None
-        }
-        "h" | "left" => {
-            out(st);
-            None
-        }
-        "l" | "right" => {
-            into(st, live);
             None
         }
         "enter" | "c" => open(st, live),
@@ -174,7 +129,7 @@ pub(super) enum Flag {
     Trash,
 }
 
-/// Where `*`, `z`, `D` and `m` act: Home's table (a workspace) and its chat list (a chat).
+/// Where `*`, `z` and `dd` act: Home's table (a workspace).
 pub(super) fn flaggable(st: &MenuState) -> bool {
     st.screen == MenuScreen::Home
 }
@@ -182,9 +137,6 @@ pub(super) fn flaggable(st: &MenuState) -> bool {
 /// Before `dd` / `z` on a workspace: the row after it (or before, at the end) becomes the
 /// cursor's fallback.
 pub(super) fn remember_next(st: &mut MenuState, live: &Live) {
-    if st.chats {
-        return;
-    }
     let cx = Ctx::new(live, st);
     let next = cx.sel.and_then(|sel| {
         let at = cx.shown.iter().position(|&i| i == sel)?;
@@ -228,66 +180,11 @@ pub(super) fn flag_word(f: Flag, starred: bool, state: ItemState) -> &'static st
     }
 }
 
-/// `*`, `z`, `dd` on the cursor workspace, or on the chat in the chat list: an undoable
-/// [`Action::Do`] whose undo puts back what was there. Trashing a chat also closes it on the
-/// canvas (preview `trashChat`); its undo reopens it only if it was open.
+/// `*`, `z`, `dd` on the cursor workspace: an undoable [`Action::Do`] whose undo puts back what
+/// was there.
 pub(super) fn flag(st: &MenuState, live: &Live, f: Flag) -> Option<Action> {
     let cx = Ctx::new(live, st);
     let w = cx.ws()?;
-    if st.chats {
-        let th = &w.threads[cx.chat()?];
-        let root = th.nodes.first().filter(|n| n.parent_id.is_none())?;
-        let (was_starred, was) = (root.content.starred, root.content.state);
-        let (starred, state) = toggled(f, was_starred, was);
-        let chat = |starred, state| Call::ChatUpdate {
-            node_id: root.id,
-            title: None,
-            description: None,
-            by: Author::Owner,
-            starred,
-            collection: None,
-            state,
-        };
-        let mut redo = vec![chat(starred, state)];
-        let mut undo = vec![chat(starred.map(|_| was_starred), state.map(|_| was))];
-        // Trashing a chat whose turn runs (in it or any of its branches) stops Claude first:
-        // `turn.cancel` by any node of a chat stops that chat's turns. Undo does not restart it.
-        if state == Some(ItemState::Trashed) && chat_running(live, w.p.id, root.id) {
-            redo.insert(
-                0,
-                Call::TurnCancel {
-                    node_id: Some(root.id),
-                },
-            );
-        }
-        if state == Some(ItemState::Trashed) && !root.content.off_canvas {
-            redo.push(Call::ChatCanvas {
-                node_id: root.id,
-                off_canvas: true,
-            });
-            undo.push(Call::ChatCanvas {
-                node_id: root.id,
-                off_canvas: false,
-            });
-        }
-        // Restore from the trash reopens it on the canvas (trash closed it).
-        if was == ItemState::Trashed && state == Some(ItemState::Active) && root.content.off_canvas
-        {
-            redo.push(Call::ChatCanvas {
-                node_id: root.id,
-                off_canvas: false,
-            });
-            undo.push(Call::ChatCanvas {
-                node_id: root.id,
-                off_canvas: true,
-            });
-        }
-        return Some(Action::Do {
-            label: format!("{} {}", flag_word(f, was_starred, was), th.title),
-            undo,
-            redo,
-        });
-    }
     let (starred, state) = toggled(f, w.p.starred, w.p.state);
     let ws = |starred, state| Call::ProjectUpdate {
         project_id: w.p.id,
@@ -302,29 +199,6 @@ pub(super) fn flag(st: &MenuState, live: &Live, f: Flag) -> Option<Action> {
     })
 }
 
-/// A turn streams somewhere in the chat rooted at `root` (its main line or a branch).
-pub(super) fn chat_running(live: &Live, project: ProjectId, root: NodeId) -> bool {
-    let Some(nodes) = live.nodes.get(&project) else {
-        return false;
-    };
-    let parent: HashMap<NodeId, Option<NodeId>> =
-        nodes.iter().map(|n| (n.id, n.parent_id)).collect();
-    let root_of = |mut id: NodeId| {
-        while let Some(Some(p)) = parent.get(&id) {
-            id = *p;
-        }
-        id
-    };
-    nodes
-        .iter()
-        .any(|n| n.status == NodeStatus::Streaming && root_of(n.id) == root)
-}
-
-/// The workspace table is what `s` / `S` sort.
-pub(super) fn home_list(st: &MenuState) -> bool {
-    st.screen == MenuScreen::Home
-}
-
 /// Pin the request the inbox cursor shows, so the next decision key answers that one.
 pub fn pin(st: &mut MenuState, live: &Live) {
     let id = Ctx::new(live, st).request().map(|r| r.request_id.clone());
@@ -335,29 +209,16 @@ pub(super) fn go(st: &mut MenuState, screen: MenuScreen) {
     st.screen = screen;
     st.filter.clear();
     st.row = 0;
-    st.chats = false;
 }
 
 pub(super) fn step(st: &mut MenuState, live: &Live, d: isize) {
     let cx = Ctx::new(live, st);
     match st.screen {
-        MenuScreen::Home if st.chats => {
-            let heads: Vec<NodeId> = cx.ws().map_or(vec![], |w| {
-                cx.chats().iter().map(|&i| w.threads[i].head).collect()
-            });
-            let cur = cx.ws().zip(cx.chat()).map(|(w, i)| w.threads[i].head);
-            let next = moved(&heads, cur.as_ref(), d);
-            drop(cx);
-            st.thread = next.or(st.thread);
-        }
         MenuScreen::Home => {
             let ids: Vec<ProjectId> = cx.shown.iter().map(|&i| cx.all[i].p.id).collect();
             let cur = cx.sel.map(|i| cx.all[i].p.id);
             let next = moved(&ids, cur.as_ref(), d);
             drop(cx);
-            if next != st.ws {
-                st.thread = None;
-            }
             st.ws = next.or(st.ws);
         }
         MenuScreen::Inbox => {
@@ -369,40 +230,11 @@ pub(super) fn step(st: &mut MenuState, live: &Live, d: isize) {
     }
 }
 
-/// `h`: out of the chat list, back to the table.
-pub(super) fn out(st: &mut MenuState) {
-    st.chats = false;
-}
-
-/// `l`: Home's table → the cursor workspace's chat list (in the details card, which opens).
-pub(super) fn into(st: &mut MenuState, live: &Live) {
-    if st.screen != MenuScreen::Home || st.chats {
-        return;
-    }
-    let cx = Ctx::new(live, st);
-    let first = cx
-        .ws()
-        .zip(cx.chats().first().copied())
-        .map(|(w, i)| (w.p.id, w.threads[i].head));
-    drop(cx);
-    if let Some((ws, head)) = first {
-        st.ws = Some(ws);
-        st.thread = Some(head);
-        st.chats = true;
-        st.details_collapsed = false;
-    }
-}
-
-/// Enter / c: the workspace (its own canvas) or the chat under the cursor, on the canvas.
+/// Enter / c: the cursor workspace (its own canvas), or the request's chat, on the canvas.
 pub(super) fn open(st: &mut MenuState, live: &Live) -> Option<Action> {
     let cx = Ctx::new(live, st);
     let to = |project, node| Some(Action::Open { project, node });
     match st.screen {
-        MenuScreen::Home if st.chats => {
-            let w = cx.ws()?;
-            let th = &w.threads[cx.chat()?];
-            to(w.p.id, Some(th.leaf()))
-        }
         MenuScreen::Home => cx.ws().and_then(|w| to(w.p.id, None)),
         MenuScreen::Inbox => cx.request().and_then(|r| to(r.project_id, Some(r.node_id))),
     }
@@ -558,30 +390,6 @@ pub(super) fn edit_key(st: &mut MenuState, live: &Live, key: &str) -> Option<Act
                         key: s("model"),
                         value: if m.is_empty() { Value::Null } else { json!(m) },
                     }))
-                }
-                Editing::Collection => {
-                    let c = std::mem::take(&mut st.text).trim().to_string();
-                    let id = st.ws?;
-                    let p = live.projects.iter().find(|p| p.id == id)?;
-                    let before = p.collection.clone().unwrap_or_default();
-                    if before == c {
-                        return None;
-                    }
-                    let set = |c: String| Call::ProjectUpdate {
-                        project_id: id,
-                        starred: None,
-                        collection: Some(c),
-                        state: None,
-                    };
-                    Some(Action::Do {
-                        label: format!(
-                            "move {} to {}",
-                            p.name,
-                            if c.is_empty() { "no collection" } else { &c }
-                        ),
-                        undo: vec![set(before)],
-                        redo: vec![set(c)],
-                    })
                 }
                 Editing::None => None,
             }

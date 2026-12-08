@@ -3,7 +3,7 @@ use super::*;
 // ---- navigation -----------------------------------------------------------------------------
 
 #[test]
-fn h_j_k_l_and_enter_walk_workspaces_and_their_chats() {
+fn j_k_enter_and_c_walk_and_open_workspaces() {
     let mut ns = turn(1, None, "first", NOW - 2 * MIN);
     ns.extend(turn(3, None, "second", NOW - 3 * MIN));
     let l = live(vec![
@@ -15,33 +15,19 @@ fn h_j_k_l_and_enter_walk_workspaces_and_their_chats() {
     assert_eq!(st.ws, Some(2));
     key(&mut st, &l, "k");
     assert_eq!(st.ws, Some(1));
-    assert_eq!(
-        key(&mut st, &l, "enter"),
-        Some(Action::Open {
-            project: 1,
-            node: None,
-        })
-    );
-    // l: into the details card's chat list; the table loses its cursor.
-    st.details_collapsed = true;
-    key(&mut st, &l, "l");
-    assert!(st.chats && !st.details_collapsed);
-    assert_eq!(scene(&l, &st).cursors(), ["first"]);
-    key(&mut st, &l, "j");
-    assert_eq!(scene(&l, &st).cursors(), ["second"]);
-    assert_eq!(
-        key(&mut st, &l, "c"),
-        Some(Action::Open {
-            project: 1,
-            node: Some(4),
-        })
-    );
-    // h (or esc) goes back to the table; esc then leaves the Hub.
-    key(&mut st, &l, "h");
-    assert_eq!(scene(&l, &st).cursors(), ["a"]);
-    keys(&mut st, &l, &["l"]);
-    assert_eq!(keys(&mut st, &l, &["escape", "escape"]), [Action::Close]);
-    assert!(!st.chats);
+    let open = Some(Action::Open {
+        project: 1,
+        node: None,
+    });
+    assert_eq!(key(&mut st, &l, "enter"), open);
+    assert_eq!(key(&mut st, &l, "c"), open);
+    // h and l no longer walk into a chat list (the details card went in H1): nothing moves.
+    for k in ["l", "right", "h", "left"] {
+        assert_eq!(key(&mut st, &l, k), None, "{k}");
+        assert_eq!(scene(&l, &st).cursors(), ["a"], "{k}");
+    }
+    // Esc leaves the Hub.
+    assert_eq!(keys(&mut st, &l, &["escape"]), [Action::Close]);
 }
 
 #[test]
@@ -85,8 +71,7 @@ fn a_search_that_matches_a_chat_lists_its_workspace_and_counts_it() {
     keys(&mut st, &l, &["/", "g", "a", "m", "enter"]);
     let sc = screen_of(&l, &st);
     let Main::Home(h) = &sc.main else { panic!() };
-    // The Suggested card and the table agree, and so does the footer.
-    assert_eq!(h.pickups.len(), 1);
+    // The table and the footer agree.
     assert_eq!(names(h), ["pA"]);
     assert_eq!(sc.shell.status.position, "1 of 1");
 }

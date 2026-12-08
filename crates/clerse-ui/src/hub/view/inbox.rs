@@ -71,9 +71,6 @@ fn filter_chip(c: &Chip) -> ui::Chip {
     if let Some(g) = c.glyph {
         b = b.icon(glyph_icon(g));
     }
-    if c.dropdown {
-        b = b.dropdown();
-    }
     b
 }
 
@@ -188,7 +185,7 @@ pub fn main(i: &Inbox, tx: &Tx) -> AnyElement {
         // A click moves the cursor to the request; "Open thread" (or Enter) opens it.
         .children(i.pending.iter().enumerate().map(|(n, p)| {
             ui::hit(("pending-row", n))
-                .on_click(tx.on(Click::Row { col: 0, i: n }))
+                .on_click(tx.on(Click::Row(n)))
                 .child(pending_row(p))
         }))
         .children(i.empty.as_ref().map(|(title, line)| {

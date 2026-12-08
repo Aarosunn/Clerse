@@ -9,10 +9,6 @@ use std::path::{Path, PathBuf};
 pub struct UiPrefs {
     /// The menu sidebar shows icons only (`b`, the top-bar chevron).
     pub sidebar_collapsed: bool,
-    /// The menu's side card is a strip (`i`, its chevron).
-    pub details_collapsed: bool,
-    /// Home's suggested cards are hidden (`p`).
-    pub suggested_collapsed: bool,
 }
 
 /// Where the file lives.
@@ -60,8 +56,6 @@ mod tests {
         // Save creates the directory; load reads it back.
         let p = UiPrefs {
             sidebar_collapsed: true,
-            details_collapsed: true,
-            suggested_collapsed: true,
         };
         p.save(&file);
         assert_eq!(UiPrefs::load(&file), p);
@@ -70,6 +64,10 @@ mod tests {
         assert_eq!(UiPrefs::load(&file), UiPrefs::default());
         std::fs::write(&file, r#"{"later_pref": 1}"#).unwrap();
         assert_eq!(UiPrefs::load(&file), UiPrefs::default());
+        // A file from before H1 (the details card and Suggested cards had prefs): still read.
+        let old = r#"{"sidebar_collapsed": true, "details_collapsed": true, "suggested_collapsed": false}"#;
+        std::fs::write(&file, old).unwrap();
+        assert_eq!(UiPrefs::load(&file), p);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

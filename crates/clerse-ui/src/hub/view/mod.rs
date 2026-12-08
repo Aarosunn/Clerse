@@ -1,9 +1,9 @@
-//! The menu screens (menu-1, menu-4, misc-6) and the settings overlay (misc-7) as one root view.
+//! The menu screens (menu-1, misc-6) and the settings overlay (misc-7) as one root view.
 //!
 //! Layout contract: `MenuView` draws the top bar, sidebar, the main card (rounded `MENU_CARD`
-//! surface), the optional side card and the status line. The main card's content gets 28 px side
-//! padding and 22 px top padding from here; a side card's content gets NONE (it pads itself, so
-//! its tab divider can run edge to edge). Each screen module returns only that content.
+//! surface), the optional side card (the inbox's request pane) and the status line. The main
+//! card's content gets 28 px side padding and 22 px top padding from here; a side card's content
+//! gets NONE (it pads itself). Each screen module returns only that content.
 
 use crate::canvas::fit::{self, MenuFit};
 use crate::canvas::paint::size_f;
@@ -20,7 +20,6 @@ use gpui::{
 
 pub mod home;
 pub mod inbox;
-pub mod organize;
 pub mod settings;
 pub mod shell;
 pub mod table;
@@ -36,8 +35,6 @@ pub struct MenuView {
     side_scroll: gpui::ScrollHandle,
     /// Counts collapse/expand toggles; `None` until the first, so a fresh menu does not animate.
     side_slide: Option<(u64, std::time::Instant)>,
-    /// The same for the side card (`i`, its chevron).
-    details_slide: Option<(u64, std::time::Instant)>,
 }
 
 /// A toggle's serial while its slide can still be playing: the animation's state is dropped when
@@ -65,8 +62,6 @@ pub struct Tx {
     pub scroll: gpui::ScrollHandle,
     /// The sidebar was just collapsed or expanded: animate its width (the serial restarts it).
     pub slide: Option<u64>,
-    /// The side card was just collapsed or opened: animate it.
-    pub details_slide: Option<u64>,
 }
 
 impl Tx {
@@ -131,7 +126,6 @@ impl MenuView {
             ),
             side_scroll: Default::default(),
             side_slide: None,
-            details_slide: None,
         }
     }
 
@@ -145,7 +139,6 @@ impl MenuView {
             side_on: (None, None),
             side_scroll: Default::default(),
             side_slide: None,
-            details_slide: None,
         }
     }
 
@@ -196,18 +189,6 @@ impl MenuView {
                 // The row under the pointer is not the one it was.
                 self.side_on = (None, None);
             }
-            let open = |s: &MenuScene| s.screen.as_ref().map(|s| s.side_open);
-            let has_side = |s: &MenuScene| s.screen.as_ref().is_some_and(|s| s.side.is_some());
-            if has_side(&scene) && has_side(&self.scene) && open(&scene) != open(&self.scene) {
-                self.details_slide = Some((
-                    self.details_slide.map_or(0, |(n, _)| n + 1),
-                    std::time::Instant::now(),
-                ));
-                Self::redraw_after_slide(cx);
-            } else if !has_side(&scene) {
-                // Gone for good: a card that comes back later must not replay the last slide.
-                self.details_slide = None;
-            }
             self.scene = scene;
             cx.notify();
         }
@@ -241,54 +222,29 @@ fn card() -> gpui::Div {
         .overflow_hidden()
 }
 
-/// Side card widths from the mockups: menu-1/3/4 side 352, misc-6 request pane 692.
+/// The side card's width: misc-6's request pane is 692.
 fn side_w(s: &Screen) -> Option<f32> {
-    s.side.as_ref().map(|side| match side {
-        Side::Request(_) => 692.,
-        _ => 352.,
-    })
-}
-
-fn side_w_opt(s: &Screen) -> Option<f32> {
-    side_w(s)
-}
-
-/// A request pane cannot be collapsed.
-fn side_open(s: &Screen) -> bool {
-    s.side_open || matches!(s.side, Some(Side::Request(_)))
+    s.side.as_ref().map(|Side::Request(_)| 692.)
 }
 
 fn fit_of(s: &Screen, w: f32) -> MenuFit {
-    fit::menu_with(w, side_w(s), s.shell.sidebar.collapsed, side_open(s))
+    fit::menu_with(w, side_w(s), s.shell.sidebar.collapsed)
 }
 
 /// `s` in a window `w` px wide.
 fn screen(s: &Screen, w: f32, tx: &Tx) -> AnyElement {
     let m: MenuFit = fit_of(s, w);
-    // The card's slide starts from what the opposite state drew; if that was never on screen
-    // (too narrow for the card) there is nothing to slide from.
-    let before = fit::menu_with(w, side_w_opt(s), s.shell.sidebar.collapsed, !side_open(s));
-    let mut tx = tx.clone();
-    if !(before.side || before.strip) {
-        tx.details_slide = None;
-    }
-    let tx = &tx;
     let inner = m.main_w - fit::MAIN_PAD;
     let main = match &s.main {
         Main::Home(h) => home::main(h, inner, tx),
-        Main::Organize(o) => organize::main(o, inner),
         Main::Inbox(i) => inbox::main(i, tx),
     };
     let side = s
         .side
         .as_ref()
-        .filter(|_| m.side || m.strip)
-        .map(|side| match side {
-            Side::Workspace(w) => home::side(w, tx),
-            Side::Move(m) => organize::side(m),
-            Side::Request(r) => inbox::side(r, tx),
-        });
-    let side_w = side_w(s).unwrap_or(0.);
+        .filter(|_| m.side)
+        .map(|Side::Request(r)| inbox::side(r, tx));
+    let side_px = side_w(s).unwrap_or(0.);
     div()
         .size_full()
         .flex()
@@ -297,11 +253,9 @@ fn screen(s: &Screen, w: f32, tx: &Tx) -> AnyElement {
         .child(shell::top_bar(
             &s.shell.top,
             &m,
-            fit::top_ctl_w(&m, side_w),
-            tx.slide.map(|_| {
-                let open = side_open(s);
-                fit::menu_with(w, side_w_opt(s), !s.shell.sidebar.collapsed, open).sidebar_w
-            }),
+            fit::top_ctl_w(&m, side_px),
+            tx.slide
+                .map(|_| fit::menu_with(w, side_w(s), !s.shell.sidebar.collapsed).sidebar_w),
             tx,
         ))
         .child(
@@ -312,12 +266,7 @@ fn screen(s: &Screen, w: f32, tx: &Tx) -> AnyElement {
                 .child(sidebar_slid(
                     shell::sidebar(&s.shell.sidebar, m.icons, tx)
                         .debug_selector(|| "menu-sidebar".into()),
-                    (
-                        w,
-                        s.side.as_ref().map(|_| side_w),
-                        s.shell.sidebar.collapsed,
-                        side_open(s),
-                    ),
+                    (w, side_w(s), s.shell.sidebar.collapsed),
                     m.sidebar_w,
                     tx,
                 ))
@@ -333,11 +282,8 @@ fn screen(s: &Screen, w: f32, tx: &Tx) -> AnyElement {
                         })
                         .child(shell::status(&s.shell.status, m.main_w)),
                 )
-                .children(side.map(|side| {
-                    let can_toggle = !matches!(s.side, Some(Side::Request(_)));
-                    side_card(side, side_w, m.side, can_toggle, tx)
-                }))
-                .when_no_side(side_w == 0. || !(m.side || m.strip)),
+                .children(side.map(|side| side_card(side, side_px)))
+                .when_no_side(!m.side),
         )
         .into_any_element()
 }
@@ -348,11 +294,11 @@ fn screen(s: &Screen, w: f32, tx: &Tx) -> AnyElement {
 /// the old width is what the opposite state would have been.
 fn sidebar_slid(
     side: gpui::Div,
-    (w, side_w, collapsed, side_open): (f32, Option<f32>, bool, bool),
+    (w, side_w, collapsed): (f32, Option<f32>, bool),
     to: f32,
     tx: &Tx,
 ) -> AnyElement {
-    let from = fit::menu_with(w, side_w, !collapsed, side_open).sidebar_w;
+    let from = fit::menu_with(w, side_w, !collapsed).sidebar_w;
     match tx.slide {
         Some(n) if from != to => motion::animate_eased(
             div().h_full().flex_none().overflow_hidden().child(side),
@@ -374,75 +320,16 @@ pub(super) fn tween_eased(
     motion::animate_eased(el, id, motion::sidebar(), motion::ease_in_out, f)
 }
 
-/// Play `f(el, t)` over the sidebar's 280 ms (linear `t`; `f` shapes it) when `slide` is set,
-/// else draw `f(el, 1.)`.
-fn tween(
-    el: gpui::Div,
-    id: &'static str,
-    slide: Option<u64>,
-    f: impl Fn(gpui::Div, f32) -> gpui::Div + 'static,
-) -> AnyElement {
-    match slide {
-        Some(n) => motion::animate_eased(el, (id, n as usize), motion::sidebar(), |t| t, f),
-        None => f(el, 1.).into_any_element(),
-    }
-}
-
-/// The side card: `open` at its width, or the 40 px strip with an open button. Opening and
-/// closing tween the width and margins (280 ms, the sidebar's curve) while the card keeps its
-/// surface and only its contents fade: out in the first 110 ms of a close, in during the last
-/// 120 ms of an open. The contents keep their final width inside a clipping box (never reflowed).
-fn side_card(
-    content: AnyElement,
-    side_w: f32,
-    open: bool,
-    can_toggle: bool,
-    tx: &Tx,
-) -> AnyElement {
-    let slide = tx.details_slide.filter(|_| can_toggle);
-    let ms = motion::SIDEBAR_MS as f32;
-    // Opacity of the contents at progress `t`; the strip's button is the other way round.
-    let body = move |t: f32| {
-        if open {
-            ((t * ms - (ms - 120.)) / 140.).clamp(0., 1.)
-        } else {
-            (1. - t * ms / 110.).clamp(0., 1.)
-        }
-    };
-    let mut card = card()
+/// The side card at its width, with the mockup's margins (12 left, 16 right).
+fn side_card(content: AnyElement, side_w: f32) -> AnyElement {
+    card()
         .debug_selector(|| "menu-side-card".into())
-        .flex_none();
-    if open || slide.is_some() {
-        let inner = div()
-            .relative()
-            .w(u(side_w))
-            .h_full()
-            .flex_none()
-            .child(content)
-            .children(can_toggle.then(|| shell::details_toggle(true, tx)));
-        card = card.child(tween(inner, "menu-details-body", slide, move |d, t| {
-            d.opacity(body(t))
-        }));
-    }
-    if !open {
-        let button = div()
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-            .child(shell::details_toggle(false, tx));
-        card = card.child(tween(button, "menu-details-open", slide, move |d, t| {
-            d.opacity(1. - body(t))
-        }));
-    }
-    let strip = (fit::STRIP_W, 8., 8.);
-    let full = (side_w, 12., 16.);
-    let (from, to) = if open { (strip, full) } else { (full, strip) };
-    tween(card, "menu-details-slide", slide, move |d, t| {
-        let k = motion::ease_in_out(t);
-        let l = |a: f32, b: f32| u(a + (b - a) * k);
-        d.w(l(from.0, to.0)).ml(l(from.1, to.1)).mr(l(from.2, to.2))
-    })
+        .flex_none()
+        .w(u(side_w))
+        .ml(u(12.))
+        .mr(u(16.))
+        .child(div().w(u(side_w)).h_full().flex_none().child(content))
+        .into_any_element()
 }
 
 /// Right margin when there is no side card.
@@ -463,7 +350,6 @@ impl Render for MenuView {
             hot: self.side_hot(),
             scroll: self.side_scroll.clone(),
             slide: playing(self.side_slide),
-            details_slide: playing(self.details_slide),
         };
         let local = self.local.clone();
         // The screen: the live one, or the fixture's backdrop (misc-7 dims menu-1).

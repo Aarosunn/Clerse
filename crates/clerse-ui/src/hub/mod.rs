@@ -1,4 +1,4 @@
-//! The hub (the old "menu"): Home, Inbox, Organize and settings screens: the pure
+//! The hub (the old "menu"): Home, Inbox and settings screens: the pure
 //! model, its live reducer, the gpui view and the project picker.
 
 pub mod live;

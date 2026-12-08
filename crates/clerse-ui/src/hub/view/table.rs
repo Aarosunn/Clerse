@@ -1,4 +1,4 @@
-//! The workspace table shared by Home and Organize.
+//! Home's workspace table.
 use super::Tx;
 use crate::canvas::fit::{ColFit, table_columns};
 use crate::chat::items::dot_state;
@@ -129,7 +129,7 @@ pub fn ws_table(t: &WsTable, checkbox: bool, w: f32, tx: Option<&Tx>) -> AnyElem
                         .debug_selector(move || format!("ws-row-{index}"))
                         .child(
                             ui::hit(("ws-row", index))
-                                .on_click(tx.on(Click::Row { col: 0, i: index }))
+                                .on_click(tx.on(Click::Row(index)))
                                 .child(row),
                         ),
                 ),

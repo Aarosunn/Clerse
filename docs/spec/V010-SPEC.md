@@ -137,7 +137,7 @@ Code deleted 2026-12-07. The full design (columns, branch reading, selection lin
 ## 9. Hub (was "Menu")
 - Name "Hub" everywhere. [v19]
 - Remove the Files view and the Columns view, and their palette entries. [P1]
-- Search bar: fix the Ctrl/K hints (they stack vertically and overflow). Search also filters the Suggested cards. [P1]
+- Search bar: fix the Ctrl/K hints (they stack vertically and overflow). [P1]
 - `dd` moves a chat or workspace to Trash; `u` undoes; Trash empties later. [P1]
 - Workspace opening -> its own canvas (section 1). New workspace -> project picker (section 1). [P1]
 - Waiting on you (inbox): one chip row, always sorted by time left (no dropdown); "Decided today · n ▸" collapsed line;
@@ -150,6 +150,11 @@ Code deleted 2026-12-07. The full design (columns, branch reading, selection lin
   timers tick and resolve; chip empty text; details rows clickable and correct counts; palette finds workspaces and
   chats by name and follows the current chat; collapsed-sidebar hover label; no dropped keys during i/b animation;
   labels ("Archive 4", Organize location).
+- **H1 port batch (2026-12-08): the app's Hub cut to what menu.js has.** Gone: the command palette (ctrl-k, `:`) and
+  the rail Search entry that opened it, Organize (menu-4), the Suggested cards, Home's filter chips, the workspace
+  details card with its chat list, the `m` collection field, and the `s` / `S` sort keys (the column headers still
+  sort). The Organize, details-row and palette fixes above no longer apply. The app had no list / grid / columns
+  switcher. H2-H8 build the new Hub (docs/plans/port-run.md).
 
 ## 10. Plan card
 - UI approved (ring n/total, green checks, strikethrough, spinner; Dismiss hides, inline Plan note reopens). Merged

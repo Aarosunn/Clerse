@@ -192,6 +192,7 @@ pub fn ws_table_header_sort(
                 let f = f.clone();
                 // The name brightens on hover; the cell keeps its size.
                 d.id(("sort", i))
+                    .debug_selector(move || format!("ws-head-{i}"))
                     .cursor_pointer()
                     .hover(|s| s.text_color(color(TEXT)))
                     .on_click(move |_, w, cx| f(i, w, cx))
@@ -208,9 +209,6 @@ fn ellipsis(t: impl Into<SharedString>) -> Div {
     div().min_w_0().truncate().child(t.into())
 }
 
-/// Pick-up card body size (menu-1).
-pub const TYPE_PICKUP_BODY: f32 = 12.1;
-
 /// Top-bar search field: 36 px grey pill, as wide as its box up to 560 (menu top bar).
 pub fn top_search(placeholder: &str, key: Option<&str>) -> Div {
     search_field(placeholder, key, 560.)
@@ -222,84 +220,6 @@ pub fn top_search(placeholder: &str, key: Option<&str>) -> Div {
         .border_color(gpui::transparent_black())
         .min_w_0()
         .overflow_hidden()
-}
-
-/// [`pickup_card`] with the menu-1 vertical rhythm: 14 px top and bottom padding, body 2 px
-/// closer to the title, status 2 px closer to the body.
-pub fn menu_pickup_card(
-    workspace: &str,
-    collection: &str,
-    state: DotState,
-    title: &str,
-    body: impl IntoElement,
-    status: &str,
-    time: &str,
-) -> Div {
-    let waiting = state == DotState::Waiting;
-    let s = |t: &str| SharedString::from(t.to_string());
-    div()
-        .w_full()
-        .px(u(16.))
-        .pt(u(14.))
-        .pb(u(14.5))
-        .flex()
-        .flex_col()
-        .gap(u(9.))
-        .rounded(u(12.))
-        .bg(color(SEGMENT_TRACK))
-        .border_1()
-        .border_color(color(CONTROL_BORDER))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(u(9.))
-                .child(
-                    text(TYPE_LABEL, TEXT_SECONDARY)
-                        .min_w_0()
-                        .truncate()
-                        .child(s(workspace)),
-                )
-                .child(div().flex_1())
-                .child(text(TYPE_META, TEXT_FAINT).flex_none().child(s(collection))),
-        )
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(u(10.))
-                .child(div().w(u(10.)).flex().justify_center().child(dot(state)))
-                .child(
-                    text_w(14.7, TEXT, WEIGHT_SEMIBOLD)
-                        .min_w_0()
-                        .truncate()
-                        .child(s(title)),
-                ),
-        )
-        .child(div().mt(u(-2.)).child(body))
-        .child(
-            div()
-                .mt(u(6.))
-                .flex()
-                .items_center()
-                .justify_between()
-                .child(status_text(
-                    status,
-                    if waiting { ACCENT_TEXT } else { TEXT_HINT },
-                ))
-                .child(mono(TYPE_META, TEXT_FAINT).child(s(time))),
-        )
-}
-
-/// "Running in Codex CLI": a trailing " in <agent>" draws the agent's mark instead of its name.
-fn status_text(status: &str, c: u32) -> Div {
-    let row = text(TYPE_META, c).flex().items_center().gap(u(5.));
-    match status.rsplit_once(" in ") {
-        Some((head, agent)) if agent == "Claude Code" || agent == "Codex CLI" => row
-            .child(SharedString::from(format!("{head} in")))
-            .child(icon(Icon::agent(agent), u(13.), color(TEXT_SECONDARY))),
-        _ => row.child(SharedString::from(status.to_string())),
-    }
 }
 
 /// Dim over the menu behind the settings sheet (misc-7: #131211 lands on #0D0C0B).

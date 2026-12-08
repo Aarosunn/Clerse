@@ -185,45 +185,6 @@ fn sidebar_toggle(icons: bool, tx: &Tx) -> gpui::Stateful<Div> {
         )
 }
 
-/// The side card's panel button, 30 x 30: a right chevron in the card's corner (`in_card`: hides
-/// it), or the strip's left chevron (opens it). Both are `menu-details-toggle`.
-pub fn details_toggle(in_card: bool, tx: &Tx) -> gpui::Stateful<Div> {
-    let btn = div()
-        .id(if in_card {
-            "menu-details-hide"
-        } else {
-            "menu-details-show"
-        })
-        .group("menu-details-toggle")
-        .absolute()
-        .size(u(30.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(u(8.))
-        .cursor_pointer()
-        .hover(|s| s.bg(color(PILL)))
-        .on_click(tx.on(Click::Details))
-        .debug_selector(|| "menu-details-toggle".into());
-    let btn = if in_card {
-        btn.top(u(16.)).right(u(14.))
-    } else {
-        btn.top(u(18.)).left(u((fit::STRIP_W - 30.) / 2.))
-    };
-    btn.child(
-        icon(
-            if in_card {
-                Icon::ChevronRight
-            } else {
-                Icon::ChevronLeft
-            },
-            u(16.),
-            color(if in_card { TEXT_SECONDARY } else { TEXT_HINT }),
-        )
-        .group_hover("menu-details-toggle", |s| s.text_color(color(TEXT))),
-    )
-}
-
 /// `icons`: a narrow window; rows show their icon only (the counts go, an alert keeps a dot).
 /// The rows scroll when the window is shorter than the list; the daemon footer stays.
 pub fn sidebar(s: &Sidebar, icons: bool, tx: &Tx) -> Div {
@@ -555,7 +516,7 @@ pub fn status(s: &StatusLine, w: f32) -> Div {
     menu_status_line(&s.location, &s.position, &s.extra, &hints)
 }
 
-/// A menu button with its keycap. "↵", "c", "r" and the inbox's "y", "a", "n" buttons run that
+/// A menu button with its keycap. "↵" and the inbox's "y", "a", "n" buttons run that
 /// key on click (a decision is held with undo like the key); any other (`N`) only shows hover
 /// feedback.
 pub fn btn(b: &Btn, tx: &Tx) -> Button {
@@ -576,21 +537,6 @@ pub fn key_button(button: Button, b: &Btn, tx: &Tx) -> Button {
         ),
         None => button.hover_only(),
     }
-}
-
-/// A menu chip (filters, kinds, sort).
-pub fn chip_of(c: &crate::hub::model::Chip) -> clerse_theme::components::Chip {
-    let mut x = chip(c.label.clone()).selected(c.selected);
-    if let Some(n) = c.count {
-        x = x.count(n);
-    }
-    if let Some(g) = c.glyph {
-        x = x.icon(icon_of(g));
-    }
-    if c.dropdown {
-        x = x.dropdown();
-    }
-    x
 }
 
 /// Daemon footer: three lines, the note set a little apart.

@@ -1,6 +1,7 @@
-//! menu-1, menu-4, misc-6 and misc-7 as data, transcribed from design/menu/*.png and
-//! design/misc/*.png (menu-2, menu-3, misc-5 and canvas-3 mockups removed 2026-12-07; in git
-//! history; the misc-5 palette fixture went with the palette in the H1 port batch).
+//! menu-1, misc-6 and misc-7 as data, transcribed from design/menu/*.png and design/misc/*.png
+//! (menu-2, menu-3, misc-5 and canvas-3 mockups removed 2026-12-07; in git history). The H1 port
+//! batch took out what menu.js does not have: the misc-5 palette and menu-4 Organize fixtures,
+//! and menu-1's Suggested cards, filter chips and details card.
 //! The shell and the workspace rows are built once; each screen applies its own differences
 //! (current sidebar row, view switch, status line) on top.
 
@@ -9,12 +10,6 @@ use crate::hub::model::*;
 
 pub fn load(name: &str) -> Option<MenuScene> {
     // "<name>-collapsed": the same screen with the sidebar collapsed (shots; not in the gallery).
-    // "<name>-details-closed": the side card collapsed to its strip.
-    if let Some(base) = name.strip_suffix("-details-closed") {
-        let mut sc = load(base)?;
-        sc.screen.as_mut()?.side_open = false;
-        return Some(sc);
-    }
     if let Some(base) = name.strip_suffix("-collapsed") {
         let mut sc = load(base)?;
         sc.screen.as_mut()?.shell.sidebar.collapsed = true;
@@ -22,12 +17,7 @@ pub fn load(name: &str) -> Option<MenuScene> {
     }
     let screen = |shell, main, side| MenuScene {
         backdrop: Backdrop::None,
-        screen: Some(Screen {
-            shell,
-            main,
-            side,
-            side_open: true,
-        }),
+        screen: Some(Screen { shell, main, side }),
         overlay: None,
     };
     let overlay = |backdrop, o| MenuScene {
@@ -42,25 +32,7 @@ pub fn load(name: &str) -> Option<MenuScene> {
                 status("Home", "1 of 13", "Sorted by last active", &MENU1_HINTS),
             ),
             Main::Home(home()),
-            Some(Side::Workspace(workspace_card())),
-        ),
-        "menu-4" => screen(
-            shell(
-                Some("Home"),
-                status(
-                    "3 marked",
-                    "Moving to a collection",
-                    "",
-                    &[
-                        ("space", "mark"),
-                        ("v", "range"),
-                        ("m", "move"),
-                        ("esc", "clear"),
-                    ],
-                ),
-            ),
-            Main::Organize(organize()),
-            Some(Side::Move(move_panel())),
+            None,
         ),
         "misc-6" => {
             let mut sh = shell(
@@ -132,44 +104,12 @@ fn head_unit(label: &str, count: u32, unit: &str) -> Head {
     }
 }
 
-fn chip(label: &str) -> Chip {
-    Chip {
-        label: s(label),
-        count: None,
-        glyph: None,
-        dropdown: false,
-        selected: false,
-    }
-}
-
-fn dropdown(label: &str) -> Chip {
-    Chip {
-        dropdown: true,
-        ..chip(label)
-    }
-}
-
 fn counted(label: &str, count: u32, glyph: Option<Glyph>, selected: bool) -> Chip {
     Chip {
+        label: s(label),
         count: Some(count),
         glyph,
         selected,
-        ..chip(label)
-    }
-}
-
-fn kv(key: &str, value: &str, mono: bool) -> Kv {
-    Kv {
-        key: s(key),
-        value: s(value),
-        mono,
-    }
-}
-
-fn tabs(items: &[&str]) -> Tabs {
-    Tabs {
-        items: items.iter().map(|i| s(i)).collect(),
-        selected: 0,
     }
 }
 
@@ -201,11 +141,10 @@ fn status(location: &str, position: &str, extra: &str, hints: &[(&str, &str)]) -
     }
 }
 
-const MENU1_HINTS: [(&str, &str); 5] = [
+const MENU1_HINTS: [(&str, &str); 4] = [
     ("j k", "move"),
     ("↵", "open"),
     ("space", "mark"),
-    ("i", "details"),
     ("/", "filter"),
 ];
 
@@ -276,7 +215,7 @@ mod tests {
     use super::*;
     use crate::fixtures::all_names;
 
-    const NAMES: [&str; 4] = ["menu-1", "menu-4", "misc-6", "misc-7"];
+    const NAMES: [&str; 3] = ["menu-1", "misc-6", "misc-7"];
 
     fn scene(n: &str) -> MenuScene {
         load(n).unwrap_or_else(|| panic!("{n}"))
@@ -299,7 +238,6 @@ mod tests {
     fn the_cursor_is_the_one_the_mockup_shows() {
         for (n, want) in [
             ("menu-1", "clerse"),
-            ("menu-4", "School"),
             ("misc-6", "cargo clippy -p clerse-daemon -- -D warnings"),
             ("misc-7", "Approval timeout"),
         ] {
@@ -314,20 +252,12 @@ mod tests {
     }
 
     #[test]
-    fn thirteen_workspaces_in_both_tables() {
+    fn thirteen_workspaces_in_the_home_table() {
         let Main::Home(h) = main_of("menu-1") else {
             panic!()
         };
         assert_eq!(h.table.rows().count(), 13);
         assert_eq!(h.table_head.count, Some(13));
-        let Main::Organize(o) = main_of("menu-4") else {
-            panic!()
-        };
-        assert_eq!(o.table.rows().count(), 13);
-        assert_eq!(
-            h.table.rows().map(|r| &r.name).collect::<Vec<_>>(),
-            o.table.rows().map(|r| &r.name).collect::<Vec<_>>()
-        );
     }
 
     #[test]
@@ -340,36 +270,6 @@ mod tests {
             let n = h.table.rows().filter(|r| r.collection == col.label).count();
             assert_eq!(Some(n as u32), col.count, "{}", col.label);
         }
-    }
-
-    #[test]
-    fn menu_4_marks_three_and_groups_6_5_2() {
-        let Main::Organize(o) = main_of("menu-4") else {
-            panic!()
-        };
-        let marked: Vec<_> = o
-            .table
-            .rows()
-            .filter(|r| r.marked)
-            .map(|r| &r.name)
-            .collect();
-        assert_eq!(marked, ["eecs482-p4-fs", "linalg-notes", "class-planner"]);
-        assert_eq!(o.selection.count, 3);
-        let sizes: Vec<_> = o.table.groups.iter().map(|g| g.rows.len()).collect();
-        assert_eq!(sizes, [6, 5, 2]);
-        // No table row is the cursor: the Move panel's School row is.
-        assert!(o.table.rows().all(|r| !r.cursor));
-    }
-
-    #[test]
-    fn move_panel_after_list_adds_up() {
-        let sc = scene("menu-4");
-        let Some(Side::Move(m)) = sc.screen.unwrap().side else {
-            panic!()
-        };
-        let school = m.collections.iter().find(|c| c.name == "School").unwrap();
-        let moving = m.after.iter().filter(|a| a.note == "moving in").count() as u32;
-        assert_eq!(school.count + moving, m.after_head.count.unwrap());
     }
 
     #[test]

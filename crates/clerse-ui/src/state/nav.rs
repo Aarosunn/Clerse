@@ -42,7 +42,7 @@ impl Model {
             .filter(|&id| self.index_of(id).is_some() && !self.is_off_canvas(id))
     }
 
-    /// Opening `id` (Hub, inbox, Suggested card): select it and, if its chat was closed, put the
+    /// Opening `id` (Hub, inbox): select it and, if its chat was closed, put the
     /// chat back on the canvas (V010-SPEC 2 "reopening restores ...").
     pub(super) fn open_node(&mut self, id: NodeId) -> Vec<Call> {
         self.select(Some(id));

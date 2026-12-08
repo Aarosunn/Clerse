@@ -19,35 +19,13 @@ fn clicking_a_column_sorts_and_the_same_column_again_reverses() {
 }
 
 #[test]
-fn status_filter_keeps_real_values_and_all_clears_it() {
-    let mut l = three();
-    l.pending
-        .push(req("r1", 2, 3, "Bash", json!({"command": "ls"})));
-    let mut st = MenuState::default();
-    keys(&mut st, &l, &["f"]);
-    assert!(st.ui.open.is_some());
-    // The dropdown owns the keys: j moves its cursor, not the list.
-    keys(&mut st, &l, &["j", "enter"]);
-    assert_eq!(st.ui.filters[STATUS], 1);
-    assert_eq!(names(&home_of(&l, &st)), ["beta"]);
-    assert_eq!(
-        home_of(&l, &st).filters[STATUS].label,
-        "Status: Waiting on you"
-    );
-    keys(&mut st, &l, &["f", "k", "enter"]);
-    assert_eq!(names(&home_of(&l, &st)).len(), 3);
-    keys(&mut st, &l, &["f", "escape"]);
-    assert_eq!(st.ui.open, None);
-}
-
-#[test]
 fn a_click_on_a_row_moves_the_cursor_and_a_second_opens() {
     let l = three();
     let mut st = MenuState::default();
-    assert_eq!(click(&mut st, &l, Click::Row { col: 0, i: 2 }), None);
+    assert_eq!(click(&mut st, &l, Click::Row(2)), None);
     assert_eq!(st.ws, Some(1));
     assert_eq!(
-        click(&mut st, &l, Click::Row { col: 0, i: 2 }),
+        click(&mut st, &l, Click::Row(2)),
         Some(Action::Open {
             project: 1,
             node: None,
@@ -99,11 +77,7 @@ fn a_decision_click_holds_the_same_answer_as_its_key_and_only_in_the_inbox() {
     // Other clicks on the inbox still never answer.
     let mut st = MenuState::new(MenuScreen::Inbox);
     pin(&mut st, &l);
-    for c in [
-        Click::Row { col: 0, i: 0 },
-        Click::Ui(UiAction::Tab(1)),
-        Click::Search,
-    ] {
+    for c in [Click::Row(0), Click::Ui(UiAction::Sort(0)), Click::Search] {
         assert!(!matches!(click(&mut st, &l, c), Some(Action::Send(_))));
     }
     assert!(st.held.is_empty());
@@ -167,7 +141,6 @@ fn sidebar_rows_route_home_workspaces_waiting_and_canvas() {
     );
     assert_eq!(st.screen, MenuScreen::Home);
     assert_eq!(st.ws, Some(first));
-    assert!(st.chats, "its chat list has the cursor");
     assert_eq!(click(&mut st, &l, Click::Nav(0)), None);
     assert_eq!(st.screen, MenuScreen::Home);
     // Starred is a Home view.
@@ -179,27 +152,6 @@ fn sidebar_rows_route_home_workspaces_waiting_and_canvas() {
     click(&mut st, &l, Click::Nav(0));
     assert_eq!(st.home_view, HomeView::All);
     assert_eq!(click(&mut st, &l, Click::Canvas), Some(Action::Close));
-}
-
-#[test]
-fn i_and_the_chevron_collapse_the_details_only_where_a_side_card_can() {
-    let l = three();
-    let mut st = MenuState::default();
-    let open = |st: &MenuState| scene(&l, st).screen.unwrap().side_open;
-    assert!(open(&st));
-    assert_eq!(key(&mut st, &l, "i"), None);
-    assert!(!open(&st));
-    assert_eq!(click(&mut st, &l, Click::Details), None);
-    assert!(open(&st));
-    // Typing `i` into the filter is text.
-    keys(&mut st, &l, &["/", "i"]);
-    assert!(open(&st) && st.filter == "i");
-    // Not a screen with a collapsible card (the inbox's request pane): the key does nothing.
-    st.filter.clear();
-    st.editing = Editing::None;
-    go(&mut st, MenuScreen::Inbox);
-    assert_eq!(key(&mut st, &l, "i"), None);
-    assert!(!st.details_collapsed);
 }
 
 #[test]
@@ -322,126 +274,6 @@ fn the_sidebar_counts_starred_archived_and_trashed_workspaces() {
 }
 
 #[test]
-fn m_types_a_collection_and_the_table_shows_it() {
-    let mut l = live(vec![(project(1, "alpha", 0), turn(1, None, "a", NOW))]);
-    let mut st = MenuState::default();
-    keys(&mut st, &l, &["m"]);
-    assert_eq!(st.editing, Editing::Collection);
-    let a = keys(&mut st, &l, &["W", "o", "r", "k", "enter"]);
-    assert_eq!(update(&a[0]), (&1, &None, &Some("Work".into()), &None));
-    // Esc cancels.
-    keys(&mut st, &l, &["m", "x", "escape"]);
-    assert_eq!(st.editing, Editing::None);
-    l.projects[0].collection = Some("Work".into());
-    let row = home_of(&l, &st)
-        .table
-        .rows()
-        .next()
-        .unwrap()
-        .collection
-        .clone();
-    assert_eq!(row, "Work");
-}
-
-#[test]
-fn in_the_chat_list_the_keys_act_on_the_chat() {
-    // Chat 1 -> 2 -> 3 -> 4, and a branch 5 -> 6 off reply 2.
-    let mut ns = turn(1, None, "root chat", NOW - 5 * MIN);
-    ns.extend(turn(3, Some(2), "next", NOW - 4 * MIN));
-    ns.extend([
-        user(5, Some(2), "side", NOW - MIN),
-        reply(6, 5, "ok", NOW - MIN),
-    ]);
-    let mut l = live(vec![(project(1, "p", 0), ns)]);
-    let mut st = MenuState::default();
-    // `l` puts the cursor on the chat (branches are not listed).
-    let a = keys(&mut st, &l, &["l", "d", "d"]);
-    match &a[..] {
-        [Action::Do { label, undo, redo }] => {
-            assert_eq!(label, "trash root chat");
-            // Trashing a chat also closes it on the canvas; the undo reopens it.
-            match &redo[..] {
-                [
-                    Call::ChatUpdate {
-                        node_id: 1,
-                        by: Author::Owner,
-                        state: Some(ItemState::Trashed),
-                        ..
-                    },
-                    Call::ChatCanvas {
-                        node_id: 1,
-                        off_canvas: true,
-                    },
-                ] => {}
-                r => panic!("{r:?}"),
-            }
-            match &undo[..] {
-                [
-                    Call::ChatUpdate {
-                        state: Some(ItemState::Active),
-                        starred: None,
-                        ..
-                    },
-                    Call::ChatCanvas {
-                        off_canvas: false, ..
-                    },
-                ] => {}
-                u => panic!("{u:?}"),
-            }
-        }
-        a => panic!("{a:?}"),
-    }
-    // Stored flags show in the row, and the stored title replaces the first message.
-    l.nodes.get_mut(&1).unwrap()[0].content.state = ItemState::Trashed;
-    l.nodes.get_mut(&1).unwrap()[0].content.title = Some("Parser work".into());
-    let w = card_of(&l, &st);
-    assert_eq!(w.recent.len(), 1, "the branch is not a chat");
-    let row = &w.recent[0];
-    assert_eq!(
-        (row.name.as_str(), row.right.as_str()),
-        ("Parser work", "trashed")
-    );
-    // Restoring a trashed (so closed) chat puts it back on the canvas too; undo closes it.
-    l.nodes.get_mut(&1).unwrap()[0].content.off_canvas = true;
-    match &keys(&mut st, &l, &["d", "d"])[..] {
-        [Action::Do { label, undo, redo }] => {
-            assert_eq!(label, "restore Parser work");
-            assert!(redo.contains(&Call::ChatCanvas {
-                node_id: 1,
-                off_canvas: false
-            }));
-            assert!(undo.contains(&Call::ChatCanvas {
-                node_id: 1,
-                off_canvas: true
-            }));
-        }
-        a => panic!("{a:?}"),
-    }
-}
-
-#[test]
-fn trashing_a_chat_whose_branch_runs_cancels_its_turn_first() {
-    // Chat 1 -> 2, branch 3 -> 4 off reply 2 is still streaming.
-    let mut ns = turn(1, None, "root chat", NOW - 5 * MIN);
-    ns.extend([user(3, Some(2), "side", NOW - MIN), {
-        let mut r = reply(4, 3, "", NOW - MIN);
-        r.status = NodeStatus::Streaming;
-        r
-    }]);
-    let l = live(vec![(project(1, "p", 0), ns)]);
-    let mut st = MenuState::default();
-    match &keys(&mut st, &l, &["l", "d", "d"])[..] {
-        [Action::Do { redo, undo, .. }] => {
-            assert_eq!(redo[0], Call::TurnCancel { node_id: Some(1) });
-            assert!(!undo.iter().any(|c| matches!(c, Call::TurnCancel { .. })));
-        }
-        a => panic!("{a:?}"),
-    }
-}
-
-// ---- Hub undo (V010-SPEC 3) -------------------------------------------------------------------
-
-#[test]
 fn hub_actions_carry_their_undo_and_u_ctrl_r_ask_the_stack() {
     let mut l = live(vec![(project(1, "alpha", 0), turn(1, None, "a", NOW))]);
     l.projects[0].collection = Some("Work".into());
@@ -456,16 +288,6 @@ fn hub_actions_carry_their_undo_and_u_ctrl_r_ask_the_stack() {
     assert_eq!(undo_of(&a[0]), [ws(Some(false), None, None)]);
     let a = keys(&mut st, &l, &["z"]);
     assert_eq!(undo_of(&a[0]), [ws(None, None, Some(ItemState::Active))]);
-    // The collection move puts the old collection back; the same text is no action.
-    let a = keys(
-        &mut st,
-        &l,
-        &["m", "backspace", "backspace", "backspace", "backspace"],
-    );
-    assert!(a.is_empty());
-    let a = keys(&mut st, &l, &["H", "o", "m", "e", "enter"]);
-    assert_eq!(undo_of(&a[0]), [ws(None, Some("Work".into()), None)]);
-    assert_eq!(keys(&mut st, &l, &["m", "enter"]), []);
     // u / ctrl-r outside a text field go to the Hub's stack; inside one they are text.
     assert_eq!(
         keys(&mut st, &l, &["u", "ctrl-r"]),
@@ -693,7 +515,7 @@ fn an_inbox_answer_waits_five_ticks_and_u_takes_it_back() {
 }
 
 #[test]
-fn search_filters_the_suggested_cards_and_names_the_list() {
+fn search_matches_a_chat_title_or_a_name_and_names_the_list() {
     let l = live(vec![
         (
             project(1, "alpha", 0),
@@ -706,19 +528,18 @@ fn search_filters_the_suggested_cards_and_names_the_list() {
         screen_of(&l, &st).shell.top.search_placeholder,
         "Search Home"
     );
-    // (`scene`, not `home_of`: a chat-title filter empties the table, so no cursor.)
-    let titles = |st: &MenuState| -> Vec<String> {
+    let shown = |st: &MenuState| -> Vec<String> {
         match scene(&l, st).screen.unwrap().main {
-            Main::Home(h) => h.pickups.iter().map(|p| p.title.clone()).collect(),
+            Main::Home(h) => names(&h),
             m => panic!("{m:?}"),
         }
     };
     // By chat title...
     keys(&mut st, &l, &["/", "p", "a", "r", "s"]);
-    assert_eq!(titles(&st), ["parser bug"]);
+    assert_eq!(shown(&st), ["alpha"]);
     // ...and by workspace name.
     keys(&mut st, &l, &["escape", "/", "b", "e", "t"]);
-    assert_eq!(titles(&st), ["docs"]);
+    assert_eq!(shown(&st), ["beta"]);
     st.filter.clear();
     st.editing = Editing::None;
     st.home_view = HomeView::Trash;
@@ -736,15 +557,16 @@ fn after_dd_the_cursor_goes_to_the_next_row_not_the_first() {
         (project(3, "c", 2), vec![]),
     ]);
     let mut st = MenuState::default();
+    let cursor = |l: &Live, st: &MenuState| scene(l, st).cursors()[0].clone();
     keys(&mut st, &l, &["j"]);
-    let middle = card_of(&l, &st).title;
+    let middle = cursor(&l, &st);
     keys(&mut st, &l, &["j"]);
-    let next = card_of(&l, &st).title;
+    let next = cursor(&l, &st);
     keys(&mut st, &l, &["k", "d", "d"]);
     // The daemon's answer: the middle workspace is trashed and leaves the list.
     let p = l.projects.iter_mut().find(|p| p.name == middle).unwrap();
     p.state = ItemState::Trashed;
-    assert_eq!(card_of(&l, &st).title, next);
+    assert_eq!(cursor(&l, &st), next);
 }
 
 #[test]

@@ -61,6 +61,18 @@ pub(super) fn live_sheet(mut sheet: Settings, live: &Live, st: &MenuState) -> Se
     sheet
 }
 
+/// The rows of the open dropdown `kind`.
+pub(super) fn drop_menu(ui: &MenuUi, kind: MenuKind, cursor: usize) -> DropMenu {
+    DropMenu {
+        rows: options(kind)
+            .iter()
+            .enumerate()
+            .map(|(i, o)| (s(o), ui.chosen(kind) == Some(i)))
+            .collect(),
+        cursor,
+    }
+}
+
 /// The sheet without misc-7's sample rows: a Permissions page the two live rows fill in
 /// ([`live_sheet`]). The view skips the empty dropdown, lists and toggles.
 pub(super) fn bare_settings() -> Settings {

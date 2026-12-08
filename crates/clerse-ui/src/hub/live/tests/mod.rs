@@ -110,14 +110,6 @@ fn home_of(l: &Live, st: &MenuState) -> Home {
     }
 }
 
-/// The details card of the cursor workspace (Home).
-fn card_of(l: &Live, st: &MenuState) -> WorkspaceCard {
-    match screen_of(l, st).side {
-        Some(Side::Workspace(w)) => w,
-        s => panic!("{s:?}"),
-    }
-}
-
 fn names(h: &Home) -> Vec<String> {
     h.table.rows().map(|r| r.name.clone()).collect()
 }

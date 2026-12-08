@@ -4,16 +4,15 @@
 //! `control_request`s, `settings.get`) and performs the [`Action`] a key returns.
 //!
 //! SPEC §7.7 "Missing from the backend", here: collections → the table's Collection column shows
-//! the workspace's free-text collection (`m` sets it) and the sidebar lists workspaces, not
-//! collections; Starred, Archive and Trash are sidebar rows that filter Home (`v` cycles the view;
-//! `*` stars, `z` archives, `D` trashes the cursor workspace, or the chat under the cursor in the
-//! chats column; `m` sets a workspace's collection; trash is soft); Recent, Running → not in the
-//! sidebar; agent → "Claude Code" for every row; "N live" chip →
-//! hidden (0); decision history ("Decided today", "Earlier in this thread") → empty; allow rules
-//! → only the timeout rule, which is real; notes, PDFs, diagrams, Notes/Archive folders,
-//! CLAUDE.md rows → omitted; home filter chips → omitted (no behaviour); settings sheet → the
-//! timeout and the model only (misc-7's other pages, toggles, per-tool timeouts and allow rules
-//! have no backend and are not drawn); `global/claude_bin` is never shown.
+//! the workspace's free-text collection and the sidebar lists workspaces, not collections;
+//! Starred, Archive and Trash are sidebar rows that filter Home (`v` cycles the view; `*` stars,
+//! `z` archives, `dd` trashes the cursor workspace; trash is soft); Recent, Running → not in the
+//! sidebar; agent → "Claude Code" for every row; "N live" chip → hidden (0); allow rules → only
+//! the timeout rule, which is real; settings sheet → the timeout and the model only (misc-7's
+//! other pages, toggles, per-tool timeouts and allow rules have no backend and are not drawn);
+//! `global/claude_bin` is never shown. Gone with the H1 port batch (menu.js has none of them):
+//! the command palette, the Suggested cards, the filter chips, the details card and its chat
+//! list, and the `m` collection field.
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -25,8 +24,7 @@ use serde_json::{Value, json};
 
 use crate::canvas::scene::{Dot, Span, WinKind};
 use crate::derive::{
-    attach_kind, edit_strings, file_name, format_duration, relative_time, str_of, target, threads,
-    title_of,
+    attach_kind, edit_strings, file_name, relative_time, str_of, target, threads, title_of,
 };
 use crate::hub::model::*;
 use crate::markdown;
@@ -76,8 +74,6 @@ pub struct Live {
     pub model: Option<String>,
     pub connected: bool,
     pub now_ms: i64,
-    /// The workspace whose canvas is behind the Hub (its chat list reads "Chats on this canvas").
-    pub current: Option<ProjectId>,
     /// Answered requests (`inbox.list` + `permission_resolved`), newest first.
     pub decided: Vec<DecidedPermission>,
 }
@@ -146,12 +142,10 @@ pub enum Editing {
     Why,
     /// Enter on the model row of the settings sheet.
     Model,
-    /// `m` on a workspace: its collection (free text; empty clears).
-    Collection,
 }
 
-/// Where the menu cursor is. Workspaces, threads and requests are held by id, so a row stays
-/// under the cursor while live data re-sorts; settings rows by index.
+/// Where the menu cursor is. Workspaces and requests are held by id, so a row stays under the
+/// cursor while live data re-sorts; settings rows by index.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MenuState {
     pub screen: MenuScreen,
@@ -160,23 +154,15 @@ pub struct MenuState {
     pub layer: Layer,
     pub editing: Editing,
     pub ws: Option<ProjectId>,
-    /// The cursor is in the details card's chat list (`l` in, `h` / Esc out), not the table.
-    pub chats: bool,
-    /// The chat (its root node) under the chat-list cursor.
-    pub thread: Option<NodeId>,
     pub request: Option<String>,
     /// Cursor in the settings sheet (0 timeout, 1 model).
     pub row: usize,
     pub filter: String,
-    /// Deny-reason, model or collection text.
+    /// Deny-reason or model text.
     pub text: String,
     /// The sidebar shows icons only (`b`, the chevron). A UI pref: persisted by the caller.
     pub sidebar_collapsed: bool,
-    /// The side card is a 40 px strip (`i`, its chevron). A UI pref, persisted like the sidebar's.
-    pub details_collapsed: bool,
-    /// The suggested cards on Home are hidden (`p`, the label). A UI pref.
-    pub suggested_collapsed: bool,
-    /// UI-only controls: sort, filter dropdowns, side-card tab, model pick (see `ui`).
+    /// UI-only controls: sort, model pick (see `ui`).
     pub ui: MenuUi,
     /// The first `d` of `dd` (trash) was pressed; any other key clears it.
     pub pending_d: bool,

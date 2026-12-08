@@ -3,19 +3,20 @@ use gpui::{Modifiers, TestAppContext, px, size};
 
 #[gpui::test]
 fn the_side_card_and_the_sidebar_give_way_as_the_window_narrows(cx: &mut TestAppContext) {
-    let scene = menu_fixtures::load("menu-1").unwrap();
+    // misc-6: the inbox's 692 px request pane is the side card left (menu-1's went in H1).
+    let scene = menu_fixtures::load("misc-6").unwrap();
     let (_, cx) = cx.add_window_view(|_, _| MenuView::new(scene));
     for (w, h, side, sidebar_w) in [
         (2240., 1300., true, fit::SIDEBAR_W),
         (1600., 1000., true, fit::SIDEBAR_W),
-        (1280., 800., true, fit::SIDEBAR_W),
+        (1280., 800., false, fit::SIDEBAR_W),
         (1000., 640., false, fit::SIDEBAR_W),
         (fit::MIN_W, fit::MIN_H, false, fit::SIDEBAR_ICONS_W),
     ] {
         cx.simulate_resize(size(px(w), px(h)));
         cx.run_until_parked();
         // (gpui keeps a selector's last bounds after it stops drawing: check the main card.)
-        let m = fit::menu(w, Some(352.));
+        let m = fit::menu(w, Some(692.));
         assert_eq!(m.side, side, "{w}");
         let main = cx.debug_bounds("menu-main-card").expect("main card");
         assert_eq!(main.size.width, px(m.main_w), "{w}");
@@ -52,7 +53,8 @@ fn new_and_the_workspaces_plus_both_ask_for_a_new_workspace(cx: &mut TestAppCont
 
 #[gpui::test]
 fn the_search_bar_centres_over_the_main_card_in_both_sidebar_states(cx: &mut TestAppContext) {
-    for fixture in ["menu-1", "menu-1-collapsed"] {
+    // misc-6: the screen with a side card (the search bar centres over the main card then).
+    for fixture in ["misc-6", "misc-6-collapsed"] {
         let scene = menu_fixtures::load(fixture).unwrap();
         let (_, cx) = cx.add_window_view(|_, _| MenuView::new(scene));
         for (w, h) in [
@@ -63,7 +65,7 @@ fn the_search_bar_centres_over_the_main_card_in_both_sidebar_states(cx: &mut Tes
         ] {
             cx.simulate_resize(size(px(w), px(h)));
             cx.run_until_parked();
-            let m = fit::menu_with(w, Some(352.), fixture.ends_with("collapsed"), true);
+            let m = fit::menu_with(w, Some(692.), fixture.ends_with("collapsed"));
             let bar = cx.debug_bounds("menu-search").expect("search bar");
             assert!(bar.size.width <= px(560.), "{fixture} {w}");
             if m.side {
@@ -159,21 +161,18 @@ fn a_click_moves_the_cursor_then_opens_and_a_ui_control_sends_nothing(cx: &mut T
     cx.simulate_click(at, Modifiers::default());
     assert_eq!(ws(&wb, cx), Some(1), "first click: the cursor");
     assert_eq!(wb.read_with(cx, |t, _| t.view()), View::Menu);
-    // A filter chip opens its dropdown; nothing goes to the daemon.
-    let chip = center(cx, "filter-chip-0");
-    cx.simulate_click(chip, Modifiers::default());
-    let (open, sent) = wb.update(cx, |t, _| {
+    // The Name header sorts the table; nothing goes to the daemon.
+    let head = center(cx, "ws-head-0");
+    cx.simulate_click(head, Modifiers::default());
+    let (sort, sent) = wb.update(cx, |t, _| {
         let l = t.live_mut().unwrap();
-        (
-            l.model.menu.ui.open.is_some(),
-            std::mem::take(&mut l.outbox),
-        )
+        (l.model.menu.ui.sort, std::mem::take(&mut l.outbox))
     });
-    assert!(open);
+    assert_eq!(sort, (0, true));
     assert!(sent.is_empty(), "{sent:?}");
-    // Click outside closes it; a second click on the cursor row opens the workspace.
-    cx.simulate_keystrokes("escape");
-    let at = center(cx, "ws-row-1");
+    assert_eq!(ws(&wb, cx), Some(1), "the cursor stays on alpha");
+    // By name alpha is row 0 now: a second click on the cursor row opens the workspace.
+    let at = center(cx, "ws-row-0");
     cx.simulate_click(at, Modifiers::default());
     assert_eq!(wb.read_with(cx, |t, _| t.view()), View::Canvas);
 }
@@ -203,60 +202,6 @@ fn b_and_the_chevron_collapse_the_sidebar_and_the_choice_is_saved(cx: &mut TestA
     cx.simulate_click(at, Modifiers::default());
     assert_eq!(width(cx), px(fit::SIDEBAR_W));
     assert!(!saved());
-    let _ = std::fs::remove_file(&file);
-}
-
-#[gpui::test]
-fn i_and_the_chevrons_collapse_the_side_card_to_a_strip_and_the_choice_is_saved(
-    cx: &mut TestAppContext,
-) {
-    let (wb, cx) = open_menu(cx);
-    let file = std::env::temp_dir().join(format!("clerse-ui-details-{}.json", std::process::id()));
-    let _ = std::fs::remove_file(&file);
-    wb.update(cx, |t, _| {
-        t.live_mut().unwrap().model.load_prefs(file.clone())
-    });
-    let saved = || crate::app::prefs::UiPrefs::load(&file).details_collapsed;
-    // Let a slide finish: the card's width is at its end only once the clock has run.
-    let settle = |cx: &mut gpui::VisualTestContext| {
-        // (gpui animations run on the real clock, not the executor's.)
-        std::thread::sleep(std::time::Duration::from_millis(400));
-        cx.update(|w, _| w.refresh());
-        cx.run_until_parked();
-    };
-    let width = |cx: &mut gpui::VisualTestContext| {
-        cx.debug_bounds("menu-side-card").expect("card").size.width
-    };
-    // Home has a side card once a workspace is under the cursor (alpha, from the model).
-    assert_eq!(width(cx), px(352.));
-    assert!(
-        cx.debug_bounds("menu-details-toggle").is_some(),
-        "hide button"
-    );
-    cx.simulate_keystrokes("i");
-    settle(cx);
-    assert_eq!(width(cx), px(fit::STRIP_W));
-    assert!(saved());
-    // The strip's button opens it again.
-    let at = center(cx, "menu-details-toggle");
-    cx.simulate_click(at, Modifiers::default());
-    settle(cx);
-    assert_eq!(width(cx), px(352.));
-    assert!(!saved());
-    // The card's own chevron closes it; typing `i` into the filter is text, not the toggle.
-    let at = center(cx, "menu-details-toggle");
-    cx.simulate_click(at, Modifiers::default());
-    settle(cx);
-    assert_eq!(width(cx), px(fit::STRIP_W));
-    cx.simulate_keystrokes("i");
-    settle(cx);
-    cx.simulate_keystrokes("/ i");
-    settle(cx);
-    assert_eq!(
-        width(cx),
-        px(352.),
-        "the first i opened it; the typed one did not close it"
-    );
     let _ = std::fs::remove_file(&file);
 }
 
@@ -331,21 +276,6 @@ fn a_finished_slide_does_not_replay_and_a_stale_hot_row_is_dropped(cx: &mut Test
     cx.simulate_mouse_move(gpui::point(px(200.), px(300.)), None, Modifiers::default());
     cx.simulate_keystrokes("tab");
     assert_eq!(view.read_with(cx, |v, _| v.side_hot()), None);
-}
-
-#[gpui::test]
-fn the_details_card_does_not_slide_from_a_card_that_was_never_drawn(cx: &mut TestAppContext) {
-    let (_, cx) = open_menu(cx);
-    cx.simulate_resize(size(px(1000.), px(800.)));
-    cx.run_until_parked();
-    // 1000 px with the full sidebar: the card does not fit, the strip does.
-    cx.simulate_keystrokes("i");
-    let w = cx.debug_bounds("menu-side-card").expect("card").size.width;
-    assert!(w <= px(352.), "{w:?}");
-    assert!(
-        cx.debug_bounds("menu-main-card").expect("main").size.width >= px(560.),
-        "the main card is never squeezed below its minimum"
-    );
 }
 
 #[gpui::test]

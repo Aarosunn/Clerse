@@ -143,43 +143,32 @@ pub struct MenuFit {
     pub icons: bool,
     /// The side card is drawn (one was asked for, and the main card keeps [`MAIN_MIN`]).
     pub side: bool,
-    /// The side card was collapsed by the user and its 40 px strip is drawn instead.
-    pub strip: bool,
     /// The window is narrow enough to force the icon sidebar (the collapse toggle does nothing).
     pub forced: bool,
     /// The main card's outer width.
     pub main_w: f32,
 }
 
-/// The collapsed side card: a 40 px strip with 8 px on each side.
-pub const STRIP_W: f32 = 40.;
-const STRIP_MARGINS: f32 = 16.;
-
-/// `side_w`: the side card the screen asks for (352, or 692 for a request), if any.
+/// `side_w`: the side card the screen asks for (692 for a request), if any.
 pub fn menu(w: f32, side_w: Option<f32>) -> MenuFit {
-    menu_with(w, side_w, false, true)
+    menu_with(w, side_w, false)
 }
 
-/// [`menu`] with the user's choices: icons when `collapsed`, and a narrow window collapses
-/// regardless (the forced collapse always wins). `side_open` false: the side card is a strip
-/// when the main card then keeps [`MAIN_MIN`], otherwise nothing is drawn (as when it does not fit).
-pub fn menu_with(w: f32, side_w: Option<f32>, collapsed: bool, side_open: bool) -> MenuFit {
+/// [`menu`] with the user's choice: icons when `collapsed`, and a narrow window collapses
+/// regardless (the forced collapse always wins).
+pub fn menu_with(w: f32, side_w: Option<f32>, collapsed: bool) -> MenuFit {
     let icons = collapsed || w < SIDEBAR_BREAK;
     let sidebar_w = if icons { SIDEBAR_ICONS_W } else { SIDEBAR_W };
     let with_side = side_w.map(|s| w - sidebar_w - s - SIDE_MARGINS);
-    let side = side_open && with_side.is_some_and(|m| m >= MAIN_MIN);
-    let strip =
-        side_w.is_some() && !side_open && w - sidebar_w - STRIP_W - STRIP_MARGINS >= MAIN_MIN;
+    let side = with_side.is_some_and(|m| m >= MAIN_MIN);
     let main_w = match with_side {
         Some(m) if side => m,
-        _ if strip => w - sidebar_w - STRIP_W - STRIP_MARGINS,
         _ => w - sidebar_w - NO_SIDE_MARGIN,
     };
     MenuFit {
         sidebar_w,
         icons,
         side,
-        strip,
         forced: w < SIDEBAR_BREAK,
         main_w,
     }
@@ -220,13 +209,6 @@ pub fn hints_that_fit(w: f32, left: f32, hints: &[f32]) -> usize {
     n
 }
 
-/// How many of `n` cards fit a row of width `w` at `min` px each with `gap` between them (at
-/// least one when there are any).
-pub fn cards_that_fit(w: f32, n: usize, min: f32, gap: f32) -> usize {
-    let fit = ((w + gap) / (min + gap)).floor().max(1.) as usize;
-    fit.min(n)
-}
-
 /// A table column's share of the row.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ColFit {
@@ -235,7 +217,7 @@ pub enum ColFit {
     Hidden,
 }
 
-/// The workspace table's columns for row width `w` (menu-1, menu-4): `design` widths (None =
+/// The workspace table's columns for row width `w` (menu-1): `design` widths (None =
 /// the flexible last column), `min` widths, and `drop` = column indices in the order they hide.
 /// Columns first shrink toward their minimums (the name first), then hide in `drop` order, so
 /// cells never overlap; text in a narrowed cell ends in an ellipsis. `lead` is the row's fixed
@@ -406,7 +388,7 @@ mod tests {
             (1280., true),
             (1000., false),
         ] {
-            let m = menu_with(w, Some(352.), collapsed, true);
+            let m = menu_with(w, Some(352.), collapsed);
             match top_ctl_w(&m, 352.) {
                 // Sidebar + main card + this block fill the window: the search bar's space
                 // (between brand and block) is the main card.
@@ -418,25 +400,8 @@ mod tests {
     }
 
     #[test]
-    fn a_collapsed_side_card_leaves_a_strip_while_the_main_card_keeps_its_minimum() {
-        // 1600: the strip is 40 + 16, the main card takes the rest.
-        let m = menu_with(1600., Some(352.), false, false);
-        assert!(m.strip && !m.side);
-        assert_eq!(m.main_w, 1600. - 240. - STRIP_W - 16.);
-        // The top bar's block is then the controls' own width.
-        assert_eq!(top_ctl_w(&m, 352.), None);
-        // The smallest window still has room for it (icon sidebar).
-        let n = menu_with(MIN_W, Some(352.), false, false);
-        assert!(n.strip && !n.side);
-        assert_eq!(n.main_w, MIN_W - SIDEBAR_ICONS_W - STRIP_W - 16.);
-        // No side card asked for: no strip either; a request pane never collapses (the caller
-        // passes side_open = true for it).
-        assert!(!menu_with(1600., None, false, false).strip);
-    }
-
-    #[test]
     fn menu_columns_give_way_in_order() {
-        // Design: full sidebar, side card, the mockup's main card (1600 - 240 - 352 - 28).
+        // Full sidebar, a 352 side card (the fit is generic), main card 1600 - 240 - 352 - 28.
         let d = menu(1600., Some(352.));
         assert_eq!(
             (d.sidebar_w, d.icons, d.side, d.main_w),
@@ -444,7 +409,7 @@ mod tests {
         );
         // misc-6's request pane at design.
         assert_eq!(menu(1600., Some(692.)).main_w, 640.);
-        // 1280: the details card stays, the request pane would squeeze the list: it hides.
+        // 1280: a 352 card stays, the request pane would squeeze the list: it hides.
         assert!(menu(1280., Some(352.)).side);
         let r = menu(1280., Some(692.));
         assert!(!r.side);
@@ -468,16 +433,6 @@ mod tests {
         // 40 + 300 + (22 + 80) + (22 + 60) = 524: two fit in 530, not three.
         assert_eq!(hints_that_fit(530., 300., &hints), 2);
         assert_eq!(hints_that_fit(300., 300., &hints), 0);
-    }
-
-    #[test]
-    fn cards_drop_before_they_squash() {
-        // menu-1's three pick-up cards at design (924 inner), and fewer when narrower.
-        assert_eq!(cards_that_fit(924., 3, 240., 12.), 3);
-        assert_eq!(cards_that_fit(604., 3, 240., 12.), 2);
-        assert_eq!(cards_that_fit(200., 3, 240., 12.), 1);
-        assert_eq!(cards_that_fit(5000., 3, 240., 12.), 3);
-        assert_eq!(cards_that_fit(500., 0, 240., 12.), 0);
     }
 
     #[test]

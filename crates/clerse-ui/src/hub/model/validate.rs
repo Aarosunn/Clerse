@@ -58,9 +58,6 @@ impl Main {
             Main::Home(h) => {
                 out.extend(h.table.rows().filter(|r| r.cursor).map(|r| r.name.clone()))
             }
-            Main::Organize(o) => {
-                out.extend(o.table.rows().filter(|r| r.cursor).map(|r| r.name.clone()))
-            }
             Main::Inbox(i) => out.extend(
                 i.pending
                     .iter()
@@ -75,18 +72,7 @@ impl Main {
             Main::Home(h) => {
                 filled("home title", &h.title)?;
                 head_is("All workspaces", &h.table_head, h.table.rows().count())?;
-                for p in &h.pickups {
-                    filled("pickup title", &p.title)?;
-                    filled("pickup workspace", &p.workspace)?;
-                }
                 h.table.validate("home table")
-            }
-            Main::Organize(o) => {
-                let marked = o.table.rows().filter(|r| r.marked).count();
-                same("selection bar", o.selection.count, marked)?;
-                head_is("All workspaces", &o.head, o.table.rows().count())?;
-                btns("selection actions", &o.selection.actions)?;
-                o.table.validate("organize table")
             }
             Main::Inbox(i) => {
                 head_is("Waiting on you", &i.head, i.pending.len())?;
@@ -116,65 +102,19 @@ impl Main {
 }
 
 impl Side {
-    fn cursors(&self, out: &mut Vec<String>) {
-        match self {
-            Side::Move(m) => out.extend(
-                m.collections
-                    .iter()
-                    .filter(|c| c.cursor)
-                    .map(|c| c.name.clone()),
-            ),
-            Side::Workspace(w) => {
-                out.extend(w.recent.iter().filter(|t| t.cursor).map(|t| t.name.clone()))
-            }
-            Side::Request(_) => {}
+    fn validate(&self) -> Result<(), String> {
+        let Side::Request(r) = self;
+        filled("request title", &r.title)?;
+        filled("request command", &r.command)?;
+        if !(0.0..=1.0).contains(&r.fraction) {
+            return Err("countdown fraction outside 0..1".into());
         }
-    }
-
-    fn validate(&self, main: &Main) -> Result<(), String> {
-        match self {
-            Side::Workspace(w) => {
-                filled("workspace title", &w.title)?;
-                btns("workspace footer", &w.footer)?;
-                if w.tabs.selected >= w.tabs.items.len() {
-                    return Err("workspace tabs: selected out of range".into());
-                }
-                Ok(())
-            }
-            Side::Move(m) => {
-                same("Move N workspaces", digits(&m.title), m.items.len())?;
-                // "School after the move 4": the whole list is shown.
-                head_is("after the move", &m.after_head, m.after.len())?;
-                btns("move footer", &m.footer)?;
-                // The moved workspaces are the marked rows of the table behind.
-                if let Main::Organize(o) = main {
-                    let marked: Vec<&str> = o
-                        .table
-                        .rows()
-                        .filter(|r| r.marked)
-                        .map(|r| r.name.as_str())
-                        .collect();
-                    let items: Vec<&str> = m.items.iter().map(|i| i.0.as_str()).collect();
-                    if marked != items {
-                        return Err("move items differ from the marked rows".into());
-                    }
-                }
-                Ok(())
-            }
-            Side::Request(r) => {
-                filled("request title", &r.title)?;
-                filled("request command", &r.command)?;
-                if !(0.0..=1.0).contains(&r.fraction) {
-                    return Err("countdown fraction outside 0..1".into());
-                }
-                head_is("Changes in this chat", &r.changes_head, r.changes.len())?;
-                head_is("Earlier in this chat", &r.earlier_head, r.earlier.len())?;
-                for row in &r.buttons {
-                    btns("decision buttons", row)?;
-                }
-                Ok(())
-            }
+        head_is("Changes in this chat", &r.changes_head, r.changes.len())?;
+        head_is("Earlier in this chat", &r.earlier_head, r.earlier.len())?;
+        for row in &r.buttons {
+            btns("decision buttons", row)?;
         }
+        Ok(())
     }
 }
 
@@ -217,10 +157,8 @@ impl MenuScene {
     pub fn cursors(&self) -> Vec<String> {
         let mut out = vec![];
         if let Some(s) = &self.screen {
+            // (The request pane has no cursor of its own: the pending list holds it.)
             s.main.cursors(&mut out);
-            if let Some(side) = &s.side {
-                side.cursors(&mut out);
-            }
         }
         if let Some(o) = &self.overlay {
             o.cursors(&mut out);
@@ -261,7 +199,7 @@ impl MenuScene {
             filled("status location", &sh.status.location)?;
             s.main.validate()?;
             if let Some(side) = &s.side {
-                side.validate(&s.main)?;
+                side.validate()?;
             }
         }
         if let Some(o) = &self.overlay {

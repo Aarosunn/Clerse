@@ -115,23 +115,6 @@ pub(super) fn menu_page() -> impl IntoElement {
             Some("ctrl k"),
             400.,
         ));
-    let pick = spaced("pick-up card", 420., 10.).child(
-        div().w(u(300.)).child(pickup_card(
-            "clerse",
-            "Clerse",
-            DotState::Waiting,
-            "Permission timeouts",
-            prose(TYPE_META)
-                .color(TEXT_SECONDARY)
-                .plain_code()
-                .text("Wants to run ")
-                .code("cargo clippy")
-                .text(" before it finishes. Settings change is done."),
-            "Waiting on you",
-            "41 s left",
-        )),
-    );
-
     let atoms = spaced(
         "checkbox, toggle, slider, dropdown, meter, badge, dots, keycaps",
         300.,
@@ -190,13 +173,7 @@ pub(super) fn menu_page() -> impl IntoElement {
         .child(sidebar_header("Collections", true))
         .child(side_row(Icon::Folder, "Clerse", Some(3), false, false))
         .child(daemon_footer("Daemon running", "13 workspaces, 81 chats"));
-    let details = group("underline tabs, key/value rows, countdown bar", 300.)
-        .child(underline_tabs(&["Details", "Activity"], 0))
-        .child(div().h(u(8.)))
-        .child(kv_row("Collection", "Clerse", false))
-        .child(kv_row("Agent", "Claude Code, Opus 5.5", false))
-        .child(kv_row("Location", "~/code/clerse", true))
-        .child(div().h(u(10.)))
+    let details = group("countdown bar", 300.)
         .child(
             text_w(TYPE_BODY, TEXT, WEIGHT_SEMIBOLD)
                 .mb(u(8.))
@@ -221,21 +198,8 @@ pub(super) fn menu_page() -> impl IntoElement {
         ]
     };
     let table = group(
-        "selection bar, table header, group header, rows: plain, cursor (the one accent), marked, status, two-line, indented child",
+        "table header, group header, rows: plain, cursor (the one accent), marked, status, two-line, indented child",
         700.,
-    )
-    .child(
-        selection_bar(
-            3,
-            vec![
-                ("m", "Move to", ButtonKind::Primary),
-                ("s", "Star", ButtonKind::Ghost),
-                ("a", "Archive", ButtonKind::Ghost),
-                ("d", "Move to trash", ButtonKind::Danger),
-            ],
-            ("ctrl a", "Select all"),
-        )
-        .mb(u(12.)),
     )
     .child(table_header(&cols, true, Some(3)))
     .child(group_header("Today", 6))
@@ -299,34 +263,21 @@ pub(super) fn menu_page() -> impl IntoElement {
             .child(any(div().flex_1()))
             .child(any(mono(TYPE_META, TEXT_HINT).child("1 h"))),
     );
-    let threads = group(
-        "detail rows: thread state, decided requests; status line below",
-        700.,
-    )
-    .child(thread_row(
-        DotState::Waiting,
-        "Permission timeouts",
-        "waiting",
-    ))
-    .child(thread_row(
-        DotState::Running,
-        "Per-tool timeouts",
-        "writing",
-    ))
-    .child(decided_row(
-        true,
-        "Allowed once",
-        "cargo test -p clerse-daemon",
-        "clerse",
-        "10:21",
-    ))
-    .child(decided_row(
-        false,
-        "Timed out, denied",
-        "rm -rf target/debug",
-        "gpui-playground",
-        "9:47",
-    ));
+    let threads = group("decided requests; status line below", 700.)
+        .child(decided_row(
+            true,
+            "Allowed once",
+            "cargo test -p clerse-daemon",
+            "clerse",
+            "10:21",
+        ))
+        .child(decided_row(
+            false,
+            "Timed out, denied",
+            "rm -rf target/debug",
+            "gpui-playground",
+            "9:47",
+        ));
     let settings = group(
         "sheet with one settings card: focused row (outline), plain row",
         700.,
@@ -361,8 +312,7 @@ pub(super) fn menu_page() -> impl IntoElement {
         .gap(u(26.))
         .child(buttons)
         .child(chips)
-        .child(segs)
-        .child(pick);
+        .child(segs);
     let mid = div()
         .flex()
         .flex_col()
