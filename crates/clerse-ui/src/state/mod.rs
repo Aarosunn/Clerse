@@ -11,9 +11,9 @@
 
 use clerse_protocol::{
     AllowRule, Aside, AsideId, AttachmentInput, Call, CanvasLayout, ClaudeUsage, Collection,
-    CostReport, DecidedPermission, Decision, EndReason, ErrorCode, Event, Inbox, Node, NodeId,
-    NodeStatus, PermissionOutcome, PermissionRequest, PlanTask, Project, ProjectId, Role, RpcError,
-    ToolCall, ToolPermission, TurnStarted, USAGE_CLAUDE_KEY, ViewId, preorder,
+    CostReport, Decision, EndReason, ErrorCode, Event, Inbox, Node, NodeId, NodeStatus,
+    PermissionOutcome, PermissionRequest, PlanTask, Project, ProjectId, Role, RpcError, ToolCall,
+    ToolPermission, TurnStarted, USAGE_CLAUDE_KEY, ViewId, preorder,
 };
 use serde_json::{Map, Value};
 use std::collections::{BTreeSet, HashMap};
@@ -258,9 +258,6 @@ pub struct Model {
     /// The open project's saved canvas (`canvas.get`); `None` until it answers. `set_layout`
     /// changes it here at once and saves it.
     pub layout: Option<CanvasLayout>,
-    /// The Hub inbox's decided requests, newest first: `inbox.list` (when the Hub opens), then
-    /// `permission_resolved` while running. `since` is 0: the Hub picks "today" itself.
-    pub decided: Vec<DecidedPermission>,
     /// A branch this client just made (`branch.create` answer): the camera shows it with the
     /// window it forks from when both fit (review-p4 rec. 3). Taken by the canvas.
     pub new_branch: Option<NodeId>,
@@ -381,7 +378,6 @@ impl Model {
             views: vec![],
             plans: HashMap::new(),
             layout: None,
-            decided: vec![],
             answered: vec![],
             new_branch: None,
             collection_open: false,

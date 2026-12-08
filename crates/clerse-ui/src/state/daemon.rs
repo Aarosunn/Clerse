@@ -443,7 +443,6 @@ impl Model {
                     for req in inbox.pending {
                         self.push_permission(req);
                     }
-                    self.decided = inbox.decided;
                 }
                 vec![]
             }
@@ -706,26 +705,6 @@ impl Model {
                 // Over Waiting, its say line tells (menu.js 503).
                 if outcome == Some(PermissionOutcome::TimedOut) {
                     crate::hub::live::timed_out(&mut self.menu, &req, self.home.as_deref());
-                }
-                // The Hub's "Decided today" (cancelled requests never waited on a decision).
-                if let (
-                    Some(
-                        o @ (PermissionOutcome::Allowed
-                        | PermissionOutcome::Denied
-                        | PermissionOutcome::TimedOut),
-                    ),
-                    Some(at),
-                ) = (outcome, resolved_at)
-                {
-                    self.decided.insert(
-                        0,
-                        DecidedPermission {
-                            request: req.clone(),
-                            outcome: o,
-                            reason: reason.clone(),
-                            resolved_at: at,
-                        },
-                    );
                 }
                 let verdict = if allowed { "allowed" } else { "denied" };
                 self.status = if reason.is_empty() {

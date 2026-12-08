@@ -276,27 +276,6 @@ pub fn table_row(
     r
 }
 
-/// Decided request on a 44 px pitch: check or cross with its word, the command in mono, the
-/// workspace it came from, the time at the right.
-pub fn decided_row(ok: bool, word: &str, command: &str, workspace: &str, time: &str) -> ListRow {
-    let (i, c) = if ok {
-        (Icon::Check, SUCCESS)
-    } else {
-        (Icon::X, DANGER)
-    };
-    list_row(RowKind::Plain)
-        .height(44.)
-        .child(any(icon(i, u(14.), color(c))))
-        .child(any(text(TYPE_META, c)
-            .w(u(112.))
-            .flex_none()
-            .child(sh(word))))
-        .child(any(mono(TYPE_MONO_CODE, TEXT_SECONDARY).child(sh(command))))
-        .child(any(mono(TYPE_META, TEXT_HINT).child(sh(workspace))))
-        .child(any(div().flex_1()))
-        .child(any(mono(TYPE_META, TEXT_HINT).child(sh(time))))
-}
-
 /// Card holding setting rows: one rounded card with hairline dividers between rows.
 pub fn settings_card() -> Div {
     div()

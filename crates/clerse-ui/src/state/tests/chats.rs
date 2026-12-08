@@ -258,7 +258,7 @@ fn a_labelled_layout_save_is_undoable_and_shows_at_once() {
 }
 
 #[test]
-fn the_hub_loads_the_inbox_and_resolved_requests_join_decided() {
+fn the_hub_loads_the_inbox_and_a_resolved_request_leaves_it() {
     let mut m = model();
     assert!(m.menu_refresh().contains(&Call::InboxList { since: 0 }));
     let req = permission("r1", "Bash", json!({"command": "ls"}));
@@ -276,12 +276,9 @@ fn the_hub_loads_the_inbox_and_resolved_requests_join_decided() {
         resolved_at: Some(9),
     });
     assert!(m.permissions.is_empty());
-    assert_eq!(m.decided.len(), 1);
-    assert_eq!(m.decided[0].request.request_id, "r1");
-    assert_eq!(m.decided[0].resolved_at, 9);
 
     // review-p4: our own answer arrives before the broadcast event (the daemon writes the RPC
-    // answer first); the decision must still join "Decided today".
+    // answer first); the request still leaves and the card's keys end.
     let mut m = model();
     m.apply(Event::ControlRequest(permission("r2", "Bash", json!({}))));
     let calls = m.key("y");
@@ -295,7 +292,6 @@ fn the_hub_loads_the_inbox_and_resolved_requests_join_decided() {
         resolved_at: Some(10),
     });
     assert!(m.permissions.is_empty());
-    assert_eq!(m.decided.len(), 1, "decided after our own answer");
     assert_eq!(m.mode, Mode::Normal);
 }
 

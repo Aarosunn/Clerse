@@ -256,21 +256,6 @@ pub(super) fn menu_page() -> impl IntoElement {
             .child(any(div().flex_1()))
             .child(any(mono(TYPE_META, TEXT_HINT).child("1 h"))),
     );
-    let threads = group("decided requests; status line below", 700.)
-        .child(decided_row(
-            true,
-            "Allowed once",
-            "cargo test -p clerse-daemon",
-            "clerse",
-            "10:21",
-        ))
-        .child(decided_row(
-            false,
-            "Timed out, denied",
-            "rm -rf target/debug",
-            "gpui-playground",
-            "9:47",
-        ));
     let settings = group(
         "sheet with one settings card: focused row (outline), plain row",
         700.,
@@ -319,7 +304,6 @@ pub(super) fn menu_page() -> impl IntoElement {
         .gap(u(12.))
         .child(page_title("Home"))
         .child(table)
-        .child(threads)
         .child(settings);
 
     div().size_full().bg(color(MENU_APP)).p(u(24.)).child(
