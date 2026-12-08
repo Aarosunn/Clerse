@@ -107,7 +107,7 @@ impl Model {
             model: self.model_name.clone(),
             connected: self.connected,
             now_ms,
-            decided: self.decided.clone(),
+            home: self.home.clone(),
             canvas: self.project,
             tz: self.tz.clone(),
             activity: self.activity.clone(),
@@ -191,6 +191,10 @@ impl Model {
             }
             Action::PickFolder => {
                 self.pick_folder = true;
+                vec![]
+            }
+            Action::Copy(text) => {
+                self.clipboard = Some(text);
                 vec![]
             }
             // Opening never restores an archived workspace (menu.js; a send in it will, H5).

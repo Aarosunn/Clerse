@@ -695,6 +695,8 @@ async fn unanswered_request_is_denied_after_timeout() {
         .await;
     let req = c.control_request().await;
     assert!(req.deadline_ms - clerse_now() <= 1100);
+    // The request says when it was asked: its whole span is the 1 s timeout (H6's bar).
+    assert_eq!(req.requested_at.map(|at| req.deadline_ms - at), Some(1000));
     let (allowed, reason) = c.resolved().await;
     assert!(!allowed && reason.contains("timed out"), "{reason}");
     c.wait_event(|e| matches!(e, Event::Result { .. })).await;
@@ -2661,6 +2663,95 @@ async fn project_update_collects_and_archives_softly() {
         )
         .await;
     assert_eq!(unknown.unwrap_err().0, "not_found");
+}
+
+/// The workspaces of each `project_updated` up to the next `collections_updated`, in order.
+async fn updated_until_list_change(c: &mut Client) -> Vec<i64> {
+    let mut ids = vec![];
+    loop {
+        let e = c
+            .wait_event(|e| {
+                matches!(
+                    e,
+                    Event::ProjectUpdated { .. } | Event::CollectionsUpdated { .. }
+                )
+            })
+            .await;
+        match e {
+            Event::ProjectUpdated { project } => ids.push(project.id),
+            Event::CollectionsUpdated { .. } => return ids,
+            _ => unreachable!(),
+        }
+    }
+}
+
+/// H4a: the Hub's marked canvases move and archive in one call. Its answer and its events (one
+/// per workspace that changed, in order); a refused call sends none.
+#[tokio::test]
+async fn project_update_many_answers_each_and_announces_only_the_changed() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (a, _) = c.setup(&env.proj()).await;
+    let mut ids = vec![];
+    for name in ["b", "d"] {
+        let dir = env.dir.path().join(name);
+        std::fs::create_dir(&dir).unwrap();
+        let p = c.call("project.add", json!({"path": dir})).await;
+        ids.push(p["id"].as_i64().unwrap());
+    }
+    let (b, d) = (ids[0], ids[1]);
+    let work = c.call("collection.add", json!({"name": "Work"})).await["id"].clone();
+    // (The add's own list change comes first.)
+    assert_eq!(updated_until_list_change(&mut c).await, Vec::<i64>::new());
+    let done = c
+        .call(
+            "project.update_many",
+            json!({"updates": [
+                {"project_id": a, "collection_id": work},
+                {"project_id": b, "collection_id": work, "state": "archived"},
+                {"project_id": d, "state": "active"},
+            ]}),
+        )
+        .await;
+    assert_eq!(
+        (&done[0]["collection_id"], &done[1]["state"], &done[2]["id"]),
+        (&work, &json!("archived"), &json!(d))
+    );
+    assert!(done[2].get("state").is_none(), "{done}");
+    // d did not change: no event for it. The next list change marks the end of the burst.
+    c.call("collection.add", json!({"name": "Mark 1"})).await;
+    assert_eq!(updated_until_list_change(&mut c).await, [a, b]);
+    // No updates: an empty answer and no event.
+    assert_eq!(
+        c.call("project.update_many", json!({"updates": []})).await,
+        json!([])
+    );
+    // A refusal anywhere changes nothing and says nothing.
+    let e = c
+        .try_call(
+            "project.update_many",
+            json!({"updates": [
+                {"project_id": a, "collection_id": 1},
+                {"project_id": d, "collection_id": 99},
+            ]}),
+        )
+        .await;
+    assert_eq!(e.unwrap_err().0, "not_found");
+    let e = c
+        .try_call(
+            "project.update_many",
+            json!({"updates": [
+                {"project_id": a, "state": "archived"},
+                {"project_id": a, "collection_id": 1},
+            ]}),
+        )
+        .await;
+    assert_eq!(e.unwrap_err().0, "bad_request");
+    c.call("collection.add", json!({"name": "Mark 2"})).await;
+    assert_eq!(updated_until_list_change(&mut c).await, Vec::<i64>::new());
+    let listed = c.call("project.list", json!({})).await;
+    assert_eq!(listed[0]["collection_id"], work, "still in Work");
+    assert!(listed[0].get("state").is_none(), "still active");
 }
 
 /// Names of a `Collection[]` answer, in order.

@@ -605,7 +605,7 @@ fn the_timeout_slider_belongs_to_the_permissions_page() {
 #[test]
 fn fixture_scenes_are_untouched() {
     // The live additions are None / empty in every fixture.
-    for n in ["menu-1", "misc-6", "misc-7"] {
+    for n in ["menu-1", "misc-7"] {
         let sc = menu_fixtures::load(n).unwrap();
         assert_eq!(sc.validate(), Ok(()), "{n}");
         assert_ne!(sc.backdrop, Backdrop::Live);

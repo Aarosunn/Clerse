@@ -143,9 +143,15 @@ Code deleted 2026-12-07. The full design (columns, branch reading, selection lin
 - `dd` archives the cursor workspace (never a delete; Recent only, nothing in Archive); `u` undoes. Opening an
   archived workspace does not restore it (H1, menu.js; a send in it will, H5). There is no Trash.
 - Workspace opening -> its own canvas (section 1). New workspace -> project picker (section 1). [P1]
-- Waiting on you (inbox): one chip row, always sorted by time left (no dropdown); "Decided today · n ▸" collapsed line;
-  no type word on Pending rows; 3 key hints + `?` key list (exists). [v19]. App: pending permissions across all chats +
-  a stored decisions history.
+- Waiting on you (H6, menu.js `makeWaiting`): a sheet over the Hub list, opened from the sidebar's Waiting row or the
+  rail. One list of every pending request across all chats, soonest deadline first (no chips, no "Decided today"); the
+  selected row opens in place: a countdown bar (from the request's `requested_at` to its deadline; no bar without it),
+  the request as code (capped, `e` shows all), its buttons. Keys: j k move, y allow once, a always allow (`allow_always`),
+  n deny, N deny with a reason, `c` copies the request, `↵` opens its thread, e more/less, u / ctrl-r take the last answer
+  back / redo it (5 s hold), `?` the keys sheet, esc closes. Moved keys: `↵` no longer means anything else here; `c` is
+  copy over Waiting (on the list it still opens, as `↵` does). Questions (AskUserQuestion) and plans (ExitPlanMode) are
+  only denied or opened here (no y / a). Answers and timeouts are said on the sheet's line ("Allowed once: Bash make ·
+  u undoes", "Timed out, denied: …"). The app keeps the stored decisions history; the sheet does not show it.
 - Fix in P1 (from the Hub review, see archive/V0.md): Archive space crash (menu.js:650); Organize mouse marking and the second
   click closing the Hub; Organize bar keys s/a/d, v, ctrl+a, Tab, filter, New collection; Organize targets from real
   collections incl. Unsorted; New collection input with collapsed sidebar; crumb shows the right workspace; decided
@@ -193,10 +199,26 @@ Code deleted 2026-12-07. The full design (columns, branch reading, selection lin
   opens). Columns shrink (Name first) and then hide
   (Chats, Collection, Status, Last active) so cells never overlap. `/` opens the name filter in the top bar (a
   fresh one; a click on the box keeps the text); it matches canvas names only and turns the groups off; Down hands
-  the keys back to the list; Esc closes the filter, then goes Home, then does nothing: Esc never leaves the Hub (Tab
-  does). Empty lists say why: "No canvases yet" (with New canvas), "No canvases in X", "No canvases match",
-  "Nothing archived", "No recent canvases". A click selects a row, a click on the selected row opens it. Marked
-  and cut rows have their looks; their keys come in H4a.
+  the keys back to the list; Esc ends a live range (its rows stay marked), then clears the marks and the cut, then
+  closes the filter, then goes Home, then does nothing: Esc never leaves the Hub (Tab does). Empty lists say why:
+  "No canvases yet" (with New canvas), "No canvases in X", "No canvases match", "Nothing archived", "No recent
+  canvases". A click selects a row, a click on the selected row opens it.
+- Marking (H4a, Yazi-style, menu.js 256-292): outside Archive `space` marks the cursor row and steps down, `v`
+  marks a live range to the cursor (a second `v`, Esc or another location keeps its rows as marks), `x` cuts the
+  marked canvases (else the cursor's) and `p` pastes them into the collection on screen, or the sidebar's focused
+  collection ("Already in X", "Nothing cut", "Paste goes into a collection" otherwise). `d d` archives the marked
+  canvases, else the cursor's, all but the running or waiting ones (the status pill's source): "Archived n
+  canvases, k running kept"; when all are busy, "Chat is running, can't archive" and nothing changes. Marks and
+  the cut are held by canvas, so they outlive a filter and a change of location; reopening the Hub clears them.
+  Marked rows have the pill fill (under the cursor too), cut rows fade to .42, and the status line counts "Range",
+  "n marked", "n cut". A move or an archive is one `project.update_many` (all or nothing) and one undo entry.
+- Drag to move (H4b, menu.js 1186-1211): rows in Recent and a collection (not Archive) drag onto a sidebar
+  collection row (Inbox too, also in the icon sidebar); Recent, Archive, Waiting and New collection take nothing.
+  A drag takes the picked canvases (marks + live range) if it starts on one of them, else the pressed row's canvas.
+  The row under the pointer lights in the accent. A drop is the same move as `p`: canvases already there stay out
+  ("Already in X" if none moves), moved ones leave the cut, marks end, one `project.update_many`, one undo entry,
+  "Moved n canvases to X". Released anywhere else does nothing. Rust: gpui's 2 px drag threshold (the preview's
+  browser ~4 px) and a name pill as the ghost (the browser's default ghost has no equivalent).
 - **H7b port batch (2026-12-08): Settings > Permissions as menu.js draws it.** One card: Approval timeout (a slider
   10-120 s in steps of 5, h / l; a stored value outside shows its number with the thumb at the end), "When the timeout
   passes" (Deny and keep going / Deny and stop; Enter opens it, `global/permission_on_timeout`) and the Model row we

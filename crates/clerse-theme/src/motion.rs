@@ -201,6 +201,23 @@ pub fn pulse<E: IntoElement + 'static>(
     .into_any_element()
 }
 
+/// Drain `f(element, progress)` linearly over `ms` (a countdown bar running out with its
+/// clock, menu.js `drain`: `transition: width {secs}s linear`). Keyed by `id`: a new id starts
+/// it over from progress 0. With motion off, or nothing left, it is drawn at progress 0: the
+/// scene's own value, which the 1 s ticker moves.
+pub fn drain<E: IntoElement + 'static>(
+    el: E,
+    id: impl Into<ElementId>,
+    ms: u64,
+    f: impl Fn(E, f32) -> E + 'static,
+) -> AnyElement {
+    if disabled() || ms == 0 {
+        return f(el, 0.).into_any_element();
+    }
+    el.with_animation(id, Animation::new(Duration::from_millis(ms)), f)
+        .into_any_element()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

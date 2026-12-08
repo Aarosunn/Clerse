@@ -102,6 +102,7 @@ fn permission(id: &str, tool: &str, input: Value) -> PermissionRequest {
         input,
         description: None,
         decision_reason: None,
+        requested_at: None,
         deadline_ms: 0,
         tool_use_id: None,
     }

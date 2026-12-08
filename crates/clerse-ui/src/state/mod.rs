@@ -324,6 +324,9 @@ pub struct Model {
     /// The New button asked for the folder picker: the view takes this after each key or click
     /// and opens the system dialog (a view action, so the pure model only flags it).
     pub pick_folder: bool,
+    /// Waiting's `c` asked to copy this text: the view takes it after each key or click and puts
+    /// it on the clipboard (a view action, like `pick_folder`).
+    pub clipboard: Option<String>,
     /// The time zone the Hub's "Last active" and day groups read in: UTC (tests, fixtures)
     /// until the live app sets the system's.
     pub tz: crate::hub::live::when::Tz,
@@ -409,6 +412,7 @@ impl Model {
             select_after_load: None,
             menu_list_pending: false,
             pick_folder: false,
+            clipboard: None,
             tz: Default::default(),
             system_tz: false,
             activity: HashMap::new(),
@@ -425,10 +429,15 @@ impl Model {
     }
 
     /// `call` did not happen (refused, or offline so never sent): put back what the Hub moved for
-    /// it ahead of the answer (a collection delete's sidebar focus).
+    /// it ahead of the answer (a collection delete's sidebar focus, the marks and the cut a move
+    /// or an archive took).
     pub(super) fn hub_refused(&mut self, call: &Call) {
-        if let Call::CollectionDelete { collection_id } = call {
-            menu_live::collection_refused(&mut self.menu, *collection_id);
+        match call {
+            Call::CollectionDelete { collection_id } => {
+                menu_live::collection_refused(&mut self.menu, *collection_id)
+            }
+            Call::ProjectUpdateMany { .. } => menu_live::update_refused(&mut self.menu, call),
+            _ => {}
         }
     }
 

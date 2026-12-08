@@ -28,9 +28,8 @@ pub const DEV: [&str; 6] = [
 ];
 
 /// Menu and overlay fixtures: loaded by `menu::load` (a `MenuScene`, not a [`Scene`]).
-pub const MENU: [&str; 25] = [
+pub const MENU: [&str; 34] = [
     "menu-1",
-    "misc-6",
     "misc-7",
     // The live Hub's sidebar (H2b): `menu::hub`.
     "hub-sidebar",
@@ -46,6 +45,19 @@ pub const MENU: [&str; 25] = [
     "hub-list-filter-open",
     "hub-list-narrow",
     "hub-list-marks",
+    // Its marking keys (H4a): `menu::hub`.
+    "hub-list-range",
+    "hub-list-cut",
+    "hub-list-refused",
+    "hub-list-archived",
+    // Dragging rows onto a collection (H4b): `menu::hub`.
+    "hub-list-drag",
+    "hub-list-dropped",
+    // Waiting (H6): `menu::hub`.
+    "hub-waiting",
+    "hub-waiting-open",
+    "hub-waiting-keys",
+    "hub-waiting-empty",
     // The settings sheet (H7a): Daemon, Permissions, and Daemon in a narrow window (shoot it at
     // SHOT_W=900).
     "hub-settings-daemon",

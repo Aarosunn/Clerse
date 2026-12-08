@@ -2,9 +2,9 @@
 //!
 //! The view turns a click into a [`Click`] and emits it; the workbench hands it to
 //! `Model::menu_click`, which calls [`click`]. A click can only produce what [`click`] returns:
-//! an `Action` a key can also produce. Nothing here can answer a permission request: no `Click` variant
-//! reaches `decide`, and [`KeyBtn`] has no y / a / n. ([`Click::RemoveRule`] only takes an
-//! always-allowed tool away: it asks again.)
+//! an `Action` a key can also produce. Waiting's buttons press their key ([`KeyBtn`]), so a
+//! click on Allow is held and undoable exactly like `y`, and only over Waiting.
+//! ([`Click::RemoveRule`] only takes an always-allowed tool away: it asks again.)
 //!
 //! UI-only state lives in [`MenuUi`] (a field of `MenuState`) behind one reducer,
 //! [`MenuUi::apply`]. It is never sent to the daemon and never persisted.
@@ -60,27 +60,53 @@ impl MenuUi {
     }
 }
 
-/// The button keys a click may press. The inbox's Allow / Always / Deny (y / a / n, tour v3)
-/// press their key, so a click is held and undoable exactly like the key (`decide`); `N` (deny
-/// with a reason) stays keys only.
+/// The button keys a click may press (menu.js 437-441: a `[data-k]` button, the `.more` line
+/// and the Copy button run their key). Waiting's decisions press their key, so a click is held
+/// and undoable exactly like the key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum KeyBtn {
     Enter,
     Allow,
     Always,
     Deny,
+    /// `N`: deny and say why (opens the reply box).
+    Why,
+    /// `c`: the code box's Copy button.
+    Copy,
+    /// `e`: "Show all n lines" / "Show less".
+    Expand,
+    /// `?`: Waiting's header "? keys".
+    Keys,
 }
 
 impl KeyBtn {
-    /// A button's keycap ("↵", "y", "a", "n") to the key it stands for; None for any other
-    /// keycap.
+    /// A button's keycap ("↵", "y", "a", "n", "N", "c", "e", "?") to the key it stands for; None
+    /// for any other keycap.
     pub fn of(keycap: &str) -> Option<Self> {
         match keycap {
             "↵" => Some(Self::Enter),
             "y" => Some(Self::Allow),
             "a" => Some(Self::Always),
             "n" => Some(Self::Deny),
+            "N" => Some(Self::Why),
+            "c" => Some(Self::Copy),
+            "e" => Some(Self::Expand),
+            "?" => Some(Self::Keys),
             _ => None,
+        }
+    }
+
+    /// The key it presses.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Enter => "enter",
+            Self::Allow => "y",
+            Self::Always => "a",
+            Self::Deny => "n",
+            Self::Why => "N",
+            Self::Copy => "c",
+            Self::Expand => "e",
+            Self::Keys => "?",
         }
     }
 }
@@ -118,14 +144,15 @@ pub enum Click {
     Section(Section),
     /// The sheet's "? keys" footer, and a press on the keys sheet's scrim: show or hide the keys.
     SheetKeys,
-    /// Row `i` of the screen's list (workspaces, requests).
+    /// Row `i` of the list on top: the canvases, or Waiting's requests.
     Row(usize),
+    /// A drag started on row `i` of the canvas list.
+    DragStart(usize),
+    /// The drag was dropped on collection row `i` of the sidebar, in list order (0 is the
+    /// Inbox), as for [`Click::Collection`].
+    Drop(usize),
     /// A button that stands for a key.
     Key(KeyBtn),
-    /// Inbox chip `i` (0 All, then the kinds that have a waiting request): filter the list.
-    Chip(usize),
-    /// The "Decided today · n ▸" line: show or hide the decided rows.
-    Decided,
     /// Slider released: the timeout value, seconds.
     Timeout(u64),
     /// The "When the timeout passes" button: open (true) or close its list.
@@ -136,7 +163,7 @@ pub enum Click {
     RemoveRule(i64),
     /// Row `i` of the Permissions page (the card's rows, then the rules): the keys go there.
     PageRow(usize),
-    /// Click outside the sheet.
+    /// Click outside the sheet (or outside Waiting's keys sheet: that one closes).
     Dismiss,
     /// Settings > Usage provider header: fold or open its card (menu.js `ufold`).
     UsageFold,
@@ -169,9 +196,18 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
         }
         return None;
     }
+    // A drag moves no cursor and gives no pane the keys: it only carries canvases to a drop.
+    match c {
+        Click::DragStart(i) => {
+            drag::start(st, live, i);
+            return None;
+        }
+        Click::Drop(i) => return drag::drop_on(st, live, i),
+        _ => {}
+    }
     // A click puts the keys where it lands: a sidebar row, or the list (menu.js `onClick`). Not
-    // over the inbox or a sheet, where the sidebar takes no keys.
-    if st.screen == MenuScreen::Home && st.layer == Layer::None {
+    // under a sheet, where the sidebar takes no keys.
+    if st.layer == Layer::None {
         match side_item(live, &c) {
             Some(f) => {
                 st.zone = Zone::Side;
@@ -210,9 +246,11 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
             } else if st.sheet.when.is_some() {
                 st.sheet.when = None;
                 None
-            } else if st.layer != Layer::None {
+            } else if st.layer == Layer::Settings {
                 close_settings(st);
                 None
+            } else if st.layer == Layer::Waiting {
+                key(st, live, "escape")
             } else {
                 None
             }
@@ -237,7 +275,10 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
             }
             activate(st, live, f)
         }
-        Click::Pointer | Click::FieldAway | Click::List => None,
+        // Answered above.
+        Click::Pointer | Click::FieldAway | Click::List | Click::DragStart(_) | Click::Drop(_) => {
+            None
+        }
         // The box opens the filter like `/`, but keeps what was typed (menu.js: a click focuses
         // the input; only `/` empties it).
         Click::Search => {
@@ -271,36 +312,19 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
             None
         }
         Click::Row(i) => row(st, live, i),
-        Click::Chip(i) => {
-            if st.layer == Layer::None
-                && st.screen == MenuScreen::Inbox
-                && let Some(&(_, kind, _)) = chips(live, st).get(i)
-            {
-                st.ikind = kind;
-                pin(st, live);
-            }
-            None
-        }
-        Click::Decided => {
-            if st.layer == Layer::None {
-                st.decided_open = !st.decided_open;
-            }
-            None
-        }
         Click::Key(b) => {
-            let k = match b {
-                KeyBtn::Enter => "enter",
-                KeyBtn::Allow => "y",
-                KeyBtn::Always => "a",
-                KeyBtn::Deny => "n",
-            };
-            // A decision button is drawn only on the inbox's request pane: elsewhere (or under
-            // a sheet) its key could mean something else, so the click does nothing.
-            let decision = matches!(b, KeyBtn::Allow | KeyBtn::Always | KeyBtn::Deny);
-            if decision && (st.screen != MenuScreen::Inbox || st.layer != Layer::None) {
+            // Waiting's buttons are drawn only there: elsewhere their key could mean something
+            // else, so the click does nothing. Under the keys sheet only `?` works (modal). A
+            // button pressed while the reply box is open acts on its own (it closes the box).
+            let waiting_btn = b != KeyBtn::Enter;
+            if waiting_btn && st.layer != Layer::Waiting {
                 return None;
             }
-            key(st, live, k)
+            if st.editing == Editing::Why {
+                st.editing = Editing::None;
+                st.text.clear();
+            }
+            key(st, live, b.key())
         }
         Click::Timeout(v) => {
             if !on_permissions(st) {
@@ -376,29 +400,26 @@ fn side_item(live: &Live, c: &Click) -> Option<SideFocus> {
     })
 }
 
-/// A click on a list row. On the row under the cursor it opens, like Enter (not in the inbox,
-/// where Enter's "Open thread" has its own button); elsewhere the cursor moves there.
+/// A click on a list row. On the canvas under the cursor it opens, like Enter; elsewhere the
+/// cursor moves there. Over Waiting it selects the request (menu.js `select`: its "open
+/// thread" has its own button), unless the keys sheet is up.
 fn row(st: &mut MenuState, live: &Live, i: usize) -> Option<Action> {
-    if st.layer != Layer::None {
-        return None;
+    match st.layer {
+        Layer::Waiting if !st.keys => {
+            select(st, live, i);
+            return None;
+        }
+        Layer::None => {}
+        _ => return None,
     }
     let cx = Ctx::new(live, st);
-    match st.screen {
-        MenuScreen::Home => {
-            let id = cx.shown.get(i).map(|&j| cx.all[j].p.id)?;
-            let same = cx.sel.map(|j| cx.all[j].p.id) == Some(id);
-            drop(cx);
-            if same {
-                return open(st, live);
-            }
-            st.ws = Some(id);
-        }
-        MenuScreen::Inbox => {
-            let id = cx.pending().get(i)?.request_id.clone();
-            drop(cx);
-            st.request = Some(id);
-        }
+    let id = cx.shown.get(i).map(|&j| cx.all[j].p.id)?;
+    let same = cx.sel.map(|j| cx.all[j].p.id) == Some(id);
+    drop(cx);
+    if same {
+        return open(st, live);
     }
+    st.ws = Some(id);
     None
 }
 

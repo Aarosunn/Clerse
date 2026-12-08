@@ -254,7 +254,7 @@ fn projects_by_id(db: &Connection, ids: &[ProjectId]) -> DbResult<Vec<Project>> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use clerse_protocol::ItemState;
+    use clerse_protocol::{ItemState, ProjectPatch};
 
     fn store() -> (tempfile::TempDir, Store) {
         let dir = tempfile::tempdir().unwrap();
@@ -463,6 +463,64 @@ mod tests {
             s.update_project(42, None, None).unwrap(),
             Err(Refusal::NoProject(42))
         );
+    }
+
+    /// H4a: the Hub's marked canvases move or archive together. A refusal anywhere in the list
+    /// leaves every workspace as it was; otherwise each says whether it changed.
+    #[test]
+    fn update_projects_changes_all_or_nothing() {
+        let (_d, s) = store();
+        let work = add(&s, "Work");
+        let p: Vec<ProjectId> = (1..=3)
+            .map(|i| s.add_project(&format!("/p{i}"), "p").unwrap().id)
+            .collect();
+        let patch = |project_id, collection_id, state| ProjectPatch {
+            project_id,
+            collection_id,
+            state,
+        };
+        let now = |s: &Store| -> Vec<(CollectionId, ItemState)> {
+            p.iter()
+                .map(|&id| {
+                    let q = s.get_project(id).unwrap().unwrap();
+                    (q.collection_id, q.state)
+                })
+                .collect()
+        };
+        let before = now(&s);
+        // The last one names a collection that does not exist: the first two stay put too.
+        let refused = s
+            .update_projects(&[
+                patch(p[0], Some(work), None),
+                patch(p[1], None, Some(ItemState::Archived)),
+                patch(p[2], Some(99), None),
+            ])
+            .unwrap();
+        assert_eq!(refused, Err(Refusal::NoCollection(99)));
+        let unknown = s
+            .update_projects(&[patch(p[0], Some(work), None), patch(42, None, None)])
+            .unwrap();
+        assert_eq!(unknown, Err(Refusal::NoProject(42)));
+        assert_eq!(now(&s), before);
+        let done = s
+            .update_projects(&[
+                patch(p[0], Some(work), None),
+                patch(p[1], Some(INBOX), Some(ItemState::Archived)),
+                patch(p[2], Some(INBOX), None),
+            ])
+            .unwrap()
+            .unwrap();
+        let changed: Vec<(ProjectId, bool)> = done.iter().map(|(q, c)| (q.id, *c)).collect();
+        assert_eq!(changed, [(p[0], true), (p[1], true), (p[2], false)]);
+        assert_eq!(
+            now(&s),
+            [
+                (work, ItemState::Active),
+                (INBOX, ItemState::Archived),
+                (INBOX, ItemState::Active)
+            ]
+        );
+        assert_eq!(done[1].0, s.get_project(p[1]).unwrap().unwrap());
     }
 
     /// Review fix 1: a workspace filed somewhere else since the delete stays where it was put.

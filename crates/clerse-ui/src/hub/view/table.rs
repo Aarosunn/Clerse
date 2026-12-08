@@ -1,6 +1,6 @@
 //! Home's canvas list (hub-spec 3, menu.js `tableHead` / `wsRow`): column names, day group
 //! headers, rows, and the empty state under the names.
-use super::Tx;
+use super::{RowDrag, Tx};
 use crate::canvas::fit::{ColFit, hub_columns};
 use crate::chat::items::dot_state;
 use crate::hub::live::Click;
@@ -29,6 +29,16 @@ fn cell(c: &Cell) -> ui::Cell {
         Cell::Status(d, t) => ui::cell_status(dot_state(*d), t.clone()),
         Cell::TwoLine(a, b) => ui::cell_two_line(a.clone(), b.clone()),
         Cell::Empty => ui::Cell::Empty,
+    }
+}
+
+/// What the ghost of a drag from row `r` says: the canvas's name, or how many canvases go when
+/// `r` is one of several picked.
+fn ghost_label(r: &WsRow, picked: usize) -> String {
+    if r.marked && picked > 1 {
+        format!("{picked} canvases")
+    } else {
+        r.name.clone()
     }
 }
 
@@ -91,17 +101,26 @@ pub fn ws_table(t: &WsTable, empty: Option<&Empty>, w: f32, tx: Option<&Tx>) -> 
                 .collect();
             let row = ui::hub_row(look(r, t.quiet), Icon::AgentClaude, &cols, cells);
             out = match tx {
-                Some(tx) => out.child(
-                    div()
-                        .w_full()
-                        .flex_none()
-                        .debug_selector(move || format!("ws-row-{index}"))
-                        .child(
-                            ui::hit(("ws-row", index))
-                                .on_click(tx.on(Click::Row(index)))
-                                .child(row),
-                        ),
-                ),
+                Some(tx) => {
+                    let hit = ui::hit(("ws-row", index)).on_click(tx.on(Click::Row(index)));
+                    // A press that moves starts a drag instead of the click (gpui's threshold).
+                    let hit = if t.draggable {
+                        let from = tx.clone();
+                        let label = ghost_label(r, t.picked).into();
+                        hit.on_drag(RowDrag(label), move |d, at, w, cx| {
+                            from.drag_started(index, d, at, w, cx)
+                        })
+                    } else {
+                        hit
+                    };
+                    out.child(
+                        div()
+                            .w_full()
+                            .flex_none()
+                            .debug_selector(move || format!("ws-row-{index}"))
+                            .child(hit.child(row)),
+                    )
+                }
                 None => out.child(row),
             };
             index += 1;
@@ -125,6 +144,13 @@ mod tests {
             cut: false,
             cursor,
         }
+    }
+
+    #[test]
+    fn the_ghost_names_the_canvas_or_counts_the_picked_ones_it_takes() {
+        assert_eq!(ghost_label(&row(false, false), 3), "a");
+        assert_eq!(ghost_label(&row(false, true), 1), "a");
+        assert_eq!(ghost_label(&row(true, true), 3), "3 canvases");
     }
 
     /// menu.css `.sbfoc .cm-tr.cur`: while the sidebar has the keyboard the list's cursor row

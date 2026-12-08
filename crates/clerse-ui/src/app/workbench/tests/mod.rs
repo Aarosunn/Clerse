@@ -105,6 +105,7 @@ fn request(id: &str, project: i64) -> Incoming {
         input: json!({"command": "ls"}),
         description: None,
         decision_reason: None,
+        requested_at: None,
         deadline_ms: 0,
         tool_use_id: None,
     })))

@@ -201,14 +201,14 @@ fn a_held_d_in_the_hub_does_not_archive_row_after_row(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn a_held_decision_key_in_the_inbox_answers_nothing(cx: &mut TestAppContext) {
+fn a_held_decision_key_in_waiting_answers_nothing(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
     incoming(&wb, cx, request("r1", 1));
     wb.update(cx, |t, _| {
         let m = &mut t.live_mut().unwrap().model;
         // (tab itself would wait out the card's grace period.)
         m.view = View::Menu;
-        m.menu.screen = crate::hub::live::MenuScreen::Inbox;
+        m.menu.layer = crate::hub::live::Layer::Waiting;
         m.menu.request = Some("r1".into());
     });
     sent(&wb, cx);

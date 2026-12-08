@@ -24,8 +24,9 @@ impl Workbench {
         };
         l.sync_guard();
         let menu = l.model.view == View::Menu;
-        // The guard protects the card on screen; the menu has none. A held decision key in the
-        // inbox would answer one request after another, a held `d` archive row after row: dropped.
+        // The guard protects the card on screen; the menu has none. A held decision key in
+        // Waiting would answer one request after another, a held `d` archive row after row:
+        // dropped.
         let blocked = if menu {
             held && matches!(key, "y" | "a" | "n" | "N" | "d")
         } else {
@@ -67,7 +68,8 @@ impl Workbench {
     }
 
     /// A click in the menu: what `model_key` does for a menu key, with a `Click` instead of a
-    /// key name. Decision keys have no `Click`, so there is nothing to block here.
+    /// key name. A click is never a held key, so there is nothing to block here (Waiting's
+    /// decision buttons are held for their undo window like their keys).
     pub(crate) fn menu_click(
         &mut self,
         click: crate::hub::live::Click,
@@ -104,6 +106,10 @@ impl Workbench {
         let popover = self.controls.open.is_some() || self.renaming.is_some();
         let Some(l) = self.live_mut() else { return };
         l.dirty = true;
+        // Waiting's `c` (a view action, like the folder picker).
+        if let Some(text) = l.model.clipboard.take() {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+        }
         if !l.model.prompt.text.is_empty() && input.read(cx).content.is_empty() {
             let text = l.model.prompt.take();
             input.update(cx, |i, cx| {

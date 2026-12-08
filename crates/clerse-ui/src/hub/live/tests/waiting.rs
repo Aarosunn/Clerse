@@ -1,0 +1,501 @@
+//! Waiting (H6, artifact/menu.js `makeWaiting`): the sheet's list, its selection, every key,
+//! the countdown, the say line and the sidebar's badge.
+use super::*;
+
+/// "here" (chat "mine", reply node 2) and "there" (chat "theirs", reply node 4). Waiting: a
+/// Bash on here (41 s left), an Edit on there (10 s left) and a WebFetch on a canvas not listed
+/// yet (2:05 left), given out of order.
+fn asks() -> Live {
+    let mut l = live(vec![
+        (project(1, "here", 0), turn(1, None, "mine", NOW)),
+        (
+            project(2, "there", 0),
+            turn(3, None, "theirs", NOW - 60 * MIN),
+        ),
+    ]);
+    let mut a = req("a", 2, 4, "Edit", json!({"file_path": "/x/y.rs"}));
+    a.deadline_ms = NOW + 10_000;
+    let b = req("b", 1, 2, "Bash", json!({"command": "make"}));
+    let mut z = req("z", 9, 99, "WebFetch", json!({"url": "https://e.x/a"}));
+    z.deadline_ms = NOW + 125_000;
+    l.pending = vec![b, z, a];
+    l
+}
+
+/// Waiting opened from the sidebar row.
+fn opened(l: &Live) -> MenuState {
+    let mut st = MenuState::default();
+    click(&mut st, l, Click::Waiting);
+    st
+}
+
+/// The open row: its index and body.
+fn open_row(w: &Waiting) -> (usize, WaitOpen) {
+    let (i, r) = w
+        .rows
+        .iter()
+        .enumerate()
+        .find(|(_, r)| r.open.is_some())
+        .expect("a row is open");
+    (i, r.open.clone().unwrap())
+}
+
+fn respond(id: &str, decision: Decision, message: Option<&str>) -> Call {
+    Call::PermissionRespond {
+        request_id: id.into(),
+        decision,
+        updated_input: None,
+        message: message.map(str::to_string),
+    }
+}
+
+/// The calls the held answers send once their undo window is over.
+fn sent(st: &mut MenuState, l: &Live) -> Vec<Call> {
+    (0..HOLD_TICKS)
+        .flat_map(|_| due(st, &l.pending, l.now_ms))
+        .collect()
+}
+
+#[test]
+fn waiting_lists_every_request_soonest_first() {
+    let l = asks();
+    let st = opened(&l);
+    assert_eq!(st.layer, Layer::Waiting);
+    let w = waiting_of(&l, &st);
+    let rows: Vec<_> = w
+        .rows
+        .iter()
+        .map(|r| (r.text.as_str(), r.place.as_str(), r.clock.as_str(), r.soon))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("/x/y.rs", "there / theirs", "0:10", true),
+            ("make", "here / mine", "0:41", true),
+            ("e.x/a", "workspace 9", "2:05", false),
+        ]
+    );
+    let glyphs: Vec<_> = w.rows.iter().map(|r| r.glyph).collect();
+    assert_eq!(glyphs, [Glyph::Diff, Glyph::Terminal, Glyph::Search]);
+    assert_eq!((w.title.as_str(), w.count), ("Waiting", Some(3)));
+    // Opening selects the first row; the list behind the sheet has no cursor.
+    assert_eq!(open_row(&w).0, 0);
+    assert!(
+        scene(&l, &st)
+            .screen
+            .unwrap()
+            .main
+            .table
+            .rows()
+            .all(|r| !r.cursor)
+    );
+}
+
+#[test]
+fn the_sidebar_badge_counts_what_still_waits() {
+    let l = asks();
+    let mut st = MenuState::default();
+    assert_eq!(home_badge(&l, &st), Some(3));
+    // A held answer reads as decided: the badge falls at once.
+    st = opened(&l);
+    key(&mut st, &l, "n");
+    assert_eq!(home_badge(&l, &st), Some(2));
+    let none = Live {
+        pending: vec![],
+        ..asks()
+    };
+    assert_eq!(home_badge(&none, &MenuState::default()), None);
+}
+
+fn home_badge(l: &Live, st: &MenuState) -> Option<u32> {
+    scene(l, st).screen.unwrap().shell.sidebar.waiting.count
+}
+
+#[test]
+fn j_and_k_move_the_open_row_and_stop_at_the_ends() {
+    let l = asks();
+    let mut st = opened(&l);
+    keys(&mut st, &l, &["k"]);
+    assert_eq!(open_row(&waiting_of(&l, &st)).0, 0);
+    keys(&mut st, &l, &["j"]);
+    let w = waiting_of(&l, &st);
+    let (i, o) = open_row(&w);
+    assert_eq!(i, 1);
+    // Only the selected row is open, its text hidden behind the accent header.
+    assert_eq!(w.rows.iter().filter(|r| r.open.is_some()).count(), 1);
+    assert_eq!(
+        o.buttons
+            .iter()
+            .map(|b| (b.key.as_str(), b.label.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            ("y", "allow once"),
+            ("a", "always allow Bash here"),
+            ("n", "deny"),
+            ("N", "deny, say why"),
+            ("↵", "open thread"),
+        ]
+    );
+    keys(&mut st, &l, &["down", "j", "j"]);
+    assert_eq!(open_row(&waiting_of(&l, &st)).0, 2);
+    keys(&mut st, &l, &["up"]);
+    assert_eq!(open_row(&waiting_of(&l, &st)).0, 1);
+    // A click selects a row too.
+    click(&mut st, &l, Click::Row(2));
+    assert_eq!(open_row(&waiting_of(&l, &st)).0, 2);
+}
+
+#[test]
+fn y_holds_an_allow_once_and_the_next_request_slides_in() {
+    let l = asks();
+    let mut st = opened(&l);
+    keys(&mut st, &l, &["j"]);
+    assert_eq!(key(&mut st, &l, "y"), None);
+    assert_eq!(st.toast_text(), Some("Allowed once: Bash make · u undoes"));
+    // The row left; the one after it is open in its place.
+    let w = waiting_of(&l, &st);
+    assert_eq!(w.count, Some(2));
+    assert_eq!(open_row(&w).0, 1);
+    assert_eq!(w.rows[1].text, "e.x/a");
+    assert_eq!(w.say.as_ref().map(|t| t.text.as_str()), st.toast_text());
+    assert_eq!(sent(&mut st, &l), [respond("b", Decision::Allow, None)]);
+    // The last row decided: the one before it is selected.
+    let mut st = opened(&l);
+    keys(&mut st, &l, &["j", "j", "y"]);
+    assert_eq!(open_row(&waiting_of(&l, &st)).0, 1);
+}
+
+#[test]
+fn a_holds_allow_always_and_names_the_tool_and_canvas() {
+    let l = asks();
+    let mut st = opened(&l);
+    key(&mut st, &l, "a");
+    assert_eq!(
+        st.toast_text(),
+        Some("Always allowed edits in there: Edit /x/y.rs · u undoes")
+    );
+    assert_eq!(
+        sent(&mut st, &l),
+        [respond("a", Decision::AllowAlways, None)]
+    );
+}
+
+#[test]
+fn n_denies_and_capital_n_asks_why_first() {
+    let l = asks();
+    let mut st = opened(&l);
+    key(&mut st, &l, "n");
+    assert_eq!(st.toast_text(), Some("Denied: Edit /x/y.rs · u undoes"));
+    assert_eq!(sent(&mut st, &l), [respond("a", Decision::Deny, None)]);
+
+    // N opens the reply box under the open row; Esc closes it and Waiting stays.
+    let mut st = opened(&l);
+    keys(&mut st, &l, &["N", "x", "escape"]);
+    let w = waiting_of(&l, &st);
+    assert_eq!(open_row(&w).1.reply, None);
+    assert_eq!(st.layer, Layer::Waiting);
+    assert!(st.held.is_empty());
+    keys(&mut st, &l, &["N", "b", "u", "s", "y"]);
+    assert_eq!(
+        open_row(&waiting_of(&l, &st)).1.reply.as_deref(),
+        Some("busy")
+    );
+    key(&mut st, &l, "enter");
+    assert_eq!(
+        st.toast_text(),
+        Some("Denied, told Claude \"busy\" · u undoes")
+    );
+    assert_eq!(
+        sent(&mut st, &l),
+        [respond("a", Decision::Deny, Some("busy"))]
+    );
+    // An empty reason is a plain deny.
+    let mut st = opened(&l);
+    keys(&mut st, &l, &["N", "enter"]);
+    assert_eq!(st.toast_text(), Some("Denied: Edit /x/y.rs · u undoes"));
+}
+
+#[test]
+fn u_takes_the_last_answer_back_and_selects_it_again() {
+    let l = asks();
+    let mut st = opened(&l);
+    keys(&mut st, &l, &["j", "y"]);
+    assert_eq!(key(&mut st, &l, "u"), None);
+    assert_eq!(st.toast_text(), Some("undid allowed once: Bash make"));
+    let w = waiting_of(&l, &st);
+    assert_eq!((w.count, open_row(&w).0), (Some(3), 1));
+    assert!(sent(&mut st, &l).is_empty());
+    // ctrl-r holds it again; with nothing held, u is the Hub's own undo.
+    key(&mut st, &l, "ctrl-r");
+    assert_eq!(st.toast_text(), Some("redid allowed once: Bash make"));
+    assert_eq!(sent(&mut st, &l), [respond("b", Decision::Allow, None)]);
+    assert_eq!(key(&mut st, &l, "u"), Some(Action::Undo));
+}
+
+#[test]
+fn c_copies_the_request_as_asked() {
+    let script = "set -e\ncargo test";
+    let mut l = asks();
+    l.pending
+        .push(req("s", 1, 2, "Bash", json!({"command": script})));
+    l.pending.last_mut().unwrap().deadline_ms = NOW + 200_000;
+    let mut st = opened(&l);
+    // An edit copies its file's path.
+    assert_eq!(key(&mut st, &l, "c"), Some(Action::Copy("/x/y.rs".into())));
+    let first = open_row(&waiting_of(&l, &st))
+        .1
+        .copied
+        .expect("Copied shows");
+    keys(&mut st, &l, &["j"]);
+    assert_eq!(key(&mut st, &l, "c"), Some(Action::Copy("make".into())));
+    // A second copy shows "Copied" again.
+    assert!(open_row(&waiting_of(&l, &st)).1.copied > Some(first));
+    keys(&mut st, &l, &["j"]);
+    assert_eq!(
+        key(&mut st, &l, "c"),
+        Some(Action::Copy("https://e.x/a".into()))
+    );
+    keys(&mut st, &l, &["j"]);
+    assert_eq!(key(&mut st, &l, "c"), Some(Action::Copy(script.into())));
+    // The Copy button presses c.
+    assert_eq!(
+        click(&mut st, &l, Click::Key(KeyBtn::Copy)),
+        Some(Action::Copy(script.into()))
+    );
+}
+
+#[test]
+fn enter_opens_the_requests_thread() {
+    let l = asks();
+    let mut st = opened(&l);
+    keys(&mut st, &l, &["j"]);
+    let open = Some(Action::Open {
+        project: 1,
+        node: Some(2),
+    });
+    assert_eq!(key(&mut st, &l, "enter"), open);
+    assert_eq!(click(&mut st, &l, Click::Key(KeyBtn::Enter)), open);
+}
+
+#[test]
+fn questions_and_plans_are_only_denied_or_opened_here() {
+    let q = json!({"questions": [{"question": "Which DB?", "header": "DB",
+        "options": [{"label": "SQLite", "description": ""}]}]});
+    let plan = json!({"plan": "# Port Waiting\n\n1. model\n2. view"});
+    let mut p = req("p", 1, 2, "ExitPlanMode", plan);
+    p.deadline_ms += 1;
+    let l = Live {
+        pending: vec![req("q", 1, 2, "AskUserQuestion", q), p],
+        ..live(vec![(project(1, "p", 0), turn(1, None, "go", NOW))])
+    };
+    let mut st = opened(&l);
+    let w = waiting_of(&l, &st);
+    assert_eq!(w.rows[0].text, "Which DB?");
+    assert_eq!(w.rows[0].glyph, Glyph::Message);
+    assert_eq!(
+        (w.rows[1].text.as_str(), w.rows[1].glyph),
+        ("Port Waiting", Glyph::List)
+    );
+    let labels: Vec<_> = open_row(&w)
+        .1
+        .buttons
+        .iter()
+        .map(|b| b.key.clone())
+        .collect();
+    assert_eq!(labels, ["n", "N", "↵"]);
+    // y and a (keys or buttons) answer nothing; n denies.
+    assert_eq!(keys(&mut st, &l, &["y", "a"]), []);
+    click(&mut st, &l, Click::Key(KeyBtn::Allow));
+    assert!(st.held.is_empty());
+    keys(&mut st, &l, &["n", "y"]);
+    assert_eq!(st.held.len(), 1);
+    assert_eq!(sent(&mut st, &l), [respond("q", Decision::Deny, None)]);
+    // c copies the plan as written.
+    assert_eq!(
+        key(&mut st, &l, "c"),
+        Some(Action::Copy("# Port Waiting\n\n1. model\n2. view".into()))
+    );
+}
+
+#[test]
+fn the_bar_is_the_share_of_the_requests_span_left() {
+    let mut l = asks();
+    l.pending.retain(|r| r.request_id == "b");
+    let st = opened(&l);
+    let bar = |l: &Live| open_row(&waiting_of(l, &st)).1.bar;
+    // Asked 19 s ago, 41 s left of 60.
+    let b = bar(&l).unwrap();
+    assert!((b.fraction - 41. / 60.).abs() < 1e-6, "{b:?}");
+    assert_eq!(b.left_ms, 41_000);
+    // The clock moves: 20 s later, 21 of 60 left.
+    l.now_ms = NOW + 20_000;
+    let b = bar(&l).unwrap();
+    assert!((b.fraction - 21. / 60.).abs() < 1e-6, "{b:?}");
+    assert_eq!(waiting_of(&l, &st).rows[0].clock, "0:21");
+    // Past the deadline (the daemon has not said yet): empty, never below.
+    l.now_ms = NOW + 50_000;
+    assert_eq!(
+        bar(&l),
+        Some(Countdown {
+            fraction: 0.,
+            left_ms: 0
+        })
+    );
+    // A request from an older daemon has no start: no bar rather than a guessed one.
+    l.pending[0].requested_at = None;
+    assert_eq!(bar(&l), None);
+}
+
+#[test]
+fn nothing_waiting_says_so() {
+    let l = live(vec![(project(1, "p", 0), vec![])]);
+    let st = opened(&l);
+    let w = waiting_of(&l, &st);
+    assert_eq!(
+        (w.rows.len(), w.count, w.empty.as_deref()),
+        (0, None, Some("Nothing waiting"))
+    );
+    assert!(scene(&l, &st).cursors().is_empty());
+}
+
+#[test]
+fn e_shows_all_of_a_long_request_and_less_again() {
+    let mut l = asks();
+    l.pending.retain(|r| r.request_id == "b");
+    let mut st = opened(&l);
+    let expanded = |st: &MenuState| open_row(&waiting_of(&l, st)).1.code.expanded;
+    assert!(!expanded(&st));
+    key(&mut st, &l, "e");
+    assert!(expanded(&st));
+    click(&mut st, &l, Click::Key(KeyBtn::Expand));
+    assert!(!expanded(&st));
+}
+
+#[test]
+fn the_keys_sheet_is_modal() {
+    let l = asks();
+    let mut st = opened(&l);
+    key(&mut st, &l, "?");
+    let w = waiting_of(&l, &st);
+    let k = w.keys.expect("the keys sheet is up");
+    assert_eq!(k.title, "Keys: Waiting");
+    assert_eq!(k.groups[0].rows[6], ("c".into(), "Copy the request".into()));
+    // Under it no key acts and no row takes a click; Esc closes only the sheet.
+    assert_eq!(keys(&mut st, &l, &["j", "y", "enter", "c"]), []);
+    click(&mut st, &l, Click::Row(2));
+    assert!(st.held.is_empty());
+    assert_eq!(open_row(&waiting_of(&l, &st)).0, 0);
+    key(&mut st, &l, "escape");
+    assert!(waiting_of(&l, &st).keys.is_none());
+    assert_eq!(st.layer, Layer::Waiting);
+    // `?` toggles it, and so does the header's "? keys"; a click beside it closes it.
+    click(&mut st, &l, Click::Key(KeyBtn::Keys));
+    assert!(st.keys);
+    click(&mut st, &l, Click::Dismiss);
+    assert!(!st.keys);
+    assert_eq!(st.layer, Layer::Waiting);
+}
+
+#[test]
+fn esc_closes_waiting_and_its_say_line_goes_with_it() {
+    let l = asks();
+    let mut st = opened(&l);
+    key(&mut st, &l, "n");
+    key(&mut st, &l, "escape");
+    assert_eq!(st.layer, Layer::None);
+    let sc = scene(&l, &st);
+    assert_eq!((sc.overlay, sc.toast), (None, None));
+    // The held answer still goes out.
+    assert_eq!(sent(&mut st, &l).len(), 1);
+    // A click on the scrim closes it too; the Hub's toast does not follow onto the sheet.
+    st.say("Deleted Reading · u undoes");
+    click(&mut st, &l, Click::Waiting);
+    assert_eq!(waiting_of(&l, &st).say, None);
+    click(&mut st, &l, Click::Dismiss);
+    assert_eq!(st.layer, Layer::None);
+}
+
+#[test]
+fn a_timeout_over_waiting_is_said() {
+    let l = asks();
+    let r = l.pending[0].clone();
+    let mut st = opened(&l);
+    timed_out(&mut st, &r, None);
+    assert_eq!(st.toast_text(), Some("Timed out, denied: Bash make"));
+    let mut st = MenuState::default();
+    timed_out(&mut st, &r, None);
+    assert_eq!(st.toast_text(), None);
+}
+
+#[test]
+fn a_key_for_a_request_that_left_answers_nothing() {
+    let mut l = asks();
+    let mut st = opened(&l);
+    assert_eq!(st.request.as_deref(), Some("a"));
+    // a times out before y lands: y answers nothing and pins b, the one now shown.
+    l.pending.retain(|r| r.request_id != "a");
+    assert_eq!(key(&mut st, &l, "y"), None);
+    assert!(st.held.is_empty());
+    assert_eq!(st.request.as_deref(), Some("b"));
+    // A reason typed for b is dropped if b resolves before Enter.
+    keys(&mut st, &l, &["N", "n", "o"]);
+    l.pending.retain(|r| r.request_id != "b");
+    assert_eq!(key(&mut st, &l, "enter"), None);
+    assert!(st.held.is_empty());
+}
+
+#[test]
+fn decision_keys_and_buttons_do_nothing_outside_waiting() {
+    let l = asks();
+    let mut st = MenuState::default();
+    // (`c` on the list is Home's open alias: `j_k_enter_and_c_walk_and_open_workspaces`.)
+    let acts = keys(&mut st, &l, &["y", "a", "N", "e"]);
+    assert!(acts.is_empty(), "{acts:?}");
+    for b in [KeyBtn::Allow, KeyBtn::Always, KeyBtn::Deny, KeyBtn::Copy] {
+        assert_eq!(click(&mut st, &l, Click::Key(b)), None);
+    }
+    assert!(st.held.is_empty());
+}
+
+#[test]
+fn a_command_opens_one_step_per_line_and_paths_read_from_home() {
+    let mut l = asks();
+    l.home = Some("/home/me".into());
+    l.pending = vec![
+        req(
+            "c",
+            1,
+            2,
+            "Bash",
+            json!({"command": "cd x && make | tee log ; echo $?"}),
+        ),
+        req(
+            "e",
+            1,
+            2,
+            "Write",
+            json!({"file_path": "/home/me/.config/a/b/c.toml"}),
+        ),
+    ];
+    l.pending[1].deadline_ms += 1;
+    let mut st = opened(&l);
+    let text = |toks: &[Tok]| toks.iter().map(|t| t.text.as_str()).collect::<String>();
+    let code = open_row(&waiting_of(&l, &st)).1.code;
+    let lines: Vec<String> = code.lines.iter().map(|l| text(l)).collect();
+    assert_eq!(lines, ["cd x", "  && make", "  | tee log", "  ; echo $?"]);
+    assert!(!code.numbered);
+    key(&mut st, &l, "j");
+    let w = waiting_of(&l, &st);
+    assert_eq!(w.rows[1].text, "~/.config/…/c.toml");
+    let line = &open_row(&w).1.code.lines[0];
+    assert_eq!(
+        line.iter()
+            .map(|t| (t.text.as_str(), t.tone))
+            .collect::<Vec<_>>(),
+        [
+            ("Write ", Tone::Dim),
+            ("~/.config/a/b/", Tone::Dim),
+            ("c.toml", Tone::Lit)
+        ]
+    );
+}

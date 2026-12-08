@@ -9,7 +9,8 @@ use crate::App;
 use crate::drivers::claude::{bad_request, internal};
 use crate::features::collections;
 use clerse_protocol::{
-    Author, CollectionId, Event, ItemState, Node, NodeStatus, Project, ProjectId, RpcError,
+    Author, CollectionId, Event, ItemState, Node, NodeStatus, Project, ProjectId, ProjectPatch,
+    RpcError,
 };
 use std::sync::Arc;
 
@@ -149,6 +150,33 @@ pub fn update_project(
         app.emit(p.id, Event::ProjectUpdated { project: p.clone() });
     }
     Ok(p)
+}
+
+/// `project.update_many`: every patch or none (one store transaction), then one
+/// `project_updated` per workspace that changed, in order. A workspace named twice is a
+/// `bad_request`: which of its patches should win is the caller's to say. No patches: `[]`, no
+/// event.
+pub fn update_projects(app: &Arc<App>, patches: &[ProjectPatch]) -> Result<Vec<Project>, RpcError> {
+    let mut seen = std::collections::HashSet::new();
+    if let Some(p) = patches.iter().find(|p| !seen.insert(p.project_id)) {
+        return Err(bad_request(format!(
+            "workspace {} is named twice",
+            p.project_id
+        )));
+    }
+    // Events in store order, with collection.delete / restore moving the same workspace.
+    let _order = app.workspace_changes();
+    let done = app
+        .store
+        .update_projects(patches)
+        .map_err(internal)?
+        .map_err(collections::refused)?;
+    for (p, changed) in &done {
+        if *changed {
+            app.emit(p.id, Event::ProjectUpdated { project: p.clone() });
+        }
+    }
+    Ok(done.into_iter().map(|(p, _)| p).collect())
 }
 
 /// The free agent description (plan option b): after a chat's first successful reply, when the

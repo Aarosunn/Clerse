@@ -1,9 +1,10 @@
-//! The menu screens (menu-1, misc-6) and the settings overlay (misc-7) as one root view.
+//! The menu screen (menu-1) and its sheets, settings (misc-7) and Waiting (artifact/menu.js
+//! `makeWaiting`), as one root view.
 //!
 //! Layout contract: `MenuView` draws the top bar, sidebar, the main card (rounded `MENU_CARD`
-//! surface), the optional side card (the inbox's request pane) and the status line. The main
-//! card's content gets 28 px side padding and 22 px top padding from here; a side card's content
-//! gets NONE (it pads itself). Each screen module returns only that content.
+//! surface) and the status line. The main card's content gets 28 px side padding and 22 px top
+//! padding from here. Each screen module returns only that content. A sheet draws over a scrim
+//! at its own place.
 
 use crate::canvas::fit::{self, MenuFit};
 use crate::canvas::paint::size_f;
@@ -14,18 +15,18 @@ use clerse_theme::components::*;
 use clerse_theme::motion;
 use clerse_theme::tokens::*;
 use gpui::{
-    AnyElement, App, ClickEvent, Context, InteractiveElement, IntoElement, MouseButton,
-    MouseMoveEvent, ParentElement, Pixels, Point, Render, SharedString, Styled, WeakEntity, Window,
-    div,
+    AnyElement, App, AppContext, ClickEvent, Context, Entity, InteractiveElement, IntoElement,
+    MouseButton, MouseMoveEvent, ParentElement, Pixels, Point, Render, SharedString, Styled,
+    WeakEntity, Window, div,
 };
 use std::time::{Duration, Instant};
 
 pub mod home;
-pub mod inbox;
 pub mod settings;
 pub mod shell;
 pub mod sidebar;
 pub mod table;
+pub mod waiting;
 
 impl gpui::EventEmitter<Click> for MenuView {}
 
@@ -42,11 +43,17 @@ pub struct MenuView {
     slide_from: (bool, bool),
     /// The toast on screen: its serial and when it was first drawn (it shows for `TOAST_MS`).
     toast_at: Option<(u64, Instant)>,
+    /// Waiting's say line and "Copied" on screen: like `toast_at`.
+    say_at: Option<(u64, Instant)>,
+    copied_at: Option<(u64, Instant)>,
     /// Where the pointer was at its last move.
     pointer: Option<Point<Pixels>>,
     /// The name field that last closed: what it held, a serial, and when it was first drawn
     /// closing (None: not yet). It slides up for the sidebar's time from that draw (`closing`).
     field_closing: Option<(String, u64, Option<Instant>)>,
+    /// The collection row the pointer is on while a row is dragged, as its icon row and its
+    /// bulge each report it (see [`MenuView::report_over`]); only read while a drag is on.
+    drop_over: (Option<SideItem>, Option<SideItem>),
 }
 
 /// The sidebar's name field as the scene has it (None: closed).
@@ -88,6 +95,44 @@ pub struct Tx {
     pub slide_from: (bool, bool),
     /// The name field that just closed, sliding back up: what was typed and its serial.
     pub closing: Option<(String, u64)>,
+    /// The collection row a dragged canvas is over: drawn in the accent, the drop's target.
+    pub drop: Option<SideItem>,
+}
+
+/// What a row drag carries: the ghost's label (the canvas's name, or how many canvases go). The
+/// model holds what is dragged ([`Click::DragStart`]); a sidebar collection takes this type's
+/// drop and nothing else.
+pub struct RowDrag(pub SharedString);
+
+/// Where the ghost sits from the pointer, down and right, so it never covers the row under it.
+const GHOST_GAP: f32 = 14.;
+
+/// The drag's ghost (menu.js has the browser's default one): the label on the pill fill, set
+/// off from the pointer. gpui draws a drag view where the grab point of the row was, so `grab`
+/// is added back to put its corner at the pointer.
+pub struct DragGhost {
+    label: SharedString,
+    grab: Point<Pixels>,
+}
+
+impl Render for DragGhost {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        // Padding, not margin: a margin on the root view is not laid out.
+        div()
+            .pl(self.grab.x + gpui::px(GHOST_GAP))
+            .pt(self.grab.y + gpui::px(GHOST_GAP))
+            .child(
+                div()
+                    .debug_selector(|| "menu-ghost".into())
+                    .h(u(30.))
+                    .px(u(12.))
+                    .flex()
+                    .items_center()
+                    .rounded(u(8.))
+                    .bg(color(PILL))
+                    .child(text(TYPE_BODY, TEXT).child(self.label.clone())),
+            )
+    }
 }
 
 impl Tx {
@@ -126,6 +171,41 @@ impl Tx {
             .ok();
     }
 
+    /// A drag started on list row `row`, grabbed `at` px from the row's corner: the model takes
+    /// the dragged canvases; the ghost shows `drag`'s label.
+    pub fn drag_started(
+        &self,
+        row: usize,
+        drag: &RowDrag,
+        at: Point<Pixels>,
+        w: &mut Window,
+        cx: &mut App,
+    ) -> Entity<DragGhost> {
+        self.send(Click::DragStart(row), w, cx);
+        cx.new(|_| DragGhost {
+            label: drag.0.clone(),
+            grab: at,
+        })
+    }
+
+    /// The dragged canvas is over (or left) a drop element of sidebar row `item`: its icon row,
+    /// or `on_bulge` its bulge.
+    pub fn drag_over(&self, item: SideItem, over: bool, on_bulge: bool, cx: &mut App) {
+        self.me
+            .update(cx, |v, cx| {
+                if v.report_over(item, over, on_bulge) {
+                    cx.notify();
+                }
+            })
+            .ok();
+    }
+
+    /// The dragged canvases were dropped on collection `i` of the sidebar.
+    pub fn dropped(&self, i: usize, w: &mut Window, cx: &mut App) {
+        self.me.update(cx, |v, _| v.drop_over = (None, None)).ok();
+        self.send(Click::Drop(i), w, cx);
+    }
+
     /// Change the sheet's own state.
     pub fn sheet(&self, a: SheetAction, cx: &mut App) {
         self.me
@@ -156,9 +236,35 @@ impl MenuView {
             side_scroll: Default::default(),
             side_slide: None,
             toast_at: None,
+            say_at: None,
+            copied_at: None,
             pointer: None,
             field_closing: None,
+            drop_over: (None, None),
         }
+    }
+
+    /// The row a dragged canvas is over, from either of its drop elements.
+    pub(crate) fn dropping(&self) -> Option<SideItem> {
+        self.drop_over.0.or(self.drop_over.1)
+    }
+
+    /// A drop element of `item` (its row, or its bulge) says the dragged canvas is over it or
+    /// not. Each element's report is its own slot, like `side_on`: the order the icon row and
+    /// its bulge report in does not matter. True when what is lit changed.
+    fn report_over(&mut self, item: SideItem, over: bool, on_bulge: bool) -> bool {
+        let was = self.dropping();
+        let slot = if on_bulge {
+            &mut self.drop_over.1
+        } else {
+            &mut self.drop_over.0
+        };
+        match (over, *slot) {
+            (true, _) => *slot = Some(item),
+            (false, Some(i)) if i == item => *slot = None,
+            _ => {}
+        }
+        self.dropping() != was
     }
 
     /// The name field sliding closed, while it still slides: what it held and its serial. Timed
@@ -186,18 +292,24 @@ impl MenuView {
     /// The toast to draw: the scene's, for `TOAST_MS` from when it was first drawn. A new one (a
     /// new serial) starts its time and asks for the redraw that takes it down.
     fn toast(&mut self, cx: &mut Context<Self>) -> Option<String> {
-        let t = self.scene.toast.as_ref()?;
-        if self.toast_at.map(|(n, _)| n) != Some(t.serial) {
-            self.toast_at = Some((t.serial, Instant::now()));
-            let wait = Duration::from_millis(TOAST_MS + 20);
-            cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(wait).await;
-                this.update(cx, |_, cx| cx.notify()).ok();
-            })
-            .detach();
+        let t = self.scene.toast.clone()?;
+        showing(&mut self.toast_at, t.serial, TOAST_MS, cx).then_some(t.text)
+    }
+
+    /// What Waiting shows for a while from when it is first drawn: its say line ([`SAY_MS`])
+    /// and the open row's "Copied" ([`COPIED_MS`]).
+    fn wait_ui(&mut self, cx: &mut Context<Self>) -> waiting::WaitUi {
+        let Some(Overlay::Waiting(w)) = &self.scene.overlay else {
+            return Default::default();
+        };
+        let say = w.say.clone();
+        let copied = w.rows.iter().find_map(|r| r.open.as_ref()?.copied);
+        waiting::WaitUi {
+            say: say
+                .filter(|t| showing(&mut self.say_at, t.serial, SAY_MS, cx))
+                .map(|t| t.text),
+            copied: copied.is_some_and(|n| showing(&mut self.copied_at, n, COPIED_MS, cx)),
         }
-        let (_, at) = self.toast_at?;
-        (at.elapsed() < Duration::from_millis(TOAST_MS)).then(|| t.text.clone())
     }
 
     /// The pointer moved: a real move (3 px or more, menu.js) while the keyboard's focus mark
@@ -290,10 +402,40 @@ impl MenuView {
     }
 }
 
-/// The settings sheet in a `w` x `h` window: 84 from the top, centred across (240 at 1600 wide),
-/// at most the window minus the margins wide and `h - 108` high (`fit::overlay`).
-fn overlay_at(o: &Overlay, (w, h): (f32, f32), tx: &Tx, local: &SheetUi) -> AnyElement {
-    let Overlay::Settings(s) = o;
+/// Whether a notice with `serial` still shows, `ms` from when it was first drawn (`at` keeps
+/// that). A new serial starts its time and asks for the redraw that takes it down.
+fn showing(
+    at: &mut Option<(u64, Instant)>,
+    serial: u64,
+    ms: u64,
+    cx: &mut Context<MenuView>,
+) -> bool {
+    if at.map(|(n, _)| n) != Some(serial) {
+        *at = Some((serial, Instant::now()));
+        let wait = Duration::from_millis(ms + 20);
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            this.update(cx, |_, cx| cx.notify()).ok();
+        })
+        .detach();
+    }
+    at.is_some_and(|(_, t)| t.elapsed() < Duration::from_millis(ms))
+}
+
+/// The sheet in a `w` x `h` window. Settings: 84 from the top, centred across (240 at 1600 wide),
+/// at most the window minus the margins wide and `h - 108` high (`fit::overlay`). Waiting:
+/// centred, 72 from the top (menu.css `.wt`).
+fn overlay_at(
+    o: &Overlay,
+    (w, h): (f32, f32),
+    tx: &Tx,
+    local: &SheetUi,
+    wait: &waiting::WaitUi,
+) -> AnyElement {
+    let s = match o {
+        Overlay::Settings(s) => s,
+        Overlay::Waiting(x) => return waiting::sheet(x, (w, h), tx, wait),
+    };
     let r = fit::overlay(w, h, settings::SIZE, 84.);
     let mut s = (**s).clone();
     local.apply_to(&mut s);
@@ -317,33 +459,21 @@ fn card() -> gpui::Div {
         .overflow_hidden()
 }
 
-/// The side card's width: misc-6's request pane is 692.
-fn side_w(s: &Screen) -> Option<f32> {
-    s.side.as_ref().map(|Side::Request(_)| 692.)
-}
-
+// (`fit::menu_with` still takes a side card's width: none since H6 removed the inbox's request
+// pane. Left in place to stay clear of H7a's edits to fit.rs; drop it after the merge.)
 fn fit_of(s: &Screen, w: f32) -> MenuFit {
     let sb = &s.shell.sidebar;
-    fit::menu_with(w, side_w(s), sb.collapsed, sb.wide_anyway)
+    fit::menu_with(w, None, sb.collapsed, sb.wide_anyway)
 }
 
 /// `s` in a window `w` px wide.
 fn screen(s: &Screen, w: f32, tx: &Tx) -> AnyElement {
     let m: MenuFit = fit_of(s, w);
     let inner = m.main_w - fit::MAIN_PAD;
-    let main = match &s.main {
-        Main::Home(h) => home::main(h, inner, tx),
-        Main::Inbox(i) => inbox::main(i, tx),
-    };
-    let side = s
-        .side
-        .as_ref()
-        .filter(|_| m.side)
-        .map(|Side::Request(r)| inbox::side(r, tx));
-    let side_px = side_w(s).unwrap_or(0.);
+    let main = home::main(&s.main, inner, tx);
     // The sidebar's width before the running slide (its old state in this window).
     let (was_collapsed, was_wide) = tx.slide_from;
-    let from = fit::menu_with(w, side_w(s), was_collapsed, was_wide).sidebar_w;
+    let from = fit::menu_with(w, None, was_collapsed, was_wide).sidebar_w;
     let list = tx.clone();
     div()
         .size_full()
@@ -353,7 +483,7 @@ fn screen(s: &Screen, w: f32, tx: &Tx) -> AnyElement {
         .child(shell::top_bar(
             &s.shell.top,
             &m,
-            fit::top_ctl_w(&m, side_px),
+            fit::top_ctl_w(&m, 0.),
             tx.slide.map(|_| from),
             tx,
         ))
@@ -385,8 +515,7 @@ fn screen(s: &Screen, w: f32, tx: &Tx) -> AnyElement {
                         })
                         .child(shell::status(&s.shell.status, m.main_w)),
                 )
-                .children(side.map(|side| side_card(side, side_px)))
-                .when_no_side(!m.side),
+                .pr(u(16.)),
         )
         .into_any_element()
 }
@@ -416,31 +545,13 @@ pub(super) fn tween_eased(
     motion::animate_eased(el, id, motion::sidebar(), motion::ease_in_out, f)
 }
 
-/// The side card at its width, with the mockup's margins (12 left, 16 right).
-fn side_card(content: AnyElement, side_w: f32) -> AnyElement {
-    card()
-        .debug_selector(|| "menu-side-card".into())
-        .flex_none()
-        .w(u(side_w))
-        .ml(u(12.))
-        .mr(u(16.))
-        .child(div().w(u(side_w)).h_full().flex_none().child(content))
-        .into_any_element()
-}
-
-/// Right margin when there is no side card.
-trait NoSide {
-    fn when_no_side(self, none: bool) -> Self;
-}
-impl NoSide for gpui::Div {
-    fn when_no_side(self, none: bool) -> Self {
-        if none { self.pr(u(16.)) } else { self }
-    }
-}
-
 impl Render for MenuView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let size = size_f(window.viewport_size());
+        // The drag ended, dropped or released anywhere: nothing is over a target any more.
+        if !cx.has_active_drag() {
+            self.drop_over = (None, None);
+        }
         let tx = Tx {
             me: cx.entity().downgrade(),
             hot: self.side_hot(),
@@ -448,6 +559,7 @@ impl Render for MenuView {
             slide: playing(self.side_slide),
             slide_from: self.slide_from,
             closing: self.closing(),
+            drop: self.dropping(),
         };
         if tx.closing.is_some() {
             self.closing_drawn(cx);
@@ -465,6 +577,7 @@ impl Render for MenuView {
                 .child(menu_toast(&t).debug_selector(|| "menu-toast".into()))
         });
         let local = self.local.clone();
+        let wait = self.wait_ui(cx);
         // The screen: the live one, or the fixture's backdrop (misc-7 dims menu-1).
         let back = match (&self.scene.screen, self.scene.backdrop) {
             (Some(s), _) => Some(screen(s, size.0, &tx)),
@@ -498,12 +611,11 @@ impl Render for MenuView {
             )
             .children(back)
             .children(scrim)
-            .children(overlay.map(|o| overlay_at(o, size, &tx, &local)))
-            .children(
-                overlay.and_then(|Overlay::Settings(s)| {
-                    s.keys.as_ref().map(|k| settings::keys(k, &tx))
-                }),
-            )
+            .children(overlay.map(|o| overlay_at(o, size, &tx, &local, &wait)))
+            .children(overlay.and_then(|o| match o {
+                Overlay::Settings(s) => s.keys.as_ref().map(|k| settings::keys(k, &tx)),
+                Overlay::Waiting(_) => None,
+            }))
             .children(toast)
     }
 }

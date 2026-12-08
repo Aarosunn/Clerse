@@ -184,6 +184,7 @@ mod tests {
             input: json!({"file_path": "a"}),
             description: None,
             decision_reason: None,
+            requested_at: None,
             deadline_ms: 5,
             tool_use_id: None,
         });
@@ -191,6 +192,46 @@ mod tests {
         assert_eq!(v["event"], "control_request");
         assert_eq!(v["tool_name"], "Write");
         assert_eq!(serde_json::from_value::<Event>(v).unwrap(), ev);
+    }
+
+    /// A request carries when it was asked, so a client draws its countdown over its own span
+    /// (H6); a row stored before the field existed still reads, without it.
+    #[test]
+    fn a_permission_request_carries_when_it_was_asked() {
+        let asked = PermissionRequest {
+            request_id: "4:1".into(),
+            project_id: 1,
+            node_id: 4,
+            tool_name: "Bash".into(),
+            input: json!({"command": "ls"}),
+            tool_use_id: None,
+            description: None,
+            decision_reason: None,
+            requested_at: Some(1_000),
+            deadline_ms: 61_000,
+        };
+        let v = serde_json::to_value(&asked).unwrap();
+        assert_eq!(v["requested_at"], 1_000);
+        assert_eq!(
+            serde_json::from_value::<PermissionRequest>(v).unwrap(),
+            asked
+        );
+        let old: PermissionRequest = serde_json::from_value(json!({
+            "request_id": "4:1", "project_id": 1, "node_id": 4, "tool_name": "Bash",
+            "input": {}, "deadline_ms": 61_000
+        }))
+        .unwrap();
+        assert_eq!(old.requested_at, None);
+        let unset = PermissionRequest {
+            requested_at: None,
+            ..asked
+        };
+        assert!(
+            serde_json::to_value(&unset)
+                .unwrap()
+                .get("requested_at")
+                .is_none()
+        );
     }
 
     #[test]
@@ -640,6 +681,7 @@ mod tests {
             tool_use_id: None,
             description: None,
             decision_reason: None,
+            requested_at: None,
             deadline_ms: 9,
         };
         let inbox = Inbox {
@@ -841,6 +883,34 @@ mod tests {
         assert_eq!(v["event"], "project_updated");
         assert_eq!(v["project"]["collection_id"], 3);
         assert_eq!(serde_json::from_value::<Event>(v).unwrap(), ev);
+    }
+
+    /// H4a: the Hub moves and archives its marked canvases in one call. Each patch goes out as
+    /// typed: only what it sets.
+    #[test]
+    fn project_update_many_round_trips_each_patch_as_typed() {
+        let v = json!({"id": 4, "method": "project.update_many", "params": {"updates": [
+            {"project_id": 1, "collection_id": 3},
+            {"project_id": 2, "state": "archived"},
+            {"project_id": 5, "collection_id": 1, "state": "active"},
+        ]}});
+        let r = parse(v.clone());
+        let patch = |project_id, collection_id, state| ProjectPatch {
+            project_id,
+            collection_id,
+            state,
+        };
+        assert_eq!(
+            r.call,
+            Call::ProjectUpdateMany {
+                updates: vec![
+                    patch(1, Some(3), None),
+                    patch(2, None, Some(ItemState::Archived)),
+                    patch(5, Some(INBOX), Some(ItemState::Active)),
+                ],
+            }
+        );
+        assert_eq!(serde_json::to_value(&r).unwrap(), v);
     }
 
     #[test]

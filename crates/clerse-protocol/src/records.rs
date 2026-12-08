@@ -552,6 +552,10 @@ pub struct PermissionRequest {
     pub description: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decision_reason: Option<String>,
+    /// Unix ms (daemon clock): when the CLI asked, so `deadline_ms - requested_at` is the
+    /// request's whole span (a client's countdown bar). `None` in rows stored before the field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requested_at: Option<i64>,
     /// Unix milliseconds; the daemon denies automatically after this.
     pub deadline_ms: i64,
 }

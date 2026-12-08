@@ -34,6 +34,13 @@ pub enum Call {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         state: Option<ItemState>,
     },
+    /// → `Project[]`, one per update in the order given. Each update works as `project.update`,
+    /// all in one transaction: when one is refused nothing changes, and the call answers that
+    /// refusal (`not_found`). `bad_request` when a workspace is named twice. Emits
+    /// `project_updated` for each workspace that changed, in order, once all are stored. The
+    /// Hub's marked canvases move (`p`) and archive (`d d`) with it, and their undo too.
+    #[serde(rename = "project.update_many")]
+    ProjectUpdateMany { updates: Vec<ProjectPatch> },
     /// → `Collection[]`: every collection in list order, the Inbox first.
     #[serde(rename = "collection.list")]
     CollectionList {},
@@ -294,6 +301,17 @@ pub enum Call {
 
 fn default_cost_days() -> u32 {
     30
+}
+
+/// One workspace's change in `project.update_many`: what `project.update` sets, for one
+/// workspace. Leaving a field out keeps its value.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct ProjectPatch {
+    pub project_id: ProjectId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub collection_id: Option<CollectionId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<ItemState>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

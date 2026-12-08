@@ -1,0 +1,587 @@
+//! The Waiting sheet (artifact/menu.js `makeWaiting`, menu.css 259-344 `.wtsheet`): a header,
+//! one list of rows (the selected one open in place: countdown bar, why, the code box, the
+//! buttons, the reply box), the say line, and the `?` keys sheet over it all.
+//!
+//! Motion: the sheet fades in, the bar drains with its clock ([`motion::drain`]); a decided
+//! row leaves at once (the artifact's 520 ms collapse is not drawn). Keys and clicks act on the
+//! model's state at once.
+use super::Tx;
+use super::shell::icon_of;
+use crate::hub::live::{Click, KeyBtn};
+use crate::hub::model::*;
+use clerse_theme::components::{self as ui, kbd, keys_panel, keys_sheet, mono, text, text_w};
+use clerse_theme::tokens::*;
+use clerse_theme::{Icon, icon, motion};
+use gpui::{
+    AnyElement, Div, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, StyledText, TextRun, div,
+};
+
+fn sh(s: &str) -> SharedString {
+    SharedString::from(s.to_string())
+}
+
+/// What the view keeps showing for a while (see `MenuView::wait_ui`): the say line's text, and
+/// whether the open row's Copy reads "Copied".
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct WaitUi {
+    pub say: Option<String>,
+    pub copied: bool,
+}
+
+/// The keys sheet's line beside its title (menu.js `keysSheet`).
+const KEYS_HINT: &str = "? or esc closes";
+/// A code character's advance (Geist Mono at 12.5 px is 0.6 em wide): wraps are counted with it.
+// ponytail: an estimate, not the laid-out text; a line of wide glyphs (CJK) wraps sooner than
+// counted. Upgrade: measure with `window.text_system().shape_text` at the box's width.
+const CODE_CHAR_W: f32 = 7.5;
+/// Rows the capped code box shows (menu.css `.full pre` max-height 160 with 10 px padding).
+const CAP_ROWS: usize = 7;
+
+/// The sheet's width in a window `w` wide (menu.css: min(800, 100% - 48)).
+pub fn width(w: f32) -> f32 {
+    WAIT_W.min(w - 48.).max(0.)
+}
+
+/// The code box's text width: the sheet less its border, the open body's padding (20 a side),
+/// the box's border and its padding (14 left, 84 right, where Copy sits).
+pub fn code_w(sheet_w: f32) -> f32 {
+    sheet_w - 2. - 40. - 2. - 14. - 84.
+}
+
+/// Rows the code takes laid out `w` wide (pre-wrap, break-all: a line wraps where it fills).
+pub fn code_rows(c: &Code, w: f32) -> usize {
+    let per = ((w / CODE_CHAR_W).floor() as usize).max(1);
+    // A number takes its 26 px column and 12 px gap.
+    let lead = if c.numbered {
+        (38. / CODE_CHAR_W).ceil() as usize
+    } else {
+        0
+    };
+    c.lines
+        .iter()
+        .map(|l| {
+            let n: usize = l.iter().map(|t| t.text.chars().count()).sum();
+            (n + lead).div_ceil(per).max(1)
+        })
+        .sum()
+}
+
+/// Taller than the cap (menu.js `capAll`: scrollHeight over 162).
+pub fn long(c: &Code, w: f32) -> bool {
+    code_rows(c, w) > CAP_ROWS
+}
+
+/// The open row's height in the sheet, from its parts (design px): its 48 header, the 2 px bar,
+/// the body's padding (16 top, 20 bottom) and gaps of 16 between why, the code box and the
+/// buttons (28), the reply box when it is open. Used by the geometry test.
+pub fn open_h(o: &WaitOpen, sheet_w: f32) -> f32 {
+    let w = code_w(sheet_w);
+    let rows = if o.code.expanded || !long(&o.code, w) {
+        code_rows(&o.code, w)
+    } else {
+        CAP_ROWS
+    };
+    let more = if long(&o.code, w) { 33. } else { 0. };
+    let code = rows as f32 * WAIT_CODE_LINE + 20. + 2. + more;
+    let reason = o.reason.as_ref().map_or(0., |_| 20. + 16.);
+    let reply = o.reply.as_ref().map_or(0., |_| 16. + 38. + 8. + 14.);
+    WAIT_ROW_H + 2. + 16. + reason + code + 16. + 28. + reply + 20.
+}
+
+fn tone(t: Tone) -> (u32, FontWeight) {
+    match t {
+        Tone::Plain => (TEXT, WEIGHT_REGULAR),
+        Tone::Command => (CREAM, WEIGHT_MEDIUM),
+        Tone::Flag => (WAIT_FLAG, WEIGHT_REGULAR),
+        Tone::Str => (WAIT_STRING, WEIGHT_REGULAR),
+        Tone::Var => (WAIT_VAR, WEIGHT_REGULAR),
+        Tone::Keyword => (ACCENT_TEXT, WEIGHT_REGULAR),
+        // Geist Mono has no italic face (menu.css draws comments italic).
+        Tone::Comment => (WAIT_COMMENT, WEIGHT_REGULAR),
+        Tone::Op => (WAIT_COUNTDOWN, WEIGHT_REGULAR),
+        Tone::Dim => (TEXT_HINT, WEIGHT_REGULAR),
+        Tone::Lit => (WAIT_LIT, WEIGHT_REGULAR),
+    }
+}
+
+/// One code line as coloured runs that wrap.
+fn code_line(toks: &[Tok]) -> StyledText {
+    let mut whole = String::new();
+    let mut runs = vec![];
+    for t in toks.iter().filter(|t| !t.text.is_empty()) {
+        whole.push_str(&t.text);
+        let (c, weight) = tone(t.tone);
+        runs.push(TextRun {
+            len: t.text.len(),
+            font: gpui::Font {
+                weight,
+                ..gpui::font(mono_font())
+            },
+            color: color(c),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        });
+    }
+    if whole.is_empty() {
+        // An empty line keeps its height.
+        whole.push(' ');
+        runs.push(TextRun {
+            len: 1,
+            font: gpui::font(mono_font()),
+            color: color(TEXT),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        });
+    }
+    StyledText::new(whole).with_runs(runs)
+}
+
+/// The code box (menu.js `wtFull`): the lines, Copy at the top right, and when it is long its
+/// fade and the "Show all" / "Show less" line.
+fn code_box(c: &Code, sheet_w: f32, copied: bool, tx: &Tx) -> Div {
+    let long = long(c, code_w(sheet_w));
+    let capped = long && !c.expanded;
+    let lines = c.lines.iter().enumerate().map(|(i, l)| {
+        let row = div().flex().items_start();
+        let row = if c.numbered {
+            row.child(
+                mono(TYPE_MONO_CODE, TEXT_FAINT)
+                    .w(u(26.))
+                    .mr(u(12.))
+                    .flex_none()
+                    .flex()
+                    .justify_end()
+                    .child(sh(&(i + 1).to_string())),
+            )
+        } else {
+            row
+        };
+        row.child(div().flex_1().min_w_0().child(code_line(l)))
+    });
+    let pre = mono(TYPE_MONO_CODE, TEXT)
+        .line_height(u(WAIT_CODE_LINE))
+        .pt(u(10.))
+        .pb(u(10.))
+        .pl(u(14.))
+        .pr(u(84.))
+        .flex()
+        .flex_col()
+        .overflow_hidden()
+        .children(lines);
+    let pre = if capped {
+        pre.max_h(u(CAP_ROWS as f32 * WAIT_CODE_LINE + 20.))
+    } else {
+        pre
+    };
+    let (copy_c, copy_label) = if copied {
+        (SUCCESS, "Copied")
+    } else {
+        (TEXT_HINT, "Copy")
+    };
+    let copy = div()
+        .id("wait-copy")
+        .debug_selector(|| "wait-copy".into())
+        .absolute()
+        .top(u(7.))
+        .right(u(8.))
+        .h(u(24.))
+        .px(u(8.))
+        .flex()
+        .items_center()
+        .gap(u(6.))
+        .rounded(u(6.))
+        .bg(color(WAIT_COPY))
+        .border_1()
+        .border_color(color(STATUS_RULE))
+        .opacity(if copied { 1. } else { 0.75 })
+        .cursor_pointer()
+        .hover(|d| d.opacity(1.))
+        .on_click(tx.on(Click::Key(KeyBtn::Copy)))
+        .child(icon(Icon::Copy, u(13.), color(copy_c)))
+        .child(text(11.5, copy_c).child(copy_label));
+    let mut b = div()
+        .relative()
+        .rounded(u(8.))
+        .bg(color(WAIT_CODE))
+        .border_1()
+        .border_color(color(STATUS_RULE))
+        .overflow_hidden()
+        .child(pre)
+        .child(copy);
+    if capped {
+        // The fade over the last rows (menu.css `.full.cap pre::after`: 40 px, above the line).
+        b = b.child(
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom(u(33.))
+                .h(u(40.))
+                .bg(gpui::linear_gradient(
+                    180.,
+                    gpui::linear_color_stop(color_a(WAIT_CODE << 8), 0.),
+                    gpui::linear_color_stop(color(WAIT_CODE), 1.),
+                )),
+        );
+    }
+    if long {
+        let n = c.lines.len();
+        let label = if c.expanded {
+            "Show less".to_string()
+        } else {
+            format!("Show all {n} lines")
+        };
+        b = b.child(
+            div()
+                .id("wait-more")
+                .debug_selector(|| "wait-more".into())
+                .h(u(32.))
+                .px(u(14.))
+                .flex()
+                .items_center()
+                .gap(u(8.))
+                .border_t_1()
+                .border_color(color(STATUS_RULE))
+                .cursor_pointer()
+                .on_click(tx.on(Click::Key(KeyBtn::Expand)))
+                .child(
+                    mono(TYPE_KEYCAP, WAIT_REASON)
+                        .font_weight(WEIGHT_SEMIBOLD)
+                        .size(u(18.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(u(4.))
+                        .bg(color(WAIT_KBD))
+                        .child("e"),
+                )
+                .child(text(TYPE_META, TEXT_HINT).child(label)),
+        );
+    }
+    b
+}
+
+/// A decision button (menu.css `.ch button`): its keycap, then its label; the primary's keycap
+/// is the request colour.
+fn button(b: &Btn, tx: &Tx) -> AnyElement {
+    let go = b.style == BtnStyle::Raised;
+    let (cap_bg, cap_c) = if go {
+        (MODE_REQUEST, MODE_REQUEST_TEXT)
+    } else {
+        (WAIT_KBD, WAIT_REASON)
+    };
+    let cap = mono(TYPE_KEYCAP, cap_c)
+        .font_weight(WEIGHT_SEMIBOLD)
+        .min_w(u(20.))
+        .h(u(20.))
+        .px(u(5.))
+        .mr(u(8.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(u(5.))
+        .bg(color(cap_bg));
+    let cap = if b.key == "↵" {
+        cap.child(icon(Icon::CornerDownLeft, u(12.), color(cap_c)))
+    } else {
+        cap.child(sh(&b.key))
+    };
+    let key = KeyBtn::of(&b.key);
+    let el = div()
+        .id(SharedString::from(format!("wait-btn-{}", b.key)))
+        .debug_selector({
+            let k = b.key.clone();
+            move || format!("wait-btn-{k}")
+        })
+        .h(u(28.))
+        .pl(u(4.))
+        .pr(u(10.))
+        .flex()
+        .flex_none()
+        .items_center()
+        .rounded(u(7.))
+        .text_color(color(WAIT_MUTED))
+        .cursor_pointer()
+        .hover(|d| d.bg(color_a(WAIT_TRACK_A)).text_color(color(CREAM)))
+        .child(cap)
+        .child(text(TYPE_MONO_CODE, WAIT_MUTED).child(sh(&b.label)));
+    // "open thread" sits at the right end (menu.css `.ch button:last-child`; the row puts a
+    // spacer before it, see `open_body`).
+    let el = if b.key == "↵" { el.mr(u(-10.)) } else { el };
+    match key {
+        Some(k) => el.on_click(tx.on(Click::Key(k))).into_any_element(),
+        None => el.into_any_element(),
+    }
+}
+
+/// The selected row's body (menu.js `.wr-x`): the bar, then why, the code box, the buttons and
+/// the reply box.
+fn open_body(o: &WaitOpen, sheet_w: f32, ui_: &WaitUi, tx: &Tx) -> Div {
+    let bar = o.bar.map(|c| {
+        let full = sheet_w - 2.;
+        let left = c.left_ms.max(1) as f32;
+        // One second at a time from the scene's value, keyed by the second, so each new scene
+        // (the 1 s ticker) carries on from where the last left off.
+        let d = c.left_ms.min(1000);
+        let fill = motion::drain(
+            div()
+                .debug_selector(|| "wait-bar-fill".into())
+                .h_full()
+                .bg(color(WAIT_COUNTDOWN)),
+            ("wait-bar", (c.left_ms / 1000) as usize),
+            d,
+            move |el, t| el.w(u(full * c.fraction * (1. - t * d as f32 / left))),
+        );
+        div()
+            .debug_selector(|| "wait-bar".into())
+            .h(u(2.))
+            .w_full()
+            .bg(color_a(WAIT_TRACK_A))
+            .child(fill)
+    });
+    let reason = o
+        .reason
+        .as_ref()
+        .map(|r| text(13.5, WAIT_REASON).line_height(u(20.)).child(sh(r)));
+    let reply = o.reply.as_ref().map(|t| {
+        let shown = if t.is_empty() {
+            text(TYPE_LABEL, TEXT_FAINT).child("Tell Claude why")
+        } else {
+            text(TYPE_LABEL, TEXT).child(sh(t))
+        };
+        div()
+            .debug_selector(|| "wait-reply".into())
+            .child(
+                div()
+                    .min_h(u(38.))
+                    .px(u(12.))
+                    .py(u(9.))
+                    .rounded(u(8.))
+                    .bg(color_a(WAIT_REPLY_A))
+                    .line_height(u(18.))
+                    .child(shown),
+            )
+            .child(
+                mono(11., WAIT_CAPTION)
+                    .mt(u(8.))
+                    .child("Enter sends and denies · Esc goes back"),
+            )
+    });
+    div().flex().flex_col().children(bar).child(
+        div()
+            .pt(u(16.))
+            .px(u(20.))
+            .pb(u(20.))
+            .flex()
+            .flex_col()
+            .gap(u(16.))
+            .children(reason)
+            .child(code_box(&o.code, sheet_w, ui_.copied, tx))
+            .child(
+                // A spacer, not `ml_auto`, puts "open thread" at the end: taffy drops a row's
+                // gaps when a child has an auto margin (they went to the free space instead).
+                div()
+                    .flex()
+                    .gap(u(8.))
+                    .ml(u(-4.))
+                    .children(o.buttons.iter().flat_map(|b| {
+                        let spacer = (b.key == "↵").then(|| div().flex_1().into_any_element());
+                        spacer.into_iter().chain([button(b, tx)])
+                    })),
+            )
+            .children(reply),
+    )
+}
+
+/// One request row (menu.js `row`); the open one has the accent header and its body.
+fn row(i: usize, r: &WaitRow, sheet_w: f32, ui_: &WaitUi, tx: &Tx) -> AnyElement {
+    let open = r.open.is_some();
+    let (glyph_c, place_c, clock_c) = if open {
+        (ui::CURSOR_TEXT, WAIT_PLACE_ON_ACCENT, WAIT_LIT)
+    } else if r.soon {
+        (TEXT_HINT, TEXT_HINT, WAIT_COUNTDOWN)
+    } else {
+        (TEXT_HINT, TEXT_HINT, WAIT_MUTED)
+    };
+    let mut head = div()
+        .id(("wait-row", i))
+        .debug_selector(move || format!("wait-row-{i}"))
+        .h(u(WAIT_ROW_H))
+        .px(u(20.))
+        .flex()
+        .items_center()
+        .gap(u(14.))
+        .cursor_pointer()
+        .on_click(tx.on(Click::Row(i)))
+        .child(icon(icon_of(r.glyph), u(14.), color(glyph_c)));
+    if open {
+        head = head.bg(color(ACCENT));
+    } else {
+        head = head
+            .hover(|d| d.bg(color(WAIT_ROW_HOVER)))
+            .child(
+                mono(TYPE_LABEL, TEXT)
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .child(sh(&r.text)),
+            )
+            .children(
+                r.tag
+                    .as_ref()
+                    .map(|t| mono(11.5, TEXT_FAINT).flex_none().child(sh(t))),
+            );
+    }
+    let place = text(TYPE_MONO_CODE, place_c)
+        .whitespace_nowrap()
+        .mr(u(8.))
+        .overflow_hidden()
+        .text_ellipsis()
+        .child(sh(&r.place));
+    let place = if open {
+        place.flex_1().min_w_0()
+    } else {
+        place.flex_none()
+    };
+    head = head.child(place).child(
+        mono(TYPE_META, clock_c)
+            .min_w(u(36.))
+            .flex_none()
+            .flex()
+            .justify_end()
+            .child(sh(&r.clock)),
+    );
+    let mut el = div().flex().flex_col().child(head);
+    if i > 0 {
+        el = el.border_t_1().border_color(color(ROW_DIVIDER));
+    }
+    if let Some(o) = &r.open {
+        el = el
+            .bg(color(WAIT_ROW_OPEN))
+            .debug_selector(|| "wait-open".into())
+            .child(open_body(o, sheet_w, ui_, tx));
+    }
+    el.into_any_element()
+}
+
+/// The sheet in a `w` x `h` window, with its keys sheet over everything when it is up.
+pub fn sheet(s: &Waiting, (w, h): (f32, f32), tx: &Tx, ui_: &WaitUi) -> AnyElement {
+    let sheet_w = width(w);
+    let header = div()
+        .h(u(56.))
+        .flex_none()
+        .px(u(20.))
+        .flex()
+        .items_center()
+        .gap(u(10.))
+        .border_b_1()
+        .border_color(color(STATUS_RULE))
+        .child(text_w(15., TEXT, WEIGHT_MEDIUM).child(sh(&s.title)))
+        .children(
+            s.count
+                .map(|n| mono(TYPE_META, TEXT_FAINT).child(sh(&n.to_string()))),
+        )
+        // (A spacer, not `ml_auto`: see the buttons in `open_body`.)
+        .child(div().flex_1())
+        .child(
+            div()
+                .id("wait-keys")
+                .debug_selector(|| "wait-keys".into())
+                .flex()
+                .items_center()
+                .gap(u(6.))
+                .cursor_pointer()
+                .on_click(tx.on(Click::Key(KeyBtn::Keys)))
+                .child(kbd(sh(&s.keys_hint.keys)).soft())
+                .child(text(TYPE_META, TEXT_HINT).child(sh(&s.keys_hint.label))),
+        );
+    let body = div()
+        .id("wait-list")
+        .flex_1()
+        .min_h_0()
+        .overflow_y_scroll()
+        .children(
+            s.rows
+                .iter()
+                .enumerate()
+                .map(|(i, r)| row(i, r, sheet_w, ui_, tx)),
+        )
+        .children(s.empty.as_ref().map(|e| {
+            text(TYPE_LABEL, TEXT_HINT)
+                .debug_selector(|| "wait-empty".into())
+                .py(u(40.))
+                .flex()
+                .justify_center()
+                .child(sh(e))
+        }));
+    let say = ui_.say.as_ref().map(|t| {
+        text(TYPE_META, TEXT_HINT)
+            .debug_selector(|| "wait-say".into())
+            .flex_none()
+            .h(u(32.))
+            .px(u(20.))
+            .flex()
+            .items_center()
+            .border_t_1()
+            .border_color(color(STATUS_RULE))
+            .child(sh(t))
+    });
+    let card = div()
+        .debug_selector(|| "wait-sheet".into())
+        .w(u(sheet_w))
+        .max_h(u((h - 160.).max(WAIT_ROW_H * 2.)))
+        .flex()
+        .flex_col()
+        .rounded(u(12.))
+        .bg(color(MENU_CARD))
+        .border_1()
+        .border_color(color(CONTROL_BORDER))
+        .shadow(vec![gpui::BoxShadow {
+            color: color_a(WAIT_SHADOW_A),
+            offset: gpui::point(gpui::px(0.), gpui::px(24.)),
+            blur_radius: gpui::px(60.),
+            spread_radius: gpui::px(-12.),
+        }])
+        .overflow_hidden()
+        .occlude()
+        .child(header)
+        .child(body)
+        .children(say);
+    let placed = div()
+        .absolute()
+        .left(u(((w - sheet_w) / 2.).max(0.)))
+        .child(card);
+    let placed = motion::animate(placed, "wait-sheet", motion::base(), |p, t| {
+        p.top(u(WAIT_TOP + (1. - t) * motion::RISE)).opacity(t)
+    });
+    let keys = s.keys.as_ref().map(|k| {
+        let groups: Vec<(&str, Vec<(String, String)>)> = k
+            .groups
+            .iter()
+            .map(|g| (g.title.as_str(), g.rows.clone()))
+            .collect();
+        let close = tx.clone();
+        keys_sheet(
+            keys_panel(&k.title, KEYS_HINT, &groups)
+                .debug_selector(|| "wait-keys-sheet".into())
+                .occlude(),
+        )
+        .occlude()
+        .on_mouse_down(gpui::MouseButton::Left, move |_, w, cx| {
+            close.send(Click::Dismiss, w, cx)
+        })
+    });
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .child(placed)
+        .children(keys)
+        .into_any_element()
+}

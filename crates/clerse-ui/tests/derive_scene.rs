@@ -528,6 +528,7 @@ fn request(id: &str, project: i64, node: NodeId, tool: &str, input: Value) -> Pe
         input,
         description: None,
         decision_reason: None,
+        requested_at: None,
         deadline_ms: NOW + 41_000,
         tool_use_id: None,
     }

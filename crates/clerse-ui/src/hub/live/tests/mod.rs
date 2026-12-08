@@ -2,12 +2,14 @@ use super::*;
 use crate::fixtures::menu as menu_fixtures;
 use clerse_protocol::{Collection, CollectionId, INBOX, NodeContent};
 
+mod drag;
 mod home;
-mod inbox;
+mod marks;
 mod mouse;
 mod nav;
 mod settings;
 mod sidebar;
+mod waiting;
 
 const NOW: i64 = 1_764_000_000_000;
 const MIN: i64 = 60_000;
@@ -48,17 +50,6 @@ fn reply(id: NodeId, parent: NodeId, text: &str, at: i64) -> Node {
     node(id, Some(parent), Role::Assistant, text, at)
 }
 
-fn tool(name: &str, input: Value, result: Option<&str>) -> ToolCall {
-    ToolCall {
-        id: format!("t-{name}"),
-        name: name.into(),
-        input,
-        result: result.map(str::to_string),
-        is_error: false,
-        ..Default::default()
-    }
-}
-
 fn req(id: &str, project: ProjectId, node: NodeId, tool: &str, input: Value) -> PermissionRequest {
     PermissionRequest {
         request_id: id.into(),
@@ -68,6 +59,8 @@ fn req(id: &str, project: ProjectId, node: NodeId, tool: &str, input: Value) -> 
         input,
         description: None,
         decision_reason: None,
+        // Asked 19 s ago with the default 60 s timeout: 41 s left.
+        requested_at: Some(NOW - 19_000),
         deadline_ms: NOW + 41_000,
         tool_use_id: None,
     }
@@ -110,9 +103,16 @@ fn screen_of(l: &Live, st: &MenuState) -> Screen {
 }
 
 fn home_of(l: &Live, st: &MenuState) -> Home {
-    match screen_of(l, st).main {
-        Main::Home(h) => h,
-        m => panic!("{m:?}"),
+    screen_of(l, st).main
+}
+
+/// The Waiting sheet as the scene shows it (checked by `validate`).
+fn waiting_of(l: &Live, st: &MenuState) -> Waiting {
+    let sc = scene(l, st);
+    assert_eq!(sc.validate(), Ok(()));
+    match sc.overlay {
+        Some(Overlay::Waiting(w)) => *w,
+        o => panic!("{o:?}"),
     }
 }
 

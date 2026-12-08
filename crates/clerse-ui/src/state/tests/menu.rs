@@ -1,5 +1,5 @@
 use super::*;
-use crate::hub::live::MenuScreen;
+use crate::hub::live::Layer;
 
 // ---------- the menu (hub::live) ----------
 
@@ -728,10 +728,10 @@ fn the_menu_sends_project_and_owner_chat_updates_and_keeps_archived_ones() {
     assert_eq!(m.projects[0].state, ItemState::Archived);
 }
 
-/// Tour v3: a click on the inbox's Allow is the `y` key: the same held answer, sent by the
+/// Tour v3: a click on Waiting's Allow is the `y` key: the same held answer, sent by the
 /// same ticker with the same request id and decision.
 #[test]
-fn an_inbox_allow_click_sends_what_y_sends_after_the_same_hold() {
+fn a_waiting_allow_click_sends_what_y_sends_after_the_same_hold() {
     let run = |by_click: bool| {
         let mut m = menu_model();
         m.apply(Event::ControlRequest(permission(
@@ -739,7 +739,7 @@ fn an_inbox_allow_click_sends_what_y_sends_after_the_same_hold() {
             "Bash",
             json!({"command": "ls"}),
         )));
-        m.menu.screen = MenuScreen::Inbox;
+        m.menu.layer = Layer::Waiting;
         m.menu.request = Some("r1".into());
         let now = if by_click {
             m.menu_click(crate::hub::live::Click::Key(
@@ -769,18 +769,47 @@ fn an_inbox_allow_click_sends_what_y_sends_after_the_same_hold() {
     );
 }
 
+/// H6: `c` over Waiting leaves the request's text for the workbench to put on the clipboard
+/// (routing.rs takes `clipboard` after each key), and a request the daemon timed out while
+/// Waiting is up is said on its say line.
 #[test]
-fn inbox_y_in_the_menu_answers_and_tab_goes_back() {
+fn waiting_c_leaves_text_for_the_clipboard_and_a_timeout_is_said() {
+    let mut m = menu_model();
+    m.apply(Event::ControlRequest(permission(
+        "r1",
+        "Bash",
+        json!({"command": "cargo test"}),
+    )));
+    assert_eq!(m.clipboard, None);
+    m.menu.layer = Layer::Waiting;
+    assert!(press(&mut m, &["c"]).is_empty());
+    assert_eq!(m.clipboard.as_deref(), Some("cargo test"));
+    m.apply(Event::PermissionResolved {
+        request_id: "r1".into(),
+        allowed: false,
+        reason: "timed out".into(),
+        outcome: Some(clerse_protocol::PermissionOutcome::TimedOut),
+        resolved_at: None,
+        tool_use_id: None,
+    });
+    assert_eq!(
+        m.menu.toast_text(),
+        Some("Timed out, denied: Bash cargo test")
+    );
+}
+
+#[test]
+fn waiting_y_in_the_menu_answers_and_tab_goes_back() {
     let mut m = menu_model();
     m.apply(Event::ControlRequest(permission(
         "r1",
         "Bash",
         json!({"command": "ls"}),
     )));
-    // y on Home does nothing; in the inbox it answers the cursor request.
+    // y on Home does nothing; over Waiting it answers the open request.
     assert!(press(&mut m, &["y"]).is_empty());
-    m.menu.screen = MenuScreen::Inbox;
-    // Entering the inbox pins the request under the cursor (the Waiting row does this).
+    m.menu.layer = Layer::Waiting;
+    // Opening Waiting pins the request under the cursor (the Waiting row does this).
     m.menu.request = Some("r1".into());
     // Held for its undo window (hub::live::Held), then sent by the view's ticker.
     assert!(press(&mut m, &["y"]).is_empty());
@@ -962,5 +991,84 @@ fn the_menu_carries_the_daemon_paths_resolved_at_start() {
     assert_eq!(
         (l.socket.as_str(), l.data_dir.as_str()),
         ("/run/user/1/clerse.sock", "~/.local/share/clerse")
+    );
+}
+
+/// `menu_model()` with the collections Inbox, Work and Other (ids 1 to 3).
+fn filed_model() -> Model {
+    let mut m = menu_model();
+    m.collections = ["Inbox", "Work", "Other"]
+        .iter()
+        .enumerate()
+        .map(|(i, n)| clerse_protocol::Collection {
+            id: i as i64 + 1,
+            name: (*n).into(),
+            position: i as u32,
+        })
+        .collect();
+    m
+}
+
+/// H4 review: a move says "Moved n ..." and clears the cut and the marks before the daemon
+/// answers. A refused `project.update_many` did not move anything: its error is the toast, and
+/// the cut and the marks come back as they were; an answered one keeps them cleared.
+#[test]
+fn a_refused_move_is_the_error_toast_and_gives_the_cut_and_marks_back() {
+    use crate::hub::live::Click;
+    use clerse_protocol::{ErrorCode, RpcError};
+    let mut m = filed_model();
+    // Rows newest first. Cut the first canvas, mark the second, paste into Work.
+    press(&mut m, &["space", "x", "space"]);
+    let (cut, marked) = (m.menu.cut.clone(), m.menu.marked.clone());
+    assert_eq!((cut.len(), marked.len()), (1, 1));
+    m.menu_click(Click::Collection(1));
+    m.menu_click(Click::List);
+    let sent = press(&mut m, &["p"]);
+    let [call @ Call::ProjectUpdateMany { .. }] = &sent[..] else {
+        panic!("{sent:?}");
+    };
+    assert_eq!(m.menu.toast_text(), Some("Moved 1 canvas to Work"));
+    assert!(m.menu.cut.is_empty());
+    m.on_response(call, Err(RpcError::new(ErrorCode::Internal, "disk full")));
+    assert_eq!(m.menu.toast_text(), Some("project.update_many: disk full"));
+    assert_eq!((&m.menu.cut, &m.menu.marked), (&cut, &marked));
+    assert!(press(&mut m, &["u"]).is_empty(), "nothing to undo");
+
+    // Answered: nothing comes back, and a later refusal of the same call (a redo) has no
+    // snapshot to restore.
+    press(&mut m, &["p"]);
+    m.on_response(call, Ok(json!([])));
+    m.on_response(call, Err(RpcError::new(ErrorCode::Internal, "late")));
+    assert!(m.menu.cut.is_empty());
+}
+
+/// H4 review: an undo is one atomic call that puts each canvas back in the collection it came
+/// from. One that was deleted meanwhile would make the daemon refuse the whole undo, so when the
+/// undo runs, a canvas whose old collection is not in the list goes to the Inbox.
+#[test]
+fn undoing_a_move_sends_canvases_whose_old_collection_is_gone_to_the_inbox() {
+    use crate::hub::live::Click;
+    use clerse_protocol::{INBOX, ProjectPatch};
+    let mut m = filed_model();
+    m.projects[0].collection_id = 3;
+    // Both canvases to Work; the first came from Other (3), the second from the Inbox.
+    press(&mut m, &["space", "space", "x"]);
+    m.menu_click(Click::Collection(1));
+    m.menu_click(Click::List);
+    let sent = press(&mut m, &["p"]);
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    // Other is deleted before the undo.
+    m.collections.retain(|c| c.id != 3);
+    let undo = press(&mut m, &["u"]);
+    let patch = |project_id, collection_id| ProjectPatch {
+        project_id,
+        collection_id: Some(collection_id),
+        state: None,
+    };
+    assert_eq!(
+        undo,
+        [Call::ProjectUpdateMany {
+            updates: vec![patch(1, INBOX), patch(2, INBOX)]
+        }]
     );
 }
