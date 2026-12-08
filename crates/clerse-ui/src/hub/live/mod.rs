@@ -10,10 +10,14 @@
 //! collection are the locations Home lists (opening an archived one does not restore it);
 //! outside Archive the list marks Yazi-style ([`marks`], H4a): `space`, `v`, `x` and `p` move
 //! canvases between collections and `dd` archives the marked ones, else the cursor's; dragging
-//! rows onto a sidebar collection moves them too ([`drag`], H4b);
-//! agent → "Claude Code" for every row; "N live" chip → hidden (0); allow rules → only the
-//! timeout rule, which is real; settings sheet → the timeout and the model only (misc-7's other
-//! pages, toggles, per-tool timeouts and allow rules have no backend and are not drawn);
+//! rows onto a sidebar collection moves them too ([`drag`], H4b); New picks a folder and adds a
+//! canvas in the viewed collection, or finds the one that folder has and opens it ([`added`],
+//! H8a);
+//! agent → "Claude Code" for every row; "N live" chip → hidden (0); settings sheet → Daemon
+//! (status, counts, the real paths), Permissions (H7b: the timeout, what a timeout does, the
+//! model, and the always-allowed tools the daemon stores, removable with `d d` / `x` and `u`;
+//! misc-7's toggles and per-tool timeouts have no backend and are gone), Usage (H7c: Claude
+//! plan limits) and Cost (H7d: 30-day Claude spend);
 //! `global/claude_bin` is never shown. Gone with the H1 port batch (menu.js has none of them):
 //! the command palette, Starred, Trash, the Suggested cards, the filter chips, the details card
 //! and its chat list, and the `m` collection field. Gone with H3: sorting by a column (menu.js
@@ -29,11 +33,11 @@
 //! for its undo window ([`Held`]) and said on the sheet's own line. Gone with it: misc-6's
 //! inbox screen and request pane, its kind chips and "Decided today".
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 
 use clerse_protocol::{
-    Call, Collection, CollectionId, Decision, INBOX, ItemState, Node, NodeId, NodeStatus,
-    PermissionRequest, Project, ProjectId, Role,
+    AllowRule, Call, ClaudeUsage, Collection, CollectionId, CostReport, Decision, INBOX, ItemState,
+    Node, NodeId, NodeStatus, PermissionRequest, Project, ProjectId, Role,
 };
 use serde_json::{Value, json};
 
@@ -42,6 +46,7 @@ use crate::derive::{str_of, target, threads, title_of};
 use crate::hub::model::*;
 use crate::state::questions;
 
+mod added;
 mod ctx;
 mod drag;
 mod home;
@@ -54,6 +59,9 @@ mod sidebar;
 mod ui;
 mod waiting;
 pub mod when;
+pub use added::{
+    Adding, OPEN_DELAY_MS, Opening, add_answered, added, begin_add, can_add, open_due, open_timer,
+};
 use ctx::*;
 use home::*;
 use keys::*;
@@ -62,6 +70,7 @@ use marks::*;
 pub use marks::{update_answered, update_refused};
 use parts::*;
 use settings::*;
+pub use settings::{SheetState, SheetZone, open_settings};
 use sidebar::*;
 pub use sidebar::{collection_deleted, collection_refused};
 pub use ui::*;
@@ -108,6 +117,18 @@ pub struct Live {
     /// started, `None` once none runs. It beats the node snapshot, which is only as new as the
     /// Hub's opening; a workspace without one reads its snapshot.
     pub activity: HashMap<ProjectId, Option<i64>>,
+    /// The daemon's socket and data directory as the Daemon page shows them (home as `~`).
+    pub socket: String,
+    pub data_dir: String,
+    /// The always-allowed tools (`allow_rule.list`, kept current by `allow_rules_updated`),
+    /// newest first.
+    pub allow_rules: Vec<AllowRule>,
+    /// `global/permission_on_timeout` ("continue" or "stop"); None = the daemon default.
+    pub on_timeout: Option<String>,
+    /// `global/usage.claude`: latest Claude Code plan limits from `rate_limit_event`.
+    pub claude_usage: Option<ClaudeUsage>,
+    /// `usage.cost`: aggregated 30-day per-turn spend and recorded token counts.
+    pub cost_report: Option<CostReport>,
 }
 
 /// Where Home is, the location (hub-spec 2): the sidebar's Recent or Archive row (menu.js `NAV`),
@@ -202,10 +223,13 @@ pub struct MenuState {
     pub ws: Option<ProjectId>,
     /// Waiting's selected request. Decisions answer only this one ([`pin`]).
     pub request: Option<String>,
-    /// Cursor in the settings sheet (0 timeout, 1 model); in Waiting, the selected row's index,
-    /// where the selection falls when its request leaves the list (menu.js `leave`: the next
-    /// one slides into place).
+    /// Cursor on the settings sheet's Permissions page (0 timeout, 1 choice, 2 model, 3+ rules);
+    /// in Waiting, the selected row's index, where the selection falls when its request leaves the
+    /// list (menu.js `leave`: the next one slides into place).
     pub row: usize,
+    /// The settings sheet's section, focus and keys sheet; the section outlives the sheet, which
+    /// reopens on it.
+    pub sheet: SheetState,
     /// Waiting's requests shown whole (`e`), by id.
     pub expanded: BTreeSet<String>,
     /// The request whose Copy button reads "Copied", and that copy's serial (from the toast
@@ -265,6 +289,11 @@ pub struct MenuState {
     /// The `project.update_many` a move or an archive sent, with the marks and the cut it took:
     /// until the daemon answers, to give them back on a refusal ([`update_refused`]).
     pub taken: Option<(Call, marks::Picks)>,
+    /// The Hub's `project.add`s (its New) waiting for the daemon's answer, oldest first, each
+    /// with what the Hub knew when it sent it ([`begin_add`], [`add_answered`]).
+    pub adding: VecDeque<(Call, Adding)>,
+    /// The existing canvas a New found, opening once its toast has shown a while ([`added`]).
+    pub opening: Option<Opening>,
     /// Toasts said so far: the next toast's serial.
     toasts: u64,
 }
@@ -294,6 +323,7 @@ impl MenuState {
     /// a viewed collection stays (menu.js keeps `S.coll`).
     pub fn opened(&mut self) {
         self.layer = Layer::None;
+        self.sheet.keys = false;
         self.editing = Editing::None;
         self.filter = None;
         self.text.clear();
@@ -398,7 +428,7 @@ pub fn scene(live: &Live, s: &MenuState) -> MenuScene {
     let cx = Ctx::new(live, s);
     let overlay = match s.layer {
         Layer::None => None,
-        Layer::Settings => Some(Overlay::Settings(Box::new(settings(live, s)))),
+        Layer::Settings => Some(Overlay::Settings(Box::new(settings(&cx)))),
         Layer::Waiting => Some(Overlay::Waiting(Box::new(waiting_sheet(&cx)))),
     };
     let screen = Some(screen(&cx, overlay.is_none()));

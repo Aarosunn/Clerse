@@ -71,6 +71,24 @@ pub fn linger<E: IntoElement + 'static>(
     .into_any_element()
 }
 
+/// Settings > Permissions (menu.css `pmPop`, `.rule.out`): the choice's menu dropping in, and
+/// a removed always-allowed tool's row fading (its first [`RULE_FADE_MS`]) and folding shut
+/// (from [`RULE_FOLD_AT_MS`] to the end).
+pub const CHOICE_MS: u64 = 160;
+pub const RULE_OUT_MS: u64 = 400;
+pub const RULE_FADE_MS: u64 = 200;
+pub const RULE_FOLD_AT_MS: u64 = 100;
+
+/// A removed rule's row at linear time `t` of [`RULE_OUT_MS`]: (opacity, height fraction left).
+pub fn rule_out(t: f32) -> (f32, f32) {
+    let ms = t.clamp(0., 1.) * RULE_OUT_MS as f32;
+    let fold = (ms - RULE_FOLD_AT_MS as f32) / (RULE_OUT_MS - RULE_FOLD_AT_MS) as f32;
+    (
+        1. - (ms / RULE_FADE_MS as f32).min(1.),
+        1. - ease(fold.clamp(0., 1.)),
+    )
+}
+
 /// The splash fading out once the launch has played and the daemon answers.
 pub const SPLASH_OUT_MS: u64 = SLOW_MS;
 
@@ -255,5 +273,16 @@ mod tests {
         assert_eq!(ease(1.), 1.);
         assert!(ease(0.5) > 0.9, "ease-out: most of the way by the middle");
         assert!(ease(2.) == 1. && ease(-1.) == 0.);
+    }
+
+    /// menu.css `.rule.out`: opacity .2s; height .3s after a .1s delay.
+    #[test]
+    fn a_removed_rule_fades_in_its_first_half_and_folds_from_its_first_quarter() {
+        assert_eq!(rule_out(0.), (1., 1.));
+        let (o, h) = rule_out(0.25);
+        assert!((o - 0.5).abs() < 1e-6 && h == 1., "{o} {h}");
+        let (o, h) = rule_out(0.5);
+        assert!(o == 0. && h > 0. && h < 1., "{o} {h}");
+        assert_eq!(rule_out(1.), (0., 0.));
     }
 }

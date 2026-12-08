@@ -21,6 +21,19 @@ impl Model {
                 scope: "global".into(),
                 key: MENU_SETTINGS[0].into(),
             });
+            calls.push(Call::AllowRuleList {});
+            calls.push(Call::SettingsGet {
+                scope: "global".into(),
+                key: ON_TIMEOUT.into(),
+            });
+            calls.push(Call::SettingsGet {
+                scope: "global".into(),
+                key: USAGE_CLAUDE_KEY.into(),
+            });
+            calls.push(Call::UsageCost {
+                days: 30,
+                tz_offset_min: self.tz_offset_min(),
+            });
         }
         calls
     }
@@ -35,6 +48,8 @@ impl Model {
         self.activity.clear();
         self.leave_modal();
         self.menu_list_pending = false;
+        // The Hub's adds in flight died with the socket too.
+        self.menu.adding.clear();
         // A prompt waiting for its root node must not auto-send after reconnect.
         if let Some(p) = self.queued_prompt.take() {
             self.restore_prompt(&p);
@@ -75,6 +90,10 @@ impl Model {
                 if let Some(p) = self.queued_prompt.take() {
                     self.restore_prompt(&p);
                 }
+            }
+            // The Hub's New that never got an answer: nothing to wait for.
+            Call::ProjectAdd { .. } => {
+                menu_live::add_answered(&mut self.menu, call);
             }
             _ => {}
         }
@@ -153,6 +172,13 @@ impl Model {
             .collect()
     }
 
+    /// The answer to `call` is the Hub's when the Hub sent it ([`Model::add_folder`]) and still
+    /// shows; either way the Hub's snapshot for it is used up.
+    fn hub_add(&mut self, call: &Call) -> Option<menu_live::Adding> {
+        let before = menu_live::add_answered(&mut self.menu, call);
+        before.filter(|_| self.view == View::Menu)
+    }
+
     /// The daemon answered `call`. Returns follow-up calls.
     pub fn on_response(&mut self, call: &Call, result: Result<Value, RpcError>) -> Vec<Call> {
         let value = match result {
@@ -165,7 +191,21 @@ impl Model {
             {
                 return vec![];
             }
+            // Undo/redo of an allow-rule call whose rule is already gone (e.g. redo after a no-op
+            // restore because the tool was allowed again meanwhile): a quiet no-op, no error toast,
+            // and drop the stale undo entry.
+            Err(e)
+                if matches!(
+                    call,
+                    Call::AllowRuleDelete { .. } | Call::AllowRuleRestore { .. }
+                ) && e.code == ErrorCode::NotFound =>
+            {
+                self.undo.forget(call);
+                return vec![];
+            }
             Err(e) => {
+                // The Hub's New: taken before `on_send_failed` drops it.
+                let hub = matches!(call, Call::ProjectAdd { .. }) && self.hub_add(call).is_some();
                 // On the Hub the canvas status is not drawn: the error is its toast too, in
                 // place of what the Hub said for the call (a delete's "Deleted ...").
                 self.notice(format!("{}: {}", method_name(call), e.message));
@@ -180,7 +220,9 @@ impl Model {
                     Call::PermissionRespond { request_id, .. } if e.code == ErrorCode::NotFound => {
                         self.drop_permission(request_id);
                     }
-                    Call::ProjectAdd { path } => {
+                    // The Hub's New: the toast says why; no path field opens behind the Hub.
+                    Call::ProjectAdd { .. } if hub => {}
+                    Call::ProjectAdd { path, .. } => {
                         self.path_input.set(path);
                         self.enter_mode(Mode::AddProject);
                     }
@@ -274,9 +316,20 @@ impl Model {
                 vec![]
             }
             Call::ProjectAdd { .. } => {
+                let hub = self.hub_add(call);
                 let Some(project) = parse::<Project>(value) else {
                     return vec![];
                 };
+                if let Some(before) = hub {
+                    // The Hub stays: the canvas is new, existing or restored (hub-spec 6).
+                    match self.projects.iter_mut().find(|p| p.id == project.id) {
+                        Some(p) => *p = project.clone(),
+                        None => self.projects.push(project.clone()),
+                    }
+                    let live = self.menu_live(0);
+                    menu_live::added(&mut self.menu, &live, &project, before);
+                    return vec![];
+                }
                 let status = format!("project {} — Enter to write a prompt", project.name);
                 let id = project.id;
                 if !self.projects.iter().any(|p| p.id == id) {
@@ -513,12 +566,35 @@ impl Model {
                 self.timeout_secs = value.as_u64();
                 vec![]
             }
+            Call::SettingsGet { scope, key } if scope == "global" && key == ON_TIMEOUT => {
+                self.on_timeout = value.as_str().map(str::to_string);
+                vec![]
+            }
+            Call::SettingsGet { scope, key } if scope == "global" && key == USAGE_CLAUDE_KEY => {
+                self.claude_usage = if value.is_null() { None } else { parse(value) };
+                vec![]
+            }
             // The daemon stored a menu setting: show it.
             Call::SettingsSet { scope, key, value } if scope == "global" => {
                 match key.as_str() {
                     "permission_timeout_secs" => self.timeout_secs = value.as_u64(),
                     "model" => self.model_name = value.as_str().map(str::to_string),
+                    ON_TIMEOUT => self.on_timeout = value.as_str().map(str::to_string),
                     _ => {}
+                }
+                vec![]
+            }
+            Call::AllowRuleList {} => {
+                match parse(value) {
+                    Some(rules) => self.allow_rules = rules,
+                    // Keep the list it had rather than show every rule gone.
+                    None => self.notice("allow_rule.list: the answer did not read".into()),
+                }
+                vec![]
+            }
+            Call::UsageCost { .. } => {
+                if let Some(report) = parse::<CostReport>(value) {
+                    self.cost_report = Some(report);
                 }
                 vec![]
             }
@@ -723,6 +799,8 @@ impl Model {
                 self.projects.sort_by_key(|p| p.id);
             }
             Event::CollectionsUpdated { collections } => self.collections = collections,
+            Event::AllowRulesUpdated { rules } => self.allow_rules = rules,
+            Event::UsageUpdated { usage } => self.claude_usage = Some(usage),
             Event::ProjectActivity {
                 project_id,
                 running_since,

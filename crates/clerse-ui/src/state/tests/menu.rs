@@ -17,6 +17,22 @@ fn menu_model() -> Model {
                 key: "permission_timeout_secs".into()
             },
             Call::InboxList { since: 0 },
+            // H7b: the always-allowed tools and what a timeout does.
+            Call::AllowRuleList {},
+            Call::SettingsGet {
+                scope: "global".into(),
+                key: "permission_on_timeout".into()
+            },
+            // H7c: latest Claude plan limits.
+            Call::SettingsGet {
+                scope: "global".into(),
+                key: "usage.claude".into()
+            },
+            // H7d: 30-day aggregated API-equivalent cost.
+            Call::UsageCost {
+                days: 30,
+                tz_offset_min: 0
+            },
         ]
     );
     // The list answer asks only for the other project; no re-subscribe.
@@ -491,6 +507,182 @@ fn the_menu_loads_the_collection_list_and_keeps_it_current() {
     assert_eq!(m.collections, [inbox]);
 }
 
+/// H7b: Settings > Permissions shows the always-allowed tools and the timeout choice: asked for
+/// when the Hub opens (or the window connects on it), the list replaced by
+/// `allow_rules_updated`; the choice is a setting the Hub may write.
+#[test]
+fn the_hub_loads_the_always_allowed_tools_and_the_timeout_choice() {
+    use clerse_protocol::AllowRule;
+    let get = Call::SettingsGet {
+        scope: "global".into(),
+        key: "permission_on_timeout".into(),
+    };
+    let mut m = Model::new("/");
+    assert!(!m.on_connected().contains(&Call::AllowRuleList {}));
+    m.view = View::Menu;
+    for calls in [m.on_connected(), m.menu_refresh()] {
+        assert!(calls.contains(&Call::AllowRuleList {}) && calls.contains(&get));
+    }
+    let rule = AllowRule {
+        id: 4,
+        project_id: 1,
+        tool: "Bash".into(),
+        created_at: 1_700,
+    };
+    m.on_response(&Call::AllowRuleList {}, Ok(json!([rule.clone()])));
+    m.on_response(&get, Ok(json!("stop")));
+    let l = m.menu_live(0);
+    assert_eq!(
+        (l.allow_rules, l.on_timeout.as_deref()),
+        (vec![rule.clone()], Some("stop"))
+    );
+    // An answer that does not read keeps the list it had, and says so.
+    m.on_response(&Call::AllowRuleList {}, Ok(json!({"not": "a list"})));
+    assert_eq!(m.allow_rules, [rule]);
+    assert!(
+        m.error_status
+            .as_deref()
+            .unwrap()
+            .contains("allow_rule.list")
+    );
+    m.apply(Event::AllowRulesUpdated { rules: vec![] });
+    assert!(m.allow_rules.is_empty());
+    // The page's dropdown writes the choice; the stored value shows once the daemon took it.
+    let set = Call::SettingsSet {
+        scope: "global".into(),
+        key: "permission_on_timeout".into(),
+        value: json!("continue"),
+    };
+    assert_eq!(m.perform(Action::Send(set.clone())), vec![set.clone()]);
+    m.on_response(&set, Ok(Value::Null));
+    assert_eq!(m.menu_live(0).on_timeout.as_deref(), Some("continue"));
+}
+
+/// H7fix #7: undo/redo of an allow-rule call answered `not_found` (e.g. redo after a no-op
+/// restore because the tool was allowed again meanwhile) is a quiet no-op with no error toast;
+/// other errors still surface.
+#[test]
+fn allow_rule_undo_redo_not_found_is_a_quiet_no_op() {
+    use clerse_protocol::{AllowRule, ErrorCode, RpcError};
+    let mut m = menu_model();
+    m.allow_rules = vec![AllowRule {
+        id: 6,
+        project_id: 1,
+        tool: "Bash".into(),
+        created_at: 1_700,
+    }];
+    let del = Call::AllowRuleDelete { rule_id: 6 };
+    let restore = Call::AllowRuleRestore { rule_id: 6 };
+    let sent = m.perform(Action::Do {
+        label: "Bash in a".into(),
+        undo: vec![restore.clone()],
+        redo: vec![del.clone()],
+    });
+    assert_eq!(sent, vec![del.clone()]);
+    m.on_response(&del, Ok(Value::Null));
+
+    // Undo restores (daemon no-op because tool was allowed again), then redo sends delete for
+    // the old id and receives `not_found`: quiet no-op, no error toast, stale entry forgotten.
+    assert_eq!(m.perform(Action::Undo), vec![restore.clone()]);
+    m.on_response(&restore, Ok(Value::Null));
+    assert_eq!(m.perform(Action::Redo), vec![del.clone()]);
+    m.on_response(
+        &del,
+        Err(RpcError::new(
+            ErrorCode::NotFound,
+            "no always-allowed tool 6",
+        )),
+    );
+    assert_eq!(m.error_status, None);
+    assert_eq!(m.menu.toast_text(), Some("redid Bash in a"));
+    assert!(m.undo().is_empty(), "stale rule entry is forgotten");
+
+    // Undo answered `not_found` is a quiet no-op too.
+    m.menu.say("undid Bash in a");
+    m.on_response(
+        &restore,
+        Err(RpcError::new(
+            ErrorCode::NotFound,
+            "no always-allowed tool 6",
+        )),
+    );
+    assert_eq!(m.error_status, None);
+    assert_eq!(m.menu.toast_text(), Some("undid Bash in a"));
+
+    // Non-`not_found` failures still show an error toast.
+    m.on_response(&del, Err(RpcError::new(ErrorCode::Internal, "db locked")));
+    assert_eq!(m.menu.toast_text(), Some("allow_rule.delete: db locked"));
+    assert!(m.error_status.is_some());
+}
+
+/// H7c: Settings > Usage loads `global/usage.claude` when the Hub opens (or connects on it) and
+/// replaces it from `usage_updated`; null or unreadable values show empty safely.
+#[test]
+fn the_hub_loads_and_updates_claude_usage() {
+    use clerse_protocol::{ClaudeUsage, UsageWindow};
+    let get = Call::SettingsGet {
+        scope: "global".into(),
+        key: USAGE_CLAUDE_KEY.into(),
+    };
+    let mut m = Model::new("/");
+    assert!(!m.on_connected().contains(&get));
+    m.view = View::Menu;
+    for calls in [m.on_connected(), m.menu_refresh()] {
+        assert!(calls.contains(&get));
+    }
+    let mut windows = std::collections::BTreeMap::new();
+    windows.insert(
+        "five_hour".into(),
+        UsageWindow {
+            utilization: 0.34,
+            resets_at: 1_800_000_000_000,
+            status: "allowed".into(),
+        },
+    );
+    let report = ClaudeUsage {
+        windows,
+        received_at: 1_764_000_000_000,
+    };
+    m.on_response(&get, Ok(json!(report)));
+    assert_eq!(m.menu_live(0).claude_usage.as_ref(), Some(&report));
+    m.on_response(&get, Ok(Value::Null));
+    assert_eq!(m.menu_live(0).claude_usage, None);
+    let mut next = report.clone();
+    next.received_at += 60_000;
+    m.apply(Event::UsageUpdated {
+        usage: next.clone(),
+    });
+    assert_eq!(m.menu_live(0).claude_usage.as_ref(), Some(&next));
+}
+
+/// H7d: Settings > Cost requests `usage.cost` with the model's local UTC offset when the Hub
+/// opens (or connects on it) and exposes the returned `CostReport` to `hub::live`.
+#[test]
+fn the_hub_loads_cost_report_with_local_tz_offset() {
+    use clerse_protocol::{CostDay, CostReport};
+    let mut m = Model::new("/");
+    m.tz = crate::hub::live::when::Tz(jiff::tz::TimeZone::fixed(jiff::tz::Offset::constant(-5)));
+    let call = Call::UsageCost {
+        days: 30,
+        tz_offset_min: -300,
+    };
+    assert!(!m.on_connected().contains(&call));
+    m.view = View::Menu;
+    for calls in [m.on_connected(), m.menu_refresh()] {
+        assert!(calls.contains(&call));
+    }
+    let report = CostReport {
+        total_usd: 42.5,
+        days: vec![CostDay {
+            day: "2026-12-08".into(),
+            usd: 42.5,
+        }],
+        ..Default::default()
+    };
+    m.on_response(&call, Ok(json!(report)));
+    assert_eq!(m.menu_live(0).cost_report.as_ref(), Some(&report));
+}
+
 #[test]
 fn the_menu_sends_project_and_owner_chat_updates_and_keeps_archived_ones() {
     use clerse_protocol::{Author, ItemState};
@@ -788,6 +980,20 @@ fn ctrl_n_in_the_hub_leaves_for_the_add_by_path_field() {
     assert_eq!(m.path_input.text, "/home/me");
 }
 
+#[test]
+fn the_menu_carries_the_daemon_paths_resolved_at_start() {
+    let mut m = Model::new("/w");
+    m.daemon_paths = (
+        "/run/user/1/clerse.sock".into(),
+        "~/.local/share/clerse".into(),
+    );
+    let l = m.menu_live(0);
+    assert_eq!(
+        (l.socket.as_str(), l.data_dir.as_str()),
+        ("/run/user/1/clerse.sock", "~/.local/share/clerse")
+    );
+}
+
 /// `menu_model()` with the collections Inbox, Work and Other (ids 1 to 3).
 fn filed_model() -> Model {
     let mut m = menu_model();
@@ -864,5 +1070,129 @@ fn undoing_a_move_sends_canvases_whose_old_collection_is_gone_to_the_inbox() {
         [Call::ProjectUpdateMany {
             updates: vec![patch(1, INBOX), patch(2, INBOX)]
         }]
+    );
+}
+
+/// H8a: the Hub's New sends `project.add` for the picked folder, filed in the viewed
+/// collection; the answer stays on the Hub. An existing canvas opens (and the Hub closes) only
+/// when its timer says so, and not once the Hub has closed. A refusal is the toast, with no
+/// path field behind the Hub; a pick from the canvas (`ctrl-o`) opens the workspace as before.
+#[test]
+fn the_hubs_new_adds_in_the_viewed_collection_and_opens_an_existing_canvas_later() {
+    use crate::hub::live::{Click, HomeView};
+    use clerse_protocol::{ErrorCode, ItemState, RpcError};
+    let mut m = filed_model();
+    m.menu_click(Click::Collection(1));
+    let sent = m.add_folder("/home/me/new".into());
+    let add = Call::ProjectAdd {
+        path: "/home/me/new".into(),
+        collection_id: Some(2),
+    };
+    assert_eq!(sent, std::slice::from_ref(&add));
+    let mut fresh = project(5, "new");
+    fresh.collection_id = 2;
+    assert!(m.on_response(&add, Ok(json!(fresh))).is_empty());
+    assert_eq!((m.view, m.menu.ws), (View::Menu, Some(5)));
+    assert!(m.projects.iter().any(|p| p.id == 5));
+
+    // b was archived; the restore's event lands before the answer.
+    let mut b = project(2, "b");
+    b.state = ItemState::Archived;
+    m.apply(Event::ProjectUpdated { project: b.clone() });
+    let add = m.add_folder("/home/me/b".into()).remove(0);
+    b.state = ItemState::Active;
+    m.apply(Event::ProjectUpdated { project: b.clone() });
+    m.on_response(&add, Ok(json!(b)));
+    assert_eq!(m.menu.home_view, HomeView::Recent);
+    assert_eq!(
+        m.menu.toast_text(),
+        Some("Already a canvas in Inbox, restored from Archive, opening it")
+    );
+    let serial = crate::hub::live::open_timer(&mut m.menu).unwrap();
+    m.menu_open_due(serial);
+    assert_eq!((m.view, m.project), (View::Canvas, Some(2)));
+
+    // The Hub closed before the timer: nothing opens.
+    press(&mut m, &["tab"]);
+    let add = m.add_folder("/home/me/a".into()).remove(0);
+    m.on_response(&add, Ok(json!(project(1, "a"))));
+    let serial = crate::hub::live::open_timer(&mut m.menu).unwrap();
+    press(&mut m, &["tab"]);
+    let at = (m.view, m.project);
+    assert!(m.menu_open_due(serial).is_empty());
+    assert_eq!((m.view, m.project), at);
+
+    // Refused from the Hub: the toast only.
+    press(&mut m, &["tab"]);
+    let add = m.add_folder("/gone".into()).remove(0);
+    m.on_response(
+        &add,
+        Err(RpcError::new(ErrorCode::BadRequest, "no such dir")),
+    );
+    assert_eq!(m.menu.toast_text(), Some("project.add: no such dir"));
+    assert_eq!((m.view, m.mode), (View::Menu, Mode::Normal));
+
+    // From the canvas: no collection, and the answer opens it.
+    press(&mut m, &["tab"]);
+    let add = m.add_folder("/home/me/c".into()).remove(0);
+    assert_eq!(
+        add,
+        Call::ProjectAdd {
+            path: "/home/me/c".into(),
+            collection_id: None
+        }
+    );
+    m.on_response(&add, Ok(json!(project(6, "c"))));
+    assert_eq!((m.view, m.project), (View::Canvas, Some(6)));
+}
+
+/// H8afix: every Hub add in flight is answered as the Hub's, matched by its call: a second add
+/// before the first answer never falls through to the canvas path (opening the workspace behind
+/// the Hub, or the path field on a refusal). One that never got an answer (send failed, socket
+/// closed) is dropped.
+#[test]
+fn each_hub_add_in_flight_is_answered_on_the_hub() {
+    use clerse_protocol::{ErrorCode, RpcError};
+    let mut m = filed_model();
+    let first = m.add_folder("/home/me/x".into()).remove(0);
+    let second = m.add_folder("/home/me/y".into()).remove(0);
+    assert_eq!(m.menu.adding.len(), 2);
+    m.on_response(&first, Ok(json!(project(7, "x"))));
+    m.on_response(
+        &second,
+        Err(RpcError::new(ErrorCode::BadRequest, "no such dir")),
+    );
+    assert_eq!(
+        (m.view, m.mode, m.menu.ws),
+        (View::Menu, Mode::Normal, Some(7))
+    );
+    assert!(m.menu.adding.is_empty());
+
+    let lost = m.add_folder("/home/me/z".into()).remove(0);
+    m.on_send_failed(&lost);
+    assert!(m.menu.adding.is_empty());
+    m.add_folder("/home/me/z".into());
+    m.on_disconnected("gone");
+    assert!(m.menu.adding.is_empty());
+}
+
+/// H8afix: `ctrl-o` asks for a folder only while nothing is open over the Hub's list.
+#[test]
+fn ctrl_o_waits_for_the_hubs_sheet_and_fields_to_close() {
+    use crate::hub::live::{Editing, Layer};
+    let mut m = filed_model();
+    assert!(m.can_pick_folder());
+    m.menu.layer = Layer::Settings;
+    assert!(!m.can_pick_folder());
+    m.menu.layer = Layer::None;
+    m.menu.editing = Editing::Why;
+    assert!(!m.can_pick_folder());
+    m.menu.editing = Editing::None;
+    press(&mut m, &["tab"]);
+    assert_eq!(m.view, View::Canvas);
+    m.menu.editing = Editing::Why;
+    assert!(
+        m.can_pick_folder(),
+        "the canvas: the Hub's state does not count"
     );
 }

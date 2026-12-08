@@ -184,10 +184,9 @@ pub(super) fn activate(st: &mut MenuState, live: &Live, item: SideFocus) -> Opti
             }
             Some(Action::Close)
         }
-        // Settings, until the Daemon section has its own page (H7a).
+        // The card opens Settings on its own section (menu.js `data-act="daemon"`).
         SideFocus::Daemon => {
-            st.layer = Layer::Settings;
-            st.row = 0;
+            open_settings(st, Some(Section::Daemon));
             None
         }
     }
@@ -213,6 +212,19 @@ pub(super) fn add(st: &mut MenuState, live: &Live) -> Option<Action> {
         return None;
     }
     Some(Action::Send(Call::CollectionAdd { name }))
+}
+
+/// "13 canvases, 81 chats": the daemon card's detail line and the Daemon page's count row. Canvases
+/// that are not archived; chats in every workspace.
+pub(super) fn daemon_counts(cx: &Ctx) -> String {
+    let active = cx
+        .live
+        .projects
+        .iter()
+        .filter(|p| p.state.is_active())
+        .count();
+    let chats: usize = cx.all.iter().map(Ws::chat_count).sum();
+    format!("{}, {}", canvases(active), plural(chats, "chat"))
 }
 
 /// "3 canvases", "1 canvas".
@@ -328,8 +340,6 @@ pub(super) fn sidebar(cx: &Ctx) -> Sidebar {
         .filter(|p| HomeView::Archive.passes(p))
         .count();
     let waiting = waiting(live, st).count();
-    let active = live.projects.iter().filter(|p| p.state.is_active()).count();
-    let chats: usize = cx.all.iter().map(Ws::chat_count).sum();
     Sidebar {
         new_label: s("New"),
         // Recent has no count; Archive counts the archived (hub-spec 1).
@@ -376,7 +386,6 @@ pub(super) fn sidebar(cx: &Ctx) -> Sidebar {
         } else {
             "Daemon stopped"
         }),
-        // Canvases that are not archived; chats in every workspace.
-        daemon_detail: format!("{}, {}", canvases(active), plural(chats, "chat")),
+        daemon_detail: daemon_counts(cx),
     }
 }

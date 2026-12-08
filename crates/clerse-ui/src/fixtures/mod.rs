@@ -28,7 +28,7 @@ pub const DEV: [&str; 6] = [
 ];
 
 /// Menu and overlay fixtures: loaded by `menu::load` (a `MenuScene`, not a [`Scene`]).
-pub const MENU: [&str; 24] = [
+pub const MENU: [&str; 37] = [
     "menu-1",
     "misc-7",
     // The live Hub's sidebar (H2b): `menu::hub`.
@@ -53,11 +53,30 @@ pub const MENU: [&str; 24] = [
     // Dragging rows onto a collection (H4b): `menu::hub`.
     "hub-list-drag",
     "hub-list-dropped",
+    // New, folder first (H8a): `menu::hub`.
+    "hub-list-new",
+    "hub-list-existing",
+    "hub-list-restored",
     // Waiting (H6): `menu::hub`.
     "hub-waiting",
     "hub-waiting-open",
     "hub-waiting-keys",
     "hub-waiting-empty",
+    // The settings sheet (H7a): Daemon, Permissions, and Daemon in a narrow window (shoot it at
+    // SHOT_W=900).
+    "hub-settings-daemon",
+    "hub-settings-permissions",
+    "hub-settings-keys",
+    // Permissions (H7b): its choice open, and no always-allowed tool.
+    "hub-settings-dropdown",
+    "hub-settings-norules",
+    // Usage (H7c): both bars, folded header, and empty state.
+    "hub-settings-usage",
+    "hub-settings-usage-folded",
+    "hub-settings-usage-empty",
+    // Cost (H7d): 30-day Claude spend and empty state.
+    "hub-settings-cost",
+    "hub-settings-cost-empty",
 ];
 
 const GALLERY: [&str; 3] = ["gallery", "gallery-menu", "gallery-md"];

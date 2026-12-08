@@ -2,15 +2,20 @@
 //!
 //! The answer is written to the asking process's stdin through the `stdin` channel stored with
 //! each pending entry, so whoever resolves it (client, timer, turn end) needs no other handle.
+//!
+//! "Allow always" answers are rules in the store (`allow_rules`, ADR 0012), kept across restarts
+//! until removed (`allow_rule.delete`); a request a rule covers is allowed here without asking.
+//! When the deadline passes the request is denied; with `global/permission_on_timeout = stop`
+//! the turn is also stopped, through the same path as `turn.cancel`.
 
 use crate::App;
 use crate::data::store::now_ms;
 use clerse_protocol::{
-    DecidedPermission, Decision, ErrorCode, Event, Inbox, NodeId, PermissionOutcome,
-    PermissionRequest, ProjectId, RpcError,
+    AllowRule, AllowRuleId, DecidedPermission, Decision, ErrorCode, Event, Inbox, NodeId,
+    PermissionOutcome, PermissionRequest, ProjectId, RpcError,
 };
 use serde_json::{Value, json};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::mpsc::UnboundedSender;
@@ -29,13 +34,14 @@ const DEFAULT_TIMEOUT_SECS: f64 = 60.0;
 #[derive(Default)]
 pub struct Permissions {
     inner: Mutex<Inner>,
+    /// Held while a rule is changed and `allow_rules_updated` sent, so those events go out in
+    /// the order the changes were stored. Taken before the store lock, never inside it.
+    rule_changes: Mutex<()>,
 }
 
 #[derive(Default)]
 struct Inner {
     pending: HashMap<String, Pending>,
-    /// "Allow always" answers, per (project, tool), for this daemon's lifetime (ADR 0001 #8).
-    always: HashSet<(ProjectId, String)>,
 }
 
 struct Pending {
@@ -48,11 +54,17 @@ struct Pending {
     turn: UnboundedSender<PermUpdate>,
     /// Questions and other must-ask requests: "allow always" is never remembered for them.
     interactive: bool,
+    /// The turn runs in plan mode: "allow always" allows this request once and is not persisted.
+    plan_mode: bool,
 }
 
 impl Permissions {
     fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn rule_changes(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.rule_changes.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// All pending requests, any project (permission events are not project-filtered).
@@ -136,6 +148,27 @@ fn timeout_secs(setting: Option<Value>) -> f64 {
         .map_or(DEFAULT_TIMEOUT_SECS, |s| s.clamp(1.0, MAX_TIMEOUT_SECS))
 }
 
+/// What a timed-out request does besides being denied (`global/permission_on_timeout`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OnTimeout {
+    /// "Deny and keep going": Claude is told no and carries on (the default).
+    Continue,
+    /// "Deny and stop": the turn stops too, until the user is back.
+    Stop,
+}
+
+/// The setting key and its two values, checked by `settings.set`.
+pub const ON_TIMEOUT_KEY: &str = "permission_on_timeout";
+pub const ON_TIMEOUT_VALUES: [&str; 2] = ["continue", "stop"];
+
+/// The `permission_on_timeout` setting; missing or anything but `"stop"` → [`OnTimeout::Continue`].
+fn on_timeout(setting: Option<Value>) -> OnTimeout {
+    match setting.as_ref().and_then(Value::as_str) {
+        Some("stop") => OnTimeout::Stop,
+        _ => OnTimeout::Continue,
+    }
+}
+
 /// Auto-allow if remembered, else park the request, tell clients, and arm the deadline.
 pub fn on_request(
     app: &Arc<App>,
@@ -153,10 +186,13 @@ pub fn on_request(
     let remembered = !interactive
         && !ask.plan_mode
         && app
-            .perms
-            .lock()
-            .always
-            .contains(&(project_id, ask.tool_name.clone()));
+            .store
+            .is_always_allowed(project_id, &ask.tool_name)
+            // A rule that cannot be read is not applied: the request asks.
+            .unwrap_or_else(|e| {
+                eprintln!("clerse-daemon: could not read the always-allowed tools: {e}");
+                false
+            });
     if remembered {
         let now = now_ms();
         let _ = stdin.send(allow_line(&ask.request_id, ask.input));
@@ -207,6 +243,7 @@ pub fn on_request(
             stdin,
             turn,
             interactive,
+            plan_mode: ask.plan_mode,
         },
     );
     app.emit(project_id, Event::ControlRequest(req));
@@ -214,17 +251,50 @@ pub fn on_request(
     let timer_app = app.clone();
     app.spawn(async move {
         tokio::time::sleep(Duration::from_secs_f64(secs)).await;
-        // No-op if a client already answered.
-        let msg = "Timed out waiting for approval in Clerse";
-        resolve(
-            &timer_app,
-            &public_id,
-            Decision::Deny,
-            None,
-            Some(msg.into()),
-            PermissionOutcome::TimedOut,
-        );
+        on_timeout_expired(&timer_app, node_id, &public_id);
     });
+}
+
+fn on_timeout_expired(app: &Arc<App>, node_id: NodeId, public_id: &str) {
+    let setting = app.store.get_setting("global", ON_TIMEOUT_KEY);
+    let stop = match on_timeout(setting.ok().flatten()) {
+        OnTimeout::Stop => chat_of(app, node_id),
+        OnTimeout::Continue => None,
+    };
+    // Keep going: the CLI is told no and carries on. Stop: it is told nothing yet, so it is still
+    // waiting (it cannot act, or finish the turn) when its turn is stopped below; if the chat
+    // cannot be found or no turn slot is notified, we fall back to sending the deny line so the
+    // CLI is never left waiting. A no-op if a client already answered: then the turn is left alone.
+    let msg = "Timed out waiting for approval in Clerse";
+    let res = resolve(
+        app,
+        public_id,
+        Decision::Deny,
+        None,
+        Some(msg.into()),
+        PermissionOutcome::TimedOut,
+        stop.is_none(),
+    );
+    // "Deny and stop": stop the turn the way `turn.cancel` does (the process is killed, the
+    // reply ends `cancelled`, its tool row says `timed_out`). If no slot was notified, send the
+    // withheld deny line so the CLI is never left waiting on its control request.
+    if let (Some(root), Resolved::Withheld { stdin, line }) = (stop, res)
+        && !app.cancel_turns(Some(root))
+    {
+        let _ = stdin.send(line);
+    }
+}
+
+/// The chat (root node) a request's turn belongs to, for "Deny and stop".
+fn chat_of(app: &App, node_id: NodeId) -> Option<NodeId> {
+    crate::drivers::claude::root_of(app, node_id)
+        .map_err(|e| {
+            eprintln!(
+                "clerse-daemon: a timed-out request cannot stop its turn ({node_id}): {}",
+                e.message
+            )
+        })
+        .ok()
 }
 
 /// A client's `permission.respond`.
@@ -239,17 +309,41 @@ pub fn respond(
         Decision::Allow | Decision::AllowAlways => PermissionOutcome::Allowed,
         Decision::Deny | Decision::Defer => PermissionOutcome::Denied,
     };
-    if resolve(app, request_id, decision, updated_input, message, outcome) {
-        Ok(())
-    } else {
-        Err(RpcError::new(
+    match resolve(
+        app,
+        request_id,
+        decision,
+        updated_input,
+        message,
+        outcome,
+        true,
+    ) {
+        Resolved::NotPending => Err(RpcError::new(
             ErrorCode::NotFound,
             format!("no pending permission request {request_id}"),
-        ))
+        )),
+        Resolved::Sent | Resolved::Withheld { .. } => Ok(()),
     }
 }
 
-/// Answer one pending request. Returns false if it was not pending (already answered/expired).
+/// Outcome of [`resolve`].
+enum Resolved {
+    /// Request was not pending (already answered or expired).
+    NotPending,
+    /// Answered and written to the asking CLI process.
+    Sent,
+    /// Answered without writing to the CLI yet (`tell_cli = false`); the caller cancels the turn,
+    /// or sends `line` to `stdin` if no turn slot was notified.
+    Withheld {
+        stdin: UnboundedSender<String>,
+        line: String,
+    },
+}
+
+/// Answer one pending request.
+/// `tell_cli`: write the answer to the asking process; false only when its turn is about to be
+/// stopped, so the process never gets an answer to act on (the caller receives [`Resolved::Withheld`]
+/// to send as a fallback if stopping finds no turn slot).
 fn resolve(
     app: &Arc<App>,
     request_id: &str,
@@ -257,18 +351,18 @@ fn resolve(
     updated_input: Option<Value>,
     message: Option<String>,
     outcome: PermissionOutcome,
-) -> bool {
+    tell_cli: bool,
+) -> Resolved {
     let Some(p) = app.perms.lock().pending.remove(request_id) else {
-        return false;
+        return Resolved::NotPending;
     };
     let allowed = matches!(decision, Decision::Allow | Decision::AllowAlways);
     let line = match decision {
         Decision::Allow | Decision::AllowAlways => {
-            if decision == Decision::AllowAlways && !p.interactive {
-                app.perms
-                    .lock()
-                    .always
-                    .insert((p.req.project_id, p.req.tool_name.clone()));
+            // Stored before the allow goes out, so the turn's next request already finds it.
+            // Interactive requests and plan turns allow once without persisting a rule.
+            if decision == Decision::AllowAlways && !p.interactive && !p.plan_mode {
+                remember(app, p.req.project_id, &p.req.tool_name);
             }
             allow_line(&p.cli_id, updated_input.unwrap_or(p.req.input.clone()))
         }
@@ -288,8 +382,16 @@ fn resolve(
     let now = now_ms();
     // The turn hears first, so its node shows the outcome before the CLI's tool_result lands.
     notify_turn(&p.turn, p.req.tool_use_id.clone(), outcome, now);
-    // Err means the process already exited; nothing left to tell it.
-    let _ = p.stdin.send(line);
+    let out = if tell_cli {
+        // Err means the process already exited; nothing left to tell it.
+        let _ = p.stdin.send(line);
+        Resolved::Sent
+    } else {
+        Resolved::Withheld {
+            stdin: p.stdin,
+            line,
+        }
+    };
     app.emit(
         p.req.project_id,
         Event::PermissionResolved {
@@ -301,7 +403,72 @@ fn resolve(
             resolved_at: Some(now),
         },
     );
-    true
+    out
+}
+
+/// Store "allow always" for `tool` in `project` and tell every client, unless a rule already
+/// covers it. A store error is logged: the answer itself (allow) still goes out.
+fn remember(app: &App, project: ProjectId, tool: &str) {
+    let _order = app.perms.rule_changes();
+    match app.store.add_allow_rule(project, tool, now_ms()) {
+        Ok(true) => rules_changed(app),
+        Ok(false) => {}
+        Err(e) => eprintln!("clerse-daemon: could not remember {tool} as always allowed: {e}"),
+    }
+}
+
+/// Send every client the whole rule list (`allow_rules_updated`). Called with
+/// [`Permissions::rule_changes`] held.
+fn rules_changed(app: &App) {
+    match app.store.allow_rules() {
+        Ok(rules) => app.emit_to_all(Event::AllowRulesUpdated { rules }),
+        Err(e) => eprintln!("clerse-daemon: could not list the always-allowed tools: {e}"),
+    }
+}
+
+/// `allow_rule.list`.
+pub fn allow_rules(app: &App) -> Result<Vec<AllowRule>, RpcError> {
+    app.store
+        .allow_rules()
+        .map_err(crate::drivers::claude::internal)
+}
+
+/// `allow_rule.delete`: the tool asks again in that workspace.
+pub fn delete_rule(app: &App, id: AllowRuleId) -> Result<(), RpcError> {
+    let _order = app.perms.rule_changes();
+    let removed = app
+        .store
+        .delete_allow_rule(id, now_ms())
+        .map_err(crate::drivers::claude::internal)?;
+    if !removed {
+        return Err(RpcError::new(
+            ErrorCode::NotFound,
+            format!("no always-allowed tool {id}"),
+        ));
+    }
+    rules_changed(app);
+    Ok(())
+}
+
+/// `allow_rule.restore`: undo [`delete_rule`].
+pub fn restore_rule(app: &App, id: AllowRuleId) -> Result<(), RpcError> {
+    let _order = app.perms.rule_changes();
+    match app
+        .store
+        .restore_allow_rule(id)
+        .map_err(crate::drivers::claude::internal)?
+    {
+        None => Err(RpcError::new(
+            ErrorCode::NotFound,
+            format!("no always-allowed tool {id}"),
+        )),
+        Some(back) => {
+            if back {
+                rules_changed(app);
+            }
+            Ok(())
+        }
+    }
 }
 
 fn notify_turn(
@@ -392,5 +559,141 @@ mod tests {
         assert_eq!(timeout_secs(Some(json!(-5))), 1.0);
         assert_eq!(timeout_secs(Some(json!(30))), 30.0);
         assert_eq!(timeout_secs(Some(json!(1e12))), 86_400.0);
+    }
+
+    #[test]
+    fn only_stop_stops_the_turn_on_a_timeout() {
+        assert_eq!(on_timeout(None), OnTimeout::Continue);
+        assert_eq!(on_timeout(Some(json!("continue"))), OnTimeout::Continue);
+        assert_eq!(on_timeout(Some(json!("stop"))), OnTimeout::Stop);
+        // Anything else (a value written around `settings.set`) keeps going: never a guess
+        // that stops work.
+        assert_eq!(on_timeout(Some(json!("STOP"))), OnTimeout::Continue);
+        assert_eq!(on_timeout(Some(json!(true))), OnTimeout::Continue);
+    }
+
+    fn test_app() -> (tempfile::TempDir, Arc<App>, ProjectId, NodeId, NodeId) {
+        use clerse_protocol::{NodeContent, NodeStatus, Role};
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::data::store::Store::open(&dir.path().join("perms.db")).unwrap();
+        let proj = store.add_project("/p/demo", "demo").unwrap();
+        let root = store
+            .insert_node(
+                proj.id,
+                None,
+                Role::User,
+                NodeStatus::Done,
+                NodeContent {
+                    text: "hi".into(),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let asst = store
+            .insert_node(
+                proj.id,
+                Some(root.id),
+                Role::Assistant,
+                NodeStatus::Streaming,
+                NodeContent::default(),
+            )
+            .unwrap();
+        (dir, App::for_test(store), proj.id, root.id, asst.id)
+    }
+
+    fn bash_ask(request_id: &str, plan_mode: bool) -> Ask {
+        Ask {
+            request_id: request_id.into(),
+            tool_use_id: Some(format!("tu_{request_id}")),
+            tool_name: "Bash".into(),
+            input: json!({"command": "ls"}),
+            description: None,
+            decision_reason: None,
+            requires_user_interaction: false,
+            plan_mode,
+        }
+    }
+
+    #[tokio::test]
+    async fn deny_and_stop_sends_deny_line_when_no_turn_slot_is_notified() {
+        let (_dir, app, pid, root, asst) = test_app();
+        app.store
+            .set_setting("global", ON_TIMEOUT_KEY, &json!("stop"))
+            .unwrap();
+        app.store
+            .set_setting("global", "permission_timeout_secs", &json!(60))
+            .unwrap();
+
+        // With an active turn slot for `root`, "Deny and stop" wakes the slot and sends nothing
+        // to the CLI stdin (the turn task cancels and kills the CLI).
+        let slot = app.claim_turn(root, 2).unwrap();
+        let (stdin_tx, mut stdin_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (turn_tx, mut turn_rx) = tokio::sync::mpsc::unbounded_channel();
+        on_request(&app, pid, asst, stdin_tx, turn_tx, bash_ask("r1", false));
+        let pub1 = format!("{asst}:r1");
+        on_timeout_expired(&app, asst, &pub1);
+        tokio::time::timeout(Duration::from_millis(100), slot.notified())
+            .await
+            .expect("turn slot must be notified");
+        assert!(
+            stdin_rx.try_recv().is_err(),
+            "CLI must not get an answer when its turn slot was notified"
+        );
+        assert_eq!(
+            turn_rx.try_recv().unwrap().outcome,
+            PermissionOutcome::TimedOut
+        );
+        app.release_turn(root);
+
+        // Without a matching turn slot (e.g. slot already released or key mismatch), "Deny and
+        // stop" must fall back to sending the deny line so the CLI is never left waiting.
+        let (stdin_tx, mut stdin_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (turn_tx, mut turn_rx) = tokio::sync::mpsc::unbounded_channel();
+        on_request(&app, pid, asst, stdin_tx, turn_tx, bash_ask("r2", false));
+        let pub2 = format!("{asst}:r2");
+        on_timeout_expired(&app, asst, &pub2);
+        let line = stdin_rx
+            .try_recv()
+            .expect("CLI must receive fallback deny line when no turn slot was notified");
+        assert!(line.contains("\"behavior\":\"deny\""), "{line}");
+        assert!(
+            line.contains("Timed out waiting for approval in Clerse"),
+            "{line}"
+        );
+        assert_eq!(
+            turn_rx.try_recv().unwrap().outcome,
+            PermissionOutcome::TimedOut
+        );
+    }
+
+    #[tokio::test]
+    async fn allow_always_in_plan_turn_allows_once_without_persisting_a_rule() {
+        let (_dir, app, pid, _root, asst) = test_app();
+        let (stdin_tx, mut stdin_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (turn_tx, mut turn_rx) = tokio::sync::mpsc::unbounded_channel();
+        on_request(&app, pid, asst, stdin_tx, turn_tx, bash_ask("p1", true));
+        let pub1 = format!("{asst}:p1");
+
+        respond(&app, &pub1, Decision::AllowAlways, None, None).unwrap();
+        let line = stdin_rx.try_recv().expect("request itself is allowed");
+        assert!(line.contains("\"behavior\":\"allow\""), "{line}");
+        assert_eq!(
+            turn_rx.try_recv().unwrap().outcome,
+            PermissionOutcome::Allowed
+        );
+        assert!(
+            app.store.allow_rules().unwrap().is_empty(),
+            "allow_always in a plan turn must not persist a rule"
+        );
+
+        // A later normal turn in the same project must still prompt.
+        let (stdin_tx2, mut stdin_rx2) = tokio::sync::mpsc::unbounded_channel();
+        let (turn_tx2, _turn_rx2) = tokio::sync::mpsc::unbounded_channel();
+        on_request(&app, pid, asst, stdin_tx2, turn_tx2, bash_ask("a1", false));
+        assert!(
+            stdin_rx2.try_recv().is_err(),
+            "normal turn must not auto-allow from plan-turn allow_always"
+        );
+        assert_eq!(app.perms.pending().len(), 1);
     }
 }

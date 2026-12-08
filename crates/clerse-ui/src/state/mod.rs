@@ -10,10 +10,10 @@
 //! `"end"`; control chords are `"ctrl-n"` etc.
 
 use clerse_protocol::{
-    Aside, AsideId, AttachmentInput, Call, CanvasLayout, Collection, DecidedPermission, Decision,
-    EndReason, ErrorCode, Event, Inbox, Node, NodeId, NodeStatus, PermissionOutcome,
-    PermissionRequest, PlanTask, Project, ProjectId, Role, RpcError, ToolCall, ToolPermission,
-    TurnStarted, ViewId, preorder,
+    AllowRule, Aside, AsideId, AttachmentInput, Call, CanvasLayout, ClaudeUsage, Collection,
+    CostReport, DecidedPermission, Decision, EndReason, ErrorCode, Event, Inbox, Node, NodeId,
+    NodeStatus, PermissionOutcome, PermissionRequest, PlanTask, Project, ProjectId, Role, RpcError,
+    ToolCall, ToolPermission, TurnStarted, USAGE_CLAUDE_KEY, ViewId, preorder,
 };
 use serde_json::{Map, Value};
 use std::collections::{BTreeSet, HashMap};
@@ -155,9 +155,22 @@ pub fn expand_tilde(path: &str, home: Option<&str>) -> String {
     }
 }
 
+/// The socket and data paths for display. `clerse_protocol` panics when it has neither a home
+/// nor an override, so those cases show nothing.
+fn daemon_paths(home: Option<&str>) -> (String, String) {
+    let set = |k| std::env::var_os(k).is_some();
+    if home.is_none() && !(set("CLERSE_SOCKET") && set("CLERSE_DATA_DIR")) {
+        return Default::default();
+    }
+    let shown = |p: std::path::PathBuf| tildify(&p.display().to_string(), home);
+    (
+        shown(clerse_protocol::socket_path()),
+        shown(clerse_protocol::data_dir()),
+    )
+}
+
 /// The inverse of [`expand_tilde`] for display: a path under `home` starts with `~`; anything
 /// else is unchanged.
-// (H6: the same function as lane-b's H7a; keep one copy at the merge.)
 pub fn tildify(path: &str, home: Option<&str>) -> String {
     let Some(h) = home
         .map(|h| h.trim_end_matches('/'))
@@ -278,6 +291,10 @@ pub struct Model {
     cwd: String,
     /// For expanding `~` in the add-project path.
     pub home: Option<String>,
+    /// The daemon's socket and data directory as the Hub's Daemon page shows them (home as `~`),
+    /// resolved once at start (`CLERSE_SOCKET` is set by then). Empty where they cannot be
+    /// resolved (no home and no override). Tests set them.
+    pub daemon_paths: (String, String),
     /// The status text that is an error, if the current status is one.
     error_status: Option<String>,
     /// The status text that belongs to one node's window (a turn's "streaming…"), with it.
@@ -319,13 +336,27 @@ pub struct Model {
     /// `project_activity` per workspace since connecting (`hub::live::Live::activity`);
     /// cleared on disconnect.
     pub activity: HashMap<ProjectId, Option<i64>>,
+    /// The always-allowed tools (`allow_rule.list` when the Hub opens, then
+    /// `allow_rules_updated`), newest first. Empty until the Hub first shows.
+    pub allow_rules: Vec<AllowRule>,
+    /// `global/permission_on_timeout`, read when the Hub opens; None = the daemon default.
+    pub on_timeout: Option<String>,
+    /// `global/usage.claude`, read when the Hub opens and updated live by `usage_updated`.
+    pub claude_usage: Option<ClaudeUsage>,
+    /// `usage.cost`, read when the Hub opens.
+    pub cost_report: Option<CostReport>,
 }
 
-/// The two settings the menu may write (SPEC §7.7); `global/claude_bin` never.
-const MENU_SETTINGS: [&str; 2] = ["permission_timeout_secs", "model"];
+/// What a timed-out request does besides being denied ("continue" or "stop").
+const ON_TIMEOUT: &str = "permission_on_timeout";
+
+/// The settings the menu may write (SPEC §7.7); `global/claude_bin` never.
+const MENU_SETTINGS: [&str; 3] = ["permission_timeout_secs", "model", ON_TIMEOUT];
 
 impl Model {
     pub fn new(cwd: &str) -> Self {
+        let home = directories::BaseDirs::new().map(|d| d.home_dir().display().to_string());
+        let daemon_paths = daemon_paths(home.as_deref());
         Model {
             projects: vec![],
             collections: vec![],
@@ -367,7 +398,8 @@ impl Model {
             queued_prompt: None,
             resend: None,
             cwd: cwd.to_string(),
-            home: directories::BaseDirs::new().map(|d| d.home_dir().display().to_string()),
+            home,
+            daemon_paths,
             error_status: None,
             status_node: None,
             fork_heads: BTreeSet::new(),
@@ -384,6 +416,10 @@ impl Model {
             tz: Default::default(),
             system_tz: false,
             activity: HashMap::new(),
+            allow_rules: vec![],
+            on_timeout: None,
+            claude_usage: None,
+            cost_report: None,
         }
     }
 

@@ -80,9 +80,8 @@ fn sh(s: &str) -> SharedString {
 }
 /// How the screens report a mouse click. A click for the model (`Click`) is emitted as an event;
 /// the workbench hands it to `Model::menu_click` -> `hub::live::click` -> `Action`, the same
-/// actions the keys produce. A click on a control the model knows nothing of
-/// (the sheet's fixture toggles, the slider while it moves) is applied to this view's own
-/// [`SheetUi`].
+/// actions the keys produce. A control the model knows nothing of (the slider while it moves)
+/// is applied to this view's own [`SheetUi`].
 #[derive(Clone)]
 pub struct Tx {
     me: WeakEntity<MenuView>,
@@ -353,12 +352,31 @@ impl MenuView {
     pub fn set_scene(&mut self, scene: MenuScene, cx: &mut Context<Self>) {
         if self.scene != scene {
             let timeout = |s: &MenuScene| match &s.overlay {
-                Some(Overlay::Settings(x)) => Some(x.timeout.value),
+                Some(Overlay::Settings(x)) => match &x.page {
+                    Page::Permissions(p) => Some(p.timeout.value),
+                    _ => None,
+                },
                 _ => None,
             };
+            let cost_days = |s: &MenuScene| match &s.overlay {
+                Some(Overlay::Settings(x)) => match &x.page {
+                    Page::Cost(c) if !c.empty => Some(c.days.len()),
+                    _ => None,
+                },
+                _ => None,
+            };
+            let keep_hover = (cost_days(&scene).is_some()
+                && cost_days(&scene) == cost_days(&self.scene))
+            .then_some(self.local.cost_hover)
+            .flatten();
             match (timeout(&scene), timeout(&self.scene)) {
                 (Some(now), Some(before)) => self.local.scene_changed(now, before),
-                (None, _) => self.local = SheetUi::default(),
+                (None, _) => {
+                    self.local = SheetUi {
+                        cost_hover: keep_hover,
+                        ..SheetUi::default()
+                    };
+                }
                 _ => {}
             }
             if let (Some(now), Some(before)) = (side_state(&scene), side_state(&self.scene))
@@ -404,9 +422,9 @@ fn showing(
     at.is_some_and(|(_, t)| t.elapsed() < Duration::from_millis(ms))
 }
 
-/// The sheet in a `w` x `h` window. Settings: at its mockup place at 1600 x 1000 (240,84),
-/// centred and at most the window minus margins otherwise (`fit::overlay`). Waiting: centred,
-/// 72 from the top (menu.css `.wt`).
+/// The sheet in a `w` x `h` window. Settings: 84 from the top, centred across (240 at 1600 wide),
+/// at most the window minus the margins wide and `h - 108` high (`fit::overlay`). Waiting:
+/// centred, 72 from the top (menu.css `.wt`).
 fn overlay_at(
     o: &Overlay,
     (w, h): (f32, f32),
@@ -594,6 +612,10 @@ impl Render for MenuView {
             .children(back)
             .children(scrim)
             .children(overlay.map(|o| overlay_at(o, size, &tx, &local, &wait)))
+            .children(overlay.and_then(|o| match o {
+                Overlay::Settings(s) => s.keys.as_ref().map(|k| settings::keys(k, &tx)),
+                Overlay::Waiting(_) => None,
+            }))
             .children(toast)
     }
 }

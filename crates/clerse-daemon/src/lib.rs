@@ -47,6 +47,8 @@ pub(crate) struct App {
     pub events: broadcast::Sender<(ProjectId, Event)>,
     /// See [`App::workspace_changes`].
     workspace_changes: Mutex<()>,
+    /// See [`App::usage_changes`].
+    usage_changes: Mutex<()>,
     /// The last `project_activity` value sent per workspace (absent: none sent, reads as
     /// `None`). Held while one is worked out and sent, so a workspace's go out in order.
     activity: Mutex<std::collections::HashMap<ProjectId, Option<i64>>>,
@@ -137,6 +139,12 @@ impl App {
             .unwrap_or_else(|e| e.into_inner())
     }
 
+    /// Hold while merging and emitting Claude plan usage so concurrent turns/btws write and
+    /// broadcast in one order. Taken before the store lock, never inside it.
+    pub(crate) fn usage_changes(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.usage_changes.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     /// Claim the turn slot of chat `root`: `busy` if that chat already runs a turn, or if `max`
     /// turns run. The slot is released by [`Self::release_turn`] (the `Busy` guard).
     pub(crate) fn claim_turn(
@@ -166,15 +174,19 @@ impl App {
             .remove(&root);
     }
 
-    /// Stop the turn of chat `root`, or every running turn when `None`. Always succeeds; the turn
-    /// task does the cleanup. The slot stays taken until the turn's `Busy` guard drops.
-    pub(crate) fn cancel_turns(&self, root: Option<clerse_protocol::NodeId>) {
+    /// Stop the turn of chat `root`, or every running turn when `None`. Returns `true` if at least
+    /// one turn slot was found and notified. Always succeeds; the turn task does the cleanup. The
+    /// slot stays taken until the turn's `Busy` guard drops.
+    pub(crate) fn cancel_turns(&self, root: Option<clerse_protocol::NodeId>) -> bool {
         let turns = self.turns.lock().unwrap_or_else(|e| e.into_inner());
+        let mut notified = false;
         for (r, n) in turns.iter() {
             if root.is_none_or(|want| want == *r) {
                 n.notify_one(); // stores a permit, so it works even if the reader isn't waiting yet
+                notified = true;
             }
         }
+        notified
     }
 
     pub fn spawn(&self, fut: impl Future<Output = ()> + Send + 'static) {
@@ -182,6 +194,23 @@ impl App {
         // Reap finished tasks so a long-lived daemon doesn't accumulate them.
         while tasks.try_join_next().is_some() {}
         tasks.spawn(fut);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_test(store: data::store::Store) -> Arc<Self> {
+        Arc::new(Self {
+            store,
+            perms: control::permissions::Permissions::default(),
+            events: broadcast::channel(64).0,
+            workspace_changes: Mutex::new(()),
+            usage_changes: Mutex::new(()),
+            activity: Mutex::new(Default::default()),
+            turns: Mutex::new(Default::default()),
+            asides: Mutex::new(Default::default()),
+            live: Default::default(),
+            claude_bin: PathBuf::new(),
+            tasks: Mutex::new(JoinSet::new()),
+        })
     }
 }
 
@@ -223,6 +252,7 @@ pub async fn start(config: Config) -> io::Result<Handle> {
                 perms: control::permissions::Permissions::default(),
                 events: broadcast::channel(4096).0,
                 workspace_changes: Mutex::new(()),
+                usage_changes: Mutex::new(()),
                 activity: Mutex::new(Default::default()),
                 turns: Mutex::new(Default::default()),
                 asides: Mutex::new(Default::default()),

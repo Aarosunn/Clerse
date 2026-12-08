@@ -876,13 +876,22 @@ mod tests {
             project: Project {
                 collection_id: 3,
                 state: ItemState::Archived,
-                ..p
+                ..p.clone()
             },
         };
         let v: Value = serde_json::from_str(&encode(&ev)).unwrap();
         assert_eq!(v["event"], "project_updated");
         assert_eq!(v["project"]["collection_id"], 3);
         assert_eq!(serde_json::from_value::<Event>(v).unwrap(), ev);
+        // A restored workspace says when (H8a fix); absent on a record that never was.
+        assert_eq!(p.restored_at, None);
+        let restored = Project {
+            restored_at: Some(9),
+            ..p
+        };
+        let v = serde_json::to_value(&restored).unwrap();
+        assert_eq!(v["restored_at"], 9);
+        assert_eq!(serde_json::from_value::<Project>(v).unwrap(), restored);
     }
 
     /// H4a: the Hub moves and archives its marked canvases in one call. Each patch goes out as
@@ -911,6 +920,33 @@ mod tests {
             }
         );
         assert_eq!(serde_json::to_value(&r).unwrap(), v);
+    }
+
+    /// H8a: the Hub's New puts a new canvas in the viewed collection; without one (an old
+    /// client, `ctrl-n`) the call keeps its old shape.
+    #[test]
+    fn project_add_takes_an_optional_collection() {
+        for (v, collection_id) in [
+            (
+                json!({"id": 1, "method": "project.add", "params": {"path": "/p"}}),
+                None,
+            ),
+            (
+                json!({"id": 2, "method": "project.add",
+                    "params": {"path": "/p", "collection_id": 3}}),
+                Some(3),
+            ),
+        ] {
+            let r = parse(v.clone());
+            assert_eq!(
+                r.call,
+                Call::ProjectAdd {
+                    path: "/p".into(),
+                    collection_id
+                }
+            );
+            assert_eq!(serde_json::to_value(&r).unwrap(), v, "goes out as typed");
+        }
     }
 
     #[test]
@@ -988,5 +1024,208 @@ mod tests {
             serde_json::to_value([ErrorCode::InboxLocked, ErrorCode::AlreadyExists]).unwrap(),
             json!(["inbox_locked", "already_exists"])
         );
+    }
+
+    /// H7b: the always-allowed tools are listed, removed and put back by id; the list event
+    /// carries every rule.
+    #[test]
+    fn allow_rule_calls_and_the_list_event_round_trip() {
+        let calls = [
+            (
+                json!({"method": "allow_rule.list", "params": {}}),
+                Call::AllowRuleList {},
+            ),
+            (
+                json!({"method": "allow_rule.delete", "params": {"rule_id": 4}}),
+                Call::AllowRuleDelete { rule_id: 4 },
+            ),
+            (
+                json!({"method": "allow_rule.restore", "params": {"rule_id": 4}}),
+                Call::AllowRuleRestore { rule_id: 4 },
+            ),
+        ];
+        for (i, (mut v, call)) in calls.into_iter().enumerate() {
+            v["id"] = json!(i);
+            let r = parse(v.clone());
+            assert_eq!(r.call, call);
+            assert_eq!(serde_json::to_value(&r).unwrap(), v, "goes out as typed");
+        }
+        let ev = Event::AllowRulesUpdated {
+            rules: vec![AllowRule {
+                id: 4,
+                project_id: 2,
+                tool: "Bash".into(),
+                created_at: 1_700,
+            }],
+        };
+        let v: Value = serde_json::from_str(&encode(&ev)).unwrap();
+        assert_eq!(
+            v,
+            json!({"event": "allow_rules_updated", "rules": [
+                {"id": 4, "project_id": 2, "tool": "Bash", "created_at": 1_700}]})
+        );
+        assert_eq!(serde_json::from_value::<Event>(v).unwrap(), ev);
+    }
+
+    /// H7c: Claude plan usage (`global/usage.claude` and `usage_updated`) round-trips and ignores
+    /// unknown fields from a newer daemon.
+    #[test]
+    fn claude_usage_and_usage_updated_round_trip() {
+        let mut windows = std::collections::BTreeMap::new();
+        windows.insert(
+            "five_hour".into(),
+            UsageWindow {
+                utilization: 0.34,
+                resets_at: 1_800_000_000_000,
+                status: "allowed".into(),
+            },
+        );
+        windows.insert(
+            "seven_day".into(),
+            UsageWindow {
+                utilization: 0.21,
+                resets_at: 1_800_604_800_000,
+                status: "allowed_warning".into(),
+            },
+        );
+        let usage = ClaudeUsage {
+            windows,
+            received_at: 1_764_000_000_000,
+        };
+        let ev = Event::UsageUpdated {
+            usage: usage.clone(),
+        };
+        let v: Value = serde_json::from_str(&encode(&ev)).unwrap();
+        assert_eq!(
+            v,
+            json!({
+                "event": "usage_updated",
+                "usage": {
+                    "windows": {
+                        "five_hour": {
+                            "utilization": 0.34,
+                            "resets_at": 1_800_000_000_000_i64,
+                            "status": "allowed"
+                        },
+                        "seven_day": {
+                            "utilization": 0.21,
+                            "resets_at": 1_800_604_800_000_i64,
+                            "status": "allowed_warning"
+                        }
+                    },
+                    "received_at": 1_764_000_000_000_i64
+                }
+            })
+        );
+        assert_eq!(serde_json::from_value::<Event>(v).unwrap(), ev);
+        // Unknown fields and omitted status read cleanly.
+        let extra = json!({
+            "windows": {
+                "five_hour": {"utilization": 0.5, "resets_at": 1000, "extra": true}
+            },
+            "received_at": 500,
+            "future_field": "ignored"
+        });
+        let parsed: ClaudeUsage = serde_json::from_value(extra).unwrap();
+        assert_eq!(parsed.received_at, 500);
+        assert_eq!(parsed.windows["five_hour"].status, "");
+    }
+
+    /// H7d: `usage.cost` request defaults/round-trip, `TurnUsage` extraction/omission on
+    /// `NodeContent`, and `CostReport` with and without tokens.
+    #[test]
+    fn usage_cost_and_turn_usage_round_trip() {
+        let def = parse(json!({"id": 1, "method": "usage.cost", "params": {}}));
+        assert_eq!(
+            def.call,
+            Call::UsageCost {
+                days: 30,
+                tz_offset_min: 0
+            }
+        );
+        let req = Request {
+            id: 2,
+            call: Call::UsageCost {
+                days: 14,
+                tz_offset_min: -300,
+            },
+        };
+        let v: Value = serde_json::from_str(&encode(&req)).unwrap();
+        assert_eq!(
+            v,
+            json!({"id": 2, "method": "usage.cost", "params": {"days": 14, "tz_offset_min": -300}})
+        );
+        assert_eq!(parse(v), req);
+
+        // TurnUsage parses CLI usage and skips all-zero / non-object payloads.
+        assert_eq!(TurnUsage::from_cli_usage(&json!(null)), None);
+        assert_eq!(
+            TurnUsage::from_cli_usage(&json!({
+                "input_tokens": 0,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "output_tokens": 0
+            })),
+            None
+        );
+        let tu = TurnUsage::from_cli_usage(&json!({
+            "input_tokens": 4,
+            "cache_creation_input_tokens": 28_759,
+            "cache_read_input_tokens": 52_299,
+            "output_tokens": 198,
+            "service_tier": "standard"
+        }))
+        .unwrap();
+        assert_eq!(tu.total(), 81_260);
+        // NodeContent omits `usage` when None and keeps it when Some.
+        let bare = serde_json::to_value(NodeContent::default()).unwrap();
+        assert!(bare.get("usage").is_none());
+        let with = NodeContent {
+            usage: Some(tu),
+            ..Default::default()
+        };
+        assert_eq!(
+            serde_json::from_value::<NodeContent>(serde_json::to_value(&with).unwrap()).unwrap(),
+            with
+        );
+
+        let report = CostReport {
+            total_usd: 12.5,
+            days: vec![CostDay {
+                day: "2026-12-08".into(),
+                usd: 12.5,
+            }],
+            tokens: Some(CostTokens {
+                input_uncached: 1_000,
+                input_cached: 9_000,
+                output: 500,
+                cache_saved_usd: Some(4.2),
+            }),
+            by_canvas: vec![CostCanvas {
+                project_id: 1,
+                name: "clerse".into(),
+                chats: 2,
+                branches: 3,
+                usd: 12.5,
+                tokens: Some(10_500),
+            }],
+            by_chat: vec![CostChat {
+                root_node: 10,
+                name: "Permission bridge".into(),
+                project_id: 1,
+                project_name: "clerse".into(),
+                branches: 3,
+                usd: 12.5,
+                tokens: None,
+            }],
+            by_model: vec![CostModel {
+                model: "claude-opus-5-5".into(),
+                usd: 12.5,
+                tokens: Some(10_500),
+            }],
+        };
+        let rv = serde_json::to_value(&report).unwrap();
+        assert!(rv["by_chat"][0].get("tokens").is_none());
+        assert_eq!(serde_json::from_value::<CostReport>(rv).unwrap(), report);
     }
 }

@@ -6,4 +6,5 @@ pub mod chat;
 pub mod collections;
 pub mod context;
 pub mod plan;
+pub mod usage;
 pub mod views;

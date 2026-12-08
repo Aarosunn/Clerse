@@ -74,6 +74,27 @@ fn each_sidebar_control_sends_its_own_click(cx: &mut TestAppContext) {
     );
 }
 
+/// H8a: the empty list's "New canvas" asks for the same folder picker as the sidebar's New.
+#[gpui::test]
+fn the_empty_lists_new_canvas_button_is_new(cx: &mut TestAppContext) {
+    let scene = menu_fixtures::load("hub-list-empty").unwrap();
+    let (view, cx) = cx.add_window_view(|_, _| MenuView::new(scene));
+    cx.simulate_resize(size(px(1600.), px(1000.)));
+    cx.run_until_parked();
+    let got = std::rc::Rc::new(std::cell::RefCell::new(vec![]));
+    let sink = got.clone();
+    cx.update(|_, cx| {
+        cx.subscribe(&view, move |_, c: &Click, _| {
+            sink.borrow_mut().push(c.clone())
+        })
+        .detach()
+    });
+    let at = cx.debug_bounds("hub-new-canvas").expect("drawn").center();
+    cx.simulate_click(at, Modifiers::default());
+    cx.run_until_parked();
+    assert!(got.borrow().contains(&Click::New), "{:?}", got.borrow());
+}
+
 /// hub-spec 2's measures, at 1600 x 1000: rows 38 tall (their pill 36), New 118 x 44 (icons
 /// 44 x 44), the sidebar 240 or 68, the daemon card its full width.
 #[gpui::test]
@@ -783,6 +804,296 @@ fn a_narrow_window_shows_icons_until_the_sidebar_is_opened_there(cx: &mut TestAp
     assert_eq!(width(cx), px(fit::SIDEBAR_W));
     cx.simulate_keystrokes("[");
     assert_eq!(width(cx), px(fit::SIDEBAR_ICONS_W));
+}
+
+/// menu.css `.cm-sheet`: 1120 x 848 at 1600 x 1000 with its section list 236 wide; a window under
+/// 948 px wide shrinks the list to 172 instead of hiding it; the Daemon card's rows are 68 high.
+#[gpui::test]
+fn the_settings_sheet_keeps_its_size_and_shrinks_its_section_list(cx: &mut TestAppContext) {
+    let scene = menu_fixtures::load("hub-settings-daemon").unwrap();
+    let (_, cx) = cx.add_window_view(|_, _| MenuView::new(scene));
+    for (w, h, sheet_w, sheet_h, nav_w) in [
+        (1600., 1000., 1120., 848., 236.),
+        // The list shrinks when the sheet is under 900 wide: a window under 948.
+        (948., 700., 900., 592., 236.),
+        (947., 700., 899., 592., 172.),
+        (900., 700., 852., 592., 172.),
+    ] {
+        cx.simulate_resize(size(px(w), px(h)));
+        cx.run_until_parked();
+        let b = cx.debug_bounds("settings-sheet").expect("sheet");
+        assert_eq!(
+            (b.size.width, b.size.height),
+            (px(sheet_w), px(sheet_h)),
+            "{w}"
+        );
+        assert_eq!(
+            (b.origin.x, b.origin.y),
+            (px((w - sheet_w) / 2.), px(84.)),
+            "{w}"
+        );
+        let nav = cx.debug_bounds("settings-nav").expect("nav");
+        assert_eq!(nav.size.width, px(nav_w), "{w}");
+        for sel in [
+            "settings-daemon-row-0",
+            "settings-daemon-row-1",
+            "settings-daemon-row-2",
+            "settings-daemon-row-3",
+        ] {
+            let row = cx.debug_bounds(sel).expect(sel);
+            assert_eq!(row.size.height, px(68.), "{w} {sel}");
+        }
+    }
+}
+
+/// A press on a section row and on the footer's `? keys` each send their own `Click`.
+#[gpui::test]
+fn the_settings_nav_and_footer_send_their_clicks(cx: &mut TestAppContext) {
+    let scene = menu_fixtures::load("hub-settings-daemon").unwrap();
+    let (view, cx) = cx.add_window_view(|_, _| MenuView::new(scene));
+    cx.simulate_resize(size(px(1600.), px(1000.)));
+    cx.run_until_parked();
+    let got = std::rc::Rc::new(std::cell::RefCell::new(vec![]));
+    let sink = got.clone();
+    cx.update(|_, cx| {
+        cx.subscribe(&view, move |_, c: &Click, _| {
+            sink.borrow_mut().push(c.clone())
+        })
+        .detach()
+    });
+    for sel in ["settings-nav-1", "settings-nav-3", "settings-keys"] {
+        let at = cx.debug_bounds(sel).expect(sel).center();
+        cx.simulate_click(at, Modifiers::default());
+        cx.run_until_parked();
+    }
+    assert_eq!(
+        *got.borrow(),
+        [
+            Click::Section(Section::Permissions),
+            Click::Section(Section::Cost),
+            Click::SheetKeys,
+        ]
+    );
+}
+
+/// A press on the keys sheet's dim shows or hides it again; a press on its panel does nothing.
+#[gpui::test]
+fn the_keys_sheet_closes_on_its_dim_and_not_on_its_panel(cx: &mut TestAppContext) {
+    let scene = menu_fixtures::load("hub-settings-keys").unwrap();
+    let (view, cx) = cx.add_window_view(|_, _| MenuView::new(scene));
+    cx.simulate_resize(size(px(1600.), px(1000.)));
+    cx.run_until_parked();
+    let got = std::rc::Rc::new(std::cell::RefCell::new(vec![]));
+    let sink = got.clone();
+    cx.update(|_, cx| {
+        cx.subscribe(&view, move |_, c: &Click, _| {
+            sink.borrow_mut().push(c.clone())
+        })
+        .detach()
+    });
+    let at = cx
+        .debug_bounds("settings-keys-panel")
+        .expect("panel")
+        .center();
+    cx.simulate_click(at, Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(*got.borrow(), []);
+    // Top left of the window: the dim, over the sheet and the Hub.
+    cx.simulate_click(gpui::point(px(300.), px(120.)), Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(*got.borrow(), [Click::SheetKeys]);
+}
+
+/// The clicks a view sends, from `subscribe`.
+fn clicks_of(
+    view: &gpui::Entity<MenuView>,
+    cx: &mut gpui::VisualTestContext,
+) -> std::rc::Rc<std::cell::RefCell<Vec<Click>>> {
+    let got = std::rc::Rc::new(std::cell::RefCell::new(vec![]));
+    let sink = got.clone();
+    cx.update(|_, cx| {
+        cx.subscribe(view, move |_, c: &Click, _| {
+            sink.borrow_mut().push(c.clone())
+        })
+        .detach()
+    });
+    got
+}
+
+/// H7b (menu.css 383-415): the card's rows are 68 high and the always-allowed tools 52; a press
+/// on the choice's button puts the keys on its row and opens it, a press on a rule's `x` puts
+/// them on that rule and removes it.
+#[gpui::test]
+fn the_permissions_page_rows_send_their_clicks(cx: &mut TestAppContext) {
+    let scene = menu_fixtures::load("hub-settings-permissions").unwrap();
+    let (view, cx) = cx.add_window_view(|_, _| MenuView::new(scene));
+    cx.simulate_resize(size(px(1600.), px(1000.)));
+    cx.run_until_parked();
+    for (sel, h) in [
+        ("settings-row-timeout", 68.),
+        ("settings-row-when", 68.),
+        ("settings-rule-3", 52.),
+        ("settings-rule-1", 52.),
+    ] {
+        assert_eq!(cx.debug_bounds(sel).expect(sel).size.height, px(h), "{sel}");
+    }
+    // Three rules and the two borders: no scroll yet.
+    let card = cx.debug_bounds("settings-rules").expect("rules");
+    assert_eq!(card.size.height, px(3. * 52. + 2.));
+    let got = clicks_of(&view, cx);
+    for sel in ["settings-when-button", "settings-rule-x-2"] {
+        let at = cx.debug_bounds(sel).expect(sel).center();
+        cx.simulate_click(at, Modifiers::default());
+        cx.run_until_parked();
+    }
+    assert_eq!(
+        *got.borrow(),
+        [
+            Click::PageRow(1),
+            Click::When(true),
+            Click::PageRow(4),
+            Click::RemoveRule(2),
+        ]
+    );
+}
+
+/// The open choice: a press on an option picks it and nothing under the menu hears it; a press
+/// outside it closes it and reaches nothing else.
+#[gpui::test]
+fn the_open_choice_picks_on_a_press_and_closes_on_one_outside(cx: &mut TestAppContext) {
+    let scene = menu_fixtures::load("hub-settings-dropdown").unwrap();
+    let (view, cx) = cx.add_window_view(|_, _| MenuView::new(scene));
+    cx.simulate_resize(size(px(1600.), px(1000.)));
+    cx.run_until_parked();
+    let menu = cx.debug_bounds("choice-option-1").expect("option");
+    let button = cx.debug_bounds("settings-when-button").expect("button");
+    // `.ddm`: right edges aligned, 40 below the button's top, 300 wide less its 6 px padding.
+    assert_eq!(menu.size.width, px(300. - 2. - 12.));
+    assert_eq!(
+        menu.origin.x + menu.size.width,
+        button.origin.x + button.size.width - px(7.)
+    );
+    let got = clicks_of(&view, cx);
+    cx.simulate_click(menu.center(), Modifiers::default());
+    cx.run_until_parked();
+    cx.simulate_click(gpui::point(px(300.), px(500.)), Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(*got.borrow(), [Click::WhenPick(1), Click::Dismiss]);
+}
+
+/// No always-allowed tool: the card says how one is added.
+#[gpui::test]
+fn the_permissions_page_without_rules_says_nothing_yet(cx: &mut TestAppContext) {
+    let scene = menu_fixtures::load("hub-settings-norules").unwrap();
+    let (_, cx) = cx.add_window_view(|_, _| MenuView::new(scene));
+    cx.simulate_resize(size(px(1600.), px(1000.)));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("settings-rules-empty").is_some());
+    assert!(cx.debug_bounds("settings-rule-3").is_none());
+}
+
+/// H7c (menu.css 416-437): Usage header is 32 high, window rows 44, bars 160x6; clicking the
+/// header sends `Click::UsageFold`; folded hides the card and shows the summary; empty shows the
+/// empty notice.
+#[gpui::test]
+fn the_usage_page_measures_and_clicks_match_the_spec(cx: &mut TestAppContext) {
+    let scene = menu_fixtures::load("hub-settings-usage").unwrap();
+    let (view, cx) = cx.add_window_view(|_, _| MenuView::new(scene));
+    cx.simulate_resize(size(px(1600.), px(1000.)));
+    cx.run_until_parked();
+    assert_eq!(
+        cx.debug_bounds("settings-usage-header")
+            .expect("header")
+            .size
+            .height,
+        px(32.)
+    );
+    for sel in ["settings-usage-row-0", "settings-usage-row-1"] {
+        assert_eq!(
+            cx.debug_bounds(sel).expect(sel).size.height,
+            px(44.),
+            "{sel}"
+        );
+    }
+    for sel in ["settings-usage-bar-0", "settings-usage-bar-1"] {
+        let b = cx.debug_bounds(sel).expect(sel);
+        assert_eq!((b.size.width, b.size.height), (px(160.), px(6.)), "{sel}");
+    }
+    assert!(cx.debug_bounds("settings-usage-updated").is_some());
+    assert!(cx.debug_bounds("settings-usage-summary").is_none());
+    let got = clicks_of(&view, cx);
+    let at = cx
+        .debug_bounds("settings-usage-header")
+        .expect("header")
+        .center();
+    cx.simulate_click(at, Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(*got.borrow(), [Click::UsageFold]);
+
+    let folded = menu_fixtures::load("hub-settings-usage-folded").unwrap();
+    let (_, cx) = cx.add_window_view(|_, _| MenuView::new(folded));
+    cx.simulate_resize(size(px(1600.), px(1000.)));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("settings-usage-card").is_none());
+    assert!(cx.debug_bounds("settings-usage-summary").is_some());
+
+    let empty = menu_fixtures::load("hub-settings-usage-empty").unwrap();
+    let (_, cx) = cx.add_window_view(|_, _| MenuView::new(empty));
+    cx.simulate_resize(size(px(1600.), px(1000.)));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("settings-usage-empty").is_some());
+    assert!(cx.debug_bounds("settings-usage-updated").is_none());
+}
+
+/// H7d (menu.css 438-501): Cost plot is 236 high, table rows 56 high; clicking a segmented pill
+/// emits `Click::CostBy`; moving the pointer over the plot shows the floating tooltip and leaving
+/// hides it; empty state renders the empty notice.
+#[gpui::test]
+fn the_cost_page_measures_pills_and_hover_tooltip_match_the_spec(cx: &mut TestAppContext) {
+    let scene = menu_fixtures::load("hub-settings-cost").unwrap();
+    let (view, cx) = cx.add_window_view(|_, _| MenuView::new(scene));
+    cx.simulate_resize(size(px(1600.), px(1000.)));
+    cx.run_until_parked();
+
+    let plot = cx.debug_bounds("settings-cost-plot").expect("cost plot");
+    assert_eq!(plot.size.height, px(236.));
+    assert_eq!(
+        cx.debug_bounds("settings-cost-row-0")
+            .expect("row 0")
+            .size
+            .height,
+        px(56.)
+    );
+    assert!(cx.debug_bounds("settings-cost-tip").is_none());
+
+    // Hovering inside the plot opens the day tooltip; moving away closes it.
+    cx.simulate_mouse_move(plot.center(), None, Modifiers::default());
+    cx.run_until_parked();
+    let tip = cx.debug_bounds("settings-cost-tip").expect("hover tip");
+    assert_eq!(tip.size.width, px(256.));
+
+    cx.simulate_mouse_move(gpui::point(px(10.), px(10.)), None, Modifiers::default());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("settings-cost-tip").is_none());
+
+    // Clicking the Section and Model pills emits Click::CostBy.
+    let got = clicks_of(&view, cx);
+    for (sel, want) in [
+        ("settings-cost-by-1", Click::CostBy(CostBy::Section)),
+        ("settings-cost-by-2", Click::CostBy(CostBy::Model)),
+    ] {
+        let at = cx.debug_bounds(sel).expect(sel).center();
+        cx.simulate_click(at, Modifiers::default());
+        cx.run_until_parked();
+        assert_eq!(got.borrow().last(), Some(&want), "{sel}");
+    }
+
+    let empty = menu_fixtures::load("hub-settings-cost-empty").unwrap();
+    let (_, cx) = cx.add_window_view(|_, _| MenuView::new(empty));
+    cx.simulate_resize(size(px(1600.), px(1000.)));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("settings-cost-empty").is_some());
+    assert!(cx.debug_bounds("settings-cost-plot").is_none());
 }
 
 // ---- Waiting (H6): wiring and geometry; its behaviour is in hub::live::tests::waiting ----------

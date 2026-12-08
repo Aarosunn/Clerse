@@ -324,7 +324,10 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
                 off_canvas: Some(off_canvas),
             },
         )?),
-        Call::ProjectAdd { path } => {
+        Call::ProjectAdd {
+            path,
+            collection_id,
+        } => {
             let canon =
                 std::fs::canonicalize(&path).map_err(|e| bad_request(format!("{path}: {e}")))?;
             if !canon.is_dir() {
@@ -337,17 +340,19 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_else(|| path.to_owned());
-            let p = store.add_project(path, &name).map_err(internal)?;
-            // Adding an archived workspace again brings it back to Recent (picking its folder
-            // restores it, menu.js; formerly trashed ones are archived since migration 0017).
+            let p = match collection_id {
+                // The Hub's New: a new workspace lands in the collection it views (H8a).
+                Some(c) => store
+                    .add_project_in(path, &name, c)
+                    .map_err(internal)?
+                    .map_err(collections::refused)?,
+                None => store.add_project(path, &name).map_err(internal)?,
+            };
+            // Adding an archived workspace again brings it back to the top of Recent (picking
+            // its folder restores it, menu.js; formerly trashed ones are archived since
+            // migration 0017).
             if p.state == clerse_protocol::ItemState::Archived {
-                let p = chat::update_project(
-                    app,
-                    p.id,
-                    None,
-                    Some(clerse_protocol::ItemState::Active),
-                )?;
-                return to_value(p);
+                return to_value(chat::restore(app, p.id)?);
             }
             to_value(p)
         }
@@ -537,6 +542,15 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
             permissions::respond(app, &request_id, decision, updated_input, message)?;
             Ok(Value::Null)
         }
+        Call::AllowRuleList {} => to_value(permissions::allow_rules(app)?),
+        Call::AllowRuleDelete { rule_id } => {
+            permissions::delete_rule(app, rule_id)?;
+            Ok(Value::Null)
+        }
+        Call::AllowRuleRestore { rule_id } => {
+            permissions::restore_rule(app, rule_id)?;
+            Ok(Value::Null)
+        }
         // ponytail: the layout is one settings row per project (`project:<id>/canvas_layout`),
         // no table of its own: always read and written whole, like the UI's `ui.fork_heads`.
         Call::CanvasGet { project_id } => {
@@ -588,6 +602,18 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
                     }
                 }
             }
+            // What a timed-out request does besides being denied: "continue" or "stop" the turn.
+            if scope == "global"
+                && key == permissions::ON_TIMEOUT_KEY
+                && !value.is_null()
+                && !value
+                    .as_str()
+                    .is_some_and(|v| permissions::ON_TIMEOUT_VALUES.contains(&v))
+            {
+                return Err(bad_request(format!(
+                    "{key} must be \"continue\", \"stop\" or null"
+                )));
+            }
             // Persistent processes (ADR 0009): idle ones kept (0-8) and how long (seconds).
             let live_range = match (scope.as_str(), key.as_str()) {
                 ("global", "max_live_processes") => Some(0..=8),
@@ -609,6 +635,21 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
                 app.live.trim(execution::pool::max_live(app));
             }
             Ok(Value::Null)
+        }
+        Call::UsageCost {
+            days,
+            tz_offset_min,
+        } => {
+            if !(1..=365).contains(&days) {
+                return Err(bad_request("days must be 1-365"));
+            }
+            if !(-840..=840).contains(&tz_offset_min) {
+                return Err(bad_request("tz_offset_min must be -840..=840"));
+            }
+            let report = store
+                .cost_report(days, tz_offset_min, crate::data::store::now_ms())
+                .map_err(internal)?;
+            to_value(report)
         }
     }
 }

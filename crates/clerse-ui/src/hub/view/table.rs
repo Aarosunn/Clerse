@@ -74,11 +74,14 @@ pub fn ws_table(t: &WsTable, empty: Option<&Empty>, w: f32, tx: Option<&Tx>) -> 
             let b = ui::button(label.clone(), ButtonKind::Primary)
                 .icon(Icon::Plus)
                 .icon_size(14.);
-            match tx {
+            let b = match tx {
                 Some(tx) => b.on_click("hub-new-canvas", tx.on(Click::New)),
                 None => b,
-            }
-            .into_any_element()
+            };
+            div()
+                .debug_selector(|| "hub-new-canvas".into())
+                .child(b)
+                .into_any_element()
         });
         out = out.child(
             ui::hub_empty(&e.message, e.sub.as_deref(), button)

@@ -10,9 +10,9 @@ prompts, and serves the `clerse-protocol` API as NDJSON on a Unix socket.
 | `comm/socket.rs` | socket bind (`<socket>.lock` flock, stale-socket check), one task per connection, request → handler dispatch |
 | `execution/pool.rs` | persistent `claude` processes (ADR 0009): `Live` (child + stdin/stdout tasks), `Pool` (idle, LRU cap, idle timer, settle wait) |
 | `drivers/claude/` | `command.rs` (command builder + env scrub), `parser.rs` (`parse_line`: stdout → `CliEvent`), `turn.rs` (`start_turn`, `Turn` runner) |
-| `control/permissions.rs` | pending approvals, deadline timer, allow-always memory, control_response lines |
-| `data/store.rs` | rusqlite: migrations (`migrations/*.sql`, `PRAGMA user_version`; run with foreign keys off, each checks them before it commits), projects, nodes, events, settings; `store/collections.rs`: the ordered collections (Inbox first, soft delete) |
-| `features/` | `btw.rs` (side questions), `chat.rs`, `collections.rs`, `plan.rs`, `context.rs`, `views.rs`: request handlers per feature |
+| `control/permissions.rs` | pending approvals, deadline timer (and what a timeout does: deny, or deny and stop the turn), always-allowed tools (stored, ADR 0012), control_response lines |
+| `data/store.rs` | rusqlite: migrations (`migrations/*.sql`, `PRAGMA user_version`; run with foreign keys off, each checks them before it commits), projects, nodes, events, settings; `store/collections.rs`: the ordered collections (Inbox first, soft delete); `store/allow_rules.rs`: the always-allowed tools (soft delete, restore by id); `store/cost.rs`: `usage.cost` SQL aggregation over per-turn `cost_usd` and recorded `usage` |
+| `features/` | `btw.rs` (side questions), `chat.rs`, `collections.rs`, `plan.rs`, `context.rs`, `usage.rs` (Claude plan limits from `rate_limit_event`), `views.rs`: request handlers per feature |
 | `bin/clerse-fake-claude.rs` | replays `fixtures/claude/*.ndjson` in place of `claude`; tests + dev |
 
 ## Turn data flow
@@ -25,15 +25,16 @@ prompts, and serves the `clerse-protocol` API as NDJSON on a Unix socket.
 3. `Turn::run` (background task, supervised so a panic marks the node `error`): spawn `claude` in its
    own process group (`KillGroup` SIGKILLs the whole group on turn end/cancel/shutdown/panic), write the prompt line, keep stdin open via an mpsc channel.
    Each stdout line → `parse_line` → `Turn::handle` → `App::emit` (row in `events` + broadcast).
-4. `can_use_tool` → `permissions::on_request`: remembered allow-always → answer at once; else park it,
+4. `can_use_tool` → `permissions::on_request`: an always-allowed tool (a row in `allow_rules`) → answer at once; else park it,
    emit `control_request`, arm a timer. `permission.respond` / the timer → `resolve` writes the
-   control_response to that turn's stdin and emits `permission_resolved`.
+   control_response to that turn's stdin and emits `permission_resolved`. With
+   `global/permission_on_timeout` = `stop` the timer writes nothing and cancels the turn instead.
    The node is saved to the DB on every delta, tool event and result, so `node.list` is live.
 5. `result` → node `done`/`error` with text, cost, model, session id, resume point (last assistant uuid); `busy` released;
    a `done` turn's process is parked in the pool after the context answer (ADR 0009), anything else is killed.
 6. `turn.cancel` → `App::cancel_turn` notifies the turn's reader: kill the group, pending permissions
    resolve ("turn cancelled"), node `error` "cancelled", `busy` released before the events go out.
-7. Each connection listens from the moment it connects: events tagged `NO_PROJECT` (`App::emit_to_all`: `collections_updated`, and `project_activity`, which `App::emit` sends after a node event when the workspace's oldest streaming node changed) always; once subscribed, also the events of its project plus all `control_request`/`permission_resolved`/`project_updated` events (any project) — `comm::socket::forwards`. Workspace and collection changes emit under `App::workspace_changes`, so their events go out in store order.
+7. Each connection listens from the moment it connects: events tagged `NO_PROJECT` (`App::emit_to_all`: `collections_updated`, `allow_rules_updated`, `usage_updated`, and `project_activity`, which `App::emit` sends after a node event when the workspace's oldest streaming node changed) always; once subscribed, also the events of its project plus all `control_request`/`permission_resolved`/`project_updated` events (any project) — `comm::socket::forwards`. Workspace and collection changes emit under `App::workspace_changes`, so their events go out in store order.
 
 ## Failure modes (and where to look)
 - **`claude` won't start** (bad path, `global/claude_bin` setting): node `error`, `error` event with

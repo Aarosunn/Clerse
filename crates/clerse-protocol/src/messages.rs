@@ -2,8 +2,8 @@
 
 use crate::events::Event;
 use crate::records::{
-    AsideId, AttachmentId, AttachmentInput, Author, CanvasLayout, CollectionId, Decision,
-    ItemState, Node, NodeId, ProjectId, TurnOptions, ViewId, ViewState, ViewTab,
+    AllowRuleId, AsideId, AttachmentId, AttachmentInput, Author, CanvasLayout, CollectionId,
+    Decision, ItemState, Node, NodeId, ProjectId, TurnOptions, ViewId, ViewState, ViewTab,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -100,9 +100,16 @@ pub enum Call {
     /// `node_id` is not a root, `not_found` if unknown.
     #[serde(rename = "chat.canvas")]
     ChatCanvas { node_id: NodeId, off_canvas: bool },
-    /// → `Project`. Adding an existing path returns the existing project.
+    /// → `Project`. Adding an existing path returns the existing project (an archived one is
+    /// restored to active, with `project_updated`). `collection_id` puts a new workspace in that
+    /// collection (default: the Inbox; `not_found` when it is unknown or deleted); for an
+    /// existing path it is ignored, so the Hub's New never moves a canvas.
     #[serde(rename = "project.add")]
-    ProjectAdd { path: String },
+    ProjectAdd {
+        path: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        collection_id: Option<CollectionId>,
+    },
     /// → `Node[]` in tree preorder (see [`preorder`](crate::preorder)). Deleted branches are left out.
     #[serde(rename = "node.list")]
     NodeList { project_id: ProjectId },
@@ -264,6 +271,19 @@ pub enum Call {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         message: Option<String>,
     },
+    /// → `AllowRule[]`: every always-allowed tool, any workspace, newest first.
+    #[serde(rename = "allow_rule.list")]
+    AllowRuleList {},
+    /// → `null`. The tool asks again in that workspace. Soft: `allow_rule.restore` undoes it.
+    /// Emits `allow_rules_updated`. `not_found` for an unknown or already removed rule.
+    #[serde(rename = "allow_rule.delete")]
+    AllowRuleDelete { rule_id: AllowRuleId },
+    /// → `null`. Undoes `allow_rule.delete`: the rule comes back with its id and `created_at`,
+    /// so at its old place in the list. A no-op when it is not removed, or when the tool was
+    /// always-allowed again in that workspace meanwhile (that newer rule stays). Emits
+    /// `allow_rules_updated` when it came back. `not_found` for an unknown rule.
+    #[serde(rename = "allow_rule.restore")]
+    AllowRuleRestore { rule_id: AllowRuleId },
     /// → the stored JSON value, or `null`
     #[serde(rename = "settings.get")]
     SettingsGet { scope: String, key: String },
@@ -274,6 +294,20 @@ pub enum Call {
         key: String,
         value: Value,
     },
+    /// → [`CostReport`](crate::CostReport): aggregated per-turn `cost_usd` and recorded tokens
+    /// over the last `days` (1–365, default 30) local calendar days using `tz_offset_min`
+    /// (-840..=840, default 0 UTC). Archived canvases are included.
+    #[serde(rename = "usage.cost")]
+    UsageCost {
+        #[serde(default = "default_cost_days")]
+        days: u32,
+        #[serde(default)]
+        tz_offset_min: i32,
+    },
+}
+
+fn default_cost_days() -> u32 {
+    30
 }
 
 /// One workspace's change in `project.update_many`: what `project.update` sets, for one

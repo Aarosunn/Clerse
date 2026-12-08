@@ -362,6 +362,7 @@ fn enter_on_a_sidebar_item_clicks_it_and_hands_the_keys_to_the_list() {
     let mut st = focused(&l, SideItem::Daemon);
     key(&mut st, &l, "enter");
     assert_eq!((st.layer, st.zone), (Layer::Settings, Zone::List));
+    assert_eq!(st.sheet.section, Section::Daemon);
 }
 
 #[test]

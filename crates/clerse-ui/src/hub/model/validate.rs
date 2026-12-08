@@ -115,15 +115,37 @@ impl Waiting {
 }
 
 impl Overlay {
+    /// The focused setting row, or else the current section: the sheet always holds one cursor.
     fn cursors(&self, out: &mut Vec<String>) {
         match self {
             Overlay::Settings(s) => {
-                if s.timeout.focused {
-                    out.push(s.timeout.label.clone());
+                let mut row = vec![];
+                if let Page::Permissions(p) = &s.page {
+                    if p.timeout.focused {
+                        row.push(p.timeout.label.clone());
+                    }
+                    if p.when_passes.focused {
+                        row.push(p.when_passes.label.clone());
+                    }
+                    if let Some(m) = p.model.as_ref().filter(|m| m.focused) {
+                        row.push(m.label.clone());
+                    }
+                    row.extend(p.rules.iter().filter(|r| r.focused).map(|r| r.tool.clone()));
+                } else if let Page::Usage(u) = &s.page
+                    && u.focused
+                {
+                    row.push(u.provider.clone());
                 }
-                if let Some(m) = s.model.as_ref().filter(|m| m.focused) {
-                    out.push(m.label.clone());
+                if row.is_empty() {
+                    row.extend(
+                        s.nav
+                            .iter()
+                            .map(|(_, n)| n)
+                            .filter(|n| n.current)
+                            .map(|n| n.label.clone()),
+                    );
                 }
+                out.extend(row);
             }
             // The selected row is the open one (its header is the accent).
             Overlay::Waiting(w) => out.extend(
@@ -143,17 +165,51 @@ impl Overlay {
     fn validate(&self) -> Result<(), String> {
         match self {
             Overlay::Settings(s) => {
-                let t = &s.timeout;
-                if t.min >= t.max || !(t.min..=t.max).contains(&t.value) {
-                    return Err("slider value outside its range".into());
+                if let Page::Permissions(p) = &s.page {
+                    let t = &p.timeout;
+                    if t.min >= t.max || !(t.min..=t.max).contains(&t.value) {
+                        return Err("slider value outside its range".into());
+                    }
+                    let w = &p.when_passes;
+                    if w.selected >= w.options.len() || w.open.is_some_and(|c| c >= w.options.len())
+                    {
+                        return Err("dropdown option out of its list".into());
+                    }
+                    if p.rules.iter().any(|r| r.leaving && r.focused) {
+                        return Err("a removed rule cannot hold the cursor".into());
+                    }
+                    for r in &p.rules {
+                        filled("rule tool", &r.tool)?;
+                    }
+                } else if let Page::Usage(u) = &s.page {
+                    filled("usage provider", &u.provider)?;
+                    for r in &u.rows {
+                        filled("usage label", &r.label)?;
+                        if r.percent > 100 {
+                            return Err("usage percent over 100".into());
+                        }
+                    }
+                } else if let Page::Cost(c) = &s.page
+                    && !c.empty
+                {
+                    filled("cost total", &c.total)?;
+                    if c.days.is_empty() {
+                        return Err("non-empty cost page needs daily bars".into());
+                    }
+                    for cell in &c.token_cells {
+                        filled("cost token label", &cell.label)?;
+                        filled("cost token value", &cell.value)?;
+                    }
+                    for r in &c.rows {
+                        filled("cost row name", &r.name)?;
+                        filled("cost row cost", &r.cost)?;
+                        filled("cost row tokens", &r.tokens)?;
+                    }
                 }
-                if s.nav.iter().filter(|n| n.current).count() != 1 {
+                if s.nav.iter().filter(|(_, n)| n.current).count() != 1 {
                     return Err("settings nav needs one current page".into());
                 }
                 filled("settings title", &s.title)?;
-                for t in &s.toggles {
-                    filled("toggle label", &t.label)?;
-                }
                 Ok(())
             }
             Overlay::Waiting(w) => w.validate(),

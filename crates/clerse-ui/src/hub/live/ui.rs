@@ -4,6 +4,7 @@
 //! `Model::menu_click`, which calls [`click`]. A click can only produce what [`click`] returns:
 //! an `Action` a key can also produce. Waiting's buttons press their key ([`KeyBtn`]), so a
 //! click on Allow is held and undoable exactly like `y`, and only over Waiting.
+//! ([`Click::RemoveRule`] only takes an always-allowed tool away: it asks again.)
 //!
 //! UI-only state lives in [`MenuUi`] (a field of `MenuState`) behind one reducer,
 //! [`MenuUi::apply`]. It is never sent to the daemon and never persisted.
@@ -139,6 +140,10 @@ pub enum Click {
     Search,
     /// The top-bar settings icon.
     Settings,
+    /// Section `s` of the open settings sheet.
+    Section(Section),
+    /// The sheet's "? keys" footer, and a press on the keys sheet's scrim: show or hide the keys.
+    SheetKeys,
     /// Row `i` of the list on top: the canvases, or Waiting's requests.
     Row(usize),
     /// A drag started on row `i` of the canvas list.
@@ -150,8 +155,20 @@ pub enum Click {
     Key(KeyBtn),
     /// Slider released: the timeout value, seconds.
     Timeout(u64),
+    /// The "When the timeout passes" button: open (true) or close its list.
+    When(bool),
+    /// Option `i` of that list.
+    WhenPick(usize),
+    /// The `x` of an always-allowed tool: the daemon's rule id.
+    RemoveRule(i64),
+    /// Row `i` of the Permissions page (the card's rows, then the rules): the keys go there.
+    PageRow(usize),
     /// Click outside the sheet (or outside Waiting's keys sheet: that one closes).
     Dismiss,
+    /// Settings > Usage provider header: fold or open its card (menu.js `ufold`).
+    UsageFold,
+    /// Settings > Cost "Where it went" segmented control (menu.js `cby`).
+    CostBy(CostBy),
     Ui(UiAction),
 }
 
@@ -164,6 +181,8 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
     }
     // A click between the two keys of `d d` (or `< <`, `> >`) cancels it, as any other key does.
     st.armed = None;
+    // A rule removed before this click has finished collapsing (see `SheetState::leaving`).
+    st.sheet.leaving = None;
     // A click ends text entry, like Enter would (the typed filter stays applied); the model text
     // belongs to its sheet.
     if st.editing == Editing::Filter {
@@ -200,9 +219,17 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
     }
     match c {
         Click::Ui(a) => {
-            if a == UiAction::Open && st.editing == Editing::Model {
-                st.editing = Editing::None;
-                st.text.clear();
+            if a == UiAction::Open {
+                if st.editing == Editing::Model {
+                    st.editing = Editing::None;
+                    st.text.clear();
+                }
+                // A click on the model row puts the keys on it (menu.js: a click on a page row
+                // sets the page zone).
+                if on_permissions(st) {
+                    st.sheet.zone = SheetZone::Page;
+                    st.row = ROW_MODEL;
+                }
             }
             st.ui.apply(a);
             None
@@ -216,7 +243,13 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
             if st.ui.open.is_some() {
                 st.ui.apply(UiAction::Close);
                 None
-            } else if st.layer != Layer::None {
+            } else if st.sheet.when.is_some() {
+                st.sheet.when = None;
+                None
+            } else if st.layer == Layer::Settings {
+                close_settings(st);
+                None
+            } else if st.layer == Layer::Waiting {
                 key(st, live, "escape")
             } else {
                 None
@@ -226,7 +259,7 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
             toggle(st);
             None
         }
-        Click::New => Some(Action::PickFolder),
+        Click::New => can_add(st).then_some(Action::PickFolder),
         Click::Nav(_)
         | Click::Collection(_)
         | Click::AddCollection
@@ -257,8 +290,24 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
         }
         Click::Settings => {
             if st.layer == Layer::None {
-                st.layer = Layer::Settings;
-                st.row = 0;
+                open_settings(st, None);
+            }
+            None
+        }
+        Click::Section(section) => {
+            if st.layer == Layer::Settings {
+                st.sheet.section = section;
+                focus_sheet(st, false);
+            }
+            None
+        }
+        Click::SheetKeys => {
+            if st.layer == Layer::Settings {
+                st.sheet.keys = !st.sheet.keys;
+                // Keys go to the sheet now, not to a field or list that was open under it.
+                if st.sheet.keys {
+                    drop_open_controls(st);
+                }
             }
             None
         }
@@ -278,15 +327,62 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
             key(st, live, b.key())
         }
         Click::Timeout(v) => {
-            if st.layer != Layer::Settings {
+            if !on_permissions(st) {
                 return None;
             }
-            st.row = 0;
-            Some(Action::Send(Call::SettingsSet {
-                scope: s("global"),
-                key: s("permission_timeout_secs"),
-                value: json!(v.clamp(1, TIMEOUT_MAX)),
-            }))
+            st.sheet.zone = SheetZone::Page;
+            st.row = ROW_TIMEOUT;
+            Some(timeout_set(v.clamp(*SLIDER.start(), *SLIDER.end())))
+        }
+        Click::When(open) => {
+            if !on_permissions(st) {
+                return None;
+            }
+            st.sheet.zone = SheetZone::Page;
+            st.row = ROW_WHEN;
+            st.sheet.when = open.then(|| when_index(live));
+            None
+        }
+        Click::WhenPick(i) => {
+            if !on_permissions(st) {
+                return None;
+            }
+            pick_when(st, live, i)
+        }
+        Click::RemoveRule(id) => {
+            let i = live.allow_rules.iter().position(|r| r.id == id)?;
+            if !on_permissions(st) {
+                return None;
+            }
+            st.sheet.zone = SheetZone::Page;
+            st.row = FIRST_RULE + i;
+            remove_rule(st, live, i)
+        }
+        Click::PageRow(i) => {
+            // menu.js: a click on the page hands it the keys, on that row, and closes an open
+            // choice.
+            if on_permissions(st) {
+                st.sheet.zone = SheetZone::Page;
+                st.row = i.min(last_row(live));
+                st.sheet.when = None;
+            }
+            None
+        }
+        Click::UsageFold => {
+            // menu.js 984: a click on the provider header puts the keys on the page and folds.
+            if st.layer == Layer::Settings && st.sheet.section == Section::Usage {
+                st.sheet.zone = SheetZone::Page;
+                st.row = 0;
+                st.sheet.usage_shut = !st.sheet.usage_shut;
+            }
+            None
+        }
+        Click::CostBy(by) => {
+            // menu.js 983: Cost is read-only (no page zone); pill clicks switch the table view.
+            if st.layer == Layer::Settings && st.sheet.section == Section::Cost {
+                st.sheet.cost_by = by;
+            }
+            None
         }
     }
 }
@@ -345,59 +441,33 @@ pub(super) fn menu_key(st: &mut MenuState, key: &str) {
 
 // ---- the sheet's own state (view-side) ---------------------------------------------------------
 
-/// The timeout-action dropdown of the sheet (fixture mode only: SPEC §7.7 has no source for it).
-pub const WHEN: [&str; 3] = [
-    "Deny and keep going",
-    "Deny and stop the turn",
-    "Keep waiting",
-];
-
-/// What the settings sheet remembers by itself: nothing here goes through the model. Fixture
-/// controls (section, toggles, the timeout action) and the slider while it is dragged.
+/// What the settings sheet remembers by itself: nothing here goes through the model. The slider
+/// while it is dragged.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SheetUi {
-    /// Nav row shown, when not the scene's own.
-    pub section: Option<usize>,
-    /// Toggles flipped from the scene's value.
-    pub flipped: std::collections::BTreeSet<usize>,
-    pub when: Option<usize>,
-    pub when_open: bool,
     /// The slider's value while it is held, and after release until the model catches up.
     pub drag: Option<u32>,
     pub dragging: bool,
+    /// Settings > Cost daily chart: hovered column index (view-only, never in the model).
+    pub cost_hover: Option<usize>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SheetAction {
-    Section(usize),
-    Toggle(usize),
-    WhenOpen(bool),
-    WhenPick(usize),
     DragTo(u32),
     DragEnd,
+    CostHover(Option<usize>),
 }
 
 impl SheetUi {
     pub fn apply(&mut self, a: SheetAction) {
         match a {
-            SheetAction::Section(i) => self.section = Some(i),
-            SheetAction::Toggle(i) => {
-                if !self.flipped.remove(&i) {
-                    self.flipped.insert(i);
-                }
-            }
-            SheetAction::WhenOpen(o) => self.when_open = o,
-            SheetAction::WhenPick(i) => {
-                if i < WHEN.len() {
-                    self.when = Some(i);
-                }
-                self.when_open = false;
-            }
             SheetAction::DragTo(v) => {
                 self.drag = Some(v);
                 self.dragging = true;
             }
             SheetAction::DragEnd => self.dragging = false,
+            SheetAction::CostHover(i) => self.cost_hover = i,
         }
     }
 
@@ -411,35 +481,23 @@ impl SheetUi {
 
     /// `sheet` as this sheet shows it.
     pub fn apply_to(&self, sheet: &mut Settings) {
-        for &i in &self.flipped {
-            if let Some(t) = sheet.toggles.get_mut(i) {
-                t.on = !t.on;
-            }
-        }
-        if let Some(i) = self.when {
-            sheet.when_passes.value = s(WHEN[i]);
-        }
+        let Page::Permissions(p) = &mut sheet.page else {
+            return;
+        };
         if let Some(v) = self.drag {
-            sheet.timeout.value = v.clamp(sheet.timeout.min, sheet.timeout.max);
-        }
-        if let Some(i) = self.section.filter(|&i| i < sheet.nav.len()) {
-            let shown = sheet.nav.iter().position(|n| n.current);
-            if shown != Some(i) {
-                for (j, n) in sheet.nav.iter_mut().enumerate() {
-                    n.current = j == i;
-                }
-                sheet.title = sheet.nav[i].label.clone();
-                sheet.subtitle = String::new();
-                sheet.empty = true;
-            }
+            p.timeout.value = v.clamp(p.timeout.min, p.timeout.max);
+            p.timeout.shown = p.timeout.value;
         }
     }
 }
 
-/// The slider value at `fraction` (0..=1) along its track.
-pub fn slider_value(fraction: f32, min: u32, max: u32) -> u32 {
+/// The slider value at `fraction` (0..=1) along its track, on the `step` grid from `min`
+/// (menu.js `sliderTo`: `round((10 + f * 110) / 5) * 5`).
+pub fn slider_value(fraction: f32, min: u32, max: u32, step: u32) -> u32 {
     let f = fraction.clamp(0., 1.);
-    min + (f * (max - min) as f32).round() as u32
+    let step = step.max(1);
+    let steps = (f * (max - min) as f32 / step as f32).round() as u32;
+    (min + steps * step).min(max)
 }
 
 /// How far along a slider track (0..=1) a pointer at `x` is. The track is `width` px wide on

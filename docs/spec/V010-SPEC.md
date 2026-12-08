@@ -176,7 +176,7 @@ Code deleted 2026-12-07. The full design (columns, branch reading, selection lin
   collection" (a name field slides open and back; Enter adds through `collection.add`, empty or existing names send
   nothing, Esc or a press elsewhere cancels; on the icon sidebar it opens the sidebar first), pinned Waiting (badge;
   never the current row) and Canvas (back to the canvas; a toast when there is none), and the daemon card ("Daemon running" / "Daemon stopped", "n
-  canvases, n chats"; a click opens Settings until H7a). A collection row is a location: the list, the title, the
+  canvases, n chats"; a click opens Settings on its Daemon section). A collection row is a location: the list, the title, the
   status bar and the search placeholder ("Search {location}") follow it. `[` (on Home) and the top-bar chevron collapse to
   icons (240 <-> 68 px, 280 ms; a hover-label pill in icons mode); in a window under 960 px the sidebar shows icons
   until it is opened there. ctrl-h gives the sidebar the keys on Home (not over the inbox or a sheet): j k walk every
@@ -219,6 +219,30 @@ Code deleted 2026-12-07. The full design (columns, branch reading, selection lin
   ("Already in X" if none moves), moved ones leave the cut, marks end, one `project.update_many`, one undo entry,
   "Moved n canvases to X". Released anywhere else does nothing. Rust: gpui's 2 px drag threshold (the preview's
   browser ~4 px) and a name pill as the ghost (the browser's default ghost has no equivalent).
+- **H7b port batch (2026-12-08): Settings > Permissions as menu.js draws it.** One card: Approval timeout (a slider
+  10-120 s in steps of 5, h / l; a stored value outside shows its number with the thumb at the end), "When the timeout
+  passes" (Deny and keep going / Deny and stop; Enter opens it, `global/permission_on_timeout`) and the Model row we
+  kept. Then "Always allowed n": the tools `allow_always` stored (ADR 0012: kept until removed, no "until the daemon
+  restarts" caption), each with its canvas and time; `d d` or `x` removes one (it folds shut, toast "{tool} in
+  {canvas} asks again. u undoes"), `u` puts it back on the Hub undo stack; "Nothing yet. [a] in Waiting adds one."
+  when empty; the note "Covers the whole tool in that canvas." misc-7's per-tool timeouts and toggles are gone (no
+  backend).
+- **H7c port batch (2026-12-08): Settings > Usage (Claude only).** The daemon parses Claude's `rate_limit_event`
+  (`unifiedWindows`, ignoring unknown fields), merges the latest per window with a `received_at` stamp into
+  `settings` `global/usage.claude` and emits `usage_updated` to every connection. The page shows Claude Code's
+  foldable header (`updated {ago}`, folded mono percentage summary) and the two CLI windows (`Current session`
+  `five_hour` with `Resets in {h} h {m} min` and `This week` `seven_day` with `Resets {Wkd H:MM}`, 160x6 bars), or
+  `No report yet. Usage appears after your first chat.` before any report arrives. No per-model Fable row and no
+  Antigravity/Codex blocks.
+- **H7d port batch (2026-12-08): Settings > Cost (Claude only).** The daemon persists each turn's `result.usage`
+  token counts on `NodeContent.usage` going forward and aggregates the last `days` local calendar days (client
+  `tz_offset_min`) via `usage.cost` over assistant nodes' per-turn `cost_usd` (never `session_cost_usd`), including
+  archived canvases. Turns without recorded tokens contribute dollars but not tokens; when no tokens are recorded at
+  all, the token card and Tokens column show `—`. The page shows the 30-day date range, headline total, Claude Code
+  100% tile, 3-cell token card (`Input · uncached`, `Input · cached`, `Output`), custom-painted daily bar chart with
+  nearest-column hover halo and floating tooltip (with average comparison), and "Where it went" top-5 + `Other` table
+  by `Canvas` / `Section` / `Model` (cycled with `c` or pill clicks), or `No cost yet. It appears after your first
+  chat.` when empty. No Codex or Antigravity series.
 
 ## 10. Plan card
 - UI approved (ring n/total, green checks, strikethrough, spinner; Dismiss hides, inline Plan note reopens). Merged

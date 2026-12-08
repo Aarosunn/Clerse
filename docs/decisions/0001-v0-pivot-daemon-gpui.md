@@ -27,3 +27,4 @@ a local daemon that owns a conversation DAG in SQLite and drives `claude -p`, pl
 7. **Platforms:** Unix socket ⇒ Linux + macOS in v0. Windows (named pipe) deferred.
 8. `"a"` (allow always) is remembered by the daemon per (project, tool) until it restarts, because
    v0 spawns one `claude` per turn and CLI session-scoped rules would die with the process.
+   (Superseded by ADR 0012: the rules are stored in the database and kept until removed.)

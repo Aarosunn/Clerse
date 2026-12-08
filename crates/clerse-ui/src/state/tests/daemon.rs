@@ -380,6 +380,7 @@ fn project_add_error_reopens_the_input_with_the_path() {
     press(&mut m, &["ctrl-n", "ctrl-u", "~", "/", "x", "enter"]);
     let call = Call::ProjectAdd {
         path: "/home/me/x".into(),
+        collection_id: None,
     };
     m.on_response(&call, Err(rpc(ErrorCode::BadRequest)));
     assert_eq!(m.mode, Mode::AddProject);
@@ -393,6 +394,23 @@ fn tilde_expands_only_at_the_start() {
     assert_eq!(expand_tilde("~bob/a", Some("/h")), "~bob/a");
     assert_eq!(expand_tilde("/a/~", Some("/h")), "/a/~");
     assert_eq!(expand_tilde("~/a", None), "~/a");
+}
+
+#[test]
+fn tildify_shortens_only_paths_under_home() {
+    assert_eq!(
+        tildify("/h/.local/share/clerse", Some("/h")),
+        "~/.local/share/clerse"
+    );
+    assert_eq!(tildify("/h/", Some("/h/")), "~/");
+    assert_eq!(tildify("/h", Some("/h")), "~");
+    assert_eq!(tildify("/hx/a", Some("/h")), "/hx/a");
+    assert_eq!(
+        tildify("/run/user/1/clerse.sock", Some("/h")),
+        "/run/user/1/clerse.sock"
+    );
+    assert_eq!(tildify("/h/a", None), "/h/a");
+    assert_eq!(tildify("/a", Some("")), "/a");
 }
 
 #[test]

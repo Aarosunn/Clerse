@@ -943,6 +943,135 @@ async fn allow_always_is_never_remembered_for_questions() {
     }
 }
 
+/// H7b (ADR 0012): an "allow always" answer is a stored rule. Every connection hears the list,
+/// subscribed or not; the rule still answers after a restart; `allow_rule.delete` and
+/// `.restore` change it by id.
+#[tokio::test]
+async fn allow_always_is_kept_across_a_restart_until_it_is_removed() {
+    let mut env = Env::new("deny").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let mut watcher = env.client().await;
+    c.call("turn.send", json!({"node_id": root, "prompt": "write"}))
+        .await;
+    let req = c.control_request().await;
+    c.call(
+        "permission.respond",
+        json!({"request_id": req.request_id, "decision": "allow_always"}),
+    )
+    .await;
+    let rules_of = |e: Event| match e {
+        Event::AllowRulesUpdated { rules } => rules,
+        _ => unreachable!(),
+    };
+    let is_rules = |e: &Event| matches!(e, Event::AllowRulesUpdated { .. });
+    let rules = rules_of(watcher.wait_event(is_rules).await);
+    assert_eq!(
+        rules
+            .iter()
+            .map(|r| (r.project_id, r.tool.as_str()))
+            .collect::<Vec<_>>(),
+        [(pid, "Write")]
+    );
+    let Event::Result { node_id: a1, .. } =
+        c.wait_event(|e| matches!(e, Event::Result { .. })).await
+    else {
+        unreachable!()
+    };
+    drop((c, watcher));
+
+    env.restart().await;
+    let mut c = env.client().await;
+    c.call("events.subscribe", json!({"project_id": pid})).await;
+    let listed: Vec<clerse_protocol::AllowRule> =
+        serde_json::from_value(c.call("allow_rule.list", json!({})).await).unwrap();
+    assert_eq!(listed, rules);
+    c.call("turn.send", json!({"node_id": a1, "prompt": "write again"}))
+        .await;
+    let ev = c
+        .wait_event(|e| {
+            matches!(
+                e,
+                Event::ControlRequest(_) | Event::PermissionResolved { .. }
+            )
+        })
+        .await;
+    assert!(
+        matches!(
+            ev,
+            Event::PermissionResolved {
+                outcome: Some(PermissionOutcome::Allowed),
+                ..
+            }
+        ),
+        "the rule answers after a restart: {ev:?}"
+    );
+    c.wait_event(|e| matches!(e, Event::Result { .. })).await;
+
+    let id = rules[0].id;
+    c.call("allow_rule.delete", json!({"rule_id": id})).await;
+    assert_eq!(rules_of(c.wait_event(is_rules).await), []);
+    let again = c
+        .try_call("allow_rule.delete", json!({"rule_id": id}))
+        .await;
+    assert_eq!(again.unwrap_err().0, wire_code(ErrorCode::NotFound));
+    c.call("allow_rule.restore", json!({"rule_id": id})).await;
+    assert_eq!(rules_of(c.wait_event(is_rules).await), rules);
+    let unknown = c
+        .try_call("allow_rule.restore", json!({"rule_id": id + 100}))
+        .await;
+    assert_eq!(unknown.unwrap_err().0, wire_code(ErrorCode::NotFound));
+}
+
+/// H7b: `global/permission_on_timeout = stop` ("Deny and stop") times the request out AND stops
+/// its turn, the CLI never answered; anything but `continue`, `stop` or null is refused.
+#[tokio::test]
+async fn a_timeout_set_to_stop_denies_the_request_and_stops_the_turn() {
+    let env = Env::new("deny").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let set = |v: Value| json!({"scope": "global", "key": "permission_on_timeout", "value": v});
+    let bad = c.try_call("settings.set", set(json!("later"))).await;
+    assert_eq!(bad.unwrap_err().0, wire_code(ErrorCode::BadRequest));
+    c.call("settings.set", set(Value::Null)).await;
+    c.call("settings.set", set(json!("stop"))).await;
+    c.call(
+        "settings.set",
+        json!({"scope": "global", "key": "permission_timeout_secs", "value": 1}),
+    )
+    .await;
+    c.call("turn.send", json!({"node_id": root, "prompt": "write"}))
+        .await;
+    c.control_request().await;
+    let (allowed, reason) = c.resolved().await;
+    assert!(!allowed && reason.contains("timed out"), "{reason}");
+    let end = c
+        .wait_event(|e| matches!(e, Event::Error { .. } | Event::Result { .. }))
+        .await;
+    assert!(
+        matches!(
+            end,
+            Event::Error {
+                reason: Some(EndReason::Cancelled),
+                ..
+            }
+        ),
+        "{end:?}"
+    );
+    let nodes = c.nodes(pid).await;
+    let a = nodes.last().unwrap();
+    assert_eq!(
+        (a.status, a.content.end),
+        (NodeStatus::Error, Some(EndReason::Cancelled))
+    );
+    assert_eq!(perm_of(&nodes).outcome, PermissionOutcome::TimedOut);
+    assert!(
+        !env.log().contains("control_response"),
+        "the CLI got no answer to act on:\n{}",
+        env.log()
+    );
+}
+
 #[tokio::test]
 async fn second_daemon_on_same_db_leaves_live_turn_streaming() {
     let env = Env::new("deny").await;
@@ -2536,6 +2665,98 @@ async fn project_update_collects_and_archives_softly() {
     assert_eq!(unknown.unwrap_err().0, "not_found");
 }
 
+/// H5 (hub-spec 7): a message sent in an archived canvas brings it back to Recent in its
+/// collection, at the request: a send refused as busy restores it too, a malformed one does not.
+#[tokio::test]
+async fn sending_in_an_archived_canvas_restores_it() {
+    let env = Env::new("deny").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let side = c.call("collection.add", json!({"name": "Side"})).await["id"].clone();
+    c.call(
+        "project.update",
+        json!({"project_id": pid, "collection_id": side}),
+    )
+    .await;
+    // A turn holds the chat, then the canvas is archived.
+    c.call("turn.send", json!({"node_id": root, "prompt": "write"}))
+        .await;
+    let req = c.control_request().await;
+    c.call(
+        "project.update",
+        json!({"project_id": pid, "state": "archived"}),
+    )
+    .await;
+
+    // Malformed (the root is a sent user message now; busy is the answer that wins, as in
+    // `two_chats_stream_at_once_and_one_chat_twice_is_busy`): still archived.
+    let bad = c
+        .try_call("turn.send", json!({"node_id": root, "prompt": "hi"}))
+        .await;
+    assert_eq!(bad.unwrap_err().0, "busy");
+    assert_eq!(
+        c.call("project.list", json!({})).await[0]["state"],
+        "archived"
+    );
+
+    // Busy, but a send: restored, collection kept.
+    let busy = c
+        .try_call("turn.send", json!({"node_id": req.node_id, "prompt": "hi"}))
+        .await;
+    assert_eq!(busy.unwrap_err().0, "busy");
+    c.wait_event(|e| {
+        matches!(e, Event::ProjectUpdated { project }
+            if project.id == pid && project.state == clerse_protocol::ItemState::Active)
+    })
+    .await;
+    let listed = c.call("project.list", json!({})).await;
+    assert!(listed[0].get("state").is_none(), "active: {listed}");
+    assert_eq!(listed[0]["collection_id"], side);
+    // Stamped, so the Hub's Recent puts it on top though the refused send made no node.
+    assert!(listed[0]["restored_at"].is_i64(), "{listed}");
+
+    c.call(
+        "permission.respond",
+        json!({"request_id": req.request_id, "decision": "deny"}),
+    )
+    .await;
+    c.wait_event(|e| matches!(e, Event::Result { .. })).await;
+
+    // Idle and accepted: a send from the reply restores it, and so does a resend of the sent
+    // message; a resend of the reply (not a sent user message) does not.
+    let reply = req.node_id;
+    for (method, params) in [
+        ("turn.send", json!({"node_id": reply, "prompt": "again"})),
+        ("turn.resend", json!({"node_id": root})),
+    ] {
+        c.call(
+            "project.update",
+            json!({"project_id": pid, "state": "archived"}),
+        )
+        .await;
+        let wrong = c.try_call("turn.resend", json!({"node_id": reply})).await;
+        assert_eq!(wrong.unwrap_err().0, "bad_request");
+        assert_eq!(
+            c.call("project.list", json!({})).await[0]["state"],
+            "archived",
+            "{method}"
+        );
+        let started = c.call(method, params).await;
+        let aid = started["assistant_node"]["id"].as_i64().unwrap();
+        let listed = c.call("project.list", json!({})).await;
+        assert!(listed[0].get("state").is_none(), "{method}: {listed}");
+        assert_eq!(listed[0]["collection_id"], side);
+        let req = c.control_request().await;
+        c.call(
+            "permission.respond",
+            json!({"request_id": req.request_id, "decision": "deny"}),
+        )
+        .await;
+        c.wait_event(|e| matches!(e, Event::Result { node_id, .. } if *node_id == aid))
+            .await;
+    }
+}
+
 /// The workspaces of each `project_updated` up to the next `collections_updated`, in order.
 async fn updated_until_list_change(c: &mut Client) -> Vec<i64> {
     let mut ids = vec![];
@@ -3877,9 +4098,63 @@ async fn adding_an_archived_workspace_again_restores_it() {
     let again = c.call("project.add", json!({"path": env.proj()})).await;
     assert_eq!(again["id"], id);
     assert!(again.get("state").is_none_or(|s| s == "active"), "{again}");
+    // Stamped: the Hub's Recent shows it on top.
+    assert!(again["restored_at"].is_i64(), "{again}");
     let listed = c.call("project.list", json!({})).await;
     assert_eq!(listed.as_array().unwrap().len(), 1);
     assert!(listed[0].get("state").is_none(), "{listed}");
+
+    // H8a, the Hub's New with the viewed collection: a new folder is filed there; an archived
+    // workspace ignores it (keeps the Inbox) and is restored with its event; an unknown
+    // collection adds nothing.
+    c.call("events.subscribe", json!({"project_id": id})).await;
+    let work = c.call("collection.add", json!({"name": "Work"})).await["id"].clone();
+    let fresh_dir = env.dir.path().join("fresh");
+    std::fs::create_dir(&fresh_dir).unwrap();
+    let fresh = c
+        .call(
+            "project.add",
+            json!({"path": fresh_dir, "collection_id": work}),
+        )
+        .await;
+    assert_eq!(fresh["collection_id"], work);
+    assert!(fresh.get("restored_at").is_none(), "{fresh}");
+    c.call(
+        "project.update",
+        json!({"project_id": id, "state": "archived"}),
+    )
+    .await;
+    let back = c
+        .call(
+            "project.add",
+            json!({"path": env.proj(), "collection_id": work}),
+        )
+        .await;
+    assert_eq!(back["id"], id);
+    assert!(back.get("collection_id").is_none(), "Inbox kept: {back}");
+    assert!(back.get("state").is_none(), "{back}");
+    c.wait_event(|e| {
+        matches!(e, Event::ProjectUpdated { project }
+            if project.id == id && project.state == clerse_protocol::ItemState::Active)
+    })
+    .await;
+    let gone_dir = env.dir.path().join("gone");
+    std::fs::create_dir(&gone_dir).unwrap();
+    let unknown = c
+        .try_call(
+            "project.add",
+            json!({"path": gone_dir, "collection_id": 99}),
+        )
+        .await;
+    assert_eq!(unknown.unwrap_err().0, "not_found");
+    assert_eq!(
+        c.call("project.list", json!({}))
+            .await
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
 }
 
 #[tokio::test]
@@ -5144,4 +5419,120 @@ async fn a_daemon_shutdown_mid_block_keeps_the_streamed_text() {
     let a = c.nodes(pid).await.pop().unwrap();
     assert_eq!(a.content.text, "Hello");
     assert_eq!(a.content.end, Some(EndReason::DaemonRestarted));
+}
+
+/// H7c: replaying a recorded fixture with `rate_limit_event` merges every `unifiedWindows` entry,
+/// stamps `received_at`, broadcasts `usage_updated` to every connection (subscribed or not), and
+/// keeps the report under `settings.get global/usage.claude` across a daemon restart.
+#[tokio::test]
+async fn rate_limit_event_updates_stored_usage_and_notifies_every_client() {
+    let mut env = Env::new("model_fable_turn").await;
+    let mut c = env.client().await;
+    let mut watcher = env.client().await;
+    let get = json!({"scope": "global", "key": clerse_protocol::USAGE_CLAUDE_KEY});
+    assert_eq!(c.call("settings.get", get.clone()).await, Value::Null);
+
+    let (_, root) = c.setup(&env.proj()).await;
+    c.call("turn.send", json!({"node_id": root, "prompt": "hi"}))
+        .await;
+    let Event::UsageUpdated { usage } = watcher
+        .wait_event(|e| matches!(e, Event::UsageUpdated { .. }))
+        .await
+    else {
+        unreachable!()
+    };
+    c.wait_event(|e| matches!(e, Event::Result { .. })).await;
+    assert!(usage.received_at > 0);
+    assert_eq!(
+        usage.windows["five_hour"],
+        clerse_protocol::UsageWindow {
+            utilization: 0.5,
+            resets_at: 1_800_000_000_000,
+            status: "allowed".into(),
+        }
+    );
+    assert_eq!(
+        usage.windows["seven_day"],
+        clerse_protocol::UsageWindow {
+            utilization: 0.5,
+            resets_at: 1_800_604_800_000,
+            status: "allowed".into(),
+        }
+    );
+    assert!(usage.windows.contains_key("seven_day_overage_included"));
+    let stored: clerse_protocol::ClaudeUsage =
+        serde_json::from_value(c.call("settings.get", get.clone()).await).unwrap();
+    assert_eq!(stored, usage);
+    drop((c, watcher));
+
+    env.restart().await;
+    let mut c = env.client().await;
+    let after: clerse_protocol::ClaudeUsage =
+        serde_json::from_value(c.call("settings.get", get).await).unwrap();
+    assert_eq!(after, usage);
+}
+
+/// H7d: replaying a real fixture persists per-turn `content.usage` on the assistant node, and
+/// `usage.cost` returns the aggregated per-turn spend, tokens, and canvas/chat/model breakdowns
+/// over the socket while refusing out-of-range parameters.
+#[tokio::test]
+async fn usage_cost_reports_persisted_turn_cost_and_tokens() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+
+    let bad_days = c.try_call("usage.cost", json!({"days": 0})).await;
+    assert_eq!(bad_days.unwrap_err().0, wire_code(ErrorCode::BadRequest));
+    let bad_tz = c
+        .try_call("usage.cost", json!({"tz_offset_min": 900}))
+        .await;
+    assert_eq!(bad_tz.unwrap_err().0, wire_code(ErrorCode::BadRequest));
+
+    let empty: clerse_protocol::CostReport =
+        serde_json::from_value(c.call("usage.cost", json!({})).await).unwrap();
+    assert_eq!(empty.total_usd, 0.0);
+    assert_eq!(empty.days.len(), 30);
+    assert!(empty.tokens.is_none());
+
+    let (pid, root) = c.setup(&env.proj()).await;
+    c.call(
+        "turn.send",
+        json!({"node_id": root, "prompt": "check cost"}),
+    )
+    .await;
+    c.wait_event(|e| matches!(e, Event::Result { .. })).await;
+
+    // `allow.ndjson`: cost 0.00637419, in=4, cache_create=28759, cache_read=52299, out=198.
+    let nodes = c.nodes(pid).await;
+    let asst = nodes.iter().find(|n| n.role == Role::Assistant).unwrap();
+    let u = asst
+        .content
+        .usage
+        .expect("usage persisted on assistant node");
+    assert_eq!(u.input_tokens, 4);
+    assert_eq!(u.cache_creation_input_tokens, 28_759);
+    assert_eq!(u.cache_read_input_tokens, 52_299);
+    assert_eq!(u.output_tokens, 198);
+
+    let report: clerse_protocol::CostReport = serde_json::from_value(
+        c.call("usage.cost", json!({"days": 30, "tz_offset_min": 0}))
+            .await,
+    )
+    .unwrap();
+    assert!((report.total_usd - 0.00637419).abs() < 1e-9);
+    assert_eq!(report.days.len(), 30);
+    assert!((report.days[29].usd - 0.00637419).abs() < 1e-9);
+    let toks = report.tokens.expect("tokens aggregated");
+    assert_eq!(toks.input_uncached, 4 + 28_759);
+    assert_eq!(toks.input_cached, 52_299);
+    assert_eq!(toks.output, 198);
+    assert!(toks.cache_saved_usd.unwrap() > 0.0);
+    assert_eq!(report.by_canvas.len(), 1);
+    assert_eq!(report.by_canvas[0].project_id, pid);
+    assert_eq!(report.by_canvas[0].tokens, Some(u.total()));
+    assert_eq!(report.by_chat.len(), 1);
+    assert_eq!(report.by_chat[0].root_node, root);
+    assert_eq!(report.by_chat[0].project_id, pid);
+    assert!(!report.by_chat[0].name.is_empty());
+    assert_eq!(report.by_model.len(), 1);
+    assert_eq!(report.by_model[0].model, "claude-haiku-5-5");
 }

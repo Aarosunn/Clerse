@@ -216,8 +216,11 @@ mod tests {
         let Some(Overlay::Settings(s)) = scene("misc-7").overlay else {
             panic!()
         };
-        assert!((s.timeout.fraction() - 0.4545).abs() < 0.001);
-        assert_eq!(s.toggles.iter().filter(|t| t.on).count(), 3);
+        let Page::Permissions(p) = s.page else {
+            panic!()
+        };
+        assert!((p.timeout.fraction() - 0.4545).abs() < 0.001);
+        assert_eq!(p.rules.len(), 10);
     }
 
     #[test]

@@ -39,6 +39,14 @@
 //! - `hub-list-dropped`: the same two dragged onto Learning and the daemon's answer: "Moved 2
 //!   canvases to Learning". Shoot with `SHOT_WAIT=1`.
 //!
+//! New, folder first (H8a), each after the picker chose a folder and the daemon answered:
+//!
+//! - `hub-list-new`: `~/Desktop/sketches`, no canvas yet: it tops Recent, the cursor on it.
+//! - `hub-list-existing`: `~/Dev/Projects/clerse`, a canvas already: "Already a canvas in
+//!   Clerse, opening it" (shoot with `SHOT_WAIT=1`).
+//! - `hub-list-restored`: `old-experiments`, archived: "..., restored from Archive, opening it"
+//!   (`SHOT_WAIT=1`).
+//!
 //! Waiting (H6), on the preview's requests (menu.js `WT_FIX`) with a question in place of its
 //! long export script, opened from the sidebar row:
 //!
@@ -46,12 +54,28 @@
 //! - `hub-waiting-open`: `j j j`, the ten-line script open: numbered, capped, "Show all".
 //! - `hub-waiting-keys`: `?`, the keys sheet over it.
 //! - `hub-waiting-empty`: nothing waiting.
+//!
+//! Settings (H7a-H7d):
+//!
+//! - `hub-settings-daemon`: the settings sheet opened from the daemon card (Daemon page). Shot at
+//!   SHOT_W=900 it is the narrow sheet.
+//! - `hub-settings-permissions`: the sheet on Permissions with the keys on its page (`j l`):
+//!   three always-allowed tools (H7b).
+//! - `hub-settings-dropdown`: the same with "When the timeout passes" open (`j enter`).
+//! - `hub-settings-norules`: Permissions with no always-allowed tool ("Nothing yet").
+//! - `hub-settings-keys`: the `?` keys sheet over the Daemon page.
+//! - `hub-settings-usage`: Settings > Usage with both bars (H7c).
+//! - `hub-settings-usage-folded`: Usage with the Claude Code header folded and focused.
+//! - `hub-settings-usage-empty`: Usage before any `rate_limit_event` arrived.
+//! - `hub-settings-cost`: Settings > Cost with 30 days of Claude fixture data (H7d).
+//! - `hub-settings-cost-empty`: Cost before any turn has recorded cost.
 
 use crate::hub::live::{self, Action, Click, Live, MenuState};
 use crate::hub::model::MenuScene;
 use clerse_protocol::{
-    Call, Collection, CollectionId, INBOX, ItemState, Node, NodeContent, NodeStatus,
-    PermissionRequest, Project, Role,
+    AllowRule, Call, ClaudeUsage, Collection, CollectionId, CostCanvas, CostChat, CostDay,
+    CostModel, CostReport, CostTokens, INBOX, ItemState, Node, NodeContent, NodeStatus,
+    PermissionRequest, Project, Role, UsageWindow,
 };
 use serde_json::{Value, json};
 
@@ -62,7 +86,17 @@ pub fn load(name: &str) -> Option<MenuScene> {
     if name.starts_with("hub-waiting") {
         return waiting(name);
     }
-    let l = data();
+    let mut l = data();
+    if name == "hub-settings-norules" {
+        l.allow_rules.clear();
+    }
+    if name == "hub-settings-usage-empty" {
+        l.claude_usage = None;
+    }
+    if name == "hub-settings-cost-empty" {
+        l.cost_report = None;
+    }
+    let l = l;
     let mut st = MenuState::default();
     let keys = |st: &mut MenuState, ks: &[&str]| {
         for k in ks {
@@ -77,6 +111,33 @@ pub fn load(name: &str) -> Option<MenuScene> {
             keys(&mut st, &["R", "e", "a", "d", "i", "n", "g"]);
         }
         "hub-sidebar-focus" => keys(&mut st, &["ctrl-h", "j", "j", "j"]),
+        "hub-settings-daemon" => {
+            live::click(&mut st, &l, Click::Daemon);
+        }
+        "hub-settings-permissions" | "hub-settings-norules" => {
+            live::click(&mut st, &l, Click::Settings);
+            keys(&mut st, &["j", "l"]);
+        }
+        "hub-settings-dropdown" => {
+            live::click(&mut st, &l, Click::Settings);
+            keys(&mut st, &["j", "l", "j", "enter"]);
+        }
+        "hub-settings-keys" => {
+            live::click(&mut st, &l, Click::Daemon);
+            keys(&mut st, &["?"]);
+        }
+        "hub-settings-usage" | "hub-settings-usage-empty" => {
+            live::click(&mut st, &l, Click::Settings);
+            keys(&mut st, &["j", "j"]);
+        }
+        "hub-settings-usage-folded" => {
+            live::click(&mut st, &l, Click::Settings);
+            keys(&mut st, &["j", "j", "l", "enter"]);
+        }
+        "hub-settings-cost" | "hub-settings-cost-empty" => {
+            live::click(&mut st, &l, Click::Settings);
+            keys(&mut st, &["j", "j", "j"]);
+        }
         _ => return None,
     }
     Some(live::scene(&l, &st))
@@ -139,6 +200,34 @@ fn list(name: &str) -> Option<MenuScene> {
         "hub-list-archived" => {
             let done = keys(&mut st, &l, &["j", "j", " ", " ", " ", "d", "d"]);
             answer(&mut l, &done);
+        }
+        "hub-list-new" | "hub-list-existing" | "hub-list-restored" => {
+            let call = live::begin_add(&mut st, &l, "/home/me/Desktop/sketches".into());
+            let before = live::add_answered(&mut st, &call).unwrap();
+            let p = match name {
+                "hub-list-new" => {
+                    let p = Project {
+                        id: l.projects.len() as i64 + 1,
+                        path: "/home/me/Desktop/sketches".into(),
+                        name: "sketches".into(),
+                        created_at: LIST_NOW,
+                        ..Default::default()
+                    };
+                    l.projects.push(p.clone());
+                    p
+                }
+                "hub-list-existing" => l.projects[0].clone(),
+                _ => {
+                    // The daemon restores it (its `project_updated`) and answers it.
+                    let p = (l.projects.iter_mut())
+                        .find(|p| p.name == "old-experiments")
+                        .unwrap();
+                    p.state = ItemState::Active;
+                    p.restored_at = Some(LIST_NOW);
+                    p.clone()
+                }
+            };
+            live::added(&mut st, &l, &p, before);
         }
         _ => return None,
     }
@@ -211,6 +300,7 @@ fn canvas(l: &mut Live, name: &str, chats: u32, at: i64, c: CollectionId, state:
         created_at: at - 30 * 24 * 60 * MIN,
         collection_id: c,
         state,
+        restored_at: None,
     });
     let nodes = (0..chats as i64)
         .map(|k| Node {
@@ -344,6 +434,8 @@ fn data() -> Live {
         connected: true,
         now_ms: NOW,
         canvas: Some(1),
+        socket: "/run/user/1000/clerse/clerse.sock".into(),
+        data_dir: "~/.local/share/clerse".into(),
         ..Live::default()
     };
     let mut node_id = 0;
@@ -356,6 +448,7 @@ fn data() -> Live {
             created_at: NOW - 30 * 24 * HOUR,
             collection_id: c,
             state,
+            restored_at: None,
         });
         // One root message per chat, the newest an hour apart per canvas.
         let nodes = (0..chats)
@@ -409,7 +502,192 @@ fn data() -> Live {
             tool_use_id: None,
         })
         .collect();
+    // Three always-allowed tools, newest first (as `allow_rule.list` gives them): two today in
+    // clerse, one two days back in dotfiles.
+    let id_of = |name: &str| {
+        l.projects
+            .iter()
+            .find(|p| p.name == name)
+            .map_or(0, |p| p.id)
+    };
+    let rule = |id, project: &str, tool: &str, ago| AllowRule {
+        id,
+        project_id: id_of(project),
+        tool: tool.into(),
+        created_at: NOW - ago,
+    };
+    l.allow_rules = vec![
+        rule(3, "clerse", "Bash", 20 * MIN),
+        rule(2, "clerse", "Edit", 3 * HOUR),
+        rule(1, "dotfiles", "WebFetch", 48 * HOUR),
+    ];
+    // Claude Code plan usage (menu.js USAGE[0], two CLI windows: five_hour 34%, seven_day 21%).
+    let mut windows = std::collections::BTreeMap::new();
+    windows.insert(
+        "five_hour".into(),
+        UsageWindow {
+            utilization: 0.34,
+            resets_at: NOW + 3 * HOUR + 12 * MIN,
+            status: "allowed".into(),
+        },
+    );
+    windows.insert(
+        "seven_day".into(),
+        UsageWindow {
+            utilization: 0.21,
+            // 2025-12-08 09:00:00 UTC (Mon 9:00).
+            resets_at: 1_765_184_400_000,
+            status: "allowed".into(),
+        },
+    );
+    l.claude_usage = Some(ClaudeUsage {
+        windows,
+        received_at: NOW - 2 * MIN,
+    });
+    l.cost_report = Some(cost_fixture(&l));
     l
+}
+
+/// 30 days of seeded Claude-only cost data matching `artifact/menu.js` 566-583's Claude series
+/// and canvas/section/model breakdown, ending on 2025-12-03 (`NOW`).
+fn cost_fixture(l: &Live) -> CostReport {
+    let mut seed: u64 = 7;
+    let mut next_rnd = || -> f64 {
+        seed = (seed * 9301 + 49297) % 233280;
+        seed as f64 / 233280.0
+    };
+    let mut c = 4.0_f64;
+    let mut all_c = Vec::with_capacity(90);
+    for i in 0..90 {
+        let wk = if i % 7 < 5 { 1.0 } else { 0.8 };
+        let r = next_rnd();
+        let _q = next_rnd();
+        let _t = next_rnd();
+        c = c * 0.72 + (2.0 + r * 7.0 + if r > 0.95 { 30.0 } else { 0.0 }) * 0.28;
+        all_c.push(c * wk);
+    }
+    let last_30 = &all_c[60..90];
+    let end = jiff::Timestamp::from_millisecond(NOW)
+        .unwrap()
+        .to_zoned(jiff::tz::TimeZone::UTC)
+        .date();
+    let start = end.checked_sub(jiff::Span::new().days(29)).unwrap();
+    let days: Vec<CostDay> = last_30
+        .iter()
+        .enumerate()
+        .map(|(i, &usd)| {
+            let dt = start.checked_add(jiff::Span::new().days(i as i64)).unwrap();
+            CostDay {
+                day: dt.to_string(),
+                usd,
+            }
+        })
+        .collect();
+    let tot: f64 = days.iter().map(|d| d.usd).sum();
+    let per_usd = 195_820.0; // menu.js CTOK: 190k cached + 5.2k uncached + 620 output
+    let id_of = |name: &str| {
+        l.projects
+            .iter()
+            .find(|p| p.name == name)
+            .map_or(1, |p| p.id)
+    };
+    let canvas_spec: [(&str, u32, u32, f64); 5] = [
+        ("clerse", 4, 11, 0.44),
+        ("eecs482-p3-pager", 3, 5, 0.21),
+        ("dotfiles", 2, 0, 0.11),
+        ("quickshell-bar", 1, 3, 0.09),
+        ("nvim-config", 2, 0, 0.05),
+    ];
+    let mut by_canvas: Vec<CostCanvas> = canvas_spec
+        .iter()
+        .map(|&(name, chats, branches, share)| {
+            let usd = tot * share;
+            CostCanvas {
+                project_id: id_of(name),
+                name: name.into(),
+                chats,
+                branches,
+                usd,
+                tokens: Some((usd * per_usd).round() as u64),
+            }
+        })
+        .collect();
+    // 8 more canvases sharing the remaining 10% so "Other" reads "8 more canvases".
+    let rem_canvas = tot * 0.10 / 8.0;
+    for k in 0..8 {
+        by_canvas.push(CostCanvas {
+            project_id: 100 + k,
+            name: format!("other-canvas-{k}"),
+            chats: 1,
+            branches: 0,
+            usd: rem_canvas,
+            tokens: Some((rem_canvas * per_usd).round() as u64),
+        });
+    }
+    let chat_spec: [(&str, &str, u32, f64); 5] = [
+        ("Permission bridge", "clerse", 4, 0.17),
+        ("Pager eviction bug", "eecs482-p3-pager", 2, 0.13),
+        ("Stream-json parser", "clerse", 0, 0.09),
+        ("Waybar to quickshell", "quickshell-bar", 3, 0.07),
+        ("Resume after crash", "clerse", 2, 0.06),
+    ];
+    let mut by_chat: Vec<CostChat> = chat_spec
+        .iter()
+        .enumerate()
+        .map(|(i, &(name, proj, branches, share))| {
+            let usd = tot * share;
+            CostChat {
+                root_node: 500 + i as i64,
+                name: name.into(),
+                project_id: id_of(proj),
+                project_name: proj.into(),
+                branches,
+                usd,
+                tokens: Some((usd * per_usd).round() as u64),
+            }
+        })
+        .collect();
+    let rem_chat = tot * 0.48 / 12.0;
+    for k in 0..12 {
+        by_chat.push(CostChat {
+            root_node: 600 + k,
+            name: format!("Earlier chat {k}"),
+            project_id: id_of("clerse"),
+            project_name: "clerse".into(),
+            branches: 0,
+            usd: rem_chat,
+            tokens: Some((rem_chat * per_usd).round() as u64),
+        });
+    }
+    let by_model = [
+        ("claude-opus-5-5", 0.62),
+        ("claude-fable-5-2", 0.24),
+        ("claude-sonnet-5-5", 0.12),
+        ("claude-haiku-5-5", 0.02),
+    ]
+    .into_iter()
+    .map(|(m, share)| {
+        let usd = tot * share;
+        CostModel {
+            model: m.into(),
+            usd,
+            tokens: Some((usd * per_usd).round() as u64),
+        }
+    })
+    .collect();
+    CostReport {
+        total_usd: tot,
+        days,
+        tokens: Some(CostTokens {
+            input_uncached: (tot * 5_200.0).round() as u64,
+            input_cached: (tot * 190_000.0).round() as u64,
+            output: (tot * 620.0).round() as u64,
+            cache_saved_usd: Some(tot * 4.6),
+        }),
+        by_canvas,
+        by_chat,
+        by_model,
+    }
 }
 
 /// The preview's ten-line script (menu.js `WT_SCRIPT_MED`).

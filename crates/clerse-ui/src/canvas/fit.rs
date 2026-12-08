@@ -301,16 +301,16 @@ pub fn hub_columns(w: f32, collection: bool) -> Vec<ColFit> {
 /// Least space kept between an overlay and the window edge.
 pub const OVERLAY_MARGIN: f32 = 24.;
 
-/// Where an overlay of design `size` goes in a `w` x `h` window: centred horizontally, at most
-/// the window minus margins, and the free height above it in the mockup's proportion
-/// (`design_top` of 1000), so it sits exactly where the mockup has it at 1600 x 1000.
-pub fn overlay(w: f32, h: f32, size: (f32, f32), design_top: f32) -> Rect {
+/// Where an overlay of design `size` goes in a `w` x `h` window: `top` px from the top, centred
+/// horizontally, at most the window minus margins wide and the window below `top` minus the margin
+/// high (menu.css `.cm-sheet`: `top: 84px; width: min(1120px, 100% - 48px);
+/// height: min(848px, 100% - 108px)`).
+pub fn overlay(w: f32, h: f32, size: (f32, f32), top: f32) -> Rect {
     let ow = size.0.min(w - 2. * OVERLAY_MARGIN).max(0.);
-    let oh = size.1.min(h - 2. * OVERLAY_MARGIN).max(0.);
-    let ratio = design_top / (DESIGN_H - size.1);
+    let oh = size.1.min(h - top - OVERLAY_MARGIN).max(0.);
     Rect {
         x: (w - ow) / 2.,
-        y: ((h - oh) * ratio).max(OVERLAY_MARGIN.min((h - oh) / 2.)),
+        y: top,
         w: ow,
         h: oh,
     }
@@ -574,22 +574,18 @@ mod tests {
 
     #[test]
     fn overlays_sit_at_their_mockup_place_and_fit_smaller_windows() {
-        // An 880 x 584 panel at 360,132 and misc-7's sheet at 240,84.
-        let p = overlay(1600., 1000., (880., 584.), 132.);
-        assert_eq!((p.x, p.y, p.w, p.h), (360., 132., 880., 584.));
+        // misc-7's sheet at 240,84.
         let s = overlay(1600., 1000., (1120., 848.), 84.);
         assert_eq!((s.x, s.y, s.w, s.h), (240., 84., 1120., 848.));
-        // Smaller: inside the margins, centred horizontally.
+        // Smaller: the top stays, the sides keep their margins, the sheet is as high as is left
+        // under the top less the margin (menu.css: 100% - 108px).
         let s = overlay(1000., 640., (1120., 848.), 84.);
-        assert_eq!((s.x, s.w, s.h), (24., 952., 592.));
-        assert!((s.y - (640. - 592.) * 84. / 152.).abs() < 1e-3);
-        // Free height under the margins: it never goes above the margin-less centre.
+        assert_eq!((s.x, s.y, s.w, s.h), (24., 84., 952., 532.));
         let s = overlay(1000., 560., (1120., 848.), 84.);
-        assert!(s.y >= 0. && s.y + s.h <= 560.);
-        // Larger: the same size, centred.
-        let p = overlay(2240., 1300., (880., 584.), 132.);
-        assert_eq!((p.x, p.w, p.h), (680., 880., 584.));
-        assert!(p.y > 132. && p.y + p.h < 1300.);
+        assert_eq!((s.x, s.y, s.w, s.h), (24., 84., 952., 452.));
+        // Larger: the same size, centred across, the same top.
+        let s = overlay(2240., 1300., (1120., 848.), 84.);
+        assert_eq!((s.x, s.y, s.w, s.h), (560., 84., 1120., 848.));
         assert_eq!(sheet_top(1000., 90.), (90., 886.));
         assert_eq!(sheet_top(500., 90.).0, 45.);
     }

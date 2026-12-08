@@ -49,6 +49,12 @@ impl Model {
         true
     }
 
+    /// Current UTC offset in minutes of `self.tz` (for `usage.cost` local-day bucketing).
+    pub(super) fn tz_offset_min(&self) -> i32 {
+        let off = self.tz.0.to_offset(jiff::Timestamp::now());
+        (off.seconds() / 60).clamp(-840, 840)
+    }
+
     /// Calls that refresh the menu's data; the view sends them when the menu opens. The
     /// `project.list` answer asks for the other projects' nodes (see `on_response`).
     pub fn menu_refresh(&mut self) -> Vec<Call> {
@@ -64,6 +70,19 @@ impl Model {
                 key: MENU_SETTINGS[0].into(),
             },
             Call::InboxList { since: 0 },
+            Call::AllowRuleList {},
+            Call::SettingsGet {
+                scope: "global".into(),
+                key: ON_TIMEOUT.into(),
+            },
+            Call::SettingsGet {
+                scope: "global".into(),
+                key: USAGE_CLAUDE_KEY.into(),
+            },
+            Call::UsageCost {
+                days: 30,
+                tz_offset_min: self.tz_offset_min(),
+            },
         ]
     }
 
@@ -92,6 +111,12 @@ impl Model {
             canvas: self.project,
             tz: self.tz.clone(),
             activity: self.activity.clone(),
+            socket: self.daemon_paths.0.clone(),
+            data_dir: self.daemon_paths.1.clone(),
+            allow_rules: self.allow_rules.clone(),
+            on_timeout: self.on_timeout.clone(),
+            claude_usage: self.claude_usage.clone(),
+            cost_report: self.cost_report.clone(),
         }
     }
 
@@ -151,6 +176,38 @@ impl Model {
         };
         self.save_prefs();
         calls
+    }
+
+    /// The folder picker chose `path` (the Hub's New, or `ctrl-o`): `project.add` it. From the
+    /// Hub a new canvas is filed in the viewed collection and the answer is the Hub's
+    /// ([`menu_live::added`]); elsewhere the answer opens the workspace as before.
+    pub fn add_folder(&mut self, path: String) -> Vec<Call> {
+        if self.view == View::Menu {
+            let live = self.menu_live(0);
+            return vec![menu_live::begin_add(&mut self.menu, &live, path)];
+        }
+        vec![Call::ProjectAdd {
+            path,
+            collection_id: None,
+        }]
+    }
+
+    /// `ctrl-o` may open the folder picker: in Normal mode, and on the Hub only while nothing is
+    /// open over its list ([`menu_live::can_add`]).
+    pub fn can_pick_folder(&self) -> bool {
+        self.mode == Mode::Normal && (self.view != View::Menu || menu_live::can_add(&self.menu))
+    }
+
+    /// The Hub's timer for the existing canvas a New found ran out (`OPEN_DELAY_MS`): open it,
+    /// closing the Hub, if the Hub still shows and nothing replaced it.
+    pub fn menu_open_due(&mut self, serial: u64) -> Vec<Call> {
+        if self.view != View::Menu {
+            return vec![];
+        }
+        match menu_live::open_due(&mut self.menu, serial) {
+            Some(a) => self.perform(a),
+            None => vec![],
+        }
     }
 
     /// Carry out a menu `Action`; returns the calls to send.
@@ -231,6 +288,8 @@ impl Model {
         self.menu.editing = Editing::None;
         // The footer toast was about the Hub: it is not there when the Hub opens again.
         self.menu.toast = None;
+        // An existing canvas a New found opens only while the Hub shows (menu.js 918).
+        self.menu.opening = None;
         self.view = to;
         self.pending_g = false;
         // A card that has the keys must be the one on screen.
@@ -309,7 +368,10 @@ impl Model {
                 }
                 self.path_input.take();
                 self.set_mode(Mode::Normal);
-                return vec![Call::ProjectAdd { path }];
+                return vec![Call::ProjectAdd {
+                    path,
+                    collection_id: None,
+                }];
             }
             k => {
                 self.path_input.edit(k);

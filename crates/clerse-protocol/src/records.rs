@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 pub type ProjectId = i64;
 pub type CollectionId = i64;
@@ -57,6 +58,11 @@ pub struct Project {
     pub collection_id: CollectionId,
     #[serde(default, skip_serializing_if = "ItemState::is_active")]
     pub state: ItemState,
+    /// Unix milliseconds, UTC: when adding its folder again or a message sent in it last brought
+    /// it back from Archive (an undo of an archive does not count). The Hub's Recent counts it
+    /// as activity, so a restored canvas goes to the top. Omitted on the wire while `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restored_at: Option<i64>,
 }
 
 impl Default for Project {
@@ -70,6 +76,7 @@ impl Default for Project {
             created_at: 0,
             collection_id: INBOX,
             state: ItemState::Active,
+            restored_at: None,
         }
     }
 }
@@ -151,6 +158,10 @@ pub struct NodeContent {
     /// turn, as reported. The next turn that resumes from this node subtracts it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_cost_usd: Option<f64>,
+    /// Assistant node: this turn's token counts from the CLI's `result.usage`; absent on older
+    /// rows and turns that reported no token counts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage: Option<TurnUsage>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -583,10 +594,176 @@ pub struct DecidedPermission {
 pub enum Decision {
     Allow,
     Deny,
-    /// Allow, and auto-allow this tool for this project until the daemon restarts.
+    /// Allow, and auto-allow this tool in this project from now on: an [`AllowRule`], kept
+    /// until it is removed (ADR 0012).
     AllowAlways,
     /// Phase 2. v0 treats it as deny with a message.
     Defer,
+}
+
+pub type AllowRuleId = i64;
+
+/// An "always allowed" tool (`allow_rule.*`): `permission.respond allow_always` made it, and
+/// every later request for `tool` in `project_id` is allowed without asking (never a question,
+/// a plan approval, or a request in a plan turn). Kept across restarts until removed.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct AllowRule {
+    pub id: AllowRuleId,
+    pub project_id: ProjectId,
+    /// The whole tool, as the CLI names it ("Bash", "Edit", "mcp__x__y").
+    pub tool: String,
+    /// Unix ms: when the answer was given.
+    pub created_at: i64,
+}
+
+/// The `global` setting key holding the latest [`ClaudeUsage`] report (`settings.get`).
+pub const USAGE_CLAUDE_KEY: &str = "usage.claude";
+
+/// One rate-limit window from Claude's `rate_limit_event` (`unifiedWindows`).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct UsageWindow {
+    /// 0.0–1.0 fraction reported by the CLI.
+    pub utilization: f64,
+    /// Unix ms, UTC: when this window resets (converted from the CLI's unix-seconds `resetsAt`).
+    pub resets_at: i64,
+    /// `"allowed"`, `"allowed_warning"`, `"rejected"`, or any other value the CLI sends.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub status: String,
+}
+
+/// Latest Claude Code plan usage (`settings.get global/usage.claude`, `Event::UsageUpdated`).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+pub struct ClaudeUsage {
+    /// Latest entry per window key (`"five_hour"`, `"seven_day"`, ...).
+    #[serde(default)]
+    pub windows: BTreeMap<String, UsageWindow>,
+    /// Unix ms, UTC (daemon clock): when the last `rate_limit_event` arrived.
+    pub received_at: i64,
+}
+
+/// Per-turn token counts persisted on an assistant node from Claude's `result.usage`.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct TurnUsage {
+    #[serde(default)]
+    pub input_tokens: u64,
+    #[serde(default)]
+    pub cache_creation_input_tokens: u64,
+    #[serde(default)]
+    pub cache_read_input_tokens: u64,
+    #[serde(default)]
+    pub output_tokens: u64,
+}
+
+impl TurnUsage {
+    /// Extract token counts from a CLI `result.usage` JSON object. Returns `None` when the value
+    /// is not an object or reports zero tokens across all fields (e.g. failed turns).
+    pub fn from_cli_usage(v: &Value) -> Option<Self> {
+        let obj = v.as_object()?;
+        let get = |k: &str| obj.get(k).and_then(Value::as_u64).unwrap_or(0);
+        let u = Self {
+            input_tokens: get("input_tokens"),
+            cache_creation_input_tokens: get("cache_creation_input_tokens"),
+            cache_read_input_tokens: get("cache_read_input_tokens"),
+            output_tokens: get("output_tokens"),
+        };
+        (u.total() > 0).then_some(u)
+    }
+
+    pub fn total(self) -> u64 {
+        self.input_tokens
+            .saturating_add(self.cache_creation_input_tokens)
+            .saturating_add(self.cache_read_input_tokens)
+            .saturating_add(self.output_tokens)
+    }
+}
+
+/// One local calendar day in a [`CostReport`] (`usage.cost`).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct CostDay {
+    /// Local calendar date, `YYYY-MM-DD`.
+    pub day: String,
+    /// Sum of per-turn `cost_usd` for assistant turns created on this local day.
+    pub usd: f64,
+}
+
+/// Token totals across turns with recorded [`TurnUsage`] in a [`CostReport`].
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+pub struct CostTokens {
+    /// Non-cache-read input tokens (`input_tokens + cache_creation_input_tokens`).
+    pub input_uncached: u64,
+    /// Prompt-cache read tokens (`cache_read_input_tokens`).
+    pub input_cached: u64,
+    pub output: u64,
+    /// Conservative estimate of USD saved by prompt caching (from per-turn cost and Claude's 10%
+    /// cache-read / 5x output pricing ratios); absent when zero or not computable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_saved_usd: Option<f64>,
+}
+
+impl CostTokens {
+    pub fn total(&self) -> u64 {
+        self.input_uncached
+            .saturating_add(self.input_cached)
+            .saturating_add(self.output)
+    }
+}
+
+/// Per-canvas spend in a [`CostReport`] (archived canvases included).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct CostCanvas {
+    pub project_id: ProjectId,
+    pub name: String,
+    pub chats: u32,
+    pub branches: u32,
+    pub usd: f64,
+    /// Sum of recorded tokens in this canvas; `None` when no turn in it recorded usage.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tokens: Option<u64>,
+}
+
+/// Per-chat ("Section") spend in a [`CostReport`].
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct CostChat {
+    pub root_node: NodeId,
+    pub name: String,
+    pub project_id: ProjectId,
+    pub project_name: String,
+    pub branches: u32,
+    pub usd: f64,
+    /// Sum of recorded tokens in this chat; `None` when no turn in it recorded usage.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tokens: Option<u64>,
+}
+
+/// Per-model spend in a [`CostReport`].
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct CostModel {
+    pub model: String,
+    pub usd: f64,
+    /// Sum of recorded tokens for this model; `None` when no turn for it recorded usage.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tokens: Option<u64>,
+}
+
+/// Aggregated API-equivalent spend returned by `usage.cost` over the requested local-day window.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+pub struct CostReport {
+    pub total_usd: f64,
+    /// One entry per local day in the window, oldest first (`days.len() == requested days`).
+    #[serde(default)]
+    pub days: Vec<CostDay>,
+    /// Token totals across turns with recorded usage; `None` when no turn in the window has usage.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tokens: Option<CostTokens>,
+    /// Canvases with spend > 0, sorted by `usd` descending.
+    #[serde(default)]
+    pub by_canvas: Vec<CostCanvas>,
+    /// Chats with spend > 0, sorted by `usd` descending.
+    #[serde(default)]
+    pub by_chat: Vec<CostChat>,
+    /// Models with spend > 0, sorted by `usd` descending.
+    #[serde(default)]
+    pub by_model: Vec<CostModel>,
 }
 
 /// One step of a branch's plan, built by the daemon from Claude's `TaskCreate` / `TaskUpdate`

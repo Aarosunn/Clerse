@@ -75,28 +75,29 @@ fn a_decision_click_holds_the_same_answer_as_its_key_and_only_in_waiting() {
 fn the_model_dropdown_picks_without_sending_and_the_slider_sends_once() {
     let l = three();
     let mut st = MenuState::default();
-    click(&mut st, &l, Click::Settings);
+    open_settings(&mut st, Some(Section::Permissions));
+    key(&mut st, &l, "l");
     assert_eq!(key(&mut st, &l, "m"), None);
     keys(&mut st, &l, &["j", "j", "enter"]);
     assert_eq!(st.ui.model, Some(2));
     let Some(Overlay::Settings(s)) = scene(&l, &st).overlay else {
         panic!()
     };
-    assert_eq!(s.model.unwrap().value, "Sonnet 5.5");
+    let Page::Permissions(p) = s.page else {
+        panic!()
+    };
+    assert_eq!(p.model.unwrap().value, "Sonnet 5.5");
     let a = click(&mut st, &l, Click::Timeout(90));
     assert_eq!(a, Some(set("permission_timeout_secs", json!(90))));
 }
 
 #[test]
 fn slider_and_sheet_state() {
-    assert_eq!(slider_value(0.5, 1, 601), 301);
-    assert_eq!(slider_value(2., 1, 601), 601);
+    assert_eq!(slider_value(0.5, 1, 601, 1), 301);
+    assert_eq!(slider_value(2., 1, 601, 1), 601);
     assert_eq!(track_fraction(8., 0., 202., 202., 16.), 0.);
     assert_eq!(track_fraction(194., 0., 202., 202., 16.), 1.);
     let mut ui = SheetUi::default();
-    ui.apply(SheetAction::Toggle(1));
-    ui.apply(SheetAction::Toggle(1));
-    assert!(ui.flipped.is_empty());
     ui.apply(SheetAction::DragTo(30));
     ui.apply(SheetAction::DragEnd);
     ui.scene_changed(30, 60);

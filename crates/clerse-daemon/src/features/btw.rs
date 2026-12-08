@@ -531,10 +531,20 @@ impl Run {
                             CliEvent::OtherControl { request_id } => {
                                 let _ = tx.send(permissions::unsupported_line(&request_id));
                             }
+                            CliEvent::RateLimit(windows) => {
+                                crate::features::usage::record(&self.app, windows);
+                            }
                             CliEvent::AssistantText(_)
                             | CliEvent::MessageUuid(_)
                             | CliEvent::ControlResponse { .. } => {}
-                            CliEvent::Result { text, is_error, cost_usd, api_status, .. } => {
+                            CliEvent::Result {
+                                text,
+                                is_error,
+                                cost_usd,
+                                usage,
+                                api_status,
+                                ..
+                            } => {
                                 // `--resume` of a session the CLI no longer has fails before any
                                 // output (review-5 #5): not the aside's end; the caller reruns.
                                 if is_error
@@ -552,6 +562,7 @@ impl Run {
                                 c.text = if text.is_empty() { streamed.clone() } else { text.clone() };
                                 c.session_cost_usd = cost_usd;
                                 c.cost_usd = per_turn_cost(cost_usd, self.cost_base);
+                                c.usage = clerse_protocol::TurnUsage::from_cli_usage(&usage);
                                 c.api_status = api_status.filter(|_| is_error);
                                 outcome = Some((
                                     classify(is_error, api_status),

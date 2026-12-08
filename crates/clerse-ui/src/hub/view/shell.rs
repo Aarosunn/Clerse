@@ -36,6 +36,10 @@ pub fn icon_of(g: Glyph) -> Icon {
         Glyph::List => Icon::List,
         Glyph::PanelTop => Icon::AppWindow,
         Glyph::Plus => Icon::Plus,
+        Glyph::Gauge => Icon::Gauge,
+        Glyph::Coins => Icon::Coins,
+        Glyph::FileDiff => Icon::FileDiff,
+        Glyph::BookOpen => Icon::BookOpen,
         Glyph::Wrench => Icon::Wrench,
     }
 }

@@ -90,7 +90,12 @@ pub(super) fn ws_of<'a>(live: &'a Live, p: &'a Project) -> Ws<'a> {
     };
     Ws {
         p,
-        last: out.iter().map(|t| t.last).max().unwrap_or(p.created_at),
+        // A canvas brought back from Archive by adding its folder or a send counts that as
+        // activity: Recent shows it on top (H8afix).
+        last: (out.iter().map(|t| t.last))
+            .chain(p.restored_at)
+            .max()
+            .unwrap_or(p.created_at),
         threads: out,
         busy,
     }

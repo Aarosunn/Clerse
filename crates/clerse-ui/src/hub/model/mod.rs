@@ -45,6 +45,13 @@ pub enum Glyph {
     PanelTop,
     /// "New collection".
     Plus,
+    /// Settings: Usage.
+    Gauge,
+    /// Settings: Cost.
+    Coins,
+    /// Always-allowed tools (menu.js `TOOL_IC`): Edit and Write, WebFetch, any other tool.
+    FileDiff,
+    BookOpen,
     /// A tool with no glyph of its own (menu.js `TOOL_IC`'s fallback): MCP tools and the like.
     Wrench,
 }
@@ -441,31 +448,42 @@ pub struct KeysSheet {
 
 // ---- overlays -----------------------------------------------------------------------------------
 
-/// A slider setting: the highlighted card of misc-7.
+/// A slider setting: a track from `min` to `max` in steps of `step`, and the number beside it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SliderSetting {
     pub label: String,
     pub description: String,
     pub min: u32,
     pub max: u32,
+    pub step: u32,
+    /// Where the thumb is: the value, held inside `min..=max`.
     pub value: u32,
+    /// The number printed beside the track: the real value, which may lie outside it (the
+    /// thumb then sits at that end).
+    pub shown: u32,
     pub unit: String,
-    /// Keyboard focus: strong accent outline.
+    /// Keyboard focus: the row's highlight.
     pub focused: bool,
 }
 
 impl SliderSetting {
     /// Knob position along the track, 0..=1.
     pub fn fraction(&self) -> f32 {
-        (self.value - self.min) as f32 / (self.max - self.min) as f32
+        (self.value.clamp(self.min, self.max) - self.min) as f32 / (self.max - self.min) as f32
     }
 }
 
+/// A choice from a short list (menu.js `.pm .dd`): the button shows the selected option, the
+/// row's second line says what it does.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DropdownSetting {
     pub label: String,
-    pub description: String,
-    pub value: String,
+    /// `(name, what it does)` per option.
+    pub options: Vec<(String, String)>,
+    pub selected: usize,
+    pub focused: bool,
+    /// Open: the cursor's option.
+    pub open: Option<usize>,
 }
 
 /// A free-text setting edited in place (live `global/model`). `value` is the typed text while
@@ -476,46 +494,188 @@ pub struct TextSetting {
     pub description: String,
     pub value: String,
     pub editing: bool,
-    /// Keyboard focus: strong accent outline, like `SliderSetting::focused`.
+    /// Keyboard focus: the row's highlight, like `SliderSetting::focused`.
     pub focused: bool,
     /// The model dropdown, when open (UI-only).
     pub menu: Option<DropMenu>,
 }
 
-/// "Per-tool timeouts" / "Always allow": a labelled card of `(mono name, dim right)` rows
-/// ending in an "Add ..." row.
+/// One always-allowed tool on the Permissions page (menu.js `.pm .rule`).
 #[derive(Debug, Clone, PartialEq)]
-pub struct PairList {
-    pub label: String,
-    pub rows: Vec<(String, String)>,
-    pub add: String,
+pub struct AllowedRow {
+    /// The daemon's `AllowRule` id: what the `x` removes.
+    pub id: i64,
+    pub glyph: Glyph,
+    pub tool: String,
+    /// The workspace's name ("in clerse").
+    pub project: String,
+    /// When it was allowed: "14:02" today, else the date ("since ...").
+    pub since: String,
+    pub focused: bool,
+    /// Just removed: drawn collapsing where it was, never focused, not counted.
+    pub leaving: bool,
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct Toggle {
-    pub label: String,
-    pub on: bool,
+/// A section of the settings sheet, in nav order (menu.js `SET_NAV`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub enum Section {
+    #[default]
+    Daemon,
+    Permissions,
+    Usage,
+    Cost,
 }
 
-/// misc-7: the Permissions page of the settings sheet.
+impl Section {
+    pub const ALL: [Section; 4] = [
+        Section::Daemon,
+        Section::Permissions,
+        Section::Usage,
+        Section::Cost,
+    ];
+}
+
+/// The Permissions page of the settings sheet (menu.js `makePerms`): one card with the timeout,
+/// what a timeout does and (live only) the model, then the always-allowed tools.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Settings {
-    pub search_placeholder: String,
-    pub nav: Vec<NavRow>,
-    pub title: String,
-    pub subtitle: String,
-    /// A section with nothing to set: the sheet shows the title and "Nothing to set yet".
-    pub empty: bool,
+pub struct Permissions {
     pub timeout: SliderSetting,
     pub when_passes: DropdownSetting,
-    /// Live only: the `global/model` row under the timeout.
+    /// Live only: the `global/model` row, last in the card.
     pub model: Option<TextSetting>,
-    pub tool_timeouts: PairList,
-    pub always_allow: PairList,
-    pub toggles: Vec<Toggle>,
-    /// "Saved to" and the mono path.
-    pub saved_to: String,
-    pub hints: Vec<Hint>,
+    /// Newest first; empty: "Nothing yet".
+    pub rules: Vec<AllowedRow>,
+}
+
+/// One limit bar on the Usage page (menu.js `.cm-urow`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct UsageRow {
+    pub label: String,
+    pub resets: String,
+    /// 0..=100.
+    pub percent: u8,
+}
+
+/// The Usage page of the settings sheet (menu.js 739-746, Claude only).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Usage {
+    pub provider: String,
+    /// `"updated {ago}"`, or empty when no report has arrived yet.
+    pub updated: String,
+    /// Folded summary (`"34% · 21%"`), or empty when open or no report has arrived.
+    pub summary: String,
+    pub shut: bool,
+    pub focused: bool,
+    /// Empty: "No report yet. Usage appears after your first chat."
+    pub rows: Vec<UsageRow>,
+}
+
+/// "Where it went" grouping on Settings > Cost (menu.js `S.set.cby`, `LBL`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub enum CostBy {
+    #[default]
+    Canvas,
+    Section,
+    Model,
+}
+
+impl CostBy {
+    pub const ALL: [CostBy; 3] = [CostBy::Canvas, CostBy::Section, CostBy::Model];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            CostBy::Canvas => "Canvas",
+            CostBy::Section => "Section",
+            CostBy::Model => "Model",
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            CostBy::Canvas => CostBy::Section,
+            CostBy::Section => CostBy::Model,
+            CostBy::Model => CostBy::Canvas,
+        }
+    }
+}
+
+/// One cell of the 3-cell token breakdown card (`.cs-tok`, menu.js 616-618).
+#[derive(Debug, Clone, PartialEq)]
+pub struct CostTokenCell {
+    pub label: String,
+    /// Formatted token count or `"—"` when no tokens were recorded.
+    pub value: String,
+    /// Sub-line (`"97% of input · saved $1.3k"`), empty when none.
+    pub sub: String,
+}
+
+/// One day column of the Daily cost chart (menu.js 597-646).
+#[derive(Debug, Clone, PartialEq)]
+pub struct CostDayBar {
+    pub usd: f64,
+    /// Exact formatted USD (`"$14.82"`) for the hover tooltip.
+    pub cents: String,
+    /// Axis label (`"Nov 17"`) every 7th day counting back from today, else empty.
+    pub axis: String,
+    /// Tooltip date header (`"Sun, Nov 23"`).
+    pub tip_date: String,
+    /// Rounded percentage delta vs the window average (`> 0` above, `< 0` below, `0` right on).
+    pub vs_avg_pct: i64,
+}
+
+/// One row of the "Where it went" table (`.cs-row`, menu.js 623-625).
+#[derive(Debug, Clone, PartialEq)]
+pub struct CostRow {
+    pub name: String,
+    pub detail: String,
+    pub cost: String,
+    pub share: String,
+    /// Formatted tokens (`"8.4M"`) or `"—"` when unknown.
+    pub tokens: String,
+    /// Model rows (except Other) show the Claude icon before `name`.
+    pub show_icon: bool,
+    /// The folded tail row ("Other").
+    pub other: bool,
+}
+
+/// The Cost page of the settings sheet (menu.js `costHtml`, Claude only).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Cost {
+    /// True when total spend is 0 or no report exists yet (empty-state card only).
+    pub empty: bool,
+    pub total: String,
+    /// Claude tile sub-line (`"100% · 14.3M tokens"`, or `"100%"` when tokens unknown).
+    pub provider_sub: String,
+    /// `Input · uncached`, `Input · cached`, `Output`.
+    pub token_cells: [CostTokenCell; 3],
+    pub y_max: String,
+    pub max_day_usd: f64,
+    pub avg_cents: String,
+    pub days: Vec<CostDayBar>,
+    pub by: CostBy,
+    pub rows: Vec<CostRow>,
+}
+
+/// What the sheet's body shows: one page per section.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Page {
+    /// `(label, mono value)` rows of the one card.
+    Daemon(Vec<(String, String)>),
+    Permissions(Box<Permissions>),
+    Usage(Usage),
+    Cost(Box<Cost>),
+}
+
+/// misc-7: the settings sheet.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Settings {
+    /// The sections, each with its nav row; exactly one is current.
+    pub nav: Vec<(Section, NavRow)>,
+    pub title: String,
+    /// Under the title; empty for none.
+    pub subtitle: String,
+    pub page: Page,
+    pub keys: Option<KeysSheet>,
 }
 
 /// A sheet over the Hub's list, which stays drawn (dimmed) behind it.
@@ -572,7 +732,9 @@ mod tests {
             description: String::new(),
             min: 10,
             max: 120,
+            step: 5,
             value: 60,
+            shown: 60,
             unit: "s".into(),
             focused: true,
         };

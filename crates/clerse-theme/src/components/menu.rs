@@ -309,8 +309,8 @@ pub fn settings_card() -> Div {
 }
 
 /// Setting row (68 px): title and description at the left, the control at the right. Rows go in a
-/// [`settings_card`]; `last` drops the divider. `focused` draws the strong accent outline over
-/// the row's edge (keyboard focus), not a fill.
+/// [`settings_card`]; `last` drops the divider. `focused` (the keys are on it) is a faint fill,
+/// rounded, with the divider hidden (menu.css `.pm .srow.focus`).
 pub fn setting_row(
     title: &str,
     description: &str,
@@ -335,21 +335,23 @@ pub fn setting_row(
                 .child(text(TYPE_SETTING_DESC, TEXT_HINT).child(sh(description))),
         )
         .child(control);
-    if focused {
-        // The outline is an overlay over the row's full box, against the card's own edge.
-        r.relative().child(
-            div()
-                .absolute()
-                .top_0()
-                .bottom_0()
-                .left_0()
-                .right_0()
-                .rounded(u(12.))
-                .border_1()
-                .border_color(color(ACCENT_OUTLINE)),
-        )
-    } else if last {
+    page_row(r, focused, last)
+}
+
+/// A row of a settings page in its card (menu.css `.pm .srow`): rounded, a divider under it
+/// unless it is `last`; `focused`, the faint fill with the divider kept but transparent, so the
+/// rows do not move.
+pub fn page_row<E: Styled>(r: E, focused: bool, last: bool) -> E {
+    let r = r.rounded(u(PAGE_ROW_RADIUS));
+    let r = if focused {
+        r.bg(color_a(PAGE_ROW_FOCUS_A))
+    } else {
         r
+    };
+    if last {
+        r
+    } else if focused {
+        r.border_b_1().border_color(gpui::transparent_black())
     } else {
         r.border_b_1().border_color(color(ROW_DIVIDER))
     }
@@ -389,9 +391,35 @@ pub const SHEET_SIDE: u32 = 0x181716;
 /// Sheet outline and card borders sampled from misc-7.
 pub const SHEET_BORDER: u32 = 0x2E2D2B;
 pub const SHEET_CARD_BORDER: u32 = 0x2C2B2A;
-pub const SHEET_SEARCH_BORDER: u32 = 0x3A3836;
 
-// (H6: `keys_sheet` and `keys_panel` are the same as lane-b's H7a; keep one copy at the merge.)
+/// A section row of the settings sheet's list (`.cm-sl .sn`): 36 high, the current one in the
+/// accent at 22% with its icon in the accent text colour. `narrow`: the 172 px list, whose rows
+/// are padded 10 instead of 14.
+pub fn sheet_nav_row(i: Icon, label: &str, current: bool, narrow: bool) -> Div {
+    let (text_c, icon_c) = if current {
+        (TEXT, ACCENT_TEXT)
+    } else {
+        (TEXT_SECONDARY, TEXT_HINT)
+    };
+    let row = div()
+        .w_full()
+        .h(u(36.))
+        .px(u(if narrow { 10. } else { 14. }))
+        .flex()
+        .items_center()
+        .gap(u(12.))
+        .rounded(u(8.));
+    let row = if current {
+        row.bg(color_a(SHEET_NAV_CURRENT_A))
+    } else {
+        row
+    };
+    row.child(icon(i, u(15.), color(icon_c))).child(
+        text(13.75, text_c)
+            .line_height(gpui::relative(HUB_LINE_HEIGHT))
+            .child(sh(label)),
+    )
+}
 
 /// The dim and the bottom-centre placement of a keys sheet (`.cm-keys-wrap`, menu.css 248-258),
 /// around the [`keys_panel`]. The caller adds the click that closes it.
