@@ -433,3 +433,46 @@ shrink once the agent process is counted. Measure all six once before quoting an
 Keybindings are not reviewed for v0.1.0; the tour is mouse-only. Post-v0 work: review the key remap and help
 sheet, and add mouse paths for what is key-only today (Hub trash `dd` / undo, Hub inbox answers + undo within the
 hold, canvas undo / redo buttons beyond the palette, next / previous chat).
+
+## Distribution: Linux, Mac, Windows (2026-12-05 discussion, owner; nothing built, nothing tested on Mac/Windows)
+Goal: Clerse runs everywhere. Order: Linux first, then Mac, then Windows.
+- **Linux distros need no refactoring.** Same two binaries (`clerse`, `clerse-daemon`) plus a `.desktop` file and icon;
+  only the package recipe differs. apt: `cargo-deb` `.deb` hosted on GitHub Releases (skip the official Debian
+  archive). Arch/paru: AUR `PKGBUILD` (`clerse-git` or `clerse-bin`, ~20 lines). Fedora: `cargo-generate-rpm` or COPR.
+  Anything else: AppImage or Flatpak. Cheapest order: AUR (testable now), `.deb` + AppImage from CI, Flatpak on demand.
+- **Per-package checks, not code changes**: list system libs as dependencies (Vulkan, Wayland/X11, fonts; names differ
+  per distro). The UI already starts the daemon, so no systemd unit needed. `claude` CLI is the user's own install:
+  document it as a requirement, not a dependency.
+- **Mac**: probably small code change (keymap Cmd vs Ctrl, paths). Homebrew cask + signed, notarized `.dmg`
+  (needs a paid Apple developer account). GPUI is most mature there.
+- **Windows**: real work is IPC. The daemon uses a Unix socket; add a named-pipe or localhost-TCP transport behind the
+  same protocol, contained in `clerse-protocol` and the daemon (the UI only talks the protocol). Also check how
+  `claude` is installed and how its Bash tool works there. MSI or winget/scoop; unsigned builds hit SmartScreen.
+- **Portability checks (all OSes)**: leftover `/` separators, the `$XDG_RUNTIME_DIR` assumption, pinned GPUI version
+  (Linux/Windows backends are newer: expect rendering, font and IME bugs), key defaults.
+
+## CI/CD (2026-12-05 discussion, owner; nothing built, repo workflows not checked)
+- **CI (every push/PR, GitHub Actions)**: `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
+  `cargo test --workspace` (uses `clerse-fake-claude` + fixtures, no quota, never real `claude`). Cache with
+  `Swatinem/rust-cache`. Linux only at first; add Mac and Windows to the matrix after the portability work. GPUI may
+  need system libs on the runner; the first run shows which.
+- **CD (tag `vX.Y.Z`)**: `cargo-dist` or a small matrix job builds release binaries, packages tarball + `.deb` +
+  AppImage + checksums, creates a GitHub Release. AUR `PKGBUILD` points at the release tarball (bump step updates
+  version + checksum). No secrets needed beyond `GITHUB_TOKEN` until Mac/Windows signing.
+- **Later**: nightly from `main`, Dependabot or `cargo-audit`, a job that publishes the preview artifact.
+- **PRs**: solo, keep committing on `main` (small commits, one concern each). Use PRs only for risky or large changes
+  (Rust port of the Hub, Windows IPC). Switch to PR-only with branch protection when the first outside contributor shows up.
+
+## Agent integration development: preview to Rust port workflow (2026-12-05 discussion, owner; nothing built)
+A light pipeline, inspired by CI/CD, so decisions are not lost between the preview and the Rust app:
+1. **Plan** (side chat): decisions held until the owner says "queue".
+2. **Queue**: Inbox entry in `target/run-notes/live-progress.md`; source of truth for decisions.
+3. **Build** (main chat): change the preview, publish; freeze a settled screen (snapshot like `before.html`).
+4. **Port spec**: per frozen screen, one short checklist in `docs/plans/` (behavior/key, preview file it comes from,
+   Rust file to change). The preview is the spec, so nothing is re-decided during the port.
+5. **Port**: one screen at a time, small commits on `main`.
+6. **Verify (the gate)**: `cargo test` + clippy + fmt green, plus a Rust screenshot next to the preview; the owner
+   checks taste and disputes only.
+7. **Done**: tick the screen in the checklist, add a run record to `PROGRESS.md`.
+- First port: the Hub (fully decided). Hold the checklist template until the canvas is decided so it covers both.
+- Skipped on purpose: automated screenshot diffing preview vs Rust (heavy; manual side-by-side for now).
