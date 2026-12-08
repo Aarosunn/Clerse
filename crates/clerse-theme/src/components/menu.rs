@@ -412,8 +412,11 @@ pub fn sheet_nav_row(i: Icon, label: &str, current: bool, narrow: bool) -> Div {
     } else {
         row
     };
-    row.child(icon(i, u(15.), color(icon_c)))
-        .child(text(13.75, text_c).child(sh(label)))
+    row.child(icon(i, u(15.), color(icon_c))).child(
+        text(13.75, text_c)
+            .line_height(gpui::relative(HUB_LINE_HEIGHT))
+            .child(sh(label)),
+    )
 }
 
 /// The dim and the bottom-centre placement of a keys sheet (`.cm-keys-wrap`, menu.css 248-258),

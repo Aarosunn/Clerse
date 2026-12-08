@@ -11,7 +11,7 @@ use clerse_theme::tokens::*;
 use clerse_theme::{Icon, icon};
 use gpui::{
     AnyElement, Bounds, Div, InteractiveElement, IntoElement, MouseButton, MouseMoveEvent,
-    MouseUpEvent, ParentElement, Pixels, StatefulInteractiveElement, Styled, canvas, div,
+    MouseUpEvent, ParentElement, Pixels, StatefulInteractiveElement, Styled, canvas, div, relative,
 };
 use std::{cell::Cell, rc::Rc};
 
@@ -112,7 +112,11 @@ fn footer(tx: &Tx) -> Div {
                 .gap(u(7.))
                 .on_click(tx.on(Click::SheetKeys))
                 .child(kbd("?").soft())
-                .child(text(TYPE_META, TEXT_HINT).child("keys")),
+                .child(
+                    text(TYPE_META, TEXT_HINT)
+                        .line_height(relative(HUB_LINE_HEIGHT))
+                        .child("keys"),
+                ),
         )
 }
 
@@ -358,8 +362,16 @@ fn daemon(rows: &[(String, String)]) -> Div {
                 .items_center()
                 .justify_between()
                 .debug_selector(move || format!("settings-daemon-row-{i}"))
-                .child(text_w(TYPE_BODY, TEXT, WEIGHT_MEDIUM).child(sh(label)))
-                .child(mono(TYPE_MONO_CODE, TEXT_SECONDARY).child(sh(value)));
+                .child(
+                    text_w(TYPE_BODY, TEXT, WEIGHT_MEDIUM)
+                        .line_height(relative(HUB_LINE_HEIGHT))
+                        .child(sh(label)),
+                )
+                .child(
+                    mono(TYPE_MONO_CODE, TEXT_SECONDARY)
+                        .line_height(relative(HUB_LINE_HEIGHT))
+                        .child(sh(value)),
+                );
             if i + 1 < rows.len() {
                 row.border_b_1().border_color(color(ROW_DIVIDER))
             } else {
@@ -397,11 +409,17 @@ fn right(s: &Settings, tx: &Tx, local: &SheetUi) -> Div {
                 .overflow_y_scroll()
                 .flex()
                 .flex_col()
-                .child(text_w(22., TEXT, WEIGHT_SEMIBOLD).child(sh(&s.title)))
-                .children(
-                    (!s.subtitle.is_empty())
-                        .then(|| text(13.2, TEXT_HINT).mt(u(4.5)).child(sh(&s.subtitle))),
+                .child(
+                    text_w(22., TEXT, WEIGHT_SEMIBOLD)
+                        .line_height(relative(HUB_LINE_HEIGHT))
+                        .child(sh(&s.title)),
                 )
+                .children((!s.subtitle.is_empty()).then(|| {
+                    text(13.2, TEXT_HINT)
+                        .line_height(relative(HUB_LINE_HEIGHT))
+                        .mt(u(4.5))
+                        .child(sh(&s.subtitle))
+                }))
                 .child(body),
         )
         .child(footer(tx))
