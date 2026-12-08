@@ -292,6 +292,114 @@ fn space_marks_and_x_cuts_and_the_status_line_draws_the_counts(cx: &mut TestAppC
     assert!(sent(&wb, cx).is_empty(), "nothing moves before p");
 }
 
+/// Press on the element `from`, pull it to the element `to` in steps (the pointer is `at` the
+/// last one), and release there unless `held`.
+fn drag(cx: &mut gpui::VisualTestContext, from: &'static str, to: &'static str, release: bool) {
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    let (a, b) = (center(cx, from), center(cx, to));
+    let left = Some(gpui::MouseButton::Left);
+    cx.simulate_mouse_move(a, None, Modifiers::default());
+    cx.simulate_mouse_down(a, gpui::MouseButton::Left, Modifiers::default());
+    for k in 1..=4 {
+        let at = a + (b - a) * (k as f32 / 4.);
+        cx.simulate_mouse_move(at, left, Modifiers::default());
+    }
+    if release {
+        cx.simulate_mouse_up(b, gpui::MouseButton::Left, Modifiers::default());
+    }
+    cx.run_until_parked();
+}
+
+/// H4b wiring: a row pulled onto a sidebar collection and released sends the one move (the
+/// pointer's whole path is the view's: the rows' drag, the collection's drop); released on
+/// Recent, which is no drop target, it sends nothing.
+#[gpui::test]
+fn a_row_dragged_onto_a_collection_sends_one_move_and_onto_recent_none(cx: &mut TestAppContext) {
+    let (wb, cx) = open_menu(cx);
+    collections(&wb, cx, &["Inbox", "Work"]);
+    drag(cx, "ws-row-0", "menu-nav-0", true);
+    assert!(sent(&wb, cx).is_empty());
+    drag(cx, "ws-row-0", "menu-collection-1", true);
+    // Rows newest first: beta (2) is row 0. Work is collection 2.
+    assert_eq!(
+        sent(&wb, cx),
+        [Call::ProjectUpdateMany {
+            updates: vec![clerse_protocol::ProjectPatch {
+                project_id: 2,
+                collection_id: Some(2),
+                state: None,
+            }],
+        }]
+    );
+    assert_eq!(
+        wb.read_with(cx, |t, _| t
+            .live_ref()
+            .unwrap()
+            .model
+            .menu
+            .toast_text()
+            .map(str::to_string)),
+        Some("Moved 1 canvas to Work".into())
+    );
+}
+
+/// The collection under a dragged row lights up, and only a collection does; the light goes
+/// when the drag ends, however it ends. A press that stays under the drag threshold is still
+/// the row's click.
+#[gpui::test]
+fn a_dragged_row_lights_the_collection_under_it_until_the_drag_ends(cx: &mut TestAppContext) {
+    let (wb, cx) = open_menu(cx);
+    collections(&wb, cx, &["Inbox", "Work"]);
+    let view = wb.read_with(cx, |t, _| t.menu_view.clone().unwrap());
+    let lit = |cx: &mut gpui::VisualTestContext| {
+        cx.run_until_parked();
+        let at = cx.update(|_, cx| cx.has_active_drag());
+        (at, view.read_with(cx, |v, _| v.drop_over))
+    };
+    drag(cx, "ws-row-0", "menu-collection-1", false);
+    assert_eq!(lit(cx), (true, Some(SideItem::Collection(1))));
+    let held = |cx: &mut gpui::VisualTestContext, sel: &'static str| {
+        let at = center(cx, sel);
+        cx.simulate_mouse_move(at, Some(gpui::MouseButton::Left), Modifiers::default());
+        at
+    };
+    held(cx, "menu-nav-0");
+    assert_eq!(lit(cx), (true, None), "Recent is no target");
+    held(cx, "menu-collection-0");
+    assert_eq!(lit(cx), (true, Some(SideItem::Collection(0))));
+    let at = held(cx, "ws-row-1");
+    cx.simulate_mouse_up(at, gpui::MouseButton::Left, Modifiers::default());
+    assert_eq!(
+        lit(cx),
+        (false, None),
+        "released on a row: no drop, no light"
+    );
+}
+
+/// A press that moves a pixel and lets go is the row's click, not a drag: it puts the cursor
+/// there and sends nothing.
+#[gpui::test]
+fn a_press_that_barely_moves_is_a_click_not_a_drag(cx: &mut TestAppContext) {
+    let (wb, cx) = open_menu(cx);
+    let row = center(cx, "ws-row-1");
+    cx.simulate_mouse_move(row, None, Modifiers::default());
+    cx.simulate_mouse_down(row, gpui::MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_move(
+        row + gpui::point(px(1.), px(0.)),
+        Some(gpui::MouseButton::Left),
+        Modifiers::default(),
+    );
+    cx.simulate_mouse_up(row, gpui::MouseButton::Left, Modifiers::default());
+    cx.run_until_parked();
+    assert!(!cx.update(|_, cx| cx.has_active_drag()));
+    assert_eq!(
+        wb.read_with(cx, |t, _| t.live_ref().unwrap().model.menu.ws),
+        Some(1)
+    );
+    assert!(sent(&wb, cx).is_empty());
+}
+
 /// Rewritten (H3): the column names no longer sort (that half went with the sort). A click on a
 /// row puts the cursor there and sends nothing; a click on the cursor row opens it. The day
 /// headers between rows are not rows: row 1 sits under "Earlier", after "Today" and row 0.

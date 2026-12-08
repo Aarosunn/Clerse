@@ -2,6 +2,7 @@ use super::*;
 use crate::fixtures::menu as menu_fixtures;
 use clerse_protocol::{Collection, CollectionId, INBOX, NodeContent};
 
+mod drag;
 mod home;
 mod inbox;
 mod marks;

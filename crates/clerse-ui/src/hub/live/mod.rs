@@ -9,7 +9,8 @@
 //! (`< <` / `> >`) and deletes (`d d`) the focused one (H2b, hub-spec 2). Recent, Archive and each
 //! collection are the locations Home lists (opening an archived one does not restore it);
 //! outside Archive the list marks Yazi-style ([`marks`], H4a): `space`, `v`, `x` and `p` move
-//! canvases between collections and `dd` archives the marked ones, else the cursor's;
+//! canvases between collections and `dd` archives the marked ones, else the cursor's; dragging
+//! rows onto a sidebar collection moves them too ([`drag`], H4b);
 //! agent → "Claude Code" for every row; "N live" chip → hidden (0); allow rules → only the
 //! timeout rule, which is real; settings sheet → the timeout and the model only (misc-7's other
 //! pages, toggles, per-tool timeouts and allow rules have no backend and are not drawn);
@@ -39,6 +40,7 @@ use crate::markdown;
 use crate::state::{is_question, questions};
 
 mod ctx;
+mod drag;
 mod home;
 mod inbox;
 mod keys;
@@ -252,6 +254,9 @@ pub struct MenuState {
     /// `x`: the canvases waiting for `p`. Kept across locations (cut in Recent, paste in a
     /// collection); drawn faded.
     pub cut: BTreeSet<ProjectId>,
+    /// The canvases a row drag is carrying, from [`Click::DragStart`] until its drop ([`drag`]).
+    /// A drag released anywhere else leaves it set; the next drag start replaces it.
+    pub drag: Option<BTreeSet<ProjectId>>,
     /// Toasts said so far: the next toast's serial.
     toasts: u64,
 }
@@ -292,6 +297,7 @@ impl MenuState {
         self.marked.clear();
         self.range = None;
         self.cut.clear();
+        self.drag = None;
         if self.home_view == HomeView::Archive {
             self.home_view = HomeView::Recent;
         }

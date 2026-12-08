@@ -28,7 +28,7 @@ pub const DEV: [&str; 6] = [
 ];
 
 /// Menu and overlay fixtures: loaded by `menu::load` (a `MenuScene`, not a [`Scene`]).
-pub const MENU: [&str; 19] = [
+pub const MENU: [&str; 21] = [
     "menu-1",
     "misc-6",
     "misc-7",
@@ -51,6 +51,9 @@ pub const MENU: [&str; 19] = [
     "hub-list-cut",
     "hub-list-refused",
     "hub-list-archived",
+    // Dragging rows onto a collection (H4b): `menu::hub`.
+    "hub-list-drag",
+    "hub-list-dropped",
 ];
 
 const GALLERY: [&str; 3] = ["gallery", "gallery-menu", "gallery-md"];

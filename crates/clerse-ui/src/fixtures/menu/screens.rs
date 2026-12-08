@@ -94,6 +94,7 @@ pub(super) fn home() -> Home {
                 .collect(),
             collection: true,
             quiet: false,
+            draggable: true,
             groups,
         },
         empty: None,

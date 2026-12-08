@@ -115,6 +115,11 @@ pub enum Click {
     Settings,
     /// Row `i` of the screen's list (workspaces, requests).
     Row(usize),
+    /// A drag started on row `i` of the canvas list.
+    DragStart(usize),
+    /// The drag was dropped on collection row `i` of the sidebar, in list order (0 is the
+    /// Inbox), as for [`Click::Collection`].
+    Drop(usize),
     /// A button that stands for a key.
     Key(KeyBtn),
     /// Inbox chip `i` (0 All, then the kinds that have a waiting request): filter the list.
@@ -149,6 +154,15 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
             st.text.clear();
         }
         return None;
+    }
+    // A drag moves no cursor and gives no pane the keys: it only carries canvases to a drop.
+    match c {
+        Click::DragStart(i) => {
+            drag::start(st, live, i);
+            return None;
+        }
+        Click::Drop(i) => return drag::drop_on(st, live, i),
+        _ => {}
     }
     // A click puts the keys where it lands: a sidebar row, or the list (menu.js `onClick`). Not
     // over the inbox or a sheet, where the sidebar takes no keys.
@@ -206,7 +220,10 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
             }
             activate(st, live, f)
         }
-        Click::Pointer | Click::FieldAway | Click::List => None,
+        // Answered above.
+        Click::Pointer | Click::FieldAway | Click::List | Click::DragStart(_) | Click::Drop(_) => {
+            None
+        }
         // The box opens the filter like `/`, but keeps what was typed (menu.js: a click focuses
         // the input; only `/` empties it).
         Click::Search => {

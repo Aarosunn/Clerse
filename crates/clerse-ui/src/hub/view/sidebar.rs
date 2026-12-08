@@ -4,8 +4,8 @@
 //! the keyboard is on, opens its bulge (the label pill).
 //!
 //! Every row is a [`SideItem`]: its click, its debug selector and its bulge come from that.
-use super::Tx;
 use super::shell::icon_of;
+use super::{RowDrag, Tx};
 use crate::canvas::fit;
 use crate::hub::live::Click;
 use crate::hub::model::*;
@@ -70,11 +70,33 @@ fn bulge_of(s: &Sidebar, i: SideItem) -> Option<(&str, Option<u32>, bool)> {
 
 /// The row drawn with the grey pill: the keyboard's while its focus shows (the current row goes
 /// plain then, menu.css `.sbfoc`), else the current one.
-fn lit(s: &Sidebar, i: SideItem, current: bool) -> bool {
-    match s.focus {
+fn lit(s: &Sidebar, tx: &Tx, i: SideItem, current: bool) -> SideLit {
+    let pill = match s.focus {
         Some(f) => f == i,
         None => current,
+    };
+    // The accent of a drop target beats the pill (menu.css `.cm-nav.drop>div`).
+    if tx.drop == Some(i) {
+        SideLit::Drop
+    } else if pill {
+        SideLit::Pill
+    } else {
+        SideLit::Off
     }
+}
+
+/// A sidebar row takes a dropped canvas row when it is a collection: the pointer over it lights
+/// it (`Tx::drag_over`), a drop on it moves the canvases there. Every other row ignores the
+/// drag.
+fn drop_target<E: InteractiveElement>(el: E, item: SideItem, tx: &Tx) -> E {
+    let SideItem::Collection(i) = item else {
+        return el;
+    };
+    let (over, drop) = (tx.clone(), tx.clone());
+    el.on_drag_move::<RowDrag>(move |e, _, cx| {
+        over.drag_over(item, e.bounds.contains(&e.event.position), cx);
+    })
+    .on_drop::<RowDrag>(move |_, w, cx| drop.dropped(i, w, cx))
 }
 
 /// The icon layout's open row: the keyboard's focus (it keeps its label up), else the pointer's.
@@ -167,10 +189,11 @@ fn new_button(s: &Sidebar, icons: bool, tx: &Tx) -> Div {
 /// A clickable row of the labels layout: the hover pill fills its 38 px, a press the control fill.
 fn row(item: SideItem, tx: &Tx) -> Stateful<Div> {
     let n = name(item);
-    hit(ElementId::Name(format!("menu-{n}").into()))
+    let row = hit(ElementId::Name(format!("menu-{n}").into()))
         .debug_selector(move || format!("menu-{n}"))
         .active(|st| st.bg(color(CONTROL_FILL)))
-        .on_click(tx.on(click_of(item)))
+        .on_click(tx.on(click_of(item)));
+    drop_target(row, item, tx)
 }
 
 /// The scrolling rows with labels: Recent, Archive, the header, each collection with its count,
@@ -182,7 +205,7 @@ fn label_rows(s: &Sidebar, tx: &Tx) -> Stateful<Div> {
             &r.label,
             r.count,
             r.alert,
-            lit(s, item, r.current),
+            lit(s, tx, item, r.current),
         ))
     };
     div()
@@ -217,7 +240,7 @@ fn label_rows(s: &Sidebar, tx: &Tx) -> Stateful<Div> {
             &s.add_collection,
             None,
             false,
-            lit(s, SideItem::AddCollection, false),
+            lit(s, tx, SideItem::AddCollection, false),
         )))
 }
 
@@ -268,7 +291,7 @@ fn icon_rows(s: &Sidebar, tx: &Tx) -> Div {
             i,
             count,
             alert,
-            lit(s, item, current),
+            lit(s, tx, item, current),
             open == Some(item),
         ))
     };
@@ -335,7 +358,7 @@ fn icon_rows(s: &Sidebar, tx: &Tx) -> Div {
 fn icon_row(item: SideItem, tx: &Tx) -> Stateful<Div> {
     let n = name(item);
     let hover = tx.clone();
-    div()
+    let row = div()
         .id(ElementId::Name(format!("menu-icon-{n}").into()))
         .debug_selector(move || format!("menu-icon-{n}"))
         .w_full()
@@ -343,7 +366,8 @@ fn icon_row(item: SideItem, tx: &Tx) -> Stateful<Div> {
         .rounded(u(8.))
         .cursor_pointer()
         .on_hover(move |on, _, cx| hover.hover(item, *on, false, cx))
-        .on_click(tx.on(click_of(item)))
+        .on_click(tx.on(click_of(item)));
+    drop_target(row, item, tx)
 }
 
 /// Row `item`'s bulge, its row's top `top` px below its (relatively placed) parent's. It starts
@@ -352,6 +376,17 @@ fn icon_row(item: SideItem, tx: &Tx) -> Stateful<Div> {
 fn bulge_at(s: &Sidebar, item: SideItem, top: f32, tx: &Tx) -> Option<AnyElement> {
     let (label, count, alert) = bulge_of(s, item)?;
     let hover = tx.clone();
+    let body = div()
+        .id(ElementId::Name(format!("menu-bulge-{}", name(item)).into()))
+        .absolute()
+        .top(u(BULGE_FILLET))
+        .left_0()
+        .right_0()
+        .h(u(BULGE_H))
+        .occlude()
+        .cursor_pointer()
+        .on_hover(move |on, _, cx| hover.hover(item, *on, true, cx))
+        .on_click(tx.on(click_of(item)));
     Some(
         gpui::deferred(
             div()
@@ -360,21 +395,9 @@ fn bulge_at(s: &Sidebar, item: SideItem, top: f32, tx: &Tx) -> Option<AnyElement
                 .left(u(fit::SIDEBAR_ICONS_W - 12. - BULGE_LEAD))
                 .top(u(top + (ROW_H - BULGE_H) / 2. - BULGE_FILLET))
                 .child(menu_bulge(label, count, alert))
-                .child(
-                    // The 52 px body only (not the transparent fillet bands): hover, click, and
-                    // `occlude` so a click here never also reaches the table row underneath.
-                    div()
-                        .id(ElementId::Name(format!("menu-bulge-{}", name(item)).into()))
-                        .absolute()
-                        .top(u(BULGE_FILLET))
-                        .left_0()
-                        .right_0()
-                        .h(u(BULGE_H))
-                        .occlude()
-                        .cursor_pointer()
-                        .on_hover(move |on, _, cx| hover.hover(item, *on, true, cx))
-                        .on_click(tx.on(click_of(item))),
-                ),
+                // The 52 px body only (not the transparent fillet bands): hover, click, drop, and
+                // `occlude` so a click here never also reaches the table row underneath.
+                .child(drop_target(body, item, tx)),
         )
         .with_priority(1)
         .into_any_element(),
@@ -400,14 +423,14 @@ fn pinned(s: &Sidebar, icons: bool, tx: &Tx) -> Div {
                 icon_of(w.glyph),
                 w.count,
                 w.alert,
-                lit(s, SideItem::Waiting, w.current),
+                lit(s, tx, SideItem::Waiting, w.current),
                 open == Some(SideItem::Waiting),
             )),
             icon_row(SideItem::Canvas, tx).child(menu_side_icon_lead(
                 mark(open == Some(SideItem::Canvas)),
                 None,
                 false,
-                lit(s, SideItem::Canvas, false),
+                lit(s, tx, SideItem::Canvas, false),
                 open == Some(SideItem::Canvas),
             )),
         )
@@ -418,14 +441,14 @@ fn pinned(s: &Sidebar, icons: bool, tx: &Tx) -> Div {
                 &w.label,
                 w.count,
                 w.alert,
-                lit(s, SideItem::Waiting, w.current),
+                lit(s, tx, SideItem::Waiting, w.current),
             )),
             row(SideItem::Canvas, tx).child(menu_side_row_lead(
                 mark(false),
                 &s.canvas_label,
                 None,
                 false,
-                lit(s, SideItem::Canvas, false),
+                lit(s, tx, SideItem::Canvas, false),
             )),
         )
     };

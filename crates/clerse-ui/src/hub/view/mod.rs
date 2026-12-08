@@ -14,9 +14,9 @@ use clerse_theme::components::*;
 use clerse_theme::motion;
 use clerse_theme::tokens::*;
 use gpui::{
-    AnyElement, App, ClickEvent, Context, InteractiveElement, IntoElement, MouseButton,
-    MouseMoveEvent, ParentElement, Pixels, Point, Render, SharedString, Styled, WeakEntity, Window,
-    div,
+    AnyElement, App, AppContext, ClickEvent, Context, Entity, InteractiveElement, IntoElement,
+    MouseButton, MouseMoveEvent, ParentElement, Pixels, Point, Render, SharedString, Styled,
+    WeakEntity, Window, div,
 };
 use std::time::{Duration, Instant};
 
@@ -47,6 +47,9 @@ pub struct MenuView {
     /// The name field that last closed: what it held, a serial, and when it was first drawn
     /// closing (None: not yet). It slides up for the sidebar's time from that draw (`closing`).
     field_closing: Option<(String, u64, Option<Instant>)>,
+    /// The collection row the pointer is on while a row is dragged (see [`Tx::drag_over`]); only
+    /// read while a drag is on.
+    drop_over: Option<SideItem>,
 }
 
 /// The sidebar's name field as the scene has it (None: closed).
@@ -89,6 +92,29 @@ pub struct Tx {
     pub slide_from: (bool, bool),
     /// The name field that just closed, sliding back up: what was typed and its serial.
     pub closing: Option<(String, u64)>,
+    /// The collection row a dragged canvas is over: drawn in the accent, the drop's target.
+    pub drop: Option<SideItem>,
+}
+
+/// What a row drag carries: the canvas's name, for the ghost. The model holds what is dragged
+/// ([`Click::DragStart`]); a sidebar collection takes this type's drop and nothing else.
+pub struct RowDrag(pub SharedString);
+
+/// The drag's ghost at the pointer (menu.js has the browser's default one): the canvas's name
+/// on the pill fill.
+pub struct DragGhost(SharedString);
+
+impl Render for DragGhost {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .h(u(30.))
+            .px(u(12.))
+            .flex()
+            .items_center()
+            .rounded(u(8.))
+            .bg(color(PILL))
+            .child(text(TYPE_BODY, TEXT).child(self.0.clone()))
+    }
 }
 
 impl Tx {
@@ -127,6 +153,42 @@ impl Tx {
             .ok();
     }
 
+    /// A drag started on list row `row`: the model takes the dragged canvases; the ghost shows
+    /// `drag`'s name.
+    pub fn drag_started(
+        &self,
+        row: usize,
+        drag: &RowDrag,
+        w: &mut Window,
+        cx: &mut App,
+    ) -> Entity<DragGhost> {
+        self.send(Click::DragStart(row), w, cx);
+        cx.new(|_| DragGhost(drag.0.clone()))
+    }
+
+    /// The dragged canvas is over (or left) sidebar row `item`.
+    pub fn drag_over(&self, item: SideItem, over: bool, cx: &mut App) {
+        self.me
+            .update(cx, |v, cx| {
+                let now = match (over, v.drop_over) {
+                    (true, _) => Some(item),
+                    (false, Some(i)) if i == item => None,
+                    (_, was) => was,
+                };
+                if now != v.drop_over {
+                    v.drop_over = now;
+                    cx.notify();
+                }
+            })
+            .ok();
+    }
+
+    /// The dragged canvases were dropped on collection `i` of the sidebar.
+    pub fn dropped(&self, i: usize, w: &mut Window, cx: &mut App) {
+        self.me.update(cx, |v, _| v.drop_over = None).ok();
+        self.send(Click::Drop(i), w, cx);
+    }
+
     /// Change the sheet's own state.
     pub fn sheet(&self, a: SheetAction, cx: &mut App) {
         self.me
@@ -159,6 +221,7 @@ impl MenuView {
             toast_at: None,
             pointer: None,
             field_closing: None,
+            drop_over: None,
         }
     }
 
@@ -423,6 +486,10 @@ impl NoSide for gpui::Div {
 impl Render for MenuView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let size = size_f(window.viewport_size());
+        // The drag ended, dropped or released anywhere: nothing is over a target any more.
+        if !cx.has_active_drag() {
+            self.drop_over = None;
+        }
         let tx = Tx {
             me: cx.entity().downgrade(),
             hot: self.side_hot(),
@@ -430,6 +497,7 @@ impl Render for MenuView {
             slide: playing(self.side_slide),
             slide_from: self.slide_from,
             closing: self.closing(),
+            drop: self.drop_over,
         };
         if tx.closing.is_some() {
             self.closing_drawn(cx);

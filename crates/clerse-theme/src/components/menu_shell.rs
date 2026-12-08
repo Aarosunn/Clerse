@@ -299,15 +299,45 @@ pub fn menu_group_header(label: &str, count: u32) -> Div {
         .child(mono(TYPE_MONO_TINY, TEXT_FAINT).child(SharedString::from(count.to_string())))
 }
 
+/// How a sidebar row is lit: plain, the grey pill (the location, the keyboard's row), or the
+/// accent a dragged canvas will drop on (menu.css `.cm-nav.drop>div`: the label takes the cursor
+/// text colour, the icon and the count keep theirs).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SideLit {
+    #[default]
+    Off,
+    Pill,
+    Drop,
+}
+
+impl SideLit {
+    /// The row's fill, if it has one.
+    fn fill(self) -> Option<u32> {
+        match self {
+            SideLit::Off => None,
+            SideLit::Pill => Some(PILL),
+            SideLit::Drop => Some(ACCENT),
+        }
+    }
+}
+
 /// Sidebar item: [`side_row`] with the menu mockups' text offset, count position and
 /// the folder-closed glyph left to the caller.
-pub fn menu_side_row(i: Icon, label: &str, count: Option<u32>, alert: bool, current: bool) -> Div {
+pub fn menu_side_row(i: Icon, label: &str, count: Option<u32>, alert: bool, lit: SideLit) -> Div {
     menu_side_row_lead(
-        icon(i, u(15.), color(if current { TEXT } else { TEXT_HINT })),
+        icon(
+            i,
+            u(15.),
+            color(if lit == SideLit::Pill {
+                TEXT
+            } else {
+                TEXT_HINT
+            }),
+        ),
         label,
         count,
         alert,
-        current,
+        lit,
     )
 }
 
@@ -334,9 +364,14 @@ pub fn menu_side_row_lead(
     label: &str,
     count: Option<u32>,
     alert: bool,
-    current: bool,
+    lit: SideLit,
 ) -> Div {
     let sh = |s: &str| SharedString::from(s.to_string());
+    let label_color = match lit {
+        SideLit::Off => TEXT_SECONDARY,
+        SideLit::Pill => TEXT,
+        SideLit::Drop => CURSOR_TEXT,
+    };
     let mut r = div()
         .w_full()
         .h(u(36.))
@@ -346,14 +381,10 @@ pub fn menu_side_row_lead(
         .items_center()
         .rounded(u(8.))
         .child(lead)
-        .child(
-            text(TYPE_BODY, if current { TEXT } else { TEXT_SECONDARY })
-                .ml(u(13.))
-                .child(sh(label)),
-        )
+        .child(text(TYPE_BODY, label_color).ml(u(13.)).child(sh(label)))
         .child(div().flex_1());
-    if current {
-        r = r.bg(color(PILL));
+    if let Some(fill) = lit.fill() {
+        r = r.bg(color(fill));
     }
     if let Some(n) = count {
         r = r.child(if alert {
@@ -391,16 +422,20 @@ pub fn menu_sidebar_header(label: &str, add: bool) -> Div {
 /// dot when it needs you.
 /// `hot`: the pointer is on it and its bulge is open: the icon grows (x1.18) and brightens, the
 /// badge hides (the bulge carries it).
-pub fn menu_side_icon(i: Icon, count: Option<u32>, alert: bool, current: bool, hot: bool) -> Div {
+pub fn menu_side_icon(i: Icon, count: Option<u32>, alert: bool, lit: SideLit, hot: bool) -> Div {
     menu_side_icon_lead(
         icon(
             i,
             u(if hot { 15. * 1.18 } else { 15. }),
-            color(if current || hot { TEXT } else { TEXT_HINT }),
+            color(if lit == SideLit::Pill || hot {
+                TEXT
+            } else {
+                TEXT_HINT
+            }),
         ),
         count,
         alert,
-        current,
+        lit,
         hot,
     )
 }
@@ -411,7 +446,7 @@ pub fn menu_side_icon_lead(
     lead: impl IntoElement,
     count: Option<u32>,
     alert: bool,
-    current: bool,
+    lit: SideLit,
     hot: bool,
 ) -> Div {
     let r = div()
@@ -439,7 +474,10 @@ pub fn menu_side_icon_lead(
                     .bg(color(ACCENT_TEXT)),
             }
         }));
-    let r = if current { r.bg(color(PILL)) } else { r };
+    let r = match lit.fill() {
+        Some(fill) => r.bg(color(fill)),
+        None => r,
+    };
     div().w_full().h(u(38.)).flex().items_center().child(r)
 }
 

@@ -53,7 +53,7 @@ impl Ctx<'_> {
     }
 
     /// The canvases that are not archived and pass `keep(index, id)`, newest first.
-    fn listed(&self, keep: impl Fn(usize, ProjectId) -> bool) -> Vec<usize> {
+    pub(super) fn listed(&self, keep: impl Fn(usize, ProjectId) -> bool) -> Vec<usize> {
         (0..self.all.len())
             .filter(|&i| self.all[i].p.state.is_active() && keep(i, self.all[i].p.id))
             .collect()

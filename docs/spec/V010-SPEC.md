@@ -206,6 +206,13 @@ Code deleted 2026-12-07. The full design (columns, branch reading, selection lin
   the cut are held by canvas, so they outlive a filter and a change of location; reopening the Hub clears them.
   Marked rows have the pill fill (under the cursor too), cut rows fade to .42, and the status line counts "Range",
   "n marked", "n cut". A move or an archive is one `project.update_many` (all or nothing) and one undo entry.
+- Drag to move (H4b, menu.js 1186-1211): rows in Recent and a collection (not Archive) drag onto a sidebar
+  collection row (Inbox too, also in the icon sidebar); Recent, Archive, Waiting and New collection take nothing.
+  A drag takes the picked canvases (marks + live range) if it starts on one of them, else the pressed row's canvas.
+  The row under the pointer lights in the accent. A drop is the same move as `p`: canvases already there stay out
+  ("Already in X" if none moves), moved ones leave the cut, marks end, one `project.update_many`, one undo entry,
+  "Moved n canvases to X". Released anywhere else does nothing. Rust: gpui's 2 px drag threshold (the preview's
+  browser ~4 px) and a name pill as the ghost (the browser's default ghost has no equivalent).
 
 ## 10. Plan card
 - UI approved (ring n/total, green checks, strikethrough, spinner; Dismiss hides, inline Plan note reopens). Merged

@@ -30,6 +30,14 @@
 //!   can't archive", the marks kept.
 //! - `hub-list-archived`: `j j space space space d d` and the daemon's answer: two archived, "1
 //!   running kept". Shoot with `SHOT_WAIT=1`: the toast shows for 2.2 s.
+//!
+//! Dragging rows onto a collection (H4b):
+//!
+//! - `hub-list-drag`: `j j j space space`, nvim-config and dotfiles marked. Shoot with
+//!   `SHOT_POINTER` pulling one of them over a collection (the drop target lights, nothing
+//!   else is state).
+//! - `hub-list-dropped`: the same two dragged onto Learning and the daemon's answer: "Moved 2
+//!   canvases to Learning". Shoot with `SHOT_WAIT=1`.
 
 use crate::hub::live::{self, Action, Click, Live, MenuState};
 use crate::hub::model::MenuScene;
@@ -104,6 +112,18 @@ fn list(name: &str) -> Option<MenuScene> {
         }
         "hub-list-refused" => {
             keys(&mut st, &l, &[" ", " ", " ", "d", "d"]);
+        }
+        "hub-list-drag" => {
+            keys(&mut st, &l, &["j", "j", "j", " ", " "]);
+        }
+        "hub-list-dropped" => {
+            keys(&mut st, &l, &["j", "j", "j", " ", " "]);
+            // Pull the marked nvim-config (row 3) onto Learning (collection 5).
+            live::click(&mut st, &l, Click::DragStart(3));
+            let done: Vec<Action> = live::click(&mut st, &l, Click::Drop(5))
+                .into_iter()
+                .collect();
+            answer(&mut l, &done);
         }
         "hub-list-archived" => {
             let done = keys(&mut st, &l, &["j", "j", " ", " ", " ", "d", "d"]);
@@ -582,6 +602,11 @@ mod tests {
                 s(""),
                 Some(s("Archived 2 canvases, 1 running kept"))
             )
+        );
+        assert_eq!(state("hub-list-drag"), (s("6 of 13"), s("2 marked"), None));
+        assert_eq!(
+            state("hub-list-dropped"),
+            (s("6 of 13"), s(""), Some(s("Moved 2 canvases to Learning")))
         );
         let rows = |n: &str, f: fn(&crate::hub::model::WsRow) -> bool| -> Vec<String> {
             home(n)

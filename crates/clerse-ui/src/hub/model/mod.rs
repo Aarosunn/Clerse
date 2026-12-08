@@ -288,6 +288,8 @@ pub struct WsTable {
     /// The cursor row is drawn quiet (grey, not the accent): the sidebar has the keyboard focus
     /// (menu.js `.sbfoc .cm-tr.cur`). It is still the list's cursor.
     pub quiet: bool,
+    /// Rows can be dragged onto a sidebar collection (hub-spec 5): every list but Archive's.
+    pub draggable: bool,
     pub groups: Vec<WsGroup>,
 }
 
