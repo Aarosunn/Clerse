@@ -112,10 +112,10 @@ impl Section {
         }
     }
 
-    /// The page has rows the keyboard can sit on (menu.js `hasRows`). Usage joins with its
-    /// provider row (H7c); Daemon and Cost are read-only.
+    /// The page has rows the keyboard can sit on (menu.js `hasRows`): Permissions and Usage;
+    /// Daemon and Cost are read-only.
     pub(super) fn has_rows(self) -> bool {
-        self == Section::Permissions
+        matches!(self, Section::Permissions | Section::Usage)
     }
 
     /// The section `d` places down the list, stopping at the ends (no wrap).
@@ -147,6 +147,8 @@ pub struct SheetState {
     /// collapsing in its place once the daemon's list no longer has it, until the next key or
     /// click (menu.js `.rule.out`).
     pub leaving: Option<(AllowRule, usize)>,
+    /// Usage page: Claude Code provider block folded (menu.js `S.set.ushut[0]`).
+    pub usage_shut: bool,
 }
 
 /// Open the sheet on `section`, or on the one it was last on. The keys start in the section list.
@@ -180,7 +182,10 @@ pub(super) fn settings(cx: &Ctx) -> Settings {
             "How long Claude waits, and what it can do without asking.",
             Page::Permissions(Box::new(permissions(live, st))),
         ),
-        Section::Usage => ("", Page::Usage),
+        Section::Usage => (
+            "Your plan limits, as each provider's CLI reports them.",
+            Page::Usage(usage(live, st)),
+        ),
         Section::Cost => ("", Page::Cost),
     };
     Settings {
@@ -315,6 +320,80 @@ fn rule_rows(live: &Live, st: &MenuState, row: Option<usize>) -> Vec<AllowedRow>
     rows
 }
 
+/// The Usage page (menu.js 739-746, Claude only): `Current session` (`five_hour`) and `This week`
+/// (`seven_day`) when the CLI has reported them, else empty.
+fn usage(live: &Live, st: &MenuState) -> Usage {
+    let shut = st.sheet.usage_shut;
+    let focused = st.sheet.zone == SheetZone::Page;
+    let mut rows = Vec::new();
+    let mut updated = String::new();
+    if let Some(u) = &live.claude_usage {
+        if let Some(w) = u.windows.get("five_hour") {
+            rows.push(UsageRow {
+                label: s("Current session"),
+                resets: reset_in(w.resets_at, live.now_ms),
+                percent: pct_of(w.utilization),
+            });
+        }
+        if let Some(w) = u.windows.get("seven_day") {
+            rows.push(UsageRow {
+                label: s("This week"),
+                resets: reset_at(w.resets_at, &live.tz.0),
+                percent: pct_of(w.utilization),
+            });
+        }
+        if !rows.is_empty() {
+            updated = format!("updated {}", relative_time(u.received_at, live.now_ms));
+        }
+    }
+    let summary = if shut && !rows.is_empty() {
+        rows.iter()
+            .map(|r| format!("{}%", r.percent))
+            .collect::<Vec<_>>()
+            .join(" \u{00b7} ")
+    } else {
+        String::new()
+    };
+    Usage {
+        provider: s(AGENT),
+        updated,
+        summary,
+        shut,
+        focused,
+        rows,
+    }
+}
+
+fn pct_of(u: f64) -> u8 {
+    if u.is_finite() {
+        (u.clamp(0.0, 1.0) * 100.0).round() as u8
+    } else {
+        0
+    }
+}
+
+/// Five-hour window reset text (`Resets in {h} h {m} min`, menu.js 557).
+fn reset_in(resets_at: i64, now_ms: i64) -> String {
+    let diff = resets_at - now_ms;
+    if diff <= 0 {
+        return s("Resets now");
+    }
+    let mins = (diff / 60_000).max(1);
+    match (mins / 60, mins % 60) {
+        (0, m) => format!("Resets in {m} min"),
+        (h, 0) => format!("Resets in {h} h"),
+        (h, m) => format!("Resets in {h} h {m} min"),
+    }
+}
+
+/// Seven-day window reset text (`Resets Mon 9:00` in the user's time zone, menu.js 557).
+fn reset_at(resets_at: i64, tz: &jiff::tz::TimeZone) -> String {
+    let at = tz.to_datetime(
+        jiff::Timestamp::from_millisecond(resets_at).unwrap_or(jiff::Timestamp::UNIX_EPOCH),
+    );
+    format!("Resets {}", at.strftime("%a %-H:%M"))
+}
+
 /// menu.js `SETTINGS_KEYS`.
 fn keys_sheet() -> KeysSheet {
     let group = |title: &str, rows: &[(&str, &str)]| KeyGroup {
@@ -438,11 +517,25 @@ pub(super) fn settings_key(st: &mut MenuState, live: &Live, key: &str) -> Option
             focus_sheet(st, false);
             None
         }
+        SheetZone::Page if st.sheet.section == Section::Usage => usage_key(st, key),
         SheetZone::Page => permissions_key(st, live, key, armed),
     }
 }
 
-/// A key on the Permissions page, the only one with rows (menu.js `makePerms` `key`).
+/// A key on the Usage page (menu.js `setKey` 1136-1144): Claude-only has one provider, so
+/// j / k are no-ops; Enter or Space folds/opens, h folds, l opens.
+fn usage_key(st: &mut MenuState, key: &str) -> Option<Action> {
+    match key {
+        "j" | "down" | "k" | "up" => {}
+        "enter" | " " => st.sheet.usage_shut = !st.sheet.usage_shut,
+        "h" | "left" => st.sheet.usage_shut = true,
+        "l" | "right" => st.sheet.usage_shut = false,
+        _ => {}
+    }
+    None
+}
+
+/// A key on the Permissions page (menu.js `makePerms` `key`).
 fn permissions_key(
     st: &mut MenuState,
     live: &Live,

@@ -28,7 +28,7 @@ pub const DEV: [&str; 6] = [
 ];
 
 /// Menu and overlay fixtures: loaded by `menu::load` (a `MenuScene`, not a [`Scene`]).
-pub const MENU: [&str; 20] = [
+pub const MENU: [&str; 23] = [
     "menu-1",
     "misc-6",
     "misc-7",
@@ -54,6 +54,10 @@ pub const MENU: [&str; 20] = [
     // Permissions (H7b): its choice open, and no always-allowed tool.
     "hub-settings-dropdown",
     "hub-settings-norules",
+    // Usage (H7c): both bars, folded header, and empty state.
+    "hub-settings-usage",
+    "hub-settings-usage-folded",
+    "hub-settings-usage-empty",
 ];
 
 const GALLERY: [&str; 3] = ["gallery", "gallery-menu", "gallery-md"];

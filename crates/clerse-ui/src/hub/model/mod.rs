@@ -525,14 +525,37 @@ pub struct Permissions {
     pub rules: Vec<AllowedRow>,
 }
 
+/// One limit bar on the Usage page (menu.js `.cm-urow`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct UsageRow {
+    pub label: String,
+    pub resets: String,
+    /// 0..=100.
+    pub percent: u8,
+}
+
+/// The Usage page of the settings sheet (menu.js 739-746, Claude only).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Usage {
+    pub provider: String,
+    /// `"updated {ago}"`, or empty when no report has arrived yet.
+    pub updated: String,
+    /// Folded summary (`"34% · 21%"`), or empty when open or no report has arrived.
+    pub summary: String,
+    pub shut: bool,
+    pub focused: bool,
+    /// Empty: "No report yet. Usage appears after your first chat."
+    pub rows: Vec<UsageRow>,
+}
+
 /// What the sheet's body shows: one page per section.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Page {
     /// `(label, mono value)` rows of the one card.
     Daemon(Vec<(String, String)>),
     Permissions(Box<Permissions>),
-    /// Title only until the section has its content.
-    Usage,
+    Usage(Usage),
+    /// Title only until Cost has its content.
     Cost,
 }
 

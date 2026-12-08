@@ -28,12 +28,15 @@
 //! - `hub-settings-dropdown`: the same with "When the timeout passes" open (`j enter`).
 //! - `hub-settings-norules`: Permissions with no always-allowed tool ("Nothing yet").
 //! - `hub-settings-keys`: the `?` keys sheet over the Daemon page.
+//! - `hub-settings-usage`: Settings > Usage with both bars (H7c).
+//! - `hub-settings-usage-folded`: Usage with the Claude Code header folded and focused.
+//! - `hub-settings-usage-empty`: Usage before any `rate_limit_event` arrived.
 
 use crate::hub::live::{self, Click, Live, MenuState};
 use crate::hub::model::{Main, MenuScene};
 use clerse_protocol::{
-    AllowRule, Collection, CollectionId, INBOX, ItemState, Node, NodeContent, NodeStatus,
-    PermissionRequest, Project, Role,
+    AllowRule, ClaudeUsage, Collection, CollectionId, INBOX, ItemState, Node, NodeContent,
+    NodeStatus, PermissionRequest, Project, Role, UsageWindow,
 };
 use serde_json::json;
 
@@ -44,6 +47,9 @@ pub fn load(name: &str) -> Option<MenuScene> {
     let mut l = data();
     if name == "hub-settings-norules" {
         l.allow_rules.clear();
+    }
+    if name == "hub-settings-usage-empty" {
+        l.claude_usage = None;
     }
     let l = l;
     let mut st = MenuState::default();
@@ -74,6 +80,14 @@ pub fn load(name: &str) -> Option<MenuScene> {
         "hub-settings-keys" => {
             live::click(&mut st, &l, Click::Daemon);
             keys(&mut st, &["?"]);
+        }
+        "hub-settings-usage" | "hub-settings-usage-empty" => {
+            live::click(&mut st, &l, Click::Settings);
+            keys(&mut st, &["j", "j"]);
+        }
+        "hub-settings-usage-folded" => {
+            live::click(&mut st, &l, Click::Settings);
+            keys(&mut st, &["j", "j", "l", "enter"]);
         }
         _ => return None,
     }
@@ -385,6 +399,29 @@ fn data() -> Live {
         rule(2, "clerse", "Edit", 3 * HOUR),
         rule(1, "dotfiles", "WebFetch", 48 * HOUR),
     ];
+    // Claude Code plan usage (menu.js USAGE[0], two CLI windows: five_hour 34%, seven_day 21%).
+    let mut windows = std::collections::BTreeMap::new();
+    windows.insert(
+        "five_hour".into(),
+        UsageWindow {
+            utilization: 0.34,
+            resets_at: NOW + 3 * HOUR + 12 * MIN,
+            status: "allowed".into(),
+        },
+    );
+    windows.insert(
+        "seven_day".into(),
+        UsageWindow {
+            utilization: 0.21,
+            // 2025-12-08 09:00:00 UTC (Mon 9:00).
+            resets_at: 1_765_184_400_000,
+            status: "allowed".into(),
+        },
+    );
+    l.claude_usage = Some(ClaudeUsage {
+        windows,
+        received_at: NOW - 2 * MIN,
+    });
     l
 }
 

@@ -377,12 +377,10 @@ fn the_sheet_has_four_sections_and_opens_on_daemon() {
         [true, false, false, false]
     );
     assert_eq!((s.title.as_str(), s.subtitle.as_str()), ("Daemon", ""));
-    // The Usage and Cost pages are their titles only for now.
-    for (section, page) in [(Section::Usage, Page::Usage), (Section::Cost, Page::Cost)] {
-        let st = opened(section);
-        assert_eq!(sheet(&l, &st).page, page);
-        assert_eq!(sheet(&l, &st).title, format!("{section:?}"));
-    }
+    // Cost is still its title only until H7d.
+    let st = opened(Section::Cost);
+    assert_eq!(sheet(&l, &st).page, Page::Cost);
+    assert_eq!(sheet(&l, &st).title, "Cost");
 }
 
 #[test]
@@ -435,8 +433,8 @@ fn the_sheet_reopens_on_the_last_section_and_the_daemon_card_on_daemon() {
 #[test]
 fn only_a_page_with_rows_takes_the_keys_and_esc_and_ctrl_h_come_back() {
     let l = live(vec![]);
-    // Daemon, Usage and Cost are read-only for now: no way into the page.
-    for section in [Section::Daemon, Section::Usage, Section::Cost] {
+    // Daemon and Cost are read-only: no way into the page.
+    for section in [Section::Daemon, Section::Cost] {
         let mut st = opened(section);
         keys(&mut st, &l, &["l", "right", "enter", "ctrl-l"]);
         assert_eq!(st.sheet.zone, SheetZone::Nav, "{section:?}");
@@ -619,4 +617,194 @@ fn fixture_scenes_are_untouched() {
         panic!()
     };
     assert!(p.model.is_none());
+}
+
+fn usage_page(l: &Live, st: &MenuState) -> Usage {
+    match sheet(l, st).page {
+        Page::Usage(u) => u,
+        p => panic!("{p:?}"),
+    }
+}
+
+/// H7c (menu.js 739-746): Usage shows only Claude Code's reported windows (`five_hour` and
+/// `seven_day`), ignoring other windows, with formatted reset times, `updated {ago}`, and empty
+/// state when no report has arrived.
+#[test]
+fn the_usage_page_shows_reported_windows_or_the_empty_state() {
+    use clerse_protocol::{ClaudeUsage, UsageWindow};
+    let mut l = live(vec![]);
+    let st = opened(Section::Usage);
+    let s = sheet(&l, &st);
+    assert_eq!(
+        s.subtitle,
+        "Your plan limits, as each provider's CLI reports them."
+    );
+    let empty = usage_page(&l, &st);
+    assert_eq!(empty.provider, "Claude Code");
+    assert_eq!((empty.updated.as_str(), empty.summary.as_str()), ("", ""));
+    assert!(empty.rows.is_empty());
+    assert!(!empty.shut && !empty.focused);
+
+    let mut windows = std::collections::BTreeMap::new();
+    // NOW in live tests is 2025-11-24 16:00:00 UTC (Monday).
+    windows.insert(
+        "five_hour".into(),
+        UsageWindow {
+            utilization: 0.344,
+            resets_at: NOW + 3 * 60 * MIN + 12 * MIN,
+            status: "allowed".into(),
+        },
+    );
+    windows.insert(
+        "seven_day".into(),
+        UsageWindow {
+            utilization: 0.206,
+            resets_at: NOW + 7 * 24 * 60 * MIN - 7 * 60 * MIN, // Mon 9:00 UTC
+            status: "allowed".into(),
+        },
+    );
+    // Extra windows the CLI sends (e.g. seven_day_overage_included) are not shown as rows.
+    windows.insert(
+        "seven_day_overage_included".into(),
+        UsageWindow {
+            utilization: 0.5,
+            resets_at: NOW + 60 * MIN,
+            status: "allowed".into(),
+        },
+    );
+    l.claude_usage = Some(ClaudeUsage {
+        windows,
+        received_at: NOW - 2 * MIN,
+    });
+    let u = usage_page(&l, &st);
+    assert_eq!(u.updated, "updated 2 min ago");
+    assert_eq!(u.summary, "");
+    assert_eq!(
+        u.rows,
+        vec![
+            UsageRow {
+                label: "Current session".into(),
+                resets: "Resets in 3 h 12 min".into(),
+                percent: 34,
+            },
+            UsageRow {
+                label: "This week".into(),
+                resets: "Resets Mon 9:00".into(),
+                percent: 21,
+            },
+        ]
+    );
+
+    // Edge cases: under an hour, exact hours, past reset, and out-of-range utilization.
+    let w = l
+        .claude_usage
+        .as_mut()
+        .unwrap()
+        .windows
+        .get_mut("five_hour")
+        .unwrap();
+    w.resets_at = NOW + 45 * MIN;
+    w.utilization = 1.4;
+    assert_eq!(
+        (
+            usage_page(&l, &st).rows[0].resets.as_str(),
+            usage_page(&l, &st).rows[0].percent
+        ),
+        ("Resets in 45 min", 100)
+    );
+    let w = l
+        .claude_usage
+        .as_mut()
+        .unwrap()
+        .windows
+        .get_mut("five_hour")
+        .unwrap();
+    w.resets_at = NOW + 2 * 60 * MIN;
+    w.utilization = -0.2;
+    assert_eq!(
+        (
+            usage_page(&l, &st).rows[0].resets.as_str(),
+            usage_page(&l, &st).rows[0].percent
+        ),
+        ("Resets in 2 h", 0)
+    );
+    let w = l
+        .claude_usage
+        .as_mut()
+        .unwrap()
+        .windows
+        .get_mut("five_hour")
+        .unwrap();
+    w.resets_at = NOW - 10_000;
+    assert_eq!(usage_page(&l, &st).rows[0].resets, "Resets now");
+}
+
+/// H7c (menu.js `setKey` 1136-1144, `ufold` 984): entering Usage puts focus on the provider
+/// header; j/k are no-ops; Enter/Space toggle fold, h folds, l opens, click folds and focuses;
+/// folded shows percentages joined by ` · ` only when a report exists.
+#[test]
+fn the_usage_header_folds_by_keys_and_click_and_summarises_when_shut() {
+    use clerse_protocol::{ClaudeUsage, UsageWindow};
+    let mut l = live(vec![]);
+    let mut windows = std::collections::BTreeMap::new();
+    windows.insert(
+        "five_hour".into(),
+        UsageWindow {
+            utilization: 0.34,
+            resets_at: NOW + 3 * 60 * MIN,
+            status: "allowed".into(),
+        },
+    );
+    windows.insert(
+        "seven_day".into(),
+        UsageWindow {
+            utilization: 0.21,
+            resets_at: NOW + 24 * 60 * MIN,
+            status: "allowed".into(),
+        },
+    );
+    l.claude_usage = Some(ClaudeUsage {
+        windows,
+        received_at: NOW,
+    });
+
+    let mut st = opened(Section::Usage);
+    assert_eq!(scene(&l, &st).cursors(), ["Usage"]);
+    key(&mut st, &l, "l");
+    assert_eq!(st.sheet.zone, SheetZone::Page);
+    assert_eq!(scene(&l, &st).cursors(), ["Claude Code"]);
+    // j / k do nothing with one provider.
+    keys(&mut st, &l, &["j", "down", "k", "up"]);
+    assert_eq!(
+        (st.sheet.zone, st.row, st.sheet.usage_shut),
+        (SheetZone::Page, 0, false)
+    );
+    // Enter / space toggle; h folds; l opens.
+    key(&mut st, &l, "enter");
+    assert!(st.sheet.usage_shut);
+    assert_eq!(usage_page(&l, &st).summary, "34% \u{00b7} 21%");
+    key(&mut st, &l, " ");
+    assert!(!st.sheet.usage_shut);
+    assert_eq!(usage_page(&l, &st).summary, "");
+    key(&mut st, &l, "h");
+    assert!(st.sheet.usage_shut);
+    key(&mut st, &l, "h");
+    assert!(st.sheet.usage_shut);
+    key(&mut st, &l, "right");
+    assert!(!st.sheet.usage_shut);
+    // Esc and ctrl-h leave the page.
+    key(&mut st, &l, "escape");
+    assert_eq!(st.sheet.zone, SheetZone::Nav);
+    assert_eq!(scene(&l, &st).cursors(), ["Usage"]);
+    // Click on header focuses page and toggles fold.
+    click(&mut st, &l, Click::UsageFold);
+    assert_eq!(
+        (st.sheet.zone, st.sheet.usage_shut),
+        (SheetZone::Page, true)
+    );
+    // Empty report folded has no summary.
+    l.claude_usage = None;
+    assert_eq!(usage_page(&l, &st).summary, "");
+    key(&mut st, &l, "ctrl-h");
+    assert_eq!(st.sheet.zone, SheetZone::Nav);
 }

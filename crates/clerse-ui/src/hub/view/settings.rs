@@ -510,14 +510,211 @@ fn daemon(rows: &[(String, String)]) -> Div {
         }))
 }
 
+/// The Usage page (menu.js 739-746, menu.css 416-437; Claude only): one foldable provider header
+/// and its card of limit bars (or the empty notice).
+fn usage(page: &Usage, tx: &Tx) -> Div {
+    let chevron = icon(Icon::ChevronDown, u(13.), color(TEXT_HINT)).when(page.shut, |s| {
+        s.with_transformation(gpui::Transformation::rotate(gpui::radians(
+            -std::f32::consts::FRAC_PI_2,
+        )))
+    });
+    let header = div()
+        .id("settings-usage-header")
+        .debug_selector(|| "settings-usage-header".into())
+        .mt(u(10.))
+        .mb(u(6.))
+        .h(u(USAGE_HEADER_H))
+        .px(u(10.))
+        .rounded(u(PAGE_ROW_RADIUS))
+        .flex()
+        .items_center()
+        .justify_between()
+        .cursor_pointer()
+        .when(page.focused, |d| d.bg(color_a(PAGE_ROW_FOCUS_A)))
+        .hover(|s| s.bg(color_a(PAGE_ROW_FOCUS_A)))
+        .on_click(tx.on(Click::UsageFold))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(u(8.))
+                .child(chevron)
+                .child(icon(Icon::AgentClaude, u(15.), color(CLAUDE_BRAND)))
+                .child(
+                    text_w(TYPE_LABEL, TEXT_SECONDARY, WEIGHT_MEDIUM)
+                        .line_height(relative(HUB_LINE_HEIGHT))
+                        .child(sh(&page.provider)),
+                )
+                .children((!page.summary.is_empty()).then(|| {
+                    mono(TYPE_META, TEXT_HINT)
+                        .line_height(relative(HUB_LINE_HEIGHT))
+                        .ml(u(4.))
+                        .debug_selector(|| "settings-usage-summary".into())
+                        .child(sh(&page.summary))
+                })),
+        )
+        .children((!page.updated.is_empty()).then(|| {
+            text(TYPE_META, TEXT_FAINT)
+                .line_height(relative(HUB_LINE_HEIGHT))
+                .debug_selector(|| "settings-usage-updated".into())
+                .child(sh(&page.updated))
+        }));
+    div()
+        .flex()
+        .flex_col()
+        .debug_selector(|| "settings-usage".into())
+        .child(header)
+        .child(UsageFold {
+            shut: page.shut,
+            rows: page.rows.clone(),
+        })
+}
+
+/// The provider's card, folding smoothly between open and shut (`.cm-ufold`, menu.css 432-434:
+/// 260 ms height, 200 ms opacity). Opens without animating on first draw; animates only when
+/// `shut` flips interactively.
+#[derive(IntoElement)]
+struct UsageFold {
+    shut: bool,
+    rows: Vec<UsageRow>,
+}
+
+impl RenderOnce for UsageFold {
+    fn render(self, window: &mut gpui::Window, cx: &mut gpui::App) -> impl IntoElement {
+        let state = window.use_keyed_state("settings-usage-fold", cx, |_, _| {
+            (self.shut, 0_u64, None::<std::time::Instant>)
+        });
+        let dur = clerse_theme::motion::slow();
+        let playing = state.update(cx, |(last, serial, since), _| {
+            if *last != self.shut {
+                *last = self.shut;
+                *serial += 1;
+                *since = (!dur.is_zero()).then(std::time::Instant::now);
+            }
+            let active =
+                since.is_some_and(|at| at.elapsed() < dur + std::time::Duration::from_millis(50));
+            if !active {
+                *since = None;
+            }
+            active.then_some(*serial)
+        });
+        if self.shut && playing.is_none() {
+            return div().into_any_element();
+        }
+        let full_h = if self.rows.is_empty() {
+            54.
+        } else {
+            self.rows.len() as f32 * USAGE_ROW_H + 2.
+        };
+        let card = usage_card(&self.rows);
+        let Some(serial) = playing else {
+            return card.into_any_element();
+        };
+        let closing = self.shut;
+        clerse_theme::motion::animate(
+            div().overflow_hidden().child(card),
+            ("settings-usage-fold", serial as usize),
+            dur,
+            move |d, t| {
+                let k = if closing { 1. - t } else { t };
+                d.max_h(u(full_h * k)).opacity(k)
+            },
+        )
+    }
+}
+
+fn usage_card(rows: &[UsageRow]) -> Div {
+    let card = settings_card()
+        .border_color(color(SHEET_CARD_BORDER))
+        .debug_selector(|| "settings-usage-card".into());
+    if rows.is_empty() {
+        return card.child(
+            div()
+                .px(u(18.))
+                .py(u(16.))
+                .debug_selector(|| "settings-usage-empty".into())
+                .child(
+                    text(TYPE_LABEL, TEXT_HINT)
+                        .line_height(relative(HUB_LINE_HEIGHT))
+                        .child("No report yet. Usage appears after your first chat."),
+                ),
+        );
+    }
+    let n = rows.len();
+    card.children(rows.iter().enumerate().map(|(i, r)| {
+        let pct = r.percent.min(100);
+        let fill_w = USAGE_BAR_W * (pct as f32 / 100.);
+        let row = div()
+            .w_full()
+            .h(u(USAGE_ROW_H))
+            .px(u(18.))
+            .flex()
+            .items_center()
+            .justify_between()
+            .debug_selector(move || format!("settings-usage-row-{i}"))
+            .child(
+                div()
+                    .flex()
+                    .items_baseline()
+                    .gap(u(10.))
+                    .child(
+                        text_w(TYPE_BODY, TEXT, WEIGHT_MEDIUM)
+                            .line_height(relative(HUB_LINE_HEIGHT))
+                            .child(sh(&r.label)),
+                    )
+                    .child(
+                        text(TYPE_SETTING_DESC, TEXT_HINT)
+                            .line_height(relative(HUB_LINE_HEIGHT))
+                            .child(sh(&r.resets)),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(u(26.))
+                    .child(
+                        div()
+                            .w(u(USAGE_BAR_W))
+                            .h(u(USAGE_BAR_H))
+                            .rounded(u(USAGE_BAR_RADIUS))
+                            .bg(color(STATUS_RULE))
+                            .overflow_hidden()
+                            .debug_selector(move || format!("settings-usage-bar-{i}"))
+                            .when(pct > 0, |b| {
+                                b.child(
+                                    div()
+                                        .h_full()
+                                        .w(u(fill_w))
+                                        .rounded(u(USAGE_BAR_RADIUS))
+                                        .bg(color(ACCENT_OUTLINE)),
+                                )
+                            }),
+                    )
+                    .child(
+                        mono(TYPE_LABEL, TEXT)
+                            .line_height(relative(HUB_LINE_HEIGHT))
+                            .w(u(USAGE_PCT_W))
+                            .child(sh(&format!("{pct}%"))),
+                    ),
+            );
+        if i + 1 < n {
+            row.border_b_1().border_color(color(ROW_DIVIDER))
+        } else {
+            row
+        }
+    }))
+}
+
 /// The page: title, subtitle, the section's body; then the footer, which stays when a short sheet
 /// scrolls its body.
 fn right(s: &Settings, tx: &Tx, local: &SheetUi) -> Div {
     let body = match &s.page {
         Page::Daemon(rows) => daemon(rows),
         Page::Permissions(p) => permissions(p, tx, local),
-        // Their content arrives with their data (H7c, H7d): the title alone until then.
-        Page::Usage | Page::Cost => div(),
+        Page::Usage(u_page) => usage(u_page, tx),
+        // Cost arrives with its data (H7d): the title alone until then.
+        Page::Cost => div(),
     };
     div()
         .flex_1()

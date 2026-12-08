@@ -796,3 +796,56 @@ fn the_permissions_page_without_rules_says_nothing_yet(cx: &mut TestAppContext) 
     assert!(cx.debug_bounds("settings-rules-empty").is_some());
     assert!(cx.debug_bounds("settings-rule-3").is_none());
 }
+
+/// H7c (menu.css 416-437): Usage header is 32 high, window rows 44, bars 160x6; clicking the
+/// header sends `Click::UsageFold`; folded hides the card and shows the summary; empty shows the
+/// empty notice.
+#[gpui::test]
+fn the_usage_page_measures_and_clicks_match_the_spec(cx: &mut TestAppContext) {
+    let scene = menu_fixtures::load("hub-settings-usage").unwrap();
+    let (view, cx) = cx.add_window_view(|_, _| MenuView::new(scene));
+    cx.simulate_resize(size(px(1600.), px(1000.)));
+    cx.run_until_parked();
+    assert_eq!(
+        cx.debug_bounds("settings-usage-header")
+            .expect("header")
+            .size
+            .height,
+        px(32.)
+    );
+    for sel in ["settings-usage-row-0", "settings-usage-row-1"] {
+        assert_eq!(
+            cx.debug_bounds(sel).expect(sel).size.height,
+            px(44.),
+            "{sel}"
+        );
+    }
+    for sel in ["settings-usage-bar-0", "settings-usage-bar-1"] {
+        let b = cx.debug_bounds(sel).expect(sel);
+        assert_eq!((b.size.width, b.size.height), (px(160.), px(6.)), "{sel}");
+    }
+    assert!(cx.debug_bounds("settings-usage-updated").is_some());
+    assert!(cx.debug_bounds("settings-usage-summary").is_none());
+    let got = clicks_of(&view, cx);
+    let at = cx
+        .debug_bounds("settings-usage-header")
+        .expect("header")
+        .center();
+    cx.simulate_click(at, Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(*got.borrow(), [Click::UsageFold]);
+
+    let folded = menu_fixtures::load("hub-settings-usage-folded").unwrap();
+    let (_, cx) = cx.add_window_view(|_, _| MenuView::new(folded));
+    cx.simulate_resize(size(px(1600.), px(1000.)));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("settings-usage-card").is_none());
+    assert!(cx.debug_bounds("settings-usage-summary").is_some());
+
+    let empty = menu_fixtures::load("hub-settings-usage-empty").unwrap();
+    let (_, cx) = cx.add_window_view(|_, _| MenuView::new(empty));
+    cx.simulate_resize(size(px(1600.), px(1000.)));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("settings-usage-empty").is_some());
+    assert!(cx.debug_bounds("settings-usage-updated").is_none());
+}

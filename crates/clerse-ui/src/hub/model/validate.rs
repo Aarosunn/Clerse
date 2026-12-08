@@ -146,6 +146,10 @@ impl Overlay {
                         row.push(m.label.clone());
                     }
                     row.extend(p.rules.iter().filter(|r| r.focused).map(|r| r.tool.clone()));
+                } else if let Page::Usage(u) = &s.page
+                    && u.focused
+                {
+                    row.push(u.provider.clone());
                 }
                 if row.is_empty() {
                     row.extend(
@@ -179,6 +183,14 @@ impl Overlay {
                     }
                     for r in &p.rules {
                         filled("rule tool", &r.tool)?;
+                    }
+                } else if let Page::Usage(u) = &s.page {
+                    filled("usage provider", &u.provider)?;
+                    for r in &u.rows {
+                        filled("usage label", &r.label)?;
+                        if r.percent > 100 {
+                            return Err("usage percent over 100".into());
+                        }
                     }
                 }
                 if s.nav.iter().filter(|(_, n)| n.current).count() != 1 {

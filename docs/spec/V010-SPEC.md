@@ -205,6 +205,13 @@ Code deleted 2026-12-07. The full design (columns, branch reading, selection lin
   {canvas} asks again. u undoes"), `u` puts it back on the Hub undo stack; "Nothing yet. [a] in Waiting adds one."
   when empty; the note "Covers the whole tool in that canvas." misc-7's per-tool timeouts and toggles are gone (no
   backend).
+- **H7c port batch (2026-12-08): Settings > Usage (Claude only).** The daemon parses Claude's `rate_limit_event`
+  (`unifiedWindows`, ignoring unknown fields), merges the latest per window with a `received_at` stamp into
+  `settings` `global/usage.claude` and emits `usage_updated` to every connection. The page shows Claude Code's
+  foldable header (`updated {ago}`, folded mono percentage summary) and the two CLI windows (`Current session`
+  `five_hour` with `Resets in {h} h {m} min` and `This week` `seven_day` with `Resets {Wkd H:MM}`, 160x6 bars), or
+  `No report yet. Usage appears after your first chat.` before any report arrives. No per-model Fable row and no
+  Antigravity/Codex blocks.
 
 ## 10. Plan card
 - UI approved (ring n/total, green checks, strikethrough, spinner; Dismiss hides, inline Plan note reopens). Merged
