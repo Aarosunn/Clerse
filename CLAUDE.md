@@ -43,7 +43,7 @@ I'm building this to get productive with AI while understanding everything we bu
 ## Hard rules (reasoning: SPEC §10)
 - Never read, copy, log, or reuse provider auth tokens or credential files. Always spawn the official `claude` binary.
 - Scrub child env: remove ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, CLAUDE_CODE_OAUTH_TOKEN, CLAUDE_CODE_USE_* so the user's own login is used.
-- Every tool approval goes through the permission bridge. Never pass `--dangerously-skip-permissions` or auto-allow tools the user didn't approve.
+- Every tool approval goes through the permission bridge. The only exceptions are permission modes the user picks for a chat in the UI: Auto (the CLI's own classifier approves safe actions) and Bypass (`--permission-mode bypassPermissions`, no prompts). Never pass those modes, `--dangerously-skip-permissions`, or auto-allow tools otherwise.
 - Do not change a decision in SPEC §4 without writing an ADR in `docs/decisions/` and saying so.
 - Real `claude` usage is allowed (owner, 2026-12-07), capped at $50 total. Two test tiers:
   - Free tier, on every commit: unit + proptest on pure state, `clerse-fake-claude` fixture replay, tape-driven UI, `scripts/e2e-fake.sh` headless screenshots.
@@ -54,6 +54,9 @@ I'm building this to get productive with AI while understanding everything we bu
 - Loop on your own until the check passes for mechanical work: lint/clippy fixes, fixture tests, boilerplate, compile-driven migrations. Show me the final diff, not each attempt.
 - Hands-on (small steps, explain, wait for my review) for core design: protocol, event schema, claude driver, permission bridge, anything touching auth or safety.
 - Never make a check pass by weakening it: don't delete, skip, or loosen tests, lints, or assertions. If a check seems wrong, stop and tell me.
+
+## Approved autonomous runs
+- When the owner has approved a run plan in `docs/plans/` (e.g. `port-run.md`), its rules replace "How to work with me" and "When to loop vs. stay hands-on" for that run: nothing waits for review. Architecture guardrails and Hard rules still apply.
 
 ## Workflow
 - Commit on `main`, small commits, one concern each.
