@@ -82,9 +82,8 @@ Status per item: [v19] = already in the preview; [P1] = add in phase 1 (preview)
 ## 3. Undo
 - One undo stack per surface; `u` undoes the last action in the focused surface, `ctrl+r` redoes. [v19]
 - Canvas (per workspace): delete of btw / branch / note, chat close, window moves.
-- Hub: archive (`dd`) and inbox decisions (y/a/n) [P1: inbox decisions]; collection move (`< <` / `> >`) and delete
-  (`d d`) from the sidebar (H2b). (H1 cut trash, star and the old collection move; H8b re-points the Hub undo at the
-  new Hub's actions.)
+- Hub: its own stack, 60 entries; what it covers and its toasts are in section 9 (H8b). Waiting's answers keep
+  their own 5 s hold.
 - Text fields keep their own ctrl+z.
 - No confirm dialogs for undoable deletes (btw delete, branch delete). Daemon deletes become "mark deleted" + restore;
   purged later.
@@ -137,112 +136,82 @@ Code deleted 2026-12-07. The full design (columns, branch reading, selection lin
 `git show 959761d:docs/V010-SPEC.md`, section 8.
 
 ## 9. Hub (was "Menu")
-- Name "Hub" everywhere. [v19]
-- Remove the Files view and the Columns view, and their palette entries. [P1]
-- Search bar: fix the Ctrl/K hints (they stack vertically and overflow). [P1]
-- `dd` archives the cursor workspace (never a delete; Recent only, nothing in Archive); `u` undoes. Opening an
-  archived workspace does not restore it (H1, menu.js; a send in it will, H5). There is no Trash.
-- Workspace opening -> its own canvas (section 1). New workspace -> project picker (section 1). [P1]
-- Waiting on you (H6, menu.js `makeWaiting`): a sheet over the Hub list, opened from the sidebar's Waiting row or the
-  rail. One list of every pending request across all chats, soonest deadline first (no chips, no "Decided today"); the
-  selected row opens in place: a countdown bar (from the request's `requested_at` to its deadline; no bar without it),
-  the request as code (capped, `e` shows all), its buttons. Keys: j k move, y allow once, a always allow (`allow_always`),
-  n deny, N deny with a reason, `c` copies the request, `↵` opens its thread, e more/less, u / ctrl-r take the last answer
-  back / redo it (5 s hold), `?` the keys sheet, esc closes. Moved keys: `↵` no longer means anything else here; `c` is
-  copy over Waiting (on the list it still opens, as `↵` does). Questions (AskUserQuestion) and plans (ExitPlanMode) are
-  only denied or opened here (no y / a). Answers and timeouts are said on the sheet's line ("Allowed once: Bash make ·
-  u undoes", "Timed out, denied: …"). The app keeps the stored decisions history; the sheet does not show it.
-- Fix in P1 (from the Hub review, see archive/V0.md): Archive space crash (menu.js:650); Organize mouse marking and the second
-  click closing the Hub; Organize bar keys s/a/d, v, ctrl+a, Tab, filter, New collection; Organize targets from real
-  collections incl. Unsorted; New collection input with collapsed sidebar; crumb shows the right workspace; decided
-  request rows; live counts ("n live" chip, sort label in footer); footer "/ search, f filter"; Archive footer hints;
-  timers tick and resolve; chip empty text; details rows clickable and correct counts; palette finds workspaces and
-  chats by name and follows the current chat; collapsed-sidebar hover label; no dropped keys during i/b animation;
-  labels ("Archive 4", Organize location).
-- **H1 port batch (2026-12-08): the app's Hub cut to what menu.js has.** Gone: the command palette (ctrl-k, `:`) and
-  the rail Search entry that opened it, Organize (menu-4), the Suggested cards, Home's filter chips, the workspace
-  details card with its chat list, the `m` collection field, and the `s` / `S` sort keys (the column headers sorted
-  until H3). Starred and Trash went too (`*`, `z`, `v`): the sidebar views are Recent (no count) and Archive (count),
-  and the daemon's migration 0017 turns trashed workspaces and chats into archived ones and drops the star. The Organize, details-row and palette fixes above no longer apply. The app had no list / grid / columns
-  switcher. H2-H8 build the new Hub (docs/plans/port-run.md).
-- **H2a port batch (2026-12-08): collections are a daemon store.** Ordered rows (`collection.list` / `add` /
-  `move` / `delete` / `restore`, PROTOCOL.md), empty ones allowed; the Inbox is built in, first, never deleted or
-  moved; a workspace is in exactly one (`collection_id`, archived ones keep theirs); deleting a collection moves its
-  workspaces to the Inbox (soft: restore is the undo, in any order: it returns between its old neighbours, with
-  those workspaces still in the Inbox). No rename. Migration 0018 turns the old free-text
-  collections into rows. The sidebar's collection rows come in H2b.
-- **H2b port batch (2026-12-08): the Hub sidebar as menu.js draws it.** `+ New`, Recent, Archive (count when > 0),
-  "Collections" with one row per collection in list order and its count of non-archived workspaces (0 shown), "New
-  collection" (a name field slides open and back; Enter adds through `collection.add`, empty or existing names send
-  nothing, Esc or a press elsewhere cancels; on the icon sidebar it opens the sidebar first), pinned Waiting (badge;
-  never the current row) and Canvas (back to the canvas; a toast when there is none), and the daemon card ("Daemon running" / "Daemon stopped", "n
-  canvases, n chats"; a click opens Settings on its Daemon section). A collection row is a location: the list, the title, the
-  status bar and the search placeholder ("Search {location}") follow it. `[` (on Home) and the top-bar chevron collapse to
-  icons (240 <-> 68 px, 280 ms; a hover-label pill in icons mode); in a window under 960 px the sidebar shows icons
-  until it is opened there. ctrl-h gives the sidebar the keys on Home (not over the inbox or a sheet): j k walk every
-  row, Enter clicks it and hands the keys back to the list (ctrl-l too), the list's cursor goes quiet (grey pill),
-  and on a collection `< <` / `> >` move it and `d d` deletes it (Inbox refusals are toasts). A delete's toast ("Deleted
-  X, n canvases moved to Inbox · u undoes") and Home's switch to Recent wait for the daemon's answer, whose workspace
-  list is also what the undo restores; a refused or failed collection change is the toast, and a refused delete puts
-  the focus back. Status bar: location, `n of m`, `? keys`. Messages are toasts (2.2 s, centred over the Hub). Moves
-  and deletes are on the Hub undo stack.
-- **H3 port batch (2026-12-08): the Hub list as menu.js draws it.** Title (a folder icon on a collection), a head
-  with the count ("All canvases" / "Archive canvases" / "Canvases"), column names, then rows: the Claude mark, Name,
-  Collection (not inside a collection), Chats, Last active, Status. Always newest first; the column names do not
-  sort. Recent with no filter open groups rows into Today / This week / Earlier by the local calendar (midnight;
-  day 7 is Earlier). Last active reads "just now", "n min ago", "n h ago" (under 4 h), "today H:MM", "yesterday",
-  "n days ago", then "Mon D" ("Mon D YYYY" in an earlier year). Status is a pill: "waiting n s" counts down to the
-  canvas's nearest request deadline, else "running m:ss" counts up from its oldest streaming reply (kept current
-  for every canvas by the daemon's `project_activity`, PROTOCOL.md); it ticks each
-  second, and the app's 1 s tick redraws only while something counts, or on the Hub when the minute
-  turns (the "n min ago" texts and the groups; the app reads the system zone again each time the Hub
-  opens). Columns shrink (Name first) and then hide
-  (Chats, Collection, Status, Last active) so cells never overlap. `/` opens the name filter in the top bar (a
-  fresh one; a click on the box keeps the text); it matches canvas names only and turns the groups off; Down hands
-  the keys back to the list; Esc ends a live range (its rows stay marked), then clears the marks and the cut, then
-  closes the filter, then goes Home, then does nothing: Esc never leaves the Hub (Tab does). Empty lists say why:
-  "No canvases yet" (with New canvas), "No canvases in X", "No canvases match", "Nothing archived", "No recent
-  canvases". A click selects a row, a click on the selected row opens it.
-- Marking (H4a, Yazi-style, menu.js 256-292): outside Archive `space` marks the cursor row and steps down, `v`
-  marks a live range to the cursor (a second `v`, Esc or another location keeps its rows as marks), `x` cuts the
-  marked canvases (else the cursor's) and `p` pastes them into the collection on screen, or the sidebar's focused
-  collection ("Already in X", "Nothing cut", "Paste goes into a collection" otherwise). `d d` archives the marked
-  canvases, else the cursor's, all but the running or waiting ones (the status pill's source): "Archived n
-  canvases, k running kept"; when all are busy, "Chat is running, can't archive" and nothing changes. Marks and
-  the cut are held by canvas, so they outlive a filter and a change of location; reopening the Hub clears them.
-  Marked rows have the pill fill (under the cursor too), cut rows fade to .42, and the status line counts "Range",
-  "n marked", "n cut". A move or an archive is one `project.update_many` (all or nothing) and one undo entry.
-- Drag to move (H4b, menu.js 1186-1211): rows in Recent and a collection (not Archive) drag onto a sidebar
-  collection row (Inbox too, also in the icon sidebar); Recent, Archive, Waiting and New collection take nothing.
-  A drag takes the picked canvases (marks + live range) if it starts on one of them, else the pressed row's canvas.
-  The row under the pointer lights in the accent. A drop is the same move as `p`: canvases already there stay out
-  ("Already in X" if none moves), moved ones leave the cut, marks end, one `project.update_many`, one undo entry,
-  "Moved n canvases to X". Released anywhere else does nothing. Rust: gpui's 2 px drag threshold (the preview's
-  browser ~4 px) and a name pill as the ghost (the browser's default ghost has no equivalent).
-- **H7b port batch (2026-12-08): Settings > Permissions as menu.js draws it.** One card: Approval timeout (a slider
-  10-120 s in steps of 5, h / l; a stored value outside shows its number with the thumb at the end), "When the timeout
-  passes" (Deny and keep going / Deny and stop; Enter opens it, `global/permission_on_timeout`) and the Model row we
-  kept. Then "Always allowed n": the tools `allow_always` stored (ADR 0012: kept until removed, no "until the daemon
-  restarts" caption), each with its canvas and time; `d d` or `x` removes one (it folds shut, toast "{tool} in
-  {canvas} asks again. u undoes"), `u` puts it back on the Hub undo stack; "Nothing yet. [a] in Waiting adds one."
-  when empty; the note "Covers the whole tool in that canvas." misc-7's per-tool timeouts and toggles are gone (no
-  backend).
-- **H7c port batch (2026-12-08): Settings > Usage (Claude only).** The daemon parses Claude's `rate_limit_event`
-  (`unifiedWindows`, ignoring unknown fields), merges the latest per window with a `received_at` stamp into
-  `settings` `global/usage.claude` and emits `usage_updated` to every connection. The page shows Claude Code's
-  foldable header (`updated {ago}`, folded mono percentage summary) and the two CLI windows (`Current session`
-  `five_hour` with `Resets in {h} h {m} min` and `This week` `seven_day` with `Resets {Wkd H:MM}`, 160x6 bars), or
-  `No report yet. Usage appears after your first chat.` before any report arrives. No per-model Fable row and no
-  Antigravity/Codex blocks.
-- **H7d port batch (2026-12-08): Settings > Cost (Claude only).** The daemon persists each turn's `result.usage`
-  token counts on `NodeContent.usage` going forward and aggregates the last `days` local calendar days (client
-  `tz_offset_min`) via `usage.cost` over assistant nodes' per-turn `cost_usd` (never `session_cost_usd`), including
-  archived canvases. Turns without recorded tokens contribute dollars but not tokens; when no tokens are recorded at
-  all, the token card and Tokens column show `—`. The page shows the 30-day date range, headline total, Claude Code
-  100% tile, 3-cell token card (`Input · uncached`, `Input · cached`, `Output`), custom-painted daily bar chart with
-  nearest-column hover halo and floating tooltip (with average comparison), and "Where it went" top-5 + `Other` table
-  by `Canvas` / `Section` / `Model` (cycled with `c` or pill clicks), or `No cost yet. It appears after your first
-  chat.` when empty. No Codex or Antigravity series.
+Rewritten in H8b (2026-12-08) to what shipped on `main` in the port run (H1-H8b; artifact `menu.js` is the design
+source, `target-port-run/logs/hub-spec.md` the port notes). Name "Hub" everywhere.
+
+**Screen.** Top bar: brand (back to the canvas), the sidebar chevron (`[`), the search box ("Search {location}",
+same as `/`), the settings sun. Sidebar, top to bottom: `+ New`; Recent (no count); Archive (count when > 0);
+"Collections", one row per collection in its order with its count of non-archived canvases; "New collection" (a
+name field slides open: Enter adds, empty or taken names send nothing, Esc or a press elsewhere cancels); pinned
+Waiting (badge = pending requests) and Canvas (dimmed with a toast when there is no canvas); the daemon card. The
+daemon card reads "Daemon running" or, with the socket down, "Daemon stopped", and under it "{n canvas|canvases},
+{m chat|chats}" from live data (canvases not archived, chats in every canvas; offline: the last counts the UI had).
+A click or Enter on it opens Settings > Daemon. The sidebar collapses to 68 px icons (`[`, chevron, 280 ms; one
+gliding hover label); under 960 px it shows icons until opened there. Status bar: location, `n of m`, then
+"Range", "n marked", "n cut"; `? keys` at the right. Messages are toasts (2.2 s, centred, one at a time).
+
+**The list.** Recent (every canvas not archived), Archive, or one collection. Title, a head with the count, then
+rows: Claude mark, Name, Collection (not inside a collection), Chats, Last active, Status. Newest first; column
+names do not sort. Recent with no filter groups Today / This week / Earlier (local calendar). Last active: "just
+now", "n min ago", "n h ago" (< 4 h), "today H:MM", "yesterday", "n days ago", "Mon D" ("Mon D YYYY"). Status pill:
+"waiting n s" (nearest request deadline) else "running m:ss" (from `project_activity`). Columns shrink, then hide
+(Chats, Collection, Status, Last active). Empty states: "No canvases yet" (with New canvas), "No canvases in X",
+"No canvases match", "Nothing archived", "No recent canvases". A click selects, a click on the selected row opens.
+Opening an archived canvas does not restore it; sending in it does (H5, daemon): it returns to the top of Recent
+in its old collection. There is no Trash and no star.
+
+**Keys** (the list's `?` sheet, verbatim menu.js `HUB_KEYS`, modal: only `?` and Esc close it, a press on its dim
+too). Keys here: `j k` Move · `↵` Open · `/` Filter · `space` Mark or unmark · `v` Mark a range · `x` Cut the
+marked canvases · `p` Paste into this collection · `d d` Archive · `[` Sidebar · `ctrl h` Focus the sidebar ·
+`ctrl l` Focus the list. On a collection (sidebar focused): `p` Paste the cut canvases here · `d d` Delete
+(canvases go to Inbox) · `< <` Move up · `> >` Move down · `drag` Drop canvases here. Everywhere: `u` Undo · `ctrl
+r` Redo · `?` Show or hide these keys · `esc` Clear marks, close the filter. Also: Tab leaves the Hub (Esc never
+does), ctrl-n the add-by-path field. Marking (Yazi-style) works in Recent and collections, not Archive; marks and
+the cut are held by canvas (outlive a filter or a location change; reopening the Hub clears them). `d d` archives
+the marked canvases else the cursor's, all but running or waiting ones ("Archived n canvases, k running kept";
+all busy: "Chat is running, can't archive"). Rows drag onto a sidebar collection (the same move as `p`). The
+filter matches names only. ctrl-h / ctrl-l move the keys between sidebar and list; Enter on a sidebar item clicks
+it and hands the keys back.
+
+**Undo (H8b).** One Hub stack, separate from each canvas's. `u` undoes, `ctrl r` redoes; at most 60 entries (the
+oldest dropped); a new action clears redo. Toasts: `Undid: {title}`, `Redid: {title}`, `Nothing to undo`, `Nothing
+to redo`. `u` is text in the filter and the collection name field, and does nothing under a keys sheet. Undoable,
+titles verbatim: `move {n canvas|canvases} to {name}` (x + p, sidebar p, drag), `archive {n canvas|canvases}`,
+`delete collection {name}`, `move collection {name}`, and in Settings > Permissions `{tool} in {canvas}` (an
+always-allowed tool removed). Each step is a daemon call (`project.update_many`, `collection.restore` / `delete` /
+`move`, `allow_rule.restore` / `delete`). A step the daemon refuses is the error toast and leaves the stack (no half
+state); one answered `not_found` (its target already gone) leaves it quietly. An undone move sends canvases whose
+old collection is gone to the Inbox. Not undoable: add collection, New canvas, restore from Archive, cut, marks,
+filter. Waiting keeps its own 5 s answer hold (below), not on this stack.
+
+**Waiting** (H6, menu.js `makeWaiting`): a sheet over the list from the sidebar row or the rail. One list of every
+pending request, soonest deadline first; the selected row opens in place: a countdown bar (from `requested_at`),
+the request as code (capped, `e` shows all), its buttons. Keys: `j k`, `y` allow once, `a` always allow, `n` deny,
+`N` deny with a reason, `c` copy, `↵` open its thread, `e` more/less, `u` / `ctrl r` take the last answer back /
+again within its 5 s hold, `?` its keys sheet ("Keys: Waiting"), Esc closes. Questions and plans are only denied or
+opened here. Answers and timeouts are said on the sheet's own line. No "Decided today" list.
+
+**Settings** (H7a-H7d): a sheet with four sections, Daemon, Permissions, Usage, Cost (Claude only); `j k` pick a
+section, `l` / Enter / ctrl-l into a page that has rows, Esc or ctrl-h back, Esc closes; `?` "Keys: Settings";
+footer `? keys` only (each change is a `settings.set`, no save step). The sun reopens the last section (first time
+Daemon); the daemon card opens Daemon. Daemon: Status Running / Stopped, Canvases
+and chats, the real socket and data paths. Permissions: Approval timeout slider (10-120 s, steps of 5, h / l),
+"When the timeout passes" (Deny and keep going / Deny and stop), the Model row, "Always allowed n" (ADR 0012: kept
+until removed; `d d` / `x` removes, `u` puts back). Usage: Claude Code's session and weekly windows from
+`rate_limit_event` (`usage.claude`), or "No report yet". Cost: 30 days from `usage.cost`, total, token card, daily
+bars with hover, "Where it went" by Canvas / Section / Model (`c`), or "No cost yet".
+
+**New canvas** (H8a): `+ New`, the empty list's New canvas and ctrl-o open the system folder picker (only with no
+sheet or field open). One canvas per folder: `project.add` files a new one in the viewed collection (Recent,
+Archive or a sheet: the Inbox); it becomes the cursor row, no toast, not opened. A folder that already has a
+canvas: Recent, the cursor on it, "Already a canvas in X[, restored from Archive], opening it", and 1.1 s later it
+opens; closing the Hub, a later add, or opening Waiting or Settings meanwhile cancels that open.
+
+**Cut or deferred.** Cut: command palette (ctrl-k, `:`), the rail Search, Organize, Suggested cards, filter chips,
+the details card, `m` collection field, sort keys, Starred, Trash, list / grid / columns views, "Decided today",
+misc-7's per-tool timeouts and toggles, Codex / Antigravity usage and cost, Usage's per-model row. Deferred: a
+click on the status bar's `? keys` (the key opens the sheet), the canvas `/usage` opening Usage (C20), collection rename, the "n live" chip (no backend
+count), a provider per canvas (every row is Claude Code).
 
 ## 10. Plan card
 - UI approved (ring n/total, green checks, strikethrough, spinner; Dismiss hides, inline Plan note reopens). Merged
