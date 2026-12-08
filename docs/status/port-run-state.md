@@ -22,7 +22,7 @@ Re-read the plan's Rules and Watchdogs at every batch start. Calls = judgement c
 | H7c Usage | done on lane-b (2d618c2, 2da3996, 3135b83; Neon; review grouped H7b-d); merged to main d1b068d | H7a | | | |
 | H7d Cost | done on lane-b (9250cd9, 1852f18, 02f9189; Neon, 856 pass); review R-B1 H7b-d (claude2 Opus) running; merged to main d1b068d | H7a | | | |
 | H8a new canvas folder-first | done on lane-c (2cf27cb; claude2 Opus, 847 pass, e2e ok); review R-C1 (Neon xhigh) running; merged to main d1b068d | | | | |
-| H8b Hub undo, daemon card, V010 §9 | doing (main, claude2 Opus) | H4a | | | |
+| H8b Hub undo, daemon card, V010 §9 | done (811264f, 87b0bb9, b368a99, 75246ce, e6c3592, fe93906, 47cc10e; claude2 Opus $7.94, 949 pass, e2e ok; split by Neon, every tree clippy-clean); review R-H8b (Neon xhigh) running | H4a | | H8b-list-undone-rust.png, H8b-list-undone-preview.png, H8b-sidebar-daemon-rust.png, H8b-sidebar-daemon-preview.png | |
 | C1 rail | todo | H1 | | | |
 | C2a Add menu | todo | | | | |
 | C2b Note editor | todo | C2a | | | |
@@ -87,3 +87,4 @@ Re-read the plan's Rules and Watchdogs at every batch start. Calls = judgement c
   - Watcher: `python3 -I target-port-run/bin/watch-agents.py` (pid in logs/watcher.pid) writes KILLED/ALERT/STALL to logs/watch.log; launchers write DONE, run-retry writes LIMIT/RETRY/GAVEUP. Coordinator: Monitor `tail -n0 -F target-port-run/logs/watch.log` (re-arm every 30 min).
   - Now: H8b on claude2 Opus in the repo root, paused at claude2's 5-hour limit; run-retry resumes session 242abf83-bc09-45d2-81f3-9e7f1ac4790a at 18:02. When DONE: read report, commit per logs/H8b-commits.md, then launch Hfix (brief logs/Hfix-brief.md = Fable final-review fixes; prompt = EXTERNAL-PREFIX + brief) on claude2 Opus (or Neon high after Gemini's reset ~20:00 EST; Gemini 5h at 21%).
   - Then: a short Neon/claude2 review of H8b + Hfix (other family than the builder), fixes, end-of-H `scripts/e2e-fake.sh` on main, final morning page publish (target-port-run/page/build.py, artifact 511c3f1b-6a46-4a7b-ab79-9682601da2a2), PROGRESS.md record (night-1 section: H2b..H8b, external routing, reviews), HUMAN.md entries (owner calls listed in page/calls.md: plan flag on PermissionRequest, held answers lost on quit <5 s, lane-c dev DBs, scratch dirs and misnamed H8a shots to delete, worktrees wt-B/wt-C + target-B/C/t1 to remove, watcher/timers to stop), stop the loop.
+- 18:20 H8b committed (7 commits). Next: R-H8b findings + Hfix brief as one fix batch (Neon high if Gemini quota, else claude2), claude2 review, end-of-H e2e on main, finish.
