@@ -194,9 +194,14 @@ pub struct ProcessCost {
 /// Otherwise (a turn in flight, a kill, no result at all) the most the CLI let the process spend,
 /// `cap`, or its last reported total if higher. A turn starts with `system:init` and streams
 /// `stream_event`/`assistant`/`user` lines (`fixtures/claude/multiturn.ndjson`); control answers and
-/// other notices after a `result` are not a turn. Lines that are not JSON (cut off by a kill) are
-/// skipped. `scripts/smoke-real.sh` `process_cost` applies the same rules.
+/// other notices after a `result` are not a turn. A `conversation_reset` (`/clear`) starts a new
+/// session in the same process whose totals start again from 0
+/// (`fixtures/claude/session_clear.ndjson`): the last total before it is banked and added. Lines
+/// that are not JSON (cut off by a kill) are skipped. `scripts/smoke-real.sh` `process_cost`
+/// applies the same rules.
 pub fn process_cost(stdout: &str, cap: Usd) -> ProcessCost {
+    // What the sessions this process cleared away spent.
+    let mut banked = Usd(0);
     let mut last_total = None;
     let mut settled = false;
     for line in stdout.lines() {
@@ -211,6 +216,9 @@ pub fn process_cost(stdout: &str, cap: Usd) -> ProcessCost {
                 }
                 _ => settled = false,
             },
+            Some("conversation_reset") => {
+                banked = banked.saturating_add(last_total.take().unwrap_or_default());
+            }
             Some("stream_event" | "assistant" | "user") => settled = false,
             Some("system") if m["subtype"] == "init" => settled = false,
             _ => {}
@@ -218,11 +226,11 @@ pub fn process_cost(stdout: &str, cap: Usd) -> ProcessCost {
     }
     match last_total {
         Some(total) if settled => ProcessCost {
-            usd: total,
+            usd: banked.saturating_add(total),
             settled: true,
         },
         _ => ProcessCost {
-            usd: cap.max(last_total.unwrap_or_default()),
+            usd: banked.saturating_add(cap.max(last_total.unwrap_or_default())),
             settled: false,
         },
     }
@@ -810,6 +818,51 @@ mod tests {
             process_cost(&two_turns, PROCESS_CAP),
             ProcessCost {
                 usd: micros(20_000),
+                settled: true
+            }
+        );
+    }
+
+    const RESET: &str = "{\"type\":\"conversation_reset\",\"trigger\":\"clear\"}\n";
+
+    #[test]
+    fn a_clear_inside_a_process_keeps_the_spend_before_it() {
+        // `/clear` starts a new session in the same process, and its totals start again from 0
+        // (fixtures/claude/session_clear.ndjson): the session before it is added, not lost.
+        let stdout = format!(
+            "{INIT}{DELTA}{}{RESET}{INIT}{}{INIT}{DELTA}{}",
+            result_line(0.004),
+            result_line(0.0),
+            result_line(0.005)
+        );
+        assert_eq!(
+            process_cost(&stdout, PROCESS_CAP),
+            ProcessCost {
+                usd: micros(9_000),
+                settled: true
+            }
+        );
+        // In flight after a clear: the cap on top of what the earlier session spent.
+        let in_flight = format!("{INIT}{}{RESET}{INIT}{DELTA}", result_line(0.004));
+        assert_eq!(
+            process_cost(&in_flight, PROCESS_CAP),
+            ProcessCost {
+                usd: PROCESS_CAP.saturating_add(micros(4_000)),
+                settled: false
+            }
+        );
+    }
+
+    #[test]
+    fn the_recorded_clear_capture_costs_both_of_its_sessions() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/claude/session_clear.ndjson");
+        // Its results: 0.00438981 (the first turn), 0 (`/clear`), 0.00441356 (the next turn);
+        // each session's total rounds to the micro-dollar: 4390 + 4414.
+        assert_eq!(
+            process_cost(&read(&path), PROCESS_CAP),
+            ProcessCost {
+                usd: micros(8_804),
                 settled: true
             }
         );

@@ -9,3 +9,4 @@ date,test,model,total_cost_usd
 2026-12-08T05:17:24,real_capture_permission_mode_plan,haiku,0.127040
 2026-12-08T05:18:08,real_capture_fresh_session_and_clear,haiku,0.013517
 2026-12-08T05:18:25,real_capture_task_tools,haiku,0.010518
+2026-12-08T05:20:37,real_capture_fresh_session_and_clear (correction: the spend before its /clear; process_cost missed it until the conversation_reset fix),haiku,0.004390

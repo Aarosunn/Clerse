@@ -50,17 +50,22 @@ micros() { awk -v d="$1" 'BEGIN { printf "%d\n", int(d * 1000000 + 0.5) }'; }
 ledger_row() { printf '%s,%s,%s,%s\n' "$(date '+%FT%T')" "$1" "$2" "$(awk -v c="$3" 'BEGIN { printf "%.6f", c }')" >&9; }
 # process_cost <file>: one process's spend from its kept stdout, the rules of `process_cost` in
 # crates/clerse-daemon/tests/real/run.rs: the last result's total_cost_usd if no turn started after
-# it, else the process cap (or that total if higher). Prints "<usd> <1 if settled, else 0>".
+# it, else the process cap (or that total if higher); plus the last total before each
+# conversation_reset (a /clear restarts the totals). Each session's total is rounded to the
+# micro-dollar before it is added, as `Usd` does. Prints "<usd> <1 if settled, else 0>".
 process_cost() {
   jq -Rrn --argjson cap "$process_cap" '
-    reduce (inputs | fromjson? | objects) as $m ({total: null, settled: false};
+    reduce (inputs | fromjson? | objects) as $m ({total: null, settled: false, banked: 0};
       if $m.type == "result" then
-        if ($m.total_cost_usd | type) == "number" then {total: $m.total_cost_usd, settled: true}
+        if ($m.total_cost_usd | type) == "number" then .total = $m.total_cost_usd | .settled = true
         else .settled = false end
+      elif $m.type == "conversation_reset" then .banked += ((.total // 0) * 1000000 | round)
+        | .total = null
       elif $m.type == "stream_event" or $m.type == "assistant" or $m.type == "user"
         or ($m.type == "system" and $m.subtype == "init") then .settled = false
       else . end)
-    | if .settled then "\(.total) 1" else "\([$cap, (.total // 0)] | max) 0" end' "$1"
+    | if .settled and .total != null then "\((.banked + (.total * 1000000 | round)) / 1000000) 1"
+      else "\((.banked + (([$cap, (.total // 0)] | max) * 1000000 | round)) / 1000000) 0" end' "$1"
 }
 
 claude=$(command -v claude) || { echo "smoke-real.sh: no claude on PATH" >&2; exit 1; }
