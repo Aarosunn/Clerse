@@ -13,8 +13,11 @@ use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
 mod allow_rules;
+mod clear;
 mod collections;
 mod cost;
+#[cfg_attr(not(test), allow(unused_imports))]
+pub use clear::ReplacedSession;
 pub use collections::{Outcome, Refusal};
 
 /// Applied in order; `PRAGMA user_version` records how many have run. Append only.
@@ -39,6 +42,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/0018_collections.sql"),
     include_str!("../../migrations/0019_allow_rules.sql"),
     include_str!("../../migrations/0020_project_restored_at.sql"),
+    include_str!("../../migrations/0021_session_clear.sql"),
 ];
 
 pub type DbResult<T> = rusqlite::Result<T>;
@@ -201,9 +205,17 @@ impl Store {
         let now = now_ms();
         let db = self.db();
         db.execute(
-            "INSERT INTO nodes (project_id, parent_id, role, status, content_json, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)",
-            params![project_id, parent_id, enum_str(&role), enum_str(&status), to_json(&content), now],
+            "INSERT INTO nodes (project_id, parent_id, role, status, content_json, created_at, updated_at, session_epoch)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7)",
+            params![
+                project_id,
+                parent_id,
+                enum_str(&role),
+                enum_str(&status),
+                to_json(&content),
+                now,
+                content.session_epoch as i64
+            ],
         )?;
         Ok(Node {
             id: db.last_insert_rowid(),
@@ -518,6 +530,7 @@ impl Store {
         )?;
         tx.execute_batch(
             "DELETE FROM plans WHERE node_id IN purge;
+             DELETE FROM window_epochs WHERE window_head IN purge;
              UPDATE asides SET branch_node_id = NULL WHERE branch_node_id IN purge;
              UPDATE views SET node_id = NULL WHERE node_id IN purge;
              UPDATE views SET linked_id = NULL WHERE linked_id IN purge;",
@@ -948,7 +961,9 @@ impl Store {
 }
 
 const NODE_SELECT: &str = "SELECT id, project_id, parent_id, role, status, content_json,
-    claude_session_id, x, y, created_at FROM nodes";
+    claude_session_id, x, y, created_at, session_epoch,
+    (SELECT we.session_epoch FROM window_epochs we WHERE we.window_head = nodes.id)
+    FROM nodes";
 
 const ASIDE_SELECT: &str = "SELECT id, project_id, node_id, status, question, content_json,
     created_at, branch_node_id FROM asides";
@@ -997,11 +1012,13 @@ type PlanRow = (NodeId, Vec<PlanTask>, Option<String>);
 
 fn plan_at(db: &Connection, node: NodeId) -> DbResult<Option<PlanRow>> {
     db.query_row(
-        "WITH RECURSIVE up(id, depth) AS (
-             SELECT ?1, 0
-             UNION ALL SELECT n.parent_id, up.depth + 1 FROM nodes n JOIN up ON n.id = up.id
-             WHERE n.parent_id IS NOT NULL)
-         SELECT p.node_id, p.tasks_json, p.note FROM plans p JOIN up ON p.node_id = up.id
+        "WITH RECURSIVE up(id, epoch, depth) AS (
+             SELECT id, session_epoch, 0 FROM nodes WHERE id = ?1
+             UNION ALL SELECT p.id, p.session_epoch, up.depth + 1
+             FROM nodes c JOIN up ON c.id = up.id
+             JOIN nodes p ON p.id = c.parent_id
+             WHERE p.session_epoch = up.epoch)
+         SELECT pl.node_id, pl.tasks_json, pl.note FROM plans pl JOIN up ON pl.node_id = up.id
          ORDER BY up.depth LIMIT 1",
         [node],
         |r| {
@@ -1110,14 +1127,17 @@ fn node_from_row(r: &Row) -> DbResult<Node> {
     };
     let role: String = r.get(3)?;
     let status: String = r.get(4)?;
-    let content: String = r.get(5)?;
+    let content_str: String = r.get(5)?;
+    let mut content: NodeContent = serde_json::from_str(&content_str).map_err(|e| bad(5, e))?;
+    content.session_epoch = r.get::<_, i64>(10)? as u32;
+    content.window_session_epoch = r.get::<_, Option<i64>>(11)?.map(|v| v as u32);
     Ok(Node {
         id: r.get(0)?,
         project_id: r.get(1)?,
         parent_id: r.get(2)?,
         role: serde_json::from_value(Value::String(role)).map_err(|e| bad(3, e))?,
         status: serde_json::from_value(Value::String(status)).map_err(|e| bad(4, e))?,
-        content: serde_json::from_str(&content).map_err(|e| bad(5, e))?,
+        content,
         claude_session_id: r.get(6)?,
         x: r.get(7)?,
         y: r.get(8)?,
@@ -1672,5 +1692,186 @@ mod tests {
         drop(s);
         let s = Store::open(&path).unwrap(); // a second open changes nothing
         assert_eq!(finished(&s, 1), Some(500));
+    }
+
+    #[test]
+    fn migration_21_tracks_window_epochs_replaced_sessions_and_current_sessions() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Store::open(&dir.path().join("clear.db")).unwrap();
+        let p = s.add_project("/tmp/demo", "demo").unwrap();
+
+        // Turn 1 in epoch 0: R -> A1 (session S1).
+        let r = s
+            .insert_node(
+                p.id,
+                None,
+                Role::User,
+                NodeStatus::Done,
+                NodeContent {
+                    text: "u1".into(),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let mut a1 = s
+            .insert_node(
+                p.id,
+                Some(r.id),
+                Role::Assistant,
+                NodeStatus::Done,
+                NodeContent::default(),
+            )
+            .unwrap();
+        a1.claude_session_id = Some("11111111-1111-1111-1111-111111111111".into());
+        s.save_node(&a1).unwrap();
+
+        assert_eq!(s.window_epoch(r.id).unwrap(), 0);
+        assert_eq!(
+            s.get_node(r.id)
+                .unwrap()
+                .unwrap()
+                .content
+                .window_session_epoch,
+            None
+        );
+        assert!(
+            s.current_window_sessions()
+                .unwrap()
+                .contains("11111111-1111-1111-1111-111111111111")
+        );
+
+        // Plan recorded on A1 in epoch 0.
+        s.update_plan(a1.id, |tasks, _| {
+            tasks.push(PlanTask {
+                id: "1".into(),
+                subject: "old step".into(),
+                description: String::new(),
+                active_form: None,
+                status: clerse_protocol::TaskStatus::Pending,
+            });
+            true
+        })
+        .unwrap();
+        assert!(s.plan_at(a1.id).unwrap().is_some());
+
+        // Clear window R: epoch 0 -> 1, S1 queued for retention cleanup.
+        s.clear_window(
+            r.id,
+            1,
+            "/tmp/demo",
+            &["11111111-1111-1111-1111-111111111111".into()],
+            1_000,
+        )
+        .unwrap();
+        assert_eq!(s.window_epoch(r.id).unwrap(), 1);
+        assert_eq!(
+            s.get_node(r.id)
+                .unwrap()
+                .unwrap()
+                .content
+                .window_session_epoch,
+            Some(1)
+        );
+        // S1 is no longer the current session of R.
+        assert!(s.current_window_sessions().unwrap().is_empty());
+
+        let replaced = s.list_replaced_sessions().unwrap();
+        assert_eq!(replaced.len(), 1);
+        assert_eq!(
+            replaced[0].session_id,
+            "11111111-1111-1111-1111-111111111111"
+        );
+        assert_eq!(replaced[0].cwd, "/tmp/demo");
+        assert_eq!(replaced[0].replaced_at, 1_000);
+
+        // Draft branch B from pre-clear A1 protects S1 while unsent!
+        let b = s
+            .insert_node(
+                p.id,
+                Some(a1.id),
+                Role::User,
+                NodeStatus::Draft,
+                NodeContent {
+                    session_epoch: 0,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        s.set_setting(
+            &format!("window:{}", b.id),
+            "permission_mode",
+            &serde_json::json!("ask"),
+        )
+        .unwrap();
+        assert!(
+            s.current_window_sessions()
+                .unwrap()
+                .contains("11111111-1111-1111-1111-111111111111"),
+            "unsent draft branch from A1 must protect A1's session"
+        );
+
+        // Turn 2 in window R (epoch 1): u2 -> a2 (session S2).
+        let u2 = s
+            .insert_node(
+                p.id,
+                Some(a1.id),
+                Role::User,
+                NodeStatus::Done,
+                NodeContent {
+                    text: "u2".into(),
+                    session_epoch: 1,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let mut a2 = s
+            .insert_node(
+                p.id,
+                Some(u2.id),
+                Role::Assistant,
+                NodeStatus::Done,
+                NodeContent {
+                    session_epoch: 1,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        a2.claude_session_id = Some("22222222-2222-2222-2222-222222222222".into());
+        s.save_node(&a2).unwrap();
+
+        // Post-clear node does NOT inherit pre-clear plan; pre-clear node keeps its plan.
+        assert!(s.plan_at(a2.id).unwrap().is_none());
+        assert!(s.plan_at(a1.id).unwrap().is_some());
+
+        // S2 is protected as R's current session.
+        let current = s.current_window_sessions().unwrap();
+        assert!(current.contains("22222222-2222-2222-2222-222222222222"));
+
+        // Soft-deleting branch B releases S1 from current_window_sessions; purging B cleans
+        // window_epochs without violating foreign keys.
+        s.clear_window(b.id, 1, "/tmp/demo", &[], 2_000).unwrap();
+        s.soft_delete_node(b.id).unwrap();
+        assert!(
+            !s.current_window_sessions()
+                .unwrap()
+                .contains("11111111-1111-1111-1111-111111111111")
+        );
+        s.purge_deleted(now_ms() + 10_000).unwrap();
+
+        // Removing a replaced session row works cleanly, and direct upsert extends replaced_at.
+        assert!(s.remove_replaced_session(replaced[0].id).unwrap());
+        assert!(s.list_replaced_sessions().unwrap().is_empty());
+        let rid = s
+            .record_replaced_session("33333333-3333-3333-3333-333333333333", "/tmp/demo", 5_000)
+            .unwrap();
+        let rows: Vec<ReplacedSession> = s.list_replaced_sessions().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, rid);
+        assert_eq!(rows[0].replaced_at, 5_000);
+        // Upserting with an older timestamp keeps the newer replaced_at (never shortens retention).
+        s.record_replaced_session("33333333-3333-3333-3333-333333333333", "/tmp/demo", 1_000)
+            .unwrap();
+        assert_eq!(s.list_replaced_sessions().unwrap()[0].replaced_at, 5_000);
+        assert!(s.remove_replaced_session(rid).unwrap());
     }
 }

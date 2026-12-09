@@ -594,4 +594,30 @@ mod tests {
             assert!(err.is_err(), "{bad} must not parse");
         }
     }
+
+    #[test]
+    fn node_content_epoch_fields_default_and_round_trip() {
+        let empty = crate::NodeContent::default();
+        let ev_empty = serde_json::to_value(&empty).unwrap();
+        assert!(ev_empty.get("session_epoch").is_none());
+        assert!(ev_empty.get("window_session_epoch").is_none());
+
+        let old: crate::NodeContent = serde_json::from_str(r#"{"text":"hi"}"#).unwrap();
+        assert_eq!(old.session_epoch, 0);
+        assert_eq!(old.window_session_epoch, None);
+
+        let cleared = crate::NodeContent {
+            text: "hi".into(),
+            session_epoch: 1,
+            window_session_epoch: Some(2),
+            ..Default::default()
+        };
+        let cv = serde_json::to_value(&cleared).unwrap();
+        assert_eq!(cv["session_epoch"], 1);
+        assert_eq!(cv["window_session_epoch"], 2);
+        assert_eq!(
+            serde_json::from_value::<crate::NodeContent>(cv).unwrap(),
+            cleared
+        );
+    }
 }

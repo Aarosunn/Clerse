@@ -218,6 +218,19 @@ pub struct NodeContent {
     /// The chat was closed: it is not drawn on the canvas but stays in the lists (`chat.canvas`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub off_canvas: bool,
+    /// Which `/clear` epoch of its window this node was created in (ADR 0015, migration 0021).
+    /// Starts at 0 and increments on each `chat.clear`; omitted on the wire while 0.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub session_epoch: u32,
+    /// Present only on a window head node (chat root or branch head) that has been cleared at
+    /// least once: the window's current `session_epoch`. When greater than the last message's
+    /// `session_epoch`, a "cleared" divider sits at the bottom of the window.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window_session_epoch: Option<u32>,
+}
+
+fn is_zero_u32(v: &u32) -> bool {
+    *v == 0
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
