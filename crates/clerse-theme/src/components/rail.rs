@@ -241,7 +241,7 @@ fn rail_button(
 ) -> AnyElement {
     let b = rail_cell(a).flex_none().child(face);
     let b = if open {
-        b.bg(color(RAIL_BUTTON))
+        b.bg(color(RAIL_SELECTED))
     } else {
         b.hover(|s| s.bg(color(hover_fill(RAIL_GROUP))))
     };
