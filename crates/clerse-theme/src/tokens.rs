@@ -251,6 +251,8 @@ pub const RAISED_BUTTON_BORDER: u32 = 0x524F4B;
 pub const ATTACH_OPEN: u32 = 0x3E3C3A;
 /// Soft drop shadow under open windows (darkens the canvas to ~#0F0D0D). Sampled from design/canvas/canvas-2-folder-canvas.png below the main window; not in the handoff table.
 pub const WINDOW_SHADOW_A: u32 = 0x00000073;
+/// Deep shadow of a chat window in full screen (artifact `.cwin.maxed`: `rgba(0, 0, 0, .55)`).
+pub const EXPANDED_SHADOW_A: u32 = 0x0000008C;
 /// Focus control pill in the bottom bar (focus stage). Sampled from design/canvas/canvas-5-focus-stage.png at (1490,1910); not in the handoff table.
 pub const FOCUS_PILL: u32 = 0x453833;
 /// Scrim over the canvas behind a modal field or sheet (misc-5: canvas #1A1817 dims to #0F0E0D).

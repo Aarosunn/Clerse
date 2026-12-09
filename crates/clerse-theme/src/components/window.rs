@@ -11,7 +11,8 @@ use gpui::{
 use std::rc::Rc;
 
 /// Window controls (`-` and the maximise glyph) on the right of the tab row, after `lead` (a
-/// chat's mode pill, artifact `.cwin-ctl`).
+/// chat's mode pill, artifact `.cwin-ctl`). `fold: false` leaves the `-` out (an expanded window
+/// does not fold, artifact `.cwin.maxed #win-min`).
 pub(super) fn controls(
     lead: Option<AnyElement>,
     height: f32,
@@ -19,6 +20,7 @@ pub(super) fn controls(
     id: &Option<ElementId>,
     min: &Option<ClickHandler>,
     max: &Option<ClickHandler>,
+    fold: bool,
 ) -> Div {
     // Selected window: 14 px glyphs, centres 28 apart; other windows 11 px, 21 apart (canvas-1).
     let (isz, gap) = if selected { (14., 14.) } else { (11., 10.) };
@@ -27,9 +29,11 @@ pub(super) fn controls(
             icon(i, u(isz), color(TEXT_HINT)).group_hover(name, |s| s.text_color(color(TEXT))),
         );
         match (id, h) {
-            (Some(_), Some(h)) => {
+            (Some(win), Some(h)) => {
                 let h = h.clone();
+                let sel = format!("{name}-{win}");
                 b.id(name)
+                    .debug_selector(move || sel.clone())
                     .group(name)
                     .cursor_pointer()
                     .on_mouse_down(gpui::MouseButton::Left, keep_press)
@@ -48,7 +52,7 @@ pub(super) fn controls(
         .items_center()
         .gap(u(gap))
         .children(lead)
-        .child(btn(Icon::Minus, "win-min", min))
+        .children(fold.then(|| btn(Icon::Minus, "win-min", min)))
         .child(btn(Icon::Maximize2, "win-max", max))
 }
 
@@ -99,6 +103,8 @@ pub struct WindowFrame {
     scroll: Option<(f32, f32)>,
     viewer: bool,
     picked: bool,
+    /// In full screen: no fold control, the canvas colour behind the head row, a deep shadow.
+    expanded: bool,
     children: Vec<AnyElement>,
 }
 
@@ -124,6 +130,7 @@ pub fn window_frame(selected: bool, title: impl Into<SharedString>) -> WindowFra
         scroll: None,
         viewer: false,
         picked: false,
+        expanded: false,
         children: vec![],
     }
 }
@@ -137,6 +144,13 @@ impl WindowFrame {
     /// The selected View (the one clicked last): its tab a step lighter.
     pub fn picked(mut self, on: bool) -> Self {
         self.picked = on;
+        self
+    }
+    /// A chat window in full screen (artifact `.cwin.maxed`, index.html 416-417): its fold
+    /// control goes away, the canvas colour fills behind its head row so nothing shows through
+    /// beside the tab, and it casts a deep shadow over what it covers.
+    pub fn expanded(mut self, on: bool) -> Self {
+        self.expanded = on;
         self
     }
     /// A View's chain control before the close x: lit while `linked`. `hover` gets true on
@@ -282,6 +296,17 @@ pub fn window_shadow() -> Vec<gpui::BoxShadow> {
     }]
 }
 
+/// The deep shadow of a window in full screen, over everything it covers (artifact `.cwin.maxed`:
+/// `0 18px 60px rgba(0, 0, 0, .55)`).
+pub fn expanded_shadow() -> Vec<gpui::BoxShadow> {
+    vec![gpui::BoxShadow {
+        color: color_a(EXPANDED_SHADOW_A),
+        offset: gpui::point(px(0.), px(18.)),
+        blur_radius: px(60.),
+        spread_radius: px(0.),
+    }]
+}
+
 /// What the body's scroll fades blend into: a Viewer's content sits on `VIEWER_SURFACE`
 /// (the window's own fill, `VIEWER_BODY`, is only the margin around it).
 fn scroll_fade_base(viewer: bool) -> u32 {
@@ -398,6 +423,7 @@ impl RenderOnce for WindowFrame {
                 &self.id,
                 &self.on_min,
                 &self.on_max,
+                !self.expanded,
             )
         });
         let close = self.on_close.clone().filter(|_| self.id.is_some());
@@ -495,6 +521,11 @@ impl RenderOnce for WindowFrame {
             // Tab last: its fill covers the body's top border under it.
             .child(head)
             .children(ctl);
+        let content = if self.expanded {
+            content.bg(color(CANVAS)).shadow(expanded_shadow())
+        } else {
+            content
+        };
         match self.id {
             Some(id) => div().id(id).size_full().child(content).into_any_element(),
             None => content.into_any_element(),

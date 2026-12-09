@@ -266,7 +266,8 @@ impl RenderOnce for TabStack {
             .then(|| ElementId::from("stack-controls"));
         // The buttons' ids ("win-min", "win-max") live in the caller's id scope.
         root.child(
-            controls(None, h, false, &id, &self.on_min, &self.on_max).top(u(step * front as f32)),
+            controls(None, h, false, &id, &self.on_min, &self.on_max, true)
+                .top(u(step * front as f32)),
         )
         .into_any_element()
     }
