@@ -182,6 +182,8 @@ impl Model {
             self.selected = None;
             self.followed = None;
             self.fork_heads.clear();
+            // Its chats' subagents are read again on return (events stopped meanwhile).
+            self.agents.clear();
         }
         // A pending menu Open for another project is void once a different one opens.
         self.select_after_load = None;
@@ -918,9 +920,15 @@ impl Model {
             Event::ChatCommandsUpdated { node_id, commands } => {
                 self.remember_commands(node_id, commands);
             }
+            // Only for a chat of the open project: a late event of the one left behind would
+            // keep a running agent (and the clock) alive.
             Event::SubagentUpdated {
                 chat_root, agent, ..
-            } => self.agents.update(chat_root, agent),
+            } => {
+                if self.nodes.iter().any(|n| n.id == chat_root) {
+                    self.agents.update(chat_root, agent);
+                }
+            }
             Event::ChatModeUpdated { node_id, mode } => {
                 self.remember_mode(node_id, mode);
             }

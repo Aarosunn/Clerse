@@ -135,6 +135,23 @@ impl Chat {
             .filter(|a| !self.hidden.contains(&a.tool_use_id))
             .collect()
     }
+
+    /// With nothing left to show, the tabs are shut: the next spawn shows only the bar.
+    fn shut_if_empty(&mut self) {
+        if self.shown().is_empty() {
+            self.open = false;
+            self.sel = None;
+        }
+    }
+}
+
+/// How far a subagent has got: it only moves forward (over after running, more tool calls), so
+/// of two copies of one agent the further one is the newer.
+fn progress(a: &Subagent) -> (bool, u32) {
+    (
+        AgentState::of(a.status) != AgentState::Running,
+        a.tool_call_count,
+    )
 }
 
 /// Every chat's subagents, by chat root.
@@ -190,12 +207,28 @@ impl Book {
         self.asked.clear();
     }
 
-    /// `root`'s whole list, as the daemon answered it.
+    /// Another project opened: its chats are not these, and these are read again on return.
+    pub fn clear(&mut self) {
+        *self = Self::default();
+    }
+
+    /// `root`'s whole list, as the daemon answered it. An agent an event already took further
+    /// than the answer (the answer was read before the event) keeps the event's copy.
     pub fn replace(&mut self, root: NodeId, list: Vec<Subagent>) {
         self.asked.insert(root);
         let chat = self.chats.entry(root).or_default();
-        chat.list = list;
+        let mut known: HashMap<String, Subagent> = std::mem::take(&mut chat.list)
+            .into_iter()
+            .map(|a| (a.tool_use_id.clone(), a))
+            .collect();
+        chat.list = (list.into_iter())
+            .map(|a| match known.remove(&a.tool_use_id) {
+                Some(k) if progress(&k) > progress(&a) => k,
+                _ => a,
+            })
+            .collect();
         chat.list.sort_by_key(|a| a.started_at);
+        chat.shut_if_empty();
     }
 
     /// A subagent of `root` started, progressed or ended: it replaces the one with its
@@ -234,6 +267,7 @@ impl Book {
                     .collect();
                 chat.hidden.extend(over);
                 chat.sel = None;
+                chat.shut_if_empty();
             }
         }
     }
@@ -310,15 +344,20 @@ fn tab(a: &Subagent) -> AgentTab {
 
 fn detail(a: &Subagent, now_ms: i64) -> AgentDetail {
     let state = AgentState::of(a.status);
-    let took = format_duration(a.ended_at.unwrap_or(now_ms) - a.started_at);
+    // An agent that is over without an end time has no clock (it must not count on).
+    let end = match (a.ended_at, state) {
+        (Some(end), _) => Some(end),
+        (None, AgentState::Running) => Some(now_ms),
+        (None, _) => None,
+    };
+    let mut status = format!("{} · {}", state.word(), tool_calls(a.tool_call_count));
+    if let Some(end) = end {
+        status += &format!(" · {}", format_duration(end - a.started_at));
+    }
     AgentDetail {
         label: a.description.clone(),
         model: a.model.clone(),
-        status: format!(
-            "{} · {} · {took}",
-            state.word(),
-            tool_calls(a.tool_call_count)
-        ),
+        status,
         steps: plan_steps(&a.steps),
         calls: a.recent_tools.iter().take(3).cloned().collect(),
     }
@@ -630,5 +669,83 @@ mod tests {
         assert_eq!(b.strip(1, 0).unwrap().panel, None);
         assert_eq!(b.strip(2, 0).unwrap().panel, None);
         assert!(b.any_running());
+    }
+
+    #[test]
+    fn a_stale_list_answer_never_takes_an_agent_back() {
+        let mut b = Book::default();
+        assert!(b.request(1, true).is_some());
+        // An event overtakes the read's answer.
+        let mut ended = agent("a", SubagentStatus::Done, 20);
+        ended.tool_call_count = 6;
+        ended.ended_at = Some(90);
+        b.update(1, ended.clone());
+        let mut stale = agent("a", SubagentStatus::Running, 20);
+        stale.tool_call_count = 4;
+        let mut fresh = agent("b", SubagentStatus::Running, 30);
+        fresh.tool_call_count = 2;
+        b.replace(1, vec![stale, fresh]);
+        b.hit(1, AgentHit::Bar);
+        let tabs = b.strip(1, 0).unwrap().panel.unwrap().tabs;
+        let counts: Vec<_> = tabs.iter().map(|t| t.count.as_str()).collect();
+        assert_eq!(
+            counts,
+            ["done · 6", "2"],
+            "a kept its end; b came from the list"
+        );
+        // A list that moved on wins.
+        let mut on = agent("b", SubagentStatus::Running, 30);
+        on.tool_call_count = 3;
+        b.replace(1, vec![ended, on]);
+        assert_eq!(b.strip(1, 0).unwrap().panel.unwrap().tabs[1].count, "3");
+    }
+
+    #[test]
+    fn the_tabs_close_when_nothing_is_left_to_show() {
+        // An empty answer (a restarted daemon) closes them.
+        let mut b = book();
+        b.hit(1, AgentHit::Bar);
+        b.replace(1, vec![]);
+        assert_eq!(b.strip(1, 0), None);
+        b.update(1, agent("n", SubagentStatus::Running, 40));
+        assert_eq!(
+            b.strip(1, 0).unwrap().panel,
+            None,
+            "the next spawn stays shut"
+        );
+        // So does clearing the last finished agent.
+        let mut b = Book::default();
+        b.replace(1, vec![agent("d", SubagentStatus::Done, 1)]);
+        b.hit(1, AgentHit::Bar);
+        b.hit(1, AgentHit::Clear);
+        assert_eq!(b.strip(1, 0), None);
+        b.update(1, agent("n", SubagentStatus::Running, 40));
+        assert_eq!(
+            b.strip(1, 0).unwrap().panel,
+            None,
+            "the next spawn stays shut"
+        );
+    }
+
+    #[test]
+    fn clear_forgets_every_chat_and_every_read() {
+        let mut b = book();
+        assert!(b.any_running());
+        b.clear();
+        assert!(!b.any_running(), "the clock stops");
+        assert_eq!(b.strip(1, 0), None);
+        assert_eq!(b.request(1, true), Some(Call::SubagentList { node_id: 1 }));
+    }
+
+    #[test]
+    fn an_agent_that_is_over_without_an_end_time_shows_no_clock() {
+        let mut b = Book::default();
+        let mut a = agent("a", SubagentStatus::Done, 1_000);
+        a.tool_call_count = 2;
+        b.replace(1, vec![a]);
+        b.hit(1, AgentHit::Bar);
+        let at = |b: &Book, now| b.strip(1, now).unwrap().panel.unwrap().detail.status;
+        assert_eq!(at(&b, 5_000), "done · 2 tool calls");
+        assert_eq!(at(&b, 9_000), at(&b, 5_000), "it does not tick");
     }
 }
