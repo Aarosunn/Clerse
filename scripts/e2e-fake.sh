@@ -443,14 +443,25 @@ pointer_click 820 42                              # crumb chat title opens chat 
 sleep 0.3
 keys -k Down -s 150 -k Return                     # select chat 2; Follow centres the camera on it
 sleep 1.5                                         # camera glide settles on chat 2
-pointer_drag 200 200 200 400                      # pan down 200 px so chat 2's head is at ~850,322
+pointer_drag 200 200 200 400                      # pan down 200 px so chat 2's head row is at ~750,348
 park
 sleep 1.2                                         # let camera save settle
 shot push-before                                  # chat 2 below chat 1's bottom branch
-# pushed_ok FROM CHAT2 DY: chat 2 is placed, and every window in FROM (chat 1's previously
-# saved branch "second" and View) moved up by (-DY/z - 107 + 80) = (-DY/z - 27) canvas px
-# (1 px slack; chat 2 derives 107 px below the btw branch, chat 1's bottommost window), sizes
-# unchanged.
+# Every window of chat 1 before the drop: the saved ones (branch "second", the View) as push_from
+# has them; the derived ones (chat 1 itself and the btw's branch, back to derived since the C9
+# undo) where section_moved had them less the C9 drag's delta, measured on a window saved in both
+# (a carry moves every window by the same delta). Adding chat 2 in the row below does not move
+# chat 1's row, so these are its drawn spots now.
+pre_drop=$(jq -cn --argjson from "$push_from" --argjson moved "$section_moved" '
+  ($from | map({key: "\(.kind)/\(.id)", value: .}) | from_entries) as $f
+  | [$moved[] | select($f["\(.kind)/\(.id)"] != null)][0] as $s
+  | $f["\($s.kind)/\($s.id)"] as $s0
+  | [$moved[] | $f["\(.kind)/\(.id)"] // (.x -= $s.x - $s0.x | .y -= $s.y - $s0.y)]')
+[ "$(jq length <<<"$pre_drop")" = 4 ] ||
+  fail "push: chat 1 should have 4 windows (chat, 2 branches, View) before the drop; got $pre_drop"
+# pushed_ok FROM CHAT2 DY: chat 2 is placed, and every window in FROM (all of chat 1's, the
+# derived ones too) is saved moved up by (-DY/z - 107 + 80) = (-DY/z - 27) canvas px (1 px slack;
+# chat 2 derives 107 px below the btw branch, chat 1's bottommost window), sizes unchanged.
 pushed_ok() {
   q canvas.get '{"project_id":1}' | jq -e --argjson from "$1" --argjson c2 "$2" --argjson dy "$3" \
     '.camera.zoom as $z | .windows as $now | ((-$dy / $z) - 27) as $push
@@ -467,8 +478,8 @@ pointer_down
 pointer_glide 1550 288                            # +800, -60 screen px onto chat 1's btw branch
 pointer_up
 park
-until_ok 5 pushed_ok "$push_from" "$chat2_id" -60 ||
-  fail "push: dropping chat 2 onto chat 1 did not push chat 1's section by -(60/z - 27) px; was $push_from, layout: $(layout_now)"
+until_ok 5 pushed_ok "$pre_drop" "$chat2_id" -60 ||
+  fail "push: dropping chat 2 onto chat 1 did not push all of chat 1's section by -(60/z - 27) px; was $pre_drop, layout: $(layout_now)"
 sleep 1
 shot push-after                                   # chat 2 stayed put, chat 1's section pushed up clear
 keys -k Escape -s 300 u
