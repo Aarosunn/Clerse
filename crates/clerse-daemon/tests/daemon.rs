@@ -6274,3 +6274,101 @@ async fn auto_bypass_and_plan_control_requests_bridge_with_turn_mode() {
         tip = aid;
     }
 }
+
+/// C23d Invariant 5: Plan mode records the model the CLI actually answered with (`message.model`
+/// / `modelUsage`), NOT the requested alias or `system:init`'s model (`fixtures/claude/mode_plan.ndjson`
+/// requested `--model haiku` and init echoed `claude-haiku-5-5`, while the CLI answered on
+/// `claude-sonnet-5-5`).
+#[tokio::test]
+async fn plan_mode_records_actual_reply_model_from_fixture() {
+    let env = Env::new("mode_plan").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    c.call("chat.set_mode", json!({"node_id": root, "mode": "plan"}))
+        .await;
+    let (uid, aid) = c
+        .turn_with(root, "plan it", json!({"model": "haiku"}))
+        .await;
+    assert!(
+        env.argv(0).contains("--permission-mode plan"),
+        "{}",
+        env.argv(0)
+    );
+    assert!(env.argv(0).contains("--model haiku"), "{}", env.argv(0));
+
+    let nodes = c.nodes(pid).await;
+    let user = nodes.iter().find(|n| n.id == uid).unwrap();
+    let asst = nodes.iter().find(|n| n.id == aid).unwrap();
+    assert_eq!(user.content.model.as_deref(), Some("haiku"));
+    assert_eq!(
+        user.content.permission_mode,
+        Some(clerse_protocol::PermissionMode::Plan)
+    );
+    assert_eq!(
+        asst.content.model.as_deref(),
+        Some("claude-sonnet-5-5"),
+        "assistant node must record the actual reply model, not init's haiku"
+    );
+    assert_eq!(asst.content.text, "OK");
+}
+
+/// Replay `fixtures/claude/mode_auto.ndjson` through `chat.set_mode("auto")`: CLI runs tools
+/// without prompting, records them on the assistant node, and keeps the actual answering model.
+#[tokio::test]
+async fn auto_mode_fixture_replays_cleanly_without_prompting() {
+    let env = Env::new("mode_auto").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    c.call("chat.set_mode", json!({"node_id": root, "mode": "auto"}))
+        .await;
+    let aid = c.turn(root, "write and check").await;
+    assert!(
+        env.argv(0).contains("--permission-mode auto"),
+        "{}",
+        env.argv(0)
+    );
+    assert!(
+        !c.events
+            .iter()
+            .any(|e| matches!(e, Event::ControlRequest(_))),
+        "mode_auto fixture completes with no control_request"
+    );
+    let nodes = c.nodes(pid).await;
+    let asst = nodes.iter().find(|n| n.id == aid).unwrap();
+    assert_eq!(asst.status, NodeStatus::Done);
+    assert_eq!(asst.content.text, "DONE");
+    assert_eq!(asst.content.model.as_deref(), Some("claude-haiku-5-5"));
+    let names: Vec<&str> = asst.content.tools.iter().map(|t| t.name.as_str()).collect();
+    assert_eq!(names, ["Write", "Bash"]);
+}
+
+/// Fallback when a turn only reports its answering model in `result.modelUsage` (no `assistant`
+/// line), and preservation of `init.model` when a local command emits `"<synthetic>"`.
+#[tokio::test]
+async fn result_model_usage_fallback_and_synthetic_model_ignored() {
+    let res_only = json!({
+        "type": "result",
+        "is_error": false,
+        "result": "ok",
+        "session_id": "s1",
+        "modelUsage": {"claude-sonnet-5-5": {"canonicalModel": "claude-sonnet-5-5", "outputTokens": 5}}
+    })
+    .to_string();
+    let env = Env::synthetic(&[init_line(), res_only]).await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let aid = c.turn(root, "go").await;
+    let nodes = c.nodes(pid).await;
+    let asst = nodes.iter().find(|n| n.id == aid).unwrap();
+    assert_eq!(asst.content.model.as_deref(), Some("claude-sonnet-5-5"));
+
+    // Local command fixture (`model_haiku.ndjson`) has `<synthetic>` in assistant.message.model:
+    // must keep `init`'s `claude-haiku-5-5`.
+    let env2 = Env::new("model_haiku").await;
+    let mut c2 = env2.client().await;
+    let (pid2, root2) = c2.setup(&env2.proj()).await;
+    let aid2 = c2.turn(root2, "/model").await;
+    let nodes2 = c2.nodes(pid2).await;
+    let asst2 = nodes2.iter().find(|n| n.id == aid2).unwrap();
+    assert_eq!(asst2.content.model.as_deref(), Some("claude-haiku-5-5"));
+}

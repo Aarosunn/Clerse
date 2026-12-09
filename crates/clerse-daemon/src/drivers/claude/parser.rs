@@ -26,6 +26,10 @@ pub enum CliEvent {
     TextDelta(String),
     /// Full text block from an `assistant` message; usually already seen as deltas.
     AssistantText(String),
+    /// The model that actually answered (top-level `message_start` or `assistant.message.model`,
+    /// ignoring `"<synthetic>"`). May differ from `Init.model` (e.g. Plan mode answering on Sonnet
+    /// when `--model haiku` was requested; ADR 0013, `fixtures/claude/mode_plan.ndjson`).
+    AssistantModel(String),
     /// The `uuid` of a top-level `assistant` line: the last one of a turn is the point a fork
     /// resumes at (`--resume-session-at`).
     MessageUuid(String),
@@ -81,6 +85,8 @@ pub enum CliEvent {
         usage: Value,
         /// The CLI's `api_error_status` when it is a number (recorded: `api_error.ndjson`, 404).
         api_status: Option<u16>,
+        /// Model reported in `result.model_usage_since_last_result` / `result.modelUsage`, if any.
+        model: Option<String>,
     },
 }
 
@@ -305,6 +311,11 @@ pub fn parse_line(line: &str) -> Vec<CliEvent> {
         "stream_event" => {
             let ev = &v["event"];
             match ev["type"].as_str() {
+                Some("message_start") => {
+                    if let Some(m) = real_model(&ev["message"]["model"]) {
+                        out.push(CliEvent::AssistantModel(m));
+                    }
+                }
                 Some("content_block_start") if ev["content_block"]["type"] == "text" => {
                     out.push(CliEvent::TextStart)
                 }
@@ -317,6 +328,9 @@ pub fn parse_line(line: &str) -> Vec<CliEvent> {
             }
         }
         "assistant" => {
+            if let Some(m) = real_model(&v["message"]["model"]) {
+                out.push(CliEvent::AssistantModel(m));
+            }
             for block in v["message"]["content"].as_array().into_iter().flatten() {
                 match block["type"].as_str() {
                     Some("text") => {
@@ -405,10 +419,40 @@ pub fn parse_line(line: &str) -> Vec<CliEvent> {
             api_status: v["api_error_status"]
                 .as_u64()
                 .and_then(|n| u16::try_from(n).ok()),
+            model: result_model(&v),
         }),
         _ => {}
     }
     out
+}
+
+/// Non-empty model name that is not the CLI's `"<synthetic>"` placeholder for local commands
+/// (such as `/model` in `fixtures/claude/model_*.ndjson`).
+fn real_model(v: &Value) -> Option<String> {
+    v.as_str()
+        .map(str::trim)
+        .filter(|m| !m.is_empty() && *m != "<synthetic>")
+        .map(str::to_owned)
+}
+
+/// Extract the answering model from a `result` line's `model_usage_since_last_result` (preferred
+/// for multi-turn sessions) or `modelUsage` object. Deterministic tie-breaking by output tokens,
+/// cost, then model name.
+fn result_model(v: &Value) -> Option<String> {
+    let map = v["model_usage_since_last_result"]
+        .as_object()
+        .filter(|m| !m.is_empty())
+        .or_else(|| v["modelUsage"].as_object().filter(|m| !m.is_empty()))?;
+    map.iter()
+        .filter_map(|(key, entry)| {
+            let name = real_model(&entry["canonicalModel"])
+                .or_else(|| real_model(&Value::String(key.clone())))?;
+            let out_tokens = entry["outputTokens"].as_u64().unwrap_or(0);
+            let cost_micros = (entry["costUSD"].as_f64().unwrap_or(0.0) * 1e6).round() as u64;
+            Some((out_tokens, cost_micros, name))
+        })
+        .max_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)))
+        .map(|(_, _, name)| name)
 }
 
 /// Extract subagent metadata from a top-level `user` line's `tool_use_result` object.
@@ -881,5 +925,39 @@ mod tests {
             parse_line(r#"{"type":"system","subtype":"commands_changed"}"#),
             vec![]
         );
+    }
+
+    #[test]
+    fn assistant_and_result_extract_actual_reply_model_and_ignore_synthetic() {
+        let start = r#"{"type":"stream_event","event":{"type":"message_start","message":{"model":"claude-sonnet-5-5"}}}"#;
+        assert_eq!(
+            parse_line(start),
+            vec![CliEvent::AssistantModel("claude-sonnet-5-5".into())]
+        );
+
+        let asst = r#"{"type":"assistant","message":{"model":"claude-sonnet-5-5","content":[{"type":"text","text":"OK"}]},"uuid":"u1"}"#;
+        assert_eq!(
+            parse_line(asst),
+            vec![
+                CliEvent::AssistantModel("claude-sonnet-5-5".into()),
+                CliEvent::AssistantText("OK".into()),
+                CliEvent::MessageUuid("u1".into()),
+            ]
+        );
+
+        // Local commands (`/model`) emit `<synthetic>` — must NOT override the real init model.
+        let synth = r#"{"type":"assistant","message":{"model":"<synthetic>","content":[{"type":"text","text":"Current model"}]}}"#;
+        assert_eq!(
+            parse_line(synth),
+            vec![CliEvent::AssistantText("Current model".into())]
+        );
+
+        let res = r#"{"type":"result","is_error":false,"result":"OK","modelUsage":{"claude-haiku-5-5":{"outputTokens":10,"costUSD":0.001},"claude-sonnet-5-5":{"canonicalModel":"claude-sonnet-5-5","outputTokens":40,"costUSD":0.05}}}"#;
+        match parse_line(res).pop() {
+            Some(CliEvent::Result { model, .. }) => {
+                assert_eq!(model.as_deref(), Some("claude-sonnet-5-5"));
+            }
+            other => panic!("expected Result, got {other:?}"),
+        }
     }
 }

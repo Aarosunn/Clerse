@@ -471,6 +471,7 @@ pub(crate) async fn run_one_shot(
 
 trait AsideSink: Send {
     fn on_init(&mut self, session_id: &str, model: Option<String>, tools: &[String]);
+    fn on_model(&mut self, model: String);
     fn on_delta(&mut self, text: String);
     fn on_tool_use(&mut self, id: String, name: String, input: serde_json::Value);
     fn on_tool_result(&mut self, tool_use_id: &str, content: String, is_error: bool);
@@ -485,6 +486,9 @@ struct OneShotSink {
 impl AsideSink for OneShotSink {
     fn on_init(&mut self, _session_id: &str, model: Option<String>, _tools: &[String]) {
         self.model = model;
+    }
+    fn on_model(&mut self, model: String) {
+        self.model = Some(model);
     }
     fn on_delta(&mut self, _text: String) {}
     fn on_tool_use(&mut self, _id: String, _name: String, _input: serde_json::Value) {}
@@ -590,6 +594,7 @@ async fn run_aside_attempt(
     // Why the loop ended: None = the process ended without a `result`.
     let mut outcome: Option<(EndReason, Option<String>)> = None;
     let mut resume_miss = false;
+    let mut reply_model_seen = false;
     loop {
         tokio::select! {
             biased;
@@ -641,6 +646,10 @@ async fn run_aside_attempt(
                         CliEvent::RateLimit(windows) => {
                             crate::features::usage::record(app, windows);
                         }
+                        CliEvent::AssistantModel(m) => {
+                            reply_model_seen = true;
+                            sink.on_model(m);
+                        }
                         CliEvent::AssistantText(_)
                         | CliEvent::MessageUuid(_)
                         | CliEvent::CommandsChanged(_)
@@ -658,8 +667,14 @@ async fn run_aside_attempt(
                             cost_usd,
                             usage,
                             api_status,
+                            model,
                             ..
                         } => {
+                            if !reply_model_seen
+                                && let Some(m) = model
+                            {
+                                sink.on_model(m);
+                            }
                             // `--resume` of a session the CLI no longer has fails before any
                             // output (review-5 #5): not the aside's end; the caller reruns.
                             if is_error
@@ -771,6 +786,10 @@ impl AsideSink for BtwSink<'_> {
             );
         }
         self.aside.content.model = model;
+    }
+
+    fn on_model(&mut self, model: String) {
+        self.aside.content.model = Some(model);
     }
 
     fn on_delta(&mut self, text: String) {

@@ -708,6 +708,7 @@ fn begin_turn(
         ctx_deadline: None,
         retry,
         resume_miss: false,
+        reply_model_seen: false,
         tools_checked: false,
         early: HashMap::new(),
         app: app.clone(),
@@ -862,6 +863,9 @@ struct Turn {
     /// text), run once if the CLI says that session is gone.
     retry: Option<(Command, Value)>,
     resume_miss: bool,
+    /// True once a top-level `message_start` or `assistant` line reported the model that actually
+    /// answered (ADR 0013: preferred over `Init.model` and `Result.modelUsage`).
+    reply_model_seen: bool,
     /// The init's tool list was checked against [`TOOLS`] (once per process: set for a reused one).
     tools_checked: bool,
     /// Requests whose `tool_use` has not arrived yet, by `tool_use_id`: (requested_at, answer).
@@ -895,6 +899,7 @@ impl Turn {
             && let Some((cmd, content)) = self.retry.take()
         {
             self.resume_miss = false;
+            self.reply_model_seen = false;
             // A stop asked while the first try was ending ("Deny and stop" at a timeout, the
             // user's Stop) was meant for this turn: end it, and start no new process.
             if stop_pending(&self.cancel) {
@@ -1013,7 +1018,9 @@ impl Turn {
                     warn_unlisted(&tools, &format!("turn for node {id}"));
                 }
                 self.node.claude_session_id = Some(session_id);
-                self.node.content.model = model;
+                if !self.reply_model_seen {
+                    self.node.content.model = model;
+                }
                 crate::features::commands::record_init(
                     &self.app,
                     self.project_id,
@@ -1032,6 +1039,10 @@ impl Turn {
                 );
             }
             CliEvent::MessageUuid(u) => self.last_uuid = Some(u),
+            CliEvent::AssistantModel(m) => {
+                self.reply_model_seen = true;
+                self.node.content.model = Some(m);
+            }
             CliEvent::TextStart => {
                 // Separate text blocks (e.g. before and after a tool call), in the stream too.
                 if !self.node.content.text.is_empty() {
@@ -1265,6 +1276,7 @@ impl Turn {
                 cost_usd,
                 usage,
                 api_status,
+                model,
             } => {
                 // `--resume` of a session the CLI no longer has fails before any output: not the
                 // turn's end. `run` runs it again once without `--resume`.
@@ -1279,6 +1291,11 @@ impl Turn {
                 }
                 let reason = classify(is_error, api_status);
                 let c = &mut self.node.content;
+                if !self.reply_model_seen
+                    && let Some(m) = model
+                {
+                    c.model = Some(m);
+                }
                 c.end = Some(reason);
                 c.api_status = api_status.filter(|_| is_error);
                 if c.text.is_empty() && !is_error {
