@@ -94,10 +94,7 @@ impl Workbench {
                     serial,
                     closing: false,
                 });
-                // Another left popup gives way (the btw panel and history, until C16).
-                self.btw.panel = None;
-                self.btw.history = None;
-                self.pan_for_views_list(win);
+                self.pan_for_left_popup(win);
             }
             (None, Some(s)) if !s.closing => {
                 self.views.shown = Some(Shown { closing: true, ..s });
@@ -139,7 +136,7 @@ impl Workbench {
     }
 
     /// `panSide`: a popup whose left edge would be under the rail slides the canvas right.
-    fn pan_for_views_list(&mut self, win: WinId) {
+    pub(crate) fn pan_for_left_popup(&mut self, win: WinId) {
         let Some(chat) = self.screen_rect(win) else {
             return;
         };

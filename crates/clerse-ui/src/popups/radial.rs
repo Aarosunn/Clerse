@@ -271,7 +271,7 @@ impl Workbench {
         let sel = self.scene.selected;
         match (key, sel) {
             ("B", _) => self.open_btw(window, cx),
-            ("ctrl-b", Some(w)) => self.toggle_btw_history(w, cx),
+            ("ctrl-b", Some(w)) => self.toggle_btw_history(w, window, cx),
             ("X", Some(w)) => self.toggle_kids(w, cx),
             _ => return false,
         }
@@ -306,7 +306,9 @@ impl Workbench {
         let root = root_of(&l.model.nodes, id as NodeId);
         let buttons = match side {
             Side::Left => {
-                let btws = crate::btw::chat_asides(&l.model.nodes, &l.model.asides, root).len();
+                let btws =
+                    crate::btw::window_asides(&l.model.nodes, &l.win_of_node, &l.model.asides, id)
+                        .len();
                 let views = (l.model.views.iter())
                     .filter(|v| {
                         v.node_id
@@ -318,9 +320,13 @@ impl Workbench {
                         id: "radial-history".into(),
                         icon: Icon::History,
                         label: "btw history".into(),
-                        lit: self.btw.history.is_some_and(|h| h.root == root),
+                        lit: self.btw.panel.as_ref().is_some_and(|p| p.win == id)
+                            && matches!(
+                                l.model.btw_mode(),
+                                Some(crate::state::BtwMode::History { .. })
+                            ),
                         badge: (btws > 0).then_some((btws, false)),
-                        on_click: act(|t, w, _, cx| t.toggle_btw_history(w, cx)),
+                        on_click: act(|t, w, win, cx| t.toggle_btw_history(w, win, cx)),
                     },
                     RingButton {
                         id: "radial-views".into(),
@@ -655,11 +661,8 @@ mod tests {
             .center();
         cx.simulate_click(h, Modifiers::none());
         assert_eq!(
-            wb.read_with(cx, |t, _| t.btw.history),
-            Some(crate::btw::History {
-                root: 1,
-                open: None
-            })
+            wb.read_with(cx, |t, _| t.live_ref().unwrap().model.btw_mode()),
+            Some(crate::state::BtwMode::History { open: None })
         );
         // They share the spot left of the chat: the history closed the panel.
         assert!(!wb.read_with(cx, |t, _| t.live_ref().unwrap().model.views_open()));
@@ -809,6 +812,37 @@ mod tests {
     }
 
     #[gpui::test]
+    fn the_clock_in_the_panel_head_switches_between_the_box_and_the_history(
+        cx: &mut TestAppContext,
+    ) {
+        let (wb, cx) = open(cx);
+        wb.update(cx, |t, _| t.live_mut().unwrap().model.asides.push(aside(7)));
+        cx.simulate_keystrokes("B");
+        redraw(cx);
+        let mode = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
+            wb.read_with(cx, |t, _| t.live_ref().unwrap().model.btw_mode())
+        };
+        assert_eq!(mode(&wb, cx), Some(crate::state::BtwMode::Ask));
+        let clock = cx
+            .debug_bounds("btw-history")
+            .expect("clock drawn")
+            .center();
+        cx.simulate_click(clock, Modifiers::none());
+        redraw(cx);
+        assert_eq!(
+            mode(&wb, cx),
+            Some(crate::state::BtwMode::History { open: None })
+        );
+        assert!(cx.debug_bounds("btw-row-7").is_some(), "the list is drawn");
+        let clock = cx
+            .debug_bounds("btw-history")
+            .expect("clock drawn")
+            .center();
+        cx.simulate_click(clock, Modifiers::none());
+        assert_eq!(mode(&wb, cx), Some(crate::state::BtwMode::Ask));
+    }
+
+    #[gpui::test]
     fn a_refused_btw_goes_back_into_its_box_not_into_the_chat_composer(cx: &mut TestAppContext) {
         let (wb, cx) = open(cx);
         cx.simulate_keystrokes("B");
@@ -888,7 +922,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_history_row_opens_read_only_and_delete_is_undone_with_u(cx: &mut TestAppContext) {
+    fn a_history_row_opens_and_delete_is_undone_with_u(cx: &mut TestAppContext) {
         let (wb, cx) = open(cx);
         wb.update(cx, |t, _| t.live_mut().unwrap().model.asides.push(aside(7)));
         cx.simulate_keystrokes("ctrl-b");
@@ -896,10 +930,7 @@ mod tests {
         let row = cx.debug_bounds("btw-row-7").expect("row drawn").center();
         cx.simulate_click(row, Modifiers::none());
         redraw(cx);
-        let del = cx
-            .debug_bounds("btw-detail-delete")
-            .expect("detail open")
-            .center();
+        let del = cx.debug_bounds("btw-delete").expect("detail open").center();
         cx.simulate_click(del, Modifiers::none());
         assert_eq!(
             sent(&wb, cx),
@@ -923,12 +954,15 @@ mod tests {
         let row = cx.debug_bounds("btw-row-7").expect("row drawn").center();
         cx.simulate_click(row, Modifiers::none());
         redraw(cx);
-        let b = (cx.debug_bounds("btw-detail-branch"))
+        let b = (cx.debug_bounds("btw-turn-branch"))
             .expect("detail open")
             .center();
         cx.simulate_click(b, Modifiers::none());
         assert_eq!(sent(&wb, cx), vec![Call::AsideBranch { aside_id: 7 }]);
-        assert_eq!(wb.read_with(cx, |t, _| t.btw.history), None);
+        assert_eq!(
+            wb.read_with(cx, |t, _| t.live_ref().unwrap().model.btw_mode()),
+            None
+        );
     }
 
     #[gpui::test]

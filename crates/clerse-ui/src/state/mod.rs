@@ -29,12 +29,22 @@ pub enum View {
 }
 
 /// The popups that grow out of a chat's left edge (artifact `.vlib`, `.cside`, `.tpanel`): only
-/// one is open at a time, so it is one field of the model, not a flag each. The btw panel and
-/// its history still live in the workbench (C16 moves them here); opening this one closes them.
+/// one is open at a time, so it is one field of the model, not a flag each.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LeftPopup {
     /// The chat's Views list (`a`, the left radial's Views button).
     Views,
+    /// The btw panel (`+` > btw, `B`, the left radial's clock): one panel, two modes.
+    Btw(BtwMode),
+}
+
+/// What the btw panel shows (`#side-q`: its `data-hv` attribute).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BtwMode {
+    /// The box and the answer to what was asked.
+    Ask,
+    /// The window's past btws as a list, `open` the one shown in full (one at a time).
+    History { open: Option<AsideId> },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

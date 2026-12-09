@@ -186,17 +186,50 @@ impl Model {
         }
     }
 
-    /// `a` and the left hover radial: open / close the selected chat's Views list.
+    /// `a` and the left hover radial: open / close the selected chat's Views list (it takes the
+    /// spot of the btw panel when that is open).
     pub fn toggle_collection(&mut self) {
         self.left_popup = match self.left_popup {
             Some(LeftPopup::Views) => None,
-            None => Some(LeftPopup::Views),
+            _ => Some(LeftPopup::Views),
         };
     }
 
     /// The Views list is the open left popup.
     pub fn views_open(&self) -> bool {
         self.left_popup == Some(LeftPopup::Views)
+    }
+
+    /// The btw panel is the open left popup: its mode.
+    pub fn btw_mode(&self) -> Option<BtwMode> {
+        match self.left_popup {
+            Some(LeftPopup::Btw(m)) => Some(m),
+            _ => None,
+        }
+    }
+
+    /// Open the btw panel in `mode` (the Views list gives way).
+    pub fn open_btw(&mut self, mode: BtwMode) {
+        self.left_popup = Some(LeftPopup::Btw(mode));
+    }
+
+    /// The panel's clock: the box and the history list take turns. No-op while it is shut.
+    pub fn toggle_btw_history(&mut self) {
+        self.left_popup = match self.left_popup {
+            Some(LeftPopup::Btw(BtwMode::Ask)) => {
+                Some(LeftPopup::Btw(BtwMode::History { open: None }))
+            }
+            Some(LeftPopup::Btw(BtwMode::History { .. })) => Some(LeftPopup::Btw(BtwMode::Ask)),
+            other => other,
+        };
+    }
+
+    /// A history row was clicked: it opens, or closes when it was the open one. Only one is
+    /// open at a time.
+    pub fn expand_btw(&mut self, id: AsideId) {
+        if let Some(LeftPopup::Btw(BtwMode::History { open })) = &mut self.left_popup {
+            *open = (*open != Some(id)).then_some(id);
+        }
     }
 
     /// Close whichever left popup is open (Esc, its x, another popup taking the spot).

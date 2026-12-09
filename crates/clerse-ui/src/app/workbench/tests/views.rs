@@ -284,16 +284,16 @@ fn the_views_list_and_the_btw_history_take_turns_and_a_closed_list_fades_out(
 ) {
     let (wb, cx) = open_live(cx);
     let win = wb.read_with(cx, |t, _| t.scene.selected.unwrap());
-    wb.update(cx, |t, cx| t.toggle_btw_history(win, cx));
-    assert!(wb.read_with(cx, |t, _| t.btw.history.is_some()));
+    wb.update_in(cx, |t, window, cx| t.toggle_btw_history(win, window, cx));
+    assert!(wb.read_with(cx, |t, _| t.live_ref().unwrap().model.btw_mode().is_some()));
     cx.simulate_keystrokes("a");
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
     wb.read_with(cx, |t, _| {
-        assert!(t.btw.history.is_none());
+        assert!(t.live_ref().unwrap().model.btw_mode().is_none());
         assert!(t.live_ref().unwrap().model.views_open());
     });
-    wb.update(cx, |t, cx| t.toggle_btw_history(win, cx));
+    wb.update_in(cx, |t, window, cx| t.toggle_btw_history(win, window, cx));
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
     assert!(!wb.read_with(cx, |t, _| t.live_ref().unwrap().model.views_open()));

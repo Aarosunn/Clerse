@@ -18,7 +18,7 @@ pub fn all_names() -> Vec<&'static str> {
 
 /// Dev-only canvas fixtures (not mockups): `canvas-md` shows Markdown through the real parser;
 /// `splash` is the empty canvas with the launch splash over it (main.rs turns the splash on).
-pub const DEV: [&str; 13] = [
+pub const DEV: [&str; 14] = [
     "canvas-md",
     "splash",
     "canvas-turns",
@@ -36,6 +36,8 @@ pub const DEV: [&str; 13] = [
     "canvas-views",
     // C8: canvas-1 after its chat was dragged by its head.
     "canvas-moved",
+    // C16: canvas-1 with its chat's btw history open, one row expanded.
+    "canvas-btw",
 ];
 
 /// Menu and overlay fixtures: loaded by `menu::load` (a `MenuScene`, not a [`Scene`]).
@@ -119,6 +121,41 @@ pub fn views_rows() -> Vec<crate::viewer::CollectionRow> {
     .collect()
 }
 
+/// The rows of the `canvas-btw` fixture's history: three btws, the middle one has a branch.
+pub fn btw_rows() -> Vec<crate::btw::HistoryRow> {
+    let row = |id, question: &str, answer: &str, age: &str, has_branch| crate::btw::HistoryRow {
+        id,
+        question: question.into(),
+        answer: answer.into(),
+        age: age.into(),
+        has_branch,
+        done: true,
+    };
+    vec![
+        row(
+            3,
+            "Why a Mutex here?",
+            "The pool is shared by every turn, and a turn may start while another one is still writing.",
+            "2 min ago",
+            false,
+        ),
+        row(
+            2,
+            "What does the daemon do on a dropped socket?",
+            "It keeps the turn running and replays the events the client missed once it is back. A client that never returns is noticed after a minute.",
+            "14 min ago",
+            true,
+        ),
+        row(
+            1,
+            "Is the order of events guaranteed?",
+            "Yes, per chat: each event carries a sequence number.",
+            "1 h ago",
+            false,
+        ),
+    ]
+}
+
 pub fn load(name: &str) -> Option<Scene> {
     let mut scene = match name {
         "canvas-1" => canvas_1(),
@@ -140,6 +177,8 @@ pub fn load(name: &str) -> Option<Scene> {
         "canvas-keys" => canvas_1(),
         // The Views list is opened by main.rs over [`views_rows`]; the scene is the plain canvas.
         "canvas-views" => canvas_1(),
+        // The btw history is opened by main.rs over [`btw_rows`]; the scene is the plain canvas.
+        "canvas-btw" => canvas_1(),
         "canvas-diff-failed" => canvas_diff(Some("Edit did not apply \u{b7} Nothing changed")),
         "canvas-resized" => canvas_resized(),
         "canvas-moved" => canvas_moved(),

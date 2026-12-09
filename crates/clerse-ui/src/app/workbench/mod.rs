@@ -431,6 +431,7 @@ impl Render for Workbench {
         self.measure_new_chat(window);
         self.refresh(cx);
         self.sync_views_popup(cx);
+        self.sync_btw_panel();
         // Painted fields rewrite their bounds below; one not drawn this frame keeps no dead
         // rectangle for the shift-pan test.
         for i in [&self.input, &self.path_input] {
