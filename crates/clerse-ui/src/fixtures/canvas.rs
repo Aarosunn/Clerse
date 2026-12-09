@@ -75,6 +75,7 @@ pub(super) fn canvas_1() -> Scene {
         agents: None,
         scale: 1.0,
         branch: None,
+        chat: true,
         rect: r(382.0, 124.0, 511.0, 773.0),
         body: Body::Thread {
             items: main_items,
@@ -102,6 +103,7 @@ pub(super) fn canvas_1() -> Scene {
         agents: None,
         scale: 1.0,
         branch: None,
+        chat: true,
         rect: r(960.0, 121.0, 588.0, 186.0),
         body: Body::Thread {
             items: vec![
@@ -138,6 +140,7 @@ pub(super) fn canvas_1() -> Scene {
         agents: None,
         scale: 1.0,
         branch: None,
+        chat: true,
         rect: r(960.0, 338.0, 588.0, 187.0),
         body: Body::Thread {
             items: vec![
@@ -185,6 +188,7 @@ pub(super) fn canvas_1() -> Scene {
         agents: None,
         scale: 1.0,
         branch: None,
+        chat: false,
         rect: r(960.0, 624.0, 583.0, 171.0),
         body: Body::Diff {
             before: vec![
@@ -850,6 +854,7 @@ pub(super) fn canvas_modes() -> Scene {
             mode: Some(P::Bypass),
             rect: w.rect,
             branch: None,
+            chat: false,
             ..base
         };
     }

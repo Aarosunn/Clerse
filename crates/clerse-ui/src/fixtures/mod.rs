@@ -1188,6 +1188,7 @@ fn folded(
         tabs: vec![],
         scale: 1.0,
         branch: None,
+        chat: false,
         rect,
         body: Body::Empty,
     }
@@ -1316,6 +1317,7 @@ fn win(
         tabs: vec![],
         scale: 1.0,
         branch: None,
+        chat: false,
         rect,
         body,
     }

@@ -48,6 +48,32 @@ fn the_arrows_expand_a_chat_and_put_it_back_exactly_sending_nothing(cx: &mut Tes
     assert!(sent(&wb, cx).is_empty(), "nothing for the daemon");
 }
 
+/// R-A6: only a chat goes full screen, even a branch whose title slugs to "main".
+#[gpui::test]
+fn a_branch_titled_main_does_not_expand(cx: &mut TestAppContext) {
+    let (wb, cx) = open_chat(cx);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        // 1 → 2 → 3 → 4 is the chat; 5 forks reply 2.
+        l.model.nodes.push(node(3, Some(2), Role::User));
+        l.model.nodes.push(node(4, Some(3), Role::Assistant));
+        let mut b = node(5, Some(2), Role::User);
+        b.content.text = "Main".into();
+        l.model.nodes.push(b);
+        l.model.nodes.push(node(6, Some(5), Role::Assistant));
+        l.dirty = true;
+    });
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    let branch = wb.read_with(cx, |t, _| {
+        let w = t.scene.windows.iter().find(|w| w.id == 5).unwrap();
+        (w.branch.clone(), w.chat)
+    });
+    assert_eq!(branch, (Some("main".into()), false));
+    wb.update_in(cx, |t, w, cx| t.win_event(WinEvent::Expand(5), w, cx));
+    assert_eq!(expanded(&wb, cx), None, "a branch stays where it is");
+}
+
 #[gpui::test]
 fn selecting_another_chat_puts_the_expanded_one_back_first(cx: &mut TestAppContext) {
     let (wb, cx) = open_chat(cx);

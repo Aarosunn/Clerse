@@ -262,6 +262,7 @@ fn the_chain_links_to_the_closest_chat_and_unlinks() {
         linked: false,
         scale: 1.,
         branch: None,
+        chat: false,
         rect: Rect {
             x,
             y: 0.,

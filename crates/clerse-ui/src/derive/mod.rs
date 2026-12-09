@@ -545,6 +545,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
             agents: None,
             scale: 1.0,
             branch: None,
+            chat: false,
             rect: *rect,
             body: Body::Terminal {
                 lines: f.lines.clone(),

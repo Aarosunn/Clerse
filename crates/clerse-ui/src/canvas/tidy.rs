@@ -225,6 +225,7 @@ mod tests {
             tabs: vec![],
             scale: 1.,
             branch: None,
+            chat: false,
             rect: r,
             body: Body::Empty,
             about: None,

@@ -143,6 +143,9 @@ pub struct Win {
     pub scale: f32,
     /// Branch name shown on this thread's composer tab when it is selected ("main", "per-tool").
     pub branch: Option<String>,
+    /// A chat's own window (its main chain, or the empty project's "New chat"), not a branch or
+    /// a View: only a chat goes full screen (C12) and closes with x.
+    pub chat: bool,
     pub rect: Rect,
     pub body: Body,
     /// A chat's one-line description row above its messages (`None`: no row; an empty chat and

@@ -175,6 +175,7 @@ mod tests {
             agents: None,
             scale: 1.,
             branch: None,
+            chat: false,
             rect: Rect {
                 x: 1.,
                 y: 2.,

@@ -35,6 +35,7 @@ pub(super) fn view_window(
         linked: v.linked_id.is_some(),
         scale: 1.0,
         branch: None,
+        chat: false,
         rect,
         body,
         tabs: v
@@ -407,6 +408,7 @@ pub(super) fn thread_win(
         tabs: vec![],
         scale: 1.0,
         branch: Some(branch),
+        chat: head.is_none() || chat_root.is_some(),
         rect,
         about: chat_root.filter(|_| !items.is_empty()).map(|root| About {
             text: root.content.description.clone().unwrap_or_default(),

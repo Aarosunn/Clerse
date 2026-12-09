@@ -31,7 +31,7 @@ use crate::app::workbench::{Source, Workbench};
 use crate::canvas::camera::Ease;
 use crate::canvas::fit::{BAR_DEPTH, CRUMB_DEPTH};
 use crate::canvas::paint::size_f;
-use crate::canvas::scene::{Expanded, Rect, WinId, WinKind};
+use crate::canvas::scene::{Expanded, Rect, WinId};
 
 /// The camera's zoom in full screen.
 pub const ZOOM: f32 = 0.8;
@@ -125,7 +125,7 @@ impl Workbench {
             self.refresh(cx);
         }
         let own = (self.scene.windows.iter())
-            .find(|w| w.id == id && w.kind == WinKind::Thread && !w.folded)
+            .find(|w| w.id == id && w.chat && !w.folded)
             .map(|w| w.rect);
         let Some(own) = own.filter(|_| self.scene.selected == Some(id)) else {
             return;
@@ -308,7 +308,7 @@ mod tests {
     fn views_and_the_minimap_are_not_drawn_while_a_chat_is_expanded() {
         let plain = crate::fixtures::load("canvas-1").unwrap();
         let views: Vec<WinId> = (plain.windows.iter())
-            .filter(|w| w.kind != WinKind::Thread)
+            .filter(|w| w.kind != crate::canvas::scene::WinKind::Thread)
             .map(|w| w.id)
             .collect();
         assert!(!views.is_empty() && plain.map_ask() == MapAsk::Open);

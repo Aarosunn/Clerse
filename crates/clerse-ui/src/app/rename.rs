@@ -65,6 +65,7 @@ mod tests {
             agents: None,
             scale: 1.0,
             branch: branch.map(str::to_string),
+            chat: branch == Some("main"),
             rect: Rect {
                 x: 0.,
                 y: 0.,

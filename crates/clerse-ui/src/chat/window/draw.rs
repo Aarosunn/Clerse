@@ -157,8 +157,7 @@ impl ThreadWindow {
         };
         // A chat's arrows put it in full screen and back (C12); a branch has no such control in
         // the artifact, so its glyph keeps the focus stage.
-        let chat = w.kind == WinKind::Thread && w.branch.as_deref() == Some("main");
-        let arrows = if chat {
+        let arrows = if w.chat {
             WinEvent::Expand(id)
         } else {
             WinEvent::Focus(id)
@@ -180,11 +179,7 @@ impl ThreadWindow {
         // A real chat or branch (not the empty project's "New chat") can go: x closes a chat,
         // the bin deletes a branch.
         if w.kind == WinKind::Thread && id != crate::derive::EMPTY_WIN {
-            let glyph = if w.branch.as_deref() == Some("main") {
-                Icon::X
-            } else {
-                Icon::Trash2
-            };
+            let glyph = if w.chat { Icon::X } else { Icon::Trash2 };
             frame = frame.on_close(glyph, self.emit_click(WinEvent::Close(id)));
         }
         if crate::app::rename::can_rename(w) {
