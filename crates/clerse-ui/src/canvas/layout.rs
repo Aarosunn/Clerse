@@ -44,13 +44,33 @@ const ROW_W: f32 = 547.;
 const ROW_INSET: f32 = 18.;
 const ROW_PAD_TOP: f32 = 20.;
 const ROW_PAD_BOTTOM: f32 = 35.;
-pub const CHAT_W: f32 = 511.;
-pub const CHAT_H: f32 = 773.;
 
-/// Branch windows (preview polish D1): width; a branch of the chat starts `BRANCH_IN_X` in from
-/// the chat's right edge and `BRANCH_BELOW` under it; a branch of a branch `SUB_RIGHT` right of
-/// its parent and `SUB_DOWN` below its top; stacked siblings are `BRANCH_STACK` apart.
-pub const BRANCH_W: f32 = 588.;
+/// A new chat's size caps (preview `homeSize`): a chat is never created wider or taller.
+pub const CHAT_MAX_W: f32 = 860.;
+pub const CHAT_MAX_H: f32 = 900.;
+/// The smallest chat (preview `place`): below about 390 px the composer's tool row cannot fit.
+pub const CHAT_MIN_W: f32 = 390.;
+pub const CHAT_MIN_H: f32 = 250.;
+/// Canvas kept round a new chat (world px at the home zoom): beside it, and above plus below it.
+const CHAT_MARGIN_W: f32 = 140.;
+const CHAT_MARGIN_H: f32 = 200.;
+
+/// A new chat's size (preview `homeSize`): the canvas viewport `view_w` x `view_h` (screen px)
+/// seen at the home zoom, less a margin, capped at 860 x 900 and at least the smallest chat.
+/// Measured at the home zoom so a chat made while zoomed out is not bigger. Also the size a
+/// double-click on a resize handle puts back.
+pub fn default_chat_size(view_w: f32, view_h: f32, zoom_home: f32) -> (f32, f32) {
+    let (w, h) = (view_w / zoom_home, view_h / zoom_home);
+    (
+        (w - CHAT_MARGIN_W).clamp(CHAT_MIN_W, CHAT_MAX_W),
+        (h - CHAT_MARGIN_H).clamp(CHAT_MIN_H, CHAT_MAX_H),
+    )
+}
+
+/// Branch windows (preview polish D1; a branch is a chat, so it has a chat's size): a branch of
+/// the chat starts `BRANCH_IN_X` in from the chat's right edge and `BRANCH_BELOW` under it; a
+/// branch of a branch `SUB_RIGHT` right of its parent and `SUB_DOWN` below its top; stacked
+/// siblings are `BRANCH_STACK` apart.
 const BRANCH_IN_X: f32 = 56.;
 const BRANCH_BELOW: f32 = 26.;
 const SUB_RIGHT: f32 = 28.;
@@ -84,14 +104,16 @@ pub struct ChatIn {
     pub branches: Vec<BranchIn>,
     /// Its open Views' widths ([`VIEW_W`], or `DIFF_WIN_W` for one showing a diff).
     pub viewers: Vec<f32>,
+    /// The chat window's size (w, h): [`default_chat_size`] as measured when it was made.
+    pub size: (f32, f32),
 }
 
 /// A branch window: its parent window (`None` = the chat window, `Some(i)` = branch `i` of the
-/// same chat, which comes earlier) and its height.
+/// same chat, which comes earlier) and its size (w, h), like a chat's ([`ChatIn::size`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BranchIn {
     pub parent: Option<usize>,
-    pub h: f32,
+    pub size: (f32, f32),
 }
 
 /// One chat row's rects, in the order given.
@@ -148,8 +170,8 @@ fn row(c: &ChatIn, top: f32) -> ChatOut {
     let main = Rect {
         x: ROW_X + ROW_INSET,
         y: top + ROW_PAD_TOP,
-        w: CHAT_W,
-        h: CHAT_H,
+        w: c.size.0,
+        h: c.size.1,
     };
     // Next free y per depth, so siblings and cousins at one depth never overlap.
     let mut cols: Vec<f32> = vec![];
@@ -171,8 +193,8 @@ fn row(c: &ChatIn, top: f32) -> ChatOut {
         let r = Rect {
             x,
             y: y.max(cols[d]),
-            w: BRANCH_W,
-            h: b.h,
+            w: b.size.0,
+            h: b.size.1,
         };
         cols[d] = bottom(&r) + BRANCH_STACK;
         branches.push(r);
@@ -348,17 +370,54 @@ mod tests {
             label: "c".into(),
             branches: branches
                 .iter()
-                .map(|&(parent, h)| BranchIn { parent, h })
+                .map(|&(parent, h)| BranchIn {
+                    parent,
+                    size: (CHAT_MAX_W, h),
+                })
                 .collect(),
             viewers: vec![VIEW_W; viewers],
+            size: (CHAT_MAX_W, CHAT_MAX_H),
         }
+    }
+
+    #[test]
+    fn a_new_chat_is_the_canvas_at_home_zoom_less_a_margin() {
+        // 720 x 540 screen px at 90% = 800 x 600 world px: 140 off the width, 200 off the height.
+        let (w, h) = default_chat_size(720., 540., 0.9);
+        assert!(
+            (w - 660.).abs() < 1e-3 && (h - 400.).abs() < 1e-3,
+            "{w} x {h}"
+        );
+    }
+
+    #[test]
+    fn a_new_chat_is_at_most_860_by_900() {
+        assert_eq!(default_chat_size(2000., 1200., 0.9), (860., 900.));
+        // Each cap on its own: a wide short canvas, a narrow tall one.
+        assert_eq!(default_chat_size(2000., 540., 0.9).0, 860.);
+        assert_eq!(default_chat_size(720., 1200., 0.9).1, 900.);
+    }
+
+    #[test]
+    fn a_new_chat_on_a_tiny_canvas_is_the_smallest_chat() {
+        assert_eq!(default_chat_size(300., 200., 0.9), (CHAT_MIN_W, CHAT_MIN_H));
+    }
+
+    #[test]
+    fn a_chat_window_has_the_size_its_row_was_given() {
+        let mut small = chat(&[], 0);
+        small.size = (500., 420.);
+        let l = workbench(0, &[small, chat(&[], 0)], 0);
+        let (a, b) = (l.chats[0].main, l.chats[1].main);
+        assert_eq!((a.w, a.h), (500., 420.));
+        assert_eq!((b.w, b.h), (CHAT_MAX_W, CHAT_MAX_H));
     }
 
     #[test]
     fn first_chat_keeps_canvas_1s_place_and_rows_stack_down() {
         let l = workbench(0, &[chat(&[], 0), chat(&[], 1)], 0);
         let a = l.chats[0].main;
-        assert_eq!((a.x, a.y, a.w, a.h), (382., 124., 511., 773.));
+        assert_eq!((a.x, a.y, a.w, a.h), (382., 124., 860., 900.));
         let b = l.chats[1].main;
         // Rows = chats: the second sits below the first's whole section, same x.
         assert_eq!(b.x, a.x);

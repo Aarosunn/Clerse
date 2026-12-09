@@ -191,7 +191,7 @@ fn fork_in_the_middle_is_a_second_window_with_a_branch_link() {
 }
 
 #[test]
-fn a_branch_window_fits_its_composer_and_a_long_slug_is_capped() {
+fn a_branch_window_has_a_chats_size_and_a_long_slug_is_capped() {
     // 1 → 2 → 3 → 4, and 5 → 6 forked from reply 2 with a long-worded prompt.
     let mut nodes = chain();
     nodes.extend([
@@ -209,15 +209,22 @@ fn a_branch_window_fits_its_composer_and_a_long_slug_is_capped() {
     let branch = win(&d, 5).branch.clone().unwrap();
     assert!(branch.chars().count() <= 24, "{branch}");
     assert!(branch.starts_with("internationalisation-"), "{branch}");
-    let unselected = win(&d, 5).rect.h;
-    // Selected: the full composer joins, so the window grows instead of hiding its messages.
+    // A branch is a chat: a new chat's size (unmeasured canvas: the caps), like its chat's,
+    // selected or not (the full composer fits inside; longer threads scroll).
+    let size = |d: &Derived, id| (win(d, id).rect.w, win(d, id).rect.h);
+    assert_eq!(size(&d, 5), (860., 900.));
+    assert_eq!(size(&d, 1), (860., 900.));
     m.select(Some(6));
     let d = run(&m, &UiState::default());
-    let selected = win(&d, 5).rect.h;
-    assert!(selected > unselected, "{unselected} -> {selected}");
-    assert!((220. ..=420.).contains(&selected));
-    // The main thread stays the tall column.
-    assert_eq!(win(&d, 1).rect.h, 773.);
+    assert_eq!(size(&d, 5), (860., 900.));
+    // Measured, it keeps the size it was made with, like a chat.
+    let mut ui = UiState {
+        new_chat_size: Some((700., 600.)),
+        ..Default::default()
+    };
+    ui.keep_chat_sizes(&run(&m, &ui));
+    ui.new_chat_size = Some((500., 400.));
+    assert_eq!(size(&run(&m, &ui), 5), (700., 600.));
 }
 
 #[test]
@@ -821,6 +828,60 @@ fn no_project_and_empty_project() {
     let d = run(&model(vec![]), &UiState::default());
     assert_eq!(threads(&d), [clerse_ui::derive::EMPTY_WIN]);
     assert_eq!(d.scene.selected, Some(clerse_ui::derive::EMPTY_WIN));
+}
+
+#[test]
+fn the_empty_projects_new_chat_follows_the_canvas() {
+    let m = model(vec![]);
+    let size = |ui: &UiState| {
+        let r = win(&run(&m, ui), clerse_ui::derive::EMPTY_WIN).rect;
+        (r.w, r.h)
+    };
+    // Unmeasured: the caps. Measured: the canvas's size, every time (no chat is made yet).
+    assert_eq!(size(&UiState::default()), (860., 900.));
+    let mut ui = UiState {
+        new_chat_size: Some((700., 600.)),
+        ..Default::default()
+    };
+    assert_eq!(size(&ui), (700., 600.));
+    ui.keep_chat_sizes(&run(&m, &ui));
+    ui.new_chat_size = Some((650., 500.));
+    assert_eq!(size(&ui), (650., 500.));
+}
+
+#[test]
+fn a_chat_keeps_the_size_it_was_made_with_and_a_stored_size_wins() {
+    let mut nodes = chain();
+    let mut ui = UiState {
+        new_chat_size: Some((700., 600.)),
+        ..Default::default()
+    };
+    let d = run(&model(nodes.clone()), &ui);
+    assert_eq!(d.sizes, [(1, (700., 600.))]);
+    ui.keep_chat_sizes(&d);
+    // The canvas shrinks, then a second chat is made: only the new chat gets the new size.
+    ui.new_chat_size = Some((500., 400.));
+    nodes.extend([u(10, None), a(11, 10)]);
+    let mut m = model(nodes);
+    let d = run(&m, &ui);
+    let size = |d: &Derived, id| (win(d, id).rect.w, win(d, id).rect.h);
+    assert_eq!(size(&d, 1), (700., 600.));
+    assert_eq!(size(&d, 10), (500., 400.));
+    ui.keep_chat_sizes(&d);
+    assert_eq!(ui.chat_size[&10], (500., 400.));
+    // A size the user stored (`canvas.set` w/h) wins over the kept one.
+    m.layout = Some(clerse_protocol::CanvasLayout {
+        camera: None,
+        windows: vec![clerse_protocol::WindowPlacement {
+            kind: clerse_protocol::WindowKind::Chat,
+            id: 1,
+            x: 40.,
+            y: 50.,
+            w: 610.,
+            h: 480.,
+        }],
+    });
+    assert_eq!(size(&run(&m, &ui), 1), (610., 480.));
 }
 
 #[test]

@@ -98,7 +98,7 @@ impl Workbench {
         };
         t.zoom_about(zoom, point(c.x + c.w / 2., c.y + c.h / 2.));
         if dir == 0.
-            && let Some(win) = self.home_win(c)
+            && let Some(win) = self.home_win()
         {
             // On a fresh project the home chat goes back in place too.
             let (x, y) = home_pan(win, c);
