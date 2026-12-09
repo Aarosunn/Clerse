@@ -304,3 +304,126 @@ fn a_drag_on_the_corner_handle_resizes_the_chat_and_saves_once(cx: &mut TestAppC
         )
     });
 }
+
+/// The `canvas.set` placements in `calls`, in order.
+fn placements(calls: &[Call]) -> Vec<clerse_protocol::WindowPlacement> {
+    calls
+        .iter()
+        .filter_map(|c| match c {
+            Call::CanvasSet { layout, .. } => Some(layout.windows.clone()),
+            _ => None,
+        })
+        .flatten()
+        .collect()
+}
+
+/// A double-click at `at`: two presses, the second counted as the second click.
+fn double_click(cx: &mut VisualTestContext, at: Point<Pixels>) {
+    let m = Modifiers::default();
+    cx.simulate_mouse_move(at, None, m);
+    for click_count in [1, 2] {
+        cx.simulate_event(gpui::MouseDownEvent {
+            button: MouseButton::Left,
+            position: at,
+            modifiers: m,
+            click_count,
+            first_mouse: false,
+        });
+        cx.simulate_mouse_up(at, MouseButton::Left, m);
+    }
+    cx.run_until_parked();
+}
+
+/// C7: a double-click on a chat's resize handle puts a new chat's size back where the chat
+/// stands, saved once (`canvas.set`), and says so. The reset rect is `canvas::resize::reset`'s.
+#[gpui::test]
+fn a_double_click_on_a_handle_puts_a_new_chats_size_back(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    let id: WinId = 1;
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.ui.chat_size.insert(id, (700., 400.));
+        l.dirty = true;
+    });
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    let before = rect_of(&wb, cx, id);
+    assert_eq!((before.w, before.h), (700., 400.));
+    sent(&wb, cx);
+    let right = cx
+        .debug_bounds("resize-1-Right")
+        .expect("the chat has a right handle");
+    double_click(cx, right.center());
+    let calls = sent(&wb, cx);
+    let p = placements(&calls);
+    assert_eq!(p.len(), 1, "saved once: {calls:?}");
+    let default = wb.read_with(cx, |t, _| t.live_ref().unwrap().ui.new_chat_size());
+    assert_eq!((p[0].x as f32, p[0].y as f32), (before.x, before.y));
+    assert_eq!((p[0].w as f32, p[0].h as f32), default);
+    let r = rect_of(&wb, cx, id);
+    assert_eq!(
+        (r.x, r.y, r.w, r.h),
+        (before.x, before.y, default.0, default.1)
+    );
+    wb.read_with(cx, |t, _| {
+        assert_eq!(
+            t.live_ref().unwrap().model.status,
+            "back to a new chat's size (it stays where it is)"
+        );
+        assert!(t.win_resize.is_none(), "the second press starts no resize");
+    });
+}
+
+/// C7: a View has the same handles (`HandleSpec::VIEW`, over the whole View): its corner
+/// resizes it down to 300 x 220 and saves the View's placement once on the release; a
+/// double-click saves size 0, so it takes a new View's derived size again.
+#[gpui::test]
+fn a_views_corner_resizes_it_and_a_double_click_resets_it(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with_tabs(cx);
+    let id = crate::viewer::view_win(1);
+    let before = rect_of(&wb, cx, id);
+    // The View sits right of the chat, its corner past the window's edge: pan it into view.
+    wb.update(cx, |t, _| {
+        t.glide = None;
+        t.camera.pan.x = 400. - before.x * t.camera.zoom;
+    });
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    sent(&wb, cx);
+    let corner = cx
+        .debug_bounds(Box::leak(format!("resize-{id}-Corner").into_boxed_str()))
+        .expect("the View has a corner handle")
+        .center();
+    let m = Modifiers::default();
+    cx.simulate_mouse_move(corner, None, m);
+    cx.simulate_mouse_down(corner, MouseButton::Left, m);
+    // Far up-left, still inside the window: past the View's minimum at any zoom.
+    let to = corner - point(px(450.), px(450.));
+    cx.simulate_mouse_move(to, Some(MouseButton::Left), m);
+    cx.simulate_mouse_up(to, MouseButton::Left, m);
+    cx.run_until_parked();
+    let p = placements(&sent(&wb, cx));
+    assert_eq!(p.len(), 1);
+    assert_eq!(p[0].kind, clerse_protocol::WindowKind::View);
+    assert_eq!((p[0].w as f32, p[0].h as f32), (300., 220.), "its minimum");
+    let small = rect_of(&wb, cx, id);
+    assert_eq!(
+        (small.x, small.y, small.w, small.h),
+        (before.x, before.y, 300., 220.)
+    );
+    let corner = cx
+        .debug_bounds(Box::leak(format!("resize-{id}-Corner").into_boxed_str()))
+        .unwrap()
+        .center();
+    double_click(cx, corner);
+    let p = placements(&sent(&wb, cx));
+    assert_eq!(p.len(), 1);
+    assert_eq!((p[0].w, p[0].h), (0., 0.), "the derived size again");
+    assert_eq!(rect_of(&wb, cx, id), before);
+    wb.read_with(cx, |t, _| {
+        assert_eq!(
+            t.live_ref().unwrap().model.status,
+            "View back to a new View's size"
+        )
+    });
+}

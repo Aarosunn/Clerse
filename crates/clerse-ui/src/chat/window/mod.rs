@@ -115,6 +115,8 @@ pub enum WinEvent {
         clerse_theme::components::HitZone,
         gpui::Point<gpui::Pixels>,
     ),
+    /// Double-click on a chat, branch or View's resize handle: back to the default size.
+    ResetSize(WinId),
 }
 
 pub struct ThreadWindow {

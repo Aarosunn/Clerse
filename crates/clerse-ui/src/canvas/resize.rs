@@ -1,24 +1,71 @@
-//! Resizing a chat or branch by its handles (C6; artifact `.rs-r` / `.rs-b` / `.rs-c`, chat
-//! index.html 2292-2295, branch 3010-3014): the right edge changes the width, the bottom edge
-//! the height, the corner both, by the pointer's move over the zoom. While the button is held
-//! the new size is a session override (`UiState::win_size`); the release saves it once as the
-//! window's placement (`canvas.set` w / h). Not undoable: the artifact has no undo for a resize.
-//! Impls on the workbench, plus the pure size arithmetic.
+//! Resizing a chat, branch or View by its handles (C6, C7; artifact `.rs-r` / `.rs-b` /
+//! `.rs-c`, chat index.html 2292-2297, branch 3010-3017, View 3690-3694): the right edge
+//! changes the width, the bottom edge the height, the corner both, by the pointer's move over
+//! the zoom. While the button is held the new size is a session override (`UiState::win_size`);
+//! the release saves it once as the window's placement (`canvas.set` w / h). A double-click on a
+//! handle puts the default size back where the window stands ([`reset`]), saved the same way.
+//! Not undoable: the artifact has no undo for a resize. Impls on the workbench, plus the pure
+//! size arithmetic.
 
 use std::collections::HashMap;
 
-use clerse_theme::components::HitZone;
+use clerse_theme::components::{HandleSpec, HitZone};
 use gpui::{Context, Pixels, Point};
 
 use crate::app::workbench::{Source, Workbench};
 use crate::canvas::layout::{CHAT_MIN_H, CHAT_MIN_W};
 use crate::canvas::placement;
 use crate::canvas::scene::{Rect, Win, WinId, WinKind};
+use crate::chat::live::Live;
 
 /// A branch's smallest size (artifact `Math.max(320, …)` / `Math.max(240, …)`, index.html 3013).
 /// A chat's is `place()`'s 390 x 250 (index.html 2268), the layout's `CHAT_MIN_W` / `CHAT_MIN_H`.
 pub const BRANCH_MIN_W: f32 = 320.;
 pub const BRANCH_MIN_H: f32 = 240.;
+/// A View's smallest size (artifact `Math.max(300, …)` / `Math.max(220, …)`, index.html 3690).
+pub const VIEW_MIN_W: f32 = 300.;
+pub const VIEW_MIN_H: f32 = 220.;
+
+/// What a resizable window is: each has its own minimum and default size.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sizable {
+    Chat,
+    Branch,
+    View,
+}
+
+impl Sizable {
+    /// The smallest size a handle drag leaves it.
+    pub const fn min(self) -> (f32, f32) {
+        match self {
+            Sizable::Chat => (CHAT_MIN_W, CHAT_MIN_H),
+            Sizable::Branch => (BRANCH_MIN_W, BRANCH_MIN_H),
+            Sizable::View => (VIEW_MIN_W, VIEW_MIN_H),
+        }
+    }
+
+    /// The status line after a double-click put the default size back (artifact `say`; a
+    /// branch says nothing, index.html 3016).
+    pub const fn reset_note(self) -> Option<&'static str> {
+        match self {
+            Sizable::Chat => Some("back to a new chat's size (it stays where it is)"),
+            Sizable::Branch => None,
+            Sizable::View => Some("View back to a new View's size"),
+        }
+    }
+}
+
+/// The rect a double-click on a handle of window `kind` at `rect` puts back: the same top-left
+/// (it stays where it is) at the default size. A chat or branch takes a new chat's size for the
+/// canvas as it is now, `new_chat` (artifact `homeSize()`); a View takes size 0, which a
+/// placement reads as "the derived size": a new View's (artifact `vwSize()`, `v.sized = false`).
+pub fn reset(kind: Sizable, rect: Rect, new_chat: (f32, f32)) -> Rect {
+    let (w, h) = match kind {
+        Sizable::Chat | Sizable::Branch => new_chat,
+        Sizable::View => (0., 0.),
+    };
+    Rect { w, h, ..rect }
+}
 
 /// A resize in progress: which window, by which handle, the pointer where it was pressed, and
 /// the window's size then (canvas px).
@@ -52,42 +99,102 @@ pub fn resized(
 }
 
 /// Whether window `w` shows resize handles: an open chat or branch window that is a real
-/// thread (not the empty project's "New chat", which has no node to save a size for). A
-/// folded (parked) window has no edges. The guard point for full screen (C12): an expanded
-/// window does not resize (artifact `box.before`), so its check belongs here.
+/// thread (not the empty project's "New chat", which has no node to save a size for), or an
+/// open View. A folded (parked, minimised) window has no edges (artifact `.vmin .rs` hidden);
+/// a pinned file is not saved, so it has none either. The guard point for full screen (C12):
+/// an expanded window does not resize (artifact `box.before`), so its check belongs here.
 pub fn resizable(w: &Win) -> bool {
-    w.kind == WinKind::Thread && !w.folded && w.id != crate::derive::EMPTY_WIN
+    let thread = w.kind == WinKind::Thread && w.id != crate::derive::EMPTY_WIN;
+    let view = crate::viewer::view_of_win(w.id).is_some();
+    (thread || view) && !w.folded
+}
+
+/// Where window `w`'s handles sit: a View's hang off the whole View (`HandleSpec::VIEW`), a
+/// chat's or branch's off its body below the head (`HandleSpec::CHAT`; `true`: below the head).
+pub fn handle_spec(w: &Win) -> (&'static HandleSpec, bool) {
+    if crate::viewer::view_of_win(w.id).is_some() {
+        (&HandleSpec::VIEW, false)
+    } else {
+        (&HandleSpec::CHAT, true)
+    }
+}
+
+/// Save window `id` at `rect` as its placement (`canvas.set`, no undo step); nothing is sent
+/// when it is already saved so.
+fn save_rect(l: &mut Live, windows: &[Win], id: WinId, rect: Rect) {
+    let rects = HashMap::from([(id, rect)]);
+    let saved = l.model.layout.clone().unwrap_or_default();
+    let nodes = &l.model.nodes;
+    let is_root = |w: WinId| {
+        nodes
+            .iter()
+            .any(|n| n.id as WinId == w && n.parent_id.is_none())
+    };
+    let layout = placement::place(&saved, windows, &rects, is_root);
+    if layout.windows != saved.windows {
+        let calls = l.model.set_layout(layout, None);
+        l.send_all(calls);
+    }
 }
 
 impl Workbench {
-    /// A press on a handle of window `id`: the resize starts from its drawn size.
-    pub(crate) fn start_resize(&mut self, id: WinId, zone: HitZone, at: Point<Pixels>) {
-        let Some(w) = self.scene.windows.iter().find(|w| w.id == id) else {
-            return;
-        };
-        if !resizable(w) || zone == HitZone::Head {
-            return;
+    /// Window `id` when it can resize now (live mode, [`resizable`]): what it is and its drawn rect.
+    fn sizable(&self, id: WinId) -> Option<(Sizable, Rect)> {
+        let w = self.scene.windows.iter().find(|w| w.id == id)?;
+        if !resizable(w) {
+            return None;
         }
-        let Some(l) = self.live_ref() else {
-            return;
-        };
-        let root = l
+        let l = self.live_ref()?;
+        let kind = if crate::viewer::view_of_win(id).is_some() {
+            Sizable::View
+        } else if l
             .model
             .nodes
             .iter()
-            .any(|n| n.id as WinId == id && n.parent_id.is_none());
-        let min = if root {
-            (CHAT_MIN_W, CHAT_MIN_H)
+            .any(|n| n.id as WinId == id && n.parent_id.is_none())
+        {
+            Sizable::Chat
         } else {
-            (BRANCH_MIN_W, BRANCH_MIN_H)
+            Sizable::Branch
+        };
+        Some((kind, w.rect))
+    }
+
+    /// A press on a handle of window `id`: the resize starts from its drawn size.
+    pub(crate) fn start_resize(&mut self, id: WinId, zone: HitZone, at: Point<Pixels>) {
+        if zone == HitZone::Head {
+            return;
+        }
+        let Some((kind, rect)) = self.sizable(id) else {
+            return;
         };
         self.win_resize = Some(Resize {
             id,
             zone,
             from: at,
-            start: (w.rect.w, w.rect.h),
-            min,
+            start: (rect.w, rect.h),
+            min: kind.min(),
         });
+    }
+
+    /// A double-click on a handle of window `id`: the default size where it stands, saved once
+    /// (artifact index.html 2297, 3016, 3694). It snaps: Rust has no window glide yet.
+    pub(crate) fn reset_size(&mut self, id: WinId, cx: &mut Context<Self>) {
+        self.win_resize = None;
+        let Some((kind, rect)) = self.sizable(id) else {
+            return;
+        };
+        let Source::Live(l) = &mut self.source else {
+            return;
+        };
+        let to = reset(kind, rect, l.ui.new_chat_size());
+        l.ui.win_size.remove(&id);
+        save_rect(l, &self.scene.windows, id, to);
+        if let Some(note) = kind.reset_note() {
+            l.model.status = note.into();
+        }
+        l.dirty = true;
+        cx.notify();
     }
 
     /// The held pointer moved to `to`: the window takes its new size now (a session override).
@@ -126,19 +233,8 @@ impl Workbench {
         let Some(at) = self.scene.windows.iter().find(|w| w.id == r.id) else {
             return true;
         };
-        let rects = HashMap::from([(r.id, Rect { w, h, ..at.rect })]);
-        let saved = l.model.layout.clone().unwrap_or_default();
-        let nodes = &l.model.nodes;
-        let is_root = |w: WinId| {
-            nodes
-                .iter()
-                .any(|n| n.id as WinId == w && n.parent_id.is_none())
-        };
-        let layout = placement::place(&saved, &self.scene.windows, &rects, is_root);
-        if layout.windows != saved.windows {
-            let calls = l.model.set_layout(layout, None);
-            l.send_all(calls);
-        }
+        let rect = Rect { w, h, ..at.rect };
+        save_rect(l, &self.scene.windows, r.id, rect);
         true
     }
 }
@@ -196,5 +292,57 @@ mod tests {
             resized((600., 500.), (10., 10.), 1., HitZone::Head, MIN),
             (600., 500.)
         );
+    }
+
+    #[test]
+    fn a_view_shrinks_to_300_by_220_and_no_further() {
+        let view = Sizable::View.min();
+        assert_eq!(view, (300., 220.));
+        assert_eq!(
+            resized((460., 460.), (-900., -900.), 1., HitZone::Corner, view),
+            view
+        );
+        assert_eq!(
+            resized((460., 460.), (-100., 0.), 1., HitZone::Right, view),
+            (360., 460.)
+        );
+        assert_eq!(Sizable::Chat.min(), MIN);
+        assert_eq!(Sizable::Branch.min(), (BRANCH_MIN_W, BRANCH_MIN_H));
+    }
+
+    #[test]
+    fn a_reset_keeps_the_top_left_and_takes_a_new_chats_size_now() {
+        let at = Rect {
+            x: -120.,
+            y: 340.,
+            w: 1200.,
+            h: 300.,
+        };
+        // A new chat's size for the canvas as it is now (C5's default), not the old size.
+        let now = crate::canvas::layout::default_chat_size(1510., 964., 0.9);
+        for kind in [Sizable::Chat, Sizable::Branch] {
+            let r = reset(kind, at, now);
+            assert_eq!((r.x, r.y), (at.x, at.y), "{kind:?} stays where it is");
+            assert_eq!((r.w, r.h), now, "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn a_view_reset_keeps_its_spot_and_drops_its_size_for_the_derived_one() {
+        let at = Rect {
+            x: 900.,
+            y: 40.,
+            w: 700.,
+            h: 250.,
+        };
+        let r = reset(Sizable::View, at, (860., 871.));
+        assert_eq!(r, Rect { w: 0., h: 0., ..at });
+    }
+
+    #[test]
+    fn only_a_chat_and_a_view_say_their_reset() {
+        assert!(Sizable::Chat.reset_note().is_some());
+        assert!(Sizable::View.reset_note().is_some());
+        assert_eq!(Sizable::Branch.reset_note(), None);
     }
 }
