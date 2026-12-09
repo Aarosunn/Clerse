@@ -543,3 +543,214 @@ fn the_add_menus_note_is_an_empty_unlinked_view_at_the_selected_chat() {
     assert_eq!(tabs[0].text.as_deref(), Some(""));
     assert!(note_view(&m, None).is_err(), "a View belongs to a chat");
 }
+
+#[test]
+fn progress_tab_merges_plan_and_own_items_and_names_itself_done_of_total() {
+    use clerse_protocol::{PlanTask, TaskStatus};
+    let mut m = model();
+    let tab = ViewTab {
+        kind: ViewKind::Progress,
+        title: "progress".into(),
+        node_id: None,
+        tool_use_id: None,
+        path: None,
+        text: Some(String::new()),
+        media_type: None,
+        data: None,
+    };
+    let v = view(7, ViewState::Open, vec![tab.clone()]);
+    m.apply(Event::ViewUpdated { view: v.clone() });
+    // Empty: plain "progress" and empty lists.
+    assert_eq!(progress_title(&m, &v, &tab), "progress");
+    assert_eq!(
+        progress_body(&m, &v, &tab),
+        Body::Progress {
+            plan: vec![],
+            mine: vec![]
+        }
+    );
+    m.projects.push(clerse_protocol::Project {
+        id: 1,
+        path: "/w".into(),
+        name: "w".into(),
+        created_at: 0,
+        collection_id: 0,
+        state: clerse_protocol::ItemState::Active,
+        restored_at: None,
+    });
+    // Add Claude's plan (1 done, 1 doing, 1 todo) + 2 own items (1 done, 1 todo).
+    m.apply(Event::PlanUpdated {
+        node_id: 2,
+        tasks: vec![
+            PlanTask {
+                id: "1".into(),
+                subject: "Read spec".into(),
+                description: String::new(),
+                active_form: None,
+                status: TaskStatus::Completed,
+            },
+            PlanTask {
+                id: "2".into(),
+                subject: "Wire UI".into(),
+                description: String::new(),
+                active_form: Some("Wiring UI".into()),
+                status: TaskStatus::InProgress,
+            },
+            PlanTask {
+                id: "3".into(),
+                subject: "Run gate".into(),
+                description: String::new(),
+                active_form: None,
+                status: TaskStatus::Pending,
+            },
+        ],
+    });
+    let mut tab2 = tab;
+    tab2.text = Some("- [x] Check shots\n- [ ] Update map\n".into());
+    let v2 = view(7, ViewState::Open, vec![tab2.clone()]);
+    m.apply(Event::ViewUpdated { view: v2.clone() });
+    let Body::Progress { plan, mine } = progress_body(&m, &v2, &tab2) else {
+        panic!("expected Body::Progress")
+    };
+    assert_eq!(plan.len(), 3);
+    assert_eq!(plan[0].text, "Read spec");
+    assert_eq!(plan[1].text, "Wire UI");
+    assert_eq!(plan[2].text, "Run gate");
+    assert_eq!(
+        mine,
+        vec![("Check shots".into(), true), ("Update map".into(), false)]
+    );
+    assert_eq!(progress_title(&m, &v2, &tab2), "progress 2/5");
+    // Derived View tab carries the live n/total title.
+    let d = crate::derive::derive(&m, &crate::derive::UiState::default(), 0);
+    let win = d
+        .scene
+        .windows
+        .iter()
+        .find(|w| w.id == view_win(7))
+        .expect("progress View window");
+    assert_eq!(win.tabs[0].title, "progress 2/5");
+}
+
+#[test]
+fn add_item_trims_drops_control_chars_and_ignores_blank() {
+    let mut m = model();
+    let tab = ViewTab {
+        kind: ViewKind::Progress,
+        title: "progress".into(),
+        node_id: None,
+        tool_use_id: None,
+        path: None,
+        text: Some(String::new()),
+        media_type: None,
+        data: None,
+    };
+    m.apply(Event::ViewUpdated {
+        view: view(7, ViewState::Open, vec![tab]),
+    });
+    assert!(add_item(&m, 7, "").is_empty(), "empty ignored");
+    assert!(add_item(&m, 7, "   \t\n\r  ").is_empty(), "blank ignored");
+    let calls = add_item(&m, 7, "  ship\x07\nit\t  ");
+    let [
+        Call::ViewUpdate {
+            tabs: Some(tabs), ..
+        },
+    ] = &calls[..]
+    else {
+        panic!("{calls:?}")
+    };
+    assert_eq!(tabs[0].text.as_deref(), Some("- [ ] shipit\n"));
+}
+
+#[test]
+fn plan_card_hides_to_note_while_progress_tab_is_pinned_and_returns_when_closed() {
+    use clerse_protocol::{PlanTask, TaskStatus};
+    let mut m = model();
+    m.projects.push(clerse_protocol::Project {
+        id: 1,
+        path: "/w".into(),
+        name: "w".into(),
+        created_at: 0,
+        collection_id: 0,
+        state: clerse_protocol::ItemState::Active,
+        restored_at: None,
+    });
+    // Give assistant node 2 a TaskCreate tool call + a plan.
+    m.nodes[1].content.tools.push(ToolCall {
+        id: "tk1".into(),
+        name: "TaskCreate".into(),
+        input: serde_json::json!({ "subject": "One" }),
+        result: Some("ok".into()),
+        ..Default::default()
+    });
+    m.apply(Event::PlanUpdated {
+        node_id: 2,
+        tasks: vec![
+            PlanTask {
+                id: "1".into(),
+                subject: "One".into(),
+                description: String::new(),
+                active_form: None,
+                status: TaskStatus::Completed,
+            },
+            PlanTask {
+                id: "2".into(),
+                subject: "Two".into(),
+                description: String::new(),
+                active_form: None,
+                status: TaskStatus::Pending,
+            },
+        ],
+    });
+    let has_card = |m: &Model| {
+        let d = crate::derive::derive(m, &crate::derive::UiState::default(), 0);
+        d.scene.windows.iter().any(|w| match &w.body {
+            Body::Thread { items, .. } => items
+                .iter()
+                .any(|i| matches!(i, crate::canvas::scene::Item::Plan(_))),
+            _ => false,
+        })
+    };
+    let has_note = |m: &Model| {
+        let d = crate::derive::derive(m, &crate::derive::UiState::default(), 0);
+        d.scene.windows.iter().any(|w| match &w.body {
+            Body::Thread { items, .. } => items.iter().any(|i| {
+                matches!(
+                    i,
+                    crate::canvas::scene::Item::PlanNote { done: 1, total: 2 }
+                )
+            }),
+            _ => false,
+        })
+    };
+    assert!(!plan_pinned(&m, 2));
+    assert!(has_card(&m));
+    let tab = ViewTab {
+        kind: ViewKind::Progress,
+        title: "progress".into(),
+        node_id: None,
+        tool_use_id: None,
+        path: None,
+        text: Some(String::new()),
+        media_type: None,
+        data: None,
+    };
+    // Pinning (Open or Minimised) hides the card and leaves the quiet note.
+    m.apply(Event::ViewUpdated {
+        view: view(7, ViewState::Open, vec![tab.clone()]),
+    });
+    assert!(plan_pinned(&m, 2));
+    assert!(!has_card(&m));
+    assert!(has_note(&m));
+    m.apply(Event::ViewUpdated {
+        view: view(7, ViewState::Minimised, vec![tab.clone()]),
+    });
+    assert!(plan_pinned(&m, 2));
+    assert!(!has_card(&m));
+    // Closing the View brings the plan card back.
+    m.apply(Event::ViewUpdated {
+        view: view(7, ViewState::Closed, vec![tab]),
+    });
+    assert!(!plan_pinned(&m, 2));
+    assert!(has_card(&m));
+}

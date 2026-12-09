@@ -154,6 +154,7 @@ pub(super) fn tool_items(
     n: &Node,
     ui: &UiState,
     plan: Option<&[PlanStep]>,
+    plan_pinned: bool,
     pending: &[&PermissionRequest],
     now_ms: i64,
 ) -> Vec<Item> {
@@ -183,7 +184,7 @@ pub(super) fn tool_items(
                 && Some(i) == last_task
             {
                 flush(&mut run, &mut items);
-                items.push(if ui.plan_hidden.contains(&n.id) {
+                items.push(if plan_pinned || ui.plan_hidden.contains(&n.id) {
                     let done = steps.iter().filter(|s| s.state == PlanState::Done).count();
                     Item::PlanNote {
                         done,

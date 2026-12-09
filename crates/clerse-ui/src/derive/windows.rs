@@ -39,7 +39,11 @@ pub(super) fn view_window(
             .enumerate()
             .map(|(i, t)| WinTab {
                 id: viewer::tab_id(v.id, i),
-                title: t.title.clone(),
+                title: if t.kind == clerse_protocol::ViewKind::Progress {
+                    viewer::progress_title(model, v, t)
+                } else {
+                    t.title.clone()
+                },
                 active: i == shown,
             })
             .collect(),
@@ -232,7 +236,8 @@ pub(super) fn thread_win(
                     .filter(|r| Some(r.project_id) == model.project && r.node_id == n.id)
                     .collect();
                 let plan = plan.as_deref().filter(|_| plan_anchor == Some(n.id));
-                for it in tool_items(n, ctx.ui, plan, &mine, ctx.now_ms) {
+                let pinned = plan.is_some() && viewer::plan_pinned(model, n.id);
+                for it in tool_items(n, ctx.ui, plan, pinned, &mine, ctx.now_ms) {
                     push(&mut items, it);
                 }
             }

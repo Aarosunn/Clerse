@@ -394,10 +394,15 @@ pub fn toggle_item(model: &Model, id: ViewId, i: usize) -> Vec<Call> {
     })
 }
 
-/// Add an own item to View `id`'s progress tab.
+/// Add an own item to View `id`'s progress tab: control characters are dropped, ends are
+/// trimmed, and a blank line does nothing.
 pub fn add_item(model: &Model, id: ViewId, text: &str) -> Vec<Call> {
     let t: String = text.chars().filter(|c| !c.is_control()).collect();
-    edit_items(model, id, |v| v.push((t.trim().to_string(), false)))
+    let t = t.trim();
+    if t.is_empty() {
+        return vec![];
+    }
+    edit_items(model, id, |v| v.push((t.to_string(), false)))
 }
 
 /// The progress tab's body: the plan at the chat's newest node, and the own items.
@@ -411,6 +416,35 @@ pub fn progress_body(model: &Model, v: &View, tab: &ViewTab) -> Body {
             .unwrap_or_default(),
         mine: own_items(tab.text.as_deref().unwrap_or("")),
     }
+}
+
+/// The progress tab's title: `progress done/total` across Claude's plan and the user's own
+/// items, or plain `progress` when both are empty (artifact `planRender` / `named`).
+pub fn progress_title(model: &Model, v: &View, tab: &ViewTab) -> String {
+    let Body::Progress { plan, mine } = progress_body(model, v, tab) else {
+        return "progress".into();
+    };
+    let total = plan.len() + mine.len();
+    if total == 0 {
+        return "progress".into();
+    }
+    let done = plan
+        .iter()
+        .filter(|s| s.state == crate::canvas::scene::PlanState::Done)
+        .count()
+        + mine.iter().filter(|(_, d)| *d).count();
+    format!("progress {done}/{total}")
+}
+
+/// Whether any drawn View of `node`'s chat holds a Progress tab: while it does, the chat's
+/// plan card steps aside (artifact `planPinned`).
+pub fn plan_pinned(model: &Model, node: NodeId) -> bool {
+    let chat = root(model, node);
+    model.views.iter().any(|v| {
+        drawn(v)
+            && v.node_id.is_some_and(|n| root(model, n) == chat)
+            && v.tabs.iter().any(|t| t.kind == ViewKind::Progress)
+    })
 }
 
 /// The Add drawer's Progress row (V010 §4: ONE shared progress tab per chat): show the chat's
