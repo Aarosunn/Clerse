@@ -2,6 +2,7 @@
 //! component shows comes in as an argument. All sizes go through [`tokens::u`] (rems) so components
 //! zoom with the canvas; `px()` appears only for 1 px hairlines. Colours and fonts come from `tokens`.
 
+mod attempts;
 mod basic;
 mod choice;
 mod composer;
@@ -25,6 +26,7 @@ mod tab;
 mod views_panel;
 mod window;
 
+pub use attempts::*;
 pub use basic::*;
 pub use choice::*;
 pub use composer::*;

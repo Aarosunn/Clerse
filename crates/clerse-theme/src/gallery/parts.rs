@@ -159,6 +159,28 @@ fn suggest_demo(comp: R) -> Div {
         )))
 }
 
+/// Attempts pills: first of two (prev disabled), the middle of three that ran tools, the last.
+fn attempts_demo() -> Div {
+    let pill = |id: &str, index, count, ran_tools| {
+        div().flex().justify_end().child(attempts_pill(
+            s(id),
+            Attempts {
+                index,
+                count,
+                ran_tools,
+            },
+            std::rc::Rc::new(|_, _, _| {}),
+        ))
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap(u(10.))
+        .child(pill("att-a", 0, 2, false))
+        .child(pill("att-b", 1, 3, true))
+        .child(pill("att-c", 2, 3, false))
+}
+
 pub(super) fn parts_page() -> impl IntoElement {
     div()
         .relative()
@@ -173,6 +195,8 @@ pub(super) fn parts_page() -> impl IntoElement {
         .child(at((1100., 60., 440., 16.)).child(caption("suggestion list out of the composer (/ menu)")))
         .child(mock_window((1080., 90., 480., 420.)))
         .child(suggest_demo((1092., 360., 456., 92.)))
+        .child(at((640., 640., 400., 16.)).child(caption("attempts pill: 1/2, 2/3 ran tools, 3/3")))
+        .child(at((640., 670., 300., 120.)).child(attempts_demo()))
         .child(at((40., 640., 400., 16.)).child(caption("hit zones: chat (head 34)")))
         .child(hit_zones_demo(
             (40., 670., 300., 220.),
