@@ -57,7 +57,7 @@ impl Model {
         // And their subagents (the daemon may have restarted: its lists start empty).
         self.agents.forget_asked();
         // The Hub's adds in flight died with the socket too, and so did any undo or redo step
-        // no connection drained (`on_lost` settles the drained ones first).
+        // no connection drained (`on_lost` gives up the drained ones first).
         self.menu.adding.clear();
         self.undo.drop_in_flight();
         // A prompt waiting for its root node must not auto-send after reconnect.
@@ -67,14 +67,26 @@ impl Model {
         }
     }
 
-    /// `call` got no answer and never will: its write failed, or the socket closed with it in
-    /// flight. An undo or redo step it was may or may not have happened, so its entry leaves the
-    /// stack ([`Undo::settle`]); then it is a failed send. (`on_response`'s refusals settle
-    /// before calling [`Model::on_send_failed`] themselves: never this, so nothing settles twice.)
+    /// The connection wrote `call` as request `req`: an undo entry it carries is answered by
+    /// that id ([`Model::on_answer`]), whatever other call equals it.
+    pub fn on_sent(&mut self, req: u64, call: &Call) {
+        self.undo.wrote(req, call);
+    }
+
+    /// Request `req` (`call`) got no answer and never will: the socket closed with it in flight.
+    /// An undo or redo step it was may or may not have happened, so its entry leaves the stack
+    /// ([`Undo::lost`]); then it is a failed send. (`on_answer`'s refusals settle before calling
+    /// [`Model::on_send_failed`] themselves: never this, so nothing settles twice.)
     ///
-    /// [`Undo::settle`]: crate::undo::Undo::settle
-    pub fn on_lost(&mut self, call: &Call) {
-        self.undo.settle(call, true);
+    /// [`Undo::lost`]: crate::undo::Undo::lost
+    pub fn on_lost(&mut self, req: u64, call: &Call) {
+        self.undo.lost(req);
+        self.on_send_failed(call);
+    }
+
+    /// Writing `call` failed: as [`Model::on_lost`], for a call that never got a request id.
+    pub fn on_unwritten(&mut self, call: &Call) {
+        self.undo.unwritten(call);
         self.on_send_failed(call);
     }
 
@@ -200,11 +212,38 @@ impl Model {
         before.filter(|_| self.view == View::Menu)
     }
 
-    /// The daemon answered `call`. Returns follow-up calls.
+    /// The daemon answered request `req`, which was `call`. Returns follow-up calls.
+    pub fn on_answer(
+        &mut self,
+        req: u64,
+        call: &Call,
+        result: Result<Value, RpcError>,
+    ) -> Vec<Call> {
+        let carried = self.undo.answered(req, result.is_err());
+        self.respond(call, result, carried)
+    }
+
+    /// The daemon's answer to a `call` no connection wrote (fixtures and tests drive the model
+    /// without a socket): an undo entry it carries is the newest one handed out with an equal
+    /// call. Returns follow-up calls.
     pub fn on_response(&mut self, call: &Call, result: Result<Value, RpcError>) -> Vec<Call> {
-        // An undo or redo the daemon refused leaves the stack (no half state); one whose target
+        let carried = self.undo.answered_unsent(call, result.is_err());
+        self.respond(call, result, carried)
+    }
+
+    /// `call`'s answer, with the undo entry it carried, already settled ([`Undo::answered`]).
+    ///
+    /// [`Undo::answered`]: crate::undo::Undo::answered
+    fn respond(
+        &mut self,
+        call: &Call,
+        result: Result<Value, RpcError>,
+        carried: Option<crate::undo::Carried>,
+    ) -> Vec<Call> {
+        // An undo or redo the daemon refused left the stack (no half state); one whose target
         // is already gone (`not_found`) does so quietly: there is nothing left to take back.
-        let step = self.undo.settle(call, result.is_err());
+        // A refused action left it too: it did not happen, so `u` must not take it back.
+        let step = carried.is_some_and(|k| k.kind == crate::undo::Kind::Step);
         if step && matches!(&result, Err(e) if e.code == ErrorCode::NotFound) {
             return vec![];
         }
@@ -235,11 +274,8 @@ impl Model {
                 // On the Hub the canvas status is not drawn: the error is its toast too, in
                 // place of what the Hub said for the call (a delete's "Deleted ...").
                 self.notice(format!("{}: {}", method_name(call), e.message));
-                // A refused delete / close / move did not happen: `u` must not take it back,
-                // and what the Hub moved for it goes back. (A refused step left above.)
-                if !step {
-                    self.undo.forget(call);
-                }
+                // A refused delete / close / move: what the Hub moved for it goes back (its
+                // undo entry left above).
                 self.hub_refused(call);
                 // Don't lose a prompt the daemon refused (e.g. `busy`).
                 self.on_send_failed(call);
@@ -313,7 +349,9 @@ impl Model {
                     collection_id: *collection_id,
                     project_ids: moved.clone(),
                 };
-                self.undo.amend(call, vec![restore]);
+                if let Some(k) = carried {
+                    self.undo.amend(k.entry, vec![restore]);
+                }
                 menu_live::collection_deleted(&mut self.menu, *collection_id, moved.len());
                 vec![]
             }

@@ -114,9 +114,12 @@ impl Live {
                     .map_err(|e| format!("send failed: {e}")),
                 None => Err("not connected".to_string()),
             };
-            if let Err(msg) = res {
-                self.model.on_lost(&call); // prompts come back
-                self.model.set_error(msg);
+            match res {
+                Ok(req) => self.model.on_sent(req, &call),
+                Err(msg) => {
+                    self.model.on_unwritten(&call); // prompts come back
+                    self.model.set_error(msg);
+                }
             }
         }
         self.dirty = true;
@@ -163,14 +166,14 @@ impl Live {
                         Outcome::Result(v) => Ok(v),
                         Outcome::Error(e) => Err(e),
                     };
-                    let next = self.model.on_response(&call, result);
+                    let next = self.model.on_answer(r.id, &call, result);
                     self.send_all(next);
                 }
             },
             Incoming::Closed(why) => {
                 if let Some(mut conn) = self.conn.take() {
-                    for call in conn.drain() {
-                        self.model.on_lost(&call);
+                    for (req, call) in conn.drain() {
+                        self.model.on_lost(req, &call);
                     }
                 }
                 self.model.on_disconnected(&why);

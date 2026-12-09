@@ -38,7 +38,8 @@ pub struct Conn {
 }
 
 impl Conn {
-    pub fn send(&mut self, call: Call) -> std::io::Result<()> {
+    /// Write `call`; returns its request id (the response carries it back).
+    pub fn send(&mut self, call: Call) -> std::io::Result<u64> {
         self.next_id += 1;
         let id = self.next_id;
         let line = encode(&Request {
@@ -47,12 +48,12 @@ impl Conn {
         });
         self.writer.write_all(line.as_bytes())?;
         self.pending.insert(id, call);
-        Ok(())
+        Ok(id)
     }
 
-    /// Calls that never got an answer (the socket closed under them).
-    pub fn drain(&mut self) -> Vec<Call> {
-        self.pending.drain().map(|(_, c)| c).collect()
+    /// Requests that never got an answer (the socket closed under them), with their ids.
+    pub fn drain(&mut self) -> Vec<(u64, Call)> {
+        self.pending.drain().collect()
     }
 
     /// The call a response answers, so the model knows what the result means.
@@ -190,13 +191,14 @@ mod tests {
         });
 
         let (mut conn, mut rx) = connect(&path).unwrap();
-        conn.send(Call::ProjectList {}).unwrap();
+        let id = conn.send(Call::ProjectList {}).unwrap();
         let next = |rx: &mut UnboundedReceiver<Incoming>| {
             futures::executor::block_on(futures::StreamExt::next(rx))
         };
         match next(&mut rx) {
             Some(Incoming::Msg(m)) => match *m {
                 ServerMsg::Response(r) => {
+                    assert_eq!(r.id, id, "send returns the id the response carries");
                     assert_eq!(conn.take(r.id), Some(Call::ProjectList {}));
                 }
                 _ => panic!("expected a response"),

@@ -187,6 +187,28 @@ fn plans_load_per_task_tip_and_follow_plan_updated() {
     assert_eq!(m.plan_at(3).unwrap()[0].status, InProgress, "its own copy");
 }
 
+/// C28: one chat closed from the canvas and from the Hub at once (two equal `chat.canvas`
+/// calls in flight): the daemon's answers pair by request id, so the refused one leaves its own
+/// surface's stack and the one that went through stays undoable.
+#[test]
+fn equal_calls_from_two_surfaces_settle_by_request_id() {
+    let mut m = model();
+    let close = Call::ChatCanvas {
+        node_id: 1,
+        off_canvas: true,
+    };
+    assert_eq!(m.close_chat(1), std::slice::from_ref(&close));
+    m.on_sent(1, &close);
+    m.view = View::Menu;
+    assert_eq!(m.close_chat(1), std::slice::from_ref(&close));
+    m.on_sent(2, &close);
+    m.on_answer(2, &close, Err(rpc(ErrorCode::Internal)));
+    m.on_answer(1, &close, Ok(json!(null)));
+    assert!(m.undo().is_empty(), "the Hub's close was refused");
+    m.view = View::Canvas;
+    assert_eq!(m.undo().len(), 1, "the canvas's close went through");
+}
+
 #[test]
 fn deletes_and_close_are_undone_and_redone_with_their_calls() {
     let mut m = model();

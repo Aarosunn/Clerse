@@ -1328,7 +1328,7 @@ fn a_step_that_gets_no_answer_leaves_the_stack_and_matches_no_later_answer() {
     move_to_work(&mut m);
     let back = press(&mut m, &["u"]);
     assert_eq!(back.len(), 1);
-    m.on_lost(&back[0]);
+    m.on_unwritten(&back[0]);
     assert!(
         press(&mut m, &["ctrl-r"]).is_empty(),
         "the lost step is dropped"

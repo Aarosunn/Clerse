@@ -3,9 +3,15 @@
 //! the ones that do it again (soft deletes and their restores, `chat.canvas`, `canvas.set` with the
 //! layout before / after a move). Ids survive a soft delete, so an entry stays valid after any
 //! number of undo / redo rounds. Pure: the model sends what `undo` / `redo` hand back.
+//!
+//! Answers are paired with their entry by request id, never by comparing calls: two equal calls
+//! can be in flight at once (two `canvas.set` of the same layout, one `chat.archive` from the Hub
+//! and one from the canvas), and the daemon may answer them in any order. A call that carries an
+//! entry waits in `unsent` from the moment it is handed out until the connection writes it
+//! ([`Undo::wrote`], in send order), then in `in_flight` under its request id until answered.
 
 use clerse_protocol::{Call, ProjectId};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 /// Where an action happened. The canvas has one stack per workspace (each has its own canvas).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -20,7 +26,7 @@ pub struct Entry {
     pub label: String,
     pub undo: Vec<Call>,
     pub redo: Vec<Call>,
-    /// Given by [`Undo::push`]: which entry an undo or redo in flight belongs to.
+    /// Given by [`Undo::push`]: which entry a call in flight belongs to.
     id: u64,
 }
 
@@ -51,6 +57,22 @@ fn cap(s: Surface) -> usize {
     }
 }
 
+/// What a call that carries an entry does for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// The action itself, as recorded ([`Undo::push`]).
+    Action,
+    /// An undo or redo of it ([`Undo::sent`]).
+    Step,
+}
+
+/// The entry a call belongs to, and what the call does for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Carried {
+    pub entry: u64,
+    pub kind: Kind,
+}
+
 #[derive(Debug, Default)]
 struct Stack {
     done: Vec<Entry>,
@@ -62,16 +84,21 @@ pub struct Undo {
     stacks: HashMap<Surface, Stack>,
     /// The last id given.
     ids: u64,
-    /// Calls an undo or redo sent, with their entry's id, until the daemon answers them
-    /// ([`Undo::sent`], [`Undo::settle`]).
-    in_flight: Vec<(Call, u64)>,
+    /// Calls handed out that carry an entry, oldest first, until the connection writes them
+    /// ([`Undo::wrote`]) or fails to ([`Undo::unwritten`]).
+    unsent: VecDeque<(Call, Carried)>,
+    /// Written calls that carry an entry, by request id, until the daemon answers them
+    /// ([`Undo::answered`]) or the socket closes under them ([`Undo::lost`]).
+    in_flight: HashMap<u64, Carried>,
 }
 
 impl Undo {
-    /// A new action: it is the next to undo, and the redo list is void.
+    /// A new action: it is the next to undo, and the redo list is void. The caller sends
+    /// `e.redo` (the action).
     pub fn push(&mut self, s: Surface, mut e: Entry) {
         self.ids += 1;
         e.id = self.ids;
+        self.hand_out(e.id, Kind::Action, &e.redo);
         let st = self.stacks.entry(s).or_default();
         st.undone.clear();
         st.done.push(e);
@@ -80,34 +107,97 @@ impl Undo {
         }
     }
 
-    /// `calls` went out as the undo or redo of entry `id` (as sent: the caller may have
+    /// `calls` go out as the undo or redo of entry `id` (as sent: the caller may have
     /// rewritten the entry's calls).
     pub fn sent(&mut self, id: u64, calls: &[Call]) {
-        self.in_flight.extend(calls.iter().map(|c| (c.clone(), id)));
+        self.hand_out(id, Kind::Step, calls);
     }
 
-    /// The daemon answered `call`. Returns whether it was an undo or a redo ([`Undo::sent`]); if
-    /// it was and the daemon `refused` it, its entry is dropped from either list: the step did
-    /// not happen, and taking it back or doing it again would act on a state that is not there.
-    pub fn settle(&mut self, call: &Call, refused: bool) -> bool {
-        let Some(i) = self.in_flight.iter().position(|(c, _)| c == call) else {
-            return false;
-        };
-        let (_, id) = self.in_flight.remove(i);
-        if refused {
-            for st in self.stacks.values_mut() {
-                st.done.retain(|e| e.id != id);
-                st.undone.retain(|e| e.id != id);
-            }
+    fn hand_out(&mut self, entry: u64, kind: Kind, calls: &[Call]) {
+        let carried = Carried { entry, kind };
+        self.unsent
+            .extend(calls.iter().map(|c| (c.clone(), carried)));
+    }
+
+    /// The oldest handed-out call equal to `call`, taken from `unsent`. Calls are written in the
+    /// order they were handed out, so the oldest equal one is the one being written.
+    fn take_unsent(&mut self, call: &Call) -> Option<Carried> {
+        let i = self.unsent.iter().position(|(c, _)| c == call)?;
+        self.unsent.remove(i).map(|(_, k)| k)
+    }
+
+    /// The connection wrote `call` as request `req`: its answer is paired by that id.
+    pub fn wrote(&mut self, req: u64, call: &Call) {
+        if let Some(k) = self.take_unsent(call) {
+            self.in_flight.insert(req, k);
         }
-        true
     }
 
-    /// No call in flight will be answered (the socket closed): each undo or redo still waiting
-    /// is settled as refused ([`Undo::settle`]), as it may or may not have happened.
+    /// The daemon answered request `req`: the entry it carried, if any. If the daemon `refused`
+    /// it, that entry leaves both lists: a refused action did not happen (`u` must not take it
+    /// back), and after a refused undo or redo, taking it back or doing it again would act on a
+    /// state that is not there.
+    pub fn answered(&mut self, req: u64, refused: bool) -> Option<Carried> {
+        let k = self.in_flight.remove(&req)?;
+        Some(self.settle(k, refused))
+    }
+
+    /// An answer to a call no connection wrote (fixtures and tests answer the model directly,
+    /// right after it hands a call out, and may leave earlier calls unanswered):
+    /// [`Undo::answered`] for the newest handed-out call equal to `call`.
+    pub fn answered_unsent(&mut self, call: &Call, refused: bool) -> Option<Carried> {
+        let i = self.unsent.iter().rposition(|(c, _)| c == call)?;
+        let (_, k) = self.unsent.remove(i)?;
+        Some(self.settle(k, refused))
+    }
+
+    fn settle(&mut self, k: Carried, refused: bool) -> Carried {
+        if refused {
+            self.drop_entry(k.entry);
+        }
+        k
+    }
+
+    /// Request `req` will never be answered (the socket closed with it in flight).
+    pub fn lost(&mut self, req: u64) {
+        if let Some(k) = self.in_flight.remove(&req) {
+            self.give_up(k);
+        }
+    }
+
+    /// Writing `call` failed: it never reached the daemon.
+    pub fn unwritten(&mut self, call: &Call) {
+        if let Some(k) = self.take_unsent(call) {
+            self.give_up(k);
+        }
+    }
+
+    /// No answer will come for `k`. An undo or redo step may or may not have happened, so its
+    /// entry leaves the stack; an action keeps its entry (the failed send is said elsewhere).
+    fn give_up(&mut self, k: Carried) {
+        if k.kind == Kind::Step {
+            self.drop_entry(k.entry);
+        }
+    }
+
+    /// No call in flight or waiting to be written will be answered (the socket closed): each is
+    /// given up ([`Undo::lost`]).
     pub fn drop_in_flight(&mut self) {
-        while let Some((call, _)) = self.in_flight.first().cloned() {
-            self.settle(&call, true);
+        let waiting: Vec<Carried> = self
+            .in_flight
+            .drain()
+            .map(|(_, k)| k)
+            .chain(self.unsent.drain(..).map(|(_, k)| k))
+            .collect();
+        for k in waiting {
+            self.give_up(k);
+        }
+    }
+
+    fn drop_entry(&mut self, id: u64) {
+        for st in self.stacks.values_mut() {
+            st.done.retain(|e| e.id != id);
+            st.undone.retain(|e| e.id != id);
         }
     }
 
@@ -127,24 +217,17 @@ impl Undo {
         st.done.last()
     }
 
-    /// The daemon refused `call`: drop the newest entry (on any surface) that `call` did, so `u`
-    /// does not take back an action that never happened.
-    pub fn forget(&mut self, call: &Call) {
+    /// The daemon's answer to an action says what taking it back needs (`collection.delete`
+    /// answers with the workspaces it moved): it becomes the undo of entry `id`, taken back or
+    /// not.
+    pub fn amend(&mut self, id: u64, undo: Vec<Call>) {
         for st in self.stacks.values_mut() {
-            if let Some(i) = st.done.iter().rposition(|e| e.redo.contains(call)) {
-                st.done.remove(i);
-                return;
-            }
-        }
-    }
-
-    /// The daemon's answer to `call` says what taking it back needs (`collection.delete` answers
-    /// with the workspaces it moved): it becomes the undo of the newest entry `call` did, on any
-    /// surface, taken back or not.
-    pub fn amend(&mut self, call: &Call, undo: Vec<Call>) {
-        for st in self.stacks.values_mut() {
-            let mut entries = st.done.iter_mut().rev().chain(st.undone.iter_mut().rev());
-            if let Some(e) = entries.find(|e| e.redo.contains(call)) {
+            if let Some(e) = st
+                .done
+                .iter_mut()
+                .chain(st.undone.iter_mut())
+                .find(|e| e.id == id)
+            {
                 e.undo = undo;
                 return;
             }
@@ -227,7 +310,10 @@ mod tests {
         let c = Surface::Canvas(1);
         u.push(c, del(1));
         u.push(c, del(2));
-        u.forget(&Call::NodeDelete { node_id: 1 });
+        u.wrote(1, &Call::NodeDelete { node_id: 1 });
+        u.wrote(2, &Call::NodeDelete { node_id: 2 });
+        assert_eq!(u.answered(1, true).map(|k| k.kind), Some(Kind::Action));
+        assert_eq!(u.answered(2, false).map(|k| k.kind), Some(Kind::Action));
         assert_eq!(u.undo(c).unwrap().redo, [Call::NodeDelete { node_id: 2 }]);
         assert!(u.undo(c).is_none(), "entry 1 is gone");
     }
@@ -255,7 +341,7 @@ mod tests {
     }
 
     /// H8b: an undo or redo the daemon refuses drops its entry, from whichever list it is in;
-    /// one it answers keeps it. A call no step sent is not a step.
+    /// one it answers keeps it. A request no step sent is not a step.
     #[test]
     fn a_refused_step_drops_its_entry() {
         let mut u = Undo::default();
@@ -264,16 +350,96 @@ mod tests {
         u.push(h, del(2));
         let id = u.undo(h).unwrap().id();
         u.sent(id, &[Call::NodeRestore { node_id: 2 }]);
-        assert!(!u.settle(&Call::NodeRestore { node_id: 7 }, true));
-        assert!(u.settle(&Call::NodeRestore { node_id: 2 }, true));
+        u.wrote(10, &Call::NodeRestore { node_id: 2 });
+        assert!(u.answered(11, true).is_none());
+        assert_eq!(
+            u.answered(10, true),
+            Some(Carried {
+                entry: id,
+                kind: Kind::Step
+            })
+        );
         assert!(!u.can_redo(h), "the refused undo is gone");
         assert_eq!(u.undo(h).unwrap().redo, [Call::NodeDelete { node_id: 1 }]);
-        // A redo answered: the entry stays, and its call is no longer in flight.
+        // A redo answered: the entry stays, and its request is no longer in flight.
         let id = u.redo(h).unwrap().id();
         u.sent(id, &[Call::NodeDelete { node_id: 1 }]);
-        assert!(u.settle(&Call::NodeDelete { node_id: 1 }, false));
-        assert!(!u.settle(&Call::NodeDelete { node_id: 1 }, true));
+        u.wrote(12, &Call::NodeDelete { node_id: 1 });
+        assert!(u.answered(12, false).is_some());
+        assert!(u.answered(12, true).is_none());
         assert!(u.can_undo(h));
+    }
+
+    /// C28: two equal undo steps in flight (two `canvas.set` of one layout, say) are answered
+    /// out of order, and the first answer is a refusal: the entry whose request was refused is
+    /// the one dropped. (Pairing by call took the oldest equal call, so it dropped the other.)
+    #[test]
+    fn equal_steps_in_flight_pair_with_their_own_answers() {
+        let mut u = Undo::default();
+        let c = Surface::Canvas(1);
+        let restore = Call::NodeRestore { node_id: 1 };
+        let e = |n: i64| Entry::new(format!("e{n}"), vec![restore.clone()], vec![]);
+        u.push(c, e(1));
+        u.push(c, e(2));
+        let e2 = u.undo(c).unwrap().id();
+        u.sent(e2, std::slice::from_ref(&restore));
+        u.wrote(7, &restore);
+        let e1 = u.undo(c).unwrap().id();
+        u.sent(e1, std::slice::from_ref(&restore));
+        u.wrote(8, &restore);
+        assert_eq!(u.answered(8, true).map(|k| k.entry), Some(e1));
+        assert_eq!(u.answered(7, false).map(|k| k.entry), Some(e2));
+        assert_eq!(u.redo(c).unwrap().label, "e2", "e1's refused undo is gone");
+        assert!(u.redo(c).is_none());
+    }
+
+    /// C28: one action done twice, from the Hub and from the canvas (a `chat.archive` of one
+    /// chat): the refused one leaves its own surface's stack, whichever answer comes first.
+    #[test]
+    fn equal_actions_on_two_surfaces_pair_with_their_own_answers() {
+        let mut u = Undo::default();
+        let (h, c) = (Surface::Hub, Surface::Canvas(1));
+        u.push(h, del(1));
+        u.wrote(3, &Call::NodeDelete { node_id: 1 });
+        u.push(c, del(1));
+        u.wrote(4, &Call::NodeDelete { node_id: 1 });
+        u.answered(4, true);
+        u.answered(3, false);
+        assert!(u.can_undo(h), "the Hub's archive went through");
+        assert!(!u.can_undo(c), "the canvas's was refused");
+    }
+
+    /// Hfix, keyed by request: a step whose write failed or whose socket closed is dropped; an
+    /// action that got no answer keeps its entry. Nothing of either is left to pair with later.
+    #[test]
+    fn calls_that_get_no_answer_give_up_their_steps() {
+        let mut u = Undo::default();
+        let c = Surface::Canvas(1);
+        u.push(c, del(1));
+        u.push(c, del(2));
+        u.wrote(1, &Call::NodeDelete { node_id: 1 });
+        u.unwritten(&Call::NodeDelete { node_id: 2 });
+        u.lost(1);
+        assert!(u.answered(1, true).is_none(), "nothing left in flight");
+        let id = u.undo(c).unwrap().id();
+        u.sent(id, &[Call::NodeRestore { node_id: 2 }]);
+        u.unwritten(&Call::NodeRestore { node_id: 2 });
+        assert!(!u.can_redo(c), "the unwritten undo is dropped");
+        let id = u.undo(c).unwrap().id();
+        u.sent(id, &[Call::NodeRestore { node_id: 1 }]);
+        u.wrote(2, &Call::NodeRestore { node_id: 1 });
+        u.lost(2);
+        assert!(!u.can_redo(c) && !u.can_undo(c), "the lost undo is dropped");
+        // A step handed out and never written, then the socket closes: dropped too.
+        u.push(c, del(3));
+        let id = u.undo(c).unwrap().id();
+        u.sent(id, &[Call::NodeRestore { node_id: 3 }]);
+        u.drop_in_flight();
+        assert!(!u.can_redo(c));
+        assert!(
+            u.answered_unsent(&Call::NodeRestore { node_id: 3 }, true)
+                .is_none()
+        );
     }
 
     /// H2b review: the daemon's answer can say what the undo must send (`collection.delete`
@@ -291,16 +457,18 @@ mod tests {
             h,
             Entry::new("delete", vec![restore(vec![1])], vec![delete.clone()]),
         );
+        u.wrote(1, &delete);
         u.push(h, del(9));
-        u.amend(&delete, vec![restore(vec![1, 4])]);
+        let deleted = u.answered(1, false).unwrap().entry;
+        u.amend(deleted, vec![restore(vec![1, 4])]);
         u.undo(h);
         assert_eq!(u.undo(h).unwrap().undo, [restore(vec![1, 4])]);
         // Already taken back (the answer came after `u`): the redo's next undo has it.
-        u.amend(&delete, vec![restore(vec![4])]);
+        u.amend(deleted, vec![restore(vec![4])]);
         u.redo(h);
         assert_eq!(u.undo(h).unwrap().undo, [restore(vec![4])]);
-        // A call no entry did changes nothing.
-        u.amend(&Call::CollectionDelete { collection_id: 7 }, vec![]);
+        // An id no entry has changes nothing.
+        u.amend(99, vec![]);
         assert_eq!(u.redo(h).unwrap().undo, [restore(vec![4])]);
     }
 }
