@@ -211,9 +211,12 @@ pub fn relax(sections: &[ChatSection], mover: Option<Mover>) -> HashMap<SectionI
     let mover_id = mover_idx.map(|i| cur[i].id);
     let pref_dir = mover_idx.and_then(|_| mover.and_then(|m| m.dir));
     let mut deltas: HashMap<SectionId, (f32, f32)> = HashMap::new();
-    let mut order: Vec<usize> = (0..cur.len()).collect();
 
     for _ in 0..MAX_PASSES {
+        // Afresh from the list order every pass (a stable sort), so a tie in top y keeps the
+        // earlier chat first, not the previous pass's order. Top y is the artifact's section
+        // `bbox().T`: the least y of the same windows.
+        let mut order: Vec<usize> = (0..cur.len()).collect();
         order.sort_by(|&ia, &ib| {
             let a_is_m = Some(cur[ia].id) == mover_id;
             let b_is_m = Some(cur[ib].id) == mover_id;
@@ -535,6 +538,32 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// R-A4 #4: every pass orders the sections afresh from their list order (artifact `relax`:
+    /// `chats.map(...).sort(...)` each pass, a stable sort), so on a tie in top y the earlier
+    /// chat stays, whatever order the previous pass left. Pass 1 pushes B (12) down onto C
+    /// (11) exactly (its other ways are blocked by 13, 14, 15); in pass 2 they tie at y = 380
+    /// and C, earlier in the list, stays: B takes the only safe clear way, down 380 more.
+    #[test]
+    fn a_tie_in_top_y_is_broken_by_list_order_every_pass() {
+        let s = [
+            sec(10, vec![rect(0., 0., 400., 300.)]),
+            sec(11, vec![rect(0., 380., 400., 300.)]),
+            sec(12, vec![rect(0., 100., 400., 300.)]),
+            sec(13, vec![rect(480., 100., 400., 300.)]),
+            sec(14, vec![rect(-480., 100., 400., 300.)]),
+            sec(15, vec![rect(0., -380., 400., 300.)]),
+        ];
+        let d = relax(
+            &s,
+            Some(Mover {
+                section: 10,
+                dir: Some(Dir::Down),
+            }),
+        );
+        assert_eq!(d.get(&12), Some(&(0., 660.)), "B yields twice: {d:?}");
+        assert!(!d.contains_key(&11), "C, earlier in the list, stays: {d:?}");
     }
 
     #[test]
