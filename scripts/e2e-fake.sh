@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # End-to-end run of the UI against the real daemon driving clerse-fake-claude (no quota):
-#   add project -> prompt -> permission card -> y -> b -> second prompt in a new window
+#   add project -> prompt -> permission card -> y -> the mode pill cycles -> `/` opens the
+#   composer's list, /plan runs and runs again -> b -> second prompt in a new window
 #   -> kill and restart the daemon -> the tree comes back -> o opens a View of the reply's
 #   tool row -> the pointer drags the View by its head (its spot is saved), then nudges it (the
 #   spot moves by the pointer's move) -> a prompt whose turn builds a plan from the task tools
@@ -145,6 +146,18 @@ shot mode-bypass                                  # the brick pill: approvals of
 pointer_click 1125 148                            # bypass -> ask: the later steps run in ask again
 until_ok 5 mode_is "$chat0" ask || fail "mode pill: a fourth click did not come back to ask: $(mode_of "$chat0")"
 pointer_hover 4 500
+# The composer's `/` list (C20b): `/` opens it over the chat's composer; `/pl` + Enter runs the
+# lit /plan (chat.set_mode, nothing sent as a turn); typing /plan again puts the chat back in ask.
+keys -k Return -s 400 /
+sleep 1
+shot slash                                        # the / list over the chat's composer, /clear first
+keys pl -s 300 -k Return
+until_ok 5 mode_is "$chat0" plan || fail "slash: /pl + Enter did not store plan: $(mode_of "$chat0")"
+keys / -s 300 plan -s 300 -k Return
+until_ok 5 mode_is "$chat0" ask || fail "slash: /plan + Enter did not come back to ask: $(mode_of "$chat0")"
+keys -k Escape -s 300
+nodes_ok '[.[] | select(.role == "user")] | length == 1' ||
+  fail "slash: a / command went out as a turn; nodes: $(nodes)"
 keys b -s 600 second -k Return                    # branch from the reply, prompt in the new window
 until_ok 10 nodes_ok '. as $n | any($n[]; .role == "user" and .content.text == "second" and
      (.parent_id as $p | any($n[]; .id == $p and .role == "assistant")))' ||
