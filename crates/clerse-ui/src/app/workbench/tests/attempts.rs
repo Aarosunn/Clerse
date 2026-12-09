@@ -413,7 +413,8 @@ fn a_selection_left_in_a_hidden_attempt_moves_to_the_shown_chain(cx: &mut TestAp
 }
 
 /// F1a (ADR 0013 / 0015): a retry is a window of its own in the daemon. The mode read, the pill's
-/// pick and `/clear` name the shown attempt's daemon window; flipped back, the first attempt's.
+/// pick and `/clear` name the shown attempt's chain by its tip (the retry's reply, 4), which the
+/// daemon resolves to the retry's window; flipped back, the first attempt's tip (2).
 #[gpui::test]
 fn mode_and_clear_name_the_shown_attempts_daemon_window(cx: &mut TestAppContext) {
     use clerse_protocol::PermissionMode as P;
@@ -434,20 +435,20 @@ fn mode_and_clear_name_the_shown_attempts_daemon_window(cx: &mut TestAppContext)
     // The retry's window is read once it shows.
     assert_eq!(
         window_calls(&wb, cx),
-        vec![Call::ChatGetMode { node_id: 3 }]
+        vec![Call::ChatGetMode { node_id: 4 }]
     );
     click_on(cx, "win-mode-frame-1");
     assert_eq!(
         window_calls(&wb, cx),
         vec![Call::ChatSetMode {
-            node_id: 3,
+            node_id: 4,
             mode: P::Auto
         }]
     );
     cx.simulate_keystrokes("enter");
     cx.simulate_input("/clear");
     cx.simulate_keystrokes("enter");
-    assert_eq!(window_calls(&wb, cx), vec![Call::ChatClear { node_id: 3 }]);
+    assert_eq!(window_calls(&wb, cx), vec![Call::ChatClear { node_id: 4 }]);
     // Flipped to 1/2: the chat's own window (read when the window first showed).
     cx.simulate_keystrokes("escape");
     let (w, i) = at(&wb, cx, 3);
@@ -457,7 +458,7 @@ fn mode_and_clear_name_the_shown_attempts_daemon_window(cx: &mut TestAppContext)
     assert_eq!(
         window_calls(&wb, cx),
         vec![Call::ChatSetMode {
-            node_id: 1,
+            node_id: 2,
             mode: P::Auto
         }]
     );

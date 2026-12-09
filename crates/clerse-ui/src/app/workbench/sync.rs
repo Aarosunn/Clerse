@@ -64,19 +64,20 @@ impl Workbench {
         l.win_of_node = d.win_of_node;
         l.request_of_item = d.request_of_item;
         l.title_key = d.title_key;
-        l.daemon_head = d.daemon_head;
+        l.daemon_window = d.daemon_window;
         // A selection inside an attempt that is not shown (a retry made elsewhere, a reload)
         // would send the next prompt into that attempt: it moves to the window's shown chain,
         // as a flip moves it (below, once the scene is in place).
         let hidden_sel = (l.model.selected)
             .filter(|s| d.hidden.contains(s))
             .and_then(|s| l.win_of_node.get(&s).copied());
-        // A window's stored mode (its pill) is the daemon's: read it when its daemon window
-        // first shows (a retry shown is another daemon window).
+        // A window's stored mode (its pill) and its head are the daemon's: read them when a
+        // window's chain first shows with that tip (a new message, or a retry shown, may be
+        // another daemon window).
         let asks: Vec<clerse_protocol::Call> = (scene.windows.iter())
             .filter(|w| w.mode.is_some())
-            .filter_map(|w| l.daemon_head.get(&w.id))
-            .filter_map(|&head| l.model.mode_request(head))
+            .filter_map(|w| l.daemon_window.get(&w.id))
+            .filter_map(|dw| l.model.mode_request(dw.tip))
             .collect();
         // So are a chat's subagents (its windows share the one read).
         let asks: Vec<clerse_protocol::Call> = asks

@@ -1845,7 +1845,7 @@ fn the_mode_pill_is_the_shown_attempts_daemon_window() {
     // Each retry is a window of its own in the daemon, in Ask until set (ADR 0013).
     let mut ui = UiState::default();
     let d = run(&m, &ui);
-    assert_eq!(d.daemon_head.get(&1), Some(&7));
+    assert_eq!(d.daemon_window.get(&1).map(|w| w.head), Some(7));
     assert_eq!(win(&d, 1).mode, Some(P::Ask));
     mode_of(&mut m, 7, P::Plan);
     assert_eq!(win(&run(&m, &ui), 1).mode, Some(P::Plan));
@@ -1858,7 +1858,7 @@ fn the_mode_pill_is_the_shown_attempts_daemon_window() {
         },
     );
     let d = run(&m, &ui);
-    assert_eq!(d.daemon_head.get(&1), Some(&1));
+    assert_eq!(d.daemon_window.get(&1).map(|w| w.head), Some(1));
     assert_eq!(win(&d, 1).mode, Some(P::Bypass));
 }
 
@@ -1873,7 +1873,7 @@ fn a_retried_first_message_keeps_the_chats_window_but_shows_the_retrys_mode() {
     mode_of(&mut m, 1, P::Auto);
     let d = run(&m, &UiState::default());
     assert_eq!(threads(&d), [1]);
-    assert_eq!(d.daemon_head.get(&1), Some(&3));
+    assert_eq!(d.daemon_window.get(&1).map(|w| w.head), Some(3));
     assert_eq!(win(&d, 1).mode, Some(P::Ask));
 }
 

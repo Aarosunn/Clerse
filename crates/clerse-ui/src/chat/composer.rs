@@ -248,12 +248,13 @@ impl Workbench {
         match n {
             // Nothing changes here: the divider shows when the daemon's `chat_cleared` arrives, a
             // refusal (a turn is running) when its answer does (`say_clear_refused`).
-            // It clears the daemon window of the chain on screen (a shown retry is its own).
+            // It clears the daemon window of the chain on screen, named by its tip: the daemon
+            // resolves the window (a shown retry or an old branch inside it is its own).
             Native::Clear => {
                 if let Some((win, _)) = self.composer_now() {
                     self.with_live(window, cx, |l| {
-                        if let Some(&node_id) = l.daemon_head.get(&win) {
-                            l.send_all(vec![Call::ChatClear { node_id }]);
+                        if let Some(dw) = l.daemon_window.get(&win) {
+                            l.send_all(vec![Call::ChatClear { node_id: dw.tip }]);
                         }
                     });
                 }
@@ -281,8 +282,9 @@ impl Workbench {
         }
     }
 
-    /// Ask the daemon (`chat.set_mode`) for the mode `step` makes of the stored one of window
-    /// `win`'s daemon window (the shown attempt's: a retry is a window of its own, ADR 0013).
+    /// Ask the daemon (`chat.set_mode`, named by the shown chain's tip: the daemon resolves the
+    /// window, ADR 0013) for the mode `step` makes of the stored one of window `win`'s daemon
+    /// window.
     /// Nothing changes here: the pill shows the new mode when the daemon's answer and its
     /// `chat_mode_updated` event arrive (ADR 0013: Auto and Bypass come only from this pick).
     pub(crate) fn step_mode(
@@ -293,9 +295,12 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         self.with_live(window, cx, |l| {
-            if let Some(&node_id) = l.daemon_head.get(&win) {
-                let mode = step(l.model.permission_mode(node_id));
-                l.send_all(vec![Call::ChatSetMode { node_id, mode }]);
+            if let Some(&dw) = l.daemon_window.get(&win) {
+                let mode = step(l.model.permission_mode(dw.head));
+                l.send_all(vec![Call::ChatSetMode {
+                    node_id: dw.tip,
+                    mode,
+                }]);
             }
         });
     }

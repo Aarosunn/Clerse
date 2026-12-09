@@ -509,8 +509,10 @@ fn the_head_pill_shows_the_stored_mode_and_a_click_asks_for_the_next(cx: &mut Te
     let (wb, cx) = open_live(cx);
     let win = wb.read_with(cx, |t, _| t.scene.selected.expect("a chat is selected"));
     let head = win as clerse_protocol::NodeId;
+    // Calls name the shown chain's tip, the root's reply (the daemon resolves its window).
+    let tip = 2;
     // First sight of the window reads its stored mode; until then the pill says ask.
-    assert!(sent_all(&wb, cx).contains(&Call::ChatGetMode { node_id: head }));
+    assert!(sent_all(&wb, cx).contains(&Call::ChatGetMode { node_id: tip }));
     let mode_of = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
         wb.read_with(cx, |t, _| {
             t.scene.windows.iter().find(|w| w.id == win).unwrap().mode
@@ -527,7 +529,7 @@ fn the_head_pill_shows_the_stored_mode_and_a_click_asks_for_the_next(cx: &mut Te
     assert_eq!(
         sent(&wb, cx),
         vec![Call::ChatSetMode {
-            node_id: head,
+            node_id: tip,
             mode: P::Auto
         }]
     );
@@ -543,7 +545,7 @@ fn the_head_pill_shows_the_stored_mode_and_a_click_asks_for_the_next(cx: &mut Te
     assert_eq!(mode_of(&wb, cx), Some(P::Auto));
     // The answer to a read or set of another client's choice shows too: plan, then ctrl-l leaves it.
     let set = Call::ChatSetMode {
-        node_id: head,
+        node_id: tip,
         mode: P::Plan,
     };
     wb.update_in(cx, |t, w, cx| {
@@ -564,7 +566,7 @@ fn the_head_pill_shows_the_stored_mode_and_a_click_asks_for_the_next(cx: &mut Te
     assert_eq!(
         sent(&wb, cx),
         vec![Call::ChatSetMode {
-            node_id: head,
+            node_id: tip,
             mode: P::Ask
         }]
     );
@@ -587,12 +589,12 @@ fn the_send_button_runs_a_typed_slash_command_as_enter_does(cx: &mut TestAppCont
     };
     assert_eq!(
         click_send("/clear", cx),
-        vec![Call::ChatClear { node_id: 1 }]
+        vec![Call::ChatClear { node_id: 2 }]
     );
     assert_eq!(
         click_send("/plan", cx),
         vec![Call::ChatSetMode {
-            node_id: 1,
+            node_id: 2,
             mode: P::Plan
         }]
     );
@@ -715,7 +717,7 @@ fn the_slash_list_owns_the_composer_keys_runs_plan_and_sends_unknown_commands_as
     assert_eq!(
         sent(&wb, cx),
         vec![Call::ChatSetMode {
-            node_id: 1,
+            node_id: 2,
             mode: P::Plan
         }]
     );
@@ -761,6 +763,95 @@ fn the_slash_list_owns_the_composer_keys_runs_plan_and_sends_unknown_commands_as
     assert_eq!(lit(cx), None);
 }
 
+/// R-C6: the daemon, not the UI, knows where its windows start. A chat 1 -> 2 whose message 3 is
+/// an old branch the daemon runs as a window of its own: the UI's guess is the chat's root, the
+/// daemon's answer names 3. The pill, its pick, `/clear` and the divider follow the answer, and
+/// every call names the shown chain's tip.
+#[gpui::test]
+fn mode_and_clear_follow_the_head_the_daemons_answer_names(cx: &mut TestAppContext) {
+    use clerse_protocol::{ChatCleared, ChatMode, PermissionMode as P};
+    cx.update(crate::app::bind_keys);
+    let mut m = live_model();
+    let nodes = vec![
+        node(1, None, Role::User),
+        node(2, Some(1), Role::Assistant),
+        node(3, Some(2), Role::User),
+        node(4, Some(3), Role::Assistant),
+    ];
+    m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
+    let (wb, cx) = cx.add_window_view(|w, cx| Workbench::with_model(m, w, cx));
+    cx.run_until_parked();
+    cx.update(|w, _| w.activate_window());
+    let answer = |call: Call, value: serde_json::Value, cx: &mut VisualTestContext| {
+        wb.update_in(cx, |t, w, cx| {
+            t.with_live(w, cx, |l| {
+                l.model.on_response(&call, Ok(value));
+                l.dirty = true;
+            })
+        });
+        cx.run_until_parked();
+    };
+    let mode_of = |cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, _| {
+            t.scene.windows.iter().find(|w| w.id == 1).unwrap().mode
+        })
+    };
+    // The window is read by its tip; until the answer, the guess (the root, in Bypass) shows.
+    assert!(sent_all(&wb, cx).contains(&Call::ChatGetMode { node_id: 4 }));
+    incoming(
+        &wb,
+        cx,
+        Incoming::msg(ServerMsg::event(Event::ChatModeUpdated {
+            node_id: 1,
+            mode: P::Bypass,
+        })),
+    );
+    assert_eq!(mode_of(cx), Some(P::Bypass));
+    answer(
+        Call::ChatGetMode { node_id: 4 },
+        json!(ChatMode {
+            node_id: 3,
+            mode: P::Ask
+        }),
+        cx,
+    );
+    assert_eq!(
+        mode_of(cx),
+        Some(P::Ask),
+        "the daemon's window, not the root's"
+    );
+    // The pill steps from the answered window's mode and names the tip.
+    click_on(cx, "win-mode-frame-1");
+    assert_eq!(
+        sent(&wb, cx),
+        vec![Call::ChatSetMode {
+            node_id: 4,
+            mode: P::Auto
+        }]
+    );
+    // `/clear` names the tip; the answer's head carries the cleared divider.
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("/clear");
+    cx.simulate_keystrokes("enter");
+    assert!(sent(&wb, cx).contains(&Call::ChatClear { node_id: 4 }));
+    answer(
+        Call::ChatClear { node_id: 4 },
+        json!(ChatCleared {
+            node_id: 3,
+            session_epoch: 1
+        }),
+        cx,
+    );
+    let fresh = wb.read_with(cx, |t, _| {
+        let w = t.scene.windows.iter().find(|w| w.id == 1).unwrap();
+        let Body::Thread { items, .. } = &w.body else {
+            panic!("a thread")
+        };
+        (items.iter()).any(|i| matches!(i, Item::Cleared { fresh: true }))
+    });
+    assert!(fresh, "the divider reads the answered head's epoch");
+}
+
 #[gpui::test]
 fn slash_clear_asks_the_daemon_and_the_divider_waits_for_its_event(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -780,8 +871,8 @@ fn slash_clear_asks_the_daemon_and_the_divider_waits_for_its_event(cx: &mut Test
     cx.simulate_keystrokes("enter");
     cx.simulate_input("/clear");
     cx.simulate_keystrokes("enter");
-    // Asked for the window, nothing sent as a turn, nothing changed yet.
-    let clear = Call::ChatClear { node_id: 1 };
+    // Asked for the window (named by its tip), nothing sent as a turn, nothing changed yet.
+    let clear = Call::ChatClear { node_id: 2 };
     assert_eq!(
         sent(&wb, cx),
         vec![Call::ChatCommands { node_id: 1 }, clear.clone()]
@@ -811,7 +902,7 @@ fn a_busy_refusal_of_slash_clear_says_why_and_changes_nothing(cx: &mut TestAppCo
     cx.simulate_keystrokes("enter");
     cx.simulate_input("/clear");
     cx.simulate_keystrokes("enter");
-    let clear = Call::ChatClear { node_id: 1 };
+    let clear = Call::ChatClear { node_id: 2 };
     assert_eq!(
         sent(&wb, cx),
         vec![Call::ChatCommands { node_id: 1 }, clear.clone()]

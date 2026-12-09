@@ -201,10 +201,14 @@ pub(super) fn thread_win(
     // A chat (a thread that starts at a root node) carries its metadata on that root.
     let chat_root = head_node.filter(|n| n.parent_id.is_none());
     // The daemon's window the chain on screen continues: its mode and `/clear` epoch.
-    let session_head = head.and(daemon_head(&nodes));
-    if let Some(h) = session_head {
-        d.daemon_head.insert(id, h);
+    let daemon = head.and(nodes.last()).map(|tip| DaemonWindow {
+        tip: tip.id,
+        head: (model.daemon_window(tip.id)).unwrap_or_else(|| guessed_head(&nodes, tip)),
+    });
+    if let Some(w) = daemon {
+        d.daemon_window.insert(id, w);
     }
+    let session_head = daemon.map(|w| w.head);
     let session_node = session_head
         .and_then(|h| ctx.index.get(&h))
         .map(|&i| &model.nodes[i]);
@@ -419,17 +423,16 @@ pub(super) fn thread_win(
     }
 }
 
-/// Head of the daemon's window that a thread's shown chain (head first) continues: its nearest
-/// retry / edit attempt, else its first node. The daemon makes every retry or edit a window of
-/// its own (ADR 0013: it starts in Ask) and keeps a window's mode and `/clear` epoch on its head
-/// (`clear.rs` `window_head`), while the canvas keeps one window per message's first attempt (ADR
-/// 0016). Inside one thread there is no other daemon boundary: forks (branch heads, a second
-/// continuation) start threads of their own.
-fn daemon_head(chain: &[&Node]) -> Option<NodeId> {
+/// What the pill and the `/clear` divider read until the daemon names the head of the window a
+/// thread's shown chain (head first, `tip` last) continues ([`DaemonWindow`]): its nearest retry /
+/// edit attempt, else its first node. Usually right (the daemon makes every retry or edit a
+/// window of its own, and forks start threads of their own), but only the daemon knows its
+/// boundaries (an old branch or fork can sit inside a thread), so no call is ever named by it.
+fn guessed_head(chain: &[&Node], tip: &Node) -> NodeId {
     (chain.iter().rev())
         .find(|n| n.content.resend_of.is_some())
         .or(chain.first())
-        .map(|n| n.id)
+        .map_or(tip.id, |n| n.id)
 }
 
 /// What a chat's tab says. A pending request wins; a streaming node is one of the four live

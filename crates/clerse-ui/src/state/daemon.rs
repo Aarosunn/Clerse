@@ -624,14 +624,16 @@ impl Model {
                 }
                 vec![]
             }
-            Call::ChatGetMode { .. } | Call::ChatSetMode { .. } => {
+            Call::ChatGetMode { node_id } | Call::ChatSetMode { node_id, .. } => {
                 if let Some(m) = parse::<clerse_protocol::ChatMode>(value) {
+                    self.remember_window(*node_id, m.node_id);
                     self.remember_mode(m.node_id, m.mode);
                 }
                 vec![]
             }
-            Call::ChatClear { .. } => {
+            Call::ChatClear { node_id } => {
                 if let Some(c) = parse::<clerse_protocol::ChatCleared>(value) {
+                    self.remember_window(*node_id, c.node_id);
                     self.on_cleared(c.node_id, c.session_epoch);
                 }
                 vec![]
@@ -926,13 +928,16 @@ impl Model {
             Event::SubagentUpdated {
                 chat_root, agent, ..
             } => self.agents.update(chat_root, agent),
+            // Both name a window head, which is its own window's head.
             Event::ChatModeUpdated { node_id, mode } => {
+                self.remember_window(node_id, node_id);
                 self.remember_mode(node_id, mode);
             }
             Event::ChatCleared {
                 node_id,
                 session_epoch,
             } => {
+                self.remember_window(node_id, node_id);
                 self.on_cleared(node_id, session_epoch);
             }
             Event::AsideDelta { aside_id, text } => {
