@@ -20,6 +20,21 @@ fn item_keys_survive_folding_tool_lines() {
 }
 
 #[test]
+fn full_screen_text_widens_to_a_centred_1000_px_column_and_the_composer_to_1032() {
+    // A full-screen chat on the 1600 x 1000 output: 1980 px wide at 80%.
+    let e = expanded_column(1980.);
+    assert_eq!((e.left, e.column), (490., 1000.), "centred");
+    // The card (column + the 41 px icon lane) ends inside the right padding.
+    assert_eq!(e.left + e.column + 41. + e.right, 1980.);
+    assert_eq!(expanded_composer(1980.), 1032.);
+    // Narrow: 30 px margin on the left, the lane and 18 px on the right, as any selected window.
+    let n = expanded_column(800.);
+    assert_eq!((n.left, n.right), (30., 18.));
+    assert_eq!(n.column, 800. - 30. - 41. - 18.);
+    assert_eq!(expanded_composer(800.), 770.);
+}
+
+#[test]
 fn a_chat_follows_only_within_forty_px_of_the_end() {
     let (max, slack) = (px(1000.), px(FOLLOW_SLACK));
     assert!(near_end(px(-1000.), max, slack), "at the end");
@@ -142,6 +157,7 @@ fn a_new_permission_card_refollows() {
             anchored: vec![],
             stack_back: vec![],
             closed: vec![],
+            expanded: None,
         };
         t.apply(v, false, None);
     };

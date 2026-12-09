@@ -271,7 +271,8 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.live_ref().is_none() {
+        // No left popup in full screen (owner plan C12).
+        if self.live_ref().is_none() || self.scene.is_expanded() {
             return;
         }
         // The box takes the keys in Normal mode: leave the composer first.

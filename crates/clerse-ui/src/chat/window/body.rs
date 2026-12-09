@@ -277,7 +277,15 @@ impl ThreadWindow {
             .flex_col();
         let list = list.gap(u(item_gap(big)));
         let list = if big {
-            list.pl(u(20.)).pr(u(18.)).pt(u(17.)).pb(u(4.))
+            // Full screen centres the text column (`expanded_column`).
+            let (left, right) = match self.expanded {
+                Some(r) => {
+                    let e = expanded_column(r.w / self.win.scale);
+                    (e.left, e.right)
+                }
+                None => (LIST_LEFT, LIST_RIGHT),
+            };
+            list.pl(u(left)).pr(u(right)).pt(u(17.)).pb(u(4.))
         } else {
             // Small windows keep a lane free on the right (canvas-1 text stops 44 px short).
             list.pl(u(15.)).pr(u(44.)).pt(u(12.)).pb(u(12.))
@@ -292,7 +300,11 @@ impl ThreadWindow {
         let full = matches!(composer, Composer::Full { .. });
         // The front window of a stack reads at main-thread size too (canvas-2).
         let big = full || !self.stack_back.is_empty();
-        let column = full.then(|| (self.win.rect.w / self.win.scale - GUTTER).max(40.));
+        let w = self.rect().w / self.win.scale;
+        let column = full.then(|| match self.expanded {
+            Some(_) => expanded_column(w).column,
+            None => (w - GUTTER).max(40.),
+        });
         // With items culled, a check after layout (`redraw_after_jump`).
         let (content, recheck): (Vec<AnyElement>, Option<AnyElement>) = if lod {
             let bars = lod_body(bar_rows(items, if big { 60 } else { 90 }));
@@ -379,7 +391,14 @@ impl ThreadWindow {
                     .flex_col()
                     .pb(u(15.))
                     .child((self.scroll_area(content, true).flex_1().min_h_0()).children(recheck))
-                    .child(div().px(u(15.)).child(composer))
+                    .child(match self.expanded {
+                        // Full screen: centred, at most 1032 px wide.
+                        Some(_) => div()
+                            .flex()
+                            .justify_center()
+                            .child(div().w(u(expanded_composer(w))).child(composer)),
+                        None => div().px(u(15.)).child(composer),
+                    })
                     .into_any_element()
             }
             Composer::Compact { placeholder } => {

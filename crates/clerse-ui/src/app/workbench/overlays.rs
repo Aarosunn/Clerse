@@ -13,6 +13,7 @@ impl Workbench {
         let (w, h) = size_f(window.viewport_size());
         let c = chrome::canvas_rect(w, h);
         self.fit_camera(c, cx);
+        self.expand_opened(c, cx);
         if self.on_canvas() {
             self.follow(c);
             self.restore_camera();
@@ -52,7 +53,7 @@ impl Workbench {
             .ok();
         };
         let focus = self.scene.focus;
-        let pop = fit::popouts(c, focus, self.scene.minimap);
+        let pop = fit::popouts(c, focus, self.scene.minimap_shown());
         let offline = self.live_ref().is_some_and(|l| !l.model.connected);
         let mut frame = ui::frame((c.x, c.y, c.w, c.h), chrome::notches(c, pop))
             .own_grid()

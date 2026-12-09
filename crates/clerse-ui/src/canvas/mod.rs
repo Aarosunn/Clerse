@@ -4,6 +4,7 @@
 
 pub mod camera;
 pub mod drag;
+pub mod expand;
 pub mod fit;
 pub mod layout;
 pub mod paint;

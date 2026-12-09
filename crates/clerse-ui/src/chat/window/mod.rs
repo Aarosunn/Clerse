@@ -51,6 +51,47 @@ pub const LOD_ZOOM: f32 = 0.6;
 /// margin-icon gutter (11 gap + 26 icon + ~22 to the edge). canvas-1 511 → 432, canvas-4 599 → 520.
 const GUTTER: f32 = 79.;
 
+/// In full screen the text column widens to at most this, centred, with margins of at least
+/// `EXPANDED_PAD` (artifact `.cwin.maxed .cwin-msgs`, index.html 419) ...
+const EXPANDED_TEXT_MAX: f32 = 1000.;
+const EXPANDED_PAD: f32 = 30.;
+/// ... and the composer to at most this (artifact `.cwin.maxed .ccomposer`, index.html 420).
+const EXPANDED_COMPOSER_MAX: f32 = 1032.;
+
+/// The selected window's message list pads 20 px on the left and 18 on the right; the margin
+/// icons' lane (`GUTTER` less those) lies between the text column and the right padding, and a
+/// request card spans both.
+const LIST_LEFT: f32 = 20.;
+const LIST_RIGHT: f32 = 18.;
+
+/// How a window in full screen lays out its messages: the list's left and right padding and the
+/// text column between them.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct ExpandedColumn {
+    left: f32,
+    column: f32,
+    right: f32,
+}
+
+/// A window in full screen, `w` px wide: the text column centred and at most 1000 px, margins of
+/// at least 30 px, with the margin icons' lane kept after it as in any selected window, so a
+/// request card (column plus lane) stays inside the same reading width.
+fn expanded_column(w: f32) -> ExpandedColumn {
+    let lane = GUTTER - LIST_LEFT - LIST_RIGHT;
+    let left = ((w - EXPANDED_TEXT_MAX) / 2.).max(EXPANDED_PAD);
+    let column = (w - left - lane - LIST_RIGHT).clamp(40., EXPANDED_TEXT_MAX);
+    ExpandedColumn {
+        left,
+        column,
+        right: (w - left - column - lane).max(LIST_RIGHT),
+    }
+}
+
+/// A window in full screen, `w` px wide: its composer's width (15 px sides, at most 1032 px).
+fn expanded_composer(w: f32) -> f32 {
+    (w - 30.).min(EXPANDED_COMPOSER_MAX)
+}
+
 /// An invisible element filling its parent that records the parent's screen bounds in prepaint.
 fn probe(anchors: &Anchors, key: Anchor) -> impl IntoElement {
     let anchors = anchors.clone();
@@ -76,8 +117,10 @@ pub enum WinEvent {
     Message(WinId, usize),
     /// The `–` control, or a click on a parked tab: park / unpark (p).
     Park(WinId),
-    /// The maximise control, or a double click on the tab: focus stage (z).
+    /// The maximise control of a branch or View, or a double click on the tab: focus stage (z).
     Focus(WinId),
+    /// A chat's arrows control: full screen, or back from it (C12, artifact `#win-max`).
+    Expand(WinId),
     /// A margin attachment icon of message `item` (o).
     Attachment(WinId, usize),
     /// A full-composer control (Enter for send; the rest is UI-only state).
@@ -159,6 +202,8 @@ pub struct ThreadWindow {
     pub stack_back: Vec<Rc<Win>>,
     /// Attachment targets currently hidden: their margin icons draw closed.
     pub closed: Vec<WinId>,
+    /// In full screen (C12): the rect it is drawn at instead of its own (`Win::rect`).
+    pub expanded: Option<crate::canvas::scene::Rect>,
     /// Status line on the full composer's mode row (live mode): text, is-error.
     pub status: Option<(String, bool)>,
     /// UI-only composer state (model label, open popover); full composer only.
@@ -266,12 +311,21 @@ impl ThreadWindow {
             self.closed = v.closed;
             changed = true;
         }
+        if self.expanded != v.expanded {
+            self.expanded = v.expanded;
+            changed = true;
+        }
         if (self.selected, self.cursor) != (selected, cursor) {
             (self.selected, self.cursor) = (selected, cursor);
             changed = true;
         }
         changed
     }
+    /// Where the window is drawn (canvas px): its full-screen rect while expanded, else its own.
+    pub fn rect(&self) -> crate::canvas::scene::Rect {
+        self.expanded.unwrap_or(self.win.rect)
+    }
+
     /// A click handler that sends `ev` to the workbench.
     fn emit_click(&self, ev: WinEvent) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
         let on = self.on_event.clone();
@@ -350,6 +404,7 @@ impl ThreadWindow {
             anchored: vec![],
             stack_back: vec![],
             closed: vec![],
+            expanded: None,
             status: None,
             composer_ui: None,
             turn_times: vec![],

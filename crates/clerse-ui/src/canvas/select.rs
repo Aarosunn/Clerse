@@ -3,7 +3,9 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::canvas::scene::{Body, Composer, Item, LinkKind, PermOption, Rect, Scene, Win, WinId};
+use crate::canvas::scene::{
+    Body, Composer, Item, LinkKind, PermOption, Rect, Scene, Win, WinId, WinKind,
+};
 
 /// Thread messages in tree order: in fixtures, window order then item order. Folded, hidden and
 /// non-thread windows have none.
@@ -78,7 +80,29 @@ pub(crate) fn union(a: Rect, b: Rect) -> Rect {
 
 /// Where each drawn window sits: its rect, or the union of its stack (keyed by the front window,
 /// the stack's last member). Back members of a stack and hidden windows are absent. One pass.
+/// While a chat is in full screen (`Scene::expanded`) it is drawn last (over everything) at its
+/// full-screen rect, and Views are absent (artifact `.exp-on .tview`: hidden, they keep their
+/// spots), so neither they nor their lines are drawn or hit.
 pub fn drawn_rects(scene: &Scene, hidden: &HashSet<WinId>) -> Vec<(WinId, Rect)> {
+    let rects = plain_rects(scene, hidden);
+    let Some(e) = scene.expanded else {
+        return rects;
+    };
+    let threads: HashSet<WinId> = (scene.windows.iter())
+        .filter(|w| w.kind == WinKind::Thread)
+        .map(|w| w.id)
+        .collect();
+    let drawn = rects.iter().any(|(id, _)| *id == e.win);
+    let mut out: Vec<(WinId, Rect)> = (rects.into_iter())
+        .filter(|(id, _)| *id != e.win && threads.contains(id))
+        .collect();
+    if drawn {
+        out.push((e.win, e.rect));
+    }
+    out
+}
+
+fn plain_rects(scene: &Scene, hidden: &HashSet<WinId>) -> Vec<(WinId, Rect)> {
     let mut stacks: HashMap<u32, (usize, Rect)> = HashMap::new();
     for (i, w) in scene.windows.iter().enumerate() {
         if let Some(s) = w.stack {
@@ -113,6 +137,8 @@ pub struct WinView<'a> {
     pub stack_back: Vec<&'a Win>,
     /// Attachment targets currently hidden (their margin icons draw closed).
     pub closed: Vec<WinId>,
+    /// The window is in full screen, drawn at this rect (`Scene::expanded`).
+    pub expanded: Option<Rect>,
 }
 
 /// Every window's view, in scene order.
@@ -153,6 +179,7 @@ pub fn window_views<'a>(scene: &'a Scene, hidden: &HashSet<WinId>) -> Vec<WinVie
                 anchored: anchored.remove(&w.id).unwrap_or_default(),
                 stack_back,
                 closed,
+                expanded: scene.expanded.filter(|e| e.win == w.id).map(|e| e.rect),
             }
         })
         .collect()

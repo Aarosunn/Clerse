@@ -5,7 +5,7 @@ use gpui::{Context, Pixels, Point, Window, point};
 
 use crate::app::chrome;
 use crate::app::workbench::{Workbench, glide_ms, stream_on};
-use crate::canvas::camera::{Glide, ZOOM_HOME, home_pan, zoom_snap};
+use crate::canvas::camera::{Ease, Glide, ZOOM_HOME, home_pan, zoom_snap};
 use crate::canvas::fit;
 use crate::canvas::paint::{Camera, GRID_PHASE, size_f};
 use crate::canvas::scene::Rect;
@@ -30,9 +30,15 @@ impl Workbench {
 
     /// Move the camera by itself to (pan, zoom), eased over `ms` (at once with motion off).
     pub(crate) fn glide_to(&mut self, pan: (f32, f32), zoom: f32, ms: u64) {
+        self.glide_eased(pan, zoom, ms, Ease::Standard);
+    }
+
+    /// [`Self::glide_to`] along the curve `ease`.
+    pub(crate) fn glide_eased(&mut self, pan: (f32, f32), zoom: f32, ms: u64, ease: Ease) {
         let shown = ((self.camera.pan.x, self.camera.pan.y), self.camera.zoom);
         let now = self.now_ms();
-        let g = Glide::retarget(self.glide.as_ref(), shown, (pan, zoom), now, glide_ms(ms));
+        let g =
+            Glide::retarget(self.glide.as_ref(), shown, (pan, zoom), now, glide_ms(ms)).eased(ease);
         if g.done(now) {
             self.glide = None;
             self.camera = Camera {
@@ -81,6 +87,10 @@ impl Workbench {
             return;
         }
         if dir == 0. {
+            // The camera goes home: full screen ends where it is.
+            if self.end_expand().is_some() {
+                self.sync(cx);
+            }
             self.clear_positions();
             self.save_positions("reset layout");
         }
@@ -148,7 +158,7 @@ impl Workbench {
     pub(crate) fn pan_zone(&self, at: Point<Pixels>, window: &Window) -> bool {
         let (w, h) = size_f(window.viewport_size());
         let c = chrome::canvas_rect(w, h);
-        let pop = fit::popouts(c, self.scene.focus, self.scene.minimap);
+        let pop = fit::popouts(c, self.scene.focus, self.scene.minimap_shown());
         let (x, y) = (f32::from(at.x), f32::from(at.y));
         c.x <= x && x < c.x + c.w && c.y <= y && y < c.y + c.h && !fit::on_popout(c, pop, x, y)
     }
@@ -161,7 +171,7 @@ impl Workbench {
             |r: Rect, x: f32, y: f32| r.x <= x && x < r.x + r.w && r.y <= y && y < r.y + r.h;
         let (w, h) = size_f(window.viewport_size());
         let c = chrome::canvas_rect(w, h);
-        let pop = fit::popouts(c, self.scene.focus, self.scene.minimap);
+        let pop = fit::popouts(c, self.scene.focus, self.scene.minimap_shown());
         let (x, y) = (f32::from(at.x), f32::from(at.y));
         let cam = self.camera;
         let (wx, wy) = ((x - cam.pan.x) / cam.zoom, (y - cam.pan.y) / cam.zoom);

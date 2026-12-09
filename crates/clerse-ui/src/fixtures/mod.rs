@@ -18,7 +18,7 @@ pub fn all_names() -> Vec<&'static str> {
 
 /// Dev-only canvas fixtures (not mockups): `canvas-md` shows Markdown through the real parser;
 /// `splash` is the empty canvas with the launch splash over it (main.rs turns the splash on).
-pub const DEV: [&str; 21] = [
+pub const DEV: [&str; 22] = [
     "canvas-md",
     "splash",
     "canvas-turns",
@@ -50,6 +50,8 @@ pub const DEV: [&str; 21] = [
     "canvas-btw",
     // C23u: canvas-1 with a chat per permission mode (the head pills).
     "canvas-modes",
+    // C12: canvas-1 with its chat in full screen (main.rs expands it on the first frame).
+    "canvas-expanded",
 ];
 
 /// Menu and overlay fixtures: loaded by `menu::load` (a `MenuScene`, not a [`Scene`]).
@@ -193,6 +195,12 @@ pub fn load(name: &str) -> Option<Scene> {
         "canvas-views" => canvas_1(),
         // The btw history is opened by main.rs over [`btw_rows`]; the scene is the plain canvas.
         "canvas-btw" => canvas_1(),
+        // Its chat goes full screen on the first frame (main.rs); the label is the live app's
+        // (100% base), so it reads 80% there.
+        "canvas-expanded" => Scene {
+            zoom_percent: 100,
+            ..canvas_1()
+        },
         "canvas-diff-failed" => canvas_diff(Some("Edit did not apply \u{b7} Nothing changed")),
         "canvas-resized" => canvas_resized(),
         "canvas-moved" => canvas_moved(),
@@ -225,6 +233,7 @@ fn splash() -> Scene {
         sample_data: false,
         focus: false,
         sections_hidden: false,
+        expanded: None,
     }
 }
 
@@ -1144,6 +1153,7 @@ fn scene(crumb: Vec<Crumb>, sections: Vec<Section>, windows: Vec<Win>, links: Ve
         sample_data: true,
         focus: false,
         sections_hidden: false,
+        expanded: None,
     }
 }
 

@@ -74,7 +74,8 @@ impl Workbench {
     /// stays put). Views stay where they are (Tile arranges them). One undo step; then the
     /// composition is fitted again, eased.
     pub(crate) fn tidy(&mut self, window: &Window, cx: &mut Context<Self>) {
-        if !self.on_canvas() {
+        // Nothing to tidy round a chat in full screen (artifact `C.tidy`, index.html 4570).
+        if !self.on_canvas() || self.scene.is_expanded() {
             return;
         }
         self.win_drag = None;

@@ -54,6 +54,19 @@ fn empty_text(branch: bool) -> &'static str {
 }
 
 impl Workbench {
+    /// Close whichever left popup is open, the Views list or the btw panel, at once (a chat
+    /// went full screen: they hide there, owner plan C12).
+    pub(crate) fn shut_left_popups(&mut self) {
+        self.views.fixture = None;
+        self.btw.panel = None;
+        if let Some(l) = self.live_mut()
+            && l.model.left_popup.is_some()
+        {
+            l.model.close_left_popup();
+            l.dirty = true;
+        }
+    }
+
     /// Open the Views list over fixture rows (the `canvas-views` dev fixture).
     pub fn show_views_list(&mut self, rows: Vec<CollectionRow>) {
         self.views.fixture = Some(rows);
@@ -69,6 +82,7 @@ impl Workbench {
         let win = self.scene.selected?;
         (open
             && self.on_canvas()
+            && !self.scene.is_expanded()
             && self
                 .scene
                 .windows
@@ -81,6 +95,10 @@ impl Workbench {
     /// it would be cut off), follows the selected window, and, once closed, stays drawn for the
     /// shell's close animation. Called every frame.
     pub(crate) fn sync_views_popup(&mut self, cx: &mut Context<Self>) {
+        // No left popup opens in full screen (`a` or a radial asked for one): it stays shut.
+        if self.scene.is_expanded() {
+            self.shut_left_popups();
+        }
         let owner = self.views_owner();
         match (owner, self.views.shown) {
             (Some(win), Some(s)) if !s.closing => {

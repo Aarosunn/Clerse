@@ -298,6 +298,7 @@ pub(super) fn canvas_1() -> Scene {
         sample_data: true,
         focus: false,
         sections_hidden: false,
+        expanded: None,
     }
 }
 

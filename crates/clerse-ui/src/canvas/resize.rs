@@ -80,6 +80,9 @@ pub struct Resize {
     pub start: (f32, f32),
     /// The smallest size this window may take (a chat's or a branch's).
     pub min: (f32, f32),
+    /// A chat in full screen: the drag resizes its full-screen rect, and a drag that changed it
+    /// ends full screen there, the size becoming its own (artifact index.html 2292).
+    pub expanded: bool,
 }
 
 /// The size a window `start` (canvas px) takes when the pointer moved `delta` screen px from
@@ -104,8 +107,8 @@ pub fn resized(
 /// Whether window `w` shows resize handles: an open chat or branch window that is a real
 /// thread (not the empty project's "New chat", which has no node to save a size for), or an
 /// open View. A folded (parked, minimised) window has no edges (artifact `.vmin .rs` hidden);
-/// a pinned file is not saved, so it has none either. The guard point for full screen (C12):
-/// an expanded window does not resize (artifact `box.before`), so its check belongs here.
+/// a pinned file is not saved, so it has none either. A chat in full screen keeps its handles:
+/// a drag ends full screen (`Resize::expanded`).
 pub fn resizable(w: &Win) -> bool {
     let thread = w.kind == WinKind::Thread && w.id != crate::derive::EMPTY_WIN;
     let view = crate::viewer::view_of_win(w.id).is_some();
@@ -173,24 +176,31 @@ impl Workbench {
     }
 
     /// A press on handle `zone` (an edge or the corner) of window `id`: the resize starts from
-    /// its drawn size.
+    /// its drawn size (its full-screen one while expanded).
     pub(crate) fn start_resize(&mut self, id: WinId, zone: HitZone, at: Point<Pixels>) {
         let Some((kind, rect)) = self.sizable(id) else {
             return;
         };
+        let expanded = self.expanded.filter(|e| e.win == id);
+        let rect = expanded.map_or(rect, |e| e.rect);
         self.win_hold = Some(Hold::Resize(Resize {
             id,
             zone,
             from: at,
             start: (rect.w, rect.h),
             min: kind.min(),
+            expanded: expanded.is_some(),
         }));
     }
 
     /// A double-click on a handle of window `id`: the default size where it stands, saved once
-    /// (artifact index.html 2297, 3016, 3694). It snaps: Rust has no window glide yet.
+    /// (artifact index.html 2297, 3016, 3694). It snaps: Rust has no window glide yet. Refused
+    /// in full screen (artifact 2297).
     pub(crate) fn reset_size(&mut self, id: WinId, cx: &mut Context<Self>) {
         self.win_hold = None;
+        if self.expanded_win() == Some(id) {
+            return;
+        }
         let Some((kind, rect)) = self.sizable(id) else {
             return;
         };
@@ -227,6 +237,13 @@ impl Workbench {
             r.zone,
             r.min,
         );
+        if r.expanded {
+            if let Some(e) = self.expanded.as_mut().filter(|e| e.win == r.id) {
+                (e.rect.w, e.rect.h) = size;
+                self.sync(cx);
+            }
+            return;
+        }
         if let Some(l) = self.live_mut() {
             l.ui.win_size.insert(r.id, size);
             l.dirty = true;
@@ -235,8 +252,12 @@ impl Workbench {
     }
 
     /// The button came up on resize `r`: if it changed the size, that is saved once as the
-    /// window's placement (where it is drawn, at its new size); the override goes.
+    /// window's placement (where it is drawn, at its new size); the override goes. A chat in
+    /// full screen leaves it there instead, keeping its full-screen spot at the new size.
     pub(crate) fn end_resize(&mut self, r: Resize) {
+        if r.expanded {
+            return self.end_expanded_resize(r);
+        }
         let Source::Live(l) = &mut self.source else {
             return;
         };
@@ -249,6 +270,38 @@ impl Workbench {
         };
         let rect = Rect { w, h, ..at.rect };
         save_rect(l, &self.scene.windows, r.id, rect);
+    }
+
+    /// The release of a drag on a handle of a chat in full screen: a drag that changed its
+    /// size ends full screen with the camera where it is, and the full-screen rect at its new
+    /// size becomes the chat's own (saved once, like any resize). A press without a move
+    /// leaves it expanded. The camera's follow takes that rect as already shown, so it does not
+    /// chase the chat's jump from its old rect to it.
+    fn end_expanded_resize(&mut self, r: Resize) {
+        let Some(e) = self.expanded.filter(|e| e.win == r.id) else {
+            return;
+        };
+        if (e.rect.w, e.rect.h) == r.start {
+            return;
+        }
+        self.end_expand();
+        if let Source::Live(l) = &mut self.source {
+            save_rect(l, &self.scene.windows, r.id, e.rect);
+            let t = crate::app::workbench::follow_target(l, r.id, e.rect);
+            l.follow.track(t);
+        }
+    }
+
+    /// An abandoned drag on a chat in full screen: its full-screen rect takes its size back (the
+    /// next sync draws it so).
+    pub(crate) fn cancel_expanded_resize(&mut self, r: Resize) {
+        if let Some(e) = self
+            .expanded
+            .as_mut()
+            .filter(|e| e.win == r.id && r.expanded)
+        {
+            (e.rect.w, e.rect.h) = r.start;
+        }
     }
 }
 

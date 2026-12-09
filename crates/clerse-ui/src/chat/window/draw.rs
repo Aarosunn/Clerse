@@ -151,10 +151,19 @@ impl ThreadWindow {
         } else {
             TAB_WINDOW
         };
+        // A chat's arrows put it in full screen and back (C12); a branch has no such control in
+        // the artifact, so its glyph keeps the focus stage.
+        let chat = w.kind == WinKind::Thread && w.branch.as_deref() == Some("main");
+        let arrows = if chat {
+            WinEvent::Expand(id)
+        } else {
+            WinEvent::Focus(id)
+        };
         let mut frame = ui::window_frame(self.selected, w.title.clone())
             .id(("frame", id as usize))
+            .expanded(self.expanded.is_some())
             .on_minimize(self.emit_click(WinEvent::Park(id)))
-            .on_maximize(self.emit_click(WinEvent::Focus(id)))
+            .on_maximize(self.emit_click(arrows))
             // A double click on the tab = z (the first click already selected the window).
             .on_tab_click({
                 let on = self.on_event.clone();
@@ -240,7 +249,8 @@ impl ThreadWindow {
         // Scrollbar thumb from the scroll handle (one frame late; fine for a thumb), as fractions
         // of the body under the tab: the scroll viewport's share of it, inset 6 px at each end.
         let b = f32::from(self.scroll.bounds().size.height);
-        let body_px = w.rect.h * zoom - tab_h * k;
+        let rect = self.rect();
+        let body_px = rect.h * zoom - tab_h * k;
         if max > px(0.) && b > 0. && body_px > 0. {
             let content = b + f32::from(max);
             let inset = 6. * k / body_px;
@@ -269,8 +279,8 @@ impl ThreadWindow {
             let (spec, below_head) = crate::canvas::resize::handle_spec(w);
             ui::resize_handles(
                 spec,
-                w.rect.w,
-                w.rect.h,
+                rect.w,
+                rect.h,
                 below_head.then_some(tab_h * w.scale),
                 move |zone, e, w, cx| {
                     on(WinEvent::Select(id), w, cx);

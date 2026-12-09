@@ -391,6 +391,11 @@ impl Workbench {
             return;
         }
         let selected = self.scene.selected;
+        if let Toggle::Park(win) = &what
+            && self.fold_refused((*win).or(selected))
+        {
+            return cx.notify();
+        }
         match &mut self.source {
             Source::Live(l) => {
                 match what {
@@ -435,6 +440,7 @@ impl Workbench {
                     self.toggle(Toggle::Focus, cx);
                 }
             }
+            WinEvent::Expand(id) => self.toggle_expand(id, window, cx),
             WinEvent::Attachment(id, i) => self.toggle_attachment_at(id, i, cx),
             WinEvent::Composer(h) => self.composer_hit(h, window, cx),
             WinEvent::Mode(id) => self.step_mode(id, crate::chat::mode::next, window, cx),

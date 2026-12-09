@@ -2,6 +2,18 @@
 
 use super::*;
 
+/// What the camera follows (`camera::Follow`): the selected window `win` of `l` at `rect`.
+pub(crate) fn follow_target(l: &Live, win: WinId, rect: Rect) -> Target {
+    Target {
+        project: l.model.project,
+        node: l.model.selected,
+        win,
+        fresh: win == EMPTY_WIN,
+        rect,
+        requests: l.model.permissions.len(),
+    }
+}
+
 impl Workbench {
     /// Camera, wheel, drag and the canvas toggles act only while the canvas is shown, so its
     /// pan, zoom and parked windows are as they were after a round trip through the menu.
@@ -91,16 +103,10 @@ impl Workbench {
         else {
             return;
         };
-        let t = Target {
-            project: l.model.project,
-            node: l.model.selected,
-            win: sel,
-            fresh: sel == EMPTY_WIN,
-            rect: r,
-            requests: l.model.permissions.len(),
-        };
-        // A window held by the pointer: the camera does not chase it (`Follow::track`).
-        if self.win_hold.is_some() {
+        let t = follow_target(l, sel, r);
+        // A window held by the pointer: the camera does not chase it (`Follow::track`). Nor in
+        // full screen: the camera stays where the expand put it (artifact `refill`, a no-op).
+        if self.win_hold.is_some() || self.scene.is_expanded() {
             l.follow.track(t);
             return;
         }
@@ -181,6 +187,7 @@ impl Workbench {
     /// Push scene state into the window entities (creating missing ones, dropping stale ones);
     /// only windows whose view changed are notified. Then move the drafts with the composer.
     pub(crate) fn sync(&mut self, cx: &mut Context<Self>) {
+        self.settle_expanded(cx);
         let ids: HashSet<WinId> = self.scene.windows.iter().map(|w| w.id).collect();
         self.windows.retain(|id, _| ids.contains(id));
         self.hidden.retain(|id| ids.contains(id));

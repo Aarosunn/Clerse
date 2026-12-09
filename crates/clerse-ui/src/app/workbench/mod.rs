@@ -191,6 +191,11 @@ pub struct Workbench {
     /// The folder picker `pick_project` runs off the UI thread (yazi in `$TERMINAL`); tests put
     /// a stub here so no terminal or portal opens.
     pub(crate) folder_picker: fn() -> Result<Option<String>, String>,
+    /// The chat in full screen and the camera to put back (`canvas::expand`); the scene gets a
+    /// copy (`Scene::expanded`) at every sync.
+    pub(crate) expanded: Option<crate::canvas::expand::Expand>,
+    /// `--fixture canvas-expanded`: expand the selected chat on the first canvas frame.
+    pub(crate) expand_on_open: bool,
 }
 
 impl Workbench {
@@ -277,6 +282,7 @@ impl Workbench {
             sample_data: false,
             focus: false,
             sections_hidden: false,
+            expanded: None,
         };
         let mut this = Self::build(empty, Source::Live(Box::new(l)), window, cx);
         this.measure_new_chat(window);
@@ -367,6 +373,8 @@ impl Workbench {
             views: Default::default(),
             radial: Default::default(),
             folder_picker: crate::hub::picker::pick_with_yazi,
+            expanded: None,
+            expand_on_open: false,
         }
     }
 
@@ -424,6 +432,7 @@ mod overlays;
 mod rename;
 mod routing;
 mod sync;
+pub(crate) use sync::follow_target;
 
 impl Focusable for Workbench {
     fn focus_handle(&self, _: &App) -> FocusHandle {

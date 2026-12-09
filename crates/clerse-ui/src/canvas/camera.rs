@@ -247,15 +247,38 @@ pub struct Glide {
     pub to: ((f32, f32), f32),
     pub start_ms: f64,
     pub dur_ms: f64,
+    pub ease: Ease,
+}
+
+/// The curve a glide follows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Ease {
+    /// The theme's one ease-out (`motion::ease`, quintic).
+    #[default]
+    Standard,
+    /// Ease-out cubic, `1 - (1 - t)³`: full screen's camera (artifact `camGo`, index.html 2313).
+    Cubic,
+}
+
+impl Ease {
+    /// Eased progress for time `t` (0..1).
+    pub fn at(self, t: f32) -> f32 {
+        match self {
+            Ease::Standard => clerse_theme::motion::ease(t),
+            Ease::Cubic => 1. - (1. - t.clamp(0., 1.)).powi(3),
+        }
+    }
 }
 
 impl Glide {
-    /// (pan, zoom) at `now_ms`, eased with `motion::ease`; `to` once the time is up.
+    /// (pan, zoom) at `now_ms`, eased with `ease`; `to` once the time is up.
     pub fn at(&self, now_ms: f64) -> ((f32, f32), f32) {
         if self.dur_ms <= 0. || now_ms >= self.start_ms + self.dur_ms {
             return self.to;
         }
-        let t = clerse_theme::motion::ease(((now_ms - self.start_ms) / self.dur_ms) as f32);
+        let t = self
+            .ease
+            .at(((now_ms - self.start_ms) / self.dur_ms) as f32);
         let lerp = |a: f32, b: f32| a + (b - a) * t;
         let ((fx, fy), fz) = self.from;
         let ((tx, ty), tz) = self.to;
@@ -264,7 +287,8 @@ impl Glide {
     pub fn done(&self, now_ms: f64) -> bool {
         now_ms >= self.start_ms + self.dur_ms
     }
-    /// A new target: start from where the camera is drawn at `now_ms`.
+    /// A new target: start from where the camera is drawn at `now_ms` (the standard curve; see
+    /// [`Glide::eased`]).
     pub fn retarget(
         current: Option<&Glide>,
         shown: ((f32, f32), f32),
@@ -277,7 +301,13 @@ impl Glide {
             to,
             start_ms: now_ms,
             dur_ms,
+            ease: Ease::Standard,
         }
+    }
+
+    /// The same glide along the curve `ease`.
+    pub fn eased(self, ease: Ease) -> Glide {
+        Glide { ease, ..self }
     }
 }
 
@@ -324,12 +354,28 @@ mod tests {
     }
 
     #[test]
+    fn a_cubic_glide_is_the_artifacts_ease_out_cubic() {
+        let g = Glide {
+            from: ((0., 0.), 1.),
+            to: ((100., 0.), 1.),
+            start_ms: 0.,
+            dur_ms: 320.,
+            ease: Ease::Cubic,
+        };
+        // Half time: 1 - (1 - .5)^3 = .875 of the way (the standard quintic is at .96875).
+        let ((x, _), _) = g.at(160.);
+        assert!((x - 87.5).abs() < 1e-3, "{x}");
+        assert_eq!(g.at(320.), g.to);
+    }
+
+    #[test]
     fn a_glide_eases_from_start_to_end_and_retargets_from_where_it_is() {
         let g = Glide {
             from: ((0., 0.), 1.),
             to: ((100., -50.), 2.),
             start_ms: 1000.,
             dur_ms: 200.,
+            ease: Ease::Standard,
         };
         assert_eq!(g.at(1000.), ((0., 0.), 1.), "start");
         let ((x, y), z) = g.at(1100.);

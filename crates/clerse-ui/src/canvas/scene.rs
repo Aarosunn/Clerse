@@ -34,6 +34,8 @@ pub struct Scene {
     /// The bottom bar's Section button switched the chat frames off: they are neither drawn nor
     /// hit. Windows, lines and every gesture on them are unchanged.
     pub sections_hidden: bool,
+    /// The chat window in full screen (C12), and the rect it fills; `None` on the plain canvas.
+    pub expanded: Option<Expanded>,
 }
 
 impl Scene {
@@ -45,6 +47,28 @@ impl Scene {
             &self.sections
         }
     }
+
+    /// A chat window is in full screen: Views, View links and the minimap are hidden, the left
+    /// popups stay shut and the hover radials do not show (C12, owner plan).
+    pub fn is_expanded(&self) -> bool {
+        self.expanded.is_some()
+    }
+
+    /// The minimap is drawn: asked for, and no window is in full screen (artifact `.exp-on
+    /// .pmap`: hidden, the frame drops its notch).
+    pub fn minimap_shown(&self) -> bool {
+        self.minimap && !self.is_expanded()
+    }
+}
+
+/// A chat window in full screen (artifact `#win-max`, `.cwin.maxed`): it is drawn over
+/// everything at `rect`, while its own rect (`Win::rect`) stays what layout, pushes, carries and
+/// the section frame use, so nothing else moves (artifact `lay()`, `box.before`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Expanded {
+    pub win: WinId,
+    /// Where it is drawn (canvas px): the canvas between the crumb and the bottom bar at 80%.
+    pub rect: Rect,
 }
 
 /// One crumb segment.

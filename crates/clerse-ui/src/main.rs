@@ -57,6 +57,11 @@ fn main() {
         .iter()
         .position(|a| a == "--fixture")
         .is_some_and(|i| args.get(i + 1).is_some_and(|n| n == "canvas-btw"));
+    // `--fixture canvas-expanded`: the canvas with its chat in full screen.
+    let expanded = args
+        .iter()
+        .position(|a| a == "--fixture")
+        .is_some_and(|i| args.get(i + 1).is_some_and(|n| n == "canvas-expanded"));
     // `--fixture canvas-note`: the caret in the note.
     let note = args
         .iter()
@@ -158,6 +163,9 @@ fn main() {
                             }
                             if note {
                                 wb.focus_first_note();
+                            }
+                            if expanded {
+                                wb.show_expanded();
                             }
                             wb
                         })

@@ -172,6 +172,9 @@ pub fn derive(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
             sample_data: false,
             focus: false,
             sections_hidden: ui.sections_hidden,
+            // The workbench owns full screen (it keeps the camera to go back to) and puts it
+            // on the scene after each derive.
+            expanded: None,
         },
         node_of_item: HashMap::new(),
         win_of_node: HashMap::new(),

@@ -101,10 +101,12 @@ impl Workbench {
     /// Each canvas frame: when the camera rests somewhere the layout does not have, save it
     /// `CAMERA_SAVE_MS` later unless it moved again meanwhile.
     pub(crate) fn save_camera_later(&mut self, cx: &mut Context<Self>) {
-        // Only a camera on this workspace's canvas, after its saved one had its chance.
+        // Only a camera on this workspace's canvas, after its saved one had its chance, and not
+        // full screen's (putting it back returns to the camera worth keeping).
         let settled = self.live_ref().is_some_and(|l| l.follow.restored());
         if !self.on_canvas()
             || !settled
+            || self.scene.is_expanded()
             || self.glide.is_some()
             || self.drag.is_some()
             || self.mid_drag.is_some()

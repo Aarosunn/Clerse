@@ -123,8 +123,8 @@ pub fn keep_reachable(at: (f32, f32), w: f32, view: Rect) -> (f32, f32) {
 
 /// Whether window `w` moves by its head: an open chat or branch window that is a real thread
 /// (not the empty project's "New chat", which has no node to save a spot for). A folded window
-/// is a tab (a click unparks it). The guard point for full screen (C12): an expanded window
-/// does not move (artifact `box.before`), so its check belongs here.
+/// is a tab (a click unparks it). A chat in full screen is refused where the press arrives
+/// (`Workbench::start_hold`): full screen is the workbench's, not the window's.
 pub fn movable(w: &Win) -> bool {
     w.kind == WinKind::Thread && w.id != crate::derive::EMPTY_WIN && !w.folded
 }
@@ -276,6 +276,8 @@ impl Workbench {
     /// camera does not slide on under the held window and pull it off the pointer.
     pub(crate) fn start_hold(&mut self, id: WinId, zone: HitZone, at: Point<Pixels>) {
         match zone {
+            // A chat in full screen does not move by its head (artifact `box.before`, 2288).
+            HitZone::Head if self.expanded_win() == Some(id) => {}
             HitZone::Head => self.start_move(id, at),
             _ => self.start_resize(id, zone, at),
         }
@@ -331,6 +333,9 @@ impl Workbench {
         let Some(hold) = self.win_hold.take() else {
             return;
         };
+        if let Hold::Resize(r) = &hold {
+            self.cancel_expanded_resize(*r);
+        }
         if let Some(l) = self.live_mut() {
             match hold {
                 Hold::Resize(r) => {
