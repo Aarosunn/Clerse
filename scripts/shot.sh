@@ -5,7 +5,7 @@
 # sway (wlroots headless backend) and captures with grim. Nothing touches the real desktop.
 # Env: SHOT_SCALE (1; 2 matches the 2x mockups), SHOT_WAIT seconds before the input (3),
 #      SHOT_W / SHOT_H window size in px (1600 x 1000, the mockups' size),
-#      SHOT_BIN (target/debug/clerse), SHOT_ARGS (replaces "--fixture <fixture>"),
+#      SHOT_BIN ($CARGO_TARGET_DIR or target, /debug/clerse), SHOT_ARGS (replaces "--fixture <fixture>"),
 #      SHOT_KEYS (wtype arguments run after the window is up, e.g. "-M ctrl n -m ctrl -s 300 hello -k Return";
 #        the run waits until wtype has finished, at most 10 s + the -s pauses + 0.1 s per character,
 #        then fails rather than shoot a half-typed state),
@@ -29,7 +29,7 @@ set -euo pipefail
 fixture=${1:?usage: shot.sh <fixture> <out.png>}
 out=${2:?usage: shot.sh <fixture> <out.png>}
 root=$(cd "$(dirname "$0")/.." && pwd)
-bin=${SHOT_BIN:-$root/target/debug/clerse}
+bin=${SHOT_BIN:-${CARGO_TARGET_DIR:-$root/target}/debug/clerse}
 scale=${SHOT_SCALE:-1}
 win_w=${SHOT_W:-1600}
 win_h=${SHOT_H:-1000}

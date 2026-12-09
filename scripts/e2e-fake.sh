@@ -21,26 +21,29 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 out=$(realpath -m "${1:-$root/target/e2e}")
 scale=${E2E_SCALE:-1}
+# Binaries come from cargo's target dir (a worktree lane sets CARGO_TARGET_DIR); E2E_JOBS lowers -j for it.
+bin_dir=${CARGO_TARGET_DIR:-$root/target}/debug
+jobs=${E2E_JOBS:-8}
 # The binaries under test are always the current code (`cargo test` does not build the app).
 # Compiling is not running: it gets its own scope (outside any run cap the caller put this
 # script under) with the compile cap of docs/plans/port-run.md, Watchdogs (8 GB, -j 8).
 systemd-run --user --scope -q -p MemoryMax=8G -p MemorySwapMax=0 \
-  cargo build --manifest-path "$root/Cargo.toml" -q -j 8 -p clerse-ui -p clerse-daemon
+  cargo build --manifest-path "$root/Cargo.toml" -q -j "$jobs" -p clerse-ui -p clerse-daemon
 for b in clerse clerse-daemon clerse-fake-claude; do
-  [ -x "$root/target/debug/$b" ] || { echo "e2e-fake.sh: target/debug/$b not built (cargo build)" >&2; exit 1; }
+  [ -x "$bin_dir/$b" ] || { echo "e2e-fake.sh: $bin_dir/$b not built (cargo build)" >&2; exit 1; }
 done
 mkdir -p "$out"
 
 work=$(mktemp -d)
 mkdir -p "$work/project" "$work/data"
 export CLERSE_SOCKET=$work/clerse.sock CLERSE_DATA_DIR=$work/data
-export CLERSE_CLAUDE_BIN=$root/target/debug/clerse-fake-claude
+export CLERSE_CLAUDE_BIN=$bin_dir/clerse-fake-claude
 export FAKE_CLAUDE_DELAY_MS=${FAKE_CLAUDE_DELAY_MS:-40}
 export FAKE_CLAUDE_LOG=$work/fake.log
 
 daemon_pid=
 start_daemon() {
-  "$root/target/debug/clerse-daemon" >>"$work/daemon.log" 2>&1 &
+  "$bin_dir/clerse-daemon" >>"$work/daemon.log" 2>&1 &
   daemon_pid=$!
   for _ in $(seq 50); do [ -S "$CLERSE_SOCKET" ] && break; sleep 0.1; done
   [ -S "$CLERSE_SOCKET" ] || { echo "e2e-fake.sh: daemon did not start" >&2; cat "$work/daemon.log" >&2; exit 1; }
@@ -71,7 +74,7 @@ source "$root/scripts/lib/drive.sh" # capture, keys, the pointer verbs (shared w
 drive_init "$work"
 
 start_daemon
-swaymsg -q exec "cd $work/project && env CLERSE_SOCKET=$CLERSE_SOCKET CLERSE_DATA_DIR=$CLERSE_DATA_DIR $root/target/debug/clerse >$work/ui.log 2>&1"
+swaymsg -q exec "cd $work/project && env CLERSE_SOCKET=$CLERSE_SOCKET CLERSE_DATA_DIR=$CLERSE_DATA_DIR $bin_dir/clerse >$work/ui.log 2>&1"
 for _ in $(seq 100); do swaymsg -t get_tree | grep -q '"app_id": "clerse"' && break; sleep 0.1; done
 swaymsg -t get_tree | grep -q '"app_id": "clerse"' || { echo "e2e-fake.sh: no clerse window" >&2; cat "$work/ui.log" >&2; exit 1; }
 sleep 2
