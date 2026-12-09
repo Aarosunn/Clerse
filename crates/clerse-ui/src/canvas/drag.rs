@@ -1085,6 +1085,105 @@ mod tests {
         assert_eq!(spots(&m), [None, None, None], "one undo puts all back");
     }
 
+    /// F1b (Fable review): placements saved after a move by steps that are not undoable (a
+    /// resize, a new View's first spot, the camera) survive its undo and its redo: the step puts
+    /// back only what it moved, onto the layout as it is then.
+    #[test]
+    fn undo_and_redo_of_a_move_keep_what_was_saved_since() {
+        let mut m = model();
+        let view = crate::viewer::view_win(3);
+        let wins = [
+            win(1, WinKind::Thread, "main"),
+            win(5, WinKind::Thread, "second"),
+            win(view, WinKind::Diff, "v"),
+        ];
+        save_move(&mut m, &wins, &[(1, (70., -20.))], Some("move chat"));
+        // A resize of the moved chat and of the branch (not undo steps).
+        let r = |x, y, w, h| Rect { x, y, w, h };
+        let resized = HashMap::from([
+            (1, r(70., -20., 800., 450.)),
+            (5, r(600., 546., 500., 300.)),
+        ]);
+        save_rects(&mut m, &wins, &resized, None);
+        // A new View's first spot, then the camera comes to rest.
+        let mut l = m.layout.clone().unwrap();
+        l.windows.push(WindowPlacement {
+            kind: WindowKind::View,
+            id: 3,
+            x: 1300.,
+            y: 20.,
+            w: 0.,
+            h: 0.,
+        });
+        m.set_layout(l, None);
+        let mut l = m.layout.clone().unwrap();
+        let cam = clerse_protocol::Camera {
+            x: 5.,
+            y: 6.,
+            zoom: 0.8,
+        };
+        l.camera = Some(cam);
+        m.set_layout(l, None);
+        let kept = |m: &Model| {
+            (
+                spot(m, WindowKind::Branch, 5),
+                spot(m, WindowKind::View, 3),
+                m.layout.as_ref().unwrap().camera,
+            )
+        };
+        let later = (
+            Some((600., 546., 500., 300.)),
+            Some((1300., 20., 0., 0.)),
+            Some(cam),
+        );
+        let calls = m.undo();
+        assert_eq!(m.status, "undid move chat");
+        assert_eq!(
+            spot(&m, WindowKind::Chat, 1),
+            Some((10., 20., 800., 450.)),
+            "the move is taken back, the resize kept"
+        );
+        assert_eq!(kept(&m), later, "the later saves survive the undo");
+        assert_eq!(
+            calls,
+            vec![Call::CanvasSet {
+                project_id: 1,
+                layout: m.layout.clone().unwrap()
+            }],
+            "the daemon gets what shows"
+        );
+        m.redo();
+        assert_eq!(spot(&m, WindowKind::Chat, 1), Some((70., -20., 800., 450.)));
+        assert_eq!(kept(&m), later, "and survive the redo");
+    }
+
+    /// F1b: Tidy, then a resize of one of the windows it moved, then `u`: only Tidy's moves go
+    /// back (a window it placed loses that placement), the resize stays; `ctrl-r` is symmetric.
+    #[test]
+    fn undoing_tidy_after_a_resize_reverts_only_the_tidy_moves() {
+        let mut m = model();
+        let wins = [
+            win(1, WinKind::Thread, "main"),
+            win(5, WinKind::Thread, "second"),
+        ];
+        let r = |x, y, w, h| Rect { x, y, w, h };
+        let tidied = HashMap::from([(1, r(40., 60., 700., 400.)), (5, r(800., 60., 0., 0.))]);
+        save_rects(&mut m, &wins, &tidied, Some("tidy"));
+        let resized = HashMap::from([(1, r(40., 60., 900., 500.))]);
+        save_rects(&mut m, &wins, &resized, None);
+        m.undo();
+        assert_eq!(m.status, "undid tidy");
+        assert_eq!(spot(&m, WindowKind::Chat, 1), Some((10., 20., 900., 500.)));
+        assert_eq!(
+            spot(&m, WindowKind::Branch, 5),
+            None,
+            "back to its derived spot"
+        );
+        m.redo();
+        assert_eq!(spot(&m, WindowKind::Chat, 1), Some((40., 60., 900., 500.)));
+        assert_eq!(spot(&m, WindowKind::Branch, 5), Some((800., 60., 0., 0.)));
+    }
+
     /// F1b (Fable review): a drop or resize before the saved layout has loaded saves nothing; a
     /// `canvas.set` then would hold only that window and wipe every stored placement.
     #[test]

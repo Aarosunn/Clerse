@@ -73,7 +73,10 @@ impl Model {
             self.local_steps
                 .push(if back { l.reversed() } else { l.clone() });
         }
-        let (word, calls, other_way) = if back {
+        let (word, calls, other_way) = if let Some(p) = &e.placements {
+            let word = if back { "undid" } else { "redid" };
+            (word, self.placements_step(p, back), &e.undo)
+        } else if back {
             (
                 "undid",
                 self.undo_into_live_collections(e.undo.clone()),
@@ -170,9 +173,9 @@ impl Model {
     }
 
     /// Save the canvas layout (the caller debounces: after a move or Tidy, not per frame). It
-    /// shows at once. With `label` it is undoable: `u` puts the layout before it back. Nothing
-    /// before the saved layout has loaded: a save then would hold only the caller's windows and
-    /// wipe every stored placement and the camera.
+    /// shows at once. With `label` it is undoable: `u` puts back the placements it changed, and
+    /// only those ([`Placements`]). Nothing before the saved layout has loaded: a save then would
+    /// hold only the caller's windows and wipe every stored placement and the camera.
     pub fn set_layout(&mut self, layout: CanvasLayout, label: Option<&str>) -> Vec<Call> {
         let Some(project_id) = self.project else {
             return vec![];
@@ -181,10 +184,35 @@ impl Model {
             self.layout = None;
             return vec![];
         };
-        let set = |layout| Call::CanvasSet { project_id, layout };
+        let placements = Placements::between(project_id, &before, &layout);
+        let set = vec![Call::CanvasSet { project_id, layout }];
         match label {
-            Some(l) => self.act(l, vec![set(before)], vec![set(layout)]),
-            None => vec![set(layout)],
+            Some(l) => self.act_placements(l, placements, set),
+            None => set,
+        }
+    }
+
+    /// [`Model::act`] for a canvas move: `p` is what it changed, `set` its `canvas.set`.
+    fn act_placements(&mut self, label: &str, p: Placements, set: Vec<Call>) -> Vec<Call> {
+        if !self.connected {
+            self.status = "not connected".into();
+            return vec![];
+        }
+        if let Some(s) = self.surface() {
+            self.undo.push_doing(s, Entry::placements(label, p), &set);
+        }
+        set
+    }
+
+    /// The `canvas.set` that takes canvas move `p` back (`back`) or does it again, onto the layout
+    /// as it is now. None before the layout has loaded, or for another workspace's canvas.
+    fn placements_step(&self, p: &Placements, back: bool) -> Vec<Call> {
+        match &self.layout {
+            Some(now) if self.project == Some(p.project_id) => vec![Call::CanvasSet {
+                project_id: p.project_id,
+                layout: p.applied(now, back),
+            }],
+            _ => vec![],
         }
     }
 

@@ -1,8 +1,11 @@
 //! Undo / redo (V010-SPEC 3): one stack per surface; `u` undoes the newest action of the focused
 //! surface, `ctrl-r` redoes it. An entry is data: the daemon calls that take the action back and
-//! the ones that do it again (soft deletes and their restores, `chat.canvas`, `canvas.set` with the
-//! layout before / after a move). Ids survive a soft delete, so an entry stays valid after any
-//! number of undo / redo rounds. Pure: the model sends what `undo` / `redo` hand back.
+//! the ones that do it again (soft deletes and their restores, `chat.canvas`), or, for a canvas
+//! move, the placements it changed ([`Placements`]): those are applied onto the layout as it is
+//! when `u` / `ctrl-r` comes, so placements saved since by steps that are not undoable (a resize,
+//! a new branch's or View's first spot, the camera) survive. Ids survive a soft delete, so an entry
+//! stays valid after any number of undo / redo rounds. Pure: the model sends what `undo` / `redo`
+//! hand back.
 //!
 //! Answers are paired with their entry by request id, never by comparing calls: two equal calls
 //! can be in flight at once (two `canvas.set` of the same layout, one `chat.archive` from the Hub
@@ -10,7 +13,7 @@
 //! entry waits in `unsent` from the moment it is handed out until the connection writes it
 //! ([`Undo::wrote`], in send order), then in `in_flight` under its request id until answered.
 
-use clerse_protocol::{Call, ProjectId};
+use clerse_protocol::{Call, CanvasLayout, ProjectId, WindowKind, WindowPlacement};
 use std::collections::{HashMap, VecDeque};
 
 /// Where an action happened. The canvas has one stack per workspace (each has its own canvas).
@@ -28,6 +31,9 @@ pub struct Entry {
     pub redo: Vec<Call>,
     /// What the step does in the UI alone (no daemon call): the redo direction.
     pub local: Option<Local>,
+    /// A canvas move: the placements it changed. Its `canvas.set` is made when the step is taken
+    /// ([`Placements::applied`] onto the layout of that moment), not stored in `undo` / `redo`.
+    pub placements: Option<Placements>,
     /// Given by [`Undo::push`]: which entry a call in flight belongs to.
     id: u64,
 }
@@ -39,7 +45,16 @@ impl Entry {
             undo,
             redo,
             local: None,
+            placements: None,
             id: 0,
+        }
+    }
+
+    /// A canvas move: `p` is what it changed.
+    pub fn placements(label: impl Into<String>, p: Placements) -> Self {
+        Entry {
+            placements: Some(p),
+            ..Entry::new(label, vec![], vec![])
         }
     }
 
@@ -74,6 +89,94 @@ impl Local {
                 hide: !hide,
             },
         }
+    }
+}
+
+/// What a canvas move changed in a workspace's layout: each placement it touched, before and
+/// after (`None`: the window had no placement, it sat at its derived spot). The camera is never
+/// part of it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Placements {
+    pub project_id: ProjectId,
+    changes: Vec<Change>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct Change {
+    kind: WindowKind,
+    id: i64,
+    before: Option<WindowPlacement>,
+    after: Option<WindowPlacement>,
+}
+
+impl Placements {
+    /// The placements that differ between layouts `before` and `after`.
+    pub fn between(project_id: ProjectId, before: &CanvasLayout, after: &CanvasLayout) -> Self {
+        let find = |l: &CanvasLayout, kind, id| {
+            (l.windows.iter())
+                .find(|p| p.kind == kind && p.id == id)
+                .copied()
+        };
+        let mut changes: Vec<Change> = vec![];
+        for p in before.windows.iter().chain(&after.windows) {
+            if changes.iter().any(|c| c.kind == p.kind && c.id == p.id) {
+                continue;
+            }
+            let (b, a) = (find(before, p.kind, p.id), find(after, p.kind, p.id));
+            if b != a {
+                changes.push(Change {
+                    kind: p.kind,
+                    id: p.id,
+                    before: b,
+                    after: a,
+                });
+            }
+        }
+        Placements {
+            project_id,
+            changes,
+        }
+    }
+
+    /// `now` with this step taken back (`back`) or done again. Per placement, only what the step
+    /// changed is set (a move's x / y; a tile's size too) and the rest is kept as `now` has it: a
+    /// window moved and then resized keeps its new size when the move is undone. A placement the
+    /// step made is removed by its undo, one it removed comes back whole. Everything else in
+    /// `now`, the camera included, stays.
+    pub fn applied(&self, now: &CanvasLayout, back: bool) -> CanvasLayout {
+        let mut out = now.clone();
+        for c in &self.changes {
+            let (from, to) = if back {
+                (c.after, c.before)
+            } else {
+                (c.before, c.after)
+            };
+            let i = (out.windows.iter()).position(|p| p.kind == c.kind && p.id == c.id);
+            let at = i.map(|i| out.windows[i]);
+            let put = match (at, from, to) {
+                (_, _, None) => None,
+                (Some(n), Some(f), Some(t)) => {
+                    let pick = |n: f64, f: f64, t: f64| if f != t { t } else { n };
+                    Some(WindowPlacement {
+                        x: pick(n.x, f.x, t.x),
+                        y: pick(n.y, f.y, t.y),
+                        w: pick(n.w, f.w, t.w),
+                        h: pick(n.h, f.h, t.h),
+                        ..n
+                    })
+                }
+                (_, _, Some(t)) => Some(t),
+            };
+            match (i, put) {
+                (Some(i), Some(p)) => out.windows[i] = p,
+                (Some(i), None) => {
+                    out.windows.remove(i);
+                }
+                (None, Some(p)) => out.windows.push(p),
+                (None, None) => {}
+            }
+        }
+        out
     }
 }
 
@@ -127,10 +230,17 @@ pub struct Undo {
 impl Undo {
     /// A new action: it is the next to undo, and the redo list is void. The caller sends
     /// `e.redo` (the action).
-    pub fn push(&mut self, s: Surface, mut e: Entry) {
+    pub fn push(&mut self, s: Surface, e: Entry) {
+        let action = e.redo.clone();
+        self.push_doing(s, e, &action);
+    }
+
+    /// [`Undo::push`] for an entry whose action goes out as `action` rather than as its `redo`
+    /// (a canvas move: its calls are made when the step is taken).
+    pub fn push_doing(&mut self, s: Surface, mut e: Entry, action: &[Call]) {
         self.ids += 1;
         e.id = self.ids;
-        self.hand_out(e.id, Kind::Action, &e.redo);
+        self.hand_out(e.id, Kind::Action, action);
         let st = self.stacks.entry(s).or_default();
         st.undone.clear();
         st.done.push(e);

@@ -19,7 +19,7 @@ use serde_json::{Map, Value};
 use std::collections::{BTreeSet, HashMap};
 
 use crate::hub::live::{self as menu_live, Action, Editing, Layer, MenuState};
-use crate::undo::{Entry, Surface, Undo};
+use crate::undo::{Entry, Placements, Surface, Undo};
 
 /// The top-level view in live mode (SPEC §7.3: `c`, `tab`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
