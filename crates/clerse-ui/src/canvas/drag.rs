@@ -210,7 +210,10 @@ pub fn landed(
 ///    chat, branches, Views) by its delta.
 ///
 /// `is_branch(id)`: a thread window that is a branch, not a chat. Nothing moves when `to` is
-/// empty.
+/// empty, and nothing besides `to` without a `mover`: the dropped windows are in no chat section
+/// (Parked, Pinned), so they take no part in a nudge or a push, and any overlap left between
+/// chats (a relax after a section grew is deferred, the artifact's runs all the time) is not this
+/// drop's to sweep into its undo step (R-A4).
 pub fn with_pushes(
     windows: &[Win],
     to: Vec<(WinId, (f32, f32))>,
@@ -219,7 +222,7 @@ pub fn with_pushes(
     is_branch: impl Fn(WinId) -> bool,
     has_spot: impl Fn(WinId) -> bool,
 ) -> Vec<(WinId, (f32, f32))> {
-    if to.is_empty() {
+    if to.is_empty() || mover.is_none() {
         return to;
     }
     let mut order: Vec<WinId> = to.iter().map(|&(id, _)| id).collect();
@@ -940,6 +943,35 @@ mod tests {
         assert_eq!(spot(&m, WindowKind::Chat, 1), Some((10., 20., 700., 400.)));
         assert_eq!(spot(&m, WindowKind::Chat, 20), None, "derived again");
         assert_eq!(spot(&m, WindowKind::View, 9), None, "derived again");
+    }
+
+    /// R-A4 #3: a drop with no mover (a Parked or Pinned window, in no chat section) moves only
+    /// the dropped window. Two chats that already overlap (a deferred relax after a section
+    /// grew) are not pushed apart under its "move" undo step: nothing the drop did made them
+    /// collide, since a window outside every chat section takes no part in relax or nudge.
+    #[test]
+    fn a_drop_with_no_mover_leaves_old_chat_overlaps_alone() {
+        use crate::canvas::layout::{PARKED, chat_section};
+        let at = |id, s, x, y| Win {
+            rect: Rect {
+                x,
+                y,
+                w: 400.,
+                h: 300.,
+            },
+            ..in_section(id, WinKind::Thread, s)
+        };
+        let wins = [
+            at(1, chat_section(0), 0., 0.),
+            at(20, chat_section(1), 0., 100.),
+            at(30, PARKED, -900., 0.),
+        ];
+        let to = vec![(30, (-900., 400.))];
+        assert_eq!(
+            with_pushes(&wins, to.clone(), None, &[], |_| false, |_| false),
+            to,
+            "chat 20 stays where it overlaps chat 1"
+        );
     }
 
     /// C13: a branch dropped onto its sibling stays (pinned); the sibling takes the shortest
