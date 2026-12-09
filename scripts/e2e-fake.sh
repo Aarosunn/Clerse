@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # End-to-end run of the UI against the real daemon driving clerse-fake-claude (no quota):
-#   add project -> prompt -> permission card -> y -> b -> second prompt in a new window
+#   add project -> prompt -> permission card -> y -> b -> second prompt in a new window (saved
+#   at the chat's bottom-right corner)
 #   -> kill and restart the daemon -> the tree comes back -> o opens a View of the reply's
 #   tool row -> the pointer drags the View by its head (its spot is saved), then nudges it (the
 #   spot moves by the pointer's move) -> a prompt whose turn builds a plan from the task tools
@@ -154,6 +155,15 @@ nodes_ok '[.[] | select(.role == "user")] | length == 2' ||
 until_ok 15 pending_is 1 || fail "no permission request for the second prompt"
 branch0=$(q node.list '{"project_id":1}' | jq '[.[] | select(.role == "user" and .content.text == "second")][0].id')
 [ "$(mode_of "$branch0")" = ask ] || fail "mode pill: the new branch did not start in ask: $(mode_of "$branch0")"
+# C13: the new branch opens at its parent's bottom-right corner, 24 px clear, and that spot is
+# saved as soon as it shows (canvas.set, size 0 = derived). The chat is the first row's, at
+# layout (382, 124), a new chat's size on this output: 860 x 871.11 (see the size reset below).
+branch_at_corner() {
+  q canvas.get '{"project_id":1}' | jq -e --argjson b "$branch0" '[.windows[] | select(.kind == "branch" and .id == $b)][0]
+    | . != null and .x == 382 + 860 + 24 and ((.y - (124 + (964 / 0.9 - 200) + 24)) | fabs) < 0.01 and .w == 0 and .h == 0' >/dev/null
+}
+until_ok 5 branch_at_corner ||
+  fail "branch placement: the new branch was not saved at the chat's bottom-right corner + 24; layout: $(q canvas.get '{"project_id":1}')"
 sleep 1
 keys y
 until_ok 10 pending_is 0 || fail "second request still pending after y"
@@ -257,8 +267,9 @@ shot reopened                                     # back in its row with its bra
 # placement with its new size (canvas.set w / h), then a measured nudge of the corner from
 # where it was dropped must change the saved size by exactly the pointer's move over the zoom.
 # The minimap covers the corner in that shot, so `m` hides it first.
-branches_saved() { q canvas.get '{"project_id":1}' | jq '[.windows[] | select(.kind == "branch")] | length'; }
-[ "$(branches_saved)" = 0 ] || fail "resize: a branch was placed before its resize; layout: $(q canvas.get '{"project_id":1}')"
+# A new branch's spot is saved when it opens (C13), with no size: the resize is what saves one.
+branches_sized() { q canvas.get '{"project_id":1}' | jq '[.windows[] | select(.kind == "branch" and (.w > 0 or .h > 0))] | length'; }
+[ "$(branches_sized)" = 0 ] || fail "resize: a branch had a saved size before its resize; layout: $(q canvas.get '{"project_id":1}')"
 branch_size() { q canvas.get '{"project_id":1}' | jq -c '[.windows[] | select(.kind == "branch") | {w, h}][0]'; }
 # branch_sized_by DX DY: the saved size is $branch_from grown by DX DY screen px (1 px slack),
 # at the camera's zoom.
@@ -397,11 +408,13 @@ shot section-undone                               # the final state: the section
 # Create a second root chat via the rail's Add menu (`+` -> Chat): it derives 107 canvas px below
 # chat 1's bottommost branch (`ROW_PAD_BOTTOM 35 + SECTION_GAP 52 + ROW_PAD_TOP 20`) and `Follow`
 # centres the camera on it. Pan down +200 screen px so chat 2's head sits clear of the top edge
-# (no keep_reachable clamp), then drag chat 2's head (+100, -120) screen px onto chat 1's bottom
-# branch:
+# (no keep_reachable clamp), then drag chat 2's head (+800, -60) screen px onto chat 1's bottom
+# branch (the btw's branch, at the corner of the branch "second", C13), so pushing up
+# (60 / z - 27 = 39.7 canvas px) is shorter than pushing right (382 + 800 / z + 860 + 80 - 2150
+# = 60.9):
 # - chat 2 (the mover) stays where dropped;
 # - chat 1's whole section (chat 1, both branches, and its View) is pushed UP clear of chat 2 by
-#   exactly `120 / z - 107 + 80 = 120 / z - 27` canvas px (1 px slack), saved in the same
+#   exactly `60 / z - 107 + 80 = 60 / z - 27` canvas px (1 px slack), saved in the same
 #   `canvas.set` and one undo step "move chat";
 # - one `u` puts both chats back (chat 2 derived again, chat 1's saved windows back at push_from).
 root_count_is() { [ "$(q node.list '{"project_id":1}' | jq '[.[] | select(.parent_id == null)] | length')" = "$1" ]; }
@@ -419,12 +432,12 @@ park
 sleep 1.2                                         # let camera save settle
 shot push-before                                  # chat 2 below chat 1's bottom branch
 # pushed_ok FROM CHAT2 DY: chat 2 is placed, and every window in FROM (chat 1's previously
-# saved branch "second" and View) moved up by (-DY/z - 135 + 80) = (-DY/z - 55) canvas px
-# (1 px slack; chat 2 derives 107 px below the btw branch, which sits 28 px below "second"),
-# sizes unchanged.
+# saved branch "second" and View) moved up by (-DY/z - 107 + 80) = (-DY/z - 27) canvas px
+# (1 px slack; chat 2 derives 107 px below the btw branch, chat 1's bottommost window), sizes
+# unchanged.
 pushed_ok() {
   q canvas.get '{"project_id":1}' | jq -e --argjson from "$1" --argjson c2 "$2" --argjson dy "$3" \
-    '.camera.zoom as $z | .windows as $now | ((-$dy / $z) - 55) as $push
+    '.camera.zoom as $z | .windows as $now | ((-$dy / $z) - 27) as $push
       | ([$now[] | select(.kind == "chat" and .id == $c2)] | length == 1)
       and ([$now[] | select(.kind == "chat")] | length == 2)
       and ($from | length > 0 and all(. as $b
@@ -435,11 +448,11 @@ pushed_ok() {
 }
 pointer_hover 750 348                             # chat 2's free head row
 pointer_down
-pointer_glide 850 168                             # +100, -180 screen px onto chat 1's branch "second"
+pointer_glide 1550 288                            # +800, -60 screen px onto chat 1's btw branch
 pointer_up
 park
-until_ok 5 pushed_ok "$push_from" "$chat2_id" -180 ||
-  fail "push: dropping chat 2 onto chat 1 did not push chat 1's section by -(180/z - 55) px; was $push_from, layout: $(layout_now)"
+until_ok 5 pushed_ok "$push_from" "$chat2_id" -60 ||
+  fail "push: dropping chat 2 onto chat 1 did not push chat 1's section by -(60/z - 27) px; was $push_from, layout: $(layout_now)"
 sleep 1
 shot push-after                                   # chat 2 stayed put, chat 1's section pushed up clear
 keys -k Escape -s 300 u
@@ -473,18 +486,18 @@ until_ok 5 layout_is "$push_from" ||
 # stays push-undone's, and once the camera's glide back has landed the canvas equals the capture
 # before the first click (the pointer rests on chat 2's arrows for both captures). The expanded
 # window's arrows sit 32 px left of the canvas's right edge less 8, in the middle of its head.
-pointer_hover 1110 347                            # chat 2's arrows (head right, after the mode pill)
+pointer_hover 1038 347                            # chat 2's arrows (head right, after the mode pill)
 sleep 0.5
 capture "$work/exp-before.png"
-pointer_click 1110 347
+pointer_click 1038 347
 sleep 2                                           # the 320 ms glide lands late under headless sway
 shot expanded                                     # chat 2 full screen; no View, no other window
 capture "$work/exp-on.png"
 [ "$(sha256sum <"$work/exp-on.png")" != "$(sha256sum <"$work/exp-before.png")" ] ||
-  fail "expand: the click on chat 2's arrows did not change the canvas (arrows not at 1110,347?)"
+  fail "expand: the click on chat 2's arrows did not change the canvas (arrows not at 1038,347?)"
 pointer_click 1543 94                             # the expanded window's arrows
 sleep 0.5
-pointer_hover 1110 347
+pointer_hover 1038 347
 back_as_before() {
   capture "$work/exp-back.png"
   [ "$(sha256sum <"$work/exp-back.png")" = "$(sha256sum <"$work/exp-before.png")" ]
