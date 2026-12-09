@@ -101,6 +101,8 @@ pub enum WinEvent {
     TabGrab(WinId, gpui::Point<gpui::Pixels>),
     /// A double click on a branch or Viewer window's title text: open its rename field.
     Rename(WinId),
+    /// The permission-mode pill in a chat or branch window's head: ask for the next mode.
+    Mode(WinId),
     /// A chat's x (close it: off the canvas) or a branch's bin (delete it). No confirm; `u`.
     Close(WinId),
     /// A View's chain: unlink it, or link it to the closest chat (V010 §4).
@@ -274,6 +276,11 @@ impl ThreadWindow {
     fn emit_click(&self, ev: WinEvent) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
         let on = self.on_event.clone();
         move |_, w, cx| on(ev, w, cx)
+    }
+    /// A click handler without the event (the theme's pill) that sends `ev`.
+    fn emit_ring(&self, ev: WinEvent) -> impl Fn(&mut Window, &mut App) + 'static {
+        let on = self.on_event.clone();
+        move |w, cx| on(ev, w, cx)
     }
     /// A mouse-down handler that sends `ev` and stops there (the canvas does not start a drag).
     fn emit_down(

@@ -111,6 +111,7 @@ impl Env {
                 socket: d.join("run/clerse.sock"),
                 db_path: d.join("data/clerse.db"),
                 claude_bin: d.join("claude.sh"),
+                transcripts_dir: d.join("transcripts"),
             };
             match start(config).await {
                 Ok(h) => return self.daemon = Some(h),
@@ -832,6 +833,7 @@ async fn second_daemon_on_live_socket_refuses_to_start() {
         socket: d.join("run/clerse.sock"),
         db_path: d.join("other.db"),
         claude_bin: "x".into(),
+        transcripts_dir: d.join("transcripts"),
     };
     let err = start(config).await.err().expect("must refuse");
     assert!(err.to_string().contains("already listening"), "{err}");
@@ -1086,6 +1088,7 @@ async fn second_daemon_on_same_db_leaves_live_turn_streaming() {
         socket: d.join("run/clerse.sock"),
         db_path: d.join("data/clerse.db"),
         claude_bin: "x".into(),
+        transcripts_dir: d.join("transcripts"),
     };
     let err = start(config).await.err().expect("must refuse");
     assert!(err.to_string().contains("already listening"), "{err}");
@@ -1099,6 +1102,7 @@ async fn racing_daemons_on_the_same_paths_elect_exactly_one() {
         socket: dir.path().join("run/clerse.sock"),
         db_path: dir.path().join("data/clerse.db"),
         claude_bin: "x".into(),
+        transcripts_dir: dir.path().join("transcripts"),
     };
     let tasks: Vec<_> = (0..4).map(|_| tokio::spawn(start(cfg()))).collect();
     let mut winners = Vec::new();
@@ -1123,6 +1127,7 @@ async fn non_socket_at_socket_path_is_not_removed() {
         socket: sock.clone(),
         db_path: dir.path().join("clerse.db"),
         claude_bin: "x".into(),
+        transcripts_dir: dir.path().join("transcripts"),
     };
     assert!(start(config).await.is_err());
     assert_eq!(std::fs::read_to_string(&sock).unwrap(), "precious");
@@ -1317,6 +1322,7 @@ async fn pre_existing_dirs_are_not_chmodded() {
         socket: mine.join("clerse.sock"),
         db_path: mine.join("clerse.db"),
         claude_bin: "x".into(),
+        transcripts_dir: dir.path().join("transcripts"),
     };
     let handle = start(config).await.unwrap();
     assert_eq!(
@@ -1828,13 +1834,17 @@ async fn plan_mode_is_a_per_turn_flag_kept_on_the_user_node() {
     };
     assert_eq!(mode(u1), Some(clerse_protocol::PermissionMode::Plan));
     assert_eq!(mode(a2), None);
-    // A retry of the plan turn plans again.
+    // ADR 0013: a retry starts in Ask (never inherits a prior turn's or parent's mode).
     c.call("events.subscribe", json!({"project_id": pid})).await;
     let started = c.call("turn.resend", json!({"node_id": u1})).await;
-    assert_eq!(started["user_node"]["content"]["permission_mode"], "plan");
+    assert!(
+        started["user_node"]["content"]
+            .get("permission_mode")
+            .is_none()
+    );
     c.wait_event(|e| matches!(e, Event::Result { .. })).await;
     assert!(
-        env.argv(2).contains("--permission-mode plan"),
+        env.argv(2).contains("--permission-mode manual"),
         "{}",
         env.argv(2)
     );
@@ -2560,47 +2570,24 @@ async fn archiving_a_chat_is_soft_and_a_stale_trashed_reads_as_archived() {
 }
 
 #[tokio::test]
-async fn the_agent_describes_a_chat_after_its_first_reply_and_never_over_the_owner() {
+async fn a_turn_end_does_not_auto_describe_the_chat() {
+    // Owner ruling (2026-12-08, ADR 0014): only the user writes a description unless they ask
+    // Claude via `chat.describe`; turn end never auto-writes a description or title.
     let env = Env::new("allow").await;
     let mut c = env.client().await;
     let (pid, root) = c.setup(&env.proj()).await;
     let a1 = c.turn(root, "hi").await;
     let nodes = c.nodes(pid).await;
-    let reply = nodes.iter().find(|n| n.id == a1).unwrap();
-    let want = reply
-        .content
-        .text
-        .split(['.', '!', '?', '\n'])
-        .next()
-        .unwrap()
-        .trim();
     let r = &nodes[0].content;
-    assert_eq!(
-        r.described_by,
-        Some(clerse_protocol::Author::Agent),
-        "{r:?}"
-    );
-    assert!(
-        r.description
-            .as_deref()
-            .unwrap()
-            .starts_with(want.chars().take(20).collect::<String>().as_str())
-    );
-    assert!(r.title.is_some());
-    // A second reply does not rewrite it.
-    let before = r.clone();
+    assert_eq!(r.description, None);
+    assert_eq!(r.described_by, None);
+    assert_eq!(r.title, None);
+    assert_eq!(r.title_by, None);
+    // A second reply still leaves description unset.
     c.turn(a1, "more").await;
-    assert_eq!(c.nodes(pid).await[0].content, before);
-    // An owner title set before the first reply stays.
-    let b = c.call("branch.create", json!({"project_id": pid})).await["id"]
-        .as_i64()
-        .unwrap();
-    c.call("chat.update", chat(b, json!({"title": "Mine"})))
-        .await;
-    c.turn(b, "hi").await;
-    let nodes = c.nodes(pid).await;
-    let root_b = nodes.iter().find(|n| n.id == b).unwrap();
-    assert_eq!(root_b.content.title.as_deref(), Some("Mine"));
+    let r = &c.nodes(pid).await[0].content;
+    assert_eq!(r.description, None);
+    assert_eq!(r.described_by, None);
 }
 
 #[tokio::test]
@@ -5102,20 +5089,22 @@ async fn linked_views_go_into_the_context_when_missing_or_changed_and_unlinked_o
         .content
         .tools[0]
         .clone();
-    c.call(
-        "view.create",
-        json!({"project_id": pid, "linked_id": root, "tabs": [{"kind": "output",
-            "title": "ls", "node_id": a1, "tool_use_id": tool.id}]}),
-    )
-    .await;
+    let own_tool = c
+        .call(
+            "view.create",
+            json!({"project_id": pid, "linked_id": root, "tabs": [{"kind": "output",
+                "title": "ls", "node_id": a1, "tool_use_id": tool.id}]}),
+        )
+        .await;
     let a2 = c.turn(a1, "next").await;
     let line = last_stdin(&env);
     assert!(line.contains("try x") && line.contains("next"), "{line}");
     let out = tool.result.unwrap();
     let probe = out.lines().next().unwrap();
+    // `ls` was made by `a1` on this chat's own session chain (`t.from === T`): skipped here.
     assert!(
-        line.contains(&probe.replace('"', "\\\"")),
-        "{probe} in {line}"
+        !line.contains(&probe.replace('"', "\\\"")),
+        "self-made tool tab must be skipped on its own chat: {probe} in {line}"
     );
     assert!(!line.contains("unlinked-text"), "{line}");
     let nodes = c.nodes(pid).await;
@@ -5132,18 +5121,40 @@ async fn linked_views_go_into_the_context_when_missing_or_changed_and_unlinked_o
         .iter()
         .map(|a| a.name.as_str())
         .collect();
-    assert_eq!(names, ["idea", "ls"]);
+    assert_eq!(names, ["idea"]);
+    // Re-link the Claude-made tool tab to another chat: that chat does not have `a1`, so `tool_text`
+    // resolves it from the DAG and sends it once.
+    let root2 = c.new_chat(pid).await;
+    c.call(
+        "view.update",
+        json!({"view_id": own_tool["id"], "linked_id": root2}),
+    )
+    .await;
+    let b1 = c.turn(root2, "other chat").await;
+    let line2 = last_stdin(&env);
+    assert!(
+        line2.contains(&probe.replace('"', "\\\"")),
+        "other chat must receive resolved tool tab: {probe} in {line2}"
+    );
+    c.turn(b1, "other again").await;
+    assert!(
+        !last_stdin(&env).contains(&probe.replace('"', "\\\"")),
+        "{}",
+        last_stdin(&env)
+    );
     // Unchanged: not sent again.
     let a3 = c.turn(a2, "again").await;
     assert!(!last_stdin(&env).contains("try x"), "{}", last_stdin(&env));
-    // Changed: sent again.
+    // Changed: sent again once, then not resent on the next turn.
     c.call(
         "view.update",
         json!({"view_id": linked["id"], "tabs": [{"kind": "note", "title": "idea", "text": "try y"}]}),
     )
     .await;
-    c.turn(a3, "more").await;
+    let a4 = c.turn(a3, "more").await;
     assert!(last_stdin(&env).contains("try y"), "{}", last_stdin(&env));
+    c.turn(a4, "still unchanged").await;
+    assert!(!last_stdin(&env).contains("try y"), "{}", last_stdin(&env));
     // A fork from before it was sent does not have it in its context: sent there too.
     c.turn(a1, "fork").await;
     let line = last_stdin(&env);
@@ -5253,6 +5264,235 @@ async fn a_linked_view_sends_only_its_changed_tabs_and_keeps_the_message_limits(
         .unwrap_err();
     assert_eq!(err.0, "bad_request", "{err:?}");
     assert!(err.1.contains("linked"), "{err:?}");
+}
+
+#[tokio::test]
+async fn a_linked_view_tracks_seen_state_independently_per_chat() {
+    // Artifact `seenBy(T)`: each chat keeps its own seen state for linked View tabs, persisting
+    // across unlink/relink and daemon restarts; editing a note resends once to each chat.
+    let mut env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root1) = c.setup(&env.proj()).await;
+    let root2 = c.new_chat(pid).await;
+    let a1 = c.turn(root1, "chat1 start").await;
+    let b1 = c.turn(root2, "chat2 start").await;
+
+    let v = c
+        .call(
+            "view.create",
+            json!({"project_id": pid, "linked_id": root1,
+                "tabs": [{"kind": "note", "title": "first version", "text": "first version\nbody one"}]}),
+        )
+        .await;
+    let vid = v["id"].as_i64().unwrap();
+
+    // Chat 1 receives it once, not twice.
+    let a2 = c.turn(a1, "c1 t2").await;
+    assert!(
+        last_stdin(&env).contains("body one"),
+        "{}",
+        last_stdin(&env)
+    );
+    let a3 = c.turn(a2, "c1 t3").await;
+    assert!(
+        !last_stdin(&env).contains("body one"),
+        "{}",
+        last_stdin(&env)
+    );
+
+    // Re-link the same View to Chat 2: Chat 2 has not seen it, so it gets it once.
+    c.call("view.update", json!({"view_id": vid, "linked_id": root2}))
+        .await;
+    let b2 = c.turn(b1, "c2 t2").await;
+    assert!(
+        last_stdin(&env).contains("body one"),
+        "{}",
+        last_stdin(&env)
+    );
+    let b3 = c.turn(b2, "c2 t3").await;
+    assert!(
+        !last_stdin(&env).contains("body one"),
+        "{}",
+        last_stdin(&env)
+    );
+
+    // Re-link back to Chat 1 and restart daemon: Chat 1 still remembers seeing it.
+    c.call("view.update", json!({"view_id": vid, "linked_id": root1}))
+        .await;
+    drop(c);
+    env.restart().await;
+    let mut c = env.client().await;
+    c.call("events.subscribe", json!({"project_id": pid})).await;
+    let a4 = c.turn(a3, "c1 after restart").await;
+    assert!(
+        !last_stdin(&env).contains("body one"),
+        "{}",
+        last_stdin(&env)
+    );
+
+    // Edit the note (via `view.update` as C2b does): Chat 1 gets the edit once, then Chat 2 gets
+    // it independently once when re-linked.
+    c.call(
+        "view.update",
+        json!({"view_id": vid,
+            "tabs": [{"kind": "note", "title": "second version", "text": "second version\nbody two"}]}),
+    )
+    .await;
+    let a5 = c.turn(a4, "c1 edited").await;
+    assert!(
+        last_stdin(&env).contains("body two"),
+        "{}",
+        last_stdin(&env)
+    );
+    c.turn(a5, "c1 after edit").await;
+    assert!(
+        !last_stdin(&env).contains("body two"),
+        "{}",
+        last_stdin(&env)
+    );
+
+    c.call("view.update", json!({"view_id": vid, "linked_id": root2}))
+        .await;
+    let b4 = c.turn(b3, "c2 edited").await;
+    assert!(
+        last_stdin(&env).contains("body two"),
+        "{}",
+        last_stdin(&env)
+    );
+    c.turn(b4, "c2 after edit").await;
+    assert!(
+        !last_stdin(&env).contains("body two"),
+        "{}",
+        last_stdin(&env)
+    );
+}
+
+#[tokio::test]
+async fn a_linked_progress_tab_resends_when_its_plan_changes() {
+    // Artifact `vwSig`: a Progress tab's signature includes the plan items; when a plan changes
+    // (here via recorded `plan_tasks` + `btw_tasks` ticking task #3 back to pending), a linked
+    // chat gets the updated Progress tab once.
+    let env = Env::with_aside("plan_tasks", "btw_tasks", "").await;
+    let mut c = env.client().await;
+    let (pid, root1) = c.setup(&env.proj()).await;
+    let root2 = c.new_chat(pid).await;
+    let a1 = c.turn(root1, "plan it").await;
+    let b1 = c.turn(root2, "start chat 2").await;
+
+    c.call(
+        "view.create",
+        json!({"project_id": pid, "node_id": a1, "linked_id": root2,
+            "tabs": [{"kind": "progress", "title": "progress"}]}),
+    )
+    .await;
+
+    // First send on Chat 2: includes Chat 1's 3 completed plan tasks.
+    let b2 = c.turn(b1, "check progress").await;
+    let line = last_stdin(&env);
+    assert!(
+        line.contains("Choose file name for hello-world script") && line.contains("[x] #3"),
+        "{line}"
+    );
+    // Unchanged plan: not resent.
+    let b3 = c.turn(b2, "still same").await;
+    assert!(
+        !last_stdin(&env).contains("Choose file name for hello-world script"),
+        "{}",
+        last_stdin(&env)
+    );
+
+    // A btw ticks task #3 from completed back to pending on Chat 1.
+    let aside = c
+        .call(
+            "aside.ask",
+            json!({"node_id": a1, "prompt": "set task 3 back to pending"}),
+        )
+        .await;
+    c.wait_event(|e| matches!(e, Event::PlanUpdated { node_id, .. } if *node_id == a1))
+        .await;
+    c.aside_done(aside["id"].as_i64().unwrap()).await;
+
+    // Chat 2 now receives the updated plan once, then suppresses it again.
+    let b4 = c.turn(b3, "see update").await;
+    let line = last_stdin(&env);
+    assert!(
+        line.contains("Choose file name for hello-world script") && line.contains("[ ] #3"),
+        "{line}"
+    );
+    c.turn(b4, "no change").await;
+    assert!(
+        !last_stdin(&env).contains("Choose file name for hello-world script"),
+        "{}",
+        last_stdin(&env)
+    );
+}
+
+#[tokio::test]
+async fn a_branch_linked_view_is_not_sent_to_main_or_sibling_branch() {
+    // A View linked only to branch B is never sent on the parent/main chat or a sibling branch;
+    // an unlinked View made on branch B is never sent anywhere. Branch B itself (a chat window in
+    // Rust) gets the View linked to it once.
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "root turn").await;
+    let a2 = c.turn(a1, "main turn").await;
+
+    let br_b = c
+        .call("branch.create", json!({"project_id": pid, "parent_id": a1}))
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    let ba1 = c.turn(br_b, "branch B start").await;
+    let br_c = c
+        .call("branch.create", json!({"project_id": pid, "parent_id": a1}))
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    let ca1 = c.turn(br_c, "branch C start").await;
+
+    c.call(
+        "view.create",
+        json!({"project_id": pid, "node_id": ba1, "linked_id": br_b,
+            "tabs": [{"kind": "note", "title": "b-note", "text": "only-branch-b"}]}),
+    )
+    .await;
+    c.call(
+        "view.create",
+        json!({"project_id": pid, "node_id": ba1,
+            "tabs": [{"kind": "note", "title": "unlinked", "text": "branch-unlinked"}]}),
+    )
+    .await;
+
+    // Parent/main chat and sibling branch C never receive it.
+    c.turn(a2, "main continues").await;
+    assert!(
+        !last_stdin(&env).contains("only-branch-b")
+            && !last_stdin(&env).contains("branch-unlinked"),
+        "{}",
+        last_stdin(&env)
+    );
+    c.turn(ca1, "branch C continues").await;
+    assert!(
+        !last_stdin(&env).contains("only-branch-b")
+            && !last_stdin(&env).contains("branch-unlinked"),
+        "{}",
+        last_stdin(&env)
+    );
+
+    // Branch B receives its own linked View once (and never the unlinked one).
+    let ba2 = c.turn(ba1, "branch B continues").await;
+    let line = last_stdin(&env);
+    assert!(
+        line.contains("only-branch-b") && !line.contains("branch-unlinked"),
+        "{line}"
+    );
+    c.turn(ba2, "branch B again").await;
+    assert!(
+        !last_stdin(&env).contains("only-branch-b"),
+        "{}",
+        last_stdin(&env)
+    );
 }
 
 // ---------- inbox (V010-SPEC 9) ----------
@@ -5581,4 +5821,1286 @@ async fn usage_cost_reports_persisted_turn_cost_and_tokens() {
     assert!(!report.by_chat[0].name.is_empty());
     assert_eq!(report.by_model.len(), 1);
     assert_eq!(report.by_model[0].model, "claude-haiku-5-5");
+}
+
+/// C20a: `chat.commands` returns `[]` before a process runs, populates from `init` and
+/// `commands_changed` with `chat_commands_updated` events, resolves any node in the chat to its
+/// root, and survives client reconnect and daemon restart.
+#[tokio::test]
+async fn chat_commands_are_captured_from_init_and_survive_reconnect_and_restart() {
+    let mut env = Env::new("subagent").await;
+    let mut c = env.client().await;
+    let (_pid, root) = c.setup(&env.proj()).await;
+
+    // Unknown node is not_found.
+    let missing = c.try_call("chat.commands", json!({"node_id": 99999})).await;
+    assert_eq!(missing.unwrap_err().0, wire_code(ErrorCode::NotFound));
+
+    // Before any process has run for this chat, return an empty list.
+    let before: Vec<clerse_protocol::SlashCommand> =
+        serde_json::from_value(c.call("chat.commands", json!({"node_id": root})).await).unwrap();
+    assert!(before.is_empty());
+
+    let started = c
+        .call("turn.send", json!({"node_id": root, "prompt": "hi"}))
+        .await;
+    let asst_id = started["assistant_node"]["id"].as_i64().unwrap();
+
+    // `init` emits `chat_commands_updated` for the chat root, then `commands_changed` enriches it.
+    let mut saw_updated = Vec::new();
+    loop {
+        let ev = c
+            .wait_event(|e| matches!(e, Event::ChatCommandsUpdated { .. } | Event::Result { .. }))
+            .await;
+        match ev {
+            Event::ChatCommandsUpdated { node_id, commands } => {
+                assert_eq!(node_id, root);
+                saw_updated.push(commands);
+            }
+            Event::Result { .. } => break,
+            _ => unreachable!(),
+        }
+    }
+    assert!(
+        !saw_updated.is_empty(),
+        "expected at least one chat_commands_updated event"
+    );
+
+    // Querying by either the chat root or the assistant node returns the enriched list.
+    let cmds: Vec<clerse_protocol::SlashCommand> =
+        serde_json::from_value(c.call("chat.commands", json!({"node_id": asst_id})).await).unwrap();
+    assert_eq!(cmds, *saw_updated.last().unwrap());
+    let compact = cmds.iter().find(|c| c.name == "compact").expect("compact");
+    assert!(!compact.is_skill);
+    assert!(!compact.terminal_only);
+    assert!(compact.description.is_some());
+    assert!(compact.argument_hint.is_some());
+    let verify = cmds.iter().find(|c| c.name == "verify").expect("verify");
+    assert!(verify.is_skill);
+    assert_eq!(
+        verify.description.as_deref(),
+        Some("Try your change and report if it works")
+    );
+    let doctor = cmds.iter().find(|c| c.name == "doctor").expect("doctor");
+    assert!(doctor.terminal_only);
+
+    // Survives client reconnect and daemon restart.
+    drop(c);
+    let mut c2 = env.client().await;
+    let reconnected: Vec<clerse_protocol::SlashCommand> =
+        serde_json::from_value(c2.call("chat.commands", json!({"node_id": root})).await).unwrap();
+    assert_eq!(reconnected, cmds);
+    drop(c2);
+
+    env.restart().await;
+    let mut c3 = env.client().await;
+    let restarted: Vec<clerse_protocol::SlashCommand> =
+        serde_json::from_value(c3.call("chat.commands", json!({"node_id": root})).await).unwrap();
+    assert_eq!(restarted, cmds);
+}
+
+/// C24a: replaying `fixtures/claude/subagent.ndjson` emits `subagent_updated` events, exposes
+/// the tracked agent via `subagent.list` (reconnect-safe), keeps all 6 subagent tool calls out
+/// of top-level `node.content.tools`, and keeps the subagent's own TaskCreate/TaskUpdate steps
+/// on the subagent without polluting the main chat's `plan.get`.
+#[tokio::test]
+async fn subagent_fixture_emits_updates_lists_agent_and_isolates_subagent_tools() {
+    let env = Env::new("subagent").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+
+    let missing = c.try_call("subagent.list", json!({"node_id": 99999})).await;
+    assert_eq!(missing.unwrap_err().0, wire_code(ErrorCode::NotFound));
+
+    let empty: Vec<clerse_protocol::Subagent> =
+        serde_json::from_value(c.call("subagent.list", json!({"node_id": root})).await).unwrap();
+    assert!(empty.is_empty());
+
+    let started = c
+        .call(
+            "turn.send",
+            json!({"node_id": root, "prompt": "run subagent"}),
+        )
+        .await;
+    let asst_id = started["assistant_node"]["id"].as_i64().unwrap();
+
+    let mut subagent_events = Vec::new();
+    let mut top_tool_events = Vec::new();
+    loop {
+        let ev = c
+            .wait_event(|e| {
+                matches!(
+                    e,
+                    Event::SubagentUpdated { .. } | Event::ToolUse { .. } | Event::Result { .. }
+                )
+            })
+            .await;
+        match ev {
+            Event::SubagentUpdated {
+                chat_root,
+                node_id,
+                agent,
+            } => {
+                assert_eq!(chat_root, root);
+                assert_eq!(node_id, Some(asst_id));
+                subagent_events.push(agent);
+            }
+            Event::ToolUse { name, .. } => top_tool_events.push(name),
+            Event::Result { .. } => break,
+            _ => unreachable!(),
+        }
+    }
+
+    // Only the top-level Agent spawn appeared as a chat tool event or on the node.
+    assert_eq!(top_tool_events, ["Agent"]);
+    let nodes = c.nodes(pid).await;
+    let asst = nodes.iter().find(|n| n.id == asst_id).unwrap();
+    let node_tools: Vec<&str> = asst.content.tools.iter().map(|t| t.name.as_str()).collect();
+    assert_eq!(node_tools, ["Agent"]);
+
+    // Main chat's plan was NOT polluted by the subagent's TaskCreate / TaskUpdate.
+    let main_plan: Vec<clerse_protocol::PlanTask> =
+        serde_json::from_value(c.call("plan.get", json!({"node_id": asst_id})).await).unwrap();
+    assert!(main_plan.is_empty());
+
+    // Live updates transitioned from Running to Done.
+    assert!(
+        subagent_events
+            .iter()
+            .any(|a| a.status == clerse_protocol::SubagentStatus::Running)
+    );
+    assert_eq!(
+        subagent_events.last().unwrap().status,
+        clerse_protocol::SubagentStatus::Done
+    );
+
+    // Reconnecting client sees the tracked subagent via `subagent.list`.
+    drop(c);
+    let mut c2 = env.client().await;
+    let listed: Vec<clerse_protocol::Subagent> =
+        serde_json::from_value(c2.call("subagent.list", json!({"node_id": asst_id})).await)
+            .unwrap();
+    assert_eq!(listed.len(), 1);
+    let ag = &listed[0];
+    assert_eq!(ag.tool_use_id, "toolu_01NrppcXuouNDqJL7sAVrEyr");
+    assert_eq!(ag.task_id.as_deref(), Some("a9c28c11786a505ab"));
+    assert_eq!(ag.node_id, Some(asst_id));
+    assert_eq!(ag.description, "Read files and report first lines");
+    assert_eq!(ag.subagent_type.as_deref(), Some("general-purpose"));
+    assert_eq!(ag.model.as_deref(), Some("claude-haiku-5-5"));
+    assert_eq!(ag.status, clerse_protocol::SubagentStatus::Done);
+    assert_eq!(ag.tool_call_count, 6);
+    assert_eq!(ag.recent_tools.len(), 3);
+    assert_eq!(ag.recent_tools[0], "TaskUpdate #1 completed");
+    assert_eq!(ag.recent_tools[1], "TaskCreate read files");
+    assert!(ag.recent_tools[2].starts_with("Read ") && ag.recent_tools[2].ends_with("b.txt"));
+    assert_eq!(ag.steps.len(), 1);
+    assert_eq!(ag.steps[0].subject, "read files");
+    assert_eq!(ag.steps[0].status, clerse_protocol::TaskStatus::Completed);
+    assert!(ag.ended_at.is_some_and(|e| e >= ag.started_at));
+}
+
+#[tokio::test]
+async fn chat_describe_runs_no_tools_aside_stores_agent_description_and_records_cost() {
+    // Replays recorded `model_haiku` (cost 0) for the turn and recorded `aside_A` (cost 0.0031064)
+    // for the one-shot describe aside turn.
+    let env = Env::with_aside("model_haiku", "aside_A", "").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let mut other = env.client().await;
+    other
+        .call("events.subscribe", json!({"project_id": pid}))
+        .await;
+
+    // Unknown node and a chat with no turns/session yet return typed errors.
+    let unknown = c.try_call("chat.describe", json!({"node_id": 999})).await;
+    assert_eq!(unknown.unwrap_err().0, wire_code(ErrorCode::NotFound));
+    let no_session = c.try_call("chat.describe", json!({"node_id": root})).await;
+    let (code, msg) = no_session.unwrap_err();
+    assert_eq!(code, wire_code(ErrorCode::BadRequest));
+    assert!(msg.contains("nothing to describe yet"), "{msg}");
+
+    // Run one turn with an explicit model so we verify the chat's model reaches the aside command.
+    let started = c
+        .call(
+            "turn.send",
+            json!({"node_id": root, "prompt": "hi", "model": "haiku"}),
+        )
+        .await;
+    let a1 = started["assistant_node"]["id"].as_i64().unwrap();
+    c.wait_event(|e| matches!(e, Event::Result { node_id, .. } if *node_id == a1))
+        .await;
+
+    // `aside_A.ndjson` returns this 163-char sentence (within MAX = 200).
+    let expected = "Your first message was: \"Use your task list tool to write a 3-step plan \
+for adding a README, then mark step 1 done and update the list. Do not run anything else.\"";
+
+    // Any node in the chat (here the assistant reply `a1`) resolves to the chat's root.
+    let resp = c.call("chat.describe", json!({"node_id": a1})).await;
+    assert_eq!(resp, json!({"description": expected}));
+
+    // Other subscribed clients receive the existing `node_updated` event with `described_by: agent`.
+    other
+        .wait_event(|e| {
+            matches!(
+                e,
+                Event::NodeUpdated { node }
+                    if node.id == root
+                        && node.content.description.as_deref() == Some(expected)
+                        && node.content.described_by == Some(clerse_protocol::Author::Agent)
+            )
+        })
+        .await;
+
+    // Stored on the root node, NOT shown in btw history (`aside.list`).
+    let nodes = c.nodes(pid).await;
+    assert_eq!(nodes[0].content.description.as_deref(), Some(expected));
+    assert_eq!(
+        nodes[0].content.described_by,
+        Some(clerse_protocol::Author::Agent)
+    );
+    let asides = c.call("aside.list", json!({"project_id": pid})).await;
+    assert_eq!(asides, json!([]));
+
+    // Inspect fake-claude's log: second spawn is the describe aside (no tools, chat's model,
+    // no permission bridge, no session persistence, forked resume, fixed prompt on stdin).
+    let log = env.log();
+    let argvs: Vec<&str> = log
+        .lines()
+        .filter_map(|l| l.strip_prefix("argv "))
+        .collect();
+    assert_eq!(argvs.len(), 2, "{log}");
+    let desc_argv = argvs[1];
+    assert!(desc_argv.contains("--tools  "), "{desc_argv}");
+    assert!(desc_argv.contains("--model haiku"), "{desc_argv}");
+    assert!(
+        desc_argv.contains("--permission-mode manual"),
+        "{desc_argv}"
+    );
+    assert!(
+        desc_argv.contains("--permission-prompts none"),
+        "{desc_argv}"
+    );
+    assert!(
+        desc_argv.contains("--no-session-persistence"),
+        "{desc_argv}"
+    );
+    assert!(desc_argv.contains("--resume "), "{desc_argv}");
+    assert!(desc_argv.contains("--fork-session"), "{desc_argv}");
+    assert!(
+        !desc_argv.contains("--permission-prompt-tool"),
+        "{desc_argv}"
+    );
+    let stdins: Vec<&str> = log
+        .lines()
+        .filter_map(|l| l.strip_prefix("stdin "))
+        .collect();
+    let desc_stdin = stdins
+        .iter()
+        .rev()
+        .find(|l| l.contains("describing what this chat is about"))
+        .unwrap_or_else(|| panic!("describe prompt missing from stdin log:\n{log}"));
+    assert!(desc_stdin.contains("200 characters"), "{desc_stdin}");
+
+    // Costs are recorded like an aside's and rolled up into `usage.cost`.
+    let cost: clerse_protocol::CostReport = serde_json::from_value(
+        c.call("usage.cost", json!({"days": 7, "tz_offset_min": 0}))
+            .await,
+    )
+    .unwrap();
+    assert!((cost.total_usd - 0.0031064).abs() < 1e-9, "{cost:?}");
+    assert_eq!(cost.by_chat.len(), 1);
+    assert_eq!(cost.by_chat[0].root_node, root);
+    assert!((cost.by_chat[0].usd - 0.0031064).abs() < 1e-9);
+
+    // Explicit `chat.describe` ("Let Claude write it") replaces a prior owner description.
+    c.call(
+        "chat.update",
+        json!({"node_id": root, "by": "owner", "description": "Owner text"}),
+    )
+    .await;
+    let resp2 = c.call("chat.describe", json!({"node_id": root})).await;
+    assert_eq!(resp2, json!({"description": expected}));
+    let nodes = c.nodes(pid).await;
+    assert_eq!(nodes[0].content.description.as_deref(), Some(expected));
+    assert_eq!(
+        nodes[0].content.described_by,
+        Some(clerse_protocol::Author::Agent)
+    );
+}
+
+#[tokio::test]
+async fn chat_describe_failed_answer_leaves_description_unchanged() {
+    let env = Env::with_aside("model_haiku", "api_error", "").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    c.turn(root, "hi").await;
+    c.call(
+        "chat.update",
+        json!({"node_id": root, "by": "owner", "description": "Keep me"}),
+    )
+    .await;
+
+    let err = c.try_call("chat.describe", json!({"node_id": root})).await;
+    assert_eq!(err.unwrap_err().0, wire_code(ErrorCode::Internal));
+
+    let nodes = c.nodes(pid).await;
+    assert_eq!(nodes[0].content.description.as_deref(), Some("Keep me"));
+    assert_eq!(
+        nodes[0].content.described_by,
+        Some(clerse_protocol::Author::Owner)
+    );
+    assert_eq!(
+        c.call("aside.list", json!({"project_id": pid})).await,
+        json!([])
+    );
+}
+
+#[tokio::test]
+async fn project_files_rpc_returns_matching_files_over_the_socket() {
+    let env = Env::new("allow").await;
+    let proj_dir = env.dir.path().join("proj");
+    std::fs::create_dir_all(proj_dir.join("src")).unwrap();
+    std::fs::write(proj_dir.join("README.md"), "# hi\n").unwrap();
+    std::fs::write(proj_dir.join("src/main.rs"), "fn main() {}\n").unwrap();
+
+    let mut c = env.client().await;
+    let (pid, _) = c.setup(&env.proj()).await;
+
+    let all = c.call("project.files", json!({"project_id": pid})).await;
+    assert_eq!(
+        all,
+        json!({"files": ["README.md", "src/main.rs"], "truncated": false})
+    );
+
+    let filtered = c
+        .call(
+            "project.files",
+            json!({"project_id": pid, "query": "main", "limit": 10}),
+        )
+        .await;
+    assert_eq!(
+        filtered,
+        json!({"files": ["src/main.rs"], "truncated": false})
+    );
+
+    let err = c
+        .try_call("project.files", json!({"project_id": 9999}))
+        .await;
+    assert_eq!(err.unwrap_err().0, wire_code(ErrorCode::NotFound));
+}
+
+// ---------- permission modes (C23d, ADR 0013) ----------
+
+/// C23d Invariant 3: Bypass and Auto reach the CLI ONLY from `chat.set_mode` on that window.
+/// Fresh chats default to `manual`; global/window `settings.set` and per-turn `TurnOptions`
+/// cannot produce Auto or Bypass; changing mode evicts the window's parked live process.
+#[tokio::test]
+async fn bypass_and_auto_reach_cli_only_via_chat_set_mode_for_that_window() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+
+    // Fresh chat defaults to Ask -> `--permission-mode manual`.
+    assert_eq!(
+        c.call("chat.get_mode", json!({"node_id": root})).await,
+        json!({"node_id": root, "mode": "ask"})
+    );
+
+    // Global settings or direct window:* writes via `settings.set` cannot set permission mode.
+    for (scope, key) in [
+        ("global", "permission_mode"),
+        (&format!("window:{root}"), "permission_mode"),
+        (&format!("window:{root}"), "other"),
+    ] {
+        let err = c
+            .try_call(
+                "settings.set",
+                json!({"scope": scope, "key": key, "value": "bypass"}),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(err.0, wire_code(ErrorCode::BadRequest), "{scope}/{key}");
+    }
+    // Even arbitrary global settings are ignored for permission mode.
+    c.call(
+        "settings.set",
+        json!({"scope": "global", "key": "default_permission_mode", "value": "bypass"}),
+    )
+    .await;
+
+    // Legacy TurnOptions.permission_mode cannot reach Auto or Bypass.
+    for forbidden in ["auto", "bypass"] {
+        let err = c
+            .try_call(
+                "turn.send",
+                json!({"node_id": root, "prompt": "try", "permission_mode": forbidden}),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(err.0, wire_code(ErrorCode::BadRequest), "{forbidden}");
+    }
+
+    // First turn on fresh chat runs `manual` and parks a live process.
+    let a1 = c.turn(root, "first").await;
+    assert!(
+        env.argv(0).contains("--permission-mode manual"),
+        "{}",
+        env.argv(0)
+    );
+    assert_eq!(spawns(&env), 1);
+
+    // Switching the window to Auto emits `chat_mode_updated`, evicts the parked Ask process,
+    // and spawns with `--permission-mode auto` on the next turn.
+    let set = c
+        .call("chat.set_mode", json!({"node_id": a1, "mode": "auto"}))
+        .await;
+    assert_eq!(set, json!({"node_id": root, "mode": "auto"}));
+    c.wait_event(|e| {
+        matches!(
+            e,
+            Event::ChatModeUpdated {
+                node_id,
+                mode: clerse_protocol::PermissionMode::Auto
+            } if *node_id == root
+        )
+    })
+    .await;
+
+    let a2 = c.turn(a1, "second").await;
+    assert_eq!(spawns(&env), 2, "mode change must respawn, not reuse");
+    assert!(
+        env.argv(1).contains("--permission-mode auto"),
+        "{}",
+        env.argv(1)
+    );
+    // Continuing in the same window stays in Auto and reuses the live Auto process.
+    let a3 = c.turn(a2, "third").await;
+    assert_eq!(spawns(&env), 2, "same mode reuses live process");
+
+    // Switching the window to Bypass spawns `--permission-mode bypassPermissions`.
+    let set = c
+        .call("chat.set_mode", json!({"node_id": a3, "mode": "bypass"}))
+        .await;
+    assert_eq!(set, json!({"node_id": root, "mode": "bypass"}));
+    c.wait_event(|e| {
+        matches!(
+            e,
+            Event::ChatModeUpdated {
+                node_id,
+                mode: clerse_protocol::PermissionMode::Bypass
+            } if *node_id == root
+        )
+    })
+    .await;
+    let _a4 = c.turn(a3, "fourth").await;
+    assert_eq!(spawns(&env), 3);
+    assert!(
+        env.argv(2).contains("--permission-mode bypassPermissions"),
+        "{}",
+        env.argv(2)
+    );
+
+    // A brand-new chat in the same project still starts in Ask (`manual`).
+    let root2 = c.call("branch.create", json!({"project_id": pid})).await["id"]
+        .as_i64()
+        .unwrap();
+    assert_eq!(
+        c.call("chat.get_mode", json!({"node_id": root2})).await,
+        json!({"node_id": root2, "mode": "ask"})
+    );
+    c.turn(root2, "fresh chat").await;
+    assert!(
+        env.argv(3).contains("--permission-mode manual"),
+        "{}",
+        env.argv(3)
+    );
+}
+
+/// C23d Invariant 4: every branch, fork, retry/edit resend, and btw-branch starts in Ask
+/// whatever its parent window's mode — a Bypass parent never leaks into any child window.
+#[tokio::test]
+async fn branches_forks_resends_and_btw_branches_start_in_ask_from_bypass_parent() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+
+    // Put the parent chat in Bypass and run two turns: root -> a1 -> u2 -> a2.
+    c.call("chat.set_mode", json!({"node_id": root, "mode": "bypass"}))
+        .await;
+    let a1 = c.turn(root, "turn one").await;
+    let (u2, a2) = c.turn_with(a1, "turn two", json!({})).await;
+    assert!(
+        env.argv(0).contains("--permission-mode bypassPermissions"),
+        "{}",
+        env.argv(0)
+    );
+
+    // 1. `branch.create` from TIP `a2` (no other child on `a2` yet): must start in Ask.
+    let b_tip = c
+        .call("branch.create", json!({"project_id": pid, "parent_id": a2}))
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    assert_eq!(
+        c.call("chat.get_mode", json!({"node_id": b_tip})).await,
+        json!({"node_id": b_tip, "mode": "ask"})
+    );
+    let before = spawns(&env);
+    let b_tip_a1 = c.turn(b_tip, "tip branch msg 1").await;
+    assert!(
+        env.argv(before).contains("--permission-mode manual"),
+        "branch from tip must run manual: {}",
+        env.argv(before)
+    );
+    // Follow-up in that branch stays in Ask (and never walks up into Bypass parent).
+    let b_tip_a2 = c.turn(b_tip_a1, "tip branch msg 2").await;
+    assert_eq!(
+        c.call("chat.get_mode", json!({"node_id": b_tip_a2})).await,
+        json!({"node_id": b_tip, "mode": "ask"})
+    );
+    // Continuing the main chat from `a2` still runs Bypass (reusing its parked Bypass process!).
+    let before_main = spawns(&env);
+    let _a3 = c.turn(a2, "continue main").await;
+    assert_eq!(
+        spawns(&env),
+        before_main,
+        "main chat must stay in Bypass and reuse its live Bypass process"
+    );
+
+    // 2. `branch.create` from OLDER node `a1`: starts in Ask.
+    let b_old = c
+        .call("branch.create", json!({"project_id": pid, "parent_id": a1}))
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    let before = spawns(&env);
+    let _ = c.turn(b_old, "older branch").await;
+    assert!(
+        env.argv(before).contains("--permission-mode manual"),
+        "branch from older node must run manual: {}",
+        env.argv(before)
+    );
+
+    // 3. Direct fork via `turn.send` on `a1` (which already has continuation `u2`): starts in Ask.
+    let before = spawns(&env);
+    let (fork_u, fork_a) = c.turn_with(a1, "direct fork", json!({})).await;
+    assert!(
+        env.argv(before).contains("--permission-mode manual"),
+        "direct fork must run manual: {}",
+        env.argv(before)
+    );
+    assert_eq!(
+        c.call("chat.get_mode", json!({"node_id": fork_a})).await,
+        json!({"node_id": fork_u, "mode": "ask"})
+    );
+
+    // 4a. `turn.resend` retry of Bypass root: starts in Ask.
+    let before = spawns(&env);
+    let started = c.call("turn.resend", json!({"node_id": root})).await;
+    let retry_root_u = started["user_node"]["id"].as_i64().unwrap();
+    let retry_root_a = started["assistant_node"]["id"].as_i64().unwrap();
+    c.wait_event(|e| matches!(e, Event::Result { node_id, .. } if *node_id == retry_root_a))
+        .await;
+    assert!(
+        env.argv(before).contains("--permission-mode manual"),
+        "root retry must run manual: {}",
+        env.argv(before)
+    );
+    assert_eq!(
+        c.call("chat.get_mode", json!({"node_id": retry_root_a}))
+            .await,
+        json!({"node_id": retry_root_u, "mode": "ask"})
+    );
+
+    // 4b. `turn.resend` edit-and-resend of Bypass non-root `u2`: starts in Ask.
+    let before = spawns(&env);
+    let started = c
+        .call(
+            "turn.resend",
+            json!({"node_id": u2, "prompt": "edited turn two"}),
+        )
+        .await;
+    let edit_u = started["user_node"]["id"].as_i64().unwrap();
+    let edit_a = started["assistant_node"]["id"].as_i64().unwrap();
+    c.wait_event(|e| matches!(e, Event::Result { node_id, .. } if *node_id == edit_a))
+        .await;
+    assert!(
+        env.argv(before).contains("--permission-mode manual"),
+        "edit resend must run manual: {}",
+        env.argv(before)
+    );
+    assert_eq!(
+        c.call("chat.get_mode", json!({"node_id": edit_a})).await,
+        json!({"node_id": edit_u, "mode": "ask"})
+    );
+
+    // 5a. `aside.branch` (fast path with finished btw session): starts in Ask.
+    let aside = c
+        .call("aside.ask", json!({"node_id": a1, "prompt": "quick q"}))
+        .await;
+    let aside_id = aside["id"].as_i64().unwrap();
+    c.wait_event(|e| {
+        matches!(e, Event::AsideUpdated { aside } if aside.id == aside_id && aside.status == NodeStatus::Done)
+    })
+    .await;
+    let branched = c.call("aside.branch", json!({"aside_id": aside_id})).await;
+    let btw_branch_u = branched["branch_node_id"].as_i64().unwrap();
+    assert_eq!(
+        c.call("chat.get_mode", json!({"node_id": btw_branch_u}))
+            .await,
+        json!({"node_id": btw_branch_u, "mode": "ask"})
+    );
+    let nodes = c.nodes(pid).await;
+    let btw_branch_a = nodes
+        .iter()
+        .find(|n| n.parent_id == Some(btw_branch_u))
+        .unwrap()
+        .id;
+    let before = spawns(&env);
+    let _ = c.turn(btw_branch_a, "follow up btw branch").await;
+    assert!(
+        env.argv(before).contains("--permission-mode manual"),
+        "btw branch follow-up must run manual: {}",
+        env.argv(before)
+    );
+
+    // 6. Sub-branch of a Bypass branch also starts in Ask.
+    c.call("chat.set_mode", json!({"node_id": b_tip, "mode": "bypass"}))
+        .await;
+    let sub_branch = c
+        .call(
+            "branch.create",
+            json!({"project_id": pid, "parent_id": b_tip_a2}),
+        )
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    let before = spawns(&env);
+    let _ = c.turn(sub_branch, "grandchild branch").await;
+    assert!(
+        env.argv(before).contains("--permission-mode manual"),
+        "sub-branch of Bypass branch must run manual: {}",
+        env.argv(before)
+    );
+}
+
+/// C23d Invariant 4 (aside.branch fallback path): a failed/cancelled btw with no session falls
+/// back to re-asking as a turn — that turn MUST run in Ask even when the parent chat is Bypass.
+#[tokio::test]
+async fn aside_branch_fallback_from_bypass_parent_starts_in_ask() {
+    let env = Env::with_aside("allow", "api_error", "").await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    c.call("chat.set_mode", json!({"node_id": root, "mode": "bypass"}))
+        .await;
+    let a1 = c.turn(root, "parent in bypass").await;
+    assert!(env.argv(0).contains("--permission-mode bypassPermissions"));
+
+    let aside = c
+        .call("aside.ask", json!({"node_id": a1, "prompt": "re-ask me"}))
+        .await;
+    let aside_id = aside["id"].as_i64().unwrap();
+    c.wait_event(|e| {
+        matches!(e, Event::AsideUpdated { aside } if aside.id == aside_id && aside.status == NodeStatus::Error)
+    })
+    .await;
+
+    let before = spawns(&env);
+    let branched = c.call("aside.branch", json!({"aside_id": aside_id})).await;
+    let branch_u = branched["branch_node_id"].as_i64().unwrap();
+    c.wait_event(|e| matches!(e, Event::Result { .. })).await;
+    assert!(
+        env.argv(before).contains("--permission-mode manual"),
+        "aside.branch fallback turn must run manual: {}",
+        env.argv(before)
+    );
+    assert_eq!(
+        c.call("chat.get_mode", json!({"node_id": branch_u})).await,
+        json!({"node_id": branch_u, "mode": "ask"})
+    );
+}
+
+/// C23d Invariant 6 + Plan-turn flag: under Auto, Bypass, and Plan, any `control_request` the CLI
+/// still sends goes through the permission bridge (never auto-answered) and carries `req.mode`
+/// on both `control_request` events and `inbox.list` (pending and decided).
+#[tokio::test]
+async fn auto_bypass_and_plan_control_requests_bridge_with_turn_mode() {
+    let env = Env::synthetic(&[
+        init_line(),
+        tool_use_line("t1"),
+        ask_line("r1"),
+        tool_result_line("t1"),
+        result_line("done"),
+    ])
+    .await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    let mut tip = root;
+
+    for (wire_mode, expected_mode) in [
+        ("plan", clerse_protocol::PermissionMode::Plan),
+        ("auto", clerse_protocol::PermissionMode::Auto),
+        ("bypass", clerse_protocol::PermissionMode::Bypass),
+    ] {
+        c.call("chat.set_mode", json!({"node_id": tip, "mode": wire_mode}))
+            .await;
+        let started = c
+            .call("turn.send", json!({"node_id": tip, "prompt": wire_mode}))
+            .await;
+        let aid = started["assistant_node"]["id"].as_i64().unwrap();
+
+        let req = c.control_request().await;
+        assert_eq!(req.mode, expected_mode, "{wire_mode}");
+
+        let inbox: clerse_protocol::Inbox =
+            serde_json::from_value(c.call("inbox.list", json!({})).await).unwrap();
+        assert_eq!(inbox.pending.len(), 1);
+        assert_eq!(inbox.pending[0].mode, expected_mode, "{wire_mode}");
+
+        c.call(
+            "permission.respond",
+            json!({"request_id": req.request_id, "decision": "allow"}),
+        )
+        .await;
+        c.wait_event(|e| matches!(e, Event::Result { node_id, .. } if *node_id == aid))
+            .await;
+
+        let inbox: clerse_protocol::Inbox =
+            serde_json::from_value(c.call("inbox.list", json!({})).await).unwrap();
+        assert!(inbox.pending.is_empty());
+        assert_eq!(
+            inbox.decided[0].request.mode, expected_mode,
+            "decided inbox entry keeps turn mode for {wire_mode}"
+        );
+        tip = aid;
+    }
+}
+
+/// C23d Invariant 5: Plan mode records the model the CLI actually answered with (`message.model`
+/// / `modelUsage`), NOT the requested alias or `system:init`'s model (`fixtures/claude/mode_plan.ndjson`
+/// requested `--model haiku` and init echoed `claude-haiku-5-5`, while the CLI answered on
+/// `claude-sonnet-5-5`).
+#[tokio::test]
+async fn plan_mode_records_actual_reply_model_from_fixture() {
+    let env = Env::new("mode_plan").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    c.call("chat.set_mode", json!({"node_id": root, "mode": "plan"}))
+        .await;
+    let (uid, aid) = c
+        .turn_with(root, "plan it", json!({"model": "haiku"}))
+        .await;
+    assert!(
+        env.argv(0).contains("--permission-mode plan"),
+        "{}",
+        env.argv(0)
+    );
+    assert!(env.argv(0).contains("--model haiku"), "{}", env.argv(0));
+
+    let nodes = c.nodes(pid).await;
+    let user = nodes.iter().find(|n| n.id == uid).unwrap();
+    let asst = nodes.iter().find(|n| n.id == aid).unwrap();
+    assert_eq!(user.content.model.as_deref(), Some("haiku"));
+    assert_eq!(
+        user.content.permission_mode,
+        Some(clerse_protocol::PermissionMode::Plan)
+    );
+    assert_eq!(
+        asst.content.model.as_deref(),
+        Some("claude-sonnet-5-5"),
+        "assistant node must record the actual reply model, not init's haiku"
+    );
+    assert_eq!(asst.content.text, "OK");
+}
+
+/// Replay `fixtures/claude/mode_auto.ndjson` through `chat.set_mode("auto")`: CLI runs tools
+/// without prompting, records them on the assistant node, and keeps the actual answering model.
+#[tokio::test]
+async fn auto_mode_fixture_replays_cleanly_without_prompting() {
+    let env = Env::new("mode_auto").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    c.call("chat.set_mode", json!({"node_id": root, "mode": "auto"}))
+        .await;
+    let aid = c.turn(root, "write and check").await;
+    assert!(
+        env.argv(0).contains("--permission-mode auto"),
+        "{}",
+        env.argv(0)
+    );
+    assert!(
+        !c.events
+            .iter()
+            .any(|e| matches!(e, Event::ControlRequest(_))),
+        "mode_auto fixture completes with no control_request"
+    );
+    let nodes = c.nodes(pid).await;
+    let asst = nodes.iter().find(|n| n.id == aid).unwrap();
+    assert_eq!(asst.status, NodeStatus::Done);
+    assert_eq!(asst.content.text, "DONE");
+    assert_eq!(asst.content.model.as_deref(), Some("claude-haiku-5-5"));
+    let names: Vec<&str> = asst.content.tools.iter().map(|t| t.name.as_str()).collect();
+    assert_eq!(names, ["Write", "Bash"]);
+}
+
+/// Fallback when a turn only reports its answering model in `result.modelUsage` (no `assistant`
+/// line), and preservation of `init.model` when a local command emits `"<synthetic>"`.
+#[tokio::test]
+async fn result_model_usage_fallback_and_synthetic_model_ignored() {
+    let res_only = json!({
+        "type": "result",
+        "is_error": false,
+        "result": "ok",
+        "session_id": "s1",
+        "modelUsage": {"claude-sonnet-5-5": {"canonicalModel": "claude-sonnet-5-5", "outputTokens": 5}}
+    })
+    .to_string();
+    let env = Env::synthetic(&[init_line(), res_only]).await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let aid = c.turn(root, "go").await;
+    let nodes = c.nodes(pid).await;
+    let asst = nodes.iter().find(|n| n.id == aid).unwrap();
+    assert_eq!(asst.content.model.as_deref(), Some("claude-sonnet-5-5"));
+
+    // Local command fixture (`model_haiku.ndjson`) has `<synthetic>` in assistant.message.model:
+    // must keep `init`'s `claude-haiku-5-5`.
+    let env2 = Env::new("model_haiku").await;
+    let mut c2 = env2.client().await;
+    let (pid2, root2) = c2.setup(&env2.proj()).await;
+    let aid2 = c2.turn(root2, "/model").await;
+    let nodes2 = c2.nodes(pid2).await;
+    let asst2 = nodes2.iter().find(|n| n.id == aid2).unwrap();
+    assert_eq!(asst2.content.model.as_deref(), Some("claude-haiku-5-5"));
+}
+
+// ---------- C21d: /clear (ADR 0015) ----------
+
+#[tokio::test]
+async fn chat_clear_evicts_live_process_starts_fresh_session_without_resume_and_records_new_id() {
+    // Replay `session_fresh.ndjson`: a fresh CLI session answering "NONE" with no history.
+    let env = Env::new("session_fresh").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+
+    // Turn 1 in epoch 0; live process stays parked in pool (`max_live_processes` defaults to 3).
+    let a1 = c.turn(root, "remember PINEAPPLE").await;
+    let nodes_before = c.nodes(pid).await;
+    let n1 = nodes_before.iter().find(|n| n.id == a1).unwrap();
+    let s1 = n1.claude_session_id.clone().expect("turn 1 session id");
+    assert_eq!(n1.content.session_epoch, 0);
+    assert_eq!(
+        nodes_before
+            .iter()
+            .find(|n| n.id == root)
+            .unwrap()
+            .content
+            .window_session_epoch,
+        None
+    );
+
+    // Clear the window by any node in it (`a1` resolves to window head `root`).
+    c.events.clear();
+    let cleared = c.call("chat.clear", json!({"node_id": a1})).await;
+    assert_eq!(cleared, json!({"node_id": root, "session_epoch": 1}));
+    // Wait for `ChatCleared` event.
+    let ev = c
+        .wait_event(|e| matches!(e, Event::ChatCleared { .. }))
+        .await;
+    assert_eq!(
+        ev,
+        Event::ChatCleared {
+            node_id: root,
+            session_epoch: 1
+        }
+    );
+
+    // `node.list` immediately reflects the window's new epoch even before a post-clear turn.
+    let nodes_after_clear = c.nodes(pid).await;
+    let root_node = nodes_after_clear.iter().find(|n| n.id == root).unwrap();
+    assert_eq!(root_node.content.session_epoch, 0);
+    assert_eq!(root_node.content.window_session_epoch, Some(1));
+
+    // Turn 2 after clear: must spawn a brand-new process (live process evicted), NO `--resume`,
+    // NO pre-clear history replayed, new session_id recorded, epoch 1.
+    let a2 = c.turn(a1, "what was the code word?").await;
+    let nodes_after_t2 = c.nodes(pid).await;
+    let n2 = nodes_after_t2.iter().find(|n| n.id == a2).unwrap();
+    let u2 = nodes_after_t2
+        .iter()
+        .find(|n| n.id == n2.parent_id.unwrap())
+        .unwrap();
+    let s2 = n2.claude_session_id.clone().expect("turn 2 session id");
+    assert_eq!(n2.status, NodeStatus::Done);
+    assert_eq!(n2.content.text, "NONE");
+    assert_eq!(u2.content.session_epoch, 1);
+    assert_eq!(n2.content.session_epoch, 1);
+    assert_ne!(s1, s2, "cleared window must start a fresh session id");
+    assert!(!n2.content.resume_fallback);
+    // Older pre-clear messages remain in the DAG above the clear boundary at epoch 0.
+    assert_eq!(
+        nodes_after_t2
+            .iter()
+            .find(|n| n.id == a1)
+            .unwrap()
+            .content
+            .session_epoch,
+        0
+    );
+
+    // Inspect fake-claude log: 2 spawns (turn 1 + turn 2), turn 2 has NO `--resume` / `--fork-session`
+    // and stdin carries only the plain prompt (no replayed pre-clear text).
+    let log = env.log();
+    let argvs: Vec<&str> = log.lines().filter(|l| l.starts_with("argv ")).collect();
+    assert_eq!(argvs.len(), 2, "live process must be evicted: {log}");
+    assert!(
+        !argvs[1].contains("--resume") && !argvs[1].contains("--fork-session"),
+        "post-clear turn must not resume: {}",
+        argvs[1]
+    );
+    let stdins: Vec<&str> = log.lines().filter(|l| l.starts_with("stdin ")).collect();
+    let t2_stdin = stdins
+        .iter()
+        .find(|l| l.contains("what was the code word?"))
+        .expect("turn 2 stdin");
+    assert!(
+        !t2_stdin.contains("PINEAPPLE") && !t2_stdin.contains("Earlier conversation"),
+        "pre-clear messages must never be re-injected: {t2_stdin}"
+    );
+
+    // Replaced session S1 is recorded in `replaced_sessions` for the 7-day sweep.
+    let db = rusqlite::Connection::open(env.dir.path().join("data/clerse.db")).unwrap();
+    let recorded: Vec<String> = db
+        .prepare("SELECT session_id FROM replaced_sessions")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(recorded, vec![s1]);
+
+    // Turn 3 in the same cleared window stays in epoch 1 and reuses the new live process (still 2 spawns).
+    let a3 = c.turn(a2, "follow up").await;
+    let n3 = c.nodes(pid).await.into_iter().find(|n| n.id == a3).unwrap();
+    assert_eq!(n3.content.session_epoch, 1);
+    assert_eq!(n3.claude_session_id.as_deref(), Some(s2.as_str()));
+    assert_eq!(
+        env.log().lines().filter(|l| l.starts_with("argv ")).count(),
+        2,
+        "post-clear continuation reuses the fresh live process"
+    );
+}
+
+#[tokio::test]
+async fn chat_clear_refused_with_busy_while_turn_runs() {
+    // `deny` fixture raises a `control_request` and waits until answered, keeping the turn running.
+    let env = Env::new("deny").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+
+    let started = c
+        .call("turn.send", json!({"node_id": root, "prompt": "run"}))
+        .await;
+    let aid = started["assistant_node"]["id"].as_i64().unwrap();
+    let req = c.control_request().await;
+
+    // While the turn is running in this window, `chat.clear` must refuse with typed `busy`.
+    let err = c.try_call("chat.clear", json!({"node_id": root})).await;
+    assert_eq!(err.unwrap_err().0, "busy");
+    assert_eq!(
+        c.nodes(pid)
+            .await
+            .into_iter()
+            .find(|n| n.id == root)
+            .unwrap()
+            .content
+            .window_session_epoch,
+        None
+    );
+
+    // Finish the turn; afterwards `chat.clear` succeeds.
+    c.call(
+        "permission.respond",
+        json!({"request_id": req.request_id, "decision": "deny"}),
+    )
+    .await;
+    c.wait_event(|e| matches!(e, Event::Result { node_id, .. } if *node_id == aid))
+        .await;
+
+    let ok = c.call("chat.clear", json!({"node_id": root})).await;
+    assert_eq!(ok, json!({"node_id": root, "session_epoch": 1}));
+}
+
+#[tokio::test]
+async fn chat_clear_idempotent_on_empty_or_already_cleared_and_not_found_on_unknown() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (_pid, root) = c.setup(&env.proj()).await;
+
+    // Unknown node -> not_found.
+    assert_eq!(
+        c.try_call("chat.clear", json!({"node_id": 99999}))
+            .await
+            .unwrap_err()
+            .0,
+        "not_found"
+    );
+
+    // Empty draft root -> idempotent no-op at epoch 0.
+    let res0 = c.call("chat.clear", json!({"node_id": root})).await;
+    assert_eq!(res0, json!({"node_id": root, "session_epoch": 0}));
+
+    // After a turn, first clear advances to 1; immediate second clear is an idempotent no-op at 1.
+    let a1 = c.turn(root, "hello").await;
+    let res1 = c.call("chat.clear", json!({"node_id": a1})).await;
+    assert_eq!(res1, json!({"node_id": root, "session_epoch": 1}));
+    let res2 = c.call("chat.clear", json!({"node_id": a1})).await;
+    assert_eq!(res2, json!({"node_id": root, "session_epoch": 1}));
+
+    // Hidden (soft-deleted) branch -> not_found.
+    let b = c
+        .call(
+            "branch.create",
+            json!({"project_id": _pid, "parent_id": a1}),
+        )
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    c.call("node.delete", json!({"node_id": b})).await;
+    assert_eq!(
+        c.try_call("chat.clear", json!({"node_id": b}))
+            .await
+            .unwrap_err()
+            .0,
+        "not_found"
+    );
+}
+
+#[tokio::test]
+async fn chat_clear_btw_branch_and_resend_follow_epoch_boundary() {
+    let env = Env::with_aside("allow", "aside_A", "").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    // Force each turn to spawn so every `--resume` flag is visible in argv.
+    setting(&mut c, "max_live_processes", json!(0)).await;
+
+    // Epoch 0 turn -> S1.
+    let a1 = c.turn(root, "secret PINEAPPLE").await;
+    let s1 = c
+        .nodes(pid)
+        .await
+        .into_iter()
+        .find(|n| n.id == a1)
+        .unwrap()
+        .claude_session_id
+        .unwrap();
+
+    // Clear -> epoch 1, then post-clear turn -> S2.
+    c.call("chat.clear", json!({"node_id": a1})).await;
+    let a2 = c.turn(a1, "post-clear work").await;
+    let nodes = c.nodes(pid).await;
+    let n2 = nodes.iter().find(|n| n.id == a2).unwrap();
+    let u2 = n2.parent_id.unwrap();
+    let s2 = n2.claude_session_id.clone().unwrap();
+    assert_ne!(s1, s2);
+
+    // 1. Post-clear btw from a2 resumes S2.
+    let btw_post = c
+        .call("aside.ask", json!({"node_id": a2, "prompt": "check post"}))
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    c.aside_done(btw_post).await;
+    assert!(
+        env.argv(2).contains(&format!("--resume {s2}")),
+        "post-clear btw must resume S2: {}",
+        env.argv(2)
+    );
+
+    // 2. Post-clear branch from a2 resumes S2 and inherits epoch 1.
+    let b_post = c
+        .call("branch.create", json!({"project_id": pid, "parent_id": a2}))
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    let b_post_a = c.turn(b_post, "explore post").await;
+    assert!(
+        env.argv(3).contains(&format!("--resume {s2}")),
+        "post-clear branch must resume S2: {}",
+        env.argv(3)
+    );
+    assert_eq!(
+        c.nodes(pid)
+            .await
+            .into_iter()
+            .find(|n| n.id == b_post_a)
+            .unwrap()
+            .content
+            .session_epoch,
+        1
+    );
+
+    // 3. Pre-clear btw from a1 still resumes old session S1.
+    let btw_pre = c
+        .call("aside.ask", json!({"node_id": a1, "prompt": "check pre"}))
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    c.aside_done(btw_pre).await;
+    assert!(
+        env.argv(4).contains(&format!("--resume {s1}")),
+        "pre-clear btw must resume old session S1: {}",
+        env.argv(4)
+    );
+
+    // 4. Pre-clear branch from a1 still resumes old session S1 and stays in epoch 0.
+    let b_pre = c
+        .call("branch.create", json!({"project_id": pid, "parent_id": a1}))
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    let b_pre_a = c.turn(b_pre, "explore pre").await;
+    assert!(
+        env.argv(5).contains(&format!("--resume {s1}")),
+        "pre-clear branch must resume old session S1: {}",
+        env.argv(5)
+    );
+    assert_eq!(
+        c.nodes(pid)
+            .await
+            .into_iter()
+            .find(|n| n.id == b_pre_a)
+            .unwrap()
+            .content
+            .session_epoch,
+        0
+    );
+
+    // 5. Retrying the first post-clear user node `u2` starts fresh (no `--resume`, no PINEAPPLE).
+    let resent = c.call("turn.resend", json!({"node_id": u2})).await;
+    let resent_a = resent["assistant_node"]["id"].as_i64().unwrap();
+    c.wait_event(|e| matches!(e, Event::Result { node_id, .. } if *node_id == resent_a))
+        .await;
+    assert!(
+        !env.argv(6).contains("--resume"),
+        "resend of first post-clear turn must stay fresh: {}",
+        env.argv(6)
+    );
+    let last_stdin = env
+        .log()
+        .lines()
+        .rfind(|l| l.starts_with("stdin ") && l.contains("\"type\":\"user\""))
+        .unwrap()
+        .to_owned();
+    assert!(
+        !last_stdin.contains("PINEAPPLE"),
+        "resend of post-clear turn must never replay pre-clear text: {last_stdin}"
+    );
+}
+
+#[tokio::test]
+async fn chat_clear_fork_from_pre_clear_node_after_deletion_uses_resume_miss_fallback() {
+    for miss_fixture in ["gone", "gone_uuid"] {
+        let env = Env::with_resumed("allow", miss_fixture).await;
+        let mut c = env.client().await;
+        let (pid, root) = c.setup(&env.proj()).await;
+        setting(&mut c, "max_live_processes", json!(0)).await;
+
+        // Pre-clear turn -> S1, clear -> epoch 1, post-clear turn -> S2.
+        let a1 = c.turn(root, "remember PINEAPPLE").await;
+        c.call("chat.clear", json!({"node_id": a1})).await;
+        let _a2 = c.turn(a1, "post-clear SECRET_TWO").await;
+
+        // Fork/branch from pre-clear `a1` after its transcript has been deleted: `--resume S1`
+        // hits `gone` / `gone_uuid`, and the daemon retries once without `--resume`, replaying
+        // ONLY the pre-clear history (never the post-clear branch).
+        let b = c
+            .call("branch.create", json!({"project_id": pid, "parent_id": a1}))
+            .await["id"]
+            .as_i64()
+            .unwrap();
+        let ba = c.turn(b, "what was remembered?").await;
+
+        let node = c.nodes(pid).await.into_iter().find(|n| n.id == ba).unwrap();
+        assert_eq!(node.status, NodeStatus::Done, "{miss_fixture}: {node:?}");
+        assert!(
+            node.content.resume_fallback,
+            "{miss_fixture}: must mark resume_fallback"
+        );
+        assert_eq!(node.content.session_epoch, 0);
+
+        // Fallback stdin replayed pre-clear prompt and did not include post-clear prompt.
+        let fallback_stdin = env
+            .log()
+            .lines()
+            .rfind(|l| l.starts_with("stdin ") && l.contains("\"type\":\"user\""))
+            .unwrap()
+            .to_owned();
+        assert!(
+            fallback_stdin.contains("remember PINEAPPLE")
+                && fallback_stdin.contains("what was remembered?"),
+            "{miss_fixture}: fallback must replay pre-clear history: {fallback_stdin}"
+        );
+        assert!(
+            !fallback_stdin.contains("SECRET_TWO"),
+            "{miss_fixture}: must not leak post-clear turns: {fallback_stdin}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn daemon_startup_sweep_deletes_expired_replaced_transcript() {
+    let transcripts = tempfile::tempdir().unwrap();
+    let root = transcripts.path().to_path_buf();
+    let dir = tempfile::tempdir().unwrap();
+    let proj = dir.path().join("proj");
+    std::fs::create_dir(&proj).unwrap();
+    let proj_str = std::fs::canonicalize(&proj)
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    let key: String = proj_str
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    let sid = "517bc130-eb58-4bfa-9d11-feafcda18516";
+    let tdir = root.join(&key);
+    std::fs::create_dir_all(&tdir).unwrap();
+    let tfile = tdir.join(format!("{sid}.jsonl"));
+    std::fs::write(&tfile, "{}\n").unwrap();
+
+    // First daemon boot runs migrations (0021) cleanly.
+    let cfg = || Config {
+        socket: dir.path().join("run/clerse.sock"),
+        db_path: dir.path().join("data/clerse.db"),
+        claude_bin: "x".into(),
+        transcripts_dir: root.clone(),
+    };
+    let h1 = start(cfg()).await.unwrap();
+    h1.shutdown().await;
+
+    // Seed an expired replaced session (> 7 days old) in the store, then boot daemon again.
+    let eight_days_ms = 8 * 24 * 60 * 60 * 1000;
+    let old_ts = clerse_now() - eight_days_ms;
+    {
+        let db = rusqlite::Connection::open(dir.path().join("data/clerse.db")).unwrap();
+        db.execute(
+            "INSERT INTO replaced_sessions (session_id, cwd, replaced_at) VALUES (?1, ?2, ?3)",
+            rusqlite::params![sid, proj_str, old_ts],
+        )
+        .unwrap();
+    }
+
+    let h2 = start(cfg()).await.unwrap();
+    assert!(
+        !tfile.exists(),
+        "startup sweep must delete expired replaced transcript"
+    );
+    let remaining: i64 = rusqlite::Connection::open(dir.path().join("data/clerse.db"))
+        .unwrap()
+        .query_row("SELECT COUNT(*) FROM replaced_sessions", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(remaining, 0, "startup sweep must remove handled row");
+    h2.shutdown().await;
 }

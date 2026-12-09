@@ -398,6 +398,7 @@ fn list_data() -> Live {
             requested_at: None,
             deadline_ms: LIST_NOW + 30_000 + i * 15_000,
             tool_use_id: None,
+            mode: Default::default(),
         })
         .collect();
     l
@@ -526,6 +527,7 @@ fn data() -> Live {
             requested_at: Some(NOW),
             deadline_ms: NOW + 60_000,
             tool_use_id: None,
+            mode: Default::default(),
         })
         .collect();
     // Three always-allowed tools, newest first (as `allow_rule.list` gives them): two today in
@@ -828,6 +830,7 @@ fn waiting_data() -> Live {
             requested_at: Some(NOW - (of - left) * 1000),
             deadline_ms: NOW + left * 1000,
             tool_use_id: None,
+            mode: Default::default(),
         });
     }
     l

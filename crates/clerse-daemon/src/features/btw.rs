@@ -11,8 +11,8 @@ use crate::drivers::claude::{
     replay_text, setting_str, task_list_id,
 };
 use clerse_protocol::{
-    Aside, AsideId, EndReason, ErrorCode, Event, Node, NodeContent, NodeId, NodeStatus, Role,
-    RpcError, ToolCall, TurnOptions,
+    Aside, AsideId, Effort, EndReason, ErrorCode, Event, Node, NodeContent, NodeId, NodeStatus,
+    Role, RpcError, ToolCall, TurnOptions,
 };
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -45,51 +45,21 @@ pub fn ask(app: &Arc<App>, node_id: NodeId, prompt: String) -> Result<Aside, Rpc
         .ok_or_else(|| internal("node's project is missing"))?;
     let mut chain = app.store.ancestors(node.id).map_err(internal)?;
     chain.push(node);
-    let mut plan = plan_for(&chain, &prompt);
+    // Restrict btw context to the node's own `/clear` epoch (ADR 0015): a btw from a post-clear
+    // node resumes the new session and never sees pre-clear history; one from a pre-clear node
+    // resumes the old session as before.
+    let epoch = chain.last().expect("pushed").content.session_epoch;
+    let epoch_chain = crate::features::clear::epoch_suffix(&chain, epoch);
+    let fork = resolve_fork(app, &epoch_chain)?;
+    let mut ask_prompt = format!("{FRAMING}\n\n{prompt}");
     if crate::features::plan::has_plan(app, node_id) {
-        plan.text.push_str(crate::features::plan::BTW_HINT);
-        plan.fallback.push_str(crate::features::plan::BTW_HINT);
+        ask_prompt.push_str(crate::features::plan::BTW_HINT);
     }
-    // The model and effort of the turn whose session is forked (the user node above that reply),
-    // then the setting: another model than the session's would miss its prompt cache. With
-    // nothing to fork, the newest user node that named one.
-    let forked_user = plan
-        .resume_node
-        .and_then(|n| chain.iter().position(|c| c.id == n))
-        .and_then(|i| i.checked_sub(1))
-        .map(|i| &chain[i])
-        .filter(|u| u.role == Role::User);
-    let asked: Vec<&Node> = match forked_user {
-        Some(u) => vec![u],
-        None => chain
-            .iter()
-            .rev()
-            .filter(|n| n.role == Role::User)
-            .collect(),
-    };
-    let model = asked
-        .iter()
-        .find_map(|n| n.content.model.clone())
-        .or_else(|| setting_str(app, "model"));
-    if let Some(m) = &model {
-        check_model(m)?;
-    }
-    let effort = asked.iter().find_map(|n| n.content.effort);
-    // A session a live process kept appending to holds later turns too: cut the fork at the node
-    // it resumes (ADR 0009), and subtract the whole session's total (the fork inherits it).
-    let resume_at = match plan.resume_node {
-        Some(n) => app.store.resume_point(n).map_err(internal)?,
-        None => None,
-    };
-    if let Some(sid) = &plan.resume {
-        plan.cost_base = plan
-            .cost_base
-            .max(app.store.session_cost_base(sid).unwrap_or(0.0));
-    }
+    let (text, fallback) = compose_prompt(&epoch_chain, fork.fork_idx, &ask_prompt);
 
     // The parent chat's task list: a btw's TaskUpdate changes the real plan (ADR 0010). Before
     // the row and the slot: an error here must not leave a `streaming` btw holding a slot.
-    let task_list = task_list_id(app, node_id)?;
+    let task_list = task_list_id(app, node_id, epoch)?;
 
     // Take a slot (a mutex, not `busy`: a btw never waits for a turn).
     let cancel = Arc::new(Notify::new());
@@ -105,7 +75,7 @@ pub fn ask(app: &Arc<App>, node_id: NodeId, prompt: String) -> Result<Aside, Rpc
         .insert_aside(
             project.id,
             Some(chain.last().expect("pushed").id),
-            plan.resume_node,
+            fork.resume_node,
             &prompt,
         )
         .map_err(internal)?;
@@ -125,28 +95,28 @@ pub fn ask(app: &Arc<App>, node_id: NodeId, prompt: String) -> Result<Aside, Rpc
         let mut cmd = aside_command(
             &bin,
             Path::new(&project.path),
-            model.as_deref(),
-            effort,
+            fork.model.as_deref(),
+            fork.effort,
             resume,
             at,
         );
         cmd.env(TASK_LIST_ENV, &task_list);
         cmd
     };
-    let cmd = cmd_for(plan.resume.as_deref(), resume_at.as_deref());
+    let cmd = cmd_for(fork.resume.as_deref(), fork.resume_at.as_deref());
     // A forked session the CLI no longer has: run once more without it, history as text.
-    let retry = plan
+    let retry = fork
         .resume
         .is_some()
-        .then(|| (cmd_for(None, None), plan.fallback.clone()));
+        .then(|| (cmd_for(None, None), fallback));
     let run = Run {
         app: app.clone(),
         aside: aside.clone(),
-        cost_base: plan.cost_base,
+        cost_base: fork.cost_base,
         cancel,
         retry,
     };
-    app.spawn(run.run(cmd, bin, plan.text));
+    app.spawn(run.run(cmd, bin, text));
     Ok(aside)
 }
 
@@ -234,17 +204,21 @@ pub fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
         .ok_or_else(|| bad_request("the btw's chat node is gone"))?;
     let mut chain = app.store.ancestors(node.id).map_err(internal)?;
     chain.push(node);
+    let epoch = chain.last().expect("pushed").content.session_epoch;
+    let chain = crate::features::clear::epoch_suffix(&chain, epoch);
     let fork = fork_point(&chain).ok_or_else(|| {
         bad_request("the btw was asked before the chat's first reply: nothing to branch from")
     })?;
     crate::drivers::claude::not_hidden(app, chain[fork].id)?; // nodes under a deleted branch stay hidden
+    let fork_epoch = chain[fork].content.session_epoch;
     let options = fork
         .checked_sub(1)
         .map(|i| &chain[i].content)
         .map(|u| TurnOptions {
             model: u.model.clone(),
             effort: u.effort,
-            permission_mode: u.permission_mode,
+            // ADR 0013: a btw-branch always starts in Ask, never inheriting the parent's mode.
+            permission_mode: None,
         })
         .unwrap_or_default();
     let session = match a.status {
@@ -264,11 +238,13 @@ pub fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
                         text: a.question.clone(),
                         model: options.model,
                         effort: options.effort,
-                        permission_mode: options.permission_mode,
+                        permission_mode: None,
+                        session_epoch: fork_epoch,
                         ..Default::default()
                     },
                 )
                 .map_err(internal)?;
+            crate::features::mode::mark_window_head(&app.store, user.id)?;
             app.emit(a.project_id, Event::NodeCreated { node: user.clone() });
             // The btw's answer, tools and session. Its cost was the btw's: not counted twice.
             // No `session_cost_usd` either: the btw's process is killed right after its result,
@@ -278,6 +254,7 @@ pub fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
             let content = NodeContent {
                 cost_usd: None,
                 session_cost_usd: None,
+                session_epoch: fork_epoch,
                 ..a.content.clone()
             };
             let mut reply = app
@@ -296,12 +273,11 @@ pub fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
             user
         }
         None => {
-            crate::drivers::claude::start_turn(
+            crate::drivers::claude::start_branch_turn(
                 app,
                 chain[fork].id,
                 a.question.clone(),
                 options,
-                vec![],
             )?
             .user_node
         }
@@ -315,33 +291,90 @@ pub fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
     Ok(a)
 }
 
-/// The last finished assistant turn with a session in `chain`: what a btw forks.
-fn fork_point(chain: &[Node]) -> Option<usize> {
+/// The last finished assistant turn with a session in `chain`: what an aside forks.
+pub(crate) fn fork_point(chain: &[Node]) -> Option<usize> {
     chain.iter().rposition(|n| {
         n.role == Role::Assistant && n.status == NodeStatus::Done && n.claude_session_id.is_some()
     })
 }
 
-struct Plan {
-    /// Session to fork, when the chain has a finished assistant turn.
-    resume: Option<String>,
-    /// The node whose turn `resume` is (its resume point is looked up in the store).
-    resume_node: Option<NodeId>,
-    /// The one stdin line's text.
-    text: String,
-    /// The forked session's cumulative cost, to subtract (see `per_turn_cost`).
-    cost_base: f64,
-    /// The whole chain as text, for the rerun when `resume` is gone.
-    fallback: String,
+/// Session, model, effort and cost base resolved from a chat chain for a forked aside process
+/// (shared by `aside.ask` and `chat.describe`).
+pub(crate) struct ForkContext {
+    pub fork_idx: Option<usize>,
+    pub resume: Option<String>,
+    pub resume_node: Option<NodeId>,
+    pub resume_at: Option<String>,
+    pub model: Option<String>,
+    pub effort: Option<Effort>,
+    pub cost_base: f64,
 }
 
-/// What the btw process is told. Resume the last finished assistant turn and add what came after
-/// it (the running turn's prompt and its text so far) as text; with nothing to resume, replay the
-/// chain as text. Never changes what main turns send.
-fn plan_for(chain: &[Node], question: &str) -> Plan {
-    let last_done = fork_point(chain);
-    let ask = format!("{FRAMING}\n\n{question}");
-    match last_done {
+pub(crate) fn resolve_fork(app: &Arc<App>, chain: &[Node]) -> Result<ForkContext, RpcError> {
+    let fork_idx = fork_point(chain);
+    let (resume, resume_node, mut cost_base) = match fork_idx {
+        Some(i) => {
+            let base = &chain[i].content;
+            (
+                chain[i].claude_session_id.clone(),
+                Some(chain[i].id),
+                base.session_cost_usd.or(base.cost_usd).unwrap_or(0.0),
+            )
+        }
+        None => (None, None, 0.0),
+    };
+    // The model and effort of the turn whose session is forked (the user node above that reply),
+    // then the setting: another model than the session's would miss its prompt cache. With
+    // nothing to fork, the newest user node that named one.
+    let forked_user = fork_idx
+        .and_then(|i| i.checked_sub(1))
+        .map(|i| &chain[i])
+        .filter(|u| u.role == Role::User);
+    let asked: Vec<&Node> = match forked_user {
+        Some(u) => vec![u],
+        None => chain
+            .iter()
+            .rev()
+            .filter(|n| n.role == Role::User)
+            .collect(),
+    };
+    let model = asked
+        .iter()
+        .find_map(|n| n.content.model.clone())
+        .or_else(|| setting_str(app, "model"));
+    if let Some(m) = &model {
+        check_model(m)?;
+    }
+    let effort = asked.iter().find_map(|n| n.content.effort);
+    // A session a live process kept appending to holds later turns too: cut the fork at the node
+    // it resumes (ADR 0009), and subtract the whole session's total (the fork inherits it).
+    let resume_at = match resume_node {
+        Some(n) => app.store.resume_point(n).map_err(internal)?,
+        None => None,
+    };
+    if let Some(sid) = &resume {
+        cost_base = cost_base.max(app.store.session_cost_base(sid).unwrap_or(0.0));
+    }
+    Ok(ForkContext {
+        fork_idx,
+        resume,
+        resume_node,
+        resume_at,
+        model,
+        effort,
+        cost_base,
+    })
+}
+
+/// Build `(stdin_text, fallback_replay_text)` for an aside process over `chain`: resumes at
+/// `fork_idx` with any later nodes appended as plain text, or replays the chain as text when
+/// there is nothing to resume (or when `--resume` misses). Never changes what main turns send.
+pub(crate) fn compose_prompt(
+    chain: &[Node],
+    fork_idx: Option<usize>,
+    prompt: &str,
+) -> (String, String) {
+    match fork_idx {
         Some(i) => {
             let tail: String = chain[i + 1..]
                 .iter()
@@ -355,33 +388,376 @@ fn plan_for(chain: &[Node], question: &str) -> Plan {
                     format!("{who}: {}\n\n", n.content.text)
                 })
                 .collect();
-            let fallback = replay_text(chain, &ask);
+            let fallback = replay_text(chain, prompt);
             let text = if tail.is_empty() {
-                ask
+                prompt.to_owned()
             } else {
-                format!("[The main chat has continued since your last reply]\n\n{tail}{ask}")
+                format!("[The main chat has continued since your last reply]\n\n{tail}{prompt}")
             };
-            let base = &chain[i].content;
-            Plan {
-                resume: chain[i].claude_session_id.clone(),
-                resume_node: Some(chain[i].id),
-                fallback,
-                text,
-                cost_base: base.session_cost_usd.or(base.cost_usd).unwrap_or(0.0),
+            (text, fallback)
+        }
+        None => {
+            let text = if chain.iter().any(|n| !n.content.text.trim().is_empty()) {
+                replay_text(chain, prompt)
+            } else {
+                prompt.to_owned()
+            };
+            (text, String::new())
+        }
+    }
+}
+
+/// Output of a non-persisted one-shot aside (`chat.describe`, ADR 0014).
+pub(crate) struct OneShotResult {
+    pub text: String,
+    pub content: NodeContent,
+    pub end: EndReason,
+    pub error: Option<String>,
+}
+
+/// Runs a one-shot aside process (with optional single retry without `--resume` on resume miss)
+/// without writing a visible `asides` row or emitting `aside_*` events.
+pub(crate) async fn run_one_shot(
+    app: &Arc<App>,
+    bin: &Path,
+    cmd: tokio::process::Command,
+    text: String,
+    mut retry: Option<(tokio::process::Command, String)>,
+    mut cost_base: f64,
+) -> OneShotResult {
+    let mut sink = OneShotSink::default();
+    let started = now_ms();
+    let mut outcome = run_aside_attempt(
+        app,
+        cmd,
+        bin,
+        text,
+        cost_base,
+        None,
+        retry.is_some(),
+        &mut sink,
+    )
+    .await;
+    if matches!(outcome, AttemptOutcome::ResumeMiss)
+        && let Some((retry_cmd, retry_text)) = retry.take()
+    {
+        sink = OneShotSink::default();
+        cost_base = 0.0;
+        outcome = run_aside_attempt(
+            app, retry_cmd, bin, retry_text, cost_base, None, false, &mut sink,
+        )
+        .await;
+    }
+    let data = match outcome {
+        AttemptOutcome::Done(d) => d,
+        AttemptOutcome::ResumeMiss => AttemptData {
+            text: String::new(),
+            cost_usd: None,
+            session_cost_usd: None,
+            usage: None,
+            api_status: None,
+            end: EndReason::CliError,
+            error: Some("session not found".into()),
+        },
+    };
+    let content = NodeContent {
+        model: sink.model,
+        cost_usd: data.cost_usd,
+        session_cost_usd: data.session_cost_usd,
+        usage: data.usage,
+        api_status: data.api_status,
+        end: Some(data.end),
+        finished_at: Some(now_ms().max(started)),
+        error: data.error.clone(),
+        ..Default::default()
+    };
+    OneShotResult {
+        text: data.text,
+        content,
+        end: data.end,
+        error: data.error,
+    }
+}
+
+trait AsideSink: Send {
+    fn on_init(&mut self, session_id: &str, model: Option<String>, tools: &[String]);
+    fn on_model(&mut self, model: String);
+    fn on_delta(&mut self, text: String);
+    fn on_tool_use(&mut self, id: String, name: String, input: serde_json::Value);
+    fn on_tool_result(&mut self, tool_use_id: &str, content: String, is_error: bool);
+    fn has_tools(&self) -> bool;
+}
+
+#[derive(Default)]
+struct OneShotSink {
+    model: Option<String>,
+}
+
+impl AsideSink for OneShotSink {
+    fn on_init(&mut self, _session_id: &str, model: Option<String>, _tools: &[String]) {
+        self.model = model;
+    }
+    fn on_model(&mut self, model: String) {
+        self.model = Some(model);
+    }
+    fn on_delta(&mut self, _text: String) {}
+    fn on_tool_use(&mut self, _id: String, _name: String, _input: serde_json::Value) {}
+    fn on_tool_result(&mut self, _tool_use_id: &str, _content: String, _is_error: bool) {}
+    fn has_tools(&self) -> bool {
+        false
+    }
+}
+
+struct AttemptData {
+    text: String,
+    cost_usd: Option<f64>,
+    session_cost_usd: Option<f64>,
+    usage: Option<clerse_protocol::TurnUsage>,
+    api_status: Option<u16>,
+    end: EndReason,
+    error: Option<String>,
+}
+
+enum AttemptOutcome {
+    ResumeMiss,
+    Done(AttemptData),
+}
+
+/// Wait for `cancel` if provided, otherwise pend forever.
+async fn wait_cancel(cancel: Option<&Notify>) {
+    match cancel {
+        Some(n) => n.notified().await,
+        None => std::future::pending().await,
+    }
+}
+
+/// Shared process runner for one-shot aside commands (`aside.ask` and `chat.describe`):
+/// spawns the CLI in its own process group, sends one user JSON line, streams stdout until
+/// `result`/timeout/cancel/EOF, denies every control request immediately, records rate limits,
+/// kills the process group, and returns either `ResumeMiss` (for a single text-replay retry)
+/// or the final `AttemptData`.
+#[allow(clippy::too_many_arguments)]
+async fn run_aside_attempt(
+    app: &Arc<App>,
+    mut cmd: tokio::process::Command,
+    bin: &Path,
+    text: String,
+    cost_base: f64,
+    cancel: Option<&Notify>,
+    can_retry: bool,
+    sink: &mut impl AsideSink,
+) -> AttemptOutcome {
+    let mut child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(e) => {
+            return AttemptOutcome::Done(AttemptData {
+                text: String::new(),
+                cost_usd: None,
+                session_cost_usd: None,
+                usage: None,
+                api_status: None,
+                end: EndReason::SpawnFailed,
+                error: Some(format!("failed to start {}: {e}", bin.display())),
+            });
+        }
+    };
+    let group = KillGroup(child.id());
+    let stdin = child.stdin.take().expect("piped");
+    let stdout = child.stdout.take().expect("piped");
+    let mut stderr = child.stderr.take().expect("piped");
+    let tail = Arc::new(Mutex::new(Vec::<u8>::new()));
+    let tail_w = tail.clone();
+    let mut stderr_task = AbortOnDrop(tokio::spawn(async move {
+        let mut buf = [0u8; 1024];
+        while let Ok(n) = stderr.read(&mut buf).await {
+            if n == 0 {
+                break;
+            }
+            let mut t = tail_w.lock().unwrap_or_else(|e| e.into_inner());
+            t.extend_from_slice(&buf[..n]);
+            let excess = t.len().saturating_sub(STDERR_TAIL_BYTES);
+            t.drain(..excess);
+        }
+    }));
+    // Writes go through a task, so a process that does not read stdin cannot stall the loop
+    // below: cancel and the 120 s limit still fire (review-5 #6).
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+    let _writer = AbortOnDrop(tokio::spawn(async move {
+        let mut stdin = stdin;
+        while let Some(line) = rx.recv().await {
+            if stdin.write_all(line.as_bytes()).await.is_err() {
+                break;
             }
         }
-        None => Plan {
-            resume: None,
-            resume_node: None,
-            fallback: String::new(),
-            text: if chain.iter().any(|n| !n.content.text.trim().is_empty()) {
-                replay_text(chain, &ask)
-            } else {
-                ask
-            },
-            cost_base: 0.0,
-        },
+    }));
+    let first = json!({"type": "user", "message": {"role": "user", "content": text}});
+    let _ = tx.send(format!("{first}\n"));
+
+    let deadline = tokio::time::Instant::now() + TIMEOUT;
+    let mut lines = BufReader::new(stdout).lines();
+    let mut streamed = String::new();
+    let mut result_text = String::new();
+    let mut result_cost_usd = None;
+    let mut result_session_cost_usd = None;
+    let mut result_usage = None;
+    let mut result_api_status = None;
+    // Why the loop ended: None = the process ended without a `result`.
+    let mut outcome: Option<(EndReason, Option<String>)> = None;
+    let mut resume_miss = false;
+    let mut reply_model_seen = false;
+    loop {
+        tokio::select! {
+            biased;
+            _ = wait_cancel(cancel) => {
+                outcome = Some((EndReason::Cancelled, Some("cancelled".into())));
+                break;
+            }
+            _ = tokio::time::sleep_until(deadline) => {
+                outcome = Some((EndReason::CliError, Some("timed out".into())));
+                break;
+            }
+            line = lines.next_line() => {
+                let Ok(Some(line)) = line else { break };
+                for ev in parse_line(&line) {
+                    match ev {
+                        CliEvent::Init {
+                            session_id,
+                            model,
+                            tools,
+                            ..
+                        } => sink.on_init(&session_id, model, &tools),
+                        CliEvent::TextStart => {
+                            if !streamed.is_empty() {
+                                streamed.push_str("\n\n");
+                                sink.on_delta("\n\n".into());
+                            }
+                        }
+                        CliEvent::TextDelta(t) => {
+                            streamed.push_str(&t);
+                            sink.on_delta(t);
+                        }
+                        CliEvent::ToolUse { id, name, input } => sink.on_tool_use(id, name, input),
+                        CliEvent::ToolResult {
+                            tool_use_id,
+                            content,
+                            is_error,
+                        } => sink.on_tool_result(&tool_use_id, content, is_error),
+                        // No approval is ever given to an aside: nothing reaches the bridge.
+                        CliEvent::CanUseTool(a) => {
+                            let line = permissions::deny_line(
+                                &a.request_id,
+                                "side questions cannot use tools that need permission",
+                            );
+                            let _ = tx.send(line);
+                        }
+                        CliEvent::OtherControl { request_id } => {
+                            let _ = tx.send(permissions::unsupported_line(&request_id));
+                        }
+                        CliEvent::RateLimit(windows) => {
+                            crate::features::usage::record(app, windows);
+                        }
+                        CliEvent::AssistantModel(m) => {
+                            reply_model_seen = true;
+                            sink.on_model(m);
+                        }
+                        CliEvent::AssistantText(_)
+                        | CliEvent::MessageUuid(_)
+                        | CliEvent::CommandsChanged(_)
+                        | CliEvent::SubagentToolUse(_)
+                        | CliEvent::SubagentToolResult(_)
+                        | CliEvent::TaskStarted(_)
+                        | CliEvent::TaskProgress(_)
+                        | CliEvent::TaskUpdated { .. }
+                        | CliEvent::TaskNotification(_)
+                        | CliEvent::SubagentResult(_)
+                        | CliEvent::ControlResponse { .. } => {}
+                        CliEvent::Result {
+                            text,
+                            is_error,
+                            cost_usd,
+                            usage,
+                            api_status,
+                            model,
+                            ..
+                        } => {
+                            if !reply_model_seen
+                                && let Some(m) = model
+                            {
+                                sink.on_model(m);
+                            }
+                            // `--resume` of a session the CLI no longer has fails before any
+                            // output (review-5 #5): not the aside's end; the caller reruns.
+                            if is_error
+                                && can_retry
+                                && streamed.is_empty()
+                                && !sink.has_tools()
+                                && crate::drivers::claude::is_resume_miss(&text)
+                            {
+                                resume_miss = true;
+                                outcome = Some((EndReason::CliError, None));
+                                break;
+                            }
+                            // The result's text is authoritative; the deltas were only for display.
+                            result_text = if text.is_empty() {
+                                streamed.clone()
+                            } else {
+                                text.clone()
+                            };
+                            result_session_cost_usd = cost_usd;
+                            result_cost_usd = per_turn_cost(cost_usd, cost_base);
+                            result_usage = clerse_protocol::TurnUsage::from_cli_usage(&usage);
+                            result_api_status = api_status.filter(|_| is_error);
+                            outcome = Some((
+                                classify(is_error, api_status),
+                                is_error.then(|| {
+                                    if text.is_empty() {
+                                        "claude reported an error".into()
+                                    } else {
+                                        text
+                                    }
+                                }),
+                            ));
+                        }
+                    }
+                }
+                if outcome.is_some() {
+                    break;
+                }
+            }
+        }
     }
+    drop(tx);
+    group.kill(); // the answer is in (or we gave up): nothing more is needed from the process
+    let _ = tokio::time::timeout(Duration::from_secs(10), child.wait()).await;
+    let (end, error) = match outcome {
+        Some(o) => o,
+        None => {
+            let _ = tokio::time::timeout(Duration::from_secs(1), &mut stderr_task.0).await;
+            let t = tail.lock().unwrap_or_else(|e| e.into_inner());
+            (
+                EndReason::Crashed,
+                Some(format!(
+                    "claude exited without a result. stderr: {}",
+                    String::from_utf8_lossy(&t).trim()
+                )),
+            )
+        }
+    };
+    if resume_miss {
+        return AttemptOutcome::ResumeMiss;
+    }
+    if result_text.is_empty() {
+        result_text = streamed;
+    }
+    AttemptOutcome::Done(AttemptData {
+        text: result_text,
+        cost_usd: result_cost_usd,
+        session_cost_usd: result_session_cost_usd,
+        usage: result_usage,
+        api_status: result_api_status,
+        end,
+        error,
+    })
 }
 
 /// Frees the running slot however the task ends.
@@ -405,6 +781,69 @@ struct Run {
     retry: Option<(tokio::process::Command, String)>,
 }
 
+struct BtwSink<'a> {
+    app: &'a Arc<App>,
+    aside: &'a mut Aside,
+}
+
+impl AsideSink for BtwSink<'_> {
+    fn on_init(&mut self, session_id: &str, model: Option<String>, tools: &[String]) {
+        crate::drivers::claude::warn_unlisted(tools, &format!("aside {}", self.aside.id));
+        if let Err(e) = self.app.store.set_aside_session(self.aside.id, session_id) {
+            eprintln!(
+                "clerse-daemon: could not save aside {} session: {e}",
+                self.aside.id
+            );
+        }
+        self.aside.content.model = model;
+    }
+
+    fn on_model(&mut self, model: String) {
+        self.aside.content.model = Some(model);
+    }
+
+    fn on_delta(&mut self, text: String) {
+        self.app.emit(
+            self.aside.project_id,
+            Event::AsideDelta {
+                aside_id: self.aside.id,
+                text,
+            },
+        );
+    }
+
+    fn on_tool_use(&mut self, id: String, name: String, input: serde_json::Value) {
+        self.aside.content.tools.push(ToolCall {
+            id,
+            name,
+            input,
+            started_at: Some(now_ms()),
+            ..Default::default()
+        });
+    }
+
+    fn on_tool_result(&mut self, tool_use_id: &str, content: String, is_error: bool) {
+        if let Some(t) = self
+            .aside
+            .content
+            .tools
+            .iter_mut()
+            .find(|t| t.id == tool_use_id)
+        {
+            t.result = Some(content);
+            t.is_error = is_error;
+            t.finished_at = Some(now_ms());
+            if let Some(node) = self.aside.node_id {
+                crate::features::plan::on_btw_result(self.app, self.aside.project_id, node, t);
+            }
+        }
+    }
+
+    fn has_tools(&self) -> bool {
+        !self.aside.content.tools.is_empty()
+    }
+}
+
 impl Run {
     async fn run(mut self, cmd: tokio::process::Command, bin: PathBuf, text: String) {
         let _slot = Slot(self.app.clone(), self.aside.id);
@@ -419,200 +858,38 @@ impl Run {
 
     /// One process. Returns true when `--resume` found no session and nothing was shown or saved:
     /// the caller reruns; nothing was finished.
-    async fn attempt(
-        &mut self,
-        mut cmd: tokio::process::Command,
-        bin: &Path,
-        text: String,
-    ) -> bool {
-        let mut child = match cmd.spawn() {
-            Ok(c) => c,
-            Err(e) => {
-                self.finish(
-                    EndReason::SpawnFailed,
-                    Some(format!("failed to start {}: {e}", bin.display())),
-                );
-                return false;
-            }
+    async fn attempt(&mut self, cmd: tokio::process::Command, bin: &Path, text: String) -> bool {
+        let can_retry = self.retry.is_some();
+        let outcome = {
+            let mut sink = BtwSink {
+                app: &self.app,
+                aside: &mut self.aside,
+            };
+            run_aside_attempt(
+                &self.app,
+                cmd,
+                bin,
+                text,
+                self.cost_base,
+                Some(&self.cancel),
+                can_retry,
+                &mut sink,
+            )
+            .await
         };
-        let group = KillGroup(child.id());
-        let stdin = child.stdin.take().expect("piped");
-        let stdout = child.stdout.take().expect("piped");
-        let mut stderr = child.stderr.take().expect("piped");
-        let tail = Arc::new(Mutex::new(Vec::<u8>::new()));
-        let tail_w = tail.clone();
-        let mut stderr_task = AbortOnDrop(tokio::spawn(async move {
-            let mut buf = [0u8; 1024];
-            while let Ok(n) = stderr.read(&mut buf).await {
-                if n == 0 {
-                    break;
-                }
-                let mut t = tail_w.lock().unwrap_or_else(|e| e.into_inner());
-                t.extend_from_slice(&buf[..n]);
-                let excess = t.len().saturating_sub(STDERR_TAIL_BYTES);
-                t.drain(..excess);
-            }
-        }));
-        // Writes go through a task, so a process that does not read stdin cannot stall the loop
-        // below: cancel and the 120 s limit still fire (review-5 #6).
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
-        let _writer = AbortOnDrop(tokio::spawn(async move {
-            let mut stdin = stdin;
-            while let Some(line) = rx.recv().await {
-                if stdin.write_all(line.as_bytes()).await.is_err() {
-                    break;
-                }
-            }
-        }));
-        let first = json!({"type": "user", "message": {"role": "user", "content": text}});
-        let _ = tx.send(format!("{first}\n"));
-
-        let deadline = tokio::time::Instant::now() + TIMEOUT;
-        let mut lines = BufReader::new(stdout).lines();
-        let mut streamed = String::new();
-        // Why the loop ended: None = the process ended without a `result`.
-        let mut outcome: Option<(EndReason, Option<String>)> = None;
-        let mut resume_miss = false;
-        loop {
-            tokio::select! {
-                biased;
-                _ = self.cancel.notified() => {
-                    outcome = Some((EndReason::Cancelled, Some("cancelled".into())));
-                    break;
-                }
-                _ = tokio::time::sleep_until(deadline) => {
-                    outcome = Some((EndReason::CliError, Some("timed out".into())));
-                    break;
-                }
-                line = lines.next_line() => {
-                    let Ok(Some(line)) = line else { break };
-                    for ev in parse_line(&line) {
-                        match ev {
-                            CliEvent::Init { session_id, model, tools } => {
-                                crate::drivers::claude::warn_unlisted(&tools, &format!("aside {}", self.aside.id));
-                                if let Err(e) = self.app.store.set_aside_session(self.aside.id, &session_id) {
-                                    eprintln!("clerse-daemon: could not save aside {} session: {e}", self.aside.id);
-                                }
-                                self.aside.content.model = model;
-                            }
-                            CliEvent::TextStart => {
-                                if !streamed.is_empty() {
-                                    self.delta("\n\n".into(), &mut streamed);
-                                }
-                            }
-                            CliEvent::TextDelta(t) => self.delta(t, &mut streamed),
-                            CliEvent::ToolUse { id, name, input } => {
-                                self.aside.content.tools.push(ToolCall {
-                                    id,
-                                    name,
-                                    input,
-                                    started_at: Some(now_ms()),
-                                    ..Default::default()
-                                });
-                            }
-                            CliEvent::ToolResult { tool_use_id, content, is_error } => {
-                                if let Some(t) = self.aside.content.tools.iter_mut().find(|t| t.id == tool_use_id) {
-                                    t.result = Some(content);
-                                    t.is_error = is_error;
-                                    t.finished_at = Some(now_ms());
-                                    if let Some(node) = self.aside.node_id {
-                                        crate::features::plan::on_btw_result(&self.app, self.aside.project_id, node, t);
-                                    }
-                                }
-                            }
-                            // No approval is ever given to a btw: nothing reaches the bridge.
-                            CliEvent::CanUseTool(a) => {
-                                let line = permissions::deny_line(
-                                    &a.request_id,
-                                    "side questions cannot use tools that need permission",
-                                );
-                                let _ = tx.send(line);
-                            }
-                            CliEvent::OtherControl { request_id } => {
-                                let _ = tx.send(permissions::unsupported_line(&request_id));
-                            }
-                            CliEvent::RateLimit(windows) => {
-                                crate::features::usage::record(&self.app, windows);
-                            }
-                            CliEvent::AssistantText(_)
-                            | CliEvent::MessageUuid(_)
-                            | CliEvent::ControlResponse { .. } => {}
-                            CliEvent::Result {
-                                text,
-                                is_error,
-                                cost_usd,
-                                usage,
-                                api_status,
-                                ..
-                            } => {
-                                // `--resume` of a session the CLI no longer has fails before any
-                                // output (review-5 #5): not the aside's end; the caller reruns.
-                                if is_error
-                                    && self.retry.is_some()
-                                    && streamed.is_empty()
-                                    && self.aside.content.tools.is_empty()
-                                    && crate::drivers::claude::is_resume_miss(&text)
-                                {
-                                    resume_miss = true;
-                                    outcome = Some((EndReason::CliError, None));
-                                    break;
-                                }
-                                let c = &mut self.aside.content;
-                                // The result's text is authoritative; the deltas were only for display.
-                                c.text = if text.is_empty() { streamed.clone() } else { text.clone() };
-                                c.session_cost_usd = cost_usd;
-                                c.cost_usd = per_turn_cost(cost_usd, self.cost_base);
-                                c.usage = clerse_protocol::TurnUsage::from_cli_usage(&usage);
-                                c.api_status = api_status.filter(|_| is_error);
-                                outcome = Some((
-                                    classify(is_error, api_status),
-                                    is_error.then(|| if text.is_empty() { "claude reported an error".into() } else { text }),
-                                ));
-                            }
-                        }
-                    }
-                    if outcome.is_some() {
-                        break;
-                    }
-                }
+        match outcome {
+            AttemptOutcome::ResumeMiss => true,
+            AttemptOutcome::Done(data) => {
+                let c = &mut self.aside.content;
+                c.text = data.text;
+                c.session_cost_usd = data.session_cost_usd;
+                c.cost_usd = data.cost_usd;
+                c.usage = data.usage;
+                c.api_status = data.api_status;
+                self.finish(data.end, data.error);
+                false
             }
         }
-        drop(tx);
-        group.kill(); // the answer is in (or we gave up): nothing more is needed from the process
-        let _ = tokio::time::timeout(Duration::from_secs(10), child.wait()).await;
-        let (end, error) = match outcome {
-            Some(o) => o,
-            None => {
-                let _ = tokio::time::timeout(Duration::from_secs(1), &mut stderr_task.0).await;
-                let t = tail.lock().unwrap_or_else(|e| e.into_inner());
-                (
-                    EndReason::Crashed,
-                    Some(format!(
-                        "claude exited without a result. stderr: {}",
-                        String::from_utf8_lossy(&t).trim()
-                    )),
-                )
-            }
-        };
-        if resume_miss {
-            return true;
-        }
-        if self.aside.content.text.is_empty() {
-            self.aside.content.text = streamed;
-        }
-        self.finish(end, error);
-        false
-    }
-
-    fn delta(&self, t: String, streamed: &mut String) {
-        streamed.push_str(&t);
-        self.app.emit(
-            self.aside.project_id,
-            Event::AsideDelta {
-                aside_id: self.aside.id,
-                text: t,
-            },
-        );
     }
 
     /// Save the final state and tell clients.

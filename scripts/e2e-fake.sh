@@ -126,6 +126,23 @@ until_ok 10 pending_is 0 || fail "request still pending after y"
 [ "$(allows)" = 1 ] || fail "claude did not receive an allow (allows: $(allows))"
 sleep 2
 shot allowed                                      # card gone, turn done; the replayed deny.ndjson still reads "denied"
+# The mode pill in the chat's head (C23u, ADR 0013): clicks cycle ask -> auto -> plan -> bypass and the
+# daemon stores each (chat.get_mode); the pill shows the stored mode. A branch starts in ask.
+chat0=$(q node.list '{"project_id":1}' | jq '[.[] | select(.parent_id == null)][0].id')
+mode_of() { q chat.get_mode "{\"node_id\":$1}" | jq -r .mode; }
+mode_is() { [ "$(mode_of "$1")" = "$2" ]; }
+[ "$(mode_of "$chat0")" = ask ] || fail "mode pill: a new chat did not start in ask: $(mode_of "$chat0")"
+pointer_start
+for m in auto plan bypass; do
+  pointer_click 1125 148                          # the pill, left of the head's controls in the allowed shot
+  until_ok 5 mode_is "$chat0" "$m" || fail "mode pill: the click did not store $m (pill at 1125,148?): $(mode_of "$chat0")"
+done
+pointer_hover 4 500
+sleep 1
+shot mode-bypass                                  # the brick pill: approvals off
+pointer_click 1125 148                            # bypass -> ask: the later steps run in ask again
+until_ok 5 mode_is "$chat0" ask || fail "mode pill: a fourth click did not come back to ask: $(mode_of "$chat0")"
+pointer_hover 4 500
 keys b -s 600 second -k Return                    # branch from the reply, prompt in the new window
 until_ok 10 nodes_ok '. as $n | any($n[]; .role == "user" and .content.text == "second" and
      (.parent_id as $p | any($n[]; .id == $p and .role == "assistant")))' ||
@@ -133,6 +150,8 @@ until_ok 10 nodes_ok '. as $n | any($n[]; .role == "user" and .content.text == "
 nodes_ok '[.[] | select(.role == "user")] | length == 2' ||
   fail "expected exactly two prompts (command keys typed as text?); nodes: $(nodes)"
 until_ok 15 pending_is 1 || fail "no permission request for the second prompt"
+branch0=$(q node.list '{"project_id":1}' | jq '[.[] | select(.role == "user" and .content.text == "second")][0].id')
+[ "$(mode_of "$branch0")" = ask ] || fail "mode pill: the new branch did not start in ask: $(mode_of "$branch0")"
 sleep 1
 keys y
 until_ok 10 pending_is 0 || fail "second request still pending after y"

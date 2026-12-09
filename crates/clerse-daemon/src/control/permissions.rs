@@ -12,7 +12,7 @@ use crate::App;
 use crate::data::store::now_ms;
 use clerse_protocol::{
     AllowRule, AllowRuleId, DecidedPermission, Decision, ErrorCode, Event, Inbox, NodeId,
-    PermissionOutcome, PermissionRequest, ProjectId, RpcError,
+    PermissionMode, PermissionOutcome, PermissionRequest, ProjectId, RpcError,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -54,8 +54,6 @@ struct Pending {
     turn: UnboundedSender<PermUpdate>,
     /// Questions and other must-ask requests: "allow always" is never remembered for them.
     interactive: bool,
-    /// The turn runs in plan mode: "allow always" allows this request once and is not persisted.
-    plan_mode: bool,
 }
 
 impl Permissions {
@@ -127,8 +125,11 @@ pub struct Ask {
     pub decision_reason: Option<String>,
     /// The CLI's `requires_user_interaction` flag on the raw request.
     pub requires_user_interaction: bool,
-    /// The turn runs in plan mode: a remembered "allow always" is not applied (review-4 #6).
-    pub plan_mode: bool,
+    /// The permission mode of the turn that raised this request (ADR 0013). In Plan mode, a
+    /// remembered "allow always" is not applied and `allow_always` does not persist a rule
+    /// (review-4 #6). In Auto / Bypass, any request the CLI still sends goes through the bridge
+    /// normally (never auto-answered by the daemon).
+    pub mode: PermissionMode,
 }
 
 /// An answer here is the user's input, not a policy: it must be asked every time. A plan is
@@ -183,8 +184,9 @@ pub fn on_request(
     // UUIDs), so two live turns could send the same id: clients see it prefixed with the node, and
     // `Pending` keeps the CLI's id (ADR 0008). Also on the auto-allowed path.
     let public_id = format!("{node_id}:{}", ask.request_id);
+    let plan_mode = ask.mode == PermissionMode::Plan;
     let remembered = !interactive
-        && !ask.plan_mode
+        && !plan_mode
         && app
             .store
             .is_always_allowed(project_id, &ask.tool_name)
@@ -234,6 +236,7 @@ pub fn on_request(
         decision_reason: ask.decision_reason,
         requested_at: Some(asked),
         deadline_ms: asked + (secs * 1000.0) as i64,
+        mode: ask.mode,
     };
     app.perms.lock().pending.insert(
         req.request_id.clone(),
@@ -243,7 +246,6 @@ pub fn on_request(
             stdin,
             turn,
             interactive,
-            plan_mode: ask.plan_mode,
         },
     );
     app.emit(project_id, Event::ControlRequest(req));
@@ -361,7 +363,10 @@ fn resolve(
         Decision::Allow | Decision::AllowAlways => {
             // Stored before the allow goes out, so the turn's next request already finds it.
             // Interactive requests and plan turns allow once without persisting a rule.
-            if decision == Decision::AllowAlways && !p.interactive && !p.plan_mode {
+            if decision == Decision::AllowAlways
+                && !p.interactive
+                && p.req.mode != PermissionMode::Plan
+            {
                 remember(app, p.req.project_id, &p.req.tool_name);
             }
             allow_line(&p.cli_id, updated_input.unwrap_or(p.req.input.clone()))
@@ -601,7 +606,7 @@ mod tests {
         (dir, App::for_test(store), proj.id, root.id, asst.id)
     }
 
-    fn bash_ask(request_id: &str, plan_mode: bool) -> Ask {
+    fn bash_ask(request_id: &str, mode: PermissionMode) -> Ask {
         Ask {
             request_id: request_id.into(),
             tool_use_id: Some(format!("tu_{request_id}")),
@@ -610,7 +615,7 @@ mod tests {
             description: None,
             decision_reason: None,
             requires_user_interaction: false,
-            plan_mode,
+            mode,
         }
     }
 
@@ -626,10 +631,17 @@ mod tests {
 
         // With an active turn slot for `root`, "Deny and stop" wakes the slot and sends nothing
         // to the CLI stdin (the turn task cancels and kills the CLI).
-        let slot = app.claim_turn(root, 2).unwrap();
+        let slot = app.claim_turn(root, Some(root), 2).unwrap();
         let (stdin_tx, mut stdin_rx) = tokio::sync::mpsc::unbounded_channel();
         let (turn_tx, mut turn_rx) = tokio::sync::mpsc::unbounded_channel();
-        on_request(&app, pid, asst, stdin_tx, turn_tx, bash_ask("r1", false));
+        on_request(
+            &app,
+            pid,
+            asst,
+            stdin_tx,
+            turn_tx,
+            bash_ask("r1", PermissionMode::Ask),
+        );
         let pub1 = format!("{asst}:r1");
         on_timeout_expired(&app, asst, &pub1);
         tokio::time::timeout(Duration::from_millis(100), slot.notified())
@@ -649,7 +661,14 @@ mod tests {
         // stop" must fall back to sending the deny line so the CLI is never left waiting.
         let (stdin_tx, mut stdin_rx) = tokio::sync::mpsc::unbounded_channel();
         let (turn_tx, mut turn_rx) = tokio::sync::mpsc::unbounded_channel();
-        on_request(&app, pid, asst, stdin_tx, turn_tx, bash_ask("r2", false));
+        on_request(
+            &app,
+            pid,
+            asst,
+            stdin_tx,
+            turn_tx,
+            bash_ask("r2", PermissionMode::Ask),
+        );
         let pub2 = format!("{asst}:r2");
         on_timeout_expired(&app, asst, &pub2);
         let line = stdin_rx
@@ -671,8 +690,16 @@ mod tests {
         let (_dir, app, pid, _root, asst) = test_app();
         let (stdin_tx, mut stdin_rx) = tokio::sync::mpsc::unbounded_channel();
         let (turn_tx, mut turn_rx) = tokio::sync::mpsc::unbounded_channel();
-        on_request(&app, pid, asst, stdin_tx, turn_tx, bash_ask("p1", true));
+        on_request(
+            &app,
+            pid,
+            asst,
+            stdin_tx,
+            turn_tx,
+            bash_ask("p1", PermissionMode::Plan),
+        );
         let pub1 = format!("{asst}:p1");
+        assert_eq!(app.perms.pending()[0].mode, PermissionMode::Plan);
 
         respond(&app, &pub1, Decision::AllowAlways, None, None).unwrap();
         let line = stdin_rx.try_recv().expect("request itself is allowed");
@@ -689,11 +716,64 @@ mod tests {
         // A later normal turn in the same project must still prompt.
         let (stdin_tx2, mut stdin_rx2) = tokio::sync::mpsc::unbounded_channel();
         let (turn_tx2, _turn_rx2) = tokio::sync::mpsc::unbounded_channel();
-        on_request(&app, pid, asst, stdin_tx2, turn_tx2, bash_ask("a1", false));
+        on_request(
+            &app,
+            pid,
+            asst,
+            stdin_tx2,
+            turn_tx2,
+            bash_ask("a1", PermissionMode::Ask),
+        );
         assert!(
             stdin_rx2.try_recv().is_err(),
             "normal turn must not auto-allow from plan-turn allow_always"
         );
         assert_eq!(app.perms.pending().len(), 1);
+        assert_eq!(app.perms.pending()[0].mode, PermissionMode::Ask);
+    }
+
+    /// C23d Invariant 6: under Auto or Bypass, any `control_request` the CLI still sends goes
+    /// through the permission bridge exactly as in Ask — never auto-answered by the daemon.
+    #[tokio::test]
+    async fn auto_and_bypass_control_requests_go_through_the_bridge() {
+        let (_dir, app, pid, _root, asst) = test_app();
+        for (req_id, mode) in [
+            ("auto1", PermissionMode::Auto),
+            ("byp1", PermissionMode::Bypass),
+        ] {
+            let mut rx = app.events.subscribe();
+            let (stdin_tx, mut stdin_rx) = tokio::sync::mpsc::unbounded_channel();
+            let (turn_tx, mut turn_rx) = tokio::sync::mpsc::unbounded_channel();
+            on_request(&app, pid, asst, stdin_tx, turn_tx, bash_ask(req_id, mode));
+
+            assert!(
+                stdin_rx.try_recv().is_err(),
+                "{mode:?}: daemon must never auto-answer a control_request"
+            );
+            let pending = app.perms.pending();
+            assert_eq!(pending.len(), 1);
+            assert_eq!(pending[0].mode, mode);
+
+            let (_, ev) = rx.try_recv().expect("ControlRequest event emitted");
+            match ev {
+                Event::ControlRequest(req) => {
+                    assert_eq!(req.mode, mode);
+                    assert_eq!(req.tool_name, "Bash");
+                }
+                other => panic!("expected ControlRequest, got {other:?}"),
+            }
+
+            let pub_id = format!("{asst}:{req_id}");
+            respond(&app, &pub_id, Decision::Deny, None, None).unwrap();
+            let line = stdin_rx
+                .try_recv()
+                .expect("user decision reaches CLI stdin");
+            assert!(line.contains("\"behavior\":\"deny\""), "{line}");
+            assert_eq!(
+                turn_rx.try_recv().unwrap().outcome,
+                PermissionOutcome::Denied
+            );
+            assert!(app.perms.pending().is_empty());
+        }
     }
 }

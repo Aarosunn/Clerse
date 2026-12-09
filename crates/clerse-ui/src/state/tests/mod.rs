@@ -105,6 +105,7 @@ fn permission(id: &str, tool: &str, input: Value) -> PermissionRequest {
         requested_at: None,
         deadline_ms: 0,
         tool_use_id: None,
+        mode: Default::default(),
     }
 }
 

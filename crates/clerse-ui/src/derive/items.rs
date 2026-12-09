@@ -430,6 +430,7 @@ pub(crate) fn attachment_window(id: WinId, t: &ToolCall, rect: Rect) -> Win {
         meta: stat(t),
         status: TabStatus::None,
         turn_time: None,
+        mode: None,
         folded: false,
         stack: None,
         dimmed: false,

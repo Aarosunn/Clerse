@@ -40,6 +40,15 @@ impl Workbench {
         l.win_of_node = d.win_of_node;
         l.request_of_item = d.request_of_item;
         l.title_key = d.title_key;
+        // A window's stored mode (its pill) is the daemon's: read it when first shown.
+        let asks: Vec<clerse_protocol::Call> = (scene.windows.iter())
+            .filter(|w| w.mode.is_some())
+            .filter_map(|w| l.model.mode_request(w.id as NodeId))
+            .collect();
+        // (`send_all` marks the model dirty: with nothing to send that would re-derive forever.)
+        if !asks.is_empty() {
+            l.send_all(asks);
+        }
         let now = at(&l.node_of_item, d.cursor);
         let moved = now != was;
         // The selection followed a turn that just started onto its reply (not the user's move):

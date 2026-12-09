@@ -80,6 +80,8 @@ pub struct Win {
     pub status: TabStatus,
     /// How long a chat's running turn has taken so far ("12s", "1m 4s"), drawn after the status.
     pub turn_time: Option<String>,
+    /// A chat's stored permission mode (the pill in its head); `None` on every other window.
+    pub mode: Option<clerse_protocol::PermissionMode>,
     /// Only the tab shows (parked and context items).
     pub folded: bool,
     /// Member of a stack of same-kind windows (experiment folders). Stack order is back to

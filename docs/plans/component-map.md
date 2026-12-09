@@ -56,7 +56,7 @@ line n. "new in C0" pieces are on gallery page 3 (`clerse --fixture gallery-part
 | Queue `.cqueued` IX 47 | `c/composer.rs` `Composer::queue` | done |
 | `+` menu / model picker `.cpop`, `.mpick` IX 1031, 1068 | `c/popover.rs` `popover`, `PopoverRow`, `Popover::columns`; `Composer::menu` | C3: `+` rows Upload a file / Add an image / New note / btw |
 | Context meter + pop `.cmeter`, `.ctxpop` IX 807 | `c/basic.rs` `context_meter`; `Composer` context rows | done |
-| Mode pill `.cwin-ctl button.pmode` IX 993-1000 | `c/mode_pill.rs` `mode_pill`, `PillTone` (new in C0) | C23u maps the four modes to tones |
+| Mode pill `.cwin-ctl button.pmode` IX 993-1000 | `c/mode_pill.rs` `mode_pill`, `PillTone`, `ModePill`, `mode_pill_width`; `WindowFrame::mode_pill` draws it first in the head controls | C23u (done): `chat/mode.rs` maps ask / auto to `Quiet`, plan to `Plan`, bypass to `ApprovalsOff`; the pill sits in every chat and branch window's head (not in the composer), shows the daemon's stored mode (`Win::mode`), click = next mode via `chat.set_mode`, ctrl-l = plan on / off |
 | Approvals-off cue (Bypass) IX 999-1000 | `c/mode_pill.rs` `PillTone::ApprovalsOff` (new in C0) | the artifact's only Bypass cue is the pill's brick look (IX 2208, 3902, 3975 are behaviour, not visuals) |
 | `/` and `@` suggestion list `.cpop.csug` IX 1047-1060 | `c/suggest.rs` `suggest_list`, `SuggestGeom`, `suggest_scroll`, `SuggestRow { dimmed }` (`.na` terminal-only rows); `s/bumps.rs` `top_bulge` (new in C0) | C20b (slash), C22u (`@file`) |
 

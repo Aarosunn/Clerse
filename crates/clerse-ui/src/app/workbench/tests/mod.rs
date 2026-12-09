@@ -111,6 +111,7 @@ fn request(id: &str, project: i64) -> Incoming {
         requested_at: None,
         deadline_ms: 0,
         tool_use_id: None,
+        mode: Default::default(),
     })))
 }
 
@@ -119,8 +120,17 @@ fn incoming(wb: &Entity<Workbench>, cx: &mut VisualTestContext, msg: Incoming) {
     cx.run_until_parked();
 }
 
-fn sent(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Call> {
+/// Everything sent since the last call, including the mode reads a window's first sight makes.
+fn sent_all(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Call> {
     wb.update(cx, |t, _| std::mem::take(&mut t.live_mut().unwrap().outbox))
+}
+
+/// What the owner's actions sent since the last call: without the `chat.get_mode` reads a window
+/// makes when it first shows (they have their own test).
+fn sent(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Call> {
+    let mut calls = sent_all(wb, cx);
+    calls.retain(|c| !matches!(c, Call::ChatGetMode { .. }));
+    calls
 }
 
 fn responses(calls: &[Call]) -> Vec<(String, Decision)> {

@@ -62,6 +62,7 @@ pub(super) fn canvas_1() -> Scene {
         meta: None,
         status: TabStatus::Waiting,
         turn_time: None,
+        mode: None,
         folded: false,
         stack: None,
         dimmed: false,
@@ -87,6 +88,7 @@ pub(super) fn canvas_1() -> Scene {
         meta: None,
         status: TabStatus::Idle("1 h ago".into()),
         turn_time: None,
+        mode: None,
         folded: false,
         stack: None,
         dimmed: false,
@@ -120,6 +122,7 @@ pub(super) fn canvas_1() -> Scene {
         status: TabStatus::Writing,
         // Not in the mockup: a live turn shows its seconds after the pill.
         turn_time: Some("12s".into()),
+        mode: None,
         folded: false,
         stack: None,
         dimmed: false,
@@ -164,6 +167,7 @@ pub(super) fn canvas_1() -> Scene {
         meta: Some("+18 −2".into()),
         status: TabStatus::None,
         turn_time: None,
+        mode: None,
         folded: false,
         stack: None,
         dimmed: false,
@@ -812,4 +816,30 @@ pub(super) fn canvas_5() -> Scene {
     sc.zoom_percent = 100;
     sc.focus = true;
     sc
+}
+
+/// Canvas 1 with one chat per permission mode in its head pill (C23u): the main chat asks, the
+/// second is on auto, the third in plan mode, and the diff window's place holds a fourth chat
+/// that bypasses approvals (the brick pill).
+pub(super) fn canvas_modes() -> Scene {
+    use clerse_protocol::PermissionMode as P;
+    let mut scene = canvas_1();
+    let survive = scene.windows.iter().find(|w| w.id == 2).cloned();
+    for (id, mode) in [(1, P::Ask), (2, P::Auto), (3, P::Plan)] {
+        if let Some(w) = scene.windows.iter_mut().find(|w| w.id == id) {
+            w.mode = Some(mode);
+        }
+    }
+    if let (Some(w), Some(base)) = (scene.windows.iter_mut().find(|w| w.id == 7), survive) {
+        *w = Win {
+            id: 7,
+            section: w.section,
+            title: "Cleanup pass".into(),
+            mode: Some(P::Bypass),
+            rect: w.rect,
+            branch: None,
+            ..base
+        };
+    }
+    scene
 }

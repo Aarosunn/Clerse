@@ -1,8 +1,9 @@
 //! Server-pushed events (they never carry an `id`).
 
 use crate::records::{
-    AllowRule, Aside, AsideId, ClaudeUsage, Collection, EndReason, Node, NodeId, PermissionOutcome,
-    PermissionRequest, PlanTask, Project, ProjectId, View, ViewId,
+    AllowRule, Aside, AsideId, ClaudeUsage, Collection, EndReason, Node, NodeId, PermissionMode,
+    PermissionOutcome, PermissionRequest, PlanTask, Project, ProjectId, SlashCommand, Subagent,
+    View, ViewId,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -132,6 +133,32 @@ pub enum Event {
     /// `view.delete` hid this View; clients drop it.
     ViewDeleted {
         view_id: ViewId,
+    },
+    /// The slash commands reported by Claude's CLI for the chat rooted at `node_id` changed.
+    /// `commands` is the whole list, as `chat.commands` returns it for that chat.
+    ChatCommandsUpdated {
+        node_id: NodeId,
+        commands: Vec<SlashCommand>,
+    },
+    /// A chat or branch window's permission mode changed (`chat.set_mode`, ADR 0013). `node_id`
+    /// is the window's head node (chat root or branch head).
+    ChatModeUpdated {
+        node_id: NodeId,
+        mode: PermissionMode,
+    },
+    /// A chat or branch window was cleared (`chat.clear`, ADR 0015). `node_id` is the window's
+    /// head node (chat root or branch head); `session_epoch` is the new epoch.
+    ChatCleared {
+        node_id: NodeId,
+        session_epoch: u32,
+    },
+    /// A subagent in the chat rooted at `chat_root` (spawned during `node_id`'s turn) started,
+    /// made progress, or finished.
+    SubagentUpdated {
+        chat_root: NodeId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        node_id: Option<NodeId>,
+        agent: Subagent,
     },
     Error {
         node_id: Option<NodeId>,

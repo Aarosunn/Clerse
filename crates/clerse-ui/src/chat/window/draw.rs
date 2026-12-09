@@ -222,6 +222,12 @@ impl ThreadWindow {
                 )
             });
         }
+        if let Some(mode) = w.mode.filter(|_| w.kind == WinKind::Thread) {
+            frame = frame.mode_pill(
+                crate::chat::mode::pill(mode),
+                self.emit_ring(WinEvent::Mode(id)),
+            );
+        }
         if let Some(m) = tab_meta(w) {
             frame = frame.meta(m);
         }

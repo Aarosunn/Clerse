@@ -491,3 +491,97 @@ fn recorded_rate_limit_events_parse_every_unified_window() {
         ["five_hour", "seven_day", "seven_day_overage_included"]
     );
 }
+
+#[test]
+fn recorded_init_and_commands_changed_keep_slash_commands_and_skills() {
+    let evs = fixture("subagent");
+    let Some(CliEvent::Init {
+        slash_commands,
+        skills,
+        terminal_slash_commands,
+        ..
+    }) = evs.first()
+    else {
+        panic!("init first");
+    };
+    assert!(slash_commands.iter().any(|c| c == "compact"));
+    assert!(slash_commands.iter().any(|c| c == "simplify"));
+    assert!(skills.iter().any(|s| s == "verify"));
+    assert!(terminal_slash_commands.iter().any(|t| t == "doctor"));
+
+    let changed = evs.iter().find_map(|e| match e {
+        CliEvent::CommandsChanged(c) => Some(c),
+        _ => None,
+    });
+    let changed = changed.expect("commands_changed parsed");
+    let verify = changed.iter().find(|c| c.name == "verify").unwrap();
+    assert_eq!(
+        verify.description.as_deref(),
+        Some("Try your change and report if it works")
+    );
+    let compact = changed.iter().find(|c| c.name == "compact").unwrap();
+    assert!(compact.argument_hint.is_some());
+}
+
+#[test]
+fn subagent_fixture_parses_lifecycle_and_subagent_tool_calls() {
+    let evs = fixture("subagent");
+    // Top-level tool uses still contain ONLY the spawn `Agent` call.
+    assert_eq!(tool_uses(&evs), ["Agent"]);
+    let started = evs
+        .iter()
+        .find_map(|e| match e {
+            CliEvent::TaskStarted(s) => Some(s),
+            _ => None,
+        })
+        .expect("task_started");
+    assert_eq!(started.task_type.as_deref(), Some("local_agent"));
+    assert_eq!(started.subagent_type.as_deref(), Some("general-purpose"));
+    assert_eq!(
+        started.description.as_deref(),
+        Some("Read files and report first lines")
+    );
+
+    let sub_tools: Vec<&str> = evs
+        .iter()
+        .filter_map(|e| match e {
+            CliEvent::SubagentToolUse(t) => Some(t.name.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        sub_tools,
+        [
+            "ToolSearch",
+            "Glob",
+            "Read",
+            "Read",
+            "TaskCreate",
+            "TaskUpdate"
+        ]
+    );
+
+    let sub_results = evs
+        .iter()
+        .filter(|e| matches!(e, CliEvent::SubagentToolResult(_)))
+        .count();
+    assert_eq!(sub_results, 6);
+
+    assert!(evs.iter().any(|e| matches!(
+        e,
+        CliEvent::TaskUpdated {
+            status: Some(s),
+            ..
+        } if s == "completed"
+    )));
+    assert!(evs.iter().any(|e| matches!(
+        e,
+        CliEvent::TaskNotification(n) if n.status.as_deref() == Some("completed") && n.tool_uses == Some(6)
+    )));
+    assert!(evs.iter().any(|e| matches!(
+        e,
+        CliEvent::SubagentResult(r)
+            if r.resolved_model.as_deref() == Some("claude-haiku-5-5")
+                && r.total_tool_use_count == Some(6)
+    )));
+}

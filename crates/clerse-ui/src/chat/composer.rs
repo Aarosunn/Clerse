@@ -1,5 +1,6 @@
 //! The composer's buttons and popovers, attach rows and paste.
 
+use clerse_protocol::{Call, NodeId, PermissionMode};
 use clerse_theme::components::ComposerHit;
 use gpui::{Context, KeyDownEvent, Window};
 
@@ -56,11 +57,28 @@ impl Workbench {
         self.ui_action(a, window, cx);
     }
 
-    /// ctrl-l: the permission pill, ask <-> plan, on the composer that is showing.
+    /// ctrl-l: Plan on / off for the chat or branch whose composer is showing.
     pub(crate) fn toggle_plan(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some((win, _)) = self.composer_now() {
-            self.ui_action(UiAction::ToggleMode(win), window, cx);
+            self.step_mode(win, super::mode::toggle_plan, window, cx);
         }
+    }
+
+    /// Ask the daemon (`chat.set_mode`) for the mode `step` makes of window `win`'s stored one.
+    /// Nothing changes here: the pill shows the new mode when the daemon's answer and its
+    /// `chat_mode_updated` event arrive (ADR 0013: Auto and Bypass come only from this pick).
+    pub(crate) fn step_mode(
+        &mut self,
+        win: WinId,
+        step: fn(PermissionMode) -> PermissionMode,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.with_live(window, cx, |l| {
+            let node_id = win as NodeId;
+            let mode = step(l.model.permission_mode(node_id));
+            l.send_all(vec![Call::ChatSetMode { node_id, mode }]);
+        });
     }
 
     /// Opening the context panel: if the daemon's snapshot for this thread's last finished reply

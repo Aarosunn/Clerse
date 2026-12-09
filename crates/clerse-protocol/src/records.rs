@@ -188,7 +188,8 @@ pub struct NodeContent {
     /// assistant node the model the CLI reported.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<Effort>,
-    /// User node only: the permission mode the turn ran in; absent when the client sent none (`ask`).
+    /// User node only: the permission mode the turn ran in; absent when the turn ran in the
+    /// default `ask` mode without an explicit per-turn override.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission_mode: Option<PermissionMode>,
     /// Assistant node: the CLI could not resume the parent's session ("No conversation found"), so
@@ -217,6 +218,19 @@ pub struct NodeContent {
     /// The chat was closed: it is not drawn on the canvas but stays in the lists (`chat.canvas`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub off_canvas: bool,
+    /// Which `/clear` epoch of its window this node was created in (ADR 0015, migration 0021).
+    /// Starts at 0 and increments on each `chat.clear`; omitted on the wire while 0.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub session_epoch: u32,
+    /// Present only on a window head node (chat root or branch head) that has been cleared at
+    /// least once: the window's current `session_epoch`. When greater than the last message's
+    /// `session_epoch`, a "cleared" divider sits at the bottom of the window.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window_session_epoch: Option<u32>,
+}
+
+fn is_zero_u32(v: &u32) -> bool {
+    *v == 0
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
@@ -417,20 +431,29 @@ impl Effort {
     }
 }
 
-/// How tool approvals work for one turn. A closed list on purpose: no client string ever reaches
-/// `--permission-mode`, and the CLI's own `auto`, `acceptEdits`, `dontAsk` and `bypassPermissions`
-/// (which skip the permission bridge) are not representable (ADR 0006).
+/// How tool approvals work for a chat or branch window (ADR 0013). A closed list on purpose:
+/// no client string ever reaches `--permission-mode`, and `acceptEdits`, `dontAsk`, and
+/// `--dangerously-skip-permissions` are never representable.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum PermissionMode {
-    /// Every tool the user's own allow rules do not cover asks (CLI `manual`). The default.
+    /// Every tool the user's own allow rules do not cover asks through the bridge (CLI `manual`).
+    /// The default for every new chat, branch, fork, retry, edit, and btw-branch.
     #[default]
     Ask,
-    /// The CLI plans (CLI `plan`). Recorded (`fixtures/claude/plan.ndjson`): it runs no project tools, but
-    /// writes its own plan file under `~/.claude/plans/` without any permission request (no card, no
-    /// `permission` on that tool row), and the plan comes back as reply text, not as an
-    /// `ExitPlanMode` request.
+    /// The CLI's own classifier approves safe actions without asking the bridge; unsafe actions
+    /// still ask through the bridge (CLI `auto`). Only reaches the CLI from an explicit user pick
+    /// for that window (`chat.set_mode`).
+    Auto,
+    /// The CLI plans (CLI `plan`). Recorded (`fixtures/claude/plan.ndjson`): it runs no project
+    /// tools, but writes its own plan file under `~/.claude/plans/` without any permission
+    /// request (no card, no `permission` on that tool row), and the plan comes back as reply
+    /// text, not as an `ExitPlanMode` request.
     Plan,
+    /// The CLI skips permission prompts (CLI `bypassPermissions`). Any `control_request` the CLI
+    /// still sends goes through the permission bridge normally. Only reaches the CLI from an
+    /// explicit user pick for that window (`chat.set_mode`).
+    Bypass,
 }
 
 impl PermissionMode {
@@ -438,8 +461,14 @@ impl PermissionMode {
     pub fn cli_flag(self) -> &'static str {
         match self {
             PermissionMode::Ask => "manual",
+            PermissionMode::Auto => "auto",
             PermissionMode::Plan => "plan",
+            PermissionMode::Bypass => "bypassPermissions",
         }
+    }
+
+    pub fn is_ask(&self) -> bool {
+        *self == PermissionMode::Ask
     }
 }
 
@@ -453,7 +482,9 @@ pub struct TurnOptions {
     /// Passed as `--effort`; absent = the CLI and the user's own settings decide.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<Effort>,
-    /// `ask` (default) or `plan`; any other value (`bypass`, `auto`, ...) fails to parse.
+    /// Legacy per-turn override (ADR 0006 -> ADR 0013): only `ask` or `plan` is accepted on
+    /// `turn.send`. `auto` and `bypass` are rejected (`bad_request`); they may only be selected
+    /// for a window via `chat.set_mode`. When absent, the turn uses its window's stored mode.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission_mode: Option<PermissionMode>,
 }
@@ -564,6 +595,10 @@ pub struct PermissionRequest {
     pub requested_at: Option<i64>,
     /// Unix milliseconds; the daemon denies automatically after this.
     pub deadline_ms: i64,
+    /// The permission mode of the turn that raised this request (ADR 0013). Omitted when `ask`;
+    /// defaults to `ask` for rows stored before this field existed.
+    #[serde(default, skip_serializing_if = "PermissionMode::is_ask")]
+    pub mode: PermissionMode,
 }
 
 /// `inbox.list` result: the Hub's "Waiting on you" across every chat, and what was decided.
@@ -842,6 +877,78 @@ pub enum ContextKind {
 pub struct ContextItem {
     pub name: String,
     pub tokens: u64,
+}
+
+/// One slash command or skill reported by Claude's CLI (`system:init` / `system:commands_changed`)
+/// for a chat (`chat.commands`, `chat_commands_updated`).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct SlashCommand {
+    /// Command name without the leading `/` (e.g. `"compact"`, `"simplify"`).
+    pub name: String,
+    /// Short one-line description from `commands_changed` (`menuDescription`, or first line of
+    /// `description`), when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// Argument hint from `commands_changed` (`argumentHint`), when non-empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub argument_hint: Option<String>,
+    /// True when the CLI listed this name in `init.skills`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_skill: bool,
+    /// True when the CLI listed this name in `init.terminal_slash_commands` (terminal-only).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub terminal_only: bool,
+}
+
+/// Lifecycle state of a subagent spawned by an `Agent` tool call.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SubagentStatus {
+    Running,
+    Done,
+    Failed,
+    /// A value this build does not know (a newer daemon).
+    #[serde(other)]
+    Unknown,
+}
+
+/// One subagent spawned during a chat turn (`subagent.list`, `subagent_updated`).
+/// Claude reports the subagent's model (`message.model` / `tool_use_result.resolvedModel`),
+/// never its effort level (verified on CLI 2.1.339, `fixtures/claude/subagent.ndjson`).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct Subagent {
+    /// The parent turn's `Agent` `tool_use_id` (unique per spawn).
+    pub tool_use_id: String,
+    /// The CLI's `task_id` / `agent_id` when reported (`task_started` / `tool_use_result.agentId`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<String>,
+    /// The assistant node whose turn spawned this subagent, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_id: Option<NodeId>,
+    /// Short task label from the spawn input (`description`) or `task_started`.
+    pub description: String,
+    /// Agent type (e.g. `"general-purpose"`, `"Explore"`, `"Plan"`), when reported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subagent_type: Option<String>,
+    /// Resolved model reported by the CLI (falling back to the requested `input.model` until the
+    /// first subagent message arrives). Effort is never reported by the CLI and is omitted here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    pub status: SubagentStatus,
+    /// Total tool calls made by this subagent.
+    #[serde(default)]
+    pub tool_call_count: u32,
+    /// Up to the last 3 tool calls, newest first, each a short one-line label (e.g. `"Read a.txt"`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recent_tools: Vec<String>,
+    /// The subagent's own `TaskCreate` / `TaskUpdate` steps, if any (never mixed into `plan.get`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<PlanTask>,
+    /// Unix ms (daemon clock) when the subagent was spawned.
+    pub started_at: i64,
+    /// Unix ms (daemon clock) when the subagent finished or failed. `None` while running.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_at: Option<i64>,
 }
 
 /// Tree preorder of `nodes`: `(index into nodes, depth)`. Siblings and roots sort by id

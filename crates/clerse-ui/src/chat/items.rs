@@ -278,7 +278,6 @@ pub fn hit(h: ComposerHit) -> Option<Hit> {
         | ComposerHit::Chip(_) => return None,
         ComposerHit::Attach => Hit::Attach,
         ComposerHit::Model => Hit::Model,
-        ComposerHit::Mode => Hit::Mode,
         ComposerHit::Context => Hit::Context,
         ComposerHit::Pick(i) => Hit::Pick(i),
         ComposerHit::Dismiss => Hit::Dismiss,
@@ -298,7 +297,6 @@ pub fn full_composer(
         return ui::Composer::full(slot, state).on_hit(on_hit);
     };
     state.model = v.model.clone().into();
-    state.permission = v.permission.clone().into();
     let c = ui::Composer::full(slot, state)
         .chips(v.chips.iter().map(|c| c.clone().into()).collect())
         .on_hit(on_hit);

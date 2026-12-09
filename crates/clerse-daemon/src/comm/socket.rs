@@ -2,7 +2,7 @@
 
 use crate::control::permissions;
 use crate::drivers::claude::{self, bad_request, internal, not_found};
-use crate::features::{chat, collections, context};
+use crate::features::{chat, clear, collections, commands, context, files, mode, subagents};
 use crate::{App, NO_PROJECT, execution};
 use clerse_protocol::{
     Call, CanvasLayout, Event, Node, NodeContent, NodeStatus, Outcome, ProjectId, Request,
@@ -85,7 +85,9 @@ pub async fn accept_loop(app: Arc<App>, listener: UnixListener) {
 
 /// One task per connection; one loop writes both responses and events. `biased` drains queued
 /// events before reading the next request, so a client sees each response followed by the
-/// events it caused, before anything about its next request.
+/// events it caused, before anything about its next request. Long-running or blocking async RPCs
+/// (`chat.describe`, `project.files`) run on spawned tasks and deliver their responses through
+/// `resp_tx` so events and other RPCs on the same connection never block.
 async fn serve(app: Arc<App>, stream: UnixStream) {
     let (rd, mut wr) = stream.into_split();
     let mut rd = BufReader::new(rd);
@@ -94,6 +96,7 @@ async fn serve(app: Arc<App>, stream: UnixStream) {
         project: None,
         rx: Some(app.events.subscribe()),
     };
+    let (resp_tx, mut resp_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
     loop {
         let out = tokio::select! {
             biased;
@@ -101,9 +104,13 @@ async fn serve(app: Arc<App>, stream: UnixStream) {
                 Some(ev) => encode(&ev),
                 None => { sub.rx = None; continue } // channel closed; don't spin on it
             },
+            Some(resp) = resp_rx.recv() => resp,
             line = read_line(&mut rd, &mut buf) => match line {
                 Line::Got(line) if line.trim().is_empty() => continue,
-                Line::Got(line) => encode(&handle_line(&app, &line, &mut sub)),
+                Line::Got(line) => match handle_line(&app, &line, &mut sub, &resp_tx) {
+                    Some(resp) => encode(&resp),
+                    None => continue,
+                },
                 Line::TooLong => {
                     // Answer, then drop the connection: the rest of the line cannot be trusted.
                     let r = Response {
@@ -212,26 +219,87 @@ async fn next_event(sub: &mut Sub) -> Option<Event> {
     }
 }
 
-fn handle_line(app: &Arc<App>, line: &str, sub: &mut Sub) -> Response {
+/// Run an asynchronous RPC handler off the socket reader loop and deliver its response (or an
+/// `internal` error if the spawned task panics or aborts) so every request `id` is answered.
+fn spawn_async_response<F>(
+    app: &Arc<App>,
+    id: u64,
+    resp_tx: &tokio::sync::mpsc::UnboundedSender<String>,
+    fut: F,
+) where
+    F: std::future::Future<Output = Result<Value, RpcError>> + Send + 'static,
+{
+    let mut handle = claude::AbortOnDrop(tokio::spawn(fut));
+    let tx = resp_tx.clone();
+    app.spawn(async move {
+        let res = match (&mut handle.0).await {
+            Ok(r) => r,
+            Err(e) if e.is_panic() => Err(claude::internal("request task panicked")),
+            Err(e) => Err(claude::internal(format!("request task aborted: {e}"))),
+        };
+        let resp = Response {
+            id,
+            outcome: match res {
+                Ok(v) => Outcome::Result(v),
+                Err(e) => Outcome::Error(e),
+            },
+        };
+        let _ = tx.send(encode(&resp));
+    });
+}
+
+fn handle_line(
+    app: &Arc<App>,
+    line: &str,
+    sub: &mut Sub,
+    resp_tx: &tokio::sync::mpsc::UnboundedSender<String>,
+) -> Option<Response> {
     let outcome = |r: Result<Value, RpcError>| match r {
         Ok(v) => Outcome::Result(v),
         Err(e) => Outcome::Error(e),
     };
     match serde_json::from_str::<Request>(line) {
-        Ok(req) => Response {
+        Ok(Request {
+            id,
+            call: Call::ChatDescribe { node_id },
+        }) => {
+            let app_c = app.clone();
+            spawn_async_response(app, id, resp_tx, async move {
+                chat::describe(&app_c, node_id).await.and_then(to_value)
+            });
+            None
+        }
+        Ok(Request {
+            id,
+            call:
+                Call::ProjectFiles {
+                    project_id,
+                    query,
+                    limit,
+                },
+        }) => {
+            let app_c = app.clone();
+            spawn_async_response(app, id, resp_tx, async move {
+                files::list(&app_c, project_id, query, limit)
+                    .await
+                    .and_then(to_value)
+            });
+            None
+        }
+        Ok(req) => Some(Response {
             id: req.id,
             outcome: outcome(dispatch(app, req.call, sub)),
-        },
+        }),
         Err(e) => {
             // Echo the id back if the line got that far, so the client can match the error.
             let id = serde_json::from_str::<Value>(line)
                 .ok()
                 .and_then(|v| v["id"].as_u64())
                 .unwrap_or(0);
-            Response {
+            Some(Response {
                 id,
                 outcome: Outcome::Error(bad_request(format!("invalid request: {e}"))),
-            }
+            })
         }
     }
 }
@@ -425,22 +493,31 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
             parent_id,
         } => {
             project_exists(project_id)?;
-            if let Some(pid) = parent_id {
+            let parent_epoch = if let Some(pid) = parent_id {
                 let parent = store.get_node(pid).map_err(internal)?;
-                if parent.is_none_or(|p| p.project_id != project_id) {
+                let Some(parent) = parent.filter(|p| p.project_id == project_id) else {
                     return Err(not_found(format!("no node {pid} in project {project_id}")));
-                }
+                };
                 claude::not_hidden(app, pid)?;
-            }
+                parent.content.session_epoch
+            } else {
+                0
+            };
             let node = store
                 .insert_node(
                     project_id,
                     parent_id,
                     Role::User,
                     NodeStatus::Draft,
-                    NodeContent::default(),
+                    NodeContent {
+                        session_epoch: parent_epoch,
+                        ..Default::default()
+                    },
                 )
                 .map_err(internal)?;
+            if parent_id.is_some() {
+                mode::mark_window_head(store, node.id)?;
+            }
             app.emit(project_id, Event::NodeCreated { node: node.clone() });
             to_value(node)
         }
@@ -582,6 +659,11 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
             .map_err(internal)?
             .unwrap_or(json!(null))),
         Call::SettingsSet { scope, key, value } => {
+            if mode::is_protected_setting(&scope, &key) {
+                return Err(bad_request(
+                    "permission_mode cannot be set through settings.set; use chat.set_mode",
+                ));
+            }
             // `global/model` goes straight to `--model`: same check as a turn's own model.
             // `null` or "" clears it (the settings sheet's "claude's default").
             if scope == "global" && key == "model" {
@@ -651,6 +733,14 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
                 .map_err(internal)?;
             to_value(report)
         }
+        Call::ChatCommands { node_id } => to_value(commands::list(app, node_id)?),
+        Call::ChatSetMode { node_id, mode } => to_value(mode::set_mode(app, node_id, mode)?),
+        Call::ChatGetMode { node_id } => to_value(mode::get_mode(app, node_id)?),
+        Call::ChatClear { node_id } => to_value(clear::clear_window(app, node_id)?),
+        Call::SubagentList { node_id } => to_value(subagents::list(app, node_id)?),
+        Call::ChatDescribe { .. } | Call::ProjectFiles { .. } => {
+            unreachable!("handled asynchronously in handle_line")
+        }
     }
 }
 
@@ -676,5 +766,59 @@ mod tests {
             forwards(Some(5), 6, &ws),
             "workspace changes reach every subscriber"
         );
+    }
+
+    #[tokio::test]
+    async fn panicking_async_request_still_answers_with_internal_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::data::store::Store::open(&dir.path().join("clerse.db")).unwrap();
+        let app = App::for_test(store);
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+
+        spawn_async_response(&app, 99, &tx, async {
+            panic!("simulated handler panic");
+        });
+
+        let line = rx.recv().await.expect("must answer panicking request");
+        let resp: Response = serde_json::from_str(&line).unwrap();
+        assert_eq!(resp.id, 99);
+        match resp.outcome {
+            Outcome::Error(e) => assert_eq!(e.code, clerse_protocol::ErrorCode::Internal),
+            Outcome::Result(v) => panic!("expected Internal error, got {v:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn shutting_down_app_tasks_aborts_in_flight_async_request_handler() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::data::store::Store::open(&dir.path().join("clerse.db")).unwrap();
+        let app = App::for_test(store);
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let (dropped_tx, dropped_rx) = tokio::sync::oneshot::channel();
+
+        struct OnDrop(Option<tokio::sync::oneshot::Sender<()>>);
+        impl Drop for OnDrop {
+            fn drop(&mut self) {
+                if let Some(tx) = self.0.take() {
+                    let _ = tx.send(());
+                }
+            }
+        }
+
+        spawn_async_response(&app, 100, &tx, async move {
+            let _guard = OnDrop(Some(dropped_tx));
+            let _ = started_tx.send(());
+            std::future::pending::<Result<Value, RpcError>>().await
+        });
+
+        started_rx.await.expect("handler must start");
+        let mut tasks = std::mem::take(&mut *app.tasks.lock().unwrap());
+        tasks.shutdown().await;
+
+        tokio::time::timeout(std::time::Duration::from_secs(2), dropped_rx)
+            .await
+            .expect("in-flight async handler must be aborted when App.tasks shuts down")
+            .expect("drop guard must signal");
     }
 }

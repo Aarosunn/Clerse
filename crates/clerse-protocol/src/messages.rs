@@ -3,7 +3,8 @@
 use crate::events::Event;
 use crate::records::{
     AllowRuleId, AsideId, AttachmentId, AttachmentInput, Author, CanvasLayout, CollectionId,
-    Decision, ItemState, Node, NodeId, ProjectId, TurnOptions, ViewId, ViewState, ViewTab,
+    Decision, ItemState, Node, NodeId, PermissionMode, ProjectId, TurnOptions, ViewId, ViewState,
+    ViewTab,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -304,6 +305,64 @@ pub enum Call {
         #[serde(default)]
         tz_offset_min: i32,
     },
+    /// → `SlashCommand[]`: the slash commands and skills reported by the latest `system:init`
+    /// (enriched by `commands_changed` when seen) of `node_id`'s chat. Empty before any process
+    /// has run for that chat. `not_found` for an unknown node.
+    #[serde(rename = "chat.commands")]
+    ChatCommands { node_id: NodeId },
+    /// → `Subagent[]`: subagents spawned in `node_id`'s chat during this daemon's lifetime,
+    /// oldest first. Empty when none have run. `not_found` for an unknown node.
+    #[serde(rename = "subagent.list")]
+    SubagentList { node_id: NodeId },
+    /// → [`ChatDescribed`]. Runs a one-shot no-tools aside turn over `node_id`'s chat session to
+    /// write a one-sentence description (at most 200 characters), stores it on the chat's root
+    /// node with `described_by = agent` and emits `node_updated` when changed (ADR 0014).
+    /// `node_id` may be any node in the chat (resolved to its root, including resends). Hidden
+    /// from `aside.list`; costs are recorded like an aside's. `not_found` for an unknown or hidden
+    /// node, `bad_request` when the chat has no finished session yet ("nothing to describe yet"),
+    /// `busy` when already describing this chat, too many describes run, or the owner edited the
+    /// description while `chat.describe` was running (leaving the owner's text intact), `internal`
+    /// when the aside fails or returns an empty answer (leaving any existing description
+    /// unchanged).
+    #[serde(rename = "chat.describe")]
+    ChatDescribe { node_id: NodeId },
+    /// → [`ChatMode`]. Sets the permission mode for the chat or branch window `node_id` belongs
+    /// to (ADR 0013). This is the ONLY way `auto` or `bypass` can reach the CLI; every new chat,
+    /// branch, fork, retry, edit, and btw-branch starts in `ask`. Changing the mode evicts any
+    /// idle live process for that window so the next turn spawns with the new mode. Emits
+    /// `chat_mode_updated` when changed. `not_found` for an unknown or hidden node.
+    #[serde(rename = "chat.set_mode")]
+    ChatSetMode {
+        node_id: NodeId,
+        mode: PermissionMode,
+    },
+    /// → [`ChatMode`]. Returns the permission mode currently stored for the chat or branch window
+    /// `node_id` belongs to (`ask` when never explicitly set). `not_found` for an unknown or
+    /// hidden node.
+    #[serde(rename = "chat.get_mode")]
+    ChatGetMode { node_id: NodeId },
+    /// → [`ChatCleared`]. Clears the chat or branch window `node_id` belongs to (ADR 0015):
+    /// evicts any idle live process for that window, increments its `session_epoch`, records
+    /// replaced sessions for 7-day retention cleanup, and makes the window's next turn start a
+    /// fresh CLI session without `--resume`. Older messages stay in the DAG above the clear
+    /// boundary and are never re-injected as context. Refused with `busy` while a turn runs in
+    /// that window. Idempotent no-op (no event) when the current epoch has no messages yet.
+    /// `not_found` for an unknown or hidden node.
+    #[serde(rename = "chat.clear")]
+    ChatClear { node_id: NodeId },
+    /// → [`ProjectFiles`]. Lists workspace file paths (relative to the project's folder,
+    /// `/`-separated, files only, `.gitignore`-aware, never listing `.git/` or following
+    /// symlinks) matching `query`, sorted by match quality then path. `limit` defaults to 50
+    /// (1–500; `bad_request` otherwise). `not_found` for an unknown project or when the project
+    /// folder no longer exists on disk.
+    #[serde(rename = "project.files")]
+    ProjectFiles {
+        project_id: ProjectId,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        query: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<u32>,
+    },
 }
 
 fn default_cost_days() -> u32 {
@@ -325,6 +384,33 @@ pub struct ProjectPatch {
 pub struct TurnStarted {
     pub user_node: Node,
     pub assistant_node: Node,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct ChatDescribed {
+    pub description: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct ChatMode {
+    /// The window head node that owns this mode (the chat root, or the branch's head node).
+    pub node_id: NodeId,
+    pub mode: PermissionMode,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct ChatCleared {
+    /// The window head node that was cleared (the chat root, or the branch's head node).
+    pub node_id: NodeId,
+    /// The window's `session_epoch` after the call.
+    pub session_epoch: u32,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct ProjectFiles {
+    pub files: Vec<String>,
+    #[serde(default)]
+    pub truncated: bool,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -397,4 +483,189 @@ pub fn encode<T: Serialize>(msg: &T) -> String {
     let mut s = serde_json::to_string(msg).expect("protocol types always serialize");
     s.push('\n');
     s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn project_files_request_and_response_round_trip() {
+        let minimal: Request = serde_json::from_value(json!({
+            "id": 1,
+            "method": "project.files",
+            "params": {"project_id": 7}
+        }))
+        .unwrap();
+        assert_eq!(
+            minimal.call,
+            Call::ProjectFiles {
+                project_id: 7,
+                query: String::new(),
+                limit: None,
+            }
+        );
+        assert_eq!(
+            serde_json::to_value(&minimal).unwrap(),
+            json!({"id": 1, "method": "project.files", "params": {"project_id": 7}})
+        );
+
+        let full = Request {
+            id: 2,
+            call: Call::ProjectFiles {
+                project_id: 7,
+                query: "input".into(),
+                limit: Some(25),
+            },
+        };
+        let encoded = encode(&full);
+        assert_eq!(serde_json::from_str::<Request>(&encoded).unwrap(), full);
+        assert_eq!(
+            serde_json::to_value(&full).unwrap(),
+            json!({
+                "id": 2,
+                "method": "project.files",
+                "params": {"project_id": 7, "query": "input", "limit": 25}
+            })
+        );
+
+        let out = ProjectFiles {
+            files: vec![
+                "crates/clerse-ui/src/views/input.rs".into(),
+                "docs/spec/PROTOCOL.md".into(),
+            ],
+            truncated: true,
+        };
+        let v = serde_json::to_value(&out).unwrap();
+        assert_eq!(
+            v,
+            json!({
+                "files": [
+                    "crates/clerse-ui/src/views/input.rs",
+                    "docs/spec/PROTOCOL.md"
+                ],
+                "truncated": true
+            })
+        );
+        assert_eq!(serde_json::from_value::<ProjectFiles>(v).unwrap(), out);
+
+        // `truncated` defaults to false if omitted by an older or hand-written payload.
+        let bare: ProjectFiles = serde_json::from_value(json!({"files": ["a.rs"]})).unwrap();
+        assert_eq!(
+            bare,
+            ProjectFiles {
+                files: vec!["a.rs".into()],
+                truncated: false,
+            }
+        );
+    }
+
+    #[test]
+    fn chat_mode_rpc_and_event_round_trip() {
+        for (wire, mode) in [
+            ("ask", PermissionMode::Ask),
+            ("auto", PermissionMode::Auto),
+            ("plan", PermissionMode::Plan),
+            ("bypass", PermissionMode::Bypass),
+        ] {
+            let req: Request = serde_json::from_value(json!({
+                "id": 10,
+                "method": "chat.set_mode",
+                "params": {"node_id": 42, "mode": wire}
+            }))
+            .unwrap();
+            assert_eq!(req.call, Call::ChatSetMode { node_id: 42, mode });
+            let encoded = encode(&req);
+            assert_eq!(serde_json::from_str::<Request>(&encoded).unwrap(), req);
+
+            let ev = Event::ChatModeUpdated { node_id: 42, mode };
+            let ev_val: Value = serde_json::from_str(&encode(&ev)).unwrap();
+            assert_eq!(
+                ev_val,
+                json!({"event": "chat_mode_updated", "node_id": 42, "mode": wire})
+            );
+            assert_eq!(serde_json::from_value::<Event>(ev_val).unwrap(), ev);
+        }
+
+        let get: Request = serde_json::from_value(json!({
+            "id": 11,
+            "method": "chat.get_mode",
+            "params": {"node_id": 42}
+        }))
+        .unwrap();
+        assert_eq!(get.call, Call::ChatGetMode { node_id: 42 });
+
+        let resp = ChatMode {
+            node_id: 42,
+            mode: PermissionMode::Bypass,
+        };
+        let v = serde_json::to_value(&resp).unwrap();
+        assert_eq!(v, json!({"node_id": 42, "mode": "bypass"}));
+        assert_eq!(serde_json::from_value::<ChatMode>(v).unwrap(), resp);
+
+        for bad in ["bypassPermissions", "acceptEdits", "dontAsk", "manual"] {
+            let err: Result<Request, _> = serde_json::from_value(json!({
+                "id": 12,
+                "method": "chat.set_mode",
+                "params": {"node_id": 42, "mode": bad}
+            }));
+            assert!(err.is_err(), "{bad} must not parse");
+        }
+    }
+
+    #[test]
+    fn node_content_epoch_fields_default_and_round_trip() {
+        let req: Request = serde_json::from_value(json!({
+            "id": 20,
+            "method": "chat.clear",
+            "params": {"node_id": 42}
+        }))
+        .unwrap();
+        assert_eq!(req.call, Call::ChatClear { node_id: 42 });
+        let encoded = encode(&req);
+        assert_eq!(serde_json::from_str::<Request>(&encoded).unwrap(), req);
+
+        let resp = ChatCleared {
+            node_id: 42,
+            session_epoch: 2,
+        };
+        let rv = serde_json::to_value(&resp).unwrap();
+        assert_eq!(rv, json!({"node_id": 42, "session_epoch": 2}));
+        assert_eq!(serde_json::from_value::<ChatCleared>(rv).unwrap(), resp);
+
+        let ev = Event::ChatCleared {
+            node_id: 42,
+            session_epoch: 2,
+        };
+        let ev_val: Value = serde_json::from_str(&encode(&ev)).unwrap();
+        assert_eq!(
+            ev_val,
+            json!({"event": "chat_cleared", "node_id": 42, "session_epoch": 2})
+        );
+        assert_eq!(serde_json::from_value::<Event>(ev_val).unwrap(), ev);
+
+        let empty = crate::NodeContent::default();
+        let ev_empty = serde_json::to_value(&empty).unwrap();
+        assert!(ev_empty.get("session_epoch").is_none());
+        assert!(ev_empty.get("window_session_epoch").is_none());
+
+        let old: crate::NodeContent = serde_json::from_str(r#"{"text":"hi"}"#).unwrap();
+        assert_eq!(old.session_epoch, 0);
+        assert_eq!(old.window_session_epoch, None);
+
+        let cleared = crate::NodeContent {
+            text: "hi".into(),
+            session_epoch: 1,
+            window_session_epoch: Some(2),
+            ..Default::default()
+        };
+        let cv = serde_json::to_value(&cleared).unwrap();
+        assert_eq!(cv["session_epoch"], 1);
+        assert_eq!(cv["window_session_epoch"], 2);
+        assert_eq!(
+            serde_json::from_value::<crate::NodeContent>(cv).unwrap(),
+            cleared
+        );
+    }
 }

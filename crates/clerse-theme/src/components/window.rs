@@ -10,8 +10,10 @@ use gpui::{
 };
 use std::rc::Rc;
 
-/// Window controls (`-` and the maximise glyph) on the right of the tab row.
+/// Window controls (`-` and the maximise glyph) on the right of the tab row, after `lead` (a
+/// chat's mode pill, artifact `.cwin-ctl`).
 pub(super) fn controls(
+    lead: Option<AnyElement>,
     height: f32,
     selected: bool,
     id: &Option<ElementId>,
@@ -45,6 +47,7 @@ pub(super) fn controls(
         .flex()
         .items_center()
         .gap(u(gap))
+        .children(lead)
         .child(btn(Icon::Minus, "win-min", min))
         .child(btn(Icon::Maximize2, "win-max", max))
 }
@@ -85,6 +88,8 @@ pub struct WindowFrame {
     on_max: Option<ClickHandler>,
     /// A third control after maximise: close a chat (x) or delete a branch (bin).
     on_close: Option<(Icon, ClickHandler)>,
+    /// A chat's permission-mode pill before the glyphs, and what its click does.
+    mode_pill: Option<(ModePill, RingHandler)>,
     /// A View's chain (V010 §4): lit when linked; click toggles, hover previews.
     on_link: Option<(bool, ClickHandler, HoverHandler)>,
     on_tab: Option<ClickHandler>,
@@ -110,6 +115,7 @@ pub fn window_frame(selected: bool, title: impl Into<SharedString>) -> WindowFra
         on_min: None,
         on_max: None,
         on_close: None,
+        mode_pill: None,
         on_link: None,
         on_tab: None,
         on_head_down: None,
@@ -178,6 +184,15 @@ impl WindowFrame {
     }
     pub fn on_maximize(mut self, f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
         self.on_max = Some(Rc::new(f));
+        self
+    }
+    /// The permission-mode pill before the controls (a chat's or branch's window). Needs `id`.
+    pub fn mode_pill(
+        mut self,
+        pill: ModePill,
+        on_click: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.mode_pill = Some((pill, Rc::new(on_click)));
         self
     }
     /// A third control, `i` (x = close a chat, bin = delete a branch). Needs `id`.
@@ -358,9 +373,33 @@ impl RenderOnce for WindowFrame {
         } else {
             body.into_any_element()
         };
-        let ctl = self
-            .show_controls
-            .then(|| controls(th, self.selected, &self.id, &self.on_min, &self.on_max));
+        let pill = self
+            .mode_pill
+            .clone()
+            .filter(|_| self.show_controls && self.id.is_some());
+        let pill_w = pill.as_ref().map_or(0., |(p, _)| {
+            mode_pill_width(&p.label) + if self.selected { 14. } else { 10. }
+        });
+        let lead = pill.map(|(p, on)| {
+            mode_pill(
+                format!("win-mode-{}", self.id.clone().unwrap_or("frame".into())),
+                p.label,
+                p.tone,
+                Some(p.tip),
+                on,
+            )
+            .into_any_element()
+        });
+        let ctl = self.show_controls.then(|| {
+            controls(
+                lead,
+                th,
+                self.selected,
+                &self.id,
+                &self.on_min,
+                &self.on_max,
+            )
+        });
         let close = self.on_close.clone().filter(|_| self.id.is_some());
         let isz = if self.selected { 14. } else { 11. };
         let link = self.on_link.clone().filter(|_| self.id.is_some());
@@ -422,15 +461,17 @@ impl RenderOnce for WindowFrame {
                 58.
             } else {
                 44.
-            } + if close.is_some() && self.show_controls {
-                WIN_CLOSE_SLOT
-            } else {
-                0.
-            } + if link.is_some() && self.show_controls {
-                WIN_CLOSE_SLOT
-            } else {
-                0.
-            },
+            } + pill_w
+                + if close.is_some() && self.show_controls {
+                    WIN_CLOSE_SLOT
+                } else {
+                    0.
+                }
+                + if link.is_some() && self.show_controls {
+                    WIN_CLOSE_SLOT
+                } else {
+                    0.
+                },
         );
         // The slot spans from the left edge to the controls: the whole free head is the drag zone.
         let head = match self.on_head_down.clone().filter(|_| drags) {

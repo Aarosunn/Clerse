@@ -265,6 +265,13 @@ pub struct Model {
     /// Context snapshots by assistant node: the breakdown fetched with `context.usage` after the
     /// daemon's `context_usage` event. Absent = the daemon has none (header-only meter).
     pub context: std::collections::HashMap<NodeId, clerse_protocol::ContextUsage>,
+    /// The daemon's stored permission mode by window head node (`chat.get_mode` / `chat.set_mode`
+    /// answers, then `chat_mode_updated`). Absent = not read yet, shown as the default `ask`.
+    /// The pill shows this and nothing optimistic.
+    modes: std::collections::HashMap<NodeId, clerse_protocol::PermissionMode>,
+    /// Windows whose mode this connection has read or been told (asked once; forgotten on a lost
+    /// socket so every shown window is read again).
+    modes_asked: BTreeSet<NodeId>,
     /// Side questions of the open project, newest first (`aside.list`, then events). The daemon
     /// keeps them across restarts; they are not nodes.
     pub asides: Vec<Aside>,
@@ -394,6 +401,8 @@ impl Model {
             status: "connecting to daemon…".into(),
             model_name: None,
             context: Default::default(),
+            modes: HashMap::new(),
+            modes_asked: BTreeSet::new(),
             asides: vec![],
             views: vec![],
             plans: HashMap::new(),
@@ -490,6 +499,26 @@ impl Model {
         let mut heads = self.fork_heads.clone();
         heads.extend(self.asides.iter().filter_map(|a| a.branch_node_id));
         heads
+    }
+
+    /// Window `head`'s stored permission mode (`ask` until the daemon says otherwise).
+    pub fn permission_mode(&self, head: NodeId) -> clerse_protocol::PermissionMode {
+        self.modes.get(&head).copied().unwrap_or_default()
+    }
+
+    fn remember_mode(&mut self, head: NodeId, mode: clerse_protocol::PermissionMode) {
+        self.modes.insert(head, mode);
+        self.modes_asked.insert(head);
+    }
+
+    /// The read that fetches window `head`'s stored mode, once per connection unless an answer or
+    /// event already told it. A mode set while this client was away (or before it started) only
+    /// reaches it this way.
+    pub fn mode_request(&mut self, head: NodeId) -> Option<Call> {
+        if !self.connected || !self.modes_asked.insert(head) {
+            return None;
+        }
+        Some(Call::ChatGetMode { node_id: head })
     }
 
     /// Request id of the permission on screen: the oldest one whose card is drawn, i.e. in the

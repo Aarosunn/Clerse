@@ -130,3 +130,6 @@ Gaps:
 1. Test setup: fix e2e-fake.sh (drop read mode), add ledger + `CLERSE_REAL` helper + `#[ignore]` pattern, record missing fixtures (subagent, modes) in ONE real batch.
 2. Hub: (a) delete Starred/Trash/Suggested/Organize/palette/chips; (b) Recent/Archive + collections store; (c) marks space/v/x/p/dd; (d) Waiting list; (e) Settings pages Daemon/Usage(Claude)/Permissions rules/Cost; (f) archive-restore-on-send.
 3. Canvas, finest: rail; Add menu; + menu; model/effort check; chat drag; resize; reset; full screen; Tidy+tile; radials; btw history list; retry/edit switcher; subagent strip; slash; @file; description; modes.
+
+## G. Follow-ups (deferred from review)
+- `crates/clerse-daemon/src/features/clear.rs::delete_transcript_in`: check-then-unlink by path has a theoretical TOCTOU window if `<root>/<key>` is swapped between canonicalize/stat and `remove_file`; replace with `unlinkat` relative to an opened dir fd (`O_NOFOLLOW | O_DIRECTORY`) once a safe wrapper (`rustix`/`nix`) is adopted (not added in B1fix per no-new-crate rule).

@@ -30,7 +30,7 @@ I'm building this to get productive with AI while understanding everything we bu
 - Daemon: `cargo run -p clerse-daemon` · UI: `cargo build && target/debug/clerse` (starts the daemon beside it if no socket answers; `cargo run -p clerse-ui` alone doesn't build the daemon)
 - Dev without quota: `CLERSE_CLAUDE_BIN=target/debug/clerse-fake-claude cargo run -p clerse-daemon`
 - Poke the socket: `socat - UNIX-CONNECT:$XDG_RUNTIME_DIR/clerse/clerse.sock` then `{"id":1,"method":"project.list","params":{}}`
-- Env overrides: `CLERSE_SOCKET`, `CLERSE_DATA_DIR`, `CLERSE_CLAUDE_BIN`.
+- Env overrides: `CLERSE_SOCKET`, `CLERSE_DATA_DIR`, `CLERSE_CLAUDE_BIN`, `CLERSE_TRANSCRIPTS_DIR`.
 
 ## Architecture guardrails (reasoning: SPEC §2, §5)
 - The daemon never depends on a UI crate. The UI reaches the daemon only through the socket protocol — no in-process shortcuts.

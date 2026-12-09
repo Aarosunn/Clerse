@@ -490,6 +490,7 @@ pub fn derive(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
             meta: Some("pinned".into()),
             status: TabStatus::None,
             turn_time: None,
+            mode: None,
             folded: false,
             stack: None,
             dimmed: false,

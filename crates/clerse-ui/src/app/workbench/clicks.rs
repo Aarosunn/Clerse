@@ -435,6 +435,7 @@ impl Workbench {
             }
             WinEvent::Attachment(id, i) => self.toggle_attachment_at(id, i, cx),
             WinEvent::Composer(h) => self.composer_hit(h, window, cx),
+            WinEvent::Mode(id) => self.step_mode(id, crate::chat::mode::next, window, cx),
             WinEvent::Decide(id, i, key) => self.click_decision(id, i, key, window, cx),
             WinEvent::Copy(id, i) => self.copy_message(id, i, cx),
             WinEvent::Edit(id, i) => self.edit_message(id, i, window, cx),

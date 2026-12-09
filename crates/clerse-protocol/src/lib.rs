@@ -187,6 +187,7 @@ mod tests {
             requested_at: None,
             deadline_ms: 5,
             tool_use_id: None,
+            mode: PermissionMode::Ask,
         });
         let v: Value = serde_json::from_str(&encode(&ev)).unwrap();
         assert_eq!(v["event"], "control_request");
@@ -209,9 +210,11 @@ mod tests {
             decision_reason: None,
             requested_at: Some(1_000),
             deadline_ms: 61_000,
+            mode: PermissionMode::Ask,
         };
         let v = serde_json::to_value(&asked).unwrap();
         assert_eq!(v["requested_at"], 1_000);
+        assert!(v.get("mode").is_none(), "default ask mode is omitted");
         assert_eq!(
             serde_json::from_value::<PermissionRequest>(v).unwrap(),
             asked
@@ -222,6 +225,17 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(old.requested_at, None);
+        assert_eq!(old.mode, PermissionMode::Ask);
+        let plan_req = PermissionRequest {
+            mode: PermissionMode::Plan,
+            ..asked.clone()
+        };
+        let pv = serde_json::to_value(&plan_req).unwrap();
+        assert_eq!(pv["mode"], "plan");
+        assert_eq!(
+            serde_json::from_value::<PermissionRequest>(pv).unwrap(),
+            plan_req
+        );
         let unset = PermissionRequest {
             requested_at: None,
             ..asked
@@ -386,23 +400,26 @@ mod tests {
             serde_json::from_value(json!({"id": 1, "method": "turn.send",
             "params": {"node_id": 1, "prompt": "x", "effort": "ultra"}}));
         assert!(bad.is_err());
-        // The mode list is closed too: plan parses, anything that skips the bridge does not.
+        // The mode list is closed (ADR 0013): only our four protocol names parse; raw CLI flags
+        // and banned modes never parse.
         for (mode, ok) in [
             ("ask", true),
+            ("auto", true),
             ("plan", true),
-            ("bypass", false),
-            ("auto", false),
+            ("bypass", true),
             ("bypassPermissions", false),
             ("acceptEdits", false),
+            ("dontAsk", false),
             ("manual", false),
         ] {
-            let r: Result<Request, _> = serde_json::from_value(json!({"id": 1,
-                "method": "turn.send",
-                "params": {"node_id": 1, "prompt": "x", "permission_mode": mode}}));
+            let r: Result<PermissionMode, _> = serde_json::from_value(json!(mode));
             assert_eq!(r.is_ok(), ok, "{mode}");
         }
-        assert_eq!(PermissionMode::default().cli_flag(), "manual");
+        assert_eq!(PermissionMode::default(), PermissionMode::Ask);
+        assert_eq!(PermissionMode::Ask.cli_flag(), "manual");
+        assert_eq!(PermissionMode::Auto.cli_flag(), "auto");
         assert_eq!(PermissionMode::Plan.cli_flag(), "plan");
+        assert_eq!(PermissionMode::Bypass.cli_flag(), "bypassPermissions");
         // Effort on a node row.
         let c: NodeContent = serde_json::from_str(r#"{"effort":"max"}"#).unwrap();
         assert_eq!(c.effort, Some(Effort::Max));
@@ -683,6 +700,7 @@ mod tests {
             decision_reason: None,
             requested_at: None,
             deadline_ms: 9,
+            mode: PermissionMode::Ask,
         };
         let inbox = Inbox {
             pending: vec![req.clone()],
@@ -1227,5 +1245,136 @@ mod tests {
         let rv = serde_json::to_value(&report).unwrap();
         assert!(rv["by_chat"][0].get("tokens").is_none());
         assert_eq!(serde_json::from_value::<CostReport>(rv).unwrap(), report);
+    }
+
+    #[test]
+    fn chat_commands_call_event_and_record_round_trip() {
+        let req = parse(json!({"id": 1, "method": "chat.commands", "params": {"node_id": 10}}));
+        assert_eq!(req.call, Call::ChatCommands { node_id: 10 });
+        assert_eq!(serde_json::from_str::<Request>(&encode(&req)).unwrap(), req);
+
+        let bare = SlashCommand {
+            name: "compact".into(),
+            description: None,
+            argument_hint: None,
+            is_skill: false,
+            terminal_only: false,
+        };
+        let bv = serde_json::to_value(&bare).unwrap();
+        assert_eq!(bv, json!({"name": "compact"}));
+        assert_eq!(serde_json::from_value::<SlashCommand>(bv).unwrap(), bare);
+
+        let full = SlashCommand {
+            name: "verify".into(),
+            description: Some("Try your change and report if it works".into()),
+            argument_hint: Some("[<target>]".into()),
+            is_skill: true,
+            terminal_only: false,
+        };
+        let term = SlashCommand {
+            name: "doctor".into(),
+            description: None,
+            argument_hint: None,
+            is_skill: false,
+            terminal_only: true,
+        };
+        let ev = Event::ChatCommandsUpdated {
+            node_id: 10,
+            commands: vec![bare, full, term],
+        };
+        let v: Value = serde_json::from_str(&encode(&ev)).unwrap();
+        assert_eq!(v["event"], "chat_commands_updated");
+        assert_eq!(v["node_id"], 10);
+        assert_eq!(v["commands"][1]["is_skill"], true);
+        assert_eq!(v["commands"][2]["terminal_only"], true);
+        assert_eq!(serde_json::from_value::<Event>(v).unwrap(), ev);
+    }
+
+    #[test]
+    fn subagent_call_event_and_record_round_trip() {
+        let req = parse(json!({"id": 1, "method": "subagent.list", "params": {"node_id": 10}}));
+        assert_eq!(req.call, Call::SubagentList { node_id: 10 });
+        assert_eq!(serde_json::from_str::<Request>(&encode(&req)).unwrap(), req);
+
+        let running = Subagent {
+            tool_use_id: "toolu_1".into(),
+            task_id: None,
+            node_id: Some(11),
+            description: "Read files".into(),
+            subagent_type: Some("general-purpose".into()),
+            model: Some("claude-haiku-5-5".into()),
+            status: SubagentStatus::Running,
+            tool_call_count: 2,
+            recent_tools: vec!["Read a.txt".into(), "Glob *".into()],
+            steps: vec![],
+            started_at: 1000,
+            ended_at: None,
+        };
+        let rv = serde_json::to_value(&running).unwrap();
+        assert!(rv.get("task_id").is_none());
+        assert!(rv.get("steps").is_none());
+        assert!(rv.get("ended_at").is_none());
+        assert!(rv.get("effort").is_none());
+        assert_eq!(rv["status"], "running");
+        assert_eq!(serde_json::from_value::<Subagent>(rv).unwrap(), running);
+
+        // Unknown status reads without failing deserialisation.
+        let future: SubagentStatus = serde_json::from_value(json!("paused")).unwrap();
+        assert_eq!(future, SubagentStatus::Unknown);
+
+        let done = Subagent {
+            task_id: Some("a9c28".into()),
+            status: SubagentStatus::Done,
+            steps: vec![PlanTask {
+                id: "1".into(),
+                subject: "read files".into(),
+                description: String::new(),
+                active_form: None,
+                status: TaskStatus::Completed,
+            }],
+            ended_at: Some(9000),
+            ..running
+        };
+        let ev = Event::SubagentUpdated {
+            chat_root: 10,
+            node_id: Some(11),
+            agent: done,
+        };
+        let v: Value = serde_json::from_str(&encode(&ev)).unwrap();
+        assert_eq!(v["event"], "subagent_updated");
+        assert_eq!(v["chat_root"], 10);
+        assert_eq!(v["node_id"], 11);
+        assert_eq!(v["agent"]["status"], "done");
+        assert_eq!(serde_json::from_value::<Event>(v).unwrap(), ev);
+    }
+
+    #[test]
+    fn chat_describe_request_and_response_round_trip() {
+        let req = parse(json!({
+            "id": 42,
+            "method": "chat.describe",
+            "params": {"node_id": 7}
+        }));
+        assert_eq!(
+            req,
+            Request {
+                id: 42,
+                call: Call::ChatDescribe { node_id: 7 },
+            }
+        );
+        assert_eq!(
+            serde_json::to_value(&req).unwrap(),
+            json!({"id": 42, "method": "chat.describe", "params": {"node_id": 7}})
+        );
+
+        let out = ChatDescribed {
+            description: "Debugging the Unix socket reconnect loop.".into(),
+        };
+        let v = serde_json::to_value(&out).unwrap();
+        assert_eq!(
+            v,
+            json!({"description": "Debugging the Unix socket reconnect loop."})
+        );
+        assert_eq!(serde_json::from_value::<ChatDescribed>(v).unwrap(), out);
     }
 }

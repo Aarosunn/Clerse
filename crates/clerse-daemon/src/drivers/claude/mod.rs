@@ -10,10 +10,16 @@ mod parser;
 mod tests;
 mod turn;
 
-pub(crate) use command::{KillGroup, aside_command, scrub_inherited_env, warn_unlisted};
-pub(crate) use parser::{CliEvent, is_resume_miss, parse_line, truncate};
+pub(crate) use command::{
+    KillGroup, aside_command, describe_command, scrub_inherited_env, warn_unlisted,
+};
+pub(crate) use parser::{
+    CliEvent, CommandMeta, SubagentResultLine, SubagentToolResultLine, SubagentToolUseLine,
+    TaskNotificationLine, TaskProgressLine, TaskStartedLine, is_resume_miss, parse_line, truncate,
+};
 pub(crate) use turn::{
     AbortOnDrop, IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_TEXT_BYTES, STDERR_TAIL_BYTES, TASK_LIST_ENV,
     bad_request, base64_len, check_model, check_prompt, classify, internal, not_found, not_hidden,
-    per_turn_cost, replay_text, resend_turn, root_of, setting_str, start_turn, task_list_id,
+    per_turn_cost, replay_text, resend_turn, root_of, setting_str, start_branch_turn, start_turn,
+    task_list_id,
 };

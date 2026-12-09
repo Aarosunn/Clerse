@@ -211,6 +211,7 @@ fn the_chain_links_to_the_closest_chat_and_unlinks() {
         meta: None,
         status: TabStatus::None,
         turn_time: None,
+        mode: None,
         folded: false,
         stack: None,
         dimmed: false,

@@ -282,6 +282,17 @@ impl Pool {
         drop(evicted);
     }
 
+    /// Snapshot of `(entry_id, tip, mode)` for every currently idle process, so a caller can
+    /// decide which to evict without holding the pool lock across store reads.
+    pub(crate) fn idle_modes(&self) -> Vec<(u64, NodeId, PermissionMode)> {
+        self.idle
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .map(|p| (p.id, p.tip, p.key.mode))
+            .collect()
+    }
+
     /// Kill entry `id` if it is still idle (the idle timer).
     pub(crate) fn expire(&self, id: u64) {
         let gone = {

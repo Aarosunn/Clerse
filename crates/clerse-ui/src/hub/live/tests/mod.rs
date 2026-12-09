@@ -64,6 +64,7 @@ fn req(id: &str, project: ProjectId, node: NodeId, tool: &str, input: Value) -> 
         requested_at: Some(NOW - 19_000),
         deadline_ms: NOW + 41_000,
         tool_use_id: None,
+        mode: Default::default(),
     }
 }
 
