@@ -682,15 +682,20 @@ pub const SUGGEST_ROW_ON: u32 = 0x3A3836;
 pub const SUGGEST_TEXT: u32 = 0xC9C7C2;
 /// Geometry (design px): inset from the composer's right edge, min width, room kept free on
 /// the composer's left (`max-width: calc(100% - 110px)`), top corner radius, the concave joins,
-/// padding (top, right, bottom, left), the list's max height (6 whole rows), and a row's height.
+/// padding (top, right, bottom, left), a row's height (derived: 6 rows and their 1 px gaps
+/// fill the list's `max-height: 168px`), the gap between rows, how many rows show before it
+/// scrolls, a row's corner radius and padding (`.cpop button`: 6 px, `5px 9px` in the list).
 pub const SUGGEST_RIGHT: f32 = 34.;
 pub const SUGGEST_MIN_W: f32 = 300.;
 pub const SUGGEST_KEEP_LEFT: f32 = 110.;
 pub const SUGGEST_RADIUS: f32 = 12.;
 pub const SUGGEST_JOIN: f32 = 14.;
 pub const SUGGEST_PAD: (f32, f32, f32, f32) = (6., 6., 4., 6.);
-pub const SUGGEST_MAX_H: f32 = 168.;
-pub const SUGGEST_ROW_H: f32 = 28.;
+pub const SUGGEST_ROW_H: f32 = 27.;
+pub const SUGGEST_ROW_GAP: f32 = 1.;
+pub const SUGGEST_MAX_ROWS: usize = 6;
+pub const SUGGEST_ROW_RADIUS: f32 = 6.;
+pub const SUGGEST_ROW_PAD: (f32, f32) = (5., 9.);
 /// Opens in .26 s (`sugUp`), closes in .16 s (`sugDown`).
 pub const SUGGEST_OPEN_MS: u64 = 260;
 pub const SUGGEST_CLOSE_MS: u64 = 160;

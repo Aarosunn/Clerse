@@ -118,6 +118,47 @@ fn fan_demo(chat: R) -> Div {
         ))
 }
 
+/// A `/` menu bulging out of a composer at `comp` (design px): 8 commands, the cursor on the
+/// 7th, so the list has scrolled one row.
+fn suggest_demo(comp: R) -> Div {
+    let c = Bounds::new(point(comp.0, comp.1), size(comp.2, comp.3));
+    let names = [
+        ("/clear", "fresh session"),
+        ("/compact", ""),
+        ("/context", "usage"),
+        ("/cost", ""),
+        ("/effort", "medium"),
+        ("/model", "sonnet"),
+        ("/plan", "plan mode"),
+        ("/usage", ""),
+    ];
+    let rows: Vec<SuggestRow> = names
+        .iter()
+        .map(|(n, note)| SuggestRow {
+            label: s(n),
+            matched: 0..1,
+            note: (!note.is_empty()).then(|| s(note)),
+        })
+        .collect();
+    let g = suggest_geom(c, 320., rows.len(), SUGGEST_ROW_H, SUGGEST_MAX_ROWS);
+    let cursor = 6;
+    let scroll = suggest_scroll(cursor, 0., &g);
+    let o = g.origin();
+    div()
+        .absolute()
+        .size_full()
+        .child(at(comp).bg(color(SUGGEST_BG)).rounded(u(12.)))
+        .child(at((o.x, o.y, 0., 0.)).child(suggest_list(
+            g,
+            rows,
+            cursor,
+            scroll,
+            false,
+            "gallery-suggest",
+            std::rc::Rc::new(|_, _, _| {}),
+        )))
+}
+
 pub(super) fn parts_page() -> impl IntoElement {
     div()
         .relative()
@@ -129,6 +170,9 @@ pub(super) fn parts_page() -> impl IntoElement {
         .child(left_popup_demo((400., 90., 160., 400.)))
         .child(at((640., 60., 400., 16.)).child(caption("arc fan radials (left lit + hot badge)")))
         .child(fan_demo((760., 120., 200., 300.)))
+        .child(at((1100., 60., 440., 16.)).child(caption("suggestion list out of the composer (/ menu)")))
+        .child(mock_window((1080., 90., 480., 420.)))
+        .child(suggest_demo((1092., 360., 456., 92.)))
         .child(at((40., 640., 400., 16.)).child(caption("hit zones: chat (head 34)")))
         .child(hit_zones_demo(
             (40., 670., 300., 220.),
