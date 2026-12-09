@@ -238,6 +238,13 @@ impl Book {
         }
     }
 
+    /// Esc on `root`'s strip (artifact `agToggle(false)`): its tabs close. `true`: they were open.
+    pub fn close(&mut self, root: NodeId) -> bool {
+        self.chats
+            .get_mut(&root)
+            .is_some_and(|c| std::mem::take(&mut c.open))
+    }
+
     /// Every strip's tabs close (artifact `agQuiet`: a chat goes full screen or comes back).
     pub fn quiet(&mut self) {
         self.chats.values_mut().for_each(|c| c.open = false);
@@ -594,6 +601,23 @@ mod tests {
         assert!(long.starts_with(narrow.trim_end_matches('…')));
         assert_eq!(tab_label("Hi", "4", 3, 510., true), "Hi");
         assert_eq!(tab_label(long, "4", 50, 100., true), "S…", "never empty");
+    }
+
+    #[test]
+    fn close_shuts_one_open_strip_and_says_whether_it_did() {
+        let mut b = book();
+        b.replace(2, vec![agent("x", SubagentStatus::Running, 1)]);
+        assert!(!b.close(1), "shut already: nothing to close");
+        assert!(!b.close(9), "no such chat");
+        b.hit(1, AgentHit::Bar);
+        b.hit(2, AgentHit::Bar);
+        assert!(b.close(1));
+        assert_eq!(b.strip(1, 0).unwrap().panel, None);
+        assert!(
+            b.strip(2, 0).unwrap().panel.is_some(),
+            "another chat's stays"
+        );
+        assert!(!b.close(1), "once");
     }
 
     #[test]

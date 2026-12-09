@@ -24,6 +24,12 @@ impl Model {
         }
     }
 
+    /// Esc: the tabs of the chat window `win` belongs to close. `true`: they were open.
+    pub fn agents_close(&mut self, win: NodeId) -> bool {
+        self.root_of(win)
+            .is_some_and(|root| self.agents.close(root))
+    }
+
     /// Every strip's tabs close (a chat went full screen, or came back).
     pub fn agents_quiet(&mut self) {
         self.agents.quiet();

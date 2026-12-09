@@ -50,6 +50,33 @@ impl Workbench {
         cx.notify();
     }
 
+    /// Esc in normal mode (artifact `docOn("keydown")`): the selected chat's open directory
+    /// closes, and the camera goes back by what opening it moved it. `false`: nothing was open
+    /// there (no agents, not open, folded, or not normal mode), so the key is not this one's. The
+    /// caller has already ruled out a focused field.
+    pub(crate) fn agents_escape(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(win) = (self.scene.windows.iter())
+            .find(|w| Some(w.id) == self.scene.selected)
+            .filter(|w| !w.folded)
+            .map(|w| w.id)
+        else {
+            return false;
+        };
+        let down = self.expanded.is_some();
+        let Some(l) = self.live_mut() else {
+            return false;
+        };
+        if l.model.mode != Mode::Normal || !l.model.agents_close(win as NodeId) {
+            return false;
+        }
+        l.dirty = true;
+        if !down {
+            self.agents_hide();
+        }
+        cx.notify();
+        true
+    }
+
     /// `--fixture canvas-agents`: the selected chat's panel is open from the start, so the camera
     /// glides on the first canvas frame as a click would have made it.
     pub fn show_agents(&mut self) {
@@ -58,7 +85,8 @@ impl Workbench {
 
     /// The first canvas frame of `--fixture canvas-agents`, on canvas `c`.
     pub(crate) fn agents_opened(&mut self, c: Rect) {
-        if !std::mem::take(&mut self.agents_on_open) {
+        // In full screen the panel drops over the chat: the camera stays.
+        if !std::mem::take(&mut self.agents_on_open) || self.expanded.is_some() {
             return;
         }
         let open = (self.scene.windows.iter())
@@ -81,9 +109,14 @@ impl Workbench {
         }
     }
 
+    /// How far an open panel moved the camera, forgotten: the caller undoes it.
+    pub(crate) fn take_agents_pan(&mut self) -> f32 {
+        std::mem::take(&mut self.agents_pan)
+    }
+
     /// The panel closed: the camera goes back by what opening moved it.
     fn agents_hide(&mut self) {
-        let back = std::mem::take(&mut self.agents_pan);
+        let back = self.take_agents_pan();
         if back != 0. {
             self.agents_glide(-back);
         }
@@ -97,7 +130,8 @@ impl Workbench {
 
     /// Every sync: a chat went full screen, or came back (or another took its place): every
     /// strip's tabs close, as the artifact's `C.agQuiet` does, and the strips stay. The camera
-    /// is full screen's to move then, so what the panel moved it by is forgotten.
+    /// is full screen's to move then: `expand` has already undone what the panel moved it by,
+    /// and nothing is left to remember.
     pub(crate) fn settle_agents(&mut self, cx: &mut Context<Self>) {
         let now = self.expanded_win();
         if std::mem::replace(&mut self.agents_expanded, now) == now {
