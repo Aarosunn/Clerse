@@ -8,7 +8,7 @@ use crate::drivers::claude::{
 };
 use clerse_protocol::{
     AttachmentInput, AttachmentKind, Event, Node, NodeId, NodeStatus, ProjectId, Role, RpcError,
-    View, ViewId, ViewKind, ViewState, ViewTab,
+    TaskStatus, View, ViewId, ViewKind, ViewState, ViewTab,
 };
 use std::collections::HashMap;
 
@@ -225,7 +225,7 @@ pub fn linked_context(
     }
     let mut out = vec![];
     for v in views {
-        for a in render(app, &v) {
+        for a in render(app, &v, chain) {
             if !sent
                 .get(&(v.id, a.name.clone()))
                 .is_some_and(|s| s.contains(&a))
@@ -237,30 +237,48 @@ pub fn linked_context(
     Ok(out)
 }
 
-/// A View as attachments, one per tab. Progress tabs send nothing (the plan is Claude's own);
-/// a tab whose tool call is gone and a blank note are left out.
-fn render(app: &App, v: &View) -> Vec<AttachmentInput> {
+/// A View as attachments, one per tab. Tabs made by a reply already in `chain` (`t.node_id` in
+/// `chain`, matching the artifact's `t.from === T`) are skipped because this chat's session
+/// already has them; blank notes, empty tabs, and tabs whose tool call is gone are left out.
+/// Progress tabs include the originating chat's current plan items plus the user's own items.
+fn render(app: &App, v: &View, chain: &[Node]) -> Vec<AttachmentInput> {
     let mut out = vec![];
     for t in &v.tabs {
+        if t.node_id.is_some_and(|n| chain.iter().any(|c| c.id == n)) {
+            continue;
+        }
         let name = if t.title.trim().is_empty() {
             format!("View {}", v.id)
         } else {
             t.title.clone()
         };
         let a = match t.kind {
-            ViewKind::Progress | ViewKind::Unknown => None,
+            ViewKind::Unknown => None,
             // A note nobody has written in yet (the Add menu makes it empty) has nothing to send.
             ViewKind::Note if t.text.as_deref().is_none_or(|x| x.trim().is_empty()) => None,
-            ViewKind::Image => t.data.clone().map(|data| AttachmentInput {
-                kind: AttachmentKind::Image,
+            ViewKind::Progress => progress_text(app, v, t).map(|text| AttachmentInput {
+                kind: AttachmentKind::Note,
                 name,
-                media_type: t.media_type.clone(),
-                data,
+                media_type: None,
+                data: truncate(text, MAX_TEXT_BYTES as usize),
             }),
+            ViewKind::Image => {
+                t.data
+                    .as_deref()
+                    .filter(|d| !d.is_empty())
+                    .map(|data| AttachmentInput {
+                        kind: AttachmentKind::Image,
+                        name,
+                        media_type: t.media_type.clone(),
+                        data: data.to_owned(),
+                    })
+            }
             kind => t
                 .text
-                .clone()
-                .or_else(|| tool_text(app, t))
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .or_else(|| tool_text(app, t).filter(|s| !s.is_empty()))
                 .map(|text| AttachmentInput {
                     kind: match kind {
                         ViewKind::Diff => AttachmentKind::Diff,
@@ -277,10 +295,54 @@ fn render(app: &App, v: &View) -> Vec<AttachmentInput> {
     out
 }
 
+/// A Progress tab's content: the originating chat's current plan items (if any) plus the user's
+/// own checklist items in `t.text`. Returns `None` when neither has anything.
+fn progress_text(app: &App, v: &View, t: &ViewTab) -> Option<String> {
+    let mut parts = Vec::new();
+    let plan_node = t.node_id.or(v.node_id).or(v.linked_id);
+    if let Some(node) = plan_node
+        && !app.store.is_hidden(node).ok().unwrap_or(true)
+    {
+        let tip = app.store.line_tip(node).ok().flatten().unwrap_or(node);
+        if let Some((tasks, _)) = app.store.plan_at(tip).ok().flatten() {
+            for task in tasks {
+                let mark = match task.status {
+                    TaskStatus::Completed => "x",
+                    TaskStatus::InProgress => "~",
+                    TaskStatus::Pending | TaskStatus::Unknown => " ",
+                };
+                if task.description.trim().is_empty() {
+                    parts.push(format!("- [{mark}] #{} {}", task.id, task.subject));
+                } else {
+                    parts.push(format!(
+                        "- [{mark}] #{} {}: {}",
+                        task.id, task.subject, task.description
+                    ));
+                }
+            }
+        }
+    }
+    if let Some(text) = t.text.as_deref() {
+        let trimmed = text.trim();
+        if !trimmed.is_empty() {
+            parts.push(trimmed.to_owned());
+        }
+    }
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join("\n"))
+    }
+}
+
 /// A Claude-made tab's content from its tool call in the DAG: a diff's input (the edit), else
-/// the result (or the written `content`).
+/// the result (or the written `content`). Returns `None` when the node is missing or soft-deleted.
 fn tool_text(app: &App, t: &ViewTab) -> Option<String> {
-    let node = app.store.get_node(t.node_id?).ok()??;
+    let node_id = t.node_id?;
+    if app.store.is_hidden(node_id).ok().unwrap_or(true) {
+        return None;
+    }
+    let node = app.store.get_node(node_id).ok()??;
     let tool = node
         .content
         .tools
@@ -291,5 +353,471 @@ fn tool_text(app: &App, t: &ViewTab) -> Option<String> {
         _ => tool
             .result
             .or_else(|| tool.input["content"].as_str().map(str::to_owned)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::data::store::Store;
+    use clerse_protocol::{NodeContent, PlanTask, TaskStatus, ToolCall};
+    use serde_json::json;
+
+    struct Fixture {
+        _dir: tempfile::TempDir,
+        app: std::sync::Arc<App>,
+        pid: ProjectId,
+    }
+
+    impl Fixture {
+        fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let store = Store::open(&dir.path().join("clerse.db")).unwrap();
+            let proj = store.add_project("/tmp/views-test", "demo").unwrap();
+            let app = App::for_test(store);
+            Self {
+                _dir: dir,
+                app,
+                pid: proj.id,
+            }
+        }
+
+        fn node(&self, parent: Option<NodeId>, role: Role, content: NodeContent) -> Node {
+            self.app
+                .store
+                .insert_node(self.pid, parent, role, NodeStatus::Done, content)
+                .unwrap()
+        }
+
+        /// Simulate sending a turn from `parent` (recording whatever `linked_context` returns on
+        /// the new user node) and returning `(sent_attachments, user_node, assistant_node)`.
+        fn send_turn(
+            &self,
+            chain: &[Node],
+            epoch_chain: &[Node],
+        ) -> (Vec<(ViewId, AttachmentInput)>, Node, Node) {
+            let windows: Vec<NodeId> = chain.iter().map(|n| n.id).collect();
+            let linked = linked_context(&self.app, self.pid, &windows, epoch_chain).unwrap();
+            let mut refs = Vec::new();
+            for (view_id, a) in &linked {
+                refs.push(
+                    self.app
+                        .store
+                        .insert_attachment(self.pid, a, a.data.len() as u64, Some(*view_id))
+                        .unwrap(),
+                );
+            }
+            let parent = chain.last().map(|n| n.id);
+            let u = self.node(
+                parent,
+                Role::User,
+                NodeContent {
+                    text: "msg".into(),
+                    attachments: refs,
+                    ..Default::default()
+                },
+            );
+            let a = self.node(Some(u.id), Role::Assistant, NodeContent::default());
+            (linked, u, a)
+        }
+    }
+
+    fn note_tab(title: &str, text: Option<&str>) -> ViewTab {
+        ViewTab {
+            kind: ViewKind::Note,
+            title: title.into(),
+            node_id: None,
+            tool_use_id: None,
+            path: None,
+            text: text.map(str::to_owned),
+            media_type: None,
+            data: None,
+        }
+    }
+
+    #[test]
+    fn self_made_tab_is_skipped_on_own_chain_sent_on_other_chat_and_after_clear() {
+        let f = Fixture::new();
+        let root1 = f.node(None, Role::User, NodeContent::default());
+        let tool = ToolCall {
+            id: "toolu_1".into(),
+            name: "Bash".into(),
+            input: json!({"command": "ls"}),
+            result: Some("Cargo.toml\nsrc".into()),
+            ..Default::default()
+        };
+        let a1 = f.node(
+            Some(root1.id),
+            Role::Assistant,
+            NodeContent {
+                tools: vec![tool],
+                ..Default::default()
+            },
+        );
+        let root2 = f.node(None, Role::User, NodeContent::default());
+        let b1 = f.node(Some(root2.id), Role::Assistant, NodeContent::default());
+
+        let tool_tab = ViewTab {
+            kind: ViewKind::Output,
+            title: "ls".into(),
+            node_id: Some(a1.id),
+            tool_use_id: Some("toolu_1".into()),
+            path: None,
+            text: None,
+            media_type: None,
+            data: None,
+        };
+        let v = create(
+            &f.app,
+            f.pid,
+            Some(a1.id),
+            Some(root1.id),
+            ViewState::Open,
+            vec![tool_tab, note_tab("idea", Some("keep me"))],
+        )
+        .unwrap();
+
+        // Chat 1 itself made `a1`: its tool tab is skipped, while the user note tab is sent.
+        let chain1 = vec![root1.clone(), a1.clone()];
+        let out = linked_context(&f.app, f.pid, &[root1.id, a1.id], &chain1).unwrap();
+        let names: Vec<_> = out.iter().map(|(_, a)| a.name.as_str()).collect();
+        assert_eq!(names, ["idea"]);
+
+        // After `/clear`, `epoch_chain` is empty while `windows` still holds `root1`: the fresh
+        // session does not have `a1`, so both tabs go.
+        let after_clear = linked_context(&f.app, f.pid, &[root1.id, a1.id], &[]).unwrap();
+        let names: Vec<_> = after_clear.iter().map(|(_, a)| a.name.as_str()).collect();
+        assert_eq!(names, ["ls", "idea"]);
+
+        // Re-link to Chat 2: Chat 2 did not make `a1`, so it receives both tabs.
+        update(&f.app, v.id, None, None, Some(root2.id), false).unwrap();
+        let chain2 = vec![root2.clone(), b1.clone()];
+        let out2 = linked_context(&f.app, f.pid, &[root2.id, b1.id], &chain2).unwrap();
+        let names: Vec<_> = out2.iter().map(|(_, a)| a.name.as_str()).collect();
+        assert_eq!(names, ["ls", "idea"]);
+        assert_eq!(out2[0].1.data, "Cargo.toml\nsrc");
+    }
+
+    #[test]
+    fn progress_tab_signature_includes_plan_items_and_user_items() {
+        let f = Fixture::new();
+        let root1 = f.node(None, Role::User, NodeContent::default());
+        let a1 = f.node(Some(root1.id), Role::Assistant, NodeContent::default());
+        let root2 = f.node(None, Role::User, NodeContent::default());
+        let b1 = f.node(Some(root2.id), Role::Assistant, NodeContent::default());
+
+        let progress_tab = |text: Option<&str>| ViewTab {
+            kind: ViewKind::Progress,
+            title: "progress".into(),
+            node_id: None,
+            tool_use_id: None,
+            path: None,
+            text: text.map(str::to_owned),
+            media_type: None,
+            data: None,
+        };
+        let v = create(
+            &f.app,
+            f.pid,
+            Some(a1.id),
+            Some(root2.id),
+            ViewState::Open,
+            vec![progress_tab(Some(""))],
+        )
+        .unwrap();
+
+        // No plan items and blank text: empty Progress tab is skipped.
+        let mut chain2 = vec![root2.clone(), b1.clone()];
+        assert!(
+            linked_context(&f.app, f.pid, &[root2.id, b1.id], &chain2)
+                .unwrap()
+                .is_empty()
+        );
+
+        // Chat 1 gets a plan: Chat 2 now receives the Progress tab once.
+        f.app
+            .store
+            .update_plan(a1.id, |tasks, _| {
+                tasks.push(PlanTask {
+                    id: "1".into(),
+                    subject: "Write tests".into(),
+                    description: String::new(),
+                    active_form: None,
+                    status: TaskStatus::Pending,
+                });
+                true
+            })
+            .unwrap();
+        let (sent1, u2, a2) = f.send_turn(&chain2, &chain2);
+        assert_eq!(sent1.len(), 1);
+        assert_eq!(sent1[0].1.kind, AttachmentKind::Note);
+        assert!(
+            sent1[0].1.data.contains("Write tests"),
+            "{}",
+            sent1[0].1.data
+        );
+        assert!(sent1[0].1.data.contains("[ ]"), "{}", sent1[0].1.data);
+        chain2.extend([u2, a2]);
+
+        // Unchanged plan: not resent.
+        let (sent2, u3, a3) = f.send_turn(&chain2, &chain2);
+        assert!(sent2.is_empty());
+        chain2.extend([u3, a3]);
+
+        // Plan item status changes Pending -> Completed: resent once.
+        f.app
+            .store
+            .update_plan(a1.id, |tasks, _| {
+                tasks[0].status = TaskStatus::Completed;
+                true
+            })
+            .unwrap();
+        let (sent3, u4, a4) = f.send_turn(&chain2, &chain2);
+        assert_eq!(sent3.len(), 1);
+        assert!(sent3[0].1.data.contains("[x]"), "{}", sent3[0].1.data);
+        chain2.extend([u4, a4]);
+
+        // Still unchanged after that send: not resent.
+        let (sent4, u5, a5) = f.send_turn(&chain2, &chain2);
+        assert!(sent4.is_empty());
+        chain2.extend([u5, a5]);
+
+        // User adds an own item in `t.text`: resent once, then suppressed.
+        update(
+            &f.app,
+            v.id,
+            None,
+            Some(vec![progress_tab(Some("- [ ] check edge case\n"))]),
+            None,
+            false,
+        )
+        .unwrap();
+        let (sent5, u6, a6) = f.send_turn(&chain2, &chain2);
+        assert_eq!(sent5.len(), 1);
+        assert!(
+            sent5[0].1.data.contains("check edge case"),
+            "{}",
+            sent5[0].1.data
+        );
+        chain2.extend([u6, a6]);
+        let (sent6, _, _) = f.send_turn(&chain2, &chain2);
+        assert!(sent6.is_empty());
+    }
+
+    #[test]
+    fn empty_tabs_and_deleted_tool_tabs_are_skipped() {
+        let f = Fixture::new();
+        let root1 = f.node(None, Role::User, NodeContent::default());
+        let tool = ToolCall {
+            id: "toolu_del".into(),
+            name: "Read".into(),
+            input: json!({"file_path": "a.rs"}),
+            result: Some("fn main() {}".into()),
+            ..Default::default()
+        };
+        let a1 = f.node(
+            Some(root1.id),
+            Role::Assistant,
+            NodeContent {
+                tools: vec![tool],
+                ..Default::default()
+            },
+        );
+        let root2 = f.node(None, Role::User, NodeContent::default());
+        let b1 = f.node(Some(root2.id), Role::Assistant, NodeContent::default());
+
+        let tabs = vec![
+            note_tab("blank-note", Some("  \n")),
+            note_tab("none-note", None),
+            ViewTab {
+                kind: ViewKind::File,
+                title: "empty-file-none".into(),
+                node_id: None,
+                tool_use_id: None,
+                path: None,
+                text: None,
+                media_type: None,
+                data: None,
+            },
+            ViewTab {
+                kind: ViewKind::File,
+                title: "empty-file-str".into(),
+                node_id: None,
+                tool_use_id: None,
+                path: None,
+                text: Some(String::new()),
+                media_type: None,
+                data: None,
+            },
+            ViewTab {
+                kind: ViewKind::Image,
+                title: "empty-image".into(),
+                node_id: None,
+                tool_use_id: None,
+                path: None,
+                text: None,
+                media_type: None,
+                data: None,
+            },
+            ViewTab {
+                kind: ViewKind::File,
+                title: "deleted-tool".into(),
+                node_id: Some(a1.id),
+                tool_use_id: Some("toolu_del".into()),
+                path: None,
+                text: None,
+                media_type: None,
+                data: None,
+            },
+            ViewTab {
+                kind: ViewKind::File,
+                title: "real.rs".into(),
+                node_id: None,
+                tool_use_id: None,
+                path: Some("real.rs".into()),
+                text: Some("pub fn ok() {}".into()),
+                media_type: None,
+                data: None,
+            },
+        ];
+        create(
+            &f.app,
+            f.pid,
+            Some(root2.id),
+            Some(root2.id),
+            ViewState::Open,
+            tabs,
+        )
+        .unwrap();
+
+        // Soft-delete `a1` so the tool tab points at a deleted branch.
+        f.app.store.soft_delete_node(a1.id).unwrap();
+
+        let chain2 = vec![root2.clone(), b1.clone()];
+        let out = linked_context(&f.app, f.pid, &[root2.id, b1.id], &chain2).unwrap();
+        let names: Vec<_> = out.iter().map(|(_, a)| a.name.as_str()).collect();
+        assert_eq!(names, ["real.rs"]);
+    }
+
+    #[test]
+    fn branch_only_link_is_not_sent_to_main_or_sibling_branch() {
+        let f = Fixture::new();
+        let root = f.node(None, Role::User, NodeContent::default());
+        let a1 = f.node(Some(root.id), Role::Assistant, NodeContent::default());
+        let main_u = f.node(Some(a1.id), Role::User, NodeContent::default());
+        let main_a = f.node(Some(main_u.id), Role::Assistant, NodeContent::default());
+        let br_b_u = f.node(Some(a1.id), Role::User, NodeContent::default());
+        let br_b_a = f.node(Some(br_b_u.id), Role::Assistant, NodeContent::default());
+        let br_c_u = f.node(Some(a1.id), Role::User, NodeContent::default());
+        let br_c_a = f.node(Some(br_c_u.id), Role::Assistant, NodeContent::default());
+
+        // Linked only to branch B (`br_b_u`).
+        create(
+            &f.app,
+            f.pid,
+            Some(br_b_a.id),
+            Some(br_b_u.id),
+            ViewState::Open,
+            vec![note_tab("branch-note", Some("only for B"))],
+        )
+        .unwrap();
+        // Owned by branch B but unlinked (`linked_id: None`).
+        create(
+            &f.app,
+            f.pid,
+            Some(br_b_a.id),
+            None,
+            ViewState::Open,
+            vec![note_tab("unlinked-branch-note", Some("for nobody"))],
+        )
+        .unwrap();
+
+        let main_chain = vec![root.clone(), a1.clone(), main_u, main_a];
+        let main_wins: Vec<_> = main_chain.iter().map(|n| n.id).collect();
+        assert!(
+            linked_context(&f.app, f.pid, &main_wins, &main_chain)
+                .unwrap()
+                .is_empty()
+        );
+
+        let br_c_chain = vec![root.clone(), a1.clone(), br_c_u, br_c_a];
+        let br_c_wins: Vec<_> = br_c_chain.iter().map(|n| n.id).collect();
+        assert!(
+            linked_context(&f.app, f.pid, &br_c_wins, &br_c_chain)
+                .unwrap()
+                .is_empty()
+        );
+
+        let br_b_chain = vec![root, a1, br_b_u, br_b_a];
+        let br_b_wins: Vec<_> = br_b_chain.iter().map(|n| n.id).collect();
+        let out_b = linked_context(&f.app, f.pid, &br_b_wins, &br_b_chain).unwrap();
+        let names: Vec<_> = out_b.iter().map(|(_, a)| a.name.as_str()).collect();
+        assert_eq!(names, ["branch-note"]);
+    }
+
+    #[test]
+    fn changed_tab_is_resent_once_and_seen_state_survives_unlink_relink() {
+        let f = Fixture::new();
+        let root = f.node(None, Role::User, NodeContent::default());
+        let a1 = f.node(Some(root.id), Role::Assistant, NodeContent::default());
+        let v = create(
+            &f.app,
+            f.pid,
+            Some(a1.id),
+            Some(root.id),
+            ViewState::Open,
+            vec![note_tab("idea", Some("v1"))],
+        )
+        .unwrap();
+
+        let mut chain = vec![root.clone(), a1];
+        let (sent1, u2, a2) = f.send_turn(&chain, &chain);
+        assert_eq!(sent1.len(), 1);
+        assert_eq!(sent1[0].1.data, "v1");
+        chain.extend([u2, a2]);
+
+        // Unlink and re-link without changing: still seen, not resent.
+        update(&f.app, v.id, None, None, None, true).unwrap();
+        update(&f.app, v.id, None, None, Some(root.id), false).unwrap();
+        let (sent2, u3, a3) = f.send_turn(&chain, &chain);
+        assert!(sent2.is_empty());
+        chain.extend([u3, a3]);
+
+        // Edit text -> resent once, then not resent on the following turn.
+        update(
+            &f.app,
+            v.id,
+            None,
+            Some(vec![note_tab("idea", Some("v2"))]),
+            None,
+            false,
+        )
+        .unwrap();
+        let (sent3, u4, a4) = f.send_turn(&chain, &chain);
+        assert_eq!(sent3.len(), 1);
+        assert_eq!(sent3[0].1.data, "v2");
+        chain.extend([u4, a4]);
+
+        let (sent4, u5, a5) = f.send_turn(&chain, &chain);
+        assert!(sent4.is_empty());
+        chain.extend([u5, a5]);
+
+        // Revert back to "v1": differs from newest sent ("v2"), so resent once.
+        update(
+            &f.app,
+            v.id,
+            None,
+            Some(vec![note_tab("idea", Some("v1"))]),
+            None,
+            false,
+        )
+        .unwrap();
+        let (sent5, u6, a6) = f.send_turn(&chain, &chain);
+        assert_eq!(sent5.len(), 1);
+        assert_eq!(sent5[0].1.data, "v1");
+        chain.extend([u6, a6]);
+
+        let (sent6, _, _) = f.send_turn(&chain, &chain);
+        assert!(sent6.is_empty());
     }
 }

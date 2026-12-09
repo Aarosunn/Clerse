@@ -5089,20 +5089,22 @@ async fn linked_views_go_into_the_context_when_missing_or_changed_and_unlinked_o
         .content
         .tools[0]
         .clone();
-    c.call(
-        "view.create",
-        json!({"project_id": pid, "linked_id": root, "tabs": [{"kind": "output",
-            "title": "ls", "node_id": a1, "tool_use_id": tool.id}]}),
-    )
-    .await;
+    let own_tool = c
+        .call(
+            "view.create",
+            json!({"project_id": pid, "linked_id": root, "tabs": [{"kind": "output",
+                "title": "ls", "node_id": a1, "tool_use_id": tool.id}]}),
+        )
+        .await;
     let a2 = c.turn(a1, "next").await;
     let line = last_stdin(&env);
     assert!(line.contains("try x") && line.contains("next"), "{line}");
     let out = tool.result.unwrap();
     let probe = out.lines().next().unwrap();
+    // `ls` was made by `a1` on this chat's own session chain (`t.from === T`): skipped here.
     assert!(
-        line.contains(&probe.replace('"', "\\\"")),
-        "{probe} in {line}"
+        !line.contains(&probe.replace('"', "\\\"")),
+        "self-made tool tab must be skipped on its own chat: {probe} in {line}"
     );
     assert!(!line.contains("unlinked-text"), "{line}");
     let nodes = c.nodes(pid).await;
@@ -5119,18 +5121,40 @@ async fn linked_views_go_into_the_context_when_missing_or_changed_and_unlinked_o
         .iter()
         .map(|a| a.name.as_str())
         .collect();
-    assert_eq!(names, ["idea", "ls"]);
+    assert_eq!(names, ["idea"]);
+    // Re-link the Claude-made tool tab to another chat: that chat does not have `a1`, so `tool_text`
+    // resolves it from the DAG and sends it once.
+    let root2 = c.new_chat(pid).await;
+    c.call(
+        "view.update",
+        json!({"view_id": own_tool["id"], "linked_id": root2}),
+    )
+    .await;
+    let b1 = c.turn(root2, "other chat").await;
+    let line2 = last_stdin(&env);
+    assert!(
+        line2.contains(&probe.replace('"', "\\\"")),
+        "other chat must receive resolved tool tab: {probe} in {line2}"
+    );
+    c.turn(b1, "other again").await;
+    assert!(
+        !last_stdin(&env).contains(&probe.replace('"', "\\\"")),
+        "{}",
+        last_stdin(&env)
+    );
     // Unchanged: not sent again.
     let a3 = c.turn(a2, "again").await;
     assert!(!last_stdin(&env).contains("try x"), "{}", last_stdin(&env));
-    // Changed: sent again.
+    // Changed: sent again once, then not resent on the next turn.
     c.call(
         "view.update",
         json!({"view_id": linked["id"], "tabs": [{"kind": "note", "title": "idea", "text": "try y"}]}),
     )
     .await;
-    c.turn(a3, "more").await;
+    let a4 = c.turn(a3, "more").await;
     assert!(last_stdin(&env).contains("try y"), "{}", last_stdin(&env));
+    c.turn(a4, "still unchanged").await;
+    assert!(!last_stdin(&env).contains("try y"), "{}", last_stdin(&env));
     // A fork from before it was sent does not have it in its context: sent there too.
     c.turn(a1, "fork").await;
     let line = last_stdin(&env);
@@ -5240,6 +5264,235 @@ async fn a_linked_view_sends_only_its_changed_tabs_and_keeps_the_message_limits(
         .unwrap_err();
     assert_eq!(err.0, "bad_request", "{err:?}");
     assert!(err.1.contains("linked"), "{err:?}");
+}
+
+#[tokio::test]
+async fn a_linked_view_tracks_seen_state_independently_per_chat() {
+    // Artifact `seenBy(T)`: each chat keeps its own seen state for linked View tabs, persisting
+    // across unlink/relink and daemon restarts; editing a note resends once to each chat.
+    let mut env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root1) = c.setup(&env.proj()).await;
+    let root2 = c.new_chat(pid).await;
+    let a1 = c.turn(root1, "chat1 start").await;
+    let b1 = c.turn(root2, "chat2 start").await;
+
+    let v = c
+        .call(
+            "view.create",
+            json!({"project_id": pid, "linked_id": root1,
+                "tabs": [{"kind": "note", "title": "first version", "text": "first version\nbody one"}]}),
+        )
+        .await;
+    let vid = v["id"].as_i64().unwrap();
+
+    // Chat 1 receives it once, not twice.
+    let a2 = c.turn(a1, "c1 t2").await;
+    assert!(
+        last_stdin(&env).contains("body one"),
+        "{}",
+        last_stdin(&env)
+    );
+    let a3 = c.turn(a2, "c1 t3").await;
+    assert!(
+        !last_stdin(&env).contains("body one"),
+        "{}",
+        last_stdin(&env)
+    );
+
+    // Re-link the same View to Chat 2: Chat 2 has not seen it, so it gets it once.
+    c.call("view.update", json!({"view_id": vid, "linked_id": root2}))
+        .await;
+    let b2 = c.turn(b1, "c2 t2").await;
+    assert!(
+        last_stdin(&env).contains("body one"),
+        "{}",
+        last_stdin(&env)
+    );
+    let b3 = c.turn(b2, "c2 t3").await;
+    assert!(
+        !last_stdin(&env).contains("body one"),
+        "{}",
+        last_stdin(&env)
+    );
+
+    // Re-link back to Chat 1 and restart daemon: Chat 1 still remembers seeing it.
+    c.call("view.update", json!({"view_id": vid, "linked_id": root1}))
+        .await;
+    drop(c);
+    env.restart().await;
+    let mut c = env.client().await;
+    c.call("events.subscribe", json!({"project_id": pid})).await;
+    let a4 = c.turn(a3, "c1 after restart").await;
+    assert!(
+        !last_stdin(&env).contains("body one"),
+        "{}",
+        last_stdin(&env)
+    );
+
+    // Edit the note (via `view.update` as C2b does): Chat 1 gets the edit once, then Chat 2 gets
+    // it independently once when re-linked.
+    c.call(
+        "view.update",
+        json!({"view_id": vid,
+            "tabs": [{"kind": "note", "title": "second version", "text": "second version\nbody two"}]}),
+    )
+    .await;
+    let a5 = c.turn(a4, "c1 edited").await;
+    assert!(
+        last_stdin(&env).contains("body two"),
+        "{}",
+        last_stdin(&env)
+    );
+    c.turn(a5, "c1 after edit").await;
+    assert!(
+        !last_stdin(&env).contains("body two"),
+        "{}",
+        last_stdin(&env)
+    );
+
+    c.call("view.update", json!({"view_id": vid, "linked_id": root2}))
+        .await;
+    let b4 = c.turn(b3, "c2 edited").await;
+    assert!(
+        last_stdin(&env).contains("body two"),
+        "{}",
+        last_stdin(&env)
+    );
+    c.turn(b4, "c2 after edit").await;
+    assert!(
+        !last_stdin(&env).contains("body two"),
+        "{}",
+        last_stdin(&env)
+    );
+}
+
+#[tokio::test]
+async fn a_linked_progress_tab_resends_when_its_plan_changes() {
+    // Artifact `vwSig`: a Progress tab's signature includes the plan items; when a plan changes
+    // (here via recorded `plan_tasks` + `btw_tasks` ticking task #3 back to pending), a linked
+    // chat gets the updated Progress tab once.
+    let env = Env::with_aside("plan_tasks", "btw_tasks", "").await;
+    let mut c = env.client().await;
+    let (pid, root1) = c.setup(&env.proj()).await;
+    let root2 = c.new_chat(pid).await;
+    let a1 = c.turn(root1, "plan it").await;
+    let b1 = c.turn(root2, "start chat 2").await;
+
+    c.call(
+        "view.create",
+        json!({"project_id": pid, "node_id": a1, "linked_id": root2,
+            "tabs": [{"kind": "progress", "title": "progress"}]}),
+    )
+    .await;
+
+    // First send on Chat 2: includes Chat 1's 3 completed plan tasks.
+    let b2 = c.turn(b1, "check progress").await;
+    let line = last_stdin(&env);
+    assert!(
+        line.contains("Choose file name for hello-world script") && line.contains("[x] #3"),
+        "{line}"
+    );
+    // Unchanged plan: not resent.
+    let b3 = c.turn(b2, "still same").await;
+    assert!(
+        !last_stdin(&env).contains("Choose file name for hello-world script"),
+        "{}",
+        last_stdin(&env)
+    );
+
+    // A btw ticks task #3 from completed back to pending on Chat 1.
+    let aside = c
+        .call(
+            "aside.ask",
+            json!({"node_id": a1, "prompt": "set task 3 back to pending"}),
+        )
+        .await;
+    c.wait_event(|e| matches!(e, Event::PlanUpdated { node_id, .. } if *node_id == a1))
+        .await;
+    c.aside_done(aside["id"].as_i64().unwrap()).await;
+
+    // Chat 2 now receives the updated plan once, then suppresses it again.
+    let b4 = c.turn(b3, "see update").await;
+    let line = last_stdin(&env);
+    assert!(
+        line.contains("Choose file name for hello-world script") && line.contains("[ ] #3"),
+        "{line}"
+    );
+    c.turn(b4, "no change").await;
+    assert!(
+        !last_stdin(&env).contains("Choose file name for hello-world script"),
+        "{}",
+        last_stdin(&env)
+    );
+}
+
+#[tokio::test]
+async fn a_branch_linked_view_is_not_sent_to_main_or_sibling_branch() {
+    // A View linked only to branch B is never sent on the parent/main chat or a sibling branch;
+    // an unlinked View made on branch B is never sent anywhere. Branch B itself (a chat window in
+    // Rust) gets the View linked to it once.
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "root turn").await;
+    let a2 = c.turn(a1, "main turn").await;
+
+    let br_b = c
+        .call("branch.create", json!({"project_id": pid, "parent_id": a1}))
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    let ba1 = c.turn(br_b, "branch B start").await;
+    let br_c = c
+        .call("branch.create", json!({"project_id": pid, "parent_id": a1}))
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    let ca1 = c.turn(br_c, "branch C start").await;
+
+    c.call(
+        "view.create",
+        json!({"project_id": pid, "node_id": ba1, "linked_id": br_b,
+            "tabs": [{"kind": "note", "title": "b-note", "text": "only-branch-b"}]}),
+    )
+    .await;
+    c.call(
+        "view.create",
+        json!({"project_id": pid, "node_id": ba1,
+            "tabs": [{"kind": "note", "title": "unlinked", "text": "branch-unlinked"}]}),
+    )
+    .await;
+
+    // Parent/main chat and sibling branch C never receive it.
+    c.turn(a2, "main continues").await;
+    assert!(
+        !last_stdin(&env).contains("only-branch-b")
+            && !last_stdin(&env).contains("branch-unlinked"),
+        "{}",
+        last_stdin(&env)
+    );
+    c.turn(ca1, "branch C continues").await;
+    assert!(
+        !last_stdin(&env).contains("only-branch-b")
+            && !last_stdin(&env).contains("branch-unlinked"),
+        "{}",
+        last_stdin(&env)
+    );
+
+    // Branch B receives its own linked View once (and never the unlinked one).
+    let ba2 = c.turn(ba1, "branch B continues").await;
+    let line = last_stdin(&env);
+    assert!(
+        line.contains("only-branch-b") && !line.contains("branch-unlinked"),
+        "{line}"
+    );
+    c.turn(ba2, "branch B again").await;
+    assert!(
+        !last_stdin(&env).contains("only-branch-b"),
+        "{}",
+        last_stdin(&env)
+    );
 }
 
 // ---------- inbox (V010-SPEC 9) ----------
