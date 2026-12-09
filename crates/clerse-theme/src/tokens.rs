@@ -750,6 +750,17 @@ pub const IMAGE_BAR_TEXT: u32 = 0x8D8A85;
 pub const IMAGE_BAR_BTN: u32 = 0x2B2A29;
 pub const IMAGE_BAR_BTN_HOVER: u32 = 0x363433;
 
+/// A chat's description row (`.cdesc`, `artifact/index.html:5156-5168`): 12.5 px type on a 1.45
+/// line, 9 px above and 20 px beside it; the note after the text and the form's bar are 11 px;
+/// the form's field (`#2A2927`, hairline border, focus border [`TEXT_FAINT`]) is two rows high.
+pub const ABOUT_SIZE: f32 = 12.5;
+pub const ABOUT_LINE: f32 = 1.45;
+pub const ABOUT_NOTE_SIZE: f32 = 11.;
+pub const ABOUT_PAD_TOP: f32 = 9.;
+pub const ABOUT_PAD_X: f32 = 20.;
+pub const ABOUT_FIELD_BG: u32 = 0x2A2927;
+pub const ABOUT_FIELD_ROWS: f32 = 2.;
+
 #[cfg(test)]
 mod tests {
     use super::*;

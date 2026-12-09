@@ -270,6 +270,35 @@ fn mode_pills_demo() -> Div {
         .child(pill("bypass", PillTone::ApprovalsOff))
 }
 
+/// The description row in its states, and the field with its bar (a stand-in for the editor).
+fn about_demo() -> impl IntoElement {
+    let field = div()
+        .h(u(about_field_min_h()))
+        .text_size(u(ABOUT_SIZE))
+        .text_color(color(TEXT))
+        .child(s("A line the owner wrote\nand a second one"));
+    div()
+        .flex()
+        .flex_col()
+        .child(about_row("Add a description", true, None))
+        .child(about_row(
+            "Why the tape replay drops lines",
+            false,
+            Some("by Claude"),
+        ))
+        .child(about_row(
+            "Make the timeout configurable",
+            false,
+            Some("Claude will rewrite"),
+        ))
+        .child(about_form(
+            field.into_any_element(),
+            "Enter saves, Shift+Enter newline, Esc cancels",
+            "Let Claude write it",
+            std::rc::Rc::new(|_, _| {}),
+        ))
+}
+
 pub(super) fn parts_page() -> impl IntoElement {
     div()
         .relative()
@@ -287,6 +316,10 @@ pub(super) fn parts_page() -> impl IntoElement {
         .child(suggest_demo((1092., 360., 456., 92.)))
         .child(at((220., 520., 400., 16.)).child(caption("suggestion list: a message (/vim)")))
         .child(suggest_message_demo((220., 600., 400., 40.)))
+        .child(at((640., 440., 400., 16.)).child(caption(
+            "chat description row: empty, by Claude, rewriting, and its field",
+        )))
+        .child(at((640., 466., 400., 160.)).child(about_demo()))
         .child(at((640., 640., 400., 16.)).child(caption("attempts pill: 1/2, 2/3 ran tools, 3/3")))
         .child(at((640., 670., 300., 120.)).child(attempts_demo()))
         .child(at((640., 800., 400., 16.)).child(caption(
