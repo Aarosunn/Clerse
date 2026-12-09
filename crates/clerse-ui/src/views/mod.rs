@@ -250,7 +250,15 @@ impl Workbench {
         if let Some(l) = self.live_mut()
             && let Some((v, i)) = viewer::tab_of(tab)
         {
+            let n = (l.model.views.iter().find(|x| x.id == v)).map_or(0, |x| x.tabs.len());
             let calls = viewer::close_tab(&mut l.model, v, i);
+            // Shown ahead of the daemon's answer, as a moved tab's (`drop_tab`).
+            if !calls.is_empty()
+                && n > 1
+                && let Some(cur) = l.ui.view_tab.get_mut(&v)
+            {
+                *cur = viewer::shown_after_close(*cur, i, n - 1);
+            }
             l.send_all(calls);
             l.dirty = true;
             cx.notify();

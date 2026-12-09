@@ -505,3 +505,32 @@ fn tidy_waits_for_the_saved_canvas(cx: &mut TestAppContext) {
     );
     assert_eq!(wb.read_with(cx, |t, _| t.target_camera()), cam, "no glide");
 }
+
+/// R-A8: closing a tab keeps the View on the tab it showed (artifact `vwTabOut`): one before
+/// it shifts the index down; closing the shown last tab shows the new last one.
+#[gpui::test]
+fn closing_a_tab_keeps_the_shown_one(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with_tabs(cx);
+    let shown = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, _| {
+            t.live_ref().unwrap().ui.view_tab.get(&1).copied()
+        })
+    };
+    let close = |wb: &Entity<Workbench>, cx: &mut VisualTestContext, cur: usize, i: usize| {
+        wb.update(cx, |t, cx| {
+            let l = t.live_mut().unwrap();
+            let v = l.model.views.iter_mut().find(|v| v.id == 1).unwrap();
+            let third = v.tabs[0].clone();
+            v.tabs.truncate(2);
+            v.tabs.push(third);
+            l.ui.view_tab.insert(1, cur);
+            t.close_tab(crate::viewer::tab_id(1, i), cx);
+        });
+    };
+    close(&wb, cx, 1, 0);
+    assert_eq!(shown(&wb, cx), Some(0), "the same tab, one place left");
+    close(&wb, cx, 2, 2);
+    assert_eq!(shown(&wb, cx), Some(1), "the new last tab");
+    close(&wb, cx, 0, 2);
+    assert_eq!(shown(&wb, cx), Some(0), "a later tab leaves it");
+}

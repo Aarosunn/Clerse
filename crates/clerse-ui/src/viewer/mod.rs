@@ -829,6 +829,16 @@ pub fn close_tab(model: &mut Model, id: ViewId, i: usize) -> Vec<Call> {
     )
 }
 
+/// The tab a View shows after its tab `closed` goes, from `cur` with `left` tabs left (artifact
+/// `vwTabOut`): the same tab when an earlier one went, else the same index or the new last.
+pub fn shown_after_close(cur: usize, closed: usize, left: usize) -> usize {
+    if closed < cur {
+        cur - 1
+    } else {
+        cur.min(left.saturating_sub(1))
+    }
+}
+
 /// Tab `i` of View `from` dropped onto View `to`: it moves there (one undo step). A View left
 /// with no tab is deleted (soft; the undo restores it).
 pub fn move_tab(model: &mut Model, from: ViewId, i: usize, to: ViewId) -> Vec<Call> {
