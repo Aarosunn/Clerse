@@ -155,9 +155,7 @@ impl Model {
     /// last key or click: it is shut, so the Hub goes too, back to where it was opened from.
     fn close_alone_sheet(&mut self) {
         if self.view == View::Menu && self.menu.alone && self.menu.layer == menu_live::Layer::None {
-            self.menu.alone = false;
-            self.view = self.view_before_menu;
-            self.show_front();
+            self.leave_menu(self.view_before_menu);
         }
     }
 
@@ -302,6 +300,7 @@ impl Model {
         // Nothing open on a sheet keeps the keys once the Hub is gone.
         self.menu.drop_open_controls();
         self.menu.layer = Layer::None;
+        self.menu.alone = false;
         self.menu.editing = Editing::None;
         // The footer toast was about the Hub: it is not there when the Hub opens again.
         self.menu.toast = None;

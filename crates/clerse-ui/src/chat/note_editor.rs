@@ -61,12 +61,15 @@ const MIN_H: f32 = 120.;
 
 pub struct NoteEditor {
     pub focus: FocusHandle,
+    pub bounds: Bounds<Pixels>,
     buf: NoteBuffer,
     marked: Option<Range<usize>>,
     /// A mouse drag that started in the text is selecting.
     selecting: bool,
     /// Where the caret was asked to go with Up / Down: its x is kept across short lines.
     wanted_x: Option<Pixels>,
+    scroll: Option<gpui::ScrollHandle>,
+    scroll_to_caret: bool,
     layout: Option<Layout>,
     _focus_watch: [Subscription; 2],
 }
@@ -94,7 +97,9 @@ impl Layout {
             return self.origin;
         }
         let k = self.lines.iter().rposition(|(s, _)| *s <= at).unwrap_or(0);
-        let (start, line) = &self.lines[k];
+        let Some((start, line)) = self.lines.get(k) else {
+            return self.origin;
+        };
         let p = line
             .position_for_index(at - start, self.line_height)
             .unwrap_or_default();
@@ -109,7 +114,9 @@ impl Layout {
         while k + 1 < self.lines.len() && self.top(k + 1) <= rel.y {
             k += 1;
         }
-        let (start, line) = &self.lines[k];
+        let Some((start, line)) = self.lines.get(k) else {
+            return 0;
+        };
         // Below the text, the line's last row: gpui has no index for a row past the wraps.
         let last_row = line.size(self.line_height).height - self.line_height * 0.5;
         let local = point(
@@ -124,7 +131,12 @@ impl Layout {
 }
 
 impl NoteEditor {
-    pub fn new(text: &str, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        text: &str,
+        scroll: Option<gpui::ScrollHandle>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let focus = cx.focus_handle();
         // As `TextInput`: a repaint on focus changes puts the input handler (and the caret) in,
         // or takes them out, of a cached canvas frame.
@@ -137,10 +149,13 @@ impl NoteEditor {
         ];
         Self {
             focus,
+            bounds: Bounds::default(),
             buf: NoteBuffer::new(text),
             marked: None,
             selecting: false,
             wanted_x: None,
+            scroll,
+            scroll_to_caret: false,
             layout: None,
             _focus_watch,
         }
@@ -167,6 +182,7 @@ impl NoteEditor {
     fn changed(&mut self, cx: &mut Context<Self>) {
         self.wanted_x = None;
         self.marked = None;
+        self.scroll_to_caret = true;
         cx.emit(NoteEvent::Edited);
         cx.notify();
     }
@@ -174,6 +190,8 @@ impl NoteEditor {
     fn moved(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut NoteBuffer)) {
         f(&mut self.buf);
         self.wanted_x = None;
+        self.marked = None;
+        self.scroll_to_caret = true;
         cx.notify();
     }
 
@@ -204,14 +222,20 @@ impl NoteEditor {
         let wanted = self.wanted_x;
         self.buf.move_to(to, select);
         self.wanted_x = wanted;
+        self.marked = None;
+        self.scroll_to_caret = true;
         cx.notify();
     }
 
     fn backspace(&mut self, _: &Backspace, _: &mut Window, cx: &mut Context<Self>) {
-        self.edited(cx, NoteBuffer::backspace);
+        if self.buf.backspace() {
+            self.changed(cx);
+        }
     }
     fn delete(&mut self, _: &Delete, _: &mut Window, cx: &mut Context<Self>) {
-        self.edited(cx, NoteBuffer::delete);
+        if self.buf.delete() {
+            self.changed(cx);
+        }
     }
     fn newline(&mut self, _: &Submit, _: &mut Window, cx: &mut Context<Self>) {
         self.edited(cx, |b| b.replace(None, "\n"));
@@ -264,7 +288,9 @@ impl NoteEditor {
     fn cut(&mut self, _: &Cut, w: &mut Window, cx: &mut Context<Self>) {
         self.copy(&Copy, w, cx);
         if !self.buf.selected_text().is_empty() {
-            self.edited(cx, NoteBuffer::backspace);
+            self.edited(cx, |b| {
+                b.backspace();
+            });
         }
     }
     fn paste(&mut self, _: &Paste, _: &mut Window, cx: &mut Context<Self>) {
@@ -338,8 +364,9 @@ impl EntityInputHandler for NoteEditor {
             .as_ref()
             .map(|r| self.utf16(r.start)..self.utf16(r.end))
     }
-    fn unmark_text(&mut self, _: &mut Window, _: &mut Context<Self>) {
+    fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         self.marked = None;
+        cx.notify();
     }
     fn replace_text_in_range(
         &mut self,
@@ -358,14 +385,23 @@ impl EntityInputHandler for NoteEditor {
         &mut self,
         r: Option<Range<usize>>,
         text: &str,
-        _sel: Option<Range<usize>>,
-        w: &mut Window,
+        sel: Option<Range<usize>>,
+        _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.replace_text_in_range(r, text, w, cx);
-        // The preedit sits where the replaced range started: just before the caret it left.
-        let end = self.buf.cursor();
-        self.marked = (!text.is_empty()).then(|| end - text.len()..end);
+        let range = r.map(|r| range8(self.buf.text(), &r)).or(self
+            .marked
+            .take()
+            .filter(|m| m.end <= self.buf.text().len()));
+        let start = range
+            .as_ref()
+            .map_or_else(|| self.buf.selection().start, |r| r.start);
+        let rel_sel = sel.map(|s| range8(text, &s));
+        self.buf.replace_preedit(range, text, rel_sel);
+        self.marked = (!text.is_empty()).then(|| start..start + text.len());
+        self.wanted_x = None;
+        self.scroll_to_caret = true;
+        cx.notify();
     }
     fn bounds_for_range(
         &mut self,
@@ -468,7 +504,7 @@ impl Element for NoteText {
                     gpui::AvailableSpace::Definite(w) => Some(w),
                     _ => None,
                 });
-                let rows: usize = shape(&text, &measure, gpui::black(), width, window)
+                let rows: usize = shape(&text, &measure, color(TEXT), width, window)
                     .iter()
                     .map(|l| l.wrap_boundaries().len() + 1)
                     .sum();
@@ -514,23 +550,30 @@ impl Element for NoteText {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let (focus, sel, cursor) = {
+        let (focus, sel, marked, cursor, scroll, scroll_to_caret) = {
             let e = self.0.read(cx);
-            (e.focus.clone(), e.buf.selection(), e.buf.cursor())
+            (
+                e.focus.clone(),
+                e.buf.selection(),
+                e.marked.clone(),
+                e.buf.cursor(),
+                e.scroll.clone(),
+                e.scroll_to_caret,
+            )
         };
         window.handle_input(&focus, ElementInputHandler::new(bounds, self.0.clone()), cx);
         let lh = layout.line_height;
         if !sel.is_empty() && !layout.placeholder {
             let (a, b) = (layout.point_of(sel.start), layout.point_of(sel.end));
-            let mut y = a.y;
-            while y <= b.y {
-                let x0 = if y == a.y { a.x } else { bounds.left() };
-                let x1 = if y == b.y { b.x } else { bounds.right() };
+            let rows = selection_rows(a, b, lh);
+            for row in 0..rows {
+                let y = a.y + lh * row as f32;
+                let x0 = if row == 0 { a.x } else { bounds.left() };
+                let x1 = if row + 1 == rows { b.x } else { bounds.right() };
                 window.paint_quad(fill(
                     Bounds::new(point(x0, y), size((x1 - x0).max(px(0.)), lh)),
                     color_a(TITLE_SELECTION_A),
                 ));
-                y += lh;
             }
         }
         let mut top = px(0.);
@@ -540,10 +583,41 @@ impl Element for NoteText {
                 .ok();
             top += line.size(lh).height;
         }
+        if let Some(m) = marked
+            && !m.is_empty()
+            && !layout.placeholder
+        {
+            let (a, b) = (layout.point_of(m.start), layout.point_of(m.end));
+            let rows = selection_rows(a, b, lh);
+            let k = f32::from(window.rem_size()) / 16.;
+            let under_h = px(1. * k);
+            for row in 0..rows {
+                let y = a.y + lh * row as f32 + lh - under_h;
+                let x0 = if row == 0 { a.x } else { bounds.left() };
+                let x1 = if row + 1 == rows { b.x } else { bounds.right() };
+                window.paint_quad(fill(
+                    Bounds::new(point(x0, y), size((x1 - x0).max(px(0.)), under_h)),
+                    color(TEXT),
+                ));
+            }
+        }
         if focus.is_focused(window) {
             let k = f32::from(window.rem_size()) / 16.;
             let p = layout.point_of(cursor);
             window.paint_quad(fill(Bounds::new(p, size(px(1.5 * k), lh)), color(TEXT)));
+            if scroll_to_caret && let Some(scroll) = &scroll {
+                let vp = scroll.bounds();
+                if vp.size.height > px(0.) {
+                    let mut off = scroll.offset();
+                    if p.y < vp.top() {
+                        off.y = (off.y + (vp.top() - p.y)).min(px(0.));
+                        scroll.set_offset(off);
+                    } else if p.y + lh > vp.bottom() {
+                        off.y -= (p.y + lh) - vp.bottom();
+                        scroll.set_offset(off);
+                    }
+                }
+            }
         }
         let drawn = std::mem::replace(
             layout,
@@ -554,8 +628,21 @@ impl Element for NoteText {
                 placeholder: false,
             },
         );
-        self.0.update(cx, |e, _| e.layout = Some(drawn));
+        self.0.update(cx, |e, _| {
+            e.bounds = bounds;
+            e.scroll_to_caret = false;
+            e.layout = Some(drawn);
+        });
     }
+}
+
+/// Number of visual rows spanned from `a.y` to `b.y` inclusive, rounded to an integer so
+/// repeated `f32` additions (`22.4` px) never drift past or skip the last row.
+fn selection_rows(a: Point<Pixels>, b: Point<Pixels>, lh: Pixels) -> usize {
+    if f32::from(lh) <= 0. {
+        return 0;
+    }
+    ((f32::from(b.y - a.y) / f32::from(lh)).round().max(0.) as usize) + 1
 }
 
 /// The text to draw (the hint while empty) and whether it is the hint.
@@ -621,7 +708,7 @@ mod tests {
         text: &str,
         cx: &'a mut TestAppContext,
     ) -> (Entity<NoteEditor>, &'a mut gpui::VisualTestContext) {
-        let (e, cx) = cx.add_window_view(|w, cx| NoteEditor::new(text, w, cx));
+        let (e, cx) = cx.add_window_view(|w, cx| NoteEditor::new(text, None, w, cx));
         cx.update(|w, _| w.refresh());
         cx.run_until_parked();
         (e, cx)
@@ -662,5 +749,48 @@ mod tests {
         assert_eq!(e.read_with(cx, |e, _| e.buf.cursor()), 5);
         cx.simulate_click(b.origin + point(px(1.), lh * 0.5), Default::default());
         assert_eq!(e.read_with(cx, |e, _| e.buf.cursor()), 0);
+    }
+
+    #[test]
+    fn selection_rows_handles_float_drift_and_empty_layout_does_not_panic() {
+        // Exact drift case from R-C1 #7: origin.y=237.5, lh=22.4, 4 rows (k=3).
+        let lh = px(22.4);
+        let a = point(px(10.), px(237.5));
+        let b = point(px(40.), px(304.7));
+        assert_eq!(selection_rows(a, b, lh), 4);
+        assert_eq!(selection_rows(a, a, lh), 1);
+
+        // R-C1 #14: empty Layout::lines must not panic on point_of / index_at.
+        let empty = Layout {
+            origin: point(px(5.), px(7.)),
+            line_height: lh,
+            lines: Vec::new(),
+            placeholder: false,
+        };
+        assert_eq!(empty.point_of(0), point(px(5.), px(7.)));
+        assert_eq!(empty.index_at(point(px(20.), px(20.))), 0);
+    }
+
+    #[gpui::test]
+    fn ime_preedit_does_not_emit_edited_and_move_clears_marked(cx: &mut TestAppContext) {
+        let (e, cx) = drawn("hi", cx);
+        let edited = std::rc::Rc::new(std::cell::Cell::new(0usize));
+        let edited_c = edited.clone();
+        let _sub = cx.update(|_, app| {
+            app.subscribe(&e, move |_, ev, _| {
+                if matches!(ev, NoteEvent::Edited) {
+                    edited_c.set(edited_c.get() + 1);
+                }
+            })
+        });
+        e.update_in(cx, |e, w, cx| {
+            e.replace_and_mark_text_in_range(None, "ka", Some(0..2), w, cx);
+            assert_eq!(e.text(), "hika");
+            assert_eq!(e.marked, Some(2..4));
+            assert_eq!(edited.get(), 0, "preedit must not emit NoteEvent::Edited");
+            assert!(!e.buf.undo(), "preedit must not push an undo snapshot");
+            e.left(&Left, w, cx);
+            assert_eq!(e.marked, None, "moving the caret must clear stale marked");
+        });
     }
 }

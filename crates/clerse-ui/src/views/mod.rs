@@ -2,6 +2,10 @@
 //! daemon (`viewer` builds the calls; answers and `view_updated` redraw). Impls on the
 //! workbench.
 
+mod pending;
+
+pub(crate) use pending::PendingViews;
+
 use clerse_protocol::{Call, NodeId, ViewId, ViewState, WindowKind, WindowPlacement};
 use gpui::{Context, Pixels, Point, Window};
 
@@ -110,11 +114,15 @@ impl Workbench {
         };
         let now = self.now_ms() as u64;
         self.note_saves.edit((view, i), text, now);
+        self.arm_note_timer(viewer::SAVE_AFTER_MS, window, cx);
+    }
+
+    fn arm_note_timer(&mut self, wait_ms: u64, window: &mut Window, cx: &mut Context<Self>) {
         self.note_timer = Some(cx.spawn_in(window, async move |this, cx| {
             cx.background_executor()
-                .timer(std::time::Duration::from_millis(viewer::SAVE_AFTER_MS))
+                .timer(std::time::Duration::from_millis(wait_ms))
                 .await;
-            this.update(cx, |t, cx| t.save_due_notes(cx)).ok();
+            this.update_in(cx, |t, w, cx| t.save_due_notes(w, cx)).ok();
         }));
     }
 
@@ -123,25 +131,38 @@ impl Workbench {
         if let Some(key) = viewer::tab_of(tab)
             && let Some(text) = self.note_saves.take(key)
         {
-            self.save_note(key, &text, cx);
+            self.save_notes(vec![(key, text)], cx);
         }
     }
 
-    fn save_due_notes(&mut self, cx: &mut Context<Self>) {
+    /// Flush every pending note edit now, merging edits per View into one `view.update`.
+    pub(crate) fn flush_note_saves(&mut self, cx: &mut Context<Self>) {
+        self.note_timer = None;
+        let all = self.note_saves.take_all();
+        self.save_notes(all, cx);
+    }
+
+    fn save_due_notes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let now = self.now_ms() as u64;
-        for key in self.note_saves.due(now) {
-            if let Some(text) = self.note_saves.take(key) {
-                self.save_note(key, &text, cx);
-            }
+        let due = self.note_saves.take_due(now);
+        self.save_notes(due, cx);
+        if let Some(wait) = self.note_saves.next_wait_ms(now) {
+            self.arm_note_timer(wait.max(1), window, cx);
+        } else {
+            self.note_timer = None;
         }
     }
 
-    fn save_note(&mut self, (view, i): (ViewId, usize), text: &str, cx: &mut Context<Self>) {
-        if let Some(l) = self.live_mut()
-            && let Some(call) = viewer::note_text_call(&l.model, view, i, text)
-        {
-            l.send_all(vec![call]);
-            cx.notify();
+    fn save_notes(&mut self, edits: Vec<((ViewId, usize), String)>, cx: &mut Context<Self>) {
+        if edits.is_empty() {
+            return;
+        }
+        if let Some(l) = self.live_mut() {
+            let calls = viewer::apply_note_edits(&mut l.model, edits);
+            if !calls.is_empty() {
+                l.send_all(calls);
+                cx.notify();
+            }
         }
     }
 
@@ -165,6 +186,13 @@ impl Workbench {
         self.windows
             .values()
             .any(|w| w.read(cx).note_focused(window, cx))
+    }
+
+    /// Whether `p` is inside any open note editor's bounds (exempt from canvas Shift-pan).
+    pub(crate) fn in_note_editor(&self, p: gpui::Point<gpui::Pixels>, cx: &gpui::App) -> bool {
+        self.windows
+            .values()
+            .any(|w| w.read(cx).in_note_editor(p, cx))
     }
 
     /// The text in note tab `tab`'s editor (the window of its View made it).
@@ -211,6 +239,7 @@ impl Workbench {
 
     /// A View's x: it closes (kept in the collection; `u` reopens it).
     pub(crate) fn close_view(&mut self, id: WinId, cx: &mut Context<Self>) {
+        self.flush_note_saves(cx);
         if let Some(l) = self.live_mut()
             && let Some(v) = viewer::view_of_win(id)
         {
@@ -225,6 +254,7 @@ impl Workbench {
     /// View nothing; anywhere else it tears off into a View of its own, placed near the drop
     /// point once the daemon has made it. A View's only tab drags the View instead (window.rs).
     pub(crate) fn drop_tab(&mut self, tab: WinId, to: Point<Pixels>, cx: &mut Context<Self>) {
+        self.flush_note_saves(cx);
         let Some((from, i)) = viewer::tab_of(tab) else {
             return;
         };
@@ -259,7 +289,7 @@ impl Workbench {
                 let calls = viewer::tear_off(&l.model, from, i);
                 if !calls.is_empty() {
                     let newest = l.model.views.iter().map(|v| v.id).max().unwrap_or(0);
-                    self.new_view_at = Some((newest, x - 20., y - 8.));
+                    self.new_view_at.push(newest, x - 20., y - 8.);
                 }
                 calls
             }
@@ -346,7 +376,19 @@ impl Workbench {
         make: impl FnOnce(&Model, Option<NodeId>) -> Result<Vec<Call>, String>,
     ) {
         let (w, h) = size_f(window.viewport_size());
-        let taken: Vec<Rect> = self.scene.windows.iter().map(|w| w.rect).collect();
+        // Spots still waiting for their View (earlier files of one pick) count as taken.
+        let taken: Vec<Rect> = self
+            .scene
+            .windows
+            .iter()
+            .map(|w| w.rect)
+            .chain(self.new_view_at.spots().map(|(x, y)| Rect {
+                x,
+                y,
+                w: layout::VIEW_W,
+                h: layout::VIEW_H,
+            }))
+            .collect();
         let (x, y) = placement::centre_spot(
             (self.camera.pan.x, self.camera.pan.y),
             self.camera.zoom,
@@ -360,7 +402,7 @@ impl Workbench {
         match make(&l.model, l.model.live_selected()) {
             Ok(calls) => {
                 let newest = l.model.views.iter().map(|v| v.id).max().unwrap_or(0);
-                self.new_view_at = Some((newest, x, y));
+                self.new_view_at.push(newest, x, y);
                 l.send_all(calls);
             }
             Err(e) => l.model.set_error(e),
@@ -372,33 +414,32 @@ impl Workbench {
     /// Before a derive: a View made by a tear-off or the Add menu has arrived, so save it where
     /// it was dropped or put.
     pub(crate) fn place_new_view(&mut self) {
-        let Some((newest, x, y)) = self.new_view_at else {
-            return;
-        };
         let Source::Live(l) = &mut self.source else {
             return;
         };
-        let Some(id) = l.model.views.iter().map(|v| v.id).find(|&v| v > newest) else {
+        let arrived = self.new_view_at.arrived(l.model.views.iter().map(|v| v.id));
+        if arrived.is_empty() {
             return;
-        };
-        self.new_view_at = None;
-        // A new empty note takes the keyboard (artifact `vwNewNote`: focus when empty).
-        if l.model.views.iter().any(|v| {
-            v.id == id
-                && matches!(&v.tabs[..], [t] if t.kind == clerse_protocol::ViewKind::Note
-                    && t.text.as_deref().is_none_or(str::is_empty))
-        }) {
-            self.focus_note = Some(viewer::view_win(id));
         }
         let mut layout = l.model.layout.clone().unwrap_or_default();
-        layout.windows.push(WindowPlacement {
-            kind: WindowKind::View,
-            id,
-            x: x as f64,
-            y: y as f64,
-            w: 0.,
-            h: 0.,
-        });
+        for (id, x, y) in arrived {
+            // A new empty note takes the keyboard (artifact `vwNewNote`: focus when empty).
+            if l.model.views.iter().any(|v| {
+                v.id == id
+                    && matches!(&v.tabs[..], [t] if t.kind == clerse_protocol::ViewKind::Note
+                        && t.text.as_deref().is_none_or(str::is_empty))
+            }) {
+                self.focus_note = Some(viewer::view_win(id));
+            }
+            layout.windows.push(WindowPlacement {
+                kind: WindowKind::View,
+                id,
+                x: x as f64,
+                y: y as f64,
+                w: 0.,
+                h: 0.,
+            });
+        }
         let calls = l.model.set_layout(layout, None);
         l.send_all(calls);
     }

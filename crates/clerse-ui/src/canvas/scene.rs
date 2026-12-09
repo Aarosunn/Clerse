@@ -232,14 +232,44 @@ pub enum Body {
     /// A View's image tab: the picture's bytes, drawn to fit the tab with its aspect kept.
     /// `media_type` is `image/png|jpeg|gif|webp`.
     Image {
+        name: String,
         media_type: String,
-        bytes: std::sync::Arc<[u8]>,
+        bytes: ImageBytes,
     },
     /// A View's note tab: an editor (`chat::note_editor`) holding `text`. The window draws the
     /// editor entity the workbench keeps for the tab; `text` is what the daemon last stored.
     Note { text: String },
     /// Nothing to draw (folded windows).
     Empty,
+}
+
+/// Shared encoded image bytes with an O(1) `Arc::ptr_eq` fast path for `PartialEq`, so
+/// `ThreadWindow::apply` does not byte-compare megabytes on every `derive()`.
+#[derive(Debug, Clone)]
+pub struct ImageBytes(pub std::sync::Arc<[u8]>);
+
+impl PartialEq for ImageBytes {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0) || *self.0 == *other.0
+    }
+}
+
+impl From<Vec<u8>> for ImageBytes {
+    fn from(v: Vec<u8>) -> Self {
+        Self(v.into())
+    }
+}
+
+impl From<&[u8]> for ImageBytes {
+    fn from(s: &[u8]) -> Self {
+        Self(s.into())
+    }
+}
+
+impl From<std::sync::Arc<[u8]>> for ImageBytes {
+    fn from(a: std::sync::Arc<[u8]>) -> Self {
+        Self(a)
+    }
 }
 
 /// One diff line.

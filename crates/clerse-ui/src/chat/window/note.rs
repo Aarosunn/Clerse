@@ -44,11 +44,24 @@ impl ThreadWindow {
         )
     }
 
-    /// Whether one of this window's note editors has the keyboard.
+    /// Whether one of this window's note editors (or its progress step input) has the keyboard.
     pub fn note_focused(&self, window: &Window, cx: &gpui::App) -> bool {
         self.notes
             .values()
             .any(|s| s.editor.read(cx).focus.is_focused(window))
+            || self
+                .step_input
+                .as_ref()
+                .is_some_and(|s| s.focus.is_focused(window))
+    }
+
+    /// Whether `p` is inside this window's active note editor (exempt from canvas Shift-pan).
+    pub fn in_note_editor(&self, p: gpui::Point<gpui::Pixels>, cx: &gpui::App) -> bool {
+        matches!(self.win.body, Body::Note { .. })
+            && self
+                .notes
+                .get(&self.note_tab())
+                .is_some_and(|s| s.editor.read(cx).bounds.contains(&p))
     }
 
     /// Make the shown note tab's editor on first sight, and keep it showing the stored text
@@ -65,8 +78,9 @@ impl ThreadWindow {
             let (on, win) = (on.clone(), self.win.id);
             window.defer(cx, move |w, cx| on(WinEvent::NoteMade(win), w, cx));
         }
+        let scroll = self.scroll.clone();
         let slot = self.notes.entry(tab).or_insert_with(|| {
-            let editor = cx.new(|cx| NoteEditor::new(&text, window, cx));
+            let editor = cx.new(|cx| NoteEditor::new(&text, Some(scroll), window, cx));
             let _sub = cx.subscribe_in(&editor, window, move |t, _, ev, w, cx| {
                 let event = match ev {
                     NoteEvent::Edited => {

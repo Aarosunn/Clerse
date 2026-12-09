@@ -125,29 +125,57 @@ impl NoteBuffer {
         self.typing_end = typed.then_some(self.cursor);
     }
 
-    /// Backspace: the selection, or the char before the caret.
-    pub fn backspace(&mut self) {
+    /// Replace `range` (the selection when `None`) with uncommitted IME preedit `text` without
+    /// pushing an undo snapshot. `sel` is an optional UTF-8 selection range relative to `text`.
+    pub fn replace_preedit(
+        &mut self,
+        range: Option<Range<usize>>,
+        text: &str,
+        sel: Option<Range<usize>>,
+    ) {
+        let range = range.unwrap_or_else(|| self.selection());
+        self.text.replace_range(range.clone(), text);
+        let base = range.start;
+        match sel {
+            Some(s) => {
+                self.anchor = floor_boundary(&self.text, base + s.start.min(text.len()));
+                self.cursor = floor_boundary(&self.text, base + s.end.min(text.len()));
+            }
+            None => {
+                self.cursor = base + text.len();
+                self.anchor = self.cursor;
+            }
+        }
+        self.typing_end = None;
+    }
+
+    /// Backspace: the selection, or the char before the caret. Returns whether anything changed.
+    pub fn backspace(&mut self) -> bool {
         let r = self.selection();
         let r = if r.is_empty() {
             prev_boundary(&self.text, r.start)..r.start
         } else {
             r
         };
-        if !r.is_empty() {
-            self.replace(Some(r), "");
+        if r.is_empty() {
+            return false;
         }
+        self.replace(Some(r), "");
+        true
     }
-    /// Delete: the selection, or the char after the caret.
-    pub fn delete(&mut self) {
+    /// Delete: the selection, or the char after the caret. Returns whether anything changed.
+    pub fn delete(&mut self) -> bool {
         let r = self.selection();
         let r = if r.is_empty() {
             r.start..next_boundary(&self.text, r.start)
         } else {
             r
         };
-        if !r.is_empty() {
-            self.replace(Some(r), "");
+        if r.is_empty() {
+            return false;
         }
+        self.replace(Some(r), "");
+        true
     }
 
     /// Undo one step; false when there is none.
@@ -299,5 +327,28 @@ mod tests {
         b.move_to(2, false);
         b.reset("h");
         assert_eq!(b.cursor(), 1);
+    }
+
+    #[test]
+    fn noop_backspace_and_delete_return_false() {
+        let mut b = NoteBuffer::new("ab");
+        b.move_to(0, false);
+        assert!(!b.backspace(), "backspace at offset 0 is a no-op");
+        assert!(b.delete(), "delete at offset 0 removes 'a'");
+        assert_eq!(b.text(), "b");
+        b.move_to(1, false);
+        assert!(!b.delete(), "delete at end is a no-op");
+        assert!(b.backspace(), "backspace at end removes 'b'");
+        assert_eq!(b.text(), "");
+        assert!(!b.backspace());
+    }
+
+    #[test]
+    fn replace_preedit_does_not_push_undo_and_applies_selection() {
+        let mut b = NoteBuffer::new("hi");
+        b.replace_preedit(None, "かん", Some(0..3));
+        assert_eq!(b.text(), "hiかん");
+        assert_eq!(b.selection(), 2..5);
+        assert!(!b.undo(), "preedit must not push an undo snapshot");
     }
 }

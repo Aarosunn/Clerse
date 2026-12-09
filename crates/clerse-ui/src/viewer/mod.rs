@@ -9,7 +9,9 @@ use std::collections::HashMap;
 use clerse_protocol::{Call, Node, NodeId, View, ViewId, ViewKind, ViewState, ViewTab};
 
 mod note;
-pub use note::{NOTE_NAME_MAX, NoteSaves, SAVE_AFTER_MS, note_name, note_text_call};
+pub use note::{
+    NOTE_NAME_MAX, NoteSaves, SAVE_AFTER_MS, apply_note_edits, note_name, note_text_call,
+};
 
 use crate::canvas::scene::{Body, Rect, WinId, WinKind};
 use crate::derive::{attach_kind, attachment_window, file_name, str_of};
@@ -56,6 +58,25 @@ pub fn tool_of<'a>(model: &'a Model, tab: &ViewTab) -> Option<(&'a Node, usize)>
 
 /// What a tab shows: the window kind, a meta word ("+3 −1") and the body.
 pub fn tab_window(model: &Model, tab: &ViewTab) -> (WinKind, Option<String>, Body) {
+    tab_window_with(model, tab, image_bytes)
+}
+
+/// Like [`tab_window`], but caches decoded image bytes by `(ViewId, tab)` and content fingerprint
+/// so `derive()` does not base64-decode on every tick or streaming chunk.
+pub fn tab_window_cached(
+    model: &Model,
+    key: (ViewId, usize),
+    tab: &ViewTab,
+    cache: &ImageCache,
+) -> (WinKind, Option<String>, Body) {
+    tab_window_with(model, tab, |t| cache.decode(key, t))
+}
+
+fn tab_window_with(
+    model: &Model,
+    tab: &ViewTab,
+    decode: impl FnOnce(&ViewTab) -> Option<(String, std::sync::Arc<[u8]>)>,
+) -> (WinKind, Option<String>, Body) {
     let lines = |s: &str| s.lines().map(str::to_string).collect::<Vec<_>>();
     let text = |kind, footer: Option<String>| {
         (
@@ -92,8 +113,16 @@ pub fn tab_window(model: &Model, tab: &ViewTab) -> (WinKind, Option<String>, Bod
             },
         ),
         ViewKind::File => text(WinKind::File, tab.path.clone()),
-        ViewKind::Image => match image_bytes(tab) {
-            Some((media_type, bytes)) => (WinKind::File, None, Body::Image { media_type, bytes }),
+        ViewKind::Image => match decode(tab) {
+            Some((media_type, bytes)) => (
+                WinKind::File,
+                None,
+                Body::Image {
+                    name: tab.title.clone(),
+                    media_type,
+                    bytes: bytes.into(),
+                },
+            ),
             None => (
                 WinKind::File,
                 None,
@@ -115,6 +144,197 @@ fn image_bytes(tab: &ViewTab) -> Option<(String, std::sync::Arc<[u8]>)> {
         .decode(tab.data.as_deref()?)
         .ok()?;
     Some((tab.media_type.clone()?, bytes.into()))
+}
+
+#[derive(Debug, Clone)]
+struct CachedImage {
+    media_type: String,
+    data_len: usize,
+    data_hash: u64,
+    bytes: std::sync::Arc<[u8]>,
+}
+
+/// Decoded image bytes cached by `(ViewId, tab)` and content fingerprint so `derive()` decodes
+/// each image once and `Arc::ptr_eq` survives window state changes (select, drag, resize, hover).
+#[derive(Debug, Default)]
+pub struct ImageCache {
+    entries: std::cell::RefCell<HashMap<(ViewId, usize), CachedImage>>,
+    #[cfg(test)]
+    decodes: std::cell::Cell<usize>,
+}
+
+impl Clone for ImageCache {
+    fn clone(&self) -> Self {
+        Self {
+            entries: std::cell::RefCell::new(self.entries.borrow().clone()),
+            #[cfg(test)]
+            decodes: std::cell::Cell::new(self.decodes.get()),
+        }
+    }
+}
+
+impl PartialEq for ImageCache {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl ImageCache {
+    fn decode(
+        &self,
+        key: (ViewId, usize),
+        tab: &ViewTab,
+    ) -> Option<(String, std::sync::Arc<[u8]>)> {
+        let media_type = tab.media_type.as_deref()?;
+        let data = tab.data.as_deref()?;
+        let data_hash = hash_str(data);
+        if let Some(hit) = self.entries.borrow().get(&key)
+            && hit.media_type == media_type
+            && hit.data_len == data.len()
+            && hit.data_hash == data_hash
+        {
+            return Some((hit.media_type.clone(), std::sync::Arc::clone(&hit.bytes)));
+        }
+        let (mt, bytes) = image_bytes(tab)?;
+        #[cfg(test)]
+        self.decodes.set(self.decodes.get() + 1);
+        self.entries.borrow_mut().insert(
+            key,
+            CachedImage {
+                media_type: mt.clone(),
+                data_len: data.len(),
+                data_hash,
+                bytes: std::sync::Arc::clone(&bytes),
+            },
+        );
+        Some((mt, bytes))
+    }
+
+    #[cfg(test)]
+    pub fn decodes(&self) -> usize {
+        self.decodes.get()
+    }
+}
+
+fn hash_str(s: &str) -> u64 {
+    use std::hash::{DefaultHasher, Hasher};
+    let mut h = DefaultHasher::new();
+    h.write(s.as_bytes());
+    h.finish()
+}
+
+/// Natural pixel dimensions `(width, height)` parsed from PNG, GIF, JPEG, or WebP headers.
+pub fn image_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    // PNG: 8-byte signature + IHDR length(4) + "IHDR"(4) + width(4) + height(4)
+    if bytes.len() >= 24 && &bytes[..8] == b"\x89PNG\r\n\x1a\n" {
+        let w = u32::from_be_bytes(bytes[16..20].try_into().ok()?);
+        let h = u32::from_be_bytes(bytes[20..24].try_into().ok()?);
+        return (w > 0 && h > 0).then_some((w, h));
+    }
+    // GIF: "GIF87a" / "GIF89a" + width(2 LE) + height(2 LE)
+    if bytes.len() >= 10 && (&bytes[..6] == b"GIF87a" || &bytes[..6] == b"GIF89a") {
+        let w = u16::from_le_bytes(bytes[6..8].try_into().ok()?) as u32;
+        let h = u16::from_le_bytes(bytes[8..10].try_into().ok()?) as u32;
+        return (w > 0 && h > 0).then_some((w, h));
+    }
+    // WebP: "RIFF" + size(4) + "WEBP" + chunk("VP8 "|"VP8L"|"VP8X")
+    if bytes.len() >= 30 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        match &bytes[12..16] {
+            b"VP8 " => {
+                let w = (u16::from_le_bytes(bytes[26..28].try_into().ok()?) & 0x3FFF) as u32;
+                let h = (u16::from_le_bytes(bytes[28..30].try_into().ok()?) & 0x3FFF) as u32;
+                return (w > 0 && h > 0).then_some((w, h));
+            }
+            b"VP8L" => {
+                let bits = u32::from_le_bytes(bytes[21..25].try_into().ok()?);
+                let w = (bits & 0x3FFF) + 1;
+                let h = ((bits >> 14) & 0x3FFF) + 1;
+                return Some((w, h));
+            }
+            b"VP8X" => {
+                let w = u32::from_le_bytes([bytes[24], bytes[25], bytes[26], 0]) + 1;
+                let h = u32::from_le_bytes([bytes[27], bytes[28], bytes[29], 0]) + 1;
+                return Some((w, h));
+            }
+            _ => {}
+        }
+    }
+    // JPEG: SOI (FF D8) followed by markers until SOF0..SOF15 (excluding DHT/JPG/DAC).
+    if bytes.len() >= 4 && bytes[0] == 0xFF && bytes[1] == 0xD8 {
+        let mut i = 2;
+        while i + 4 <= bytes.len() {
+            if bytes[i] != 0xFF {
+                break;
+            }
+            while i < bytes.len() && bytes[i] == 0xFF {
+                i += 1;
+            }
+            if i >= bytes.len() {
+                break;
+            }
+            let marker = bytes[i];
+            i += 1;
+            if matches!(marker, 0xD8 | 0xD9 | 0x01 | 0xD0..=0xD7) {
+                continue;
+            }
+            if i + 2 > bytes.len() {
+                break;
+            }
+            let len = u16::from_be_bytes([bytes[i], bytes[i + 1]]) as usize;
+            if len < 2 || i + len > bytes.len() {
+                break;
+            }
+            let is_sof = matches!(marker, 0xC0..=0xCF) && !matches!(marker, 0xC4 | 0xC8 | 0xCC);
+            if is_sof && len >= 7 {
+                let h = u16::from_be_bytes([bytes[i + 3], bytes[i + 4]]) as u32;
+                let w = u16::from_be_bytes([bytes[i + 5], bytes[i + 6]]) as u32;
+                return (w > 0 && h > 0).then_some((w, h));
+            }
+            i += len;
+        }
+    }
+    None
+}
+
+/// `.tv-bar` metadata label: `name · W×H` when dimensions are known, else `name`.
+pub fn image_bar_label(name: &str, bytes: &[u8]) -> String {
+    match image_dimensions(bytes) {
+        Some((w, h)) => format!("{name} · {w}×{h}"),
+        None => name.to_string(),
+    }
+}
+
+/// Replace an existing image tab (`view`, `tab`) with the image file at `path`.
+pub fn replace_image_tab(
+    model: &Model,
+    view: ViewId,
+    tab: usize,
+    path: &std::path::Path,
+) -> Result<Vec<Call>, String> {
+    let v = model
+        .views
+        .iter()
+        .find(|v| v.id == view)
+        .ok_or("view not found")?;
+    if tab >= v.tabs.len() {
+        return Err("tab not found".into());
+    }
+    let a = crate::chat::attach::read_file(path)?;
+    if a.kind != clerse_protocol::AttachmentKind::Image {
+        return Err("pick an image file".into());
+    }
+    let mut tabs = v.tabs.clone();
+    tabs[tab] = ViewTab {
+        kind: ViewKind::Image,
+        title: cut(&a.name, 200),
+        node_id: None,
+        tool_use_id: None,
+        path: Some(path.display().to_string()),
+        text: None,
+        media_type: a.media_type,
+        data: Some(a.data),
+    };
+    Ok(vec![tabs_call(view, tabs)])
 }
 
 const ZERO: Rect = Rect {
@@ -394,10 +614,15 @@ pub fn toggle_item(model: &Model, id: ViewId, i: usize) -> Vec<Call> {
     })
 }
 
-/// Add an own item to View `id`'s progress tab.
+/// Add an own item to View `id`'s progress tab: control characters are dropped, ends are
+/// trimmed, and a blank line does nothing.
 pub fn add_item(model: &Model, id: ViewId, text: &str) -> Vec<Call> {
     let t: String = text.chars().filter(|c| !c.is_control()).collect();
-    edit_items(model, id, |v| v.push((t.trim().to_string(), false)))
+    let t = t.trim();
+    if t.is_empty() {
+        return vec![];
+    }
+    edit_items(model, id, |v| v.push((t.to_string(), false)))
 }
 
 /// The progress tab's body: the plan at the chat's newest node, and the own items.
@@ -411,6 +636,35 @@ pub fn progress_body(model: &Model, v: &View, tab: &ViewTab) -> Body {
             .unwrap_or_default(),
         mine: own_items(tab.text.as_deref().unwrap_or("")),
     }
+}
+
+/// The progress tab's title: `progress done/total` across Claude's plan and the user's own
+/// items, or plain `progress` when both are empty (artifact `planRender` / `named`).
+pub fn progress_title(model: &Model, v: &View, tab: &ViewTab) -> String {
+    let Body::Progress { plan, mine } = progress_body(model, v, tab) else {
+        return "progress".into();
+    };
+    let total = plan.len() + mine.len();
+    if total == 0 {
+        return "progress".into();
+    }
+    let done = plan
+        .iter()
+        .filter(|s| s.state == crate::canvas::scene::PlanState::Done)
+        .count()
+        + mine.iter().filter(|(_, d)| *d).count();
+    format!("progress {done}/{total}")
+}
+
+/// Whether any drawn View of `node`'s chat holds a Progress tab: while it does, the chat's
+/// plan card steps aside (artifact `planPinned`).
+pub fn plan_pinned(model: &Model, node: NodeId) -> bool {
+    let chat = root(model, node);
+    model.views.iter().any(|v| {
+        drawn(v)
+            && v.node_id.is_some_and(|n| root(model, n) == chat)
+            && v.tabs.iter().any(|t| t.kind == ViewKind::Progress)
+    })
 }
 
 /// The Add drawer's Progress row (V010 §4: ONE shared progress tab per chat): show the chat's

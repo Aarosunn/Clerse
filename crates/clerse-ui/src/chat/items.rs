@@ -27,8 +27,10 @@ pub enum ToolClick {
     Minimise,
     /// The chip that stands for a reply's folded lines: bring them all back.
     Restore,
-    /// The plan card's x, or the note that stands for it: hide / show the card.
+    /// The plan card's Dismiss, or the quiet Progress note that stands for it.
     Plan,
+    /// The plan card's "Pin to View" button: open or show the chat's Progress tab.
+    PinPlan,
     /// The Retry button of a failed reply: `turn.resend` of its prompt (a new sibling turn).
     Retry,
 }
@@ -156,10 +158,13 @@ pub fn tool_view(
                     (s.text.clone(), mark)
                 })
                 .collect();
+            let pin = on.clone().map(|on| {
+                Rc::new(move |w: &mut Window, cx: &mut App| on(ToolClick::PinPlan, w, cx)) as _
+            });
             let x = on.clone().map(|on| {
                 Rc::new(move |w: &mut Window, cx: &mut App| on(ToolClick::Plan, w, cx)) as _
             });
-            ui::plan_card(size, rows, spin(0), x).into_any_element()
+            ui::plan_card_with(size, rows, spin(0), pin, x).into_any_element()
         }
         Item::PlanNote { done, total } => {
             let note = ui::plan_note(size, *done, *total);

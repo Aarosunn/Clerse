@@ -146,9 +146,9 @@ pub struct Workbench {
     /// A Viewer's tab chip (attachment id) grabbed at this screen point: released elsewhere, it
     /// moves or tears off (`drop_tab`).
     pub(crate) tab_drag: Option<(WinId, Point<Pixels>)>,
-    /// A new View waits for its place (a torn-off tab's drop point, the Add menu's screen
-    /// centre): (newest View id before it, top-left in canvas px).
-    pub(crate) new_view_at: Option<(clerse_protocol::ViewId, f32, f32)>,
+    /// New Views waiting for their place (a torn-off tab's drop point, the Add menu's screen
+    /// centre, one spot per file of a multi-file pick).
+    pub(crate) new_view_at: crate::views::PendingViews,
     /// The View window whose chain the pointer is on (its link preview is drawn).
     pub(crate) link_hover: Option<WinId>,
     /// Last pointer position of a middle-button pan (it starts anywhere, also over a window).
@@ -338,7 +338,7 @@ impl Workbench {
             switcher: None,
             switcher_at: 0.,
             tab_drag: None,
-            new_view_at: None,
+            new_view_at: Default::default(),
             link_hover: None,
             mid_drag: None,
             last_canvas: None,
@@ -492,7 +492,8 @@ impl Render for Workbench {
             // In the menu no canvas binding fires: every key reaches `on_key` and the model.
             // An open popover likewise owns the keys (`popover_key`).
             .key_context(
-                if self.controls.open.is_some() || self.add_open || self.switcher.is_some() {
+                if self.controls.open.is_some() || self.add_open || self.switcher.is_some() || help
+                {
                     POPOVER
                 } else if menu.is_some() {
                     "Menu"
@@ -596,6 +597,7 @@ impl Render for Workbench {
                         .renaming
                         .as_ref()
                         .is_some_and(|f| t.in_rename_box(&f.input, e.position, cx))
+                    && !t.in_note_editor(e.position, cx)
                 {
                     t.drag = Some(e.position);
                     cx.stop_propagation();

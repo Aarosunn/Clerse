@@ -56,9 +56,12 @@ impl Workbench {
         }
     }
 
-    /// A click on chrome while the composer has the keys: out of it first, as Esc would. Insert
-    /// mode counts even when the press already took the focus (the keys would be text).
+    /// A click on chrome while the composer or a note editor has the keys: out of it first, as Esc
+    /// would. Insert mode counts even when the press already took the focus (the keys would be text).
     fn leave_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.note_focused(window, cx) {
+            window.focus(&self.focus);
+        }
         let typing = self
             .live_ref()
             .is_some_and(|l| l.model.mode == Mode::Insert);
@@ -112,6 +115,50 @@ impl Workbench {
                 for p in paths {
                     t.add_view(w, cx, |m, node| crate::viewer::user_file_view(m, node, &p));
                 }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// An image tab's Replace button: pick an image file and replace that tab's picture.
+    pub(crate) fn replace_image_tab(
+        &mut self,
+        tab: WinId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((view, idx)) = crate::viewer::tab_of(tab) else {
+            return;
+        };
+        let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: None,
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Some(path) = (match rx.await {
+                Ok(Ok(Some(mut paths))) => paths.pop(),
+                Ok(Err(e)) => {
+                    let msg = format!("no file picker: {e}");
+                    this.update_in(cx, |t, w, cx| {
+                        t.with_live(w, cx, |l| l.model.set_error(msg))
+                    })
+                    .ok();
+                    return;
+                }
+                _ => return,
+            }) else {
+                return;
+            };
+            this.update_in(cx, |t, w, cx| {
+                t.with_live(w, cx, |l| {
+                    match crate::viewer::replace_image_tab(&l.model, view, idx, &path) {
+                        Ok(calls) => l.send_all(calls),
+                        Err(e) => l.model.set_error(e),
+                    }
+                });
             })
             .ok();
         })
@@ -405,9 +452,24 @@ impl Workbench {
             }
             WinEvent::Link(id) => self.toggle_link(id, cx),
             WinEvent::ProgressItem(id, i) => self.toggle_item(id, i, cx),
+            WinEvent::ProgressAdd(id) => {
+                let text = self
+                    .windows
+                    .get(&id)
+                    .and_then(|w| w.update(cx, |w, _| w.take_progress_step()));
+                if let Some(text) = text
+                    && let Some(l) = self.live_mut()
+                    && let Some(v) = crate::viewer::view_of_win(id)
+                {
+                    let calls = crate::viewer::add_item(&l.model, v, &text);
+                    l.send_all(calls);
+                    cx.notify();
+                }
+            }
             WinEvent::NoteEdited(tab) => self.note_edited(tab, window, cx),
             WinEvent::NoteMade(win) => self.note_made(win, window, cx),
             WinEvent::NoteBlurred(tab) => self.note_blurred(tab, cx),
+            WinEvent::ReplaceImage(tab) => self.replace_image_tab(tab, window, cx),
             WinEvent::LinkHover(id, on) => self.link_hover(id, on, cx),
             WinEvent::Close(id) if crate::viewer::view_of_win(id).is_some() => {
                 self.close_view(id, cx)
@@ -438,7 +500,27 @@ impl Workbench {
         let Some(node) = l.node_of_item.get(&(win, item)).copied() else {
             return;
         };
+        if c == ToolClick::PinPlan {
+            let (calls, show) = crate::viewer::open_progress(&l.model, node);
+            if let Some((v, i)) = show {
+                l.ui.view_tab.insert(v, i);
+                l.ui.view_sel = Some(v);
+            }
+            l.send_all(calls);
+            l.dirty = true;
+            return cx.notify();
+        }
         if c == ToolClick::Plan {
+            if crate::viewer::plan_pinned(&l.model, node) {
+                let (calls, show) = crate::viewer::open_progress(&l.model, node);
+                if let Some((v, i)) = show {
+                    l.ui.view_tab.insert(v, i);
+                    l.ui.view_sel = Some(v);
+                }
+                l.send_all(calls);
+                l.dirty = true;
+                return cx.notify();
+            }
             let restored = l.ui.plan_hidden.remove(&node);
             if !restored {
                 l.ui.plan_hidden.insert(node);
@@ -474,6 +556,7 @@ impl Workbench {
             | ToolClick::Minimise
             | ToolClick::Restore
             | ToolClick::Plan
+            | ToolClick::PinPlan
             | ToolClick::Retry => {
                 return;
             }

@@ -558,7 +558,12 @@ fn closing_a_sheet_opened_alone_closes_the_hub() {
     m.menu.opened();
     open_settings(&mut m.menu, None);
     m.menu.alone = true;
+    m.menu.say("rule deleted");
     press(&mut m, &["escape"]);
     assert_eq!(m.view, View::Canvas, "alone: back to where it was opened");
     assert!(!m.menu.alone);
+    assert!(
+        m.menu.toast.is_none(),
+        "the sheet's toast does not wait for the next Hub"
+    );
 }

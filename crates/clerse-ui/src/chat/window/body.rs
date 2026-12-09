@@ -525,49 +525,89 @@ impl ThreadWindow {
                 use crate::canvas::scene::PlanState as P;
                 let size = TYPE_BODY;
                 let id = self.win.id;
-                let mut v = vec![];
-                if !plan.is_empty() {
-                    let rows = plan
-                        .iter()
-                        .map(|s| {
-                            let m = match s.state {
-                                P::Todo => ui::PlanMark::Todo,
-                                P::Doing => ui::PlanMark::Doing,
-                                P::Done => ui::PlanMark::Done,
-                            };
-                            (s.text.clone(), m)
-                        })
-                        .collect();
-                    v.push(ui::plan_card(size, rows, id as usize, None).into_any_element());
-                }
-                let (on, add) = (self.on_event.clone(), self.on_event.clone());
-                v.push(
-                    ui::progress_items(
-                        size,
-                        mine.clone(),
-                        Rc::new(move |i, w, cx| on(WinEvent::ProgressItem(id, i), w, cx)),
-                        Rc::new(move |w, cx| add(WinEvent::Rename(id), w, cx)),
-                    )
-                    .mt(u(10.))
-                    .into_any_element(),
-                );
-                self.scroll_area(v, false)
+                let plan_rows = plan
+                    .iter()
+                    .map(|s| {
+                        let m = match s.state {
+                            P::Todo => ui::PlanMark::Todo,
+                            P::Doing => ui::PlanMark::Doing,
+                            P::Done => ui::PlanMark::Done,
+                        };
+                        (s.text.clone(), m)
+                    })
+                    .collect();
+                let on = self.on_event.clone();
+                let input_el: AnyElement = match &self.step_input {
+                    Some(slot) => {
+                        let focus = slot.focus.clone();
+                        div()
+                            .id(("progress-step", id as usize))
+                            .debug_selector(|| "progress-step-input".to_string())
+                            .w_full()
+                            .font_family(ui_font())
+                            .text_size(u(size))
+                            .line_height(gpui::relative(1.4))
+                            .on_mouse_down(MouseButton::Left, move |_, w, cx| {
+                                cx.stop_propagation();
+                                w.focus(&focus);
+                            })
+                            .child(slot.input.clone())
+                            .into_any_element()
+                    }
+                    None => ui::text(size, TEXT_PLACEHOLDER)
+                        .child("Add a step")
+                        .into_any_element(),
+                };
+                let list = ui::progress_list(
+                    size,
+                    plan_rows,
+                    mine.clone(),
+                    id as usize,
+                    Rc::new(move |i, w, cx| on(WinEvent::ProgressItem(id, i), w, cx)),
+                    input_el,
+                )
+                .into_any_element();
+                div()
+                    .id(("progress", id as usize))
                     .size_full()
-                    .p(u(10.))
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .child(list)
                     .into_any_element()
             }
-            Body::Image { media_type, bytes } => match self.picture(media_type, bytes) {
-                // Contain (gpui's default): the whole picture, aspect kept, inside the tab.
-                Some(p) => div()
-                    .size_full()
-                    .p(u(10.))
-                    .child(gpui::img(p).size_full())
-                    .into_any_element(),
-                None => ui::text(TYPE_BODY, TEXT_HINT)
-                    .p(u(16.))
-                    .child(format!("image ({media_type}) cannot be drawn"))
-                    .into_any_element(),
-            },
+            Body::Image {
+                name,
+                media_type,
+                bytes,
+            } => {
+                let tab = self
+                    .win
+                    .tabs
+                    .iter()
+                    .find(|t| t.active)
+                    .map_or(self.win.id, |t| t.id);
+                let on = self.on_event.clone();
+                let label = crate::viewer::image_bar_label(name, &bytes.0);
+                let content = match self.picture(media_type, &bytes.0) {
+                    // Contain (gpui's default): the whole picture, aspect kept, inside the tab.
+                    Some(p) => gpui::img(p)
+                        .size_full()
+                        .rounded(u(4.))
+                        .overflow_hidden()
+                        .into_any_element(),
+                    None => ui::text(TYPE_BODY, TEXT_HINT)
+                        .p(u(16.))
+                        .child(format!("image ({media_type}) cannot be drawn"))
+                        .into_any_element(),
+                };
+                ui::image_view(
+                    tab as usize,
+                    content,
+                    label.into(),
+                    Rc::new(move |w, cx| on(WinEvent::ReplaceImage(tab), w, cx)),
+                )
+                .into_any_element()
+            }
             Body::Note { .. } => self.note_body(),
             Body::Empty => div().into_any_element(),
         }

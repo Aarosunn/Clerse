@@ -384,3 +384,85 @@ fn the_plan_card_dismisses_to_a_note_and_the_note_reopens_it(cx: &mut TestAppCon
         "{top:?}..{bottom:?} in {view:?}"
     );
 }
+
+#[gpui::test]
+fn the_plan_card_pins_to_a_progress_view_and_its_note_shows_it(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    add_plan(&wb, cx);
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    sent(&wb, cx);
+    click_on(cx, "plan-pin");
+    let calls = sent(&wb, cx);
+    let [
+        Call::ViewCreate {
+            node_id: Some(node),
+            tabs,
+            ..
+        },
+    ] = &calls[..]
+    else {
+        panic!("expected ViewCreate for Progress tab: {calls:?}")
+    };
+    assert_eq!(tabs[0].kind, clerse_protocol::ViewKind::Progress);
+    // Once the daemon confirms the View, the plan card steps aside to its quiet note.
+    let v = clerse_protocol::View {
+        id: 9,
+        project_id: 1,
+        node_id: Some(*node),
+        linked_id: None,
+        state: clerse_protocol::ViewState::Open,
+        tabs: tabs.clone(),
+        created_at: 0,
+        updated_at: 0,
+    };
+    wb.update(cx, |t, cx| {
+        t.live_mut()
+            .unwrap()
+            .model
+            .apply(Event::ViewUpdated { view: v.clone() });
+        t.live_mut().unwrap().dirty = true;
+        cx.notify();
+    });
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    assert!(
+        item_of(&wb, cx, |i| matches!(i, Item::Plan(_))).is_none(),
+        "plan card hidden while pinned"
+    );
+    assert!(
+        item_of(&wb, cx, |i| matches!(
+            i,
+            Item::PlanNote { done: 1, total: 2 }
+        ))
+        .is_some(),
+        "quiet Progress note stands in"
+    );
+    // Minimise the Progress View, then click the quiet note: it reopens the pinned View.
+    let mut min_v = v;
+    min_v.state = clerse_protocol::ViewState::Minimised;
+    wb.update(cx, |t, cx| {
+        t.live_mut()
+            .unwrap()
+            .model
+            .apply(Event::ViewUpdated { view: min_v });
+        t.live_mut().unwrap().dirty = true;
+        cx.notify();
+    });
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    sent(&wb, cx);
+    click_on(cx, "plan-note");
+    let calls = sent(&wb, cx);
+    assert!(
+        matches!(
+            &calls[..],
+            [Call::ViewUpdate {
+                view_id: 9,
+                state: Some(clerse_protocol::ViewState::Open),
+                ..
+            }]
+        ),
+        "clicking Progress note while pinned opens the View: {calls:?}"
+    );
+}

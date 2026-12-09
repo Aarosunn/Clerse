@@ -240,6 +240,11 @@ pub fn linked_context(
 /// A View as attachments, one per tab. Progress tabs send nothing (the plan is Claude's own);
 /// a tab whose tool call is gone and a blank note are left out.
 fn render(app: &App, v: &View) -> Vec<AttachmentInput> {
+    render_with(v, |t| tool_text(app, t))
+}
+
+/// [`render`] with the DAG lookup of a Claude-made tab's text passed in.
+fn render_with(v: &View, tool_text: impl Fn(&ViewTab) -> Option<String>) -> Vec<AttachmentInput> {
     let mut out = vec![];
     for t in &v.tabs {
         let name = if t.title.trim().is_empty() {
@@ -260,7 +265,7 @@ fn render(app: &App, v: &View) -> Vec<AttachmentInput> {
             kind => t
                 .text
                 .clone()
-                .or_else(|| tool_text(app, t))
+                .or_else(|| tool_text(t))
                 .map(|text| AttachmentInput {
                     kind: match kind {
                         ViewKind::Diff => AttachmentKind::Diff,
@@ -291,5 +296,50 @@ fn tool_text(app: &App, t: &ViewTab) -> Option<String> {
         _ => tool
             .result
             .or_else(|| tool.input["content"].as_str().map(str::to_owned)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tab(kind: ViewKind, text: Option<&str>) -> ViewTab {
+        ViewTab {
+            kind,
+            title: "t".into(),
+            node_id: None,
+            tool_use_id: None,
+            path: None,
+            text: text.map(str::to_owned),
+            media_type: None,
+            data: None,
+        }
+    }
+
+    fn view(tabs: Vec<ViewTab>) -> View {
+        View {
+            id: 1,
+            project_id: 1,
+            node_id: None,
+            linked_id: None,
+            state: ViewState::Open,
+            tabs,
+            created_at: 0,
+            updated_at: 0,
+        }
+    }
+
+    #[test]
+    fn a_blank_note_is_not_rendered_but_a_written_one_is() {
+        let none = |_: &ViewTab| None;
+        for blank in [None, Some(""), Some("  \n")] {
+            let v = view(vec![tab(ViewKind::Note, blank)]);
+            assert!(render_with(&v, none).is_empty(), "{blank:?}");
+        }
+        let v = view(vec![tab(ViewKind::Note, Some("try x"))]);
+        let out = render_with(&v, none);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].kind, AttachmentKind::Note);
+        assert_eq!(out[0].data, "try x");
     }
 }

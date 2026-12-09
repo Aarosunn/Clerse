@@ -731,6 +731,16 @@ pub const MODE_PILL_H: f32 = 22.;
 pub const MODE_PILL_PAD: f32 = 9.;
 pub const MODE_PILL_DOT: f32 = 6.;
 
+/// Image View tab (`.tv-img` checkerboard `#1D1C1B`/`#1A1918` 16 px period = 8 px squares,
+/// `.tv-bar` mono label `#8D8A85`, Replace button `#2B2A29` / hover `#363433`;
+/// `artifact/index.html:748-753`).
+pub const IMAGE_CHECK_A: u32 = 0x1D1C1B;
+pub const IMAGE_CHECK_B: u32 = 0x1A1918;
+pub const IMAGE_CHECK_CELL: f32 = 8.;
+pub const IMAGE_BAR_TEXT: u32 = 0x8D8A85;
+pub const IMAGE_BAR_BTN: u32 = 0x2B2A29;
+pub const IMAGE_BAR_BTN_HOVER: u32 = 0x363433;
+
 #[cfg(test)]
 mod tests {
     use super::*;

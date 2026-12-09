@@ -498,47 +498,42 @@ pub fn plan_card(
     key: usize,
     dismiss: Option<PlanDismiss>,
 ) -> Div {
+    plan_card_with(size, steps, key, None, dismiss)
+}
+
+/// Like [`plan_card`], with optional "Pin to View" and "Dismiss" footer actions (artifact `.cp-foot`).
+pub fn plan_card_with(
+    size: f32,
+    steps: Vec<(String, PlanMark)>,
+    key: usize,
+    pin: Option<PlanDismiss>,
+    dismiss: Option<PlanDismiss>,
+) -> Div {
     let done = steps.iter().filter(|s| s.1 == PlanMark::Done).count();
     let glyph = size * 0.95;
-    let head = div()
-        .flex()
-        .items_center()
-        .justify_between()
-        .child(text_w(size, TEXT_PROSE, WEIGHT_MEDIUM).child("Plan"))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(u(size * 0.6))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(u(size * 0.4))
-                        .child(div().flex_none().size(u(size * 0.95)).child(
-                            crate::shapes::progress_ring(
-                                done as f32 / steps.len().max(1) as f32,
-                                color(KEYCAP_BORDER),
-                                color(TOOL_OK),
-                            ),
-                        ))
-                        .child(
-                            mono(size * 0.92, TEXT_HINT)
-                                .child(SharedString::from(format!("{done} of {}", steps.len()))),
+    let head =
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .child(text_w(size, TEXT_PROSE, WEIGHT_MEDIUM).child("Plan"))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(u(size * 0.4))
+                    .child(div().flex_none().size(u(size * 0.95)).child(
+                        crate::shapes::progress_ring(
+                            done as f32 / steps.len().max(1) as f32,
+                            color(KEYCAP_BORDER),
+                            color(TOOL_OK),
                         ),
-                )
-                .children(dismiss.map(|f| {
-                    div()
-                        .id(("plan-dismiss", key))
-                        .debug_selector(|| "plan-dismiss".to_string())
-                        .cursor_pointer()
-                        .px(u(size * 0.3))
-                        .rounded(u(4.))
-                        .hover(|s| s.bg(color(ATTACH_OPEN)))
-                        .child(icon(Icon::X, u(size), color(TEXT_HINT)))
-                        .on_click(move |_, w, cx| f(w, cx))
-                })),
-        );
+                    ))
+                    .child(
+                        mono(size * 0.92, TEXT_HINT)
+                            .child(SharedString::from(format!("{done} of {}", steps.len()))),
+                    ),
+            );
     let rows = steps.into_iter().enumerate().map(|(i, (t, m))| {
         let mark: AnyElement = match m {
             PlanMark::Done => icon(Icon::Check, u(glyph), color(TOOL_OK)).into_any_element(),
@@ -578,6 +573,39 @@ pub fn plan_card(
             .child(body)
             .child(div().flex_none().w(u(size * 1.1)).child(mark))
     });
+    let foot = (pin.is_some() || dismiss.is_some()).then(|| {
+        div()
+            .flex()
+            .items_center()
+            .gap(u(6.))
+            .pt(u(4.))
+            .children(pin.map(|f| {
+                div()
+                    .id(("plan-pin", key))
+                    .debug_selector(|| "plan-pin".to_string())
+                    .cursor_pointer()
+                    .px(u(9.))
+                    .py(u(4.))
+                    .rounded(u(7.))
+                    .bg(color(PILL))
+                    .hover(|s| s.bg(color(ATTACH_OPEN)))
+                    .child(text_w(TYPE_META, TEXT_PROSE, WEIGHT_MEDIUM).child("Pin to View"))
+                    .on_click(move |_, w, cx| f(w, cx))
+            }))
+            .children(dismiss.map(|f| {
+                div()
+                    .id(("plan-dismiss", key))
+                    .debug_selector(|| "plan-dismiss".to_string())
+                    .ml_auto()
+                    .cursor_pointer()
+                    .px(u(9.))
+                    .py(u(4.))
+                    .rounded(u(7.))
+                    .hover(|s| s.bg(color(ATTACH_OPEN)))
+                    .child(text_w(TYPE_META, TEXT_PLACEHOLDER, WEIGHT_MEDIUM).child("Dismiss"))
+                    .on_click(move |_, w, cx| f(w, cx))
+            }))
+    });
     div()
         .w_full()
         .flex()
@@ -591,6 +619,137 @@ pub fn plan_card(
         .border_color(color(KEYCAP_BORDER))
         .child(head)
         .children(rows)
+        .children(foot)
+}
+
+/// The status mark at the left of a progress list row (artifact `.cp-st`): a 9 px circle for
+/// todo, a green check for done, a turning spinner for doing.
+fn progress_mark(mark: PlanMark, spin_key: usize) -> AnyElement {
+    let inner: AnyElement = match mark {
+        PlanMark::Done => icon(Icon::Check, u(12.), color(TOOL_OK)).into_any_element(),
+        PlanMark::Doing => crate::motion::pulse(
+            icon(Icon::LoaderCircle, u(12.), color(ACCENT_TEXT)),
+            ("prog-spin", spin_key),
+            750,
+            |i, t| i.with_transformation(gpui::Transformation::rotate(gpui::percentage(t))),
+        ),
+        PlanMark::Todo => div()
+            .size(u(9.))
+            .rounded_full()
+            .border(u(1.5))
+            .border_color(color(TEXT_FAINT))
+            .into_any_element(),
+    };
+    div()
+        .flex_none()
+        .size(u(14.))
+        .mt(u(2.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(inner)
+        .into_any_element()
+}
+
+/// The merged Progress tab body (artifact `.cp-list.tv-prog`, `.tv-empty`, `.tv-step`):
+/// Claude's read-only plan steps, then the user's clickable own items, or "No progress yet."
+/// when both are empty, followed by the "Add a step" input box.
+pub fn progress_list(
+    size: f32,
+    plan: Vec<(String, PlanMark)>,
+    mine: Vec<(String, bool)>,
+    key: usize,
+    on_toggle: ItemHandler,
+    input: AnyElement,
+) -> Div {
+    let empty = plan.is_empty() && mine.is_empty();
+    let row_text = |t: String, mark: PlanMark| {
+        let c = match mark {
+            PlanMark::Done => TEXT_PLACEHOLDER,
+            PlanMark::Doing => TEXT,
+            PlanMark::Todo => TEXT_PROSE,
+        };
+        let d = div()
+            .flex_1()
+            .min_w_0()
+            .font_family(ui_font())
+            .text_size(u(size))
+            .line_height(gpui::relative(1.4))
+            .text_color(color(c))
+            .whitespace_normal()
+            .child(SharedString::from(t));
+        if mark == PlanMark::Done {
+            d.line_through()
+        } else {
+            d
+        }
+    };
+    let plan_rows = plan.into_iter().enumerate().map(|(i, (t, m))| {
+        div()
+            .flex()
+            .items_start()
+            .gap(u(9.))
+            .px(u(10.))
+            .py(u(4.))
+            .child(progress_mark(m, key.wrapping_add(i)))
+            .child(row_text(t, m))
+            .into_any_element()
+    });
+    let own_rows = mine.into_iter().enumerate().map(|(i, (t, done))| {
+        let on = on_toggle.clone();
+        let mark = if done { PlanMark::Done } else { PlanMark::Todo };
+        div()
+            .id(("own-step", i))
+            .debug_selector(move || format!("own-step-{i}"))
+            .flex()
+            .items_start()
+            .gap(u(9.))
+            .px(u(10.))
+            .py(u(4.))
+            .cursor_pointer()
+            .child(progress_mark(mark, key.wrapping_add(1000 + i)))
+            .child(row_text(t, mark))
+            .on_click(move |_, w, cx| on(i, w, cx))
+            .into_any_element()
+    });
+    let content: AnyElement = if empty {
+        div()
+            .mx(u(10.))
+            .my(u(8.))
+            .font_family(ui_font())
+            .text_size(u(size))
+            .line_height(gpui::relative(1.5))
+            .text_color(color(TEXT_PLACEHOLDER))
+            .whitespace_normal()
+            .child("No progress yet.")
+            .into_any_element()
+    } else {
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .py(u(2.))
+            .children(plan_rows)
+            .children(own_rows)
+            .into_any_element()
+    };
+    let input_box = div()
+        .mx(u(10.))
+        .mt(u(4.))
+        .mb(u(12.))
+        .px(u(10.))
+        .py(u(7.))
+        .rounded(u(8.))
+        .bg(color(WINDOW_RAISED))
+        .child(input);
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .px(u(6.))
+        .py(u(10.))
+        .child(content)
+        .child(input_box)
 }
 
 /// A click on own item `i` of a progress tab.
@@ -655,18 +814,24 @@ pub fn progress_items(
         )
 }
 
-/// The quiet "Plan  2/5" line that stands for a dismissed plan card. It is the whole click target.
+/// The quiet "Progress · 2/5" line that stands for a dismissed or pinned plan card. It is the
+/// whole click target (artifact `.tplan`).
 pub fn plan_note(size: f32, done: usize, total: usize) -> Div {
     div()
         .flex()
         .items_center()
-        .gap(u(size * 0.5))
-        .px(u(size * 0.6))
-        .py(u(size * 0.3))
-        .rounded(u(6.))
-        .bg(color(WINDOW_RAISED))
+        .gap(u(7.))
+        .px(u(size * 0.5))
+        .py(u(3.))
+        .rounded(u(5.))
         .child(
-            mono(size * 0.92, TEXT_HINT).child(SharedString::from(format!("Plan {done}/{total}"))),
+            mono(size * 0.92, TEXT_PROSE)
+                .font_weight(WEIGHT_MEDIUM)
+                .child("Progress"),
+        )
+        .child(
+            mono(size * 0.92, TEXT_PLACEHOLDER)
+                .child(SharedString::from(format!("· {done}/{total}"))),
         )
 }
 
