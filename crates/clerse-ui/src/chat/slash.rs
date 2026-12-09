@@ -234,6 +234,9 @@ pub fn not_supported(name: &str) -> String {
     format!("/{name} is not supported in Clerse (it only works in the terminal)")
 }
 
+/// What the list box says when the daemon refused `/clear` because a turn is running.
+pub const CLEAR_BUSY: &str = "a turn is running: stop it first, then /clear";
+
 /// What Enter on a whole `/command` does (`slashRun`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Run {
@@ -440,6 +443,16 @@ impl SlashMenu {
         }
     }
 
+    /// Show `message` in the list box in place of the rows, until the text changes or the input
+    /// loses the keys.
+    pub fn say(&mut self, message: String) {
+        if !self.shows() {
+            self.opened += 1;
+        }
+        self.kind = None;
+        self.message = Some(message);
+    }
+
     /// `slashRun` on `text`: `None` sends it as typed.
     fn run(&mut self, text: &str, rows: &[Row]) -> Option<Outcome> {
         match run(text, rows) {
@@ -448,11 +461,7 @@ impl SlashMenu {
                 Some(Outcome::Native(n))
             }
             Run::TerminalOnly(m) => {
-                if !self.shows() {
-                    self.opened += 1;
-                }
-                self.kind = None;
-                self.message = Some(m);
+                self.say(m);
                 Some(Outcome::Handled)
             }
             Run::Send => None,

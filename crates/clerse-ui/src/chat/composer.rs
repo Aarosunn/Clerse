@@ -159,12 +159,29 @@ impl Workbench {
         self.sync(cx);
     }
 
+    /// A `chat.clear` the daemon refused (`busy`): the list box says why where it explains a
+    /// terminal-only command. Nothing was cleared.
+    pub(crate) fn say_clear_refused(&mut self, cx: &mut Context<Self>) {
+        if self.live_mut().is_some_and(|l| l.model.take_clear_busy()) {
+            self.slash.say(slash::CLEAR_BUSY.into());
+            self.sync(cx);
+        }
+    }
+
     /// A Clerse shortcut typed or picked in the `/` list (the artifact's `SLASH_NATIVE`).
     fn slash_native(&mut self, n: Native, window: &mut Window, cx: &mut Context<Self>) {
         match n {
-            // C21u gives `/clear` its action (the "cleared" divider, a fresh session); until
-            // then picking it only closes the list.
-            Native::Clear => {}
+            // Nothing changes here: the divider shows when the daemon's `chat_cleared` arrives, a
+            // refusal (a turn is running) when its answer does (`say_clear_refused`).
+            Native::Clear => {
+                if let Some((win, _)) = self.composer_now() {
+                    self.with_live(window, cx, |l| {
+                        l.send_all(vec![Call::ChatClear {
+                            node_id: win as NodeId,
+                        }]);
+                    });
+                }
+            }
             Native::Plan => self.toggle_plan(window, cx),
             Native::Model => self.open_menu(Menu::Model, window, cx),
             Native::Effort => {

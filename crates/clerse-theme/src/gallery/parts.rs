@@ -301,6 +301,14 @@ pub(super) fn parts_page() -> impl IntoElement {
         )
         .child(at((1100., 640., 440., 16.)).child(caption("mode pill; bypass = the approvals-off cue")))
         .child(at((1100., 670., 440., 30.)).child(mode_pills_demo()))
+        .child(at((40., 896., 400., 16.)).child(caption("/clear divider (fresh, then later)")))
+        .child(
+            at((40., 914., 560., 60.))
+                .flex()
+                .flex_col()
+                .child(divider_row(12., "cleared \u{b7} next message starts a fresh session"))
+                .child(divider_row(12., "cleared")),
+        )
         .child(at((40., 640., 400., 16.)).child(caption("hit zones: chat (head 34)")))
         .child(hit_zones_demo(
             (40., 670., 300., 220.),

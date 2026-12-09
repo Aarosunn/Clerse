@@ -183,6 +183,15 @@ pub fn tool_view(
         Item::Stopped(t) => {
             ui::quiet_row(size, None, "stopped", t.as_deref().unwrap_or("")).into_any_element()
         }
+        Item::Cleared { fresh } => ui::divider_row(
+            size,
+            if *fresh {
+                "cleared \u{b7} next message starts a fresh session"
+            } else {
+                "cleared"
+            },
+        )
+        .into_any_element(),
         Item::Description { text, by_agent } => {
             let by = if *by_agent { "  · by Claude" } else { "" };
             ui::quiet_row(size, None, "About", &format!("{text}{by}")).into_any_element()

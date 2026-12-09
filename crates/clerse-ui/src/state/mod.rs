@@ -303,6 +303,8 @@ pub struct Model {
     pub btw_armed: bool,
     /// A refused or unsent `aside.ask` (node, question), until the UI puts it back.
     pub refused_ask: Option<(NodeId, String)>,
+    /// The daemon refused a `chat.clear` because a turn is running, until the UI says so.
+    pub clear_busy: bool,
     /// `E`: the next Enter saves the composer text as this chat's description (its root node id).
     pub desc_armed: Option<NodeId>,
     /// Chips above the text box: what the next turn carries (`attach`).
@@ -420,6 +422,7 @@ impl Model {
             undo: Undo::default(),
             btw_armed: false,
             refused_ask: None,
+            clear_busy: false,
             desc_armed: None,
             attachments: vec![],
             queued_attachments: vec![],
@@ -511,6 +514,26 @@ impl Model {
     /// Window `head`'s stored permission mode (`ask` until the daemon says otherwise).
     pub fn permission_mode(&self, head: NodeId) -> clerse_protocol::PermissionMode {
         self.modes.get(&head).copied().unwrap_or_default()
+    }
+
+    /// Window `head` is now in `epoch` (`chat.clear` answer or `chat_cleared`): its head node
+    /// carries it, as `node.list` does after a reconnect, so the divider is derived from nodes
+    /// alone. True when this moved the window on (an answer repeating an event does not).
+    fn remember_epoch(&mut self, head: NodeId, epoch: u32) -> bool {
+        let Some(i) = self.index_of(head) else {
+            return false;
+        };
+        let content = &mut self.nodes[i].content;
+        let moved = epoch > content.window_session_epoch.unwrap_or(0);
+        if moved {
+            content.window_session_epoch = Some(epoch);
+        }
+        moved
+    }
+
+    /// The refusal of a `chat.clear` (a turn is running), once, for the composer to show.
+    pub fn take_clear_busy(&mut self) -> bool {
+        std::mem::take(&mut self.clear_busy)
     }
 
     fn remember_mode(&mut self, head: NodeId, mode: clerse_protocol::PermissionMode) {

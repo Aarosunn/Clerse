@@ -214,6 +214,11 @@ impl Model {
             {
                 return vec![];
             }
+            // A clear while a turn runs: nothing changed; the composer says why.
+            Err(e) if matches!(call, Call::ChatClear { .. }) && e.code == ErrorCode::Busy => {
+                self.clear_busy = true;
+                return vec![];
+            }
             Err(e) => {
                 // The Hub's New: taken before `on_send_failed` drops it.
                 let hub = matches!(call, Call::ProjectAdd { .. }) && self.hub_add(call).is_some();
@@ -546,6 +551,12 @@ impl Model {
                 }
                 vec![]
             }
+            Call::ChatClear { .. } => {
+                if let Some(c) = parse::<clerse_protocol::ChatCleared>(value) {
+                    self.remember_epoch(c.node_id, c.session_epoch);
+                }
+                vec![]
+            }
             Call::ChatCommands { node_id } => {
                 if let Some(c) = parse::<Vec<clerse_protocol::SlashCommand>>(value) {
                     self.remember_commands(*node_id, c);
@@ -822,7 +833,16 @@ impl Model {
             Event::ChatModeUpdated { node_id, mode } => {
                 self.remember_mode(node_id, mode);
             }
-            Event::ChatCleared { .. } => {}
+            Event::ChatCleared {
+                node_id,
+                session_epoch,
+            } => {
+                // The event comes once per real clear, before the answer: it says so here.
+                if self.remember_epoch(node_id, session_epoch) {
+                    self.status = "chat cleared: your next message starts a fresh session".into();
+                    self.scope_status(node_id);
+                }
+            }
             Event::SubagentUpdated { .. } => {}
             Event::AsideDelta { aside_id, text } => {
                 if let Some(a) = self.asides.iter_mut().find(|a| a.id == aside_id) {

@@ -27,6 +27,7 @@ impl Workbench {
     pub(crate) fn refresh(&mut self, cx: &mut Context<Self>) {
         self.place_new_view();
         self.return_refused_ask(cx);
+        self.say_clear_refused(cx);
         // The chat's commands may have arrived (`chat.commands`, `chat_commands_updated`).
         self.slash_refresh();
         let Source::Live(l) = &mut self.source else {

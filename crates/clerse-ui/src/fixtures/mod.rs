@@ -18,7 +18,7 @@ pub fn all_names() -> Vec<&'static str> {
 
 /// Dev-only canvas fixtures (not mockups): `canvas-md` shows Markdown through the real parser;
 /// `splash` is the empty canvas with the launch splash over it (main.rs turns the splash on).
-pub const DEV: [&str; 23] = [
+pub const DEV: [&str; 24] = [
     "canvas-md",
     "splash",
     "canvas-turns",
@@ -54,6 +54,8 @@ pub const DEV: [&str; 23] = [
     "canvas-expanded",
     // C20b: canvas-1 with `/` typed in its composer (main.rs types it): the `/` list open.
     "canvas-slash",
+    // C21u: canvas-1's chat with messages, a `/clear` divider, then one more message.
+    "canvas-cleared",
 ];
 
 /// Menu and overlay fixtures: loaded by `menu::load` (a `MenuScene`, not a [`Scene`]).
@@ -181,6 +183,7 @@ pub fn load(name: &str) -> Option<Scene> {
         "canvas-5" => canvas_5(),
         "canvas-md" => canvas_md(),
         "canvas-turns" => canvas_turns(),
+        "canvas-cleared" => canvas_cleared(),
         "canvas-plan" => canvas_plan(),
         "canvas-progress" => canvas_progress(),
         "canvas-viewer-tabs" => canvas_viewer_tabs(),
@@ -261,6 +264,29 @@ fn canvas_md() -> Scene {
                     attachments: vec![],
                     streaming: false,
                 },
+            ];
+        }
+    }
+    scene
+}
+
+/// C21u: the main chat of canvas-1 with two messages, a `/clear` divider, then one more message.
+fn canvas_cleared() -> Scene {
+    let mut scene = canvas_1();
+    scene.links.clear();
+    let main = scene.selected;
+    for w in scene.windows.iter_mut().filter(|w| Some(w.id) == main) {
+        w.scroll_end = true;
+        if let Body::Thread { items, .. } = &mut w.body {
+            *items = vec![
+                user("Rewrite the retry loop"),
+                asst(
+                    vec![s("Done: the loop backs off twice, then gives up")],
+                    vec![],
+                ),
+                Item::Cleared { fresh: false },
+                user("Now the settings"),
+                asst(vec![s("Fresh session: I read the settings file")], vec![]),
             ];
         }
     }

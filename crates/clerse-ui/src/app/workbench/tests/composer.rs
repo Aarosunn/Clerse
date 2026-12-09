@@ -573,3 +573,81 @@ fn the_slash_list_owns_the_composer_keys_runs_plan_and_sends_unknown_commands_as
     cx.run_until_parked();
     assert_eq!(lit(cx), None);
 }
+
+#[gpui::test]
+fn slash_clear_asks_the_daemon_and_the_divider_waits_for_its_event(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.update(|w, _| w.activate_window());
+    sent(&wb, cx);
+    let divider = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, _| {
+            let w = t.scene.windows.iter().find(|w| w.id == 1).unwrap();
+            let Body::Thread { items, .. } = &w.body else {
+                panic!("a thread")
+            };
+            items
+                .iter()
+                .any(|i| matches!(i, Item::Cleared { fresh: true }))
+        })
+    };
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("/clear");
+    cx.simulate_keystrokes("enter");
+    // Asked for the window, nothing sent as a turn, nothing changed yet.
+    let clear = Call::ChatClear { node_id: 1 };
+    assert_eq!(
+        sent(&wb, cx),
+        vec![Call::ChatCommands { node_id: 1 }, clear.clone()]
+    );
+    assert!(!divider(&wb, cx));
+    incoming(
+        &wb,
+        cx,
+        Incoming::msg(ServerMsg::event(Event::ChatCleared {
+            node_id: 1,
+            session_epoch: 1,
+        })),
+    );
+    assert!(divider(&wb, cx));
+    assert_eq!(
+        wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone()),
+        "chat cleared: your next message starts a fresh session"
+    );
+}
+
+#[gpui::test]
+fn a_busy_refusal_of_slash_clear_says_why_and_changes_nothing(cx: &mut TestAppContext) {
+    use clerse_protocol::{ErrorCode, RpcError};
+    let (wb, cx) = open_live(cx);
+    cx.update(|w, _| w.activate_window());
+    sent(&wb, cx);
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("/clear");
+    cx.simulate_keystrokes("enter");
+    let clear = Call::ChatClear { node_id: 1 };
+    assert_eq!(
+        sent(&wb, cx),
+        vec![Call::ChatCommands { node_id: 1 }, clear.clone()]
+    );
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            l.model
+                .on_response(&clear, Err(RpcError::new(ErrorCode::Busy, "busy")));
+            l.dirty = true;
+        })
+    });
+    cx.run_until_parked();
+    wb.read_with(cx, |t, cx| {
+        let w = t.windows.get(&1).expect("the chat's window").read(cx);
+        let shown = w.composer_ui.as_ref().and_then(|c| c.suggest.clone());
+        let Some(SuggestBody::Message(m)) = shown.map(|s| s.body) else {
+            panic!("the list box says why")
+        };
+        assert_eq!(m.as_ref(), "a turn is running: stop it first, then /clear");
+        let scene = t.scene.windows.iter().find(|w| w.id == 1).unwrap();
+        let Body::Thread { items, .. } = &scene.body else {
+            panic!("a thread")
+        };
+        assert!(!items.iter().any(|i| matches!(i, Item::Cleared { .. })));
+    });
+}

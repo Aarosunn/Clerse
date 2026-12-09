@@ -1718,3 +1718,87 @@ fn a_chat_dragged_while_its_frame_is_hidden_has_a_fitting_frame_when_shown() {
     let frame = d.scene.drawn_sections().iter().find(|s| s.id == MAIN);
     assert_eq!(frame.map(|s| s.rect), fit);
 }
+
+/// `chain()` with the second turn (nodes 3 and 4) created in epoch `e`.
+fn cleared_chain(e: u32) -> Vec<Node> {
+    let mut nodes = chain();
+    nodes[2].content.session_epoch = e;
+    nodes[3].content.session_epoch = e;
+    nodes
+}
+
+#[test]
+fn a_clear_between_two_messages_is_one_divider_between_them() {
+    let d = run(&model(cleared_chain(1)), &UiState::default());
+    let it = items(&d, 1);
+    assert_eq!(it.len(), 5);
+    assert_eq!(it[2], Item::Cleared { fresh: false });
+    assert!(matches!(&it[1], Item::Assistant { .. }));
+    assert!(matches!(&it[3], Item::User(_)));
+    // The divider belongs to the first message after it: the cursor can sit there.
+    assert_eq!(d.node_of_item.get(&(1, 2)), Some(&3));
+}
+
+#[test]
+fn several_clears_are_several_dividers() {
+    let mut nodes = vec![
+        u(1, None),
+        a(2, 1),
+        u(3, Some(2)),
+        a(4, 3),
+        u(5, Some(4)),
+        a(6, 5),
+    ];
+    for (i, epoch) in [(2, 1), (3, 1), (4, 2), (5, 2)] {
+        nodes[i].content.session_epoch = epoch;
+    }
+    let d = run(&model(nodes), &UiState::default());
+    let dividers: Vec<usize> = (items(&d, 1).iter().enumerate())
+        .filter(|(_, it)| matches!(it, Item::Cleared { .. }))
+        .map(|(i, _)| i)
+        .collect();
+    assert_eq!(dividers, [2, 5]);
+}
+
+#[test]
+fn a_cleared_window_with_nothing_sent_ends_in_the_fresh_session_divider() {
+    // Straight from `node.list` (a reconnect or a daemon restart): the head carries the epoch.
+    let mut nodes = chain();
+    nodes[0].content.window_session_epoch = Some(1);
+    let d = run(&model(nodes), &UiState::default());
+    assert_eq!(items(&d, 1).last(), Some(&Item::Cleared { fresh: true }));
+    assert_eq!(items(&d, 1).len(), 5);
+}
+
+#[test]
+fn the_chat_cleared_event_adds_the_trailing_divider_and_a_later_message_settles_it() {
+    let mut m = model(chain());
+    m.apply(Event::ChatCleared {
+        node_id: 1,
+        session_epoch: 1,
+    });
+    let d = run(&m, &UiState::default());
+    assert_eq!(items(&d, 1).last(), Some(&Item::Cleared { fresh: true }));
+    // The next message is created in epoch 1: the divider moves above it and loses its tail.
+    let mut sent = cleared_chain(1);
+    sent[0].content.window_session_epoch = Some(1);
+    let d = run(&model(sent), &UiState::default());
+    let it = items(&d, 1);
+    assert_eq!(it[2], Item::Cleared { fresh: false });
+    assert!(!it.iter().skip(3).any(|i| matches!(i, Item::Cleared { .. })));
+}
+
+#[test]
+fn a_branch_made_after_a_clear_has_no_divider_of_its_own_start() {
+    // Branch window 5 forks from node 2 and was created in epoch 1: nothing to divide.
+    let mut nodes = chain();
+    nodes.extend([u(5, Some(2)), a(6, 5)]);
+    nodes[4].content.session_epoch = 1;
+    nodes[5].content.session_epoch = 1;
+    let d = run(&model(nodes), &UiState::default());
+    assert!(
+        !items(&d, 5)
+            .iter()
+            .any(|i| matches!(i, Item::Cleared { .. }))
+    );
+}
