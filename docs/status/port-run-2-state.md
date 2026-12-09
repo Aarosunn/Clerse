@@ -8,7 +8,7 @@ Start: main at `03adf7c` + prep commits; baseline 957 passed, 13 skipped. Night 
 
 | Batch | Lane | Status | Depends on | Port-safe | Commits | Shots | Calls / notes |
 |---|---|---|---|---|---|---|---|
-| C0 shared components + component map | A | todo |  | | | | |
+| C0 shared components + component map | A | doing (c2 opus, 22:10) |  | b5f9d69 | | | |
 | C5 chat default size | A | todo | C0 | | | | |
 | C6 resize handles | A | todo | C5 | | | | |
 | C7 reset size | A | todo | C6 | | | | |
@@ -51,3 +51,5 @@ Start: main at `03adf7c` + prep commits; baseline 957 passed, 13 skipped. Night 
 ## Log
 (one line per resume, stop, merge, takeover or watchdog event; resume notes at every lane boundary; per-step
 heartbeat goes to `target-port-run/heartbeat.log` as `<time> <lane>:<batch> <step>`)
+- 2026-12-08 22:08 X: run 2 start. Helpers started (port-watchdog.timer, port-artifact-http :8740, port-inhibit, watcher pid in logs/watcher.pid, Monitor). Worktrees wt-B / wt-C already at b5f9d69. Gemini 5h 87% (reset 06:00Z), weekly 72%.
+- 2026-12-08 22:10 X: C0 launched on claude2 Opus via run-retry (refs/port-safe/C0 = b5f9d69). RESUME NOTE: lane A = C0 (c2, logs/C0.c2.ndjson); lanes B and C wait for C0 (plan: C0 before the lanes split). On C0 DONE: read report, check commits + gate numbers, launch R-C0 review on Neon xhigh read-only, then lanes B (C20a+C24a, Neon high in wt-B after `git merge --ff-only main`) and C (C1, c2 sonnet in wt-C) and lane A C5.
