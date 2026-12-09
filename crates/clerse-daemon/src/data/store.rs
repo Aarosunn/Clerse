@@ -42,6 +42,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/0019_allow_rules.sql"),
     include_str!("../../migrations/0020_project_restored_at.sql"),
     include_str!("../../migrations/0021_session_clear.sql"),
+    include_str!("../../migrations/0022_aside_deny_note.sql"),
 ];
 
 pub type DbResult<T> = rusqlite::Result<T>;
@@ -757,6 +758,26 @@ impl Store {
             params![id, sid],
         )?;
         Ok(())
+    }
+
+    /// Sets or clears the btw's pending denial note (migration 0022).
+    pub fn set_aside_deny_note(&self, id: AsideId, on: bool) -> DbResult<()> {
+        self.db().execute(
+            "UPDATE asides SET deny_note = ?2 WHERE id = ?1",
+            params![id, on],
+        )?;
+        Ok(())
+    }
+
+    /// True once: when `reply` is the reply of a btw branch whose btw had tool calls denied.
+    /// Clears the flag as it is read.
+    pub fn take_deny_note(&self, reply: NodeId) -> DbResult<bool> {
+        let n = self.db().execute(
+            "UPDATE asides SET deny_note = 0 WHERE deny_note = 1
+               AND branch_node_id = (SELECT parent_id FROM nodes WHERE id = ?1)",
+            [reply],
+        )?;
+        Ok(n > 0)
     }
 
     pub fn aside_session(&self, id: AsideId) -> DbResult<Option<String>> {
@@ -1628,6 +1649,60 @@ mod tests {
         );
         // The next collection gets a fresh id, after the migrated ones.
         assert_eq!(s.add_collection("Next").unwrap().unwrap().id, 6);
+    }
+
+    #[test]
+    fn migration_22_adds_the_deny_note_flag_off_and_it_is_taken_once() {
+        // An existing database (migrations 0001-0021) with a btw: the new column starts at 0.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v21.db");
+        let conn = Connection::open(&path).unwrap();
+        migrate(&conn, &MIGRATIONS[..21]).unwrap();
+        conn.execute(
+            "INSERT INTO projects (id, path, name, created_at) VALUES (1, '/x', 'x', 0)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO asides (id, project_id, status, question, content_json, created_at, updated_at)
+             VALUES (1, 1, 'done', 'q', '{}', 1, 1)",
+            [],
+        )
+        .unwrap();
+        drop(conn);
+        let s = Store::open(&path).unwrap();
+        let flag = |id| -> i64 {
+            s.db()
+                .query_row("SELECT deny_note FROM asides WHERE id = ?1", [id], |r| {
+                    r.get(0)
+                })
+                .unwrap()
+        };
+        assert_eq!(flag(1), 0, "an old btw owes no note");
+        // On a fresh database too: a btw branch owes the note once, to its first turn only.
+        let p = s.add_project("/p", "p").unwrap();
+        let node = |parent, role| {
+            s.insert_node(p.id, parent, role, NodeStatus::Done, NodeContent::default())
+                .unwrap()
+                .id
+        };
+        let root = node(None, Role::User);
+        let reply = node(Some(root), Role::Assistant);
+        let branch = node(Some(reply), Role::User);
+        let branch_reply = node(Some(branch), Role::Assistant);
+        let aside = s.insert_aside(p.id, Some(reply), None, "q").unwrap();
+        s.set_aside_branch(aside.id, branch).unwrap();
+        assert!(
+            !s.take_deny_note(branch_reply).unwrap(),
+            "no denials: no note"
+        );
+        s.set_aside_deny_note(aside.id, true).unwrap();
+        assert!(
+            !s.take_deny_note(reply).unwrap(),
+            "only the branch's own reply takes it"
+        );
+        assert!(s.take_deny_note(branch_reply).unwrap());
+        assert!(!s.take_deny_note(branch_reply).unwrap(), "sent once");
     }
 
     #[test]

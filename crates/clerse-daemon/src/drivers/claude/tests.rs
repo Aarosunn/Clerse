@@ -209,6 +209,19 @@ fn api_error_fixture_maps_to_the_api_error_end() {
 }
 
 #[test]
+fn a_btw_result_counts_the_denials_the_cli_recorded() {
+    // `aside_deny`: the CLI denied the btw's Write and Bash; `allow` was never denied anything.
+    assert!(matches!(
+        fixture("aside_deny").last(),
+        Some(CliEvent::Result { denials: 2, .. })
+    ));
+    assert!(matches!(
+        fixture("allow").last(),
+        Some(CliEvent::Result { denials: 0, .. })
+    ));
+}
+
+#[test]
 fn gone_fixture_takes_its_reason_from_errors() {
     // Real `--resume` of a missing session: `error_during_execution`, no `result` text.
     match fixture("gone").last() {
