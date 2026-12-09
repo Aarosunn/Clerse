@@ -405,6 +405,30 @@ fn tidy_tiles_the_chats_view_in_one_step_and_u_puts_it_back(cx: &mut TestAppCont
     };
     assert_eq!(rect_of(&wb, cx, v), tile, "tiled beside {c:?}");
     assert_eq!(rect_of(&wb, cx, chat), c, "the chat stays put");
+    // The camera goes to fit the chat's section, chat and tile (artifact `camFit`).
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(1000));
+    cx.run_until_parked();
+    let (got, want) = wb.read_with(cx, |t, _| {
+        use crate::canvas::{camera, tidy};
+        let s = (t.scene.windows.iter().find(|w| w.id == chat))
+            .and_then(|w| w.section)
+            .unwrap();
+        let b = tidy::section_box(&t.scene.windows, s, &[]).unwrap();
+        let vp = t.last_canvas.unwrap();
+        (
+            t.target_camera(),
+            camera::cam_fit(camera::chat_fit_box(b), vp),
+        )
+    });
+    let ((x, y), zoom) = want;
+    assert!(
+        (got.pan.x - x).abs() < 0.01
+            && (got.pan.y - y).abs() < 0.01
+            && (got.zoom - zoom).abs() < 1e-4,
+        "the camera fits the section: {got:?} vs {want:?}"
+    );
+    sent(&wb, cx); // the camera's own save (no undo step)
     cx.simulate_keystrokes("u");
     let calls = sent(&wb, cx);
     assert!(
