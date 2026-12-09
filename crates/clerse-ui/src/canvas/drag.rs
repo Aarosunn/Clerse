@@ -255,11 +255,16 @@ pub fn hold_cursor(style: CursorStyle) -> impl IntoElement {
 
 impl Workbench {
     /// A left press on hit zone `zone` of window `id` at screen point `at`: a move by the head,
-    /// or a resize by an edge.
+    /// or a resize by an edge. A hold that starts stops a camera glide (like a pan), so the
+    /// camera does not slide on under the held window and pull it off the pointer.
     pub(crate) fn start_hold(&mut self, id: WinId, zone: HitZone, at: Point<Pixels>) {
         match zone {
             HitZone::Head => self.start_move(id, at),
             _ => self.start_resize(id, zone, at),
+        }
+        if self.win_hold.is_some() {
+            self.glide = None;
+            self.camera_auto = false;
         }
     }
 

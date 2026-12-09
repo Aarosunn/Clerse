@@ -1101,3 +1101,24 @@ fn drag_by_title_or_tab_does_not_fire_double_click_and_jitter_is_not_a_move(
         "double-click with 2x1 px jitter must not save a spurious move"
     );
 }
+
+/// R-A3 #5: grabbing a head mid-glide stops the glide (like a pan or a minimap drag), so the
+/// camera does not slide on under the held window and pull it off the pointer.
+#[gpui::test]
+fn grabbing_a_head_stops_a_camera_glide(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    let at = head_of(cx, 1).center();
+    wb.update(cx, |t, _| {
+        let shown = ((t.camera.pan.x, t.camera.pan.y), t.camera.zoom);
+        let to = ((shown.0.0 + 300., shown.0.1), shown.1 * 0.8);
+        t.glide = Some(Glide::retarget(None, shown, to, t.now_ms(), 180.));
+        t.camera_auto = true;
+        t.start_hold(1, clerse_theme::components::HitZone::Head, at);
+        assert!(matches!(
+            t.win_hold,
+            Some(crate::canvas::drag::Hold::Move(_))
+        ));
+        assert!(t.glide.is_none(), "the grab stops the glide");
+        assert!(!t.camera_auto, "the camera is the user's again");
+    });
+}
