@@ -14,8 +14,9 @@
 //! pointer travelled [`MOVE_SLOP`], so hand jitter on a double-click (rename, focus) is no move,
 //! and the release of a real move does not also count as a click on the head (the workbench's
 //! `suppress_head_click`, from [`HoldEnd::Moved`]). A move carries a list of windows
-//! ([`carried`]): a chat carries its section (C9, artifact `moveOwned`, index.html 4559), every
-//! one moved by the same delta; windows with a derived spot get a placement on the release, so
+//! ([`carried`]): a chat carries its section (C9, artifact `moveOwned`, index.html 4559), a
+//! branch its sub-branches and their Views (artifact `kids`, index.html 3004), every one moved
+//! by the same delta; windows with a derived spot get a placement on the release, so
 //! the whole section lands where it was dropped. Its frame follows on its own: derive fits it
 //! round its windows (`layout::row_fill`).
 //!
@@ -25,7 +26,7 @@
 
 use std::collections::HashMap;
 
-use clerse_protocol::{Call, CanvasLayout};
+use clerse_protocol::{Call, CanvasLayout, NodeId};
 use clerse_theme::components::HitZone;
 use gpui::{Context, CursorStyle, IntoElement, Pixels, Point, Styled, Window, canvas};
 
@@ -138,22 +139,34 @@ pub fn label(w: &Win, is_chat: bool) -> String {
     }
 }
 
-/// The windows a move of window `id` carries, `id` first. A chat carries its section: every
-/// window drawn in its row, i.e. its branch windows and its Views (artifact `moveOwned`: its
-/// free Views, its branches, its tool panel). A branch moves alone (C8). Windows of other rows,
-/// the Parked column and pinned files never ride along.
+/// The windows a move of window `id` carries, `id` first, then the others in drawing order. A
+/// chat carries its section: every window drawn in its row, i.e. its branch windows and its
+/// Views (artifact `moveOwned`: its free Views, its branches, its tool panel). A branch carries
+/// what hangs off it in its row, at any depth: its sub-branches and the Views made at its turns
+/// or theirs (artifact `kids`, index.html 3004). `owner(w)` is the window `w` hangs off: a
+/// branch's parent window, a View's window (where it was made); `None` for a chat. Windows of
+/// other rows, the Parked column and pinned files never ride along.
 ///
 /// Rust has no "loose" View (the artifact's Add-menu View that no chat owns): every View is
 /// drawn in the row of the chat it was made at and its frame holds it, so it moves with it.
-pub fn carried(windows: &[Win], id: WinId, is_chat: bool) -> Vec<WinId> {
-    let section = windows
-        .iter()
-        .find(|w| w.id == id)
-        .and_then(|w| w.section)
-        .filter(|_| is_chat);
+pub fn carried(
+    windows: &[Win],
+    id: WinId,
+    is_chat: bool,
+    owner: impl Fn(WinId) -> Option<WinId>,
+) -> Vec<WinId> {
+    let Some(section) = windows.iter().find(|w| w.id == id).and_then(|w| w.section) else {
+        return vec![id];
+    };
+    // At most one step per window: a chain longer than that would be a cycle.
+    let hangs_off = |w: WinId| {
+        std::iter::successors(owner(w), |&u| owner(u))
+            .take(windows.len())
+            .any(|u| u == id)
+    };
     let rest = windows
         .iter()
-        .filter(|w| w.id != id && section.is_some() && w.section == section)
+        .filter(|w| w.id != id && w.section == Some(section) && (is_chat || hangs_off(w.id)))
         .map(|w| w.id);
     std::iter::once(id).chain(rest).collect()
 }
@@ -348,7 +361,12 @@ impl Workbench {
             .iter()
             .any(|n| n.id as WinId == id && n.parent_id.is_none());
         let windows = &self.scene.windows;
-        let start = carried(windows, id, is_chat)
+        let node_win = |n: Option<NodeId>| n.and_then(|n| l.win_of_node.get(&n).copied());
+        let owner = |w: WinId| match crate::viewer::view_of_win(w) {
+            Some(v) => node_win(l.model.views.iter().find(|x| x.id == v)?.node_id),
+            None => node_win(l.model.nodes[l.model.index_of(w as NodeId)?].parent_id),
+        };
+        let start = carried(windows, id, is_chat, owner)
             .into_iter()
             .filter_map(|c| windows.iter().find(|w| w.id == c))
             .map(|c| (c.id, (c.rect.x, c.rect.y)))
@@ -547,34 +565,69 @@ mod tests {
         }
     }
 
+    /// C9 and R-A3 #4. The branch case used to assert "a branch moves alone" (C8); a branch now
+    /// carries what hangs off it, like the artifact's `kids`.
     #[test]
-    fn a_chat_carries_its_section_and_a_branch_moves_alone() {
+    fn a_chat_carries_its_section_and_a_branch_what_hangs_off_it() {
         use crate::canvas::layout::{PARKED, PINNED, chat_section};
         let (row, next) = (chat_section(0), chat_section(1));
         let view = crate::viewer::view_win;
         let windows = [
             in_section(5, WinKind::Thread, row), // a branch of chat 1, before it in the list
             in_section(1, WinKind::Thread, row),
-            in_section(view(3), WinKind::Diff, row),
-            in_section(8, WinKind::Thread, row), // a branch of the branch
-            in_section(view(4), WinKind::Note, row),
-            in_section(20, WinKind::Thread, next), // another chat and its View
+            in_section(view(3), WinKind::Diff, row), // the chat's View
+            in_section(8, WinKind::Thread, row),     // a branch of the branch
+            in_section(view(4), WinKind::Note, row), // the branch's View
+            in_section(view(7), WinKind::Diff, row), // the sub-branch's View
+            in_section(20, WinKind::Thread, next),   // another chat and its View
             in_section(view(9), WinKind::Diff, next),
-            in_section(6, WinKind::Thread, PARKED), // a parked branch of chat 1
+            in_section(6, WinKind::Thread, PARKED), // a parked branch of the branch
             in_section(crate::derive::pinned_win(0), WinKind::File, PINNED),
         ];
+        let owners = HashMap::from([
+            (5, 1),
+            (view(3), 1),
+            (8, 5),
+            (view(4), 5),
+            (view(7), 8),
+            (view(9), 20),
+            (6, 5),
+        ]);
+        let owner = |w: WinId| owners.get(&w).copied();
         assert_eq!(
-            carried(&windows, 1, true),
-            [1, 5, view(3), 8, view(4)],
+            carried(&windows, 1, true, owner),
+            [1, 5, view(3), 8, view(4), view(7)],
             "the chat first, then its row in drawing order"
         );
-        assert_eq!(carried(&windows, 20, true), [20, view(9)]);
-        assert_eq!(carried(&windows, 5, false), [5], "a branch moves alone");
+        assert_eq!(carried(&windows, 20, true, owner), [20, view(9)]);
         assert_eq!(
-            carried(&[win(1, WinKind::Thread, "main")], 1, true),
+            carried(&windows, 5, false, owner),
+            [5, 8, view(4), view(7)],
+            "a branch carries its sub-branch and their Views, not the chat's View nor a parked one"
+        );
+        assert_eq!(carried(&windows, 8, false, owner), [8, view(7)]);
+        assert_eq!(
+            carried(&[win(1, WinKind::Thread, "main")], 1, true, owner),
             [1],
             "a window in no section carries nothing"
         );
+    }
+
+    /// An owner chain that loops (never from a real tree) ends instead of spinning.
+    #[test]
+    fn a_looping_owner_chain_carries_nothing_extra() {
+        let row = crate::canvas::layout::chat_section(0);
+        let windows = [
+            in_section(5, WinKind::Thread, row),
+            in_section(6, WinKind::Thread, row),
+            in_section(7, WinKind::Thread, row),
+        ];
+        let owner = |w: WinId| match w {
+            6 => Some(7),
+            7 => Some(6),
+            _ => None,
+        };
+        assert_eq!(carried(&windows, 5, false, owner), [5]);
     }
 
     #[test]

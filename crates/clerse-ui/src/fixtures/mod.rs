@@ -471,7 +471,7 @@ fn canvas_section(drag: Option<(f32, f32)>) -> Scene {
     if let Some((dx, dy)) = drag {
         let d = crate::derive::derive(&m, &ui, NOW);
         let windows = &d.scene.windows;
-        let start: Vec<_> = crate::canvas::drag::carried(windows, 1, true)
+        let start: Vec<_> = crate::canvas::drag::carried(windows, 1, true, |_| None)
             .into_iter()
             .filter_map(|id| windows.iter().find(|w| w.id == id))
             .map(|w| (w.id, (w.rect.x, w.rect.y)))
@@ -566,7 +566,7 @@ fn canvas_push(drop_delta: Option<(f32, f32)>) -> Scene {
     if let Some((dx, dy)) = drop_delta {
         let d = crate::derive::derive(&m, &ui, NOW);
         let windows = &d.scene.windows;
-        let start: Vec<_> = crate::canvas::drag::carried(windows, 1, true)
+        let start: Vec<_> = crate::canvas::drag::carried(windows, 1, true, |_| None)
             .into_iter()
             .filter_map(|id| windows.iter().find(|w| w.id == id))
             .map(|w| (w.id, (w.rect.x, w.rect.y)))

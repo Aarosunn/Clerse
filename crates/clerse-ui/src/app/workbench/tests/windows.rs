@@ -1122,3 +1122,84 @@ fn grabbing_a_head_stops_a_camera_glide(cx: &mut TestAppContext) {
         assert!(!t.camera_auto, "the camera is the user's again");
     });
 }
+
+/// R-A3 #4 wiring: dragging a branch by its head carries its sub-branch and the View made at
+/// the sub-branch's turn (artifact `kids`, index.html 3004), saved in one `canvas.set`; the
+/// chat and the chat's own View stay put.
+#[gpui::test]
+fn a_branch_drag_carries_its_sub_branch_and_its_view(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with_tabs(cx);
+    // Chat 1 (nodes 1, 2) -> branch 3 (nodes 3, 4) -> sub-branch 5; View 2 made at node 5.
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.ui.new_chat_size = Some((400., 300.));
+        for n in [
+            node(3, Some(1), Role::User),
+            node(4, Some(3), Role::Assistant),
+            node(5, Some(3), Role::User),
+        ] {
+            l.model.apply(Event::NodeCreated { node: n });
+        }
+        let tabs = l.model.views[0].tabs.clone();
+        l.model.apply(Event::ViewUpdated {
+            view: clerse_protocol::View {
+                node_id: Some(5),
+                ..a_view(2, tabs)
+            },
+        });
+        l.model.select(Some(2));
+        l.dirty = true;
+        t.glide = None;
+        t.camera_auto = false;
+        t.camera.zoom = 0.4;
+        t.camera.pan = point(0., 0.);
+    });
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    let (sub_view, chat_view) = (crate::viewer::view_win(2), crate::viewer::view_win(1));
+    let ids = [1, chat_view, 3, 5, sub_view];
+    let before: Vec<_> = ids.iter().map(|&id| rect_of(&wb, cx, id)).collect();
+    sent(&wb, cx);
+
+    let grab = head_of(cx, 3).center();
+    let to = grab + point(px(60.), px(40.));
+    let m = Modifiers::default();
+    cx.simulate_mouse_move(grab, None, m);
+    cx.simulate_mouse_down(grab, MouseButton::Left, m);
+    cx.simulate_mouse_move(to, Some(MouseButton::Left), m);
+    cx.run_until_parked();
+    let held: Vec<_> = ids.iter().map(|&id| rect_of(&wb, cx, id)).collect();
+    let delta = |i: usize| (held[i].x - before[i].x, held[i].y - before[i].y);
+    assert!(
+        delta(2) != (0., 0.),
+        "the branch moves: {before:?} {held:?}"
+    );
+    assert_eq!(delta(3), delta(2), "the sub-branch rides along");
+    assert_eq!(delta(4), delta(2), "the sub-branch's View rides along");
+    assert_eq!(delta(0), (0., 0.), "the chat stays");
+    assert_eq!(delta(1), (0., 0.), "the chat's View stays");
+
+    cx.simulate_mouse_up(to, MouseButton::Left, m);
+    cx.run_until_parked();
+    let calls = sent(&wb, cx);
+    let sets = calls
+        .iter()
+        .filter(|c| matches!(c, Call::CanvasSet { .. }))
+        .count();
+    assert_eq!(sets, 1, "saved once: {calls:?}");
+    use clerse_protocol::WindowKind;
+    let spot = |kind, id| {
+        placements(&calls)
+            .iter()
+            .find(|p| p.kind == kind && p.id == id)
+            .map(|p| (p.x as f32, p.y as f32))
+    };
+    assert_eq!(spot(WindowKind::Branch, 3), Some((held[2].x, held[2].y)));
+    assert_eq!(spot(WindowKind::Branch, 5), Some((held[3].x, held[3].y)));
+    assert_eq!(spot(WindowKind::View, 2), Some((held[4].x, held[4].y)));
+    assert_eq!(
+        spot(WindowKind::View, 1),
+        None,
+        "the chat's View is not moved"
+    );
+}
