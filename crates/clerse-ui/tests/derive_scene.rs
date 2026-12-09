@@ -1753,6 +1753,44 @@ fn a_retried_branch_inside_a_hidden_attempt_stays_its_own_window() {
 }
 
 #[test]
+fn views_made_inside_a_hidden_attempt_leave_from_the_message_it_shares() {
+    // R-A7 minor (ADR 0016): Views made at reply 4 (attempt 3, hidden behind 7). Linked one
+    // (view 1, feeding chat 1) and a note (view 2): both lines leave from message 7, the
+    // shown attempt of the message, not from the window's last item or nowhere.
+    let mut m = model(retried());
+    let note = |id, linked_id| clerse_protocol::View {
+        id,
+        project_id: 1,
+        node_id: Some(4),
+        linked_id,
+        state: clerse_protocol::ViewState::Open,
+        tabs: vec![clerse_protocol::ViewTab {
+            kind: clerse_protocol::ViewKind::Note,
+            title: "note".into(),
+            node_id: None,
+            tool_use_id: None,
+            path: None,
+            text: Some("n".into()),
+            media_type: None,
+            data: None,
+        }],
+        created_at: 0,
+        updated_at: 0,
+    };
+    for view in [note(1, Some(1)), note(2, None)] {
+        m.apply(Event::ViewUpdated { view });
+    }
+    let d = run(&m, &UiState::default());
+    let from = |to: WinId| {
+        let l = d.scene.links.iter().find(|l| l.to_win == to).unwrap();
+        (l.kind, l.from_win, d.node_of_item[&(l.from_win, l.from_item)])
+    };
+    assert_eq!(from(view1()), (LinkKind::ViewLinked, 1, 7));
+    let view2 = clerse_ui::viewer::view_win(2);
+    assert_eq!(from(view2), (LinkKind::Attachment, 1, 7));
+}
+
+#[test]
 fn retrying_a_branchs_first_message_stays_in_that_branch() {
     // Branch 5 (from reply 2) and a retry of its first message, 7.
     let mut nodes = chain();
