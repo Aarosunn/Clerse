@@ -1,6 +1,20 @@
 use super::*;
 
 #[test]
+fn a_refused_view_create_is_counted_for_the_view_to_drop_its_spot() {
+    let mut m = Model::new("/w");
+    let call = Call::ViewCreate {
+        project_id: 1,
+        node_id: None,
+        linked_id: None,
+        state: Default::default(),
+        tabs: vec![],
+    };
+    m.on_response(&call, Err(rpc(ErrorCode::BadRequest)));
+    assert_eq!(m.views_refused, 1);
+}
+
+#[test]
 fn modal_guard_blocks_only_briefly_after_the_front_changes() {
     let mut g = ModalGuard::default();
     g.sync(None, 0);

@@ -348,6 +348,9 @@ pub struct Model {
     /// The New button asked for the folder picker: the view takes this after each key or click
     /// and opens the system dialog (a view action, so the pure model only flags it).
     pub pick_folder: bool,
+    /// `view.create` calls the daemon refused since the view last took this count: each one's
+    /// View will never arrive, so the spot waiting for it is dropped (`views::PendingViews`).
+    pub views_refused: usize,
     /// Waiting's `c` asked to copy this text: the view takes it after each key or click and puts
     /// it on the clipboard (a view action, like `pick_folder`).
     pub clipboard: Option<String>,
@@ -437,6 +440,7 @@ impl Model {
             select_after_load: None,
             menu_list_pending: false,
             pick_folder: false,
+            views_refused: 0,
             clipboard: None,
             tz: Default::default(),
             system_tz: false,

@@ -417,6 +417,8 @@ impl Workbench {
         let Source::Live(l) = &mut self.source else {
             return;
         };
+        self.new_view_at
+            .refused(std::mem::take(&mut l.model.views_refused));
         let arrived = self.new_view_at.arrived(l.model.views.iter().map(|v| v.id));
         if arrived.is_empty() {
             return;
