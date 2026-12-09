@@ -348,28 +348,17 @@ pub fn sheet() -> Div {
         .border_color(color(CONTROL_BORDER))
 }
 
-/// Count / sub-line on the accent cursor row (menu-4 School count, misc-6 cursor sub-line).
-pub const ON_ACCENT_SOFT: u32 = 0xDEC9C1;
-
 /// Soft shadow of the settings sheet: ~30 px blur, 50% black, slight drop.
 pub fn sheet_shadow() -> Vec<gpui::BoxShadow> {
     vec![gpui::BoxShadow {
-        color: color_a(0x00000080),
+        color: color_a(SHEET_SHADOW_A),
         offset: gpui::point(gpui::px(0.), gpui::px(8.)),
         blur_radius: gpui::px(30.),
         spread_radius: gpui::px(0.),
     }]
 }
 
-// Settings sheet additions (misc-7).
-
-/// Left column of the settings sheet, a step darker than the sheet. Sampled from
-/// design/misc/misc-7-settings-sheet.png at (800,1200); not in the handoff table.
-pub const SHEET_SIDE: u32 = 0x181716;
-
-/// Sheet outline and card borders sampled from misc-7.
-pub const SHEET_BORDER: u32 = 0x2E2D2B;
-pub const SHEET_CARD_BORDER: u32 = 0x2C2B2A;
+// Settings sheet additions (misc-7; colours in `tokens`: SHEET_SIDE, SHEET_BORDER, ...).
 
 /// A section row of the settings sheet's list (`.cm-sl .sn`): 36 high, the current one in the
 /// accent at 22% with its icon in the accent text colour. `narrow`: the 172 px list, whose rows

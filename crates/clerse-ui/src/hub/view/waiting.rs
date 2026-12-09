@@ -9,7 +9,7 @@ use super::Tx;
 use super::shell::icon_of;
 use crate::hub::live::{Click, KeyBtn};
 use crate::hub::model::*;
-use clerse_theme::components::{self as ui, kbd, mono, text, text_w};
+use clerse_theme::components::{kbd, mono, text, text_w};
 use clerse_theme::tokens::*;
 use clerse_theme::{Icon, icon, motion};
 use gpui::{
@@ -424,7 +424,7 @@ fn open_body(o: &WaitOpen, sheet_w: f32, ui_: &WaitUi, tx: &Tx) -> Div {
 fn row(i: usize, r: &WaitRow, sheet_w: f32, ui_: &WaitUi, tx: &Tx) -> AnyElement {
     let open = r.open.is_some();
     let (glyph_c, place_c, clock_c) = if open {
-        (ui::CURSOR_TEXT, WAIT_PLACE_ON_ACCENT, WAIT_LIT)
+        (CURSOR_TEXT, WAIT_PLACE_ON_ACCENT, WAIT_LIT)
     } else if r.soon {
         (TEXT_HINT, TEXT_HINT, WAIT_COUNTDOWN)
     } else {
