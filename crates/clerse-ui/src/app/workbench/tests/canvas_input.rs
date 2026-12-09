@@ -501,4 +501,20 @@ fn a_key_or_a_press_skips_the_splash(cx: &mut TestAppContext) {
         Some(SplashPhase::Leaving),
         "the press skipped it"
     );
+    // R-A8: while it is leaving, a key goes no further either.
+    cx.simulate_keystrokes("m");
+    assert_eq!(phase(cx), Some(SplashPhase::Leaving));
+    assert_eq!(
+        wb.read_with(cx, |t, _| t.scene.minimap),
+        map,
+        "a key while it leaves reaches nothing under it"
+    );
+    // Nor in its first moment, before a key counts as a skip.
+    wb.update(cx, |t, cx| t.show_splash(cx));
+    cx.simulate_keystrokes("m");
+    assert_eq!(
+        wb.read_with(cx, |t, _| t.scene.minimap),
+        map,
+        "a key in the first moment reaches nothing under it"
+    );
 }

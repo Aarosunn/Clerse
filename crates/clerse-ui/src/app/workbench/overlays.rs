@@ -289,14 +289,19 @@ impl Workbench {
         })
     }
 
-    /// A press or key while the splash shows: it leaves now. Returns whether it took the input.
-    pub(crate) fn skip_splash(&mut self, cx: &mut Context<Self>) -> bool {
-        let took = (self.splash.as_mut()).is_some_and(|s| s.skip(std::time::Instant::now()));
-        if took {
-            cx.stop_propagation();
+    /// A press or key while the splash shows: it leaves now (unless it is in its first moment or
+    /// already leaving, [`Splash::skip`]). Every press and key while it shows is its own, so none
+    /// reaches the canvas or Hub under it.
+    ///
+    /// [`Splash::skip`]: crate::chat::live::Splash::skip
+    pub(crate) fn skip_splash(&mut self, cx: &mut Context<Self>) {
+        let Some(s) = self.splash.as_mut() else {
+            return;
+        };
+        cx.stop_propagation();
+        if s.skip(std::time::Instant::now()) {
             cx.notify();
         }
-        took
     }
 }
 
