@@ -167,6 +167,15 @@ impl Workbench {
 
     /// Esc: back to normal mode; the canvas takes the keys.
     pub(crate) fn focus_canvas(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Esc with the `?` keys sheet open closes it first, before btw or anything behind it.
+        if self.live_ref().is_some_and(|l| l.model.help) {
+            if let Some(l) = self.live_mut() {
+                l.model.help = false;
+            }
+            window.focus(&self.focus);
+            cx.notify();
+            return;
+        }
         // Esc in the rename field cancels it and nothing else.
         if self.renaming.is_some() {
             return self.finish_rename(None, window, cx);
@@ -212,6 +221,16 @@ impl Workbench {
         }
         if self.controls.open.is_some() {
             return self.popover_key(e, window, cx);
+        }
+        // The `?` keys sheet is modal: `?` and Esc close it, everything else is swallowed.
+        if self.live_ref().is_some_and(|l| l.model.help) {
+            cx.stop_propagation();
+            if let Some(key) = live::key_name(&e.keystroke)
+                && matches!(key.as_str(), "?" | "escape")
+            {
+                self.model_key(&key, e.is_held, window, cx);
+            }
+            return;
         }
         if self.live_ref().is_none()
             || self.input.read(cx).focus.is_focused(window)

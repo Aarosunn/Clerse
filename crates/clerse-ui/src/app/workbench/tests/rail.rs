@@ -161,3 +161,81 @@ fn the_logo_turns_each_time_the_hub_closes(cx: &mut TestAppContext) {
         assert_eq!(turns(&wb, cx), n);
     }
 }
+
+/// F2: the `?` keys sheet is modal on the canvas: canvas bindings (`j`, `h`, `+`, `m`, `e`, `B`)
+/// do not mutate the canvas behind it, and Esc closes `?` before an open btw panel.
+#[gpui::test]
+fn keys_sheet_is_modal_over_canvas_and_btw(cx: &mut TestAppContext) {
+    let (wb, cx) = open_rail(cx);
+    wb.update(cx, |t, _| t.live_mut().unwrap().model.select(Some(2)));
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+
+    click_on(cx, "rail-Keys");
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    assert!(wb.read_with(cx, |t, _| t.live_ref().unwrap().model.help));
+
+    let before = wb.read_with(cx, |t, _| {
+        (
+            t.live_ref().unwrap().model.selected,
+            t.camera.pan,
+            t.camera.zoom,
+            t.scene.minimap,
+        )
+    });
+    for key in ["j", "h", "+", "m", "e", "shift-b"] {
+        cx.simulate_keystrokes(key);
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+    }
+    let after = wb.read_with(cx, |t, _| {
+        (
+            t.live_ref().unwrap().model.selected,
+            t.camera.pan,
+            t.camera.zoom,
+            t.scene.minimap,
+            t.renaming.is_some(),
+            t.btw.panel.is_some(),
+            t.live_ref().unwrap().model.help,
+        )
+    });
+    assert_eq!(after.0, before.0, "j must not move selection behind ?");
+    assert_eq!(after.1, before.1, "h must not pan behind ?");
+    assert_eq!(after.2, before.2, "+ must not zoom behind ?");
+    assert_eq!(after.3, before.3, "m must not toggle minimap behind ?");
+    assert!(!after.4, "e must not start rename behind ?");
+    assert!(!after.5, "B must not open btw behind ?");
+    assert!(after.6, "keys sheet must remain open");
+
+    // Close `?`, open btw, reopen `?`, then press Esc: Esc must close `?` and leave btw open.
+    cx.simulate_keystrokes("escape");
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    assert!(!wb.read_with(cx, |t, _| t.live_ref().unwrap().model.help));
+
+    cx.simulate_keystrokes("shift-b");
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    assert!(
+        wb.read_with(cx, |t, _| t.btw.panel.is_some()),
+        "B should open btw"
+    );
+
+    click_on(cx, "rail-Keys");
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    assert!(wb.read_with(cx, |t, _| t.live_ref().unwrap().model.help));
+
+    cx.simulate_keystrokes("escape");
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    assert!(
+        !wb.read_with(cx, |t, _| t.live_ref().unwrap().model.help),
+        "Esc must close the keys sheet first"
+    );
+    assert!(
+        wb.read_with(cx, |t, _| t.btw.panel.is_some()),
+        "Esc closing `?` must leave btw open"
+    );
+}
