@@ -954,6 +954,37 @@ mod tests {
         }
     }
 
+    /// C28 (artifact `ok()`: `!box.before`, IX 3218; owner plan C12 for the left popups): in
+    /// full screen no fan opens, and neither left popup (btw panel, Views list) opens from its
+    /// key; put back, both keys work again.
+    #[gpui::test]
+    fn no_left_popup_opens_while_a_chat_is_expanded(cx: &mut TestAppContext) {
+        let (wb, cx) = open(cx);
+        wb.update_in(cx, |t, w, cx| t.toggle_expand(1, w, cx));
+        redraw(cx);
+        cx.simulate_keystrokes("B");
+        redraw(cx);
+        assert!(cx.debug_bounds("btw-panel").is_none(), "no btw panel");
+        cx.simulate_keystrokes("escape a");
+        redraw(cx);
+        assert!(cx.debug_bounds("views-panel").is_none(), "no Views list");
+        assert!(wb.read_with(cx, |t, _| t.views_owner().is_none()));
+        wb.update_in(cx, |t, w, cx| t.toggle_expand(1, w, cx));
+        redraw(cx);
+        cx.simulate_keystrokes("B");
+        redraw(cx);
+        assert!(
+            cx.debug_bounds("btw-panel").is_some(),
+            "put back: the btw panel opens"
+        );
+        cx.simulate_keystrokes("escape a");
+        redraw(cx);
+        assert!(
+            cx.debug_bounds("views-panel").is_some(),
+            "and the Views list"
+        );
+    }
+
     #[gpui::test]
     fn b_opens_the_btw_panel_whose_box_asks_and_esc_hides_it(cx: &mut TestAppContext) {
         let (wb, cx) = open(cx);
