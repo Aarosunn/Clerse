@@ -227,6 +227,8 @@ mod tests {
             branch: None,
             rect: r,
             body: Body::Empty,
+            about: None,
+            agents: None,
         }
     }
 
