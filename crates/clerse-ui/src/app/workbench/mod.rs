@@ -27,6 +27,7 @@ use super::rename::Rename;
 use super::ui_state::{Controls, Menu};
 use super::*;
 use crate::canvas::camera::{Glide, Target, reveal_pair};
+use crate::canvas::drag::HoldEnd;
 use crate::canvas::fit;
 use crate::canvas::paint::{Camera, LastOffsets, RouteCache, World, canvas, size_f};
 use crate::canvas::scene::{Body, Composer, Item, Rect, Scene, WinId};
@@ -133,6 +134,9 @@ pub struct Workbench {
     /// A chat, branch or View held by a resize handle, or a chat or branch by its head
     /// (`canvas::drag::Hold`).
     pub(crate) win_hold: Option<crate::canvas::drag::Hold>,
+    /// True during the bubble phase of a left mouse-up that ended a moved head drag, so child
+    /// `on_title_double_click` / `on_tab_click` handlers do not also fire on drop.
+    pub(crate) suppress_head_click: bool,
     /// The camera waiting to be saved to the workspace's layout (`canvas::save`).
     pub(crate) cam_pending: Option<(f32, f32, f32)>,
     /// The crumb's chat switcher is open, its cursor on this row (`canvas::chats`).
@@ -329,6 +333,7 @@ impl Workbench {
             drag: None,
             win_drag: None,
             win_hold: None,
+            suppress_head_click: false,
             cam_pending: None,
             switcher: None,
             switcher_at: 0.,
@@ -548,6 +553,7 @@ impl Render for Workbench {
                 MouseButton::Left,
                 cx.listener(|t, e: &MouseUpEvent, _, cx| {
                     t.drag = None;
+                    t.suppress_head_click = false;
                     t.commit_drag();
                     t.win_drag = None;
                     if let Some((tab, from)) = t.tab_drag.take() {
@@ -562,8 +568,9 @@ impl Render for Workbench {
             // A press outside the rename field's box saves it (the press itself goes on). First,
             // so a shift-press below cannot stop the event before it.
             .capture_any_mouse_down(cx.listener(|t, e: &MouseDownEvent, w, cx| {
+                t.suppress_head_click = false;
                 // A missed left release outside the window followed directly by a new left press.
-                if e.button == MouseButton::Left && t.end_hold() {
+                if e.button == MouseButton::Left && t.end_hold() != HoldEnd::None {
                     cx.notify();
                 }
                 if t.renaming
@@ -599,7 +606,9 @@ impl Render for Workbench {
                 if e.button == MouseButton::Left {
                     t.drag = None;
                     // Capture phase: a resize or a head drag ends wherever the button comes up.
-                    if t.end_hold() {
+                    let ended = t.end_hold();
+                    t.suppress_head_click = ended == HoldEnd::Moved;
+                    if ended != HoldEnd::None {
                         cx.notify();
                     }
                 }
@@ -628,7 +637,7 @@ impl Render for Workbench {
                         cx.notify();
                     } else if e.pressed_button == Some(MouseButton::Left) {
                         return t.hold_moved(e.position, w, cx);
-                    } else if t.end_hold() {
+                    } else if t.end_hold() != HoldEnd::None {
                         cx.notify();
                     }
                 }

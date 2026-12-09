@@ -1010,3 +1010,94 @@ fn missed_release_followed_by_new_left_press_ends_stale_hold(cx: &mut TestAppCon
     });
     assert_eq!(placements(&sent(&wb, cx)).len(), 1, "stale hold saved once");
 }
+
+/// R-A3 #2: clicking then immediately dragging by the title or tab (within the double-click
+/// window) must save the move without also opening rename or toggling Focus; double-clicking
+/// the title with 1-2 px hand jitter must open rename without saving a spurious move.
+#[gpui::test]
+fn drag_by_title_or_tab_does_not_fire_double_click_and_jitter_is_not_a_move(
+    cx: &mut TestAppContext,
+) {
+    let (wb, cx) = open_live(cx);
+    let m = Modifiers::default();
+    sent(&wb, cx);
+    let down = |cx: &mut VisualTestContext, at: Point<Pixels>, click_count: usize| {
+        cx.simulate_event(gpui::MouseDownEvent {
+            button: MouseButton::Left,
+            position: at,
+            modifiers: m,
+            click_count,
+            first_mouse: false,
+        });
+    };
+    let up = |cx: &mut VisualTestContext, at: Point<Pixels>, click_count: usize| {
+        cx.simulate_event(gpui::MouseUpEvent {
+            button: MouseButton::Left,
+            position: at,
+            modifiers: m,
+            click_count,
+        });
+    };
+
+    // (a1) Click then immediately drag on win-title: saves move, does not open rename.
+    let title = cx.debug_bounds("win-title").unwrap().center();
+    cx.simulate_mouse_move(title, None, m);
+    down(cx, title, 1);
+    up(cx, title, 1);
+    down(cx, title, 2);
+    let dropped = title + point(px(120.), px(60.));
+    cx.simulate_mouse_move(dropped, Some(MouseButton::Left), m);
+    cx.run_until_parked();
+    up(cx, dropped, 2);
+    cx.run_until_parked();
+    assert_eq!(placements(&sent(&wb, cx)).len(), 1, "title drag saved move");
+    wb.read_with(cx, |t, _| {
+        assert!(t.renaming.is_none(), "title drag must not open rename");
+        assert!(
+            !t.live_ref().unwrap().ui.focus,
+            "title drag must not toggle Focus"
+        );
+    });
+
+    // (a2) Click then immediately drag on win-tab (outside win-title): saves move, no Focus.
+    let tb = cx.debug_bounds("win-title").unwrap();
+    let tab = point(tb.right() + px(12.), tb.center().y);
+    cx.simulate_mouse_move(tab, None, m);
+    down(cx, tab, 1);
+    up(cx, tab, 1);
+    down(cx, tab, 2);
+    let dropped = tab + point(px(80.), px(40.));
+    cx.simulate_mouse_move(dropped, Some(MouseButton::Left), m);
+    cx.run_until_parked();
+    up(cx, dropped, 2);
+    cx.run_until_parked();
+    assert_eq!(placements(&sent(&wb, cx)).len(), 1, "tab drag saved move");
+    wb.read_with(cx, |t, _| {
+        assert!(
+            !t.live_ref().unwrap().ui.focus,
+            "tab drag must not toggle Focus"
+        );
+    });
+
+    // (b) Double-click on win-title with 2x1 px hand jitter: opens rename, saves NO move.
+    let title = cx.debug_bounds("win-title").unwrap().center();
+    cx.simulate_mouse_move(title, None, m);
+    down(cx, title, 1);
+    up(cx, title, 1);
+    down(cx, title, 2);
+    let jitter = title + point(px(2.), px(1.));
+    cx.simulate_mouse_move(jitter, Some(MouseButton::Left), m);
+    cx.run_until_parked();
+    up(cx, jitter, 2);
+    cx.run_until_parked();
+    wb.read_with(cx, |t, _| {
+        assert!(
+            t.renaming.is_some(),
+            "double-click with 2x1 px jitter must open rename"
+        );
+    });
+    assert!(
+        placements(&sent(&wb, cx)).is_empty(),
+        "double-click with 2x1 px jitter must not save a spurious move"
+    );
+}

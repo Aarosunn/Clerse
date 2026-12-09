@@ -381,7 +381,11 @@ impl Workbench {
             }
             WinEvent::Message(id, i) => self.click_window(id, Some(i), cx),
             WinEvent::Park(id) => self.toggle(Toggle::Park(Some(id)), cx),
-            WinEvent::Focus(_) => self.toggle(Toggle::Focus, cx),
+            WinEvent::Focus(_) => {
+                if !self.suppress_head_click {
+                    self.toggle(Toggle::Focus, cx);
+                }
+            }
             WinEvent::Attachment(id, i) => self.toggle_attachment_at(id, i, cx),
             WinEvent::Composer(h) => self.composer_hit(h, window, cx),
             WinEvent::Decide(id, i, key) => self.click_decision(id, i, key, window, cx),
@@ -394,7 +398,11 @@ impl Workbench {
             WinEvent::Minimise(id) => self.minimise(id, cx),
             WinEvent::ViewerTab(tab) => self.show_tab(tab, cx),
             WinEvent::TabGrab(tab, at) => self.tab_drag = Some((tab, at)),
-            WinEvent::Rename(id) => self.start_rename(id, window, cx),
+            WinEvent::Rename(id) => {
+                if !self.suppress_head_click {
+                    self.start_rename(id, window, cx);
+                }
+            }
             WinEvent::Link(id) => self.toggle_link(id, cx),
             WinEvent::ProgressItem(id, i) => self.toggle_item(id, i, cx),
             WinEvent::NoteEdited(tab) => self.note_edited(tab, window, cx),

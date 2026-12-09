@@ -10,7 +10,10 @@
 //! (`UiState::win_pos`): the pointer's move over the zoom, the head kept reachable on screen
 //! ([`keep_reachable`]). The release saves them once as placements (`canvas.set`) in ONE undo
 //! step, "move chat" (a branch: "move <its name>"), like the artifact's `UNDO.pushL`; a press
-//! that did not move saves nothing and leaves no step. A move carries a list of windows
+//! that did not move saves nothing and leaves no step. The windows start moving only once the
+//! pointer travelled [`MOVE_SLOP`], so hand jitter on a double-click (rename, focus) is no move,
+//! and the release of a real move does not also count as a click on the head (the workbench's
+//! `suppress_head_click`, from [`HoldEnd::Moved`]). A move carries a list of windows
 //! ([`carried`]): a chat carries its section (C9, artifact `moveOwned`, index.html 4559), every
 //! one moved by the same delta; windows with a derived spot get a placement on the release, so
 //! the whole section lands where it was dropped. Its frame follows on its own: derive fits it
@@ -44,6 +47,20 @@ pub const REACH_X: f32 = 140.;
 pub const REACH_TOP: f32 = 4.;
 /// ... and this far above its bottom, so its head can be grabbed again.
 pub const REACH_BOTTOM: f32 = 48.;
+/// Screen px the pointer must travel before a head press starts moving windows, so 1–2 px hand
+/// jitter on a double-click is not treated as a move.
+pub const MOVE_SLOP: f32 = 4.;
+
+/// What [`Workbench::end_hold`] ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HoldEnd {
+    /// There was no hold.
+    None,
+    /// A resize, or a head press that never passed [`MOVE_SLOP`].
+    Ended,
+    /// A head drag that passed [`MOVE_SLOP`]; its release must not also fire a head click.
+    Moved,
+}
 
 /// A window held by the pointer: resized by an edge, or moved by its head.
 #[derive(Clone, Debug, PartialEq)]
@@ -79,6 +96,8 @@ pub struct Move {
     pub section: Option<SectionId>,
     /// The drag's last heading (for near-ties in [`relax::relax`]).
     pub heading: Heading,
+    /// True once the pointer travelled at least [`MOVE_SLOP`] screen px from `from`.
+    pub moved: bool,
     /// The undo step's name.
     pub label: String,
 }
@@ -265,14 +284,24 @@ impl Workbench {
         }
     }
 
-    /// The button came up: the hold ends, saved once if it changed anything. True when one ended.
-    pub(crate) fn end_hold(&mut self) -> bool {
+    /// The button came up: the hold ends, saved once if it changed anything.
+    pub(crate) fn end_hold(&mut self) -> HoldEnd {
         match self.win_hold.take() {
-            Some(Hold::Resize(r)) => self.end_resize(r),
-            Some(Hold::Move(m)) => self.end_move(m),
-            None => return false,
+            Some(Hold::Resize(r)) => {
+                self.end_resize(r);
+                HoldEnd::Ended
+            }
+            Some(Hold::Move(m)) => {
+                let moved = m.moved;
+                self.end_move(m);
+                if moved {
+                    HoldEnd::Moved
+                } else {
+                    HoldEnd::Ended
+                }
+            }
+            None => HoldEnd::None,
         }
-        true
     }
 
     /// Abandon an active hold without saving, dropping any in-flight size or position overrides.
@@ -323,6 +352,7 @@ impl Workbench {
             start,
             section,
             heading: Heading::default(),
+            moved: false,
             label: label(w, is_chat),
         }));
     }
@@ -340,6 +370,12 @@ impl Workbench {
             return;
         };
         let d = to - m.from;
+        if !m.moved {
+            if f32::from(d.x).hypot(f32::from(d.y)) < MOVE_SLOP {
+                return;
+            }
+            m.moved = true;
+        }
         let at = keep_reachable(
             moved(start, (f32::from(d.x), f32::from(d.y)), zoom),
             m.size.0,
