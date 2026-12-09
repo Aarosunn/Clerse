@@ -1733,6 +1733,26 @@ fn deliberate_forks_stay_windows_and_one_in_a_hidden_attempt_leaves_from_the_mes
 }
 
 #[test]
+fn a_retried_branch_inside_a_hidden_attempt_stays_its_own_window() {
+    // R-A7: branch 9 was made from reply 4 (attempt 3, hidden behind 7); its first message was
+    // retried as 11. Branch 9's older attempt and its reply belong to branch 9, not the chat.
+    let mut nodes = retried();
+    let mut retry = u(11, Some(4));
+    retry.content.resend_of = Some(9);
+    nodes.extend([u(9, Some(4)), a(10, 9), retry, a(12, 11)]);
+    let ui = UiState {
+        fork_heads: [9].into(),
+        ..Default::default()
+    };
+    let d = run(&model(nodes), &ui);
+    assert_eq!(threads(&d), [1, 9]);
+    assert_eq!(drawn(&d, 9), [11, 12]);
+    for hidden in [9, 10] {
+        assert_eq!(d.win_of_node[&hidden], 9, "node {hidden}");
+    }
+}
+
+#[test]
 fn retrying_a_branchs_first_message_stays_in_that_branch() {
     // Branch 5 (from reply 2) and a retry of its first message, 7.
     let mut nodes = chain();

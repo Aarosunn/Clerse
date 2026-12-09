@@ -121,14 +121,17 @@ pub(crate) fn thread_map(
         .map(|(p, o)| (p, groups.shown(nodes, index[&o], picks)))
         .collect();
     // Attempts that are not shown, and everything under them except deliberate forks, are not
-    // drawn; each gets the shown attempt it hides behind (preorder: parents first).
+    // drawn; each gets the shown attempt it hides behind (preorder: parents first). A fork (or an
+    // attempt of one) under a hidden node is not hidden with it: its own shown attempt stands in.
     let mut stand_in: HashMap<NodeId, NodeId> = HashMap::new();
     for (i, n) in nodes.iter().enumerate() {
-        let hidden_parent = parent_of(n).and_then(|p| stand_in.get(&p).copied());
+        let hidden_parent = (!is_fork(n))
+            .then(|| parent_of(n).and_then(|p| stand_in.get(&p).copied()))
+            .flatten();
         let shown = groups.shown(nodes, i, picks);
         if shown != i {
             stand_in.insert(n.id, hidden_parent.unwrap_or(nodes[shown].id));
-        } else if let Some(s) = hidden_parent.filter(|_| !is_fork(n)) {
+        } else if let Some(s) = hidden_parent {
             stand_in.insert(n.id, s);
         }
     }
