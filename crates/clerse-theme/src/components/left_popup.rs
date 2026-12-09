@@ -40,6 +40,19 @@ pub fn left_popup_place(chat: Bounds<f32>) -> (f32, f32) {
     (chat.origin.y + (h * 0.1).round(), (h * 0.8).round())
 }
 
+/// Where the btw panel puts itself (`posSide`, index.html 2516): `(top, bottom, max_h)` in the
+/// chat's units. Its bottom edge sits `lift` above the chat's bottom and it grows upward until
+/// its top reaches `top`, 10 % of the chat's height down; it may be at most 80 % of the chat
+/// tall (and leave 150 clear below), then it scrolls.
+pub fn left_popup_bottom_place(chat: Bounds<f32>, lift: f32) -> (f32, f32, f32) {
+    let h = chat.size.height;
+    (
+        chat.origin.y + h * 0.1,
+        chat.origin.y + h - lift,
+        (h * 0.8).min(h - 150.).round(),
+    )
+}
+
 /// Where the element [`left_popup`] returns goes for a popup at `rect`: the rect's origin less
 /// the room for joins and shadow ([`LEFT_POPUP_ROOM`]).
 pub fn left_popup_origin(rect: Bounds<f32>) -> Point<f32> {
@@ -228,6 +241,14 @@ mod tests {
         // libPos rounds both.
         let odd = Bounds::new(point(0., 0.), size(10., 333.));
         assert_eq!(left_popup_place(odd), (33., 266.));
+    }
+
+    #[test]
+    fn the_btw_panel_hangs_its_bottom_lift_above_the_chat_and_is_at_most_80_percent_tall() {
+        // 600 tall: 10 % line at 160, bottom 130 up from 700; 80 % = 480 but 150 stays clear.
+        assert_eq!(left_popup_bottom_place(chat(), 130.), (160., 570., 450.));
+        let tall = Bounds::new(point(0., 0.), size(300., 1000.));
+        assert_eq!(left_popup_bottom_place(tall, 130.), (100., 870., 800.));
     }
 
     #[test]

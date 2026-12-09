@@ -74,6 +74,60 @@ fn left_popup_demo(chat: R) -> Div {
     )
 }
 
+/// The btw history list (three rows, the middle one open and with a branch) in the left popup.
+fn btw_list_demo(chat: R) -> Div {
+    let c = Bounds::new(point(chat.0, chat.1), size(chat.2, chat.3));
+    let (top, max_h) = left_popup_place(c);
+    let o = left_popup_origin(left_popup_rect(c, top, 0.));
+    let row = |id, q: &str, a: &str, open, has_branch| BtwRow {
+        id,
+        question: s(q),
+        answer: s(a),
+        full: s(a),
+        age: s("2 min ago"),
+        open,
+        has_branch,
+        done: true,
+    };
+    let rows = vec![
+        row(3, "Why a Mutex here?", "The pool is shared.", false, false),
+        row(
+            2,
+            "What happens on a dropped socket?",
+            "The daemon keeps the turn running and replays what the client missed.",
+            true,
+            true,
+        ),
+        row(
+            1,
+            "Is the order guaranteed?",
+            "Yes, per chat.",
+            false,
+            false,
+        ),
+    ];
+    let list = btw_history_list(
+        rows,
+        "No btw yet in this chat.",
+        std::rc::Rc::new(|_, _, _, _| {}),
+    );
+    let body = div()
+        .flex()
+        .flex_col()
+        .gap(u(10.))
+        .child(text_w(15., TEXT, WEIGHT_BOLD).child("btw history"))
+        .child(list);
+    div().absolute().size_full().child(mock_window(chat)).child(
+        div().absolute().left(u(o.x)).top(u(o.y)).child(left_popup(
+            "gallery-btw-list",
+            false,
+            true,
+            Some(max_h),
+            body,
+        )),
+    )
+}
+
 /// Both arc fans open on a chat at `chat` (design px): right = New branch + children (with a
 /// count), left = btw history (hot count) + Views (lit).
 fn fan_demo(chat: R) -> Div {
@@ -212,6 +266,7 @@ pub(super) fn parts_page() -> impl IntoElement {
         )))
         .child(at((40., 60., 400., 16.)).child(caption("left popup shell (Views list rows)")))
         .child(left_popup_demo((400., 90., 160., 400.)))
+        .child(btw_list_demo((40., 560., 160., 300.)))
         .child(at((640., 60., 400., 16.)).child(caption("arc fan radials (left lit + hot badge)")))
         .child(fan_demo((760., 120., 200., 300.)))
         .child(at((1100., 60., 440., 16.)).child(caption("suggestion list out of the composer (/ menu)")))

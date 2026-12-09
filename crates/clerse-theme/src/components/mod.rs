@@ -4,6 +4,7 @@
 
 mod attempts;
 mod basic;
+mod btw_list;
 mod choice;
 mod composer;
 mod content;
@@ -29,6 +30,7 @@ mod window;
 
 pub use attempts::*;
 pub use basic::*;
+pub use btw_list::*;
 pub use choice::*;
 pub use composer::*;
 pub use content::*;
