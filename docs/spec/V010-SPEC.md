@@ -97,8 +97,8 @@ Status per item: [v19] = already in the preview; [P1] = add in phase 1 (preview)
 - Clicking a file in a tool row opens a View (not the temporary popup). New Views appear top right of their chat. [v19]
 - Collection panel: left side list of every artifact/View of this chat with its state (open, minimised, hidden,
   closed); click opens. `a` and the left radial toggle it. [v19]
-- "Tile" = a layout action like Tidy: arranges the chat's open Views in a dwindle grid beside it (newest = big slot,
-  narrow diff stacks, drag swaps, double-click maximises); moving one afterwards floats it. No tiling inside a View. [v19]
+- ~~"Tile" = a layout action like Tidy (dwindle grid, `g`).~~ Gone (C14): Tidy tiles the Views beside the chat (tour
+  decision "Tile button gone"); moving one afterwards floats it. No tiling inside a View. [v19]
 - Tidy arranges only the selected chat or branch and everything below it. [P1 check]
 - Link: the chain icon is the only control. Click unlinks; on an unlinked View, click links to the CLOSEST chat, and
   hovering the chain previews the target with a dashed line. Linked Views are appended to the chat's context before a

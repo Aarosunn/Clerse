@@ -350,34 +350,28 @@ fn the_views_panel_lists_a_closed_view_and_a_click_opens_it(cx: &mut TestAppCont
     });
 }
 
-/// V010 §4: Tile puts the selected chat's open Views in the grid beside it (saved, one
-/// undo step); Tidy leaves Views alone. Rewritten from run 6's "Tidy tiles the chat and its
-/// linked Viewers": Tile is its own action now and Tidy is scoped (next test).
+/// C14: `g` is gone (Tidy tiles the Views now; the Tile action and its key went with the Tile
+/// button): in the Views panel it neither moves a View nor saves anything; Esc closes the panel.
+/// Replaces run 7's "g in the Views panel tiles the chat's Views beside it".
 #[gpui::test]
-fn g_in_the_views_panel_tiles_the_chats_views_beside_it_and_tidy_leaves_them(
-    cx: &mut TestAppContext,
-) {
+fn g_in_the_views_panel_does_nothing_and_esc_closes_it(cx: &mut TestAppContext) {
     let (wb, cx) = open_with_tabs(cx);
     let v = crate::viewer::view_win(1);
-    let chat = wb.read_with(cx, |t, _| t.scene.selected.unwrap());
-    let c = rect_of(&wb, cx, chat);
+    let r = rect_of(&wb, cx, v);
     sent(&wb, cx);
-    cx.simulate_keystrokes("a g");
+    cx.simulate_keystrokes("a");
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
-    let r = rect_of(&wb, cx, v);
-    assert_eq!((r.x, r.y), (c.x + c.w + 32., c.y), "{c:?} {r:?}");
-    assert_eq!(r.w, 760.);
-    let status = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone());
-    assert_eq!(status, "tiled 1 View", "not a stale \"no open Views\"");
+    assert!(wb.read_with(cx, |t, _| t.live_ref().unwrap().model.views_open()));
+    cx.simulate_keystrokes("g");
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    assert_eq!(rect_of(&wb, cx, v), r, "the View stays");
     let calls = sent(&wb, cx);
     assert!(
-        matches!(&calls[..], [Call::CanvasSet { layout, .. }]
-        if layout.windows.iter().any(|p| p.kind == clerse_protocol::WindowKind::View && p.id == 1)),
+        !calls.iter().any(|c| matches!(c, Call::CanvasSet { .. })),
         "{calls:?}"
     );
-    click_on(cx, "bar-Tidy");
-    assert_eq!(rect_of(&wb, cx, v), r, "Tidy does not move Views");
     cx.simulate_keystrokes("escape");
     wb.read_with(cx, |t, _| {
         assert!(!t.live_ref().unwrap().model.views_open())
