@@ -18,7 +18,7 @@ pub fn all_names() -> Vec<&'static str> {
 
 /// Dev-only canvas fixtures (not mockups): `canvas-md` shows Markdown through the real parser;
 /// `splash` is the empty canvas with the launch splash over it (main.rs turns the splash on).
-pub const DEV: [&str; 27] = [
+pub const DEV: [&str; 28] = [
     "canvas-md",
     "splash",
     "canvas-turns",
@@ -62,6 +62,8 @@ pub const DEV: [&str; 27] = [
     "canvas-mention",
     // C3: canvas-1 with the composer's `+` menu open (main.rs opens it).
     "canvas-plus",
+    // C14: a derived chat with three note Views, after Tidy tiled them beside it.
+    "canvas-tidy",
 ];
 
 /// Menu and overlay fixtures: loaded by `menu::load` (a `MenuScene`, not a [`Scene`]).
@@ -248,6 +250,7 @@ pub fn load(name: &str) -> Option<Scene> {
         "canvas-push" => canvas_push(None),
         "canvas-push-after" => canvas_push(Some((40., 220.))),
         "canvas-branches" => canvas_branches(),
+        "canvas-tidy" => canvas_tidy(),
         "splash" => splash(),
         _ => return None,
     };
@@ -670,6 +673,112 @@ fn canvas_push(drop_delta: Option<(f32, f32)>) -> Scene {
         let to = crate::canvas::drag::with_pushes_in(&m, windows, to, mover, &[]);
         let _ = crate::canvas::drag::save_move(&mut m, windows, &to, Some("move chat"));
     }
+    crate::derive::derive(&m, &ui, NOW).scene
+}
+
+/// C14: a derived chat (the artifact's Prefilled size, 860 x 833) with three note Views, after
+/// the real Tidy path (`canvas::tidy::{tidy, save}`) tiled them beside it: one column of three
+/// 273 px squares 32 px right of the chat, the newest on top.
+fn canvas_tidy() -> Scene {
+    use clerse_protocol::{
+        Call, Event, Node, NodeContent, NodeStatus, Project, Role, View, ViewKind, ViewState,
+        ViewTab,
+    };
+    const NOW: i64 = 1_764_200_000_000;
+    let node = |id, parent_id, role, text: &str| Node {
+        id,
+        project_id: 1,
+        parent_id,
+        role,
+        status: NodeStatus::Done,
+        content: NodeContent {
+            text: text.into(),
+            ..Default::default()
+        },
+        claude_session_id: None,
+        x: 0.,
+        y: 0.,
+        created_at: NOW - 4 * 60_000,
+    };
+    let nodes = vec![
+        node(
+            1,
+            None,
+            Role::User,
+            "Make pending permission requests time out and deny.",
+        ),
+        node(
+            2,
+            Some(1),
+            Role::Assistant,
+            "Two changes: a timeout field in PermissionSettings, clamped to a sane range, and \
+             the daemon denies the request when the timer fires.",
+        ),
+    ];
+    let mut m = crate::state::Model::new("/w");
+    m.on_connected();
+    let project = Project {
+        id: 1,
+        path: "/w".into(),
+        name: "clerse".into(),
+        created_at: 0,
+        ..Default::default()
+    };
+    m.on_response(&Call::ProjectList {}, Ok(serde_json::json!([project])));
+    m.on_response(
+        &Call::NodeList { project_id: 1 },
+        Ok(serde_json::json!(nodes)),
+    );
+    m.on_response(
+        &Call::CanvasGet { project_id: 1 },
+        Ok(serde_json::json!(clerse_protocol::CanvasLayout::default())),
+    );
+    m.select(Some(2));
+    for (id, title, text) in [
+        (
+            1,
+            "store.rs",
+            "pub struct Message { id, parent_id, role, created_ms }",
+        ),
+        (2, "cargo test", "test result: ok. 12 passed; 0 failed"),
+        (
+            3,
+            "SIGTERM",
+            "Check what Claude Code does on SIGTERM before we persist anything.",
+        ),
+    ] {
+        m.apply(Event::ViewUpdated {
+            view: View {
+                id,
+                project_id: 1,
+                node_id: Some(2),
+                linked_id: None,
+                state: ViewState::Open,
+                tabs: vec![ViewTab {
+                    kind: ViewKind::Note,
+                    title: title.into(),
+                    node_id: None,
+                    tool_use_id: None,
+                    path: None,
+                    text: Some(text.into()),
+                    media_type: None,
+                    data: None,
+                }],
+                created_at: 0,
+                updated_at: 0,
+            },
+        });
+    }
+    let ui = crate::derive::UiState {
+        new_chat_size: Some((860., 833.)),
+        zoom_percent: 100,
+        ..Default::default()
+    };
+    let d = crate::derive::derive(&m, &ui, NOW);
+    let owner = |w| crate::canvas::drag::owner_in(&m, &d.win_of_node, w);
+    let has_spot = |w| crate::canvas::drag::has_spot_in(&m, w);
+    let t = crate::canvas::tidy::tidy(&d.scene, 1, owner, has_spot).expect("a chat to tidy");
+    let _ = crate::canvas::tidy::save(&mut m, &d.scene.windows, &t);
     crate::derive::derive(&m, &ui, NOW).scene
 }
 
