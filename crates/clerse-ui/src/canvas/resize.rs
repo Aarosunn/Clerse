@@ -122,6 +122,15 @@ pub fn handle_spec(w: &Win) -> (&'static HandleSpec, bool) {
     }
 }
 
+/// Whether an unplaced window of `kind` drawn at `rect` is already at its default size (a View
+/// without a placement is always at its derived size).
+fn at_default(kind: Sizable, rect: Rect, new_chat: (f32, f32)) -> bool {
+    match kind {
+        Sizable::Chat | Sizable::Branch => (rect.w, rect.h) == new_chat,
+        Sizable::View => true,
+    }
+}
+
 /// Save window `id` at `rect` as its placement (`canvas.set`, no undo step); nothing is sent
 /// when it is already saved so.
 fn save_rect(l: &mut Live, windows: &[Win], id: WinId, rect: Rect) {
@@ -188,9 +197,18 @@ impl Workbench {
         let Source::Live(l) = &mut self.source else {
             return;
         };
-        let to = reset(kind, rect, l.ui.new_chat_size());
+        let new_chat = l.ui.new_chat_size();
+        let placed = l
+            .model
+            .layout
+            .as_ref()
+            .and_then(|lay| placement::find(lay, id))
+            .is_some();
         l.ui.win_size.remove(&id);
-        save_rect(l, &self.scene.windows, id, to);
+        if placed || !at_default(kind, rect, new_chat) {
+            let to = reset(kind, rect, new_chat);
+            save_rect(l, &self.scene.windows, id, to);
+        }
         if let Some(note) = kind.reset_note() {
             l.model.status = note.into();
         }

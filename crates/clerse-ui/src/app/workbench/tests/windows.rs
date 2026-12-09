@@ -776,3 +776,46 @@ fn camera_does_not_follow_while_a_window_hold_is_active(cx: &mut TestAppContext)
     cx.simulate_mouse_up(far, MouseButton::Left, m);
     cx.run_until_parked();
 }
+
+/// R-A2 #4: double-clicking a resize handle on an unplaced window that is already at its
+/// default size must not write a `WindowPlacement` (which would pin its derived `(x, y)` and
+/// detach it from row reflow).
+#[gpui::test]
+fn resetting_an_unplaced_default_size_window_does_not_save_a_placement(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with_tabs(cx);
+    let view = crate::viewer::view_win(1);
+    sent(&wb, cx);
+
+    // 1. Unplaced chat already at default size.
+    let right = cx.debug_bounds("resize-1-Right").unwrap().center();
+    double_click(cx, right);
+    assert!(
+        placements(&sent(&wb, cx)).is_empty(),
+        "resetting an unplaced default-size chat must not send canvas.set"
+    );
+
+    // 2. Unplaced View already at derived size: pan it into view, then double-click its corner.
+    let vr = rect_of(&wb, cx, view);
+    wb.update(cx, |t, _| {
+        t.glide = None;
+        t.camera.pan.x = 400. - vr.x * t.camera.zoom;
+    });
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    let corner = cx
+        .debug_bounds(Box::leak(format!("resize-{view}-Corner").into_boxed_str()))
+        .unwrap()
+        .center();
+    double_click(cx, corner);
+    assert!(
+        placements(&sent(&wb, cx)).is_empty(),
+        "resetting an unplaced View must not send canvas.set"
+    );
+    wb.read_with(cx, |t, _| {
+        let lay = t.live_ref().unwrap().model.layout.as_ref();
+        assert!(
+            lay.is_none_or(|l| l.windows.is_empty()),
+            "no placements pinned: {lay:?}"
+        );
+    });
+}
