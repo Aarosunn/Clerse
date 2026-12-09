@@ -18,7 +18,7 @@ pub fn all_names() -> Vec<&'static str> {
 
 /// Dev-only canvas fixtures (not mockups): `canvas-md` shows Markdown through the real parser;
 /// `splash` is the empty canvas with the launch splash over it (main.rs turns the splash on).
-pub const DEV: [&str; 11] = [
+pub const DEV: [&str; 12] = [
     "canvas-md",
     "splash",
     "canvas-turns",
@@ -32,6 +32,8 @@ pub const DEV: [&str; 11] = [
     "canvas-add-menu",
     // C4: canvas-1 with the `?` keys sheet open.
     "canvas-keys",
+    // C15: canvas-1 with its chat's Views list open (open, minimised, closed).
+    "canvas-views",
 ];
 
 /// Menu and overlay fixtures: loaded by `menu::load` (a `MenuScene`, not a [`Scene`]).
@@ -97,6 +99,24 @@ pub fn gallery_page(name: &str) -> Option<usize> {
     GALLERY.iter().position(|g| *g == name)
 }
 
+/// The rows of the `canvas-views` fixture's Views list: one View in each of three states.
+pub fn views_rows() -> Vec<crate::viewer::CollectionRow> {
+    use clerse_protocol::ViewState::{Closed, Minimised, Open};
+    [
+        ("auth.rs +1", Open),
+        ("cargo test", Minimised),
+        ("notes", Closed),
+    ]
+    .into_iter()
+    .zip(1..)
+    .map(|((name, state), view)| crate::viewer::CollectionRow {
+        view,
+        name: name.into(),
+        state,
+    })
+    .collect()
+}
+
 pub fn load(name: &str) -> Option<Scene> {
     let mut scene = match name {
         "canvas-1" => canvas_1(),
@@ -116,6 +136,8 @@ pub fn load(name: &str) -> Option<Scene> {
         "canvas-add-menu" => canvas_1(),
         // The keys sheet is opened by main.rs; the scene is the plain canvas.
         "canvas-keys" => canvas_1(),
+        // The Views list is opened by main.rs over [`views_rows`]; the scene is the plain canvas.
+        "canvas-views" => canvas_1(),
         "canvas-diff-failed" => canvas_diff(Some("Edit did not apply \u{b7} Nothing changed")),
         "canvas-resized" => canvas_resized(),
         "splash" => splash(),

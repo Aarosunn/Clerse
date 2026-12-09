@@ -28,6 +28,15 @@ pub enum View {
     Menu,
 }
 
+/// The popups that grow out of a chat's left edge (artifact `.vlib`, `.cside`, `.tpanel`): only
+/// one is open at a time, so it is one field of the model, not a flag each. The btw panel and
+/// its history still live in the workbench (C16 moves them here); opening this one closes them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LeftPopup {
+    /// The chat's Views list (`a`, the left radial's Views button).
+    Views,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     Normal,
@@ -263,8 +272,9 @@ pub struct Model {
     pub new_branch: Option<NodeId>,
     /// Requests this client answered whose `permission_resolved` has not arrived yet.
     answered: Vec<PermissionRequest>,
-    /// `a`: the selected chat's collection panel is open (canvas).
-    pub collection_open: bool,
+    /// The popup out of the selected chat's left edge, if one is open (canvas). One at a time:
+    /// opening one replaces the other.
+    pub left_popup: Option<LeftPopup>,
     /// Undo / redo stacks, one per surface (`u` / `ctrl-r`; `act` records an action).
     pub undo: Undo,
     /// The next Enter asks a side question (`b`, or the attach menu) instead of sending a turn.
@@ -380,7 +390,7 @@ impl Model {
             layout: None,
             answered: vec![],
             new_branch: None,
-            collection_open: false,
+            left_popup: None,
             undo: Undo::default(),
             btw_armed: false,
             refused_ask: None,

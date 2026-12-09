@@ -186,9 +186,22 @@ impl Model {
         }
     }
 
-    /// `a` and the left hover radial: open / close the selected chat's collection panel.
+    /// `a` and the left hover radial: open / close the selected chat's Views list.
     pub fn toggle_collection(&mut self) {
-        self.collection_open = !self.collection_open;
+        self.left_popup = match self.left_popup {
+            Some(LeftPopup::Views) => None,
+            None => Some(LeftPopup::Views),
+        };
+    }
+
+    /// The Views list is the open left popup.
+    pub fn views_open(&self) -> bool {
+        self.left_popup == Some(LeftPopup::Views)
+    }
+
+    /// Close whichever left popup is open (Esc, its x, another popup taking the spot).
+    pub fn close_left_popup(&mut self) {
+        self.left_popup = None;
     }
 
     /// The chats on the canvas: roots without `off_canvas`, oldest first.

@@ -599,9 +599,9 @@ fn u_and_ctrl_r_undo_and_redo_and_a_toggles_the_collection() {
         vec![Call::NodeDelete { node_id: 3 }]
     );
     press(&mut m, &["a"]);
-    assert!(m.collection_open);
+    assert!(m.views_open());
     press(&mut m, &["a"]);
-    assert!(!m.collection_open);
+    assert!(!m.views_open());
     // The old keys do nothing now.
     for k in ["f", "D", "B"] {
         assert!(m.key(k).is_empty(), "{k}");

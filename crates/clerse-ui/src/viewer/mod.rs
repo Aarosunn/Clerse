@@ -4,6 +4,8 @@
 //! is UI state (`UiState::view_tab`). Answers and `view_updated` events update `Model::views`,
 //! so nothing here changes local state optimistically.
 
+use std::collections::HashMap;
+
 use clerse_protocol::{Call, Node, NodeId, View, ViewId, ViewKind, ViewState, ViewTab};
 
 mod note;
@@ -300,7 +302,7 @@ pub fn toggle_link(model: &Model, id: ViewId, to: Option<NodeId>) -> Vec<Call> {
     }]
 }
 
-/// One row of a chat's collection panel (V010 §4): a View of that chat in any state.
+/// One row of a window's Views list (V010 §4): a View of that window in any state.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CollectionRow {
     pub view: ViewId,
@@ -309,12 +311,26 @@ pub struct CollectionRow {
     pub state: ViewState,
 }
 
-/// Every View of the chat `root` (closed and hidden ones too), oldest first.
-pub fn collection(model: &Model, root_id: NodeId) -> Vec<CollectionRow> {
+/// The Views list of window `owner` (a chat or a branch; artifact `libFill`), oldest first: the
+/// Views linked to it, and its closed ones. A branch's Views are not its chat's, and a loose
+/// (unlinked) View is no one's. Closing unlinks a View (the daemon would go on sending it as
+/// context), so a closed View belongs to the window of the node it was made at.
+pub fn collection(
+    model: &Model,
+    win_of_node: &HashMap<NodeId, WinId>,
+    owner: WinId,
+) -> Vec<CollectionRow> {
+    let in_owner = |n: Option<NodeId>| n.and_then(|n| win_of_node.get(&n)) == Some(&owner);
     model
         .views
         .iter()
-        .filter(|v| v.node_id.is_some_and(|n| root(model, n) == root_id))
+        .filter(|v| {
+            if v.state == ViewState::Closed {
+                in_owner(v.node_id)
+            } else {
+                in_owner(v.linked_id)
+            }
+        })
         .map(|v| CollectionRow {
             view: v.id,
             name: match v.tabs.split_first() {

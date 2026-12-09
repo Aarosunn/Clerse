@@ -180,6 +180,8 @@ pub struct Workbench {
     pub(crate) focus_note: Option<WinId>,
     /// run7 G3: the btw panel and history window (`btw`), the hover radials (`radial`).
     pub(crate) btw: crate::btw::Btw,
+    /// The Views list's drawing state (its model flag is `Model::left_popup`).
+    pub(crate) views: crate::popups::ViewsPopup,
     pub(crate) radial: crate::popups::radial::Radial,
     /// The folder picker `pick_project` runs off the UI thread (yazi in `$TERMINAL`); tests put
     /// a stub here so no terminal or portal opens.
@@ -354,6 +356,7 @@ impl Workbench {
             note_timer: None,
             focus_note: None,
             btw: Default::default(),
+            views: Default::default(),
             radial: Default::default(),
             folder_picker: crate::hub::picker::pick_with_yazi,
         }
@@ -426,6 +429,7 @@ impl Render for Workbench {
             .map(|_| std::time::Instant::now());
         self.measure_new_chat(window);
         self.refresh(cx);
+        self.sync_views_popup(cx);
         // Painted fields rewrite their bounds below; one not drawn this frame keeps no dead
         // rectangle for the shift-pan test.
         for i in [&self.input, &self.path_input] {

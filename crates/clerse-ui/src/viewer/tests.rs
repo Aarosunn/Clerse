@@ -267,24 +267,65 @@ fn view_of(id: ViewId, tabs: Vec<ViewTab>) -> View {
     view(id, ViewState::Open, tabs)
 }
 
+/// Node 1 and 2 are the chat's window 1; node 3 is a branch window 3.
+fn windows() -> std::collections::HashMap<NodeId, WinId> {
+    [(1, 1), (2, 1), (3, 3)].into()
+}
+
 #[test]
-fn the_collection_lists_every_view_of_the_chat_with_its_state() {
+fn the_views_list_shows_the_linked_views_of_the_window_in_any_open_state() {
     let mut m = model();
     let t = |n| tab_for_tool(&m.nodes[1], n).unwrap();
     let (a, b) = (t(0), t(1));
-    m.apply(Event::ViewUpdated {
-        view: view(5, ViewState::Closed, vec![a.clone(), b]),
-    });
-    m.apply(Event::ViewUpdated {
-        view: view(6, ViewState::Minimised, vec![a]),
-    });
-    let rows = collection(&m, 1);
+    for (id, state, tabs) in [
+        (5, ViewState::Open, vec![a.clone(), b]),
+        (6, ViewState::Minimised, vec![a.clone()]),
+        (7, ViewState::Hidden, vec![a]),
+    ] {
+        let mut v = view(id, state, tabs);
+        v.linked_id = Some(1);
+        m.apply(Event::ViewUpdated { view: v });
+    }
+    let rows = collection(&m, &windows(), 1);
     let got: Vec<_> = rows
         .iter()
         .map(|r| (r.view, r.name.as_str(), state_word(r.state)))
         .collect();
-    assert_eq!(got, [(5, "a.rs +1", "closed"), (6, "a.rs", "minimised")]);
-    assert!(collection(&m, 99).is_empty(), "another chat");
+    assert_eq!(
+        got,
+        [
+            (5, "a.rs +1", "open"),
+            (6, "a.rs", "minimised"),
+            (7, "a.rs", "hidden")
+        ]
+    );
+    assert!(collection(&m, &windows(), 99).is_empty(), "another window");
+}
+
+#[test]
+fn the_views_list_leaves_out_branch_and_loose_views_but_keeps_the_closed() {
+    let mut m = model();
+    let a = tab_for_tool(&m.nodes[1], 0).unwrap();
+    let mut put = |id, state, node, linked| {
+        let mut v = view(id, state, vec![a.clone()]);
+        (v.node_id, v.linked_id) = (node, linked);
+        m.apply(Event::ViewUpdated { view: v });
+    };
+    // Linked to the chat; linked to the branch; made at the chat but unlinked (loose).
+    put(1, ViewState::Open, Some(2), Some(2));
+    put(2, ViewState::Open, Some(2), Some(3));
+    put(3, ViewState::Open, Some(2), None);
+    // A closed View is unlinked by closing: it is the window of the node it was made at.
+    put(4, ViewState::Closed, Some(2), None);
+    put(5, ViewState::Closed, Some(3), None);
+    let ids = |owner| -> Vec<_> {
+        collection(&m, &windows(), owner)
+            .iter()
+            .map(|r| r.view)
+            .collect()
+    };
+    assert_eq!(ids(1), [1, 4]);
+    assert_eq!(ids(3), [2, 5]);
 }
 
 #[test]

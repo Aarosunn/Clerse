@@ -47,6 +47,11 @@ fn main() {
         .iter()
         .position(|a| a == "--fixture")
         .is_some_and(|i| args.get(i + 1).is_some_and(|n| n == "canvas-keys"));
+    // `--fixture canvas-views`: the canvas with its chat's Views list open.
+    let views_list = args
+        .iter()
+        .position(|a| a == "--fixture")
+        .is_some_and(|i| args.get(i + 1).is_some_and(|n| n == "canvas-views"));
     // `--fixture canvas-note`: the caret in the note.
     let note = args
         .iter()
@@ -136,6 +141,9 @@ fn main() {
                             }
                             if add_menu {
                                 wb.show_add_menu();
+                            }
+                            if views_list {
+                                wb.show_views_list(clerse_ui::fixtures::views_rows());
                             }
                             if keys_sheet {
                                 wb.show_keys_sheet();

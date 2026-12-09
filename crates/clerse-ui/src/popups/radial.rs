@@ -224,13 +224,10 @@ impl Workbench {
         });
     }
 
-    /// Left ring / `a`: the collection panel (G2 draws it from `Model::collection_open`).
+    /// Left ring / `a`: the collection panel (`views_list` draws it from `Model::left_popup`).
     fn ring_collection(&mut self, win: WinId, window: &mut Window, cx: &mut Context<Self>) {
         self.ring_select(win);
         self.with_live(window, cx, |l| l.model.toggle_collection());
-        if self.live_ref().is_some_and(|l| l.model.collection_open) {
-            self.btw.history = None; // they share the spot left of the chat
-        }
     }
 
     /// Right ring / `X`: hide every child of `win`, or show the ones it hid.
@@ -329,7 +326,7 @@ impl Workbench {
                         id: "radial-views".into(),
                         icon: Icon::ViewsPanel,
                         label: "Views".into(),
-                        lit: l.model.collection_open,
+                        lit: l.model.views_open(),
                         badge: (views > 0).then_some((views, false)),
                         on_click: act(|t, w, win, cx| t.ring_collection(w, win, cx)),
                     },
@@ -650,7 +647,7 @@ mod tests {
             .expect("Views drawn")
             .center();
         cx.simulate_click(v, Modifiers::none());
-        assert!(wb.read_with(cx, |t, _| t.live_ref().unwrap().model.collection_open));
+        assert!(wb.read_with(cx, |t, _| t.live_ref().unwrap().model.views_open()));
         redraw(cx);
         let h = cx
             .debug_bounds("radial-history")
@@ -665,7 +662,7 @@ mod tests {
             })
         );
         // They share the spot left of the chat: the history closed the panel.
-        assert!(!wb.read_with(cx, |t, _| t.live_ref().unwrap().model.collection_open));
+        assert!(!wb.read_with(cx, |t, _| t.live_ref().unwrap().model.views_open()));
     }
 
     /// W verify4 27ring: a chat at the canvas's left edge still has a reachable left ring: its
@@ -691,7 +688,7 @@ mod tests {
         let v = cx.debug_bounds("radial-views").expect("Views drawn");
         assert!(f32::from(v.origin.x) >= rail, "{v:?}");
         cx.simulate_click(v.center(), Modifiers::none());
-        assert!(wb.read_with(cx, |t, _| t.live_ref().unwrap().model.collection_open));
+        assert!(wb.read_with(cx, |t, _| t.live_ref().unwrap().model.views_open()));
     }
 
     /// Rest in the left zone until the ring opens and is drawn.

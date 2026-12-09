@@ -1,93 +1,232 @@
-//! The Views panel (V010 §4 collection): every View of the selected chat with its state, left of
-//! the chat; a row's click opens that View. `a` toggles it (`Model::collection_open`, also the
-//! hook for G3's left radial), Esc and its x close it, its Tile button (or `g`) tiles. A child
+//! The Views list: the left popup out of the selected chat's (or branch's) left edge (artifact
+//! `lib`, `libFill`, `libPos`, `openLib`, `closeLib`). It lists this window's Views with their
+//! state; a row brings that View back as a floating View. `a`, the left radial's Views button
+//! open and close it (`Model::left_popup`, one popup at a time), Esc and its x close it. A child
 //! module of the workbench.
+//!
+//! The model says whether it is open; `ViewsPopup` keeps what the model cannot: which window it
+//! hangs from, the closing animation (the popup stays drawn for the shell's close time), and the
+//! rows of the `canvas-views` dev fixture, which has no model.
 
 use std::rc::Rc;
 
-use clerse_protocol::{NodeId, ViewState};
+use clerse_protocol::{ViewId, ViewState};
 use clerse_theme::components as ui;
-use clerse_theme::tokens::{VIEWS_PANEL_GAP, VIEWS_PANEL_W};
+use clerse_theme::tokens::{LEFT_POPUP_CLOSE_MS, LEFT_POPUP_OVERLAP, LEFT_POPUP_W};
 use gpui::{AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Styled, div, px};
 
 use crate::app::workbench::Workbench;
-use crate::viewer;
+use crate::canvas::scene::{WinId, WinKind};
+use crate::viewer::{self, CollectionRow};
+
+/// The Views list as drawn: from which window, and whether it is on its way out.
+#[derive(Clone, Copy)]
+struct Shown {
+    win: WinId,
+    /// Keys the shell's open / close animation: a new opening restarts it.
+    serial: usize,
+    closing: bool,
+}
+
+#[derive(Default)]
+pub(crate) struct ViewsPopup {
+    shown: Option<Shown>,
+    serial: usize,
+    /// The `canvas-views` fixture's rows: the list is open over them (`Source::Fixture`).
+    fixture: Option<Vec<CollectionRow>>,
+}
+
+impl ViewsPopup {
+    /// Whether the list is drawn at all (open or still closing).
+    #[cfg(test)]
+    pub(crate) fn is_drawn(&self) -> bool {
+        self.shown.is_some()
+    }
+}
+
+/// The text of an empty list: a chat's, or a branch's own.
+fn empty_text(branch: bool) -> &'static str {
+    if branch {
+        "No Views opened from this branch yet."
+    } else {
+        "No Views yet in this chat."
+    }
+}
 
 impl Workbench {
-    /// The panel beside the selected chat, while it is open on the canvas.
+    /// Open the Views list over fixture rows (the `canvas-views` dev fixture).
+    pub fn show_views_list(&mut self, rows: Vec<CollectionRow>) {
+        self.views.fixture = Some(rows);
+    }
+
+    /// The window the open Views list hangs from: the selected thread window, while the list is
+    /// open (the model's, or the fixture's) on the canvas.
+    fn views_owner(&self) -> Option<WinId> {
+        let open = match self.live_ref() {
+            Some(l) => l.model.views_open(),
+            None => self.views.fixture.is_some(),
+        };
+        let win = self.scene.selected?;
+        (open
+            && self.on_canvas()
+            && self
+                .scene
+                .windows
+                .iter()
+                .any(|w| w.id == win && w.kind == WinKind::Thread))
+        .then_some(win)
+    }
+
+    /// Follow the model: the list opens (restarting its animation, sliding the canvas right when
+    /// it would be cut off), follows the selected window, and, once closed, stays drawn for the
+    /// shell's close animation. Called every frame.
+    pub(crate) fn sync_views_popup(&mut self, cx: &mut Context<Self>) {
+        let owner = self.views_owner();
+        match (owner, self.views.shown) {
+            (Some(win), Some(s)) if !s.closing => {
+                self.views.shown = Some(Shown { win, ..s });
+            }
+            (Some(win), _) => {
+                self.views.serial += 1;
+                let serial = self.views.serial;
+                self.views.shown = Some(Shown {
+                    win,
+                    serial,
+                    closing: false,
+                });
+                // Another left popup gives way (the btw panel and history, until C16).
+                self.btw.panel = None;
+                self.btw.history = None;
+                self.pan_for_views_list(win);
+            }
+            (None, Some(s)) if !s.closing => {
+                self.views.shown = Some(Shown { closing: true, ..s });
+                let wait = clerse_theme::motion::dur(LEFT_POPUP_CLOSE_MS);
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(wait).await;
+                    this.update(cx, |t, cx| {
+                        if t.views
+                            .shown
+                            .is_some_and(|n| n.serial == s.serial && n.closing)
+                        {
+                            t.views.shown = None;
+                            cx.notify();
+                        }
+                    })
+                    .ok();
+                })
+                .detach();
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Screen px the canvas's left edge keeps clear of a left popup it slides into view
+/// (`panSide`: `view.x + 24`), and how long the slide takes.
+const PAN_SLACK: f32 = 24.;
+const PAN_MS: u64 = 280;
+
+impl Workbench {
+    /// The window's rect on screen (world rect under the camera).
+    fn screen_rect(&self, win: WinId) -> Option<gpui::Bounds<f32>> {
+        let r = self.scene.windows.iter().find(|w| w.id == win)?.rect;
+        let (c, z) = (self.camera, self.camera.zoom);
+        Some(gpui::Bounds::new(
+            gpui::point(c.pan.x + r.x * z, c.pan.y + r.y * z),
+            gpui::size(r.w * z, r.h * z),
+        ))
+    }
+
+    /// `panSide`: a popup whose left edge would be under the rail slides the canvas right.
+    fn pan_for_views_list(&mut self, win: WinId) {
+        let Some(chat) = self.screen_rect(win) else {
+            return;
+        };
+        let left = chat.origin.x - LEFT_POPUP_W + LEFT_POPUP_OVERLAP;
+        let under = crate::canvas::fit::canvas_rect(0., 0.).x + PAN_SLACK - left;
+        if under > 0. {
+            let to = self.target_camera();
+            self.glide_to((to.pan.x + under, to.pan.y), to.zoom, PAN_MS);
+        }
+    }
+
+    /// The popup's rows (the model's, or the fixture's) and whether its window is a branch.
+    fn views_rows(&self, win: WinId) -> (Vec<CollectionRow>, bool) {
+        match self.live_ref() {
+            Some(l) => {
+                let branch = l
+                    .model
+                    .index_of(win as i64)
+                    .is_some_and(|i| l.model.nodes[i].parent_id.is_some());
+                (viewer::collection(&l.model, &l.win_of_node, win), branch)
+            }
+            None => (self.views.fixture.clone().unwrap_or_default(), false),
+        }
+    }
+
+    /// The popup beside the chat it hangs from, drawn while open and while closing.
     pub(crate) fn collection_overlay(&self, cx: &mut Context<Self>) -> AnyElement {
-        let none = || div().into_any_element();
-        let Some(l) = self
-            .live_ref()
-            .filter(|l| l.model.collection_open && self.on_canvas())
-        else {
-            return none();
+        let Some(s) = self.views.shown else {
+            return div().into_any_element();
         };
-        let Some(chat) = self.scene.selected else {
-            return none();
+        let Some(chat) = self.screen_rect(s.win) else {
+            return div().into_any_element();
         };
-        let Some(r) = self
-            .scene
-            .windows
-            .iter()
-            .find(|w| w.id == chat)
-            .map(|w| w.rect)
-        else {
-            return none();
-        };
-        let rows = viewer::collection(&l.model, viewer::root(&l.model, chat as NodeId));
-        let ids: Vec<_> = rows.iter().map(|r| r.view).collect();
+        let (rows, branch) = self.views_rows(s.win);
+        let ids: Vec<ViewId> = rows.iter().map(|r| r.view).collect();
         let rows = rows
             .into_iter()
             .map(|r| ui::ViewsRow {
                 name: r.name.into(),
                 state: viewer::state_word(r.state),
-                open: r.state == ViewState::Open,
+                lit: r.state == ViewState::Open,
+                dim: r.state == ViewState::Closed,
             })
             .collect();
-        let (a, b, c) = (
-            cx.entity().downgrade(),
-            cx.entity().downgrade(),
-            cx.entity().downgrade(),
-        );
-        let panel = ui::views_panel(
+        let (a, b) = (cx.entity().downgrade(), cx.entity().downgrade());
+        let body = ui::views_list(
             rows,
+            empty_text(branch),
             Rc::new(move |i, _, cx| {
                 if let Some(&v) = ids.get(i) {
                     a.update(cx, |t, cx| t.open_view(v, cx)).ok();
                 }
             }),
             Rc::new(move |_, cx| {
-                b.update(cx, |t, cx| t.tile(cx)).ok();
-            }),
-            Rc::new(move |_, cx| {
-                c.update(cx, |t, cx| {
-                    if let Some(l) = t.live_mut() {
-                        l.model.collection_open = false;
-                        l.dirty = true;
-                    }
-                    cx.notify();
-                })
-                .ok();
+                b.update(cx, |t, cx| t.close_views_list(cx)).ok();
             }),
         );
-        // Screen px of the chat's left edge; the panel sits left of it at canvas scale 1, but
-        // never over the rail (F verify4 32): a chat near the canvas's left edge has it overlap.
-        let cam = self.camera;
-        let (x, y) = (cam.pan.x + r.x * cam.zoom, cam.pan.y + r.y * cam.zoom);
-        let left = crate::canvas::fit::canvas_rect(0., 0.).x + VIEWS_PANEL_GAP;
+        let (top, max_h) = ui::left_popup_place(chat);
+        let o = ui::left_popup_origin(ui::left_popup_rect(chat, top, 0.));
         div()
             .debug_selector(|| "views-panel".into())
             .absolute()
-            .left(px((x - VIEWS_PANEL_W - VIEWS_PANEL_GAP).max(left)))
-            .top(px(y + 24.))
-            .child(panel)
+            .left(px(o.x))
+            .top(px(o.y))
+            .child(ui::left_popup(
+                ("views-list", s.serial),
+                s.closing,
+                false,
+                Some(max_h),
+                body,
+            ))
             .into_any_element()
     }
 
-    /// A row of the panel: that View opens (undoable when it was closed or hidden) and is the
+    /// The list's x: close whichever left popup is open.
+    pub(crate) fn close_views_list(&mut self, cx: &mut Context<Self>) {
+        if let Some(l) = self.live_mut() {
+            l.model.close_left_popup();
+            l.dirty = true;
+        }
+        self.views.fixture = None;
+        cx.notify();
+    }
+
+    /// A row of the list: that View opens (undoable when it was closed or hidden) and is the
     /// selected View.
-    pub(crate) fn open_view(&mut self, v: clerse_protocol::ViewId, cx: &mut Context<Self>) {
+    pub(crate) fn open_view(&mut self, v: ViewId, cx: &mut Context<Self>) {
         let Some(l) = self.live_mut() else {
             return;
         };

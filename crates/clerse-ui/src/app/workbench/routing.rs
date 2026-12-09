@@ -39,15 +39,13 @@ impl Workbench {
             l.model.menu.narrow = menu_narrow(window);
         }
         // The Views panel is open: g tiles the chat's open Views, Esc closes the panel.
-        let panel = !menu && l.model.mode == Mode::Normal && l.model.collection_open;
+        let panel = !menu && l.model.mode == Mode::Normal && l.model.views_open();
         if panel && key == "g" {
             self.tile(cx);
             return true;
         }
         if panel && key == "escape" {
-            l.model.collection_open = false;
-            l.dirty = true;
-            cx.notify();
+            self.close_views_list(cx);
             return true;
         }
         let calls = l.model.key(key);

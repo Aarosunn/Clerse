@@ -296,7 +296,7 @@ impl Workbench {
         if self.btw.history.is_some()
             && let Some(l) = self.live_mut()
         {
-            l.model.collection_open = false;
+            l.model.close_left_popup();
             l.dirty = true;
         }
         cx.notify();
