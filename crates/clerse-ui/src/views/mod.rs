@@ -447,6 +447,17 @@ impl Workbench {
         };
         self.new_view_at
             .refused(std::mem::take(&mut l.model.views_refused));
+        // A new empty note takes the keyboard (artifact `vwNewNote`: focus when empty), on the
+        // frame it comes in, before its editor is made (`note_made`), placed yet or not.
+        for id in self.new_view_at.fresh(l.model.views.iter().map(|v| v.id)) {
+            if l.model.views.iter().any(|v| {
+                v.id == id
+                    && matches!(&v.tabs[..], [t] if t.kind == clerse_protocol::ViewKind::Note
+                        && t.text.as_deref().is_none_or(str::is_empty))
+            }) {
+                self.focus_note = Some(viewer::view_win(id));
+            }
+        }
         // Not before the saved canvas loaded (`Model::set_layout` would save nothing): the spot
         // waits until it has.
         let Some(mut layout) = l.model.layout.clone() else {
@@ -457,14 +468,6 @@ impl Workbench {
             return;
         }
         for (id, x, y) in arrived {
-            // A new empty note takes the keyboard (artifact `vwNewNote`: focus when empty).
-            if l.model.views.iter().any(|v| {
-                v.id == id
-                    && matches!(&v.tabs[..], [t] if t.kind == clerse_protocol::ViewKind::Note
-                        && t.text.as_deref().is_none_or(str::is_empty))
-            }) {
-                self.focus_note = Some(viewer::view_win(id));
-            }
             layout.windows.push(WindowPlacement {
                 kind: WindowKind::View,
                 id,

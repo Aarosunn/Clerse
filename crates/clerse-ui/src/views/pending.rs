@@ -14,6 +14,8 @@ pub(crate) struct PendingViews {
     after: ViewId,
     /// Top-left in canvas px.
     spots: VecDeque<(f32, f32)>,
+    /// The newest View [`Self::fresh`] has reported.
+    seen: ViewId,
 }
 
 impl PendingViews {
@@ -37,6 +39,19 @@ impl PendingViews {
         self.spots.iter().copied()
     }
 
+    /// The Views that came in for a wait since the last call, whether or not their spot can be
+    /// saved yet ([`Self::arrived`] waits for the saved canvas): each is reported once.
+    pub(crate) fn fresh(&mut self, ids: impl Iterator<Item = ViewId>) -> Vec<ViewId> {
+        let mut new: Vec<ViewId> = ids.filter(|&v| v > self.after).collect();
+        new.sort_unstable();
+        new.truncate(self.spots.len());
+        new.retain(|&v| v > self.seen);
+        if let Some(&last) = new.last() {
+            self.seen = last;
+        }
+        new
+    }
+
     /// The waits whose View is in the model now (`ids`: every View id), oldest first.
     pub(crate) fn arrived(&mut self, ids: impl Iterator<Item = ViewId>) -> Vec<(ViewId, f32, f32)> {
         let mut new: Vec<ViewId> = ids.filter(|&v| v > self.after).collect();
@@ -56,6 +71,19 @@ impl PendingViews {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// R-A9: a View that came in for a wait is reported once, while its spot still waits.
+    #[test]
+    fn a_fresh_view_is_reported_once_before_its_spot_is_taken() {
+        let mut p = PendingViews::default();
+        p.push(4, 10., 20.);
+        assert!(p.fresh([4].into_iter()).is_empty());
+        assert_eq!(p.fresh([4, 5, 6].into_iter()), [5], "one wait, one View");
+        assert!(p.fresh([4, 5, 6].into_iter()).is_empty(), "once");
+        assert_eq!(p.arrived([4, 5, 6].into_iter()), [(5, 10., 20.)]);
+        p.push(6, 30., 40.);
+        assert_eq!(p.fresh([5, 6, 7].into_iter()), [7]);
+    }
 
     #[test]
     fn two_waits_get_two_views_in_order_and_none_is_lost() {

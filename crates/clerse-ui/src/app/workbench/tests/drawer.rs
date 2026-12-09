@@ -113,6 +113,44 @@ fn the_note_row_makes_an_unlinked_empty_note_view_on_screen(cx: &mut TestAppCont
     );
 }
 
+/// R-A9: a new empty note that comes in before the saved canvas loaded takes the keyboard at
+/// once, and its spot is saved once `canvas.get` answers.
+#[gpui::test]
+fn a_new_note_before_the_canvas_loaded_is_focused_and_placed_later(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.model.select(Some(2));
+        l.model.layout = None;
+    });
+    open_drawer(cx);
+    sent(&wb, cx);
+    click_on(cx, "add-row-1");
+    let calls = sent(&wb, cx);
+    let Some(Call::ViewCreate { tabs, .. }) = calls.first() else {
+        panic!("{calls:?}")
+    };
+    view_answer(&wb, cx, a_view(3, tabs.clone()));
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    assert!(sent(&wb, cx).is_empty(), "no save before canvas.get");
+    assert!(
+        cx.update(|w, app| wb.read(app).note_focused(w, app)),
+        "the new note has the keys"
+    );
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let get = Call::CanvasGet { project_id: 1 };
+        let layout = clerse_protocol::CanvasLayout::default();
+        l.model.on_response(&get, Ok(json!(layout)));
+        l.dirty = true;
+    });
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    let calls = sent(&wb, cx);
+    assert!(matches!(&calls[..], [Call::CanvasSet { .. }]), "{calls:?}");
+}
+
 /// V010 §4: a chat's progress tab (its drawer row went in C2a; C25u reaches it from the chat)
 /// makes the chat's one progress tab; its own items tick by click.
 #[gpui::test]
