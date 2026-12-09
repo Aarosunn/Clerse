@@ -181,6 +181,27 @@ fn attempts_demo() -> Div {
         .child(pill("att-c", 2, 3, false))
 }
 
+/// The mode pill in each tone: ask and auto quiet, plan tinted, bypass = approvals off.
+fn mode_pills_demo() -> Div {
+    let pill = |m: &'static str, tone| {
+        mode_pill(
+            s(&format!("pill-{m}")),
+            m,
+            tone,
+            None,
+            std::rc::Rc::new(|_, _| {}),
+        )
+    };
+    div()
+        .flex()
+        .items_center()
+        .gap(u(14.))
+        .child(pill("ask", PillTone::Quiet))
+        .child(pill("auto", PillTone::Quiet))
+        .child(pill("plan", PillTone::Plan))
+        .child(pill("bypass", PillTone::ApprovalsOff))
+}
+
 pub(super) fn parts_page() -> impl IntoElement {
     div()
         .relative()
@@ -197,6 +218,8 @@ pub(super) fn parts_page() -> impl IntoElement {
         .child(suggest_demo((1092., 360., 456., 92.)))
         .child(at((640., 640., 400., 16.)).child(caption("attempts pill: 1/2, 2/3 ran tools, 3/3")))
         .child(at((640., 670., 300., 120.)).child(attempts_demo()))
+        .child(at((1100., 640., 440., 16.)).child(caption("mode pill; bypass = the approvals-off cue")))
+        .child(at((1100., 670., 440., 30.)).child(mode_pills_demo()))
         .child(at((40., 640., 400., 16.)).child(caption("hit zones: chat (head 34)")))
         .child(hit_zones_demo(
             (40., 670., 300., 220.),
