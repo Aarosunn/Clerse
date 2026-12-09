@@ -38,7 +38,9 @@ const PARKED_GAP: f32 = 11.;
 const PARKED_PAD_TOP: f32 = 13.;
 const PARKED_PAD_BOTTOM: f32 = 40.;
 
-/// A chat row's fill x and its padding round the windows (canvas-1's main column).
+/// A chat row's fill x and its padding round the windows (canvas-1's main column). `ROW_W`,
+/// canvas-1's main column width, only keeps the Pinned column at least that far right; a row's
+/// own fill is just its windows' union ([`row_fill`]).
 const ROW_X: f32 = 364.;
 const ROW_W: f32 = 547.;
 const ROW_INSET: f32 = 18.;
@@ -251,9 +253,9 @@ pub fn dwindle(area: Rect, n: usize, gap: f32) -> Vec<Rect> {
 }
 
 /// A chat row's fill round its windows `rects` (canvas px): their union padded by the row's
-/// insets, at least [`ROW_W`] wide; `None` without a window. [`workbench`] gives each row this
-/// fill, and derive fits it again round where the windows are drawn (a drag, a resize, a fold),
-/// so the frame follows its section (artifact `C.fitSection`, index.html 4553).
+/// insets, no least width; `None` without a window. [`workbench`] gives each row this fill, and
+/// derive fits it again round where the windows are drawn (a drag, a resize, a fold), so the
+/// frame follows its section (artifact `C.fitSection`, index.html 4553).
 pub fn row_fill(rects: impl IntoIterator<Item = Rect>) -> Option<Rect> {
     let mut rects = rects.into_iter();
     let first = rects.next()?;
@@ -265,7 +267,7 @@ pub fn row_fill(rects: impl IntoIterator<Item = Rect>) -> Option<Rect> {
     Some(Rect {
         x,
         y,
-        w: (r + ROW_INSET - x).max(ROW_W),
+        w: r + ROW_INSET - x,
         h: b + ROW_PAD_BOTTOM - y,
     })
 }
@@ -578,11 +580,12 @@ mod tests {
                 ..fill
             })
         );
-        // A lone narrow window keeps the row's least width; no window, no fill.
+        // A lone narrow window (a chat resized to its least width) gets a fill just round it,
+        // no wider (artifact `C.fitSection` has no least width); no window, no fill.
         let one = Rect {
             x: 0.,
             y: 0.,
-            w: 100.,
+            w: CHAT_MIN_W,
             h: 50.,
         };
         assert_eq!(
@@ -590,7 +593,7 @@ mod tests {
             Some(Rect {
                 x: -ROW_INSET,
                 y: -ROW_PAD_TOP,
-                w: ROW_W,
+                w: CHAT_MIN_W + 2. * ROW_INSET,
                 h: ROW_PAD_TOP + 50. + ROW_PAD_BOTTOM,
             })
         );
