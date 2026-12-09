@@ -214,7 +214,7 @@ pub fn with_pushes(
 
 /// Save windows `to` (their new top-lefts) as placements in one undo step named `label`; each
 /// keeps its stored size, or its derived one (0) when it has none. Nothing (no call, no step)
-/// when nothing moved.
+/// when no placement changed.
 pub fn save_move(
     model: &mut Model,
     windows: &[Win],
@@ -239,6 +239,10 @@ pub fn save_move(
             .any(|n| n.id as WinId == w && n.parent_id.is_none())
     };
     let layout = placement::place(&saved, windows, &rects, is_root);
+    // A window gone before the release (deleted by a daemon event) has no placement to change.
+    if layout.windows == saved.windows {
+        return vec![];
+    }
     model.set_layout(layout, Some(label))
 }
 
@@ -724,6 +728,21 @@ mod tests {
         assert_eq!(save_move(&mut m, &wins, &[], "move chat"), vec![]);
         assert_eq!(m.undo(), vec![], "nothing to undo");
         assert_eq!(spot(&m, WindowKind::Chat, 1), Some((10., 20., 700., 400.)));
+    }
+
+    /// R-A3 #7: a drag whose window went away before the release (a daemon event deleted the
+    /// branch) leaves the layout as saved: no `canvas.set`, no dead undo step.
+    #[test]
+    fn a_drop_that_changes_no_placement_saves_nothing_and_leaves_no_step() {
+        let mut m = model();
+        let wins = [win(1, WinKind::Thread, "main")];
+        assert_eq!(
+            save_move(&mut m, &wins, &[(5, (900., 30.))], "move second"),
+            vec![]
+        );
+        assert_eq!(m.undo(), vec![], "nothing to undo");
+        assert_eq!(spot(&m, WindowKind::Chat, 1), Some((10., 20., 700., 400.)));
+        assert_eq!(spot(&m, WindowKind::Branch, 5), None);
     }
 
     /// C10: dropping chat 1 onto chat 2 pushes chat 2 and its whole section (its View too) clear
