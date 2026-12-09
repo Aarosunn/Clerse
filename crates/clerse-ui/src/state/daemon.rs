@@ -244,6 +244,8 @@ impl Model {
                         self.path_input.set(path);
                         self.enter_mode(Mode::AddProject);
                     }
+                    // The View that spot waits for will never exist.
+                    Call::ViewCreate { .. } => self.views_refused += 1,
                     _ => {}
                 }
                 return vec![];

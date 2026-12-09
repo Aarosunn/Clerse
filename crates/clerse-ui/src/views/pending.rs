@@ -25,6 +25,13 @@ impl PendingViews {
         self.spots.push_back((x, y));
     }
 
+    /// The daemon refused `n` creates: their Views never come, so the oldest `n` spots go (the
+    /// refused call is not known, but spots and Views are paired in order, so each later View
+    /// would otherwise sit one spot off for good).
+    pub(crate) fn refused(&mut self, n: usize) {
+        self.spots.drain(..n.min(self.spots.len()));
+    }
+
     /// The waiting spots, so the next one can steer clear of them.
     pub(crate) fn spots(&self) -> impl Iterator<Item = (f32, f32)> + '_ {
         self.spots.iter().copied()
@@ -60,6 +67,17 @@ mod tests {
         assert_eq!(p.arrived([4, 5].into_iter()), [(5, 10., 20.)]);
         assert_eq!(p.arrived([4, 5, 6].into_iter()), [(6, 30., 40.)]);
         assert!(p.arrived([4, 5, 6].into_iter()).is_empty());
+    }
+
+    #[test]
+    fn a_refused_create_gives_up_its_spot_so_the_next_view_is_not_shifted() {
+        let mut p = PendingViews::default();
+        p.push(4, 10., 20.);
+        p.refused(1);
+        p.push(4, 30., 40.);
+        assert_eq!(p.arrived([4, 5].into_iter()), [(5, 30., 40.)]);
+        p.refused(3);
+        assert_eq!(p.spots().count(), 0, "more refusals than spots is harmless");
     }
 
     #[test]

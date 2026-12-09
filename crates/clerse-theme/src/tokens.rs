@@ -746,6 +746,8 @@ pub const MODE_PILL_GAP: f32 = 6.;
 pub const IMAGE_CHECK_A: u32 = 0x1D1C1B;
 pub const IMAGE_CHECK_B: u32 = 0x1A1918;
 pub const IMAGE_CHECK_CELL: f32 = 8.;
+/// `.tv-img img`'s `box-shadow: 0 4px 14px rgba(0,0,0,.4)` colour (RGBA).
+pub const IMAGE_SHADOW_A: u32 = 0x00000066;
 pub const IMAGE_BAR_TEXT: u32 = 0x8D8A85;
 pub const IMAGE_BAR_BTN: u32 = 0x2B2A29;
 pub const IMAGE_BAR_BTN_HOVER: u32 = 0x363433;

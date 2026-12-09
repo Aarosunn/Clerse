@@ -628,6 +628,7 @@ impl ThreadWindow {
                 ui::image_view(
                     tab as usize,
                     content,
+                    crate::viewer::image_dimensions(&bytes.0),
                     label.into(),
                     Rc::new(move |w, cx| on(WinEvent::ReplaceImage(tab), w, cx)),
                 )

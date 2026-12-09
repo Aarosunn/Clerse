@@ -188,11 +188,23 @@ impl Workbench {
             .any(|w| w.read(cx).note_focused(window, cx))
     }
 
-    /// Whether `p` is inside any open note editor's bounds (exempt from canvas Shift-pan).
+    /// Whether `p` is on a note editor that shows there (exempt from canvas Shift-pan): the
+    /// window on top at `p` must be an unfolded note. The editors' own bounds are from their
+    /// last paint, so a folded note or one under another window still has them.
     pub(crate) fn in_note_editor(&self, p: gpui::Point<gpui::Pixels>, cx: &gpui::App) -> bool {
-        self.windows
-            .values()
-            .any(|w| w.read(cx).in_note_editor(p, cx))
+        let cam = self.camera;
+        let (x, y) = (
+            (f32::from(p.x) - cam.pan.x) / cam.zoom,
+            (f32::from(p.y) - cam.pan.y) / cam.zoom,
+        );
+        let shown = topmost_unfolded(
+            self.scene.windows.iter().map(|w| (w.id, w.rect, w.folded)),
+            x,
+            y,
+        );
+        shown
+            .and_then(|id| self.windows.get(&id))
+            .is_some_and(|w| w.read(cx).in_note_editor(p, cx))
     }
 
     /// The text in note tab `tab`'s editor (the window of its View made it).
@@ -417,6 +429,8 @@ impl Workbench {
         let Source::Live(l) = &mut self.source else {
             return;
         };
+        self.new_view_at
+            .refused(std::mem::take(&mut l.model.views_refused));
         let arrived = self.new_view_at.arrived(l.model.views.iter().map(|v| v.id));
         if arrived.is_empty() {
             return;
@@ -523,3 +537,47 @@ impl Workbench {
 /// Gap between the chat and the Tile grid, and the grid's width (canvas px).
 const TILE_GAP: f32 = 32.;
 const TILE_W: f32 = 760.;
+
+/// The window on top at canvas point `(x, y)` (`windows` in paint order, last on top), unless it
+/// is folded: a folded window draws nothing but its tab.
+fn topmost_unfolded(
+    windows: impl DoubleEndedIterator<Item = (WinId, Rect, bool)>,
+    x: f32,
+    y: f32,
+) -> Option<WinId> {
+    windows
+        .rev()
+        .find(|(_, r, _)| r.x <= x && x < r.x + r.w && r.y <= y && y < r.y + r.h)
+        .and_then(|(id, _, folded)| (!folded).then_some(id))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rect(x: f32, w: f32) -> Rect {
+        Rect {
+            x,
+            y: 0.,
+            w,
+            h: 100.,
+        }
+    }
+
+    #[test]
+    fn the_window_on_top_owns_the_point_and_a_folded_one_owns_nothing() {
+        let wins = [
+            (1, rect(0., 100.), false),
+            (2, rect(50., 100.), false),
+            (3, rect(200., 100.), true),
+        ];
+        assert_eq!(topmost_unfolded(wins.into_iter(), 10., 10.), Some(1));
+        assert_eq!(
+            topmost_unfolded(wins.into_iter(), 60., 10.),
+            Some(2),
+            "a window over another covers its note"
+        );
+        assert_eq!(topmost_unfolded(wins.into_iter(), 210., 10.), None);
+        assert_eq!(topmost_unfolded(wins.into_iter(), 400., 10.), None);
+    }
+}

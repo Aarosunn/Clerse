@@ -216,6 +216,36 @@ fn closing_view_flushes_pending_note_before_closing(cx: &mut TestAppContext) {
     );
 }
 
+/// A pending note edit goes out before any key that may change the Views (`u` undoes a merge or a
+/// tear-off, which would leave the edit's tab index on another tab).
+#[gpui::test]
+fn a_canvas_key_flushes_pending_note_edits_first(cx: &mut TestAppContext) {
+    let (wb, cx) = focused_note(cx);
+    cx.simulate_input("keep me");
+    assert_eq!(sent(&wb, cx), vec![]);
+    wb.update_in(cx, |t, w, cx| t.model_key("u", false, w, cx));
+    assert_eq!(
+        saved_text(&sent(&wb, cx)),
+        vec![(Some("keep me".into()), "keep me".into())]
+    );
+}
+
+/// Picking a project (it replaces the Views) flushes pending note edits first.
+#[gpui::test]
+fn picking_a_project_flushes_pending_note_edits(cx: &mut TestAppContext) {
+    let (wb, cx) = focused_note(cx);
+    cx.simulate_input("keep me");
+    sent(&wb, cx);
+    wb.update_in(cx, |t, w, cx| {
+        t.folder_picker = || Ok(None);
+        t.pick_project(w, cx)
+    });
+    assert_eq!(
+        saved_text(&sent(&wb, cx)),
+        vec![(Some("keep me".into()), "keep me".into())]
+    );
+}
+
 /// F4(2)+(3): tearing off a tab flushes pending note edits first so the torn-off tab carries the
 /// latest text, and two pending note tabs in one View merge into a single `view.update`.
 #[gpui::test]

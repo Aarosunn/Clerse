@@ -61,17 +61,21 @@ impl Model {
             return vec![];
         };
         let e = e.clone();
-        let (word, calls) = if back {
-            ("undid", self.undo_into_live_collections(e.undo.clone()))
+        let (word, calls, other_way) = if back {
+            (
+                "undid",
+                self.undo_into_live_collections(e.undo.clone()),
+                &e.redo,
+            )
         } else {
-            ("redid", e.redo.clone())
+            ("redid", e.redo.clone(), &e.undo)
         };
         self.status = match (hub, back) {
             (true, true) => format!("Undid: {}", e.label),
             (true, false) => format!("Redid: {}", e.label),
             (false, _) => format!("{word} {}", e.label),
         };
-        let calls = crate::viewer::rebase_tabs(self, calls);
+        let calls = crate::viewer::rebase_tabs(self, calls, other_way);
         // A refusal of what goes out now drops the entry (`on_response`).
         self.undo.sent(e.id(), &calls);
         // `canvas.set` has no event: the layout it puts back shows at once.
