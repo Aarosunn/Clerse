@@ -574,6 +574,7 @@ impl Render for Workbench {
                         .renaming
                         .as_ref()
                         .is_some_and(|f| t.in_rename_box(&f.input, e.position, cx))
+                    && !t.in_note_editor(e.position, cx)
                 {
                     t.drag = Some(e.position);
                     cx.stop_propagation();

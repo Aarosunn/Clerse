@@ -55,6 +55,15 @@ impl ThreadWindow {
                 .is_some_and(|s| s.focus.is_focused(window))
     }
 
+    /// Whether `p` is inside this window's active note editor (exempt from canvas Shift-pan).
+    pub fn in_note_editor(&self, p: gpui::Point<gpui::Pixels>, cx: &gpui::App) -> bool {
+        matches!(self.win.body, Body::Note { .. })
+            && self
+                .notes
+                .get(&self.note_tab())
+                .is_some_and(|s| s.editor.read(cx).bounds.contains(&p))
+    }
+
     /// Make the shown note tab's editor on first sight, and keep it showing the stored text
     /// (`Body::Note`) unless the user is in the middle of editing or has edits on their way.
     pub(super) fn ensure_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {

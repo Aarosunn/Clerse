@@ -61,6 +61,7 @@ const MIN_H: f32 = 120.;
 
 pub struct NoteEditor {
     pub focus: FocusHandle,
+    pub bounds: Bounds<Pixels>,
     buf: NoteBuffer,
     marked: Option<Range<usize>>,
     /// A mouse drag that started in the text is selecting.
@@ -137,6 +138,7 @@ impl NoteEditor {
         ];
         Self {
             focus,
+            bounds: Bounds::default(),
             buf: NoteBuffer::new(text),
             marked: None,
             selecting: false,
@@ -554,7 +556,10 @@ impl Element for NoteText {
                 placeholder: false,
             },
         );
-        self.0.update(cx, |e, _| e.layout = Some(drawn));
+        self.0.update(cx, |e, _| {
+            e.bounds = bounds;
+            e.layout = Some(drawn);
+        });
     }
 }
 

@@ -56,9 +56,12 @@ impl Workbench {
         }
     }
 
-    /// A click on chrome while the composer has the keys: out of it first, as Esc would. Insert
-    /// mode counts even when the press already took the focus (the keys would be text).
+    /// A click on chrome while the composer or a note editor has the keys: out of it first, as Esc
+    /// would. Insert mode counts even when the press already took the focus (the keys would be text).
     fn leave_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.note_focused(window, cx) {
+            window.focus(&self.focus);
+        }
         let typing = self
             .live_ref()
             .is_some_and(|l| l.model.mode == Mode::Insert);

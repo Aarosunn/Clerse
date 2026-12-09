@@ -167,6 +167,13 @@ impl Workbench {
             .any(|w| w.read(cx).note_focused(window, cx))
     }
 
+    /// Whether `p` is inside any open note editor's bounds (exempt from canvas Shift-pan).
+    pub(crate) fn in_note_editor(&self, p: gpui::Point<gpui::Pixels>, cx: &gpui::App) -> bool {
+        self.windows
+            .values()
+            .any(|w| w.read(cx).in_note_editor(p, cx))
+    }
+
     /// The text in note tab `tab`'s editor (the window of its View made it).
     fn note_text(&self, tab: WinId, cx: &Context<Self>) -> Option<String> {
         let (view, _) = viewer::tab_of(tab)?;

@@ -103,3 +103,62 @@ fn a_new_empty_note_from_the_add_menu_takes_the_keyboard(cx: &mut TestAppContext
     cx.run_until_parked();
     assert!(cx.update(|w, app| wb.read(app).note_focused(w, app)));
 }
+
+/// F1: clicking a rail button while a Working Note is focused blurs the note, flushes its draft,
+/// and lets keys reach the opened sheet instead of typing into the hidden note.
+#[gpui::test]
+fn rail_click_blurs_focused_note_and_saves_it(cx: &mut TestAppContext) {
+    let (wb, cx) = focused_note(cx);
+    cx.simulate_input("draft");
+    assert_eq!(sent(&wb, cx), vec![]);
+
+    click_on(cx, "rail-Keys");
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+
+    assert!(
+        !cx.update(|w, app| wb.read(app).note_focused(w, app)),
+        "clicking rail `?` must blur the focused note editor"
+    );
+    assert!(
+        wb.read_with(cx, |t, _| t.live_ref().unwrap().model.help),
+        "rail `?` should open the keys sheet"
+    );
+    assert_eq!(
+        saved_text(&sent(&wb, cx)),
+        vec![(Some("draft".into()), "draft".into())],
+        "blurring the note on rail click must flush unsaved text"
+    );
+}
+
+/// F3: Shift-clicking inside a Working Note extends its selection instead of starting a canvas pan.
+#[gpui::test]
+fn shift_click_in_note_does_not_pan_canvas(cx: &mut TestAppContext) {
+    let (wb, cx) = focused_note(cx);
+    cx.simulate_input("hello world");
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+
+    let bounds = cx.debug_bounds("note-editor").expect("note-editor bounds");
+    let pan_before = wb.read_with(cx, |t, _| t.camera.pan);
+    let p = gpui::point(bounds.left() + px(4.), bounds.top() + px(8.));
+    cx.simulate_mouse_down(p, gpui::MouseButton::Left, gpui::Modifiers::shift());
+    cx.simulate_mouse_move(
+        gpui::point(p.x + px(80.), p.y + px(40.)),
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::shift(),
+    );
+    cx.simulate_mouse_up(
+        gpui::point(p.x + px(80.), p.y + px(40.)),
+        gpui::MouseButton::Left,
+        gpui::Modifiers::shift(),
+    );
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+
+    let pan_after = wb.read_with(cx, |t, _| t.camera.pan);
+    assert_eq!(
+        pan_after, pan_before,
+        "Shift-click/drag inside a note editor must not pan the canvas"
+    );
+}
