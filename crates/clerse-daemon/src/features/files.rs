@@ -217,59 +217,73 @@ fn walk_files_bounded(
     }
 
     let prepared = PreparedQuery::new(query);
-    let mut builder = WalkBuilder::new(root);
-    builder
-        .hidden(false)
-        .follow_links(false)
-        .git_ignore(true)
-        .git_exclude(true)
-        .git_global(true)
-        .require_git(false)
-        .ignore(false)
-        .parents(true)
-        .sort_by_file_name(|a, b| a.cmp(b))
-        .filter_entry(|entry| entry.depth() == 0 || entry.file_name() != OsStr::new(".git"));
-
     let start = Instant::now();
     let mut visited = 0usize;
     let mut walk_truncated = false;
     let mut matches: Vec<((u8, usize), String)> = Vec::new();
+    let mut queue = std::collections::VecDeque::new();
+    queue.push_back(root.to_path_buf());
 
-    for result in builder.build() {
-        if let Ok(ref entry) = result
-            && entry.depth() == 0
-        {
-            continue;
-        }
-        if visited >= max_entries
-            || max_duration.is_zero()
-            || (visited > 0
-                && visited.is_multiple_of(TIME_CHECK_INTERVAL)
-                && start.elapsed() >= max_duration)
-        {
-            walk_truncated = true;
-            break;
-        }
-        visited += 1;
+    // Breadth-first walk (one directory level at a time) so an alphabetically early deep subtree
+    // cannot exhaust `max_entries` before shallower directories like `src/` are visited.
+    'bfs: while let Some(dir) = queue.pop_front() {
+        let mut builder = WalkBuilder::new(&dir);
+        builder
+            .max_depth(Some(1))
+            .hidden(false)
+            .follow_links(false)
+            .git_ignore(true)
+            .git_exclude(true)
+            .git_global(true)
+            .require_git(false)
+            .ignore(false)
+            .parents(true)
+            .sort_by_file_name(|a, b| a.cmp(b))
+            .filter_entry(|entry| entry.depth() == 0 || entry.file_name() != OsStr::new(".git"));
 
-        let Ok(entry) = result else {
-            continue;
-        };
-        let Some(ft) = entry.file_type() else {
-            continue;
-        };
-        // Regular files only; never list symlinks (nor follow them).
-        if !ft.is_file() || ft.is_symlink() {
-            continue;
-        }
-        let Ok(rel) = entry.path().strip_prefix(root) else {
-            continue;
-        };
-        let Some(path) = to_proto_path(rel) else {
-            continue;
-        };
-        if let Some(rank) = rank_prepared(&path, &prepared) {
-            matches.push((rank, path));
+        for result in builder.build() {
+            if let Ok(ref entry) = result
+                && entry.depth() == 0
+            {
+                continue;
+            }
+            if visited >= max_entries
+                || max_duration.is_zero()
+                || (visited > 0
+                    && visited.is_multiple_of(TIME_CHECK_INTERVAL)
+                    && start.elapsed() >= max_duration)
+            {
+                walk_truncated = true;
+                break 'bfs;
+            }
+            visited += 1;
+
+            let Ok(entry) = result else {
+                continue;
+            };
+            let Some(ft) = entry.file_type() else {
+                continue;
+            };
+            // Regular files and real directories only; never follow or list symlinks.
+            if ft.is_symlink() {
+                continue;
+            }
+            if ft.is_dir() {
+                queue.push_back(entry.into_path());
+                continue;
+            }
+            if !ft.is_file() {
+                continue;
+            }
+            let Ok(rel) = entry.path().strip_prefix(root) else {
+                continue;
+            };
+            let Some(path) = to_proto_path(rel) else {
+                continue;
+            };
+            if let Some(rank) = rank_prepared(&path, &prepared) {
+                matches.push((rank, path));
+            }
         }
     }
 
@@ -506,5 +520,24 @@ mod tests {
 
         let err = list(&app, proj.id, String::new(), None).await.unwrap_err();
         assert_eq!(err.code, ErrorCode::NotFound);
+    }
+
+    #[test]
+    fn breadth_first_walk_does_not_starve_src_under_entry_cap() {
+        let workspace = tempfile::tempdir().unwrap();
+        let root = workspace.path();
+
+        // Alphabetically early deep subtree `aaa/` has more entries than the walk cap.
+        for i in 0..20 {
+            write_file(root, &format!("aaa/sub/deep/f{i:02}.txt"), "x");
+        }
+        write_file(root, "src/main.rs", "fn main() {}\n");
+
+        // With depth-first name order, `aaa/` consumes all 12 entries and starves `src/main.rs`.
+        // Breadth-first visits `aaa` and `src` at depth 1, then `aaa/sub` and `src/main.rs` at
+        // depth 2, so `src/main.rs` is found before the cap hits.
+        let out = walk_files_bounded(root, "main.rs", 50, 12, MAX_WALK_DURATION).unwrap();
+        assert!(out.truncated);
+        assert_eq!(out.files, paths(&["src/main.rs"]));
     }
 }
