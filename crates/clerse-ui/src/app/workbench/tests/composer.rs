@@ -278,8 +278,9 @@ fn an_attached_file_twice_is_one_chip_and_add_an_image_takes_only_images(cx: &mu
     cx.run_until_parked();
     let dir = std::env::temp_dir().join(format!("clerse-dedupe-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let (a, png) = (dir.join("a.txt"), dir.join("p.png"));
+    let (a, b, png) = (dir.join("a.txt"), dir.join("b.txt"), dir.join("p.png"));
     std::fs::write(&a, "one").unwrap();
+    std::fs::write(&b, "two").unwrap();
     std::fs::write(&png, [0x89, b'P', b'N', b'G']).unwrap();
     let chips = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
         cx.run_until_parked();
@@ -295,12 +296,16 @@ fn an_attached_file_twice_is_one_chip_and_add_an_image_takes_only_images(cx: &mu
         t.attach_paths(std::slice::from_ref(&a), false, w, cx)
     });
     assert_eq!(chips(&wb, cx), ["a.txt"], "no second chip");
-    wb.update_in(cx, |t, w, cx| t.attach_paths(&[a, png], true, w, cx));
+    // Add an image: a text file not attached yet (so no copy check hides it) is refused; it
+    // comes last so the status line still says why.
+    wb.update_in(cx, |t, w, cx| t.attach_paths(&[png, b], true, w, cx));
     assert_eq!(
         chips(&wb, cx),
         ["a.txt", "p.png"],
         "the text file was refused"
     );
+    let status = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone());
+    assert!(status.contains("b.txt: not an image"), "{status}");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
