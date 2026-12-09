@@ -939,7 +939,10 @@ fn sends_carry_the_composers_choices_and_forks_inherit_per_field() {
     let got = m.inherited_options(4);
     assert_eq!(got.model.as_deref(), Some("haiku"));
     assert_eq!(got.effort, Some(Effort::High));
-    assert_eq!(got.permission_mode, Some(PermissionMode::Plan));
+    assert_eq!(
+        got.permission_mode, None,
+        "a mode is the chat's (chat.get_mode), never inherited from a turn"
+    );
     assert_eq!(m.inherited_options(3).model.as_deref(), Some("opus"));
     assert_eq!(m.inherited_options(999), TurnOptions::default());
 }

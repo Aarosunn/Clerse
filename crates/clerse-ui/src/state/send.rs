@@ -3,8 +3,9 @@
 use super::*;
 
 impl Model {
-    /// The model, effort and permission mode the nearest user turn at or above `from` asked for,
-    /// per field: what a thread (a fork head especially) shows and resends (ADR 0006).
+    /// The model and effort the nearest user turn at or above `from` asked for, per field: what a
+    /// thread (a fork head especially) shows and resends (ADR 0006). Never the permission mode:
+    /// that is the chat's own (`chat.get_mode`), and a new branch starts at ask.
     pub fn inherited_options(&self, from: NodeId) -> clerse_protocol::TurnOptions {
         let mut out = clerse_protocol::TurnOptions::default();
         let mut cur = Some(from);
@@ -16,7 +17,6 @@ impl Model {
                 let c = &n.content;
                 out.model = out.model.or_else(|| c.model.clone());
                 out.effort = out.effort.or(c.effort);
-                out.permission_mode = out.permission_mode.or(c.permission_mode);
             }
             cur = n.parent_id;
         }
