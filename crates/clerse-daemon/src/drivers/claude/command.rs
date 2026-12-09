@@ -296,6 +296,7 @@ mod tests {
             "CLAUDE_CODE_USE_BEDROCK",
             "CLERSE_SOCKET",
             "CLERSE_DATA_DIR",
+            "CLERSE_TRANSCRIPTS_DIR",
             "PATH",
         ];
         scrub_env(&mut cmd, names.iter().map(Into::into));
@@ -305,7 +306,7 @@ mod tests {
             .filter(|(_, v)| v.is_none())
             .map(|(k, _)| k.to_string_lossy().into_owned())
             .collect();
-        for k in &names[..3] {
+        for k in &names[..4] {
             assert!(removed.contains(&k.to_string()), "{k} not scrubbed");
         }
         assert!(!removed.contains(&"PATH".to_string()));

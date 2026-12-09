@@ -16,7 +16,6 @@ mod allow_rules;
 mod clear;
 mod collections;
 mod cost;
-#[cfg_attr(not(test), allow(unused_imports))]
 pub use clear::ReplacedSession;
 pub use collections::{Outcome, Refusal};
 

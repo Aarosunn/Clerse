@@ -10,6 +10,7 @@ async fn main() {
         claude_bin: std::env::var_os("CLERSE_CLAUDE_BIN")
             .map(PathBuf::from)
             .unwrap_or_else(|| "claude".into()),
+        transcripts_dir: clerse_daemon::transcripts_dir(),
     };
     if let Err(e) = run(config).await {
         eprintln!("clerse-daemon: {e}");

@@ -27,11 +27,16 @@ pub fn scrub_claude_env(cmd: &mut tokio::process::Command) {
     drivers::claude::scrub_inherited_env(cmd);
 }
 
+pub use features::clear::{TRANSCRIPTS_DIR_ENV, transcripts_dir};
+
 pub struct Config {
     pub socket: PathBuf,
     pub db_path: PathBuf,
     /// Used unless the `global/claude_bin` setting overrides it.
     pub claude_bin: PathBuf,
+    /// Root directory of Claude Code CLI session transcripts (`$CLERSE_TRANSCRIPTS_DIR`, else
+    /// `<home>/.claude/projects`). Used by the 7-day `/clear` retention sweep (ADR 0015).
+    pub transcripts_dir: PathBuf,
 }
 
 /// The tag of an event about no one workspace ([`App::emit_to_all`]): every connection gets it.
@@ -68,6 +73,8 @@ pub(crate) struct App {
     /// Per-chat subagents tracked during this daemon's lifetime (`subagent.list`, `subagent_updated`).
     pub(crate) subagents: features::subagents::Subagents,
     pub claude_bin: PathBuf,
+    /// Root directory for the `/clear` replaced-transcript retention sweep (ADR 0015).
+    pub transcripts_dir: PathBuf,
     /// Connections, turns and timers, so shutdown can stop them all (and kill `claude`).
     tasks: Mutex<JoinSet<()>>,
 }
@@ -235,6 +242,7 @@ impl App {
             live: Default::default(),
             subagents: Default::default(),
             claude_bin: PathBuf::new(),
+            transcripts_dir: PathBuf::new(),
             tasks: Mutex::new(JoinSet::new()),
         })
     }
@@ -288,8 +296,11 @@ pub async fn start(config: Config) -> io::Result<Handle> {
                 live: Default::default(),
                 subagents: Default::default(),
                 claude_bin: config.claude_bin,
+                transcripts_dir: config.transcripts_dir,
                 tasks: Mutex::new(JoinSet::new()),
             });
+            features::clear::sweep_now(&app);
+            features::clear::spawn_hourly_sweep(&app);
             let accept = tokio::spawn(comm::socket::accept_loop(app.clone(), listener));
             Ok(Handle {
                 app,

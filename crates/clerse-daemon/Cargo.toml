@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 clerse-protocol.workspace = true
+directories.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 rusqlite = { version = "0.43", features = ["bundled"] }
