@@ -632,7 +632,7 @@ impl Model {
             }
             Call::ChatClear { .. } => {
                 if let Some(c) = parse::<clerse_protocol::ChatCleared>(value) {
-                    self.remember_epoch(c.node_id, c.session_epoch);
+                    self.on_cleared(c.node_id, c.session_epoch);
                 }
                 vec![]
             }
@@ -933,11 +933,7 @@ impl Model {
                 node_id,
                 session_epoch,
             } => {
-                // The event comes once per real clear, before the answer: it says so here.
-                if self.remember_epoch(node_id, session_epoch) {
-                    self.status = "chat cleared: your next message starts a fresh session".into();
-                    self.scope_status(node_id);
-                }
+                self.on_cleared(node_id, session_epoch);
             }
             Event::AsideDelta { aside_id, text } => {
                 if let Some(a) = self.asides.iter_mut().find(|a| a.id == aside_id) {

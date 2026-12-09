@@ -548,6 +548,15 @@ impl Model {
         moved
     }
 
+    /// A `chat.clear` answer or `chat_cleared` event: whichever arrives first moves the window's
+    /// epoch and says so; the other repeats it and says nothing (no-op clears say nothing).
+    fn on_cleared(&mut self, head: NodeId, epoch: u32) {
+        if self.remember_epoch(head, epoch) {
+            self.status = "chat cleared: your next message starts a fresh session".into();
+            self.scope_status(head);
+        }
+    }
+
     /// The read of the current workspace's files matching `query` (the composer's `@word`).
     pub fn files_request(&self, query: &str) -> Option<Call> {
         Some(Call::ProjectFiles {
