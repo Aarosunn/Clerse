@@ -298,6 +298,10 @@ pub struct Model {
     /// A branch this client just made (`branch.create` answer): the camera shows it with the
     /// window it forks from when both fit (review-p4 rec. 3). Taken by the canvas.
     pub new_branch: Option<NodeId>,
+    /// The same branch until its first spot is saved (`Workbench::place_new_branch`, which waits
+    /// for the saved canvas to load and the window to be drawn); apart from `new_branch`, which
+    /// the camera takes on the frame it shows.
+    pub unplaced_branch: Option<NodeId>,
     /// Requests this client answered whose `permission_resolved` has not arrived yet.
     answered: Vec<PermissionRequest>,
     /// The popup out of the selected chat's left edge, if one is open (canvas). One at a time:
@@ -436,6 +440,7 @@ impl Model {
             layout: None,
             answered: vec![],
             new_branch: None,
+            unplaced_branch: None,
             left_popup: None,
             undo: Undo::default(),
             local_steps: Vec::new(),

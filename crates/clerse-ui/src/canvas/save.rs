@@ -48,7 +48,7 @@ impl Workbench {
         l.dirty = true;
     }
 
-    /// A branch this client just made shows (`Model::new_branch`): its spot (derived at its
+    /// A branch this client just made shows (`Model::unplaced_branch`): its spot (derived at its
     /// parent's corner, `canvas::branches`) is saved at once, and whatever was there yields, as
     /// after a drop of it (artifact `makeBwin`: the new branch is the mover). No undo step: the
     /// artifact's new branch is not one either. Once saved it is not placed again.
@@ -56,16 +56,21 @@ impl Workbench {
         let Source::Live(l) = &mut self.source else {
             return;
         };
-        let Some(id) = l.model.new_branch.map(|b| b as WinId) else {
+        let Some(id) = l.model.unplaced_branch.map(|b| b as WinId) else {
             return;
         };
-        // Not before the saved canvas loaded, and only once: a saved spot is kept.
-        if (l.model.layout.as_ref()).is_none_or(|s| placement::find(s, id).is_some()) {
+        // Not before the saved canvas loaded and the window is drawn (it stays pending till
+        // then), and only once: a saved spot is kept.
+        let Some(saved) = &l.model.layout else {
             return;
-        }
+        };
         let Some(w) = self.scene.windows.iter().find(|w| w.id == id) else {
             return;
         };
+        l.model.unplaced_branch = None;
+        if placement::find(saved, id).is_some() {
+            return;
+        }
         let mover = w
             .section
             .filter(|&s| s >= layout::MAIN)

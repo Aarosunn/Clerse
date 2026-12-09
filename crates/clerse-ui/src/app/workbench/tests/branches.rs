@@ -61,6 +61,41 @@ fn a_new_branch_is_saved_at_its_parents_corner_without_an_undo_step(cx: &mut Tes
     assert_eq!(undo, vec![], "placing a new branch is no undo step");
 }
 
+/// R-A6: a branch made before the saved canvas loaded is placed once it does, though the
+/// camera already took its one-off `new_branch` on the frame it showed.
+#[gpui::test]
+fn a_branch_made_before_the_canvas_loaded_is_saved_once_it_does(cx: &mut TestAppContext) {
+    let (wb, cx) = open_small(cx);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.model.layout = None;
+        let made = Call::BranchCreate {
+            project_id: 1,
+            parent_id: Some(2),
+        };
+        l.model
+            .on_response(&made, Ok(json!(node(3, Some(2), Role::User))));
+        l.dirty = true;
+    });
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    assert_eq!(spot(&sent(&wb, cx), 3), None, "no save before canvas.get");
+    assert!(wb.read_with(cx, |t, _| t.live_ref().unwrap().model.new_branch.is_none()));
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let get = Call::CanvasGet { project_id: 1 };
+        l.model
+            .on_response(&get, Ok(json!(CanvasLayout::default())));
+        l.dirty = true;
+    });
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    let (chat, branch) = (rect_of(&wb, cx, 1), rect_of(&wb, cx, 3));
+    let corner = (chat.x + chat.w + 24., chat.y + chat.h + 24.);
+    assert_eq!((branch.x, branch.y), corner);
+    assert_eq!(spot(&sent(&wb, cx), 3), Some(corner), "saved once loaded");
+}
+
 #[gpui::test]
 fn a_branch_dropped_on_its_sibling_nudges_it_in_one_save_and_undo_step(cx: &mut TestAppContext) {
     let (wb, cx) = open_small(cx);
