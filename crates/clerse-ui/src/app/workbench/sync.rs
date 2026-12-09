@@ -87,11 +87,20 @@ impl Workbench {
         }
         self.cursor = d.cursor;
         self.cursor_shown = true;
+        // A window shown for the first time (opened, reopened, a workspace loaded) starts at its
+        // tail (`Win::scroll_end`), wherever the selection sits in it: a cursor arriving with it
+        // is not a move to scroll to.
+        let fresh = self
+            .cursor
+            .is_some_and(|(w, _)| !self.windows.contains_key(&w));
         self.scene = scene;
         self.place_new_branch();
         self.add_link_preview();
         self.sync(cx);
-        if moved && let Some((w, i)) = self.cursor {
+        if moved
+            && !fresh
+            && let Some((w, i)) = self.cursor
+        {
             if followed {
                 self.follow_tail(w, cx);
             } else {

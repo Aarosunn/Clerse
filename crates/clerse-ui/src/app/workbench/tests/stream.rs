@@ -220,3 +220,67 @@ fn fifty_deltas_between_frames_cost_one_derive(cx: &mut TestAppContext) {
         );
     });
 }
+
+/// A live model whose chat 1 is a long finished conversation (user 1 → reply 2 → user 3 →
+/// reply 4, each reply 60 lines), taller than its window, with the selection on its root.
+fn long_chat_model() -> Model {
+    let mut m = live_model();
+    let reply = |id, parent| {
+        let mut n = node(id, Some(parent), Role::Assistant);
+        n.content.text = "a line\n\n".repeat(60);
+        n
+    };
+    let nodes = vec![
+        node(1, None, Role::User),
+        reply(2, 1),
+        node(3, Some(2), Role::User),
+        reply(4, 3),
+    ];
+    m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
+    m
+}
+
+/// Puts chat 1 off the canvas (`off`) or back, as the daemon's answer to `chat.canvas`.
+fn set_off_canvas(wb: &Entity<Workbench>, cx: &mut VisualTestContext, off: bool) {
+    let mut root = node(1, None, Role::User);
+    root.content.off_canvas = off;
+    let call = Call::ChatCanvas {
+        node_id: 1,
+        off_canvas: off,
+    };
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            l.model.on_response(&call, Ok(json!(root)));
+        })
+    });
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+}
+
+/// C28 (night 1 B1: a reopened chat showed its top): a chat put back on the canvas opens at its
+/// tail, wherever the selection was left in it, as it does when first shown.
+#[gpui::test]
+fn a_reopened_chat_opens_at_its_tail(cx: &mut TestAppContext) {
+    cx.update(crate::app::bind_keys);
+    let (wb, cx) = cx.add_window_view(|w, cx| Workbench::with_model(long_chat_model(), w, cx));
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    let (_, off, max) = follow_state(&wb, cx);
+    assert!(max > px(0.), "the chat overflows its window");
+    assert_eq!(off, -max, "first shown at its tail");
+    for sel in [1, 4] {
+        wb.update_in(cx, |t, w, cx| {
+            t.with_live(w, cx, |l| l.model.select(Some(sel)))
+        });
+        set_off_canvas(&wb, cx, true);
+        assert!(
+            wb.read_with(cx, |t, _| !t.windows.contains_key(&1)),
+            "closed"
+        );
+        set_off_canvas(&wb, cx, false);
+        let (follow, off, max) = follow_state(&wb, cx);
+        assert!(max > px(0.));
+        assert_eq!(off, -max, "reopened at its tail (selection on {sel})");
+        assert!(follow, "and follows it (selection on {sel})");
+    }
+}
