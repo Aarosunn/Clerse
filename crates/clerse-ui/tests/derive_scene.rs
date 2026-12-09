@@ -1074,7 +1074,9 @@ fn messages_are_parsed_as_markdown() {
     nodes[3].status = NodeStatus::Streaming;
     let d = run(&model(nodes), &UiState::default());
     let its = items(&d, 1);
-    let Item::User(u) = &its[0] else { panic!() };
+    let Item::User { blocks: u, .. } = &its[0] else {
+        panic!()
+    };
     assert_eq!(
         u,
         &[Block::Paragraph(vec![
@@ -1433,7 +1435,7 @@ fn a_user_bubble_lists_what_was_attached() {
         size: 8,
     }];
     let d = run(&model(nodes), &UiState::default());
-    let Item::User(u) = &items(&d, 1)[0] else {
+    let Item::User { blocks: u, .. } = &items(&d, 1)[0] else {
         panic!()
     };
     assert_eq!(
@@ -1608,37 +1610,159 @@ fn a_view_draws_its_shown_tab_folds_when_minimised_and_leaves_when_closed() {
     }
 }
 
-#[test]
-fn a_retry_takes_the_failed_attempts_place_and_the_old_one_becomes_a_branch() {
-    // 1 -> 2 -> 3 -> 4 (failed). Retry of 3 is 5 -> 6; a second retry (of 5) is 7 -> 8.
+/// 1 -> 2 -> 3 -> 4 (failed). Retry of 3 is 5 -> 6; a retry of that retry (of 5) is 7 -> 8.
+fn retried() -> Vec<Node> {
     let mut nodes = chain();
     nodes[3].status = NodeStatus::Error;
-    let mut retry = |id, of, parent| {
-        let mut n = u(id, Some(parent));
+    for (id, of) in [(5, 3), (7, 5)] {
+        let mut n = u(id, Some(2));
         n.content.resend_of = Some(of);
         nodes.push(n);
         nodes.push(a(id + 1, id));
-    };
-    retry(5, 3, 2);
-    retry(7, 5, 2);
-    let d = run(&model(nodes.clone()), &UiState::default());
-    // The newest attempt continues the main chain.
-    let main: Vec<_> = d
-        .node_of_item
-        .iter()
-        .filter(|(k, _)| k.0 == 1)
+    }
+    nodes
+}
+
+/// The nodes window `win` draws.
+fn drawn(d: &Derived, win: WinId) -> Vec<NodeId> {
+    let mut v: Vec<_> = (d.node_of_item.iter())
+        .filter(|(k, _)| k.0 == win)
         .map(|(_, v)| *v)
         .collect();
-    assert!(main.contains(&7) && main.contains(&8), "{main:?}");
-    assert!(!main.contains(&3) && !main.contains(&5), "{main:?}");
-    // The replaced attempts are kept, each as its own branch.
-    assert_eq!(threads(&d), [1, 3, 5]);
-    // A re-ask of a fork head is itself a fork: it never takes over its parent's chain.
+    v.sort();
+    v.dedup();
+    v
+}
+
+/// The `‹ n/N ›` pill on window `win`'s user message showing `node`.
+fn pill(d: &Derived, win: WinId, node: NodeId) -> Option<clerse_theme::components::Attempts> {
+    let (_, i) = *d
+        .node_of_item
+        .iter()
+        .find(|(k, v)| k.0 == win && **v == node)
+        .unwrap()
+        .0;
+    match &items(d, win)[i] {
+        Item::User { attempts, .. } => *attempts,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn the_attempts_of_a_message_are_one_message_showing_the_newest() {
+    let d = run(&model(retried()), &UiState::default());
+    // No extra branch window for the older attempts (ADR 0016 supersedes ADR 0005's branches).
+    assert_eq!(threads(&d), [1]);
+    // The newest attempt continues the chain; the others are not drawn.
+    assert_eq!(drawn(&d, 1), [1, 2, 7, 8]);
+    let p = pill(&d, 1, 7).unwrap();
+    assert_eq!((p.index, p.count, p.ran_tools), (2, 3, false));
+    assert!(!p.can_next() && p.can_prev());
+    // A message with one attempt has no pill.
+    assert_eq!(pill(&d, 1, 1), None);
+}
+
+#[test]
+fn a_flipped_message_shows_that_attempts_chain_and_marks_only_its_tools() {
+    use clerse_ui::derive::AttemptPick;
+    let mut nodes = retried();
+    nodes[5]
+        .content
+        .tools
+        .push(tool("Bash", json!({}), None, false)); // reply 6, of attempt 5
+    let m = model(nodes);
     let mut ui = UiState::default();
-    ui.fork_heads.insert(5);
+    ui.attempt_pick.insert(
+        3,
+        AttemptPick {
+            shown: 5,
+            newest: 7,
+        },
+    );
+    let d = run(&m, &ui);
+    assert_eq!(drawn(&d, 1), [1, 2, 5, 6]);
+    let p = pill(&d, 1, 5).unwrap();
+    assert_eq!((p.index, p.count, p.ran_tools), (1, 3, true));
+    // The first attempt: its failed reply is drawn, and it ran no tools.
+    ui.attempt_pick.insert(
+        3,
+        AttemptPick {
+            shown: 3,
+            newest: 7,
+        },
+    );
+    let d = run(&m, &ui);
+    assert_eq!(drawn(&d, 1), [1, 2, 3, 4]);
+    assert!(matches!(items(&d, 1).last(), Some(Item::Failed(_))));
+    let p = pill(&d, 1, 3).unwrap();
+    assert_eq!((p.index, p.ran_tools, p.can_prev()), (0, false, false));
+    // A pick older than the newest attempt (a retry since) gives way to the newest.
+    ui.attempt_pick.insert(
+        3,
+        AttemptPick {
+            shown: 3,
+            newest: 5,
+        },
+    );
+    assert_eq!(drawn(&run(&m, &ui), 1), [1, 2, 7, 8]);
+    // Still no window for an attempt, whichever is shown.
+    assert_eq!(threads(&d), [1]);
+}
+
+#[test]
+fn deliberate_forks_stay_windows_and_one_in_a_hidden_attempt_leaves_from_the_message() {
+    // Branch 9 was made from reply 4 (attempt 3, hidden now); branch 11 from reply 8 (shown).
+    let mut nodes = retried();
+    nodes.extend([u(9, Some(4)), a(10, 9), u(11, Some(8)), a(12, 11)]);
+    let ui = UiState {
+        fork_heads: [9, 11].into(),
+        ..Default::default()
+    };
     let d = run(&model(nodes), &ui);
-    assert_eq!(threads(&d)[0], 1);
-    assert!(threads(&d).contains(&7), "{:?}", threads(&d));
+    assert_eq!(threads(&d), [1, 9, 11]);
+    assert_eq!(drawn(&d, 9), [9, 10]);
+    let from = |to: WinId| {
+        let l = d.scene.links.iter().find(|l| l.to_win == to).unwrap();
+        (l.from_win, d.node_of_item[&(l.from_win, l.from_item)])
+    };
+    // Branch 9's line leaves from the message its attempt shares (shown as 7).
+    assert_eq!(from(9), (1, 7));
+    assert_eq!(from(11), (1, 8));
+    // Selecting a node of the hidden attempt still finds its window.
+    assert_eq!(d.win_of_node[&4], 1);
+}
+
+#[test]
+fn retrying_a_branchs_first_message_stays_in_that_branch() {
+    // Branch 5 (from reply 2) and a retry of its first message, 7.
+    let mut nodes = chain();
+    nodes.extend([u(5, Some(2)), a(6, 5)]);
+    let mut retry = u(7, Some(2));
+    retry.content.resend_of = Some(5);
+    nodes.extend([retry, a(8, 7)]);
+    let ui = UiState {
+        fork_heads: [5].into(),
+        ..Default::default()
+    };
+    let d = run(&model(nodes), &ui);
+    assert_eq!(threads(&d), [1, 5]);
+    assert_eq!(drawn(&d, 1), [1, 2, 3, 4]);
+    assert_eq!(drawn(&d, 5), [7, 8]);
+    assert_eq!(pill(&d, 5, 7).map(|p| (p.index, p.count)), Some((1, 2)));
+}
+
+#[test]
+fn a_retried_first_message_keeps_its_chat_window_and_title() {
+    let mut nodes = vec![u(1, None), a(2, 1)];
+    nodes[0].content.title = Some("Stored title".into());
+    let mut retry = u(3, None);
+    retry.content.resend_of = Some(1);
+    nodes.extend([retry, a(4, 3)]);
+    let d = run(&model(nodes), &UiState::default());
+    assert_eq!(threads(&d), [1]);
+    assert_eq!(drawn(&d, 1), [3, 4]);
+    assert_eq!(win(&d, 1).title, "Stored title");
+    assert_eq!(pill(&d, 1, 3).map(|p| p.label()), Some("2/2".into()));
 }
 
 #[test]
@@ -1797,7 +1921,7 @@ fn a_clear_between_two_messages_is_one_divider_between_them() {
     assert_eq!(it.len(), 5);
     assert_eq!(it[2], Item::Cleared { fresh: false });
     assert!(matches!(&it[1], Item::Assistant { .. }));
-    assert!(matches!(&it[3], Item::User(_)));
+    assert!(matches!(&it[3], Item::User { .. }));
     // The divider belongs to the first message after it: the cursor can sit there.
     assert_eq!(d.node_of_item.get(&(1, 2)), Some(&3));
 }

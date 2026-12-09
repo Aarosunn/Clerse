@@ -8,8 +8,8 @@ fn item_keys_survive_folding_tool_lines() {
         streaming: false,
     };
     let tool = || Item::ToolsFolded(2);
-    let open = vec![Item::User(vec![]), tool(), reply(), tool()];
-    let folded = vec![Item::User(vec![]), reply(), tool()];
+    let open = vec![Item::user(vec![]), tool(), reply(), tool()];
+    let folded = vec![Item::user(vec![]), reply(), tool()];
     let a = item_keys(&open, &[Some(1), Some(1), Some(1), Some(1)]);
     let b = item_keys(&folded, &[Some(1), Some(1), Some(1)]);
     assert_eq!(a[2], b[1], "the reply keeps its key");
@@ -121,7 +121,7 @@ fn sending_a_message_refollows() {
             placeholder: String::new(),
         },
     };
-    let (old, new) = (thread(vec![]), thread(vec![Item::User(vec![])]));
+    let (old, new) = (thread(vec![]), thread(vec![Item::user(vec![])]));
     assert!(sent(&old, &new));
     assert!(!sent(&new, &new), "nothing new");
     assert!(!sent(&new, &old));

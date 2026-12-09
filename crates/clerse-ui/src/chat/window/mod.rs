@@ -267,7 +267,7 @@ fn item_keys(items: &[Item], nodes: &[Option<clerse_protocol::NodeId>]) -> Vec<I
         .map(|(i, it)| {
             let node = nodes.get(i).copied().flatten().unwrap_or(-(i as i64) - 1);
             let tag = match it {
-                Item::User(_) => 0,
+                Item::User { .. } => 0,
                 Item::Assistant { .. } => 1,
                 _ => 2,
             };
@@ -445,7 +445,7 @@ fn near_end(offset: Pixels, max: Pixels, slack: Pixels) -> bool {
 fn sent(old: &Body, new: &Body) -> bool {
     match (old, new) {
         (Body::Thread { items: a, .. }, Body::Thread { items: b, .. }) => {
-            b.len() > a.len() && matches!(b.last(), Some(Item::User(_)))
+            b.len() > a.len() && matches!(b.last(), Some(Item::User { .. }))
         }
         _ => false,
     }
@@ -551,7 +551,7 @@ fn bar_rows(items: &[Item], chars_per_line: usize) -> Vec<(usize, bool)> {
     items
         .iter()
         .map(|it| match it {
-            Item::User(b) => (text_len(b) / chars_per_line + 1, true),
+            Item::User { blocks: b, .. } => (text_len(b) / chars_per_line + 1, true),
             Item::Assistant { blocks, .. } => (text_len(blocks) / chars_per_line + 1, false),
             Item::Tool(_)
             | Item::ToolGroup(_)

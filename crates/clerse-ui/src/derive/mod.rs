@@ -2,10 +2,11 @@
 //!
 //! A thread is a chain of nodes from a head to a leaf. Heads: every root, every fork head (made
 //! with `f`), and any child that is neither a fork head nor its parent's continuation.
-//! A chain continues through the lowest-id child that is not a fork head, except that a retry or
-//! edit-and-resend (`content.resend_of`) replaces the message it re-asks: the newest attempt
-//! continues the chain and the replaced ones become branches. One window per thread,
-//! keyed by its head id, so window ids survive re-derivation.
+//! A chain continues through the lowest-id child that is not a fork head. The retries and
+//! edit-and-resends of a message (`content.resend_of`) are attempts of that one message (ADR 0016):
+//! the chain continues through the shown attempt (the newest unless flipped) and the others are
+//! not drawn. One window per thread, keyed by its head id (a message's first attempt), so window
+//! ids survive re-derivation.
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -72,6 +73,9 @@ pub struct UiState {
     pub chat_size: HashMap<WinId, (f32, f32)>,
     /// Decoded image tabs cached by `(ViewId, tab)` and content fingerprint across `derive()`s.
     pub image_cache: viewer::ImageCache,
+    /// The attempt each message with several shows, when the user flipped its `‹ n/N ›` pill
+    /// (ADR 0016), by the message's first attempt. In memory only; default: the newest.
+    pub attempt_pick: HashMap<NodeId, AttemptPick>,
 }
 
 impl UiState {
@@ -196,7 +200,9 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
     };
     d.scene.crumb = vec![crumb(&project.name, false, false)];
 
-    let mut threads = threads(&model.nodes, &ui.fork_heads);
+    let map = thread_map(&model.nodes, &ui.fork_heads, &ui.attempt_pick);
+    let mut threads = map.list;
+    let shown_as = |id: NodeId| map.stand_in.get(&id).copied().unwrap_or(id);
     let index: HashMap<NodeId, usize> = model
         .nodes
         .iter()
@@ -209,10 +215,16 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         let head = &model.nodes[t.nodes[0]];
         let chat = head
             .parent_id
-            .and_then(|p| chat_of.get(&p).copied())
-            .unwrap_or(head.id);
+            .and_then(|p| chat_of.get(&shown_as(p)).copied())
+            .unwrap_or(t.head);
         for &i in &t.nodes {
             chat_of.insert(model.nodes[i].id, chat);
+        }
+    }
+    // A node inside a hidden attempt belongs where the attempt shown in its place does.
+    for (&hidden, &s) in &map.stand_in {
+        if let Some(&chat) = chat_of.get(&s) {
+            chat_of.insert(hidden, chat);
         }
     }
     // A closed chat (`chat.canvas`) is not drawn at all: no window, no line, no Viewer.
@@ -225,6 +237,11 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
     for t in &threads {
         for &i in &t.nodes {
             d.win_of_node.insert(model.nodes[i].id, t.head as WinId);
+        }
+    }
+    for (&hidden, &s) in &map.stand_in {
+        if let Some(&w) = d.win_of_node.get(&s) {
+            d.win_of_node.insert(hidden, w);
         }
     }
 
@@ -251,7 +268,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         // The parent window: a branch of this chat already placed, else the chat window.
         let parent_win = model.nodes[t.nodes[0]]
             .parent_id
-            .and_then(|p| d.win_of_node.get(&p).copied());
+            .and_then(|p| d.win_of_node.get(&shown_as(p)).copied());
         let parent =
             c.2.iter()
                 .position(|&(bt, _)| Some(threads[bt].head as WinId) == parent_win);
@@ -283,6 +300,8 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
     d.scene.selected = selected_win;
     let ctx = Ctx {
         model,
+        index: &index,
+        groups: &map.groups,
         ui,
         now_ms,
         selected_win,
@@ -427,7 +446,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         if let Some(lw) = linked {
             let from_item = v
                 .node_id
-                .and_then(|n| first_item(&d, lw, n))
+                .and_then(|n| first_item(&d, lw, shown_as(n)))
                 .or_else(|| last_item(&d, lw));
             if let Some(from_item) = from_item {
                 d.scene.links.push(Link {
@@ -476,7 +495,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         if !d.scene.links.iter().any(|l| l.to_win == id)
             && let Some(node) = v.node_id
             && let Some(&chat) = d.win_of_node.get(&node)
-            && let Some(from_item) = first_item(&d, chat, node)
+            && let Some(from_item) = first_item(&d, chat, shown_as(node))
         {
             d.scene.links.push(Link {
                 kind: LinkKind::Attachment,
@@ -586,7 +605,8 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
     // Branch lines: from the item showing a thread's parent to the thread's window.
     for t in &threads {
         let parent = model.nodes[t.nodes[0]].parent_id;
-        let Some(parent) = parent.filter(|p| index.contains_key(p)) else {
+        // A fork inside a hidden attempt leaves from the attempt shown in its place.
+        let Some(parent) = parent.filter(|p| index.contains_key(p)).map(shown_as) else {
             continue;
         };
         let from_win = d.win_of_node[&parent];
@@ -679,9 +699,12 @@ fn shown_tab(ui: &UiState, v: &clerse_protocol::View) -> usize {
         .unwrap_or(0)
 }
 
+mod attempts;
 mod format;
 mod items;
 mod windows;
+use attempts::AttemptGroups;
+pub use attempts::{AttemptPick, FLIP_REFUSED};
 pub use format::*;
 pub(crate) use items::*;
 pub(crate) use windows::*;

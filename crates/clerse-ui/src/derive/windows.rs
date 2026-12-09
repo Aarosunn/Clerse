@@ -56,6 +56,10 @@ pub(super) fn view_window(
 
 pub(super) struct Ctx<'a> {
     pub(super) model: &'a Model,
+    /// Node id to its position in `model.nodes`.
+    pub(super) index: &'a HashMap<NodeId, usize>,
+    /// The attempts of each message (ADR 0016).
+    pub(super) groups: &'a AttemptGroups,
     pub(super) ui: &'a UiState,
     pub(super) now_ms: i64,
     pub(super) selected_win: Option<WinId>,
@@ -69,68 +73,84 @@ pub(super) const ZERO: Rect = Rect {
 };
 
 pub(crate) struct Thread {
+    /// The window id: the head's first attempt (the head itself unless its message was retried).
     pub(crate) head: NodeId,
-    /// Indices into `Model::nodes`, head first.
+    /// Indices into `Model::nodes`, head first (the shown attempt of the head's message).
     pub(crate) nodes: Vec<usize>,
 }
 
-/// Threads in tree order (see below).
+/// The threads to draw, and how nodes that are not drawn are reached.
+pub(crate) struct Threads {
+    /// In tree order (see `threads`).
+    pub(crate) list: Vec<Thread>,
+    /// Every node inside an attempt that is not shown (ADR 0016), and the drawn node that stands
+    /// for it: the shown attempt of that message. Lines to and from a hidden node use it.
+    pub(crate) stand_in: HashMap<NodeId, NodeId>,
+    pub(crate) groups: AttemptGroups,
+}
+
+/// Threads in tree order, every message at its newest attempt (see `thread_map`).
 pub(crate) fn threads(nodes: &[Node], fork_heads: &BTreeSet<NodeId>) -> Vec<Thread> {
+    thread_map(nodes, fork_heads, &HashMap::new()).list
+}
+
+/// Threads in tree order, each message at the attempt `picks` shows (ADR 0016). `nodes` is in
+/// preorder (a parent before its children).
+pub(crate) fn thread_map(
+    nodes: &[Node],
+    fork_heads: &BTreeSet<NodeId>,
+    picks: &HashMap<NodeId, AttemptPick>,
+) -> Threads {
     let index: HashMap<NodeId, usize> = nodes.iter().enumerate().map(|(i, n)| (n.id, i)).collect();
-    // A fork head, or a re-ask (`resend_of`) of one: it starts a thread of its own.
-    let is_fork = |n: &Node| {
-        let mut cur = n;
-        loop {
-            if fork_heads.contains(&cur.id) {
-                return true;
-            }
-            match cur.content.resend_of.and_then(|r| index.get(&r)) {
-                Some(&i) => cur = &nodes[i],
-                None => return false,
-            }
-        }
-    };
-    // The lowest-id non-fork child of each node: its continuation.
-    let mut next: HashMap<NodeId, usize> = HashMap::new();
-    // Re-asks of a node (retry, edit-and-resend), by the node they re-ask.
-    let mut resends: HashMap<NodeId, Vec<usize>> = HashMap::new();
-    for (i, n) in nodes.iter().enumerate() {
-        let Some(p) = n.parent_id.filter(|p| index.contains_key(p)) else {
+    let groups = AttemptGroups::new(nodes, &index, fork_heads);
+    let parent_of = |n: &Node| n.parent_id.filter(|p| index.contains_key(p));
+    // A fork head, or a later attempt of one: it starts a thread of its own.
+    let is_fork = |n: &Node| fork_heads.contains(&groups.origin(n.id));
+    // The continuation of each node: the shown attempt of its lowest-id message that is not a fork.
+    let mut first: HashMap<NodeId, NodeId> = HashMap::new();
+    for n in nodes {
+        let Some(p) = parent_of(n).filter(|_| !is_fork(n)) else {
             continue;
         };
-        if is_fork(n) {
-            continue;
-        }
-        if let Some(r) = n.content.resend_of {
-            resends.entry(r).or_default().push(i);
-        }
-        let e = next.entry(p).or_insert(i);
-        if nodes[*e].id > n.id {
-            *e = i;
+        let o = groups.origin(n.id);
+        let e = first.entry(p).or_insert(o);
+        *e = (*e).min(o);
+    }
+    let next: HashMap<NodeId, usize> = first
+        .into_iter()
+        .map(|(p, o)| (p, groups.shown(nodes, index[&o], picks)))
+        .collect();
+    // Attempts that are not shown, and everything under them except deliberate forks, are not
+    // drawn; each gets the shown attempt it hides behind (preorder: parents first).
+    let mut stand_in: HashMap<NodeId, NodeId> = HashMap::new();
+    for (i, n) in nodes.iter().enumerate() {
+        let hidden_parent = parent_of(n).and_then(|p| stand_in.get(&p).copied());
+        let shown = groups.shown(nodes, i, picks);
+        if shown != i {
+            stand_in.insert(n.id, hidden_parent.unwrap_or(nodes[shown].id));
+        } else if let Some(s) = hidden_parent.filter(|_| !is_fork(n)) {
+            stand_in.insert(n.id, s);
         }
     }
-    // The newest attempt takes the old one's place in the chain (ADR 0005). The replaced
-    // attempts stay on the canvas as branches, not hidden: they ran tools.
-    for e in next.values_mut() {
-        while let Some(&j) = resends
-            .get(&nodes[*e].id)
-            .and_then(|v| v.iter().max_by_key(|&&j| nodes[j].id))
-        {
-            *e = j;
-        }
-    }
-    // Heads that hang off each node (roots under None), lowest id first: `nodes` is preorder,
-    // and preorder lists siblings by id.
+    // Heads that hang off each drawn node (roots under None), oldest message first. A fork inside
+    // a hidden attempt hangs off that attempt's stand-in.
     let mut forks: HashMap<Option<NodeId>, Vec<usize>> = HashMap::new();
     for (i, n) in nodes.iter().enumerate() {
-        let p = n.parent_id.filter(|p| index.contains_key(p));
-        if p.is_none_or(|p| next.get(&p) != Some(&i)) {
-            forks.entry(p).or_default().push(i);
+        if stand_in.contains_key(&n.id) {
+            continue;
         }
+        let p = parent_of(n);
+        if p.is_none_or(|p| next.get(&p) != Some(&i)) {
+            let at = p.map(|p| stand_in.get(&p).copied().unwrap_or(p));
+            forks.entry(at).or_default().push(i);
+        }
+    }
+    for heads in forks.values_mut() {
+        heads.sort_by_key(|&i| groups.origin(nodes[i].id));
     }
     // Thread-level preorder: a thread, then the threads forked from its chain, top to bottom.
     // (Node preorder would list a fork off an early message after the whole rest of the chain.)
-    let mut out = vec![];
+    let mut list = vec![];
     let mut todo: Vec<usize> = forks
         .get(&None)
         .into_iter()
@@ -146,12 +166,16 @@ pub(crate) fn threads(nodes: &[Node], fork_heads: &BTreeSet<NodeId>) -> Vec<Thre
         for &i in chain.iter().rev() {
             todo.extend(forks.get(&Some(nodes[i].id)).into_iter().flatten().rev());
         }
-        out.push(Thread {
-            head: nodes[h].id,
+        list.push(Thread {
+            head: groups.origin(nodes[h].id),
             nodes: chain,
         });
     }
-    out
+    Threads {
+        list,
+        stand_in,
+        groups,
+    }
 }
 
 /// A thread window (or the empty project's "New chat" when `head` is None). Fills the item maps.
@@ -166,8 +190,13 @@ pub(super) fn thread_win(
     let id = head.map_or(EMPTY_WIN, |h| h as WinId);
     let nodes: Vec<&Node> = chain.iter().map(|&i| &model.nodes[i]).collect();
     let mut items = vec![];
+    // The head node carries the window's metadata: a message's first attempt, so a retried first
+    // message keeps the chat's title, description and epoch.
+    let head_node = head
+        .and_then(|h| ctx.index.get(&h))
+        .map(|&i| &model.nodes[i]);
     // A chat (a thread that starts at a root node) carries its metadata on that root.
-    let chat_root = nodes.first().copied().filter(|n| n.parent_id.is_none());
+    let chat_root = head_node.filter(|n| n.parent_id.is_none());
     // The plan card (V010-SPEC 10) stands where the thread last used a Task tool and shows the
     // daemon's plan at the thread's tip (`Model::plan_at`); Task tool lines are not drawn.
     let plan_anchor = nodes
@@ -206,7 +235,15 @@ pub(super) fn thread_win(
                             names.join(", ")
                         ))]));
                     }
-                    push(&mut items, Item::User(blocks));
+                    // The shown attempt of a retried message carries its `‹ n/N ›` pill; "ran
+                    // tools" when the reply under it (next in the chain) used a tool.
+                    let ran_tools = nodes.get(i + 1).is_some_and(|r| {
+                        r.role == Role::Assistant
+                            && r.parent_id == Some(n.id)
+                            && !r.content.tools.is_empty()
+                    });
+                    let attempts = ctx.groups.pill(&model.nodes, chain[i], ran_tools);
+                    push(&mut items, Item::User { blocks, attempts });
                 }
             }
             Role::Assistant => {
@@ -252,7 +289,7 @@ pub(super) fn thread_win(
     }
     // Cleared with nothing sent since: the divider closes the window. The head node carries the
     // window's epoch (`window_session_epoch`), also after a reconnect.
-    if let (Some(head), Some(last)) = (nodes.first(), nodes.last())
+    if let (Some(head), Some(last)) = (head_node, nodes.last())
         && head.content.window_session_epoch > Some(last.content.session_epoch)
     {
         d.node_of_item.insert((id, items.len()), last.id);

@@ -107,7 +107,7 @@ fn wheel_over_a_window_scrolls_it_not_the_canvas(cx: &mut TestAppContext) {
         &mut scene.windows.iter_mut().find(|w| w.id == 1).unwrap().body
     {
         for _ in 0..30 {
-            items.push(Item::User(crate::markdown::paragraph(vec![Span::plain(
+            items.push(Item::user(crate::markdown::paragraph(vec![Span::plain(
                 "more text to scroll",
             )])));
         }

@@ -67,7 +67,7 @@ impl ThreadWindow {
         }
         let key =
             gpui::ElementId::Name(format!("bump-{}-{}-{}-{}", self.win.id, k.0, k.1, k.2).into());
-        let rises = matches!(it, Item::User(_));
+        let rises = matches!(it, Item::User { .. });
         motion::animate(
             div().relative().child(el),
             key,
@@ -97,7 +97,7 @@ impl ThreadWindow {
         let size = if big { TYPE_BODY } else { TYPE_SMALL_WINDOW };
         let mut attachments: &[crate::canvas::scene::Attachment] = &[];
         let content: AnyElement = match it {
-            Item::User(blocks) => {
+            Item::User { blocks, .. } => {
                 ui::bubble_with(ui::markdown(blocks, size).color(TEXT).id(("md", i)), size)
                     .into_any_element()
             }
@@ -188,7 +188,7 @@ impl ThreadWindow {
         if let Some(t) = self.turn_times.iter().find(|t| t.item == i) {
             main = main.child(turn_time(t, big));
         }
-        if matches!(it, Item::User(_)) {
+        if matches!(it, Item::User { .. }) {
             main = main.child(copy_button(
                 item_gap(big),
                 format!("copy-{id}-{i}"),

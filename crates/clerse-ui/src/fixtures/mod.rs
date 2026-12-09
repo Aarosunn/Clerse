@@ -407,7 +407,7 @@ fn canvas_md() -> Scene {
         w.scroll_end = false; // show the user bubble at the top
         if let Body::Thread { items, .. } = &mut w.body {
             *items = vec![
-                Item::User(markdown::parse(MD_ASK, false)),
+                Item::user(markdown::parse(MD_ASK, false)),
                 Item::Assistant {
                     blocks: markdown::parse(MD_REPLY, false),
                     attachments: vec![],
@@ -1070,7 +1070,7 @@ fn c(text: &str) -> Span {
 }
 
 fn user(t: &str) -> Item {
-    Item::User(paragraph(vec![s(t)]))
+    Item::user(paragraph(vec![s(t)]))
 }
 
 fn asst(spans: Vec<Span>, attachments: Vec<Attachment>) -> Item {

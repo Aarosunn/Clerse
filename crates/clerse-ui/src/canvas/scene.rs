@@ -394,8 +394,12 @@ pub enum DiffKind {
 /// One entry in a thread.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Item {
-    /// A message from the user.
-    User(Vec<Block>),
+    /// A message from the user. `attempts`: the `‹ n/N ›` pill under it when the message was
+    /// retried or edited (ADR 0016; this is the shown attempt), `None` for a single attempt.
+    User {
+        blocks: Vec<Block>,
+        attempts: Option<clerse_theme::components::Attempts>,
+    },
     /// A reply from Claude, with margin icons for its attachments.
     Assistant {
         blocks: Vec<Block>,
@@ -424,6 +428,16 @@ pub enum Item {
     /// next one starts a fresh session. `fresh`: nothing was sent since the clear, so this is
     /// the window's last row.
     Cleared { fresh: bool },
+}
+
+impl Item {
+    /// A message of the user's with one attempt (no pill).
+    pub fn user(blocks: Vec<Block>) -> Item {
+        Item::User {
+            blocks,
+            attempts: None,
+        }
+    }
 }
 
 /// One line of Claude's task list.
