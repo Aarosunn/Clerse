@@ -65,15 +65,15 @@ impl Workbench {
         }
     }
 
-    /// A row of the Add drawer: Chat starts a new root chat, Progress shows the chat's progress
-    /// tab, Image / File pick a file into a new View at the selected message.
+    /// A row of the Add drawer: Chat starts a new root chat; Note, Image and File make a View
+    /// (Image / File pick the file first) that is not linked and sits at the screen centre.
     pub(crate) fn add_pick(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
         if ADD_ROWS.get(row).is_none_or(|r| r.disabled) {
             return;
         }
         self.add_open = false;
         match ADD_ROWS[row].label {
-            "Progress" => return self.add_progress(cx),
+            "Note" => return self.add_view(window, cx, crate::viewer::note_view),
             "Image" | "File" => return self.add_file_view(window, cx),
             _ => {}
         }
@@ -107,15 +107,9 @@ impl Workbench {
                 _ => return, // cancelled: nothing to make
             };
             this.update_in(cx, |t, w, cx| {
-                t.with_live(w, cx, |l| {
-                    let node = l.model.live_selected();
-                    for p in &paths {
-                        match crate::viewer::user_file_view(&l.model, node, p) {
-                            Ok(calls) => l.send_all(calls),
-                            Err(e) => l.model.set_error(e),
-                        }
-                    }
-                });
+                for p in paths {
+                    t.add_view(w, cx, |m, node| crate::viewer::user_file_view(m, node, &p));
+                }
             })
             .ok();
         })

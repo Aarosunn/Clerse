@@ -2,11 +2,15 @@
 //! daemon (`viewer` builds the calls; answers and `view_updated` redraw). Impls on the
 //! workbench.
 
-use clerse_protocol::{NodeId, ViewId, ViewState, WindowKind, WindowPlacement};
-use gpui::{Context, Pixels, Point};
+use clerse_protocol::{Call, NodeId, ViewId, ViewState, WindowKind, WindowPlacement};
+use gpui::{Context, Pixels, Point, Window};
 
+use crate::app::chrome;
 use crate::app::workbench::{Source, Workbench};
+use crate::canvas::paint::size_f;
 use crate::canvas::scene::{Rect, WinId};
+use crate::canvas::{layout, placement};
+use crate::state::Model;
 use crate::viewer;
 
 impl Workbench {
@@ -94,7 +98,9 @@ impl Workbench {
         }
     }
 
-    /// The Add drawer's Progress row: the selected chat's one progress tab, shown or made.
+    /// The selected chat's one progress tab, shown or made. The Add drawer no longer has the row;
+    /// C25u reaches it from the chat.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn add_progress(&mut self, cx: &mut Context<Self>) {
         let Some(l) = self.live_mut() else {
             return;
@@ -175,7 +181,7 @@ impl Workbench {
                 let calls = viewer::tear_off(&l.model, from, i);
                 if !calls.is_empty() {
                     let newest = l.model.views.iter().map(|v| v.id).max().unwrap_or(0);
-                    self.torn_off = Some((newest, x - 20., y - 8.));
+                    self.new_view_at = Some((newest, x - 20., y - 8.));
                 }
                 calls
             }
@@ -252,9 +258,43 @@ impl Workbench {
         });
     }
 
-    /// Before a derive: a View made by a tear-off has arrived, so save it where it was dropped.
-    pub(crate) fn place_torn_off(&mut self) {
-        let Some((newest, x, y)) = self.torn_off else {
+    /// A View from the Add menu (artifact `addView`): `make` builds its calls from the model and
+    /// the selected chat. It is not linked, and once the daemon has made it, it is saved at the
+    /// screen centre (the nearest clear spot, `placement::centre_spot`).
+    pub(crate) fn add_view(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        make: impl FnOnce(&Model, Option<NodeId>) -> Result<Vec<Call>, String>,
+    ) {
+        let (w, h) = size_f(window.viewport_size());
+        let taken: Vec<Rect> = self.scene.windows.iter().map(|w| w.rect).collect();
+        let (x, y) = placement::centre_spot(
+            (self.camera.pan.x, self.camera.pan.y),
+            self.camera.zoom,
+            chrome::canvas_rect(w, h),
+            (layout::VIEW_W, layout::VIEW_H),
+            &taken,
+        );
+        let Source::Live(l) = &mut self.source else {
+            return;
+        };
+        match make(&l.model, l.model.live_selected()) {
+            Ok(calls) => {
+                let newest = l.model.views.iter().map(|v| v.id).max().unwrap_or(0);
+                self.new_view_at = Some((newest, x, y));
+                l.send_all(calls);
+            }
+            Err(e) => l.model.set_error(e),
+        }
+        l.dirty = true;
+        cx.notify();
+    }
+
+    /// Before a derive: a View made by a tear-off or the Add menu has arrived, so save it where
+    /// it was dropped or put.
+    pub(crate) fn place_new_view(&mut self) {
+        let Some((newest, x, y)) = self.new_view_at else {
             return;
         };
         let Source::Live(l) = &mut self.source else {
@@ -263,7 +303,7 @@ impl Workbench {
         let Some(id) = l.model.views.iter().map(|v| v.id).find(|&v| v > newest) else {
             return;
         };
-        self.torn_off = None;
+        self.new_view_at = None;
         let mut layout = l.model.layout.clone().unwrap_or_default();
         layout.windows.push(WindowPlacement {
             kind: WindowKind::View,

@@ -12,7 +12,7 @@ impl Workbench {
     /// Re-derive what the current view shows from the model if anything changed (at most once
     /// per frame).
     pub(crate) fn refresh(&mut self, cx: &mut Context<Self>) {
-        self.place_torn_off();
+        self.place_new_view();
         self.return_refused_ask(cx);
         let Source::Live(l) = &mut self.source else {
             return;

@@ -69,13 +69,13 @@ pub enum Source {
     Live(Box<Live>),
 }
 
-/// The rail Add drawer's rows. Note waits for a note editor (docs/status/HUMAN.md).
-const ADD_ROWS: [ui::DrawerRow; 5] = [
+/// The rail Add drawer's rows, as the artifact's `.pb-menu`: Progress is not here, a chat's
+/// progress tab is reached from the chat.
+const ADD_ROWS: [ui::DrawerRow; 4] = [
     ui::DrawerRow::new("Chat", Icon::MessageSquare, false),
-    ui::DrawerRow::new("Note", Icon::Note, true),
+    ui::DrawerRow::new("Note", Icon::Note, false),
     ui::DrawerRow::new("Image", Icon::Image, false),
     ui::DrawerRow::new("File", Icon::File, false),
-    ui::DrawerRow::new("Progress", Icon::Check, false),
 ];
 
 /// An open rename field: the rules (`Rename`), the text input, and the blur watch that saves it.
@@ -133,8 +133,9 @@ pub struct Workbench {
     /// A Viewer's tab chip (attachment id) grabbed at this screen point: released elsewhere, it
     /// moves or tears off (`drop_tab`).
     pub(crate) tab_drag: Option<(WinId, Point<Pixels>)>,
-    /// A torn-off tab waits for its new View: (newest View id before it, drop point in canvas px).
-    pub(crate) torn_off: Option<(clerse_protocol::ViewId, f32, f32)>,
+    /// A new View waits for its place (a torn-off tab's drop point, the Add menu's screen
+    /// centre): (newest View id before it, top-left in canvas px).
+    pub(crate) new_view_at: Option<(clerse_protocol::ViewId, f32, f32)>,
     /// The View window whose chain the pointer is on (its link preview is drawn).
     pub(crate) link_hover: Option<WinId>,
     /// Last pointer position of a middle-button pan (it starts anywhere, also over a window).
@@ -294,7 +295,7 @@ impl Workbench {
             switcher: None,
             switcher_at: 0.,
             tab_drag: None,
-            torn_off: None,
+            new_view_at: None,
             link_hover: None,
             mid_drag: None,
             last_canvas: None,
