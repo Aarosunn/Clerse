@@ -219,6 +219,35 @@ async fn next_event(sub: &mut Sub) -> Option<Event> {
     }
 }
 
+/// Run an asynchronous RPC handler off the socket reader loop and deliver its response (or an
+/// `internal` error if the spawned task panics or aborts) so every request `id` is answered.
+fn spawn_async_response<F>(
+    app: &Arc<App>,
+    id: u64,
+    resp_tx: &tokio::sync::mpsc::UnboundedSender<String>,
+    fut: F,
+) where
+    F: std::future::Future<Output = Result<Value, RpcError>> + Send + 'static,
+{
+    let handle = tokio::spawn(fut);
+    let tx = resp_tx.clone();
+    app.spawn(async move {
+        let res = match handle.await {
+            Ok(r) => r,
+            Err(e) if e.is_panic() => Err(claude::internal("request task panicked")),
+            Err(e) => Err(claude::internal(format!("request task aborted: {e}"))),
+        };
+        let resp = Response {
+            id,
+            outcome: match res {
+                Ok(v) => Outcome::Result(v),
+                Err(e) => Outcome::Error(e),
+            },
+        };
+        let _ = tx.send(encode(&resp));
+    });
+}
+
 fn handle_line(
     app: &Arc<App>,
     line: &str,
@@ -235,17 +264,8 @@ fn handle_line(
             call: Call::ChatDescribe { node_id },
         }) => {
             let app_c = app.clone();
-            let tx = resp_tx.clone();
-            app.spawn(async move {
-                let res = chat::describe(&app_c, node_id).await.and_then(to_value);
-                let resp = Response {
-                    id,
-                    outcome: match res {
-                        Ok(v) => Outcome::Result(v),
-                        Err(e) => Outcome::Error(e),
-                    },
-                };
-                let _ = tx.send(encode(&resp));
+            spawn_async_response(app, id, resp_tx, async move {
+                chat::describe(&app_c, node_id).await.and_then(to_value)
             });
             None
         }
@@ -259,19 +279,10 @@ fn handle_line(
                 },
         }) => {
             let app_c = app.clone();
-            let tx = resp_tx.clone();
-            app.spawn(async move {
-                let res = files::list(&app_c, project_id, query, limit)
+            spawn_async_response(app, id, resp_tx, async move {
+                files::list(&app_c, project_id, query, limit)
                     .await
-                    .and_then(to_value);
-                let resp = Response {
-                    id,
-                    outcome: match res {
-                        Ok(v) => Outcome::Result(v),
-                        Err(e) => Outcome::Error(e),
-                    },
-                };
-                let _ = tx.send(encode(&resp));
+                    .and_then(to_value)
             });
             None
         }
@@ -755,5 +766,25 @@ mod tests {
             forwards(Some(5), 6, &ws),
             "workspace changes reach every subscriber"
         );
+    }
+
+    #[tokio::test]
+    async fn panicking_async_request_still_answers_with_internal_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::data::store::Store::open(&dir.path().join("clerse.db")).unwrap();
+        let app = App::for_test(store);
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+
+        spawn_async_response(&app, 99, &tx, async {
+            panic!("simulated handler panic");
+        });
+
+        let line = rx.recv().await.expect("must answer panicking request");
+        let resp: Response = serde_json::from_str(&line).unwrap();
+        assert_eq!(resp.id, 99);
+        match resp.outcome {
+            Outcome::Error(e) => assert_eq!(e.code, clerse_protocol::ErrorCode::Internal),
+            Outcome::Result(v) => panic!("expected Internal error, got {v:?}"),
+        }
     }
 }
