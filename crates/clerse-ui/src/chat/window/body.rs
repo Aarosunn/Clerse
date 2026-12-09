@@ -525,35 +525,50 @@ impl ThreadWindow {
                 use crate::canvas::scene::PlanState as P;
                 let size = TYPE_BODY;
                 let id = self.win.id;
-                let mut v = vec![];
-                if !plan.is_empty() {
-                    let rows = plan
-                        .iter()
-                        .map(|s| {
-                            let m = match s.state {
-                                P::Todo => ui::PlanMark::Todo,
-                                P::Doing => ui::PlanMark::Doing,
-                                P::Done => ui::PlanMark::Done,
-                            };
-                            (s.text.clone(), m)
-                        })
-                        .collect();
-                    v.push(ui::plan_card(size, rows, id as usize, None).into_any_element());
-                }
-                let (on, add) = (self.on_event.clone(), self.on_event.clone());
-                v.push(
-                    ui::progress_items(
-                        size,
-                        mine.clone(),
-                        Rc::new(move |i, w, cx| on(WinEvent::ProgressItem(id, i), w, cx)),
-                        Rc::new(move |w, cx| add(WinEvent::Rename(id), w, cx)),
-                    )
-                    .mt(u(10.))
-                    .into_any_element(),
-                );
-                self.scroll_area(v, false)
+                let plan_rows = plan
+                    .iter()
+                    .map(|s| {
+                        let m = match s.state {
+                            P::Todo => ui::PlanMark::Todo,
+                            P::Doing => ui::PlanMark::Doing,
+                            P::Done => ui::PlanMark::Done,
+                        };
+                        (s.text.clone(), m)
+                    })
+                    .collect();
+                let on = self.on_event.clone();
+                let input_el: AnyElement = match &self.step_input {
+                    Some(slot) => {
+                        let focus = slot.focus.clone();
+                        div()
+                            .id(("progress-step", id as usize))
+                            .debug_selector(|| "progress-step-input".to_string())
+                            .w_full()
+                            .font_family(ui_font())
+                            .text_size(u(size))
+                            .line_height(gpui::relative(1.4))
+                            .on_mouse_down(MouseButton::Left, move |_, w, cx| {
+                                cx.stop_propagation();
+                                w.focus(&focus);
+                            })
+                            .child(slot.input.clone())
+                            .into_any_element()
+                    }
+                    None => ui::text(size, TEXT_PLACEHOLDER)
+                        .child("Add a step")
+                        .into_any_element(),
+                };
+                let list = ui::progress_list(
+                    size,
+                    plan_rows,
+                    mine.clone(),
+                    id as usize,
+                    Rc::new(move |i, w, cx| on(WinEvent::ProgressItem(id, i), w, cx)),
+                    input_el,
+                )
+                .into_any_element();
+                self.scroll_area(vec![list], false)
                     .size_full()
-                    .p(u(10.))
                     .into_any_element()
             }
             Body::Image { media_type, bytes } => match self.picture(media_type, bytes) {

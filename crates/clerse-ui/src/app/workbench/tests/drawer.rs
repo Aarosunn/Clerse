@@ -138,6 +138,69 @@ fn the_progress_tab_is_made_for_the_chat_and_its_items_tick_by_click(cx: &mut Te
     );
 }
 
+/// C25u: typing a step + Enter in the Progress tab's inline input adds it, keeps focus, ignores
+/// blank Enter, and clicking the added item ticks it.
+#[gpui::test]
+fn typing_a_step_in_the_progress_tab_adds_it_keeps_focus_and_clicking_ticks(
+    cx: &mut TestAppContext,
+) {
+    let (wb, cx) = open_live(cx);
+    wb.update(cx, |t, _| t.live_mut().unwrap().model.select(Some(2)));
+    sent(&wb, cx);
+    wb.update(cx, |t, cx| t.add_progress(cx));
+    let calls = sent(&wb, cx);
+    let Some(Call::ViewCreate { tabs, .. }) = calls.first() else {
+        panic!("{calls:?}")
+    };
+    view_answer(&wb, cx, a_view(3, tabs.clone()));
+    click_on(cx, "progress-step-input");
+    cx.simulate_input("ship it");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    let calls = sent(&wb, cx);
+    let [
+        Call::ViewUpdate {
+            view_id: 3,
+            tabs: Some(t1),
+            ..
+        },
+    ] = &calls[..]
+    else {
+        panic!("expected ViewUpdate after Enter: {calls:?}")
+    };
+    assert_eq!(t1[0].text.as_deref(), Some("- [ ] ship it\n"));
+    view_answer(&wb, cx, a_view(3, t1.clone()));
+    // Blank Enter does nothing and keeps focus.
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert!(sent(&wb, cx).is_empty(), "blank Enter sends nothing");
+    // Input kept focus: typing another step + Enter adds it without re-clicking.
+    cx.simulate_input("second");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    let calls = sent(&wb, cx);
+    let [
+        Call::ViewUpdate {
+            view_id: 3,
+            tabs: Some(t2),
+            ..
+        },
+    ] = &calls[..]
+    else {
+        panic!("input should keep focus for next step: {calls:?}")
+    };
+    assert_eq!(t2[0].text.as_deref(), Some("- [ ] ship it\n- [ ] second\n"));
+    view_answer(&wb, cx, a_view(3, t2.clone()));
+    // Clicking the first own item ticks it.
+    click_on(cx, "own-step-0");
+    let calls = sent(&wb, cx);
+    assert!(
+        matches!(&calls[..], [Call::ViewUpdate { view_id: 3, tabs: Some(t), .. }]
+            if t[0].text.as_deref() == Some("- [x] ship it\n- [ ] second\n")),
+        "{calls:?}"
+    );
+}
+
 #[gpui::test]
 fn esc_or_a_click_outside_closes_the_drawer(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);

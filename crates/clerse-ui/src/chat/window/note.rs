@@ -44,11 +44,15 @@ impl ThreadWindow {
         )
     }
 
-    /// Whether one of this window's note editors has the keyboard.
+    /// Whether one of this window's note editors (or its progress step input) has the keyboard.
     pub fn note_focused(&self, window: &Window, cx: &gpui::App) -> bool {
         self.notes
             .values()
             .any(|s| s.editor.read(cx).focus.is_focused(window))
+            || self
+                .step_input
+                .as_ref()
+                .is_some_and(|s| s.focus.is_focused(window))
     }
 
     /// Make the shown note tab's editor on first sight, and keep it showing the stored text

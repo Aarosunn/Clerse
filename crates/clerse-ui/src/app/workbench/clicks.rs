@@ -397,6 +397,20 @@ impl Workbench {
             WinEvent::Rename(id) => self.start_rename(id, window, cx),
             WinEvent::Link(id) => self.toggle_link(id, cx),
             WinEvent::ProgressItem(id, i) => self.toggle_item(id, i, cx),
+            WinEvent::ProgressAdd(id) => {
+                let text = self
+                    .windows
+                    .get(&id)
+                    .and_then(|w| w.update(cx, |w, _| w.take_progress_step()));
+                if let Some(text) = text
+                    && let Some(l) = self.live_mut()
+                    && let Some(v) = crate::viewer::view_of_win(id)
+                {
+                    let calls = crate::viewer::add_item(&l.model, v, &text);
+                    l.send_all(calls);
+                    cx.notify();
+                }
+            }
             WinEvent::NoteEdited(tab) => self.note_edited(tab, window, cx),
             WinEvent::NoteMade(win) => self.note_made(win, window, cx),
             WinEvent::NoteBlurred(tab) => self.note_blurred(tab, cx),
@@ -430,7 +444,27 @@ impl Workbench {
         let Some(node) = l.node_of_item.get(&(win, item)).copied() else {
             return;
         };
+        if c == ToolClick::PinPlan {
+            let (calls, show) = crate::viewer::open_progress(&l.model, node);
+            if let Some((v, i)) = show {
+                l.ui.view_tab.insert(v, i);
+                l.ui.view_sel = Some(v);
+            }
+            l.send_all(calls);
+            l.dirty = true;
+            return cx.notify();
+        }
         if c == ToolClick::Plan {
+            if crate::viewer::plan_pinned(&l.model, node) {
+                let (calls, show) = crate::viewer::open_progress(&l.model, node);
+                if let Some((v, i)) = show {
+                    l.ui.view_tab.insert(v, i);
+                    l.ui.view_sel = Some(v);
+                }
+                l.send_all(calls);
+                l.dirty = true;
+                return cx.notify();
+            }
             let restored = l.ui.plan_hidden.remove(&node);
             if !restored {
                 l.ui.plan_hidden.insert(node);
@@ -466,6 +500,7 @@ impl Workbench {
             | ToolClick::Minimise
             | ToolClick::Restore
             | ToolClick::Plan
+            | ToolClick::PinPlan
             | ToolClick::Retry => {
                 return;
             }

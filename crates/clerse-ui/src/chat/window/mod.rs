@@ -25,7 +25,7 @@ use crate::app::ui_state::ComposerView;
 use crate::canvas::paint::{ZoomScope, scale_of};
 use crate::canvas::scene::{Body, Composer, DiffKind, Item, Span, TabStatus, Win, WinId, WinKind};
 use crate::canvas::select::{OptionRole, WinView, option_role};
-use crate::chat::input::TextInput;
+use crate::chat::input::{Submitted, TextInput};
 use crate::chat::items::*;
 use crate::chat::live::TurnTime;
 use crate::markdown::text_len;
@@ -109,6 +109,8 @@ pub enum WinEvent {
     LinkHover(WinId, bool),
     /// Own item `i` of a View's progress tab: tick or untick it.
     ProgressItem(WinId, usize),
+    /// A step submitted in a View's progress tab input (`ThreadWindow::take_progress_step` has it).
+    ProgressAdd(WinId),
     /// A left press on a hit zone of a chat, branch or View at this screen point: on a resize
     /// handle a resize starts, on a chat or branch's head a move (`canvas::drag::Hold`).
     Hold(
@@ -128,6 +130,14 @@ pub enum WinEvent {
 
 /// An image tab's bytes and the gpui image made from them.
 type Picture = (std::sync::Arc<[u8]>, std::sync::Arc<gpui::Image>);
+
+/// The "Add a step" input of a View's progress tab.
+struct StepSlot {
+    input: Entity<TextInput>,
+    focus: gpui::FocusHandle,
+    pending: Option<String>,
+    _sub: gpui::Subscription,
+}
 
 pub struct ThreadWindow {
     /// Shared, replaced only when the scene's window actually changed (no clone per frame).
@@ -173,6 +183,8 @@ pub struct ThreadWindow {
     image: RefCell<Option<Picture>>,
     /// The editor of each note tab this window has shown, by tab id (`note`).
     notes: HashMap<WinId, note::NoteSlot>,
+    /// The "Add a step" input of a progress tab, made on first sight.
+    step_input: Option<StepSlot>,
     /// Node id of each thread item (live; empty in fixtures), set by the workbench.
     pub nodes: Vec<Option<clerse_protocol::NodeId>>,
     /// Identity of each item as of the last draw ([`item_keys`]): bump animations and spacer
@@ -282,6 +294,36 @@ impl ThreadWindow {
         self.scroll_target = Some(i);
         self.scroll.scroll_to_item(i);
     }
+    /// Create the "Add a step" input on first sight of a progress tab.
+    pub(super) fn ensure_step_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !matches!(self.win.body, Body::Progress { .. }) || self.step_input.is_some() {
+            return;
+        }
+        let input = cx.new(|cx| TextInput::new("Add a step", window, cx));
+        let focus = input.read(cx).focus.clone();
+        let on = self.on_event.clone();
+        let win = self.win.id;
+        let _sub = cx.subscribe_in(&input, window, move |t, _, ev: &Submitted, w, cx| {
+            if ev.0.trim().is_empty() {
+                return;
+            }
+            if let Some(s) = &mut t.step_input {
+                s.pending = Some(ev.0.clone());
+            }
+            let on = on.clone();
+            w.defer(cx, move |w, cx| on(WinEvent::ProgressAdd(win), w, cx));
+        });
+        self.step_input = Some(StepSlot {
+            input,
+            focus,
+            pending: None,
+            _sub,
+        });
+    }
+    /// Take the step just submitted in this window's progress tab input.
+    pub fn take_progress_step(&mut self) -> Option<String> {
+        self.step_input.as_mut()?.pending.take()
+    }
 }
 
 impl ThreadWindow {
@@ -312,6 +354,7 @@ impl ThreadWindow {
             scroll_target: None,
             image: Default::default(),
             notes: HashMap::new(),
+            step_input: None,
         }
     }
 }
