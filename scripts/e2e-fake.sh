@@ -649,6 +649,10 @@ sleep 0.8
 shot description                                  # the row now reads "Timeouts"
 pointer_click 430 187
 sleep 0.8
+# 1000,238 (was 1085,241 before C13): chat 2 is as wide as ever (774 px) but 72 px further left on
+# screen since C13 (49da86d) put a branch at its parent's bottom-right corner. The camera follows
+# the branch "second" (same screen spot before and after), so its parent chat, and every window
+# after the section pan, sits 72 px further left: chat 2 spans 296..1070, not 368..1142 (C28).
 pointer_click 1000 238                            # "Let Claude write it", right end of the field's bar
 until_ok 20 described_by_claude || fail "description: Let Claude write it did not store Claude's text (button at 1000,238?); chat 2 reads $(desc_of)"
 [ "$(desc_of)" != "Timeouts|agent" ] || fail "description: Claude's text is the owner's old one"
