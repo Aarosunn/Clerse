@@ -126,6 +126,9 @@ pub fn sections_from_windows(
             r.x = x;
             r.y = y;
         }
+        // A chat's subagent strip stands above its head: it collides too.
+        let up = w.strip_h();
+        (r.y, r.h) = (r.y - up, r.h + up);
         by_section.entry(s).or_default().push(r);
     }
     by_section

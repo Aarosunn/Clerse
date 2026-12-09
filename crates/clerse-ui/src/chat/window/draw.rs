@@ -298,6 +298,7 @@ impl ThreadWindow {
         outer
             .child(scaled(frame.child(body).into_any_element()))
             .children(handles.into_iter().flatten())
+            .children(self.agents())
     }
 
     /// A tabbed Viewer's body under its strip of tabs; the strip scrolls sideways when long.

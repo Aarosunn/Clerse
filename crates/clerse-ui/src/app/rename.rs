@@ -62,6 +62,7 @@ mod tests {
             linked: false,
             tabs: vec![],
             about: None,
+            agents: None,
             scale: 1.0,
             branch: branch.map(str::to_string),
             rect: Rect {

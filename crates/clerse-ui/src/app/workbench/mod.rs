@@ -201,6 +201,10 @@ pub struct Workbench {
     pub(crate) expanded: Option<crate::canvas::expand::Expand>,
     /// `--fixture canvas-expanded`: expand the selected chat on the first canvas frame.
     pub(crate) expand_on_open: bool,
+    /// The chat that was in full screen when the subagent strips last settled (`agents`).
+    pub(crate) agents_expanded: Option<WinId>,
+    /// How far (screen px) opening a subagent panel moved the camera down; closing goes back.
+    pub(crate) agents_pan: f32,
 }
 
 impl Workbench {
@@ -391,6 +395,8 @@ impl Workbench {
             radial: Default::default(),
             folder_picker: crate::hub::picker::pick_with_yazi,
             expanded: None,
+            agents_expanded: None,
+            agents_pan: 0.,
             expand_on_open: false,
         }
     }
@@ -444,6 +450,7 @@ pub(crate) enum Toggle {
 use crate::canvas::scene::Win;
 
 mod about;
+mod agents;
 mod clicks;
 mod held;
 mod overlays;

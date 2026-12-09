@@ -61,6 +61,15 @@ impl Workbench {
             .filter(|w| w.mode.is_some())
             .filter_map(|w| l.model.mode_request(w.id as NodeId))
             .collect();
+        // So are a chat's subagents (its windows share the one read).
+        let asks: Vec<clerse_protocol::Call> = asks
+            .into_iter()
+            .chain(
+                (scene.windows.iter())
+                    .filter(|w| w.mode.is_some())
+                    .filter_map(|w| l.model.agents_request(w.id as NodeId)),
+            )
+            .collect();
         // (`send_all` marks the model dirty: with nothing to send that would re-derive forever.)
         if !asks.is_empty() {
             l.send_all(asks);
@@ -193,6 +202,7 @@ impl Workbench {
     /// only windows whose view changed are notified. Then move the drafts with the composer.
     pub(crate) fn sync(&mut self, cx: &mut Context<Self>) {
         self.settle_expanded(cx);
+        self.settle_agents(cx);
         let ids: HashSet<WinId> = self.scene.windows.iter().map(|w| w.id).collect();
         // A field whose chat went away (closed, another project) has nowhere to be drawn.
         if self

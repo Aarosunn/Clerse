@@ -123,6 +123,8 @@ pub enum WinEvent {
     AboutEdit(WinId),
     /// The field's "Let Claude write it": ask the daemon for a description.
     AboutHand(WinId),
+    /// A click on a chat's subagent strip: its bar, a tab, or "clear finished" (read only).
+    Agents(WinId, crate::chat::agents::AgentHit),
     /// A chat's arrows control: full screen, or back from it (C12, artifact `#win-max`).
     Expand(WinId),
     /// A margin attachment icon of message `item` (o).
@@ -599,6 +601,7 @@ mod about;
 mod body;
 mod draw;
 mod note;
+mod strip;
 pub use about::{ABOUT_CONTEXT, about_field};
 
 #[cfg(test)]

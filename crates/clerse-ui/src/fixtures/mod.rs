@@ -936,6 +936,7 @@ fn folded(
     let (meta, status) = tab(kind, Some(meta), dot);
     Win {
         about: None,
+        agents: None,
         id,
         section: Some(section),
         kind,
@@ -1063,6 +1064,7 @@ fn win(
     let (meta, status) = tab(kind, meta, dot);
     Win {
         about: None,
+        agents: None,
         id,
         section: Some(section),
         kind,

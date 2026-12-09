@@ -18,6 +18,7 @@ pub(super) fn view_window(
     }
     Win {
         about: None,
+        agents: None,
         id: viewer::view_win(v.id),
         section: None,
         kind,
@@ -364,6 +365,7 @@ pub(super) fn thread_win(
             by_agent: root.content.described_by == Some(Author::Agent),
             rewriting: model.rewriting(root.id),
         }),
+        agents: chat_root.and_then(|root| model.agents_strip(root.id, ctx.now_ms)),
         body: Body::Thread { items, composer },
     }
 }

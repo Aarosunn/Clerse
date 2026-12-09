@@ -172,6 +172,7 @@ mod tests {
             linked: false,
             tabs: vec![],
             about: None,
+            agents: None,
             scale: 1.,
             branch: None,
             rect: Rect {

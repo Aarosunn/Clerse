@@ -143,9 +143,35 @@ pub struct Win {
     /// A chat's one-line description row above its messages (`None`: no row; an empty chat and
     /// every window that is not a chat's own).
     pub about: Option<About>,
+    /// The subagent strip above a chat's head (artifact `.cagents`); `None`: the chat has none
+    /// shown, or this is no chat.
+    pub agents: Option<crate::chat::agents::Agents>,
     /// A Viewer showing several of a chat's attachments as one window: one entry per tab (the
     /// title and body above are the active one's). Empty: a plain window.
     pub tabs: Vec<WinTab>,
+}
+
+impl Win {
+    /// How far the window's box reaches above its rect: a chat's subagent strip stands above its
+    /// head (artifact `C.agTop`, which `bbox(true)` adds to the box).
+    pub fn strip_h(&self) -> f32 {
+        if self.agents.is_some() {
+            crate::chat::agents::STRIP_H
+        } else {
+            0.
+        }
+    }
+
+    /// The rect the window and what stands on it take: the section frame is fitted round this, and
+    /// a window pushing another counts it, so the strip never lies over what is above.
+    pub fn footprint(&self) -> Rect {
+        let up = self.strip_h();
+        Rect {
+            y: self.rect.y - up,
+            h: self.rect.h + up,
+            ..self.rect
+        }
+    }
 }
 
 /// What a chat's description row says (artifact `.cdesc`, V010 tour decisions: only the owner

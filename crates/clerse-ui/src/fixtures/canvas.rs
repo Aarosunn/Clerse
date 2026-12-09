@@ -72,6 +72,7 @@ pub(super) fn canvas_1() -> Scene {
         linked: false,
         tabs: vec![],
         about: None,
+        agents: None,
         scale: 1.0,
         branch: None,
         rect: r(382.0, 124.0, 511.0, 773.0),
@@ -98,6 +99,7 @@ pub(super) fn canvas_1() -> Scene {
         linked: false,
         tabs: vec![],
         about: None,
+        agents: None,
         scale: 1.0,
         branch: None,
         rect: r(960.0, 121.0, 588.0, 186.0),
@@ -133,6 +135,7 @@ pub(super) fn canvas_1() -> Scene {
         linked: false,
         tabs: vec![],
         about: None,
+        agents: None,
         scale: 1.0,
         branch: None,
         rect: r(960.0, 338.0, 588.0, 187.0),
@@ -179,6 +182,7 @@ pub(super) fn canvas_1() -> Scene {
         linked: false,
         tabs: vec![],
         about: None,
+        agents: None,
         scale: 1.0,
         branch: None,
         rect: r(960.0, 624.0, 583.0, 171.0),
@@ -616,6 +620,7 @@ pub(super) fn canvas_4() -> Scene {
         linked: false,
         tabs: vec![],
         about: None,
+        agents: None,
         ..main
     };
     let ipc = win(

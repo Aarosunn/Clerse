@@ -13,7 +13,7 @@ use crate::derive::{format_duration, plan_steps};
 
 /// How high the strip stands above its window, canvas px (artifact `C.agTop`, `.ag-bar`). The
 /// section frame and placement count it as part of the chat's box (`bbox(true)`).
-pub const STRIP_H: f32 = 26.;
+pub const STRIP_H: f32 = clerse_theme::tokens::AGENT_BAR_H;
 
 /// Where a click on the strip landed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,6 +72,28 @@ pub struct AgentPanel {
     /// At least one shown agent is over, so "clear finished" has something to hide.
     pub can_clear: bool,
     pub detail: AgentDetail,
+}
+
+impl AgentPanel {
+    /// About how high the open panel stands, canvas px (its tab row, then the picked agent's head,
+    /// steps and tool-call rows, at most the theme's cap). Layout decides the real height; this is
+    /// what the camera glide needs before there is one (artifact `agShow` measures it instead).
+    pub fn height_hint(&self) -> f32 {
+        const TABS: f32 = 36.;
+        const BODY_PAD: f32 = 14.;
+        const HEAD: f32 = 17.;
+        const STEP: f32 = 21.;
+        const LABEL: f32 = 21.;
+        const CALL: f32 = 20.;
+        let d = &self.detail;
+        let body = BODY_PAD
+            + HEAD
+            + 8.
+            + d.steps.len() as f32 * STEP
+            + LABEL
+            + d.calls.len().max(1) as f32 * CALL;
+        (TABS + body).min(clerse_theme::tokens::AGENT_PANEL_MAX_H)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -504,6 +526,29 @@ mod tests {
             "c sorted first; the pick stayed on a"
         );
         assert_eq!(panel.sel, 2);
+    }
+
+    #[test]
+    fn the_panel_height_hint_grows_with_the_detail_up_to_the_cap() {
+        let mut b = Book::default();
+        let mut a = agent("a", SubagentStatus::Running, 1);
+        b.replace(1, vec![a.clone()]);
+        b.hit(1, AgentHit::Bar);
+        let small = b.strip(1, 0).unwrap().panel.unwrap().height_hint();
+        a.steps = vec![
+            step("one", TaskStatus::Pending),
+            step("two", TaskStatus::Pending),
+        ];
+        a.recent_tools = vec!["Read a".into(), "Read b".into()];
+        b.update(1, a.clone());
+        let more = b.strip(1, 0).unwrap().panel.unwrap().height_hint();
+        assert!(more > small, "{more} > {small}");
+        a.steps = (0..30)
+            .map(|i| step(&i.to_string(), TaskStatus::Pending))
+            .collect();
+        b.update(1, a);
+        let huge = b.strip(1, 0).unwrap().panel.unwrap().height_hint();
+        assert_eq!(huge, clerse_theme::tokens::AGENT_PANEL_MAX_H);
     }
 
     #[test]

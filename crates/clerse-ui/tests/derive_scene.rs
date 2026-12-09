@@ -1865,3 +1865,59 @@ fn a_branch_made_after_a_clear_has_no_divider_of_its_own_start() {
             .any(|i| matches!(i, Item::Cleared { .. }))
     );
 }
+
+#[test]
+fn a_chats_subagent_strip_is_part_of_its_box_for_the_frame_and_for_pushes() {
+    use clerse_protocol::{Subagent, SubagentStatus};
+    use clerse_ui::canvas::{layout::MAIN, relax::sections_from_windows};
+    let mut m = model(chain());
+    let before = run(&m, &UiState::default());
+    let frame = |d: &Derived| d.scene.sections.iter().find(|s| s.id >= MAIN).unwrap().rect;
+    let boxes = |d: &Derived| {
+        sections_from_windows(&d.scene.windows, &[])[0]
+            .rects
+            .clone()
+    };
+    assert!(win(&before, 1).agents.is_none());
+
+    m.apply(Event::SubagentUpdated {
+        chat_root: 1,
+        node_id: Some(2),
+        agent: Subagent {
+            tool_use_id: "t".into(),
+            task_id: None,
+            node_id: Some(2),
+            description: "scan".into(),
+            subagent_type: None,
+            model: None,
+            status: SubagentStatus::Running,
+            tool_call_count: 0,
+            recent_tools: vec![],
+            steps: vec![],
+            started_at: NOW,
+            ended_at: None,
+        },
+    });
+    let after = run(&m, &UiState::default());
+    assert!(win(&after, 1).agents.is_some());
+    let up = clerse_ui::chat::agents::STRIP_H;
+    assert_eq!(up, 26.);
+    assert_eq!(
+        win(&after, 1).rect,
+        win(&before, 1).rect,
+        "the window stays"
+    );
+    let (f0, f1) = (frame(&before), frame(&after));
+    assert_eq!(
+        (f1.y, f1.h),
+        (f0.y - up, f0.h + up),
+        "the frame reaches up to the strip"
+    );
+    assert_eq!((f1.x, f1.w), (f0.x, f0.w));
+    let (b0, b1) = (boxes(&before)[0], boxes(&after)[0]);
+    assert_eq!(
+        (b1.y, b1.h),
+        (b0.y - up, b0.h + up),
+        "so does what a push collides with"
+    );
+}

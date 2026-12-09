@@ -441,6 +441,7 @@ impl Workbench {
                 }
             }
             WinEvent::Expand(id) => self.toggle_expand(id, window, cx),
+            WinEvent::Agents(id, hit) => self.agents_hit(id, hit, window, cx),
             WinEvent::Attachment(id, i) => self.toggle_attachment_at(id, i, cx),
             WinEvent::Composer(h) => self.composer_hit(h, window, cx),
             WinEvent::Mode(id) => self.step_mode(id, crate::chat::mode::next, window, cx),
