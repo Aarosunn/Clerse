@@ -440,6 +440,16 @@ pub enum PlanState {
     Done,
 }
 
+impl From<PlanState> for clerse_theme::components::PlanMark {
+    fn from(s: PlanState) -> Self {
+        match s {
+            PlanState::Todo => Self::Todo,
+            PlanState::Doing => Self::Doing,
+            PlanState::Done => Self::Done,
+        }
+    }
+}
+
 /// How a tool use stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolState {

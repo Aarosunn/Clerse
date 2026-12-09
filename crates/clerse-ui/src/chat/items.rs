@@ -147,17 +147,9 @@ pub fn tool_view(
             div().w_full().child(head).children(rows).into_any_element()
         }
         Item::Plan(steps) => {
-            use crate::canvas::scene::PlanState as P;
             let rows = steps
                 .iter()
-                .map(|s| {
-                    let mark = match s.state {
-                        P::Todo => ui::PlanMark::Todo,
-                        P::Doing => ui::PlanMark::Doing,
-                        P::Done => ui::PlanMark::Done,
-                    };
-                    (s.text.clone(), mark)
-                })
+                .map(|s| (s.text.clone(), s.state.into()))
                 .collect();
             let pin = on.clone().map(|on| {
                 Rc::new(move |w: &mut Window, cx: &mut App| on(ToolClick::PinPlan, w, cx)) as _
