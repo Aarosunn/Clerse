@@ -162,22 +162,54 @@ pub struct Book {
     asked: BTreeSet<NodeId>,
 }
 
-/// A tab's label for a panel `panel_w` wide with `n` tabs (and "clear finished" after them when
-/// `clear`): whole when it fits, else cut to end in "…". Gpui keeps a no-wrap text's first
-/// measurement, so an ellipsis is cut in code, from `fit::est_text` estimates that err wide.
-pub fn tab_label(label: &str, count: &str, n: usize, panel_w: f32, clear: bool) -> String {
-    use crate::canvas::fit::est_text;
+/// The tab labels for a panel `panel_w` wide holding `tabs` (label, count) and "clear finished"
+/// after them when `clear`: each whole when it fits, else cut to end in "…". What is left of the
+/// row once every tab's padding, dot and count are counted is shared among the labels, a short
+/// label giving what it does not need to the longer ones; no tab passes the theme's cap. Gpui
+/// keeps a no-wrap text's first measurement, so an ellipsis is cut in code, from per-character
+/// estimates that err wide (Geist Medium 12 px runs about 0.5 of its size a character, the mono
+/// count 0.6). Should a tab still not fit, it shrinks and clips its label, never its count
+/// (`clerse_theme::components::agent_panel`).
+pub fn tab_labels(tabs: &[(&str, &str)], panel_w: f32, clear: bool) -> Vec<String> {
     use clerse_theme::tokens::AGENT_TAB_MAX_W;
-    // Tab padding 12 + 12, the dot 7 and its gap 7, the gap before the count 7, "clear finished" 106.
+    // Tab padding 12 + 12, the dot 7 and its gap 7, the gap before the count 7; "clear finished"
+    // 109 and its 10 px margins.
     const CHROME: f32 = 45.;
-    const CLEAR_W: f32 = 106.;
-    const SIZE: f32 = 12.;
-    let share = (panel_w - if clear { CLEAR_W } else { 0. }) / n.max(1) as f32;
-    let room = (AGENT_TAB_MAX_W.min(share) - CHROME - est_text(count, 11.)).max(SIZE);
-    if est_text(label, SIZE) <= room {
+    const CLEAR_W: f32 = 129.;
+    const COUNT_CHAR: f32 = 11. * 0.62;
+    let fixed = |count: &str| CHROME + chars(count) * COUNT_CHAR;
+    // What each label would take, up to what a tab at its cap leaves it.
+    let want: Vec<f32> = (tabs.iter())
+        .map(|(l, c)| (chars(l) * LABEL_CHAR).min(AGENT_TAB_MAX_W - fixed(c)))
+        .collect();
+    let mut left = panel_w
+        - if clear { CLEAR_W } else { 0. }
+        - tabs.iter().map(|(_, c)| fixed(c)).sum::<f32>();
+    let mut order: Vec<usize> = (0..tabs.len()).collect();
+    order.sort_by(|&a, &b| want[a].total_cmp(&want[b]));
+    let mut room = vec![0.; tabs.len()];
+    for (k, &i) in order.iter().enumerate() {
+        room[i] = want[i].min(left / (tabs.len() - k) as f32).max(0.);
+        left -= room[i];
+    }
+    (tabs.iter().zip(room))
+        .map(|((label, _), room)| cut_label(label, room))
+        .collect()
+}
+
+/// Width of one character of a tab's label, canvas px (12 px, erring wide).
+const LABEL_CHAR: f32 = 12. * 0.55;
+
+fn chars(s: &str) -> f32 {
+    s.chars().count() as f32
+}
+
+/// `label` whole when it fits in `room`, else cut to end in "…"; never less than one character.
+fn cut_label(label: &str, room: f32) -> String {
+    if chars(label) * LABEL_CHAR <= room {
         return label.to_string();
     }
-    let keep = ((room / (SIZE * 0.5)) as usize).saturating_sub(1).max(1);
+    let keep = ((room / LABEL_CHAR) as usize).saturating_sub(1).max(1);
     let mut s: String = label
         .chars()
         .take(keep)
@@ -626,20 +658,45 @@ mod tests {
     #[test]
     fn a_tab_label_is_cut_to_the_room_its_tab_has() {
         let long = "Survey permission call sites";
-        let wide = tab_label(long, "done · 11", 1, 800., false);
+        let one = |label, count, w, clear| tab_labels(&[(label, count)], w, clear).remove(0);
+        let wide = one(long, "done · 11", 800., false);
         assert!(
             wide.ends_with('…'),
             "a tab is never wider than 190 px: {wide}"
         );
-        assert_eq!(tab_label("Draft tests", "4", 1, 800., false), "Draft tests");
-        let narrow = tab_label(long, "done · 11", 3, 510., true);
+        assert_eq!(one("Draft tests", "4", 800., false), "Draft tests");
+        let narrow = tab_labels(&[(long, "done · 11"); 3], 510., true).remove(0);
         assert!(
             narrow.ends_with('…') && narrow.len() < long.len(),
             "{narrow}"
         );
         assert!(long.starts_with(narrow.trim_end_matches('…')));
-        assert_eq!(tab_label("Hi", "4", 3, 510., true), "Hi");
-        assert_eq!(tab_label(long, "4", 50, 100., true), "S…", "never empty");
+        let with_hi = tab_labels(
+            &[("Hi", "4"), (long, "done · 11"), (long, "done · 11")],
+            510.,
+            true,
+        );
+        assert_eq!(with_hi[0], "Hi");
+        assert_eq!(
+            tab_labels(&[(long, "4"); 50], 100., true)[0],
+            "S…",
+            "never empty"
+        );
+    }
+
+    #[test]
+    fn a_short_label_gives_its_room_to_the_long_ones() {
+        let long = "Survey permission call sites";
+        let even = tab_labels(&[(long, "done · 11"); 3], 510., true);
+        let with_hi = tab_labels(
+            &[("Hi", "4"), (long, "done · 11"), (long, "done · 11")],
+            510.,
+            true,
+        );
+        assert!(
+            with_hi[1].chars().count() > even[1].chars().count(),
+            "{with_hi:?} / {even:?}"
+        );
     }
 
     #[test]

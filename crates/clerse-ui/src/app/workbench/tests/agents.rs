@@ -274,3 +274,32 @@ fn closing_the_directory_after_a_zoom_reset_leaves_the_camera_put(cx: &mut TestA
         "no glide back from the reset camera"
     );
 }
+
+/// Three tabs with long labels and wide counts in the chat's strip (`canvas-agents`, whose tabs
+/// are open): every count shows whole, left of "clear finished" (C24b review: the running tab's
+/// count was clipped off the row).
+#[gpui::test]
+fn every_tabs_count_shows_whole_left_of_clear_finished(cx: &mut TestAppContext) {
+    let scene = fixtures::load("canvas-agents").unwrap();
+    let key = scene.selected.expect("a selected chat");
+    let (_wb, cx) = open(scene, cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    let sel = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
+    let clear = cx
+        .debug_bounds(sel(format!("agent-clear-{key}")))
+        .expect("clear finished is drawn");
+    for i in 0..3 {
+        let tab = cx
+            .debug_bounds(sel(format!("agent-tab-{key}-{i}")))
+            .expect("the tab is drawn");
+        let count = cx
+            .debug_bounds(sel(format!("agent-tab-count-{key}-{i}")))
+            .expect("its count is drawn");
+        assert!(
+            count.right() <= tab.right() && tab.right() <= clear.left(),
+            "tab {i}: count {count:?} in tab {tab:?}, before clear {clear:?}"
+        );
+    }
+}
