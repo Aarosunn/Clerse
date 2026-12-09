@@ -24,8 +24,6 @@ pub enum ComposerHit {
     Attach,
     /// The model label (model picker).
     Model,
-    /// The permission-mode pill (ask / plan): toggles it.
-    Mode,
     /// The context meter (context breakdown panel).
     Context,
     /// A row of the open popover.
@@ -58,8 +56,6 @@ pub struct FullComposer {
     pub context_label: SharedString,
     /// Model picker label.
     pub model: SharedString,
-    /// Permission-mode pill text: "ask" or "plan" (plan is drawn lit).
-    pub permission: SharedString,
     /// A turn of this chat is running: the send button is a stop square.
     pub busy: bool,
     /// Status line on the mode-tag row (live data: "streaming…", errors). `true` = error.
@@ -396,30 +392,6 @@ impl RenderOnce for Composer {
             &on,
             |s| s.bg(color(hover_fill(PILL))),
         );
-        let plan = st.permission.as_ref() == "plan";
-        let pill = clickable(
-            div()
-                .flex_none()
-                .px(u(7.))
-                .py(u(2.))
-                .rounded(u(5.))
-                .bg(color(if plan { ACCENT } else { TAG_FILL }))
-                .child(
-                    mono(
-                        TYPE_MODE_TAG,
-                        if plan {
-                            MODE_INSERT_TEXT
-                        } else {
-                            TEXT_SECONDARY
-                        },
-                    )
-                    .child(st.permission.clone()),
-                ),
-            "composer-permission",
-            ComposerHit::Mode,
-            &on,
-            |s| s.bg(color(hover_fill(if plan { ACCENT } else { TAG_FILL }))),
-        );
         let meter = clickable(
             div()
                 .flex_none()
@@ -486,8 +458,6 @@ impl RenderOnce for Composer {
             .child(mode_tag(&st.mode))
             .child(gap(10.))
             .child(plus)
-            .child(gap(8.))
-            .child(pill)
             .child(div().flex_1().min_w_0())
             .child(div().flex_none().child(meter))
             .child(gap(12.))

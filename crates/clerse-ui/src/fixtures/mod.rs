@@ -18,7 +18,7 @@ pub fn all_names() -> Vec<&'static str> {
 
 /// Dev-only canvas fixtures (not mockups): `canvas-md` shows Markdown through the real parser;
 /// `splash` is the empty canvas with the launch splash over it (main.rs turns the splash on).
-pub const DEV: [&str; 18] = [
+pub const DEV: [&str; 19] = [
     "canvas-md",
     "splash",
     "canvas-turns",
@@ -44,6 +44,8 @@ pub const DEV: [&str; 18] = [
     "canvas-push-after",
     // C16: canvas-1 with its chat's btw history open, one row expanded.
     "canvas-btw",
+    // C23u: canvas-1 with a chat per permission mode (the head pills).
+    "canvas-modes",
 ];
 
 /// Menu and overlay fixtures: loaded by `menu::load` (a `MenuScene`, not a [`Scene`]).
@@ -177,6 +179,7 @@ pub fn load(name: &str) -> Option<Scene> {
         "canvas-diff" => canvas_diff(None),
         "canvas-image" => canvas_image(),
         "canvas-note" => canvas_note(),
+        "canvas-modes" => canvas_modes(),
         // The Add menu is opened by main.rs; the scene is the plain canvas.
         "canvas-add-menu" => canvas_1(),
         // The keys sheet is opened by main.rs; the scene is the plain canvas.
@@ -770,6 +773,7 @@ fn folded(
         meta,
         status,
         turn_time: None,
+        mode: None,
         folded: true,
         stack: None,
         dimmed: false,
@@ -895,6 +899,7 @@ fn win(
         meta,
         status,
         turn_time: None,
+        mode: None,
         folded: false,
         stack: None,
         dimmed: false,

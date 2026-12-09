@@ -368,6 +368,7 @@ mod tests {
             meta: None,
             status: crate::canvas::scene::TabStatus::None,
             turn_time: None,
+            mode: None,
             folded,
             stack: None,
             dimmed: false,

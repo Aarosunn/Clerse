@@ -730,6 +730,8 @@ pub const MODE_PILL_OFF_HOVER: u32 = 0xC6523F;
 pub const MODE_PILL_H: f32 = 22.;
 pub const MODE_PILL_PAD: f32 = 9.;
 pub const MODE_PILL_DOT: f32 = 6.;
+/// Gap between the pill's dot and its word.
+pub const MODE_PILL_GAP: f32 = 6.;
 
 #[cfg(test)]
 mod tests {

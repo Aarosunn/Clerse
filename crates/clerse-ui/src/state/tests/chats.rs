@@ -653,3 +653,63 @@ fn one_btw_row_is_open_at_a_time_and_a_click_on_it_again_closes_it() {
     m.expand_btw(8);
     assert_eq!(m.btw_mode(), Some(BtwMode::History { open: None }));
 }
+
+// ---------- permission mode (ADR 0013, C23u) ----------
+
+#[test]
+fn a_windows_mode_is_what_the_daemon_stored_not_what_was_asked() {
+    use clerse_protocol::{ChatMode, PermissionMode as P};
+    let mut m = model();
+    assert_eq!(m.permission_mode(2), P::Ask, "ask until the daemon says");
+    // Read once per window; asking never changes what shows.
+    assert_eq!(m.mode_request(2), Some(Call::ChatGetMode { node_id: 2 }));
+    assert_eq!(m.mode_request(2), None);
+    m.on_response(
+        &Call::ChatGetMode { node_id: 2 },
+        Ok(json!(ChatMode {
+            node_id: 2,
+            mode: P::Plan
+        })),
+    );
+    assert_eq!(m.permission_mode(2), P::Plan);
+    // A set that is only asked for shows nothing; its answer and the event do.
+    let set = Call::ChatSetMode {
+        node_id: 2,
+        mode: P::Bypass,
+    };
+    assert_eq!(m.permission_mode(2), P::Plan, "no optimistic state");
+    m.apply(Event::ChatModeUpdated {
+        node_id: 2,
+        mode: P::Bypass,
+    });
+    assert_eq!(m.permission_mode(2), P::Bypass);
+    m.on_response(
+        &set,
+        Ok(json!(ChatMode {
+            node_id: 2,
+            mode: P::Bypass
+        })),
+    );
+    assert_eq!(m.permission_mode(2), P::Bypass);
+    // A refused set leaves it (and tells the owner).
+    m.on_response(
+        &set,
+        Err(clerse_protocol::RpcError {
+            code: ErrorCode::BadRequest,
+            message: "no".into(),
+        }),
+    );
+    assert_eq!(m.permission_mode(2), P::Bypass);
+    // Another window is its own: a new branch starts at ask.
+    assert_eq!(m.permission_mode(9), P::Ask);
+}
+
+#[test]
+fn a_lost_socket_makes_every_window_read_its_mode_again() {
+    let mut m = model();
+    assert!(m.mode_request(2).is_some());
+    m.on_disconnected("gone");
+    assert_eq!(m.mode_request(2), None, "not while disconnected");
+    m.on_connected();
+    assert!(m.mode_request(2).is_some(), "read again on the new socket");
+}

@@ -53,6 +53,7 @@ mod tests {
             meta: None,
             status: TabStatus::None,
             turn_time: None,
+            mode: None,
             folded: false,
             stack: None,
             dimmed: false,

@@ -23,6 +23,7 @@ pub(super) fn view_window(
         meta: Some(v.tabs.len().to_string()),
         status: TabStatus::None,
         turn_time: None,
+        mode: None,
         folded: v.state == clerse_protocol::ViewState::Minimised,
         stack: None,
         dimmed: false,
@@ -335,6 +336,8 @@ pub(super) fn thread_win(
             .iter()
             .find(|n| n.status == NodeStatus::Streaming)
             .map(|n| format_duration(ctx.now_ms - n.created_at)),
+        // The empty project's placeholder has no daemon window to hold a mode.
+        mode: head.map(|h| model.permission_mode(h)),
         folded: false,
         stack: None,
         dimmed: false,

@@ -56,6 +56,21 @@ pub fn pill_look(tone: PillTone) -> PillLook {
     }
 }
 
+/// What a window's pill shows: the mode's word, its tone and its tooltip. The app maps its
+/// permission modes to this; the theme only draws it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModePill {
+    pub label: SharedString,
+    pub tone: PillTone,
+    pub tip: SharedString,
+}
+
+/// Width of a pill showing `label` in design px (padding, dot, gap and mono advance), so a window
+/// head can leave room for it. Geist Mono advances 0.6 em.
+pub fn mode_pill_width(label: &str) -> f32 {
+    2. * MODE_PILL_PAD + MODE_PILL_DOT + MODE_PILL_GAP + label.chars().count() as f32 * 12. * 0.6
+}
+
 /// The pill: a dot and the mode's word (mono). `tip` is its hover tooltip (the artifact's
 /// `title`, e.g. "bypass: no permission prompts at all · click to change").
 pub fn mode_pill(
@@ -91,7 +106,7 @@ pub fn mode_pill(
         .rounded(u(MODE_PILL_H / 2.))
         .flex()
         .items_center()
-        .gap(u(6.))
+        .gap(u(MODE_PILL_GAP))
         .bg(color(look.bg))
         .cursor_pointer()
         .hover(move |st| st.bg(color(look.hover_bg)))
@@ -125,6 +140,13 @@ mod tests {
                 hover_text: 0xF1E3C8,
             }
         );
+    }
+
+    #[test]
+    fn the_pill_is_as_wide_as_its_padding_dot_gap_and_word() {
+        // 9 + 9 padding, 6 dot, 6 gap, 3 mono chars of 7.2.
+        assert!((mode_pill_width("ask") - 51.6).abs() < 1e-4);
+        assert!(mode_pill_width("bypass") > mode_pill_width("plan"));
     }
 
     #[test]

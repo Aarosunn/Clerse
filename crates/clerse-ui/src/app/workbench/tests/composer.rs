@@ -398,7 +398,13 @@ fn each_chat_steps_through_its_own_sent_messages(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("enter");
     cx.simulate_input("first chat");
     cx.simulate_keystrokes("enter enter");
-    assert_eq!(sent(&wb, cx).len(), 1);
+    let turns = |calls: Vec<Call>| {
+        calls
+            .iter()
+            .filter(|c| matches!(c, Call::TurnSend { .. }))
+            .count()
+    };
+    assert_eq!(turns(sent(&wb, cx)), 1);
     // The other chat: nothing to step back to.
     cx.simulate_keystrokes("escape ]");
     cx.update(|w, _| w.refresh());
@@ -412,4 +418,71 @@ fn each_chat_steps_through_its_own_sent_messages(cx: &mut TestAppContext) {
     cx.run_until_parked();
     cx.simulate_keystrokes("enter up");
     assert_eq!(text(cx), "first chat");
+}
+
+#[gpui::test]
+fn the_head_pill_shows_the_stored_mode_and_a_click_asks_for_the_next(cx: &mut TestAppContext) {
+    use clerse_protocol::{ChatMode, PermissionMode as P};
+    let (wb, cx) = open_live(cx);
+    let win = wb.read_with(cx, |t, _| t.scene.selected.expect("a chat is selected"));
+    let head = win as clerse_protocol::NodeId;
+    // First sight of the window reads its stored mode; until then the pill says ask.
+    assert!(sent_all(&wb, cx).contains(&Call::ChatGetMode { node_id: head }));
+    let mode_of = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, _| {
+            t.scene.windows.iter().find(|w| w.id == win).unwrap().mode
+        })
+    };
+    assert_eq!(mode_of(&wb, cx), Some(P::Ask));
+    // The one chat of `live_model` is the window of its root, node 1.
+    assert_eq!(win, 1);
+    let b = cx
+        .debug_bounds("win-mode-frame-1")
+        .expect("the pill is in the head");
+    // ask -> auto: the click only asks; the pill changes when the daemon's event comes.
+    click(cx, b.center());
+    assert_eq!(
+        sent(&wb, cx),
+        vec![Call::ChatSetMode {
+            node_id: head,
+            mode: P::Auto
+        }]
+    );
+    assert_eq!(mode_of(&wb, cx), Some(P::Ask), "no optimistic state");
+    incoming(
+        &wb,
+        cx,
+        Incoming::msg(ServerMsg::event(Event::ChatModeUpdated {
+            node_id: head,
+            mode: P::Auto,
+        })),
+    );
+    assert_eq!(mode_of(&wb, cx), Some(P::Auto));
+    // The answer to a read or set of another client's choice shows too: plan, then ctrl-l leaves it.
+    let set = Call::ChatSetMode {
+        node_id: head,
+        mode: P::Plan,
+    };
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            l.model.on_response(
+                &set,
+                Ok(serde_json::json!(ChatMode {
+                    node_id: head,
+                    mode: P::Plan
+                })),
+            );
+            l.dirty = true;
+        })
+    });
+    cx.run_until_parked();
+    assert_eq!(mode_of(&wb, cx), Some(P::Plan));
+    cx.simulate_keystrokes("ctrl-l");
+    assert_eq!(
+        sent(&wb, cx),
+        vec![Call::ChatSetMode {
+            node_id: head,
+            mode: P::Ask
+        }]
+    );
 }
