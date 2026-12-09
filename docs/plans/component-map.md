@@ -42,7 +42,7 @@ line n. "new in C0" pieces are on gallery page 3 (`clerse --fixture gallery-part
 | Attempts `‹ n/N ›` `.batt` IX 1307-1314, `attDraw` IX 2419 | `c/attempts.rs` `attempts_pill`, `Attempts` (new in C0) | C18 wires it; "ran tools" mark included |
 | Tool rows / groups `.tgroup` `.trow` IX 537-546 | `c/content.rs` `tool_row`, `quiet_row`, `tool_dash`, `tool_folded`, `ToolMark` | done |
 | Permission card + AskUserQuestion | `c/content.rs` `permission_card(_with)`, `PermOption`; `c/choice.rs` `choice` | done |
-| Plan card / Progress items | `c/content.rs` `plan_card`, `progress_items`, `plan_note`, `PlanMark` | C25u merges into one tab |
+| Plan card / Progress items | `c/content.rs` `plan_card`, `plan_card_with`, `progress_list`, `progress_items`, `plan_note`, `PlanMark` | done (C25u): one Progress tab per chat (`progress_list`, `progress done/total` title, inline `Add a step` input); `plan_card_with` adds `Pin to View` / `Dismiss` footer; card hides to `plan_note` while pinned |
 | Countdown bar (permission wait) | `c/content.rs` `countdown_bar` | done |
 | Drop zone `.cdrop` IX 468 | none (app draws) | unchanged |
 | Subagent strip `.cagents` IX 5255, panel `.ag-panel` IX 5271 | none yet | new in C24b (strip), C24c (directory, full-screen tabs drop-down) |

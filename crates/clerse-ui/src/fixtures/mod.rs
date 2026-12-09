@@ -18,11 +18,13 @@ pub fn all_names() -> Vec<&'static str> {
 
 /// Dev-only canvas fixtures (not mockups): `canvas-md` shows Markdown through the real parser;
 /// `splash` is the empty canvas with the launch splash over it (main.rs turns the splash on).
-pub const DEV: [&str; 16] = [
+pub const DEV: [&str; 17] = [
     "canvas-md",
     "splash",
     "canvas-turns",
     "canvas-plan",
+    // C25u: a chat with a pinned Progress View (3 plan steps + 2 own items, one ticked).
+    "canvas-progress",
     "canvas-diff",
     "canvas-diff-failed",
     // C6: canvas-1 after its chat was resized by the corner handle.
@@ -169,6 +171,7 @@ pub fn load(name: &str) -> Option<Scene> {
         "canvas-md" => canvas_md(),
         "canvas-turns" => canvas_turns(),
         "canvas-plan" => canvas_plan(),
+        "canvas-progress" => canvas_progress(),
         "canvas-viewer-tabs" => canvas_viewer_tabs(),
         "canvas-viewer-min" => canvas_viewer_min(),
         "canvas-diff" => canvas_diff(None),
@@ -523,6 +526,51 @@ fn canvas_plan() -> Scene {
                 ]),
             ];
         }
+    }
+    scene
+}
+
+/// C25u: a chat with a pinned Progress View (3 plan steps in Done / Doing / Todo + 2 own items,
+/// one ticked; tab title `progress 2/5`, chat shows the quiet Progress note instead of the card).
+fn canvas_progress() -> Scene {
+    use crate::canvas::scene::{PlanState as P, PlanStep, WinTab};
+    let step = |t: &str, state| PlanStep {
+        text: t.into(),
+        state,
+    };
+    let mut scene = canvas_1();
+    let main = scene.selected;
+    for w in scene.windows.iter_mut().filter(|w| Some(w.id) == main) {
+        w.scroll_end = false;
+        if let Body::Thread { items, .. } = &mut w.body {
+            *items = vec![
+                user("Add per-tool timeouts"),
+                asst(vec![s("Here is the plan.")], vec![]),
+                Item::PlanNote { done: 1, total: 3 },
+            ];
+        }
+    }
+    for w in scene.windows.iter_mut().filter(|w| w.kind == WinKind::Diff) {
+        w.title = "View".into();
+        w.meta = Some("1".into());
+        w.kind = WinKind::Note;
+        w.rect.h = 340.;
+        w.tabs = vec![WinTab {
+            id: w.id,
+            title: "progress 2/5".into(),
+            active: true,
+        }];
+        w.body = Body::Progress {
+            plan: vec![
+                step("Read the permission settings", P::Done),
+                step("Look up the deadline by tool name", P::Doing),
+                step("Cover it with a test", P::Todo),
+            ],
+            mine: vec![
+                ("Check the preview shot".into(), true),
+                ("Update the component map".into(), false),
+            ],
+        };
     }
     scene
 }

@@ -567,8 +567,12 @@ impl ThreadWindow {
                     input_el,
                 )
                 .into_any_element();
-                self.scroll_area(vec![list], false)
+                div()
+                    .id(("progress", id as usize))
                     .size_full()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .child(list)
                     .into_any_element()
             }
             Body::Image { media_type, bytes } => match self.picture(media_type, bytes) {
