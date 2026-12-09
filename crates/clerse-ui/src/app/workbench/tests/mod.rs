@@ -17,6 +17,7 @@ mod drawer;
 mod held;
 mod items;
 mod new_canvas;
+mod rail;
 mod rename;
 mod requests;
 mod stream;

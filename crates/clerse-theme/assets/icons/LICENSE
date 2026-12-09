@@ -2,6 +2,7 @@ Icons in this directory are from Lucide (https://lucide.dev, github.com/lucide-i
 taken from the lucide-static 0.468.0 npm package (icons/<name>.svg); class attribute and license comment stripped.
 note, file-lines, terminal-wide and flow are redrawn from Lucide paths (sticky-note, file,
 square-terminal, workflow) to match the mockups; rotate-cw is Lucide's.
+clerse-outline is not Lucide: it is Clerse's own mark (assets/brand/mark.svg) as an outline.
 
 ISC License
 

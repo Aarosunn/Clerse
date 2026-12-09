@@ -16,8 +16,8 @@ line n. "new in C0" pieces are on gallery page 3 (`clerse --fixture gallery-part
 |---|---|---|
 | Clay frame + popouts `.clf .cclay` IX 1238 | `c/frame.rs` `frame`, `FrameNotch`; `s/frame.rs` `canvas_outline`, `paint_frame` | done |
 | Dot grid `.dots` IX 310, cursor dot stream IX 2141 | `s/lines.rs` `paint_dot_grid(_around)`; stream colours `tokens` `STREAM_*` | done |
-| Rail `.rail` IX 1241-1266 (logo, Add, `?`, Waiting, Clerse, Settings) | `c/rail.rs` `rail`, `RailAction` | new in C1: `RailAction` set changes (drop Search / Canvas / Daemon) |
-| Rail `?` keycap `.rl-keys` IX 1263 | `c/basic.rs` `kbd(..).soft()` | C1 / C4 |
+| Rail `.rail` IX 1241-1266 (logo, Add, `?`, Waiting, Clerse, Settings) | `c/rail.rs` `rail`, `RailAction` (Home, New, Keys, Inbox, Clerse, Settings) | done (C1); Clerse button icon `Icon::ClerseOutline` |
+| Rail `?` keycap `.rl-keys` IX 1263 | `c/rail.rs` (plain Geist Mono 15 medium `?`, no chip: the CSS says no fill) | done (C1) |
 | Keys sheet (`?`) | `c/menu.rs` `keys_sheet`, `keys_panel` | C4: content only |
 | Crumb `.pcrumb` IX 1267 + chat switcher | `c/frame.rs` `crumb`, `Crumb`; `tokens::SWITCHER_W` | done |
 | Bottom bar `.pzoom` IX 940 (zoom, Tidy, Section, Focus, Add) | `c/frame.rs` `bottom_bar`, `BarAction` | C11 (Section), C14 (Tidy) |
