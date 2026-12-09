@@ -3,7 +3,8 @@
 //!
 //! Derive draws every window where the row layout puts it, then [`apply`] moves the ones with a
 //! stored placement. A placement with `w` or `h` of 0 keeps the derived size (a dragged window:
-//! a branch keeps growing with its thread); Tidy's tiles store their size.
+//! a chat or branch keeps the size it was made with, `UiState::chat_size`); Tidy's tiles store
+//! their size.
 //! Ids: a chat's root node (`chat`), a branch's head node (`branch`), a View's id (`view`; its
 //! window id is `viewer::view_win`). Run 6 saved Viewer window ids (bit 62) as `view` ids: they
 //! match no View window and are skipped like any unknown id. Pinned files are not saved.

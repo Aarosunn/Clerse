@@ -25,6 +25,7 @@ impl Workbench {
         // Fork heads live in the Model (persisted per project); UiState gets a copy per derive.
         l.ui.fork_heads = l.model.window_heads();
         let d = derive(&l.model, &l.ui, unix_ms());
+        l.ui.keep_chat_sizes(&d);
         l.derives += 1;
         l.derive_ms = Some(t.elapsed().as_secs_f64() * 1e3);
         let mut scene = d.scene;
@@ -72,7 +73,6 @@ impl Workbench {
 
     /// Live: keep the selected window in view and centre a fresh project (`camera::Follow`).
     pub(crate) fn follow(&mut self, c: Rect) {
-        self.home_win(c);
         let Source::Live(l) = &mut self.source else {
             return;
         };
@@ -160,28 +160,14 @@ impl Workbench {
         Some((r, vr, vr))
     }
 
-    /// The empty project's home chat, sized to the canvas (`camera::home_size`); its "Main
-    /// thread" section grows with it. None when the selection is anything else. Idempotent.
-    pub(crate) fn home_win(&mut self, c: Rect) -> Option<Rect> {
+    /// The empty project's home chat (derive sizes it to the canvas: `UiState::new_chat_size`).
+    /// None when the selection is anything else.
+    pub(crate) fn home_win(&self) -> Option<Rect> {
         if self.scene.selected != Some(EMPTY_WIN) {
             return None;
         }
-        let w = self.scene.windows.iter_mut().find(|w| w.id == EMPTY_WIN)?;
-        let (hw, hh) = home_size(c);
-        let (dw, dh) = (hw - w.rect.w, hh - w.rect.h);
-        w.rect.w = hw;
-        w.rect.h = hh;
-        let r = w.rect;
-        if let Some(s) = self
-            .scene
-            .sections
-            .iter_mut()
-            .find(|s| s.id == crate::canvas::layout::MAIN)
-        {
-            s.rect.w += dw;
-            s.rect.h += dh;
-        }
-        Some(r)
+        let w = self.scene.windows.iter().find(|w| w.id == EMPTY_WIN)?;
+        Some(w.rect)
     }
 
     /// Push scene state into the window entities (creating missing ones, dropping stale ones);

@@ -26,7 +26,7 @@ use super::chrome;
 use super::rename::Rename;
 use super::ui_state::{Controls, Menu};
 use super::*;
-use crate::canvas::camera::{Glide, Target, home_size, reveal_pair};
+use crate::canvas::camera::{Glide, Target, reveal_pair};
 use crate::canvas::fit;
 use crate::canvas::paint::{Camera, LastOffsets, RouteCache, World, canvas, size_f};
 use crate::canvas::scene::{Body, Composer, Item, Rect, Scene, WinId};
@@ -389,6 +389,7 @@ impl Render for Workbench {
             .live_ref()
             .and_then(|l| l.stats.as_ref())
             .map(|_| std::time::Instant::now());
+        self.measure_new_chat(window);
         self.refresh(cx);
         // Painted fields rewrite their bounds below; one not drawn this frame keeps no dead
         // rectangle for the shift-pan test.

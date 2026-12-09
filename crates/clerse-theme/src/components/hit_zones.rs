@@ -3,7 +3,8 @@
 //! Artifact: a chat's handles `.rs-r` / `.rs-b` / `.rs-c` (index.html 1081-1084), a View's
 //! (`.tview .rs-*`, 717-719), and the chat's head (`.play .cwin-head { cursor: grab }`, 400).
 //! Each handle is a strip straddling the window's edge: it starts `out` px outside the edge and
-//! reaches as far inside. Pure geometry in design px (canvas space at zoom 1: callers scale both
+//! reaches as far inside. A chat's handles hang off its body (`.cwin-body`, below the head), so
+//! their offsets count from the head's bottom; a View's hang off the whole View. Pure geometry in design px (canvas space at zoom 1: callers scale both
 //! the rect and the point alike); no element here, the window that owns the handles wires them.
 
 use gpui::{Bounds, CursorStyle, Point, point, size};
@@ -126,16 +127,27 @@ fn inside(b: Bounds<f32>, p: Point<f32>) -> bool {
         && p.y < b.origin.y + b.size.height
 }
 
+/// The part of a window at `rect` its handles hang off: below a head `head_h` tall (the chat's
+/// `.cwin-body`), or all of it when there is no drag head.
+pub fn handle_host(rect: Bounds<f32>, head_h: Option<f32>) -> Bounds<f32> {
+    let h = head_h.unwrap_or(0.).clamp(0., rect.size.height);
+    Bounds::new(
+        point(rect.origin.x, rect.origin.y + h),
+        size(rect.size.width, rect.size.height - h),
+    )
+}
+
 /// The zone under `p` for a window at `rect` with handles `spec`, and a head `head_h` tall across
 /// the window's top (`None`: no drag head, e.g. a View whose head the caller handles itself).
-/// The corner wins over the edges, and the edges over the head.
+/// The handles hang off [`handle_host`], so they never reach into the head (nor its controls).
+/// The corner wins over the edges.
 pub fn zone_at(
     rect: Bounds<f32>,
     p: Point<f32>,
     spec: &HandleSpec,
     head_h: Option<f32>,
 ) -> Option<HitZone> {
-    let [right, bottom, corner] = spec.rects(rect);
+    let [right, bottom, corner] = spec.rects(handle_host(rect, head_h));
     for (zone, b) in [corner, right, bottom] {
         if inside(b, p) {
             return Some(zone);
@@ -167,12 +179,26 @@ mod tests {
     }
 
     #[test]
-    fn the_right_strip_runs_from_12_below_the_top_to_14_above_the_bottom() {
-        assert_eq!(at(600., 62.), Some(HitZone::Right));
-        assert_eq!(at(599., 61.9), Some(HitZone::Head), "above it is the head");
+    fn the_right_strip_runs_from_12_below_the_head_to_14_above_the_bottom() {
+        // The head is 30 tall, so the body (the strips' host) starts at y 80.
+        assert_eq!(at(600., 92.), Some(HitZone::Right));
+        assert_eq!(at(600., 91.9), None, "the body's first 12 px are no zone");
         assert_eq!(at(600., 435.9), Some(HitZone::Right));
         // 436..441 is neither: the right strip ended and the corner starts at 437.
         assert_eq!(at(600., 436.5), None);
+    }
+
+    #[test]
+    fn no_handle_reaches_into_the_head() {
+        // The head's right end, where the controls sit, is all head, up to the edge.
+        for y in [50., 62., 70., 79.9] {
+            for x in [590., 599., 599.9] {
+                assert_eq!(at(x, y), Some(HitZone::Head), "({x}, {y})");
+            }
+        }
+        // Without a head the strips count from the window's own top.
+        let no_head = |x: f32, y: f32| zone_at(chat(), point(x, y), &HandleSpec::CHAT, None);
+        assert_eq!(no_head(600., 62.), Some(HitZone::Right));
     }
 
     #[test]
@@ -185,13 +211,29 @@ mod tests {
     }
 
     #[test]
-    fn the_corner_is_18_square_reaching_5_out_and_wins_over_the_edges() {
-        // Corner: x 587..605, y 437..455. (600, 450) is also on both strips' lines.
+    fn the_corner_is_18_square_reaching_5_out() {
+        // Corner: x 587..605, y 437..455.
         assert_eq!(at(600., 450.), Some(HitZone::Corner));
         assert_eq!(at(587., 437.), Some(HitZone::Corner));
         assert_eq!(at(604.9, 454.9), Some(HitZone::Corner));
         // The bottom strip stops 14 short of the edge (x 586), a px before the corner starts.
         assert_eq!(at(586.5, 450.), None);
+    }
+
+    #[test]
+    fn the_corner_wins_over_an_edge_strip_it_overlaps() {
+        // The chat's strips stop short of its corner; this spec's run to the very ends, so
+        // both strips cover the corner square too.
+        let full = HandleSpec {
+            right_to_bottom: 0.,
+            bottom_to_right: 0.,
+            ..HandleSpec::CHAT
+        };
+        // Inside every one of them (the strips end half-open at the window's right edge).
+        let p = point(598., 448.);
+        let [right, bottom, corner] = full.rects(chat());
+        assert!(inside(right.1, p) && inside(bottom.1, p) && inside(corner.1, p));
+        assert_eq!(zone_at(chat(), p, &full, None), Some(HitZone::Corner));
     }
 
     #[test]

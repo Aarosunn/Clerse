@@ -16,8 +16,8 @@ use super::*;
 use crate::motion;
 use crate::shapes::{self, Outline, Side};
 use gpui::{
-    AnyElement, Bounds, BoxShadow, ElementId, IntoElement, ParentElement, Pixels, Point, Styled,
-    canvas, div, fill, point, px, size,
+    AnyElement, Bounds, BoxShadow, ElementId, InteractiveElement, IntoElement, MouseButton,
+    ParentElement, Pixels, Point, Styled, canvas, div, fill, point, px, size,
 };
 
 /// Room the element keeps around the popup for its joins and shadow, inside the open clip
@@ -70,6 +70,19 @@ pub fn left_popup_outline(popup: Bounds<f32>, k: f32) -> Outline {
     )
 }
 
+/// The strip of the popup's fill over the chat's border, joins included, so the seam is open (no
+/// hairline). It spans from the outline's closing segment (the chat border's centre) to the
+/// popup's right edge, and only as far up and down as the joins reach, so the chat's border
+/// above and below them stays whole.
+pub fn left_popup_seam(popup: Bounds<f32>, k: f32) -> Bounds<f32> {
+    let o = left_popup_outline(popup, k);
+    let (a, b) = (o.start, o.end());
+    let right = popup.origin.x + popup.size.width;
+    let x = a.x.min(b.x);
+    let (y0, y1) = (a.y.min(b.y), a.y.max(b.y));
+    Bounds::new(point(x, y0), size(right - x, y1 - y0))
+}
+
 /// The left popup: `body` laid out in a 300 px column (padding and row gap from the artifact),
 /// at most `max_h` design px tall. `lit` = the lighter hairline (btw, tool panel). `reveal`
 /// keys the open (or, with `closing`, the close) animation; a closing popup stays drawn until
@@ -93,13 +106,12 @@ pub fn left_popup(
                 point(f32::from(b.origin.x), f32::from(b.origin.y) + j),
                 size(f32::from(b.size.width), f32::from(b.size.height) - 2. * j),
             );
-            // The strip over the chat's border, joins included: fill, no hairline (the seam
-            // is open). Painted first, so the joins' hairline ends stay on top of it.
-            let seam_x = popup.origin.x + popup.size.width - LEFT_POPUP_OVERLAP * k;
+            // Painted first, so the joins' hairline ends stay on top of it.
+            let seam = left_popup_seam(popup, k);
             window.paint_quad(fill(
                 Bounds::new(
-                    point(px(seam_x), px(popup.origin.y - j)),
-                    size(px(LEFT_POPUP_OVERLAP * k), px(popup.size.height + 2. * j)),
+                    point(px(seam.origin.x), px(seam.origin.y)),
+                    size(px(seam.size.width), px(seam.size.height)),
                 ),
                 color(LEFT_POPUP_BG),
             ));
@@ -118,11 +130,16 @@ pub fn left_popup(
     .top(u(-LEFT_POPUP_JOIN))
     .bottom(u(-LEFT_POPUP_JOIN));
     let (pt, pr, pb, pl) = LEFT_POPUP_PAD;
+    // Shrinks to the panel's max height and clips what is past it, so a long list never runs
+    // over the bottom hairline and join (the panel itself stays unclipped: the shape's joins
+    // reach 20 px above and below it).
     let content = div()
         .relative()
         .flex()
         .flex_col()
+        .flex_shrink()
         .min_h_0()
+        .overflow_hidden()
         .gap(u(LEFT_POPUP_GAP))
         .pt(u(pt))
         .pr(u(pr))
@@ -143,6 +160,10 @@ pub fn left_popup(
             blur_radius: px(18.),
             spread_radius: px(0.),
         }])
+        // A press inside never reaches the canvas or the chat behind it (the room around the
+        // panel, kept for joins and shadow, lets presses through).
+        .occlude()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(shape)
         .child(content);
     if let Some(h) = max_h {
@@ -229,6 +250,35 @@ mod tests {
         assert!((hi.y - (459. + 19.)).abs() < 0.01, "{hi:?}");
         // Closed along the chat's border: start and end both on it.
         assert!((o.start.x - 501.).abs() < 0.01 && (o.end().x - 501.).abs() < 0.01);
+    }
+
+    #[test]
+    fn the_seam_stays_within_the_joins_and_over_the_chat_border() {
+        for k in [1., 0.5, 2.] {
+            let r = left_popup_rect(chat(), 160., 300.);
+            let r = Bounds::new(
+                point(r.origin.x * k, r.origin.y * k),
+                size(r.size.width * k, r.size.height * k),
+            );
+            let o = left_popup_outline(r, k);
+            let (lo, hi) = o.extent();
+            let seam = left_popup_seam(r, k);
+            // Never above or below where the joins' rim ends: the chat's border there stays.
+            assert!(seam.origin.y >= lo.y - 0.01, "k {k}: {seam:?} vs {lo:?}");
+            assert!(seam.origin.y + seam.size.height <= hi.y + 0.01, "k {k}");
+            // ... but all the way between them.
+            assert!(
+                (seam.origin.y - o.start.y.min(o.end().y)).abs() < 0.01,
+                "k {k}"
+            );
+            assert!(
+                (seam.origin.y + seam.size.height - o.start.y.max(o.end().y)).abs() < 0.01,
+                "k {k}"
+            );
+            // From the chat border's centre to the popup's right edge.
+            assert!((seam.origin.x - o.start.x).abs() < 0.01, "k {k}");
+            assert!((seam.origin.x + seam.size.width - (r.origin.x + r.size.width)).abs() < 0.01);
+        }
     }
 
     #[test]

@@ -46,51 +46,6 @@ pub(super) fn view_window(
     }
 }
 
-/// Branch window height: tab, its items (estimated, at least three lines) and its composer
-/// (the full one when selected), within 220..420; longer threads scroll inside the window.
-/// ponytail: a character-count estimate, not a text measurement; off by a line or two only
-/// changes how much scrolls.
-pub(super) fn branch_height(w: &Win) -> f32 {
-    // The selected tab (the tallest) plus the body's borders.
-    const TAB: f32 = clerse_theme::tokens::TAB_SELECTED + 2.;
-    const PAD: f32 = 27.; // list padding top and bottom
-    const LINE: f32 = 18.;
-    const CHARS_PER_LINE: usize = 70;
-    const ITEM_GAP: f32 = 14.;
-    const COMPOSER_FULL: f32 = 144.;
-    const COMPOSER_COMPACT: f32 = 56.;
-    let Body::Thread { items, composer } = &w.body else {
-        return 220.;
-    };
-    let lines = |blocks: &[Block]| markdown::estimate_lines(blocks, CHARS_PER_LINE);
-    let body: f32 = items
-        .iter()
-        .map(|it| {
-            ITEM_GAP
-                + match it {
-                    Item::User(s) => lines(s) * LINE + 22.,
-                    Item::Assistant { blocks, .. } => lines(blocks) * LINE,
-                    Item::Tool(_) | Item::ToolsFolded(_) => 22.,
-                    Item::ToolGroup(g) if g.open => 22. * (1 + g.rows.len()) as f32,
-                    Item::ToolGroup(_) => 22.,
-                    Item::Stopped(_)
-                    | Item::Failed(_)
-                    | Item::PlanNote { .. }
-                    | Item::Description { .. } => 22.,
-                    Item::Plan(p) => 30. + 22. * p.len() as f32,
-                    Item::Permission(p) => {
-                        170. + 20. * (p.preview.len() + (p.preview_more > 0) as usize) as f32
-                    }
-                }
-        })
-        .sum();
-    let composer = match composer {
-        Composer::Full { .. } => COMPOSER_FULL,
-        _ => COMPOSER_COMPACT,
-    };
-    (TAB + PAD + body.max(3. * LINE) + composer).clamp(220., 420.)
-}
-
 pub(super) struct Ctx<'a> {
     pub(super) model: &'a Model,
     pub(super) ui: &'a UiState,

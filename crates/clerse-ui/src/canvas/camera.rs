@@ -88,12 +88,10 @@ pub const ZOOM_HOME: f32 = 0.9;
 /// bottom: the bar plus a gap).
 const HOME_TOP: f32 = 122.;
 
-/// Size of the home chat in world px, from the canvas `c` seen at `ZOOM_HOME` (preview:
-/// `min(860, v.w-140)` by `min(900, v.h-200)`). Only the empty project's "New chat" window is
-/// sized this way; threads keep their layout size.
+/// A new chat's size in world px for the canvas `c` ([`crate::canvas::layout::default_chat_size`] at
+/// `ZOOM_HOME`).
 pub fn home_size(c: Rect) -> (f32, f32) {
-    let (w, h) = (c.w / ZOOM_HOME, c.h / ZOOM_HOME);
-    ((w - 140.).min(860.), (h - 200.).min(900.))
+    crate::canvas::layout::default_chat_size(c.w, c.h, ZOOM_HOME)
 }
 
 /// Pan that puts the home chat `win` (world rect) centred, `HOME_TOP` world px below the

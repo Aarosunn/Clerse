@@ -65,9 +65,12 @@ pub fn arc_bump_half_h(k: f32) -> f32 {
 pub fn top_bulge(body: Bounds<f32>, radius: f32, join: f32) -> Outline {
     let (x0, y0) = (body.origin.x, body.origin.y);
     let (x1, y1) = (x0 + body.size.width, y0 + body.size.height);
+    // A body lower than its joins (an empty list) gets joins as tall as it, and square corners.
+    let join = join.min(body.size.height.max(0.));
     let r = radius
         .min(body.size.width / 2.)
-        .min(body.size.height - join);
+        .min(body.size.height - join)
+        .max(0.);
     Outline {
         start: point(x0 - join, y1),
         segs: vec![
@@ -152,5 +155,26 @@ mod tests {
         let tos: Vec<P> = o.segs.iter().map(Seg::to).collect();
         assert!(close(tos[0], 100., 86.));
         assert!(close(tos[6], 414., 100.));
+    }
+
+    #[test]
+    fn a_bulge_lower_than_its_joins_shrinks_them_and_stays_inside_its_body() {
+        // An empty suggestion list: 10 tall (its padding), with 14 px joins and 12 px corners.
+        for h in [10., 0.] {
+            let body = Bounds::new(point(100., 40.), size(300., h));
+            let o = top_bulge(body, 12., 14.);
+            for seg in &o.segs {
+                if let Seg::Arc { radius, .. } = seg {
+                    assert!(*radius >= 0., "h {h}: radius {radius}");
+                }
+            }
+            let (lo, hi) = o.extent();
+            assert!(
+                lo.y >= 40. - 0.01 && hi.y <= 40. + h + 0.01,
+                "h {h}: {lo:?} {hi:?}"
+            );
+            // The joins shrink to the body's height.
+            assert!(close(o.start, 100. - h, 40. + h), "h {h}: {:?}", o.start);
+        }
     }
 }

@@ -12,8 +12,9 @@ use crate::motion;
 use crate::shapes::{self, Outline};
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, App, Bounds, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
-    Point, SharedString, StatefulInteractiveElement, Styled, Window, canvas, div, point, size,
+    AnyElement, App, Bounds, ElementId, InteractiveElement, IntoElement, MouseButton,
+    ParentElement, Pixels, Point, SharedString, StatefulInteractiveElement, Styled, Window, canvas,
+    div, point, size,
 };
 use std::ops::Range;
 use std::rc::Rc;
@@ -22,12 +23,33 @@ use std::rc::Rc;
 pub type PickHandler = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
 /// One suggestion: its text (mono), the byte range of it that matches what was typed (drawn in
-/// the accent, the artifact's `<b>`), and an optional note on the right (`<small>`).
+/// the accent, the artifact's `<b>`), and an optional note on the right (`<small>`). `dimmed`:
+/// a row that can't run here (the `/` menu's terminal-only commands, `.na`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct SuggestRow {
     pub label: SharedString,
     pub matched: Range<usize>,
     pub note: Option<SharedString>,
+    pub dimmed: bool,
+}
+
+/// The colour of a row's text outside its match: dimmed (`.na`) wins, then the cursor row's
+/// cream (`.on`), else the list's text colour. The match itself is always the accent.
+pub fn suggest_text_color(on: bool, dimmed: bool) -> u32 {
+    if dimmed {
+        TEXT_HINT
+    } else if on {
+        CREAM
+    } else {
+        SUGGEST_TEXT
+    }
+}
+
+/// The match range inside a `len`-byte label: clamped to it, and never reversed (a reversed
+/// range would draw text twice).
+fn match_in(matched: &Range<usize>, len: usize) -> Range<usize> {
+    let start = matched.start.min(len);
+    start..matched.end.clamp(start, len)
 }
 
 /// Where the list goes for a composer at `composer`.
@@ -39,6 +61,8 @@ pub struct SuggestGeom {
     pub list_h: f32,
     /// How many rows the viewport shows whole.
     pub visible: usize,
+    /// How many rows there are in all (scrolled through when more than `visible`).
+    pub rows: usize,
     /// A row's height.
     pub row_h: f32,
 }
@@ -69,6 +93,7 @@ pub fn suggest_geom(
         body: Bounds::new(point(right - w, composer.origin.y - h), size(w, h)),
         list_h,
         visible,
+        rows,
         row_h,
     }
 }
@@ -78,6 +103,12 @@ impl SuggestGeom {
     pub fn origin(&self) -> Point<f32> {
         point(self.body.origin.x - SUGGEST_JOIN, self.body.origin.y)
     }
+
+    /// The furthest the rows scroll: all rows' height less the viewport's (0 when they fit).
+    pub fn max_scroll(&self) -> f32 {
+        let all = self.rows as f32 * (self.row_h + SUGGEST_ROW_GAP) - SUGGEST_ROW_GAP;
+        (all - self.list_h).max(0.)
+    }
 }
 
 /// The list's outline (screen px, `k` px per design px) for a body at `body`.
@@ -86,8 +117,11 @@ pub fn suggest_outline(body: Bounds<f32>, k: f32) -> Outline {
 }
 
 /// The scroll offset that shows row `cursor` whole, moving as little as possible from `scroll`
-/// (like `scrollIntoView({ block: "nearest" })`).
+/// (like `scrollIntoView({ block: "nearest" })`). A `scroll` left over from a longer list (the
+/// filter dropped rows) is first clamped to this list's range, so no blank space shows below
+/// its last row.
 pub fn suggest_scroll(cursor: usize, scroll: f32, g: &SuggestGeom) -> f32 {
+    let scroll = scroll.clamp(0., g.max_scroll());
     let top = cursor as f32 * (g.row_h + SUGGEST_ROW_GAP);
     let bottom = top + g.row_h;
     if top < scroll {
@@ -156,6 +190,9 @@ pub fn suggest_list(
         .bottom_0()
         .w(u(w + 2. * SUGGEST_JOIN))
         .h(u(h))
+        // A press on the list keeps the composer's focus (the artifact's `mousedown`
+        // preventDefault) and never reaches the chat or canvas behind it; the row's click picks.
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(shape)
         .child(body);
     // The clip rises from the composer's edge: anchored at the bottom, its height grows.
@@ -189,20 +226,21 @@ pub fn suggest_list(
 
 fn suggest_row(i: usize, r: SuggestRow, on: bool, row_h: f32, on_pick: PickHandler) -> AnyElement {
     let label = r.label.to_string();
-    let m = r.matched.start.min(label.len())..r.matched.end.min(label.len());
+    let m = match_in(&r.matched, label.len());
     let part = |range: Range<usize>, c: u32| {
         label
             .get(range)
             .filter(|t| !t.is_empty())
             .map(|t| mono(12.5, c).child(SharedString::from(t.to_string())))
     };
+    let rest = suggest_text_color(on, r.dimmed);
     let text_run = div()
         .flex()
         .min_w_0()
         .overflow_hidden()
-        .children(part(0..m.start, SUGGEST_TEXT))
-        .children(part(m.clone(), ACCENT_TEXT))
-        .children(part(m.end..label.len(), SUGGEST_TEXT));
+        .children(part(0..m.start, rest))
+        .children(part(m.clone(), ACCENT_TEXT).map(|d| d.font_weight(WEIGHT_MEDIUM)))
+        .children(part(m.end..label.len(), rest));
     let (py, px_) = SUGGEST_ROW_PAD;
     div()
         .id(ElementId::NamedInteger("suggest-row".into(), i as u64))
@@ -223,7 +261,7 @@ fn suggest_row(i: usize, r: SuggestRow, on: bool, row_h: f32, on_pick: PickHandl
         })
         .child(text_run)
         .child(div().flex_1())
-        .children(r.note.map(|n| mono(11., TEXT_HINT).child(n)))
+        .children(r.note.map(|n| mono(11., TEXT_HINT).flex_none().child(n)))
         .into_any_element()
 }
 
@@ -313,5 +351,34 @@ mod tests {
             100.,
             "a row in view leaves it alone"
         );
+    }
+
+    #[test]
+    fn the_cursor_row_is_cream_a_terminal_only_row_dim_whatever_the_cursor() {
+        assert_eq!(suggest_text_color(false, false), SUGGEST_TEXT);
+        assert_eq!(suggest_text_color(true, false), CREAM);
+        assert_eq!(suggest_text_color(false, true), TEXT_HINT);
+        assert_eq!(suggest_text_color(true, true), TEXT_HINT);
+    }
+
+    #[test]
+    fn the_match_range_is_clamped_to_the_label_and_never_reversed() {
+        assert_eq!(match_in(&(1..3), 6), 1..3);
+        assert_eq!(match_in(&(4..9), 6), 4..6);
+        assert_eq!(match_in(&(8..9), 6), 6..6);
+        // Reversed: empty at its start, so the label is drawn once.
+        let reversed = Range { start: 4, end: 2 };
+        assert_eq!(match_in(&reversed, 6), 4..4);
+    }
+
+    #[test]
+    fn a_scroll_left_from_a_longer_list_clamps_to_the_shorter_one() {
+        // Scrolled one row down in a long list, then the filter leaves 3 rows: they all fit.
+        assert_eq!(suggest_scroll(2, 28., &g(3)), 0.);
+        // 8 rows: 8 * 28 - 1 = 223 tall in a 167 viewport, so at most 56 down.
+        assert_eq!(g(8).max_scroll(), 56.);
+        assert_eq!(suggest_scroll(7, 300., &g(8)), 56.);
+        assert_eq!(suggest_scroll(0, -5., &g(8)), 0.);
+        assert_eq!(g(0).max_scroll(), 0.);
     }
 }
