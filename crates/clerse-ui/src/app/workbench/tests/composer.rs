@@ -651,3 +651,94 @@ fn a_busy_refusal_of_slash_clear_says_why_and_changes_nothing(cx: &mut TestAppCo
         assert!(!items.iter().any(|i| matches!(i, Item::Cleared { .. })));
     });
 }
+
+#[gpui::test]
+fn an_at_word_asks_for_files_after_a_pause_lists_them_in_order_and_a_pick_writes_the_path(
+    cx: &mut TestAppContext,
+) {
+    use std::time::Duration;
+    let (wb, cx) = open_live(cx);
+    cx.update(|w, _| w.activate_window());
+    sent(&wb, cx);
+    let input = wb.read_with(cx, |t, _| t.input.clone());
+    let text = |cx: &mut VisualTestContext| input.read_with(cx, |i, _| i.content.to_string());
+    // The rows the chat's composer draws: (label, lit part), and the lit row.
+    let list = |cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, cx| {
+            let w = t.windows.get(&1).expect("the chat's window").read(cx);
+            let s = w.composer_ui.as_ref().and_then(|c| c.suggest.clone());
+            s.and_then(|s| match s.body {
+                SuggestBody::Rows { rows, cursor, .. } => Some((
+                    rows.iter()
+                        .map(|r| (r.label.to_string(), r.matched.clone()))
+                        .collect::<Vec<_>>(),
+                    cursor,
+                )),
+                SuggestBody::Message(_) => None,
+            })
+        })
+    };
+    let answer = |cx: &mut VisualTestContext, q: &str, files: &[&str]| {
+        let ask = Call::ProjectFiles {
+            project_id: 1,
+            query: q.into(),
+            limit: Some(50),
+        };
+        wb.update_in(cx, |t, w, cx| {
+            t.with_live(w, cx, |l| {
+                l.model.on_response(&ask, Ok(json!({"files": files})));
+                l.dirty = true;
+            })
+        });
+        cx.run_until_parked();
+    };
+    cx.simulate_keystrokes("enter");
+    // Typing is paused for: nothing is asked while the letters still come.
+    cx.simulate_input("see @c");
+    cx.executor().advance_clock(Duration::from_millis(40));
+    cx.simulate_input("r");
+    cx.executor().advance_clock(Duration::from_millis(40));
+    cx.run_until_parked();
+    assert_eq!(sent(&wb, cx), vec![]);
+    cx.executor().advance_clock(Duration::from_millis(60));
+    cx.run_until_parked();
+    let ask = |q: &str| Call::ProjectFiles {
+        project_id: 1,
+        query: q.into(),
+        limit: Some(50),
+    };
+    assert_eq!(
+        sent(&wb, cx),
+        vec![ask("cr")],
+        "once, for the letters typed"
+    );
+    // A slower answer for `c` never replaces the list; the one for `cr` opens it, in order.
+    assert_eq!(list(cx), None);
+    answer(cx, "cr", &["src/zcr.rs", "crates/a.rs", "docs/cr.md"]);
+    answer(cx, "c", &["old.c"]);
+    let (rows, cursor) = list(cx).expect("the files are listed");
+    assert_eq!(
+        rows,
+        [
+            ("src/zcr.rs".to_string(), 5..7),
+            ("crates/a.rs".to_string(), 0..2),
+            ("docs/cr.md".to_string(), 5..7),
+        ]
+    );
+    assert_eq!(cursor, 0);
+    // Down then Enter picks the second: the text is `@<path> `, nothing is sent.
+    cx.simulate_keystrokes("down enter");
+    assert_eq!(text(cx), "see @crates/a.rs ");
+    assert_eq!(list(cx), None);
+    assert_eq!(sent(&wb, cx), vec![]);
+    // Another `@word`: Esc shuts the list and keeps the text.
+    cx.simulate_input("@d");
+    cx.executor().advance_clock(Duration::from_millis(100));
+    cx.run_until_parked();
+    assert_eq!(sent(&wb, cx), vec![ask("d")]);
+    answer(cx, "d", &["docs/x.md"]);
+    assert!(list(cx).is_some());
+    cx.simulate_keystrokes("escape");
+    assert_eq!((list(cx), text(cx)), (None, "see @crates/a.rs @d".into()));
+    assert!(cx.update(|w, cx| input.read(cx).focus.is_focused(w)));
+}

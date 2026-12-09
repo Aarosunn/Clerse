@@ -1,5 +1,7 @@
 //! The composer's buttons and popovers, attach rows and paste.
 
+use std::time::Duration;
+
 use clerse_protocol::{Call, NodeId, PermissionMode};
 use clerse_theme::components::ComposerHit;
 use gpui::{Context, KeyDownEvent, Window};
@@ -9,6 +11,9 @@ use crate::app::ui_state::{AttachRow, LEFT, Menu, UiAction, popover_key};
 use crate::app::workbench::{Source, Workbench};
 use crate::canvas::scene::{Body, Composer, WinId};
 use crate::state::{Mode, View};
+
+/// How long typing in an `@word` pauses before its files are asked for.
+const FILES_PAUSE_MS: u64 = 80;
 
 impl Workbench {
     /// A full-composer click on the canvas: send is Enter; the rest is UI-only.
@@ -91,7 +96,8 @@ impl Workbench {
             let rows = self.slash_rows();
             self.slash.update(&text, caret, &rows);
         }
-        if self.slash.is_open()
+        self.ask_files_soon(cx);
+        if self.slash.kind() == Some(slash::Kind::Slash)
             && let (Some(win), Some(l)) = (self.composer_win, self.live_mut())
             && let Some(ask) = l.model.commands_request(win as NodeId)
         {
@@ -111,11 +117,39 @@ impl Workbench {
         });
     }
 
-    /// The chat's commands may have changed: an open list re-filters with them.
+    /// The chat's commands may have changed: an open `/` list re-filters with them. The daemon's
+    /// files for an `@word` may have come: the list takes them if they are still for what is typed.
     pub(crate) fn slash_refresh(&mut self) {
         if self.slash.is_open() {
             let rows = self.slash_rows();
             self.slash.refresh(&rows);
+        }
+        if let Some((q, files)) = self.live_mut().and_then(|l| l.model.take_files_answer()) {
+            self.slash.offer_files(&q, files);
+        }
+    }
+
+    /// A new `@word` is under the caret: once typing has paused, ask the daemon for its files
+    /// (`project.files`). Each keystroke starts a wait; only one finds its letters still wanted.
+    fn ask_files_soon(&mut self, cx: &mut Context<Self>) {
+        let Some(q) = self.slash.wants_files().map(str::to_string) else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(FILES_PAUSE_MS))
+                .await;
+            this.update(cx, |t, _| t.ask_files(&q)).ok();
+        })
+        .detach();
+    }
+
+    fn ask_files(&mut self, q: &str) {
+        if self.slash.take_ask(q)
+            && let Some(l) = self.live_mut()
+            && let Some(ask) = l.model.files_request(q)
+        {
+            l.send_all(vec![ask]);
         }
     }
 

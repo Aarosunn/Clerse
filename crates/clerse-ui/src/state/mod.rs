@@ -305,6 +305,9 @@ pub struct Model {
     pub refused_ask: Option<(NodeId, String)>,
     /// The daemon refused a `chat.clear` because a turn is running, until the UI says so.
     pub clear_busy: bool,
+    /// The files of the last `project.files` answer, with the letters it was asked for, until
+    /// the composer's `@` list takes it.
+    files_answer: Option<(String, Vec<String>)>,
     /// `E`: the next Enter saves the composer text as this chat's description (its root node id).
     pub desc_armed: Option<NodeId>,
     /// Chips above the text box: what the next turn carries (`attach`).
@@ -423,6 +426,7 @@ impl Model {
             btw_armed: false,
             refused_ask: None,
             clear_busy: false,
+            files_answer: None,
             desc_armed: None,
             attachments: vec![],
             queued_attachments: vec![],
@@ -529,6 +533,21 @@ impl Model {
             content.window_session_epoch = Some(epoch);
         }
         moved
+    }
+
+    /// The read of the current workspace's files matching `query` (the composer's `@word`).
+    pub fn files_request(&self, query: &str) -> Option<Call> {
+        Some(Call::ProjectFiles {
+            project_id: self.project?,
+            query: query.into(),
+            limit: Some(crate::chat::mention::LIMIT),
+        })
+    }
+
+    /// The newest `project.files` answer, once: the letters it was asked for and the paths, in
+    /// the daemon's order.
+    pub fn take_files_answer(&mut self) -> Option<(String, Vec<String>)> {
+        self.files_answer.take()
     }
 
     /// The refusal of a `chat.clear` (a turn is running), once, for the composer to show.

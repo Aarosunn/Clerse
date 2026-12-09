@@ -1,7 +1,8 @@
-//! The composer's `/` menu (artifact `index.html` 2629-2700: `SLASH_NATIVE`, `SLASH_PASS`,
+//! The composer's suggestion list: the `/` menu and, in the same box, the `@file` list (artifact `index.html` 2629-2700: `SLASH_NATIVE`, `SLASH_PASS`,
 //! `SLASH_NA`, `SLASH_ROWS`, `sugQuery`, `sugUpdate`, `slashRun`, `sugPick` and the keydown that
 //! owns the keys while the list is open). Pure: the workbench feeds it the input's text and caret
-//! and the chat's commands (`chat.commands`), and does what it answers; the composer draws it.
+//! and the chat's commands (`chat.commands`) or the daemon's file answers (`project.files`), and
+//! does what it answers; the composer draws it. The pure `@` query is in `mention.rs`.
 //!
 //! Owner's order (2026-12-05): `/clear`, `/compact`, the chat's skills and custom commands, the
 //! Clerse shortcuts (`/model`, `/effort`, `/plan`, `/context`, `/usage`), then terminal-only
@@ -10,6 +11,7 @@
 
 use std::ops::Range;
 
+use super::mention;
 use clerse_protocol::SlashCommand;
 use clerse_theme::components::{SuggestRow, suggest_geom, suggest_scroll};
 use clerse_theme::tokens::{SUGGEST_MAX_ROWS, SUGGEST_ROW_H};
@@ -104,6 +106,8 @@ pub enum RowKind {
     Pass,
     /// Only works in the terminal: drawn dimmed; picking it shows why, nothing is sent.
     TerminalOnly,
+    /// A workspace file (`@` list): picking it writes `@<path> `.
+    File,
 }
 
 /// One row of the `/` list, before filtering.
@@ -158,19 +162,23 @@ pub fn slash_rows(commands: &[SlashCommand]) -> Vec<Row> {
     rows
 }
 
-/// Which list is open. C22u adds `@` (file completion) to the same list.
+/// Which list is open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
+    /// `/word` at the start of the text: commands.
     Slash,
+    /// `@word` after whitespace: workspace files.
+    File,
 }
 
-/// What the list completes (`sugQuery`): the leading `/word` just before the caret.
+/// What the list completes (`sugQuery`): the leading `/word`, or the `@word`, just before the
+/// caret.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Query {
     pub kind: Kind,
-    /// Byte offset where the completed text starts (the `/`).
+    /// Byte offset where the completed text starts (the `/` or `@`).
     pub from: usize,
-    /// The typed letters after the `/`.
+    /// The typed letters after it.
     pub q: String,
 }
 
@@ -179,13 +187,23 @@ fn name_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || matches!(c, '_' | ':' | '-')
 }
 
-/// The query at `caret` in `text`, if the text before the caret is `/` and name letters only.
+/// The query at `caret` in `text`: the whole text before the caret is `/` and name letters, or
+/// it ends in an `@word` (`mention::query`).
 pub fn query(text: &str, caret: usize) -> Option<Query> {
     let before = text.get(..caret)?;
-    let q = before.strip_prefix('/')?;
-    q.chars().all(name_char).then(|| Query {
-        kind: Kind::Slash,
-        from: 0,
+    if let Some(q) = before.strip_prefix('/')
+        && q.chars().all(name_char)
+    {
+        return Some(Query {
+            kind: Kind::Slash,
+            from: 0,
+            q: q.into(),
+        });
+    }
+    let (from, q) = mention::query(text, caret)?;
+    Some(Query {
+        kind: Kind::File,
+        from,
         q: q.into(),
     })
 }
@@ -280,6 +298,11 @@ pub enum Outcome {
 pub struct SlashMenu {
     /// Open on this kind (`sug.kind`); `None` when shut or when it shows a message.
     kind: Option<Kind>,
+    /// The `@word` the file list follows, from the first look at it until the list shuts. The
+    /// daemon's answers are kept only while they are for these letters.
+    files: Option<Query>,
+    /// `project.files` has been sent for `files`.
+    asked: bool,
     /// The rows matching what is typed (open only).
     pub shown: Vec<Shown>,
     /// The lit row.
@@ -336,9 +359,13 @@ impl SlashMenu {
         let showed = self.shows();
         self.message = None;
         let Some(q) = query(text, caret) else {
-            self.kind = None;
+            self.shut();
             return;
         };
+        if q.kind == Kind::File {
+            return self.follow_files(q);
+        }
+        self.files = None;
         let shown = rank(rows, &q.q);
         if shown.is_empty() {
             self.kind = None;
@@ -351,6 +378,61 @@ impl SlashMenu {
         };
         self.kind = Some(q.kind);
         self.shown = shown;
+        if !showed {
+            self.opened += 1;
+            self.scroll = 0.;
+        }
+        self.follow();
+    }
+
+    /// The caret is in an `@word` (`q`): when it is a new one, the answer for it is wanted
+    /// (`wants_files`). What the list shows stays until that answer comes; before any, nothing.
+    fn follow_files(&mut self, q: Query) {
+        if self.kind != Some(Kind::File) {
+            self.kind = None;
+            self.shown.clear();
+        }
+        if self.files.as_ref() != Some(&q) {
+            self.files = Some(q);
+            self.asked = false;
+        }
+    }
+
+    /// The letters of the `@word` whose files have not been asked for yet.
+    pub fn wants_files(&self) -> Option<&str> {
+        self.files
+            .as_ref()
+            .filter(|_| !self.asked)
+            .map(|q| q.q.as_str())
+    }
+
+    /// The moment to ask for `q`'s files came (the typing paused): `true` once, and only if the
+    /// caret is still in that `@word`.
+    pub fn take_ask(&mut self, q: &str) -> bool {
+        let due = self.wants_files() == Some(q);
+        self.asked |= due;
+        due
+    }
+
+    /// The daemon's files for `q`, in its order. An answer for letters that are no longer the
+    /// `@word` (typing went on, the list was shut) is dropped. An empty one shuts the list; the
+    /// lit row stays where it was (clamped) while the list stays open.
+    pub fn offer_files(&mut self, q: &str, files: Vec<String>) {
+        if self.files.as_ref().is_none_or(|f| f.q != q) {
+            return;
+        }
+        let showed = self.shows();
+        self.shown = files.into_iter().map(|p| file_row(p, q)).collect();
+        if self.shown.is_empty() {
+            self.kind = None;
+            return;
+        }
+        self.cursor = if self.kind == Some(Kind::File) {
+            self.cursor.min(self.shown.len() - 1)
+        } else {
+            0
+        };
+        self.kind = Some(Kind::File);
         if !showed {
             self.opened += 1;
             self.scroll = 0.;
@@ -385,9 +467,14 @@ impl SlashMenu {
         self.scroll = suggest_scroll(self.cursor, self.scroll, &g);
     }
 
-    /// The rows changed (the chat's commands arrived): an open list re-filters the same text.
+    /// Which list is open.
+    pub fn kind(&self) -> Option<Kind> {
+        self.kind
+    }
+
+    /// The rows changed (the chat's commands arrived): an open `/` list re-filters the same text.
     pub fn refresh(&mut self, rows: &[Row]) {
-        if self.is_open()
+        if self.kind == Some(Kind::Slash)
             && let Some((text, caret)) = self.seen.take()
         {
             self.update(&text, caret, rows);
@@ -396,8 +483,14 @@ impl SlashMenu {
 
     /// Esc: shut the list. It stays shut until the text changes.
     pub fn close(&mut self) {
-        self.kind = None;
+        self.shut();
         self.message = None;
+    }
+
+    /// Nothing open and no `@word` followed: an answer still on its way has no list to open.
+    fn shut(&mut self) {
+        self.kind = None;
+        self.files = None;
     }
 
     /// The input lost the keys: shut, and the next look at the text decides afresh.
@@ -424,18 +517,28 @@ impl SlashMenu {
         Some(Outcome::Handled)
     }
 
-    /// Row `i` was picked (Enter, Tab or a click) with `text` in the input (`sugPick`). A
-    /// pass-through fills `/<name> ` before what followed the caret; the caret goes after it.
+    /// Row `i` was picked (Enter, Tab or a click) with `text` in the input (`sugPick`). A file
+    /// replaces the `@word` with `@<path> `. A pass-through fills `/<name> ` before what followed
+    /// the caret. The caret goes after what was written.
     pub fn pick(&mut self, i: usize, text: &str, rows: &[Row]) -> Outcome {
-        let Some(s) = self.shown.get(i) else {
+        let Some(s) = self.shown.get(i).filter(|_| self.is_open()) else {
             return Outcome::Handled;
         };
         let label = s.label.clone();
+        let caret = self.seen.as_ref().map_or(text.len(), |(_, c)| *c);
+        let rest = text.get(caret..).unwrap_or("");
+        if let (Some(Kind::File), Some(at)) = (self.kind, self.files.as_ref().map(|f| f.from)) {
+            let (head, written) = (text.get(..at).unwrap_or(""), format!("@{label} "));
+            let caret = head.len() + written.len();
+            self.close();
+            return Outcome::Fill {
+                text: format!("{head}{written}{rest}"),
+                caret,
+            };
+        }
         if let Some(o) = self.run(&label, rows) {
             return o;
         }
-        let caret = self.seen.as_ref().map_or(text.len(), |(_, c)| *c);
-        let rest = text.get(caret..).unwrap_or("");
         self.close();
         Outcome::Fill {
             text: format!("{label} {rest}"),
@@ -469,12 +572,25 @@ impl SlashMenu {
     }
 }
 
-/// A shown row as the theme draws it: terminal-only rows dimmed.
+/// A file of the daemon's answer as a row: its path, the typed letters lit, no note.
+fn file_row(path: String, q: &str) -> Shown {
+    Shown {
+        matched: mention::matched(&path, q),
+        row: Row {
+            name: path.clone(),
+            note: String::new(),
+            kind: RowKind::File,
+        },
+        label: path,
+    }
+}
+
+/// A shown row as the theme draws it: terminal-only rows dimmed, file rows without a note.
 fn suggest_row(s: &Shown) -> SuggestRow {
     SuggestRow {
         label: s.label.clone().into(),
         matched: s.matched.clone(),
-        note: Some(s.row.note.clone().into()),
+        note: (!s.row.note.is_empty()).then(|| s.row.note.clone().into()),
         dimmed: s.row.kind == RowKind::TerminalOnly,
     }
 }
@@ -733,5 +849,147 @@ mod tests {
         assert_eq!(m.key("enter", "/vi", &rows), Some(Outcome::Handled));
         assert_eq!(m.message.as_deref(), Some(not_supported("vim").as_str()));
         assert_eq!(m.pick(9, "/vi", &rows), Outcome::Handled, "no such row");
+    }
+
+    fn paths(m: &SlashMenu) -> Vec<&str> {
+        m.shown.iter().map(|s| s.label.as_str()).collect()
+    }
+
+    fn strs(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn an_at_word_is_a_file_query_anywhere_and_a_slash_word_only_at_the_start() {
+        let at = |t: &str, c| query(t, c).map(|q| (q.kind, q.from, q.q));
+        assert_eq!(at("@cr", 3), Some((Kind::File, 0, "cr".into())));
+        assert_eq!(at("see @cr", 7), Some((Kind::File, 4, "cr".into())));
+        assert_eq!(at("/plan @cr", 9), Some((Kind::File, 6, "cr".into())));
+        assert_eq!(at("/pl", 3), Some((Kind::Slash, 0, "pl".into())));
+        assert_eq!(at("me@host", 7), None);
+    }
+
+    #[test]
+    fn typing_an_at_word_wants_its_files_once_and_the_answer_opens_the_list_in_the_daemons_order() {
+        let mut m = SlashMenu::default();
+        m.update("see @cr", 7, &[]);
+        assert!(!m.is_open(), "nothing to show before an answer");
+        assert_eq!(m.wants_files(), Some("cr"));
+        assert!(!m.take_ask("c"), "not the letters now typed");
+        assert!(m.take_ask("cr"));
+        assert!(!m.take_ask("cr"), "asked once");
+        assert_eq!(m.wants_files(), None);
+        m.offer_files("cr", strs(&["src/zcr.rs", "crates/a.rs", "docs/cr.md"]));
+        assert_eq!(paths(&m), ["src/zcr.rs", "crates/a.rs", "docs/cr.md"]);
+        assert_eq!((m.kind(), m.cursor, m.opened), (Some(Kind::File), 0, 1));
+        assert_eq!(
+            m.shown
+                .iter()
+                .map(|s| s.matched.clone())
+                .collect::<Vec<_>>(),
+            [5..7, 0..2, 5..7],
+            "the typed letters lit where each path has them"
+        );
+        let Some(SuggestView {
+            body: SuggestBody::Rows { rows, .. },
+            ..
+        }) = m.view()
+        else {
+            panic!("{:?}", m.view())
+        };
+        assert!(rows.iter().all(|r| r.note.is_none() && !r.dimmed));
+        // More typing: the list stays until the next answer, which is asked for in its turn.
+        m.update("see @cra", 8, &[]);
+        assert!(m.is_open());
+        assert_eq!(m.wants_files(), Some("cra"));
+        // The same letters again (the caret moved inside the word's text) ask nothing new.
+        assert!(m.take_ask("cra"));
+        m.update("see @cra", 8, &[]);
+        assert_eq!(m.wants_files(), None);
+    }
+
+    #[test]
+    fn an_answer_for_other_letters_is_dropped_and_never_replaces_a_newer_list() {
+        let mut m = SlashMenu::default();
+        m.update("@c", 2, &[]);
+        m.update("@cr", 3, &[]);
+        m.offer_files("cr", strs(&["crates/a.rs"]));
+        // The slower answer for "c" arrives after.
+        m.offer_files("c", strs(&["a.c", "b.c"]));
+        assert_eq!(paths(&m), ["crates/a.rs"]);
+        // No `@word` any more (or the list was shut): a late answer opens nothing.
+        m.update("@cr and", 7, &[]);
+        m.offer_files("cr", strs(&["x"]));
+        assert!(!m.is_open());
+        m.update("@cr", 3, &[]);
+        m.offer_files("cr", strs(&["x"]));
+        m.key("escape", "@cr", &[]);
+        m.offer_files("cr", strs(&["y"]));
+        assert!(!m.is_open(), "Esc holds: a second answer opens nothing");
+    }
+
+    #[test]
+    fn the_lit_row_stays_clamped_on_a_new_answer_and_an_empty_answer_shuts_the_list() {
+        let mut m = SlashMenu::default();
+        m.update("@s", 2, &[]);
+        m.offer_files("s", strs(&["a", "b", "c"]));
+        m.key("down", "@s", &[]);
+        m.key("down", "@s", &[]);
+        assert_eq!(m.cursor, 2);
+        m.update("@sr", 3, &[]);
+        m.offer_files("sr", strs(&["a", "b"]));
+        assert_eq!((m.cursor, m.opened), (1, 1), "clamped, the same opening");
+        m.update("@srz", 4, &[]);
+        m.offer_files("srz", vec![]);
+        assert!(!m.shows());
+        // Typing on reopens it at the top, as a new opening.
+        m.update("@sr", 3, &[]);
+        m.offer_files("sr", strs(&["a", "b"]));
+        assert_eq!((m.cursor, m.opened), (0, 2));
+    }
+
+    #[test]
+    fn up_down_wrap_and_esc_closes_blur_closes_on_the_file_list_too() {
+        let mut m = SlashMenu::default();
+        m.update("@", 1, &[]);
+        m.offer_files("", strs(&["a", "b", "c"]));
+        assert_eq!(m.key("up", "@", &[]), Some(Outcome::Handled));
+        assert_eq!(m.cursor, 2);
+        assert_eq!(m.key("down", "@", &[]), Some(Outcome::Handled));
+        assert_eq!(m.cursor, 0);
+        assert_eq!(m.key("escape", "@", &[]), Some(Outcome::Handled));
+        assert!(!m.is_open());
+        m.update("@a", 2, &[]);
+        m.offer_files("a", strs(&["a"]));
+        m.blur();
+        assert!(!m.shows());
+    }
+
+    #[test]
+    fn picking_a_file_replaces_the_at_word_up_to_the_caret_and_leaves_the_caret_after_it() {
+        let mut m = SlashMenu::default();
+        let text = "see @cr and more";
+        m.update(text, 7, &[]);
+        m.offer_files("cr", strs(&["src/a.rs", "crates/b.rs"]));
+        m.key("down", text, &[]);
+        assert_eq!(
+            m.key("enter", text, &[]),
+            Some(Outcome::Fill {
+                text: "see @crates/b.rs  and more".into(),
+                caret: 17
+            })
+        );
+        assert!(!m.shows());
+        // Tab and a click pick the same way; a lone `@` at the start.
+        m.update("@", 1, &[]);
+        m.offer_files("", strs(&["a b.rs"]));
+        assert_eq!(
+            m.pick(0, "@", &[]),
+            Outcome::Fill {
+                text: "@a b.rs ".into(),
+                caret: 8
+            }
+        );
+        assert_eq!(m.pick(0, "@", &[]), Outcome::Handled, "shut: no row");
     }
 }

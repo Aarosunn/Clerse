@@ -4,6 +4,7 @@ pub mod attach;
 pub mod input;
 pub mod items;
 pub mod live;
+pub mod mention;
 pub mod mode;
 pub mod note_buffer;
 pub mod note_editor;

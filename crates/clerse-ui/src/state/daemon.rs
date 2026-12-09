@@ -557,6 +557,14 @@ impl Model {
                 }
                 vec![]
             }
+            Call::ProjectFiles {
+                project_id, query, ..
+            } if Some(*project_id) == self.project => {
+                if let Some(f) = parse::<clerse_protocol::ProjectFiles>(value) {
+                    self.files_answer = Some((query.clone(), f.files));
+                }
+                vec![]
+            }
             Call::ChatCommands { node_id } => {
                 if let Some(c) = parse::<Vec<clerse_protocol::SlashCommand>>(value) {
                     self.remember_commands(*node_id, c);

@@ -749,3 +749,38 @@ fn a_chats_slash_commands_are_read_once_by_its_root_and_kept_fresh_by_events() {
     assert_eq!(m.commands_request(3), Some(ask));
     assert_eq!(m.commands_request(99), None, "an unknown node has no chat");
 }
+
+// ---------- @file completion (C22u) ----------
+
+#[test]
+fn project_files_are_asked_for_the_current_project_and_the_answer_is_taken_once_with_its_letters() {
+    let mut m = model();
+    let ask = m.files_request("cr").expect("a project is open");
+    assert_eq!(
+        ask,
+        Call::ProjectFiles {
+            project_id: 1,
+            query: "cr".into(),
+            limit: Some(50)
+        }
+    );
+    assert_eq!(m.take_files_answer(), None);
+    m.on_response(
+        &ask,
+        Ok(json!({"files": ["crates/a.rs", "docs/cr.md"], "truncated": true})),
+    );
+    assert_eq!(
+        m.take_files_answer(),
+        Some(("cr".into(), vec!["crates/a.rs".into(), "docs/cr.md".into()]))
+    );
+    assert_eq!(m.take_files_answer(), None, "once");
+    // An answer for another project (the canvas moved on meanwhile) is ignored.
+    let other = Call::ProjectFiles {
+        project_id: 9,
+        query: "x".into(),
+        limit: None,
+    };
+    m.on_response(&other, Ok(json!({"files": ["x"]})));
+    assert_eq!(m.take_files_answer(), None);
+    assert_eq!(Model::new("/w").files_request("a"), None, "no project yet");
+}
