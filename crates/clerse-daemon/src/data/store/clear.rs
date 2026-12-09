@@ -1,4 +1,3 @@
-#![cfg_attr(not(test), allow(dead_code))]
 //! Persistence for `/clear` session epochs and replaced transcripts (migration 0021, ADR 0015).
 
 use super::{DbResult, Store};
@@ -78,7 +77,8 @@ impl Store {
         Ok(())
     }
 
-    /// Record a single replaced session row (used by tests and maintenance helpers).
+    /// Record a single replaced session row (used by tests).
+    #[cfg(test)]
     pub fn record_replaced_session(
         &self,
         session_id: &str,

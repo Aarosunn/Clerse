@@ -8,7 +8,7 @@ use crate::App;
 use crate::control::permissions::{self, Ask, PermUpdate};
 use crate::data::store::{cancel_pending, now_ms};
 use crate::execution::pool::{self, Key, Live};
-use crate::features::{context, mode};
+use crate::features::{clear, context, mode};
 use clerse_protocol::{
     AttachmentInput, AttachmentKind, AttachmentRef, EndReason, ErrorCode, Event, Node, NodeContent,
     NodeId, NodeStatus, PermissionMode, PermissionOutcome, ProjectId, Role, RpcError, ToolCall,
@@ -45,14 +45,18 @@ pub(crate) const TASK_LIST_ENV: &str = "CLAUDE_CODE_TASK_LIST_ID";
 /// ponytail: per chat, not per branch: a fork then still finds the tasks it was created with;
 /// each branch's plan is our own (built from its stream). Ceiling: `TaskList` in one branch
 /// also shows tasks a sibling branch created or changed.
-pub(crate) fn task_list_id(app: &App, node: NodeId) -> Result<String, RpcError> {
+pub(crate) fn task_list_id(app: &App, node: NodeId, epoch: u32) -> Result<String, RpcError> {
     let root = root_of(app, node)?;
     let created = app
         .store
         .get_node(root)
         .map_err(internal)?
         .map_or(0, |n| n.created_at);
-    Ok(format!("clerse-{root}-{created}"))
+    if epoch == 0 {
+        Ok(format!("clerse-{root}-{created}"))
+    } else {
+        Ok(format!("clerse-{root}-{created}-e{epoch}"))
+    }
 }
 
 /// Aborts the task when dropped, so nothing we spawn outlives the turn that owns it.
@@ -406,18 +410,38 @@ fn begin_turn(
         crate::features::chat::restore_on_send(app, &project)?;
     }
     // One turn per chat (its root), a few chats at once (ADR 0008).
+    // Serialize claim + window_epoch read with `chat.clear` so a concurrent clear either finishes
+    // before we read the epoch or observes this window as busy and refuses.
     let mut chain = app.store.ancestors(target.id).map_err(internal)?;
     let root = root_of(app, target.id)?;
-    let cancel = app.claim_turn(root, max_turns(app))?;
-    let busy = Busy {
-        app: app.clone(),
-        root,
-    }; // from here, any early return releases the slot
+    let is_draft_prelim = target.role == Role::User && target.status == NodeStatus::Draft;
+    let creates_new_window = resend
+        || force_new_window
+        || (!is_draft_prelim && mode::has_continuation(&app.store, target.id)?);
+    let existing_head = if creates_new_window {
+        None
+    } else {
+        Some(mode::window_head(&app.store, target.id)?)
+    };
+    let (cancel, busy, epoch) = {
+        let _clear_order = app.clear_changes();
+        let cancel = app.claim_turn(root, existing_head, max_turns(app))?;
+        let busy = Busy {
+            app: app.clone(),
+            root,
+        }; // from here, any early return releases the slot
+        let epoch = if let Some(head) = existing_head {
+            app.store.window_epoch(head).map_err(internal)?
+        } else {
+            target.content.session_epoch
+        };
+        (cancel, busy, epoch)
+    };
     if let Some(e) = wrong {
         return Err(e);
     }
     // Read before any node is inserted (an error after that would leave one `streaming`).
-    let task_list = task_list_id(app, root)?;
+    let task_list = task_list_id(app, root, epoch)?;
 
     // `resend` = the user message is re-asked: the new user node takes the original's place under
     // its parent, so the chain it continues is the original's ancestors (empty for a root).
@@ -449,13 +473,9 @@ fn begin_turn(
     // - Otherwise, the turn uses its window's stored mode (`chat.set_mode`; default `Ask`).
     // - Legacy `TurnOptions.permission_mode` may only select `Ask` or `Plan` (never `Auto` or
     //   `Bypass`, already rejected above and double-checked here).
-    let creates_new_window =
-        resend || force_new_window || (!is_draft && mode::has_continuation(&app.store, target.id)?);
-    let window_mode = if creates_new_window {
-        PermissionMode::Ask
-    } else {
-        let head = mode::window_head(&app.store, target.id)?;
-        mode::get_for_head(&app.store, head)?
+    let window_mode = match existing_head {
+        Some(head) => mode::get_for_head(&app.store, head)?,
+        None => PermissionMode::Ask,
     };
     let effective_mode = match options.permission_mode {
         Some(m @ (PermissionMode::Ask | PermissionMode::Plan)) => m,
@@ -486,9 +506,13 @@ fn begin_turn(
         };
         check_model(m).map_err(|e| bad_request(format!("{from}{}", e.message)))?;
     }
-    let (resume, prompt_to_send) = plan_resume(&chain, &prompt);
+    // Restrict session/history context to the current `/clear` epoch (ADR 0015): after `chat.clear`,
+    // `epoch_chain` is empty so the next turn starts fresh with no `--resume` and no replayed
+    // pre-clear messages.
+    let epoch_chain = clear::epoch_suffix(&chain, epoch);
+    let (resume, prompt_to_send) = plan_resume(&epoch_chain, &prompt);
     // Where in that session the parent's turn ended (None for rows from before ADR 0009).
-    let resume_at = match (&resume, chain.last()) {
+    let resume_at = match (&resume, epoch_chain.last()) {
         (Some(_), Some(p)) => app.store.resume_point(p.id).map_err(internal)?,
         _ => None,
     };
@@ -497,15 +521,16 @@ fn begin_turn(
         .as_deref()
         .map_or(0.0, |sid| app.store.session_cost_base(sid).unwrap_or(0.0));
 
-    // Linked Views missing from this chain's context or changed since it last got them
+    // Linked Views missing from this epoch's context or changed since it last got them
     // (V010-SPEC 4), found before anything is stored: with the client's own attachments they
-    // must fit one message's limits. A resend re-sends the original's attachments instead.
+    // must fit one message's limits. `windows` keeps the full chain so a View linked to the chat
+    // root stays linked after `/clear`, while `epoch_chain` makes the fresh session receive it.
     let linked = if resend {
         vec![]
     } else {
         let mut windows: Vec<NodeId> = chain.iter().map(|n| n.id).collect();
         windows.push(target.id);
-        crate::features::views::linked_context(app, project.id, &windows, &chain)?
+        crate::features::views::linked_context(app, project.id, &windows, &epoch_chain)?
     };
     if !linked.is_empty() {
         check_attachments(
@@ -553,8 +578,8 @@ fn begin_turn(
         (atts, refs)
     };
     // A btw changed this branch's plan since Claude last spoke: tell it once, as a note the user
-    // sees on the bubble too (V010-SPEC 10).
-    if let Some(note) = chain
+    // sees on the bubble too (V010-SPEC 10). Never pull pre-clear notes across a `/clear` boundary.
+    if let Some(note) = epoch_chain
         .last()
         .and_then(|p| crate::features::plan::take_note(app, p.id))
     {
@@ -611,6 +636,7 @@ fn begin_turn(
             model: options.model.clone(),
             effort: options.effort,
             permission_mode: recorded_mode,
+            session_epoch: epoch,
             ..Default::default()
         };
         // A re-asked first message makes a new root: the chat keeps its name, collection and
@@ -629,12 +655,16 @@ fn begin_turn(
             .store
             .insert_node(project.id, parent, Role::User, NodeStatus::Done, content)
             .map_err(internal)?;
-        if creates_new_window && n.parent_id.is_some() {
-            mode::mark_window_head(&app.store, n.id)?;
+        if creates_new_window {
+            if n.parent_id.is_some() {
+                mode::mark_window_head(&app.store, n.id)?;
+            }
+            app.set_turn_window(root, n.id);
         }
         app.emit(project.id, Event::NodeCreated { node: n.clone() });
         n
     };
+    let window_head = existing_head.unwrap_or(user.id);
     let assistant = app
         .store
         .insert_node(
@@ -642,7 +672,10 @@ fn begin_turn(
             Some(user.id),
             Role::Assistant,
             NodeStatus::Streaming,
-            NodeContent::default(),
+            NodeContent {
+                session_epoch: epoch,
+                ..Default::default()
+            },
         )
         .map_err(internal)?;
     app.emit(
@@ -665,9 +698,9 @@ fn begin_turn(
     };
     // The process that produced the parent, if still idle with the same settings, is written to
     // instead of spawning (ADR 0009; the turn task looks, so it can wait out a finishing turn).
-    // Never for a resend (always a fork) nor without a resume point (a later fork from this node
-    // could not cut the session there).
-    let reuse_tip = match (chain.last(), resume_at.is_some() && !resend) {
+    // Never for a resend (always a fork), never across a `/clear` boundary (`epoch_chain` is empty),
+    // nor without a resume point (a later fork from this node could not cut the session there).
+    let reuse_tip = match (epoch_chain.last(), resume_at.is_some() && !resend) {
         (Some(p), true) => Some(p.id),
         _ => None,
     };
@@ -692,7 +725,10 @@ fn begin_turn(
             None,
         );
         cmd.env(TASK_LIST_ENV, &task_list);
-        (cmd, user_content(&replay_text(&chain, &prompt), &atts))
+        (
+            cmd,
+            user_content(&replay_text(&epoch_chain, &prompt), &atts),
+        )
     });
 
     let (perm_tx, perm_rx) = mpsc::unbounded_channel();
@@ -714,6 +750,7 @@ fn begin_turn(
         app: app.clone(),
         project_id: project.id,
         chat_root: root,
+        window_head,
         node: assistant.clone(),
         streamed: String::new(),
         busy: Some(busy),
@@ -842,6 +879,9 @@ struct Turn {
     project_id: ProjectId,
     /// Root node of the chat this turn belongs to (for per-chat slash commands).
     chat_root: NodeId,
+    /// Head node of the window this turn belongs to (checked before parking in case `chat.clear`
+    /// ran while the process was settling for its context answer).
+    window_head: NodeId,
     /// The assistant node being filled.
     node: Node,
     /// Text received as deltas and not yet matched by a full `assistant` text block.
@@ -992,8 +1032,16 @@ impl Turn {
                 format!("claude exited without a result ({status}). stderr: {tail}"),
             );
         } else if self.node.status == NodeStatus::Done && !killed && !eof {
-            // The process stays up for the next message from this node (idle timer, LRU cap).
-            pool::park(&self.app, self.node.id, self.key.clone(), live);
+            // Do not park a process from a superseded `/clear` epoch (a clear may have landed
+            // during the brief context-answer settling window after `result` released `busy`).
+            let still_current_epoch = self.app.store.window_epoch(self.window_head).ok()
+                == Some(self.node.content.session_epoch);
+            if still_current_epoch {
+                // The process stays up for the next message from this node (idle timer, LRU cap).
+                pool::park(&self.app, self.node.id, self.key.clone(), live);
+            } else {
+                drop(live);
+            }
         } else {
             drop(live);
         }

@@ -45,16 +45,21 @@ pub fn ask(app: &Arc<App>, node_id: NodeId, prompt: String) -> Result<Aside, Rpc
         .ok_or_else(|| internal("node's project is missing"))?;
     let mut chain = app.store.ancestors(node.id).map_err(internal)?;
     chain.push(node);
-    let fork = resolve_fork(app, &chain)?;
+    // Restrict btw context to the node's own `/clear` epoch (ADR 0015): a btw from a post-clear
+    // node resumes the new session and never sees pre-clear history; one from a pre-clear node
+    // resumes the old session as before.
+    let epoch = chain.last().expect("pushed").content.session_epoch;
+    let epoch_chain = crate::features::clear::epoch_suffix(&chain, epoch);
+    let fork = resolve_fork(app, &epoch_chain)?;
     let mut ask_prompt = format!("{FRAMING}\n\n{prompt}");
     if crate::features::plan::has_plan(app, node_id) {
         ask_prompt.push_str(crate::features::plan::BTW_HINT);
     }
-    let (text, fallback) = compose_prompt(&chain, fork.fork_idx, &ask_prompt);
+    let (text, fallback) = compose_prompt(&epoch_chain, fork.fork_idx, &ask_prompt);
 
     // The parent chat's task list: a btw's TaskUpdate changes the real plan (ADR 0010). Before
     // the row and the slot: an error here must not leave a `streaming` btw holding a slot.
-    let task_list = task_list_id(app, node_id)?;
+    let task_list = task_list_id(app, node_id, epoch)?;
 
     // Take a slot (a mutex, not `busy`: a btw never waits for a turn).
     let cancel = Arc::new(Notify::new());
@@ -199,10 +204,13 @@ pub fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
         .ok_or_else(|| bad_request("the btw's chat node is gone"))?;
     let mut chain = app.store.ancestors(node.id).map_err(internal)?;
     chain.push(node);
+    let epoch = chain.last().expect("pushed").content.session_epoch;
+    let chain = crate::features::clear::epoch_suffix(&chain, epoch);
     let fork = fork_point(&chain).ok_or_else(|| {
         bad_request("the btw was asked before the chat's first reply: nothing to branch from")
     })?;
     crate::drivers::claude::not_hidden(app, chain[fork].id)?; // nodes under a deleted branch stay hidden
+    let fork_epoch = chain[fork].content.session_epoch;
     let options = fork
         .checked_sub(1)
         .map(|i| &chain[i].content)
@@ -231,6 +239,7 @@ pub fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
                         model: options.model,
                         effort: options.effort,
                         permission_mode: None,
+                        session_epoch: fork_epoch,
                         ..Default::default()
                     },
                 )
@@ -245,6 +254,7 @@ pub fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
             let content = NodeContent {
                 cost_usd: None,
                 session_cost_usd: None,
+                session_epoch: fork_epoch,
                 ..a.content.clone()
             };
             let mut reply = app

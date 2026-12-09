@@ -23,6 +23,10 @@
 
 use crate::App;
 use crate::data::store::{ReplacedSession, Store, now_ms};
+use crate::drivers::claude::{internal, not_found, not_hidden};
+use crate::features::mode;
+use clerse_protocol::{ChatCleared, ErrorCode, Event, Node, NodeId, NodeStatus, RpcError};
+use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
@@ -363,6 +367,122 @@ pub(crate) fn sweep_replaced_sessions(store: &Store, root: &Path, now: i64) -> S
 /// Run a sweep immediately against `app`'s store and configured `transcripts_dir`.
 pub(crate) fn sweep_now(app: &App) -> SweepReport {
     sweep_replaced_sessions(&app.store, &app.transcripts_dir, now_ms())
+}
+
+/// Keep only the contiguous tail of `chain` made in `epoch` (after the latest `/clear` boundary).
+/// Ensures a cleared window (and any branch, fork, retry, btw, or resume-miss fallback made after
+/// the clear) never resumes or re-injects pre-clear messages.
+pub(crate) fn epoch_suffix(chain: &[Node], epoch: u32) -> Vec<Node> {
+    let start = chain
+        .iter()
+        .rposition(|n| n.content.session_epoch != epoch)
+        .map_or(0, |i| i + 1);
+    chain[start..].to_vec()
+}
+
+/// Walk down window `head`'s own continuation line (the exact inverse of `mode::window_head`):
+/// starts at `head` and follows each node's lowest-id visible child that is neither a `resend_of`
+/// sibling nor an explicitly marked branch/fork head.
+pub(crate) fn window_line(store: &Store, head: NodeId) -> Result<Vec<Node>, RpcError> {
+    let mut line = Vec::new();
+    let Some(mut cur) = store.get_node(head).map_err(internal)? else {
+        return Ok(line);
+    };
+    loop {
+        let cur_id = cur.id;
+        line.push(cur);
+        let mut next = None;
+        for child in store.visible_children(cur_id).map_err(internal)? {
+            if child.content.resend_of.is_none() && !mode::is_marked_head(store, child.id)? {
+                next = Some(child);
+                break;
+            }
+        }
+        match next {
+            Some(n) => cur = n,
+            None => break,
+        }
+    }
+    Ok(line)
+}
+
+/// `chat.clear` (ADR 0015): evict any idle live process for `node_id`'s window, bump its
+/// `session_epoch`, record replaced sessions for the 7-day retention sweep, and emit
+/// `Event::ChatCleared`. Refused with `busy` while a turn runs in that window. Idempotent no-op
+/// (no epoch increment, no event) when the current epoch has no non-draft messages yet.
+pub(crate) fn clear_window(app: &Arc<App>, node_id: NodeId) -> Result<ChatCleared, RpcError> {
+    let node = app
+        .store
+        .get_node(node_id)
+        .map_err(internal)?
+        .ok_or_else(|| not_found(format!("no node {node_id}")))?;
+    not_hidden(app, node_id)?;
+    let project = app
+        .store
+        .get_project(node.project_id)
+        .map_err(internal)?
+        .ok_or_else(|| internal("node's project is missing"))?;
+
+    let _order = app.clear_changes();
+    let head = mode::window_head(&app.store, node_id)?;
+    if app.is_window_busy(head) {
+        return Err(RpcError::new(
+            ErrorCode::Busy,
+            "cannot clear while a turn is running in this window",
+        ));
+    }
+    let line = window_line(&app.store, head)?;
+    if line.iter().any(|n| n.status == NodeStatus::Streaming) {
+        return Err(RpcError::new(
+            ErrorCode::Busy,
+            "cannot clear while a turn is running in this window",
+        ));
+    }
+
+    // Evict any idle live process parked for this window (ADR 0009 / 0015). Snapshot first so the
+    // pool mutex and store mutex are never nested.
+    for (id, tip, _) in app.live.idle_modes() {
+        if mode::window_head(&app.store, tip).ok() == Some(head) {
+            app.live.expire(id);
+        }
+    }
+
+    let current_epoch = app.store.window_epoch(head).map_err(internal)?;
+    let epoch_nodes: Vec<&Node> = line
+        .iter()
+        .filter(|n| n.content.session_epoch == current_epoch && n.status != NodeStatus::Draft)
+        .collect();
+    if epoch_nodes.is_empty() {
+        return Ok(ChatCleared {
+            node_id: head,
+            session_epoch: current_epoch,
+        });
+    }
+
+    let new_epoch = current_epoch + 1;
+    let mut seen = HashSet::new();
+    let mut replaced_sids = Vec::new();
+    for n in &epoch_nodes {
+        if let Some(sid) = n.claude_session_id.as_ref()
+            && seen.insert(sid.clone())
+        {
+            replaced_sids.push(sid.clone());
+        }
+    }
+    app.store
+        .clear_window(head, new_epoch, &project.path, &replaced_sids, now_ms())
+        .map_err(internal)?;
+    app.emit(
+        node.project_id,
+        Event::ChatCleared {
+            node_id: head,
+            session_epoch: new_epoch,
+        },
+    );
+    Ok(ChatCleared {
+        node_id: head,
+        session_epoch: new_epoch,
+    })
 }
 
 /// Spawn the hourly background sweep task on `app`'s task set (stopped automatically on shutdown).
@@ -810,5 +930,34 @@ mod tests {
             store.list_replaced_sessions().unwrap().is_empty(),
             "already-gone rows must be cleaned up with no error"
         );
+    }
+
+    #[test]
+    fn epoch_suffix_drops_everything_at_or_before_the_last_clear_boundary() {
+        let mk = |id: NodeId, epoch: u32| Node {
+            id,
+            project_id: 1,
+            parent_id: (id > 1).then_some(id - 1),
+            role: if id % 2 == 1 {
+                Role::User
+            } else {
+                Role::Assistant
+            },
+            status: NodeStatus::Done,
+            content: NodeContent {
+                session_epoch: epoch,
+                ..Default::default()
+            },
+            claude_session_id: None,
+            x: 0.0,
+            y: 0.0,
+            created_at: id,
+        };
+        let chain = vec![mk(1, 0), mk(2, 0), mk(3, 1), mk(4, 1)];
+        let ids = |v: Vec<Node>| v.into_iter().map(|n| n.id).collect::<Vec<_>>();
+        assert_eq!(ids(epoch_suffix(&chain[..2], 0)), vec![1, 2]);
+        assert_eq!(ids(epoch_suffix(&chain[..2], 1)), Vec::<NodeId>::new());
+        assert_eq!(ids(epoch_suffix(&chain, 1)), vec![3, 4]);
+        assert_eq!(ids(epoch_suffix(&chain, 2)), Vec::<NodeId>::new());
     }
 }

@@ -6378,3 +6378,499 @@ async fn result_model_usage_fallback_and_synthetic_model_ignored() {
     let asst2 = nodes2.iter().find(|n| n.id == aid2).unwrap();
     assert_eq!(asst2.content.model.as_deref(), Some("claude-haiku-5-5"));
 }
+
+// ---------- C21d: /clear (ADR 0015) ----------
+
+/// Guard for `/clear` and sweep integration tests: sets `CLERSE_TRANSCRIPTS_DIR` to a private
+/// temporary directory and refuses to proceed unless the env var resolves inside `temp_dir()` and
+/// outside `.claude`.
+struct ClearTranscriptsGuard {
+    _lock: std::sync::MutexGuard<'static, ()>,
+    prev: Option<std::ffi::OsString>,
+    _dir: tempfile::TempDir,
+    root: PathBuf,
+}
+
+impl ClearTranscriptsGuard {
+    fn new() -> Self {
+        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let lock = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let prev = std::env::var_os(clerse_daemon::TRANSCRIPTS_DIR_ENV);
+        let dir = tempfile::tempdir().unwrap();
+        // SAFETY: serialized by `LOCK` for the guard's lifetime.
+        unsafe { std::env::set_var(clerse_daemon::TRANSCRIPTS_DIR_ENV, dir.path()) };
+        let root = Self::require_temp_env();
+        Self {
+            _lock: lock,
+            prev,
+            _dir: dir,
+            root,
+        }
+    }
+
+    fn require_temp_env() -> PathBuf {
+        let raw = std::env::var_os(clerse_daemon::TRANSCRIPTS_DIR_ENV)
+            .filter(|v| !v.is_empty())
+            .expect("refusing to run /clear test: CLERSE_TRANSCRIPTS_DIR is not set");
+        let tmp = std::fs::canonicalize(std::env::temp_dir()).unwrap();
+        let got = std::fs::canonicalize(&raw).unwrap();
+        assert!(
+            got.starts_with(&tmp),
+            "refusing to run /clear test: CLERSE_TRANSCRIPTS_DIR ({}) outside temp dir ({})",
+            got.display(),
+            tmp.display()
+        );
+        assert!(
+            !got.components()
+                .any(|c| c == std::path::Component::Normal(std::ffi::OsStr::new(".claude"))),
+            "refusing to run /clear test: CLERSE_TRANSCRIPTS_DIR ({}) points into .claude",
+            got.display()
+        );
+        got
+    }
+}
+
+impl Drop for ClearTranscriptsGuard {
+    fn drop(&mut self) {
+        // SAFETY: serialized by `LOCK`.
+        unsafe {
+            match &self.prev {
+                Some(v) => std::env::set_var(clerse_daemon::TRANSCRIPTS_DIR_ENV, v),
+                None => std::env::remove_var(clerse_daemon::TRANSCRIPTS_DIR_ENV),
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn chat_clear_evicts_live_process_starts_fresh_session_without_resume_and_records_new_id() {
+    let _guard = ClearTranscriptsGuard::new();
+    // Replay `session_fresh.ndjson`: a fresh CLI session answering "NONE" with no history.
+    let env = Env::new("session_fresh").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+
+    // Turn 1 in epoch 0; live process stays parked in pool (`max_live_processes` defaults to 3).
+    let a1 = c.turn(root, "remember PINEAPPLE").await;
+    let nodes_before = c.nodes(pid).await;
+    let n1 = nodes_before.iter().find(|n| n.id == a1).unwrap();
+    let s1 = n1.claude_session_id.clone().expect("turn 1 session id");
+    assert_eq!(n1.content.session_epoch, 0);
+    assert_eq!(
+        nodes_before
+            .iter()
+            .find(|n| n.id == root)
+            .unwrap()
+            .content
+            .window_session_epoch,
+        None
+    );
+
+    // Clear the window by any node in it (`a1` resolves to window head `root`).
+    c.events.clear();
+    let cleared = c.call("chat.clear", json!({"node_id": a1})).await;
+    assert_eq!(cleared, json!({"node_id": root, "session_epoch": 1}));
+    // Wait for `ChatCleared` event.
+    let ev = c
+        .wait_event(|e| matches!(e, Event::ChatCleared { .. }))
+        .await;
+    assert_eq!(
+        ev,
+        Event::ChatCleared {
+            node_id: root,
+            session_epoch: 1
+        }
+    );
+
+    // `node.list` immediately reflects the window's new epoch even before a post-clear turn.
+    let nodes_after_clear = c.nodes(pid).await;
+    let root_node = nodes_after_clear.iter().find(|n| n.id == root).unwrap();
+    assert_eq!(root_node.content.session_epoch, 0);
+    assert_eq!(root_node.content.window_session_epoch, Some(1));
+
+    // Turn 2 after clear: must spawn a brand-new process (live process evicted), NO `--resume`,
+    // NO pre-clear history replayed, new session_id recorded, epoch 1.
+    let a2 = c.turn(a1, "what was the code word?").await;
+    let nodes_after_t2 = c.nodes(pid).await;
+    let n2 = nodes_after_t2.iter().find(|n| n.id == a2).unwrap();
+    let u2 = nodes_after_t2
+        .iter()
+        .find(|n| n.id == n2.parent_id.unwrap())
+        .unwrap();
+    let s2 = n2.claude_session_id.clone().expect("turn 2 session id");
+    assert_eq!(n2.status, NodeStatus::Done);
+    assert_eq!(n2.content.text, "NONE");
+    assert_eq!(u2.content.session_epoch, 1);
+    assert_eq!(n2.content.session_epoch, 1);
+    assert_ne!(s1, s2, "cleared window must start a fresh session id");
+    assert!(!n2.content.resume_fallback);
+    // Older pre-clear messages remain in the DAG above the clear boundary at epoch 0.
+    assert_eq!(
+        nodes_after_t2
+            .iter()
+            .find(|n| n.id == a1)
+            .unwrap()
+            .content
+            .session_epoch,
+        0
+    );
+
+    // Inspect fake-claude log: 2 spawns (turn 1 + turn 2), turn 2 has NO `--resume` / `--fork-session`
+    // and stdin carries only the plain prompt (no replayed pre-clear text).
+    let log = env.log();
+    let argvs: Vec<&str> = log.lines().filter(|l| l.starts_with("argv ")).collect();
+    assert_eq!(argvs.len(), 2, "live process must be evicted: {log}");
+    assert!(
+        !argvs[1].contains("--resume") && !argvs[1].contains("--fork-session"),
+        "post-clear turn must not resume: {}",
+        argvs[1]
+    );
+    let stdins: Vec<&str> = log.lines().filter(|l| l.starts_with("stdin ")).collect();
+    let t2_stdin = stdins
+        .iter()
+        .find(|l| l.contains("what was the code word?"))
+        .expect("turn 2 stdin");
+    assert!(
+        !t2_stdin.contains("PINEAPPLE") && !t2_stdin.contains("Earlier conversation"),
+        "pre-clear messages must never be re-injected: {t2_stdin}"
+    );
+
+    // Replaced session S1 is recorded in `replaced_sessions` for the 7-day sweep.
+    let db = rusqlite::Connection::open(env.dir.path().join("data/clerse.db")).unwrap();
+    let recorded: Vec<String> = db
+        .prepare("SELECT session_id FROM replaced_sessions")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(recorded, vec![s1]);
+
+    // Turn 3 in the same cleared window stays in epoch 1 and reuses the new live process (still 2 spawns).
+    let a3 = c.turn(a2, "follow up").await;
+    let n3 = c.nodes(pid).await.into_iter().find(|n| n.id == a3).unwrap();
+    assert_eq!(n3.content.session_epoch, 1);
+    assert_eq!(n3.claude_session_id.as_deref(), Some(s2.as_str()));
+    assert_eq!(
+        env.log().lines().filter(|l| l.starts_with("argv ")).count(),
+        2,
+        "post-clear continuation reuses the fresh live process"
+    );
+}
+
+#[tokio::test]
+async fn chat_clear_refused_with_busy_while_turn_runs() {
+    let _guard = ClearTranscriptsGuard::new();
+    // `deny` fixture raises a `control_request` and waits until answered, keeping the turn running.
+    let env = Env::new("deny").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+
+    let started = c
+        .call("turn.send", json!({"node_id": root, "prompt": "run"}))
+        .await;
+    let aid = started["assistant_node"]["id"].as_i64().unwrap();
+    let req = c.control_request().await;
+
+    // While the turn is running in this window, `chat.clear` must refuse with typed `busy`.
+    let err = c.try_call("chat.clear", json!({"node_id": root})).await;
+    assert_eq!(err.unwrap_err().0, "busy");
+    assert_eq!(
+        c.nodes(pid)
+            .await
+            .into_iter()
+            .find(|n| n.id == root)
+            .unwrap()
+            .content
+            .window_session_epoch,
+        None
+    );
+
+    // Finish the turn; afterwards `chat.clear` succeeds.
+    c.call(
+        "permission.respond",
+        json!({"request_id": req.request_id, "decision": "deny"}),
+    )
+    .await;
+    c.wait_event(|e| matches!(e, Event::Result { node_id, .. } if *node_id == aid))
+        .await;
+
+    let ok = c.call("chat.clear", json!({"node_id": root})).await;
+    assert_eq!(ok, json!({"node_id": root, "session_epoch": 1}));
+}
+
+#[tokio::test]
+async fn chat_clear_idempotent_on_empty_or_already_cleared_and_not_found_on_unknown() {
+    let _guard = ClearTranscriptsGuard::new();
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (_pid, root) = c.setup(&env.proj()).await;
+
+    // Unknown node -> not_found.
+    assert_eq!(
+        c.try_call("chat.clear", json!({"node_id": 99999}))
+            .await
+            .unwrap_err()
+            .0,
+        "not_found"
+    );
+
+    // Empty draft root -> idempotent no-op at epoch 0.
+    let res0 = c.call("chat.clear", json!({"node_id": root})).await;
+    assert_eq!(res0, json!({"node_id": root, "session_epoch": 0}));
+
+    // After a turn, first clear advances to 1; immediate second clear is an idempotent no-op at 1.
+    let a1 = c.turn(root, "hello").await;
+    let res1 = c.call("chat.clear", json!({"node_id": a1})).await;
+    assert_eq!(res1, json!({"node_id": root, "session_epoch": 1}));
+    let res2 = c.call("chat.clear", json!({"node_id": a1})).await;
+    assert_eq!(res2, json!({"node_id": root, "session_epoch": 1}));
+
+    // Hidden (soft-deleted) branch -> not_found.
+    let b = c
+        .call(
+            "branch.create",
+            json!({"project_id": _pid, "parent_id": a1}),
+        )
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    c.call("node.delete", json!({"node_id": b})).await;
+    assert_eq!(
+        c.try_call("chat.clear", json!({"node_id": b}))
+            .await
+            .unwrap_err()
+            .0,
+        "not_found"
+    );
+}
+
+#[tokio::test]
+async fn chat_clear_btw_branch_and_resend_follow_epoch_boundary() {
+    let _guard = ClearTranscriptsGuard::new();
+    let env = Env::with_aside("allow", "aside_A", "").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    // Force each turn to spawn so every `--resume` flag is visible in argv.
+    setting(&mut c, "max_live_processes", json!(0)).await;
+
+    // Epoch 0 turn -> S1.
+    let a1 = c.turn(root, "secret PINEAPPLE").await;
+    let s1 = c
+        .nodes(pid)
+        .await
+        .into_iter()
+        .find(|n| n.id == a1)
+        .unwrap()
+        .claude_session_id
+        .unwrap();
+
+    // Clear -> epoch 1, then post-clear turn -> S2.
+    c.call("chat.clear", json!({"node_id": a1})).await;
+    let a2 = c.turn(a1, "post-clear work").await;
+    let nodes = c.nodes(pid).await;
+    let n2 = nodes.iter().find(|n| n.id == a2).unwrap();
+    let u2 = n2.parent_id.unwrap();
+    let s2 = n2.claude_session_id.clone().unwrap();
+    assert_ne!(s1, s2);
+
+    // 1. Post-clear btw from a2 resumes S2.
+    let btw_post = c
+        .call("aside.ask", json!({"node_id": a2, "prompt": "check post"}))
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    c.aside_done(btw_post).await;
+    assert!(
+        env.argv(2).contains(&format!("--resume {s2}")),
+        "post-clear btw must resume S2: {}",
+        env.argv(2)
+    );
+
+    // 2. Post-clear branch from a2 resumes S2 and inherits epoch 1.
+    let b_post = c
+        .call("branch.create", json!({"project_id": pid, "parent_id": a2}))
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    let b_post_a = c.turn(b_post, "explore post").await;
+    assert!(
+        env.argv(3).contains(&format!("--resume {s2}")),
+        "post-clear branch must resume S2: {}",
+        env.argv(3)
+    );
+    assert_eq!(
+        c.nodes(pid)
+            .await
+            .into_iter()
+            .find(|n| n.id == b_post_a)
+            .unwrap()
+            .content
+            .session_epoch,
+        1
+    );
+
+    // 3. Pre-clear btw from a1 still resumes old session S1.
+    let btw_pre = c
+        .call("aside.ask", json!({"node_id": a1, "prompt": "check pre"}))
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    c.aside_done(btw_pre).await;
+    assert!(
+        env.argv(4).contains(&format!("--resume {s1}")),
+        "pre-clear btw must resume old session S1: {}",
+        env.argv(4)
+    );
+
+    // 4. Pre-clear branch from a1 still resumes old session S1 and stays in epoch 0.
+    let b_pre = c
+        .call("branch.create", json!({"project_id": pid, "parent_id": a1}))
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    let b_pre_a = c.turn(b_pre, "explore pre").await;
+    assert!(
+        env.argv(5).contains(&format!("--resume {s1}")),
+        "pre-clear branch must resume old session S1: {}",
+        env.argv(5)
+    );
+    assert_eq!(
+        c.nodes(pid)
+            .await
+            .into_iter()
+            .find(|n| n.id == b_pre_a)
+            .unwrap()
+            .content
+            .session_epoch,
+        0
+    );
+
+    // 5. Retrying the first post-clear user node `u2` starts fresh (no `--resume`, no PINEAPPLE).
+    let resent = c.call("turn.resend", json!({"node_id": u2})).await;
+    let resent_a = resent["assistant_node"]["id"].as_i64().unwrap();
+    c.wait_event(|e| matches!(e, Event::Result { node_id, .. } if *node_id == resent_a))
+        .await;
+    assert!(
+        !env.argv(6).contains("--resume"),
+        "resend of first post-clear turn must stay fresh: {}",
+        env.argv(6)
+    );
+    let last_stdin = env
+        .log()
+        .lines()
+        .rfind(|l| l.starts_with("stdin ") && l.contains("\"type\":\"user\""))
+        .unwrap()
+        .to_owned();
+    assert!(
+        !last_stdin.contains("PINEAPPLE"),
+        "resend of post-clear turn must never replay pre-clear text: {last_stdin}"
+    );
+}
+
+#[tokio::test]
+async fn chat_clear_fork_from_pre_clear_node_after_deletion_uses_resume_miss_fallback() {
+    let _guard = ClearTranscriptsGuard::new();
+    for miss_fixture in ["gone", "gone_uuid"] {
+        let env = Env::with_resumed("allow", miss_fixture).await;
+        let mut c = env.client().await;
+        let (pid, root) = c.setup(&env.proj()).await;
+        setting(&mut c, "max_live_processes", json!(0)).await;
+
+        // Pre-clear turn -> S1, clear -> epoch 1, post-clear turn -> S2.
+        let a1 = c.turn(root, "remember PINEAPPLE").await;
+        c.call("chat.clear", json!({"node_id": a1})).await;
+        let _a2 = c.turn(a1, "post-clear SECRET_TWO").await;
+
+        // Fork/branch from pre-clear `a1` after its transcript has been deleted: `--resume S1`
+        // hits `gone` / `gone_uuid`, and the daemon retries once without `--resume`, replaying
+        // ONLY the pre-clear history (never the post-clear branch).
+        let b = c
+            .call("branch.create", json!({"project_id": pid, "parent_id": a1}))
+            .await["id"]
+            .as_i64()
+            .unwrap();
+        let ba = c.turn(b, "what was remembered?").await;
+
+        let node = c.nodes(pid).await.into_iter().find(|n| n.id == ba).unwrap();
+        assert_eq!(node.status, NodeStatus::Done, "{miss_fixture}: {node:?}");
+        assert!(
+            node.content.resume_fallback,
+            "{miss_fixture}: must mark resume_fallback"
+        );
+        assert_eq!(node.content.session_epoch, 0);
+
+        // Fallback stdin replayed pre-clear prompt and did not include post-clear prompt.
+        let fallback_stdin = env
+            .log()
+            .lines()
+            .rfind(|l| l.starts_with("stdin ") && l.contains("\"type\":\"user\""))
+            .unwrap()
+            .to_owned();
+        assert!(
+            fallback_stdin.contains("remember PINEAPPLE")
+                && fallback_stdin.contains("what was remembered?"),
+            "{miss_fixture}: fallback must replay pre-clear history: {fallback_stdin}"
+        );
+        assert!(
+            !fallback_stdin.contains("SECRET_TWO"),
+            "{miss_fixture}: must not leak post-clear turns: {fallback_stdin}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn daemon_startup_sweep_deletes_expired_replaced_transcript() {
+    let guard = ClearTranscriptsGuard::new();
+    let root = guard.root.clone();
+    let dir = tempfile::tempdir().unwrap();
+    let proj = dir.path().join("proj");
+    std::fs::create_dir(&proj).unwrap();
+    let proj_str = std::fs::canonicalize(&proj)
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    let key: String = proj_str
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    let sid = "517bc130-eb58-4bfa-9d11-feafcda18516";
+    let tdir = root.join(&key);
+    std::fs::create_dir_all(&tdir).unwrap();
+    let tfile = tdir.join(format!("{sid}.jsonl"));
+    std::fs::write(&tfile, "{}\n").unwrap();
+
+    // First daemon boot runs migrations (0021) cleanly.
+    let cfg = || Config {
+        socket: dir.path().join("run/clerse.sock"),
+        db_path: dir.path().join("data/clerse.db"),
+        claude_bin: "x".into(),
+        transcripts_dir: clerse_daemon::transcripts_dir(),
+    };
+    let h1 = start(cfg()).await.unwrap();
+    h1.shutdown().await;
+
+    // Seed an expired replaced session (> 7 days old) in the store, then boot daemon again.
+    let eight_days_ms = 8 * 24 * 60 * 60 * 1000;
+    let old_ts = clerse_now() - eight_days_ms;
+    {
+        let db = rusqlite::Connection::open(dir.path().join("data/clerse.db")).unwrap();
+        db.execute(
+            "INSERT INTO replaced_sessions (session_id, cwd, replaced_at) VALUES (?1, ?2, ?3)",
+            rusqlite::params![sid, proj_str, old_ts],
+        )
+        .unwrap();
+    }
+
+    let h2 = start(cfg()).await.unwrap();
+    assert!(
+        !tfile.exists(),
+        "startup sweep must delete expired replaced transcript"
+    );
+    let remaining: i64 = rusqlite::Connection::open(dir.path().join("data/clerse.db"))
+        .unwrap()
+        .query_row("SELECT COUNT(*) FROM replaced_sessions", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(remaining, 0, "startup sweep must remove handled row");
+    h2.shutdown().await;
+}

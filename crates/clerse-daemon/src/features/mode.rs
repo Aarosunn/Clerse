@@ -37,7 +37,7 @@ pub(crate) fn mark_window_head(store: &Store, head: NodeId) -> Result<(), RpcErr
         .map_err(internal)
 }
 
-fn is_marked_head(store: &Store, id: NodeId) -> Result<bool, RpcError> {
+pub(crate) fn is_marked_head(store: &Store, id: NodeId) -> Result<bool, RpcError> {
     Ok(store
         .get_setting(&scope(id), SETTING_KEY)
         .map_err(internal)?

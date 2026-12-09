@@ -146,6 +146,12 @@ pub enum Event {
         node_id: NodeId,
         mode: PermissionMode,
     },
+    /// A chat or branch window was cleared (`chat.clear`, ADR 0015). `node_id` is the window's
+    /// head node (chat root or branch head); `session_epoch` is the new epoch.
+    ChatCleared {
+        node_id: NodeId,
+        session_epoch: u32,
+    },
     /// A subagent in the chat rooted at `chat_root` (spawned during `node_id`'s turn) started,
     /// made progress, or finished.
     SubagentUpdated {

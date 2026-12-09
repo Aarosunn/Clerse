@@ -339,6 +339,15 @@ pub enum Call {
     /// hidden node.
     #[serde(rename = "chat.get_mode")]
     ChatGetMode { node_id: NodeId },
+    /// → [`ChatCleared`]. Clears the chat or branch window `node_id` belongs to (ADR 0015):
+    /// evicts any idle live process for that window, increments its `session_epoch`, records
+    /// replaced sessions for 7-day retention cleanup, and makes the window's next turn start a
+    /// fresh CLI session without `--resume`. Older messages stay in the DAG above the clear
+    /// boundary and are never re-injected as context. Refused with `busy` while a turn runs in
+    /// that window. Idempotent no-op (no event) when the current epoch has no messages yet.
+    /// `not_found` for an unknown or hidden node.
+    #[serde(rename = "chat.clear")]
+    ChatClear { node_id: NodeId },
     /// → [`ProjectFiles`]. Lists workspace file paths (relative to the project's folder,
     /// `/`-separated, files only, `.gitignore`-aware, never listing `.git/` or following
     /// symlinks) matching `query`, sorted by match quality then path. `limit` defaults to 50
@@ -385,6 +394,14 @@ pub struct ChatMode {
     /// The window head node that owns this mode (the chat root, or the branch's head node).
     pub node_id: NodeId,
     pub mode: PermissionMode,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct ChatCleared {
+    /// The window head node that was cleared (the chat root, or the branch's head node).
+    pub node_id: NodeId,
+    /// The window's `session_epoch` after the call.
+    pub session_epoch: u32,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
@@ -597,6 +614,35 @@ mod tests {
 
     #[test]
     fn node_content_epoch_fields_default_and_round_trip() {
+        let req: Request = serde_json::from_value(json!({
+            "id": 20,
+            "method": "chat.clear",
+            "params": {"node_id": 42}
+        }))
+        .unwrap();
+        assert_eq!(req.call, Call::ChatClear { node_id: 42 });
+        let encoded = encode(&req);
+        assert_eq!(serde_json::from_str::<Request>(&encoded).unwrap(), req);
+
+        let resp = ChatCleared {
+            node_id: 42,
+            session_epoch: 2,
+        };
+        let rv = serde_json::to_value(&resp).unwrap();
+        assert_eq!(rv, json!({"node_id": 42, "session_epoch": 2}));
+        assert_eq!(serde_json::from_value::<ChatCleared>(rv).unwrap(), resp);
+
+        let ev = Event::ChatCleared {
+            node_id: 42,
+            session_epoch: 2,
+        };
+        let ev_val: Value = serde_json::from_str(&encode(&ev)).unwrap();
+        assert_eq!(
+            ev_val,
+            json!({"event": "chat_cleared", "node_id": 42, "session_epoch": 2})
+        );
+        assert_eq!(serde_json::from_value::<Event>(ev_val).unwrap(), ev);
+
         let empty = crate::NodeContent::default();
         let ev_empty = serde_json::to_value(&empty).unwrap();
         assert!(ev_empty.get("session_epoch").is_none());

@@ -631,7 +631,7 @@ mod tests {
 
         // With an active turn slot for `root`, "Deny and stop" wakes the slot and sends nothing
         // to the CLI stdin (the turn task cancels and kills the CLI).
-        let slot = app.claim_turn(root, 2).unwrap();
+        let slot = app.claim_turn(root, Some(root), 2).unwrap();
         let (stdin_tx, mut stdin_rx) = tokio::sync::mpsc::unbounded_channel();
         let (turn_tx, mut turn_rx) = tokio::sync::mpsc::unbounded_channel();
         on_request(

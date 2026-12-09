@@ -58,12 +58,15 @@ pub(crate) struct App {
     commands_changes: Mutex<()>,
     /// See [`App::mode_changes`].
     mode_changes: Mutex<()>,
+    /// See [`App::clear_changes`].
+    clear_changes: Mutex<()>,
     /// The last `project_activity` value sent per workspace (absent: none sent, reads as
     /// `None`). Held while one is worked out and sent, so a workspace's go out in order.
     activity: Mutex<std::collections::HashMap<ProjectId, Option<i64>>>,
     /// Running turns by chat root (ADR 0008): at most one per chat, at most `max_turns` in all.
-    /// The `Notify` wakes that turn's reader on `turn.cancel`.
-    turns: Mutex<std::collections::HashMap<clerse_protocol::NodeId, Arc<Notify>>>,
+    /// Tracks the window head running the turn (`chat.clear` refuses while that window runs) and
+    /// the `Notify` that wakes the turn's reader on `turn.cancel`.
+    turns: Mutex<std::collections::HashMap<clerse_protocol::NodeId, ActiveTurn>>,
     /// Running side questions (ADR 0007): wakes one to kill it. Independent of `turns`.
     pub(crate) asides: Mutex<std::collections::HashMap<clerse_protocol::AsideId, Arc<Notify>>>,
     /// Chats currently running a one-shot `chat.describe` aside (ADR 0014).
@@ -77,6 +80,14 @@ pub(crate) struct App {
     pub transcripts_dir: PathBuf,
     /// Connections, turns and timers, so shutdown can stop them all (and kill `claude`).
     tasks: Mutex<JoinSet<()>>,
+}
+
+/// State tracked per running turn in [`App::turns`].
+struct ActiveTurn {
+    /// Window head running this turn (`None` briefly in `begin_turn` while a brand-new fork or
+    /// resend window is inserting its user node, before `NodeCreated` is emitted).
+    window_head: Option<clerse_protocol::NodeId>,
+    cancel: Arc<Notify>,
 }
 
 impl App {
@@ -174,11 +185,19 @@ impl App {
         self.mode_changes.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// Hold while clearing a window or claiming a turn's epoch so `chat.clear` and `turn.send`
+    /// never race between `is_window_busy` and `window_epoch`. Taken before `turns` and store
+    /// locks, never inside them.
+    pub(crate) fn clear_changes(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.clear_changes.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     /// Claim the turn slot of chat `root`: `busy` if that chat already runs a turn, or if `max`
     /// turns run. The slot is released by [`Self::release_turn`] (the `Busy` guard).
     pub(crate) fn claim_turn(
         &self,
         root: clerse_protocol::NodeId,
+        window_head: Option<clerse_protocol::NodeId>,
         max: usize,
     ) -> Result<Arc<Notify>, clerse_protocol::RpcError> {
         let busy = |m: String| clerse_protocol::RpcError::new(clerse_protocol::ErrorCode::Busy, m);
@@ -192,8 +211,40 @@ impl App {
             )));
         }
         let n = Arc::new(Notify::new());
-        turns.insert(root, n.clone());
+        turns.insert(
+            root,
+            ActiveTurn {
+                window_head,
+                cancel: n.clone(),
+            },
+        );
         Ok(n)
+    }
+
+    /// Record the window head for a newly-created fork/branch/resend turn once its user node id
+    /// exists (called before `NodeCreated` is emitted).
+    pub(crate) fn set_turn_window(
+        &self,
+        root: clerse_protocol::NodeId,
+        window_head: clerse_protocol::NodeId,
+    ) {
+        if let Some(t) = self
+            .turns
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_mut(&root)
+        {
+            t.window_head = Some(window_head);
+        }
+    }
+
+    /// True while a turn is currently running in window `head`.
+    pub(crate) fn is_window_busy(&self, head: clerse_protocol::NodeId) -> bool {
+        self.turns
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .values()
+            .any(|t| t.window_head == Some(head))
     }
 
     pub(crate) fn release_turn(&self, root: clerse_protocol::NodeId) {
@@ -209,9 +260,9 @@ impl App {
     pub(crate) fn cancel_turns(&self, root: Option<clerse_protocol::NodeId>) -> bool {
         let turns = self.turns.lock().unwrap_or_else(|e| e.into_inner());
         let mut notified = false;
-        for (r, n) in turns.iter() {
+        for (r, t) in turns.iter() {
             if root.is_none_or(|want| want == *r) {
-                n.notify_one(); // stores a permit, so it works even if the reader isn't waiting yet
+                t.cancel.notify_one(); // stores a permit, so it works even if the reader isn't waiting yet
                 notified = true;
             }
         }
@@ -235,6 +286,7 @@ impl App {
             usage_changes: Mutex::new(()),
             commands_changes: Mutex::new(()),
             mode_changes: Mutex::new(()),
+            clear_changes: Mutex::new(()),
             activity: Mutex::new(Default::default()),
             turns: Mutex::new(Default::default()),
             asides: Mutex::new(Default::default()),
@@ -289,6 +341,7 @@ pub async fn start(config: Config) -> io::Result<Handle> {
                 usage_changes: Mutex::new(()),
                 commands_changes: Mutex::new(()),
                 mode_changes: Mutex::new(()),
+                clear_changes: Mutex::new(()),
                 activity: Mutex::new(Default::default()),
                 turns: Mutex::new(Default::default()),
                 asides: Mutex::new(Default::default()),

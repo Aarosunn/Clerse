@@ -327,13 +327,15 @@ pub async fn describe(app: &Arc<App>, chat_id: NodeId) -> Result<ChatDescribed, 
 /// prefers the chat's main line (`line_tip`), falling back to the newest live finished reply in
 /// its subtree (e.g. when the first branch errored and a retry branch succeeded).
 fn describe_chain(app: &Arc<App>, chat_id: NodeId) -> Result<Option<Vec<Node>>, RpcError> {
+    let epoch = app.store.window_epoch(chat_id).map_err(internal)?;
     if let Some(tip_id) = app.store.line_tip(chat_id).map_err(internal)?
         && let Some(tip) = app.store.get_node(tip_id).map_err(internal)?
     {
         let mut chain = app.store.ancestors(tip.id).map_err(internal)?;
         chain.push(tip);
-        if btw::fork_point(&chain).is_some() {
-            return Ok(Some(chain));
+        let epoch_chain = crate::features::clear::epoch_suffix(&chain, epoch);
+        if btw::fork_point(&epoch_chain).is_some() {
+            return Ok(Some(epoch_chain));
         }
     }
     let mut sub = app.store.subtree(chat_id).map_err(internal)?;
@@ -341,12 +343,13 @@ fn describe_chain(app: &Arc<App>, chat_id: NodeId) -> Result<Option<Vec<Node>>, 
     for n in sub {
         if n.role == Role::Assistant
             && n.status == NodeStatus::Done
+            && n.content.session_epoch == epoch
             && n.claude_session_id.is_some()
             && !app.store.is_hidden(n.id).map_err(internal)?
         {
             let mut chain = app.store.ancestors(n.id).map_err(internal)?;
             chain.push(n);
-            return Ok(Some(chain));
+            return Ok(Some(crate::features::clear::epoch_suffix(&chain, epoch)));
         }
     }
     Ok(None)

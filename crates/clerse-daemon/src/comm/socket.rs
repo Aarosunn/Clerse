@@ -2,7 +2,7 @@
 
 use crate::control::permissions;
 use crate::drivers::claude::{self, bad_request, internal, not_found};
-use crate::features::{chat, collections, commands, context, files, mode, subagents};
+use crate::features::{chat, clear, collections, commands, context, files, mode, subagents};
 use crate::{App, NO_PROJECT, execution};
 use clerse_protocol::{
     Call, CanvasLayout, Event, Node, NodeContent, NodeStatus, Outcome, ProjectId, Request,
@@ -482,20 +482,26 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
             parent_id,
         } => {
             project_exists(project_id)?;
-            if let Some(pid) = parent_id {
+            let parent_epoch = if let Some(pid) = parent_id {
                 let parent = store.get_node(pid).map_err(internal)?;
-                if parent.is_none_or(|p| p.project_id != project_id) {
+                let Some(parent) = parent.filter(|p| p.project_id == project_id) else {
                     return Err(not_found(format!("no node {pid} in project {project_id}")));
-                }
+                };
                 claude::not_hidden(app, pid)?;
-            }
+                parent.content.session_epoch
+            } else {
+                0
+            };
             let node = store
                 .insert_node(
                     project_id,
                     parent_id,
                     Role::User,
                     NodeStatus::Draft,
-                    NodeContent::default(),
+                    NodeContent {
+                        session_epoch: parent_epoch,
+                        ..Default::default()
+                    },
                 )
                 .map_err(internal)?;
             if parent_id.is_some() {
@@ -719,6 +725,7 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
         Call::ChatCommands { node_id } => to_value(commands::list(app, node_id)?),
         Call::ChatSetMode { node_id, mode } => to_value(mode::set_mode(app, node_id, mode)?),
         Call::ChatGetMode { node_id } => to_value(mode::get_mode(app, node_id)?),
+        Call::ChatClear { node_id } => to_value(clear::clear_window(app, node_id)?),
         Call::SubagentList { node_id } => to_value(subagents::list(app, node_id)?),
         Call::ChatDescribe { .. } | Call::ProjectFiles { .. } => {
             unreachable!("handled asynchronously in handle_line")
