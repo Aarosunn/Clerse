@@ -756,7 +756,7 @@ mod tests {
         // Exact drift case from R-C1 #7: origin.y=237.5, lh=22.4, 4 rows (k=3).
         let lh = px(22.4);
         let a = point(px(10.), px(237.5));
-        let b = point(px(40.), px(304.70001));
+        let b = point(px(40.), px(304.7));
         assert_eq!(selection_rows(a, b, lh), 4);
         assert_eq!(selection_rows(a, a, lh), 1);
 
