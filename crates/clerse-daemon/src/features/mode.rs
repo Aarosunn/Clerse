@@ -37,13 +37,11 @@ pub(crate) fn mark_window_head(store: &Store, head: NodeId) -> Result<(), RpcErr
         .map_err(internal)
 }
 
-/// True when `parent_id` already has a visible child that continues `parent_id`'s own window
-/// (not a `resend_of` sibling and not an explicitly marked branch/fork head).
+/// True when a new child of `parent_id` would not continue `parent_id`'s own window: a visible
+/// child (not a `resend_of` sibling, not an explicitly marked branch/fork head) already continues
+/// it or forked off it ([`Store::child_left`]).
 pub(crate) fn has_continuation(store: &Store, parent_id: NodeId) -> Result<bool, RpcError> {
-    Ok(store
-        .window_continuation_child(parent_id)
-        .map_err(internal)?
-        .is_some())
+    store.child_left(parent_id).map_err(internal)
 }
 
 /// The head node of the chat or branch window `node_id` belongs to (delegates to the single

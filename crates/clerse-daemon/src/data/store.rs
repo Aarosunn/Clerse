@@ -457,17 +457,6 @@ impl Store {
         )
     }
 
-    /// Direct non-deleted children of `parent_id`, ordered by `id` ascending.
-    pub fn visible_children(&self, parent_id: NodeId) -> DbResult<Vec<Node>> {
-        let db = self.db();
-        let mut stmt = db.prepare(&format!(
-            "{NODE_SELECT} WHERE parent_id = ?1 AND deleted_at IS NULL ORDER BY id"
-        ))?;
-        stmt.query_map([parent_id], node_from_row)?
-            .map(|n| n.map(|n| self.overlay(n)))
-            .collect()
-    }
-
     /// `id` and everything under it, unordered.
     pub fn subtree(&self, id: NodeId) -> DbResult<Vec<Node>> {
         let db = self.db();
