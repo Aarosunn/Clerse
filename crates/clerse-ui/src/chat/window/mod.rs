@@ -152,6 +152,8 @@ pub enum WinEvent {
     Minimise(WinId),
     /// A tab of a tabbed Viewer (an attachment's window id): show that one.
     ViewerTab(WinId),
+    /// A tab chip's x: that tab leaves its View (a View's only tab closes the View).
+    TabClose(WinId),
     /// Mouse down on a Viewer's tab chip (attachment id) at this screen point: a tab drag may start.
     TabGrab(WinId, gpui::Point<gpui::Pixels>),
     /// A double click on a branch or Viewer window's title text: open its rename field.

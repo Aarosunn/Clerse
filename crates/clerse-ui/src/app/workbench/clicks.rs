@@ -457,6 +457,7 @@ impl Workbench {
             WinEvent::ResetSize(id) => self.reset_size(id, cx),
             WinEvent::Minimise(id) => self.minimise(id, cx),
             WinEvent::ViewerTab(tab) => self.show_tab(tab, cx),
+            WinEvent::TabClose(tab) => self.close_tab(tab, cx),
             WinEvent::TabGrab(tab, at) => self.tab_drag = Some((tab, at)),
             WinEvent::Rename(id) => {
                 if !self.suppress_head_click {

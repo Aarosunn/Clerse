@@ -249,6 +249,19 @@ impl Workbench {
         }
     }
 
+    /// A tab chip's x (artifact `vwCloseTab`): the tab leaves its View, one step `u` undoes.
+    pub(crate) fn close_tab(&mut self, tab: WinId, cx: &mut Context<Self>) {
+        self.flush_note_saves(cx);
+        if let Some(l) = self.live_mut()
+            && let Some((v, i)) = viewer::tab_of(tab)
+        {
+            let calls = viewer::close_tab(&mut l.model, v, i);
+            l.send_all(calls);
+            l.dirty = true;
+            cx.notify();
+        }
+    }
+
     /// A View's x: it closes (kept in the collection; `u` reopens it).
     pub(crate) fn close_view(&mut self, id: WinId, cx: &mut Context<Self>) {
         self.flush_note_saves(cx);

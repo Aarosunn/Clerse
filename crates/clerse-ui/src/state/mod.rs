@@ -301,6 +301,8 @@ pub struct Model {
     pub left_popup: Option<LeftPopup>,
     /// Undo / redo stacks, one per surface (`u` / `ctrl-r`; `act` records an action).
     pub undo: Undo,
+    /// UI-only steps an undo / redo took or did, until the workbench applies them.
+    pub local_steps: Vec<crate::undo::Local>,
     /// The next Enter asks a side question (`b`, or the attach menu) instead of sending a turn.
     pub btw_armed: bool,
     /// A refused or unsent `aside.ask` (node, question), until the UI puts it back.
@@ -431,6 +433,7 @@ impl Model {
             new_branch: None,
             left_popup: None,
             undo: Undo::default(),
+            local_steps: Vec::new(),
             btw_armed: false,
             refused_ask: None,
             clear_busy: false,

@@ -423,6 +423,8 @@ pub const VIEW_CODE: u32 = 0x161514;
 /// A chip in the strip that is not shown: its text, and its fill under the pointer.
 pub const VIEW_CHIP_TEXT: u32 = 0x9C978F;
 pub const VIEW_CHIP_HOVER: u32 = 0x34322F;
+/// A chip's x under the pointer (artifact `.tf-tx:hover`).
+pub const VIEW_TAB_X_HOVER: u32 = 0x45403D;
 /// Widest a chip in a View's strip gets before its title ends in an ellipsis (design px).
 pub const VIEW_CHIP_MAX_W: f32 = 180.;
 /// View link lines: linked (solid), unlinked (dotted), and the chain's hover preview (dashed).

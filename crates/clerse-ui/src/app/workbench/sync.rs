@@ -25,6 +25,14 @@ impl Workbench {
     /// Re-derive what the current view shows from the model if anything changed (at most once
     /// per frame).
     pub(crate) fn refresh(&mut self, cx: &mut Context<Self>) {
+        // UI-only steps an undo / redo handed back (hide / show children).
+        let steps = match &mut self.source {
+            Source::Live(l) => std::mem::take(&mut l.model.local_steps),
+            _ => vec![],
+        };
+        for s in steps {
+            self.apply_local(s, cx);
+        }
         self.place_new_view();
         self.return_refused_ask(cx);
         self.say_clear_refused(cx);

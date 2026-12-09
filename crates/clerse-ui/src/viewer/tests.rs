@@ -156,6 +156,46 @@ fn moving_a_last_tab_deletes_its_view_and_undo_restores_it() {
     assert!(tear_off(&m, 5, 0).is_empty(), "a lone tab is not torn off");
 }
 
+/// C28 (artifact `vwCloseTab`): a tab's x takes it out of its View, one undo step that puts it
+/// back where it was; the last tab's x closes the View instead (`vwClose`).
+#[test]
+fn closing_a_tab_is_one_step_and_the_last_tab_closes_its_view() {
+    let mut m = model();
+    let t = |n| tab_for_tool(&m.nodes[1], n).unwrap();
+    let (a, b) = (t(0), t(1));
+    let mut c = a.clone();
+    c.title = "other".into();
+    m.apply(Event::ViewUpdated {
+        view: view(5, ViewState::Open, vec![a.clone(), b.clone(), c.clone()]),
+    });
+    assert_eq!(
+        close_tab(&mut m, 5, 1),
+        vec![tabs_call(5, vec![a.clone(), c.clone()])]
+    );
+    m.apply(Event::ViewUpdated {
+        view: view(5, ViewState::Open, vec![a.clone(), c.clone()]),
+    });
+    assert_eq!(
+        m.undo(),
+        vec![tabs_call(5, vec![a.clone(), b.clone(), c.clone()])]
+    );
+    assert_eq!(m.status, "undid close tab");
+    // A View's only tab: its x closes the View (one step, undone by reopening it).
+    m.apply(Event::ViewUpdated {
+        view: view(6, ViewState::Open, vec![b.clone()]),
+    });
+    let closed = Call::ViewUpdate {
+        view_id: 6,
+        state: Some(ViewState::Closed),
+        tabs: None,
+        linked_id: None,
+        unlink: false,
+    };
+    assert_eq!(close_tab(&mut m, 6, 0), vec![closed]);
+    assert_eq!(m.undo(), vec![state_call(6, ViewState::Open)]);
+    assert!(close_tab(&mut m, 6, 3).is_empty(), "no such tab");
+}
+
 #[test]
 fn undoing_a_tab_move_keeps_what_changed_since() {
     let mut m = model();

@@ -117,6 +117,29 @@ fn a_view_draws_its_tabs_and_a_chip_shows_one(cx: &mut TestAppContext) {
     assert_eq!(viewer(cx), (WinKind::Terminal, vec![false, true]));
 }
 
+/// C28 (artifact `vwCloseTab`): a chip's x takes that tab out of its View; `u` puts it back.
+#[gpui::test]
+fn a_chips_x_closes_its_tab_and_u_puts_it_back(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with_tabs(cx);
+    sent(&wb, cx);
+    let (ta, tb) = (tool_tab(&wb, cx, 0), tool_tab(&wb, cx, 1));
+    let b = crate::viewer::tab_id(1, 1);
+    click_on(cx, Box::leak(format!("viewer-tab-x-{b}").into_boxed_str()));
+    let calls = sent(&wb, cx);
+    assert!(
+        matches!(&calls[..], [Call::ViewUpdate { view_id: 1, tabs: Some(rest), state: None, .. }]
+            if *rest == vec![ta.clone()]),
+        "{calls:?}"
+    );
+    view_answer(&wb, cx, a_view(1, vec![ta.clone()]));
+    let undo = wb.update(cx, |t, _| t.live_mut().unwrap().model.undo());
+    assert!(
+        matches!(&undo[..], [Call::ViewUpdate { view_id: 1, tabs: Some(all), .. }]
+            if *all == vec![ta.clone(), tb.clone()]),
+        "{undo:?}"
+    );
+}
+
 /// V010 §4: a tab torn out onto bare canvas becomes a View of its own (placed where it was
 /// dropped once the daemon made it); dropped onto another View it moves there, and a View
 /// left empty is deleted. Rewritten from run 6's UI-only tab_home test: tabs are daemon data.

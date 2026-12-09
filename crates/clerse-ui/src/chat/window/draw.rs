@@ -312,13 +312,37 @@ impl ThreadWindow {
         let win = self.win.id;
         let chips = self.win.tabs.iter().map(|t| {
             let (on, tab) = (self.on_event.clone(), t.id);
+            let group = SharedString::from(format!("viewer-tab-{}", t.id));
             let (fill, ink) = if t.active {
                 (VIEWER_SURFACE, TEXT)
             } else {
                 (VIEWER_TAB_IDLE, VIEW_CHIP_TEXT)
             };
+            // Its x (artifact `.tf-tx`): shown on the shown tab and under the pointer.
+            let close = div()
+                .id(("viewer-tab-x", t.id as usize))
+                .debug_selector({
+                    let id = t.id;
+                    move || format!("viewer-tab-x-{id}")
+                })
+                .flex_none()
+                .size(u(18.))
+                .ml(u(4.))
+                .mr(u(-4.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(u(5.))
+                .opacity(if t.active { 0.8 } else { 0. })
+                .group_hover(group.clone(), |s| s.opacity(0.8))
+                .hover(|s| s.bg(color(VIEW_TAB_X_HOVER)).opacity(1.))
+                .cursor_pointer()
+                .child(clerse_theme::icons::icon(Icon::X, u(11.), color(ink)))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(self.emit_click(WinEvent::TabClose(t.id)));
             div()
                 .id(("viewer-tab", t.id as usize))
+                .group(group)
                 .debug_selector({
                     let id = t.id;
                     move || format!("viewer-tab-{id}")
@@ -350,6 +374,7 @@ impl ThreadWindow {
                             self.win.rect.w,
                         ))),
                 )
+                .child(close)
                 .on_mouse_down(MouseButton::Left, move |e, w, cx| {
                     cx.stop_propagation();
                     if lone {

@@ -15,6 +15,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::Duration;
 
+use crate::undo::Local;
 use clerse_protocol::NodeId;
 use clerse_theme::Icon;
 use clerse_theme::components::{self as ui, RoundButton};
@@ -271,14 +272,15 @@ impl Workbench {
         self.with_live(window, cx, |l| l.model.toggle_collection());
     }
 
-    /// Right ring / `X`: hide every child of `win`, or show the ones it hid.
+    /// Right ring / `X`: hide every child of `win`, or show the ones it hid. One undo step
+    /// (artifact "hide all children" / "show all children").
     pub(crate) fn toggle_kids(&mut self, win: WinId, cx: &mut Context<Self>) {
-        match self.radial.kids.remove(&win) {
-            Some(back) => {
-                for id in back {
-                    self.hidden.remove(&id);
-                }
-            }
+        let step = match self.radial.kids.get(&win) {
+            Some(back) => Local::Kids {
+                win,
+                ids: back.clone(),
+                hide: false,
+            },
             None => {
                 let hide: Vec<WinId> = descendants(&self.scene, win)
                     .into_iter()
@@ -287,8 +289,36 @@ impl Workbench {
                 if hide.is_empty() {
                     return;
                 }
-                self.hidden.extend(hide.iter().copied());
-                self.radial.kids.insert(win, hide);
+                Local::Kids {
+                    win,
+                    ids: hide,
+                    hide: true,
+                }
+            }
+        };
+        let label = match step {
+            Local::Kids { hide: true, .. } => "hide all children",
+            Local::Kids { .. } => "show all children",
+        };
+        if let Some(l) = self.live_mut() {
+            l.model.act_local(label, step.clone());
+        }
+        self.apply_local(step, cx);
+    }
+
+    /// Do a UI-only step: `X`'s own, or one an undo / redo hands back (`Model::local_steps`).
+    pub(crate) fn apply_local(&mut self, step: Local, cx: &mut Context<Self>) {
+        match step {
+            Local::Kids { win, ids, hide } => {
+                if hide {
+                    self.hidden.extend(ids.iter().copied());
+                    self.radial.kids.insert(win, ids);
+                } else {
+                    for id in &ids {
+                        self.hidden.remove(id);
+                    }
+                    self.radial.kids.remove(&win);
+                }
             }
         }
         self.sync(cx);
@@ -1147,5 +1177,64 @@ mod tests {
         assert!(wb.read_with(cx, |t, _| !t.radial.kids.contains_key(&1)
             && !t.hidden.contains(&42)));
         let _ = MouseButton::Left;
+    }
+
+    /// C28 (artifact "hide all children" / "show all children"): each is one undo step, and
+    /// `u` / `ctrl-r` put back exactly what it hid or showed.
+    #[gpui::test]
+    fn hiding_and_showing_children_are_undo_steps(cx: &mut TestAppContext) {
+        let (wb, cx) = open(cx);
+        // A branch off node 2: window 3 hangs off the chat.
+        wb.update(cx, |t, cx| {
+            let l = t.live_mut().unwrap();
+            let made = Call::BranchCreate {
+                project_id: 1,
+                parent_id: Some(2),
+            };
+            l.model
+                .on_response(&made, Ok(json!(node(3, Some(2), Role::User))));
+            // Back on the chat (a new branch's keys go to its composer).
+            l.model.select(Some(2));
+            l.dirty = true;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let kids = wb.read_with(cx, |t, _| descendants(&t.scene, 1));
+        assert!(!kids.is_empty(), "the fixture has a branch");
+        let hidden = |cx: &mut VisualTestContext| {
+            wb.read_with(cx, |t, _| {
+                let mut h: Vec<WinId> = t.hidden.iter().copied().collect();
+                h.sort();
+                h
+            })
+        };
+        // What `u` / `ctrl-r` call on the canvas (`key_normal`).
+        let key = |cx: &mut VisualTestContext, k: &str| {
+            wb.update(cx, |t, cx| {
+                let m = &mut t.live_mut().unwrap().model;
+                let calls = if k == "u" { m.undo() } else { m.redo() };
+                assert!(calls.is_empty(), "no daemon call: {calls:?}");
+                cx.notify();
+            });
+            cx.run_until_parked();
+        };
+        wb.update_in(cx, |t, _, cx| t.toggle_kids(1, cx));
+        cx.run_until_parked();
+        assert_eq!(hidden(cx), kids);
+        key(cx, "u");
+        assert_eq!(hidden(cx), Vec::<WinId>::new());
+        assert!(wb.read_with(cx, |t, _| !t.radial.kids.contains_key(&1)));
+        key(cx, "ctrl-r");
+        assert_eq!(hidden(cx), kids);
+        // Show them again: also one step, undone by hiding them again.
+        wb.update_in(cx, |t, _, cx| t.toggle_kids(1, cx));
+        cx.run_until_parked();
+        assert_eq!(hidden(cx), Vec::<WinId>::new());
+        key(cx, "u");
+        assert_eq!(hidden(cx), kids);
+        assert_eq!(
+            wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone()),
+            "undid show all children"
+        );
     }
 }

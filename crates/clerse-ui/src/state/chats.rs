@@ -25,6 +25,14 @@ impl Model {
         redo
     }
 
+    /// Record a step the UI alone did (hide / show children) on the focused surface; `u` hands
+    /// its reverse to the workbench through `local_steps`.
+    pub fn act_local(&mut self, label: &str, l: crate::undo::Local) {
+        if let Some(s) = self.surface() {
+            self.undo.push(s, Entry::local(label, l));
+        }
+    }
+
     /// `u`: take back the focused surface's newest action.
     pub fn undo(&mut self) -> Vec<Call> {
         self.undo_step(true)
@@ -61,6 +69,10 @@ impl Model {
             return vec![];
         };
         let e = e.clone();
+        if let Some(l) = &e.local {
+            self.local_steps
+                .push(if back { l.reversed() } else { l.clone() });
+        }
         let (word, calls, other_way) = if back {
             (
                 "undid",

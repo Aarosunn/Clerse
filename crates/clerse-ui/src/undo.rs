@@ -26,6 +26,8 @@ pub struct Entry {
     pub label: String,
     pub undo: Vec<Call>,
     pub redo: Vec<Call>,
+    /// What the step does in the UI alone (no daemon call): the redo direction.
+    pub local: Option<Local>,
     /// Given by [`Undo::push`]: which entry a call in flight belongs to.
     id: u64,
 }
@@ -36,7 +38,16 @@ impl Entry {
             label: label.into(),
             undo,
             redo,
+            local: None,
             id: 0,
+        }
+    }
+
+    /// A step the UI alone does and takes back (no daemon call), `l` being the doing.
+    pub fn local(label: impl Into<String>, l: Local) -> Self {
+        Entry {
+            local: Some(l),
+            ..Entry::new(label, vec![], vec![])
         }
     }
 
@@ -45,8 +56,29 @@ impl Entry {
     }
 }
 
-/// Entries kept per canvas; the oldest fall off.
-const CAP: usize = 100;
+/// A canvas step that lives in the UI only; the workbench applies it ([`Entry::local`]).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Local {
+    /// Hide / show all children (`X`, artifact `setKids`): window `win`'s children `ids`
+    /// hidden (`hide`), or shown again.
+    Kids { win: u64, ids: Vec<u64>, hide: bool },
+}
+
+impl Local {
+    /// The step that takes this one back.
+    pub fn reversed(&self) -> Local {
+        match self {
+            Local::Kids { win, ids, hide } => Local::Kids {
+                win: *win,
+                ids: ids.clone(),
+                hide: !hide,
+            },
+        }
+    }
+}
+
+/// Entries kept per canvas; the oldest fall off (artifact `UNDO.push`: 60).
+const CAP: usize = 60;
 /// Entries the Hub keeps (menu.js `hubPush`: 60).
 pub const HUB_CAP: usize = 60;
 
@@ -316,6 +348,31 @@ mod tests {
         assert_eq!(u.answered(2, false).map(|k| k.kind), Some(Kind::Action));
         assert_eq!(u.undo(c).unwrap().redo, [Call::NodeDelete { node_id: 2 }]);
         assert!(u.undo(c).is_none(), "entry 1 is gone");
+    }
+
+    /// C28: a canvas keeps 60 steps too (artifact `UNDO.push`: `st.length > 60` drops the
+    /// oldest), each workspace its own.
+    #[test]
+    fn a_canvas_keeps_sixty_entries() {
+        let mut u = Undo::default();
+        let c = Surface::Canvas(1);
+        for i in 0..61 {
+            u.push(c, del(i));
+        }
+        u.push(Surface::Canvas(2), del(99));
+        let mut last = None;
+        let mut n = 0;
+        while let Some(e) = u.undo(c) {
+            last = Some(e.redo.clone());
+            n += 1;
+        }
+        assert_eq!(n, 60);
+        assert_eq!(
+            last.unwrap(),
+            [Call::NodeDelete { node_id: 1 }],
+            "0 fell off"
+        );
+        assert!(u.can_undo(Surface::Canvas(2)));
     }
 
     /// H8b: the Hub keeps 60 (menu.js `hubPush`), the oldest dropped; a canvas keeps its own

@@ -799,6 +799,28 @@ pub fn set_state(model: &mut Model, id: ViewId, to: ViewState, label: &str) -> V
     model.act(label, vec![undo], vec![redo])
 }
 
+/// A tab's x (artifact `vwCloseTab`): tab `i` leaves View `id`, one undo step that puts it back
+/// where it was. A View's only tab closes the View instead (`vwClose`; `u` reopens it).
+pub fn close_tab(model: &mut Model, id: ViewId, i: usize) -> Vec<Call> {
+    let Some(v) = model.views.iter().find(|v| v.id == id) else {
+        return vec![];
+    };
+    if i >= v.tabs.len() {
+        return vec![];
+    }
+    if v.tabs.len() == 1 {
+        return set_state(model, id, ViewState::Closed, "close view");
+    }
+    let old = v.tabs.clone();
+    let mut rest = old.clone();
+    rest.remove(i);
+    model.act(
+        "close tab",
+        vec![tabs_call(id, old)],
+        vec![tabs_call(id, rest)],
+    )
+}
+
 /// Tab `i` of View `from` dropped onto View `to`: it moves there (one undo step). A View left
 /// with no tab is deleted (soft; the undo restores it).
 pub fn move_tab(model: &mut Model, from: ViewId, i: usize, to: ViewId) -> Vec<Call> {
