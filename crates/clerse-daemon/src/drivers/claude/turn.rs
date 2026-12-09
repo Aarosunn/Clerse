@@ -1270,9 +1270,6 @@ impl Turn {
                 self.emit(Event::NodeUpdated {
                     node: self.node.clone(),
                 });
-                if !is_error {
-                    crate::features::chat::agent_describe(&self.app, &self.node);
-                }
                 // Ask the same process what fills its window; the turn is already saved, so a
                 // missing answer costs only the snapshot. The CLI is still open for input here.
                 if !is_error {

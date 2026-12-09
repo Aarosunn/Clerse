@@ -9,8 +9,7 @@ use crate::App;
 use crate::drivers::claude::{bad_request, internal};
 use crate::features::collections;
 use clerse_protocol::{
-    Author, CollectionId, Event, ItemState, Node, NodeStatus, Project, ProjectId, ProjectPatch,
-    RpcError,
+    Author, CollectionId, Event, ItemState, Node, Project, ProjectId, ProjectPatch, RpcError,
 };
 use std::sync::Arc;
 
@@ -207,100 +206,6 @@ pub fn update_projects(app: &Arc<App>, patches: &[ProjectPatch]) -> Result<Vec<P
     Ok(done.into_iter().map(|(p, _)| p).collect())
 }
 
-/// The free agent description (plan option b): after a chat's first successful reply, when the
-/// chat has neither title nor description, both come from the reply's first sentence. Written as
-/// `agent`, so any later owner text wins. Never fails the turn.
-pub fn agent_describe(app: &Arc<App>, reply: &Node) {
-    if reply.status != NodeStatus::Done || reply.content.text.trim().is_empty() {
-        return;
-    }
-    let Some(user) = reply
-        .parent_id
-        .and_then(|id| app.store.get_node(id).ok().flatten())
-    else {
-        return;
-    };
-    if user.parent_id.is_some()
-        || user.content.title.is_some()
-        || user.content.description.is_some()
-    {
-        return; // not the first reply of a chat, or already described
-    }
-    let Some(sentence) = first_sentence(&reply.content.text) else {
-        return;
-    };
-    let patch = ChatPatch {
-        title: Some(shorten(sentence.trim_end_matches(['.', ':']), 60)),
-        description: Some(shorten(&sentence, 200)),
-        by: Author::Agent,
-        collection: None,
-        state: None,
-        off_canvas: None,
-    };
-    if let Err(e) = update_chat(app, user.id, patch) {
-        eprintln!(
-            "clerse-daemon: could not describe chat {}: {}",
-            user.id, e.message
-        );
-    }
-}
-
-/// Openers that say nothing about the chat ("Sure!", "Of course."): skipped for the next sentence.
-const FILLER: &[&str] = &[
-    "sure",
-    "okay",
-    "ok",
-    "certainly",
-    "of course",
-    "absolutely",
-    "alright",
-    "great",
-    "got it",
-    "yes",
-    "right",
-    "understood",
-    "happy to help",
-    "no problem",
-];
-
-/// The first real sentence of the reply: code fences (and what is inside them) are skipped, so
-/// are lines that are only markdown markers, and a sentence that is only filler ("Sure.") gives
-/// way to the next one. Markdown markers are stripped.
-pub(crate) fn first_sentence(text: &str) -> Option<String> {
-    let mut in_fence = false;
-    for line in text.lines().map(str::trim) {
-        if line.starts_with("```") || line.starts_with("~~~") {
-            in_fence = !in_fence;
-            continue;
-        }
-        if in_fence {
-            continue;
-        }
-        let mut rest = line.trim_start_matches(['#', '>', '-', '*', ' ']);
-        while !rest.is_empty() {
-            let mut end = rest.len();
-            let mut chars = rest.char_indices().peekable();
-            while let Some((i, ch)) = chars.next() {
-                if matches!(ch, '.' | '!' | '?')
-                    && chars.peek().is_none_or(|(_, n)| n.is_whitespace())
-                {
-                    end = i + ch.len_utf8();
-                    break;
-                }
-            }
-            let s = rest[..end].trim();
-            let bare = s
-                .trim_end_matches(['.', '!', '?', ',', ':', ' '])
-                .to_lowercase();
-            if !s.is_empty() && !FILLER.contains(&bare.as_str()) {
-                return Some(s.to_owned());
-            }
-            rest = rest[end..].trim_start();
-        }
-    }
-    None
-}
-
 /// At most `max` characters, cut at a word and ended with "…".
 pub(crate) fn shorten(s: &str, max: usize) -> String {
     let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -309,7 +214,7 @@ pub(crate) fn shorten(s: &str, max: usize) -> String {
     }
     let cut: String = s.chars().take(max - 1).collect();
     let cut = match cut.rfind(' ') {
-        Some(i) if i > max * 6 / 10 => &cut[..i],
+        Some(i) if cut[..i].chars().count() > max * 6 / 10 => &cut[..i],
         _ => &cut,
     };
     format!("{}…", cut.trim_end_matches([',', ';', ':', '.', ' ']))
@@ -318,40 +223,6 @@ pub(crate) fn shorten(s: &str, max: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_first_sentence_skips_markers_and_stops_at_a_sentence_end() {
-        assert_eq!(
-            first_sentence("\n## I'll add the flag. Then run tests.").as_deref(),
-            Some("I'll add the flag.")
-        );
-        assert_eq!(
-            first_sentence("v1.2 is out! More.").as_deref(),
-            Some("v1.2 is out!")
-        );
-        assert_eq!(
-            first_sentence("no end here").as_deref(),
-            Some("no end here")
-        );
-        assert_eq!(first_sentence("  \n \n"), None);
-    }
-
-    #[test]
-    fn the_first_sentence_skips_code_fences_and_filler() {
-        assert_eq!(
-            first_sentence("```rust\nfn main() {}\n```\nThat prints nothing.").as_deref(),
-            Some("That prints nothing.")
-        );
-        assert_eq!(
-            first_sentence("Sure! I'll rename the flag. Then test.").as_deref(),
-            Some("I'll rename the flag.")
-        );
-        assert_eq!(
-            first_sentence("Sure.\n\nOf course, the parser lives in src.").as_deref(),
-            Some("Of course, the parser lives in src.")
-        );
-        assert_eq!(first_sentence("```\nonly code\n```"), None);
-    }
 
     #[test]
     fn shorten_cuts_at_a_word() {

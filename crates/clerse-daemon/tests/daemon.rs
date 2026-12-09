@@ -2560,47 +2560,24 @@ async fn archiving_a_chat_is_soft_and_a_stale_trashed_reads_as_archived() {
 }
 
 #[tokio::test]
-async fn the_agent_describes_a_chat_after_its_first_reply_and_never_over_the_owner() {
+async fn a_turn_end_does_not_auto_describe_the_chat() {
+    // Owner ruling (2026-12-08, ADR 0014): only the user writes a description unless they ask
+    // Claude via `chat.describe`; turn end never auto-writes a description or title.
     let env = Env::new("allow").await;
     let mut c = env.client().await;
     let (pid, root) = c.setup(&env.proj()).await;
     let a1 = c.turn(root, "hi").await;
     let nodes = c.nodes(pid).await;
-    let reply = nodes.iter().find(|n| n.id == a1).unwrap();
-    let want = reply
-        .content
-        .text
-        .split(['.', '!', '?', '\n'])
-        .next()
-        .unwrap()
-        .trim();
     let r = &nodes[0].content;
-    assert_eq!(
-        r.described_by,
-        Some(clerse_protocol::Author::Agent),
-        "{r:?}"
-    );
-    assert!(
-        r.description
-            .as_deref()
-            .unwrap()
-            .starts_with(want.chars().take(20).collect::<String>().as_str())
-    );
-    assert!(r.title.is_some());
-    // A second reply does not rewrite it.
-    let before = r.clone();
+    assert_eq!(r.description, None);
+    assert_eq!(r.described_by, None);
+    assert_eq!(r.title, None);
+    assert_eq!(r.title_by, None);
+    // A second reply still leaves description unset.
     c.turn(a1, "more").await;
-    assert_eq!(c.nodes(pid).await[0].content, before);
-    // An owner title set before the first reply stays.
-    let b = c.call("branch.create", json!({"project_id": pid})).await["id"]
-        .as_i64()
-        .unwrap();
-    c.call("chat.update", chat(b, json!({"title": "Mine"})))
-        .await;
-    c.turn(b, "hi").await;
-    let nodes = c.nodes(pid).await;
-    let root_b = nodes.iter().find(|n| n.id == b).unwrap();
-    assert_eq!(root_b.content.title.as_deref(), Some("Mine"));
+    let r = &c.nodes(pid).await[0].content;
+    assert_eq!(r.description, None);
+    assert_eq!(r.described_by, None);
 }
 
 #[tokio::test]
