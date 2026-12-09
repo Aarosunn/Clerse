@@ -323,6 +323,19 @@ pub enum Call {
     /// description unchanged).
     #[serde(rename = "chat.describe")]
     ChatDescribe { chat_id: NodeId },
+    /// → [`ProjectFiles`]. Lists workspace file paths (relative to the project's folder,
+    /// `/`-separated, files only, `.gitignore`-aware, never listing `.git/` or following
+    /// symlinks) matching `query`, sorted by match quality then path. `limit` defaults to 50
+    /// (1–500; `bad_request` otherwise). `not_found` for an unknown project or when the project
+    /// folder no longer exists on disk.
+    #[serde(rename = "project.files")]
+    ProjectFiles {
+        project_id: ProjectId,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        query: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<u32>,
+    },
 }
 
 fn default_cost_days() -> u32 {
@@ -349,6 +362,13 @@ pub struct TurnStarted {
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct ChatDescribed {
     pub description: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct ProjectFiles {
+    pub files: Vec<String>,
+    #[serde(default)]
+    pub truncated: bool,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -421,4 +441,81 @@ pub fn encode<T: Serialize>(msg: &T) -> String {
     let mut s = serde_json::to_string(msg).expect("protocol types always serialize");
     s.push('\n');
     s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn project_files_request_and_response_round_trip() {
+        let minimal: Request = serde_json::from_value(json!({
+            "id": 1,
+            "method": "project.files",
+            "params": {"project_id": 7}
+        }))
+        .unwrap();
+        assert_eq!(
+            minimal.call,
+            Call::ProjectFiles {
+                project_id: 7,
+                query: String::new(),
+                limit: None,
+            }
+        );
+        assert_eq!(
+            serde_json::to_value(&minimal).unwrap(),
+            json!({"id": 1, "method": "project.files", "params": {"project_id": 7}})
+        );
+
+        let full = Request {
+            id: 2,
+            call: Call::ProjectFiles {
+                project_id: 7,
+                query: "input".into(),
+                limit: Some(25),
+            },
+        };
+        let encoded = encode(&full);
+        assert_eq!(serde_json::from_str::<Request>(&encoded).unwrap(), full);
+        assert_eq!(
+            serde_json::to_value(&full).unwrap(),
+            json!({
+                "id": 2,
+                "method": "project.files",
+                "params": {"project_id": 7, "query": "input", "limit": 25}
+            })
+        );
+
+        let out = ProjectFiles {
+            files: vec![
+                "crates/clerse-ui/src/views/input.rs".into(),
+                "docs/spec/PROTOCOL.md".into(),
+            ],
+            truncated: true,
+        };
+        let v = serde_json::to_value(&out).unwrap();
+        assert_eq!(
+            v,
+            json!({
+                "files": [
+                    "crates/clerse-ui/src/views/input.rs",
+                    "docs/spec/PROTOCOL.md"
+                ],
+                "truncated": true
+            })
+        );
+        assert_eq!(serde_json::from_value::<ProjectFiles>(v).unwrap(), out);
+
+        // `truncated` defaults to false if omitted by an older or hand-written payload.
+        let bare: ProjectFiles = serde_json::from_value(json!({"files": ["a.rs"]})).unwrap();
+        assert_eq!(
+            bare,
+            ProjectFiles {
+                files: vec!["a.rs".into()],
+                truncated: false,
+            }
+        );
+    }
 }

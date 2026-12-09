@@ -5849,3 +5849,37 @@ async fn chat_describe_failed_answer_leaves_description_unchanged() {
         json!([])
     );
 }
+
+#[tokio::test]
+async fn project_files_rpc_returns_matching_files_over_the_socket() {
+    let env = Env::new("allow").await;
+    let proj_dir = env.dir.path().join("proj");
+    std::fs::create_dir_all(proj_dir.join("src")).unwrap();
+    std::fs::write(proj_dir.join("README.md"), "# hi\n").unwrap();
+    std::fs::write(proj_dir.join("src/main.rs"), "fn main() {}\n").unwrap();
+
+    let mut c = env.client().await;
+    let (pid, _) = c.setup(&env.proj()).await;
+
+    let all = c.call("project.files", json!({"project_id": pid})).await;
+    assert_eq!(
+        all,
+        json!({"files": ["README.md", "src/main.rs"], "truncated": false})
+    );
+
+    let filtered = c
+        .call(
+            "project.files",
+            json!({"project_id": pid, "query": "main", "limit": 10}),
+        )
+        .await;
+    assert_eq!(
+        filtered,
+        json!({"files": ["src/main.rs"], "truncated": false})
+    );
+
+    let err = c
+        .try_call("project.files", json!({"project_id": 9999}))
+        .await;
+    assert_eq!(err.unwrap_err().0, wire_code(ErrorCode::NotFound));
+}

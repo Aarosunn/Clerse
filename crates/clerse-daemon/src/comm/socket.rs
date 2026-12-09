@@ -2,7 +2,7 @@
 
 use crate::control::permissions;
 use crate::drivers::claude::{self, bad_request, internal, not_found};
-use crate::features::{chat, collections, commands, context, subagents};
+use crate::features::{chat, collections, commands, context, files, subagents};
 use crate::{App, NO_PROJECT, execution};
 use clerse_protocol::{
     Call, CanvasLayout, Event, Node, NodeContent, NodeStatus, Outcome, ProjectId, Request,
@@ -85,9 +85,9 @@ pub async fn accept_loop(app: Arc<App>, listener: UnixListener) {
 
 /// One task per connection; one loop writes both responses and events. `biased` drains queued
 /// events before reading the next request, so a client sees each response followed by the
-/// events it caused, before anything about its next request. Long-running async RPCs
-/// (`chat.describe`) run on spawned tasks and deliver their responses through `resp_tx` so
-/// events and other RPCs on the same connection never block.
+/// events it caused, before anything about its next request. Long-running or blocking async RPCs
+/// (`chat.describe`, `project.files`) run on spawned tasks and deliver their responses through
+/// `resp_tx` so events and other RPCs on the same connection never block.
 async fn serve(app: Arc<App>, stream: UnixStream) {
     let (rd, mut wr) = stream.into_split();
     let mut rd = BufReader::new(rd);
@@ -238,6 +238,32 @@ fn handle_line(
             let tx = resp_tx.clone();
             app.spawn(async move {
                 let res = chat::describe(&app_c, chat_id).await.and_then(to_value);
+                let resp = Response {
+                    id,
+                    outcome: match res {
+                        Ok(v) => Outcome::Result(v),
+                        Err(e) => Outcome::Error(e),
+                    },
+                };
+                let _ = tx.send(encode(&resp));
+            });
+            None
+        }
+        Ok(Request {
+            id,
+            call:
+                Call::ProjectFiles {
+                    project_id,
+                    query,
+                    limit,
+                },
+        }) => {
+            let app_c = app.clone();
+            let tx = resp_tx.clone();
+            app.spawn(async move {
+                let res = files::list(&app_c, project_id, query, limit)
+                    .await
+                    .and_then(to_value);
                 let resp = Response {
                     id,
                     outcome: match res {
@@ -684,7 +710,9 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
         }
         Call::ChatCommands { node_id } => to_value(commands::list(app, node_id)?),
         Call::SubagentList { node_id } => to_value(subagents::list(app, node_id)?),
-        Call::ChatDescribe { .. } => unreachable!("handled asynchronously in handle_line"),
+        Call::ChatDescribe { .. } | Call::ProjectFiles { .. } => {
+            unreachable!("handled asynchronously in handle_line")
+        }
     }
 }
 
