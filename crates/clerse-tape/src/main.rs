@@ -5,7 +5,7 @@ const USAGE: &str = "usage:
   clerse-tape record --daemon <socket> --listen <socket> --out <tape>
   clerse-tape play <tape> --listen <socket> [--speed <f>]
   clerse-tape synth --deltas <N> [--threads <T>] [--gap-ms <G>] --out <tape>
-  clerse-tape drive <socket> <allow|deny|ask|fork> <project-path>";
+  clerse-tape drive <socket> <allow|deny|ask|fork|archive|collections|allow-rule|cost> <project-path>";
 
 /// Value of `--name` in `args`.
 fn flag(args: &[String], name: &str) -> Option<String> {
