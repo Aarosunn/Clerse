@@ -223,9 +223,14 @@ pub fn linked_context(
             sent.entry(k).or_insert(atts);
         }
     }
+    let recv_root = chain
+        .first()
+        .map(|n| n.id)
+        .or_else(|| windows.first().copied())
+        .and_then(|id| crate::drivers::claude::root_of(app, id).ok());
     let mut out = vec![];
     for v in views {
-        for a in render(app, &v, chain) {
+        for a in render(app, &v, chain, recv_root) {
             if !sent
                 .get(&(v.id, a.name.clone()))
                 .is_some_and(|s| s.contains(&a))
@@ -239,13 +244,25 @@ pub fn linked_context(
 
 /// A View as attachments, one per tab. Tabs made by a reply already in `chain` (`t.node_id` in
 /// `chain`, matching the artifact's `t.from === T`) are skipped because this chat's session
-/// already has them; blank notes, empty tabs, and tabs whose tool call is gone are left out.
-/// Progress tabs include the originating chat's current plan items plus the user's own items.
-fn render(app: &App, v: &View, chain: &[Node]) -> Vec<AttachmentInput> {
+/// already has them; Progress tabs whose originating chat (`root_of(t.node_id.or(v.node_id))`) is
+/// the receiving chat are also skipped; blank notes, empty tabs, and tabs whose tool call is gone
+/// are left out. Progress tabs include the originating chat's current plan items plus the user's
+/// own items.
+fn render(app: &App, v: &View, chain: &[Node], recv_root: Option<NodeId>) -> Vec<AttachmentInput> {
     let mut out = vec![];
     for t in &v.tabs {
         if t.node_id.is_some_and(|n| chain.iter().any(|c| c.id == n)) {
             continue;
+        }
+        if t.kind == ViewKind::Progress {
+            let origin = t.node_id.or(v.node_id);
+            if origin.is_some_and(|n| {
+                chain.iter().any(|c| c.id == n)
+                    || recv_root
+                        .is_some_and(|r| crate::drivers::claude::root_of(app, n).ok() == Some(r))
+            }) {
+                continue;
+            }
         }
         let name = if t.title.trim().is_empty() {
             format!("View {}", v.id)
@@ -299,7 +316,7 @@ fn render(app: &App, v: &View, chain: &[Node]) -> Vec<AttachmentInput> {
 /// own checklist items in `t.text`. Returns `None` when neither has anything.
 fn progress_text(app: &App, v: &View, t: &ViewTab) -> Option<String> {
     let mut parts = Vec::new();
-    let plan_node = t.node_id.or(v.node_id).or(v.linked_id);
+    let plan_node = t.node_id.or(v.node_id);
     if let Some(node) = plan_node
         && !app.store.is_hidden(node).ok().unwrap_or(true)
     {
@@ -602,6 +619,91 @@ mod tests {
         chain2.extend([u6, a6]);
         let (sent6, _, _) = f.send_turn(&chain2, &chain2);
         assert!(sent6.is_empty());
+    }
+
+    #[test]
+    fn progress_tab_is_skipped_on_its_own_chat_and_does_not_fall_back_to_linked_id() {
+        let f = Fixture::new();
+        let root1 = f.node(None, Role::User, NodeContent::default());
+        let a1 = f.node(Some(root1.id), Role::Assistant, NodeContent::default());
+        let root2 = f.node(None, Role::User, NodeContent::default());
+        let b1 = f.node(Some(root2.id), Role::Assistant, NodeContent::default());
+
+        f.app
+            .store
+            .update_plan(a1.id, |tasks, _| {
+                tasks.push(PlanTask {
+                    id: "1".into(),
+                    subject: "Own plan item".into(),
+                    description: String::new(),
+                    active_form: None,
+                    status: TaskStatus::InProgress,
+                });
+                true
+            })
+            .unwrap();
+
+        let progress_tab = ViewTab {
+            kind: ViewKind::Progress,
+            title: "progress".into(),
+            node_id: None,
+            tool_use_id: None,
+            path: None,
+            text: None,
+            media_type: None,
+            data: None,
+        };
+
+        // Progress opened from chat 1 (`v.node_id = Some(root1.id)`, `t.node_id = None`),
+        // linked to chat 1: chat 1 must NOT receive its own plan as a progress note.
+        let v_own = create(
+            &f.app,
+            f.pid,
+            Some(root1.id),
+            Some(root1.id),
+            ViewState::Open,
+            vec![progress_tab.clone()],
+        )
+        .unwrap();
+
+        let chain1 = vec![root1.clone(), a1.clone()];
+        let out1 = linked_context(&f.app, f.pid, &[root1.id, a1.id], &chain1).unwrap();
+        assert!(
+            out1.is_empty(),
+            "chat 1 should not receive its own Progress tab: {out1:?}"
+        );
+
+        // Even after `/clear` (`epoch_chain` empty, `windows` still has `root1`), chat 1's own
+        // Progress tab is still owned by chat 1's root and skipped.
+        let out_after_clear = linked_context(&f.app, f.pid, &[root1.id, a1.id], &[]).unwrap();
+        assert!(
+            out_after_clear.is_empty(),
+            "chat 1 should not receive its own Progress tab after clear: {out_after_clear:?}"
+        );
+
+        // Re-linking that same Progress View to chat 2 DOES send chat 1's plan to chat 2.
+        update(&f.app, v_own.id, None, None, Some(root2.id), false).unwrap();
+        let chain2 = vec![root2.clone(), b1.clone()];
+        let out2 = linked_context(&f.app, f.pid, &[root2.id, b1.id], &chain2).unwrap();
+        assert_eq!(out2.len(), 1);
+        assert!(out2[0].1.data.contains("Own plan item"));
+
+        // A Progress View with neither `t.node_id` nor `v.node_id` linked to chat 1 must not
+        // fall back to `v.linked_id` and pull chat 1's own plan.
+        create(
+            &f.app,
+            f.pid,
+            None,
+            Some(root1.id),
+            ViewState::Open,
+            vec![progress_tab],
+        )
+        .unwrap();
+        let out_unowned = linked_context(&f.app, f.pid, &[root1.id, a1.id], &chain1).unwrap();
+        assert!(
+            out_unowned.is_empty(),
+            "unowned Progress tab must not fall back to linked_id: {out_unowned:?}"
+        );
     }
 
     #[test]
