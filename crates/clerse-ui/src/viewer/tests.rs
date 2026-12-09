@@ -387,3 +387,116 @@ fn closing_is_undoable_and_minimise_toggles() {
     );
     assert_eq!(m.undo(), vec![with(ViewState::Open, Some(2), false)]);
 }
+
+fn tab_of_kind(kind: ViewKind, text: Option<&str>, data: Option<&str>) -> ViewTab {
+    ViewTab {
+        kind,
+        title: "t".into(),
+        node_id: None,
+        tool_use_id: None,
+        path: None,
+        text: text.map(Into::into),
+        media_type: data.map(|_| "image/png".into()),
+        data: data.map(Into::into),
+    }
+}
+
+#[test]
+fn an_image_tab_draws_its_picture_from_the_bytes_it_holds() {
+    use base64::Engine;
+    let bytes = [0x89u8, b'P', b'N', b'G', 1, 2, 3];
+    let data = base64::engine::general_purpose::STANDARD.encode(bytes);
+    let (_, _, body) = tab_window(&model(), &tab_of_kind(ViewKind::Image, None, Some(&data)));
+    assert_eq!(
+        body,
+        Body::Image {
+            media_type: "image/png".into(),
+            bytes: bytes.to_vec().into()
+        }
+    );
+    // Bytes that are not base64 say so instead of drawing nothing.
+    let (_, _, body) = tab_window(&model(), &tab_of_kind(ViewKind::Image, None, Some("%%%")));
+    assert!(matches!(body, Body::Terminal { .. }), "{body:?}");
+}
+
+#[test]
+fn a_note_tab_is_an_editor_holding_its_text() {
+    for text in ["", "hi"] {
+        let tab = tab_of_kind(ViewKind::Note, Some(text), None);
+        let (kind, _, body) = tab_window(&model(), &tab);
+        assert_eq!(kind, WinKind::Note);
+        assert_eq!(body, Body::Note { text: text.into() });
+    }
+}
+
+#[test]
+fn a_note_is_named_by_its_first_line() {
+    assert_eq!(note_name(""), "note");
+    assert_eq!(note_name("  \n\n"), "note");
+    assert_eq!(note_name("retry idea\nmore"), "retry idea");
+    assert_eq!(note_name("\n\n  later line\nx"), "later line");
+    assert_eq!(note_name(&"é".repeat(40)), "é".repeat(NOTE_NAME_MAX));
+    // The daemon refuses control characters in a title.
+    assert_eq!(note_name("a\tb\r"), "ab");
+}
+
+#[test]
+fn editing_a_note_rewrites_its_text_and_name_in_the_views_tab_list() {
+    let mut m = model();
+    let note = tab_of_kind(ViewKind::Note, Some(""), None);
+    let other = tab_of_kind(ViewKind::File, Some("f"), None);
+    m.apply(Event::ViewUpdated {
+        view: view_of(5, vec![other.clone(), note]),
+    });
+    let Some(Call::ViewUpdate {
+        view_id: 5,
+        tabs: Some(tabs),
+        ..
+    }) = note_text_call(&m, 5, 1, "retry idea\nmore")
+    else {
+        panic!("a tab-list update")
+    };
+    assert_eq!(tabs[0], other, "the other tab is sent as it was");
+    assert_eq!(tabs[1].text.as_deref(), Some("retry idea\nmore"));
+    assert_eq!(tabs[1].title, "retry idea");
+    // A tab that is gone, or not a note, is left alone.
+    assert_eq!(note_text_call(&m, 5, 2, "x"), None);
+    assert_eq!(note_text_call(&m, 5, 0, "x"), None);
+    assert_eq!(note_text_call(&m, 9, 0, "x"), None);
+}
+
+#[test]
+fn note_saves_wait_for_a_quiet_moment_after_the_last_edit() {
+    let mut s = NoteSaves::default();
+    assert!(s.due(0).is_empty());
+    s.edit((5, 0), "a".into(), 1000);
+    s.edit((5, 0), "ab".into(), 1300);
+    assert!(s.due(1700).is_empty(), "400 ms after the last edit");
+    assert_eq!(s.due(1800), vec![(5, 0)]);
+    // Taking it (the editor lost focus) saves the latest text now, once.
+    assert_eq!(s.take((5, 0)).as_deref(), Some("ab"));
+    assert_eq!(s.take((5, 0)), None);
+    assert!(s.due(9999).is_empty());
+}
+
+#[test]
+fn the_add_menus_note_is_an_empty_unlinked_view_at_the_selected_chat() {
+    let m = model();
+    let calls = note_view(&m, Some(2)).unwrap();
+    let [
+        Call::ViewCreate {
+            project_id: 1,
+            node_id: Some(2),
+            linked_id: None,
+            tabs,
+            ..
+        },
+    ] = &calls[..]
+    else {
+        panic!("{calls:?}")
+    };
+    assert_eq!(tabs.len(), 1);
+    assert_eq!(tabs[0].kind, ViewKind::Note);
+    assert_eq!(tabs[0].text.as_deref(), Some(""));
+    assert!(note_view(&m, None).is_err(), "a View belongs to a chat");
+}

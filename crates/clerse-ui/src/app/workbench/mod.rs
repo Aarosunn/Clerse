@@ -69,13 +69,13 @@ pub enum Source {
     Live(Box<Live>),
 }
 
-/// The rail Add drawer's rows. Note waits for a note editor (docs/status/HUMAN.md).
-const ADD_ROWS: [ui::DrawerRow; 5] = [
+/// The rail Add drawer's rows, as the artifact's `.pb-menu`: Progress is not here, a chat's
+/// progress tab is reached from the chat.
+const ADD_ROWS: [ui::DrawerRow; 4] = [
     ui::DrawerRow::new("Chat", Icon::MessageSquare, false),
-    ui::DrawerRow::new("Note", Icon::Note, true),
+    ui::DrawerRow::new("Note", Icon::Note, false),
     ui::DrawerRow::new("Image", Icon::Image, false),
     ui::DrawerRow::new("File", Icon::File, false),
-    ui::DrawerRow::new("Progress", Icon::Check, false),
 ];
 
 /// An open rename field: the rules (`Rename`), the text input, and the blur watch that saves it.
@@ -135,8 +135,9 @@ pub struct Workbench {
     /// A Viewer's tab chip (attachment id) grabbed at this screen point: released elsewhere, it
     /// moves or tears off (`drop_tab`).
     pub(crate) tab_drag: Option<(WinId, Point<Pixels>)>,
-    /// A torn-off tab waits for its new View: (newest View id before it, drop point in canvas px).
-    pub(crate) torn_off: Option<(clerse_protocol::ViewId, f32, f32)>,
+    /// A new View waits for its place (a torn-off tab's drop point, the Add menu's screen
+    /// centre): (newest View id before it, top-left in canvas px).
+    pub(crate) new_view_at: Option<(clerse_protocol::ViewId, f32, f32)>,
     /// The View window whose chain the pointer is on (its link preview is drawn).
     pub(crate) link_hover: Option<WinId>,
     /// Last pointer position of a middle-button pan (it starts anywhere, also over a window).
@@ -166,6 +167,11 @@ pub struct Workbench {
     /// The launch splash over the canvas (live mode, once per launch; `--fixture splash`).
     pub(crate) splash: Option<Splash>,
     _tasks: Vec<Task<()>>,
+    /// Edited note text on its way to the daemon (`views`), and the timer that sends it.
+    pub(crate) note_saves: crate::viewer::NoteSaves,
+    pub(crate) note_timer: Option<Task<()>>,
+    /// The window of a new empty note: its editor takes the keyboard when it appears.
+    pub(crate) focus_note: Option<WinId>,
     /// run7 G3: the btw panel and history window (`btw`), the hover radials (`radial`).
     pub(crate) btw: crate::btw::Btw,
     pub(crate) radial: crate::popups::radial::Radial,
@@ -220,6 +226,21 @@ impl Workbench {
     /// Show the launch splash (the `splash` dev fixture; live mode starts with it).
     pub fn show_splash(&mut self) {
         self.splash = Some(Splash::new());
+    }
+
+    /// Put the keyboard in the first note tab on the canvas (the `canvas-note` dev fixture).
+    pub fn focus_first_note(&mut self) {
+        self.focus_note = self
+            .scene
+            .windows
+            .iter()
+            .find(|w| matches!(w.body, Body::Note { .. }))
+            .map(|w| w.id);
+    }
+
+    /// Open the rail's Add menu (the `canvas-add-menu` dev fixture).
+    pub fn show_add_menu(&mut self) {
+        self.add_open = true;
     }
 
     /// Live mode without a connection (tests drive the model directly).
@@ -297,7 +318,7 @@ impl Workbench {
             switcher: None,
             switcher_at: 0.,
             tab_drag: None,
-            torn_off: None,
+            new_view_at: None,
             link_hover: None,
             mid_drag: None,
             last_canvas: None,
@@ -315,6 +336,9 @@ impl Workbench {
             frozen_ms: None,
             splash: None,
             _tasks: vec![],
+            note_saves: Default::default(),
+            note_timer: None,
+            focus_note: None,
             btw: Default::default(),
             radial: Default::default(),
             folder_picker: crate::hub::picker::pick_with_yazi,

@@ -183,6 +183,10 @@ impl Workbench {
         {
             return self.close_btw(window, cx);
         }
+        // Esc in a note editor leaves it (which saves it) and nothing else.
+        if self.note_focused(window, cx) {
+            return window.focus(&self.focus);
+        }
         // A dropped Esc (the request card's grace period) leaves the focus in the composer too.
         if self.model_key("escape", false, window, cx) {
             window.focus(&self.focus);
@@ -216,6 +220,7 @@ impl Workbench {
             || self.path_input.read(cx).focus.is_focused(window)
             || self.renaming.is_some()
             || self.btw_focused(window, cx)
+            || self.note_focused(window, cx)
         {
             return;
         }

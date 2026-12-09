@@ -17,6 +17,7 @@ use gpui::{
     relative, size,
 };
 
+use super::text_pos::{next_boundary, prev_boundary, range8, utf16_at};
 use clerse_theme::tokens::{TEXT, TEXT_PLACEHOLDER, TITLE_SELECTION_A, color, color_a};
 
 actions!(
@@ -79,16 +80,10 @@ impl TextInput {
     }
 
     fn prev(&self, i: usize) -> usize {
-        self.content[..i]
-            .char_indices()
-            .last()
-            .map_or(0, |(j, _)| j)
+        prev_boundary(&self.content, i)
     }
     fn next(&self, i: usize) -> usize {
-        self.content[i..]
-            .chars()
-            .next()
-            .map_or(i, |c| i + c.len_utf8())
+        next_boundary(&self.content, i)
     }
     fn backspace(&mut self, _: &Backspace, w: &mut Window, cx: &mut Context<Self>) {
         let start = if self.all { 0 } else { self.prev(self.cursor) };
@@ -140,22 +135,10 @@ impl TextInput {
     }
 
     fn utf16(&self, utf8: usize) -> usize {
-        self.content[..utf8].encode_utf16().count()
+        utf16_at(&self.content, utf8)
     }
-    fn utf8(&self, utf16: usize) -> usize {
-        let mut n = 0;
-        for (i, c) in self.content.char_indices() {
-            if n >= utf16 {
-                return i;
-            }
-            n += c.len_utf16();
-        }
-        self.content.len()
-    }
-    /// UTF-16 range to UTF-8, ordered (an IME may send start > end).
     fn range8(&self, r: &Range<usize>) -> Range<usize> {
-        let (a, b) = (self.utf8(r.start), self.utf8(r.end));
-        a.min(b)..a.max(b)
+        range8(&self.content, r)
     }
     /// Replace the whole text (per-window drafts), cursor at the end.
     pub fn set_text(&mut self, text: String) {

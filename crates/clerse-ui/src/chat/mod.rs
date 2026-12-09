@@ -4,8 +4,11 @@ pub mod attach;
 pub mod input;
 pub mod items;
 pub mod live;
+pub mod note_buffer;
+pub mod note_editor;
 pub mod queue;
 pub mod stream;
+mod text_pos;
 pub mod window;
 
 mod composer;

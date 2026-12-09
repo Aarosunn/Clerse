@@ -86,7 +86,7 @@ icons! {
     Pencil => "pencil",
     // Terminal as a wide rounded rectangle (tabs and margin).
     TerminalWide => "terminal-wide",
-    // Two boxes joined by an elbow with clear space (rail Canvas button).
+    // Two boxes joined by an elbow with clear space (Lucide workflow).
     Flow => "flow",
     // Closed folder with the tab bar (Lucide folder-closed): menu collections and breadcrumbs.
     FolderClosed => "folder-closed",
@@ -118,6 +118,9 @@ icons! {
     // The settings sheet's Usage and Cost sections (Lucide gauge and coins, ISC).
     Gauge => "gauge",
     Coins => "coins",
+
+    // The mark as an outline, for the rail's Clerse button (index.html `#rl-home`).
+    ClerseOutline => "clerse-outline",
 
     // Always-allowed tools on the Permissions page (menu.js `TOOL_IC`; Lucide file-diff and
     // book-open, ISC): Edit and Write, WebFetch.

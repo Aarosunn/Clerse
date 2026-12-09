@@ -1,0 +1,666 @@
+//! The multi-line text area of a Working Note tab (`.tv-note` in the artifact): wraps, caret,
+//! mouse and shift-arrow selection, clipboard, undo. The editing rules are `NoteBuffer`; this
+//! draws it, maps keys and the platform's IME calls onto it, and tells its owner when the text
+//! changed (`NoteEvent`). Enter is a newline here (the composer's `Submit` action, reused so
+//! both editors share the `TextInput` key context that keeps canvas letter keys out).
+
+use std::ops::Range;
+
+use gpui::{
+    App, Bounds, ClipboardItem, Context, ElementId, ElementInputHandler, Entity,
+    EntityInputHandler, FocusHandle, Focusable, GlobalElementId, LayoutId, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, Style, Subscription,
+    TextAlign, TextRun, UTF16Selection, Window, actions, fill, point, prelude::*, px, relative,
+    size,
+};
+
+use super::input::{Backspace, Down, End, Home, Left, Right, Submit, Up};
+use super::note_buffer::NoteBuffer;
+use super::text_pos::{range8, utf16_at};
+use clerse_theme::components as ui;
+use clerse_theme::tokens::{
+    NOTE_PLACEHOLDER, TEXT, TITLE_SELECTION_A, TYPE_BODY, color, color_a, u,
+};
+
+actions!(
+    note_editor,
+    [
+        Delete,
+        SelectLeft,
+        SelectRight,
+        SelectUp,
+        SelectDown,
+        SelectHome,
+        SelectEnd,
+        SelectAll,
+        Copy,
+        Cut,
+        Paste,
+        Undo,
+        Redo
+    ]
+);
+
+/// Key context that adds the note editor's own bindings (clipboard, selection, undo) on top of
+/// `input::CONTEXT` (the editor's element has both: "TextInput NoteEditor"); the composer's input
+/// does not have it, so ctrl-v still attaches there.
+pub const NOTE_CONTEXT: &str = "NoteEditor";
+
+/// What the owner of a note editor hears.
+pub enum NoteEvent {
+    /// The text changed (typed, pasted, undone): save it, debounced.
+    Edited,
+    /// The editor lost focus: save now.
+    Blurred,
+}
+
+impl gpui::EventEmitter<NoteEvent> for NoteEditor {}
+
+/// Min height of the text area (artifact `min-height: 120px`), design px.
+const MIN_H: f32 = 120.;
+
+pub struct NoteEditor {
+    pub focus: FocusHandle,
+    buf: NoteBuffer,
+    marked: Option<Range<usize>>,
+    /// A mouse drag that started in the text is selecting.
+    selecting: bool,
+    /// Where the caret was asked to go with Up / Down: its x is kept across short lines.
+    wanted_x: Option<Pixels>,
+    layout: Option<Layout>,
+    _focus_watch: [Subscription; 2],
+}
+
+/// What the last paint shaped: enough to turn a byte offset into a point and back.
+struct Layout {
+    origin: Point<Pixels>,
+    line_height: Pixels,
+    /// One entry per `\n`-separated line: its first byte and its wrapped shape.
+    lines: Vec<(usize, gpui::WrappedLine)>,
+    /// Nothing typed: the lines are the placeholder, and every offset is the origin.
+    placeholder: bool,
+}
+
+impl Layout {
+    /// Top of line `k` relative to the origin.
+    fn top(&self, k: usize) -> Pixels {
+        self.lines[..k]
+            .iter()
+            .map(|(_, l)| l.size(self.line_height).height)
+            .fold(px(0.), |a, h| a + h)
+    }
+    fn point_of(&self, at: usize) -> Point<Pixels> {
+        if self.placeholder {
+            return self.origin;
+        }
+        let k = self.lines.iter().rposition(|(s, _)| *s <= at).unwrap_or(0);
+        let (start, line) = &self.lines[k];
+        let p = line
+            .position_for_index(at - start, self.line_height)
+            .unwrap_or_default();
+        self.origin + point(p.x, self.top(k) + p.y)
+    }
+    fn index_at(&self, p: Point<Pixels>) -> usize {
+        if self.placeholder {
+            return 0;
+        }
+        let rel = p - self.origin;
+        let mut k = 0;
+        while k + 1 < self.lines.len() && self.top(k + 1) <= rel.y {
+            k += 1;
+        }
+        let (start, line) = &self.lines[k];
+        // Below the text, the line's last row: gpui has no index for a row past the wraps.
+        let last_row = line.size(self.line_height).height - self.line_height * 0.5;
+        let local = point(
+            rel.x.max(px(0.)),
+            (rel.y - self.top(k)).clamp(px(0.), last_row),
+        );
+        let i = match line.closest_index_for_position(local, self.line_height) {
+            Ok(i) | Err(i) => i,
+        };
+        start + i.min(line.len())
+    }
+}
+
+impl NoteEditor {
+    pub fn new(text: &str, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let focus = cx.focus_handle();
+        // As `TextInput`: a repaint on focus changes puts the input handler (and the caret) in,
+        // or takes them out, of a cached canvas frame.
+        let _focus_watch = [
+            cx.on_focus(&focus, window, |_, _, cx| cx.notify()),
+            cx.on_blur(&focus, window, |_, _, cx| {
+                cx.emit(NoteEvent::Blurred);
+                cx.notify();
+            }),
+        ];
+        Self {
+            focus,
+            buf: NoteBuffer::new(text),
+            marked: None,
+            selecting: false,
+            wanted_x: None,
+            layout: None,
+            _focus_watch,
+        }
+    }
+
+    pub fn text(&self) -> &str {
+        self.buf.text()
+    }
+
+    /// The stored text changed outside (another client, a reload): show it.
+    pub fn set_text(&mut self, text: &str, cx: &mut Context<Self>) {
+        if self.buf.text() != text {
+            self.buf.reset(text);
+            self.marked = None;
+            cx.notify();
+        }
+    }
+
+    /// Run an edit on the buffer: the text changed, so tell the owner.
+    fn edited(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut NoteBuffer)) {
+        f(&mut self.buf);
+        self.changed(cx);
+    }
+    fn changed(&mut self, cx: &mut Context<Self>) {
+        self.wanted_x = None;
+        self.marked = None;
+        cx.emit(NoteEvent::Edited);
+        cx.notify();
+    }
+    /// A caret move (no text change).
+    fn moved(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut NoteBuffer)) {
+        f(&mut self.buf);
+        self.wanted_x = None;
+        cx.notify();
+    }
+
+    /// Up / Down by one visual row (`select` extends the selection); the first / last row goes
+    /// to the start / end of the text.
+    fn step_row(&mut self, down: bool, select: bool, cx: &mut Context<Self>) {
+        let Some(l) = &self.layout else { return };
+        let at = l.point_of(self.buf.cursor());
+        let x = *self.wanted_x.get_or_insert(at.x);
+        let target = point(
+            x,
+            at.y + if down {
+                l.line_height * 1.5
+            } else {
+                -l.line_height * 0.5
+            },
+        );
+        let to = if target.y < l.origin.y {
+            0
+        } else {
+            l.index_at(target)
+        };
+        let to = if down && to == self.buf.cursor() {
+            self.buf.text().len()
+        } else {
+            to
+        };
+        let wanted = self.wanted_x;
+        self.buf.move_to(to, select);
+        self.wanted_x = wanted;
+        cx.notify();
+    }
+
+    fn backspace(&mut self, _: &Backspace, _: &mut Window, cx: &mut Context<Self>) {
+        self.edited(cx, NoteBuffer::backspace);
+    }
+    fn delete(&mut self, _: &Delete, _: &mut Window, cx: &mut Context<Self>) {
+        self.edited(cx, NoteBuffer::delete);
+    }
+    fn newline(&mut self, _: &Submit, _: &mut Window, cx: &mut Context<Self>) {
+        self.edited(cx, |b| b.replace(None, "\n"));
+    }
+    fn left(&mut self, _: &Left, _: &mut Window, cx: &mut Context<Self>) {
+        self.moved(cx, |b| b.left(false));
+    }
+    fn right(&mut self, _: &Right, _: &mut Window, cx: &mut Context<Self>) {
+        self.moved(cx, |b| b.right(false));
+    }
+    fn home(&mut self, _: &Home, _: &mut Window, cx: &mut Context<Self>) {
+        self.moved(cx, |b| b.home(false));
+    }
+    fn end(&mut self, _: &End, _: &mut Window, cx: &mut Context<Self>) {
+        self.moved(cx, |b| b.end(false));
+    }
+    fn up(&mut self, _: &Up, _: &mut Window, cx: &mut Context<Self>) {
+        self.step_row(false, false, cx);
+    }
+    fn down(&mut self, _: &Down, _: &mut Window, cx: &mut Context<Self>) {
+        self.step_row(true, false, cx);
+    }
+    fn select_left(&mut self, _: &SelectLeft, _: &mut Window, cx: &mut Context<Self>) {
+        self.moved(cx, |b| b.left(true));
+    }
+    fn select_right(&mut self, _: &SelectRight, _: &mut Window, cx: &mut Context<Self>) {
+        self.moved(cx, |b| b.right(true));
+    }
+    fn select_home(&mut self, _: &SelectHome, _: &mut Window, cx: &mut Context<Self>) {
+        self.moved(cx, |b| b.home(true));
+    }
+    fn select_end(&mut self, _: &SelectEnd, _: &mut Window, cx: &mut Context<Self>) {
+        self.moved(cx, |b| b.end(true));
+    }
+    fn select_up(&mut self, _: &SelectUp, _: &mut Window, cx: &mut Context<Self>) {
+        self.step_row(false, true, cx);
+    }
+    fn select_down(&mut self, _: &SelectDown, _: &mut Window, cx: &mut Context<Self>) {
+        self.step_row(true, true, cx);
+    }
+    fn select_all(&mut self, _: &SelectAll, _: &mut Window, cx: &mut Context<Self>) {
+        self.moved(cx, NoteBuffer::select_all);
+    }
+    fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
+        let sel = self.buf.selected_text();
+        if !sel.is_empty() {
+            cx.write_to_clipboard(ClipboardItem::new_string(sel.to_string()));
+        }
+    }
+    fn cut(&mut self, _: &Cut, w: &mut Window, cx: &mut Context<Self>) {
+        self.copy(&Copy, w, cx);
+        if !self.buf.selected_text().is_empty() {
+            self.edited(cx, NoteBuffer::backspace);
+        }
+    }
+    fn paste(&mut self, _: &Paste, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(t) = cx.read_from_clipboard().and_then(|c| c.text()) {
+            self.edited(cx, |b| b.replace(None, &t.replace("\r\n", "\n")));
+        }
+    }
+    fn undo(&mut self, _: &Undo, _: &mut Window, cx: &mut Context<Self>) {
+        if self.buf.undo() {
+            self.changed(cx);
+        }
+    }
+    fn redo(&mut self, _: &Redo, _: &mut Window, cx: &mut Context<Self>) {
+        if self.buf.redo() {
+            self.changed(cx);
+        }
+    }
+
+    fn mouse_down(&mut self, e: &MouseDownEvent, w: &mut Window, cx: &mut Context<Self>) {
+        self.focus.focus(w);
+        self.selecting = true;
+        self.mouse_to(e.position, e.modifiers.shift, cx);
+        cx.stop_propagation();
+    }
+    fn mouse_move(&mut self, e: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if self.selecting && e.dragging() {
+            self.mouse_to(e.position, true, cx);
+        }
+    }
+    fn mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, _: &mut Context<Self>) {
+        self.selecting = false;
+    }
+    fn mouse_to(&mut self, at: Point<Pixels>, select: bool, cx: &mut Context<Self>) {
+        if let Some(l) = &self.layout {
+            let to = l.index_at(at);
+            self.moved(cx, |b| b.move_to(to, select));
+        }
+    }
+
+    fn utf16(&self, utf8: usize) -> usize {
+        utf16_at(self.buf.text(), utf8)
+    }
+}
+
+impl EntityInputHandler for NoteEditor {
+    fn text_for_range(
+        &mut self,
+        r: Range<usize>,
+        actual: &mut Option<Range<usize>>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<String> {
+        let r = range8(self.buf.text(), &r);
+        actual.replace(self.utf16(r.start)..self.utf16(r.end));
+        Some(self.buf.text()[r].to_string())
+    }
+    fn selected_text_range(
+        &mut self,
+        _: bool,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<UTF16Selection> {
+        let s = self.buf.selection();
+        Some(UTF16Selection {
+            range: self.utf16(s.start)..self.utf16(s.end),
+            reversed: self.buf.cursor() == s.start && !s.is_empty(),
+        })
+    }
+    fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
+        self.marked
+            .as_ref()
+            .map(|r| self.utf16(r.start)..self.utf16(r.end))
+    }
+    fn unmark_text(&mut self, _: &mut Window, _: &mut Context<Self>) {
+        self.marked = None;
+    }
+    fn replace_text_in_range(
+        &mut self,
+        r: Option<Range<usize>>,
+        text: &str,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let range = r.map(|r| range8(self.buf.text(), &r)).or(self
+            .marked
+            .take()
+            .filter(|m| m.end <= self.buf.text().len()));
+        self.edited(cx, |b| b.replace(range, text));
+    }
+    fn replace_and_mark_text_in_range(
+        &mut self,
+        r: Option<Range<usize>>,
+        text: &str,
+        _sel: Option<Range<usize>>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.replace_text_in_range(r, text, w, cx);
+        // The preedit sits where the replaced range started: just before the caret it left.
+        let end = self.buf.cursor();
+        self.marked = (!text.is_empty()).then(|| end - text.len()..end);
+    }
+    fn bounds_for_range(
+        &mut self,
+        r: Range<usize>,
+        _: Bounds<Pixels>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<Bounds<Pixels>> {
+        let l = self.layout.as_ref()?;
+        let r = range8(self.buf.text(), &r);
+        let (a, b) = (l.point_of(r.start), l.point_of(r.end));
+        Some(Bounds::from_corners(
+            a,
+            point(b.x.max(a.x), b.y + l.line_height),
+        ))
+    }
+    fn character_index_for_point(
+        &mut self,
+        p: Point<Pixels>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<usize> {
+        let at = self.layout.as_ref()?.index_at(p);
+        Some(self.utf16(at))
+    }
+}
+
+/// Shapes the text for the width it is given, paints selection, text and caret, and registers
+/// the input handler for the frame.
+struct NoteText(Entity<NoteEditor>);
+
+impl IntoElement for NoteText {
+    type Element = Self;
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+/// What `NoteText` carries from request_layout to paint.
+struct Shaping {
+    font: gpui::Font,
+    font_size: Pixels,
+    line_height: Pixels,
+}
+
+fn shape(
+    text: &SharedString,
+    sh: &Shaping,
+    c: gpui::Hsla,
+    wrap: Option<Pixels>,
+    window: &Window,
+) -> Vec<gpui::WrappedLine> {
+    let run = TextRun {
+        len: text.len(),
+        font: sh.font.clone(),
+        color: c,
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    window
+        .text_system()
+        .shape_text(text.clone(), sh.font_size, &[run], wrap, None)
+        .map(|lines| lines.into_vec())
+        .unwrap_or_default()
+}
+
+impl Element for NoteText {
+    type RequestLayoutState = Shaping;
+    type PrepaintState = Layout;
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Shaping) {
+        let style = window.text_style();
+        let sh = Shaping {
+            font: style.font(),
+            font_size: style.font_size.to_pixels(window.rem_size()),
+            line_height: window.line_height(),
+        };
+        // The height depends on how the text wraps at the width the layout gives it.
+        let (text, _) = shown(self.0.read(cx));
+        let measure = Shaping {
+            font: sh.font.clone(),
+            ..sh
+        };
+        let id =
+            window.request_measured_layout(Style::default(), move |known, avail, window, _| {
+                let width = known.width.or(match avail.width {
+                    gpui::AvailableSpace::Definite(w) => Some(w),
+                    _ => None,
+                });
+                let rows: usize = shape(&text, &measure, gpui::black(), width, window)
+                    .iter()
+                    .map(|l| l.wrap_boundaries().len() + 1)
+                    .sum();
+                size(width.unwrap_or_default(), measure.line_height * rows.max(1))
+            });
+        (id, sh)
+    }
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        sh: &mut Shaping,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Layout {
+        let (text, placeholder) = shown(self.0.read(cx));
+        let c = color(if placeholder { NOTE_PLACEHOLDER } else { TEXT });
+        let shaped = shape(&text, sh, c, Some(bounds.size.width), window);
+        let mut start = 0;
+        let lines = shaped
+            .into_iter()
+            .map(|l| {
+                let s = start;
+                start += l.len() + 1;
+                (s, l)
+            })
+            .collect();
+        Layout {
+            origin: bounds.origin,
+            line_height: sh.line_height,
+            lines,
+            placeholder,
+        }
+    }
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut Shaping,
+        layout: &mut Layout,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let (focus, sel, cursor) = {
+            let e = self.0.read(cx);
+            (e.focus.clone(), e.buf.selection(), e.buf.cursor())
+        };
+        window.handle_input(&focus, ElementInputHandler::new(bounds, self.0.clone()), cx);
+        let lh = layout.line_height;
+        if !sel.is_empty() && !layout.placeholder {
+            let (a, b) = (layout.point_of(sel.start), layout.point_of(sel.end));
+            let mut y = a.y;
+            while y <= b.y {
+                let x0 = if y == a.y { a.x } else { bounds.left() };
+                let x1 = if y == b.y { b.x } else { bounds.right() };
+                window.paint_quad(fill(
+                    Bounds::new(point(x0, y), size((x1 - x0).max(px(0.)), lh)),
+                    color_a(TITLE_SELECTION_A),
+                ));
+                y += lh;
+            }
+        }
+        let mut top = px(0.);
+        for (_, line) in &layout.lines {
+            let origin = bounds.origin + point(px(0.), top);
+            line.paint(origin, lh, TextAlign::Left, Some(bounds), window, cx)
+                .ok();
+            top += line.size(lh).height;
+        }
+        if focus.is_focused(window) {
+            let k = f32::from(window.rem_size()) / 16.;
+            let p = layout.point_of(cursor);
+            window.paint_quad(fill(Bounds::new(p, size(px(1.5 * k), lh)), color(TEXT)));
+        }
+        let drawn = std::mem::replace(
+            layout,
+            Layout {
+                origin: bounds.origin,
+                line_height: lh,
+                lines: Vec::new(),
+                placeholder: false,
+            },
+        );
+        self.0.update(cx, |e, _| e.layout = Some(drawn));
+    }
+}
+
+/// The text to draw (the hint while empty) and whether it is the hint.
+fn shown(e: &NoteEditor) -> (SharedString, bool) {
+    if e.buf.text().is_empty() {
+        ("Write a note".into(), true)
+    } else {
+        (e.buf.text().to_string().into(), false)
+    }
+}
+
+impl Render for NoteEditor {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        ui::text(TYPE_BODY, TEXT)
+            .line_height(relative(1.6))
+            .debug_selector(|| "note-editor".into())
+            .key_context("TextInput NoteEditor")
+            .track_focus(&self.focus)
+            .on_action(cx.listener(Self::backspace))
+            .on_action(cx.listener(Self::delete))
+            .on_action(cx.listener(Self::newline))
+            .on_action(cx.listener(Self::left))
+            .on_action(cx.listener(Self::right))
+            .on_action(cx.listener(Self::home))
+            .on_action(cx.listener(Self::end))
+            .on_action(cx.listener(Self::up))
+            .on_action(cx.listener(Self::down))
+            .on_action(cx.listener(Self::select_left))
+            .on_action(cx.listener(Self::select_right))
+            .on_action(cx.listener(Self::select_home))
+            .on_action(cx.listener(Self::select_end))
+            .on_action(cx.listener(Self::select_up))
+            .on_action(cx.listener(Self::select_down))
+            .on_action(cx.listener(Self::select_all))
+            .on_action(cx.listener(Self::copy))
+            .on_action(cx.listener(Self::cut))
+            .on_action(cx.listener(Self::paste))
+            .on_action(cx.listener(Self::undo))
+            .on_action(cx.listener(Self::redo))
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
+            .on_mouse_move(cx.listener(Self::mouse_move))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
+            .w_full()
+            .min_h(u(MIN_H))
+            .whitespace_normal()
+            .cursor_text()
+            .child(NoteText(cx.entity()))
+    }
+}
+
+impl Focusable for NoteEditor {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::TestAppContext;
+
+    fn drawn<'a>(
+        text: &str,
+        cx: &'a mut TestAppContext,
+    ) -> (Entity<NoteEditor>, &'a mut gpui::VisualTestContext) {
+        let (e, cx) = cx.add_window_view(|w, cx| NoteEditor::new(text, w, cx));
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+        (e, cx)
+    }
+
+    /// Up / Down move by visual rows and keep the column across a short line; they need the
+    /// layout the last paint made.
+    #[gpui::test]
+    fn up_and_down_move_by_row_and_keep_the_column(cx: &mut TestAppContext) {
+        let (e, cx) = drawn("abcd\nx\nefgh", cx);
+        e.update_in(cx, |e, w, cx| {
+            e.buf.move_to(3, false);
+            e.down(&Down, w, cx);
+            assert_eq!(e.buf.cursor(), 6, "the short line's end");
+            e.down(&Down, w, cx);
+            assert_eq!(e.buf.cursor(), 10, "the column comes back");
+            e.down(&Down, w, cx);
+            assert_eq!(e.buf.cursor(), 11, "past the last row: the end");
+            e.up(&Up, w, cx);
+            e.up(&Up, w, cx);
+            assert_eq!(e.buf.cursor(), 3);
+            e.up(&Up, w, cx);
+            assert_eq!(e.buf.cursor(), 0, "past the first row: the start");
+        });
+    }
+
+    /// A press puts the caret at the character under the pointer.
+    #[gpui::test]
+    fn a_click_puts_the_caret_under_the_pointer(cx: &mut TestAppContext) {
+        let (e, cx) = drawn("ab\ncd", cx);
+        let b = cx.debug_bounds("note-editor").expect("drawn");
+        let lh = e.read_with(cx, |e, _| e.layout.as_ref().unwrap().line_height);
+        // The right end of the second row is past its text: the caret goes to the end.
+        cx.simulate_click(
+            b.origin + point(b.size.width - px(2.), lh * 1.5),
+            Default::default(),
+        );
+        assert_eq!(e.read_with(cx, |e, _| e.buf.cursor()), 5);
+        cx.simulate_click(b.origin + point(px(1.), lh * 0.5), Default::default());
+        assert_eq!(e.read_with(cx, |e, _| e.buf.cursor()), 0);
+    }
+}

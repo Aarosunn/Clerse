@@ -3,13 +3,11 @@
 use super::*;
 
 impl Workbench {
-    /// Rail buttons: the keys they stand for (same rules: never while typing). Canvas
-    /// is `c`, New opens the Add drawer, Inbox and Settings open the menu (`tab`) with their sheet
-    /// up (Waiting, H6; Settings).
+    /// Rail buttons. Add opens the drawer, `?` the keys sheet, the logo and Clerse the Hub;
+    /// Waiting and Settings open the menu (`tab`) with their sheet up.
     pub(crate) fn rail(&mut self, a: ui::RailAction, window: &mut Window, cx: &mut Context<Self>) {
         use ui::RailAction as R;
-        let keys: &[&str] = match a {
-            R::Canvas => &["c"],
+        match a {
             // `+` opens the Add drawer (ctrl-n and the menu's "Add a workspace" still add one).
             R::New => {
                 if self.on_canvas() {
@@ -22,18 +20,24 @@ impl Workbench {
                 }
                 return;
             }
-            R::Inbox | R::Settings => &["tab"],
-            // The logo is the crumb's workspace name: one path to the menu home.
-            R::Home => return self.crumb_home(window, cx),
-            R::Daemon => return,
-        };
+            R::Keys => {
+                // Out of the composer first: the next key closes the sheet, it is not text.
+                self.leave_composer(window, cx);
+                if let Some(l) = self.live_mut() {
+                    l.model.help = !l.model.help;
+                    cx.notify();
+                }
+                return;
+            }
+            // The logo and Clerse are the crumb's workspace name: one path to the menu home.
+            R::Home | R::Clerse => return self.crumb_home(window, cx),
+            R::Inbox | R::Settings => {}
+        }
         // A click is explicit, unlike a key typed into the composer: leave the composer (as Esc
         // would, the draft stays) and act (F verify4 25b/25d).
         self.leave_composer(window, cx);
-        for k in keys {
-            if !self.model_key(k, false, window, cx) {
-                return;
-            }
+        if !self.model_key("tab", false, window, cx) {
+            return;
         }
         if let Some(l) = self.live_mut()
             && l.model.view == View::Menu
@@ -61,15 +65,15 @@ impl Workbench {
         }
     }
 
-    /// A row of the Add drawer: Chat starts a new root chat, Progress shows the chat's progress
-    /// tab, Image / File pick a file into a new View at the selected message.
+    /// A row of the Add drawer: Chat starts a new root chat; Note, Image and File make a View
+    /// (Image / File pick the file first) that is not linked and sits at the screen centre.
     pub(crate) fn add_pick(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
         if ADD_ROWS.get(row).is_none_or(|r| r.disabled) {
             return;
         }
         self.add_open = false;
         match ADD_ROWS[row].label {
-            "Progress" => return self.add_progress(cx),
+            "Note" => return self.add_view(window, cx, crate::viewer::note_view),
             "Image" | "File" => return self.add_file_view(window, cx),
             _ => {}
         }
@@ -103,15 +107,9 @@ impl Workbench {
                 _ => return, // cancelled: nothing to make
             };
             this.update_in(cx, |t, w, cx| {
-                t.with_live(w, cx, |l| {
-                    let node = l.model.live_selected();
-                    for p in &paths {
-                        match crate::viewer::user_file_view(&l.model, node, p) {
-                            Ok(calls) => l.send_all(calls),
-                            Err(e) => l.model.set_error(e),
-                        }
-                    }
-                });
+                for p in paths {
+                    t.add_view(w, cx, |m, node| crate::viewer::user_file_view(m, node, &p));
+                }
             })
             .ok();
         })
@@ -397,6 +395,9 @@ impl Workbench {
             WinEvent::Rename(id) => self.start_rename(id, window, cx),
             WinEvent::Link(id) => self.toggle_link(id, cx),
             WinEvent::ProgressItem(id, i) => self.toggle_item(id, i, cx),
+            WinEvent::NoteEdited(tab) => self.note_edited(tab, window, cx),
+            WinEvent::NoteMade(win) => self.note_made(win, window, cx),
+            WinEvent::NoteBlurred(tab) => self.note_blurred(tab, cx),
             WinEvent::LinkHover(id, on) => self.link_hover(id, on, cx),
             WinEvent::Close(id) if crate::viewer::view_of_win(id).is_some() => {
                 self.close_view(id, cx)
