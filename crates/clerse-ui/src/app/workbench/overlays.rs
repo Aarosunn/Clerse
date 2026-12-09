@@ -54,7 +54,7 @@ impl Workbench {
             .ok();
         };
         let focus = self.scene.focus;
-        let pop = fit::popouts(c, focus, self.scene.minimap_shown());
+        let pop = fit::popouts(c, focus, self.scene.map_ask());
         let offline = self.live_ref().is_some_and(|l| !l.model.connected);
         let mut frame = ui::frame((c.x, c.y, c.w, c.h), chrome::notches(c, pop))
             .own_grid()
@@ -116,21 +116,26 @@ impl Workbench {
                 pop,
                 on_bar,
             ));
-        if pop.minimap {
+        if pop.minimap != fit::MapFit::None {
             let (a, b) = (cx.entity().downgrade(), cx.entity().downgrade());
+            // The dash folds the open map; the tab opens it only if it was folded (with no room
+            // it stays a tab: artifact `toggleMap`).
+            let flips = matches!(pop.minimap, fit::MapFit::Open { .. }) || !self.scene.minimap;
             let on = chrome::MinimapInput {
-                hide: Rc::new(move |_, cx| {
-                    a.update(cx, |t, cx| t.toggle(Toggle::Minimap, cx)).ok();
+                toggle: Rc::new(move |_, cx| {
+                    if flips {
+                        a.update(cx, |t, cx| t.toggle(Toggle::Minimap, cx)).ok();
+                    }
                 }),
-                press: Rc::new(move |at, w, cx| {
+                press: Rc::new(move |at, proj, w, cx| {
                     b.update(cx, |t, cx| {
-                        t.map_drag = true;
-                        t.minimap_to(at, w, cx);
+                        t.map_drag = Some(proj);
+                        t.minimap_to(at, proj, w, cx);
                     })
                     .ok();
                 }),
             };
-            for e in chrome::minimap(&self.scene, &rects, self.camera, c, Some(on)) {
+            for e in chrome::minimap(&self.scene, &rects, self.camera, c, pop, Some(on)) {
                 frame = frame.overlay(e);
             }
         }

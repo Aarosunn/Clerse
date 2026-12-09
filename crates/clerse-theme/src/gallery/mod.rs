@@ -454,7 +454,7 @@ fn canvas_page() -> impl IntoElement {
     .overlay(
         popout((1350., 844., 212., 22.))
             .justify_between()
-            .child(minimap_header().w_full()),
+            .child(minimap_header(false).w_full()),
     )
     .overlay(div().absolute().size_full().children(tiles))
     .overlay(minimap_lines(

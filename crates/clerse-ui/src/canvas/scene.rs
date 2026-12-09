@@ -54,10 +54,15 @@ impl Scene {
         self.expanded.is_some()
     }
 
-    /// The minimap is drawn: asked for, and no window is in full screen (artifact `.exp-on
-    /// .pmap`: hidden, the frame drops its notch).
-    pub fn minimap_shown(&self) -> bool {
-        self.minimap && !self.is_expanded()
+    /// What the canvas wants of the minimap: open unless folded, and not drawn while a window
+    /// is in full screen (artifact `.exp-on .pmap`: hidden, the frame drops its notch).
+    pub fn map_ask(&self) -> crate::canvas::fit::MapAsk {
+        use crate::canvas::fit::MapAsk;
+        match (self.is_expanded(), self.minimap) {
+            (true, _) => MapAsk::Hidden,
+            (false, true) => MapAsk::Open,
+            (false, false) => MapAsk::Folded,
+        }
     }
 }
 

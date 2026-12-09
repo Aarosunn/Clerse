@@ -4,7 +4,7 @@
 
 use clerse_protocol::{NodeId, ProjectId};
 
-use super::fit::{BAR_DEPTH, CRUMB_DEPTH, MAP_H, MAP_W, initial_camera, popout_start, popouts};
+use super::fit::{BAR_DEPTH, CRUMB_DEPTH, MapAsk, initial_camera, popout_start, popouts};
 use crate::canvas::scene::{Rect, WinId};
 
 /// Gap kept between a revealed window and the canvas edge or a popout.
@@ -36,7 +36,12 @@ pub fn reveal(
     let (x1, y1) = (x0 + r.w * zoom, y0 + r.h * zoom);
     let dx = fit(x0, x1, c.x + MARGIN, c.x + c.w - MARGIN);
     let under = |start: f32, len: f32| x0 + dx < c.x + start + len && c.x + start < x1 + dx;
-    let p = popouts(c, focus, minimap);
+    let map = if minimap {
+        MapAsk::Open
+    } else {
+        MapAsk::Folded
+    };
+    let p = popouts(c, focus, map);
     let mut top = c.y + MARGIN;
     if under(popout_start(c, p.crumb_len), p.crumb_len) {
         top = c.y + CRUMB_DEPTH + MARGIN;
@@ -45,8 +50,10 @@ pub fn reveal(
     if under(popout_start(c, p.bar_len), p.bar_len) {
         bottom = bottom.min(c.y + c.h - BAR_DEPTH - MARGIN);
     }
-    if p.minimap && under(c.w - MAP_W, MAP_W) {
-        bottom = bottom.min(c.y + c.h - MAP_H - MARGIN);
+    if let Some((w, h)) = p.minimap.size()
+        && under(c.w - w, w)
+    {
+        bottom = bottom.min(c.y + c.h - h - MARGIN);
     }
     (dx, fit(y0, y1, top, bottom))
 }
@@ -345,6 +352,7 @@ impl Glide {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::canvas::fit::{MAP_H, MAP_TAB_H};
 
     /// C14: Tidy's camera (artifact `camFit`): a section that fits shows at 100 %, centred
     /// between the crumb and the bar; a big one zooms out to fit, down to 40 % at most.
@@ -474,8 +482,11 @@ mod tests {
         let (dx, dy) = reveal(low, (0., 0.), 1., C, true, false);
         assert_eq!(dx, 0.);
         assert_eq!(900. + 300. + dy, C.y + C.h - MAP_H - MARGIN);
-        // Without the minimap only the canvas edge counts.
+        // The map folded: its "Map +" tab still takes the corner, so the bottom lands above it.
         let (_, dy) = reveal(low, (0., 0.), 1., C, false, false);
+        assert_eq!(900. + 300. + dy, C.y + C.h - MAP_TAB_H - MARGIN);
+        // Clear of the tab, only the canvas edge counts.
+        let (_, dy) = reveal(Rect { w: 300., ..low }, (0., 0.), 1., C, false, false);
         assert_eq!(900. + 300. + dy, C.y + C.h - MARGIN);
         // One reaching under the bottom bar stops above the bar.
         let (_, dy) = reveal(Rect { x: 960., ..low }, (0., 0.), 1., C, false, false);

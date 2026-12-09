@@ -5,7 +5,7 @@ use crate::icons::{Icon, icon};
 use crate::shapes::{self, Corner, Edge, Notch, Outline};
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, InteractiveElement, IntoElement, ParentElement,
-    RenderOnce, StatefulInteractiveElement, Styled, Window, canvas, div, point, px, size,
+    RenderOnce, Stateful, StatefulInteractiveElement, Styled, Window, canvas, div, point, px, size,
 };
 use std::rc::Rc;
 
@@ -195,6 +195,18 @@ pub fn corner_popout(width: f32, height: f32) -> FrameNotch {
         height,
         radius: 20.,
         fillet: 20.,
+    }
+}
+
+/// The folded minimap's corner tab ("Map +"): a smaller corner piece, rounded 16 like the edge
+/// popouts (artifact `drawClay`, mini map).
+pub fn corner_tab_popout(width: f32, height: f32) -> FrameNotch {
+    FrameNotch::Corner {
+        corner: Corner::BottomRight,
+        width,
+        height,
+        radius: 16.,
+        fillet: 16.,
     }
 }
 
@@ -543,38 +555,47 @@ pub fn connector(points: &[(f32, f32)], kind: LineKind) -> impl IntoElement {
     .size_full()
 }
 
-/// Minimap header: "Map", the `m` keycap and a minimise dash. Place it in the corner popout.
-pub fn minimap_header() -> Div {
-    minimap_header_on(None)
+/// Minimap header: "Map" and its fold button, a dash when open, a plus when `folded` (artifact
+/// `.pmap-hd`). Place it in the corner popout.
+pub fn minimap_header(folded: bool) -> Stateful<Div> {
+    minimap_header_on(folded, None)
 }
 
-/// [`minimap_header`] whose `m` keycap and dash call `on_hide` when clicked.
-pub fn minimap_header_on(on_hide: Option<Handler>) -> Div {
-    let hide = div()
+/// [`minimap_header`] that calls `on_toggle` when clicked: open, its dash folds the map; folded,
+/// the whole header is the open button (artifact `.pmap.mini`: the whole tab opens it).
+pub fn minimap_header_on(folded: bool, on_toggle: Option<Handler>) -> Stateful<Div> {
+    let glyph = if folded { Icon::Plus } else { Icon::Minus };
+    let button = div().flex().items_center().child(
+        icon(glyph, u(14.), color(TEXT_SECONDARY))
+            .group_hover(BAR_GROUP, |s| s.text_color(color(TEXT))),
+    );
+    let label = text(TYPE_LABEL, TEXT_HINT).child("Map");
+    let row = div()
+        .id("minimap-header")
         .flex()
         .items_center()
-        .gap(u(8.))
-        .child(kbd("m"))
-        .child(
-            icon(Icon::Minus, u(14.), color(TEXT_SECONDARY))
-                .group_hover(BAR_GROUP, |s| s.text_color(color(TEXT))),
-        );
-    let hide = match on_hide {
-        Some(f) => hide
-            .id("minimap-hide")
-            .debug_selector(|| "minimap-hide".into())
+        .justify_between();
+    let Some(f) = on_toggle else {
+        return row.child(label).child(button);
+    };
+    if folded {
+        // The whole tab is the button; "Map" lights with the plus.
+        row.debug_selector(|| "minimap-open".into())
             .group(BAR_GROUP)
             .cursor_pointer()
             .on_click(move |_, w, cx| f(w, cx))
-            .into_any_element(),
-        None => hide.into_any_element(),
-    };
-    div()
-        .flex()
-        .items_center()
-        .justify_between()
-        .child(text(TYPE_LABEL, TEXT_HINT).child("Map"))
-        .child(hide)
+            .child(label.group_hover(BAR_GROUP, |s| s.text_color(color(TEXT))))
+            .child(button)
+    } else {
+        row.child(label).child(
+            button
+                .id("minimap-hide")
+                .debug_selector(|| "minimap-hide".into())
+                .group(BAR_GROUP)
+                .cursor_pointer()
+                .on_click(move |_, w, cx| f(w, cx)),
+        )
+    }
 }
 
 /// Where a minimap tile sits relative to the viewport.

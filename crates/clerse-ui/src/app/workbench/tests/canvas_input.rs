@@ -385,20 +385,35 @@ fn bottom_bar_and_minimap_clicks(cx: &mut TestAppContext) {
         "Tidy fits the chat's section: {got:?} vs {want:?}"
     );
     assert_ne!(got, rest, "not the composition's fit");
-    // A press on the map centres the canvas there; the dash hides the map.
+    // A press on the map centres the canvas there, through the map as it was drawn; the dash
+    // folds the map to its tab, and the tab opens it again.
     let c = chrome::canvas_rect(1600., 1000.);
     let at = point(px(c.x + c.w - 150.), px(c.y + c.h - 60.));
+    let drawn = wb.read_with(cx, |t, _| {
+        let rects = crate::canvas::select::drawn_rects(&t.scene, &t.hidden);
+        let (w, (right, bottom)) = (crate::canvas::fit::MAP_W, (c.x + c.w, c.y + c.h));
+        let body = crate::canvas::scene::Rect {
+            x: right - w + 10.,
+            y: bottom - crate::canvas::fit::MAP_H + 34.,
+            w: w - 20.,
+            h: crate::canvas::fit::MAP_H - 44.,
+        };
+        let view = t.camera.visible(c);
+        chrome::MapProjection::fit(body, rects.iter().map(|&(_, r)| r), view)
+    });
     cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
     cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
     // At the zoom Tidy's fit left (it was 100 % while Tidy refitted the composition).
     let zoom = wb.read_with(cx, |t, _| t.camera.zoom);
-    let want = chrome::minimap_pan(c, zoom, (c.x + c.w - 150., c.y + c.h - 60.));
+    let want = drawn.pan_to(c, zoom, (c.x + c.w - 150., c.y + c.h - 60.));
     assert_eq!(
         wb.read_with(cx, |t, _| (t.camera.pan.x, t.camera.pan.y)),
         want
     );
     click_on(cx, "minimap-hide");
     assert!(!wb.read_with(cx, |t, _| t.scene.minimap));
+    click_on(cx, "minimap-open");
+    assert!(wb.read_with(cx, |t, _| t.scene.minimap), "the tab opens it");
 }
 
 #[gpui::test]

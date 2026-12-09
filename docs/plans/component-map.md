@@ -22,7 +22,7 @@ line n. "new in C0" pieces are on gallery page 3 (`clerse --fixture gallery-part
 | Crumb `.pcrumb` IX 1267 + chat switcher | `c/frame.rs` `crumb`, `Crumb`; `tokens::SWITCHER_W` | done |
 | Bottom bar `.pzoom` IX 940 (zoom, Tidy, Section, Focus, Add) | `c/frame.rs` `bottom_bar`, `BarAction` | C11 (Section), C14 (Tidy) |
 | Add menu `.pzoom .pb-menu` IX 1297-1300, opened from the rail's Add as `.rl-drawer` (`addOpen` IX 4878) | `c/rail.rs` `DrawerRow`; `s/frame.rs` `rail_drawer` | C2a: rows Chat / Note / Image / File |
-| Minimap `.pmap` IX 1280-1292 | `c/frame.rs` `minimap_header(_on)`, `minimap_tile`, `minimap_lines`, `minimap_viewport` | C28 verifies |
+| Minimap `.pmap` IX 1280-1292 | `c/frame.rs` `minimap_header(_on)` (open: dash; folded: "Map +", the whole tab opens), `corner_popout` / `corner_tab_popout`, `minimap_tile`, `minimap_lines`, `minimap_viewport` | done (C28): `fit::MapFit` (250 down to 170 wide beside the bar, else the 88 x 44 tab), `chrome::MapProjection` (artifact `drawMap` fit, at most 0.06) |
 | Launch splash `.wsplash` IX 5315 | `TH/mark.rs`, `mark_data.rs`, `motion.rs` | C28 verifies |
 
 ## Chat window

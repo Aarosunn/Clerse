@@ -128,12 +128,13 @@ impl Workbench {
     pub(crate) fn minimap_to(
         &mut self,
         at: Point<Pixels>,
+        proj: chrome::MapProjection,
         window: &Window,
         cx: &mut Context<Self>,
     ) {
         let (w, h) = size_f(window.viewport_size());
         let c = chrome::canvas_rect(w, h);
-        let pan = chrome::minimap_pan(c, self.camera.zoom, (at.x.into(), at.y.into()));
+        let pan = proj.pan_to(c, self.camera.zoom, (at.x.into(), at.y.into()));
         self.glide = None;
         self.camera_auto = false;
         self.camera.pan = point(pan.0, pan.1);
@@ -158,7 +159,7 @@ impl Workbench {
     pub(crate) fn pan_zone(&self, at: Point<Pixels>, window: &Window) -> bool {
         let (w, h) = size_f(window.viewport_size());
         let c = chrome::canvas_rect(w, h);
-        let pop = fit::popouts(c, self.scene.focus, self.scene.minimap_shown());
+        let pop = fit::popouts(c, self.scene.focus, self.scene.map_ask());
         let (x, y) = (f32::from(at.x), f32::from(at.y));
         c.x <= x && x < c.x + c.w && c.y <= y && y < c.y + c.h && !fit::on_popout(c, pop, x, y)
     }
@@ -171,7 +172,7 @@ impl Workbench {
             |r: Rect, x: f32, y: f32| r.x <= x && x < r.x + r.w && r.y <= y && y < r.y + r.h;
         let (w, h) = size_f(window.viewport_size());
         let c = chrome::canvas_rect(w, h);
-        let pop = fit::popouts(c, self.scene.focus, self.scene.minimap_shown());
+        let pop = fit::popouts(c, self.scene.focus, self.scene.map_ask());
         let (x, y) = (f32::from(at.x), f32::from(at.y));
         let cam = self.camera;
         let (wx, wy) = ((x - cam.pan.x) / cam.zoom, (y - cam.pan.y) / cam.zoom);

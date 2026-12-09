@@ -62,10 +62,50 @@ pub const FOCUS_BAR_LEN: f32 = 420.;
 pub const ICON_BAR_LEN: f32 = 285.;
 pub const CRUMB_DEPTH: f32 = 50.;
 pub const BAR_DEPTH: f32 = 54.;
+/// The minimap at its widest, and its height (artifact `.pmap`, `geom().mw`).
 pub const MAP_W: f32 = 250.;
 pub const MAP_H: f32 = 148.;
+/// Narrowest the open map is drawn; with less room it folds to its tab (artifact `mw >= 170`).
+pub const MAP_MIN_W: f32 = 170.;
+/// The folded map: a "Map +" tab in the corner (artifact `.pmap.mini`).
+pub const MAP_TAB_W: f32 = 88.;
+pub const MAP_TAB_H: f32 = 44.;
 /// Least clay between a popout and the canvas corner, or between two popouts.
 const POPOUT_GAP: f32 = 24.;
+
+/// What the canvas wants of the minimap.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MapAsk {
+    /// Open (the default).
+    Open,
+    /// Folded by its dash (or `m`): only its tab shows.
+    Folded,
+    /// Not drawn at all: a chat is in full screen (artifact `.exp-on .pmap`).
+    Hidden,
+}
+
+/// How the minimap fits the canvas's bottom-right corner (artifact `geom().map`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum MapFit {
+    /// The map, `w` wide ([`MAP_MIN_W`]..=[`MAP_W`]) and [`MAP_H`] tall.
+    Open { w: f32 },
+    /// The "Map +" tab, [`MAP_TAB_W`] x [`MAP_TAB_H`]: folded, or no room for the map, so the
+    /// map never just vanishes.
+    Tab,
+    /// Nothing: full screen, or not even room for the tab.
+    None,
+}
+
+impl MapFit {
+    /// The corner piece's size, if any.
+    pub fn size(self) -> Option<(f32, f32)> {
+        match self {
+            MapFit::Open { w } => Some((w, MAP_H)),
+            MapFit::Tab => Some((MAP_TAB_W, MAP_TAB_H)),
+            MapFit::None => None,
+        }
+    }
+}
 
 /// Sizes of the canvas popouts for canvas `c`.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -74,14 +114,14 @@ pub struct Popouts {
     pub bar_len: f32,
     /// Section and Tidy drop their labels.
     pub bar_icons: bool,
-    /// The minimap is drawn (asked for, and room beside the bottom bar).
-    pub minimap: bool,
+    pub minimap: MapFit,
 }
 
 /// Popouts shrink before they overlap: the crumb to the canvas width (its title has an
-/// ellipsis), the bar to icons, and the minimap goes when it would touch the bottom bar or the
-/// crumb's column.
-pub fn popouts(c: Rect, focus: bool, minimap: bool) -> Popouts {
+/// ellipsis), the bar to icons. The minimap takes the room right of the bottom bar up to
+/// [`MAP_W`]; under [`MAP_MIN_W`], or when it would reach the crumb's half, it folds to its tab
+/// (artifact `geom`).
+pub fn popouts(c: Rect, focus: bool, map: MapAsk) -> Popouts {
     let room = c.w - 2. * POPOUT_GAP;
     let crumb_len = POPOUT_LEN.min(room);
     let (bar_len, bar_icons) = if focus {
@@ -92,13 +132,20 @@ pub fn popouts(c: Rect, focus: bool, minimap: bool) -> Popouts {
         (ICON_BAR_LEN.min(room), true)
     };
     // The map sits in the bottom-right corner; the bar is centred.
-    let beside_bar = c.w / 2. + bar_len / 2. + POPOUT_GAP + MAP_W <= c.w;
+    let beside_bar = c.w / 2. - bar_len / 2. - POPOUT_GAP;
+    let w = MAP_W.min(beside_bar);
     let tall_enough = CRUMB_DEPTH + POPOUT_GAP + MAP_H <= c.h / 2.;
+    let minimap = match map {
+        MapAsk::Hidden => MapFit::None,
+        MapAsk::Open if w >= MAP_MIN_W && tall_enough => MapFit::Open { w },
+        _ if beside_bar >= MAP_TAB_W => MapFit::Tab,
+        _ => MapFit::None,
+    };
     Popouts {
         crumb_len,
         bar_len,
         bar_icons,
-        minimap: minimap && beside_bar && tall_enough,
+        minimap,
     }
 }
 
@@ -117,7 +164,9 @@ pub fn on_popout(c: Rect, p: Popouts, x: f32, y: f32) -> bool {
     let (top, bottom) = (y - c.y, c.y + c.h - y);
     (top < CRUMB_DEPTH && across(p.crumb_len))
         || (bottom <= BAR_DEPTH && across(p.bar_len))
-        || (p.minimap && bottom <= MAP_H && x >= c.x + c.w - MAP_W)
+        || p.minimap
+            .size()
+            .is_some_and(|(w, h)| bottom <= h && x >= c.x + c.w - w)
 }
 
 // ---------------------------------------------------------------- menu
@@ -317,15 +366,29 @@ mod tests {
 
     #[test]
     fn popouts_are_chrome_not_canvas() {
-        let p = popouts(DESIGN, false, true);
+        let p = popouts(DESIGN, false, MapAsk::Open);
         let on = |x, y| on_popout(DESIGN, p, x, y);
         // The crumb, the bottom bar's zoom label and the map (canvas-1).
         assert!(on(830., 43.) && on(930., 955.) && on(1435., 905.));
         // Bare canvas beside each of them, and the middle.
         assert!(!on(400., 43.) && !on(400., 955.) && !on(1200., 905.) && !on(800., 500.));
-        // No map drawn: its corner is canvas again.
-        let p = popouts(DESIGN, false, false);
+        // The map folded: its tab is chrome, the rest of its corner is canvas again.
+        let p = popouts(DESIGN, false, MapAsk::Folded);
         assert!(!on_popout(DESIGN, p, 1435., 905.));
+        assert!(on_popout(
+            DESIGN,
+            p,
+            DESIGN.x + DESIGN.w - 40.,
+            DESIGN.y + DESIGN.h - 20.
+        ));
+        // No map drawn (full screen): the whole corner is canvas.
+        let p = popouts(DESIGN, false, MapAsk::Hidden);
+        assert!(!on_popout(
+            DESIGN,
+            p,
+            DESIGN.x + DESIGN.w - 40.,
+            DESIGN.y + DESIGN.h - 20.
+        ));
     }
 
     #[test]
@@ -366,31 +429,67 @@ mod tests {
 
     #[test]
     fn popouts_shrink_before_they_overlap() {
-        let d = popouts(DESIGN, false, true);
+        let d = popouts(DESIGN, false, MapAsk::Open);
         assert_eq!(
             d,
             Popouts {
                 crumb_len: 500.,
                 bar_len: BAR_LEN,
                 bar_icons: false,
-                minimap: true
+                minimap: MapFit::Open { w: MAP_W }
             }
         );
-        assert_eq!(popouts(DESIGN, true, true).bar_len, FOCUS_BAR_LEN);
-        assert!(!popouts(DESIGN, false, false).minimap, "m hid it");
-        // 1000 x 640: the map would touch the bottom bar, so it goes; the rest keep their size.
-        let small = popouts(canvas_rect(1000., 640.), false, true);
-        assert!(!small.minimap);
+        assert_eq!(popouts(DESIGN, true, MapAsk::Open).bar_len, FOCUS_BAR_LEN);
+        assert_eq!(
+            popouts(DESIGN, false, MapAsk::Folded).minimap,
+            MapFit::Tab,
+            "m folded it"
+        );
+        assert_eq!(popouts(DESIGN, false, MapAsk::Hidden).minimap, MapFit::None);
+        // 1000 x 640: the map narrows to the room right of the bar; the rest keep their size.
+        let c = canvas_rect(1000., 640.);
+        let small = popouts(c, false, MapAsk::Open);
+        let w = c.w / 2. - BAR_LEN / 2. - POPOUT_GAP;
+        assert!(w < MAP_W);
+        assert_eq!(small.minimap, MapFit::Open { w });
         assert_eq!((small.crumb_len, small.bar_len), (500., BAR_LEN));
-        assert!(popouts(canvas_rect(1280., 800.), false, true).minimap);
+        assert_eq!(
+            popouts(canvas_rect(1280., 800.), false, MapAsk::Open).minimap,
+            MapFit::Open { w: MAP_W }
+        );
         // Narrower than any real window: the bar goes to icons, the crumb to the canvas.
-        let tiny = popouts(canvas_rect(500., 400.), false, true);
+        let tiny = popouts(canvas_rect(500., 400.), false, MapAsk::Open);
         assert!(tiny.bar_icons && tiny.bar_len <= ICON_BAR_LEN);
         assert_eq!(tiny.crumb_len, canvas_rect(500., 400.).w - 2. * POPOUT_GAP);
         // Nothing overlaps at the smallest window.
         let m = canvas_rect(MIN_W, MIN_H);
-        let p = popouts(m, false, true);
+        let p = popouts(m, false, MapAsk::Open);
         assert!(p.crumb_len <= m.w && p.bar_len <= m.w);
+    }
+
+    /// C28 (artifact `geom`): the open map takes the room right of the bottom bar, at most 250
+    /// wide; under 170 it folds to its 88 px "Map +" tab, and with no room for that either it
+    /// is not drawn.
+    #[test]
+    fn the_map_narrows_to_170_then_folds_to_its_tab() {
+        // Canvas width where the room beside the bar is `beside`.
+        let wide = |beside: f32| Rect {
+            w: 2. * (beside + POPOUT_GAP) + BAR_LEN,
+            ..DESIGN
+        };
+        let fit = |beside| popouts(wide(beside), false, MapAsk::Open).minimap;
+        assert_eq!(fit(300.), MapFit::Open { w: MAP_W });
+        assert_eq!(fit(200.), MapFit::Open { w: 200. });
+        assert_eq!(fit(MAP_MIN_W), MapFit::Open { w: MAP_MIN_W });
+        assert_eq!(fit(169.), MapFit::Tab);
+        assert_eq!(fit(MAP_TAB_W), MapFit::Tab);
+        assert_eq!(fit(87.), MapFit::None);
+        // Too short for the map (it would reach the crumb's half): the tab.
+        let short = Rect {
+            h: 2. * (CRUMB_DEPTH + POPOUT_GAP + MAP_H) - 1.,
+            ..wide(300.)
+        };
+        assert_eq!(popouts(short, false, MapAsk::Open).minimap, MapFit::Tab);
     }
 
     /// H2b (menu.js `wideAnyway`): under the break the sidebar shows icons unless the user opened

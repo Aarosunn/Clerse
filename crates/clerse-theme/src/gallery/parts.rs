@@ -441,6 +441,8 @@ pub(super) fn parts_page() -> impl IntoElement {
             &HandleSpec::CHAT,
             34.,
         ))
+        .child(at((1100., 950., 200., 16.)).child(caption("minimap folded: Map +")))
+        .child(at((1300., 947., 58., 22.)).child(minimap_header(true).w_full()))
         .child(at((1100., 730., 440., 16.)).child(caption("image view (.tv-img checkerboard + .tv-bar)")))
         .child(
             at((1100., 756., 320., 180.))

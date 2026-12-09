@@ -172,8 +172,9 @@ pub struct Workbench {
     pub(crate) refocus_input: bool,
     /// The composer's `/` list (C20b): filtered from the input's text, drawn on the composer.
     pub(crate) slash: crate::chat::slash::SlashMenu,
-    /// A drag that started on the minimap pans the canvas to follow it.
-    pub(crate) map_drag: bool,
+    /// A drag that started on the minimap pans the canvas to follow it, through the projection
+    /// the map was drawn with when it started (the map refits as the view moves).
+    pub(crate) map_drag: Option<chrome::MapProjection>,
     /// The camera move the app is making by itself (`camera::Glide`), if any.
     pub(crate) glide: Option<Glide>,
     /// The cursor's dot stream on the canvas grid (`stream`); empty and idle at rest.
@@ -384,7 +385,7 @@ impl Workbench {
             logo_turn: 0,
             refocus_input: false,
             slash: Default::default(),
-            map_drag: false,
+            map_drag: None,
             glide: None,
             stream: Stream::default(),
             clock: std::time::Instant::now(),
@@ -625,7 +626,7 @@ impl Render for Workbench {
                             t.drop_tab(tab, e.position, cx);
                         }
                     }
-                    t.map_drag = false;
+                    t.map_drag = None;
                 }),
             )
             // A press outside the rename field's box saves it (the press itself goes on). First,
@@ -689,8 +690,10 @@ impl Render for Workbench {
             .on_mouse_move(cx.listener(|t, e: &MouseMoveEvent, w, cx| {
                 t.stream_move(e.position, w, cx);
                 t.radial_move(e.position, e.pressed_button.is_some(), cx);
-                if t.map_drag && e.dragging() {
-                    return t.minimap_to(e.position, w, cx);
+                if let Some(proj) = t.map_drag
+                    && e.dragging()
+                {
+                    return t.minimap_to(e.position, proj, w, cx);
                 }
                 if t.win_drag.is_some() && e.pressed_button == Some(MouseButton::Left) {
                     return t.drag_window(e.position, cx);

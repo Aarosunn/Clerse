@@ -9,12 +9,16 @@ use std::rc::Rc;
 
 use gpui::{AnyElement, App, IntoElement, MouseButton, Pixels, Point, Window, div, prelude::*};
 
-use crate::canvas::fit::{self, BAR_DEPTH, CRUMB_DEPTH, MAP_H, MAP_W, Popouts, popout_start};
-use crate::canvas::paint::{Camera, intersects};
+use crate::canvas::fit::{
+    self, BAR_DEPTH, CRUMB_DEPTH, MAP_H, MAP_TAB_H, MAP_TAB_W, MapFit, Popouts, popout_start,
+};
+use crate::canvas::paint::Camera;
 use crate::canvas::scene::{Rect, Scene, WinId};
 
-/// Minimap world-to-map scale (canvas-1: the 511 px main window is a 31 px tile).
+/// Largest minimap world-to-map scale (canvas-1: the 511 px main window is a 31 px tile).
 const MAP_SCALE: f32 = 0.06;
+/// Room kept round the minimap's content inside its body (artifact `drawMap` `pad`).
+const MAP_PAD: f32 = 4.;
 
 pub use fit::canvas_rect;
 
@@ -23,8 +27,10 @@ pub fn notches(c: Rect, p: Popouts) -> Vec<FrameNotch> {
         ui::top_popout(popout_start(c, p.crumb_len), p.crumb_len, CRUMB_DEPTH),
         ui::bottom_popout(popout_start(c, p.bar_len), p.bar_len, BAR_DEPTH),
     ];
-    if p.minimap {
-        v.push(ui::corner_popout(MAP_W, MAP_H));
+    match p.minimap {
+        MapFit::Open { w } => v.push(ui::corner_popout(w, MAP_H)),
+        MapFit::Tab => v.push(ui::corner_tab_popout(MAP_TAB_W, MAP_TAB_H)),
+        MapFit::None => {}
     }
     v
 }
@@ -68,29 +74,72 @@ pub fn crumb(
         .into_any_element()
 }
 
-/// A press at a screen point.
-pub type PressHandler = Rc<dyn Fn(Point<Pixels>, &mut Window, &mut App)>;
+/// A press on the minimap at a screen point, with the projection the map was drawn with.
+pub type MapPressHandler = Rc<dyn Fn(Point<Pixels>, MapProjection, &mut Window, &mut App)>;
 
-/// Minimap clicks: the header's `m` / dash hides it; a press on the map centres the canvas there
-/// (the workbench follows the drag that starts with it).
+/// Minimap clicks: the header's dash folds it (on the tab, the whole tab opens it); a press on
+/// the map centres the canvas there, through the projection it was drawn with (the workbench
+/// keeps that one while the drag that starts with it goes on).
 pub struct MinimapInput {
-    pub hide: Handler,
-    pub press: PressHandler,
+    pub toggle: Handler,
+    pub press: MapPressHandler,
 }
 
-/// The map's origin on screen: where world point (c.x, c.y) is drawn (see `minimap`).
-fn map_origin(c: Rect) -> (f32, f32) {
-    (c.x + c.w - 192., c.y + c.h - 104.)
+/// How the minimap draws the world (artifact `drawMap`): every drawn window and the visible
+/// world fit its body with [`MAP_PAD`] round them, centred, at a scale of at most [`MAP_SCALE`].
+/// Map points are relative to the body's top-left corner, which sits at `body` on screen.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MapProjection {
+    body: Rect,
+    scale: f32,
+    /// The map point of world (0, 0).
+    origin: (f32, f32),
 }
 
-/// The pan that centres the canvas on the world point drawn at minimap position `at` (screen).
-pub fn minimap_pan(c: Rect, zoom: f32, at: (f32, f32)) -> (f32, f32) {
-    let (ox, oy) = map_origin(c);
-    let world = ((at.0 - ox) / MAP_SCALE + c.x, (at.1 - oy) / MAP_SCALE + c.y);
-    (
-        c.x + c.w / 2. - world.0 * zoom,
-        c.y + c.h / 2. - world.1 * zoom,
-    )
+impl MapProjection {
+    /// Fit world `rects` and the visible world `view` into map body `body` (screen px).
+    pub fn fit(body: Rect, rects: impl IntoIterator<Item = Rect>, view: Rect) -> Self {
+        let (mut l, mut t, mut r, mut b) = (view.x, view.y, view.x + view.w, view.y + view.h);
+        for w in rects {
+            (l, t) = (l.min(w.x), t.min(w.y));
+            (r, b) = (r.max(w.x + w.w), b.max(w.y + w.h));
+        }
+        let scale = MAP_SCALE
+            .min((body.w - 2. * MAP_PAD) / (r - l))
+            .min((body.h - 2. * MAP_PAD) / (b - t));
+        let origin = (
+            (body.w - (r - l) * scale) / 2. - l * scale,
+            (body.h - (b - t) * scale) / 2. - t * scale,
+        );
+        MapProjection {
+            body,
+            scale,
+            origin,
+        }
+    }
+
+    /// World rect `r` on the map (relative to the body).
+    pub fn to_map(&self, r: Rect) -> (f32, f32, f32, f32) {
+        (
+            self.origin.0 + r.x * self.scale,
+            self.origin.1 + r.y * self.scale,
+            r.w * self.scale,
+            r.h * self.scale,
+        )
+    }
+
+    /// The pan that centres canvas `c` (at `zoom`) on the world point drawn at screen point
+    /// `at` on the map.
+    pub fn pan_to(&self, c: Rect, zoom: f32, at: (f32, f32)) -> (f32, f32) {
+        let world = (
+            (at.0 - self.body.x - self.origin.0) / self.scale,
+            (at.1 - self.body.y - self.origin.1) / self.scale,
+        );
+        (
+            c.x + c.w / 2. - world.0 * zoom,
+            c.y + c.h / 2. - world.1 * zoom,
+        )
+    }
 }
 
 pub fn bottom_bar(
@@ -125,35 +174,46 @@ pub fn sample_tag() -> AnyElement {
         .into_any_element()
 }
 
-/// Minimap: header plus tiles drawn from the scene rects and the visible world rect.
-/// World point (canvas left, canvas top) maps to the map origin, so at pan 0 / zoom 1 the viewport
-/// outline sits where canvas-1 draws it.
+/// Minimap, by its fit `p.minimap`: open, the header and the tiles of the drawn windows with
+/// the visible world's outline ([`MapProjection`]); folded, its "Map +" tab.
 /// `rects`: this frame's drawn window rects (`select::drawn_rects`).
 pub fn minimap(
     scene: &Scene,
     rects: &[(WinId, Rect)],
     camera: Camera,
     c: Rect,
+    p: Popouts,
     on: Option<MinimapInput>,
 ) -> Vec<AnyElement> {
     let (right, bottom) = (c.x + c.w, c.y + c.h);
-    // Clip box for the map body, below the header.
+    let (toggle, press) = on.map_or((None, None), |on| (Some(on.toggle), Some(on.press)));
+    let w = match p.minimap {
+        MapFit::Open { w } => w,
+        MapFit::Tab => {
+            // Artifact `.pmap.mini .pmap-hd`: 16 in, 11 down, 30 narrower than the tab.
+            let header = (
+                right - MAP_TAB_W + 16.,
+                bottom - MAP_TAB_H + 11.,
+                MAP_TAB_W - 30.,
+                22.,
+            );
+            return vec![
+                ui::popout(header)
+                    .child(ui::minimap_header_on(true, toggle).w_full())
+                    .into_any_element(),
+            ];
+        }
+        MapFit::None => return vec![],
+    };
+    // The body below the header (artifact `.pmap-body`: 10 in, 34 down, 104 tall).
     let clip = Rect {
-        x: right - MAP_W + 10.,
+        x: right - w + 10.,
         y: bottom - MAP_H + 34.,
-        w: MAP_W - 20.,
+        w: w - 20.,
         h: MAP_H - 44.,
     };
-    let (mx0, my0) = (map_origin(c).0 - clip.x, map_origin(c).1 - clip.y);
-    let map = |r: Rect| {
-        (
-            mx0 + (r.x - c.x) * MAP_SCALE,
-            my0 + (r.y - c.y) * MAP_SCALE,
-            r.w * MAP_SCALE,
-            r.h * MAP_SCALE,
-        )
-    };
     let view = camera.visible(c);
+    let proj = MapProjection::fit(clip, rects.iter().map(|&(_, r)| r), view);
     let mut body = div()
         .absolute()
         .left(u(clip.x))
@@ -168,51 +228,41 @@ pub fn minimap(
             continue;
         };
         if w.folded {
-            let (x, y, ww, _) = map(r);
+            let (x, y, ww, _) = proj.to_map(r);
             body = body.child(ui::minimap_lines(x, ww, &[y]));
             continue;
         }
-        // Tiles start below the tab.
-        let tab = if scene.selected == Some(id) {
-            TAB_SELECTED
+        // Tiles start below the tab; the selected window is the bright one, every other the
+        // same (artifact `i.a` / `i.v`).
+        let (tab, state) = if scene.selected == Some(id) {
+            (TAB_SELECTED, TileState::Active)
         } else {
-            TAB_WINDOW
-        };
-        let state = if scene.selected == Some(id) {
-            TileState::Active
-        } else if intersects(r, view) {
-            TileState::InView
-        } else {
-            TileState::Outside
+            (TAB_WINDOW, TileState::InView)
         };
         let body_rect = Rect {
             y: r.y + tab,
-            h: (r.h - tab).max(1.),
+            h: (r.h - tab).max(1. / proj.scale),
             ..r
         };
-        body = body.child(ui::minimap_tile(map(body_rect), state));
+        body = body.child(ui::minimap_tile(proj.to_map(body_rect), state));
     }
-    body = body.child(ui::minimap_viewport(map(view)));
-    let (hide, body) = match on {
-        Some(on) => {
-            let press = on.press;
-            (
-                Some(on.hide),
-                body.id("minimap")
-                    .cursor_pointer()
-                    .on_mouse_down(MouseButton::Left, move |e, w, cx| {
-                        cx.stop_propagation();
-                        press(e.position, w, cx)
-                    })
-                    .into_any_element(),
-            )
-        }
-        None => (None, body.into_any_element()),
+    body = body.child(ui::minimap_viewport(proj.to_map(view)));
+    let body = match press {
+        Some(press) => body
+            .id("minimap")
+            .cursor_pointer()
+            .on_mouse_down(MouseButton::Left, move |e, w, cx| {
+                cx.stop_propagation();
+                press(e.position, proj, w, cx)
+            })
+            .into_any_element(),
+        None => body.into_any_element(),
     };
     vec![
-        ui::popout((right - MAP_W + 18., bottom - MAP_H + 10., MAP_W - 38., 22.))
+        // Artifact `.pmap-hd`: 18 in, 10 down, 38 narrower than the map.
+        ui::popout((right - w + 18., bottom - MAP_H + 10., w - 38., 22.))
             .justify_between()
-            .child(ui::minimap_header_on(hide).w_full())
+            .child(ui::minimap_header_on(false, toggle).w_full())
             .into_any_element(),
         body,
     ]
@@ -227,20 +277,47 @@ pub fn zoom_label(scene: &Scene, camera: Camera) -> u32 {
 mod tests {
     use super::*;
 
+    fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
+        Rect { x, y, w, h }
+    }
+
     #[test]
     fn a_click_on_the_minimap_centres_that_point() {
         let c = canvas_rect(1600., 1000.);
-        // At pan 0 / zoom 1 the canvas centre's world point is drawn at the map origin plus half
-        // the canvas, scaled: clicking it changes nothing.
-        let (ox, oy) = map_origin(c);
-        let at = (ox + c.w / 2. * MAP_SCALE, oy + c.h / 2. * MAP_SCALE);
-        let (x, y) = minimap_pan(c, 1., at);
-        assert!(x.abs() < 1e-3 && y.abs() < 1e-3, "{x} {y}");
+        let body = rect(1300., 900., 230., 104.);
+        // Small content: drawn at the largest scale, centred in the body.
+        let view = rect(0., 0., 1000., 600.);
+        let p = MapProjection::fit(body, [], view);
+        let (x, y, w, h) = p.to_map(view);
+        assert_eq!((w, h), (60., 36.));
+        assert_eq!((x, y), ((230. - 60.) / 2., (104. - 36.) / 2.));
+        // Clicking the view's centre on the map centres the canvas on the view's centre.
+        let at = (body.x + x + w / 2., body.y + y + h / 2.);
+        let (px, py) = p.pan_to(c, 1., at);
+        assert!((px + 500. - (c.x + c.w / 2.)).abs() < 1e-3, "{px}");
+        assert!((py + 300. - (c.y + c.h / 2.)).abs() < 1e-3, "{py}");
         // 6 map px right is 100 world px: the canvas pans 100 px left (200 at zoom 2).
-        let (x2, _) = minimap_pan(c, 1., (at.0 + 6., at.1));
-        assert!((x2 + 100.).abs() < 1e-3, "{x2}");
-        let (x3, _) = minimap_pan(c, 2., (at.0 + 6., at.1));
-        let (x4, _) = minimap_pan(c, 2., at);
+        let (x2, _) = p.pan_to(c, 1., (at.0 + 6., at.1));
+        assert!((x2 - px + 100.).abs() < 1e-3, "{x2}");
+        let (x3, _) = p.pan_to(c, 2., (at.0 + 6., at.1));
+        let (x4, _) = p.pan_to(c, 2., at);
         assert!((x3 - x4 + 200.).abs() < 1e-3);
+    }
+
+    /// C28 (artifact `drawMap`): windows far apart shrink the map's scale so every window and
+    /// the visible world fit the body, 4 px in from its edges.
+    #[test]
+    fn the_minimap_fits_every_window_and_the_view() {
+        let body = rect(0., 0., 230., 104.);
+        let view = rect(0., 0., 1000., 600.);
+        let far = rect(4000., 2000., 500., 400.);
+        let p = MapProjection::fit(body, [far], view);
+        let s = (222f32 / 4500.).min(96. / 2400.);
+        let (x, y, w, h) = p.to_map(rect(0., 0., 4500., 2400.));
+        assert!((w - 4500. * s).abs() < 1e-3 && (h - 2400. * s).abs() < 1e-3);
+        assert!(
+            (x - (230. - w) / 2.).abs() < 1e-3 && (y - 4.).abs() < 1e-3,
+            "{x} {y}"
+        );
     }
 }

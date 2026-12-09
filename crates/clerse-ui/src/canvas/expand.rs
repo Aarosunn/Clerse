@@ -228,6 +228,7 @@ impl Workbench {
 mod tests {
     use super::*;
     use crate::canvas::drag::{carried, with_pushes};
+    use crate::canvas::fit::MapAsk;
     use crate::canvas::relax::Mover;
     use crate::canvas::scene::{Scene, Win};
     use crate::canvas::select::drawn_rects;
@@ -310,7 +311,7 @@ mod tests {
             .filter(|w| w.kind != WinKind::Thread)
             .map(|w| w.id)
             .collect();
-        assert!(!views.is_empty() && plain.minimap_shown());
+        assert!(!views.is_empty() && plain.map_ask() == MapAsk::Open);
         let mut exp = plain.clone();
         let own = exp.windows.iter().find(|w| w.id == 1).unwrap().rect;
         exp.expanded = Some(Expanded {
@@ -320,7 +321,7 @@ mod tests {
         let drawn = drawn_rects(&exp, &HashSet::new());
         assert!(drawn.iter().all(|(id, _)| !views.contains(id)), "{drawn:?}");
         assert!(
-            !exp.minimap_shown() && exp.minimap,
+            exp.map_ask() == MapAsk::Hidden && exp.minimap,
             "hidden, not switched off"
         );
         // Back: every window is drawn where it was.
