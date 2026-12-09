@@ -638,6 +638,9 @@ mod tests {
     #[test]
     fn window_boundary_functions_agree_on_random_dags() {
         let mut rng = Rng(0x5EED_CAFE_B1F1_0001);
+        // Rule 4 cases the trials reached: a deleted candidate sibling that was still there when a
+        // later node was made, one deleted before it, and a restored node.
+        let (mut deleted_after_made, mut deleted_before_made, mut restores) = (0, 0, 0);
         for trial in 0..60u64 {
             let dir = tempfile::tempdir().unwrap();
             let store = Store::open(&dir.path().join("clerse.db")).unwrap();
@@ -650,6 +653,7 @@ mod tests {
             let mut assistants: Vec<NodeId> = Vec::new();
             let mut user_has_asst: HashSet<NodeId> = HashSet::new();
             let mut sid_counter = 0u64;
+            let mut deleted: Vec<NodeId> = Vec::new();
 
             let n_steps = 10 + rng.below(25);
             for _ in 0..n_steps {
@@ -780,8 +784,46 @@ mod tests {
                     let pick = users[rng.below(users.len())];
                     if let Some(n) = store.get_node(pick).unwrap()
                         && n.parent_id.is_some()
+                        && store.soft_delete_node(pick).unwrap()
                     {
-                        store.soft_delete_node(pick).unwrap();
+                        deleted.push(pick);
+                    }
+                }
+
+                // Randomly restore a soft-deleted node.
+                if !deleted.is_empty() && rng.chance(1, 6) {
+                    let id = deleted.swap_remove(rng.below(deleted.len()));
+                    assert!(store.restore_node(id).unwrap());
+                    restores += 1;
+                }
+            }
+
+            // Scramble the clock: the window rule must order creation and deletion by id alone.
+            let max_id: NodeId = (store.db())
+                .query_row("SELECT MAX(id) FROM nodes", [], |r| r.get(0))
+                .unwrap();
+            for id in 1..=max_id {
+                let (created, deleted) = ((rng.next() % 1000) as i64, (rng.next() % 1000) as i64);
+                set_clock(&store, id, "created_at", created);
+                store
+                    .db()
+                    .execute(
+                        "UPDATE nodes SET deleted_at = ?2 WHERE id = ?1 AND deleted_at IS NOT NULL",
+                        params![id, deleted],
+                    )
+                    .unwrap();
+            }
+            for n in store.list_visible_nodes(proj.id).unwrap() {
+                let Some(p) = n.parent_id.filter(|_| n.role == Role::User) else {
+                    continue;
+                };
+                for s in store.window_children(p).unwrap() {
+                    match s.deleted_seq {
+                        Some(seq) if s.candidate && s.id < n.id && seq >= n.id => {
+                            deleted_after_made += 1
+                        }
+                        Some(_) if s.candidate && s.id < n.id => deleted_before_made += 1,
+                        _ => {}
                     }
                 }
             }
@@ -846,5 +888,10 @@ mod tests {
                 "trial {trial}: current_window_sessions diverged from window_head + window_line"
             );
         }
+        assert!(
+            deleted_after_made > 0 && deleted_before_made > 0 && restores > 0,
+            "the trials must reach every rule-4 case: {deleted_after_made} deleted after a \
+             sibling was made, {deleted_before_made} before, {restores} restores"
+        );
     }
 }
