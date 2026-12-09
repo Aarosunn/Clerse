@@ -835,6 +835,35 @@ fn a_busy_refusal_of_slash_clear_says_why_and_changes_nothing(cx: &mut TestAppCo
 }
 
 #[gpui::test]
+fn only_the_last_keystrokes_pause_asks_for_files(cx: &mut TestAppContext) {
+    // R-B4: each keystroke detached its own timer; typing `@c`, `r`, then Backspace let the
+    // first timer fire 20 ms after the Backspace because `c` was wanted again.
+    use std::time::Duration;
+    let (wb, cx) = open_live(cx);
+    cx.update(|w, _| w.activate_window());
+    sent(&wb, cx);
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("@c");
+    cx.executor().advance_clock(Duration::from_millis(40));
+    cx.simulate_input("r");
+    cx.executor().advance_clock(Duration::from_millis(20));
+    cx.simulate_keystrokes("backspace");
+    cx.executor().advance_clock(Duration::from_millis(20));
+    cx.run_until_parked();
+    assert_eq!(sent(&wb, cx), vec![], "typing paused 20 ms, not 80");
+    cx.executor().advance_clock(Duration::from_millis(80));
+    cx.run_until_parked();
+    assert_eq!(
+        sent(&wb, cx),
+        vec![Call::ProjectFiles {
+            project_id: 1,
+            query: "c".into(),
+            limit: Some(50),
+        }]
+    );
+}
+
+#[gpui::test]
 fn an_at_word_asks_for_files_after_a_pause_lists_them_in_order_and_a_pick_writes_the_path(
     cx: &mut TestAppContext,
 ) {

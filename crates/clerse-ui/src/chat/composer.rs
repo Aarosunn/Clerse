@@ -171,18 +171,18 @@ impl Workbench {
     }
 
     /// A new `@word` is under the caret: once typing has paused, ask the daemon for its files
-    /// (`project.files`). Each keystroke starts a wait; only one finds its letters still wanted.
+    /// (`project.files`). One wait at a time: each change replaces (drops, so cancels) the last.
     fn ask_files_soon(&mut self, cx: &mut Context<Self>) {
         let Some(q) = self.slash.wants_files().map(str::to_string) else {
+            self.files_timer = None;
             return;
         };
-        cx.spawn(async move |this, cx| {
+        self.files_timer = Some(cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(Duration::from_millis(FILES_PAUSE_MS))
                 .await;
             this.update(cx, |t, _| t.ask_files(&q)).ok();
-        })
-        .detach();
+        }));
     }
 
     fn ask_files(&mut self, q: &str) {
