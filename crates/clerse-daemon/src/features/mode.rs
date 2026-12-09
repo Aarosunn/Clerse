@@ -13,7 +13,7 @@
 use crate::App;
 use crate::data::store::Store;
 use crate::drivers::claude::{internal, not_found, not_hidden};
-use clerse_protocol::{ChatMode, Event, NodeId, PermissionMode, Role, RpcError};
+use clerse_protocol::{ChatMode, Event, NodeId, PermissionMode, RpcError};
 use serde_json::json;
 use std::sync::Arc;
 
@@ -37,69 +37,22 @@ pub(crate) fn mark_window_head(store: &Store, head: NodeId) -> Result<(), RpcErr
         .map_err(internal)
 }
 
-pub(crate) fn is_marked_head(store: &Store, id: NodeId) -> Result<bool, RpcError> {
+/// True when `parent_id` already has a visible child that continues `parent_id`'s own window
+/// (not a `resend_of` sibling and not an explicitly marked branch/fork head).
+pub(crate) fn has_continuation(store: &Store, parent_id: NodeId) -> Result<bool, RpcError> {
     Ok(store
-        .get_setting(&scope(id), SETTING_KEY)
+        .window_continuation_child(parent_id)
         .map_err(internal)?
         .is_some())
 }
 
-/// True when `parent_id` already has a visible child that continues `parent_id`'s own window
-/// (not a `resend_of` sibling and not an explicitly marked branch/fork head).
-pub(crate) fn has_continuation(store: &Store, parent_id: NodeId) -> Result<bool, RpcError> {
-    for child in store.visible_children(parent_id).map_err(internal)? {
-        if child.content.resend_of.is_none() && !is_marked_head(store, child.id)? {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
-fn has_earlier_continuation(
-    store: &Store,
-    parent_id: NodeId,
-    before_id: NodeId,
-) -> Result<bool, RpcError> {
-    for child in store.visible_children(parent_id).map_err(internal)? {
-        if child.id >= before_id {
-            break;
-        }
-        if child.content.resend_of.is_none() && !is_marked_head(store, child.id)? {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
-/// The head node of the chat or branch window `node_id` belongs to.
-///
-/// Walks from `node_id` up through its ancestors and stops at the nearest window boundary:
-/// 1. a root node (`parent_id.is_none()`),
-/// 2. a retry / edit sibling (`content.resend_of.is_some()`),
-/// 3. a node explicitly marked as a branch/fork head (`window:<id>/permission_mode` row), or
-/// 4. a user node whose parent already has an earlier visible continuation (a pre-existing fork).
-///
-/// Crucially does NOT follow `resend_of` to the original chat root: a retry/edit sibling starts
-/// its own window in `Ask` and never inherits the original window's `Auto` / `Bypass` mode.
+/// The head node of the chat or branch window `node_id` belongs to (delegates to the single
+/// store-level window-boundary rule in [`Store::window_head`]).
 pub(crate) fn window_head(store: &Store, node_id: NodeId) -> Result<NodeId, RpcError> {
-    let node = store
-        .get_node(node_id)
+    store
+        .window_head(node_id)
         .map_err(internal)?
-        .ok_or_else(|| not_found(format!("no node {node_id}")))?;
-    let mut chain = store.ancestors(node.id).map_err(internal)?;
-    chain.push(node);
-    for n in chain.iter().rev() {
-        if n.parent_id.is_none() || n.content.resend_of.is_some() || is_marked_head(store, n.id)? {
-            return Ok(n.id);
-        }
-        if n.role == Role::User
-            && let Some(p) = n.parent_id
-            && has_earlier_continuation(store, p, n.id)?
-        {
-            return Ok(n.id);
-        }
-    }
-    Ok(chain[0].id)
+        .ok_or_else(|| not_found(format!("no node {node_id}")))
 }
 
 /// Read the stored permission mode for window `head`. Missing or unrecognized values always fall
@@ -176,6 +129,7 @@ pub(crate) fn set_mode(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use clerse_protocol::Role;
     use clerse_protocol::{ErrorCode, NodeContent, NodeStatus};
 
     fn test_app() -> (tempfile::TempDir, Arc<App>, clerse_protocol::ProjectId) {

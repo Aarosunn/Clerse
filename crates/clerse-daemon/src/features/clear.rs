@@ -380,30 +380,10 @@ pub(crate) fn epoch_suffix(chain: &[Node], epoch: u32) -> Vec<Node> {
     chain[start..].to_vec()
 }
 
-/// Walk down window `head`'s own continuation line (the exact inverse of `mode::window_head`):
-/// starts at `head` and follows each node's lowest-id visible child that is neither a `resend_of`
-/// sibling nor an explicitly marked branch/fork head.
+/// Walk down window `head`'s own continuation line (delegates to the single store-level
+/// window-boundary rule in [`Store::window_line`]).
 pub(crate) fn window_line(store: &Store, head: NodeId) -> Result<Vec<Node>, RpcError> {
-    let mut line = Vec::new();
-    let Some(mut cur) = store.get_node(head).map_err(internal)? else {
-        return Ok(line);
-    };
-    loop {
-        let cur_id = cur.id;
-        line.push(cur);
-        let mut next = None;
-        for child in store.visible_children(cur_id).map_err(internal)? {
-            if child.content.resend_of.is_none() && !mode::is_marked_head(store, child.id)? {
-                next = Some(child);
-                break;
-            }
-        }
-        match next {
-            Some(n) => cur = n,
-            None => break,
-        }
-    }
-    Ok(line)
+    store.window_line(head).map_err(internal)
 }
 
 /// `chat.clear` (ADR 0015): evict any idle live process for `node_id`'s window, bump its

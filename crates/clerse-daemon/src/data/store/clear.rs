@@ -1,10 +1,40 @@
 //! Persistence for `/clear` session epochs and replaced transcripts (migration 0021, ADR 0015).
 
 use super::{DbResult, Store};
-use clerse_protocol::{NodeId, NodeStatus, Role};
+use clerse_protocol::{Node, NodeId, NodeStatus, Role};
 use rusqlite::{OptionalExtension, params};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
+
+/// Single source of truth for whether a visible child node can continue its parent's window.
+/// A `resend_of` sibling or an explicitly marked branch/fork head (`window:<id>/permission_mode`)
+/// starts its own window instead.
+#[inline]
+pub(crate) fn is_continuation_candidate(is_resend: bool, is_marked_head: bool) -> bool {
+    !is_resend && !is_marked_head
+}
+
+/// Single source of truth for whether a node starts a new window (boundary):
+/// 1. a root node (`parent_id.is_none()`),
+/// 2. a retry / edit sibling (`is_resend`),
+/// 3. a node explicitly marked as a branch/fork head (`is_marked_head`), or
+/// 4. a user node whose parent already has an earlier visible continuation (`first_continuation < id`).
+#[inline]
+pub(crate) fn is_window_boundary(
+    id: NodeId,
+    parent_id: Option<NodeId>,
+    role: Role,
+    is_resend: bool,
+    is_marked_head: bool,
+    first_continuation: Option<NodeId>,
+) -> bool {
+    parent_id.is_none()
+        || is_resend
+        || is_marked_head
+        || (role == Role::User
+            && parent_id.is_some()
+            && first_continuation.is_some_and(|first| first < id))
+}
 
 /// A CLI session replaced by `chat.clear` and scheduled for transcript deletion after the 7-day
 /// retention window.
@@ -18,6 +48,75 @@ pub struct ReplacedSession {
 }
 
 impl Store {
+    /// True when `id` is explicitly marked as a branch/fork window head via
+    /// `window:<id>/permission_mode` (ADR 0013).
+    pub fn is_marked_window_head(&self, id: NodeId) -> DbResult<bool> {
+        Ok(self
+            .get_setting(&format!("window:{id}"), "permission_mode")?
+            .is_some())
+    }
+
+    /// Lowest-id visible child of `parent_id` that continues `parent_id`'s own window (neither a
+    /// `resend_of` sibling nor an explicitly marked branch/fork head).
+    pub fn window_continuation_child(&self, parent_id: NodeId) -> DbResult<Option<Node>> {
+        for child in self.visible_children(parent_id)? {
+            if is_continuation_candidate(
+                child.content.resend_of.is_some(),
+                self.is_marked_window_head(child.id)?,
+            ) {
+                return Ok(Some(child));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Head node of the chat or branch window `node_id` belongs to, or `None` if `node_id` does
+    /// not exist. Walks up from `node_id` and stops at the nearest [`is_window_boundary`].
+    ///
+    /// Crucially does NOT follow `resend_of` to the original chat root: a retry/edit sibling
+    /// starts its own window in `Ask` and never inherits the original window's `Auto`/`Bypass`.
+    pub fn window_head(&self, node_id: NodeId) -> DbResult<Option<NodeId>> {
+        let Some(node) = self.get_node(node_id)? else {
+            return Ok(None);
+        };
+        let mut chain = self.ancestors(node.id)?;
+        chain.push(node);
+        for n in chain.iter().rev() {
+            let is_resend = n.content.resend_of.is_some();
+            let is_marked = self.is_marked_window_head(n.id)?;
+            let first_cont = if !is_resend && !is_marked && n.role == Role::User {
+                match n.parent_id {
+                    Some(p) => self.window_continuation_child(p)?.map(|c| c.id),
+                    None => None,
+                }
+            } else {
+                None
+            };
+            if is_window_boundary(n.id, n.parent_id, n.role, is_resend, is_marked, first_cont) {
+                return Ok(Some(n.id));
+            }
+        }
+        Ok(Some(chain[0].id))
+    }
+
+    /// Walk down window `head`'s own continuation line (the exact inverse of
+    /// [`Store::window_head`]): starts at `head` and follows [`Store::window_continuation_child`].
+    pub fn window_line(&self, head: NodeId) -> DbResult<Vec<Node>> {
+        let mut line = Vec::new();
+        let Some(mut cur) = self.get_node(head)? else {
+            return Ok(line);
+        };
+        loop {
+            let cur_id = cur.id;
+            line.push(cur);
+            match self.window_continuation_child(cur_id)? {
+                Some(n) => cur = n,
+                None => break,
+            }
+        }
+        Ok(line)
+    }
+
     /// Current `session_epoch` for window `head`: the greater of `window_epochs.session_epoch`
     /// (if cleared at least once) and `head`'s own `nodes.session_epoch` (a branch inherits its
     /// parent's epoch until cleared).
@@ -220,26 +319,27 @@ impl Store {
             }
         }
 
-        // First continuation child of each node (mirrors `mode::window_head` / `has_continuation`):
+        // First continuation child of each node (uses the single shared window-boundary rule):
         // the lowest-id visible child that is neither a resend nor an explicitly marked head.
         let continuation_of = |id: NodeId| -> Option<NodeId> {
             children.get(&id)?.iter().copied().find(|&cid| {
                 let c = by_id[&cid];
-                !c.is_resend && !marked_heads.contains(&cid)
+                is_continuation_candidate(c.is_resend, marked_heads.contains(&cid))
             })
         };
 
-        // Every window head is either a root, a resend, a marked head, or a user child that is NOT
-        // its parent's first continuation (a direct fork).
+        // Every window head via the single shared `is_window_boundary` rule.
         let mut heads = Vec::new();
         for n in &rows {
-            let is_head = n.parent_id.is_none()
-                || n.is_resend
-                || marked_heads.contains(&n.id)
-                || (n.role == Role::User
-                    && n.parent_id
-                        .is_some_and(|p| continuation_of(p) != Some(n.id)));
-            if is_head {
+            let first_cont = n.parent_id.and_then(continuation_of);
+            if is_window_boundary(
+                n.id,
+                n.parent_id,
+                n.role,
+                n.is_resend,
+                marked_heads.contains(&n.id),
+                first_cont,
+            ) {
                 heads.push(n.id);
             }
         }
@@ -279,5 +379,243 @@ impl Store {
             }
         }
         Ok(active)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clerse_protocol::NodeContent;
+    use serde_json::json;
+
+    struct Rng(u64);
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            let mut x = self.0;
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            self.0 = x;
+            x
+        }
+        fn below(&mut self, n: usize) -> usize {
+            (self.next() as usize) % n
+        }
+        fn chance(&mut self, num: u64, den: u64) -> bool {
+            (self.next() % den) < num
+        }
+    }
+
+    #[test]
+    fn window_boundary_functions_agree_on_random_dags() {
+        let mut rng = Rng(0x5EED_CAFE_B1F1_0001);
+        for trial in 0..60u64 {
+            let dir = tempfile::tempdir().unwrap();
+            let store = Store::open(&dir.path().join("clerse.db")).unwrap();
+            let proj = store.add_project("/tmp/rand-dag", "demo").unwrap();
+
+            // Track nodes by role so we generate realistic Clerse DAG shapes (roots are User;
+            // User -> Assistant with at most 1 continuation; Assistant -> User with forks,
+            // resends, marked heads, drafts, clears, and soft-deleted subtrees).
+            let mut users: Vec<NodeId> = Vec::new();
+            let mut assistants: Vec<NodeId> = Vec::new();
+            let mut user_has_asst: HashSet<NodeId> = HashSet::new();
+            let mut sid_counter = 0u64;
+
+            let n_steps = 10 + rng.below(25);
+            for _ in 0..n_steps {
+                let make_root = users.is_empty() || rng.chance(1, 7);
+                if make_root {
+                    let is_resend = !users.is_empty() && rng.chance(1, 4);
+                    let resend_of = if is_resend {
+                        Some(users[rng.below(users.len())])
+                    } else {
+                        None
+                    };
+                    let status = if rng.chance(1, 5) {
+                        NodeStatus::Draft
+                    } else {
+                        NodeStatus::Done
+                    };
+                    let n = store
+                        .insert_node(
+                            proj.id,
+                            None,
+                            Role::User,
+                            status,
+                            NodeContent {
+                                resend_of,
+                                ..Default::default()
+                            },
+                        )
+                        .unwrap();
+                    users.push(n.id);
+                    continue;
+                }
+
+                // Either add an assistant reply to a Done user without one, or add a User child
+                // under an Assistant (continuation, fork, resend, or marked branch).
+                let open_users: Vec<NodeId> = users
+                    .iter()
+                    .copied()
+                    .filter(|u| {
+                        !user_has_asst.contains(u)
+                            && store
+                                .get_node(*u)
+                                .unwrap()
+                                .is_some_and(|n| n.status == NodeStatus::Done)
+                    })
+                    .collect();
+
+                if !open_users.is_empty() && (assistants.is_empty() || rng.chance(1, 2)) {
+                    let uid = open_users[rng.below(open_users.len())];
+                    let parent_epoch = store.get_node(uid).unwrap().unwrap().content.session_epoch;
+                    let mut a = store
+                        .insert_node(
+                            proj.id,
+                            Some(uid),
+                            Role::Assistant,
+                            NodeStatus::Done,
+                            NodeContent {
+                                session_epoch: parent_epoch,
+                                ..Default::default()
+                            },
+                        )
+                        .unwrap();
+                    if rng.chance(3, 4) {
+                        sid_counter += 1;
+                        a.claude_session_id = Some(format!("sess-{trial}-{sid_counter}"));
+                        store.save_node(&a).unwrap();
+                    }
+                    user_has_asst.insert(uid);
+                    assistants.push(a.id);
+                } else if !assistants.is_empty() {
+                    let aid = assistants[rng.below(assistants.len())];
+                    let parent_node = store.get_node(aid).unwrap().unwrap();
+                    let is_resend = rng.chance(1, 5);
+                    let resend_of = if is_resend {
+                        Some(users[rng.below(users.len())])
+                    } else {
+                        None
+                    };
+                    let status = if rng.chance(1, 5) {
+                        NodeStatus::Draft
+                    } else {
+                        NodeStatus::Done
+                    };
+                    let head = store.window_head(aid).unwrap().unwrap();
+                    let epoch = if is_resend {
+                        parent_node.content.session_epoch
+                    } else {
+                        store.window_epoch(head).unwrap()
+                    };
+                    let u = store
+                        .insert_node(
+                            proj.id,
+                            Some(aid),
+                            Role::User,
+                            status,
+                            NodeContent {
+                                resend_of,
+                                session_epoch: epoch,
+                                ..Default::default()
+                            },
+                        )
+                        .unwrap();
+                    if !is_resend && rng.chance(1, 3) {
+                        store
+                            .set_setting(
+                                &format!("window:{}", u.id),
+                                "permission_mode",
+                                &json!("ask"),
+                            )
+                            .unwrap();
+                    }
+                    users.push(u.id);
+                }
+
+                // Randomly clear a window.
+                if !users.is_empty() && rng.chance(1, 8) {
+                    let pick = users[rng.below(users.len())];
+                    if !store.is_hidden(pick).unwrap() {
+                        let head = store.window_head(pick).unwrap().unwrap();
+                        let next_epoch = store.window_epoch(head).unwrap() + 1;
+                        store
+                            .clear_window(head, next_epoch, "/tmp/rand-dag", &[], 1_000)
+                            .unwrap();
+                    }
+                }
+
+                // Randomly soft-delete a non-root node.
+                if users.len() > 2 && rng.chance(1, 10) {
+                    let pick = users[rng.below(users.len())];
+                    if let Some(n) = store.get_node(pick).unwrap()
+                        && n.parent_id.is_some()
+                    {
+                        store.soft_delete_node(pick).unwrap();
+                    }
+                }
+            }
+
+            // Now verify all three window-boundary functions agree completely on every visible node.
+            let visible = store.list_visible_nodes(proj.id).unwrap();
+            let mut heads: HashSet<NodeId> = HashSet::new();
+            for n in &visible {
+                let h = store.window_head(n.id).unwrap().unwrap();
+                heads.insert(h);
+                let line = store.window_line(h).unwrap();
+                assert_eq!(
+                    line.first().map(|x| x.id),
+                    Some(h),
+                    "trial {trial}: window_line({h}) must start with {h}"
+                );
+                assert!(
+                    line.iter().any(|x| x.id == n.id),
+                    "trial {trial}: visible node {} has window_head {h} but is missing from window_line({h}): {:?}",
+                    n.id,
+                    line.iter().map(|x| x.id).collect::<Vec<_>>()
+                );
+            }
+
+            // Compute expected protected sessions directly from `window_head` + `window_line`.
+            let mut expected_sessions: HashSet<String> = HashSet::new();
+            for &h in &heads {
+                let line = store.window_line(h).unwrap();
+                for x in &line {
+                    assert_eq!(
+                        store.window_head(x.id).unwrap(),
+                        Some(h),
+                        "trial {trial}: node {} in window_line({h}) must resolve back to {h}",
+                        x.id
+                    );
+                }
+                let cur_epoch = store.window_epoch(h).unwrap();
+                let latest_sid = line
+                    .iter()
+                    .filter(|x| x.content.session_epoch == cur_epoch)
+                    .filter_map(|x| x.claude_session_id.as_deref())
+                    .next_back();
+                if let Some(sid) = latest_sid {
+                    expected_sessions.insert(sid.to_owned());
+                } else {
+                    let head_node = &line[0];
+                    if head_node.status == NodeStatus::Draft
+                        && let Some(pid) = head_node.parent_id
+                        && let Some(parent) = store.get_node(pid).unwrap()
+                        && !store.is_hidden(pid).unwrap()
+                        && parent.content.session_epoch == cur_epoch
+                        && let Some(sid) = parent.claude_session_id.as_deref()
+                    {
+                        expected_sessions.insert(sid.to_owned());
+                    }
+                }
+            }
+
+            let actual_sessions = store.current_window_sessions().unwrap();
+            assert_eq!(
+                actual_sessions, expected_sessions,
+                "trial {trial}: current_window_sessions diverged from window_head + window_line"
+            );
+        }
     }
 }
