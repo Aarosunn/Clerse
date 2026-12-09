@@ -441,6 +441,7 @@ impl Workbench {
                 }
             }
             WinEvent::Expand(id) => self.toggle_expand(id, window, cx),
+            WinEvent::Agents(id, hit) => self.agents_hit(id, hit, window, cx),
             WinEvent::Attachment(id, i) => self.toggle_attachment_at(id, i, cx),
             WinEvent::Composer(h) => self.composer_hit(h, window, cx),
             WinEvent::Mode(id) => self.step_mode(id, crate::chat::mode::next, window, cx),
@@ -459,6 +460,8 @@ impl Workbench {
                     self.start_rename(id, window, cx);
                 }
             }
+            WinEvent::AboutEdit(id) => self.start_about_edit(id, window, cx),
+            WinEvent::AboutHand(_) => self.finish_about_edit(AboutEnd::Hand, window, cx),
             WinEvent::Link(id) => self.toggle_link(id, cx),
             WinEvent::ProgressItem(id, i) => self.toggle_item(id, i, cx),
             WinEvent::ProgressAdd(id) => {

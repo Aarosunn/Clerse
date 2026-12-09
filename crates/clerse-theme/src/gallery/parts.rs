@@ -270,6 +270,98 @@ fn mode_pills_demo() -> Div {
         .child(pill("bypass", PillTone::ApprovalsOff))
 }
 
+/// The description row in its states, and the field with its bar (a stand-in for the editor).
+fn about_demo() -> impl IntoElement {
+    let field = div()
+        .h(u(about_field_min_h()))
+        .text_size(u(ABOUT_SIZE))
+        .text_color(color(TEXT))
+        .child(s("A line the owner wrote\nand a second one"));
+    div()
+        .flex()
+        .flex_col()
+        .child(about_row("Add a description", true, None))
+        .child(about_row(
+            "Why the tape replay drops lines",
+            false,
+            Some("by Claude"),
+        ))
+        .child(about_row(
+            "Make the timeout configurable",
+            false,
+            Some("Claude will rewrite"),
+        ))
+        .child(about_form(
+            field.into_any_element(),
+            "Enter saves, Shift+Enter newline, Esc cancels",
+            "Let Claude write it",
+            std::rc::Rc::new(|_, _| {}),
+        ))
+}
+
+/// The subagent strip open on a running agent, over a stand-in window top.
+fn agents_demo() -> impl IntoElement {
+    let none: ItemHandler = std::rc::Rc::new(|_, _, _| {});
+    let marks = [
+        PlanMark::Done,
+        PlanMark::Done,
+        PlanMark::Doing,
+        PlanMark::Todo,
+        PlanMark::Done,
+    ];
+    let tab = |label: &str, dot, count: &str| AgentTabView {
+        label: s(label),
+        dot,
+        count: s(count),
+    };
+    let panel = agent_panel(
+        0,
+        vec![
+            tab(
+                "Survey permission call sites",
+                AgentDot::Done,
+                "done \u{b7} 11",
+            ),
+            tab("Draft timeout tests", AgentDot::Running, "4"),
+            tab("Trace the restart", AgentDot::Failed, "failed \u{b7} 2"),
+        ],
+        1,
+        none,
+        Some(std::rc::Rc::new(|_, _, _| {})),
+        agent_detail(
+            0,
+            "Draft timeout tests",
+            Some("claude-sonnet-5-5"),
+            "running \u{b7} 4 tool calls \u{b7} 12s",
+            vec![
+                ("Read existing tests".into(), PlanMark::Done),
+                ("Add a fake clock".into(), PlanMark::Doing),
+                ("Run the suite".into(), PlanMark::Todo),
+            ],
+            vec![
+                "Read tests/clock.rs".into(),
+                "Grep \"pending\" in crates/".into(),
+            ],
+        )
+        .into_any_element(),
+        false,
+    );
+    let bar = agent_bar("3 agents \u{b7} 1 running", true, true, &marks);
+    div()
+        .flex()
+        .flex_col()
+        .justify_end()
+        .size_full()
+        .child(agent_strip(bar, Some(panel), false))
+        .child(
+            div()
+                .h(u(30.))
+                .bg(color(WINDOW))
+                .border_1()
+                .border_color(color(WINDOW_HAIRLINE)),
+        )
+}
+
 pub(super) fn parts_page() -> impl IntoElement {
     div()
         .relative()
@@ -287,6 +379,10 @@ pub(super) fn parts_page() -> impl IntoElement {
         .child(suggest_demo((1092., 360., 456., 92.)))
         .child(at((220., 520., 400., 16.)).child(caption("suggestion list: a message (/vim)")))
         .child(suggest_message_demo((220., 600., 400., 40.)))
+        .child(at((640., 440., 400., 16.)).child(caption(
+            "chat description row: empty, by Claude, rewriting, and its field",
+        )))
+        .child(at((640., 466., 400., 160.)).child(about_demo()))
         .child(at((640., 640., 400., 16.)).child(caption("attempts pill: 1/2, 2/3 ran tools, 3/3")))
         .child(at((640., 670., 300., 120.)).child(attempts_demo()))
         .child(at((640., 800., 400., 16.)).child(caption(
@@ -309,7 +405,9 @@ pub(super) fn parts_page() -> impl IntoElement {
                 .child(divider_row(12., "cleared \u{b7} next message starts a fresh session"))
                 .child(divider_row(12., "cleared")),
         )
-        .child(at((40., 640., 400., 16.)).child(caption("hit zones: chat (head 34)")))
+        .child(at((356., 640., 280., 16.)).child(caption("subagent strip, open (read only)")))
+        .child(at((356., 660., 272., 260.)).child(agents_demo()))
+        .child(at((40., 640., 300., 16.)).child(caption("hit zones: chat (head 34)")))
         .child(hit_zones_demo(
             (40., 670., 300., 220.),
             &HandleSpec::CHAT,

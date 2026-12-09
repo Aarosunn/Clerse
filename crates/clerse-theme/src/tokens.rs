@@ -740,6 +740,42 @@ pub const IMAGE_BAR_TEXT: u32 = 0x8D8A85;
 pub const IMAGE_BAR_BTN: u32 = 0x2B2A29;
 pub const IMAGE_BAR_BTN_HOVER: u32 = 0x363433;
 
+/// A chat's description row (`.cdesc`, `artifact/index.html:5156-5168`): 12.5 px type on a 1.45
+/// line, 9 px above and 20 px beside it; the note after the text and the form's bar are 11 px;
+/// the form's field (`#2A2927`, hairline border, focus border [`TEXT_FAINT`]) is two rows high.
+pub const ABOUT_SIZE: f32 = 12.5;
+pub const ABOUT_LINE: f32 = 1.45;
+pub const ABOUT_NOTE_SIZE: f32 = 11.;
+pub const ABOUT_PAD_TOP: f32 = 9.;
+pub const ABOUT_PAD_X: f32 = 20.;
+pub const ABOUT_FIELD_BG: u32 = 0x2A2927;
+pub const ABOUT_FIELD_ROWS: f32 = 2.;
+
+/// A chat's subagent strip (`.cagents`, `artifact/index.html:5253-5299`): the bar 26 px high
+/// fused to the window's top edge, the panel that grows out of it (at most 280 px) and its tabs.
+/// Fills `--ag-bg` / hover, hairline `--ag-line`, text `--ag-ink`; the finished tab and the idle
+/// eye are `--mute-ink`; the step segments are grey, green when done, orange while doing; the
+/// "clear finished" button `#2F2D2C` / hover `#3A3836`; a running tab's dot `--st-live`.
+pub const AGENT_BAR_H: f32 = 26.;
+pub const AGENT_PANEL_MAX_H: f32 = 280.;
+pub const AGENT_TAB_MAX_W: f32 = 190.;
+pub const AGENT_BG: u32 = 0x272120;
+pub const AGENT_LINE: u32 = 0x3B302B;
+pub const AGENT_HOVER: u32 = 0x2E2725;
+pub const AGENT_INK: u32 = 0xC9C7C2;
+pub const AGENT_MUTE_INK: u32 = 0x8F8076;
+pub const AGENT_SEG: u32 = 0x3E3B39;
+pub const AGENT_SEG_DONE: u32 = 0x8FBF7F;
+pub const AGENT_SEG_DOING: u32 = 0xE0A08C;
+pub const AGENT_CLEAR: u32 = 0x2F2D2C;
+pub const AGENT_CLEAR_HOVER: u32 = 0x3A3836;
+pub const AGENT_DOT_LIVE: u32 = 0xC4553F;
+/// The panel's shadow growing up (`0 -8px 22px rgba(0,0,0,.35)`) and hanging down in full screen
+/// (`0 10px 26px rgba(0,0,0,.45)`); the model chip's outline (`rgba(255,255,255,.09)`).
+pub const AGENT_SHADOW_UP_A: u32 = 0x00000059;
+pub const AGENT_SHADOW_DOWN_A: u32 = 0x00000073;
+pub const AGENT_MODEL_LINE_A: u32 = 0xFFFFFF17;
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -17,6 +17,8 @@ pub(super) fn view_window(
         body = viewer::progress_body(model, v, &v.tabs[shown]);
     }
     Win {
+        about: None,
+        agents: None,
         id: viewer::view_win(v.id),
         section: None,
         kind,
@@ -166,15 +168,6 @@ pub(super) fn thread_win(
     let mut items = vec![];
     // A chat (a thread that starts at a root node) carries its metadata on that root.
     let chat_root = nodes.first().copied().filter(|n| n.parent_id.is_none());
-    if let Some(root) = chat_root
-        && let Some(text) = &root.content.description
-    {
-        d.node_of_item.insert((id, 0), root.id);
-        items.push(Item::Description {
-            text: text.clone(),
-            by_agent: root.content.described_by == Some(Author::Agent),
-        });
-    }
     // The plan card (V010-SPEC 10) stands where the thread last used a Task tool and shows the
     // daemon's plan at the thread's tip (`Model::plan_at`); Task tool lines are not drawn.
     let plan_anchor = nodes
@@ -367,6 +360,12 @@ pub(super) fn thread_win(
         scale: 1.0,
         branch: Some(branch),
         rect,
+        about: chat_root.filter(|_| !items.is_empty()).map(|root| About {
+            text: root.content.description.clone().unwrap_or_default(),
+            by_agent: root.content.described_by == Some(Author::Agent),
+            rewriting: model.rewriting(root.id),
+        }),
+        agents: chat_root.and_then(|root| model.agents_strip(root.id, ctx.now_ms)),
         body: Body::Thread { items, composer },
     }
 }

@@ -90,6 +90,8 @@ impl ThreadWindow {
                         WinEvent::NoteEdited(tab)
                     }
                     NoteEvent::Blurred => WinEvent::NoteBlurred(tab),
+                    // A field's keys; a note editor is never one.
+                    NoteEvent::Submitted | NoteEvent::Cancelled => return,
                 };
                 // The workbench reads this window's editor text: after this update ends.
                 let on = on.clone();

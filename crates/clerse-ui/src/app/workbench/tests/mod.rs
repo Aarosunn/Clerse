@@ -11,9 +11,11 @@ use clerse_protocol::{Call, Decision, Event, PermissionRequest, Project, Role, S
 use gpui::{Modifiers, ScrollDelta, TestAppContext, TouchPhase, VisualTestContext};
 use serde_json::json;
 
+mod agents;
 mod branches;
 mod canvas_input;
 mod composer;
+mod description;
 mod drawer;
 mod expand;
 mod held;
@@ -128,11 +130,11 @@ fn sent_all(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Call> {
     wb.update(cx, |t, _| std::mem::take(&mut t.live_mut().unwrap().outbox))
 }
 
-/// What the owner's actions sent since the last call: without the `chat.get_mode` reads a window
-/// makes when it first shows (they have their own test).
+/// What the owner's actions sent since the last call: without the `chat.get_mode` and
+/// `subagent.list` reads a window makes when it first shows (they have their own tests).
 fn sent(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Call> {
     let mut calls = sent_all(wb, cx);
-    calls.retain(|c| !matches!(c, Call::ChatGetMode { .. }));
+    calls.retain(|c| !matches!(c, Call::ChatGetMode { .. } | Call::SubagentList { .. }));
     calls
 }
 

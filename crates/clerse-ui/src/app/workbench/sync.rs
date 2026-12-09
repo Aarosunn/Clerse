@@ -61,6 +61,15 @@ impl Workbench {
             .filter(|w| w.mode.is_some())
             .filter_map(|w| l.model.mode_request(w.id as NodeId))
             .collect();
+        // So are a chat's subagents (its windows share the one read).
+        let asks: Vec<clerse_protocol::Call> = asks
+            .into_iter()
+            .chain(
+                (scene.windows.iter())
+                    .filter(|w| w.mode.is_some())
+                    .filter_map(|w| l.model.agents_request(w.id as NodeId)),
+            )
+            .collect();
         // (`send_all` marks the model dirty: with nothing to send that would re-derive forever.)
         if !asks.is_empty() {
             l.send_all(asks);
@@ -193,7 +202,16 @@ impl Workbench {
     /// only windows whose view changed are notified. Then move the drafts with the composer.
     pub(crate) fn sync(&mut self, cx: &mut Context<Self>) {
         self.settle_expanded(cx);
+        self.settle_agents(cx);
         let ids: HashSet<WinId> = self.scene.windows.iter().map(|w| w.id).collect();
+        // A field whose chat went away (closed, another project) has nowhere to be drawn.
+        if self
+            .about_edit
+            .as_ref()
+            .is_some_and(|e| !ids.contains(&e.win()))
+        {
+            self.about_edit = None;
+        }
         self.windows.retain(|id, _| ids.contains(id));
         self.hidden.retain(|id| ids.contains(id));
         self.last.borrow_mut().retain(|a, _| match a {
@@ -246,6 +264,11 @@ impl Workbench {
                 .as_ref()
                 .filter(|f| f.r.win == id)
                 .map(|f| f.input.clone());
+            let about_edit = self
+                .about_edit
+                .as_ref()
+                .filter(|e| e.win() == id)
+                .map(|e| e.editor.clone());
             let status = if full && status_win.is_none_or(|w| w == Some(id)) {
                 status.clone()
             } else {
@@ -304,6 +327,7 @@ impl Workbench {
                     t.rename = rename;
                     changed = true;
                 }
+                changed |= t.set_about_edit(about_edit);
                 if t.status != status {
                     t.status = status;
                     changed = true;

@@ -119,6 +119,12 @@ pub enum WinEvent {
     Park(WinId),
     /// The maximise control of a branch or View, or a double click on the tab: focus stage (z).
     Focus(WinId),
+    /// The description row was clicked (or Enter on it): the workbench opens its field.
+    AboutEdit(WinId),
+    /// The field's "Let Claude write it": ask the daemon for a description.
+    AboutHand(WinId),
+    /// A click on a chat's subagent strip: its bar, a tab, or "clear finished" (read only).
+    Agents(WinId, crate::chat::agents::AgentHit),
     /// A chat's arrows control: full screen, or back from it (C12, artifact `#win-max`).
     Expand(WinId),
     /// A margin attachment icon of message `item` (o).
@@ -196,6 +202,10 @@ pub struct ThreadWindow {
     pub input: Option<Entity<TextInput>>,
     /// The rename field, only on the window being renamed (drawn in place of its title).
     pub rename: Option<Entity<TextInput>>,
+    /// The description field, only on the window whose description is being written.
+    about_edit: Option<Entity<crate::chat::note_editor::NoteEditor>>,
+    /// The description row's focus (Enter on it edits), made when the window first has a row.
+    about_focus: Option<gpui::FocusHandle>,
     /// Items a line leaves from without a margin icon (they get a probe).
     pub anchored: Vec<usize>,
     /// Other members of this window's stack, back to front (only their tabs show).
@@ -401,6 +411,8 @@ impl ThreadWindow {
             cursor: None,
             input: None,
             rename: None,
+            about_edit: None,
+            about_focus: None,
             anchored: vec![],
             stack_back: vec![],
             closed: vec![],
@@ -545,7 +557,6 @@ fn bar_rows(items: &[Item], chars_per_line: usize) -> Vec<(usize, bool)> {
             | Item::ToolGroup(_)
             | Item::ToolsFolded(_)
             | Item::PlanNote { .. }
-            | Item::Description { .. }
             | Item::Cleared { .. }
             | Item::Stopped(_)
             | Item::Failed(_) => (1, false),
@@ -586,9 +597,12 @@ fn item_gap(big: bool) -> f32 {
     if big { 17. } else { 12. }
 }
 
+mod about;
 mod body;
 mod draw;
 mod note;
+mod strip;
+pub use about::{ABOUT_CONTEXT, about_field};
 
 #[cfg(test)]
 mod tests;

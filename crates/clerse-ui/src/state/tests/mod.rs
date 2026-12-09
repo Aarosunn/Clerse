@@ -2,6 +2,8 @@ use super::*;
 use clerse_protocol::{ErrorCode, NodeContent};
 use serde_json::json;
 
+mod about;
+mod agents;
 mod chats;
 mod daemon;
 mod keys;

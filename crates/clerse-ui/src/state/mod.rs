@@ -277,6 +277,8 @@ pub struct Model {
     commands: HashMap<NodeId, Vec<clerse_protocol::SlashCommand>>,
     /// Chat roots whose commands this connection has asked for (once; forgotten on a lost socket).
     commands_asked: BTreeSet<NodeId>,
+    /// Each chat's subagents (`subagent.list`, then `subagent_updated`) and its strip's state.
+    agents: crate::chat::agents::Book,
     /// Side questions of the open project, newest first (`aside.list`, then events). The daemon
     /// keeps them across restarts; they are not nodes.
     pub asides: Vec<Aside>,
@@ -310,6 +312,8 @@ pub struct Model {
     files_answer: Option<(String, Vec<String>)>,
     /// `E`: the next Enter saves the composer text as this chat's description (its root node id).
     pub desc_armed: Option<NodeId>,
+    /// Chats (root ids) with a `chat.describe` out: their row says "Claude will rewrite".
+    pub(crate) describing: BTreeSet<NodeId>,
     /// Chips above the text box: what the next turn carries (`attach`).
     pub attachments: Vec<AttachmentInput>,
     queued_attachments: Vec<AttachmentInput>,
@@ -418,6 +422,7 @@ impl Model {
             modes_asked: BTreeSet::new(),
             commands: HashMap::new(),
             commands_asked: BTreeSet::new(),
+            agents: Default::default(),
             asides: vec![],
             views: vec![],
             plans: HashMap::new(),
@@ -431,6 +436,7 @@ impl Model {
             clear_busy: false,
             files_answer: None,
             desc_armed: None,
+            describing: BTreeSet::new(),
             attachments: vec![],
             queued_attachments: vec![],
             turn_options: Default::default(),
@@ -699,6 +705,9 @@ fn method_name(call: &Call) -> String {
         .unwrap_or_else(|| "request".into())
 }
 
+mod about;
+mod agents;
+pub use about::{DESCRIPTION_MAX, edited};
 mod chats;
 mod daemon;
 mod keys;

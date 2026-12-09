@@ -246,6 +246,7 @@ impl Workbench {
             || self.input.read(cx).focus.is_focused(window)
             || self.path_input.read(cx).focus.is_focused(window)
             || self.renaming.is_some()
+            || self.about_edit.is_some()
             || self.btw_focused(window, cx)
             || self.note_focused(window, cx)
         {

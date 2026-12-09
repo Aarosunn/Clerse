@@ -118,7 +118,10 @@ pub fn sections_from_windows(windows: &[Win], overrides: &[(WinId, Rect)]) -> Ve
         let Some(s) = w.section.filter(|&s| s >= layout::MAIN) else {
             continue;
         };
-        let r = over.get(&w.id).copied().unwrap_or(w.rect);
+        let mut r = over.get(&w.id).copied().unwrap_or(w.rect);
+        // A chat's subagent strip stands above its head: it collides too.
+        let up = w.strip_h();
+        (r.y, r.h) = (r.y - up, r.h + up);
         by_section.entry(s).or_default().push(r);
     }
     by_section

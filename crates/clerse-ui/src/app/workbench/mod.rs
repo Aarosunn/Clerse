@@ -38,6 +38,7 @@ use crate::chat::stream::Stream;
 use crate::chat::window::{Anchor, Anchors, EventHandler, ThreadWindow, WinEvent};
 use crate::derive::{EMPTY_WIN, derive};
 use crate::state::{Mode, Model, View};
+pub(crate) use about::{AboutEdit, AboutEnd};
 
 /// Screen px a tab chip must travel before its release counts as a drag (else it is a click).
 const TAB_DRAG_SLOP: f32 = 6.;
@@ -104,6 +105,8 @@ pub struct Workbench {
     pub(crate) logo_turn: u64,
     /// The rename field of a branch or Viewer tab, while one is open.
     pub(crate) renaming: Option<RenameField>,
+    /// The description field of a chat's row, while one is open.
+    pub(crate) about_edit: Option<AboutEdit>,
     /// The add-project field (ctrl-n).
     pub path_input: Entity<TextInput>,
     pub(crate) anchors: Anchors,
@@ -198,6 +201,12 @@ pub struct Workbench {
     pub(crate) expanded: Option<crate::canvas::expand::Expand>,
     /// `--fixture canvas-expanded`: expand the selected chat on the first canvas frame.
     pub(crate) expand_on_open: bool,
+    /// The chat that was in full screen when the subagent strips last settled (`agents`).
+    pub(crate) agents_expanded: Option<WinId>,
+    /// How far (screen px) opening a subagent panel moved the camera down; closing goes back.
+    pub(crate) agents_pan: f32,
+    /// `--fixture canvas-agents`: glide for the open panel on the first canvas frame.
+    pub(crate) agents_on_open: bool,
 }
 
 impl Workbench {
@@ -337,6 +346,7 @@ impl Workbench {
             windows: HashMap::new(),
             input,
             renaming: None,
+            about_edit: None,
             path_input,
             anchors: Rc::default(),
             last: Rc::new(RefCell::new(HashMap::new())),
@@ -387,6 +397,9 @@ impl Workbench {
             radial: Default::default(),
             folder_picker: crate::hub::picker::pick_with_yazi,
             expanded: None,
+            agents_expanded: None,
+            agents_pan: 0.,
+            agents_on_open: false,
             expand_on_open: false,
         }
     }
@@ -439,6 +452,8 @@ pub(crate) enum Toggle {
 
 use crate::canvas::scene::Win;
 
+mod about;
+mod agents;
 mod clicks;
 mod held;
 mod overlays;

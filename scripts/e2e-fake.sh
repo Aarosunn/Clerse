@@ -627,6 +627,46 @@ q node.list '{"project_id":1}' | jq -e --argjson c "$chat2_id" --argjson v "$(q 
   fail "plus: the note View is not linked to a node of chat 2; views: $(q view.list '{"project_id":1}')"
 sleep 1
 shot plus-note                                    # the new note View beside chat 2, its editor holding the keys
+# The chat description (C19u, ADR 0014): a click on chat 2's one-line row ("Add a description" under
+# the head) opens its field, the typed word + Enter stores it as the owner's (`chat.update`, by
+# owner: `described_by` "owner"); the row again, then "Let Claude write it", asks `chat.describe`:
+# the fake answers the one-shot aside with the btw fixture's text and the root node reads
+# `described_by` "agent" with a new text. (Pointer positions are chat 2's row and the field's button
+# in the plus-note shot's layout.)
+desc_of() { q node.list '{"project_id":1}' | jq -r --argjson c "$chat2_id" '[.[] | select(.id == $c)][0].content | "\(.description // "")|\(.described_by // "")"'; }
+desc_is() { [ "$(desc_of)" = "$1" ]; }
+described_by_claude() { case "$(desc_of)" in *"|agent") return 0 ;; *) return 1 ;; esac; }
+pointer_click 430 187                             # the row: "Add a description"
+sleep 0.8
+shot description-field                            # the field with its bar, "Let Claude write it" at the right
+keys Timeouts -k Return
+until_ok 5 desc_is "Timeouts|owner" || fail "description: typing + Enter did not store the owner's text; chat 2 reads $(desc_of)"
+sleep 0.8
+shot description                                  # the row now reads "Timeouts"
+pointer_click 430 187
+sleep 0.8
+pointer_click 1000 238                            # "Let Claude write it", right end of the field's bar
+until_ok 20 described_by_claude || fail "description: Let Claude write it did not store Claude's text (button at 1000,238?); chat 2 reads $(desc_of)"
+[ "$(desc_of)" != "Timeouts|agent" ] || fail "description: Claude's text is the owner's old one"
+sleep 0.8
+shot description-claude                           # the row reads Claude's sentence, "by Claude" after it
+# The subagent strip (C24b): restart the daemon on the real subagent capture (an `Agent` spawn whose
+# own lines carry `parent_tool_use_id`), send a message in chat 2, and the daemon's list for chat 2
+# has one finished agent (`subagent.list`, daemon memory, so a restart empties it first). The strip
+# stands above chat 2's head (shot); the UI only ever reads this list, so nothing else is sent.
+export FAKE_CLAUDE_FIXTURE=$root/fixtures/claude/subagent.ndjson
+export FAKE_CLAUDE_RESUMED_FIXTURE=$root/fixtures/claude/subagent.ndjson
+kill "$daemon_pid"; wait "$daemon_pid" 2>/dev/null || true
+start_daemon
+agents_of() { q subagent.list "{\"node_id\":$chat2_id}"; }
+none_listed() { [ "$(agents_of | jq length)" = 0 ]; }
+until_ok 10 none_listed || fail "agents: the restarted daemon already lists subagents: $(agents_of)"
+sleep 3
+keys -k Return -s 400 agents -k Return
+agent_done() { agents_of | jq -e 'length == 1 and .[0].status == "done" and .[0].tool_call_count > 0' >/dev/null; }
+until_ok 30 agent_done || fail "agents: no finished subagent for chat 2 after the message; list: $(agents_of); nodes: $(nodes)"
+sleep 2
+shot agents                                       # chat 2 with its subagent strip above the head
 # Tidy (C14): the bottom bar's Tidy tiles chat 2's open View (the note) beside it: one square as
 # tall as the chat (floor(871.11) = 871, a new chat's size on this output), 32 px right of it, level
 # with its top (`canvas::tidy::compact`), saved with its size in one canvas.set; chat 2 itself stays

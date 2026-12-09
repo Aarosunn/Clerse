@@ -1,5 +1,6 @@
 //! Chats: thread windows, the composer input, queued sends, live turns, streams and attachments.
 
+pub mod agents;
 pub mod attach;
 pub mod input;
 pub mod items;

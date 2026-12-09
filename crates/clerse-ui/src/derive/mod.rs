@@ -512,6 +512,8 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
             picked: false,
             linked: false,
             tabs: vec![],
+            about: None,
+            agents: None,
             scale: 1.0,
             branch: None,
             rect: *rect,
@@ -576,7 +578,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
     // A chat's frame fits its windows where they are drawn, so it follows a dragged section.
     for s in d.scene.sections.iter_mut().filter(|s| s.id >= layout::MAIN) {
         let drawn = d.scene.windows.iter().filter(|w| w.section == Some(s.id));
-        if let Some(fill) = layout::row_fill(drawn.map(|w| w.rect)) {
+        if let Some(fill) = layout::row_fill(drawn.map(Win::footprint)) {
             s.rect = fill;
         }
     }

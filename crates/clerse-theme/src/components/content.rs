@@ -643,7 +643,7 @@ pub fn plan_card_with(
 
 /// The status mark at the left of a progress list row (artifact `.cp-st`): a 9 px circle for
 /// todo, a green check for done, a turning spinner for doing.
-fn progress_mark(mark: PlanMark, spin_key: usize) -> AnyElement {
+pub(super) fn progress_mark(mark: PlanMark, spin_key: usize) -> AnyElement {
     let inner: AnyElement = match mark {
         PlanMark::Done => icon(Icon::Check, u(12.), color(TOOL_OK)).into_any_element(),
         PlanMark::Doing => crate::motion::pulse(

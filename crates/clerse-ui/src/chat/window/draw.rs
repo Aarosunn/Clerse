@@ -27,6 +27,7 @@ impl ThreadWindow {
     ) -> gpui::Stateful<gpui::Div> {
         // Rendered inside the canvas zoom scope; the window's own scale applies below.
         self.ensure_note(window, cx);
+        self.ensure_about(cx);
         self.ensure_step_input(window, cx);
         let zoom = scale_of(window);
         let lod = self.lod(zoom);
@@ -297,6 +298,7 @@ impl ThreadWindow {
         outer
             .child(scaled(frame.child(body).into_any_element()))
             .children(handles.into_iter().flatten())
+            .children(self.agents())
     }
 
     /// A tabbed Viewer's body under its strip of tabs; the strip scrolls sideways when long.

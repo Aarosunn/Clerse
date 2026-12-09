@@ -192,10 +192,6 @@ pub fn tool_view(
             },
         )
         .into_any_element(),
-        Item::Description { text, by_agent } => {
-            let by = if *by_agent { "  · by Claude" } else { "" };
-            ui::quiet_row(size, None, "About", &format!("{text}{by}")).into_any_element()
-        }
         Item::Failed(why) => {
             let row = ui::quiet_row(size, Some(Icon::X), "Failed", why);
             let Some(on) = on else {

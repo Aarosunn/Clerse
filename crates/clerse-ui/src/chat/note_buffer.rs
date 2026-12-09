@@ -34,6 +34,8 @@ pub struct NoteBuffer {
     /// Where the last edit left the caret if it was one typed character, so a run of typing is
     /// one undo step.
     typing_end: Option<usize>,
+    /// The most characters the text may hold (a field, not a page): insertions are cut to fit.
+    limit: Option<usize>,
     composing: Option<Composition>,
 }
 
@@ -44,6 +46,15 @@ impl NoteBuffer {
             cursor: text.len(),
             anchor: text.len(),
             ..Self::default()
+        }
+    }
+
+    /// A buffer of at most `max` characters (`text` is cut to fit).
+    pub fn limited(text: &str, max: usize) -> Self {
+        let text: String = text.chars().take(max).collect();
+        Self {
+            limit: Some(max),
+            ..Self::new(&text)
         }
     }
 
@@ -72,6 +83,7 @@ impl NoteBuffer {
         *self = Self {
             cursor: at,
             anchor: at,
+            limit: self.limit,
             ..Self::new(text)
         };
     }
@@ -126,6 +138,7 @@ impl NoteBuffer {
     pub fn replace(&mut self, range: Option<Range<usize>>, text: &str) {
         self.settle();
         let range = range.unwrap_or_else(|| self.selection());
+        let text = self.fit(&range, text);
         let typed = text.chars().count() == 1 && text != "\n" && range.is_empty();
         let joins = typed && self.typing_end == Some(range.start);
         if !joins {
@@ -151,6 +164,7 @@ impl NoteBuffer {
         let range = range
             .or_else(|| self.marked())
             .unwrap_or_else(|| self.selection());
+        let text = self.fit(&range, text);
         let before = match self.composing.take() {
             Some(c) => c.before,
             None => self.snapshot(),
@@ -256,6 +270,17 @@ impl NoteBuffer {
         true
     }
 
+    /// `text` cut to the room the limit leaves once `range` is gone (all of it without a limit).
+    fn fit<'a>(&self, range: &Range<usize>, text: &'a str) -> &'a str {
+        let Some(max) = self.limit else { return text };
+        let kept = self.text.chars().count() - self.text[range.clone()].chars().count();
+        let room = max.saturating_sub(kept);
+        match text.char_indices().nth(room) {
+            Some((end, _)) => &text[..end],
+            None => text,
+        }
+    }
+
     /// Put back the text from before a composition in progress.
     fn drop_preedit(&mut self) {
         if let Some(c) = self.composing.take() {
@@ -316,6 +341,27 @@ mod tests {
         assert_eq!(b.selected_text(), "XY");
         b.replace(None, "-");
         assert_eq!((b.text(), b.cursor()), ("a-b", 2));
+    }
+
+    #[test]
+    fn a_limited_buffer_cuts_what_does_not_fit_and_counts_chars_not_bytes() {
+        let mut b = NoteBuffer::limited("ab", 4);
+        typed(&mut b, "éé😀");
+        assert_eq!(b.text(), "abéé", "typing stops at the limit");
+        b.replace(None, "xyz");
+        assert_eq!(b.text(), "abéé", "a paste past the limit adds nothing");
+        b.move_to(1, false);
+        b.move_to(4, true);
+        b.replace(None, "1234");
+        assert_eq!(b.text(), "a12é", "a selection's room is given back");
+        b.reset("hello world");
+        b.replace(None, "!");
+        assert_eq!(
+            b.text(),
+            "hello world",
+            "a reset keeps the limit (the text itself is the daemon's)"
+        );
+        assert_eq!(NoteBuffer::limited("abcdef", 3).text(), "abc");
     }
 
     #[test]

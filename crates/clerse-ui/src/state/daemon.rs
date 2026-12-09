@@ -44,6 +44,8 @@ impl Model {
         // Requests in flight died with the socket; the daemon re-sends pending
         // permissions on the next events.subscribe.
         self.permissions.clear();
+        // A description Claude was writing is not coming (the daemon's answer died with the socket).
+        self.describing.clear();
         // What ran may have died with the daemon; the snapshots tell until the next change.
         self.activity.clear();
         self.leave_modal();
@@ -52,6 +54,8 @@ impl Model {
         self.modes_asked.clear();
         // So may the chats' slash commands: read again when a composer next needs them.
         self.commands_asked.clear();
+        // And their subagents (the daemon may have restarted: its lists start empty).
+        self.agents.forget_asked();
         // The Hub's adds in flight died with the socket too, and so did any undo or redo step
         // no connection drained (`on_lost` settles the drained ones first).
         self.menu.adding.clear();
@@ -214,6 +218,12 @@ impl Model {
             {
                 return vec![];
             }
+            Err(e) if matches!(call, Call::ChatDescribe { .. }) => {
+                if let Call::ChatDescribe { node_id } = call {
+                    self.describe_refused(*node_id, &e);
+                }
+                return vec![];
+            }
             // A clear while a turn runs: nothing changed; the composer says why.
             Err(e) if matches!(call, Call::ChatClear { .. }) && e.code == ErrorCode::Busy => {
                 self.clear_busy = true;
@@ -320,6 +330,11 @@ impl Model {
                     // Keep the list it had: an empty one would show every workspace as "—".
                     None => self.notice("collection.list: the answer did not read".into()),
                 }
+                vec![]
+            }
+            // The description arrives as `node_updated`; the answer only ends the wait.
+            Call::ChatDescribe { node_id } => {
+                self.describing.remove(node_id);
                 vec![]
             }
             // The updated chat root: shown at once (current project) or in the menu's snapshot.
@@ -570,6 +585,12 @@ impl Model {
             Call::ChatCommands { node_id } => {
                 if let Some(c) = parse::<Vec<clerse_protocol::SlashCommand>>(value) {
                     self.remember_commands(*node_id, c);
+                }
+                vec![]
+            }
+            Call::SubagentList { node_id } => {
+                if let Some(list) = parse::<Vec<clerse_protocol::Subagent>>(value) {
+                    self.agents.replace(*node_id, list);
                 }
                 vec![]
             }
@@ -840,6 +861,9 @@ impl Model {
             Event::ChatCommandsUpdated { node_id, commands } => {
                 self.remember_commands(node_id, commands);
             }
+            Event::SubagentUpdated {
+                chat_root, agent, ..
+            } => self.agents.update(chat_root, agent),
             Event::ChatModeUpdated { node_id, mode } => {
                 self.remember_mode(node_id, mode);
             }
@@ -853,7 +877,6 @@ impl Model {
                     self.scope_status(node_id);
                 }
             }
-            Event::SubagentUpdated { .. } => {}
             Event::AsideDelta { aside_id, text } => {
                 if let Some(a) = self.asides.iter_mut().find(|a| a.id == aside_id) {
                     a.content.text.push_str(&text);
