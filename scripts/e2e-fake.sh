@@ -15,7 +15,8 @@
 #   it, u undoes -> the Section button hides and shows the frames -> chat 2's arrows expand it
 #   to full screen and its arrows again put it back -> in chat 2 a message, /clear (the window epoch moves, the
 #   divider shows), another message starts a fresh session without --resume -> `@` + letters of a
-#   project file lists it, Enter picks it, the message is stored with its @path (the final state).
+#   project file lists it, Enter picks it, the message is stored with its @path -> the composer's `+`
+#   menu makes a note View -> Tidy tiles it beside chat 2, u puts it back (the final state).
 # The pointer is a virtual device on the headless seat (scripts/lib/drive.sh, as in shot.sh);
 # its coordinates are the View's spot in the `view` shot. Two other mouse-only actions (a chat's
 # x, the btw's "Turn into branch") still make their daemon calls over the socket and the shots
@@ -480,6 +481,10 @@ pointer_up
 park
 until_ok 5 pushed_ok "$pre_drop" "$chat2_id" -60 ||
   fail "push: dropping chat 2 onto chat 1 did not push all of chat 1's section by -(60/z - 27) px; was $pre_drop, layout: $(layout_now)"
+# Where chat 2 is derived (the Tidy step at the end needs it): its spot saved by the drop less the
+# pointer's move over the zoom.
+chat2_home=$(q canvas.get '{"project_id":1}' | jq -c --argjson c "$chat2_id" '.camera.zoom as $z
+  | [.windows[] | select(.kind == "chat" and .id == $c)][0] | {x: (.x - 800 / $z), y: (.y + 60 / $z)}')
 sleep 1
 shot push-after                                   # chat 2 stayed put, chat 1's section pushed up clear
 keys -k Escape -s 300 u
@@ -609,6 +614,40 @@ q node.list '{"project_id":1}' | jq -e --argjson c "$chat2_id" --argjson v "$(q 
   fail "plus: the note View is not linked to a node of chat 2; views: $(q view.list '{"project_id":1}')"
 sleep 1
 shot plus-note                                    # the new note View beside chat 2, its editor holding the keys
+# Tidy (C14): the bottom bar's Tidy tiles chat 2's open View (the note) beside it: one square as
+# tall as the chat (floor(871.11) = 871, a new chat's size on this output), 32 px right of it, level
+# with its top (`canvas::tidy::compact`), saved with its size in one canvas.set; chat 2 itself stays
+# derived where it is (chat2_home, from the push step; 0.5 px slack for that step's zoom division),
+# and nothing else moves (chat 1's section is 107 px above). `u` puts the layout back exactly.
+tidy_from=$(layout_now)
+note_id=$(q view.list '{"project_id":1}' | jq '[.[] | select(.tabs[0].kind == "note")][0].id')
+tiled_ok() {
+  q canvas.get '{"project_id":1}' | jq -e --argjson v "$note_id" --argjson c "$chat2_home" --argjson from "$tidy_from" \
+    '.windows as $now
+      | ([$now[] | select(.kind == "view" and .id == $v)][0]
+        | . != null and .w == 871 and .h == 871
+          and ((.x - ($c.x + 860 + 32)) | fabs) <= 0.5 and ((.y - $c.y) | fabs) <= 0.5)
+      and ([$now[] | select(.kind != "view" or .id != $v)] | sort_by(.kind, .id))
+        == [$from[] | select(.kind != "view" or .id != $v)]' >/dev/null
+}
+pointer_click 800 954                             # Tidy, right of Section in the bottom bar
+park
+until_ok 5 tiled_ok ||
+  fail "tidy: chat 2's note View was not tiled 871 x 871 at chat 2 + (892, 0) (Tidy not at 800,954?); chat 2 at $chat2_home, was $tidy_from, layout: $(layout_now)"
+# The camera then fits chat 2's section (artifact `camFit`): the box chat + 32 + tile, 16 px margins
+# each side, is 1795 px wide, so the zoom is (1510 - 64) / 1795 = 0.8056 (the height allows 0.854).
+# Under headless sway a glide only steps while frames come (seen: it stalled at 89% after this
+# click), so the pointer moves over the canvas until the saved camera is the fit.
+fitted() {
+  pointer_move 300 500; sleep 0.3; park; sleep 0.3
+  q canvas.get '{"project_id":1}' | jq -e '((.camera.zoom - 1446 / 1795) | fabs) < 0.001' >/dev/null
+}
+until_ok 10 fitted || fail "tidy: the camera did not fit chat 2's section (zoom 1446/1795); camera: $(q canvas.get '{"project_id":1}' | jq -c .camera)"
+until_ok 10 canvas_still || fail "tidy: the canvas never settled after the camera's fit"
+shot tidied                                       # the note View a square beside chat 2, the camera on chat 2's section
+keys -k Escape -s 300 u
+until_ok 5 layout_is "$tidy_from" ||
+  fail "tidy undo: u did not put the layout back; was $tidy_from, layout: $(layout_now)"
 # No zoomed-out overview after it: under headless sway a camera glide (the zoom keys) lands
 # seconds late and unevenly (seen: 89% or 80% two seconds after two steps from 90%).
 q node.list '{"project_id":1}' | jq -c '.[] | {id, parent_id, role, status, text: .content.text[0:60], tools: [.content.tools[]? | .name], off: .content.off_canvas}' > "$out/nodes.ndjson"
