@@ -369,7 +369,16 @@ impl Workbench {
             AttachRow::File => self.pick_attachments(false, window, cx),
             AttachRow::Image => self.pick_attachments(true, window, cx),
             // artifact `plus-note`: a new empty note View linked to this chat.
-            AttachRow::Note => self.add_view(window, cx, crate::viewer::linked_note_view),
+            AttachRow::Note => {
+                // Linked to the window it was made in (its head node), as a View's chain links.
+                let head = self.live_ref().and_then(|l| {
+                    let sel = l.model.selected?;
+                    l.win_of_node.get(&sel).map(|&w| w as NodeId)
+                });
+                self.add_view(window, cx, move |m, node| {
+                    crate::viewer::linked_note_view(m, node, head)
+                })
+            }
             // V010-SPEC 5: the btw panel out of the chat's left edge.
             AttachRow::SideQuestion => self.open_btw(window, cx),
         }

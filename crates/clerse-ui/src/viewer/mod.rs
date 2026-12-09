@@ -986,22 +986,33 @@ pub fn user_file_view(
 /// The Add menu's Note row: an empty note in a View of its own at `node` (the live selection;
 /// a View with no chat is never drawn). Unlinked, like every View made from the menu.
 pub fn note_view(model: &Model, node: Option<NodeId>) -> Result<Vec<Call>, String> {
-    empty_note(model, node, false)
+    empty_note(model, node, None)
 }
 
-/// The composer `+` menu's New note: the same empty note, linked to the chat it was made from
-/// (owner 2026-12-07: a View made from a chat is linked), so its tabs go with the next message.
-pub fn linked_note_view(model: &Model, node: Option<NodeId>) -> Result<Vec<Call>, String> {
-    empty_note(model, node, true)
+/// The composer `+` menu's New note: the same empty note, made at `node`, linked to the chat or
+/// branch it was made from (owner 2026-12-07: a View made from a chat is linked), so its tabs
+/// go with the next message. `head`: that window's head node, which a View's chain links to (as
+/// [`toggle_link`]'s), not the selected message.
+pub fn linked_note_view(
+    model: &Model,
+    node: Option<NodeId>,
+    head: Option<NodeId>,
+) -> Result<Vec<Call>, String> {
+    empty_note(model, node, head.or(node))
 }
 
-fn empty_note(model: &Model, node: Option<NodeId>, linked: bool) -> Result<Vec<Call>, String> {
+/// An empty note View made at `node`, linked to `linked_id` (`None`: unlinked).
+fn empty_note(
+    model: &Model,
+    node: Option<NodeId>,
+    linked_id: Option<NodeId>,
+) -> Result<Vec<Call>, String> {
     let project_id = model.project.ok_or("add a project first")?;
     let node = node.ok_or("open a chat first: a View belongs to a chat")?;
     Ok(vec![Call::ViewCreate {
         project_id,
         node_id: Some(node),
-        linked_id: linked.then_some(node),
+        linked_id,
         state: ViewState::Open,
         tabs: vec![ViewTab {
             kind: ViewKind::Note,

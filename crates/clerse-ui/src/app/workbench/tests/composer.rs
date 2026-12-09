@@ -228,7 +228,8 @@ fn the_attach_menu_arms_a_side_question_that_goes_out_as_aside_ask(cx: &mut Test
 }
 
 /// C3: `+` shows the artifact's four rows with their notes; New note asks the daemon for an
-/// empty note View linked to this chat; btw opens the btw panel.
+/// empty note View made at the selected reply and linked to this chat's window (its head, R-B4);
+/// btw opens the btw panel.
 #[gpui::test]
 fn the_plus_menu_has_four_rows_new_note_is_linked_and_btw_opens_the_panel(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -250,7 +251,7 @@ fn the_plus_menu_has_four_rows_new_note_is_linked_and_btw_opens_the_panel(cx: &m
     let [
         Call::ViewCreate {
             node_id: Some(2),
-            linked_id: Some(2),
+            linked_id: Some(1),
             tabs,
             ..
         },

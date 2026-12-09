@@ -769,15 +769,16 @@ fn the_add_menus_note_is_an_empty_unlinked_view_at_the_selected_chat() {
     assert!(note_view(&m, None).is_err(), "a View belongs to a chat");
 }
 
-/// The composer `+` menu's New note: the same empty note, linked to the chat it was made from.
+/// The composer `+` menu's New note: the same empty note, made at the selected message and
+/// linked to the head of the window it was made in (R-B4: as `toggle_link` links).
 #[test]
 fn the_plus_menus_note_is_an_empty_view_linked_to_its_chat() {
     let m = model();
-    let calls = linked_note_view(&m, Some(2)).unwrap();
+    let calls = linked_note_view(&m, Some(2), Some(1)).unwrap();
     let [
         Call::ViewCreate {
             node_id: Some(2),
-            linked_id: Some(2),
+            linked_id: Some(1),
             tabs,
             ..
         },
@@ -789,7 +790,7 @@ fn the_plus_menus_note_is_an_empty_view_linked_to_its_chat() {
         (tabs[0].kind, tabs[0].text.as_deref()),
         (ViewKind::Note, Some(""))
     );
-    assert!(linked_note_view(&m, None).is_err());
+    assert!(linked_note_view(&m, None, Some(1)).is_err());
 }
 
 #[test]
