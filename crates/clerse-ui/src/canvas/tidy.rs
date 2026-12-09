@@ -140,8 +140,11 @@ pub fn tidy(
         .collect();
     views.sort_unstable();
     let rs = tiles(c.rect, views.len());
+    // The chat stays: it is in `to` so the chats round it relax even when it has no View or
+    // branch to move (artifact `C.tidy` relaxes every time); the unchanged rect is filtered out.
+    let mut to: Vec<(WinId, Rect)> = vec![(chat, c.rect)];
     // The newest View takes the first tile (artifact: `rs[vs.length - 1 - i]`).
-    let mut to: Vec<(WinId, Rect)> = views.iter().rev().copied().zip(rs).collect();
+    to.extend(views.iter().rev().copied().zip(rs));
     // Branches in tree order (derive lays them out so), each off its parent: the chat or an
     // earlier branch.
     let bs: Vec<&Win> = in_s()
@@ -442,6 +445,35 @@ mod tests {
         assert!(matches!(&undo[..], [Call::CanvasSet { .. }]), "{undo:?}");
         assert_eq!(m.status, "undid tidy");
         assert_eq!(spots(&m), before.windows, "one undo puts all back");
+    }
+
+    /// R-A6: a chat with no Views or branches still pushes a chat it overlaps clear (artifact
+    /// `C.tidy` relaxes every time), as one with Views does.
+    #[test]
+    fn a_lone_chat_still_pushes_an_overlapped_chat_clear() {
+        let s = scene(vec![
+            win(
+                1,
+                WinKind::Thread,
+                chat_section(0),
+                rect(0., 0., 600., 300.),
+            ),
+            win(
+                20,
+                WinKind::Thread,
+                chat_section(1),
+                rect(500., 100., 400., 300.),
+            ),
+        ]);
+        let t = tidy(&s, 1, |_| None, |_| true).unwrap();
+        assert_eq!(t.moved.len(), 1, "{:?}", t.moved);
+        let (id, r) = t.moved[0];
+        assert_eq!(id, 20);
+        let chat = rect(0., 0., 600., 300.);
+        assert!(
+            r.x >= chat.x + chat.w || r.y >= chat.y + chat.h,
+            "pushed clear: {r:?}"
+        );
     }
 
     /// Tidy does nothing while a chat is in full screen (C12).
