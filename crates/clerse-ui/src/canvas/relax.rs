@@ -199,18 +199,28 @@ fn top_y(rects: &[Rect]) -> f32 {
 /// Returns a `(dx, dy)` delta for each section that moved (non-zero deltas only). The mover
 /// section (if present in `sections`) never moves.
 pub fn relax(sections: &[ChatSection], mover: Option<Mover>) -> HashMap<SectionId, (f32, f32)> {
+    relax_counted(sections, mover).0
+}
+
+/// [`relax`], with how many pushes it made (one per pass that moved something). Fewer than
+/// [`MAX_PASSES`] means it settled: its last pass found every pair clear.
+pub fn relax_counted(
+    sections: &[ChatSection],
+    mover: Option<Mover>,
+) -> (HashMap<SectionId, (f32, f32)>, usize) {
     let mut cur: Vec<ChatSection> = sections
         .iter()
         .filter(|s| !s.rects.is_empty())
         .cloned()
         .collect();
     if cur.len() < 2 {
-        return HashMap::new();
+        return (HashMap::new(), 0);
     }
     let mover_idx = mover.and_then(|m| cur.iter().position(|s| s.id == m.section));
     let mover_id = mover_idx.map(|i| cur[i].id);
     let pref_dir = mover_idx.and_then(|_| mover.and_then(|m| m.dir));
     let mut deltas: HashMap<SectionId, (f32, f32)> = HashMap::new();
+    let mut pushes = 0;
 
     for _ in 0..MAX_PASSES {
         // Afresh from the list order every pass (a stable sort), so a tie in top y keeps the
@@ -275,6 +285,7 @@ pub fn relax(sections: &[ChatSection], mover: Option<Mover>) -> HashMap<SectionI
                 entry.0 += dx;
                 entry.1 += dy;
                 moved = true;
+                pushes += 1;
                 break 'pairs;
             }
         }
@@ -284,7 +295,7 @@ pub fn relax(sections: &[ChatSection], mover: Option<Mover>) -> HashMap<SectionI
     }
 
     deltas.retain(|_, &mut (dx, dy)| dx != 0. || dy != 0.);
-    deltas
+    (deltas, pushes)
 }
 
 #[cfg(test)]
@@ -496,6 +507,8 @@ mod tests {
         assert!(!d.contains_key(&12), "C is untouched");
     }
 
+    /// R-A4 #6: the chain settles in exactly two pushes (then a pass that moves nothing, so
+    /// well inside [`MAX_PASSES`]), not by hitting the cap with everything clear.
     #[test]
     fn a_chain_of_three_settles_within_sixteen_passes() {
         // M (10) dropped onto B (11). Neighbours occupy B's four escape slots (all clear of M
@@ -509,13 +522,14 @@ mod tests {
             sec(14, vec![rect(-480., 100., 400., 300.)]),
             sec(15, vec![rect(0., -380., 400., 300.)]),
         ];
-        let d = relax(
+        let (d, pushes) = relax_counted(
             &s,
             Some(Mover {
                 section: 10,
                 dir: Some(Dir::Down),
             }),
         );
+        assert_eq!(pushes, 2, "settled after two pushes: {d:?}");
         assert!(!d.contains_key(&10), "mover stays put");
         assert_eq!(d.get(&11), Some(&(0., 280.)), "pass 1 pushes B down onto C");
         assert!(d.contains_key(&12), "pass 2 pushes C clear: {d:?}");
