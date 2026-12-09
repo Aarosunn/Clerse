@@ -98,6 +98,69 @@ impl Workbench {
         }
     }
 
+    /// A note tab's editor changed: its text goes to the daemon after a quiet moment
+    /// (`viewer::SAVE_AFTER_MS`), the last edit restarting the wait. Dropping the old timer
+    /// cancels it.
+    pub(crate) fn note_edited(&mut self, tab: WinId, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((view, i)) = viewer::tab_of(tab) else {
+            return;
+        };
+        let Some(text) = self.note_text(tab, cx) else {
+            return;
+        };
+        let now = self.now_ms() as u64;
+        self.note_saves.edit((view, i), text, now);
+        self.note_timer = Some(cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(viewer::SAVE_AFTER_MS))
+                .await;
+            this.update(cx, |t, cx| t.save_due_notes(cx)).ok();
+        }));
+    }
+
+    /// A note editor lost focus: its unsaved text goes now.
+    pub(crate) fn note_blurred(&mut self, tab: WinId, cx: &mut Context<Self>) {
+        if let Some(key) = viewer::tab_of(tab)
+            && let Some(text) = self.note_saves.take(key)
+        {
+            self.save_note(key, &text, cx);
+        }
+    }
+
+    fn save_due_notes(&mut self, cx: &mut Context<Self>) {
+        let now = self.now_ms() as u64;
+        for key in self.note_saves.due(now) {
+            if let Some(text) = self.note_saves.take(key) {
+                self.save_note(key, &text, cx);
+            }
+        }
+    }
+
+    fn save_note(&mut self, (view, i): (ViewId, usize), text: &str, cx: &mut Context<Self>) {
+        if let Some(l) = self.live_mut()
+            && let Some(call) = viewer::note_text_call(&l.model, view, i, text)
+        {
+            l.send_all(vec![call]);
+            cx.notify();
+        }
+    }
+
+    /// A note editor has the keyboard: the canvas keys stay out of its way.
+    pub(crate) fn note_focused(&self, window: &Window, cx: &Context<Self>) -> bool {
+        self.windows
+            .values()
+            .any(|w| w.read(cx).note_focused(window, cx))
+    }
+
+    /// The text in note tab `tab`'s editor (the window of its View made it).
+    fn note_text(&self, tab: WinId, cx: &Context<Self>) -> Option<String> {
+        let (view, _) = viewer::tab_of(tab)?;
+        self.windows
+            .get(&viewer::view_win(view))?
+            .read(cx)
+            .note_text(tab, cx)
+    }
+
     /// The selected chat's one progress tab, shown or made. The Add drawer no longer has the row;
     /// C25u reaches it from the chat.
     #[cfg_attr(not(test), allow(dead_code))]

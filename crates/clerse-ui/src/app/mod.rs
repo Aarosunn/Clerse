@@ -15,6 +15,7 @@ pub mod workbench;
 use gpui::{App, KeyBinding, actions};
 
 use crate::chat::input;
+use crate::chat::note_editor as note;
 
 pub use workbench::Workbench;
 
@@ -57,6 +58,7 @@ pub const CONTEXT: &str = "Canvas";
 pub fn bind_keys(cx: &mut App) {
     let canvas = Some("Canvas && !TextInput");
     let text = Some(input::CONTEXT);
+    let note = Some(note::NOTE_CONTEXT);
     cx.bind_keys([
         KeyBinding::new("j", SelectNext, canvas),
         KeyBinding::new("k", SelectPrev, canvas),
@@ -96,5 +98,21 @@ pub fn bind_keys(cx: &mut App) {
         // which lives in "Canvas && !TextInput").
         KeyBinding::new("up", input::Up, text),
         KeyBinding::new("down", input::Down, text),
+        // The note editor's own keys (its context adds to "TextInput"); the deeper context
+        // wins over the canvas chords, so ctrl-v pastes text there and attaches in the composer.
+        KeyBinding::new("delete", note::Delete, note),
+        KeyBinding::new("shift-left", note::SelectLeft, note),
+        KeyBinding::new("shift-right", note::SelectRight, note),
+        KeyBinding::new("shift-up", note::SelectUp, note),
+        KeyBinding::new("shift-down", note::SelectDown, note),
+        KeyBinding::new("shift-home", note::SelectHome, note),
+        KeyBinding::new("shift-end", note::SelectEnd, note),
+        KeyBinding::new("ctrl-a", note::SelectAll, note),
+        KeyBinding::new("ctrl-c", note::Copy, note),
+        KeyBinding::new("ctrl-x", note::Cut, note),
+        KeyBinding::new("ctrl-v", note::Paste, note),
+        KeyBinding::new("ctrl-z", note::Undo, note),
+        KeyBinding::new("ctrl-shift-z", note::Redo, note),
+        KeyBinding::new("ctrl-y", note::Redo, note),
     ]);
 }

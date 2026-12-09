@@ -6,6 +6,9 @@
 
 use clerse_protocol::{Call, Node, NodeId, View, ViewId, ViewKind, ViewState, ViewTab};
 
+mod note;
+pub use note::{NOTE_NAME_MAX, NoteSaves, SAVE_AFTER_MS, note_name, note_text_call};
+
 use crate::canvas::scene::{Body, Rect, WinId, WinKind};
 use crate::derive::{attach_kind, attachment_window, file_name, str_of};
 use crate::state::Model;
@@ -79,12 +82,13 @@ pub fn tab_window(model: &Model, tab: &ViewTab) -> (WinKind, Option<String>, Bod
                 ),
             }
         }
-        ViewKind::Note if tab.text.as_deref().is_none_or(str::is_empty) => (
+        ViewKind::Note => (
             WinKind::Note,
             None,
-            Body::Placeholder("Write a note".into()),
+            Body::Note {
+                text: tab.text.clone().unwrap_or_default(),
+            },
         ),
-        ViewKind::Note => text(WinKind::Note, None),
         ViewKind::File => text(WinKind::File, tab.path.clone()),
         ViewKind::Image => match image_bytes(tab) {
             Some((media_type, bytes)) => (WinKind::File, None, Body::Image { media_type, bytes }),

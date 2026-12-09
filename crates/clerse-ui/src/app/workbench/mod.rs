@@ -165,6 +165,9 @@ pub struct Workbench {
     /// The launch splash over the canvas (live mode, once per launch; `--fixture splash`).
     pub(crate) splash: Option<Splash>,
     _tasks: Vec<Task<()>>,
+    /// Edited note text on its way to the daemon (`views`), and the timer that sends it.
+    pub(crate) note_saves: crate::viewer::NoteSaves,
+    pub(crate) note_timer: Option<Task<()>>,
     /// run7 G3: the btw panel and history window (`btw`), the hover radials (`radial`).
     pub(crate) btw: crate::btw::Btw,
     pub(crate) radial: crate::popups::radial::Radial,
@@ -318,6 +321,8 @@ impl Workbench {
             frozen_ms: None,
             splash: None,
             _tasks: vec![],
+            note_saves: Default::default(),
+            note_timer: None,
             btw: Default::default(),
             radial: Default::default(),
             folder_picker: crate::hub::picker::pick_with_yazi,

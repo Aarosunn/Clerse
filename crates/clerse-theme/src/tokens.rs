@@ -64,6 +64,8 @@ pub const TEXT_SECONDARY: u32 = 0xA9A7A2;
 pub const TEXT_HINT: u32 = 0x78766F;
 /// Placeholder in the full composer's input (a step brighter than hint).
 pub const TEXT_PLACEHOLDER: u32 = 0x8D8A85;
+/// The note editor's "Write a note" hint (artifact `.tv-note::placeholder`), dimmer than [`TEXT_HINT`].
+pub const NOTE_PLACEHOLDER: u32 = 0x6E6B67;
 /// Faint text.
 pub const TEXT_FAINT: u32 = 0x57554F;
 

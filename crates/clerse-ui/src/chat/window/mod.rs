@@ -109,6 +109,10 @@ pub enum WinEvent {
     LinkHover(WinId, bool),
     /// Own item `i` of a View's progress tab: tick or untick it.
     ProgressItem(WinId, usize),
+    /// The note editor of tab (id) changed its text (`ThreadWindow::note_text` has it).
+    NoteEdited(WinId),
+    /// The note editor of tab (id) lost focus.
+    NoteBlurred(WinId),
 }
 
 /// An image tab's bytes and the gpui image made from them.
@@ -156,6 +160,8 @@ pub struct ThreadWindow {
     /// The decoded picture of an image tab, kept while its bytes are the same `Arc`: gpui keys
     /// its image cache by a hash of the bytes, which a rebuild per frame would recompute.
     image: RefCell<Option<Picture>>,
+    /// The editor of each note tab this window has shown, by tab id (`note`).
+    notes: HashMap<WinId, note::NoteSlot>,
     /// Node id of each thread item (live; empty in fixtures), set by the workbench.
     pub nodes: Vec<Option<clerse_protocol::NodeId>>,
     /// Identity of each item as of the last draw ([`item_keys`]): bump animations and spacer
@@ -294,6 +300,7 @@ impl ThreadWindow {
             measure_all: true,
             scroll_target: None,
             image: Default::default(),
+            notes: HashMap::new(),
         }
     }
 }
@@ -462,6 +469,7 @@ fn item_gap(big: bool) -> f32 {
 
 mod body;
 mod draw;
+mod note;
 
 #[cfg(test)]
 mod tests;

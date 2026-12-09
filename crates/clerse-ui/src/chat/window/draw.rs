@@ -26,6 +26,7 @@ impl ThreadWindow {
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         // Rendered inside the canvas zoom scope; the window's own scale applies below.
+        self.ensure_note(window, cx);
         let zoom = scale_of(window);
         let lod = self.lod(zoom);
         let id = self.win.id;

@@ -393,6 +393,8 @@ impl Workbench {
             WinEvent::Rename(id) => self.start_rename(id, window, cx),
             WinEvent::Link(id) => self.toggle_link(id, cx),
             WinEvent::ProgressItem(id, i) => self.toggle_item(id, i, cx),
+            WinEvent::NoteEdited(tab) => self.note_edited(tab, window, cx),
+            WinEvent::NoteBlurred(tab) => self.note_blurred(tab, cx),
             WinEvent::LinkHover(id, on) => self.link_hover(id, on, cx),
             WinEvent::Close(id) if crate::viewer::view_of_win(id).is_some() => {
                 self.close_view(id, cx)

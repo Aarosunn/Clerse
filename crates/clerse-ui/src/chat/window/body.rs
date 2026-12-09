@@ -568,11 +568,7 @@ impl ThreadWindow {
                     .child(format!("image ({media_type}) cannot be drawn"))
                     .into_any_element(),
             },
-            Body::Placeholder(hint) => ui::text(TYPE_BODY, TEXT_HINT)
-                .px(u(16.))
-                .py(u(8.))
-                .child(SharedString::from(hint.clone()))
-                .into_any_element(),
+            Body::Note { .. } => self.note_body(),
             Body::Empty => div().into_any_element(),
         }
     }

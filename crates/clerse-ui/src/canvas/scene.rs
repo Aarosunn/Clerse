@@ -235,8 +235,9 @@ pub enum Body {
         media_type: String,
         bytes: std::sync::Arc<[u8]>,
     },
-    /// A hint where there is nothing yet (an empty note: "Write a note").
-    Placeholder(String),
+    /// A View's note tab: an editor (`chat::note_editor`) holding `text`. The window draws the
+    /// editor entity the workbench keeps for the tab; `text` is what the daemon last stored.
+    Note { text: String },
     /// Nothing to draw (folded windows).
     Empty,
 }

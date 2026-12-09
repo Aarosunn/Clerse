@@ -1,0 +1,303 @@
+//! The text, caret, selection and undo history of a note editor. Pure: no gpui, so every
+//! editing rule is unit-tested here (`note_editor` draws it and feeds it keys).
+//! Offsets are UTF-8 bytes on char boundaries.
+
+use std::ops::Range;
+
+use super::text_pos::{next_boundary, prev_boundary};
+
+/// Undo steps kept per note.
+const HISTORY: usize = 200;
+
+#[derive(Clone, PartialEq, Debug)]
+struct Snapshot {
+    text: String,
+    cursor: usize,
+}
+
+#[derive(Default)]
+pub struct NoteBuffer {
+    text: String,
+    cursor: usize,
+    /// The other end of the selection; equal to `cursor` when nothing is selected.
+    anchor: usize,
+    undo: Vec<Snapshot>,
+    redo: Vec<Snapshot>,
+    /// Where the last edit left the caret if it was one typed character, so a run of typing is
+    /// one undo step.
+    typing_end: Option<usize>,
+}
+
+impl NoteBuffer {
+    pub fn new(text: &str) -> Self {
+        Self {
+            text: text.into(),
+            cursor: text.len(),
+            anchor: text.len(),
+            ..Self::default()
+        }
+    }
+
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+    pub fn cursor(&self) -> usize {
+        self.cursor
+    }
+    /// The selected bytes (empty range at the caret when nothing is selected).
+    pub fn selection(&self) -> Range<usize> {
+        self.cursor.min(self.anchor)..self.cursor.max(self.anchor)
+    }
+    pub fn selected_text(&self) -> &str {
+        &self.text[self.selection()]
+    }
+
+    /// Replace the text from outside (the daemon's copy changed): the caret stays where it was,
+    /// clamped, and the undo history is dropped (its snapshots are of other text).
+    pub fn reset(&mut self, text: &str) {
+        let at = floor_boundary(text, self.cursor);
+        *self = Self {
+            cursor: at,
+            anchor: at,
+            ..Self::new(text)
+        };
+    }
+
+    /// Put the caret at `to`; `select` keeps the anchor (extends the selection).
+    pub fn move_to(&mut self, to: usize, select: bool) {
+        self.cursor = floor_boundary(&self.text, to);
+        if !select {
+            self.anchor = self.cursor;
+        }
+        self.typing_end = None;
+    }
+
+    pub fn select_all(&mut self) {
+        self.anchor = 0;
+        self.cursor = self.text.len();
+    }
+
+    /// Left: collapse a selection to its start, else one char back.
+    pub fn left(&mut self, select: bool) {
+        let to = match (select, self.selection()) {
+            (false, r) if !r.is_empty() => r.start,
+            _ => prev_boundary(&self.text, self.cursor),
+        };
+        self.move_to(to, select);
+    }
+    /// Right: collapse a selection to its end, else one char forward.
+    pub fn right(&mut self, select: bool) {
+        let to = match (select, self.selection()) {
+            (false, r) if !r.is_empty() => r.end,
+            _ => next_boundary(&self.text, self.cursor),
+        };
+        self.move_to(to, select);
+    }
+    /// Start of the caret's line (after the last newline before it).
+    pub fn home(&mut self, select: bool) {
+        let to = self.text[..self.cursor].rfind('\n').map_or(0, |i| i + 1);
+        self.move_to(to, select);
+    }
+    /// End of the caret's line (before the next newline).
+    pub fn end(&mut self, select: bool) {
+        let to = self.text[self.cursor..]
+            .find('\n')
+            .map_or(self.text.len(), |i| self.cursor + i);
+        self.move_to(to, select);
+    }
+
+    /// Replace `range` (the selection when `None`) with `text`; the caret goes after it.
+    /// One undo step, except that typed characters in a row share one.
+    pub fn replace(&mut self, range: Option<Range<usize>>, text: &str) {
+        let range = range.unwrap_or_else(|| self.selection());
+        let typed = text.chars().count() == 1 && text != "\n" && range.is_empty();
+        let joins = typed && self.typing_end == Some(range.start);
+        if !joins {
+            self.undo.push(self.snapshot());
+            if self.undo.len() > HISTORY {
+                self.undo.remove(0);
+            }
+        }
+        self.redo.clear();
+        self.text.replace_range(range.clone(), text);
+        self.cursor = range.start + text.len();
+        self.anchor = self.cursor;
+        self.typing_end = typed.then_some(self.cursor);
+    }
+
+    /// Backspace: the selection, or the char before the caret.
+    pub fn backspace(&mut self) {
+        let r = self.selection();
+        let r = if r.is_empty() {
+            prev_boundary(&self.text, r.start)..r.start
+        } else {
+            r
+        };
+        if !r.is_empty() {
+            self.replace(Some(r), "");
+        }
+    }
+    /// Delete: the selection, or the char after the caret.
+    pub fn delete(&mut self) {
+        let r = self.selection();
+        let r = if r.is_empty() {
+            r.start..next_boundary(&self.text, r.start)
+        } else {
+            r
+        };
+        if !r.is_empty() {
+            self.replace(Some(r), "");
+        }
+    }
+
+    /// Undo one step; false when there is none.
+    pub fn undo(&mut self) -> bool {
+        let Some(s) = self.undo.pop() else {
+            return false;
+        };
+        self.redo.push(self.snapshot());
+        self.restore(s);
+        true
+    }
+    pub fn redo(&mut self) -> bool {
+        let Some(s) = self.redo.pop() else {
+            return false;
+        };
+        self.undo.push(self.snapshot());
+        self.restore(s);
+        true
+    }
+
+    fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            text: self.text.clone(),
+            cursor: self.cursor,
+        }
+    }
+    fn restore(&mut self, s: Snapshot) {
+        self.text = s.text;
+        self.cursor = s.cursor;
+        self.anchor = s.cursor;
+        self.typing_end = None;
+    }
+}
+
+/// The largest char boundary of `s` at or before `i` (and at most `s.len()`).
+fn floor_boundary(s: &str, i: usize) -> usize {
+    let mut i = i.min(s.len());
+    while !s.is_char_boundary(i) {
+        i -= 1;
+    }
+    i
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn typed(b: &mut NoteBuffer, s: &str) {
+        for c in s.chars() {
+            b.replace(None, &c.to_string());
+        }
+    }
+
+    #[test]
+    fn typing_inserts_at_the_caret_and_a_selection_is_replaced() {
+        let mut b = NoteBuffer::new("ab");
+        b.move_to(1, false);
+        typed(&mut b, "XY");
+        assert_eq!((b.text(), b.cursor()), ("aXYb", 3));
+        b.move_to(1, false);
+        b.move_to(3, true);
+        assert_eq!(b.selected_text(), "XY");
+        b.replace(None, "-");
+        assert_eq!((b.text(), b.cursor()), ("a-b", 2));
+    }
+
+    #[test]
+    fn arrows_move_by_char_and_collapse_a_selection_to_its_edge() {
+        let mut b = NoteBuffer::new("aé😀");
+        b.left(false);
+        assert_eq!(b.cursor(), 3, "before the emoji, not inside it");
+        b.left(true);
+        assert_eq!(b.selected_text(), "é");
+        b.left(false);
+        assert_eq!(b.cursor(), 1, "collapsed to the start of the selection");
+        b.right(true);
+        b.right(false);
+        assert_eq!(b.cursor(), 3, "collapsed to the end");
+    }
+
+    #[test]
+    fn home_and_end_stay_on_the_caret_line() {
+        let mut b = NoteBuffer::new("one\ntwo\nthree");
+        b.move_to(6, false);
+        b.home(false);
+        assert_eq!(b.cursor(), 4);
+        b.end(true);
+        assert_eq!(b.selected_text(), "two");
+        b.move_to(0, false);
+        b.home(false);
+        assert_eq!(b.cursor(), 0);
+    }
+
+    #[test]
+    fn backspace_and_delete_remove_a_char_or_the_selection() {
+        let mut b = NoteBuffer::new("aé😀b");
+        b.move_to(7, false);
+        b.backspace();
+        assert_eq!(b.text(), "aéb", "the whole emoji");
+        b.move_to(1, false);
+        b.delete();
+        assert_eq!(b.text(), "ab");
+        b.select_all();
+        b.delete();
+        assert_eq!((b.text(), b.cursor()), ("", 0));
+        b.backspace();
+        b.delete();
+        assert_eq!(b.text(), "");
+    }
+
+    #[test]
+    fn undo_takes_back_a_run_of_typing_in_one_step_and_redo_replays_it() {
+        let mut b = NoteBuffer::new("");
+        typed(&mut b, "abc");
+        b.replace(None, "\n");
+        typed(&mut b, "de");
+        assert!(b.undo());
+        assert_eq!(b.text(), "abc\n", "the typing after the newline");
+        assert!(b.undo());
+        assert_eq!(b.text(), "abc");
+        assert!(b.undo());
+        assert_eq!((b.text(), b.cursor()), ("", 0));
+        assert!(!b.undo());
+        assert!(b.redo());
+        assert_eq!(b.text(), "abc");
+        // A new edit ends the redo line.
+        typed(&mut b, "x");
+        assert!(!b.redo());
+    }
+
+    #[test]
+    fn moving_the_caret_starts_a_new_undo_step() {
+        let mut b = NoteBuffer::new("");
+        typed(&mut b, "ab");
+        b.move_to(0, false);
+        typed(&mut b, "c");
+        assert!(b.undo());
+        assert_eq!(b.text(), "ab");
+    }
+
+    #[test]
+    fn a_reset_from_outside_keeps_the_caret_in_range_and_drops_history() {
+        let mut b = NoteBuffer::new("hello");
+        typed(&mut b, "!");
+        b.reset("hé");
+        assert_eq!(b.text(), "hé");
+        assert_eq!(b.cursor(), 3, "clamped to the end");
+        assert!(!b.undo());
+        b.move_to(2, false);
+        b.reset("h");
+        assert_eq!(b.cursor(), 1);
+    }
+}
