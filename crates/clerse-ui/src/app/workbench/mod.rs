@@ -608,8 +608,13 @@ impl Render for Workbench {
                 if t.win_drag.is_some() && e.pressed_button == Some(MouseButton::Left) {
                     return t.drag_window(e.position, cx);
                 }
-                if t.win_hold.is_some() && e.pressed_button == Some(MouseButton::Left) {
-                    return t.hold_moved(e.position, w, cx);
+                if t.win_hold.is_some() {
+                    if e.pressed_button == Some(MouseButton::Left) {
+                        return t.hold_moved(e.position, w, cx);
+                    }
+                    if t.end_hold() {
+                        cx.notify();
+                    }
                 }
                 // Each drag follows its own button, so a release gpui never saw (outside the
                 // window) cannot turn a later drag with the other button into a pan.

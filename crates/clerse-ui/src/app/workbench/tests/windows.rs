@@ -700,3 +700,48 @@ fn first_refresh_measures_viewport_and_ignores_zero_viewport(cx: &mut TestAppCon
         );
     });
 }
+
+/// R-A2 #2: releasing the left button outside the OS window delivers no `MouseUpEvent`; the
+/// next pointer move with no left button pressed must end an active `Hold::Resize` or
+/// `Hold::Move` so it does not stay stuck.
+#[gpui::test]
+fn pointer_move_without_left_button_ends_stuck_resize_and_move_holds(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    let id: WinId = 1;
+    let m = Modifiers::default();
+    sent(&wb, cx);
+
+    // 1. Stuck Hold::Resize: press corner, move while held, then move with no button pressed.
+    let corner = cx.debug_bounds("resize-1-Corner").unwrap().center();
+    cx.simulate_mouse_move(corner, None, m);
+    cx.simulate_mouse_down(corner, MouseButton::Left, m);
+    cx.simulate_mouse_move(corner + point(px(40.), px(30.)), Some(MouseButton::Left), m);
+    cx.run_until_parked();
+    wb.read_with(cx, |t, _| assert!(t.win_hold.is_some()));
+    // No mouse_up: simulate re-entering with no button pressed.
+    cx.simulate_mouse_move(corner + point(px(10.), px(10.)), None, m);
+    cx.run_until_parked();
+    wb.read_with(cx, |t, _| {
+        assert!(
+            t.win_hold.is_none(),
+            "resize hold ended on move without Left"
+        );
+        assert!(t.live_ref().unwrap().ui.win_size.is_empty());
+    });
+    assert_eq!(placements(&sent(&wb, cx)).len(), 1, "resize committed once");
+
+    // 2. Stuck Hold::Move: press head, move while held, then move with no button pressed.
+    let head = head_of(cx, id).center();
+    cx.simulate_mouse_move(head, None, m);
+    cx.simulate_mouse_down(head, MouseButton::Left, m);
+    cx.simulate_mouse_move(head + point(px(40.), px(30.)), Some(MouseButton::Left), m);
+    cx.run_until_parked();
+    wb.read_with(cx, |t, _| assert!(t.win_hold.is_some()));
+    cx.simulate_mouse_move(head + point(px(10.), px(10.)), None, m);
+    cx.run_until_parked();
+    wb.read_with(cx, |t, _| {
+        assert!(t.win_hold.is_none(), "move hold ended on move without Left");
+        assert!(t.live_ref().unwrap().ui.win_pos.is_empty());
+    });
+    assert_eq!(placements(&sent(&wb, cx)).len(), 1, "move committed once");
+}
