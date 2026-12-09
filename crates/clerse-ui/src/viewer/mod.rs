@@ -149,6 +149,9 @@ fn image_bytes(tab: &ViewTab) -> Option<(String, std::sync::Arc<[u8]>)> {
 #[derive(Debug, Clone)]
 struct CachedImage {
     media_type: String,
+    /// Where the base64 string lives in the model, and its length: while both are unchanged the
+    /// string is the one decoded (a changed image is a new `String`), so a derive reads none of it.
+    data_addr: usize,
     data_len: usize,
     data_hash: u64,
     bytes: std::sync::Arc<[u8]>,
@@ -161,6 +164,8 @@ pub struct ImageCache {
     entries: std::cell::RefCell<HashMap<(ViewId, usize), CachedImage>>,
     #[cfg(test)]
     decodes: std::cell::Cell<usize>,
+    #[cfg(test)]
+    hashes: std::cell::Cell<usize>,
 }
 
 impl Clone for ImageCache {
@@ -169,6 +174,8 @@ impl Clone for ImageCache {
             entries: std::cell::RefCell::new(self.entries.borrow().clone()),
             #[cfg(test)]
             decodes: std::cell::Cell::new(self.decodes.get()),
+            #[cfg(test)]
+            hashes: std::cell::Cell::new(self.hashes.get()),
         }
     }
 }
@@ -187,14 +194,19 @@ impl ImageCache {
     ) -> Option<(String, std::sync::Arc<[u8]>)> {
         let media_type = tab.media_type.as_deref()?;
         let data = tab.data.as_deref()?;
-        let data_hash = hash_str(data);
-        if let Some(hit) = self.entries.borrow().get(&key)
+        let data_addr = data.as_ptr() as usize;
+        if let Some(hit) = self.entries.borrow_mut().get_mut(&key)
             && hit.media_type == media_type
             && hit.data_len == data.len()
-            && hit.data_hash == data_hash
         {
-            return Some((hit.media_type.clone(), std::sync::Arc::clone(&hit.bytes)));
+            // Same string in place: no need to read it. A string that moved (the model was
+            // rebuilt) is compared by content once, then remembered at its new place.
+            if hit.data_addr == data_addr || hit.data_hash == self.hash(data) {
+                hit.data_addr = data_addr;
+                return Some((hit.media_type.clone(), std::sync::Arc::clone(&hit.bytes)));
+            }
         }
+        let data_hash = self.hash(data);
         let (mt, bytes) = image_bytes(tab)?;
         #[cfg(test)]
         self.decodes.set(self.decodes.get() + 1);
@@ -202,6 +214,7 @@ impl ImageCache {
             key,
             CachedImage {
                 media_type: mt.clone(),
+                data_addr,
                 data_len: data.len(),
                 data_hash,
                 bytes: std::sync::Arc::clone(&bytes),
@@ -210,9 +223,21 @@ impl ImageCache {
         Some((mt, bytes))
     }
 
+    fn hash(&self, data: &str) -> u64 {
+        #[cfg(test)]
+        self.hashes.set(self.hashes.get() + 1);
+        hash_str(data)
+    }
+
     #[cfg(test)]
     pub fn decodes(&self) -> usize {
         self.decodes.get()
+    }
+
+    /// How many times image content was hashed.
+    #[cfg(test)]
+    pub fn hashes(&self) -> usize {
+        self.hashes.get()
     }
 }
 

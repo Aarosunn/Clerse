@@ -540,6 +540,11 @@ fn image_tab_reuses_cached_decoded_bytes_across_derives() {
     let s2 = crate::derive::derive(&m, &ui, 1000).scene;
     let a2 = img_bytes(&s2);
     assert_eq!(ui.image_cache.decodes(), 1, "must not re-decode on derive");
+    assert_eq!(
+        ui.image_cache.hashes(),
+        1,
+        "a derive of an unchanged image reads none of its base64"
+    );
     assert!(
         std::sync::Arc::ptr_eq(&a1, &a2),
         "re-deriving an unchanged image tab must reuse the same Arc<[u8]>"
@@ -554,6 +559,13 @@ fn image_tab_reuses_cached_decoded_bytes_across_derives() {
         "changing image content must decode fresh bytes"
     );
     assert_eq!(&*a3, &b2);
+
+    // The same content in a new `String` (a rebuilt model) is found by hash, not decoded again.
+    let moved = m.views[0].tabs[0].data.clone();
+    m.views[0].tabs[0].data = moved;
+    let a4 = img_bytes(&crate::derive::derive(&m, &ui, 3000).scene);
+    assert_eq!(ui.image_cache.decodes(), 2, "moved content must not decode");
+    assert!(std::sync::Arc::ptr_eq(&a3, &a4));
 }
 
 #[test]
