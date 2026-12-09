@@ -18,7 +18,7 @@ pub fn all_names() -> Vec<&'static str> {
 
 /// Dev-only canvas fixtures (not mockups): `canvas-md` shows Markdown through the real parser;
 /// `splash` is the empty canvas with the launch splash over it (main.rs turns the splash on).
-pub const DEV: [&str; 22] = [
+pub const DEV: [&str; 27] = [
     "canvas-md",
     "splash",
     "canvas-turns",
@@ -52,6 +52,16 @@ pub const DEV: [&str; 22] = [
     "canvas-modes",
     // C12: canvas-1 with its chat in full screen (main.rs expands it on the first frame).
     "canvas-expanded",
+    // C13: a derived chat with two sibling branches and a sub-branch, each at its corner.
+    "canvas-branches",
+    // C20b: canvas-1 with `/` typed in its composer (main.rs types it): the `/` list open.
+    "canvas-slash",
+    // C21u: canvas-1's chat with messages, a `/clear` divider, then one more message.
+    "canvas-cleared",
+    // C22u: canvas-1 with `@` typed in its composer (main.rs types it): the `@` file list open.
+    "canvas-mention",
+    // C3: canvas-1 with the composer's `+` menu open (main.rs opens it).
+    "canvas-plus",
 ];
 
 /// Menu and overlay fixtures: loaded by `menu::load` (a `MenuScene`, not a [`Scene`]).
@@ -135,6 +145,24 @@ pub fn views_rows() -> Vec<crate::viewer::CollectionRow> {
     .collect()
 }
 
+/// What the daemon would answer `project.files` for the `canvas-mention` fixture's `@`: the
+/// artifact's stand-in list (`SUG_FILES`).
+pub fn mention_files() -> Vec<String> {
+    [
+        "crates/clerse-ui/src/views/input.rs",
+        "crates/clerse-ui/src/queue.rs",
+        "crates/clerse-ui/src/views/settings.rs",
+        "crates/clerse-ui/tests/composer.rs",
+        "crates/clerse-daemon/src/store.rs",
+        "crates/clerse-daemon/src/permissions.rs",
+        "crates/clerse-daemon/tests/timeouts.rs",
+        "crates/clerse-protocol/src/lib.rs",
+        "docs/spec/SPEC.md",
+    ]
+    .map(String::from)
+    .into()
+}
+
 /// The rows of the `canvas-btw` fixture's history: three btws, the middle one has a branch.
 pub fn btw_rows() -> Vec<crate::btw::HistoryRow> {
     let row = |id, question: &str, answer: &str, age: &str, has_branch| crate::btw::HistoryRow {
@@ -179,6 +207,7 @@ pub fn load(name: &str) -> Option<Scene> {
         "canvas-5" => canvas_5(),
         "canvas-md" => canvas_md(),
         "canvas-turns" => canvas_turns(),
+        "canvas-cleared" => canvas_cleared(),
         "canvas-plan" => canvas_plan(),
         "canvas-progress" => canvas_progress(),
         "canvas-viewer-tabs" => canvas_viewer_tabs(),
@@ -201,6 +230,12 @@ pub fn load(name: &str) -> Option<Scene> {
             zoom_percent: 100,
             ..canvas_1()
         },
+        // main.rs types `/` into the composer; the scene is the plain canvas.
+        "canvas-slash" => canvas_1(),
+        // main.rs types `@` and hands the list the files of `mention_files`.
+        "canvas-mention" => canvas_1(),
+        // main.rs opens the composer's `+` menu; the scene is the plain canvas.
+        "canvas-plus" => canvas_1(),
         "canvas-diff-failed" => canvas_diff(Some("Edit did not apply \u{b7} Nothing changed")),
         "canvas-resized" => canvas_resized(),
         "canvas-moved" => canvas_moved(),
@@ -212,6 +247,7 @@ pub fn load(name: &str) -> Option<Scene> {
         },
         "canvas-push" => canvas_push(None),
         "canvas-push-after" => canvas_push(Some((40., 220.))),
+        "canvas-branches" => canvas_branches(),
         "splash" => splash(),
         _ => return None,
     };
@@ -257,6 +293,29 @@ fn canvas_md() -> Scene {
                     attachments: vec![],
                     streaming: false,
                 },
+            ];
+        }
+    }
+    scene
+}
+
+/// C21u: the main chat of canvas-1 with two messages, a `/clear` divider, then one more message.
+fn canvas_cleared() -> Scene {
+    let mut scene = canvas_1();
+    scene.links.clear();
+    let main = scene.selected;
+    for w in scene.windows.iter_mut().filter(|w| Some(w.id) == main) {
+        w.scroll_end = true;
+        if let Body::Thread { items, .. } = &mut w.body {
+            *items = vec![
+                user("Rewrite the retry loop"),
+                asst(
+                    vec![s("Done: the loop backs off twice, then gives up")],
+                    vec![],
+                ),
+                Item::Cleared { fresh: false },
+                user("Now the settings"),
+                asst(vec![s("Fresh session: I read the settings file")], vec![]),
             ];
         }
     }
@@ -608,8 +667,8 @@ fn canvas_push(drop_delta: Option<(f32, f32)>) -> Scene {
             section: crate::canvas::layout::chat_section(0),
             dir: Some(crate::canvas::relax::dir_of(dx, dy)),
         });
-        let to = crate::canvas::drag::with_pushes(windows, to, mover);
-        let _ = crate::canvas::drag::save_move(&mut m, windows, &to, "move chat");
+        let to = crate::canvas::drag::with_pushes_in(&m, windows, to, mover, &[]);
+        let _ = crate::canvas::drag::save_move(&mut m, windows, &to, Some("move chat"));
     }
     crate::derive::derive(&m, &ui, NOW).scene
 }
@@ -1186,6 +1245,99 @@ fn folded_col(
 mod canvas;
 use canvas::*;
 pub mod menu;
+
+/// C13: a derived chat (the artifact's Prefilled "Permission timeouts") with two sibling
+/// branches off its replies and a sub-branch off the first branch, placed by the real derive:
+/// each branch at its parent's bottom-right corner, the second sibling under the first
+/// (`canvas::branches`). Windows 400 x 260 so the tree fits a 1800 x 1100 shot at zoom 1.
+fn canvas_branches() -> Scene {
+    use clerse_protocol::{Call, Node, NodeContent, NodeStatus, Project, Role};
+    const NOW: i64 = 1_764_200_000_000;
+    let node = |id, parent_id, role, text: &str| Node {
+        id,
+        project_id: 1,
+        parent_id,
+        role,
+        status: NodeStatus::Done,
+        content: NodeContent {
+            text: text.into(),
+            ..Default::default()
+        },
+        claude_session_id: None,
+        x: 0.,
+        y: 0.,
+        created_at: NOW - 4 * 60_000,
+    };
+    let nodes = vec![
+        node(
+            1,
+            None,
+            Role::User,
+            "Make the permission timeout a setting.",
+        ),
+        node(
+            2,
+            Some(1),
+            Role::Assistant,
+            "A timeout field, clamped to a sane range.",
+        ),
+        node(
+            3,
+            Some(2),
+            Role::User,
+            "Should Bash get a different timeout?",
+        ),
+        node(
+            4,
+            Some(3),
+            Role::Assistant,
+            "Probably: a command is judged in seconds.",
+        ),
+        node(5, Some(2), Role::User, "Try a table keyed by tool instead."),
+        node(
+            6,
+            Some(5),
+            Role::Assistant,
+            "Bash 30 s, Edit 120 s, the rest the default.",
+        ),
+        node(
+            7,
+            Some(4),
+            Role::User,
+            "What happens to a pending request on restart?",
+        ),
+        node(
+            8,
+            Some(7),
+            Role::Assistant,
+            "It is lost: I would deny on restart.",
+        ),
+        node(9, Some(6), Role::User, "And WebFetch?"),
+        node(10, Some(9), Role::Assistant, "45 s, like a slow page."),
+    ];
+    let mut m = crate::state::Model::new("/w");
+    m.on_connected();
+    let project = Project {
+        id: 1,
+        path: "/w".into(),
+        name: "clerse".into(),
+        created_at: 0,
+        ..Default::default()
+    };
+    m.on_response(&Call::ProjectList {}, Ok(serde_json::json!([project])));
+    m.on_response(
+        &Call::NodeList { project_id: 1 },
+        Ok(serde_json::json!(nodes)),
+    );
+    let ui = crate::derive::UiState {
+        new_chat_size: Some((400., 260.)),
+        zoom_percent: 100,
+        // 7 and 9 continue their parent's thread unless they are fork heads (`b`).
+        fork_heads: [7, 9].into(),
+        ..Default::default()
+    };
+    crate::derive::derive(&m, &ui, NOW).scene
+}
 
 #[cfg(test)]
 mod tests {

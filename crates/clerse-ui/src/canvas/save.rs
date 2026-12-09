@@ -9,8 +9,9 @@ use clerse_protocol::CanvasLayout;
 use gpui::Context;
 
 use crate::app::workbench::{Source, Workbench};
-use crate::canvas::placement;
+use crate::canvas::relax::{Dir, Mover};
 use crate::canvas::scene::{Rect, WinId};
+use crate::canvas::{drag, layout, placement};
 
 /// How long the camera has to rest before it is saved.
 const CAMERA_SAVE_MS: u64 = 1000;
@@ -45,6 +46,37 @@ impl Workbench {
         let calls = l.model.set_layout(layout, Some("move window"));
         l.send_all(calls);
         l.dirty = true;
+    }
+
+    /// A branch this client just made shows (`Model::new_branch`): its spot (derived at its
+    /// parent's corner, `canvas::branches`) is saved at once, and whatever was there yields, as
+    /// after a drop of it (artifact `makeBwin`: the new branch is the mover). No undo step: the
+    /// artifact's new branch is not one either. Once saved it is not placed again.
+    pub(crate) fn place_new_branch(&mut self) {
+        let Source::Live(l) = &mut self.source else {
+            return;
+        };
+        let Some(id) = l.model.new_branch.map(|b| b as WinId) else {
+            return;
+        };
+        // Not before the saved canvas loaded, and only once: a saved spot is kept.
+        if (l.model.layout.as_ref()).is_none_or(|s| placement::find(s, id).is_some()) {
+            return;
+        }
+        let Some(w) = self.scene.windows.iter().find(|w| w.id == id) else {
+            return;
+        };
+        let mover = w
+            .section
+            .filter(|&s| s >= layout::MAIN)
+            .map(|section| Mover {
+                section,
+                dir: Some(Dir::Down),
+            });
+        let to = vec![(id, (w.rect.x, w.rect.y))];
+        let to = drag::with_pushes_in(&l.model, &self.scene.windows, to, mover, &[id]);
+        let calls = drag::save_move(&mut l.model, &self.scene.windows, &to, None);
+        l.send_all(calls);
     }
 
     /// After Tidy or a zoom reset: the saved placements become exactly what it set (its tiles,

@@ -62,6 +62,21 @@ fn main() {
         .iter()
         .position(|a| a == "--fixture")
         .is_some_and(|i| args.get(i + 1).is_some_and(|n| n == "canvas-expanded"));
+    // `--fixture canvas-slash`: `/` typed in the composer, its list open.
+    let slash = args
+        .iter()
+        .position(|a| a == "--fixture")
+        .is_some_and(|i| args.get(i + 1).is_some_and(|n| n == "canvas-slash"));
+    // `--fixture canvas-mention`: `@` typed in the composer, the daemon's files listed.
+    let mention = args
+        .iter()
+        .position(|a| a == "--fixture")
+        .is_some_and(|i| args.get(i + 1).is_some_and(|n| n == "canvas-mention"));
+    // `--fixture canvas-plus`: the composer's `+` menu open.
+    let plus = args
+        .iter()
+        .position(|a| a == "--fixture")
+        .is_some_and(|i| args.get(i + 1).is_some_and(|n| n == "canvas-plus"));
     // `--fixture canvas-note`: the caret in the note.
     let note = args
         .iter()
@@ -166,6 +181,15 @@ fn main() {
                             }
                             if expanded {
                                 wb.show_expanded();
+                            }
+                            if slash {
+                                wb.show_slash(window, cx);
+                            }
+                            if plus {
+                                wb.show_plus(window, cx);
+                            }
+                            if mention {
+                                wb.show_mention(clerse_ui::fixtures::mention_files(), window, cx);
                             }
                             wb
                         })

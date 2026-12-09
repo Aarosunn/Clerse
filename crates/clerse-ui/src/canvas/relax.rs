@@ -39,7 +39,7 @@ pub enum Dir {
 impl Dir {
     const ALL: [Dir; 4] = [Dir::Right, Dir::Down, Dir::Left, Dir::Up];
 
-    fn idx(self) -> usize {
+    pub(crate) fn idx(self) -> usize {
         match self {
             Dir::Right => 0,
             Dir::Down => 1,
@@ -173,7 +173,11 @@ fn clr(p_rects: &[Rect], q_rects: &[Rect], g: Dir) -> f32 {
 
 /// Pick the smallest-cost direction allowed by `ok`, letting `pref` win only on a near-tie
 /// (within [`TIE_PX`]) when `pref` is also allowed (artifact `pickDir`, index.html 1964).
-fn pick_dir(costs: [f32; 4], pref: Option<Dir>, ok: impl Fn(Dir) -> bool) -> Option<Dir> {
+pub(crate) fn pick_dir(
+    costs: [f32; 4],
+    pref: Option<Dir>,
+    ok: impl Fn(Dir) -> bool,
+) -> Option<Dir> {
     let mut best: Option<Dir> = None;
     for k in Dir::ALL {
         if ok(k) && best.is_none_or(|m| costs[k.idx()] < costs[m.idx()]) {

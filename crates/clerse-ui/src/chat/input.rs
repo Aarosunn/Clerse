@@ -147,6 +147,20 @@ impl TextInput {
         self.marked = None;
         self.all = false;
     }
+    /// Replace the whole text with the caret at byte `caret` (clamped to the text, moved back
+    /// to a char boundary): a picked `/` command leaves it after the command.
+    pub fn set_text_at(&mut self, text: String, caret: usize) {
+        let mut caret = caret.min(text.len());
+        while !text.is_char_boundary(caret) {
+            caret -= 1;
+        }
+        self.set_text(text);
+        self.cursor = caret;
+    }
+    /// The caret's byte offset in the text.
+    pub fn caret(&self) -> usize {
+        self.cursor
+    }
     /// Select the whole text: the next typed text or Backspace replaces it.
     pub fn select_all(&mut self) {
         self.all = !self.content.is_empty();
