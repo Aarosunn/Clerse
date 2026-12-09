@@ -75,6 +75,7 @@ impl Workbench {
         self.cursor = d.cursor;
         self.cursor_shown = true;
         self.scene = scene;
+        self.place_new_branch();
         self.add_link_preview();
         self.sync(cx);
         if moved && let Some((w, i)) = self.cursor {

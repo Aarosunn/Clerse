@@ -306,7 +306,7 @@ fn a_drag_on_the_corner_handle_resizes_the_chat_and_saves_once(cx: &mut TestAppC
 }
 
 /// The `canvas.set` placements in `calls`, in order.
-fn placements(calls: &[Call]) -> Vec<clerse_protocol::WindowPlacement> {
+pub(super) fn placements(calls: &[Call]) -> Vec<clerse_protocol::WindowPlacement> {
     calls
         .iter()
         .filter_map(|c| match c {
@@ -439,7 +439,7 @@ fn drag_by(cx: &mut VisualTestContext, at: Point<Pixels>, by: Point<Pixels>) {
 }
 
 /// The bounds of window `id`'s head drag zone (`WindowFrame::on_head_down`).
-fn head_of(cx: &mut VisualTestContext, id: WinId) -> gpui::Bounds<Pixels> {
+pub(super) fn head_of(cx: &mut VisualTestContext, id: WinId) -> gpui::Bounds<Pixels> {
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
     let sel = Box::leak(format!("win-head-frame-{id}").into_boxed_str());

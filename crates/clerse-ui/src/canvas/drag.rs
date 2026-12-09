@@ -24,7 +24,7 @@
 //! drop (`.dropped`, a 220 ms settle): Rust has no lift shadow token nor a scale transform for
 //! a window. No glide either: Rust windows do not glide, so nothing lags the pointer.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use clerse_protocol::{Call, CanvasLayout, NodeId};
 use clerse_theme::components::HitZone;
@@ -32,6 +32,7 @@ use gpui::{Context, CursorStyle, IntoElement, Pixels, Point, Styled, Window, can
 
 use crate::app::chrome;
 use crate::app::workbench::{Source, Workbench};
+use crate::canvas::branches::{self, Nudged};
 use crate::canvas::layout;
 use crate::canvas::paint::size_f;
 use crate::canvas::placement;
@@ -101,6 +102,8 @@ pub struct Move {
     pub moved: bool,
     /// The undo step's name.
     pub label: String,
+    /// A chat is moved (with its section), not a branch.
+    pub chat: bool,
 }
 
 /// The top-left a window at `start` (canvas px) takes when the pointer moved `delta` screen px
@@ -196,43 +199,113 @@ pub fn landed(
         .collect()
 }
 
-/// Combine the dropped windows `to` with the windows of every other chat section that
-/// [`relax::relax`] pushes out of the way (artifact `relax` after a chat / branch drop,
-/// index.html 2290, 3007, 4762). Every pushed section moves whole (its chat, branches, Views) by
-/// its delta. Nothing is pushed when `to` is empty.
+/// What a drop moves besides the dropped windows `to` (artifact `relax`, index.html 4762, after
+/// a chat or branch drop 2290, 3007, or a new branch 3038), all saved together:
+/// 1. In every chat, branches covered by their chat, one of its Views or a branch above them are
+///    nudged clear (`branches::nudge`); the `pinned` ones (the dragged branch and its
+///    sub-branches, or the new branch) stay. In a chat where something was nudged, and in the
+///    mover's chat, every branch without its own spot (`has_spot`) is kept where it is drawn,
+///    so it is placed once, like the artifact's `b.pos` (`canvas::branches` doc).
+/// 2. Then every other chat section that [`relax::relax`] pushes out of the way moves whole (its
+///    chat, branches, Views) by its delta.
+///
+/// `is_branch(id)`: a thread window that is a branch, not a chat. Nothing moves when `to` is
+/// empty.
 pub fn with_pushes(
     windows: &[Win],
     to: Vec<(WinId, (f32, f32))>,
     mover: Option<Mover>,
+    pinned: &[WinId],
+    is_branch: impl Fn(WinId) -> bool,
+    has_spot: impl Fn(WinId) -> bool,
 ) -> Vec<(WinId, (f32, f32))> {
     if to.is_empty() {
         return to;
     }
-    let sections = relax::sections_from_windows(windows, &to);
-    let deltas = relax::relax(&sections, mover);
-    if deltas.is_empty() {
-        return to;
-    }
-    let mut out = to;
-    for w in windows {
-        let Some(s) = w.section else {
-            continue;
-        };
-        if let Some(&(dx, dy)) = deltas.get(&s) {
-            out.push((w.id, (w.rect.x + dx, w.rect.y + dy)));
+    let mut order: Vec<WinId> = to.iter().map(|&(id, _)| id).collect();
+    let mut at: HashMap<WinId, (f32, f32)> = to.into_iter().collect();
+    let rect_of = |w: &Win, at: &HashMap<WinId, (f32, f32)>| {
+        at.get(&w.id)
+            .map_or(w.rect, |&(x, y)| Rect { x, y, ..w.rect })
+    };
+    // A new top-left for `id`; the first one for it adds it to the output, in order.
+    fn set(order: &mut Vec<WinId>, at: &mut HashMap<WinId, (f32, f32)>, id: WinId, xy: (f32, f32)) {
+        if at.insert(id, xy).is_none() {
+            order.push(id);
         }
     }
-    out
+    let pref = mover.and_then(|m| m.dir);
+    let sections: BTreeSet<SectionId> = windows
+        .iter()
+        .filter_map(|w| w.section.filter(|&s| s >= layout::MAIN))
+        .collect();
+    for s in sections {
+        let in_s: Vec<&Win> = windows.iter().filter(|w| w.section == Some(s)).collect();
+        let thread = |w: &&&Win| w.kind == WinKind::Thread;
+        let Some(chat) = in_s.iter().find(|w| thread(w) && !is_branch(w.id)) else {
+            continue;
+        };
+        let chat = rect_of(chat, &at);
+        let views: Vec<Rect> = (in_s.iter())
+            .filter(|w| !thread(w))
+            .map(|w| rect_of(w, &at))
+            .collect();
+        let bs: Vec<&Win> = (in_s.iter())
+            .filter(|w| thread(w) && is_branch(w.id))
+            .copied()
+            .collect();
+        let mut nudged: Vec<Nudged> = bs
+            .iter()
+            .map(|w| Nudged {
+                rect: rect_of(w, &at),
+                pinned: pinned.contains(&w.id),
+            })
+            .collect();
+        let moved = branches::nudge(chat, &views, &mut nudged, pref);
+        let settle = moved || mover.is_some_and(|m| m.section == s);
+        for (w, n) in bs.iter().zip(&nudged) {
+            let keep = settle && !has_spot(w.id) && !at.contains_key(&w.id);
+            if n.rect != rect_of(w, &at) || keep {
+                set(&mut order, &mut at, w.id, (n.rect.x, n.rect.y));
+            }
+        }
+    }
+    let dropped: Vec<(WinId, (f32, f32))> = order.iter().map(|id| (*id, at[id])).collect();
+    let deltas = relax::relax(&relax::sections_from_windows(windows, &dropped), mover);
+    for w in windows {
+        if let Some(&(dx, dy)) = w.section.and_then(|s| deltas.get(&s)) {
+            let r = rect_of(w, &at);
+            set(&mut order, &mut at, w.id, (r.x + dx, r.y + dy));
+        }
+    }
+    order.iter().map(|id| (*id, at[id])).collect()
 }
 
-/// Save windows `to` (their new top-lefts) as placements in one undo step named `label`; each
-/// keeps its stored size, or its derived one (0) when it has none. Nothing (no call, no step)
-/// when no placement changed.
+/// [`with_pushes`] for `model`'s windows: a branch is a thread whose head node has a parent; a
+/// window has its own spot when the saved layout places it.
+pub fn with_pushes_in(
+    model: &Model,
+    windows: &[Win],
+    to: Vec<(WinId, (f32, f32))>,
+    mover: Option<Mover>,
+    pinned: &[WinId],
+) -> Vec<(WinId, (f32, f32))> {
+    let is_branch = |id: WinId| {
+        (model.index_of(id as NodeId)).is_some_and(|i| model.nodes[i].parent_id.is_some())
+    };
+    let has_spot =
+        |id: WinId| (model.layout.as_ref()).is_some_and(|l| placement::find(l, id).is_some());
+    with_pushes(windows, to, mover, pinned, is_branch, has_spot)
+}
+
+/// Save windows `to` (their new top-lefts) as placements in one undo step named `label` (none
+/// with `None`: a new branch's first spot); each keeps its stored size, or its derived one (0)
+/// when it has none. Nothing (no call, no step) when no placement changed.
 pub fn save_move(
     model: &mut Model,
     windows: &[Win],
     to: &[(WinId, (f32, f32))],
-    label: &str,
+    label: Option<&str>,
 ) -> Vec<Call> {
     if to.is_empty() {
         return vec![];
@@ -256,7 +329,7 @@ pub fn save_move(
     if layout.windows == saved.windows {
         return vec![];
     }
-    model.set_layout(layout, Some(label))
+    model.set_layout(layout, label)
 }
 
 /// An empty element that, while drawn, sets the cursor of the whole window to `style` (over
@@ -386,6 +459,7 @@ impl Workbench {
             heading: Heading::default(),
             moved: false,
             label: label(w, is_chat),
+            chat: is_chat,
         }));
     }
 
@@ -442,11 +516,17 @@ impl Workbench {
                 }
             },
         );
-        let to = with_pushes(&self.scene.windows, to, mover);
+        // A dragged branch and what it carried stay; the other branches yield (artifact `bPin`).
+        let pinned: Vec<WinId> = if m.chat {
+            vec![]
+        } else {
+            m.start.iter().map(|&(id, _)| id).collect()
+        };
+        let to = with_pushes_in(&l.model, &self.scene.windows, to, mover, &pinned);
         for &(id, _) in &to {
             l.ui.win_pos.remove(&id);
         }
-        let calls = save_move(&mut l.model, &self.scene.windows, &to, &m.label);
+        let calls = save_move(&mut l.model, &self.scene.windows, &to, Some(&m.label));
         l.send_all(calls);
         l.dirty = true;
     }
@@ -705,14 +785,14 @@ mod tests {
             win(1, WinKind::Thread, "main"),
             win(5, WinKind::Thread, "second"),
         ];
-        let calls = save_move(&mut m, &wins, &[(1, (70., -20.))], "move chat");
+        let calls = save_move(&mut m, &wins, &[(1, (70., -20.))], Some("move chat"));
         assert!(
             matches!(&calls[..], [Call::CanvasSet { project_id: 1, .. }]),
             "{calls:?}"
         );
         // The chat keeps its stored size; the branch has no placement yet.
         assert_eq!(spot(&m, WindowKind::Chat, 1), Some((70., -20., 700., 400.)));
-        let calls = save_move(&mut m, &wins, &[(5, (900., 30.))], "move second");
+        let calls = save_move(&mut m, &wins, &[(5, (900., 30.))], Some("move second"));
         assert_eq!(calls.len(), 1);
         assert_eq!(
             spot(&m, WindowKind::Branch, 5),
@@ -751,7 +831,7 @@ mod tests {
         ];
         let start = [(1, (10., 20.)), (5, (600., 546.)), (view, (1300., 20.))];
         let to = shifted(&start, (70., -20.));
-        let calls = save_move(&mut m, &wins, &to, "move chat");
+        let calls = save_move(&mut m, &wins, &to, Some("move chat"));
         assert!(
             matches!(&calls[..], [Call::CanvasSet { project_id: 1, .. }]),
             "one save for the section: {calls:?}"
@@ -784,7 +864,7 @@ mod tests {
     fn a_press_without_a_move_saves_nothing_and_leaves_no_step() {
         let mut m = model();
         let wins = [win(1, WinKind::Thread, "main")];
-        assert_eq!(save_move(&mut m, &wins, &[], "move chat"), vec![]);
+        assert_eq!(save_move(&mut m, &wins, &[], Some("move chat")), vec![]);
         assert_eq!(m.undo(), vec![], "nothing to undo");
         assert_eq!(spot(&m, WindowKind::Chat, 1), Some((10., 20., 700., 400.)));
     }
@@ -796,7 +876,7 @@ mod tests {
         let mut m = model();
         let wins = [win(1, WinKind::Thread, "main")];
         assert_eq!(
-            save_move(&mut m, &wins, &[(5, (900., 30.))], "move second"),
+            save_move(&mut m, &wins, &[(5, (900., 30.))], Some("move second")),
             vec![]
         );
         assert_eq!(m.undo(), vec![], "nothing to undo");
@@ -829,15 +909,17 @@ mod tests {
             at(view, WinKind::Diff, chat_section(1), 460., 420.),
         ];
         // Drop chat 1 at (0, 260) — overlapping chat 2 at (0, 420) by 140 px + GAP 80 = 220 px down.
-        let to = with_pushes(
+        let to = with_pushes_in(
+            &m,
             &wins,
             vec![(1, (0., 260.))],
             Some(Mover {
                 section: chat_section(0),
                 dir: Some(Dir::Down),
             }),
+            &[],
         );
-        let calls = save_move(&mut m, &wins, &to, "move chat");
+        let calls = save_move(&mut m, &wins, &to, Some("move chat"));
         assert!(
             matches!(&calls[..], [Call::CanvasSet { project_id: 1, .. }]),
             "one save for drop + push: {calls:?}"
@@ -858,5 +940,55 @@ mod tests {
         assert_eq!(spot(&m, WindowKind::Chat, 1), Some((10., 20., 700., 400.)));
         assert_eq!(spot(&m, WindowKind::Chat, 20), None, "derived again");
         assert_eq!(spot(&m, WindowKind::View, 9), None, "derived again");
+    }
+
+    /// C13: a branch dropped onto its sibling stays (pinned); the sibling takes the shortest
+    /// allowed way clear (up beside the chat here: down is longer, left would leave its right
+    /// side within 60 px of the chat). The chat's other unsaved branch is kept where it is
+    /// drawn. One `canvas.set`, one undo step that puts every one back.
+    #[test]
+    fn a_branch_dropped_on_its_sibling_nudges_it_in_the_same_undo_step() {
+        use crate::canvas::layout::MAIN;
+        let mut m = model();
+        let nodes = vec![
+            node(1, None, Role::User),
+            node(5, Some(1), Role::User),
+            node(6, Some(1), Role::User),
+            node(7, Some(1), Role::User),
+        ];
+        m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
+        let at = |id, x, y, w, h| Win {
+            rect: Rect { x, y, w, h },
+            ..in_section(id, WinKind::Thread, MAIN)
+        };
+        let wins = [
+            at(1, 10., 20., 700., 400.),
+            at(5, 734., 444., 600., 500.),
+            at(6, 734., 968., 600., 500.),
+            at(7, 1400., 444., 300., 200.),
+        ];
+        let mover = Some(Mover {
+            section: MAIN,
+            dir: Some(relax::Dir::Up),
+        });
+        let to = with_pushes_in(&m, &wins, vec![(6, (734., 500.))], mover, &[6]);
+        let calls = save_move(&mut m, &wins, &to, Some("move six"));
+        assert!(
+            matches!(&calls[..], [Call::CanvasSet { project_id: 1, .. }]),
+            "one save for the drop and the nudge: {calls:?}"
+        );
+        let spots = |m: &Model| [5, 6, 7].map(|id| spot(m, WindowKind::Branch, id));
+        assert_eq!(
+            spots(&m),
+            [
+                Some((734., 500. - 500. - 22., 0., 0.)),
+                Some((734., 500., 0., 0.)),
+                Some((1400., 444., 0., 0.)),
+            ],
+            "5 nudged up clear, 6 where dropped, 7 kept where drawn"
+        );
+        m.undo();
+        assert_eq!(m.status, "undid move six");
+        assert_eq!(spots(&m), [None, None, None], "one undo puts all back");
     }
 }
