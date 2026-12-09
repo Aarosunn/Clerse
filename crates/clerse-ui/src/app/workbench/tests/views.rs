@@ -408,6 +408,15 @@ fn g_in_the_views_panel_does_nothing_and_esc_closes_it(cx: &mut TestAppContext) 
 #[gpui::test]
 fn tidy_tiles_the_chats_view_in_one_step_and_u_puts_it_back(cx: &mut TestAppContext) {
     let (wb, cx) = open_with_tabs(cx);
+    // A second chat (3 → 4) in the next row: the section fit below is not the whole canvas's.
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.model.nodes.push(node(3, None, Role::User));
+        l.model.nodes.push(node(4, Some(3), Role::Assistant));
+        l.dirty = true;
+    });
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
     let v = crate::viewer::view_win(1);
     let chat = wb.read_with(cx, |t, _| t.scene.selected.unwrap());
     let c = rect_of(&wb, cx, chat);
@@ -432,18 +441,24 @@ fn tidy_tiles_the_chats_view_in_one_step_and_u_puts_it_back(cx: &mut TestAppCont
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(1000));
     cx.run_until_parked();
-    let (got, want) = wb.read_with(cx, |t, _| {
-        use crate::canvas::{camera, tidy};
+    let (got, want, whole) = wb.read_with(cx, |t, _| {
+        use crate::canvas::{camera, layout, tidy};
         let s = (t.scene.windows.iter().find(|w| w.id == chat))
             .and_then(|w| w.section)
             .unwrap();
         let b = tidy::section_box(&t.scene.windows, s, &[]).unwrap();
+        let all = layout::row_fill(t.scene.windows.iter().map(|w| w.footprint())).unwrap();
         let vp = t.last_canvas.unwrap();
         (
             t.target_camera(),
             camera::cam_fit(camera::chat_fit_box(b), vp),
+            camera::cam_fit(camera::chat_fit_box(all), vp),
         )
     });
+    assert_ne!(
+        want, whole,
+        "the test tells the section from the whole canvas"
+    );
     let ((x, y), zoom) = want;
     assert!(
         (got.pan.x - x).abs() < 0.01
