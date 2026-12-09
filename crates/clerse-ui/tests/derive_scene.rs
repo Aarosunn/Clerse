@@ -1783,7 +1783,11 @@ fn views_made_inside_a_hidden_attempt_leave_from_the_message_it_shares() {
     let d = run(&m, &UiState::default());
     let from = |to: WinId| {
         let l = d.scene.links.iter().find(|l| l.to_win == to).unwrap();
-        (l.kind, l.from_win, d.node_of_item[&(l.from_win, l.from_item)])
+        (
+            l.kind,
+            l.from_win,
+            d.node_of_item[&(l.from_win, l.from_item)],
+        )
     };
     assert_eq!(from(view1()), (LinkKind::ViewLinked, 1, 7));
     let view2 = clerse_ui::viewer::view_win(2);
