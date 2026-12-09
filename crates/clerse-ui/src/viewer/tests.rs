@@ -916,3 +916,53 @@ fn plan_card_hides_to_note_while_progress_tab_is_pinned_and_returns_when_closed(
     assert!(!plan_pinned(&m, 2));
     assert!(has_card(&m));
 }
+
+#[test]
+fn replacing_an_image_is_one_undo_step_that_swaps_only_that_tab() {
+    use base64::Engine;
+    let dir = std::env::temp_dir().join(format!("clerse-replace-image-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("new.png");
+    std::fs::write(&file, [0x89u8, b'P', b'N', b'G', 9, 9]).unwrap();
+    let new_data =
+        base64::engine::general_purpose::STANDARD.encode([0x89u8, b'P', b'N', b'G', 9, 9]);
+
+    let mut m = model();
+    let mut old = tab_of_kind(ViewKind::Image, None, Some("b2xk"));
+    old.title = "old.png".into();
+    let note = tab_of_kind(ViewKind::Note, Some("n"), None);
+    m.apply(Event::ViewUpdated {
+        view: view_of(7, vec![note.clone(), old.clone()]),
+    });
+
+    // The tab under the click moved: a note is not an image, and a missing tab is gone.
+    assert!(replace_image_tab(&mut m, 7, 0, &file).is_err());
+    assert!(replace_image_tab(&mut m, 7, 5, &file).is_err());
+    assert!(m.undo().is_empty(), "a refused replace is no step");
+
+    let Ok(calls) = replace_image_tab(&mut m, 7, 1, &file) else {
+        panic!("an image tab is replaced")
+    };
+    let Some(Call::ViewUpdate {
+        tabs: Some(tabs), ..
+    }) = calls.first()
+    else {
+        panic!("a tab-list update")
+    };
+    assert_eq!(tabs[0], note);
+    assert_eq!(tabs[1].data.as_deref(), Some(new_data.as_str()));
+    // The daemon's event brings the new list in; undo and redo swap just that tab.
+    m.apply(Event::ViewUpdated {
+        view: view_of(7, tabs.clone()),
+    });
+    assert_eq!(
+        m.undo(),
+        vec![tabs_call(7, vec![note.clone(), old.clone()])]
+    );
+    let back = vec![note, tabs[1].clone()];
+    m.apply(Event::ViewUpdated {
+        view: view_of(7, vec![tabs[0].clone(), old]),
+    });
+    assert_eq!(m.redo(), vec![tabs_call(7, back)]);
+    std::fs::remove_dir_all(&dir).ok();
+}

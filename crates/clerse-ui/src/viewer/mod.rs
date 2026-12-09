@@ -346,9 +346,11 @@ pub fn image_bar_label(name: &str, bytes: &[u8]) -> String {
     }
 }
 
-/// Replace an existing image tab (`view`, `tab`) with the image file at `path`.
+/// Replace the image tab (`view`, `tab`) with the image file at `path`: one undo step. Asked
+/// again once the file is picked, so the tab may have changed since the click: it must still be
+/// an image.
 pub fn replace_image_tab(
-    model: &Model,
+    model: &mut Model,
     view: ViewId,
     tab: usize,
     path: &std::path::Path,
@@ -358,14 +360,15 @@ pub fn replace_image_tab(
         .iter()
         .find(|v| v.id == view)
         .ok_or("view not found")?;
-    if tab >= v.tabs.len() {
-        return Err("tab not found".into());
+    if v.tabs.get(tab).is_none_or(|t| t.kind != ViewKind::Image) {
+        return Err("that image tab is gone".into());
     }
     let a = crate::chat::attach::read_file(path)?;
     if a.kind != clerse_protocol::AttachmentKind::Image {
         return Err("pick an image file".into());
     }
-    let mut tabs = v.tabs.clone();
+    let old = v.tabs.clone();
+    let mut tabs = old.clone();
     tabs[tab] = ViewTab {
         kind: ViewKind::Image,
         title: cut(&a.name, 200),
@@ -376,7 +379,11 @@ pub fn replace_image_tab(
         media_type: a.media_type,
         data: Some(a.data),
     };
-    Ok(vec![tabs_call(view, tabs)])
+    Ok(model.act(
+        "replace image",
+        vec![tabs_call(view, old)],
+        vec![tabs_call(view, tabs)],
+    ))
 }
 
 const ZERO: Rect = Rect {
@@ -826,9 +833,11 @@ pub fn move_tab(model: &mut Model, from: ViewId, i: usize, to: ViewId) -> Vec<Ca
 /// An undo / redo step's `view.update {tabs}` calls hold whole tab lists from when the step was
 /// made; tab changes that are not steps (own progress items, a tool tab joining a View) happen in
 /// between. Each tab in such a list takes its current content (matched by kind, node, tool call,
-/// path and title, in the Views the step touches), and tabs that joined the View since and are in none of the lists stay, so
-/// undoing a tab move puts the tab back without losing what was typed into it.
-pub fn rebase_tabs(model: &Model, mut calls: Vec<Call>) -> Vec<Call> {
+/// path and title, in the Views the step touches), and tabs that joined the View since and are in
+/// none of the lists stay, so undoing a tab move puts the tab back without losing what was typed
+/// into it. `other_way` is the step's calls the other way round: tabs only they hold (the image
+/// a replace put in) belong to the step too, so they are swapped out, not kept as joined.
+pub fn rebase_tabs(model: &Model, mut calls: Vec<Call>, other_way: &[Call]) -> Vec<Call> {
     type Key<'a> = (
         ViewKind,
         Option<NodeId>,
@@ -846,7 +855,12 @@ pub fn rebase_tabs(model: &Model, mut calls: Vec<Call>) -> Vec<Call> {
         } => Some(tabs.clone()),
         _ => None,
     };
-    let stored: Vec<ViewTab> = calls.iter().filter_map(lists).flatten().collect();
+    let known: Vec<ViewTab> = calls
+        .iter()
+        .chain(other_way)
+        .filter_map(lists)
+        .flatten()
+        .collect();
     // Only the Views this step touches: another chat's progress tab, or a note with the same
     // title elsewhere, has the same key.
     let touched: Vec<ViewId> = calls
@@ -883,7 +897,7 @@ pub fn rebase_tabs(model: &Model, mut calls: Vec<Call>) -> Vec<Call> {
             let joined = v
                 .tabs
                 .iter()
-                .filter(|t| !stored.iter().any(|s| key(s) == key(t)));
+                .filter(|t| !known.iter().any(|s| key(s) == key(t)));
             tabs.extend(joined.cloned());
         }
     }

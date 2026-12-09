@@ -154,7 +154,7 @@ impl Workbench {
             };
             this.update_in(cx, |t, w, cx| {
                 t.with_live(w, cx, |l| {
-                    match crate::viewer::replace_image_tab(&l.model, view, idx, &path) {
+                    match crate::viewer::replace_image_tab(&mut l.model, view, idx, &path) {
                         Ok(calls) => l.send_all(calls),
                         Err(e) => l.model.set_error(e),
                     }
