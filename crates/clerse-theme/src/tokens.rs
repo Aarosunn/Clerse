@@ -620,6 +620,110 @@ pub const WAIT_ROW_H: f32 = 48.;
 pub const WAIT_CODE_CAP: f32 = 162.;
 pub const WAIT_CODE_LINE: f32 = 20.;
 
+// C0: shared canvas pieces (artifact/index.html; component map: docs/plans/component-map.md)
+/// Left popups (`.vlib`, `.cside`, `.tpanel`): fill (`#221E1D`), the dark their joins fade into
+/// (`--pbg: #201F1E`, which is [`POPOUT_BG`]), the drop shadow (`drop-shadow(-10px 12px 18px
+/// rgba(0,0,0,.35))`; .35 * 255 = 89 -> 0x59). The hairline is [`POPOUT_LINE`], or
+/// [`POPOUT_LINE_FOCUS`] for the lighter border (btw, tool panel).
+pub const LEFT_POPUP_BG: u32 = 0x221E1D;
+pub const LEFT_POPUP_SHADOW_A: u32 = 0x00000059;
+/// Left popup geometry (design px): width, how far it overlaps the chat, outer corner radius,
+/// the concave joins' radius, padding (top, right, bottom, left) and the gap between rows.
+pub const LEFT_POPUP_W: f32 = 300.;
+pub const LEFT_POPUP_OVERLAP: f32 = 4.;
+pub const LEFT_POPUP_RADIUS: f32 = 18.;
+pub const LEFT_POPUP_JOIN: f32 = 20.;
+pub const LEFT_POPUP_PAD: (f32, f32, f32, f32) = (12., 12., 12., 14.);
+pub const LEFT_POPUP_GAP: f32 = 8.;
+/// Opens in .28 s (`libIn`), closes in .19 s (`libOut`).
+pub const LEFT_POPUP_OPEN_MS: u64 = 280;
+pub const LEFT_POPUP_CLOSE_MS: u64 = 190;
+
+/// Arc fan radial (`.radial`, `.rbtn`): a round button's fill (`--raised`), its 1.5 px outline
+/// (`--hairline`), hover (`#353331`), lit fill and outline (`.rbtn.on`: `#3A3836`, `#5C5652`),
+/// its shadow (`0 8px 16px rgba(0,0,0,.35)`), and the badge's outline (`--canvas`). Badge fills
+/// are [`RADIAL_BADGE`] / [`RADIAL_BADGE_TEXT`], or [`BRICK`] / [`CREAM`] when hot.
+pub const FAN_BUTTON_FILL: u32 = 0x292827;
+pub const FAN_BUTTON_LINE: u32 = 0x393736;
+pub const FAN_BUTTON_HOVER: u32 = 0x353331;
+pub const FAN_BUTTON_ON: u32 = 0x3A3836;
+pub const FAN_BUTTON_ON_LINE: u32 = 0x5C5652;
+pub const FAN_BUTTON_SHADOW_A: u32 = 0x00000059;
+pub const FAN_BADGE_LINE: u32 = 0x141313;
+/// Fan geometry (design px): the bump is a cap of a `FAN_BUMP_DISC` radius disc centred
+/// `FAN_BUMP_INSET` inside the window edge, with `FAN_BUMP_JOIN` concave joins; buttons sit on an
+/// arc of `FAN_RADIUS` at +-`FAN_ANGLE_DEG`; button and glyph size; the hit half-disc's radius.
+pub const FAN_BUMP_DISC: f32 = 40.;
+pub const FAN_BUMP_INSET: f32 = 10.;
+pub const FAN_BUMP_JOIN: f32 = 10.;
+pub const FAN_RADIUS: f32 = 74.;
+pub const FAN_ANGLE_DEG: f32 = 42.;
+pub const FAN_BUTTON: f32 = 36.;
+pub const FAN_BUTTON_LINE_W: f32 = 1.5;
+pub const FAN_GLYPH: f32 = 17.;
+pub const FAN_HIT_R: f32 = 108.;
+/// Fan timing (ms): hover before it opens, linger after the pointer leaves, the bump's grow
+/// (`radHub` .16 s), each button's fly-out (`radFan` .22 s, delay 50 + 40 per item), closing
+/// (`radFanX` / `radHubX` .14 s; buttons start 50 ms earlier, the bump 70 ms later).
+pub const FAN_OPEN_DELAY_MS: u64 = 90;
+pub const FAN_LINGER_MS: u64 = 200;
+pub const FAN_HUB_MS: u64 = 160;
+pub const FAN_ITEM_MS: u64 = 220;
+pub const FAN_ITEM_DELAY_MS: u64 = 50;
+pub const FAN_ITEM_STAGGER_MS: u64 = 40;
+pub const FAN_CLOSE_MS: u64 = 140;
+pub const FAN_HUB_CLOSE_DELAY_MS: u64 = 70;
+
+/// Suggestion list bulging out of the composer (`.cpop.csug`): fill (`--raised`), a row under
+/// the pointer or the cursor (`#3A3836`), a row's text (`#C9C7C2`; the typed match is
+/// [`ACCENT_TEXT`], the right-hand note [`TEXT_HINT`]).
+pub const SUGGEST_BG: u32 = 0x292827;
+pub const SUGGEST_ROW_ON: u32 = 0x3A3836;
+pub const SUGGEST_TEXT: u32 = 0xC9C7C2;
+/// Geometry (design px): inset from the composer's right edge, min width, room kept free on
+/// the composer's left (`max-width: calc(100% - 110px)`), top corner radius, the concave joins,
+/// padding (top, right, bottom, left), the list's max height (6 whole rows), and a row's height.
+pub const SUGGEST_RIGHT: f32 = 34.;
+pub const SUGGEST_MIN_W: f32 = 300.;
+pub const SUGGEST_KEEP_LEFT: f32 = 110.;
+pub const SUGGEST_RADIUS: f32 = 12.;
+pub const SUGGEST_JOIN: f32 = 14.;
+pub const SUGGEST_PAD: (f32, f32, f32, f32) = (6., 6., 4., 6.);
+pub const SUGGEST_MAX_H: f32 = 168.;
+pub const SUGGEST_ROW_H: f32 = 28.;
+/// Opens in .26 s (`sugUp`), closes in .16 s (`sugDown`).
+pub const SUGGEST_OPEN_MS: u64 = 260;
+pub const SUGGEST_CLOSE_MS: u64 = 160;
+
+/// Attempts pill `‹ n/N ›` (`.batt`): its text and arrows (`#8D8A85`), an arrow under the
+/// pointer (`#2B2A29`, text [`TEXT`]), the "ran tools" chip (`#262423`, text `#A9A7A2`).
+pub const ATTEMPTS_TEXT: u32 = 0x8D8A85;
+pub const ATTEMPTS_HOVER: u32 = 0x2B2A29;
+pub const ATTEMPTS_TOOLS_BG: u32 = 0x262423;
+pub const ATTEMPTS_TOOLS_TEXT: u32 = 0xA9A7A2;
+/// Geometry (design px): row height, arrow button, count width, gap from the message's right
+/// edge (where retry / edit / copy show on hover), and a disabled arrow's opacity.
+pub const ATTEMPTS_H: f32 = 26.;
+pub const ATTEMPTS_ARROW: f32 = 22.;
+pub const ATTEMPTS_COUNT_W: f32 = 26.;
+pub const ATTEMPTS_RIGHT: f32 = 86.;
+pub const ATTEMPTS_DISABLED_OPACITY: f32 = 0.35;
+
+/// Permission mode pill (`.cwin-ctl button.pmode`): the quiet look (`#262524` / `#A9A7A2`,
+/// hover `#302E2D` / [`TEXT`]), plan (`#1F3036` / `#9CCBD8`, hover `#263B42`), and approvals
+/// off (Bypass: [`BRICK`] / [`CREAM`], hover `#C6523F`).
+pub const MODE_PILL_BG: u32 = 0x262524;
+pub const MODE_PILL_TEXT: u32 = 0xA9A7A2;
+pub const MODE_PILL_HOVER: u32 = 0x302E2D;
+pub const MODE_PILL_PLAN_BG: u32 = 0x1F3036;
+pub const MODE_PILL_PLAN_TEXT: u32 = 0x9CCBD8;
+pub const MODE_PILL_PLAN_HOVER: u32 = 0x263B42;
+pub const MODE_PILL_OFF_HOVER: u32 = 0xC6523F;
+/// Geometry (design px): height, side padding, the mode dot.
+pub const MODE_PILL_H: f32 = 22.;
+pub const MODE_PILL_PAD: f32 = 9.;
+pub const MODE_PILL_DOT: f32 = 6.;
+
 #[cfg(test)]
 mod tests {
     use super::*;
