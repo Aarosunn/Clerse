@@ -808,3 +808,64 @@ fn project_files_are_asked_for_the_current_project_and_the_answer_is_taken_once_
     assert_eq!(m.take_files_answer(), None);
     assert_eq!(Model::new("/w").files_request("a"), None, "no project yet");
 }
+
+// ---------- undo edges (F2a) ----------
+
+/// R-A8: hiding children is a step the UI alone does: offline it is undone and redone like
+/// online. An entry with daemon calls is still refused offline.
+#[test]
+fn hiding_children_offline_is_undone_and_redone() {
+    let mut m = model();
+    let close = Call::ChatCanvas {
+        node_id: 1,
+        off_canvas: true,
+    };
+    m.close_chat(1);
+    let t = m.batch_tokens(std::slice::from_ref(&close));
+    m.on_sent(1, t[0]);
+    m.on_answer(1, &close, Ok(json!(null)));
+    let kids = crate::undo::Local::Kids {
+        win: 1,
+        ids: vec![3],
+        hide: true,
+    };
+    m.on_disconnected("gone");
+    m.act_local("hide all children", kids.clone());
+    assert_eq!(m.undo(), vec![]);
+    assert_eq!(m.status, "undid hide all children");
+    assert_eq!(m.redo(), vec![]);
+    assert_eq!(m.status, "redid hide all children");
+    assert_eq!(m.local_steps, vec![kids.reversed(), kids]);
+    m.undo();
+    assert_eq!(m.undo(), vec![]);
+    assert_eq!(m.status, "not connected", "closing a chat needs the daemon");
+    m.on_connected();
+    assert_eq!(m.undo().len(), 1, "the close is still there to undo");
+}
+
+/// R-A9: `u` on a canvas move before the reopened workspace's layout has loaded changes
+/// nothing (nothing could be sent); once it loads, the move is undone.
+#[test]
+fn a_move_waits_for_the_layout_before_it_is_undone() {
+    let mut m = model();
+    let get = Call::CanvasGet { project_id: 1 };
+    m.on_response(&get, Ok(json!(CanvasLayout::default())));
+    let moved = CanvasLayout {
+        camera: None,
+        windows: vec![clerse_protocol::WindowPlacement {
+            kind: clerse_protocol::WindowKind::Chat,
+            id: 1,
+            x: 70.,
+            y: -20.,
+            w: 0.,
+            h: 0.,
+        }],
+    };
+    m.set_layout(moved.clone(), Some("move chat"));
+    m.layout = None; // the workspace reopened: `canvas.get` not answered yet
+    assert_eq!(m.undo(), vec![]);
+    assert_ne!(m.status, "undid move chat");
+    m.on_response(&get, Ok(json!(moved)));
+    assert_eq!(m.undo().len(), 1);
+    assert_eq!(m.status, "undid move chat");
+}

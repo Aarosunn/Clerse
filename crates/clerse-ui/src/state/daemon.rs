@@ -76,7 +76,7 @@ impl Model {
     pub fn batch_tokens(&mut self, calls: &[Call]) -> Vec<Option<Token>> {
         let (tokens, left) = self.undo.tokens_for(calls);
         for t in left {
-            self.undo.unwritten(t);
+            self.undo.skipped(t);
         }
         tokens
     }
@@ -100,8 +100,11 @@ impl Model {
         self.on_send_failed(call);
     }
 
-    /// Writing `call` (undo `token`) failed: as [`Model::on_lost`], for a call that never got a
-    /// request id.
+    /// Writing `call` (undo `token`) failed: the daemon never got it, so the undo entry it
+    /// carried leaves the stack, an action's included ([`Undo::unwritten`]); then it is a failed
+    /// send.
+    ///
+    /// [`Undo::unwritten`]: crate::undo::Undo::unwritten
     pub fn on_unwritten(&mut self, call: &Call, token: Option<Token>) {
         if let Some(t) = token {
             self.undo.unwritten(t);

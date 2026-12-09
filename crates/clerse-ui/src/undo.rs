@@ -110,11 +110,21 @@ struct Change {
     id: i64,
     before: Option<WindowPlacement>,
     after: Option<WindowPlacement>,
+    /// Where a window with no placement `before` was drawn (its derived spot then), if known:
+    /// the undo puts it back there when it has been resized since, so the resize is kept.
+    origin: Option<(f64, f64)>,
 }
 
 impl Placements {
-    /// The placements that differ between layouts `before` and `after`.
-    pub fn between(project_id: ProjectId, before: &CanvasLayout, after: &CanvasLayout) -> Self {
+    /// The placements that differ between layouts `before` and `after`. `drawn(kind, id)`: where
+    /// a window was drawn before the step ([`Change::origin`]; only asked for windows that had
+    /// no placement).
+    pub fn between(
+        project_id: ProjectId,
+        before: &CanvasLayout,
+        after: &CanvasLayout,
+        drawn: impl Fn(WindowKind, i64) -> Option<(f64, f64)>,
+    ) -> Self {
         let find = |l: &CanvasLayout, kind, id| {
             (l.windows.iter())
                 .find(|p| p.kind == kind && p.id == id)
@@ -132,6 +142,7 @@ impl Placements {
                     id: p.id,
                     before: b,
                     after: a,
+                    origin: b.map_or_else(|| drawn(p.kind, p.id), |_| None),
                 });
             }
         }
@@ -144,15 +155,26 @@ impl Placements {
     /// `now` with this step taken back (`back`) or done again. Per placement, only what the step
     /// changed is set (a move's x / y; a tile's size too) and the rest is kept as `now` has it: a
     /// window moved and then resized keeps its new size when the move is undone. A placement the
-    /// step made is removed by its undo, one it removed comes back whole. Everything else in
-    /// `now`, the camera included, stays.
+    /// step made is removed by its undo, one it removed comes back whole. A window that had no
+    /// placement counts as placed where it was drawn ([`Change::origin`]) with no size of its own:
+    /// its undo removes the placement again unless a resize since gave it a size, which it keeps
+    /// there. Everything else in `now`, the camera included, stays.
     pub fn applied(&self, now: &CanvasLayout, back: bool) -> CanvasLayout {
         let mut out = now.clone();
         for c in &self.changes {
+            let unplaced = c.origin.map(|(x, y)| WindowPlacement {
+                kind: c.kind,
+                id: c.id,
+                x,
+                y,
+                w: 0.,
+                h: 0.,
+            });
+            let before = c.before.or(unplaced);
             let (from, to) = if back {
-                (c.after, c.before)
+                (c.after, before)
             } else {
-                (c.before, c.after)
+                (before, c.after)
             };
             let i = (out.windows.iter()).position(|p| p.kind == c.kind && p.id == c.id);
             let at = i.map(|i| out.windows[i]);
@@ -170,6 +192,8 @@ impl Placements {
                 }
                 (_, _, Some(t)) => Some(t),
             };
+            // Back where it sat unplaced, with no size of its own: it follows its derived spot.
+            let put = put.filter(|p| !(back && c.before.is_none() && Some(*p) == unplaced));
             match (i, put) {
                 (Some(i), Some(p)) => out.windows[i] = p,
                 (Some(i), None) => {
@@ -338,8 +362,19 @@ impl Undo {
         }
     }
 
-    /// The call of `token` never reached the daemon (its write failed, or it was never sent).
+    /// Writing the call of `token` failed: it never reached the daemon, so whatever it did for
+    /// its entry did not happen. An action that did not happen must not be taken back, and an
+    /// undo or redo that did not happen leaves the entry on the wrong side: either way the entry
+    /// leaves the stack.
     pub fn unwritten(&mut self, token: Token) {
+        if let Some(k) = self.take_unsent(token) {
+            self.drop_entry(k.entry);
+        }
+    }
+
+    /// The call of `token` is not in the batch being written ([`Undo::tokens_for`]'s leftovers):
+    /// it is given up ([`Undo::lost`]), not known to have failed.
+    pub fn skipped(&mut self, token: Token) {
         if let Some(k) = self.take_unsent(token) {
             self.give_up(k);
         }
@@ -353,17 +388,16 @@ impl Undo {
         }
     }
 
-    /// No call in flight or waiting to be written will be answered (the socket closed): each is
-    /// given up ([`Undo::lost`]).
+    /// The socket closed: no call in flight will be answered (each is given up, [`Undo::lost`]),
+    /// and none waiting to be written will reach the daemon ([`Undo::unwritten`]).
     pub fn drop_in_flight(&mut self) {
-        let waiting: Vec<Carried> = self
-            .in_flight
-            .drain()
-            .map(|(_, k)| k)
-            .chain(self.unsent.drain(..).map(|(_, _, k)| k))
-            .collect();
-        for k in waiting {
+        let lost: Vec<Carried> = self.in_flight.drain().map(|(_, k)| k).collect();
+        for k in lost {
             self.give_up(k);
+        }
+        let unwritten: Vec<Carried> = self.unsent.drain(..).map(|(_, _, k)| k).collect();
+        for k in unwritten {
+            self.drop_entry(k.entry);
         }
     }
 
@@ -371,6 +405,16 @@ impl Undo {
         for st in self.stacks.values_mut() {
             st.done.retain(|e| e.id != id);
             st.undone.retain(|e| e.id != id);
+        }
+    }
+
+    /// The entry `u` (`back`) or `ctrl-r` would take next on `s`, left where it is.
+    pub fn next(&self, s: Surface, back: bool) -> Option<&Entry> {
+        let st = self.stacks.get(&s)?;
+        if back {
+            st.done.last()
+        } else {
+            st.undone.last()
         }
     }
 
@@ -622,7 +666,9 @@ mod tests {
     }
 
     /// Hfix, keyed by request: a step whose write failed or whose socket closed is dropped; an
-    /// action that got no answer keeps its entry. Nothing of either is left to pair with later.
+    /// action that was written and got no answer keeps its entry. R-A8: an action whose write
+    /// failed never reached the daemon, so it leaves the stack too. Nothing of either is left to
+    /// pair with later.
     #[test]
     fn calls_that_get_no_answer_give_up_their_steps() {
         let mut u = Undo::default();
@@ -633,17 +679,26 @@ mod tests {
         fail(&mut u, &Call::NodeDelete { node_id: 2 });
         u.lost(1);
         assert!(u.answered(1, true).is_none(), "nothing left in flight");
+        let e = u.undo(c).unwrap();
+        assert_eq!(
+            e.redo,
+            [Call::NodeDelete { node_id: 1 }],
+            "the unwritten action left, the lost one stays"
+        );
+        let id = e.id();
+        u.sent(id, &[Call::NodeRestore { node_id: 1 }]);
+        fail(&mut u, &Call::NodeRestore { node_id: 1 });
+        assert!(!u.can_redo(c), "the unwritten undo is dropped");
+        u.push(c, del(2));
+        write(&mut u, 2, &Call::NodeDelete { node_id: 2 });
         let id = u.undo(c).unwrap().id();
         u.sent(id, &[Call::NodeRestore { node_id: 2 }]);
-        fail(&mut u, &Call::NodeRestore { node_id: 2 });
-        assert!(!u.can_redo(c), "the unwritten undo is dropped");
-        let id = u.undo(c).unwrap().id();
-        u.sent(id, &[Call::NodeRestore { node_id: 1 }]);
-        write(&mut u, 2, &Call::NodeRestore { node_id: 1 });
-        u.lost(2);
+        write(&mut u, 3, &Call::NodeRestore { node_id: 2 });
+        u.lost(3);
         assert!(!u.can_redo(c) && !u.can_undo(c), "the lost undo is dropped");
         // A step handed out and never written, then the socket closes: dropped too.
         u.push(c, del(3));
+        write(&mut u, 4, &Call::NodeDelete { node_id: 3 });
         let id = u.undo(c).unwrap().id();
         u.sent(id, &[Call::NodeRestore { node_id: 3 }]);
         u.drop_in_flight();
@@ -652,6 +707,13 @@ mod tests {
             u.answered_unsent(&Call::NodeRestore { node_id: 3 }, true)
                 .is_none()
         );
+        // So is an action never written; one in flight keeps its entry.
+        u.push(c, del(4));
+        write(&mut u, 5, &Call::NodeDelete { node_id: 4 });
+        u.push(c, del(5));
+        u.drop_in_flight();
+        assert_eq!(u.undo(c).unwrap().redo, [Call::NodeDelete { node_id: 4 }]);
+        assert!(u.undo(c).is_none(), "the unwritten delete of 5 left");
     }
 
     /// H2b review: the daemon's answer can say what the undo must send (`collection.delete`
@@ -728,7 +790,7 @@ mod tests {
         assert_eq!(tokens.iter().filter(|t| t.is_some()).count(), 1);
         assert!(tokens[1].is_some(), "the delete of 2 is the handed-out one");
         assert_eq!(left.len(), 1, "the delete of 1 is not in the batch");
-        u.unwritten(left[0]);
+        u.skipped(left[0]);
         u.wrote(1, tokens[1].unwrap());
         assert!(u.answered(1, true).is_some());
         // 2's refused action left; 1's unsent action keeps its entry (`give_up`).

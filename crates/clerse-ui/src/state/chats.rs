@@ -44,13 +44,26 @@ impl Model {
     }
 
     pub(super) fn undo_step(&mut self, back: bool) -> Vec<Call> {
-        if !self.connected {
-            self.status = "not connected".into();
-            return vec![];
-        }
         let Some(s) = self.surface() else {
             return vec![];
         };
+        if let Some(next) = self.undo.next(s, back) {
+            // A step the UI alone does needs no daemon; anything else does.
+            let ui_only = next.local.is_some() && next.placements.is_none();
+            if !self.connected && !ui_only {
+                self.status = "not connected".into();
+                return vec![];
+            }
+            // A canvas move is applied onto the layout as it is now: none has loaded yet (the
+            // workspace just opened), so it stays where it is until one has.
+            if next.placements.is_some() && self.layout.is_none() {
+                self.status = "the canvas is still loading".into();
+                return vec![];
+            }
+        } else if !self.connected {
+            self.status = "not connected".into();
+            return vec![];
+        }
         let e = if back {
             self.undo.undo(s)
         } else {
@@ -177,6 +190,27 @@ impl Model {
     /// only those ([`Placements`]). Nothing before the saved layout has loaded: a save then would
     /// hold only the caller's windows and wipe every stored placement and the camera.
     pub fn set_layout(&mut self, layout: CanvasLayout, label: Option<&str>) -> Vec<Call> {
+        self.save_layout(layout, label, |_, _| None)
+    }
+
+    /// [`Model::set_layout`] for an undoable move: `drawn(kind, id)` is where a window was drawn
+    /// before it, so the undo of a window's first placement can keep a resize made since
+    /// ([`Placements::applied`]).
+    pub fn set_layout_moved(
+        &mut self,
+        layout: CanvasLayout,
+        label: &str,
+        drawn: impl Fn(clerse_protocol::WindowKind, i64) -> Option<(f64, f64)>,
+    ) -> Vec<Call> {
+        self.save_layout(layout, Some(label), drawn)
+    }
+
+    fn save_layout(
+        &mut self,
+        layout: CanvasLayout,
+        label: Option<&str>,
+        drawn: impl Fn(clerse_protocol::WindowKind, i64) -> Option<(f64, f64)>,
+    ) -> Vec<Call> {
         let Some(project_id) = self.project else {
             return vec![];
         };
@@ -184,7 +218,7 @@ impl Model {
             self.layout = None;
             return vec![];
         };
-        let placements = Placements::between(project_id, &before, &layout);
+        let placements = Placements::between(project_id, &before, &layout, drawn);
         let set = vec![Call::CanvasSet { project_id, layout }];
         match label {
             Some(l) => self.act_placements(l, placements, set),

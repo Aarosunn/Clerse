@@ -26,7 +26,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use clerse_protocol::{Call, CanvasLayout, NodeId};
+use clerse_protocol::{Call, CanvasLayout, NodeId, WindowKind};
 use clerse_theme::components::HitZone;
 use gpui::{Context, CursorStyle, IntoElement, Pixels, Point, Styled, Window, canvas};
 
@@ -354,10 +354,23 @@ pub fn has_spot_in(model: &Model, id: WinId) -> bool {
 
 /// Save windows `to` (their new top-lefts) as placements in one undo step named `label` (none
 /// with `None`: a new branch's first spot); each keeps its stored size, or its derived one (0)
-/// when it has none. Nothing (no call, no step) when no placement changed.
+/// when it has none. Nothing (no call, no step) when no placement changed. `windows` are as
+/// drawn before the move ([`save_rects`]).
 pub fn save_move(
     model: &mut Model,
     windows: &[Win],
+    to: &[(WinId, (f32, f32))],
+    label: Option<&str>,
+) -> Vec<Call> {
+    save_move_from(model, windows, &[], to, label)
+}
+
+/// [`save_move`] for windows drawn mid-drag: `start` holds where the dragged ones were drawn
+/// before it (their top-lefts when pressed).
+fn save_move_from(
+    model: &mut Model,
+    windows: &[Win],
+    start: &[(WinId, (f32, f32))],
     to: &[(WinId, (f32, f32))],
     label: Option<&str>,
 ) -> Vec<Call> {
@@ -369,14 +382,27 @@ pub fn save_move(
             (id, Rect { x, y, w, h })
         })
         .collect();
-    save_rects(model, windows, &rects, label)
+    save_rects_from(model, windows, start, &rects, label)
 }
 
 /// Save windows as placements at `rects` (a size of 0 keeps the derived one) in one undo step
 /// named `label` (none with `None`). Nothing (no call, no step) when no placement changed.
+/// `windows` are as drawn before the step: the undo of a window's first placement puts it back
+/// at its drawn spot when a resize since gave it a size ([`crate::undo::Placements::applied`]).
 pub fn save_rects(
     model: &mut Model,
     windows: &[Win],
+    rects: &HashMap<WinId, Rect>,
+    label: Option<&str>,
+) -> Vec<Call> {
+    save_rects_from(model, windows, &[], rects, label)
+}
+
+/// [`save_rects`], where `start` overrides the drawn top-left of windows held mid-drag.
+fn save_rects_from(
+    model: &mut Model,
+    windows: &[Win],
+    start: &[(WinId, (f32, f32))],
     rects: &HashMap<WinId, Rect>,
     label: Option<&str>,
 ) -> Vec<Call> {
@@ -395,7 +421,22 @@ pub fn save_rects(
     if layout.windows == saved.windows {
         return vec![];
     }
-    model.set_layout(layout, label)
+    let Some(label) = label else {
+        return model.set_layout(layout, None);
+    };
+    let drawn = |kind: WindowKind, id: i64| {
+        let win = match kind {
+            WindowKind::View => crate::viewer::view_win(id),
+            _ => id as WinId,
+        };
+        let held = start.iter().find(|&&(w, _)| w == win).map(|&(_, at)| at);
+        let at = held.or_else(|| {
+            let w = windows.iter().find(|w| w.id == win)?;
+            Some((w.rect.x, w.rect.y))
+        })?;
+        Some((at.0 as f64, at.1 as f64))
+    };
+    model.set_layout_moved(layout, label, drawn)
 }
 
 /// An empty element that, while drawn, sets the cursor of the whole window to `style` (over
@@ -588,7 +629,13 @@ impl Workbench {
         for &(id, _) in &to {
             l.ui.win_pos.remove(&id);
         }
-        let calls = save_move(&mut l.model, &self.scene.windows, &to, Some(&m.label));
+        let calls = save_move_from(
+            &mut l.model,
+            &self.scene.windows,
+            &m.start,
+            &to,
+            Some(&m.label),
+        );
         l.send_all(calls);
         l.dirty = true;
     }
@@ -1182,6 +1229,41 @@ mod tests {
         m.redo();
         assert_eq!(spot(&m, WindowKind::Chat, 1), Some((40., 60., 900., 500.)));
         assert_eq!(spot(&m, WindowKind::Branch, 5), Some((800., 60., 0., 0.)));
+    }
+
+    /// R-A9: a window with no placement is moved (its first placement), then resized; `u` takes
+    /// the move back to where it was drawn and keeps the resize, `ctrl-r` moves it again.
+    #[test]
+    fn undoing_the_first_move_of_an_unplaced_window_keeps_a_later_resize() {
+        let mut m = model();
+        let wins = [
+            win(1, WinKind::Thread, "main"),
+            win(5, WinKind::Thread, "second"),
+        ];
+        save_move(&mut m, &wins, &[(5, (900., 30.))], Some("move second"));
+        let r = |x, y, w, h| Rect { x, y, w, h };
+        save_rects(
+            &mut m,
+            &wins,
+            &HashMap::from([(5, r(900., 30., 500., 300.))]),
+            None,
+        );
+        m.undo();
+        assert_eq!(
+            spot(&m, WindowKind::Branch, 5),
+            Some((10., 20., 500., 300.)),
+            "back where it was drawn, at its new size"
+        );
+        m.redo();
+        assert_eq!(
+            spot(&m, WindowKind::Branch, 5),
+            Some((900., 30., 500., 300.))
+        );
+        // Without the resize, the undo leaves it unplaced again (it follows its parent).
+        let mut m = model();
+        save_move(&mut m, &wins, &[(5, (900., 30.))], Some("move second"));
+        m.undo();
+        assert_eq!(spot(&m, WindowKind::Branch, 5), None);
     }
 
     /// F1b (Fable review): a drop or resize before the saved layout has loaded saves nothing; a
