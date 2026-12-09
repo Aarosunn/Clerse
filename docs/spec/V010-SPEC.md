@@ -99,7 +99,9 @@ Status per item: [v19] = already in the preview; [P1] = add in phase 1 (preview)
   closed); click opens. `a` and the left radial toggle it. [v19]
 - ~~"Tile" = a layout action like Tidy (dwindle grid, `g`).~~ Gone (C14): Tidy tiles the Views beside the chat (tour
   decision "Tile button gone"); moving one afterwards floats it. No tiling inside a View. [v19]
-- Tidy arranges only the selected chat or branch and everything below it. [P1 check]
+- ~~Tidy arranges only the selected chat or branch and everything below it.~~ Superseded (C14, the artifact's
+  `C.tidy`): Tidy works on the selected chat: its open Views tile beside it, its branches go back to their corner
+  placement, other chats yield; one undo step. [P1 check]
 - Link: the chain icon is the only control. Click unlinks; on an unlinked View, click links to the CLOSEST chat, and
   hovering the chain previews the target with a dashed line. Linked Views are appended to the chat's context before a
   message when missing or changed since last sent; unlinked Views send nothing. No per-tab white "send to chat" dot. [P1]

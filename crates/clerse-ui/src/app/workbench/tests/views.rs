@@ -378,41 +378,40 @@ fn g_in_the_views_panel_does_nothing_and_esc_closes_it(cx: &mut TestAppContext) 
     });
 }
 
-/// V010 §4: Tidy arranges only the selected chat or branch and everything below it.
+/// C14 wiring: the bar's Tidy tiles the selected chat's View beside it (32 px right, a square
+/// as tall as the chat) in one `canvas.set` and one undo step "tidy"; `u` puts it back.
+/// Replaces run 7's scoped Tidy test ("Tidy resets only the selected branch and what hangs off
+/// it"): Tidy works on the selected chat now, the artifact's.
 #[gpui::test]
-fn tidy_resets_only_the_selected_branch_and_what_hangs_off_it(cx: &mut TestAppContext) {
-    let (wb, cx) = open_live(cx);
-    // 1 -> 2 (main); 3 branches off 1, 4 off 3's reply; 6 branches off 1 again.
-    wb.update(cx, |t, _| {
-        let l = t.live_mut().unwrap();
-        for n in [
-            node(3, Some(1), Role::Assistant),
-            node(4, Some(3), Role::User),
-            node(5, Some(3), Role::User),
-            node(6, Some(1), Role::Assistant),
-        ] {
-            l.model.apply(Event::NodeCreated { node: n });
-        }
-        l.dirty = true;
-    });
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
-    let scope = |cx: &mut VisualTestContext, sel: i64| {
-        wb.update(cx, |t, _| {
-            let l = t.live_mut().unwrap();
-            l.model.select(Some(sel));
-            l.dirty = true;
-        });
-        cx.update(|w, _| w.refresh());
-        cx.run_until_parked();
-        let mut s = wb.read_with(cx, |t, _| t.tidy_scope());
-        s.sort();
-        s
-    };
-    assert_eq!(scope(cx, 3), [3, 5], "the branch and the one under it");
-    assert_eq!(
-        scope(cx, 1),
-        [3, 5, 6],
-        "a chat: all its branches, not itself"
+fn tidy_tiles_the_chats_view_in_one_step_and_u_puts_it_back(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with_tabs(cx);
+    let v = crate::viewer::view_win(1);
+    let chat = wb.read_with(cx, |t, _| t.scene.selected.unwrap());
+    let c = rect_of(&wb, cx, chat);
+    let before = rect_of(&wb, cx, v);
+    sent(&wb, cx);
+    click_on(cx, "bar-Tidy");
+    let calls = sent(&wb, cx);
+    assert!(
+        matches!(&calls[..], [Call::CanvasSet { .. }]),
+        "one save: {calls:?}"
     );
+    let side = c.h.max(crate::canvas::tidy::V_MIN);
+    let tile = crate::canvas::scene::Rect {
+        x: c.x + c.w + 32.,
+        y: c.y,
+        w: side,
+        h: side,
+    };
+    assert_eq!(rect_of(&wb, cx, v), tile, "tiled beside {c:?}");
+    assert_eq!(rect_of(&wb, cx, chat), c, "the chat stays put");
+    cx.simulate_keystrokes("u");
+    let calls = sent(&wb, cx);
+    assert!(
+        matches!(&calls[..], [Call::CanvasSet { .. }]),
+        "one undo: {calls:?}"
+    );
+    let status = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone());
+    assert_eq!(status, "undid tidy");
+    assert_eq!(rect_of(&wb, cx, v), before, "u puts the View back");
 }

@@ -82,6 +82,37 @@ pub fn reveal_pair(
     }
 }
 
+/// The box the camera fits round a chat's section (artifact `fitChat`, and `C.tidy`): 16 px at
+/// the sides and below, 40 px above for its frame's title.
+pub fn chat_fit_box(section: Rect) -> Rect {
+    Rect {
+        x: section.x - 16.,
+        y: section.y - 40.,
+        w: section.w + 32.,
+        h: section.h + 56.,
+    }
+}
+
+/// Camera (pan, zoom) that shows world rect `r` whole in canvas `c` (artifact `camFit`): centred
+/// between the crumb notch (50 px) and the bottom bar (74 px), at least 32 px clear at the sides
+/// and 24 at the ends, never zoomed in past 100 % nor out past 40 % (a fit stops there; only the
+/// user zooms further out).
+pub fn cam_fit(r: Rect, c: Rect) -> ((f32, f32), f32) {
+    const TOP: f32 = 50.;
+    const BOTTOM: f32 = 74.;
+    const FIT_MIN: f32 = 0.4;
+    let h = c.h - BOTTOM - TOP;
+    let zoom = 1_f32
+        .min((c.w - 64.) / r.w)
+        .min((h - 48.) / r.h)
+        .max(FIT_MIN);
+    let pan = (
+        c.x + c.w / 2. - (r.x + r.w / 2.) * zoom,
+        c.y + TOP + h / 2. - (r.y + r.h / 2.) * zoom,
+    );
+    (pan, zoom)
+}
+
 /// The standard view: a little zoomed out, so some canvas shows round the home chat (preview v22).
 pub const ZOOM_HOME: f32 = 0.9;
 /// Home chat top: world px below the canvas top (its bottom then ends 78 above the canvas
@@ -314,6 +345,26 @@ impl Glide {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// C14: Tidy's camera (artifact `camFit`): a section that fits shows at 100 %, centred
+    /// between the crumb and the bar; a big one zooms out to fit, down to 40 % at most.
+    #[test]
+    fn cam_fit_centres_the_box_at_most_at_full_size() {
+        let c = Rect {
+            x: 0.,
+            y: 0.,
+            w: 1600.,
+            h: 1000.,
+        };
+        let r = |x, y, w, h| Rect { x, y, w, h };
+        assert_eq!(cam_fit(r(100., 50., 1000., 600.), c), ((200., 138.), 1.));
+        assert_eq!(cam_fit(r(0., 0., 3072., 1656.), c), ((32., 74.), 0.5));
+        assert_eq!(cam_fit(r(0., 0., 10000., 600.), c).1, 0.4);
+        assert_eq!(
+            chat_fit_box(r(100., 50., 1000., 600.)),
+            r(84., 10., 1032., 656.)
+        );
+    }
 
     #[test]
     fn a_saved_camera_comes_back_once_per_opening_after_the_layout_loads() {

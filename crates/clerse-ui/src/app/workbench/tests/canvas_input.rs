@@ -366,13 +366,33 @@ fn bottom_bar_and_minimap_clicks(cx: &mut TestAppContext) {
     assert_eq!(wb.read_with(cx, |t, _| t.camera.zoom), 1., "the % resets");
     cx.simulate_keystrokes("h h");
     click_on(cx, "bar-Tidy");
-    assert_eq!(wb.read_with(cx, |t, _| t.camera), rest, "Tidy refits");
+    // C14: Tidy fits the selected chat's section (artifact `camFit`), not the composition.
+    let (want, got) = wb.read_with(cx, |t, _| {
+        use crate::canvas::{camera, tidy};
+        let sel = t.scene.selected;
+        let s = (t.scene.windows.iter().find(|w| Some(w.id) == sel))
+            .and_then(|w| w.section)
+            .unwrap();
+        let b = tidy::section_box(&t.scene.windows, s, &[]).unwrap();
+        let c = chrome::canvas_rect(1600., 1000.);
+        (camera::cam_fit(camera::chat_fit_box(b), c), t.camera)
+    });
+    let ((x, y), zoom) = want;
+    assert!(
+        (got.pan.x - x).abs() < 0.01
+            && (got.pan.y - y).abs() < 0.01
+            && (got.zoom - zoom).abs() < 1e-4,
+        "Tidy fits the chat's section: {got:?} vs {want:?}"
+    );
+    assert_ne!(got, rest, "not the composition's fit");
     // A press on the map centres the canvas there; the dash hides the map.
     let c = chrome::canvas_rect(1600., 1000.);
     let at = point(px(c.x + c.w - 150.), px(c.y + c.h - 60.));
     cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
     cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
-    let want = chrome::minimap_pan(c, 1., (c.x + c.w - 150., c.y + c.h - 60.));
+    // At the zoom Tidy's fit left (it was 100 % while Tidy refitted the composition).
+    let zoom = wb.read_with(cx, |t, _| t.camera.zoom);
+    let want = chrome::minimap_pan(c, zoom, (c.x + c.w - 150., c.y + c.h - 60.));
     assert_eq!(
         wb.read_with(cx, |t, _| (t.camera.pan.x, t.camera.pan.y)),
         want

@@ -1,14 +1,13 @@
 //! Arranging windows: minimise, drag, tidy.
 
-use clerse_protocol::NodeId;
 use clerse_theme::motion;
 use gpui::{Context, Pixels, Point, Window};
 
 use crate::app::chrome;
 use crate::app::workbench::{Source, Workbench};
-use crate::canvas::fit;
 use crate::canvas::paint::size_f;
-use crate::canvas::scene::{WinId, WinKind};
+use crate::canvas::scene::WinId;
+use crate::canvas::{camera, drag, tidy};
 
 impl Workbench {
     /// A Viewer's `-` / its folded tab: fold it to tab + base, or restore it (live only). A
@@ -69,87 +68,64 @@ impl Workbench {
         }
     }
 
-    /// Tidy (V010 §4): only the selected chat or branch and everything below it go back to the
-    /// row layout: the branches under it lose their saved spots (a selected branch too; a chat
-    /// stays put). Views stay where they are (Tile arranges them). One undo step; then the
-    /// composition is fitted again, eased.
+    /// Tidy (bottom bar; artifact `C.tidy`, `canvas::tidy`): the selected chat's open Views tile
+    /// beside it, its branches go back to the corner placement, other chats yield; one
+    /// `canvas.set`, one undo step "tidy". Then the camera fits the chat's section, eased
+    /// (artifact `camFit`). Nothing while a chat is in full screen (artifact: `box.before`) or
+    /// no chat is selected. A fixture has nothing to save: its camera fits the section as it is.
     pub(crate) fn tidy(&mut self, window: &Window, cx: &mut Context<Self>) {
-        // Nothing to tidy round a chat in full screen (artifact `C.tidy`, index.html 4570).
         if !self.on_canvas() || self.scene.is_expanded() {
             return;
         }
         self.win_drag = None;
         self.cancel_hold();
-        let scope = self.tidy_scope();
-        if let Source::Live(l) = &mut self.source {
-            for id in &scope {
-                l.ui.win_pos.remove(id);
-                l.ui.win_size.remove(id);
-            }
-            // Pinned files are not saved: a drag of one is only this session's.
-            l.ui.win_pos
-                .retain(|id, _| id & crate::derive::pinned_win(0) == 0);
-            let saved = l.model.layout.clone().unwrap_or_default();
-            let mut layout = saved.clone();
-            layout.windows.retain(|p| {
-                p.kind == clerse_protocol::WindowKind::View || !scope.contains(&(p.id as WinId))
-            });
-            if layout.windows != saved.windows {
-                let calls = l.model.set_layout(layout, Some("tidy"));
+        let section = match &mut self.source {
+            Source::Live(l) => {
+                let Some(chat) = tidy::chat_of_selection(&self.scene) else {
+                    return;
+                };
+                let t = tidy::tidy(
+                    &self.scene,
+                    chat,
+                    |w| drag::owner_in(&l.model, &l.win_of_node, w),
+                    |w| drag::has_spot_in(&l.model, w),
+                );
+                let Some(t) = t else {
+                    return;
+                };
+                for (id, _) in &t.moved {
+                    l.ui.win_pos.remove(id);
+                    l.ui.win_size.remove(id);
+                }
+                // Pinned files are not saved: a drag of one is only this session's.
+                l.ui.win_pos
+                    .retain(|id, _| id & crate::derive::pinned_win(0) == 0);
+                let calls = tidy::save(&mut l.model, &self.scene.windows, &t);
                 l.send_all(calls);
+                l.dirty = true;
+                Some(t.section)
             }
-            l.dirty = true;
+            // A mockup's sections are its own, not chat rows: the selected window's.
+            _ => {
+                let sel = self.scene.selected;
+                let s = (self.scene.windows.iter())
+                    .find(|w| Some(w.id) == sel)
+                    .and_then(|w| w.section);
+                s.and_then(|s| tidy::section_box(&self.scene.windows, s, &[]))
+            }
+        };
+        if let Some(b) = section {
+            let (w, h) = size_f(window.viewport_size());
+            let c = chrome::canvas_rect(w, h);
+            let (pan, zoom) = camera::cam_fit(camera::chat_fit_box(b), c);
+            let ratio = zoom / self.camera.zoom;
+            self.glide_to(pan, zoom, motion::SLOW_MS);
+            if self.glide.is_none() {
+                self.rescale_scrolls(ratio, cx);
+            }
+            // Not the composition's fit: a resize keeps this view (recentred), not refits.
+            self.camera_auto = false;
         }
-        let (w, h) = size_f(window.viewport_size());
-        let c = chrome::canvas_rect(w, h);
-        let (pan, zoom) = fit::initial_camera(c);
-        let ratio = zoom / self.camera.zoom;
-        self.glide_to(pan, zoom, motion::SLOW_MS);
-        if self.glide.is_none() {
-            self.rescale_scrolls(ratio, cx);
-        }
-        self.camera_auto = true;
         cx.notify();
-    }
-
-    /// The thread windows Tidy resets: the selected one when it is a branch, and every branch
-    /// that hangs off it, at any depth. Nothing selected: every branch.
-    pub(crate) fn tidy_scope(&self) -> Vec<WinId> {
-        let Some(l) = self.live_ref() else {
-            return vec![];
-        };
-        let parent = |w: WinId| {
-            l.model
-                .index_of(w as NodeId)
-                .and_then(|i| l.model.nodes[i].parent_id)
-                .and_then(|p| l.win_of_node.get(&p).copied())
-        };
-        let sel = self.scene.selected;
-        let mut out = vec![];
-        for w in self
-            .scene
-            .windows
-            .iter()
-            .filter(|w| w.kind == WinKind::Thread)
-        {
-            let Some(mut up) = parent(w.id) else {
-                continue; // a chat: it stays put
-            };
-            if sel.is_none() || sel == Some(w.id) {
-                out.push(w.id);
-                continue;
-            }
-            loop {
-                if Some(up) == sel {
-                    out.push(w.id);
-                    break;
-                }
-                match parent(up) {
-                    Some(p) => up = p,
-                    None => break,
-                }
-            }
-        }
-        out
     }
 }
