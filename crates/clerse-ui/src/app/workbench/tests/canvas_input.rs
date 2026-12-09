@@ -463,3 +463,42 @@ fn a_chat_windows_focus_button_flips_focus_like_z_and_stays_on_the_canvas(cx: &m
     wb.update_in(cx, |t, w, cx| t.win_event(WinEvent::Focus(win), w, cx));
     assert!(!focus(&wb, cx), "two clicks are back where they started");
 }
+
+/// C28 (artifact `wsplash`): a key or a press on the launch splash skips it (it starts leaving),
+/// and the key goes no further.
+#[gpui::test]
+fn a_key_or_a_press_skips_the_splash(cx: &mut TestAppContext) {
+    use crate::chat::live::SplashPhase;
+    let (wb, cx) = open_live(cx);
+    let phase = |cx: &mut VisualTestContext| {
+        wb.update(cx, |t, _| {
+            (t.splash.as_mut()).map(|s| s.phase(std::time::Instant::now(), false))
+        })
+    };
+    let show = |cx: &mut VisualTestContext| {
+        wb.update(cx, |t, cx| {
+            t.show_splash(cx);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        // Past the first 50 ms, when a press starts to count.
+        std::thread::sleep(std::time::Duration::from_millis(60));
+    };
+    show(cx);
+    assert_eq!(phase(cx), Some(SplashPhase::Launch));
+    let map = wb.read_with(cx, |t, _| t.scene.minimap);
+    cx.simulate_keystrokes("m");
+    assert_eq!(phase(cx), Some(SplashPhase::Leaving), "the key skipped it");
+    assert_eq!(
+        wb.read_with(cx, |t, _| t.scene.minimap),
+        map,
+        "and did nothing else"
+    );
+    show(cx);
+    click(cx, point(px(800.), px(500.)));
+    assert_eq!(
+        phase(cx),
+        Some(SplashPhase::Leaving),
+        "the press skipped it"
+    );
+}

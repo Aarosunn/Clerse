@@ -172,7 +172,11 @@ fn main() {
                         cx.new(|cx| {
                             let mut wb = clerse_ui::app::Workbench::new(scene, window, cx);
                             if splash {
-                                wb.show_splash();
+                                // CLERSE_SPLASH_AT=<seconds>: hold one moment of the launch.
+                                let at = std::env::var("CLERSE_SPLASH_AT")
+                                    .ok()
+                                    .and_then(|v| v.parse().ok());
+                                wb.show_splash_at(at, cx);
                             }
                             if add_menu {
                                 wb.show_add_menu();

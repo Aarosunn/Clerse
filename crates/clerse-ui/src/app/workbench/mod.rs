@@ -185,6 +185,9 @@ pub struct Workbench {
     pub(crate) frozen_ms: Option<f64>,
     /// The launch splash over the canvas (live mode, once per launch; `--fixture splash`).
     pub(crate) splash: Option<Splash>,
+    /// While the splash shows, every key goes to it first (it skips the splash and goes no
+    /// further: keystroke interceptors run before key bindings).
+    splash_keys: Option<gpui::Subscription>,
     _tasks: Vec<Task<()>>,
     /// Edited note text on its way to the daemon (`views`), and the timer that sends it.
     pub(crate) note_saves: crate::viewer::NoteSaves,
@@ -251,13 +254,28 @@ impl Workbench {
             live::run_connection(window, cx),
             live::run_ticker(window, cx),
         ];
-        this.splash = Some(Splash::new());
+        this.show_splash(cx);
         this
     }
 
-    /// Show the launch splash (the `splash` dev fixture; live mode starts with it).
-    pub fn show_splash(&mut self) {
+    /// The `splash` dev fixture: the launch splash, held `at` seconds into the launch if given.
+    pub fn show_splash_at(&mut self, at: Option<f32>, cx: &mut Context<Self>) {
+        self.show_splash(cx);
+        if let (Some(s), Some(at)) = (self.splash.as_mut(), at) {
+            s.freeze(at);
+        }
+    }
+
+    /// Show the launch splash (live mode starts with it).
+    pub fn show_splash(&mut self, cx: &mut Context<Self>) {
         self.splash = Some(Splash::new());
+        let wb = cx.entity().downgrade();
+        self.splash_keys = Some(cx.intercept_keystrokes(move |_, _, cx| {
+            wb.update(cx, |t, cx| {
+                t.skip_splash(cx);
+            })
+            .ok();
+        }));
     }
 
     /// Put the keyboard in the first note tab on the canvas (the `canvas-note` dev fixture).
@@ -392,6 +410,7 @@ impl Workbench {
             #[cfg(test)]
             frozen_ms: None,
             splash: None,
+            splash_keys: None,
             _tasks: vec![],
             note_saves: Default::default(),
             note_timer: None,
@@ -509,7 +528,7 @@ impl Render for Workbench {
             v.update(cx, |m, _| m.leave());
         }
         let win_h = size_f(window.viewport_size()).1;
-        let splash = self.splash_overlay(window);
+        let splash = self.splash_overlay(window, cx);
         // A held head or handle keeps its cursor wherever the pointer goes, on the canvas only.
         let hold_cursor = self
             .win_hold

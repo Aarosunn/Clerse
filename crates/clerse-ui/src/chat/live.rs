@@ -218,23 +218,27 @@ impl Live {
     }
 }
 
-/// The launch splash: the mark plays once per app launch over the whole window, waits for the first
-/// connection, then fades out. A reconnect never brings it back (it is dropped
-/// once `Gone`). The view only draws the phase.
+/// The launch splash: the mark plays once per app launch over the whole window, holds a moment,
+/// waits for the first connection, then fades out (artifact `wsplash`). A press or a key skips
+/// it. A reconnect never brings it back (it is dropped once `Gone`). The view only draws the
+/// phase.
 pub struct Splash {
     started: Instant,
     launch: Duration,
     out: Duration,
     leaving: Option<Instant>,
+    /// Held at this many seconds into the launch (the `splash` fixture's
+    /// `CLERSE_SPLASH_AT`, for shots of one moment): it never leaves.
+    frozen: Option<f32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SplashPhase {
-    /// The launch animation is playing.
+    /// The launch animation is playing (or the settled mark holds after it).
     Launch,
     /// Played, but the daemon has not answered yet: the mark hovers, its eye turning.
     Waiting,
-    /// Played and connected: fading out.
+    /// Played and connected, or skipped: fading out.
     Leaving,
     /// Faded out: drop it.
     Gone,
@@ -243,9 +247,10 @@ pub enum SplashPhase {
 impl Splash {
     /// Starts now, with the motion tokens' durations (zero with motion off).
     pub fn new() -> Self {
+        let launch = (clerse_theme::mark::LAUNCH_SECS * 1000.) as u64 + motion::SPLASH_HOLD_MS;
         Self::with_durations(
             Instant::now(),
-            motion::dur((clerse_theme::mark::LAUNCH_SECS * 1000.) as u64),
+            motion::dur(launch),
             motion::dur(motion::SPLASH_OUT_MS),
         )
     }
@@ -256,7 +261,18 @@ impl Splash {
             launch,
             out,
             leaving: None,
+            frozen: None,
         }
+    }
+
+    /// Hold the splash at `seconds` into the launch, whatever the clock or motion setting says.
+    pub fn freeze(&mut self, seconds: f32) {
+        self.frozen = Some(seconds);
+    }
+
+    /// The moment it is held at ([`Splash::freeze`]).
+    pub fn frozen(&self) -> Option<f32> {
+        self.frozen
     }
 
     /// Seconds since the splash started (the launch animation's clock).
@@ -265,9 +281,11 @@ impl Splash {
     }
 
     /// The phase at `now`. Leaving starts the first time it is asked after the launch has played
-    /// with the daemon connected, and then runs to `Gone` whatever the connection does.
+    /// with the daemon connected (or at a skip), and then runs to `Gone` whatever the connection
+    /// does.
     pub fn phase(&mut self, now: Instant, connected: bool) -> SplashPhase {
         let leaving = match self.leaving {
+            _ if self.frozen.is_some() => return SplashPhase::Launch,
             Some(t) => t,
             None if now < self.started + self.launch => return SplashPhase::Launch,
             None if !connected => return SplashPhase::Waiting,
@@ -278,6 +296,18 @@ impl Splash {
         } else {
             SplashPhase::Gone
         }
+    }
+
+    /// A press or a key at `now`: the splash leaves from here, connected or not (the user
+    /// chose to go on). Returns whether it took the input: not in its first moment (a press
+    /// that launched the app must not skip it), nor once it is leaving.
+    pub fn skip(&mut self, now: Instant) -> bool {
+        let armed = now >= self.started + Duration::from_millis(motion::SPLASH_SKIP_AFTER_MS);
+        if !armed || self.leaving.is_some() {
+            return false;
+        }
+        self.leaving = Some(now);
+        true
     }
 }
 
@@ -572,5 +602,32 @@ mod tests {
             "a drop does not stop the fade"
         );
         assert_eq!(s.phase(t0 + ms(3200), false), Gone);
+    }
+
+    /// C28 (artifact `wsplash`): the launch holds its settled mark 0.5 s before leaving, and a
+    /// press or key skips the splash, connected or not, once it has been up 50 ms.
+    #[test]
+    fn splash_holds_after_the_launch_and_a_press_skips_it() {
+        use SplashPhase::*;
+        if !motion::disabled() {
+            let launch = Splash::new().launch;
+            assert_eq!(
+                launch.as_millis() as u64,
+                (clerse_theme::mark::LAUNCH_SECS * 1000.) as u64 + 500
+            );
+        }
+        let t0 = Instant::now();
+        let ms = Duration::from_millis;
+        let mut s = Splash::with_durations(t0, ms(1000), ms(200));
+        assert!(!s.skip(t0 + ms(30)), "too early: the launch's own press");
+        assert_eq!(s.phase(t0 + ms(40), false), Launch);
+        assert!(s.skip(t0 + ms(400)));
+        assert!(!s.skip(t0 + ms(450)), "already leaving");
+        assert_eq!(
+            s.phase(t0 + ms(500), false),
+            Leaving,
+            "skipped while offline"
+        );
+        assert_eq!(s.phase(t0 + ms(600), false), Gone);
     }
 }

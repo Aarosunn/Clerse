@@ -89,8 +89,25 @@ pub fn rule_out(t: f32) -> (f32, f32) {
     )
 }
 
-/// The splash fading out once the launch has played and the daemon answers.
-pub const SPLASH_OUT_MS: u64 = SLOW_MS;
+/// The splash: how long the settled mark stays after the launch has played (artifact
+/// `wsplash`: done at `END + 0.5` s), then, once it leaves, a beat still opaque (the Home under
+/// it draws first) and the fade (`.wsplash` `transition: opacity .35s ease`).
+pub const SPLASH_HOLD_MS: u64 = 500;
+pub const SPLASH_OUT_DELAY_MS: u64 = 120;
+pub const SPLASH_FADE_MS: u64 = 350;
+/// The whole leave: the beat, then the fade.
+pub const SPLASH_OUT_MS: u64 = SPLASH_OUT_DELAY_MS + SPLASH_FADE_MS;
+/// A press or key this long after the splash appears skips it (artifact: listeners armed after
+/// 50 ms).
+pub const SPLASH_SKIP_AFTER_MS: u64 = 50;
+
+/// The leaving splash's opacity at linear time `t` (0..1) of [`SPLASH_OUT_MS`]: opaque through
+/// the beat, then CSS `ease` down to 0.
+pub fn splash_out(t: f32) -> f32 {
+    let ms = t.clamp(0., 1.) * SPLASH_OUT_MS as f32;
+    let fade = (ms - SPLASH_OUT_DELAY_MS as f32) / SPLASH_FADE_MS as f32;
+    1. - cubic_bezier((0.25, 0.1, 0.25, 1.), fade.clamp(0., 1.))
+}
 
 /// Dot stream (cursor effect on the canvas dots): how long a lit dot takes to fade.
 pub const STREAM_LIFE_MS: u64 = 700;
@@ -231,6 +248,17 @@ pub fn drain<E: IntoElement + 'static>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// C28 (artifact `wsplash`): the leaving splash stays opaque 120 ms, then fades over 350 ms
+    /// with CSS `ease` (fast early: past halfway at a third of the fade).
+    #[test]
+    fn the_splash_waits_a_beat_then_eases_out() {
+        let at = |ms: f32| splash_out(ms / SPLASH_OUT_MS as f32);
+        assert_eq!((at(0.), at(120.)), (1., 1.));
+        assert!(at(120. + 350. / 3.) < 0.5);
+        assert!(at(400.) > 0. && at(400.) < at(300.));
+        assert_eq!(at(470.), 0.);
+    }
 
     #[test]
     fn the_sidebar_curve_starts_at_0_ends_at_1_and_only_climbs() {

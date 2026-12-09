@@ -218,8 +218,12 @@ impl Workbench {
 
     /// The launch screen: the brick mark centred on the canvas colour over the whole window,
     /// "Connecting to the daemon" under it until the first connection. It fades out onto Home.
-    /// While it shows, clicks stop on it.
-    pub(crate) fn splash_overlay(&mut self, window: &mut Window) -> Option<AnyElement> {
+    /// While it shows, clicks stop on it; a press (or a key) skips it.
+    pub(crate) fn splash_overlay(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let connected = self.live_ref().is_some_and(|l| l.model.connected);
         let phase = self
             .splash
@@ -227,6 +231,7 @@ impl Workbench {
             .phase(std::time::Instant::now(), connected);
         if phase == SplashPhase::Gone {
             self.splash = None;
+            self.splash_keys = None;
             return None;
         }
         // The mark moves in every phase: the launch, then it hovers with the eye turning while
@@ -236,25 +241,35 @@ impl Workbench {
         if moving {
             window.request_animation_frame();
         }
-        let pose = self
-            .splash
-            .as_ref()
-            .filter(|_| moving)
-            .map(|s| mark::launch_pose(s.seconds(std::time::Instant::now())));
-        let m = mark(u(96.)).pose(pose);
+        let pose = self.splash.as_ref().and_then(|s| {
+            let at = s
+                .frozen()
+                .or(moving.then(|| s.seconds(std::time::Instant::now())));
+            at.map(mark::launch_pose)
+        });
+        // Artifact `.wsplash .splash`: the 190 px mark, its line 10 below.
+        let m = mark(u(190.)).pose(pose);
         let el =
             div()
+                .id("splash")
                 .absolute()
                 .top_0()
                 .left_0()
                 .size_full()
                 .bg(color(CANVAS))
                 .occlude()
+                // A press skips it (a key too: `Workbench::show_splash`).
+                .on_mouse_down(
+                    gpui::MouseButton::Left,
+                    cx.listener(|t, _, _, cx| {
+                        t.skip_splash(cx);
+                    }),
+                )
                 .flex()
                 .flex_col()
                 .items_center()
                 .justify_center()
-                .gap(u(20.))
+                .gap(u(10.))
                 .child(m)
                 // The line keeps its height when it empties, so the mark never jumps.
                 .child(
@@ -263,14 +278,25 @@ impl Workbench {
                     })),
                 );
         Some(match phase {
-            SplashPhase::Leaving => motion::animate(
+            SplashPhase::Leaving => motion::animate_eased(
                 el,
                 "splash-out",
                 motion::dur(motion::SPLASH_OUT_MS),
-                |d, t| d.opacity(1. - t),
+                |t| t,
+                |d, t| d.opacity(motion::splash_out(t)),
             ),
             _ => el.into_any_element(),
         })
+    }
+
+    /// A press or key while the splash shows: it leaves now. Returns whether it took the input.
+    pub(crate) fn skip_splash(&mut self, cx: &mut Context<Self>) -> bool {
+        let took = (self.splash.as_mut()).is_some_and(|s| s.skip(std::time::Instant::now()));
+        if took {
+            cx.stop_propagation();
+            cx.notify();
+        }
+        took
     }
 }
 

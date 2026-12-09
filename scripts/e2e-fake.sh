@@ -91,7 +91,9 @@ start_daemon
 swaymsg -q exec "cd $work/project && env CLERSE_SOCKET=$CLERSE_SOCKET CLERSE_DATA_DIR=$CLERSE_DATA_DIR $bin_dir/clerse >$work/ui.log 2>&1"
 for _ in $(seq 100); do swaymsg -t get_tree | grep -q '"app_id": "clerse"' && break; sleep 0.1; done
 swaymsg -t get_tree | grep -q '"app_id": "clerse"' || { echo "e2e-fake.sh: no clerse window" >&2; cat "$work/ui.log" >&2; exit 1; }
-sleep 2
+# The launch splash plays (5.6 s), holds 0.5 s and fades (0.47 s); a key while it shows only skips
+# it (artifact `wsplash`), so the first keys wait for it to go.
+sleep 7
 
 n=0
 shot() {
