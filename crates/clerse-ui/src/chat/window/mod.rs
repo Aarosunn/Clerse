@@ -87,9 +87,10 @@ fn expanded_column(w: f32) -> ExpandedColumn {
     }
 }
 
-/// A window in full screen, `w` px wide: its composer's width (15 px sides, at most 1032 px).
+/// A window in full screen, `w` px wide: its composer's width (16 px sides, at most 1032 px;
+/// artifact `.cwin.maxed .ccomposer`).
 fn expanded_composer(w: f32) -> f32 {
-    (w - 30.).min(EXPANDED_COMPOSER_MAX)
+    (w - 32.).min(EXPANDED_COMPOSER_MAX)
 }
 
 /// An invisible element filling its parent that records the parent's screen bounds in prepaint.

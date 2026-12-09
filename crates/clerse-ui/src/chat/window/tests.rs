@@ -31,7 +31,8 @@ fn full_screen_text_widens_to_a_centred_1000_px_column_and_the_composer_to_1032(
     let n = expanded_column(800.);
     assert_eq!((n.left, n.right), (30., 18.));
     assert_eq!(n.column, 800. - 30. - 41. - 18.);
-    assert_eq!(expanded_composer(800.), 770.);
+    // The composer keeps 16 px sides (artifact `min(calc(100% - 32px), 1032px)`).
+    assert_eq!(expanded_composer(800.), 768.);
 }
 
 #[test]
