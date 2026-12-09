@@ -93,6 +93,8 @@ pub struct ComposerView {
     pub menu: Option<(Menu, Vec<Row>, usize)>,
     /// Names of the attachments the next message carries (mirrors `Model::attachments`).
     pub chips: Vec<String>,
+    /// The `/` list over it (the workbench's `SlashMenu`), if open or showing a message.
+    pub suggest: Option<crate::chat::slash::SuggestView>,
 }
 
 /// One popover row, as the view draws it.
@@ -265,6 +267,7 @@ impl Controls {
             model: self.model_label(win, default_model),
             menu: self.menu(win, default_model),
             chips: self.chips.clone(),
+            suggest: None,
         }
     }
 

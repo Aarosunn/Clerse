@@ -165,6 +165,8 @@ pub struct Workbench {
     pub controls: Controls,
     /// The input had the focus when the open popover opened: it gets it back on close.
     pub(crate) refocus_input: bool,
+    /// The composer's `/` list (C20b): filtered from the input's text, drawn on the composer.
+    pub(crate) slash: crate::chat::slash::SlashMenu,
     /// A drag that started on the minimap pans the canvas to follow it.
     pub(crate) map_drag: bool,
     /// The camera move the app is making by itself (`camera::Glide`), if any.
@@ -301,6 +303,16 @@ impl Workbench {
             t.recall(e.0, cx)
         })
         .detach();
+        // Every change of the input's text or caret re-filters the `/` list; losing the focus
+        // closes it. (The blur arrives while a frame draws, when the input's own notify reaches
+        // no observer and a sync would go undrawn: the update runs right after it.)
+        cx.observe_in(&input, window, |t, _, w, cx| t.slash_update(w, cx))
+            .detach();
+        let input_focus = input.read(cx).focus.clone();
+        cx.on_blur(&input_focus, window, |_, w, cx| {
+            cx.defer_in(w, |t, w, cx| t.slash_update(w, cx))
+        })
+        .detach();
         cx.subscribe_in(&path_input, window, |t, _, e: &Submitted, w, cx| {
             if let Some(l) = t.live_mut() {
                 l.model.path_input.set(&e.0);
@@ -358,6 +370,7 @@ impl Workbench {
             menu_was_shown: false,
             logo_turn: 0,
             refocus_input: false,
+            slash: Default::default(),
             map_drag: false,
             glide: None,
             stream: Stream::default(),
@@ -516,6 +529,23 @@ impl Render for Workbench {
             .track_focus(&self.focus)
             .size_full()
             .relative()
+            // While the composer's `/` list is open it owns arrows, Enter, Tab and Esc, before
+            // the input's own actions see them (and Enter on a whole `/command` runs it).
+            .capture_action(
+                cx.listener(|t, _: &crate::chat::input::Submit, w, cx| t.slash_key("enter", w, cx)),
+            )
+            .capture_action(
+                cx.listener(|t, _: &crate::chat::input::Up, w, cx| t.slash_key("up", w, cx)),
+            )
+            .capture_action(
+                cx.listener(|t, _: &crate::chat::input::Down, w, cx| t.slash_key("down", w, cx)),
+            )
+            .capture_action(cx.listener(|t, _: &FocusCanvas, w, cx| t.slash_key("escape", w, cx)))
+            .capture_key_down(cx.listener(|t, e: &KeyDownEvent, w, cx| {
+                if e.keystroke.key == "tab" && e.keystroke.modifiers == Default::default() {
+                    t.slash_key("tab", w, cx);
+                }
+            }))
             .on_action(cx.listener(|t, _: &SelectNext, w, cx| t.move_cursor(1, w, cx)))
             .on_action(cx.listener(|t, _: &SelectPrev, w, cx| t.move_cursor(-1, w, cx)))
             .on_action(cx.listener(|t, _: &FocusComposer, w, cx| t.focus_composer(w, cx)))

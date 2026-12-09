@@ -11,6 +11,9 @@
 use std::ops::Range;
 
 use clerse_protocol::SlashCommand;
+use clerse_theme::components::{SuggestRow, suggest_geom, suggest_scroll};
+use clerse_theme::tokens::{SUGGEST_MAX_ROWS, SUGGEST_ROW_H};
+use gpui::{Bounds, SharedString};
 
 /// Commands that only work in Claude's terminal UI (the artifact's `SLASH_NA`). The CLI's own
 /// `terminal_only` flags add to these; a name here is never a pass-through row even when the CLI
@@ -285,6 +288,26 @@ pub struct SlashMenu {
     seen: Option<(String, usize)>,
     /// Counts openings: keys the list's rise, so it plays once per opening.
     pub opened: u64,
+    /// How far the rows are scrolled (design px): the lit row stays whole in view.
+    pub scroll: f32,
+}
+
+/// What the composer draws for the list.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SuggestBody {
+    Rows {
+        rows: Vec<SuggestRow>,
+        cursor: usize,
+        scroll: f32,
+    },
+    Message(SharedString),
+}
+
+/// The list as the composer draws it; `opened` keys its rise.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SuggestView {
+    pub body: SuggestBody,
+    pub opened: u64,
 }
 
 impl SlashMenu {
@@ -327,6 +350,44 @@ impl SlashMenu {
         self.shown = shown;
         if !showed {
             self.opened += 1;
+            self.scroll = 0.;
+        }
+        self.follow();
+    }
+
+    /// What the composer draws, if anything.
+    pub fn view(&self) -> Option<SuggestView> {
+        let body = if let Some(m) = &self.message {
+            SuggestBody::Message(m.clone().into())
+        } else if self.is_open() {
+            SuggestBody::Rows {
+                rows: self.shown.iter().map(suggest_row).collect(),
+                cursor: self.cursor,
+                scroll: self.scroll,
+            }
+        } else {
+            return None;
+        };
+        Some(SuggestView {
+            body,
+            opened: self.opened,
+        })
+    }
+
+    /// Scroll as little as keeps the lit row whole (the viewport's height depends only on how
+    /// many rows there are, not on the composer's width).
+    fn follow(&mut self) {
+        let zero = Bounds::default();
+        let g = suggest_geom(zero, 0., self.shown.len(), SUGGEST_ROW_H, SUGGEST_MAX_ROWS);
+        self.scroll = suggest_scroll(self.cursor, self.scroll, &g);
+    }
+
+    /// The rows changed (the chat's commands arrived): an open list re-filters the same text.
+    pub fn refresh(&mut self, rows: &[Row]) {
+        if self.is_open()
+            && let Some((text, caret)) = self.seen.take()
+        {
+            self.update(&text, caret, rows);
         }
     }
 
@@ -356,6 +417,7 @@ impl SlashMenu {
             "escape" => self.close(),
             _ => return None,
         }
+        self.follow();
         Some(Outcome::Handled)
     }
 
@@ -395,6 +457,16 @@ impl SlashMenu {
             }
             Run::Send => None,
         }
+    }
+}
+
+/// A shown row as the theme draws it: terminal-only rows dimmed.
+fn suggest_row(s: &Shown) -> SuggestRow {
+    SuggestRow {
+        label: s.label.clone().into(),
+        matched: s.matched.clone(),
+        note: Some(s.row.note.clone().into()),
+        dimmed: s.row.kind == RowKind::TerminalOnly,
     }
 }
 
@@ -583,6 +655,51 @@ mod tests {
         assert!(m.message.is_some());
         m.update("/vi", 3, &rows);
         assert!(m.message.is_none() && m.is_open());
+    }
+
+    #[test]
+    fn the_rows_scroll_to_keep_the_lit_row_whole_and_the_view_draws_rows_or_the_message() {
+        let rows = slash_rows(&[]);
+        let mut m = SlashMenu::default();
+        assert_eq!(m.view(), None);
+        m.update("/", 1, &rows);
+        for _ in 0..6 {
+            m.key("down", "/", &rows);
+        }
+        // Row 6 of rows 27 px tall with 1 px gaps: one row's pitch down.
+        assert_eq!(m.scroll, 28.);
+        let Some(SuggestView {
+            body:
+                SuggestBody::Rows {
+                    rows: drawn,
+                    cursor,
+                    scroll,
+                },
+            opened: 1,
+        }) = m.view()
+        else {
+            panic!("{:?}", m.view())
+        };
+        assert_eq!((cursor, scroll, drawn.len()), (6, 28., rows.len()));
+        assert_eq!(drawn[0].label.as_ref(), "/clear");
+        assert!(drawn.last().unwrap().dimmed && !drawn[0].dimmed);
+        m.key("down", "/", &rows);
+        m.key("up", "/", &rows);
+        m.key("up", "/", &rows);
+        assert_eq!(
+            m.scroll, 56.,
+            "row 7 pulled it down; moving up inside the view keeps it"
+        );
+        m.update("/v", 2, &rows);
+        m.key("enter", "/v", &rows);
+        let Some(SuggestView {
+            body: SuggestBody::Message(text),
+            ..
+        }) = m.view()
+        else {
+            panic!("{:?}", m.view())
+        };
+        assert_eq!(text.as_ref(), not_supported("vim"));
     }
 
     #[test]

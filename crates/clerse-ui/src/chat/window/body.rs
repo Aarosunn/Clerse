@@ -365,11 +365,17 @@ impl ThreadWindow {
                     status: self.status.clone().map(|(s, e)| (s.into(), e)),
                 };
                 let on = self.on_event.clone();
+                // The box's width: the window less its 15 px sides, or full screen's column.
+                let composer_w = match self.expanded {
+                    Some(_) => expanded_composer(w),
+                    None => w - 30.,
+                };
                 let composer = full_composer(
                     slot,
                     state,
                     self.composer_ui.as_ref(),
                     context_rows,
+                    composer_w,
                     move |h, w, cx| on(WinEvent::Composer(h), w, cx),
                 )
                 .queue(

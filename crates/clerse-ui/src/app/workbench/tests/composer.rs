@@ -1,4 +1,5 @@
 use super::*;
+use crate::chat::slash::SuggestBody;
 
 #[gpui::test]
 fn clicking_a_margin_icon_moves_the_cursor_and_toggles_its_attachment(cx: &mut TestAppContext) {
@@ -485,4 +486,90 @@ fn the_head_pill_shows_the_stored_mode_and_a_click_asks_for_the_next(cx: &mut Te
             mode: P::Ask
         }]
     );
+}
+
+#[gpui::test]
+fn the_slash_list_owns_the_composer_keys_runs_plan_and_sends_unknown_commands_as_typed(
+    cx: &mut TestAppContext,
+) {
+    use clerse_protocol::PermissionMode as P;
+    let (wb, cx) = open_live(cx);
+    // Focus listeners (the input's blur) only run in an active window.
+    cx.update(|w, _| w.activate_window());
+    sent(&wb, cx);
+    let input = wb.read_with(cx, |t, _| t.input.clone());
+    let text = |cx: &mut VisualTestContext| input.read_with(cx, |i, _| i.content.to_string());
+    let lit = |cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, cx| {
+            // What the chat's composer draws, as it draws it.
+            let w = t.windows.get(&1).expect("the chat's window").read(cx);
+            let s = w.composer_ui.as_ref().and_then(|c| c.suggest.clone());
+            match s.map(|s| s.body) {
+                Some(SuggestBody::Rows { rows, cursor, .. }) => {
+                    let r = &rows[cursor];
+                    Some((r.label.to_string(), r.matched.clone(), rows.len()))
+                }
+                Some(SuggestBody::Message(m)) => Some((m.to_string(), 0..0, 0)),
+                None => None,
+            }
+        })
+    };
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("/");
+    let (first, _, all) = lit(cx).expect("the list opens on /");
+    assert_eq!(first, "/clear");
+    // The chat's commands are asked for once, by its root.
+    assert_eq!(sent(&wb, cx), vec![Call::ChatCommands { node_id: 1 }]);
+    cx.simulate_input("pl");
+    assert_eq!(lit(cx), Some(("/plan".into(), 1..3, 1)));
+    assert!(all > 1);
+    // Enter runs /plan: the mode is asked of the daemon, nothing goes out as a turn.
+    cx.simulate_keystrokes("enter");
+    assert_eq!(
+        sent(&wb, cx),
+        vec![Call::ChatSetMode {
+            node_id: 1,
+            mode: P::Plan
+        }]
+    );
+    assert_eq!((text(cx), lit(cx)), (String::new(), None));
+    // Tab fills a pass-through command; Esc shuts the list and keeps the composer.
+    cx.simulate_input("/comp");
+    cx.simulate_keystrokes("tab");
+    assert_eq!((text(cx), lit(cx)), ("/compact ".into(), None));
+    cx.simulate_keystrokes("backspace backspace");
+    assert!(lit(cx).is_some());
+    cx.simulate_keystrokes("escape");
+    assert_eq!(lit(cx), None);
+    assert!(cx.update(|w, cx| input.read(cx).focus.is_focused(w)));
+    // An unknown command is sent as typed.
+    cx.simulate_keystrokes("backspace backspace backspace backspace backspace backspace backspace");
+    assert_eq!(text(cx), "");
+    cx.simulate_input("/foo");
+    assert_eq!(lit(cx), None, "nothing matches: no list");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(
+        sent(&wb, cx),
+        vec![Call::TurnSend {
+            node_id: 2,
+            prompt: "/foo".into(),
+            options: Default::default(),
+            attachments: vec![],
+        }]
+    );
+    // A terminal-only command explains itself in the list box; nothing is sent. (A send left
+    // the composer: Enter is back in it.)
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("/vim");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(sent(&wb, cx), vec![]);
+    assert_eq!(text(cx), "/vim");
+    let msg = "/vim is not supported in Clerse (it only works in the terminal)";
+    assert_eq!(lit(cx), Some((msg.into(), 0..0, 0)));
+    // Leaving the composer takes it away (gpui tells of the lost focus when the next frame
+    // draws).
+    cx.simulate_keystrokes("escape");
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    assert_eq!(lit(cx), None);
 }

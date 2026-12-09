@@ -4,7 +4,8 @@ use clerse_protocol::{Call, NodeId, PermissionMode};
 use clerse_theme::components::ComposerHit;
 use gpui::{Context, KeyDownEvent, Window};
 
-use crate::app::ui_state::{AttachRow, Menu, UiAction, popover_key};
+use super::slash::{self, Native, Outcome};
+use crate::app::ui_state::{AttachRow, LEFT, Menu, UiAction, popover_key};
 use crate::app::workbench::{Source, Workbench};
 use crate::canvas::scene::{Body, Composer, WinId};
 use crate::state::{Mode, View};
@@ -22,9 +23,8 @@ impl Workbench {
             self.model_key("ctrl-c", false, window, cx);
             return;
         }
-        // The suggestion list's rows: nothing draws it yet.
-        if let ComposerHit::Suggest(_) = h {
-            return;
+        if let ComposerHit::Suggest(i) = h {
+            return self.slash_pick(i, window, cx);
         }
         if let ComposerHit::Chip(i) = h {
             self.with_live(window, cx, |l| l.model.remove_attachment(i));
@@ -65,6 +65,126 @@ impl Workbench {
     pub(crate) fn toggle_plan(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some((win, _)) = self.composer_now() {
             self.step_mode(win, super::mode::toggle_plan, window, cx);
+        }
+    }
+
+    /// The `/` list's rows for the chat whose composer is showing (its CLI's commands, once the
+    /// daemon told them).
+    fn slash_rows(&self) -> Vec<slash::Row> {
+        let commands = match (self.composer_win, self.live_ref()) {
+            (Some(win), Some(l)) => l.model.slash_commands(win as NodeId),
+            _ => &[],
+        };
+        slash::slash_rows(commands)
+    }
+
+    /// The composer's input changed (text, caret) or gained or lost the keys: re-filter the `/`
+    /// list, or close it when the input has no keys. The first time it opens on a chat, that
+    /// chat's commands are asked for.
+    pub(crate) fn slash_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let input = self.input.read(cx);
+        let was = self.slash.clone();
+        if !input.focus.is_focused(window) || self.composer_now().is_none() {
+            self.slash.blur();
+        } else {
+            let (text, caret) = (input.content.to_string(), input.caret());
+            let rows = self.slash_rows();
+            self.slash.update(&text, caret, &rows);
+        }
+        if self.slash.is_open()
+            && let (Some(win), Some(l)) = (self.composer_win, self.live_mut())
+            && let Some(ask) = l.model.commands_request(win as NodeId)
+        {
+            l.send_all(vec![ask]);
+        }
+        if self.slash != was {
+            self.sync(cx);
+        }
+    }
+
+    /// `--fixture canvas-slash`: the composer has the keys and `/` typed, so its list is open.
+    pub fn show_slash(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus_composer(window, cx);
+        self.input.update(cx, |i, cx| {
+            i.set_text("/".into());
+            cx.notify();
+        });
+    }
+
+    /// The chat's commands may have changed: an open list re-filters with them.
+    pub(crate) fn slash_refresh(&mut self) {
+        if self.slash.is_open() {
+            let rows = self.slash_rows();
+            self.slash.refresh(&rows);
+        }
+    }
+
+    /// A key the `/` list may own (`SlashMenu::key`): taken, it goes no further.
+    pub(crate) fn slash_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let input = self.input.read(cx);
+        if !input.focus.is_focused(window) || self.composer_now().is_none() {
+            return;
+        }
+        let text = input.content.to_string();
+        let rows = self.slash_rows();
+        if let Some(o) = self.slash.key(key, &text, &rows) {
+            cx.stop_propagation();
+            self.slash_outcome(o, window, cx);
+        }
+    }
+
+    /// A click on row `i` of the `/` list.
+    fn slash_pick(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.input.read(cx).content.to_string();
+        let rows = self.slash_rows();
+        let o = self.slash.pick(i, &text, &rows);
+        self.slash_outcome(o, window, cx);
+    }
+
+    fn slash_outcome(&mut self, o: Outcome, window: &mut Window, cx: &mut Context<Self>) {
+        match o {
+            Outcome::Handled => {}
+            Outcome::Fill { text, caret } => self.input.update(cx, |i, cx| {
+                i.set_text_at(text, caret);
+                cx.notify();
+            }),
+            Outcome::Native(n) => {
+                self.input.update(cx, |i, cx| {
+                    i.set_text(String::new());
+                    cx.notify();
+                });
+                self.slash_native(n, window, cx);
+            }
+        }
+        self.sync(cx);
+    }
+
+    /// A Clerse shortcut typed or picked in the `/` list (the artifact's `SLASH_NATIVE`).
+    fn slash_native(&mut self, n: Native, window: &mut Window, cx: &mut Context<Self>) {
+        match n {
+            // C21u gives `/clear` its action (the "cleared" divider, a fresh session); until
+            // then picking it only closes the list.
+            Native::Clear => {}
+            Native::Plan => self.toggle_plan(window, cx),
+            Native::Model => self.open_menu(Menu::Model, window, cx),
+            Native::Effort => {
+                if let Some((win, _)) = self.composer_now() {
+                    // The picker with its effort column selected, on the chat's level.
+                    let at = LEFT + self.controls.effort_row(win);
+                    self.ui_action(UiAction::Toggle(Menu::Model, win, at), window, cx);
+                }
+            }
+            Native::Context => self.open_menu(Menu::Context, window, cx),
+            Native::Usage => {
+                // Settings over the canvas, as the rail opens it, on its Usage page.
+                self.rail(clerse_theme::components::RailAction::Settings, window, cx);
+                if let Some(l) = self.live_mut()
+                    && l.model.view == View::Menu
+                {
+                    let usage = Some(crate::hub::model::Section::Usage);
+                    crate::hub::live::open_settings(&mut l.model.menu, usage);
+                }
+            }
         }
     }
 

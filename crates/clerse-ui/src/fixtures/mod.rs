@@ -18,7 +18,7 @@ pub fn all_names() -> Vec<&'static str> {
 
 /// Dev-only canvas fixtures (not mockups): `canvas-md` shows Markdown through the real parser;
 /// `splash` is the empty canvas with the launch splash over it (main.rs turns the splash on).
-pub const DEV: [&str; 22] = [
+pub const DEV: [&str; 23] = [
     "canvas-md",
     "splash",
     "canvas-turns",
@@ -52,6 +52,8 @@ pub const DEV: [&str; 22] = [
     "canvas-modes",
     // C12: canvas-1 with its chat in full screen (main.rs expands it on the first frame).
     "canvas-expanded",
+    // C20b: canvas-1 with `/` typed in its composer (main.rs types it): the `/` list open.
+    "canvas-slash",
 ];
 
 /// Menu and overlay fixtures: loaded by `menu::load` (a `MenuScene`, not a [`Scene`]).
@@ -201,6 +203,8 @@ pub fn load(name: &str) -> Option<Scene> {
             zoom_percent: 100,
             ..canvas_1()
         },
+        // main.rs types `/` into the composer; the scene is the plain canvas.
+        "canvas-slash" => canvas_1(),
         "canvas-diff-failed" => canvas_diff(Some("Edit did not apply \u{b7} Nothing changed")),
         "canvas-resized" => canvas_resized(),
         "canvas-moved" => canvas_moved(),

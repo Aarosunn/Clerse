@@ -1,6 +1,7 @@
 //! Model to scene: refresh, derive, follow the selection and sync the window entities.
 
 use super::*;
+use crate::app::ui_state::ComposerView;
 
 /// What the camera follows (`camera::Follow`): the selected window `win` of `l` at `rect`.
 pub(crate) fn follow_target(l: &Live, win: WinId, rect: Rect) -> Target {
@@ -26,6 +27,8 @@ impl Workbench {
     pub(crate) fn refresh(&mut self, cx: &mut Context<Self>) {
         self.place_new_view();
         self.return_refused_ask(cx);
+        // The chat's commands may have arrived (`chat.commands`, `chat_commands_updated`).
+        self.slash_refresh();
         let Source::Live(l) = &mut self.source else {
             return;
         };
@@ -257,7 +260,10 @@ impl Workbench {
                             &l.model.inherited_options(id as clerse_protocol::NodeId),
                         );
                     }
-                    Some(self.controls.composer(id, model))
+                    Some(ComposerView {
+                        suggest: self.slash.view(),
+                        ..self.controls.composer(id, model)
+                    })
                 }
                 _ => None,
             };

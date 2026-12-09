@@ -13,6 +13,7 @@ use gpui::{
 };
 
 use super::live::TurnTime;
+use super::slash::{SuggestBody, SuggestView};
 use crate::app::ui_state::{ComposerView, Hit, Menu, Row};
 use crate::canvas::scene::{Dot, Item};
 
@@ -292,15 +293,22 @@ pub fn full_composer(
     mut state: FullComposer,
     view: Option<&ComposerView>,
     context_rows: &[(String, String)],
+    composer_w: f32,
     on_hit: impl Fn(ComposerHit, &mut Window, &mut App) + 'static,
 ) -> ui::Composer {
+    let on_hit = Rc::new(on_hit);
+    let hit = on_hit.clone();
     let Some(v) = view else {
-        return ui::Composer::full(slot, state).on_hit(on_hit);
+        return ui::Composer::full(slot, state).on_hit(move |h, w, cx| hit(h, w, cx));
     };
     state.model = v.model.clone().into();
-    let c = ui::Composer::full(slot, state)
+    let mut c = ui::Composer::full(slot, state)
         .chips(v.chips.iter().map(|c| c.clone().into()).collect())
-        .on_hit(on_hit);
+        .on_hit(move |h, w, cx| hit(h, w, cx));
+    if let Some(s) = &v.suggest {
+        let (list, at) = suggest_list(s, composer_w, on_hit);
+        c = c.suggest(list, at);
+    }
     match &v.menu {
         Some((m, rows, cursor)) => c.menu(
             match m {
@@ -319,6 +327,41 @@ pub fn full_composer(
             *cursor,
         ),
         None => c,
+    }
+}
+
+/// The `/` list for a composer box `composer_w` wide, and where it goes from the box's top
+/// left; a picked row reports `ComposerHit::Suggest`.
+fn suggest_list(
+    s: &SuggestView,
+    composer_w: f32,
+    on_hit: ui::HitHandler,
+) -> (AnyElement, gpui::Point<f32>) {
+    let at_zero = gpui::Bounds::new(gpui::point(0., 0.), gpui::size(composer_w, 0.));
+    let key = gpui::ElementId::NamedInteger("composer-suggest".into(), s.opened);
+    match &s.body {
+        SuggestBody::Rows {
+            rows,
+            cursor,
+            scroll,
+        } => {
+            let content_w = ui::suggest_content_w(rows);
+            let g = ui::suggest_geom(
+                at_zero,
+                content_w,
+                rows.len(),
+                SUGGEST_ROW_H,
+                SUGGEST_MAX_ROWS,
+            );
+            let pick: ui::PickHandler =
+                Rc::new(move |i, w, cx| on_hit(ComposerHit::Suggest(i), w, cx));
+            let list = ui::suggest_list(g, rows.clone(), *cursor, *scroll, false, key, pick);
+            (list, g.origin())
+        }
+        SuggestBody::Message(text) => {
+            let g = ui::suggest_message_geom(at_zero, text);
+            (ui::suggest_message(g, text.clone(), false, key), g.origin())
+        }
     }
 }
 

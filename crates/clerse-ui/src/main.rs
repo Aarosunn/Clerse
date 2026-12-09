@@ -62,6 +62,11 @@ fn main() {
         .iter()
         .position(|a| a == "--fixture")
         .is_some_and(|i| args.get(i + 1).is_some_and(|n| n == "canvas-expanded"));
+    // `--fixture canvas-slash`: `/` typed in the composer, its list open.
+    let slash = args
+        .iter()
+        .position(|a| a == "--fixture")
+        .is_some_and(|i| args.get(i + 1).is_some_and(|n| n == "canvas-slash"));
     // `--fixture canvas-note`: the caret in the note.
     let note = args
         .iter()
@@ -166,6 +171,9 @@ fn main() {
                             }
                             if expanded {
                                 wb.show_expanded();
+                            }
+                            if slash {
+                                wb.show_slash(window, cx);
                             }
                             wb
                         })
