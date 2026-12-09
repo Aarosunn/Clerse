@@ -97,7 +97,8 @@ part H as the owner decided (10:55); part C is a later run.
     the Hub stack, sheets are modal, lost undo steps dropped, stop skips the resume-miss retry).
 - **How it was run:** three lanes (A on main, B and C in worktrees, merged at `d1b068d`). From mid-afternoon, builders and
   reviewers ran on a second Claude account and Gemini Neon (owner's call), each review by the other model family
-  (R-B1, R-C1, R-A1, R-H8b: all fix-then-ship, all fixed); one Fable review of everything since `ce1610d` at the end.
+  (R-B1, R-C1, R-A1, R-H8b: all fix-then-ship, all fixed); one Fable review of everything since `ce1610d` at the end. Its fixes (Hfix) got a last Neon review (R-Hfix): ship, two minors
+  and a nit, listed in HUMAN.md.
   Commit splits were done by helpers as patch files, every intermediate tree clippy-checked before commit.
 - **How verified:** fmt, clippy `-D warnings`, the full test suite on every commit under the run's memory caps
   (673 at the start → 957 passed, 13 skipped at the end); `scripts/e2e-fake.sh` at the end of part B, after flow changes
