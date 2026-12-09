@@ -2,7 +2,7 @@
 
 use crate::control::permissions;
 use crate::drivers::claude::{self, bad_request, internal, not_found};
-use crate::features::{chat, collections, commands, context, files, subagents};
+use crate::features::{chat, collections, commands, context, files, mode, subagents};
 use crate::{App, NO_PROJECT, execution};
 use clerse_protocol::{
     Call, CanvasLayout, Event, Node, NodeContent, NodeStatus, Outcome, ProjectId, Request,
@@ -498,6 +498,9 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
                     NodeContent::default(),
                 )
                 .map_err(internal)?;
+            if parent_id.is_some() {
+                mode::mark_window_head(store, node.id)?;
+            }
             app.emit(project_id, Event::NodeCreated { node: node.clone() });
             to_value(node)
         }
@@ -639,6 +642,11 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
             .map_err(internal)?
             .unwrap_or(json!(null))),
         Call::SettingsSet { scope, key, value } => {
+            if mode::is_protected_setting(&scope, &key) {
+                return Err(bad_request(
+                    "permission_mode cannot be set through settings.set; use chat.set_mode",
+                ));
+            }
             // `global/model` goes straight to `--model`: same check as a turn's own model.
             // `null` or "" clears it (the settings sheet's "claude's default").
             if scope == "global" && key == "model" {
@@ -709,6 +717,8 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
             to_value(report)
         }
         Call::ChatCommands { node_id } => to_value(commands::list(app, node_id)?),
+        Call::ChatSetMode { node_id, mode } => to_value(mode::set_mode(app, node_id, mode)?),
+        Call::ChatGetMode { node_id } => to_value(mode::get_mode(app, node_id)?),
         Call::SubagentList { node_id } => to_value(subagents::list(app, node_id)?),
         Call::ChatDescribe { .. } | Call::ProjectFiles { .. } => {
             unreachable!("handled asynchronously in handle_line")

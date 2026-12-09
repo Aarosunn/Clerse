@@ -209,7 +209,8 @@ pub fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
         .map(|u| TurnOptions {
             model: u.model.clone(),
             effort: u.effort,
-            permission_mode: u.permission_mode,
+            // ADR 0013: a btw-branch always starts in Ask, never inheriting the parent's mode.
+            permission_mode: None,
         })
         .unwrap_or_default();
     let session = match a.status {
@@ -229,11 +230,12 @@ pub fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
                         text: a.question.clone(),
                         model: options.model,
                         effort: options.effort,
-                        permission_mode: options.permission_mode,
+                        permission_mode: None,
                         ..Default::default()
                     },
                 )
                 .map_err(internal)?;
+            crate::features::mode::mark_window_head(&app.store, user.id)?;
             app.emit(a.project_id, Event::NodeCreated { node: user.clone() });
             // The btw's answer, tools and session. Its cost was the btw's: not counted twice.
             // No `session_cost_usd` either: the btw's process is killed right after its result,
@@ -261,12 +263,11 @@ pub fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
             user
         }
         None => {
-            crate::drivers::claude::start_turn(
+            crate::drivers::claude::start_branch_turn(
                 app,
                 chain[fork].id,
                 a.question.clone(),
                 options,
-                vec![],
             )?
             .user_node
         }

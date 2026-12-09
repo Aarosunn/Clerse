@@ -1828,13 +1828,17 @@ async fn plan_mode_is_a_per_turn_flag_kept_on_the_user_node() {
     };
     assert_eq!(mode(u1), Some(clerse_protocol::PermissionMode::Plan));
     assert_eq!(mode(a2), None);
-    // A retry of the plan turn plans again.
+    // ADR 0013: a retry starts in Ask (never inherits a prior turn's or parent's mode).
     c.call("events.subscribe", json!({"project_id": pid})).await;
     let started = c.call("turn.resend", json!({"node_id": u1})).await;
-    assert_eq!(started["user_node"]["content"]["permission_mode"], "plan");
+    assert!(
+        started["user_node"]["content"]
+            .get("permission_mode")
+            .is_none()
+    );
     c.wait_event(|e| matches!(e, Event::Result { .. })).await;
     assert!(
-        env.argv(2).contains("--permission-mode plan"),
+        env.argv(2).contains("--permission-mode manual"),
         "{}",
         env.argv(2)
     );
@@ -5882,4 +5886,391 @@ async fn project_files_rpc_returns_matching_files_over_the_socket() {
         .try_call("project.files", json!({"project_id": 9999}))
         .await;
     assert_eq!(err.unwrap_err().0, wire_code(ErrorCode::NotFound));
+}
+
+// ---------- permission modes (C23d, ADR 0013) ----------
+
+/// C23d Invariant 3: Bypass and Auto reach the CLI ONLY from `chat.set_mode` on that window.
+/// Fresh chats default to `manual`; global/window `settings.set` and per-turn `TurnOptions`
+/// cannot produce Auto or Bypass; changing mode evicts the window's parked live process.
+#[tokio::test]
+async fn bypass_and_auto_reach_cli_only_via_chat_set_mode_for_that_window() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+
+    // Fresh chat defaults to Ask -> `--permission-mode manual`.
+    assert_eq!(
+        c.call("chat.get_mode", json!({"node_id": root})).await,
+        json!({"node_id": root, "mode": "ask"})
+    );
+
+    // Global settings or direct window:* writes via `settings.set` cannot set permission mode.
+    for (scope, key) in [
+        ("global", "permission_mode"),
+        (&format!("window:{root}"), "permission_mode"),
+        (&format!("window:{root}"), "other"),
+    ] {
+        let err = c
+            .try_call(
+                "settings.set",
+                json!({"scope": scope, "key": key, "value": "bypass"}),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(err.0, wire_code(ErrorCode::BadRequest), "{scope}/{key}");
+    }
+    // Even arbitrary global settings are ignored for permission mode.
+    c.call(
+        "settings.set",
+        json!({"scope": "global", "key": "default_permission_mode", "value": "bypass"}),
+    )
+    .await;
+
+    // Legacy TurnOptions.permission_mode cannot reach Auto or Bypass.
+    for forbidden in ["auto", "bypass"] {
+        let err = c
+            .try_call(
+                "turn.send",
+                json!({"node_id": root, "prompt": "try", "permission_mode": forbidden}),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(err.0, wire_code(ErrorCode::BadRequest), "{forbidden}");
+    }
+
+    // First turn on fresh chat runs `manual` and parks a live process.
+    let a1 = c.turn(root, "first").await;
+    assert!(
+        env.argv(0).contains("--permission-mode manual"),
+        "{}",
+        env.argv(0)
+    );
+    assert_eq!(spawns(&env), 1);
+
+    // Switching the window to Auto emits `chat_mode_updated`, evicts the parked Ask process,
+    // and spawns with `--permission-mode auto` on the next turn.
+    let set = c
+        .call("chat.set_mode", json!({"node_id": a1, "mode": "auto"}))
+        .await;
+    assert_eq!(set, json!({"node_id": root, "mode": "auto"}));
+    c.wait_event(|e| {
+        matches!(
+            e,
+            Event::ChatModeUpdated {
+                node_id,
+                mode: clerse_protocol::PermissionMode::Auto
+            } if *node_id == root
+        )
+    })
+    .await;
+
+    let a2 = c.turn(a1, "second").await;
+    assert_eq!(spawns(&env), 2, "mode change must respawn, not reuse");
+    assert!(
+        env.argv(1).contains("--permission-mode auto"),
+        "{}",
+        env.argv(1)
+    );
+    // Continuing in the same window stays in Auto and reuses the live Auto process.
+    let a3 = c.turn(a2, "third").await;
+    assert_eq!(spawns(&env), 2, "same mode reuses live process");
+
+    // Switching the window to Bypass spawns `--permission-mode bypassPermissions`.
+    let set = c
+        .call("chat.set_mode", json!({"node_id": a3, "mode": "bypass"}))
+        .await;
+    assert_eq!(set, json!({"node_id": root, "mode": "bypass"}));
+    c.wait_event(|e| {
+        matches!(
+            e,
+            Event::ChatModeUpdated {
+                node_id,
+                mode: clerse_protocol::PermissionMode::Bypass
+            } if *node_id == root
+        )
+    })
+    .await;
+    let _a4 = c.turn(a3, "fourth").await;
+    assert_eq!(spawns(&env), 3);
+    assert!(
+        env.argv(2).contains("--permission-mode bypassPermissions"),
+        "{}",
+        env.argv(2)
+    );
+
+    // A brand-new chat in the same project still starts in Ask (`manual`).
+    let root2 = c.call("branch.create", json!({"project_id": pid})).await["id"]
+        .as_i64()
+        .unwrap();
+    assert_eq!(
+        c.call("chat.get_mode", json!({"node_id": root2})).await,
+        json!({"node_id": root2, "mode": "ask"})
+    );
+    c.turn(root2, "fresh chat").await;
+    assert!(
+        env.argv(3).contains("--permission-mode manual"),
+        "{}",
+        env.argv(3)
+    );
+}
+
+/// C23d Invariant 4: every branch, fork, retry/edit resend, and btw-branch starts in Ask
+/// whatever its parent window's mode — a Bypass parent never leaks into any child window.
+#[tokio::test]
+async fn branches_forks_resends_and_btw_branches_start_in_ask_from_bypass_parent() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+
+    // Put the parent chat in Bypass and run two turns: root -> a1 -> u2 -> a2.
+    c.call("chat.set_mode", json!({"node_id": root, "mode": "bypass"}))
+        .await;
+    let a1 = c.turn(root, "turn one").await;
+    let (u2, a2) = c.turn_with(a1, "turn two", json!({})).await;
+    assert!(
+        env.argv(0).contains("--permission-mode bypassPermissions"),
+        "{}",
+        env.argv(0)
+    );
+
+    // 1. `branch.create` from TIP `a2` (no other child on `a2` yet): must start in Ask.
+    let b_tip = c
+        .call("branch.create", json!({"project_id": pid, "parent_id": a2}))
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    assert_eq!(
+        c.call("chat.get_mode", json!({"node_id": b_tip})).await,
+        json!({"node_id": b_tip, "mode": "ask"})
+    );
+    let before = spawns(&env);
+    let b_tip_a1 = c.turn(b_tip, "tip branch msg 1").await;
+    assert!(
+        env.argv(before).contains("--permission-mode manual"),
+        "branch from tip must run manual: {}",
+        env.argv(before)
+    );
+    // Follow-up in that branch stays in Ask (and never walks up into Bypass parent).
+    let b_tip_a2 = c.turn(b_tip_a1, "tip branch msg 2").await;
+    assert_eq!(
+        c.call("chat.get_mode", json!({"node_id": b_tip_a2})).await,
+        json!({"node_id": b_tip, "mode": "ask"})
+    );
+    // Continuing the main chat from `a2` still runs Bypass (reusing its parked Bypass process!).
+    let before_main = spawns(&env);
+    let _a3 = c.turn(a2, "continue main").await;
+    assert_eq!(
+        spawns(&env),
+        before_main,
+        "main chat must stay in Bypass and reuse its live Bypass process"
+    );
+
+    // 2. `branch.create` from OLDER node `a1`: starts in Ask.
+    let b_old = c
+        .call("branch.create", json!({"project_id": pid, "parent_id": a1}))
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    let before = spawns(&env);
+    let _ = c.turn(b_old, "older branch").await;
+    assert!(
+        env.argv(before).contains("--permission-mode manual"),
+        "branch from older node must run manual: {}",
+        env.argv(before)
+    );
+
+    // 3. Direct fork via `turn.send` on `a1` (which already has continuation `u2`): starts in Ask.
+    let before = spawns(&env);
+    let (fork_u, fork_a) = c.turn_with(a1, "direct fork", json!({})).await;
+    assert!(
+        env.argv(before).contains("--permission-mode manual"),
+        "direct fork must run manual: {}",
+        env.argv(before)
+    );
+    assert_eq!(
+        c.call("chat.get_mode", json!({"node_id": fork_a})).await,
+        json!({"node_id": fork_u, "mode": "ask"})
+    );
+
+    // 4a. `turn.resend` retry of Bypass root: starts in Ask.
+    let before = spawns(&env);
+    let started = c.call("turn.resend", json!({"node_id": root})).await;
+    let retry_root_u = started["user_node"]["id"].as_i64().unwrap();
+    let retry_root_a = started["assistant_node"]["id"].as_i64().unwrap();
+    c.wait_event(|e| matches!(e, Event::Result { node_id, .. } if *node_id == retry_root_a))
+        .await;
+    assert!(
+        env.argv(before).contains("--permission-mode manual"),
+        "root retry must run manual: {}",
+        env.argv(before)
+    );
+    assert_eq!(
+        c.call("chat.get_mode", json!({"node_id": retry_root_a}))
+            .await,
+        json!({"node_id": retry_root_u, "mode": "ask"})
+    );
+
+    // 4b. `turn.resend` edit-and-resend of Bypass non-root `u2`: starts in Ask.
+    let before = spawns(&env);
+    let started = c
+        .call(
+            "turn.resend",
+            json!({"node_id": u2, "prompt": "edited turn two"}),
+        )
+        .await;
+    let edit_u = started["user_node"]["id"].as_i64().unwrap();
+    let edit_a = started["assistant_node"]["id"].as_i64().unwrap();
+    c.wait_event(|e| matches!(e, Event::Result { node_id, .. } if *node_id == edit_a))
+        .await;
+    assert!(
+        env.argv(before).contains("--permission-mode manual"),
+        "edit resend must run manual: {}",
+        env.argv(before)
+    );
+    assert_eq!(
+        c.call("chat.get_mode", json!({"node_id": edit_a})).await,
+        json!({"node_id": edit_u, "mode": "ask"})
+    );
+
+    // 5a. `aside.branch` (fast path with finished btw session): starts in Ask.
+    let aside = c
+        .call("aside.ask", json!({"node_id": a1, "prompt": "quick q"}))
+        .await;
+    let aside_id = aside["id"].as_i64().unwrap();
+    c.wait_event(|e| {
+        matches!(e, Event::AsideUpdated { aside } if aside.id == aside_id && aside.status == NodeStatus::Done)
+    })
+    .await;
+    let branched = c.call("aside.branch", json!({"aside_id": aside_id})).await;
+    let btw_branch_u = branched["branch_node_id"].as_i64().unwrap();
+    assert_eq!(
+        c.call("chat.get_mode", json!({"node_id": btw_branch_u}))
+            .await,
+        json!({"node_id": btw_branch_u, "mode": "ask"})
+    );
+    let nodes = c.nodes(pid).await;
+    let btw_branch_a = nodes
+        .iter()
+        .find(|n| n.parent_id == Some(btw_branch_u))
+        .unwrap()
+        .id;
+    let before = spawns(&env);
+    let _ = c.turn(btw_branch_a, "follow up btw branch").await;
+    assert!(
+        env.argv(before).contains("--permission-mode manual"),
+        "btw branch follow-up must run manual: {}",
+        env.argv(before)
+    );
+
+    // 6. Sub-branch of a Bypass branch also starts in Ask.
+    c.call("chat.set_mode", json!({"node_id": b_tip, "mode": "bypass"}))
+        .await;
+    let sub_branch = c
+        .call(
+            "branch.create",
+            json!({"project_id": pid, "parent_id": b_tip_a2}),
+        )
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    let before = spawns(&env);
+    let _ = c.turn(sub_branch, "grandchild branch").await;
+    assert!(
+        env.argv(before).contains("--permission-mode manual"),
+        "sub-branch of Bypass branch must run manual: {}",
+        env.argv(before)
+    );
+}
+
+/// C23d Invariant 4 (aside.branch fallback path): a failed/cancelled btw with no session falls
+/// back to re-asking as a turn — that turn MUST run in Ask even when the parent chat is Bypass.
+#[tokio::test]
+async fn aside_branch_fallback_from_bypass_parent_starts_in_ask() {
+    let env = Env::with_aside("allow", "api_error", "").await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    c.call("chat.set_mode", json!({"node_id": root, "mode": "bypass"}))
+        .await;
+    let a1 = c.turn(root, "parent in bypass").await;
+    assert!(env.argv(0).contains("--permission-mode bypassPermissions"));
+
+    let aside = c
+        .call("aside.ask", json!({"node_id": a1, "prompt": "re-ask me"}))
+        .await;
+    let aside_id = aside["id"].as_i64().unwrap();
+    c.wait_event(|e| {
+        matches!(e, Event::AsideUpdated { aside } if aside.id == aside_id && aside.status == NodeStatus::Error)
+    })
+    .await;
+
+    let before = spawns(&env);
+    let branched = c.call("aside.branch", json!({"aside_id": aside_id})).await;
+    let branch_u = branched["branch_node_id"].as_i64().unwrap();
+    c.wait_event(|e| matches!(e, Event::Result { .. })).await;
+    assert!(
+        env.argv(before).contains("--permission-mode manual"),
+        "aside.branch fallback turn must run manual: {}",
+        env.argv(before)
+    );
+    assert_eq!(
+        c.call("chat.get_mode", json!({"node_id": branch_u})).await,
+        json!({"node_id": branch_u, "mode": "ask"})
+    );
+}
+
+/// C23d Invariant 6 + Plan-turn flag: under Auto, Bypass, and Plan, any `control_request` the CLI
+/// still sends goes through the permission bridge (never auto-answered) and carries `req.mode`
+/// on both `control_request` events and `inbox.list` (pending and decided).
+#[tokio::test]
+async fn auto_bypass_and_plan_control_requests_bridge_with_turn_mode() {
+    let env = Env::synthetic(&[
+        init_line(),
+        tool_use_line("t1"),
+        ask_line("r1"),
+        tool_result_line("t1"),
+        result_line("done"),
+    ])
+    .await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    let mut tip = root;
+
+    for (wire_mode, expected_mode) in [
+        ("plan", clerse_protocol::PermissionMode::Plan),
+        ("auto", clerse_protocol::PermissionMode::Auto),
+        ("bypass", clerse_protocol::PermissionMode::Bypass),
+    ] {
+        c.call("chat.set_mode", json!({"node_id": tip, "mode": wire_mode}))
+            .await;
+        let started = c
+            .call("turn.send", json!({"node_id": tip, "prompt": wire_mode}))
+            .await;
+        let aid = started["assistant_node"]["id"].as_i64().unwrap();
+
+        let req = c.control_request().await;
+        assert_eq!(req.mode, expected_mode, "{wire_mode}");
+
+        let inbox: clerse_protocol::Inbox =
+            serde_json::from_value(c.call("inbox.list", json!({})).await).unwrap();
+        assert_eq!(inbox.pending.len(), 1);
+        assert_eq!(inbox.pending[0].mode, expected_mode, "{wire_mode}");
+
+        c.call(
+            "permission.respond",
+            json!({"request_id": req.request_id, "decision": "allow"}),
+        )
+        .await;
+        c.wait_event(|e| matches!(e, Event::Result { node_id, .. } if *node_id == aid))
+            .await;
+
+        let inbox: clerse_protocol::Inbox =
+            serde_json::from_value(c.call("inbox.list", json!({})).await).unwrap();
+        assert!(inbox.pending.is_empty());
+        assert_eq!(
+            inbox.decided[0].request.mode, expected_mode,
+            "decided inbox entry keeps turn mode for {wire_mode}"
+        );
+        tip = aid;
+    }
 }

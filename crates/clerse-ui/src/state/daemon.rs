@@ -801,6 +801,7 @@ impl Model {
             Event::ViewUpdated { view } => self.upsert_view(view),
             Event::ViewDeleted { view_id } => self.views.retain(|v| v.id != view_id),
             Event::ChatCommandsUpdated { .. } => {}
+            Event::ChatModeUpdated { .. } => {}
             Event::SubagentUpdated { .. } => {}
             Event::AsideDelta { aside_id, text } => {
                 if let Some(a) = self.asides.iter_mut().find(|a| a.id == aside_id) {

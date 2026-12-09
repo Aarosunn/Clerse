@@ -8,7 +8,7 @@ use crate::App;
 use crate::control::permissions::{self, Ask, PermUpdate};
 use crate::data::store::{cancel_pending, now_ms};
 use crate::execution::pool::{self, Key, Live};
-use crate::features::context;
+use crate::features::{context, mode};
 use clerse_protocol::{
     AttachmentInput, AttachmentKind, AttachmentRef, EndReason, ErrorCode, Event, Node, NodeContent,
     NodeId, NodeStatus, PermissionMode, PermissionOutcome, ProjectId, Role, RpcError, ToolCall,
@@ -322,12 +322,30 @@ pub fn start_turn(
         node_id,
         Some(prompt),
         false,
+        false,
         options,
         attachments.into_iter().zip(sizes).collect(),
     )
 }
 
+/// Start a turn as a brand-new branch window under `parent_id` (used by `aside.branch`'s re-ask
+/// fallback, ADR 0013): the new branch always starts in `Ask` whatever its parent window's mode.
+pub(crate) fn start_branch_turn(
+    app: &Arc<App>,
+    parent_id: NodeId,
+    prompt: String,
+    mut options: TurnOptions,
+) -> Result<TurnStarted, RpcError> {
+    check_prompt(&prompt)?;
+    if let Some(m) = &options.model {
+        check_model(m)?;
+    }
+    options.permission_mode = None;
+    begin_turn(app, parent_id, Some(prompt), false, true, options, vec![])
+}
+
 /// `turn.resend`: ask the sent user node `node_id` again as a new sibling turn (ADR 0005).
+/// Starts in `Ask` whatever the original turn's or parent window's mode was (ADR 0013).
 pub fn resend_turn(
     app: &Arc<App>,
     node_id: NodeId,
@@ -336,8 +354,16 @@ pub fn resend_turn(
     if let Some(p) = &prompt {
         check_prompt(p)?;
     }
-    // A retry or edit asks again with what the original asked with (set in `begin_turn`).
-    begin_turn(app, node_id, prompt, true, TurnOptions::default(), vec![])
+    // A retry or edit asks again with what the original asked with (model/effort in `begin_turn`).
+    begin_turn(
+        app,
+        node_id,
+        prompt,
+        true,
+        true,
+        TurnOptions::default(),
+        vec![],
+    )
 }
 
 /// Why `target` is not a node to send (or, `resend`, re-send) from; None when it is.
@@ -357,6 +383,7 @@ fn begin_turn(
     node_id: NodeId,
     prompt: Option<String>,
     resend: bool,
+    force_new_window: bool,
     mut options: TurnOptions,
     // New attachments with their decoded sizes; a resend ignores them and reuses the original's.
     new_atts: Vec<(AttachmentInput, u64)>,
@@ -400,7 +427,8 @@ fn begin_turn(
         options = TurnOptions {
             model: target.content.model.clone(),
             effort: target.content.effort,
-            permission_mode: target.content.permission_mode,
+            // ADR 0013: a retry/edit sibling starts in Ask, never inheriting Bypass/Auto/Plan.
+            permission_mode: None,
         };
         (prompt, target.parent_id, Some(target.id), false)
     } else {
@@ -415,6 +443,33 @@ fn begin_turn(
         let prompt = prompt.expect("send always has a prompt");
         (prompt, Some(target.id), None, is_draft)
     };
+    // Permission mode resolution (ADR 0013):
+    // - A brand-new branch, direct fork (sending on a node that already has a continuation), or
+    //   retry/edit sibling always starts in `Ask`, never inheriting its parent window's mode.
+    // - Otherwise, the turn uses its window's stored mode (`chat.set_mode`; default `Ask`).
+    // - Legacy `TurnOptions.permission_mode` may only select `Ask` or `Plan` (never `Auto` or
+    //   `Bypass`, already rejected above and double-checked here).
+    let creates_new_window =
+        resend || force_new_window || (!is_draft && mode::has_continuation(&app.store, target.id)?);
+    let window_mode = if creates_new_window {
+        PermissionMode::Ask
+    } else {
+        let head = mode::window_head(&app.store, target.id)?;
+        mode::get_for_head(&app.store, head)?
+    };
+    let effective_mode = match options.permission_mode {
+        Some(m @ (PermissionMode::Ask | PermissionMode::Plan)) => m,
+        Some(PermissionMode::Auto | PermissionMode::Bypass) => {
+            return Err(bad_request(
+                "auto and bypass permission modes must be set on the window with chat.set_mode",
+            ));
+        }
+        None => window_mode,
+    };
+    let recorded_mode = (effective_mode != PermissionMode::Ask)
+        .then_some(effective_mode)
+        .or(options.permission_mode);
+
     // Plan before touching the DB, so a failure here can't leave a node stuck `streaming`.
     if !resend && !is_draft {
         chain.push(target.clone());
@@ -540,7 +595,7 @@ fn begin_turn(
                 n.content.attachments = refs;
                 n.content.model = options.model.clone();
                 n.content.effort = options.effort;
-                n.content.permission_mode = options.permission_mode;
+                n.content.permission_mode = recorded_mode;
                 n.status = NodeStatus::Done;
                 Ok::<(), RpcError>(())
             })
@@ -555,7 +610,7 @@ fn begin_turn(
             attachments: refs,
             model: options.model.clone(),
             effort: options.effort,
-            permission_mode: options.permission_mode,
+            permission_mode: recorded_mode,
             ..Default::default()
         };
         // A re-asked first message makes a new root: the chat keeps its name, collection and
@@ -574,6 +629,9 @@ fn begin_turn(
             .store
             .insert_node(project.id, parent, Role::User, NodeStatus::Done, content)
             .map_err(internal)?;
+        if creates_new_window && n.parent_id.is_some() {
+            mode::mark_window_head(&app.store, n.id)?;
+        }
         app.emit(project.id, Event::NodeCreated { node: n.clone() });
         n
     };
@@ -597,7 +655,7 @@ fn begin_turn(
     let bin = setting_str(app, "claude_bin")
         .map(PathBuf::from)
         .unwrap_or_else(|| app.claude_bin.clone());
-    let mode = options.permission_mode.unwrap_or_default();
+    let mode = effective_mode;
     let key = Key {
         bin: bin.clone(),
         cwd: PathBuf::from(&project.path),

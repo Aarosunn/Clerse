@@ -1,8 +1,9 @@
 //! Server-pushed events (they never carry an `id`).
 
 use crate::records::{
-    AllowRule, Aside, AsideId, ClaudeUsage, Collection, EndReason, Node, NodeId, PermissionOutcome,
-    PermissionRequest, PlanTask, Project, ProjectId, SlashCommand, Subagent, View, ViewId,
+    AllowRule, Aside, AsideId, ClaudeUsage, Collection, EndReason, Node, NodeId, PermissionMode,
+    PermissionOutcome, PermissionRequest, PlanTask, Project, ProjectId, SlashCommand, Subagent,
+    View, ViewId,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -138,6 +139,12 @@ pub enum Event {
     ChatCommandsUpdated {
         node_id: NodeId,
         commands: Vec<SlashCommand>,
+    },
+    /// A chat or branch window's permission mode changed (`chat.set_mode`, ADR 0013). `node_id`
+    /// is the window's head node (chat root or branch head).
+    ChatModeUpdated {
+        node_id: NodeId,
+        mode: PermissionMode,
     },
     /// A subagent in the chat rooted at `chat_root` (spawned during `node_id`'s turn) started,
     /// made progress, or finished.
