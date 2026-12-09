@@ -58,7 +58,7 @@ fn an_edit_saved_in_the_bubble_is_a_resend_with_the_new_text() {
 }
 
 #[test]
-fn retry_and_edit_resend_go_to_the_daemon_as_turn_resend() {
+fn retry_and_an_armed_edit_go_to_the_daemon_as_turn_resend() {
     let mut m = model();
     // Retry: the same message again, no text of ours.
     assert_eq!(
@@ -68,13 +68,8 @@ fn retry_and_edit_resend_go_to_the_daemon_as_turn_resend() {
             prompt: None
         }]
     );
-    // Edit: the box gets the sent text, and the next Enter resends with the edited text.
-    let text = m.edit_resend(1).unwrap();
-    assert_eq!(
-        text,
-        m.nodes.iter().find(|n| n.id == 1).unwrap().content.text
-    );
-    assert_eq!(m.mode, Mode::Insert);
+    // An armed edit (a refused bubble edit): the next Enter resends with the edited text.
+    armed_edit(&mut m, 1, "edited");
     assert_eq!(
         m.submit("edited"),
         vec![Call::TurnResend {
@@ -84,13 +79,15 @@ fn retry_and_edit_resend_go_to_the_daemon_as_turn_resend() {
     );
     assert!(m.resend.is_none() && m.mode == Mode::Normal);
     // Esc drops the edit: the next send is an ordinary one again.
-    m.edit_resend(1).unwrap();
+    armed_edit(&mut m, 1, "edited");
     press(&mut m, &["escape"]);
     assert!(m.resend.is_none());
     // Only a sent user message can be edited.
-    assert_eq!(m.edit_resend(2), None);
+    assert!(m.resend_edited(2, "x").is_empty());
     assert!(m.resend.is_none());
-    // A resend that never reached the daemon gives the text back.
+    // A resend that never reached the daemon gives the text back (into an empty box: what the
+    // user typed since is never overwritten, `restore_prompt`).
+    m.prompt.take();
     m.on_send_failed(&Call::TurnResend {
         node_id: 1,
         prompt: Some("x".into()),

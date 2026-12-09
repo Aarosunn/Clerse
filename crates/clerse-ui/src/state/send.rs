@@ -194,21 +194,6 @@ impl Model {
         }]
     }
 
-    /// Edit-and-resend: returns the sent message's text for the box and arms `resend`, so the
-    /// next Enter sends the edited text as a new sibling turn (the original stays). Esc drops it.
-    /// None (and nothing armed) unless `id` is a sent user message.
-    pub fn edit_resend(&mut self, id: NodeId) -> Option<String> {
-        let n = self.nodes.iter().find(|n| n.id == id)?;
-        if n.role != Role::User || n.status == NodeStatus::Draft {
-            return None;
-        }
-        let text = n.content.text.clone();
-        self.resend = Some(id);
-        self.enter_mode(Mode::Insert);
-        self.status = "editing: Enter sends it as a new branch, Esc cancels".into();
-        Some(text)
-    }
-
     /// A new root chat in this project (the bar's "New chat"): a root draft, then Insert mode.
     pub fn new_root_chat(&mut self) -> Vec<Call> {
         let Some(project_id) = self.project else {

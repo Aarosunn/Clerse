@@ -948,7 +948,7 @@ fn sends_carry_the_composers_choices_and_forks_inherit_per_field() {
 fn a_refused_edit_stays_an_edit() {
     // Review-3 #2: `busy` (or a dropped socket) must not turn the edit into a continuation.
     let mut m = model();
-    m.edit_resend(1).unwrap();
+    armed_edit(&mut m, 1, "edited");
     let calls = m.submit("edited");
     let [call @ Call::TurnResend { .. }] = calls.as_slice() else {
         panic!("{calls:?}")
@@ -978,7 +978,7 @@ fn an_armed_edit_does_not_follow_a_click_to_another_thread() {
     // fixture tree: 1 -> 2 -> {3, 4}. Editing 3, then selecting 4 (a sibling) drops the edit;
     // selecting its own reply chain keeps it.
     let mut m = model();
-    m.edit_resend(3).unwrap();
+    armed_edit(&mut m, 3, "edited");
     m.select(Some(2)); // an ancestor: same thread
     assert_eq!(m.resend, Some(3));
     m.select(Some(4)); // a sibling branch: another thread
