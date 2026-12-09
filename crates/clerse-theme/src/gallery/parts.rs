@@ -299,6 +299,69 @@ fn about_demo() -> impl IntoElement {
         ))
 }
 
+/// The subagent strip open on a running agent, over a stand-in window top.
+fn agents_demo() -> impl IntoElement {
+    let none: ItemHandler = std::rc::Rc::new(|_, _, _| {});
+    let marks = [
+        PlanMark::Done,
+        PlanMark::Done,
+        PlanMark::Doing,
+        PlanMark::Todo,
+        PlanMark::Done,
+    ];
+    let tab = |label: &str, dot, count: &str| AgentTabView {
+        label: s(label),
+        dot,
+        count: s(count),
+    };
+    let panel = agent_panel(
+        0,
+        vec![
+            tab(
+                "Survey permission call sites",
+                AgentDot::Done,
+                "done \u{b7} 11",
+            ),
+            tab("Draft timeout tests", AgentDot::Running, "4"),
+            tab("Trace the restart", AgentDot::Failed, "failed \u{b7} 2"),
+        ],
+        1,
+        none,
+        Some(std::rc::Rc::new(|_, _, _| {})),
+        agent_detail(
+            0,
+            "Draft timeout tests",
+            Some("claude-sonnet-5-5"),
+            "running \u{b7} 4 tool calls \u{b7} 12s",
+            vec![
+                ("Read existing tests".into(), PlanMark::Done),
+                ("Add a fake clock".into(), PlanMark::Doing),
+                ("Run the suite".into(), PlanMark::Todo),
+            ],
+            vec![
+                "Read tests/clock.rs".into(),
+                "Grep \"pending\" in crates/".into(),
+            ],
+        )
+        .into_any_element(),
+        false,
+    );
+    let bar = agent_bar("3 agents \u{b7} 1 running", true, true, &marks);
+    div()
+        .flex()
+        .flex_col()
+        .justify_end()
+        .size_full()
+        .child(agent_strip(bar, Some(panel), false))
+        .child(
+            div()
+                .h(u(30.))
+                .bg(color(WINDOW))
+                .border_1()
+                .border_color(color(WINDOW_HAIRLINE)),
+        )
+}
+
 pub(super) fn parts_page() -> impl IntoElement {
     div()
         .relative()
@@ -342,7 +405,9 @@ pub(super) fn parts_page() -> impl IntoElement {
                 .child(divider_row(12., "cleared \u{b7} next message starts a fresh session"))
                 .child(divider_row(12., "cleared")),
         )
-        .child(at((40., 640., 400., 16.)).child(caption("hit zones: chat (head 34)")))
+        .child(at((356., 640., 280., 16.)).child(caption("subagent strip, open (read only)")))
+        .child(at((356., 660., 272., 260.)).child(agents_demo()))
+        .child(at((40., 640., 300., 16.)).child(caption("hit zones: chat (head 34)")))
         .child(hit_zones_demo(
             (40., 670., 300., 220.),
             &HandleSpec::CHAT,
