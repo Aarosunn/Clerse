@@ -1230,7 +1230,8 @@ mod tests {
     }
 
     /// C28 (artifact "hide all children" / "show all children"): each is one undo step, and
-    /// `u` / `ctrl-r` put back exactly what it hid or showed.
+    /// `u` / `ctrl-r` put back exactly what it hid or showed. Driven by the real keys (`X`, `u`,
+    /// `ctrl-r`), so their routing to the workbench's hidden set is covered too (R-A8).
     #[gpui::test]
     fn hiding_and_showing_children_are_undo_steps(cx: &mut TestAppContext) {
         let (wb, cx) = open(cx);
@@ -1258,18 +1259,18 @@ mod tests {
                 h
             })
         };
-        // What `u` / `ctrl-r` call on the canvas (`key_normal`).
-        let key = |cx: &mut VisualTestContext, k: &str| {
-            wb.update(cx, |t, cx| {
-                let m = &mut t.live_mut().unwrap().model;
-                let calls = if k == "u" { m.undo() } else { m.redo() };
-                assert!(calls.is_empty(), "no daemon call: {calls:?}");
-                cx.notify();
-            });
-            cx.run_until_parked();
-        };
-        wb.update_in(cx, |t, _, cx| t.toggle_kids(1, cx));
+        // The canvas takes the keys (the new branch focused its composer).
+        cx.simulate_keystrokes("escape");
         cx.run_until_parked();
+        sent(&wb, cx);
+        let key = |cx: &mut VisualTestContext, k: &str| {
+            cx.simulate_keystrokes(k);
+            cx.update(|w, _| w.refresh());
+            cx.run_until_parked();
+            let calls = sent(&wb, cx);
+            assert!(calls.is_empty(), "{k}: no daemon call: {calls:?}");
+        };
+        key(cx, "X");
         assert_eq!(hidden(cx), kids);
         key(cx, "u");
         assert_eq!(hidden(cx), Vec::<WinId>::new());
@@ -1277,8 +1278,7 @@ mod tests {
         key(cx, "ctrl-r");
         assert_eq!(hidden(cx), kids);
         // Show them again: also one step, undone by hiding them again.
-        wb.update_in(cx, |t, _, cx| t.toggle_kids(1, cx));
-        cx.run_until_parked();
+        key(cx, "X");
         assert_eq!(hidden(cx), Vec::<WinId>::new());
         key(cx, "u");
         assert_eq!(hidden(cx), kids);
