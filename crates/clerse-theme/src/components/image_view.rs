@@ -78,15 +78,11 @@ pub fn image_view(
         |_, _, _| (),
         move |area: Bounds<Pixels>, (), window: &mut Window, _| {
             let Some(natural) = natural else { return };
+            let rem = window.rem_size();
             window.paint_shadows(
                 picture_bounds(area, natural),
-                Corners::all(u(4.).to_pixels(window.rem_size())),
-                &[BoxShadow {
-                    color: color_a(IMAGE_SHADOW_A),
-                    offset: point(px(0.), px(4.)),
-                    blur_radius: px(14.),
-                    spread_radius: px(0.),
-                }],
+                Corners::all(u(4.).to_pixels(rem)),
+                &[picture_shadow(rem)],
             );
         },
     )
@@ -150,9 +146,28 @@ pub fn image_view(
     div().size_full().flex().flex_col().child(stage).child(bar)
 }
 
+/// The picture's drop shadow (artifact `.tv-img img`: `0 4px 14px`), in design px that scale
+/// with the window's zoom like its corners.
+fn picture_shadow(rem: Pixels) -> BoxShadow {
+    BoxShadow {
+        color: color_a(IMAGE_SHADOW_A),
+        offset: point(px(0.), u(4.).to_pixels(rem)),
+        blur_radius: u(14.).to_pixels(rem),
+        spread_radius: px(0.),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// R-C3: at 72% zoom the shadow shrinks with the picture.
+    #[test]
+    fn the_shadow_scales_with_the_zoom() {
+        let s = picture_shadow(px(16. * 0.72));
+        assert!((f32::from(s.offset.y) - 4. * 0.72).abs() < 1e-4);
+        assert!((f32::from(s.blur_radius) - 14. * 0.72).abs() < 1e-4);
+    }
 
     #[test]
     fn the_checker_starts_with_the_darker_cell_like_the_css_gradient() {
