@@ -6,7 +6,7 @@ use crate::motion;
 use crate::shapes::{self, TabGeom, TabStyle};
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, App, Bounds, ClickEvent, ElementId, InteractiveElement, IntoElement, MouseButton,
+    AnyElement, App, Bounds, ClickEvent, ElementId, InteractiveElement, IntoElement,
     MouseDownEvent, ParentElement, Pixels, RenderOnce, SharedString, StatefulInteractiveElement,
     Styled, Window, canvas, div, px,
 };
@@ -476,29 +476,23 @@ pub(super) type DownHandler = Rc<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>
 /// Group name of a clickable tab: its meta text and kind icon brighten on hover.
 pub const TAB_GROUP: &str = "clerse-tab";
 
-/// `tab` with a click handler (pointer cursor, hover group), when it has one and an id scope.
+/// `tab` with a click handler (hover group), when it has one and an id scope. It shows the
+/// pointer cursor unless the head it sits in `drags` the window: then the head's grab cursor
+/// shows over it too (artifact `.play .cwin-head { cursor: grab }`, index.html 400).
 pub(super) fn clickable_tab(
     tab: Div,
     id: &Option<ElementId>,
     on: &Option<ClickHandler>,
-    down: &Option<DownHandler>,
+    drags: bool,
 ) -> AnyElement {
     match (id, on) {
         (Some(_), Some(h)) => {
             let h = h.clone();
-            let tab = tab
-                .id("win-tab")
+            tab.id("win-tab")
                 .group(TAB_GROUP)
-                .cursor_pointer()
-                .on_click(move |e, w, cx| h(e, w, cx));
-            match down {
-                Some(d) => {
-                    let d = d.clone();
-                    tab.on_mouse_down(MouseButton::Left, move |e, w, cx| d(e, w, cx))
-                }
-                None => tab,
-            }
-            .into_any_element()
+                .when(!drags, |t| t.cursor_pointer())
+                .on_click(move |e, w, cx| h(e, w, cx))
+                .into_any_element()
         }
         _ => tab.into_any_element(),
     }

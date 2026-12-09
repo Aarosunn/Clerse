@@ -203,7 +203,7 @@ impl ThreadWindow {
                 .viewer()
                 .picked(w.picked)
                 .on_minimize(self.emit_click(WinEvent::Minimise(id)))
-                .on_tab_down(move |e, w, cx| {
+                .on_head_down(move |e, w, cx| {
                     cx.stop_propagation();
                     on(WinEvent::Grab(id, e.position), w, cx)
                 });

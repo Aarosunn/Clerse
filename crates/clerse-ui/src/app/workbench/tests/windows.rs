@@ -427,3 +427,55 @@ fn a_views_corner_resizes_it_and_a_double_click_resets_it(cx: &mut TestAppContex
         )
     });
 }
+
+/// A left-button drag from `at` by `by` screen px: press, one held move, release.
+fn drag_by(cx: &mut VisualTestContext, at: Point<Pixels>, by: Point<Pixels>) {
+    let m = Modifiers::default();
+    cx.simulate_mouse_move(at, None, m);
+    cx.simulate_mouse_down(at, MouseButton::Left, m);
+    cx.simulate_mouse_move(at + by, Some(MouseButton::Left), m);
+    cx.simulate_mouse_up(at + by, MouseButton::Left, m);
+    cx.run_until_parked();
+}
+
+/// The bounds of window `id`'s head drag zone (`WindowFrame::on_head_down`).
+fn head_of(cx: &mut VisualTestContext, id: WinId) -> gpui::Bounds<Pixels> {
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    let sel = Box::leak(format!("win-head-frame-{id}").into_boxed_str());
+    cx.debug_bounds(sel)
+        .unwrap_or_else(|| panic!("window {id} has a head drag zone"))
+}
+
+/// C8: the whole free head row drags a View, not only its tab: a press just left of the
+/// controls moves it like a press on the tab (artifact `.cwin-head`, a row the window's width).
+#[gpui::test]
+fn a_view_drags_from_the_free_end_of_its_head(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with_tabs(cx);
+    let id = crate::viewer::view_win(1);
+    let before = rect_of(&wb, cx, id);
+    let zoom = wb.read_with(cx, |t, _| t.camera.zoom);
+    let head = head_of(cx, id);
+    let win = cx
+        .debug_bounds(Box::leak(format!("win-{id}").into_boxed_str()))
+        .unwrap();
+    // The zone reaches past the tab, to the controls: its right end is near the window's.
+    assert!(
+        head.right() > win.origin.x + win.size.width * 0.7,
+        "{head:?} in {win:?}"
+    );
+    drag_by(
+        cx,
+        point(head.right() - px(4.), head.center().y),
+        point(px(60.), px(30.)),
+    );
+    let after = rect_of(&wb, cx, id);
+    assert!(
+        (after.x - (before.x + 60. / zoom)).abs() < 0.01,
+        "{before:?} {after:?}"
+    );
+    assert!(
+        (after.y - (before.y + 30. / zoom)).abs() < 0.01,
+        "{before:?} {after:?}"
+    );
+}
