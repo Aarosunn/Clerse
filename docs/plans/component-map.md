@@ -1,0 +1,80 @@
+# Component map: artifact canvas → `clerse-theme` (C0, 2026-12-08)
+
+Which `clerse-theme` piece draws each element of the artifact's canvas page (`artifact/index.html`, the `.play`
+screen; the Hub is `menu.js` / night 1 and not here). Before writing any UI piece, find its row; a new shape or
+component goes in `clerse-theme` with a gallery entry (Rules: "Reuse before writing").
+
+**Maintained by every UI batch:** a batch that adds, replaces or retires a component updates the rows it touches
+(the Rust column and notes) in the same commit. Batch ids are `docs/plans/port-run-2.md` "Batches".
+
+Paths: `TH/` = `crates/clerse-theme/src/`, `c/` = `TH/components/`, `s/` = `TH/shapes/`. "IX n" = `index.html`
+line n. "new in C0" pieces are on gallery page 3 (`clerse --fixture gallery-parts`).
+
+## Frame, rail, bars
+
+| Artifact element | Rust (theme) | Notes |
+|---|---|---|
+| Clay frame + popouts `.clf .cclay` IX 1238 | `c/frame.rs` `frame`, `FrameNotch`; `s/frame.rs` `canvas_outline`, `paint_frame` | done |
+| Dot grid `.dots` IX 310, cursor dot stream IX 2141 | `s/lines.rs` `paint_dot_grid(_around)`; stream colours `tokens` `STREAM_*` | done |
+| Rail `.rail` IX 1241-1266 (logo, Add, `?`, Waiting, Clerse, Settings) | `c/rail.rs` `rail`, `RailAction` | new in C1: `RailAction` set changes (drop Search / Canvas / Daemon) |
+| Rail `?` keycap `.rl-keys` IX 1263 | `c/basic.rs` `kbd(..).soft()` | C1 / C4 |
+| Keys sheet (`?`) | `c/menu.rs` `keys_sheet`, `keys_panel` | C4: content only |
+| Crumb `.pcrumb` IX 1267 + chat switcher | `c/frame.rs` `crumb`, `Crumb`; `tokens::SWITCHER_W` | done |
+| Bottom bar `.pzoom` IX 940 (zoom, Tidy, Section, Focus, Add) | `c/frame.rs` `bottom_bar`, `BarAction` | C11 (Section), C14 (Tidy) |
+| Add menu `.pzoom .pb-menu` IX 1297-1300, opened from the rail's Add as `.rl-drawer` (`addOpen` IX 4878) | `c/rail.rs` `DrawerRow`; `s/frame.rs` `rail_drawer` | C2a: rows Chat / Note / Image / File |
+| Minimap `.pmap` IX 1280-1292 | `c/frame.rs` `minimap_header(_on)`, `minimap_tile`, `minimap_lines`, `minimap_viewport` | C28 verifies |
+| Launch splash `.wsplash` IX 5315 | `TH/mark.rs`, `mark_data.rs`, `motion.rs` | C28 verifies |
+
+## Chat window
+
+| Artifact element | Rust (theme) | Notes |
+|---|---|---|
+| Chat window `.play .cwin` IX 399, body `.cwin-body` IX 368 | `c/window.rs` `window_frame`, `WindowFrame`, `window_shadow` | C5 default size is app state |
+| Folder tab / head `.cwin-head` IX 360, 400 (`cursor: grab`) | `c/tab.rs` `folder_tab`, `TabLead`, `Pill`; `s/tab.rs` | drag zone + cursor: `c/hit_zones.rs` `HitZone::Head` (new in C0), wired in C8 |
+| Window controls `.cwin-ctl` IX 366 (min, Expand, close) | `c/window.rs` `WindowFrame::controls`, `on_minimize`, `on_maximize`, `on_close` | C12 wires Expand |
+| Resize handles `.rs-r` / `.rs-b` / `.rs-c` IX 1081-1084 | `c/hit_zones.rs` `HandleSpec::CHAT`, `zone_at`, `HitZone::cursor` (new in C0) | C6 (resize), C7 (double-click reset) |
+| Folded chat `.cwin.min` IX 408-412 | `c/stack.rs` `folded`, `folded_pill`, `minimised_view` | done |
+| Full screen `.cwin.maxed` IX 416-420 | `c/window.rs` (frame); layout is app state | new in C12: column 1000 px, zoom 80 %, hides Views / minimap / radials / left popups |
+| Description line `.cdesc` IX 5156 | none yet | new in C19u |
+| Your message `.cwin .bubble` IX 370, 564 | `c/content.rs` `bubble`, `bubble_with` | done |
+| Reply prose `.cwin .prose` IX 371 + Markdown | `c/content.rs` `prose`; `c/markdown.rs` `markdown` | done |
+| Hover message actions `.mact` IX 565 (retry, edit, copy) | none yet | new in C18, beside the attempts pill |
+| Attempts `‹ n/N ›` `.batt` IX 1307-1314, `attDraw` IX 2419 | `c/attempts.rs` `attempts_pill`, `Attempts` (new in C0) | C18 wires it; "ran tools" mark included |
+| Tool rows / groups `.tgroup` `.trow` IX 537-546 | `c/content.rs` `tool_row`, `quiet_row`, `tool_dash`, `tool_folded`, `ToolMark` | done |
+| Permission card + AskUserQuestion | `c/content.rs` `permission_card(_with)`, `PermOption`; `c/choice.rs` `choice` | done |
+| Plan card / Progress items | `c/content.rs` `plan_card`, `progress_items`, `plan_note`, `PlanMark` | C25u merges into one tab |
+| Countdown bar (permission wait) | `c/content.rs` `countdown_bar` | done |
+| Drop zone `.cdrop` IX 468 | none (app draws) | unchanged |
+| Subagent strip `.cagents` IX 5255, panel `.ag-panel` IX 5271 | none yet | new in C24b (strip), C24c (directory, full-screen tabs drop-down) |
+
+## Composer
+
+| Artifact element | Rust (theme) | Notes |
+|---|---|---|
+| Composer `.ccomposer` IX 372, 989 | `c/composer.rs` `Composer::full`, `Composer::compact`, `ComposerHit` | done |
+| Attachment chips `.cchips` IX 452, `.bfiles` IX 466 | `c/composer.rs` `Composer::chips`; `c/content.rs` `attach_button`, `attach_icon` | done |
+| Queue `.cqueued` IX 47 | `c/composer.rs` `Composer::queue` | done |
+| `+` menu / model picker `.cpop`, `.mpick` IX 1031, 1068 | `c/popover.rs` `popover`, `PopoverRow`, `Popover::columns`; `Composer::menu` | C3: `+` rows Upload a file / Add an image / New note / btw |
+| Context meter + pop `.cmeter`, `.ctxpop` IX 807 | `c/basic.rs` `context_meter`; `Composer` context rows | done |
+| Mode pill `.cwin-ctl button.pmode` IX 993-1000 | `c/mode_pill.rs` `mode_pill`, `PillTone` (new in C0) | C23u maps the four modes to tones |
+| Approvals-off cue (Bypass) IX 999-1000 | `c/mode_pill.rs` `PillTone::ApprovalsOff` (new in C0) | the artifact's only Bypass cue is the pill's brick look (IX 2208, 3902, 3975 are behaviour, not visuals) |
+| `/` and `@` suggestion list `.cpop.csug` IX 1047-1060 | `c/suggest.rs` `suggest_list`, `SuggestGeom`; `s/bumps.rs` `top_bulge` (new in C0) | C20b (slash), C22u (`@file`) |
+
+## Branches, Views, side popups, radials
+
+| Artifact element | Rust (theme) | Notes |
+|---|---|---|
+| Branch window `.bwin` IX 70-154 | `c/window.rs` `window_frame` (same as chats) | C13 placement; resize / drag share `c/hit_zones.rs` |
+| Branch / View lines `.blinks` IX 68-69, `path.vlink` IX 890 | `c/frame.rs` `connector`, `LineKind`; `s/lines.rs` `boxy_line`, `paint_boxy_line`, `paint_dashed_line` | done |
+| View window `.tfloat` IX 652, `.tview` IX 691, head `.dv-head` IX 854 | `c/window.rs` `WindowFrame::viewer`; `c/stack.rs` `tab_stack`, `StackTab` | done |
+| View tabs / chips `.tf-t` IX 278 | `c/stack.rs` `tab_stack`; `tokens` `VIEW_CHIP_*` | done |
+| View resize handles `.tview .rs-*` IX 717-719 | `c/hit_zones.rs` `HandleSpec::VIEW` (new in C0) | Views already resize in Rust; adopt the spec when C6 touches it |
+| View diff / file bodies | `c/diff.rs` `diff_split`, `diff_stacked`, `diff_block`; `c/markdown.rs` | done |
+| Section frames (per chat) | `c/stack.rs` `section`, `section_fill`, `section_with_detail` | C9 (drag carries it), C11 (toggle) |
+| Left popup shell `.vlib` IX 185-197, `.cside` IX 473-480, `.tpanel` IX 629-640 | `c/left_popup.rs` `left_popup`, `left_popup_rect`, `left_popup_place`, `left_popup_origin`, `left_popup_outline` (new in C0; outline built on `s/frame.rs` `side_popout`) | one open at a time = app state (C15 / C16). `.inside` variant (border all round) not built: no batch needs it yet |
+| btw panel `.cside` IX 473 | today `c/radial.rs` `popout_clay` + `BTW_*` tokens | C16 moves it onto `left_popup` (fill `#221E1D`, not `POPOUT_BG`) and retires `popout_clay` |
+| Views list `.vlib` IX 185, `libPos` IX 3109 | today `c/views_panel.rs` `views_panel` (with Tile) | new in C15: rows inside `left_popup`; Tile button goes |
+| btw history list | today a View-like window (`clerse-ui` `btw/`) | new in C16: rows inside the btw `left_popup` |
+| Hover radials `.radial` IX 163-185, `mkRing` IX 3199-3240 (90 ms open, 200 ms linger: `FAN_OPEN_DELAY_MS`, `FAN_LINGER_MS`) | `c/radial.rs` `arc_fan`, `fan_item_centres`, `fan_hit`, `fan_item_at`, `fan_progress`; `s/bumps.rs` `arc_bump` (new in C0) | C17 wires them and then deletes the old `half_ring` / `RingButton` / `RADIAL_DISC` set |
+| Radial round button `.rbtn` IX 175-181 (badge `.rn`) | `c/radial.rs` `round_button`, `RoundButton` (new in C0) | |
+| Tooltips | `c/views_panel.rs` `text_tip` | done |
