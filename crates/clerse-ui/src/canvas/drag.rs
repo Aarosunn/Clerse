@@ -1,0 +1,476 @@
+//! Moving a chat or branch by its head (C8; artifact `drag(head, …)`, index.html 2279-2290, a
+//! branch's head 3001-3008), and the hold that routes a held pointer to a move or a resize.
+//!
+//! A left press on a window's head (`HitZone::Head`, the frame's free head row) selects it and
+//! starts a [`Move`]; the press on a resize handle starts a `canvas::resize::Resize`. Both live
+//! in one [`Hold`], so the workbench has one pointer path: a held move goes to [`Hold`]'s
+//! window, the release (caught in the capture phase, wherever the button comes up) ends it.
+//!
+//! While the button is held the moved windows' top-lefts are session overrides
+//! (`UiState::win_pos`): the pointer's move over the zoom, the head kept reachable on screen
+//! ([`keep_reachable`]). The release saves them once as placements (`canvas.set`) in ONE undo
+//! step, "move chat" (a branch: "move <its name>"), like the artifact's `UNDO.pushL`; a press
+//! that did not move saves nothing and leaves no step. A move carries a list of windows: in C8
+//! only the pressed one; C9 adds its section (Views, branches, frame) to [`Move::start`].
+//!
+//! Not ported: the artifact's lift (`.lifted`: scale 1.012 and a deeper shadow while held) and
+//! drop (`.dropped`, a 220 ms settle): Rust has no lift shadow token nor a scale transform for
+//! a window. No glide either: Rust windows do not glide, so nothing lags the pointer.
+
+use std::collections::HashMap;
+
+use clerse_protocol::{Call, CanvasLayout};
+use clerse_theme::components::HitZone;
+use gpui::{Context, CursorStyle, IntoElement, Pixels, Point, Styled, Window, canvas};
+
+use crate::app::chrome;
+use crate::app::workbench::{Source, Workbench};
+use crate::canvas::paint::size_f;
+use crate::canvas::placement;
+use crate::canvas::resize::Resize;
+use crate::canvas::scene::{Rect, Win, WinId, WinKind};
+use crate::state::Model;
+
+/// How much of a moved window stays on screen across (canvas px): its left part may leave
+/// the screen up to this much short of its width, its right part likewise (artifact
+/// `keepReachable`, index.html 2274).
+pub const REACH_X: f32 = 140.;
+/// Its top stays at least this far below the screen's top ...
+pub const REACH_TOP: f32 = 4.;
+/// ... and this far above its bottom, so its head can be grabbed again.
+pub const REACH_BOTTOM: f32 = 48.;
+
+/// A window held by the pointer: resized by an edge, or moved by its head.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Hold {
+    Resize(Resize),
+    Move(Move),
+}
+
+impl Hold {
+    /// The cursor while held, wherever the pointer goes: the zone's own, a closed hand for a
+    /// move (artifact `.cwin-head.dragging { cursor: grabbing }`, index.html 401).
+    pub fn cursor(&self) -> CursorStyle {
+        match self {
+            Hold::Resize(r) => r.zone.cursor(),
+            Hold::Move(_) => CursorStyle::ClosedHand,
+        }
+    }
+}
+
+/// A head drag in progress.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Move {
+    /// The window pressed.
+    pub id: WinId,
+    /// The pointer where it was pressed (screen px).
+    pub from: Point<Pixels>,
+    /// The pressed window's size (canvas px), to keep it reachable.
+    pub size: (f32, f32),
+    /// Every window the move carries, with its top-left when pressed (canvas px); the pressed
+    /// window first. C8: only it.
+    pub start: Vec<(WinId, (f32, f32))>,
+    /// The undo step's name.
+    pub label: String,
+}
+
+/// The top-left a window at `start` (canvas px) takes when the pointer moved `delta` screen px
+/// from the press at camera `zoom`.
+pub fn moved(start: (f32, f32), delta: (f32, f32), zoom: f32) -> (f32, f32) {
+    (start.0 + delta.0 / zoom, start.1 + delta.1 / zoom)
+}
+
+/// The top-left `at` of a window `w` wide (canvas px), pulled back so its head stays reachable
+/// in `view`, the canvas rect on screen (canvas px): at least [`REACH_X`] of it across, its top
+/// between [`REACH_TOP`] below the screen's top and [`REACH_BOTTOM`] above its bottom. A view
+/// too small for that keeps the low bound (artifact `clampN`).
+pub fn keep_reachable(at: (f32, f32), w: f32, view: Rect) -> (f32, f32) {
+    let clamp = |v: f32, lo: f32, hi: f32| v.max(lo).min(hi.max(lo));
+    (
+        clamp(at.0, view.x - w + REACH_X, view.x + view.w - REACH_X),
+        clamp(at.1, view.y + REACH_TOP, view.y + view.h - REACH_BOTTOM),
+    )
+}
+
+/// Whether window `w` moves by its head: an open chat or branch window that is a real thread
+/// (not the empty project's "New chat", which has no node to save a spot for). A folded window
+/// is a tab (a click unparks it). The guard point for full screen (C12): an expanded window
+/// does not move (artifact `box.before`), so its check belongs here.
+pub fn movable(w: &Win) -> bool {
+    w.kind == WinKind::Thread && w.id != crate::derive::EMPTY_WIN && !w.folded
+}
+
+/// The undo step's name for moving window `w`: "move chat" for a chat, "move <name>" for a
+/// branch (artifact index.html 2290, 3007).
+pub fn label(w: &Win, is_chat: bool) -> String {
+    if is_chat {
+        "move chat".into()
+    } else {
+        format!("move {}", w.title)
+    }
+}
+
+/// The windows of `start` that a drag left somewhere else, at their new top-lefts: their
+/// overrides in `pos` (the drag's) are taken out either way.
+pub fn landed(
+    start: &[(WinId, (f32, f32))],
+    pos: &mut HashMap<WinId, (f32, f32)>,
+) -> Vec<(WinId, (f32, f32))> {
+    start
+        .iter()
+        .filter_map(|&(id, from)| pos.remove(&id).filter(|&to| to != from).map(|to| (id, to)))
+        .collect()
+}
+
+/// Save windows `to` (their new top-lefts) as placements in one undo step named `label`; each
+/// keeps its stored size, or its derived one (0) when it has none. Nothing (no call, no step)
+/// when nothing moved.
+pub fn save_move(
+    model: &mut Model,
+    windows: &[Win],
+    to: &[(WinId, (f32, f32))],
+    label: &str,
+) -> Vec<Call> {
+    if to.is_empty() {
+        return vec![];
+    }
+    let saved: CanvasLayout = model.layout.clone().unwrap_or_default();
+    let rects: HashMap<WinId, Rect> = to
+        .iter()
+        .map(|&(id, (x, y))| {
+            let (w, h) = placement::find(&saved, id).map_or((0., 0.), |p| (p.w as f32, p.h as f32));
+            (id, Rect { x, y, w, h })
+        })
+        .collect();
+    let nodes = &model.nodes;
+    let is_root = |w: WinId| {
+        nodes
+            .iter()
+            .any(|n| n.id as WinId == w && n.parent_id.is_none())
+    };
+    let layout = placement::place(&saved, windows, &rects, is_root);
+    model.set_layout(layout, Some(label))
+}
+
+/// An empty element that, while drawn, sets the cursor of the whole window to `style` (over
+/// any element's own), so a held drag keeps its cursor wherever the pointer goes.
+pub fn hold_cursor(style: CursorStyle) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |_, _, w, _| w.set_window_cursor_style(style),
+    )
+    .absolute()
+    .size_0()
+}
+
+impl Workbench {
+    /// A left press on hit zone `zone` of window `id` at screen point `at`: a move by the head,
+    /// or a resize by an edge.
+    pub(crate) fn start_hold(&mut self, id: WinId, zone: HitZone, at: Point<Pixels>) {
+        match zone {
+            HitZone::Head => self.start_move(id, at),
+            _ => self.start_resize(id, zone, at),
+        }
+    }
+
+    /// The held pointer moved to `to`.
+    pub(crate) fn hold_moved(
+        &mut self,
+        to: Point<Pixels>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        match &self.win_hold {
+            Some(Hold::Resize(r)) => {
+                let r = *r;
+                self.resize_window(r, to, cx)
+            }
+            Some(Hold::Move(_)) => self.move_window(to, window, cx),
+            None => {}
+        }
+    }
+
+    /// The button came up: the hold ends, saved once if it changed anything. True when one ended.
+    pub(crate) fn end_hold(&mut self) -> bool {
+        match self.win_hold.take() {
+            Some(Hold::Resize(r)) => self.end_resize(r),
+            Some(Hold::Move(m)) => self.end_move(m),
+            None => return false,
+        }
+        true
+    }
+
+    /// A press on the head of window `id` (live mode, [`movable`]): the move starts from where it
+    /// is drawn.
+    fn start_move(&mut self, id: WinId, at: Point<Pixels>) {
+        let Some(w) = self.scene.windows.iter().find(|w| w.id == id) else {
+            return;
+        };
+        let Some(l) = self.live_ref().filter(|_| movable(w)) else {
+            return;
+        };
+        let is_chat = l
+            .model
+            .nodes
+            .iter()
+            .any(|n| n.id as WinId == id && n.parent_id.is_none());
+        self.win_hold = Some(Hold::Move(Move {
+            id,
+            from: at,
+            size: (w.rect.w, w.rect.h),
+            start: vec![(id, (w.rect.x, w.rect.y))],
+            label: label(w, is_chat),
+        }));
+    }
+
+    /// The held head moved to `to`: the pressed window follows the pointer, kept reachable on
+    /// screen, and every carried window moves by the same amount (session overrides).
+    fn move_window(&mut self, to: Point<Pixels>, window: &Window, cx: &mut Context<Self>) {
+        let Some(Hold::Move(m)) = &self.win_hold else {
+            return;
+        };
+        let Some(&(_, start)) = m.start.first() else {
+            return;
+        };
+        let d = to - m.from;
+        let (w, h) = size_f(window.viewport_size());
+        let view = self.camera.visible(chrome::canvas_rect(w, h));
+        let at = keep_reachable(
+            moved(start, (f32::from(d.x), f32::from(d.y)), self.camera.zoom),
+            m.size.0,
+            view,
+        );
+        let (dx, dy) = (at.0 - start.0, at.1 - start.1);
+        let spots: Vec<_> = m
+            .start
+            .iter()
+            .map(|&(id, (x, y))| (id, (x + dx, y + dy)))
+            .collect();
+        if let Some(l) = self.live_mut() {
+            l.ui.win_pos.extend(spots);
+            l.dirty = true;
+            cx.notify();
+        }
+    }
+
+    /// The head came up: the windows the drag left elsewhere are saved once, one undo step; a
+    /// press without a move saves nothing.
+    fn end_move(&mut self, m: Move) {
+        let Source::Live(l) = &mut self.source else {
+            return;
+        };
+        let to = landed(&m.start, &mut l.ui.win_pos);
+        let calls = save_move(&mut l.model, &self.scene.windows, &to, &m.label);
+        l.send_all(calls);
+        l.dirty = true;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::canvas::scene::{Body, TabStatus};
+    use crate::state::tests::node;
+    use clerse_protocol::{Project, Role, WindowKind, WindowPlacement};
+    use serde_json::json;
+
+    #[test]
+    fn a_move_is_the_pointers_move_over_the_zoom() {
+        assert_eq!(moved((100., 200.), (60., -40.), 1.), (160., 160.));
+        assert_eq!(moved((100., 200.), (60., -40.), 0.5), (220., 120.));
+        assert_eq!(moved((-30., 10.), (0., 0.), 0.8), (-30., 10.));
+    }
+
+    const VIEW: Rect = Rect {
+        x: -100.,
+        y: 50.,
+        w: 1000.,
+        h: 800.,
+    };
+
+    #[test]
+    fn a_window_in_view_is_not_pulled_back() {
+        assert_eq!(keep_reachable((300., 400.), 600., VIEW), (300., 400.));
+    }
+
+    #[test]
+    fn a_dragged_window_keeps_140_px_on_screen_and_its_head_reachable() {
+        // Off the left: its right 140 px stay on screen.
+        assert_eq!(
+            keep_reachable((-2000., 400.), 600., VIEW).0,
+            -100. - 600. + 140.
+        );
+        // Off the right: its left 140 px stay.
+        assert_eq!(keep_reachable((5000., 400.), 600., VIEW).0, 900. - 140.);
+        // Above the top: 4 px below it; below the bottom: 48 px above it.
+        assert_eq!(keep_reachable((0., -900.), 600., VIEW).1, 54.);
+        assert_eq!(keep_reachable((0., 9000.), 600., VIEW).1, 850. - 48.);
+    }
+
+    #[test]
+    fn a_view_too_small_keeps_the_low_bound() {
+        let tiny = Rect {
+            x: 0.,
+            y: 0.,
+            w: 100.,
+            h: 30.,
+        };
+        // A 100 px window in a 100 x 30 view: hi < lo on both axes (x: 40 > -40, y: 4 > -18),
+        // so the low bound wins, as `clampN`.
+        assert_eq!(keep_reachable((500., 500.), 100., tiny), (40., 4.));
+    }
+
+    fn win(id: WinId, kind: WinKind, title: &str) -> Win {
+        Win {
+            id,
+            section: None,
+            kind,
+            title: title.into(),
+            meta: None,
+            status: TabStatus::None,
+            turn_time: None,
+            folded: false,
+            stack: None,
+            dimmed: false,
+            scroll_end: false,
+            picked: false,
+            linked: false,
+            tabs: vec![],
+            scale: 1.,
+            branch: None,
+            rect: Rect {
+                x: 10.,
+                y: 20.,
+                w: 600.,
+                h: 500.,
+            },
+            body: Body::Empty,
+        }
+    }
+
+    #[test]
+    fn only_a_real_open_thread_moves() {
+        assert!(movable(&win(1, WinKind::Thread, "a")));
+        assert!(!movable(&win(
+            crate::derive::EMPTY_WIN,
+            WinKind::Thread,
+            "New chat"
+        )));
+        assert!(!movable(&Win {
+            folded: true,
+            ..win(1, WinKind::Thread, "a")
+        }));
+        assert!(!movable(&win(
+            crate::viewer::view_win(1),
+            WinKind::Diff,
+            "v"
+        )));
+    }
+
+    #[test]
+    fn a_chat_move_says_move_chat_and_a_branch_its_name() {
+        assert_eq!(label(&win(1, WinKind::Thread, "main"), true), "move chat");
+        assert_eq!(
+            label(&win(5, WinKind::Thread, "second"), false),
+            "move second"
+        );
+    }
+
+    #[test]
+    fn landed_keeps_only_what_moved_and_takes_the_overrides() {
+        let start = vec![(1, (10., 20.)), (2, (0., 0.))];
+        let mut pos = HashMap::from([(1, (40., 20.)), (2, (0., 0.)), (9, (1., 1.))]);
+        assert_eq!(landed(&start, &mut pos), vec![(1, (40., 20.))]);
+        assert_eq!(
+            pos,
+            HashMap::from([(9, (1., 1.))]),
+            "the drag's overrides go"
+        );
+    }
+
+    /// A connected model with project 1 open: chat 1 (a stored 700 x 400 placement) with
+    /// branch 5.
+    fn model() -> Model {
+        let mut m = Model::new("/w");
+        m.on_connected();
+        let p = Project {
+            id: 1,
+            path: "/w".into(),
+            name: "w".into(),
+            created_at: 0,
+            ..Default::default()
+        };
+        m.on_response(&Call::ProjectList {}, Ok(json!([p])));
+        let nodes = vec![node(1, None, Role::User), node(5, Some(1), Role::User)];
+        m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
+        let layout = CanvasLayout {
+            camera: None,
+            windows: vec![WindowPlacement {
+                kind: WindowKind::Chat,
+                id: 1,
+                x: 10.,
+                y: 20.,
+                w: 700.,
+                h: 400.,
+            }],
+        };
+        m.on_response(&Call::CanvasGet { project_id: 1 }, Ok(json!(layout)));
+        m
+    }
+
+    fn spot(m: &Model, kind: WindowKind, id: i64) -> Option<(f64, f64, f64, f64)> {
+        m.layout
+            .as_ref()?
+            .windows
+            .iter()
+            .find(|p| p.kind == kind && p.id == id)
+            .map(|p| (p.x, p.y, p.w, p.h))
+    }
+
+    #[test]
+    fn a_drag_is_one_undo_step_that_undo_puts_back_and_redo_moves_again() {
+        let mut m = model();
+        let wins = [
+            win(1, WinKind::Thread, "main"),
+            win(5, WinKind::Thread, "second"),
+        ];
+        let calls = save_move(&mut m, &wins, &[(1, (70., -20.))], "move chat");
+        assert!(
+            matches!(&calls[..], [Call::CanvasSet { project_id: 1, .. }]),
+            "{calls:?}"
+        );
+        // The chat keeps its stored size; the branch has no placement yet.
+        assert_eq!(spot(&m, WindowKind::Chat, 1), Some((70., -20., 700., 400.)));
+        let calls = save_move(&mut m, &wins, &[(5, (900., 30.))], "move second");
+        assert_eq!(calls.len(), 1);
+        assert_eq!(
+            spot(&m, WindowKind::Branch, 5),
+            Some((900., 30., 0., 0.)),
+            "derived size"
+        );
+        m.undo();
+        assert_eq!(
+            spot(&m, WindowKind::Branch, 5),
+            None,
+            "undo takes the branch move back"
+        );
+        assert_eq!(m.status, "undid move second");
+        m.undo();
+        assert_eq!(spot(&m, WindowKind::Chat, 1), Some((10., 20., 700., 400.)));
+        m.redo();
+        assert_eq!(
+            spot(&m, WindowKind::Chat, 1),
+            Some((70., -20., 700., 400.)),
+            "redo"
+        );
+    }
+
+    #[test]
+    fn a_press_without_a_move_saves_nothing_and_leaves_no_step() {
+        let mut m = model();
+        let wins = [win(1, WinKind::Thread, "main")];
+        assert_eq!(save_move(&mut m, &wins, &[], "move chat"), vec![]);
+        assert_eq!(m.undo(), vec![], "nothing to undo");
+        assert_eq!(spot(&m, WindowKind::Chat, 1), Some((10., 20., 700., 400.)));
+    }
+}

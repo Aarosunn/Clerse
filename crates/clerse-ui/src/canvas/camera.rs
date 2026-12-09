@@ -191,6 +191,14 @@ impl Follow {
 }
 
 impl Follow {
+    /// While a window is held (moved or resized by the pointer) the camera stays put: note `t`
+    /// as followed without moving, so neither the press's new selection nor the rect the drag
+    /// left is chased afterwards (a glide under a held window would slide it off the pointer).
+    pub fn track(&mut self, t: Target) {
+        self.key = Some((t.node, t.win, t.requests));
+        self.rect = Some(t.rect);
+    }
+
     /// The open project's saved camera was put back (or it had none): the camera may be saved.
     pub fn restored(&self) -> bool {
         self.restored
@@ -454,6 +462,33 @@ mod tests {
         assert!(
             f.step(target(6, taller2), away, 1., C, true, false)
                 .is_some()
+        );
+    }
+
+    #[test]
+    fn a_held_window_is_tracked_not_followed() {
+        let mut f = Follow::default();
+        let r = Rect {
+            x: 960.,
+            y: 500.,
+            w: 588.,
+            h: 220.,
+        };
+        assert_eq!(f.step(target(5, r), (0., 0.), 1., C, true, false), None);
+        // The press selected another window and the drag left it past the bottom bar.
+        let low = Rect { y: 900., ..r };
+        let mut untracked = f.clone();
+        assert!(
+            untracked
+                .step(target(6, low), (0., 0.), 1., C, true, false)
+                .is_some(),
+            "followed without the hold"
+        );
+        f.track(target(6, low));
+        assert_eq!(
+            f.step(target(6, low), (0., 0.), 1., C, true, false),
+            None,
+            "released: the camera stays where it was"
         );
     }
 

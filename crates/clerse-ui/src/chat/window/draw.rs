@@ -203,10 +203,23 @@ impl ThreadWindow {
                 .viewer()
                 .picked(w.picked)
                 .on_minimize(self.emit_click(WinEvent::Minimise(id)))
-                .on_tab_down(move |e, w, cx| {
+                .on_head_down(move |e, w, cx| {
                     cx.stop_propagation();
                     on(WinEvent::Grab(id, e.position), w, cx)
                 });
+        }
+        // A chat or branch moves by its head (C8): the press selects it and starts the move.
+        if crate::canvas::drag::movable(w) {
+            let on = self.on_event.clone();
+            frame = frame.on_head_down(move |e, w, cx| {
+                cx.stop_propagation();
+                on(WinEvent::Select(id), w, cx);
+                on(
+                    WinEvent::Hold(id, clerse_theme::components::HitZone::Head, e.position),
+                    w,
+                    cx,
+                )
+            });
         }
         if let Some(m) = tab_meta(w) {
             frame = frame.meta(m);
@@ -257,7 +270,7 @@ impl ThreadWindow {
                     if e.click_count == 2 {
                         on(WinEvent::ResetSize(id), w, cx)
                     } else {
-                        on(WinEvent::Resize(id, zone, e.position), w, cx)
+                        on(WinEvent::Hold(id, zone, e.position), w, cx)
                     }
                 },
             )

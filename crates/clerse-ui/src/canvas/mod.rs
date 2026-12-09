@@ -1,7 +1,9 @@
 //! The canvas: camera and fit, the world layer, layout and placement of windows, the scene
-//! data, selection, and the workbench's canvas-side impls (arrange, glide, chat switcher, save).
+//! data, selection, and the workbench's canvas-side impls (arrange, drag and resize, glide, chat
+//! switcher, save).
 
 pub mod camera;
+pub mod drag;
 pub mod fit;
 pub mod layout;
 pub mod paint;

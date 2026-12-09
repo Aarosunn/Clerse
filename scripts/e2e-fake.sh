@@ -6,7 +6,8 @@
 #   spot moves by the pointer's move) -> a prompt whose turn builds a plan from the task tools
 #   (plan card) -> B asks a btw -> btw -> branch -> chat close / reopen -> the pointer resizes
 #   the branch by its corner handle (its size is saved), nudges it, then double-clicks the handle
-#   (the default size comes back where it stands: the final state).
+#   (the default size comes back where it stands) -> the pointer drags the branch by its head
+#   (its new spot is saved as one undo step) -> u puts it back (the final state).
 # The pointer is a virtual device on the headless seat (scripts/lib/drive.sh, as in shot.sh);
 # its coordinates are the View's spot in the `view` shot. Two other mouse-only actions (a chat's
 # x, the btw's "Turn into branch") still make their daemon calls over the socket and the shots
@@ -279,7 +280,41 @@ park
 until_ok 5 branch_reset ||
   fail "reset: the branch did not take the default size 860 x 871.11 at $branch_spot; layout: $(q canvas.get '{"project_id":1}')"
 sleep 1
-shot size-reset                                   # the final state: the branch at a new chat's size
+shot size-reset                                   # the branch at a new chat's size
+
+# Drag the branch "second" by its head (a branch is a chat window: the same head drag, C8),
+# pressed on the free head between its tab and its controls at fixed px from the size-reset
+# shot: the saved spot (canvas.set x / y; the resize gave it a placement) must move by exactly
+# the pointer's move over the zoom (1 px slack), its size unchanged. The drop is one undo
+# step: `u` puts the spot back exactly.
+branch_rect() { q canvas.get '{"project_id":1}' | jq -c '[.windows[] | select(.kind == "branch") | {x, y, w, h}][0]'; }
+branch_from=$(branch_rect)
+# branch_moved_by DX DY: the saved spot is $branch_from moved by DX DY screen px (1 px slack),
+# at the camera's zoom, with the same size.
+branch_moved_by() {
+  q canvas.get '{"project_id":1}' | jq -e --argjson from "$branch_from" --argjson dx "$1" --argjson dy "$2" \
+    '.camera.zoom as $z | [.windows[] | select(.kind == "branch")][0]
+      | ((.x - $from.x) * $z - $dx | fabs) <= 1 and ((.y - $from.y) * $z - $dy | fabs) <= 1
+        and .w == $from.w and .h == $from.h' >/dev/null
+}
+branch_back() { [ "$(branch_rect)" = "$branch_from" ]; }
+pointer_hover 1200 104                            # the branch's head, right of its "second" tab
+pointer_down
+pointer_glide 1150 179
+sleep 0.5
+shot head-held                                    # half-way: the branch follows the held head
+pointer_glide 1100 254
+pointer_up
+park
+until_ok 5 branch_moved_by -100 150 ||
+  fail "head drag: the branch's spot did not move by (-100, +150) px at the zoom (head no longer at 1200,104?); was $branch_from, layout: $(q canvas.get '{"project_id":1}')"
+sleep 1
+shot head-dropped                                 # 100 px left, 150 px down from size-reset
+keys -k Escape -s 300 u
+until_ok 5 branch_back ||
+  fail "head drag undo: u did not put the branch back at $branch_from; layout: $(q canvas.get '{"project_id":1}')"
+sleep 1
+shot head-undone                                  # the final state: the branch back where it was
 # No zoomed-out overview after it: under headless sway a camera glide (the zoom keys) lands
 # seconds late and unevenly (seen: 89% or 80% two seconds after two steps from 90%).
 q node.list '{"project_id":1}' | jq -c '.[] | {id, parent_id, role, status, text: .content.text[0:60], tools: [.content.tools[]? | .name], off: .content.off_canvas}' > "$out/nodes.ndjson"

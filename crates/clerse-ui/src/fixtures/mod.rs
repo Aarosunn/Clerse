@@ -18,7 +18,7 @@ pub fn all_names() -> Vec<&'static str> {
 
 /// Dev-only canvas fixtures (not mockups): `canvas-md` shows Markdown through the real parser;
 /// `splash` is the empty canvas with the launch splash over it (main.rs turns the splash on).
-pub const DEV: [&str; 12] = [
+pub const DEV: [&str; 13] = [
     "canvas-md",
     "splash",
     "canvas-turns",
@@ -34,6 +34,8 @@ pub const DEV: [&str; 12] = [
     "canvas-keys",
     // C15: canvas-1 with its chat's Views list open (open, minimised, closed).
     "canvas-views",
+    // C8: canvas-1 after its chat was dragged by its head.
+    "canvas-moved",
 ];
 
 /// Menu and overlay fixtures: loaded by `menu::load` (a `MenuScene`, not a [`Scene`]).
@@ -140,6 +142,7 @@ pub fn load(name: &str) -> Option<Scene> {
         "canvas-views" => canvas_1(),
         "canvas-diff-failed" => canvas_diff(Some("Edit did not apply \u{b7} Nothing changed")),
         "canvas-resized" => canvas_resized(),
+        "canvas-moved" => canvas_moved(),
         "splash" => splash(),
         _ => return None,
     };
@@ -305,6 +308,19 @@ fn canvas_resized() -> Scene {
     for w in scene.windows.iter_mut().filter(|w| Some(w.id) == main) {
         w.rect.w -= 100.;
         w.rect.h -= 150.;
+    }
+    scene
+}
+
+/// C8: `canvas-1` with its chat 100 px right and 80 px down, the spot a head drag of
+/// (+100, +80) canvas px saves (`canvas::drag`); the scene draws a stored x / y as its rect.
+/// Only the chat moves (C9 carries its section); its branch lines follow it.
+fn canvas_moved() -> Scene {
+    let mut scene = canvas_1();
+    let main = scene.selected;
+    for w in scene.windows.iter_mut().filter(|w| Some(w.id) == main) {
+        w.rect.x += 100.;
+        w.rect.y += 80.;
     }
     scene
 }

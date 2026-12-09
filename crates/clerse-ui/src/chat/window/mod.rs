@@ -109,8 +109,9 @@ pub enum WinEvent {
     LinkHover(WinId, bool),
     /// Own item `i` of a View's progress tab: tick or untick it.
     ProgressItem(WinId, usize),
-    /// Mouse down on a chat or branch's resize handle at this screen point: a resize starts.
-    Resize(
+    /// A left press on a hit zone of a chat, branch or View at this screen point: on a resize
+    /// handle a resize starts, on a chat or branch's head a move (`canvas::drag::Hold`).
+    Hold(
         WinId,
         clerse_theme::components::HitZone,
         gpui::Point<gpui::Pixels>,
