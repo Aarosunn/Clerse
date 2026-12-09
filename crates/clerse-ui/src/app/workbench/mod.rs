@@ -430,6 +430,9 @@ impl Render for Workbench {
             .and_then(|l| l.stats.as_ref())
             .map(|_| std::time::Instant::now());
         self.measure_new_chat(window);
+        if !self.on_canvas() && self.win_hold.is_some() {
+            self.cancel_hold();
+        }
         self.refresh(cx);
         self.sync_views_popup(cx);
         self.sync_btw_panel();
@@ -456,10 +459,11 @@ impl Render for Workbench {
         }
         let win_h = size_f(window.viewport_size()).1;
         let splash = self.splash_overlay(window);
-        // A held head or handle keeps its cursor wherever the pointer goes.
+        // A held head or handle keeps its cursor wherever the pointer goes, on the canvas only.
         let hold_cursor = self
             .win_hold
             .as_ref()
+            .filter(|_| self.on_canvas())
             .map(|h| crate::canvas::drag::hold_cursor(h.cursor()));
 
         // A short fade-in from the canvas colour when the view changes (Canvas, Menu).
@@ -497,7 +501,13 @@ impl Render for Workbench {
             .on_action(cx.listener(|t, _: &SelectNext, w, cx| t.move_cursor(1, w, cx)))
             .on_action(cx.listener(|t, _: &SelectPrev, w, cx| t.move_cursor(-1, w, cx)))
             .on_action(cx.listener(|t, _: &FocusComposer, w, cx| t.focus_composer(w, cx)))
-            .on_action(cx.listener(|t, _: &FocusCanvas, w, cx| t.focus_canvas(w, cx)))
+            .on_action(cx.listener(|t, _: &FocusCanvas, w, cx| {
+                if t.win_hold.is_some() {
+                    t.cancel_hold();
+                    return cx.notify();
+                }
+                t.focus_canvas(w, cx);
+            }))
             .on_action(cx.listener(|t, _: &PanLeft, _, cx| t.pan_by(80., 0., cx)))
             .on_action(cx.listener(|t, _: &PanRight, _, cx| t.pan_by(-80., 0., cx)))
             .on_action(cx.listener(|t, _: &PanUp, _, cx| t.pan_by(0., 80., cx)))
@@ -552,6 +562,10 @@ impl Render for Workbench {
             // A press outside the rename field's box saves it (the press itself goes on). First,
             // so a shift-press below cannot stop the event before it.
             .capture_any_mouse_down(cx.listener(|t, e: &MouseDownEvent, w, cx| {
+                // A missed left release outside the window followed directly by a new left press.
+                if e.button == MouseButton::Left && t.end_hold() {
+                    cx.notify();
+                }
                 if t.renaming
                     .as_ref()
                     .is_some_and(|f| !t.in_rename_box(&f.input, e.position, cx))
@@ -609,10 +623,12 @@ impl Render for Workbench {
                     return t.drag_window(e.position, cx);
                 }
                 if t.win_hold.is_some() {
-                    if e.pressed_button == Some(MouseButton::Left) {
+                    if !t.on_canvas() {
+                        t.cancel_hold();
+                        cx.notify();
+                    } else if e.pressed_button == Some(MouseButton::Left) {
                         return t.hold_moved(e.position, w, cx);
-                    }
-                    if t.end_hold() {
+                    } else if t.end_hold() {
                         cx.notify();
                     }
                 }

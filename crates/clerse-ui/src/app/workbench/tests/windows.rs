@@ -892,3 +892,121 @@ fn reset_and_tidy_clear_an_active_window_hold(cx: &mut TestAppContext) {
         );
     });
 }
+
+/// R-A3 #3: Esc, starting a rename, and leaving the canvas (Tab to Hub) must cancel an active
+/// hold without saving, and moving over the Hub must not drag hidden canvas windows.
+#[gpui::test]
+fn esc_rename_and_leaving_canvas_cancel_active_hold_without_saving(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    let m = Modifiers::default();
+    sent(&wb, cx);
+
+    // 1. Esc mid-drag cancels the hold without saving.
+    let head = head_of(cx, 1).center();
+    cx.simulate_mouse_move(head, None, m);
+    cx.simulate_mouse_down(head, MouseButton::Left, m);
+    cx.simulate_mouse_move(head + point(px(40.), px(30.)), Some(MouseButton::Left), m);
+    cx.run_until_parked();
+    wb.read_with(cx, |t, _| {
+        assert!(t.win_hold.is_some());
+        assert!(!t.live_ref().unwrap().ui.win_pos.is_empty());
+    });
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    wb.read_with(cx, |t, _| {
+        assert!(t.win_hold.is_none(), "Esc must cancel an active hold");
+        assert!(
+            t.live_ref().unwrap().ui.win_pos.is_empty(),
+            "Esc must drop in-flight win_pos"
+        );
+    });
+    cx.simulate_mouse_up(head + point(px(40.), px(30.)), MouseButton::Left, m);
+    cx.run_until_parked();
+    assert!(
+        placements(&sent(&wb, cx)).is_empty(),
+        "Esc-cancelled drag must not save"
+    );
+
+    // 2. start_rename mid-drag cancels the hold without saving.
+    let head = head_of(cx, 1).center();
+    cx.simulate_mouse_move(head, None, m);
+    cx.simulate_mouse_down(head, MouseButton::Left, m);
+    cx.simulate_mouse_move(head + point(px(40.), px(30.)), Some(MouseButton::Left), m);
+    cx.run_until_parked();
+    wb.read_with(cx, |t, _| assert!(t.win_hold.is_some()));
+    wb.update_in(cx, |t, w, cx| t.start_rename(1, w, cx));
+    cx.run_until_parked();
+    wb.read_with(cx, |t, _| {
+        assert!(t.win_hold.is_none(), "start_rename must cancel active hold");
+        assert!(
+            t.live_ref().unwrap().ui.win_pos.is_empty(),
+            "start_rename must drop in-flight win_pos"
+        );
+    });
+    wb.update_in(cx, |t, w, cx| t.finish_rename(None, w, cx));
+    cx.simulate_mouse_up(head + point(px(40.), px(30.)), MouseButton::Left, m);
+    cx.run_until_parked();
+    assert!(
+        placements(&sent(&wb, cx)).is_empty(),
+        "rename-cancelled drag must not save"
+    );
+
+    // 3. Leaving the canvas (Tab to Hub) cancels the hold without saving; dragging on Hub does not move windows.
+    let head = head_of(cx, 1).center();
+    cx.simulate_mouse_move(head, None, m);
+    cx.simulate_mouse_down(head, MouseButton::Left, m);
+    cx.simulate_mouse_move(head + point(px(40.), px(30.)), Some(MouseButton::Left), m);
+    cx.run_until_parked();
+    wb.read_with(cx, |t, _| assert!(t.win_hold.is_some()));
+    cx.simulate_keystrokes("tab");
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    cx.simulate_mouse_move(head + point(px(90.), px(70.)), Some(MouseButton::Left), m);
+    cx.run_until_parked();
+    wb.read_with(cx, |t, _| {
+        assert!(!t.on_canvas(), "Tab left the canvas for the Hub");
+        assert!(
+            t.win_hold.is_none(),
+            "leaving canvas must cancel active hold"
+        );
+        assert!(
+            t.live_ref().unwrap().ui.win_pos.is_empty(),
+            "dragging over Hub must not move hidden canvas windows"
+        );
+    });
+    cx.simulate_mouse_up(head + point(px(90.), px(70.)), MouseButton::Left, m);
+    cx.run_until_parked();
+    assert!(
+        placements(&sent(&wb, cx)).is_empty(),
+        "canvas-leave-cancelled drag must not save"
+    );
+}
+
+/// R-A3 #1 (capture_any_mouse_down guard): a missed left release followed directly by a new
+/// left mouse-down (with no intervening move) must end the stale hold before the new press.
+#[gpui::test]
+fn missed_release_followed_by_new_left_press_ends_stale_hold(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    let m = Modifiers::default();
+    sent(&wb, cx);
+
+    let head = head_of(cx, 1).center();
+    cx.simulate_mouse_move(head, None, m);
+    cx.simulate_mouse_down(head, MouseButton::Left, m);
+    cx.simulate_mouse_move(head + point(px(40.), px(30.)), Some(MouseButton::Left), m);
+    cx.run_until_parked();
+    wb.read_with(cx, |t, _| assert!(t.win_hold.is_some()));
+
+    // No mouse_up and no mouse_move without Left: a fresh left press on bare canvas arrives.
+    let bare = point(px(10.), px(10.));
+    cx.simulate_mouse_down(bare, MouseButton::Left, m);
+    cx.run_until_parked();
+    wb.read_with(cx, |t, _| {
+        assert!(
+            t.win_hold.is_none(),
+            "a new left press must end any stale hold"
+        );
+        assert!(t.live_ref().unwrap().ui.win_pos.is_empty());
+    });
+    assert_eq!(placements(&sent(&wb, cx)).len(), 1, "stale hold saved once");
+}

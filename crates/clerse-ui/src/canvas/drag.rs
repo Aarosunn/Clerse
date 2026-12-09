@@ -251,6 +251,10 @@ impl Workbench {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
+        if !self.on_canvas() {
+            self.cancel_hold();
+            return cx.notify();
+        }
         match &self.win_hold {
             Some(Hold::Resize(r)) => {
                 let r = *r;

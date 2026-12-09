@@ -11,6 +11,7 @@ impl Workbench {
         // The press that began this double click armed a drag; its release was stopped.
         self.win_drag = None;
         self.tab_drag = None;
+        self.cancel_hold();
         // Only windows derive marked renamable (branches, Viewers, pinned files) have a key.
         let Some(key) = self.live_ref().and_then(|l| l.title_key.get(&id).cloned()) else {
             return;
