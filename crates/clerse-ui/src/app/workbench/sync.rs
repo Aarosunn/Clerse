@@ -242,12 +242,23 @@ impl Workbench {
             self.about_edit = None;
         }
         // The edited message's item in its window; the editor closes when the message is no longer
-        // drawn there (its chat went away, or the pill flipped to another attempt).
+        // drawn there (its chat went away, or the pill flipped to another attempt). Its bubble,
+        // not a `/clear` divider above it that belongs to the same node.
         let edit_at = match (&self.msg_edit, &self.source) {
-            (Some(e), Source::Live(l)) => (l.node_of_item.iter())
-                .filter(|(k, n)| k.0 == e.win() && **n == e.node())
-                .map(|(k, _)| k.1)
-                .min(),
+            (Some(e), Source::Live(l)) => {
+                let items = (self.scene.windows.iter())
+                    .find(|w| w.id == e.win())
+                    .and_then(|w| match &w.body {
+                        Body::Thread { items, .. } => Some(items),
+                        _ => None,
+                    });
+                items.and_then(|items| {
+                    (0..items.len()).find(|&i| {
+                        matches!(items[i], Item::User { .. })
+                            && l.node_of_item.get(&(e.win(), i)) == Some(&e.node())
+                    })
+                })
+            }
             _ => None,
         };
         if edit_at.is_none() {

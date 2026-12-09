@@ -226,6 +226,63 @@ fn flipping_away_from_an_edited_attempt_closes_its_editor(cx: &mut TestAppContex
     assert!(sent(&wb, cx).is_empty());
 }
 
+/// R-A7: a message right after a `/clear` divider shares its node with the divider; Edit opens
+/// the message's own editor, not one for the divider (which draws none and trapped the keys).
+#[gpui::test]
+fn edit_opens_on_the_first_message_after_a_clear(cx: &mut TestAppContext) {
+    let (wb, cx) = open_said(cx);
+    let mut user = node(3, Some(2), Role::User);
+    user.content.text = "After the clear".into();
+    user.content.session_epoch = 1;
+    let mut reply = node(4, Some(3), Role::Assistant);
+    reply.content.session_epoch = 1;
+    incoming(
+        &wb,
+        cx,
+        Incoming::msg(ServerMsg::event(Event::NodeCreated { node: user })),
+    );
+    incoming(
+        &wb,
+        cx,
+        Incoming::msg(ServerMsg::event(Event::NodeCreated { node: reply })),
+    );
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    // The divider and the message: two items of node 3.
+    let i = wb.read_with(cx, |t, _| {
+        let w = t.scene.windows.iter().find(|w| w.id == 1).unwrap();
+        let Body::Thread { items, .. } = &w.body else {
+            panic!("a thread")
+        };
+        let cleared = (items.iter())
+            .position(|it| matches!(it, Item::Cleared { fresh: false }))
+            .expect("the divider");
+        assert_eq!(t.live_ref().unwrap().node_of_item[&(1, cleared)], 3);
+        cleared + 1
+    });
+    let b = cx
+        .debug_bounds(sel(format!("msg-1-{i}")))
+        .expect("the message is drawn");
+    cx.simulate_mouse_move(b.center(), None, Modifiers::default());
+    cx.run_until_parked();
+    click_on(cx, sel(format!("edit-1-{i}")));
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("edit-form").is_some(),
+        "the bubble is an editor"
+    );
+    cx.simulate_input(" again");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(
+        sent(&wb, cx),
+        vec![Call::TurnResend {
+            node_id: 3,
+            prompt: Some("After the clear again".into())
+        }]
+    );
+}
+
 /// R-A7: a retry made elsewhere (another client, the socket) while reply 2 is selected: the
 /// selection would stay in the attempt no longer shown, and the next prompt would go there. It
 /// moves to the shown chain, so Enter continues the attempt on screen.
