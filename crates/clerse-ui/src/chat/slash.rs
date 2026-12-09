@@ -552,7 +552,8 @@ impl SlashMenu {
         if !self.shows() {
             self.opened += 1;
         }
-        self.kind = None;
+        // Shut, the `@word` query too: a late files answer must not replace the message.
+        self.shut();
         self.message = Some(message);
     }
 
@@ -906,6 +907,18 @@ mod tests {
         assert!(m.take_ask("cra"));
         m.update("see @cra", 8, &[]);
         assert_eq!(m.wants_files(), None);
+    }
+
+    #[test]
+    fn a_late_files_answer_never_replaces_a_message_the_box_says() {
+        // R-B4: `say` (e.g. the busy /clear refusal) left the `@word` query set, so its late
+        // files answer could replace the message.
+        let mut m = SlashMenu::default();
+        m.update("@cr", 3, &[]);
+        m.say("a turn is running".into());
+        m.offer_files("cr", strs(&["crates/a.rs"]));
+        assert_eq!(m.message.as_deref(), Some("a turn is running"));
+        assert!(!m.is_open());
     }
 
     #[test]
