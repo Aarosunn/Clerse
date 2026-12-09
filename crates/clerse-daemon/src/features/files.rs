@@ -9,10 +9,11 @@ use crate::App;
 use crate::drivers::claude::{bad_request, internal, not_found};
 use clerse_protocol::{ProjectFiles, ProjectId, RpcError};
 use ignore::WalkBuilder;
+use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::io;
 use std::path::{Component, Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// Default number of matching paths returned when the client omits `limit`.
@@ -21,6 +22,9 @@ pub(crate) const DEFAULT_LIMIT: u32 = 50;
 pub(crate) const MAX_LIMIT: u32 = 500;
 /// Maximum filesystem entries inspected in a single walk before marking `truncated: true`.
 const MAX_WALK_ENTRIES: usize = 20_000;
+/// Maximum entries inspected inside any single directory so one huge unignored directory cannot
+/// exhaust `MAX_WALK_ENTRIES` before sibling directories like `src/` are reached.
+const MAX_DIR_ENTRIES: usize = 2_000;
 /// Wall-clock budget for a single walk before marking `truncated: true`.
 const MAX_WALK_DURATION: Duration = Duration::from_millis(2_000);
 /// Check the wall clock every N entries to avoid syscall overhead on every entry.
@@ -221,70 +225,91 @@ fn walk_files_bounded(
     let mut visited = 0usize;
     let mut walk_truncated = false;
     let mut matches: Vec<((u8, usize), String)> = Vec::new();
-    let mut queue = std::collections::VecDeque::new();
-    queue.push_back(root.to_path_buf());
+    let per_dir_cap = MAX_DIR_ENTRIES.min((max_entries / 2).max(1));
 
-    // Breadth-first walk (one directory level at a time) so an alphabetically early deep subtree
-    // cannot exhaust `max_entries` before shallower directories like `src/` are visited.
-    'bfs: while let Some(dir) = queue.pop_front() {
-        let mut builder = WalkBuilder::new(&dir);
-        builder
-            .max_depth(Some(1))
-            .hidden(false)
-            .follow_links(false)
-            .git_ignore(true)
-            .git_exclude(true)
-            .git_global(true)
-            .require_git(false)
-            .ignore(false)
-            .parents(true)
-            .sort_by_file_name(|a, b| a.cmp(b))
-            .filter_entry(|entry| entry.depth() == 0 || entry.file_name() != OsStr::new(".git"));
+    // One WalkBuilder for the whole tree so global git config/excludes and ancestor .gitignore
+    // files are parsed once. A per-directory entry cap keeps a single oversized directory from
+    // exhausting `max_entries` before sibling directories like `src/` are reached.
+    struct DirCap {
+        counts: HashMap<PathBuf, usize>,
+        truncated: bool,
+    }
+    let dir_cap = Arc::new(Mutex::new(DirCap {
+        counts: HashMap::new(),
+        truncated: false,
+    }));
+    let dir_cap_filter = dir_cap.clone();
 
-        for result in builder.build() {
-            if let Ok(ref entry) = result
-                && entry.depth() == 0
-            {
-                continue;
+    let mut builder = WalkBuilder::new(root);
+    builder
+        .hidden(false)
+        .follow_links(false)
+        .git_ignore(true)
+        .git_exclude(true)
+        .git_global(true)
+        .require_git(false)
+        .ignore(false)
+        .parents(true)
+        .sort_by_file_name(|a, b| a.cmp(b))
+        .filter_entry(move |entry| {
+            if entry.depth() == 0 {
+                return true;
             }
-            if visited >= max_entries
-                || max_duration.is_zero()
-                || (visited > 0
-                    && visited.is_multiple_of(TIME_CHECK_INTERVAL)
-                    && start.elapsed() >= max_duration)
-            {
-                walk_truncated = true;
-                break 'bfs;
+            if entry.file_name() == OsStr::new(".git") {
+                return false;
             }
-            visited += 1;
+            if let Some(parent) = entry.path().parent() {
+                let mut state = dir_cap_filter.lock().unwrap_or_else(|e| e.into_inner());
+                let count = state.counts.entry(parent.to_path_buf()).or_insert(0);
+                if *count >= per_dir_cap {
+                    state.truncated = true;
+                    return false;
+                }
+                *count += 1;
+            }
+            true
+        });
 
-            let Ok(entry) = result else {
-                continue;
-            };
-            let Some(ft) = entry.file_type() else {
-                continue;
-            };
-            // Regular files and real directories only; never follow or list symlinks.
-            if ft.is_symlink() {
-                continue;
-            }
-            if ft.is_dir() {
-                queue.push_back(entry.into_path());
-                continue;
-            }
-            if !ft.is_file() {
-                continue;
-            }
-            let Ok(rel) = entry.path().strip_prefix(root) else {
-                continue;
-            };
-            let Some(path) = to_proto_path(rel) else {
-                continue;
-            };
-            if let Some(rank) = rank_prepared(&path, &prepared) {
-                matches.push((rank, path));
-            }
+    for result in builder.build() {
+        if let Ok(ref entry) = result
+            && entry.depth() == 0
+        {
+            continue;
         }
+        if visited >= max_entries
+            || max_duration.is_zero()
+            || (visited > 0
+                && visited.is_multiple_of(TIME_CHECK_INTERVAL)
+                && start.elapsed() >= max_duration)
+        {
+            walk_truncated = true;
+            break;
+        }
+        visited += 1;
+
+        let Ok(entry) = result else {
+            continue;
+        };
+        let Some(ft) = entry.file_type() else {
+            continue;
+        };
+        // Regular files only; never follow or list symlinks.
+        if ft.is_symlink() || !ft.is_file() {
+            continue;
+        }
+        let Ok(rel) = entry.path().strip_prefix(root) else {
+            continue;
+        };
+        let Some(path) = to_proto_path(rel) else {
+            continue;
+        };
+        if let Some(rank) = rank_prepared(&path, &prepared) {
+            matches.push((rank, path));
+        }
+    }
+
+    if dir_cap.lock().unwrap_or_else(|e| e.into_inner()).truncated {
+        walk_truncated = true;
     }
 
     matches.sort_unstable_by(|(ra, pa), (rb, pb)| ra.cmp(rb).then_with(|| pa.cmp(pb)));
@@ -427,18 +452,29 @@ mod tests {
         write_file(root, ".git/config", "[core]\n");
         write_file(root, ".git/info/exclude", "*.localonly\n");
 
-        // Root and nested .gitignore.
-        write_file(root, ".gitignore", "*.gen\nignored_dir/\n");
+        // Root and nested .gitignore (including root-anchored `/rootonly`, path-anchored
+        // `web/dist/`, and root glob `*.gen` matched at depth >= 2).
+        write_file(
+            root,
+            ".gitignore",
+            "*.gen\nignored_dir/\n/rootonly\nweb/dist/\n",
+        );
         write_file(root, "sub/.gitignore", "nested_ignored/\n*.skip\n");
 
-        // Normal files (including dotfiles outside .git).
+        // Normal files (including dotfiles outside .git, and non-matching paths for root-anchored
+        // rules: `sub/rootonly` and `other/web/dist/app.js` must stay visible).
         write_file(root, "README.md", "# Demo\n");
         write_file(root, ".github/workflows/ci.yml", "name: ci\n");
         write_file(root, "src/main.rs", "fn main() {}\n");
         write_file(root, "sub/keep.rs", "pub fn ok() {}\n");
+        write_file(root, "sub/rootonly", "not at root, keep");
+        write_file(root, "other/web/dist/app.js", "not root web/dist, keep");
 
         // Ignored files & directories.
         write_file(root, "generated.gen", "ignore me");
+        write_file(root, "sub/deep/x.gen", "ignore root glob at depth 2");
+        write_file(root, "rootonly", "ignore root-anchored file");
+        write_file(root, "web/dist/bundle.js", "ignore path-anchored dir");
         write_file(root, "ignored_dir/inside.rs", "ignore dir");
         write_file(root, "sub/nested_ignored/deep.rs", "ignore nested dir");
         write_file(root, "sub/drop.skip", "ignore nested file");
@@ -465,9 +501,11 @@ mod tests {
                 ".github/workflows/ci.yml",
                 ".gitignore",
                 "README.md",
+                "other/web/dist/app.js",
                 "src/main.rs",
                 "sub/.gitignore",
                 "sub/keep.rs",
+                "sub/rootonly",
             ])
         );
 
@@ -533,9 +571,9 @@ mod tests {
         }
         write_file(root, "src/main.rs", "fn main() {}\n");
 
-        // With depth-first name order, `aaa/` consumes all 12 entries and starves `src/main.rs`.
-        // Breadth-first visits `aaa` and `src` at depth 1, then `aaa/sub` and `src/main.rs` at
-        // depth 2, so `src/main.rs` is found before the cap hits.
+        // With an uncapped depth-first walk, `aaa/sub/deep/` consumes all 12 entries and starves
+        // `src/main.rs`. The per-directory entry cap bounds `aaa/sub/deep/` so the single walker
+        // still reaches `src/main.rs` before the overall cap hits.
         let out = walk_files_bounded(root, "main.rs", 50, 12, MAX_WALK_DURATION).unwrap();
         assert!(out.truncated);
         assert_eq!(out.files, paths(&["src/main.rs"]));
