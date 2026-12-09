@@ -248,3 +248,59 @@ fn a_window_move_is_saved_and_undone_with_u(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(rect_of(&wb, cx, id), moved, "ctrl-r moves it again");
 }
+
+/// C6: a press on a chat's corner handle, a held move and the release resize the chat and save
+/// its new size once, on the release (`canvas.set`). The size arithmetic is `canvas::resize`'s.
+#[gpui::test]
+fn a_drag_on_the_corner_handle_resizes_the_chat_and_saves_once(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    let id: WinId = 1;
+    let before = rect_of(&wb, cx, id);
+    sent(&wb, cx);
+    let corner = cx
+        .debug_bounds("resize-1-Corner")
+        .expect("the chat has a corner handle");
+    let grab = corner.center();
+    let m = Modifiers::default();
+    cx.simulate_mouse_move(grab, None, m);
+    cx.simulate_mouse_down(grab, MouseButton::Left, m);
+    cx.simulate_mouse_move(grab + point(px(60.), px(40.)), Some(MouseButton::Left), m);
+    cx.run_until_parked();
+    let held = rect_of(&wb, cx, id);
+    assert!(
+        held.w > before.w && held.h > before.h,
+        "{before:?} {held:?}"
+    );
+    let set = |c: &[Call]| -> Vec<clerse_protocol::WindowPlacement> {
+        c.iter()
+            .filter_map(|c| match c {
+                Call::CanvasSet { layout, .. } => Some(layout.windows.clone()),
+                _ => None,
+            })
+            .flatten()
+            .collect()
+    };
+    assert!(
+        set(&sent(&wb, cx)).is_empty(),
+        "nothing is saved while held"
+    );
+    cx.simulate_mouse_up(grab + point(px(60.), px(40.)), MouseButton::Left, m);
+    cx.run_until_parked();
+    let calls = sent(&wb, cx);
+    let saves = calls
+        .iter()
+        .filter(|c| matches!(c, Call::CanvasSet { .. }))
+        .count();
+    assert_eq!(saves, 1, "saved once: {calls:?}");
+    let p = set(&calls);
+    assert_eq!(p.len(), 1);
+    assert_eq!(p[0].kind, clerse_protocol::WindowKind::Chat);
+    assert_eq!((p[0].w as f32, p[0].h as f32), (held.w, held.h));
+    assert_eq!(rect_of(&wb, cx, id), held, "the saved size stays");
+    wb.read_with(cx, |t, _| {
+        assert!(
+            t.live_ref().unwrap().ui.win_size.is_empty(),
+            "now a saved placement"
+        )
+    });
+}
