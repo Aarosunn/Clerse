@@ -274,6 +274,7 @@ impl Workbench {
             focus: false,
         };
         let mut this = Self::build(empty, Source::Live(Box::new(l)), window, cx);
+        this.measure_new_chat(window);
         this.refresh(cx);
         this
     }

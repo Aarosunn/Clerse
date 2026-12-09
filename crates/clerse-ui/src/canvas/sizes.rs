@@ -16,6 +16,9 @@ impl Workbench {
             return;
         };
         let (w, h) = size_f(window.viewport_size());
+        if w <= 0. || h <= 0. {
+            return;
+        }
         let size = Some(home_size(chrome::canvas_rect(w, h)));
         if l.ui.new_chat_size != size {
             l.ui.new_chat_size = size;

@@ -672,3 +672,31 @@ fn a_chat_dropped_onto_another_pushes_it_and_one_undo_puts_both_back(cx: &mut Te
     assert_eq!(rect_of(&wb, cx, 1), c1_0, "u puts chat 1 back");
     assert_eq!(rect_of(&wb, cx, 3), c2_0, "u puts pushed chat 2 back too");
 }
+
+/// R-A2 #1: `Workbench::with_model` measures the viewport before its first refresh so a loaded
+/// chat gets the viewport's default size (not the 860x900 fallback), and a transient 0x0
+/// viewport does not crush `new_chat_size` to the 390x250 minimum.
+#[gpui::test]
+fn first_refresh_measures_viewport_and_ignores_zero_viewport(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    let (w, h) = cx.update(|w, _| size_f(w.viewport_size()));
+    assert!(w > 0. && h > 0., "test window has a non-zero viewport");
+    let expected = crate::canvas::camera::home_size(chrome::canvas_rect(w, h));
+    let r = rect_of(&wb, cx, 1);
+    assert_eq!(
+        (r.w, r.h),
+        expected,
+        "first refresh sizes the loaded chat to the viewport, not the fallback"
+    );
+    // A transient 0x0 viewport leaves `new_chat_size` untouched.
+    cx.simulate_resize(gpui::size(px(0.), px(0.)));
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    wb.read_with(cx, |t, _| {
+        assert_eq!(
+            t.live_ref().unwrap().ui.new_chat_size,
+            Some(expected),
+            "0x0 viewport must not overwrite new_chat_size"
+        );
+    });
+}
