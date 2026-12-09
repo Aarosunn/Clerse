@@ -18,7 +18,7 @@ pub fn all_names() -> Vec<&'static str> {
 
 /// Dev-only canvas fixtures (not mockups): `canvas-md` shows Markdown through the real parser;
 /// `splash` is the empty canvas with the launch splash over it (main.rs turns the splash on).
-pub const DEV: [&str; 10] = [
+pub const DEV: [&str; 11] = [
     "canvas-md",
     "splash",
     "canvas-turns",
@@ -30,6 +30,8 @@ pub const DEV: [&str; 10] = [
     "canvas-image",
     "canvas-note",
     "canvas-add-menu",
+    // C4: canvas-1 with the `?` keys sheet open.
+    "canvas-keys",
 ];
 
 /// Menu and overlay fixtures: loaded by `menu::load` (a `MenuScene`, not a [`Scene`]).
@@ -112,6 +114,8 @@ pub fn load(name: &str) -> Option<Scene> {
         "canvas-note" => canvas_note(),
         // The Add menu is opened by main.rs; the scene is the plain canvas.
         "canvas-add-menu" => canvas_1(),
+        // The keys sheet is opened by main.rs; the scene is the plain canvas.
+        "canvas-keys" => canvas_1(),
         "canvas-diff-failed" => canvas_diff(Some("Edit did not apply \u{b7} Nothing changed")),
         "canvas-resized" => canvas_resized(),
         "splash" => splash(),

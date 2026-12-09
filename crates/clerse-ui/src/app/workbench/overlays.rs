@@ -196,13 +196,14 @@ impl Workbench {
     /// closes it, as `?` and Esc do.
     pub(crate) fn help_overlay(&self, cx: &mut Context<Self>) -> AnyElement {
         let me = cx.entity().downgrade();
-        crate::hub::view::keys_sheet_element(&canvas_keys(), move |_, cx| {
+        crate::hub::view::keys_sheet_element(&canvas_keys(), ui::KeysGrid::CANVAS, move |_, cx| {
             me.update(cx, |t, cx| t.close_help(cx)).ok();
         })
     }
 
     /// Hide the keys sheet.
     pub(crate) fn close_help(&mut self, cx: &mut Context<Self>) {
+        self.keys_fixture = false;
         if let Some(l) = self.live_mut() {
             l.model.help = false;
             cx.notify();

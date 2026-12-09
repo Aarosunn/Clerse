@@ -95,6 +95,8 @@ pub struct Workbench {
     pub input: Entity<TextInput>,
     /// The rail's Add drawer is open (rail `+`).
     pub(crate) add_open: bool,
+    /// The `canvas-keys` dev fixture: the keys sheet is up with no model behind it.
+    keys_fixture: bool,
     /// The Hub showed on the last frame, and how many times it has closed: the rail's logo turns
     /// into place each time (index.html `logoTurn`).
     menu_was_shown: bool,
@@ -242,6 +244,11 @@ impl Workbench {
             .map(|w| w.id);
     }
 
+    /// Open the canvas's `?` keys sheet (the `canvas-keys` dev fixture).
+    pub fn show_keys_sheet(&mut self) {
+        self.keys_fixture = true;
+    }
+
     /// Open the rail's Add menu (the `canvas-add-menu` dev fixture).
     pub fn show_add_menu(&mut self) {
         self.add_open = true;
@@ -331,6 +338,7 @@ impl Workbench {
             source,
             controls: Controls::default(),
             add_open: false,
+            keys_fixture: false,
             menu_was_shown: false,
             logo_turn: 0,
             refocus_input: false,
@@ -425,7 +433,7 @@ impl Render for Workbench {
         }
         let (adding, help) = match self.live_ref() {
             Some(l) => (l.model.mode == Mode::AddProject, l.model.help),
-            None => (false, false),
+            None => (false, self.keys_fixture),
         };
         let menu_shown = self.view() == View::Menu;
         if self.menu_was_shown && !menu_shown {

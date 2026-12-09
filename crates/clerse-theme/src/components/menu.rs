@@ -416,40 +416,77 @@ pub fn keys_sheet(panel: Div) -> Div {
         .child(panel)
 }
 
+/// How a keys sheet lays its groups out: rows per column, and the width of the keycap column.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct KeysGrid {
+    pub rows: usize,
+    pub key_w: f32,
+}
+
+impl KeysGrid {
+    /// The Hub's sheets (menu.css `.cm-keys .kg`): columns of four, keycaps in 62.
+    pub const HUB: KeysGrid = KeysGrid {
+        rows: 4,
+        key_w: 62.,
+    };
+    /// The canvas's sheet (index.html `.cm-keyshost`): "Claude asks" has five rows and `y a n d`
+    /// is four keycaps wide.
+    pub const CANVAS: KeysGrid = KeysGrid {
+        rows: 5,
+        key_w: 104.,
+    };
+}
+
+/// The Hub's keys panel ([`keys_panel_in`] with [`KeysGrid::HUB`]).
+pub fn keys_panel(title: &str, hint: &str, groups: &[(&str, Vec<(String, String)>)]) -> Div {
+    keys_panel_in(KeysGrid::HUB, title, hint, groups)
+}
+
 /// The panel of a keys sheet: at most 700 wide, 24 from the window's sides; `title` with `hint`
 /// at the right, then the groups side by side, each `(heading, [(keycaps, what it does)])` in
-/// columns of four rows.
-pub fn keys_panel(title: &str, hint: &str, groups: &[(&str, Vec<(String, String)>)]) -> Div {
-    let group =
-        |(heading, rows): &(&str, Vec<(String, String)>)| {
-            let col =
-                |chunk: &[(String, String)]| {
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(u(10.))
-                        // The artifact's grid always has four row tracks, so a group of fewer
-                        // rows keeps the gaps of the empty ones (`repeat(4, auto)`).
-                        .pb(u(10. * 4usize.saturating_sub(chunk.len()) as f32))
-                        .children(chunk.iter().map(|(keys, what)| {
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(u(14.))
-                                .child(
-                                    div().w(u(62.)).flex_none().flex().gap(u(4.)).children(
-                                        keys.split_whitespace().map(|k| kbd(sh(k)).large()),
-                                    ),
-                                )
-                                .child(text(TYPE_LABEL, TEXT_SECONDARY).child(sh(what)))
-                        }))
-                };
+/// columns of `grid.rows` rows.
+pub fn keys_panel_in(
+    grid: KeysGrid,
+    title: &str,
+    hint: &str,
+    groups: &[(&str, Vec<(String, String)>)],
+) -> Div {
+    let group = |(heading, rows): &(&str, Vec<(String, String)>)| {
+        let col = |chunk: &[(String, String)]| {
             div()
                 .flex()
                 .flex_col()
-                .child(text(TYPE_META, TEXT_HINT).mb(u(10.)).child(sh(heading)))
-                .child(div().flex().gap(u(28.)).children(rows.chunks(4).map(col)))
+                .gap(u(10.))
+                // The artifact's grid always has its row tracks, so a group of fewer
+                // rows keeps the gaps of the empty ones (`repeat(4, auto)`).
+                .pb(u(10. * grid.rows.saturating_sub(chunk.len()) as f32))
+                .children(chunk.iter().map(|(keys, what)| {
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(u(14.))
+                        .child(
+                            div()
+                                .w(u(grid.key_w))
+                                .flex_none()
+                                .flex()
+                                .gap(u(4.))
+                                .children(keys.split_whitespace().map(|k| kbd(sh(k)).large())),
+                        )
+                        .child(text(TYPE_LABEL, TEXT_SECONDARY).child(sh(what)))
+                }))
         };
+        div()
+            .flex()
+            .flex_col()
+            .child(text(TYPE_META, TEXT_HINT).mb(u(10.)).child(sh(heading)))
+            .child(
+                div()
+                    .flex()
+                    .gap(u(28.))
+                    .children(rows.chunks(grid.rows).map(col)),
+            )
+    };
     div()
         .w_full()
         .max_w(u(700.))

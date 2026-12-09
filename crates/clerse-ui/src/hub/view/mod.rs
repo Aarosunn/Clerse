@@ -546,13 +546,16 @@ pub(super) fn tween_eased(
 /// hovered and its mouse-down does not fire.
 fn keys_sheet_over(k: &KeysSheet, tx: &Tx) -> AnyElement {
     let close = tx.clone();
-    keys_sheet_element(k, move |w, cx| close.send(Click::SheetKeys, w, cx))
+    keys_sheet_element(k, KeysGrid::HUB, move |w, cx| {
+        close.send(Click::SheetKeys, w, cx)
+    })
 }
 
 /// The sheet itself, for any host: `on_close` runs on a press on the dim (the canvas's `?` uses
 /// this with its own close).
 pub(crate) fn keys_sheet_element(
     k: &KeysSheet,
+    grid: KeysGrid,
     on_close: impl Fn(&mut Window, &mut App) + 'static,
 ) -> AnyElement {
     let groups: Vec<(&str, Vec<(String, String)>)> = k
@@ -560,7 +563,7 @@ pub(crate) fn keys_sheet_element(
         .iter()
         .map(|g| (g.title.as_str(), g.rows.clone()))
         .collect();
-    let panel = keys_panel(&k.title, "? or esc closes", &groups)
+    let panel = keys_panel_in(grid, &k.title, "? or esc closes", &groups)
         .occlude()
         .debug_selector(|| "keys-panel".into());
     let wrap = keys_sheet(panel)

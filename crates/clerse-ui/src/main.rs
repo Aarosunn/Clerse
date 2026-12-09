@@ -42,6 +42,11 @@ fn main() {
         .iter()
         .position(|a| a == "--fixture")
         .is_some_and(|i| args.get(i + 1).is_some_and(|n| n == "canvas-add-menu"));
+    // `--fixture canvas-keys`: the canvas with the `?` keys sheet open.
+    let keys_sheet = args
+        .iter()
+        .position(|a| a == "--fixture")
+        .is_some_and(|i| args.get(i + 1).is_some_and(|n| n == "canvas-keys"));
     // `--fixture canvas-note`: the caret in the note.
     let note = args
         .iter()
@@ -131,6 +136,9 @@ fn main() {
                             }
                             if add_menu {
                                 wb.show_add_menu();
+                            }
+                            if keys_sheet {
+                                wb.show_keys_sheet();
                             }
                             if note {
                                 wb.focus_first_note();
