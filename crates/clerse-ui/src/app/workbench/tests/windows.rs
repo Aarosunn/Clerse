@@ -600,3 +600,75 @@ fn a_press_on_a_head_button_does_not_drag(cx: &mut TestAppContext) {
     assert_eq!(rect_of(&wb, cx, id), before);
     assert!(placements(&sent(&wb, cx)).is_empty());
 }
+
+/// C10 wiring: dropping a chat onto another pushes the other chat clear on release (never
+/// mid-drag), saves both in one `canvas.set`, and one `u` puts both back.
+#[gpui::test]
+fn a_chat_dropped_onto_another_pushes_it_and_one_undo_puts_both_back(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    // Add a second chat (root node 3 + reply 4) and zoom out so both chats sit comfortably on
+    // screen for a head drag from chat 1 onto chat 2.
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.ui.new_chat_size = Some((400., 300.));
+        for n in [node(3, None, Role::User), node(4, Some(3), Role::Assistant)] {
+            l.model.apply(Event::NodeCreated { node: n });
+        }
+        l.model.select(Some(2));
+        l.dirty = true;
+        t.glide = None;
+        t.camera_auto = false;
+        t.camera.zoom = 0.5;
+        t.camera.pan = point(0., 0.);
+    });
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+
+    let (c1_0, c2_0) = (rect_of(&wb, cx, 1), rect_of(&wb, cx, 3));
+    let zoom = wb.read_with(cx, |t, _| t.camera.zoom);
+    // Drag chat 1 down by (c2_0.y - c1_0.y - 100) canvas px so it overlaps chat 2's top 100 px
+    // (chat 1's bottom lands at c2_0.y + 200 -> chat 2 must push down by 200 + GAP 80 = 280 px).
+    let dy_canvas = c2_0.y - c1_0.y - 100.;
+    let dy_screen = dy_canvas * zoom;
+    sent(&wb, cx);
+
+    let grab = head_of(cx, 1).center();
+    let to = grab + point(px(0.), px(dy_screen));
+    let m = Modifiers::default();
+    cx.simulate_mouse_move(grab, None, m);
+    cx.simulate_mouse_down(grab, MouseButton::Left, m);
+    cx.simulate_mouse_move(to, Some(MouseButton::Left), m);
+    cx.run_until_parked();
+    assert_eq!(
+        rect_of(&wb, cx, 3),
+        c2_0,
+        "the other chat never moves mid-drag"
+    );
+
+    cx.simulate_mouse_up(to, MouseButton::Left, m);
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+
+    let calls = sent(&wb, cx);
+    let sets = calls
+        .iter()
+        .filter(|c| matches!(c, Call::CanvasSet { .. }))
+        .count();
+    assert_eq!(sets, 1, "drop and push saved once: {calls:?}");
+    let (c1_1, c2_1) = (rect_of(&wb, cx, 1), rect_of(&wb, cx, 3));
+    assert!(
+        (c1_1.y - (c1_0.y + dy_canvas)).abs() < 1.,
+        "{c1_0:?} {c1_1:?}"
+    );
+    let expected_c2_y = c1_1.y + c1_1.h + crate::canvas::relax::GAP;
+    assert!(
+        (c2_1.y - expected_c2_y).abs() < 1. && (c2_1.x - c2_0.x).abs() < 1.,
+        "chat 2 pushed down clear of chat 1: {c2_0:?} -> {c2_1:?} (expected y {expected_c2_y})"
+    );
+
+    cx.simulate_keystrokes("escape u");
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    assert_eq!(rect_of(&wb, cx, 1), c1_0, "u puts chat 1 back");
+    assert_eq!(rect_of(&wb, cx, 3), c2_0, "u puts pushed chat 2 back too");
+}
