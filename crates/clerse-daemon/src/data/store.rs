@@ -247,7 +247,29 @@ impl Store {
         id: NodeId,
         f: impl FnOnce(&mut Node) -> Result<(), E>,
     ) -> DbResult<Option<Result<Node, E>>> {
+        self.patch_node_inner(id, false, f)
+    }
+
+    /// Like [`Self::patch_node`], but returns `Ok(None)` under the same lock when `id` or any of
+    /// its ancestors has been soft-deleted.
+    pub fn patch_visible_node<E>(
+        &self,
+        id: NodeId,
+        f: impl FnOnce(&mut Node) -> Result<(), E>,
+    ) -> DbResult<Option<Result<Node, E>>> {
+        self.patch_node_inner(id, true, f)
+    }
+
+    fn patch_node_inner<E>(
+        &self,
+        id: NodeId,
+        require_visible: bool,
+        f: impl FnOnce(&mut Node) -> Result<(), E>,
+    ) -> DbResult<Option<Result<Node, E>>> {
         let db = self.db();
+        if require_visible && is_hidden_db(&db, id)? {
+            return Ok(None);
+        }
         let Some(mut node) = db
             .query_row(&format!("{NODE_SELECT} WHERE id = ?1"), [id], node_from_row)
             .optional()?
@@ -483,14 +505,7 @@ impl Store {
 
     /// True when `id` or one of its ancestors is deleted.
     pub fn is_hidden(&self, id: NodeId) -> DbResult<bool> {
-        self.db().query_row(
-            "WITH RECURSIVE up(id) AS (
-                 SELECT ?1 UNION ALL SELECT n.parent_id FROM nodes n JOIN up ON n.id = up.id
-                 WHERE n.parent_id IS NOT NULL)
-             SELECT EXISTS(SELECT 1 FROM nodes WHERE id IN up AND deleted_at IS NOT NULL)",
-            [id],
-            |r| r.get(0),
-        )
+        is_hidden_db(&self.db(), id)
     }
 
     /// Stamps `deleted_at`; false when it already was.
@@ -534,6 +549,8 @@ impl Store {
                  SELECT 'window:' || id FROM purge
                  UNION ALL
                  SELECT 'chat:' || id FROM purge
+                 UNION ALL
+                 SELECT 'node:' || id FROM purge
              );
              UPDATE asides SET branch_node_id = NULL WHERE branch_node_id IN purge;
              UPDATE views SET node_id = NULL WHERE node_id IN purge;
@@ -1123,6 +1140,18 @@ fn project_from_row(r: &Row) -> DbResult<Project> {
         })?,
         restored_at: r.get(6)?,
     })
+}
+
+/// True when `id` or one of its ancestors is soft-deleted.
+fn is_hidden_db(db: &Connection, id: NodeId) -> DbResult<bool> {
+    db.query_row(
+        "WITH RECURSIVE up(id) AS (
+             SELECT ?1 UNION ALL SELECT n.parent_id FROM nodes n JOIN up ON n.id = up.id
+             WHERE n.parent_id IS NOT NULL)
+         SELECT EXISTS(SELECT 1 FROM nodes WHERE id IN up AND deleted_at IS NOT NULL)",
+        [id],
+        |r| r.get(0),
+    )
 }
 
 fn node_from_row(r: &Row) -> DbResult<Node> {
@@ -1900,12 +1929,19 @@ mod tests {
         let root_win = format!("window:{}", root.id);
         let branch_win = format!("window:{}", branch.id);
         let branch_chat = format!("chat:{}", branch.id);
+        let branch_node = format!("node:{}", branch.id);
         s.set_setting(&root_win, "permission_mode", &serde_json::json!("plan"))
             .unwrap();
         s.set_setting(&branch_win, "permission_mode", &serde_json::json!("bypass"))
             .unwrap();
         s.set_setting(&branch_chat, "slash_commands", &serde_json::json!([]))
             .unwrap();
+        s.set_setting(
+            &branch_node,
+            "context_usage",
+            &serde_json::json!({"total_tokens": 42}),
+        )
+        .unwrap();
 
         s.soft_delete_node(branch.id).unwrap();
         s.purge_deleted(now_ms() + 10_000).unwrap();
@@ -1918,6 +1954,11 @@ mod tests {
         );
         assert!(
             s.get_setting(&branch_chat, "slash_commands")
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            s.get_setting(&branch_node, "context_usage")
                 .unwrap()
                 .is_none()
         );

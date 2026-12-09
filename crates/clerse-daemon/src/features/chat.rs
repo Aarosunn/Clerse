@@ -380,7 +380,7 @@ fn store_agent_description(
     let mut changed = false;
     let node = app
         .store
-        .patch_node(chat_id, |node| {
+        .patch_visible_node(chat_id, |node| {
             if node.content.described_by == Some(Author::Owner)
                 && (
                     node.content.description.as_deref(),
@@ -617,5 +617,23 @@ mod tests {
             Some("Claude summary")
         );
         assert_eq!(updated.content.described_by, Some(Author::Agent));
+
+        // If the chat was soft-deleted while `chat.describe` was running, storing refuses with
+        // NotFound and does not overwrite.
+        app.store.soft_delete_node(root.id).unwrap();
+        let err_deleted = store_agent_description(
+            &app,
+            root.id,
+            "After delete",
+            Some("Claude summary"),
+            Some(Author::Agent),
+        )
+        .unwrap_err();
+        assert_eq!(err_deleted.code, ErrorCode::NotFound, "{err_deleted:?}");
+        let stored_after = app.store.get_node(root.id).unwrap().unwrap();
+        assert_eq!(
+            stored_after.content.description.as_deref(),
+            Some("Claude summary")
+        );
     }
 }
