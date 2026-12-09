@@ -1,6 +1,9 @@
 # ADR 0005 — Retry and edit-and-resend are sibling turns; a sent node is never rewritten
 Date: 2026-11-30 · Status: accepted for `v0.1` (owner reviews the branch) · Plan: `docs/archive/plans/backend-retry-timing.md` (a)
 
+> Superseded in part by ADR 0016 (2026-12-09): the canvas no longer draws older attempts as branch windows;
+> the attempts of a message are one message with a `‹ n/N ›` switcher. The data rule below is unchanged.
+
 ## Context
 The UI wants Retry (a failed or unwanted reply) and Edit-and-resend (a user message with new text). Both ask a sent
 user message again. SPEC §4.2: the DAG is append-only rows with a `parent_id`; a fork is "a new row". A failed or

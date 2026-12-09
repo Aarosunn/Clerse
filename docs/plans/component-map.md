@@ -39,8 +39,9 @@ line n. "new in C0" pieces are on gallery page 3 (`clerse --fixture gallery-part
 | `/clear` divider (no artifact piece: `clearSoft` empties the window; owner ruling keeps the messages above a divider, ADR 0015) | `c/content.rs` `divider_row` (gallery parts); `Item::Cleared` | C21u (done) |
 | Your message `.cwin .bubble` IX 370, 564 | `c/content.rs` `bubble`, `bubble_with` | done |
 | Reply prose `.cwin .prose` IX 371 + Markdown | `c/content.rs` `prose`; `c/markdown.rs` `markdown` | done |
-| Hover message actions `.mact` IX 565 (retry, edit, copy) | none yet | new in C18, beside the attempts pill |
-| Attempts `‹ n/N ›` `.batt` IX 1307-1314, `attDraw` IX 2419 | `c/attempts.rs` `attempts_pill`, `Attempts` (new in C0) | C18 wires it; "ran tools" mark included |
+| Hover message actions `.mact` IX 565 (retry, edit, copy) | `c/message_actions.rs` `message_actions`, `MsgAction` (C18; icons `MsgRetry` / `MsgEdit` / `MsgCopy`) | done (C18): `chat/window/actions.rs` shows it, 260 ms hide (`HoverHold`) |
+| Bubble edit form `.bubble.editing`, `.bedit-acts` IX 571-578, `editBubble` IX 2440 | `c/message_actions.rs` `message_edit_form` around a `NoteEditor::field` | done (C18) |
+| Attempts `‹ n/N ›` `.batt` IX 1307-1314, `attDraw` IX 2419 | `c/attempts.rs` `attempts_pill`, `Attempts` (new in C0) | done (C18): `Item::User { attempts }`, "ran tools" mark included |
 | Tool rows / groups `.tgroup` `.trow` IX 537-546 | `c/content.rs` `tool_row`, `quiet_row`, `tool_dash`, `tool_folded`, `ToolMark` | done |
 | Permission card + AskUserQuestion | `c/content.rs` `permission_card(_with)`, `PermOption`; `c/choice.rs` `choice` | done |
 | Plan card / Progress items | `c/content.rs` `plan_card`, `plan_card_with`, `progress_list`, `progress_items`, `plan_note`, `PlanMark` | done (C25u): one Progress tab per chat (`progress_list`, `progress done/total` title, inline `Add a step` input); `plan_card_with` adds `Pin to View` / `Dismiss` footer; card hides to `plan_note` while pinned |
