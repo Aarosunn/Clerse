@@ -1084,4 +1084,21 @@ mod tests {
         assert_eq!(m.status, "undid move six");
         assert_eq!(spots(&m), [None, None, None], "one undo puts all back");
     }
+
+    /// F1b (Fable review): a drop or resize before the saved layout has loaded saves nothing; a
+    /// `canvas.set` then would hold only that window and wipe every stored placement.
+    #[test]
+    fn nothing_is_saved_before_the_layout_loads() {
+        let mut m = model();
+        m.layout = None; // the workspace just opened: `canvas.get` not answered yet
+        let wins = [win(1, WinKind::Thread, "main")];
+        assert_eq!(
+            save_move(&mut m, &wins, &[(1, (70., -20.))], Some("move chat")),
+            vec![]
+        );
+        let l = CanvasLayout::default();
+        assert_eq!(m.set_layout(l, None), vec![], "a plain save neither");
+        assert_eq!(m.layout, None);
+        assert_eq!(m.undo(), vec![], "no step");
+    }
 }

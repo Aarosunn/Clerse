@@ -95,6 +95,9 @@ fn live_model() -> Model {
     m.on_response(&Call::ProjectList {}, Ok(json!([p])));
     let nodes = vec![node(1, None, Role::User), node(2, Some(1), Role::Assistant)];
     m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
+    // The saved canvas has loaded (a fresh workspace's is empty): saves wait for it.
+    let layout = clerse_protocol::CanvasLayout::default();
+    m.on_response(&Call::CanvasGet { project_id: 1 }, Ok(json!(layout)));
     m
 }
 

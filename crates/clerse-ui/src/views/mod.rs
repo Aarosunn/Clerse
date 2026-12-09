@@ -444,11 +444,15 @@ impl Workbench {
         };
         self.new_view_at
             .refused(std::mem::take(&mut l.model.views_refused));
+        // Not before the saved canvas loaded (`Model::set_layout` would save nothing): the spot
+        // waits until it has.
+        let Some(mut layout) = l.model.layout.clone() else {
+            return;
+        };
         let arrived = self.new_view_at.arrived(l.model.views.iter().map(|v| v.id));
         if arrived.is_empty() {
             return;
         }
-        let mut layout = l.model.layout.clone().unwrap_or_default();
         for (id, x, y) in arrived {
             // A new empty note takes the keyboard (artifact `vwNewNote`: focus when empty).
             if l.model.views.iter().any(|v| {

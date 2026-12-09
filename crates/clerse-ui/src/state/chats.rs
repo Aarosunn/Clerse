@@ -170,12 +170,17 @@ impl Model {
     }
 
     /// Save the canvas layout (the caller debounces: after a move or Tidy, not per frame). It
-    /// shows at once. With `label` it is undoable: `u` puts the layout before it back.
+    /// shows at once. With `label` it is undoable: `u` puts the layout before it back. Nothing
+    /// before the saved layout has loaded: a save then would hold only the caller's windows and
+    /// wipe every stored placement and the camera.
     pub fn set_layout(&mut self, layout: CanvasLayout, label: Option<&str>) -> Vec<Call> {
         let Some(project_id) = self.project else {
             return vec![];
         };
-        let before = self.layout.replace(layout.clone()).unwrap_or_default();
+        let Some(before) = self.layout.replace(layout.clone()) else {
+            self.layout = None;
+            return vec![];
+        };
         let set = |layout| Call::CanvasSet { project_id, layout };
         match label {
             Some(l) => self.act(l, vec![set(before)], vec![set(layout)]),
