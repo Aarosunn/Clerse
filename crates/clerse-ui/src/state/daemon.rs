@@ -184,6 +184,8 @@ impl Model {
             self.fork_heads.clear();
             // Its chats' subagents are read again on return (events stopped meanwhile).
             self.agents.clear();
+            // So are their modes: `chat_mode_updated` only comes for the subscribed project.
+            self.modes_asked.clear();
         }
         // A pending menu Open for another project is void once a different one opens.
         self.select_after_load = None;
