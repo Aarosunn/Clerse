@@ -48,7 +48,9 @@ impl Workbench {
             self.close_views_list(cx);
             return true;
         }
-        if !self.note_saves.is_empty() && (menu || key == "tab") {
+        // Any key can change the model (undo of a merge, a project change): pending note edits
+        // are keyed by tab index, so they go to the daemon before it does.
+        if !self.note_saves.is_empty() {
             self.flush_note_saves(cx);
         }
         let Some(l) = self.live_mut() else {
@@ -286,6 +288,8 @@ impl Workbench {
     /// yazi in `$TERMINAL` first; when that cannot run, the system folder dialog (desktop portal);
     /// when that fails too, the error says to type the path. A picked folder is `project.add`ed.
     pub(crate) fn pick_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // The new project replaces the Views these edits belong to.
+        self.flush_note_saves(cx);
         let picker = self.folder_picker;
         let yazi = cx.background_executor().spawn(async move { picker() });
         cx.spawn_in(window, async move |this, cx| {

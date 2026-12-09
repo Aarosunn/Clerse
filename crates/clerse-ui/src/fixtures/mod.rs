@@ -18,7 +18,7 @@ pub fn all_names() -> Vec<&'static str> {
 
 /// Dev-only canvas fixtures (not mockups): `canvas-md` shows Markdown through the real parser;
 /// `splash` is the empty canvas with the launch splash over it (main.rs turns the splash on).
-pub const DEV: [&str; 27] = [
+pub const DEV: [&str; 28] = [
     "canvas-md",
     "splash",
     "canvas-turns",
@@ -52,6 +52,8 @@ pub const DEV: [&str; 27] = [
     "canvas-modes",
     // C12: canvas-1 with its chat in full screen (main.rs expands it on the first frame).
     "canvas-expanded",
+    // C13: a derived chat with two sibling branches and a sub-branch, each at its corner.
+    "canvas-branches",
     // C20b: canvas-1 with `/` typed in its composer (main.rs types it): the `/` list open.
     "canvas-slash",
     // C21u: canvas-1's chat with messages, a `/clear` divider, then one more message.
@@ -249,6 +251,7 @@ pub fn load(name: &str) -> Option<Scene> {
         },
         "canvas-push" => canvas_push(None),
         "canvas-push-after" => canvas_push(Some((40., 220.))),
+        "canvas-branches" => canvas_branches(),
         "splash" => splash(),
         _ => return None,
     };
@@ -701,8 +704,8 @@ fn canvas_push(drop_delta: Option<(f32, f32)>) -> Scene {
             section: crate::canvas::layout::chat_section(0),
             dir: Some(crate::canvas::relax::dir_of(dx, dy)),
         });
-        let to = crate::canvas::drag::with_pushes(windows, to, mover);
-        let _ = crate::canvas::drag::save_move(&mut m, windows, &to, "move chat");
+        let to = crate::canvas::drag::with_pushes_in(&m, windows, to, mover, &[]);
+        let _ = crate::canvas::drag::save_move(&mut m, windows, &to, Some("move chat"));
     }
     crate::derive::derive(&m, &ui, NOW).scene
 }
@@ -1281,6 +1284,99 @@ fn folded_col(
 mod canvas;
 use canvas::*;
 pub mod menu;
+
+/// C13: a derived chat (the artifact's Prefilled "Permission timeouts") with two sibling
+/// branches off its replies and a sub-branch off the first branch, placed by the real derive:
+/// each branch at its parent's bottom-right corner, the second sibling under the first
+/// (`canvas::branches`). Windows 400 x 260 so the tree fits a 1800 x 1100 shot at zoom 1.
+fn canvas_branches() -> Scene {
+    use clerse_protocol::{Call, Node, NodeContent, NodeStatus, Project, Role};
+    const NOW: i64 = 1_764_200_000_000;
+    let node = |id, parent_id, role, text: &str| Node {
+        id,
+        project_id: 1,
+        parent_id,
+        role,
+        status: NodeStatus::Done,
+        content: NodeContent {
+            text: text.into(),
+            ..Default::default()
+        },
+        claude_session_id: None,
+        x: 0.,
+        y: 0.,
+        created_at: NOW - 4 * 60_000,
+    };
+    let nodes = vec![
+        node(
+            1,
+            None,
+            Role::User,
+            "Make the permission timeout a setting.",
+        ),
+        node(
+            2,
+            Some(1),
+            Role::Assistant,
+            "A timeout field, clamped to a sane range.",
+        ),
+        node(
+            3,
+            Some(2),
+            Role::User,
+            "Should Bash get a different timeout?",
+        ),
+        node(
+            4,
+            Some(3),
+            Role::Assistant,
+            "Probably: a command is judged in seconds.",
+        ),
+        node(5, Some(2), Role::User, "Try a table keyed by tool instead."),
+        node(
+            6,
+            Some(5),
+            Role::Assistant,
+            "Bash 30 s, Edit 120 s, the rest the default.",
+        ),
+        node(
+            7,
+            Some(4),
+            Role::User,
+            "What happens to a pending request on restart?",
+        ),
+        node(
+            8,
+            Some(7),
+            Role::Assistant,
+            "It is lost: I would deny on restart.",
+        ),
+        node(9, Some(6), Role::User, "And WebFetch?"),
+        node(10, Some(9), Role::Assistant, "45 s, like a slow page."),
+    ];
+    let mut m = crate::state::Model::new("/w");
+    m.on_connected();
+    let project = Project {
+        id: 1,
+        path: "/w".into(),
+        name: "clerse".into(),
+        created_at: 0,
+        ..Default::default()
+    };
+    m.on_response(&Call::ProjectList {}, Ok(serde_json::json!([project])));
+    m.on_response(
+        &Call::NodeList { project_id: 1 },
+        Ok(serde_json::json!(nodes)),
+    );
+    let ui = crate::derive::UiState {
+        new_chat_size: Some((400., 260.)),
+        zoom_percent: 100,
+        // 7 and 9 continue their parent's thread unless they are fork heads (`b`).
+        fork_heads: [7, 9].into(),
+        ..Default::default()
+    };
+    crate::derive::derive(&m, &ui, NOW).scene
+}
 
 #[cfg(test)]
 mod tests {

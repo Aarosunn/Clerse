@@ -158,7 +158,15 @@ pub const EMPTY_WIN: WinId = 0;
 /// Context meter scale.
 const CONTEXT_MAX: f64 = 200_000.;
 
+/// The scene and lookups for `model`. Image bytes of Views no longer shown are dropped from the
+/// image cache afterwards.
 pub fn derive(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
+    let d = derive_scene(model, ui, now_ms);
+    ui.image_cache.sweep();
+    d
+}
+
+fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
     let mut d = Derived {
         scene: Scene {
             crumb: vec![crumb("clerse", false, true)],
@@ -533,6 +541,37 @@ pub fn derive(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
             w.folded = true;
             w.body = Body::Empty;
             (w.rect.w, w.rect.h) = (MIN_VIEW_W, FOLD_TAB);
+        }
+    }
+    // A branch with no spot of its own (saved or dragged) follows its parent window: its row
+    // spot moved by as much as the parent is drawn away from the parent's row spot. Parents come
+    // first (tree order), so a branch of a branch follows its parent's final rect.
+    let own_spot = |id: WinId| {
+        ui.win_pos.contains_key(&id)
+            || (model.layout.as_ref())
+                .is_some_and(|s| crate::canvas::placement::find(s, id).is_some())
+    };
+    for ((_, main, branches), out) in chats.iter().zip(&l.chats) {
+        let chat_win = main.map(|ti| threads[ti].head as WinId);
+        let chat_rect = (d.scene.windows.iter())
+            .find(|w| Some(w.id) == chat_win)
+            .map_or(out.main, |w| w.rect);
+        let mut drawn: Vec<Rect> = Vec::with_capacity(branches.len());
+        for (k, &(ti, parent)) in branches.iter().enumerate() {
+            let (laid, now) = match parent {
+                Some(p) => (out.branches[p], drawn[p]),
+                None => (out.main, chat_rect),
+            };
+            let id = threads[ti].head as WinId;
+            let Some(w) = d.scene.windows.iter_mut().find(|w| w.id == id) else {
+                drawn.push(out.branches[k]);
+                continue;
+            };
+            if !own_spot(id) {
+                w.rect.x = out.branches[k].x + now.x - laid.x;
+                w.rect.y = out.branches[k].y + now.y - laid.y;
+            }
+            drawn.push(w.rect);
         }
     }
     // A chat's frame fits its windows where they are drawn, so it follows a dragged section.

@@ -12,7 +12,8 @@ use gpui::{
     px,
 };
 
-use crate::app::route::{LinkSpec, Point as RPoint, drops, exits_left, route};
+use crate::app::route::{LinkSpec, Point as RPoint, exits_left, route};
+use crate::canvas::branches::elbow;
 use crate::canvas::scene::{LinkKind, Rect, Scene, WinId};
 use crate::chat::items::dot_state;
 use crate::chat::stream::Lit;
@@ -209,15 +210,25 @@ fn paint_lines(
             }
         })
         .collect();
+    // A branch's line is its own elbow (`branches::elbow`); the others are routed together.
+    let routed: Vec<LinkSpec> = (specs.iter().zip(jobs))
+        .filter(|(_, j)| j.kind != LinkKind::Branch)
+        .map(|(s, _)| *s)
+        .collect();
     let mut cache = cache.borrow_mut();
-    let paths = match &*cache {
-        Some((s, o, p)) if *s == specs && o == obstacles => p.clone(),
+    let mut routed = match &*cache {
+        Some((s, o, p)) if *s == routed && o == obstacles => p.clone(),
         _ => {
-            let p = route(&specs, obstacles);
-            *cache = Some((specs, obstacles.to_vec(), p.clone()));
+            let p = route(&routed, obstacles);
+            *cache = Some((routed, obstacles.to_vec(), p.clone()));
             p
         }
-    };
+    }
+    .into_iter();
+    let paths = specs.iter().zip(jobs).map(|(s, j)| match j.kind {
+        LinkKind::Branch => elbow(&j.from_rect, s.from.y, &j.to_rect),
+        _ => routed.next().unwrap_or_default(),
+    });
     for (j, pts) in jobs.iter().zip(paths) {
         let screen: Vec<Point<Pixels>> = pts
             .iter()
@@ -406,14 +417,14 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
         })
         .collect();
     let obstacles: Vec<Rect> = rects.iter().map(|(_, r)| *r).collect();
-    // A branch's line drops behind the windows it passes (its earlier siblings, V010-SPEC 6);
-    // every other line runs in free space and ends on a margin icon, so it stays on top.
-    let (under, jobs): (Vec<LineJob>, Vec<LineJob>) = jobs
-        .into_iter()
-        .partition(|j| drops(&j.from_rect, &j.to_rect));
+    // A branch's line runs behind the windows it passes (artifact: the line layer is the
+    // camera's first child); every other line runs in free space and ends on a margin icon, so
+    // it stays on top.
+    let (under, jobs): (Vec<LineJob>, Vec<LineJob>) =
+        jobs.into_iter().partition(|j| j.kind == LinkKind::Branch);
     let lines_under = {
         let (anchors, last) = (anchors.clone(), last.clone());
-        // Drops never reach the router, so a cache of their own per frame costs nothing.
+        // Branch lines never reach the router, so a cache of their own per frame costs nothing.
         let cache: RouteCache = Rc::default();
         paint_canvas(
             |_, _, _| {},

@@ -87,7 +87,6 @@ pub struct NoteEditor {
     pub focus: FocusHandle,
     pub bounds: Bounds<Pixels>,
     buf: NoteBuffer,
-    marked: Option<Range<usize>>,
     /// A mouse drag that started in the text is selecting.
     selecting: bool,
     /// Where the caret was asked to go with Up / Down: its x is kept across short lines.
@@ -177,7 +176,6 @@ impl NoteEditor {
             focus,
             bounds: Bounds::default(),
             buf: NoteBuffer::new(text),
-            marked: None,
             selecting: false,
             wanted_x: None,
             scroll,
@@ -204,7 +202,6 @@ impl NoteEditor {
     pub fn set_text(&mut self, text: &str, cx: &mut Context<Self>) {
         if self.buf.text() != text {
             self.buf.reset(text);
-            self.marked = None;
             cx.notify();
         }
     }
@@ -216,17 +213,20 @@ impl NoteEditor {
     }
     fn changed(&mut self, cx: &mut Context<Self>) {
         self.wanted_x = None;
-        self.marked = None;
         self.scroll_to_caret = true;
         cx.emit(NoteEvent::Edited);
         cx.notify();
     }
-    /// A caret move (no text change).
+    /// A caret move. It ends a composition in progress, keeping its preedit as typed text,
+    /// which is then an edit to save.
     fn moved(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut NoteBuffer)) {
+        let settled = self.buf.settle();
         f(&mut self.buf);
         self.wanted_x = None;
-        self.marked = None;
         self.scroll_to_caret = true;
+        if settled {
+            cx.emit(NoteEvent::Edited);
+        }
         cx.notify();
     }
 
@@ -255,11 +255,8 @@ impl NoteEditor {
             to
         };
         let wanted = self.wanted_x;
-        self.buf.move_to(to, select);
+        self.moved(cx, |b| b.move_to(to, select));
         self.wanted_x = wanted;
-        self.marked = None;
-        self.scroll_to_caret = true;
-        cx.notify();
     }
 
     fn backspace(&mut self, _: &Backspace, _: &mut Window, cx: &mut Context<Self>) {
@@ -347,11 +344,16 @@ impl NoteEditor {
     fn undo(&mut self, _: &Undo, _: &mut Window, cx: &mut Context<Self>) {
         if self.buf.undo() {
             self.changed(cx);
+        } else {
+            // A dropped preedit still needs a repaint.
+            cx.notify();
         }
     }
     fn redo(&mut self, _: &Redo, _: &mut Window, cx: &mut Context<Self>) {
         if self.buf.redo() {
             self.changed(cx);
+        } else {
+            cx.notify();
         }
     }
 
@@ -406,13 +408,17 @@ impl EntityInputHandler for NoteEditor {
         })
     }
     fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
-        self.marked
-            .as_ref()
+        self.buf
+            .marked()
             .map(|r| self.utf16(r.start)..self.utf16(r.end))
     }
+    /// The IME accepts the preedit as it stands.
     fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        self.marked = None;
-        cx.notify();
+        if self.buf.settle() {
+            self.changed(cx);
+        } else {
+            cx.notify();
+        }
     }
     fn replace_text_in_range(
         &mut self,
@@ -421,11 +427,8 @@ impl EntityInputHandler for NoteEditor {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let range = r.map(|r| range8(self.buf.text(), &r)).or(self
-            .marked
-            .take()
-            .filter(|m| m.end <= self.buf.text().len()));
-        self.edited(cx, |b| b.replace(range, text));
+        let range = r.map(|r| range8(self.buf.text(), &r));
+        self.edited(cx, |b| b.commit(range, text));
     }
     fn replace_and_mark_text_in_range(
         &mut self,
@@ -435,16 +438,9 @@ impl EntityInputHandler for NoteEditor {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let range = r.map(|r| range8(self.buf.text(), &r)).or(self
-            .marked
-            .take()
-            .filter(|m| m.end <= self.buf.text().len()));
-        let start = range
-            .as_ref()
-            .map_or_else(|| self.buf.selection().start, |r| r.start);
+        let range = r.map(|r| range8(self.buf.text(), &r));
         let rel_sel = sel.map(|s| range8(text, &s));
         self.buf.replace_preedit(range, text, rel_sel);
-        self.marked = (!text.is_empty()).then(|| start..start + text.len());
         self.wanted_x = None;
         self.scroll_to_caret = true;
         cx.notify();
@@ -601,7 +597,7 @@ impl Element for NoteText {
             (
                 e.focus.clone(),
                 e.buf.selection(),
-                e.marked.clone(),
+                e.buf.marked(),
                 e.buf.cursor(),
                 e.scroll.clone(),
                 e.scroll_to_caret,
@@ -647,6 +643,7 @@ impl Element for NoteText {
                 ));
             }
         }
+        let mut moved_scroll = false;
         if focus.is_focused(window) {
             let k = f32::from(window.rem_size()) / 16.;
             let p = layout.point_of(cursor);
@@ -658,9 +655,11 @@ impl Element for NoteText {
                     if p.y < vp.top() {
                         off.y = (off.y + (vp.top() - p.y)).min(px(0.));
                         scroll.set_offset(off);
+                        moved_scroll = true;
                     } else if p.y + lh > vp.bottom() {
                         off.y -= (p.y + lh) - vp.bottom();
                         scroll.set_offset(off);
+                        moved_scroll = true;
                     }
                 }
             }
@@ -679,6 +678,11 @@ impl Element for NoteText {
             e.scroll_to_caret = false;
             e.layout = Some(drawn);
         });
+        if moved_scroll {
+            // The scroll container read its offset before this paint: the new one shows on the
+            // next frame. A refresh asked for mid-paint is ignored, so ask once the frame is done.
+            window.defer(cx, |window, _| window.refresh());
+        }
     }
 }
 
@@ -842,11 +846,126 @@ mod tests {
         e.update_in(cx, |e, w, cx| {
             e.replace_and_mark_text_in_range(None, "ka", Some(0..2), w, cx);
             assert_eq!(e.text(), "hika");
-            assert_eq!(e.marked, Some(2..4));
-            assert_eq!(edited.get(), 0, "preedit must not emit NoteEvent::Edited");
+            assert_eq!(e.buf.marked(), Some(2..4));
+        });
+        assert_eq!(edited.get(), 0, "preedit must not emit NoteEvent::Edited");
+        e.update_in(cx, |e, w, cx| {
             assert!(!e.buf.undo(), "preedit must not push an undo snapshot");
             e.left(&Left, w, cx);
-            assert_eq!(e.marked, None, "moving the caret must clear stale marked");
+            assert_eq!(
+                e.buf.marked(),
+                None,
+                "moving the caret must clear stale marked"
+            );
         });
+    }
+
+    /// Counts the `Edited` events `e` emits.
+    fn count_edits(
+        e: &Entity<NoteEditor>,
+        cx: &mut gpui::VisualTestContext,
+    ) -> (std::rc::Rc<std::cell::Cell<usize>>, Subscription) {
+        let n = std::rc::Rc::new(std::cell::Cell::new(0usize));
+        let n2 = n.clone();
+        let sub = cx.update(|_, app| {
+            app.subscribe(e, move |_, ev, _| {
+                if matches!(ev, NoteEvent::Edited) {
+                    n2.set(n2.get() + 1);
+                }
+            })
+        });
+        (n, sub)
+    }
+
+    /// An IME commit is one undo step back to the text before the composition began, never to
+    /// the raw preedit.
+    #[gpui::test]
+    fn undo_after_an_ime_commit_gives_back_the_text_before_the_composition(
+        cx: &mut TestAppContext,
+    ) {
+        let (e, cx) = drawn("hi", cx);
+        let (edited, _sub) = count_edits(&e, cx);
+        e.update_in(cx, |e, w, cx| {
+            e.replace_and_mark_text_in_range(None, "k", None, w, cx);
+            e.replace_and_mark_text_in_range(None, "ka", None, w, cx);
+            e.replace_text_in_range(None, "か", w, cx);
+            assert_eq!(e.text(), "hiか");
+        });
+        // Events reach subscribers once the update ends.
+        assert_eq!(edited.get(), 1);
+        e.update_in(cx, |e, w, cx| {
+            e.undo(&Undo, w, cx);
+            assert_eq!(e.text(), "hi", "back to before the composition");
+            e.redo(&Redo, w, cx);
+            assert_eq!(e.text(), "hiか");
+        });
+    }
+
+    /// A caret move mid-composition keeps the preedit as typed text: it is saved (`Edited`)
+    /// and one undo step, so no unsaved characters stay on screen.
+    #[gpui::test]
+    fn a_caret_move_mid_composition_commits_the_preedit(cx: &mut TestAppContext) {
+        let (e, cx) = drawn("hi", cx);
+        let (edited, _sub) = count_edits(&e, cx);
+        e.update_in(cx, |e, w, cx| {
+            e.replace_and_mark_text_in_range(None, "ka", None, w, cx);
+            e.left(&Left, w, cx);
+            assert_eq!(e.text(), "hika");
+            assert_eq!(e.marked_text_range(w, cx), None);
+        });
+        assert_eq!(edited.get(), 1, "the kept preedit is saved");
+        e.update_in(cx, |e, w, cx| {
+            e.undo(&Undo, w, cx);
+            assert_eq!(e.text(), "hi");
+        });
+    }
+
+    /// The editor in a short scrolling box, as a note window holds it.
+    struct Page {
+        scroll: gpui::ScrollHandle,
+        editor: Entity<NoteEditor>,
+    }
+
+    impl Render for Page {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            gpui::div()
+                .id("page")
+                .w(px(300.))
+                .h(px(60.))
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll)
+                .child(self.editor.clone())
+        }
+    }
+
+    /// Typing past the box scrolls the caret into view by itself: the offset the paint sets
+    /// shows on the next frame without another key or event.
+    #[gpui::test]
+    fn typing_past_the_bottom_scrolls_the_caret_into_view(cx: &mut TestAppContext) {
+        let scroll = gpui::ScrollHandle::new();
+        let handle = scroll.clone();
+        let (page, cx) = cx.add_window_view(|w, cx| Page {
+            editor: cx.new(|cx| NoteEditor::new("", Some(handle), w, cx)),
+            scroll,
+        });
+        cx.update(|w, _| w.activate_window());
+        let e = page.read_with(cx, |p, _| p.editor.clone());
+        e.update_in(cx, |e, w, _| e.focus.focus(w));
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+        e.update_in(cx, |e, w, cx| {
+            e.replace_text_in_range(None, &"line\n".repeat(12), w, cx)
+        });
+        cx.run_until_parked();
+        let (caret, lh) = e.read_with(cx, |e, _| {
+            let l = e.layout.as_ref().unwrap();
+            (l.point_of(e.buf.cursor()), l.line_height)
+        });
+        let view = page.read_with(cx, |p, _| p.scroll.bounds());
+        assert!(
+            caret.y >= view.top() && caret.y + lh <= view.bottom(),
+            "caret at {:?} is outside the box {view:?}",
+            caret.y
+        );
     }
 }

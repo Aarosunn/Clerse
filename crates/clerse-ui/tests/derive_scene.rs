@@ -297,15 +297,74 @@ fn a_closed_chat_is_not_drawn_and_its_row_goes() {
 }
 
 #[test]
-fn a_branch_opens_below_its_chat_shifted_right_clear_of_it() {
+fn a_branch_opens_at_its_chats_bottom_right_corner() {
     let mut nodes = chain();
     nodes.extend([u(5, Some(2)), a(6, 5)]);
     let d = run(&model(nodes), &UiState::default());
     let (c, b) = (win(&d, 1).rect, win(&d, 5).rect);
-    assert!(b.x > c.x && b.x < c.x + c.w, "{c:?} {b:?}");
-    // Tour v3: clear of the parent (it used to overlap the chat's corner).
-    assert!(b.y > c.y + c.h, "{c:?} {b:?}");
+    assert_eq!((b.x, b.y), (c.x + c.w + 24., c.y + c.h + 24.));
     assert_eq!(win(&d, 5).section, win(&d, 1).section);
+}
+
+/// C13: a branch with no saved spot follows its parent window where it is drawn; a saved spot
+/// wins; a sibling keeps its own spot when the one above it moved.
+#[test]
+fn a_branch_with_no_saved_spot_follows_its_parent_and_a_saved_spot_wins() {
+    use clerse_protocol::{CanvasLayout, WindowKind, WindowPlacement};
+    // 5 forks reply 2, 7 forks reply 6 (a branch of 5), 8 forks reply 4 (5's sibling).
+    let mut nodes = chain();
+    nodes.extend([
+        u(5, Some(2)),
+        a(6, 5),
+        u(7, Some(6)),
+        a(9, 7),
+        u(8, Some(4)),
+    ]);
+    let mut m = model(nodes);
+    let ui = UiState {
+        fork_heads: [7, 8].into(),
+        ..Default::default()
+    };
+    let at = |kind, id, x, y| WindowPlacement {
+        kind,
+        id,
+        x,
+        y,
+        w: 0.,
+        h: 0.,
+    };
+    let corner = |r: Rect| (r.x + r.w + 24., r.y + r.h + 24.);
+    let xy = |r: Rect| (r.x, r.y);
+    let before = run(&m, &ui);
+    assert_eq!(threads(&before), [1, 5, 7, 8]);
+    let r = |d: &Derived, id| win(d, id).rect;
+    assert_eq!(
+        xy(r(&before, 7)),
+        corner(r(&before, 5)),
+        "a branch of a branch"
+    );
+    assert_eq!(
+        xy(r(&before, 8)),
+        (r(&before, 5).x, r(&before, 5).y + r(&before, 5).h + 24.),
+        "a sibling under the previous one"
+    );
+    // The chat saved elsewhere: its branches open at its drawn corner.
+    m.layout = Some(CanvasLayout {
+        camera: None,
+        windows: vec![at(WindowKind::Chat, 1, 40., 50.)],
+    });
+    let d = run(&m, &ui);
+    assert_eq!(xy(r(&d, 5)), corner(r(&d, 1)));
+    assert_eq!(xy(r(&d, 7)), corner(r(&d, 5)));
+    // Branch 5 saved far away: its spot wins, its sub-branch follows it, its sibling stays.
+    m.layout = Some(CanvasLayout {
+        camera: None,
+        windows: vec![at(WindowKind::Branch, 5, 3000., 100.)],
+    });
+    let d = run(&m, &ui);
+    assert_eq!(xy(r(&d, 5)), (3000., 100.));
+    assert_eq!(xy(r(&d, 7)), corner(r(&d, 5)));
+    assert_eq!(r(&d, 8), r(&before, 8), "the sibling does not re-stack");
 }
 
 fn tool(name: &str, input: Value, result: Option<&str>, is_error: bool) -> ToolCall {

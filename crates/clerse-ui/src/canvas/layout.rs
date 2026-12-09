@@ -1,15 +1,15 @@
 //! The workbench arrangement (V010-SPEC 2, 6): one row per chat, oldest at the top. A row is the
-//! chat window, its branches clear of their parent (a branch of the chat under it, shifted right;
-//! a branch of a branch right of its parent, one step down; siblings stack under each other, one
-//! column per depth, so no two windows overlap: preview `posBranches`) and its open Views in
-//! a column right of that tree. A row's height is its whole tree, so a growing tree pushes the
+//! chat window, its branches (each at its parent's bottom-right corner, siblings stacked under
+//! each other, then nudged clear: `canvas::branches`, artifact `posBranches`) and its open Views
+//! in a column right of that tree. A row's height is its whole tree, so a growing tree pushes the
 //! later chats down. The Parked column stays on the left. Pure: no gpui.
 //!
-//! Router (route.rs): a branch's line drops from its parent's right edge onto its top edge
-//! (`route::drops`); Viewer lines cross the gutter left of the Viewer column. Rows never share a
+//! Lines: a branch's line is an elbow from its parent's side into its near side
+//! (`branches::elbow`); Viewer lines cross the gutter left of the Viewer column (route.rs). Rows never share a
 //! y-range, so route.rs routes each row on its own.
 
 use crate::app::route::{LANE_OFFSET, lane_gap};
+use crate::canvas::branches::{self, Nudged, Spawn};
 use crate::canvas::scene::{Dot, Rect, Section, SectionId};
 use clerse_theme::tokens::{DIFF_WIN_W, FOLD_BASE, FOLD_TAB};
 
@@ -68,16 +68,6 @@ pub fn default_chat_size(view_w: f32, view_h: f32, zoom_home: f32) -> (f32, f32)
         (h - CHAT_MARGIN_H).clamp(CHAT_MIN_H, CHAT_MAX_H),
     )
 }
-
-/// Branch windows (preview polish D1; a branch is a chat, so it has a chat's size): a branch of
-/// the chat starts `BRANCH_IN_X` in from the chat's right edge and `BRANCH_BELOW` under it; a
-/// branch of a branch `SUB_RIGHT` right of its parent and `SUB_DOWN` below its top; stacked
-/// siblings are `BRANCH_STACK` apart.
-const BRANCH_IN_X: f32 = 56.;
-const BRANCH_BELOW: f32 = 26.;
-const SUB_RIGHT: f32 = 28.;
-const SUB_DOWN: f32 = 28.;
-const BRANCH_STACK: f32 = 22.;
 
 /// Pinned files (wide enough for a side-by-side diff).
 const VIEWER_H: f32 = 200.;
@@ -175,33 +165,23 @@ fn row(c: &ChatIn, top: f32) -> ChatOut {
         w: c.size.0,
         h: c.size.1,
     };
-    // Next free y per depth, so siblings and cousins at one depth never overlap.
-    let mut cols: Vec<f32> = vec![];
-    let mut depth: Vec<usize> = vec![];
-    let mut branches: Vec<Rect> = vec![];
-    for b in &c.branches {
-        let (p, d) = match b.parent.filter(|&i| i < branches.len()) {
-            Some(i) => (branches[i], depth[i] + 1),
-            None => (main, 0),
-        };
-        if cols.len() <= d {
-            cols.resize(d + 1, f32::NEG_INFINITY);
-        }
-        let (x, y) = if d == 0 {
-            (right(&p) - BRANCH_IN_X, bottom(&p) + BRANCH_BELOW)
-        } else {
-            (right(&p) + SUB_RIGHT, p.y + SUB_DOWN)
-        };
-        let r = Rect {
-            x,
-            y: y.max(cols[d]),
-            w: b.size.0,
-            h: b.size.1,
-        };
-        cols[d] = bottom(&r) + BRANCH_STACK;
-        branches.push(r);
-        depth.push(d);
-    }
+    let spawns: Vec<Spawn> = c
+        .branches
+        .iter()
+        .map(|b| Spawn {
+            parent: b.parent,
+            size: b.size,
+        })
+        .collect();
+    let mut nudged: Vec<Nudged> = branches::place(main, &spawns)
+        .into_iter()
+        .map(|rect| Nudged {
+            rect,
+            pinned: false,
+        })
+        .collect();
+    branches::nudge(main, &[], &mut nudged, None);
+    let branches: Vec<Rect> = nudged.into_iter().map(|b| b.rect).collect();
     let tree_right = branches.iter().map(right).fold(right(&main), f32::max);
     let x = tree_right + GUTTER + gutter_shift(c.viewers.len());
     let viewers = c
@@ -339,6 +319,7 @@ pub fn workbench(parked: usize, chats: &[ChatIn], pinned: usize) -> Layout {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::canvas::branches::BCORNER;
 
     fn overlaps(a: &Rect, b: &Rect) -> bool {
         a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
@@ -462,16 +443,16 @@ mod tests {
             0,
         );
         let (m, b) = (l.chats[0].main, &l.chats[0].branches);
-        // A branch of the chat: 56 in from its right edge, 26 under it.
-        assert_eq!(b[0].x, right(&m) - BRANCH_IN_X);
-        assert_eq!(b[0].y, bottom(&m) + BRANCH_BELOW);
-        // Siblings stack under, one gap apart, same x.
-        assert_eq!(b[1].x, b[0].x);
-        assert_eq!(b[1].y, bottom(&b[0]) + BRANCH_STACK);
-        assert_eq!(b[3].y, bottom(&b[1]) + BRANCH_STACK);
-        // A branch of a branch: 28 right of its parent, 28 below its top.
-        assert_eq!(b[2].x, right(&b[0]) + SUB_RIGHT);
-        assert_eq!(b[2].y, b[0].y + SUB_DOWN);
+        // A branch of the chat: its top-left at the chat's bottom-right corner, 24 clear.
+        let corner = |p: &Rect| (right(p) + BCORNER, bottom(p) + BCORNER);
+        assert_eq!((b[0].x, b[0].y), corner(&m));
+        // Siblings stack straight under each other, 24 apart, same x.
+        assert_eq!((b[1].x, b[1].y), (b[0].x, bottom(&b[0]) + BCORNER));
+        assert_eq!((b[3].x, b[3].y), (b[0].x, bottom(&b[1]) + BCORNER));
+        // A branch of a branch: the same rule off its parent branch.
+        assert_eq!((b[2].x, b[2].y), corner(&b[0]));
+        assert_eq!((b[4].x, b[4].y), corner(&b[2]));
+        assert_eq!((b[5].x, b[5].y), corner(&b[1]));
         // No window overlaps another (the chat included).
         let all: Vec<&Rect> = std::iter::once(&m).chain(b).collect();
         for (i, x) in all.iter().enumerate() {

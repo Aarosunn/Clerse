@@ -149,6 +149,9 @@ fn image_bytes(tab: &ViewTab) -> Option<(String, std::sync::Arc<[u8]>)> {
 #[derive(Debug, Clone)]
 struct CachedImage {
     media_type: String,
+    /// Where the base64 string lives in the model, and its length: while both are unchanged the
+    /// string is the one decoded (a changed image is a new `String`), so a derive reads none of it.
+    data_addr: usize,
     data_len: usize,
     data_hash: u64,
     bytes: std::sync::Arc<[u8]>,
@@ -159,16 +162,23 @@ struct CachedImage {
 #[derive(Debug, Default)]
 pub struct ImageCache {
     entries: std::cell::RefCell<HashMap<(ViewId, usize), CachedImage>>,
+    /// The keys looked up since the last [`sweep`](Self::sweep).
+    visited: std::cell::RefCell<std::collections::HashSet<(ViewId, usize)>>,
     #[cfg(test)]
     decodes: std::cell::Cell<usize>,
+    #[cfg(test)]
+    hashes: std::cell::Cell<usize>,
 }
 
 impl Clone for ImageCache {
     fn clone(&self) -> Self {
         Self {
             entries: std::cell::RefCell::new(self.entries.borrow().clone()),
+            visited: std::cell::RefCell::new(self.visited.borrow().clone()),
             #[cfg(test)]
             decodes: std::cell::Cell::new(self.decodes.get()),
+            #[cfg(test)]
+            hashes: std::cell::Cell::new(self.hashes.get()),
         }
     }
 }
@@ -185,16 +195,22 @@ impl ImageCache {
         key: (ViewId, usize),
         tab: &ViewTab,
     ) -> Option<(String, std::sync::Arc<[u8]>)> {
+        self.visited.borrow_mut().insert(key);
         let media_type = tab.media_type.as_deref()?;
         let data = tab.data.as_deref()?;
-        let data_hash = hash_str(data);
-        if let Some(hit) = self.entries.borrow().get(&key)
+        let data_addr = data.as_ptr() as usize;
+        if let Some(hit) = self.entries.borrow_mut().get_mut(&key)
             && hit.media_type == media_type
             && hit.data_len == data.len()
-            && hit.data_hash == data_hash
         {
-            return Some((hit.media_type.clone(), std::sync::Arc::clone(&hit.bytes)));
+            // Same string in place: no need to read it. A string that moved (the model was
+            // rebuilt) is compared by content once, then remembered at its new place.
+            if hit.data_addr == data_addr || hit.data_hash == self.hash(data) {
+                hit.data_addr = data_addr;
+                return Some((hit.media_type.clone(), std::sync::Arc::clone(&hit.bytes)));
+            }
         }
+        let data_hash = self.hash(data);
         let (mt, bytes) = image_bytes(tab)?;
         #[cfg(test)]
         self.decodes.set(self.decodes.get() + 1);
@@ -202,6 +218,7 @@ impl ImageCache {
             key,
             CachedImage {
                 media_type: mt.clone(),
+                data_addr,
                 data_len: data.len(),
                 data_hash,
                 bytes: std::sync::Arc::clone(&bytes),
@@ -210,9 +227,34 @@ impl ImageCache {
         Some((mt, bytes))
     }
 
+    /// Drop the entries nothing looked up since the last sweep (deleted Views, tabs that moved or
+    /// were closed, another project's Views): a derive calls this once it has looked up every
+    /// shown image.
+    pub fn sweep(&self) {
+        let visited = std::mem::take(&mut *self.visited.borrow_mut());
+        self.entries.borrow_mut().retain(|k, _| visited.contains(k));
+    }
+
+    fn hash(&self, data: &str) -> u64 {
+        #[cfg(test)]
+        self.hashes.set(self.hashes.get() + 1);
+        hash_str(data)
+    }
+
+    #[cfg(test)]
+    pub fn cached(&self) -> usize {
+        self.entries.borrow().len()
+    }
+
     #[cfg(test)]
     pub fn decodes(&self) -> usize {
         self.decodes.get()
+    }
+
+    /// How many times image content was hashed.
+    #[cfg(test)]
+    pub fn hashes(&self) -> usize {
+        self.hashes.get()
     }
 }
 
@@ -304,9 +346,11 @@ pub fn image_bar_label(name: &str, bytes: &[u8]) -> String {
     }
 }
 
-/// Replace an existing image tab (`view`, `tab`) with the image file at `path`.
+/// Replace the image tab (`view`, `tab`) with the image file at `path`: one undo step. Asked
+/// again once the file is picked, so the tab may have changed since the click: it must still be
+/// an image.
 pub fn replace_image_tab(
-    model: &Model,
+    model: &mut Model,
     view: ViewId,
     tab: usize,
     path: &std::path::Path,
@@ -316,14 +360,15 @@ pub fn replace_image_tab(
         .iter()
         .find(|v| v.id == view)
         .ok_or("view not found")?;
-    if tab >= v.tabs.len() {
-        return Err("tab not found".into());
+    if v.tabs.get(tab).is_none_or(|t| t.kind != ViewKind::Image) {
+        return Err("that image tab is gone".into());
     }
     let a = crate::chat::attach::read_file(path)?;
     if a.kind != clerse_protocol::AttachmentKind::Image {
         return Err("pick an image file".into());
     }
-    let mut tabs = v.tabs.clone();
+    let old = v.tabs.clone();
+    let mut tabs = old.clone();
     tabs[tab] = ViewTab {
         kind: ViewKind::Image,
         title: cut(&a.name, 200),
@@ -334,7 +379,11 @@ pub fn replace_image_tab(
         media_type: a.media_type,
         data: Some(a.data),
     };
-    Ok(vec![tabs_call(view, tabs)])
+    Ok(model.act(
+        "replace image",
+        vec![tabs_call(view, old)],
+        vec![tabs_call(view, tabs)],
+    ))
 }
 
 const ZERO: Rect = Rect {
@@ -784,9 +833,11 @@ pub fn move_tab(model: &mut Model, from: ViewId, i: usize, to: ViewId) -> Vec<Ca
 /// An undo / redo step's `view.update {tabs}` calls hold whole tab lists from when the step was
 /// made; tab changes that are not steps (own progress items, a tool tab joining a View) happen in
 /// between. Each tab in such a list takes its current content (matched by kind, node, tool call,
-/// path and title, in the Views the step touches), and tabs that joined the View since and are in none of the lists stay, so
-/// undoing a tab move puts the tab back without losing what was typed into it.
-pub fn rebase_tabs(model: &Model, mut calls: Vec<Call>) -> Vec<Call> {
+/// path and title, in the Views the step touches), and tabs that joined the View since and are in
+/// none of the lists stay, so undoing a tab move puts the tab back without losing what was typed
+/// into it. `other_way` is the step's calls the other way round: tabs only they hold (the image
+/// a replace put in) belong to the step too, so they are swapped out, not kept as joined.
+pub fn rebase_tabs(model: &Model, mut calls: Vec<Call>, other_way: &[Call]) -> Vec<Call> {
     type Key<'a> = (
         ViewKind,
         Option<NodeId>,
@@ -804,7 +855,12 @@ pub fn rebase_tabs(model: &Model, mut calls: Vec<Call>) -> Vec<Call> {
         } => Some(tabs.clone()),
         _ => None,
     };
-    let stored: Vec<ViewTab> = calls.iter().filter_map(lists).flatten().collect();
+    let known: Vec<ViewTab> = calls
+        .iter()
+        .chain(other_way)
+        .filter_map(lists)
+        .flatten()
+        .collect();
     // Only the Views this step touches: another chat's progress tab, or a note with the same
     // title elsewhere, has the same key.
     let touched: Vec<ViewId> = calls
@@ -841,7 +897,7 @@ pub fn rebase_tabs(model: &Model, mut calls: Vec<Call>) -> Vec<Call> {
             let joined = v
                 .tabs
                 .iter()
-                .filter(|t| !stored.iter().any(|s| key(s) == key(t)));
+                .filter(|t| !known.iter().any(|s| key(s) == key(t)));
             tabs.extend(joined.cloned());
         }
     }

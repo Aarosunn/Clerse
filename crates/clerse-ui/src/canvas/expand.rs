@@ -226,7 +226,7 @@ mod tests {
     use super::*;
     use crate::canvas::drag::{carried, with_pushes};
     use crate::canvas::relax::Mover;
-    use crate::canvas::scene::Scene;
+    use crate::canvas::scene::{Scene, Win};
     use crate::canvas::select::drawn_rects;
     use std::collections::HashSet;
 
@@ -285,12 +285,14 @@ mod tests {
             section: three.section.unwrap(),
             dir: None,
         });
-        let pushed = with_pushes(&plain.windows, to.clone(), m);
+        // canvas-push has no branches.
+        let push = |w: &[Win]| with_pushes(w, to.clone(), m, &[], |_| false, |_| false);
+        let pushed = push(&plain.windows);
         assert!(
             pushed.iter().any(|(id, _)| *id == 1),
             "chat 1 is pushed: {pushed:?}"
         );
-        assert_eq!(with_pushes(&exp.windows, to, m), pushed);
+        assert_eq!(push(&exp.windows), pushed);
         // A carry takes the same windows.
         assert_eq!(
             carried(&exp.windows, 1, true, |_| None),
@@ -324,5 +326,29 @@ mod tests {
             drawn_rects(&exp, &HashSet::new()),
             drawn_rects(&plain, &HashSet::new())
         );
+    }
+
+    /// C13: placement and nudge use the expanded chat's own rect. canvas-branches (chat 1,
+    /// branches 5 and 7 at its corner, 9 off 5) with chat 1 in full screen: the windows are
+    /// where they are without it, and dropping 7 on 5 nudges 5 the same way.
+    #[test]
+    fn a_nudge_in_full_screen_uses_the_chats_own_rect() {
+        let plain = crate::fixtures::load("canvas-branches").unwrap();
+        let mut exp = plain.clone();
+        let rect = |id: WinId| plain.windows.iter().find(|w| w.id == id).unwrap().rect;
+        let (full, _) = full_screen(rect(1), chrome::canvas_rect(1600., 1000.));
+        exp.expanded = Some(Expanded { win: 1, rect: full });
+        let five = rect(5);
+        let to = vec![(7, (five.x, five.y))];
+        let m = Some(Mover {
+            section: plain.windows[0].section.unwrap(),
+            dir: Some(crate::canvas::relax::Dir::Up),
+        });
+        let push =
+            |s: &Scene| with_pushes(&s.windows, to.clone(), m, &[7], |id| id != 1, |_| false);
+        let nudged = push(&plain);
+        let moved = nudged.iter().find(|(id, _)| *id == 5).map(|&(_, at)| at);
+        assert!(moved.is_some_and(|at| at != (five.x, five.y)), "{nudged:?}");
+        assert_eq!(push(&exp), nudged);
     }
 }
