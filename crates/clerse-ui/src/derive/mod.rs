@@ -525,6 +525,13 @@ pub fn derive(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
             (w.rect.w, w.rect.h) = (MIN_VIEW_W, FOLD_TAB);
         }
     }
+    // A chat's frame fits its windows where they are drawn, so it follows a dragged section.
+    for s in d.scene.sections.iter_mut().filter(|s| s.id >= layout::MAIN) {
+        let drawn = d.scene.windows.iter().filter(|w| w.section == Some(s.id));
+        if let Some(fill) = layout::row_fill(drawn.map(|w| w.rect)) {
+            s.rect = fill;
+        }
+    }
 
     // Branch lines: from the item showing a thread's parent to the thread's window.
     for t in &threads {

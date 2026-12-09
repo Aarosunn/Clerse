@@ -30,7 +30,7 @@ line n. "new in C0" pieces are on gallery page 3 (`clerse --fixture gallery-part
 | Artifact element | Rust (theme) | Notes |
 |---|---|---|
 | Chat window `.play .cwin` IX 399, body `.cwin-body` IX 368 | `c/window.rs` `window_frame`, `WindowFrame`, `window_shadow` | C5 default size is app state |
-| Folder tab / head `.cwin-head` IX 360, 400 (`cursor: grab`) | `c/tab.rs` `folder_tab`, `TabLead`, `Pill`; `s/tab.rs` | drag zone + cursor: `c/hit_zones.rs` `HitZone::Head` (new in C0), wired in C8 |
+| Folder tab / head `.cwin-head` IX 360, 400 (`cursor: grab`) | `c/tab.rs` `folder_tab`, `TabLead`, `Pill`; `s/tab.rs` | drag zone + cursor: `c/hit_zones.rs` `HitZone::Head` (new in C0); built in C8: `WindowFrame::on_head_down` makes the free head row (tab to controls) the zone with the grab cursor; `canvas::drag` (`Hold::Move`, `movable`, `keep_reachable`, one undo step "move chat") |
 | Window controls `.cwin-ctl` IX 366 (min, Expand, close) | `c/window.rs` `WindowFrame::controls`, `on_minimize`, `on_maximize`, `on_close` | C12 wires Expand |
 | Resize handles `.rs-r` / `.rs-b` / `.rs-c` IX 1081-1084 | `c/hit_zones.rs` `HandleSpec::CHAT`, `zone_at`, `handle_host`, `HitZone::cursor` (new in C0) | C6 (resize), C7 (double-click reset: built, `canvas::resize::reset`). The handles hang off `.cwin-body` (below the head): pass the head height to `zone_at` |
 | Folded chat `.cwin.min` IX 408-412 | `c/stack.rs` `folded`, `folded_pill`, `minimised_view` | done |
@@ -64,7 +64,7 @@ line n. "new in C0" pieces are on gallery page 3 (`clerse --fixture gallery-part
 
 | Artifact element | Rust (theme) | Notes |
 |---|---|---|
-| Branch window `.bwin` IX 70-154 | `c/window.rs` `window_frame` (same as chats) | C13 placement; resize / drag share `c/hit_zones.rs` |
+| Branch window `.bwin` IX 70-154 | `c/window.rs` `window_frame` (same as chats) | C13 placement; resize / drag share `c/hit_zones.rs` (head drag built in C8: "move <name>") |
 | Branch / View lines `.blinks` IX 68-69, `path.vlink` IX 890 | `c/frame.rs` `connector`, `LineKind`; `s/lines.rs` `boxy_line`, `paint_boxy_line`, `paint_dashed_line` | done |
 | View window `.tfloat` IX 652, `.tview` IX 691, head `.dv-head` IX 854 | `c/window.rs` `WindowFrame::viewer`; `c/stack.rs` `tab_stack`, `StackTab` | done |
 | Note tab `.tv-note` IX 754, `vwNewNote` IX 3749 | none in theme (it is a text editor, not a drawn shape): `clerse-ui` `chat/note_editor.rs` (gpui element) over `chat/note_buffer.rs` (pure); token `NOTE_PLACEHOLDER` | C2b: wrap, caret, selection, clipboard, undo; saved by `view.update`, debounced 500 ms and on blur; a new empty note takes focus |

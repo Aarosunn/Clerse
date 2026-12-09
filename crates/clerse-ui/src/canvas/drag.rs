@@ -10,8 +10,11 @@
 //! (`UiState::win_pos`): the pointer's move over the zoom, the head kept reachable on screen
 //! ([`keep_reachable`]). The release saves them once as placements (`canvas.set`) in ONE undo
 //! step, "move chat" (a branch: "move <its name>"), like the artifact's `UNDO.pushL`; a press
-//! that did not move saves nothing and leaves no step. A move carries a list of windows: in C8
-//! only the pressed one; C9 adds its section (Views, branches, frame) to [`Move::start`].
+//! that did not move saves nothing and leaves no step. A move carries a list of windows
+//! ([`carried`]): a chat carries its section (C9, artifact `moveOwned`, index.html 4559), every
+//! one moved by the same delta; windows with a derived spot get a placement on the release, so
+//! the whole section lands where it was dropped. Its frame follows on its own: derive fits it
+//! round its windows (`layout::row_fill`).
 //!
 //! Not ported: the artifact's lift (`.lifted`: scale 1.012 and a deeper shadow while held) and
 //! drop (`.dropped`, a 220 ms settle): Rust has no lift shadow token nor a scale transform for
@@ -67,8 +70,8 @@ pub struct Move {
     pub from: Point<Pixels>,
     /// The pressed window's size (canvas px), to keep it reachable.
     pub size: (f32, f32),
-    /// Every window the move carries, with its top-left when pressed (canvas px); the pressed
-    /// window first. C8: only it.
+    /// Every window the move carries ([`carried`]), with its top-left when pressed (canvas px);
+    /// the pressed window first.
     pub start: Vec<(WinId, (f32, f32))>,
     /// The undo step's name.
     pub label: String,
@@ -108,6 +111,39 @@ pub fn label(w: &Win, is_chat: bool) -> String {
     } else {
         format!("move {}", w.title)
     }
+}
+
+/// The windows a move of window `id` carries, `id` first. A chat carries its section: every
+/// window drawn in its row, i.e. its branch windows and its Views (artifact `moveOwned`: its
+/// free Views, its branches, its tool panel). A branch moves alone (C8). Windows of other rows,
+/// the Parked column and pinned files never ride along.
+///
+/// Rust has no "loose" View (the artifact's Add-menu View that no chat owns): every View is
+/// drawn in the row of the chat it was made at and its frame holds it, so it moves with it.
+pub fn carried(windows: &[Win], id: WinId, is_chat: bool) -> Vec<WinId> {
+    let section = windows
+        .iter()
+        .find(|w| w.id == id)
+        .and_then(|w| w.section)
+        .filter(|_| is_chat);
+    let rest = windows
+        .iter()
+        .filter(|w| w.id != id && section.is_some() && w.section == section)
+        .map(|w| w.id);
+    std::iter::once(id).chain(rest).collect()
+}
+
+/// The carried windows of `start` (the pressed one first) when the pressed one is at `at`:
+/// every one moved by the same delta as it.
+pub fn shifted(start: &[(WinId, (f32, f32))], at: (f32, f32)) -> Vec<(WinId, (f32, f32))> {
+    let Some(&(_, from)) = start.first() else {
+        return vec![];
+    };
+    let (dx, dy) = (at.0 - from.0, at.1 - from.1);
+    start
+        .iter()
+        .map(|&(id, (x, y))| (id, (x + dx, y + dy)))
+        .collect()
 }
 
 /// The windows of `start` that a drag left somewhere else, at their new top-lefts: their
@@ -214,11 +250,17 @@ impl Workbench {
             .nodes
             .iter()
             .any(|n| n.id as WinId == id && n.parent_id.is_none());
+        let windows = &self.scene.windows;
+        let start = carried(windows, id, is_chat)
+            .into_iter()
+            .filter_map(|c| windows.iter().find(|w| w.id == c))
+            .map(|c| (c.id, (c.rect.x, c.rect.y)))
+            .collect();
         self.win_hold = Some(Hold::Move(Move {
             id,
             from: at,
             size: (w.rect.w, w.rect.h),
-            start: vec![(id, (w.rect.x, w.rect.y))],
+            start,
             label: label(w, is_chat),
         }));
     }
@@ -240,12 +282,7 @@ impl Workbench {
             m.size.0,
             view,
         );
-        let (dx, dy) = (at.0 - start.0, at.1 - start.1);
-        let spots: Vec<_> = m
-            .start
-            .iter()
-            .map(|&(id, (x, y))| (id, (x + dx, y + dy)))
-            .collect();
+        let spots = shifted(&m.start, at);
         if let Some(l) = self.live_mut() {
             l.ui.win_pos.extend(spots);
             l.dirty = true;
@@ -376,6 +413,55 @@ mod tests {
         );
     }
 
+    /// A window `id` of `kind` drawn in section `s`.
+    fn in_section(id: WinId, kind: WinKind, s: crate::canvas::scene::SectionId) -> Win {
+        Win {
+            section: Some(s),
+            ..win(id, kind, "w")
+        }
+    }
+
+    #[test]
+    fn a_chat_carries_its_section_and_a_branch_moves_alone() {
+        use crate::canvas::layout::{PARKED, PINNED, chat_section};
+        let (row, next) = (chat_section(0), chat_section(1));
+        let view = crate::viewer::view_win;
+        let windows = [
+            in_section(5, WinKind::Thread, row), // a branch of chat 1, before it in the list
+            in_section(1, WinKind::Thread, row),
+            in_section(view(3), WinKind::Diff, row),
+            in_section(8, WinKind::Thread, row), // a branch of the branch
+            in_section(view(4), WinKind::Note, row),
+            in_section(20, WinKind::Thread, next), // another chat and its View
+            in_section(view(9), WinKind::Diff, next),
+            in_section(6, WinKind::Thread, PARKED), // a parked branch of chat 1
+            in_section(crate::derive::pinned_win(0), WinKind::File, PINNED),
+        ];
+        assert_eq!(
+            carried(&windows, 1, true),
+            [1, 5, view(3), 8, view(4)],
+            "the chat first, then its row in drawing order"
+        );
+        assert_eq!(carried(&windows, 20, true), [20, view(9)]);
+        assert_eq!(carried(&windows, 5, false), [5], "a branch moves alone");
+        assert_eq!(
+            carried(&[win(1, WinKind::Thread, "main")], 1, true),
+            [1],
+            "a window in no section carries nothing"
+        );
+    }
+
+    #[test]
+    fn every_carried_window_moves_by_the_pressed_ones_delta() {
+        let start = [(1, (382., 124.)), (5, (1186., 1050.)), (7, (-40.5, 300.))];
+        assert_eq!(
+            shifted(&start, (282., 199.)),
+            [(1, (282., 199.)), (5, (1086., 1125.)), (7, (-140.5, 375.))]
+        );
+        assert_eq!(shifted(&start, (382., 124.)), start, "no move, no change");
+        assert_eq!(shifted(&[], (1., 1.)), []);
+    }
+
     #[test]
     fn landed_keeps_only_what_moved_and_takes_the_overrides() {
         let start = vec![(1, (10., 20.)), (2, (0., 0.))];
@@ -463,6 +549,50 @@ mod tests {
             Some((70., -20., 700., 400.)),
             "redo"
         );
+    }
+
+    /// C9: a chat dragged with its section saves every window in one `canvas.set` and one undo
+    /// step: the chat keeps its stored size, its branch and View (derived spots until now) get
+    /// placements of the derived size; undo takes them all back (the branch and View derived
+    /// again), redo places them all again.
+    #[test]
+    fn a_section_move_is_one_step_that_undo_and_redo_take_whole() {
+        let mut m = model();
+        let view = crate::viewer::view_win(3);
+        let wins = [
+            win(1, WinKind::Thread, "main"),
+            win(5, WinKind::Thread, "second"),
+            win(view, WinKind::Diff, "v"),
+        ];
+        let start = [(1, (10., 20.)), (5, (600., 546.)), (view, (1300., 20.))];
+        let to = shifted(&start, (70., -20.));
+        let calls = save_move(&mut m, &wins, &to, "move chat");
+        assert!(
+            matches!(&calls[..], [Call::CanvasSet { project_id: 1, .. }]),
+            "one save for the section: {calls:?}"
+        );
+        let moved = |m: &Model| {
+            [
+                spot(m, WindowKind::Chat, 1),
+                spot(m, WindowKind::Branch, 5),
+                spot(m, WindowKind::View, 3),
+            ]
+        };
+        let all_moved = [
+            Some((70., -20., 700., 400.)),
+            Some((660., 506., 0., 0.)),
+            Some((1360., -20., 0., 0.)),
+        ];
+        assert_eq!(moved(&m), all_moved);
+        m.undo();
+        assert_eq!(m.status, "undid move chat");
+        assert_eq!(
+            moved(&m),
+            [Some((10., 20., 700., 400.)), None, None],
+            "one undo puts the whole section back"
+        );
+        m.redo();
+        assert_eq!(moved(&m), all_moved, "one redo moves it all again");
     }
 
     #[test]

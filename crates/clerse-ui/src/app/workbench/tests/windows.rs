@@ -535,6 +535,47 @@ fn a_head_drag_moves_the_chat_and_saves_once(cx: &mut TestAppContext) {
     });
 }
 
+/// C9 wiring: a chat's head drag carries its section (`canvas::drag::carried`): its View rides
+/// along by the same delta while held, and the release saves both in one `canvas.set`.
+#[gpui::test]
+fn a_head_drag_carries_the_chats_view_and_saves_both_once(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with_tabs(cx);
+    let (chat, view) = (1, crate::viewer::view_win(1));
+    let (c0, v0) = (rect_of(&wb, cx, chat), rect_of(&wb, cx, view));
+    sent(&wb, cx);
+    let grab = head_of(cx, chat).center();
+    let to = grab + point(px(60.), px(40.));
+    let m = Modifiers::default();
+    cx.simulate_mouse_move(grab, None, m);
+    cx.simulate_mouse_down(grab, MouseButton::Left, m);
+    cx.simulate_mouse_move(to, Some(MouseButton::Left), m);
+    cx.run_until_parked();
+    let (c1, v1) = (rect_of(&wb, cx, chat), rect_of(&wb, cx, view));
+    assert!(c1.x != c0.x && c1.y != c0.y, "{c0:?} {c1:?}");
+    assert_eq!(
+        (v1.x - v0.x, v1.y - v0.y),
+        (c1.x - c0.x, c1.y - c0.y),
+        "the View moves by the chat's delta"
+    );
+    cx.simulate_mouse_up(to, MouseButton::Left, m);
+    cx.run_until_parked();
+    let calls = sent(&wb, cx);
+    let sets = calls
+        .iter()
+        .filter(|c| matches!(c, Call::CanvasSet { .. }))
+        .count();
+    assert_eq!(sets, 1, "saved once: {calls:?}");
+    let spot = |kind, id| {
+        placements(&calls)
+            .iter()
+            .find(|p| p.kind == kind && p.id == id)
+            .map(|p| (p.x as f32, p.y as f32))
+    };
+    use clerse_protocol::WindowKind;
+    assert_eq!(spot(WindowKind::Chat, 1), Some((c1.x, c1.y)));
+    assert_eq!(spot(WindowKind::View, 1), Some((v1.x, v1.y)));
+}
+
 /// C8: a press on a control in the head (here the chat's x) does not start a drag: the held
 /// move leaves the chat where it is and the release saves nothing.
 #[gpui::test]
