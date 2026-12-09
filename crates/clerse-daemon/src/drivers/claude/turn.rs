@@ -59,9 +59,9 @@ pub(crate) fn task_list_id(app: &App, node: NodeId, epoch: u32) -> Result<String
     }
 }
 
-/// Aborts the task when dropped, so nothing we spawn outlives the turn that owns it.
-pub(crate) struct AbortOnDrop(pub(crate) JoinHandle<()>);
-impl Drop for AbortOnDrop {
+/// Aborts the task when dropped, so nothing we spawn outlives the owner that created it.
+pub(crate) struct AbortOnDrop<T = ()>(pub(crate) JoinHandle<T>);
+impl<T> Drop for AbortOnDrop<T> {
     fn drop(&mut self) {
         self.0.abort();
     }

@@ -229,10 +229,10 @@ fn spawn_async_response<F>(
 ) where
     F: std::future::Future<Output = Result<Value, RpcError>> + Send + 'static,
 {
-    let handle = tokio::spawn(fut);
+    let mut handle = claude::AbortOnDrop(tokio::spawn(fut));
     let tx = resp_tx.clone();
     app.spawn(async move {
-        let res = match handle.await {
+        let res = match (&mut handle.0).await {
             Ok(r) => r,
             Err(e) if e.is_panic() => Err(claude::internal("request task panicked")),
             Err(e) => Err(claude::internal(format!("request task aborted: {e}"))),
@@ -786,5 +786,39 @@ mod tests {
             Outcome::Error(e) => assert_eq!(e.code, clerse_protocol::ErrorCode::Internal),
             Outcome::Result(v) => panic!("expected Internal error, got {v:?}"),
         }
+    }
+
+    #[tokio::test]
+    async fn shutting_down_app_tasks_aborts_in_flight_async_request_handler() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::data::store::Store::open(&dir.path().join("clerse.db")).unwrap();
+        let app = App::for_test(store);
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let (dropped_tx, dropped_rx) = tokio::sync::oneshot::channel();
+
+        struct OnDrop(Option<tokio::sync::oneshot::Sender<()>>);
+        impl Drop for OnDrop {
+            fn drop(&mut self) {
+                if let Some(tx) = self.0.take() {
+                    let _ = tx.send(());
+                }
+            }
+        }
+
+        spawn_async_response(&app, 100, &tx, async move {
+            let _guard = OnDrop(Some(dropped_tx));
+            let _ = started_tx.send(());
+            std::future::pending::<Result<Value, RpcError>>().await
+        });
+
+        started_rx.await.expect("handler must start");
+        let mut tasks = std::mem::take(&mut *app.tasks.lock().unwrap());
+        tasks.shutdown().await;
+
+        tokio::time::timeout(std::time::Duration::from_secs(2), dropped_rx)
+            .await
+            .expect("in-flight async handler must be aborted when App.tasks shuts down")
+            .expect("drop guard must signal");
     }
 }
