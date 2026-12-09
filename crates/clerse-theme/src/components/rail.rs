@@ -2,7 +2,8 @@
 
 use super::*;
 use crate::icons::{Icon, WORDMARK_PATH, icon};
-use crate::mark::mark;
+use crate::mark::{MarkPose, mark};
+use crate::motion;
 use crate::shapes;
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, InteractiveElement, IntoElement, ParentElement,
@@ -30,6 +31,9 @@ pub enum RailAction {
 /// The logo's mark, and what is left of it while pressed.
 const LOGO_SIZE: f32 = 24.;
 const LOGO_PRESSED: f32 = 0.84;
+/// The turn after the menu closes: from this angle and scale to rest, over this long.
+const LOGO_TURN_FROM: (f32, f32) = (-90., 0.8);
+const LOGO_TURN_MS: u64 = 420;
 
 type RailHandler = Rc<dyn Fn(RailAction, &mut Window, &mut App)>;
 
@@ -40,6 +44,7 @@ pub struct Rail {
     drawer: Option<AddDrawer>,
     inbox: Option<u32>,
     disconnected: bool,
+    logo_turn: u64,
     on_action: Option<RailHandler>,
 }
 
@@ -48,11 +53,19 @@ pub fn rail(inbox: Option<u32>) -> Rail {
         drawer: None,
         inbox,
         disconnected: false,
+        logo_turn: 0,
         on_action: None,
     }
 }
 
 impl Rail {
+    /// The logo turns once into place each time this number changes (the menu just closed, index.html
+    /// `logoTurn`). 0: it has not turned yet.
+    pub fn logo_turn(mut self, n: u64) -> Self {
+        self.logo_turn = n;
+        self
+    }
+
     /// Daemon socket down: the rail says "offline" above its bottom buttons.
     pub fn disconnected(mut self, off: bool) -> Self {
         self.disconnected = off;
@@ -266,7 +279,7 @@ fn glyph(i: Icon, c: u32) -> Svg {
 
 /// The mark on top: no fill, grey, brighter under the pointer and smaller while pressed
 /// (index.html `.rl-logo`). One layer per look: the mark paints its own colour.
-fn logo(on: &Option<RailHandler>) -> AnyElement {
+fn logo(turn: u64, on: &Option<RailHandler>) -> AnyElement {
     const GROUP: &str = "rail-logo";
     // An id per layer: gpui styles on a group's press only stateful elements.
     let layer = |id: &'static str, size: f32, c: u32| {
@@ -277,7 +290,7 @@ fn logo(on: &Option<RailHandler>) -> AnyElement {
             .flex()
             .items_center()
             .justify_center()
-            .child(mark(u(size)).mono(color(c)))
+            .child(turned_mark(turn, size, c))
     };
     let b = rail_cell(RailAction::Home)
         .relative()
@@ -295,6 +308,27 @@ fn logo(on: &Option<RailHandler>) -> AnyElement {
                 .group_active(GROUP, |s| s.visible()),
         );
     clickable(b, RailAction::Home, on)
+}
+
+/// The mark; once `turn` is above 0 it plays the turn into place, keyed by `turn` (a new number
+/// plays it again). Rest is the plain mark.
+fn turned_mark(turn: u64, size: f32, c: u32) -> AnyElement {
+    let plain = mark(u(size)).mono(color(c));
+    if turn == 0 {
+        return plain.into_any_element();
+    }
+    motion::animate_eased(
+        plain,
+        ("logo-turn", turn as usize),
+        motion::dur(LOGO_TURN_MS),
+        // gpui only takes 0..1 from an easing: the overshoot is applied here, on linear time.
+        |t| t,
+        |m, t| {
+            let (deg, k) = LOGO_TURN_FROM;
+            let t = motion::ease_overshoot(t);
+            m.pose(Some(MarkPose::turned(deg * (1. - t), k + (1. - k) * t)))
+        },
+    )
 }
 
 fn rail_group(buttons: Vec<AnyElement>) -> Div {
@@ -355,7 +389,7 @@ impl RenderOnce for Rail {
             .items_center()
             .pt(u(20.))
             .pb(u(18.))
-            .child(logo(&on))
+            .child(logo(self.logo_turn, &on))
             .child(
                 div()
                     .mt(u(18.))

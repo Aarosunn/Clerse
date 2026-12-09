@@ -1,4 +1,4 @@
-//! The Views panel and text tooltips.
+//! The Views list's body and text tooltips.
 
 use super::*;
 use crate::icons::{Icon, icon};
@@ -9,60 +9,57 @@ use gpui::{
 };
 use std::rc::Rc;
 
-/// One row of the Views panel: name, state word, and whether it is open (lit dot).
+/// One row of the Views list: the View's name and state word, and its dot and name's look.
 pub struct ViewsRow {
     pub name: SharedString,
     pub state: &'static str,
-    pub open: bool,
+    /// The dot is lit (an open View).
+    pub lit: bool,
+    /// The name is dimmed (a closed View).
+    pub dim: bool,
 }
 
 type RowHandler = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 type PanelHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// The Views panel (V010 §4 collection): a "Views" head with Tile and a close x, then one row per
-/// View of the chat (dot, name, state); a click on a row opens that View.
-pub fn views_panel(
+/// The body of the Views list's left popup (artifact `.vlib`: `.cside-head`, `.vl-list`,
+/// `.vl-r`): a "Views" tag and a close x, then one row per View (dot, name, state); a click on a
+/// row calls `on_row` with its index. `empty` shows instead of rows when there are none.
+pub fn views_list(
     rows: Vec<ViewsRow>,
+    empty: &'static str,
     on_row: RowHandler,
-    on_tile: PanelHandler,
     on_close: PanelHandler,
-) -> gpui::Stateful<Div> {
+) -> Div {
     let head = div()
         .flex()
         .items_center()
         .gap(u(10.))
         .child(
-            div()
+            text_w(TYPE_LEFT_POPUP_TAG, TEXT, WEIGHT_BOLD)
                 .flex_1()
-                .child(text_w(15., TEXT, WEIGHT_MEDIUM).child("Views")),
-        )
-        .child(
-            div()
-                .id("views-tile")
-                .debug_selector(|| "views-tile".to_string())
-                .px(u(10.))
-                .py(u(3.))
-                .rounded(u(7.))
-                .bg(color(WINDOW_RAISED))
-                .hover(|s| s.bg(color(hover_fill(WINDOW_RAISED))))
-                .cursor_pointer()
-                .child(text(TYPE_LABEL, TEXT).child("Tile"))
-                .tooltip(text_tip_below("Tile the open Views beside the chat (g)"))
-                .on_click(move |_, w, cx| on_tile(w, cx)),
+                .child("Views"),
         )
         .child(
             div()
                 .id("views-close")
                 .debug_selector(|| "views-close".to_string())
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(u(22.))
+                .rounded(u(5.))
                 .cursor_pointer()
                 .group("views-close")
+                .hover(|s| s.bg(color(LEFT_POPUP_X_HOVER)))
                 .child(
-                    icon(Icon::X, u(14.), color(TEXT_HINT))
+                    icon(Icon::X, u(14.), color(TEXT_PLACEHOLDER))
                         .group_hover("views-close", |s| s.text_color(color(TEXT))),
                 )
+                .tooltip(text_tip("Close the Views list"))
                 .on_click(move |_, w, cx| on_close(w, cx)),
         );
-    let empty = rows.is_empty();
+    let none = rows.is_empty();
     let list = rows.into_iter().enumerate().map(|(i, r)| {
         let on = on_row.clone();
         div()
@@ -81,7 +78,7 @@ pub fn views_panel(
                     .flex_none()
                     .size(u(8.))
                     .rounded_full()
-                    .bg(color(if r.open {
+                    .bg(color(if r.lit {
                         VIEWS_DOT_OPEN
                     } else {
                         VIEWS_DOT_IDLE
@@ -89,9 +86,9 @@ pub fn views_panel(
             )
             .child(
                 text_w(
-                    TYPE_BODY,
-                    if r.state == "closed" { TEXT_HINT } else { TEXT },
-                    WEIGHT_MEDIUM,
+                    VIEWS_ROW_TEXT,
+                    if r.dim { TEXT_PLACEHOLDER } else { TEXT },
+                    WEIGHT_SEMIBOLD,
                 )
                 .flex_1()
                 .min_w_0()
@@ -100,76 +97,56 @@ pub fn views_panel(
                 .text_ellipsis()
                 .child(r.name),
             )
-            .child(text(TYPE_LABEL, TEXT_HINT).flex_none().child(r.state))
+            .child(text(TYPE_META, TEXT_PLACEHOLDER).flex_none().child(r.state))
             .on_click(move |_, w, cx| on(i, w, cx))
     });
     div()
-        .id("views-panel")
-        .debug_selector(|| "views-panel".to_string())
-        .w(u(VIEWS_PANEL_W))
         .flex()
         .flex_col()
-        .gap(u(10.))
-        .px(u(16.))
-        .py(u(14.))
-        .bg(color(WINDOW))
-        .border_2()
-        .border_color(color(WINDOW_HAIRLINE))
-        .rounded(u(18.))
-        .shadow(window_shadow())
-        // A click inside never reaches the canvas behind it.
-        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .gap(u(LEFT_POPUP_GAP))
         .child(head)
         .child(
             div()
+                .id("views-list")
                 .flex()
                 .flex_col()
                 .gap(u(2.))
+                .min_h_0()
+                .overflow_y_scroll()
                 .children(list)
-                .when(empty, |d| {
+                .when(none, |d| {
                     d.child(
-                        text(TYPE_LABEL, TEXT_HINT)
-                            .child("No Views yet: click a file in a tool line"),
+                        text(TYPE_LABEL, TEXT_PLACEHOLDER)
+                            .px(u(8.))
+                            .py(u(10.))
+                            .child(empty),
                     )
                 }),
         )
 }
 
-/// A hover tooltip that shows `text` in full (a View tab's title cut by its ellipsis).
+/// A hover tooltip that shows `text` in full (a View tab's title cut by its ellipsis, a close
+/// button's name).
 pub fn text_tip(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> gpui::AnyView {
-    tip(text.into(), 0.)
-}
-
-/// [`text_tip`] dropped below the pointer's row (gpui opens tips at the pointer), so it does not
-/// cover the controls beside a button on that row (the Views panel's x, Verify B v4).
-fn text_tip_below(
-    text: impl Into<SharedString>,
-) -> impl Fn(&mut Window, &mut App) -> gpui::AnyView {
-    tip(text.into(), 24.)
-}
-
-fn tip(text: SharedString, drop: f32) -> impl Fn(&mut Window, &mut App) -> gpui::AnyView {
+    let text = text.into();
     move |_, cx| {
         let t = text.clone();
-        gpui::AppContext::new(cx, |_| TextTip(t, drop)).into()
+        gpui::AppContext::new(cx, |_| TextTip(t)).into()
     }
 }
 
-/// Text, and how far below the pointer it starts (design px).
-struct TextTip(SharedString, f32);
+struct TextTip(SharedString);
 
 impl gpui::Render for TextTip {
     fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
-        div().pt(u(self.1)).child(
-            div()
-                .debug_selector(|| "text-tip".to_string())
-                .px(u(8.))
-                .py(u(4.))
-                .rounded(u(6.))
-                .bg(color(WINDOW_RAISED))
-                .border_1()
-                .border_color(color(WINDOW_HAIRLINE))
-                .child(text(TYPE_LABEL, TEXT).child(self.0.clone())),
-        )
+        div()
+            .debug_selector(|| "text-tip".to_string())
+            .px(u(8.))
+            .py(u(4.))
+            .rounded(u(6.))
+            .bg(color(WINDOW_RAISED))
+            .border_1()
+            .border_color(color(WINDOW_HAIRLINE))
+            .child(text(TYPE_LABEL, TEXT).child(self.0.clone()))
     }
 }

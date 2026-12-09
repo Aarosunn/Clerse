@@ -1,33 +1,40 @@
-//! btw (V010-SPEC 5), impls on the workbench. The panel grows out of the chat's left
-//! edge (opened from `+` > Side question, `B`, or the left radial's clock): the question is
-//! answered at once by `aside.ask`, nothing goes into the chat, the daemon keeps every answer.
-//! Closing (x, Esc) only hides the panel. "Pin to View" makes a note View (`view.create`).
-//! The btw history is a View-like window of the chat's past btws (rows: question, one-line
-//! answer, age); one opens read-only with Back / Pin to View / Turn into branch / Delete.
-//! Delete has no confirm (`u` restores, `Model::delete_aside`). History is per chat.
+//! btw (V010-SPEC 5), impls on the workbench. The btw panel is a left popup (`.cside`): it grows
+//! out of the chat's left edge (opened from `+` > btw, `B`, or the left radial's clock) and has
+//! two modes, the ask box and the history list. The question is answered at once by `aside.ask`,
+//! nothing goes into the chat, the daemon keeps every answer. Closing (x, Esc) only hides the
+//! panel. "Pin to View" makes a note View (`view.create`).
+//!
+//! The history is the panel's list mode (the clock in its head toggles it): this window's past
+//! btws, newest first (`window_asides`: a branch also lists its parent's up to the turn it forked
+//! from). A row opens in place, one at a time, with Pin as note / Turn into branch / Delete.
+//! Delete has no confirm (`u` restores, `Model::delete_aside`).
+//!
+//! The model says which popup is open and in which mode (`Model::left_popup`); `Panel` keeps what
+//! the model cannot (the window it hangs from, the text box, what was asked) and lives exactly as
+//! long as the model has the btw popup open (`sync_btw_panel`).
 //!
 //! The panel has its own `TextInput` (the second live text box beside the composer's): while it
 //! has the focus the model stays in Normal mode, so `after_model` never pulls the focus to the
 //! composer, and `on_key` leaves its keys alone (`btw_focused`).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use clerse_protocol::{
     Aside, AsideId, Call, Node, NodeId, NodeStatus, Role, ViewKind, ViewState, ViewTab,
 };
-use clerse_theme::components::{self as ui, RingHandler};
-use clerse_theme::shapes::Side;
+use clerse_theme::components::{self as ui, BtwAction, RingHandler};
 use clerse_theme::tokens::*;
 use gpui::{
     AnyElement, App, AppContext, Context, Entity, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, Subscription, Window, div, prelude::FluentBuilder, px,
+    StatefulInteractiveElement, Styled, Subscription, Window, div,
 };
 
 use crate::app::workbench::Workbench;
 use crate::canvas::scene::{Rect, WinId, WinKind};
 use crate::chat::input::{Submitted, TextInput};
 use crate::chat::live::unix_ms;
-use crate::state::Mode;
+use crate::state::{BtwMode, Mode};
 
 /// The open btw panel.
 pub(crate) struct Panel {
@@ -37,20 +44,34 @@ pub(crate) struct Panel {
     /// What was asked from here (the node and the question): the answer is the newest aside
     /// that matches. `None` while the box is still open for typing.
     pub asked: Option<(NodeId, String)>,
+    /// Keys the shell's open animation: a new opening restarts it.
+    serial: usize,
     _sub: Subscription,
 }
 
-/// The btw history window: the chat (root node) it lists, and the btw opened in it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct History {
-    pub root: NodeId,
-    pub open: Option<AsideId>,
+/// A history row as drawn: what the list shows of one btw.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HistoryRow {
+    pub id: AsideId,
+    pub question: String,
+    /// The whole answer, or what stands in for it while there is none.
+    pub answer: String,
+    pub age: String,
+    pub has_branch: bool,
+    pub done: bool,
+}
+
+/// The `canvas-btw` dev fixture: the history list over fixed rows (it has no model).
+struct Fixture {
+    open: Option<AsideId>,
+    rows: Vec<HistoryRow>,
 }
 
 #[derive(Default)]
 pub(crate) struct Btw {
     pub panel: Option<Panel>,
-    pub history: Option<History>,
+    serial: usize,
+    fixture: Option<Fixture>,
 }
 
 // ---------------------------------------------------------------- pure
@@ -63,14 +84,52 @@ pub(crate) fn root_of(nodes: &[Node], mut id: NodeId) -> NodeId {
     id
 }
 
-/// The btws of chat `root` (asked from any node in it), newest first.
-pub(crate) fn chat_asides<'a>(nodes: &[Node], asides: &'a [Aside], root: NodeId) -> Vec<&'a Aside> {
+/// The btws window `win` lists, newest first (artifact `btwFor`, owner 2026-12-07: inherit +
+/// own). A chat lists the btws asked in it. A branch also lists its parent's, up to the turn it
+/// forked from: those asked about a node on the path from the chat's root to the fork node,
+/// whichever window that node is in. A btw asked in the parent after the fork stays out.
+pub(crate) fn window_asides<'a>(
+    nodes: &[Node],
+    win_of_node: &HashMap<NodeId, WinId>,
+    asides: &'a [Aside],
+    win: WinId,
+) -> Vec<&'a Aside> {
+    let parent_of = |id: NodeId| nodes.iter().find(|n| n.id == id).and_then(|n| n.parent_id);
+    // A window's head is its first node; a branch's head hangs from the fork node.
+    let mut inherited = HashSet::new();
+    let mut at = parent_of(win as NodeId);
+    while let Some(id) = at {
+        inherited.insert(id);
+        at = parent_of(id);
+    }
     let mut v: Vec<&Aside> = asides
         .iter()
-        .filter(|a| a.node_id.is_some_and(|n| root_of(nodes, n) == root))
+        .filter(|a| {
+            a.node_id
+                .is_some_and(|n| win_of_node.get(&n) == Some(&win) || inherited.contains(&n))
+        })
         .collect();
     v.sort_by_key(|a| std::cmp::Reverse(a.id));
     v
+}
+
+/// The history rows of `asides` (already in list order), ages as of `now`.
+pub(crate) fn history_rows(asides: &[&Aside], now: i64) -> Vec<HistoryRow> {
+    asides
+        .iter()
+        .map(|a| HistoryRow {
+            id: a.id,
+            question: a.question.clone(),
+            answer: match a.status {
+                NodeStatus::Error => a.content.error.clone().unwrap_or("failed".into()),
+                _ if a.content.text.is_empty() => "answering…".into(),
+                _ => a.content.text.clone(),
+            },
+            age: crate::derive::relative_time(a.created_at, now),
+            has_branch: a.branch_node_id.is_some(),
+            done: a.status == NodeStatus::Done,
+        })
+        .collect()
 }
 
 /// The message a ring action or a btw in window `win` is about: the selection when it is in
@@ -125,6 +184,15 @@ pub(crate) fn pin_tab(a: &Aside) -> ViewTab {
     }
 }
 
+/// The text of an empty history list: a chat's, or a branch's own.
+fn empty_text(branch: bool) -> &'static str {
+    if branch {
+        "No btw yet in this branch. The clock above asks one on the side."
+    } else {
+        "No btw yet in this chat. + > btw asks one on the side."
+    }
+}
+
 /// Absolute box at a world point, in rems (it zooms with the canvas).
 fn at(x: f32, y: f32) -> gpui::Div {
     div().absolute().left(u(x)).top(u(y))
@@ -134,7 +202,7 @@ fn handler(
     this: gpui::WeakEntity<Workbench>,
     f: impl Fn(&mut Workbench, &mut Window, &mut Context<Workbench>) + 'static,
 ) -> RingHandler {
-    std::rc::Rc::new(move |w: &mut Window, cx: &mut App| {
+    Rc::new(move |w: &mut Window, cx: &mut App| {
         this.update(cx, |t, cx| {
             f(t, w, cx);
             cx.notify();
@@ -150,10 +218,16 @@ impl Workbench {
     /// canvas only: under the Hub the keys are the Hub's).
     pub(crate) fn btw_focused(&self, window: &Window, cx: &App) -> bool {
         self.on_canvas()
+            && self.btw_mode() == Some(BtwMode::Ask)
             && (self.btw.panel.as_ref()).is_some_and(|p| p.input.read(cx).focus.is_focused(window))
     }
 
-    /// Open the btw panel on the selected chat or branch window (`+` > Side question, `B`).
+    /// The open panel's mode (the model's).
+    fn btw_mode(&self) -> Option<BtwMode> {
+        self.live_ref().and_then(|l| l.model.btw_mode())
+    }
+
+    /// Open the btw panel on the selected chat or branch window (`+` > btw, `B`).
     pub(crate) fn open_btw(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(win) = self.scene.selected.filter(|w| self.is_thread(*w)) else {
             if let Some(l) = self.live_mut() {
@@ -165,6 +239,38 @@ impl Workbench {
     }
 
     pub(crate) fn open_btw_on(&mut self, win: WinId, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_panel(win, BtwMode::Ask, window, cx);
+        if let Some(l) = self.live_mut() {
+            l.model.status = "btw: answered now, not added to the chat".into();
+        }
+    }
+
+    /// `C.openBtwHistory`, the one entry point (the left radial's clock, `ctrl-b`): the panel
+    /// showing this window's history closes; otherwise it opens on this window, or switches to
+    /// the list.
+    pub(crate) fn toggle_btw_history(
+        &mut self,
+        win: WinId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let here = self.btw.panel.as_ref().is_some_and(|p| p.win == win);
+        match self.btw_mode() {
+            Some(BtwMode::History { .. }) if here => self.close_btw(window, cx),
+            Some(BtwMode::Ask) if here => self.toggle_btw_mode(window, cx),
+            _ => self.open_panel(win, BtwMode::History { open: None }, window, cx),
+        }
+    }
+
+    /// Open the panel on `win` in `mode`, a fresh one (a different window's box and answer do
+    /// not carry over). It takes the spot of the Views list, and slides a cut-off canvas right.
+    fn open_panel(
+        &mut self,
+        win: WinId,
+        mode: BtwMode,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.live_ref().is_none() {
             return;
         }
@@ -179,18 +285,62 @@ impl Workbench {
         let sub = cx.subscribe_in(&input, window, |t, _, e: &Submitted, w, cx| {
             t.ask_btw(e.0.clone(), w, cx)
         });
-        window.focus(&input.read(cx).focus.clone());
+        self.btw.serial += 1;
         self.btw.panel = Some(Panel {
             win,
             input,
             asked: None,
+            serial: self.btw.serial,
             _sub: sub,
         });
+        self.focus_btw_mode(mode, window, cx);
         self.radial.shown = None;
         if let Some(l) = self.live_mut() {
-            l.model.status = "btw: answered now, not added to the chat".into();
+            l.model.open_btw(mode);
+        }
+        self.pan_for_left_popup(win);
+        cx.notify();
+    }
+
+    /// The box takes the keys in the ask mode; the list leaves them to the canvas.
+    fn focus_btw_mode(&mut self, mode: BtwMode, window: &mut Window, cx: &mut Context<Self>) {
+        let focus = match (&self.btw.panel, mode) {
+            (Some(p), BtwMode::Ask) if p.asked.is_none() => p.input.read(cx).focus.clone(),
+            _ => self.focus.clone(),
+        };
+        window.focus(&focus);
+    }
+
+    /// The clock in the panel's head: the box and the history list take turns.
+    pub(crate) fn toggle_btw_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(l) = self.live_mut() else {
+            return;
+        };
+        l.model.toggle_btw_history();
+        l.dirty = true;
+        if let Some(mode) = l.model.btw_mode() {
+            self.focus_btw_mode(mode, window, cx);
         }
         cx.notify();
+    }
+
+    /// Keep the panel and the model's left popup in step, every frame: the panel goes when
+    /// another popup took the spot, the project changed, or its window left the canvas (a closed
+    /// chat, a deleted branch).
+    pub(crate) fn sync_btw_panel(&mut self) {
+        let Some(p) = &self.btw.panel else {
+            return;
+        };
+        let gone = !self.scene.windows.iter().any(|w| w.id == p.win);
+        if gone
+            && self.btw_mode().is_some()
+            && let Some(l) = self.live_mut()
+        {
+            l.model.close_left_popup();
+        }
+        if gone || self.btw_mode().is_none() {
+            self.btw.panel = None;
+        }
     }
 
     /// A refused btw (`busy` at three running, model check): back into the panel's box when the
@@ -215,7 +365,12 @@ impl Workbench {
 
     /// x / Esc: hide the panel (the answer is kept by the daemon).
     pub(crate) fn close_btw(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(l) = self.live_mut() {
+            l.model.close_left_popup();
+            l.dirty = true;
+        }
         self.btw.panel = None;
+        self.btw.fixture = None;
         window.focus(&self.focus);
         cx.notify();
     }
@@ -259,7 +414,8 @@ impl Workbench {
             .find(|a| a.node_id == Some(*node) && &a.question == q)
     }
 
-    /// "Pin to View": a note View with the question and its answer, at the btw's turn.
+    /// "Pin to View" / "Pin as note": a note View with the question and its answer, at the btw's
+    /// turn.
     fn pin_btw(&mut self, id: AsideId, window: &mut Window, cx: &mut Context<Self>) {
         self.with_live(window, cx, |l| {
             let (Some(project_id), Some(a)) =
@@ -279,56 +435,43 @@ impl Workbench {
         });
     }
 
-    /// The left radial's clock, the panel's clock, `ctrl-b`: open / close the btw history of the chat
-    /// window `win` belongs to.
-    pub(crate) fn toggle_btw_history(&mut self, win: WinId, cx: &mut Context<Self>) {
-        let Some(root) = self
-            .live_ref()
-            .map(|l| root_of(&l.model.nodes, win as NodeId))
-        else {
-            return;
-        };
-        self.btw.history = match self.btw.history {
-            Some(h) if h.root == root => None,
-            _ => Some(History { root, open: None }),
-        };
-        // It and the Views panel share the spot left of the chat: one at a time (preview D5).
-        if self.btw.history.is_some()
-            && let Some(l) = self.live_mut()
-        {
-            l.model.collection_open = false;
-            l.dirty = true;
+    /// A click on a history row's part. `ids` are the rows' btws in list order.
+    fn history_action(
+        &mut self,
+        id: AsideId,
+        action: BtwAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match action {
+            BtwAction::Toggle => {
+                if let Some(l) = self.live_mut() {
+                    l.model.expand_btw(id);
+                }
+            }
+            BtwAction::Pin => self.pin_btw(id, window, cx),
+            // The branch resumes the btw's session (one that has a branch jumps to it). The
+            // camera goes there: the panel does not stay behind offering "Turn into branch" (F
+            // verify4 14).
+            BtwAction::Branch | BtwAction::GoToBranch => {
+                self.close_btw(window, cx);
+                self.with_live(window, cx, |l| {
+                    let calls = l.model.aside_branch(id);
+                    l.send_all(calls);
+                    l.dirty = true;
+                });
+            }
+            // No confirm, `u` brings it back. A deleted row is no longer the open one.
+            BtwAction::Delete => self.with_live(window, cx, |l| {
+                if l.model.btw_mode() == (Some(BtwMode::History { open: Some(id) })) {
+                    l.model.expand_btw(id);
+                }
+                let calls = l.model.delete_aside(id);
+                l.send_all(calls);
+                l.model.status = "btw deleted: u brings it back".into();
+            }),
         }
         cx.notify();
-    }
-
-    fn history_open(&mut self, open: Option<AsideId>, cx: &mut Context<Self>) {
-        if let Some(h) = &mut self.btw.history {
-            h.open = open;
-        }
-        cx.notify();
-    }
-
-    /// Turn into branch: the branch resumes the btw's session; one that has a branch jumps to it.
-    fn history_branch(&mut self, id: AsideId, window: &mut Window, cx: &mut Context<Self>) {
-        // The camera goes to the branch: the history stays behind (it drifted off screen still
-        // offering "Turn into branch", F verify4 14). Its row says "→ branch" when reopened.
-        self.btw.history = None;
-        self.with_live(window, cx, |l| {
-            let calls = l.model.aside_branch(id);
-            l.send_all(calls);
-            l.dirty = true;
-        });
-    }
-
-    /// Delete: no confirm, `u` brings it back. The list shows again.
-    fn history_delete(&mut self, id: AsideId, window: &mut Window, cx: &mut Context<Self>) {
-        self.history_open(None, cx);
-        self.with_live(window, cx, |l| {
-            let calls = l.model.delete_aside(id);
-            l.send_all(calls);
-            l.model.status = "btw deleted: u brings it back".into();
-        });
     }
 
     fn is_thread(&self, win: WinId) -> bool {
@@ -338,81 +481,137 @@ impl Workbench {
             .any(|w| w.id == win && w.kind == WinKind::Thread)
     }
 
+    /// Show the history list over fixed rows, the second one open (the `canvas-btw` dev fixture).
+    pub fn show_btw_history(&mut self, rows: Vec<HistoryRow>) {
+        let open = rows.get(1).map(|r| r.id);
+        self.btw.fixture = Some(Fixture { open, rows });
+    }
+
     // ---------------------------------------------------------------- drawing
 
-    /// The btw panel and the history window, in world units (the caller zooms and pans them).
+    /// The btw panel, in world units (the caller zooms and pans it).
     pub(crate) fn btw_items(
         &self,
         rects: &[(WinId, Rect)],
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let mut out = vec![];
         let rect = |id: WinId| rects.iter().find(|(w, _)| *w == id).map(|(_, r)| *r);
         if let Some(p) = &self.btw.panel
+            && let Some(mode) = self.btw_mode()
             && let Some(r) = rect(p.win)
         {
-            out.push(self.panel_el(p, r, window, cx));
+            return vec![self.panel_el(p, mode, r, window, cx)];
         }
-        if let Some(h) = self.btw.history
-            && let Some(r) = rect(h.root as WinId)
+        if let Some(f) = &self.btw.fixture
+            && let Some(r) = self.scene.selected.and_then(rect)
         {
-            out.push(self.history_el(h, r, cx));
+            return vec![self.fixture_el(f, r, cx)];
         }
-        out
+        vec![]
     }
 
-    fn panel_el(&self, p: &Panel, r: Rect, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    /// The history list's rows and what an empty one says, for panel window `win`.
+    fn history_of(&self, win: WinId) -> (Vec<HistoryRow>, &'static str) {
+        let Some(l) = self.live_ref() else {
+            return (vec![], empty_text(false));
+        };
+        let list = window_asides(&l.model.nodes, &l.win_of_node, &l.model.asides, win);
+        let branch = (l.model.nodes.iter()).any(|n| n.id == win as NodeId && n.parent_id.is_some());
+        (history_rows(&list, unix_ms()), empty_text(branch))
+    }
+
+    fn panel_el(
+        &self,
+        p: &Panel,
+        mode: BtwMode,
+        r: Rect,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let focused = p.input.read(cx).focus.is_focused(window);
         let this = cx.entity().downgrade();
-        let win = p.win;
-        let lit = self
-            .btw
-            .history
-            .zip(self.live_ref())
-            .is_some_and(|(h, l)| h.root == root_of(&l.model.nodes, win as NodeId));
-        let head = div()
-            .flex()
-            .items_center()
-            .gap(u(10.))
-            .child(
-                ui::text(15., TEXT)
-                    .font_weight(WEIGHT_SEMIBOLD)
-                    .flex_1()
-                    .child("btw"),
-            )
-            .child(ui::popout_glyph(
-                "btw-history",
-                clerse_theme::Icon::History,
-                lit,
-                handler(this.clone(), move |t, _, cx| t.toggle_btw_history(win, cx)),
-            ))
-            .child(ui::popout_glyph(
-                "btw-close",
-                clerse_theme::Icon::X,
-                false,
-                handler(this.clone(), |t, w, cx| t.close_btw(w, cx)),
-            ));
-        let note = ui::text(12.5, BTW_NOTE)
-            .mt(u(-6.))
-            .child("Won’t be added to the chat");
-        let mut panel = div()
-            .id("btw-panel")
-            .debug_selector(|| "btw-panel".into())
-            .occlude()
-            .relative()
-            .w_full()
+        let lit = matches!(mode, BtwMode::History { .. });
+        let head = self.head_el(lit, Some(&this));
+        let body = match mode {
+            BtwMode::Ask => self.ask_el(p, focused, &this),
+            BtwMode::History { open } => {
+                let (rows, empty) = self.history_of(p.win);
+                let ids: Vec<AsideId> = rows.iter().map(|r| r.id).collect();
+                let on = Rc::new(
+                    move |i: usize, a: BtwAction, w: &mut Window, cx: &mut App| {
+                        let Some(&id) = ids.get(i) else { return };
+                        this.update(cx, |t, cx| t.history_action(id, a, w, cx)).ok();
+                    },
+                );
+                history_el(&rows, open, empty, on)
+            }
+        };
+        place(r, ("btw-panel", p.serial), focused, [head, body])
+    }
+
+    /// The history over the `canvas-btw` fixture's rows: clicks do nothing.
+    fn fixture_el(&self, f: &Fixture, r: Rect, cx: &mut Context<Self>) -> AnyElement {
+        let on = Rc::new(|_: usize, _: BtwAction, _: &mut Window, _: &mut App| {});
+        let this = cx.entity().downgrade();
+        let body = history_el(&f.rows, f.open, empty_text(false), on);
+        place(
+            r,
+            ("btw-panel", 0),
+            false,
+            [self.head_el(true, Some(&this)), body],
+        )
+    }
+
+    /// The head: the tag, the clock (lit with the list open), the x; then the note.
+    fn head_el(&self, history: bool, this: Option<&gpui::WeakEntity<Workbench>>) -> AnyElement {
+        let go = |f: fn(&mut Workbench, &mut Window, &mut Context<Workbench>)| -> RingHandler {
+            match this {
+                Some(this) => handler(this.clone(), f),
+                None => Rc::new(|_, _| {}),
+            }
+        };
+        div()
             .flex()
             .flex_col()
             .gap(u(10.))
-            .px(u(16.))
-            .py(u(14.))
-            .child(ui::popout_clay(Side::Left, focused))
-            .child(head)
-            .child(note);
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(u(10.))
+                    .child(
+                        ui::text_w(TYPE_LEFT_POPUP_TAG, TEXT, WEIGHT_BOLD)
+                            .flex_1()
+                            .child(if history { "btw history" } else { "btw" }),
+                    )
+                    .child(ui::popout_glyph(
+                        "btw-history",
+                        clerse_theme::Icon::History,
+                        history,
+                        go(|t, w, cx| t.toggle_btw_mode(w, cx)),
+                    ))
+                    .child(ui::popout_glyph(
+                        "btw-close",
+                        clerse_theme::Icon::X,
+                        false,
+                        go(|t, w, cx| t.close_btw(w, cx)),
+                    )),
+            )
+            .child(
+                ui::text(12.5, BTW_NOTE)
+                    .mt(u(-6.))
+                    .child("Won’t be added to the chat"),
+            )
+            .into_any_element()
+    }
+
+    /// The ask mode's body: the box, or the question and its answer with "Pin to View".
+    fn ask_el(&self, p: &Panel, focused: bool, this: &gpui::WeakEntity<Workbench>) -> AnyElement {
+        let mut body = div().flex().flex_col().gap(u(10.));
         match (&p.asked, self.panel_aside()) {
             (None, _) => {
-                panel = panel.child(
+                body = body.child(
                     div()
                         .min_h(u(66.))
                         .px(u(13.))
@@ -439,7 +638,7 @@ impl Workbench {
                         .line_height(gpui::relative(1.6))
                         .child(a.content.text.clone()),
                 };
-                panel = panel.child(
+                body = body.child(
                     div()
                         .id("btw-body")
                         .flex()
@@ -457,247 +656,82 @@ impl Workbench {
                 );
                 if let Some(a) = a.filter(|a| a.status == NodeStatus::Done) {
                     let id = a.id;
-                    panel = panel.child(div().flex().gap(u(8.)).child(ui::popout_button(
+                    body = body.child(div().flex().gap(u(8.)).child(ui::popout_button(
                         "btw-pin",
                         "Pin to View",
                         true,
                         false,
-                        handler(this, move |t, w, cx| t.pin_btw(id, w, cx)),
+                        handler(this.clone(), move |t, w, cx| t.pin_btw(id, w, cx)),
                     )));
                 }
             }
         }
-        // Its bottom sits BTW_LIFT above the window's bottom; it grows upward, its right edge
-        // 2 px over the window's left border (the preview).
-        at(r.x - BTW_W + 2., r.y + r.h - BTW_LIFT)
-            .w(u(BTW_W))
-            .h(px(0.))
-            .child(div().absolute().bottom_0().left_0().w_full().child(panel))
-            .into_any_element()
-    }
-
-    fn history_el(&self, h: History, r: Rect, cx: &mut Context<Self>) -> AnyElement {
-        let this = cx.entity().downgrade();
-        let Some(l) = self.live_ref() else {
-            return div().into_any_element();
-        };
-        let list = chat_asides(&l.model.nodes, &l.model.asides, h.root);
-        let now = unix_ms();
-        let strip = div()
-            .flex()
-            .items_center()
-            .gap(u(8.))
-            .px(u(12.))
-            .py(u(8.))
-            .bg(color(HISTORY_STRIP))
-            .rounded_t(u(12.))
-            .child(clerse_theme::icons::icon(
-                clerse_theme::Icon::History,
-                u(14.),
-                color(RADIAL_ICON),
-            ))
-            .child(
-                ui::text(13., TEXT)
-                    .font_weight(WEIGHT_SEMIBOLD)
-                    .flex_1()
-                    .child("btw history"),
-            )
-            .child(ui::popout_glyph(
-                "btw-history-close",
-                clerse_theme::Icon::X,
-                false,
-                handler(this.clone(), |t, _, cx| {
-                    t.btw.history = None;
-                    cx.notify();
-                }),
-            ));
-        let open = h
-            .open
-            .and_then(|id| list.iter().find(|a| a.id == id).copied());
-        let body = match open {
-            Some(a) => detail(a, now, &this),
-            None if list.is_empty() => ui::text(13., BTW_NOTE)
-                .px(u(8.))
-                .py(u(10.))
-                .whitespace_normal()
-                .child("No btw yet in this chat. + > Side question (or B) asks one.")
-                .into_any_element(),
-            None => div()
-                .flex()
-                .flex_col()
-                .gap(u(2.))
-                .children(list.iter().map(|a| row(a, now, &this)))
-                .into_any_element(),
-        };
-        let (x, y) = history_origin(r);
-        at(x, y)
-            .w(u(HISTORY_W))
-            .child(
-                div()
-                    .id("btw-history")
-                    .debug_selector(|| "btw-history".into())
-                    .occlude()
-                    .flex()
-                    .flex_col()
-                    .bg(color(POPOUT_BG))
-                    .border(u(POPOUT_LINE_W))
-                    .border_color(color(POPOUT_LINE))
-                    .rounded(u(14.))
-                    .child(strip)
-                    .child(
-                        div()
-                            .id("btw-history-body")
-                            .max_h(u(HISTORY_MAX_H))
-                            .overflow_y_scroll()
-                            .p(u(6.))
-                            .child(body),
-                    ),
-            )
-            .into_any_element()
+        body.into_any_element()
     }
 }
 
-/// A history row: question, one-line answer, age; the "→ branch" tag jumps to its branch.
-fn row(a: &Aside, now: i64, this: &gpui::WeakEntity<Workbench>) -> AnyElement {
-    let id = a.id;
-    let answer = match a.status {
-        NodeStatus::Streaming if a.content.text.is_empty() => "answering…".to_owned(),
-        NodeStatus::Error => a.content.error.clone().unwrap_or("failed".into()),
-        _ => one_line(&a.content.text, 80),
-    };
-    let tag = a.branch_node_id.map(|_| {
-        let on = handler(this.clone(), move |t, w, cx| t.history_branch(id, w, cx));
-        ui::text(11.5, HISTORY_TAG_TEXT)
-            .id(("btw-tag", id as u64))
-            .font_weight(WEIGHT_SEMIBOLD)
-            .mt(u(7.))
-            .mr(u(6.))
-            .px(u(7.))
-            .py(u(2.))
-            .rounded(u(5.))
-            .bg(color(HISTORY_TAG))
-            .cursor_pointer()
-            .on_click(move |_, w, cx| {
-                cx.stop_propagation();
-                on(w, cx)
-            })
-            .child("→ branch")
-    });
-    let open = handler(this.clone(), move |t, _, cx| t.history_open(Some(id), cx));
-    div()
-        .id(("btw-row", id as u64))
-        .debug_selector(move || format!("btw-row-{id}"))
-        .flex()
-        .items_start()
-        .gap(u(6.))
-        .rounded(u(8.))
-        .cursor_pointer()
-        .hover(|s| s.bg(color(HISTORY_ROW_HOVER)))
-        .on_click(move |_, w, cx| open(w, cx))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap(u(2.))
-                .px(u(8.))
-                .py(u(7.))
-                .child(
-                    ui::text(13.5, TEXT)
-                        .font_weight(WEIGHT_SEMIBOLD)
-                        .overflow_hidden()
-                        .text_ellipsis()
-                        .child(a.question.clone()),
-                )
-                .child(
-                    ui::text(13., HISTORY_ANSWER)
-                        .overflow_hidden()
-                        .text_ellipsis()
-                        .child(answer),
-                )
-                .child(
-                    ui::text(12., BTW_NOTE).child(crate::derive::relative_time(a.created_at, now)),
-                ),
-        )
-        .children(tag)
-        .into_any_element()
+/// The history list's body: the open row shows in full.
+fn history_el(
+    rows: &[HistoryRow],
+    open: Option<AsideId>,
+    empty: &'static str,
+    on: ui::BtwHandler,
+) -> AnyElement {
+    let rows = rows
+        .iter()
+        .map(|r| ui::BtwRow {
+            id: r.id,
+            question: r.question.clone().into(),
+            answer: one_line(&r.answer, 80).into(),
+            full: r.answer.clone().into(),
+            age: r.age.clone().into(),
+            open: open == Some(r.id),
+            has_branch: r.has_branch,
+            done: r.done,
+        })
+        .collect();
+    ui::btw_history_list(rows, empty, on).into_any_element()
 }
 
-/// One btw opened read-only: Back, the question and its whole answer, then its actions.
-fn detail(a: &Aside, now: i64, this: &gpui::WeakEntity<Workbench>) -> AnyElement {
-    let id = a.id;
-    let done = a.status != NodeStatus::Streaming;
-    let back = handler(this.clone(), |t, _, cx| t.history_open(None, cx));
-    let mut acts = div().flex().flex_wrap().gap(u(6.)).child(ui::popout_button(
-        "btw-detail-back",
-        "Back",
-        false,
-        false,
-        back,
-    ));
-    if done {
-        acts = acts
-            .child(ui::popout_button(
-                "btw-detail-pin",
-                "Pin to View",
-                false,
-                false,
-                handler(this.clone(), move |t, w, cx| t.pin_btw(id, w, cx)),
-            ))
-            .child(ui::popout_button(
-                "btw-detail-branch",
-                "Turn into branch",
-                true,
-                false,
-                handler(this.clone(), move |t, w, cx| t.history_branch(id, w, cx)),
-            ))
-            .child(ui::popout_button(
-                "btw-detail-delete",
-                "Delete",
-                false,
-                true,
-                handler(this.clone(), move |t, w, cx| t.history_delete(id, w, cx)),
-            ));
-    }
-    div()
+/// The popup shell around `parts` (laid out in `.cside`'s column), hung from chat `r` (world
+/// units): its bottom `BTW_LIFT` above the chat's bottom, growing up; once its top reaches 10 %
+/// of the chat's height it grows down instead (`posSide`), so at full height it is centred.
+fn place(
+    r: Rect,
+    reveal: (&'static str, usize),
+    lit: bool,
+    parts: impl IntoIterator<Item = AnyElement>,
+) -> AnyElement {
+    let chat = gpui::Bounds::new(gpui::point(r.x, r.y), gpui::size(r.w, r.h));
+    let (top, bottom, max_h) = ui::left_popup_bottom_place(chat, BTW_LIFT);
+    let x = ui::left_popup_origin(ui::left_popup_rect(chat, top, 0.)).x;
+    let (room_t, room_b) = (ui::LEFT_POPUP_ROOM.1, ui::LEFT_POPUP_ROOM.2);
+    // `.cside` pads 14 / 16 and spaces its parts 10 apart; the shell pads 12 / 14.
+    let (pt, pr, pb, pl) = LEFT_POPUP_PAD;
+    let body = div()
         .flex()
         .flex_col()
-        .gap(u(8.))
-        .px(u(10.))
-        .py(u(8.))
-        .child(
-            ui::text(13.5, TEXT)
-                .font_weight(WEIGHT_SEMIBOLD)
-                .whitespace_normal()
-                .child(a.question.clone()),
-        )
-        .child(
-            ui::text(13.5, BTW_ANSWER)
-                .whitespace_normal()
-                .line_height(gpui::relative(1.5))
-                .child(if a.content.text.is_empty() {
-                    "answering…".to_owned()
-                } else {
-                    a.content.text.clone()
-                }),
-        )
-        .child(ui::text(12., BTW_NOTE).child(crate::derive::relative_time(a.created_at, now)))
-        .when(a.branch_node_id.is_some(), |d| {
-            d.child(ui::text(12., HISTORY_TAG).child("→ branch: Turn into branch jumps to it"))
-        })
-        .child(acts)
+        .min_h_0()
+        // A definite width, so the list's one-liners cut with an ellipsis instead of widening it.
+        .w(u(LEFT_POPUP_W - pl - pr))
+        .gap(u(10.))
+        .pt(u(14. - pt))
+        .pb(u(14. - pb))
+        .pl(u(16. - pl))
+        .pr(u(16. - pr))
+        .children(parts);
+    let shell = div()
+        .debug_selector(|| "btw-panel".into())
+        .child(ui::left_popup(reveal, false, lit, Some(max_h), body));
+    // A column at least as tall as the room between the chat's 10 % line and the lifted bottom,
+    // its popup at the bottom: the popup rises from there and pushes the bottom down once taller.
+    at(x, top - room_t)
+        .flex()
+        .flex_col()
+        .justify_end()
+        .min_h(u(bottom - top + room_t + room_b))
+        .child(shell)
         .into_any_element()
-}
-
-/// Top-left of the btw history View for chat window `r` (world units): left of the chat, past
-/// the left ring that opens it (its button stays reachable), centred on that ring.
-fn history_origin(r: Rect) -> (f32, f32) {
-    let ring = crate::popups::radial::ring_rect(r, Side::Left);
-    (
-        ring.x - HISTORY_GAP - HISTORY_W,
-        ring.y + ring.h / 2. - HISTORY_MAX_H / 2.,
-    )
 }
 
 #[cfg(test)]
@@ -705,24 +739,6 @@ mod tests {
     use super::*;
     use crate::state::tests::node;
     use clerse_protocol::NodeContent;
-
-    #[test]
-    fn history_opens_left_of_the_chat_beside_its_left_ring() {
-        let r = Rect {
-            x: 400.,
-            y: 100.,
-            w: 511.,
-            h: 773.,
-        };
-        let (x, y) = history_origin(r);
-        let ring = crate::popups::radial::ring_rect(r, Side::Left);
-        assert!(x + HISTORY_W <= ring.x, "clear of the ring and its button");
-        assert_eq!(
-            y + HISTORY_MAX_H / 2.,
-            ring.y + ring.h / 2.,
-            "centred on it"
-        );
-    }
 
     fn aside(id: i64, node: i64) -> Aside {
         Aside {
@@ -737,26 +753,105 @@ mod tests {
         }
     }
 
-    #[test]
-    fn history_lists_only_this_chats_btws_newest_first() {
-        // Chat 1 (1 -> 2, branch 3 -> 4 under 2) and chat 10 (10 -> 11).
+    /// Chat 1 (1 -> 2 -> 3 -> 4), a branch 10 (10 -> 11) forked from 2, a branch 20 (20 -> 21)
+    /// forked from 11, and chat 30 (30 -> 31).
+    fn world() -> (Vec<Node>, HashMap<NodeId, WinId>) {
         let nodes = vec![
             node(1, None, Role::User),
             node(2, Some(1), Role::Assistant),
             node(3, Some(2), Role::User),
             node(4, Some(3), Role::Assistant),
-            node(10, None, Role::User),
+            node(10, Some(2), Role::User),
             node(11, Some(10), Role::Assistant),
+            node(20, Some(11), Role::User),
+            node(21, Some(20), Role::Assistant),
+            node(30, None, Role::User),
+            node(31, Some(30), Role::Assistant),
         ];
-        let asides = vec![aside(5, 2), aside(6, 11), aside(7, 4)];
-        let ids = |root| -> Vec<i64> {
-            chat_asides(&nodes, &asides, root)
-                .iter()
-                .map(|a| a.id)
-                .collect()
-        };
-        assert_eq!(ids(1), [7, 5], "a branch's btw is its chat's");
-        assert_eq!(ids(10), [6]);
+        let win = [
+            (1, 1),
+            (2, 1),
+            (3, 1),
+            (4, 1),
+            (10, 10),
+            (11, 10),
+            (20, 20),
+            (21, 20),
+            (30, 30),
+            (31, 30),
+        ]
+        .into();
+        (nodes, win)
+    }
+
+    fn ids(asides: &[Aside], win: WinId) -> Vec<i64> {
+        let (nodes, win_of) = world();
+        window_asides(&nodes, &win_of, asides, win)
+            .iter()
+            .map(|a| a.id)
+            .collect()
+    }
+
+    #[test]
+    fn a_chat_lists_only_its_own_btws_newest_first() {
+        // 5 and 7 in chat 1, 6 in chat 30, 8 in the branch.
+        let asides = [aside(5, 2), aside(6, 31), aside(7, 4), aside(8, 11)];
+        assert_eq!(ids(&asides, 1), [7, 5], "not the branch's, not chat 30's");
+        assert_eq!(ids(&asides, 30), [6]);
+    }
+
+    #[test]
+    fn a_branch_lists_its_parents_btws_up_to_the_fork_then_its_own() {
+        // 5: before the fork (node 2, the fork node itself). 6: after it (node 4).
+        // 7: the branch's own. 8: the sub-branch's.
+        let asides = [aside(5, 2), aside(6, 4), aside(7, 11), aside(8, 21)];
+        assert_eq!(
+            ids(&asides, 10),
+            [7, 5],
+            "the parent's 6 came after the fork"
+        );
+        // A branch of the branch: its parent's up to its fork (node 11) and the chat's up to
+        // the first fork, then its own.
+        assert_eq!(ids(&asides, 20), [8, 7, 5]);
+    }
+
+    #[test]
+    fn a_btw_about_no_node_belongs_to_no_window() {
+        let mut a = aside(5, 2);
+        a.node_id = None;
+        assert!(ids(&[a], 1).is_empty());
+    }
+
+    #[test]
+    fn history_rows_say_what_an_unanswered_or_failed_btw_has_instead_of_an_answer() {
+        let mut waiting = aside(1, 2);
+        waiting.status = NodeStatus::Streaming;
+        let mut failed = aside(2, 2);
+        failed.status = NodeStatus::Error;
+        failed.content.error = Some("no quota".into());
+        let mut done = aside(3, 2);
+        done.content.text = "Because.".into();
+        done.branch_node_id = Some(9);
+        let rows = history_rows(&[&waiting, &failed, &done], 60_000);
+        let seen: Vec<_> = rows
+            .iter()
+            .map(|r| (r.answer.as_str(), r.done, r.has_branch))
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                ("answering…", false, false),
+                ("no quota", false, false),
+                ("Because.", true, true)
+            ]
+        );
+        assert_eq!(rows[0].age, "1 min ago");
+    }
+
+    #[test]
+    fn empty_lists_say_chat_or_branch() {
+        assert!(empty_text(false).contains("this chat"));
+        assert!(empty_text(true).contains("this branch"));
     }
 
     #[test]

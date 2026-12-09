@@ -259,32 +259,10 @@ fn the_chain_previews_links_to_the_closest_chat_and_unlinks(cx: &mut TestAppCont
     );
 }
 
-/// Verify B v4: the Tile tooltip opens below the panel's head row, clear of its x.
+/// `panSide`: a chat near the canvas's left edge slides the canvas right when its Views list
+/// opens, so the list is not under the rail.
 #[gpui::test]
-fn the_tile_tooltip_does_not_cover_the_views_panel_close(cx: &mut TestAppContext) {
-    let (_wb, cx) = open_live(cx);
-    cx.simulate_keystrokes("a");
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
-    let tile = cx.debug_bounds("views-tile").expect("the panel is drawn");
-    let close = cx.debug_bounds("views-close").unwrap();
-    // The pointer at the top of the button, the worst case.
-    let at = point(tile.center().x, tile.origin.y + px(1.));
-    cx.simulate_mouse_move(at, None, Modifiers::default());
-    cx.executor()
-        .advance_clock(std::time::Duration::from_millis(1000));
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
-    let tip = cx.debug_bounds("text-tip").expect("the tooltip shows");
-    assert!(
-        tip.origin.y >= close.origin.y + close.size.height,
-        "{tip:?} under {close:?}"
-    );
-}
-
-/// F verify4 32: a chat near the canvas's left edge keeps its Views panel off the rail.
-#[gpui::test]
-fn the_views_panel_never_covers_the_rail(cx: &mut TestAppContext) {
+fn the_views_list_slides_a_cut_off_canvas_into_view(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
     let chat = wb.read_with(cx, |t, _| t.scene.selected.unwrap());
     let r = rect_of(&wb, cx, chat);
@@ -293,8 +271,37 @@ fn the_views_panel_never_covers_the_rail(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("a");
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
-    let p = cx.debug_bounds("views-panel").expect("the panel is drawn");
-    assert!(f32::from(p.origin.x) >= rail, "{p:?}");
+    let (pan, zoom) = wb.read_with(cx, |t, _| (t.target_camera().pan.x, t.target_camera().zoom));
+    let popup_left = pan + r.x * zoom - 300. + 4.;
+    assert!(popup_left >= rail + 24. - 0.01, "{popup_left}");
+}
+
+/// One left popup at a time: the Views list closes the btw history, and the history closes it.
+/// A closed list stays drawn for the shell's close animation, then goes.
+#[gpui::test]
+fn the_views_list_and_the_btw_history_take_turns_and_a_closed_list_fades_out(
+    cx: &mut TestAppContext,
+) {
+    let (wb, cx) = open_live(cx);
+    let win = wb.read_with(cx, |t, _| t.scene.selected.unwrap());
+    wb.update_in(cx, |t, window, cx| t.toggle_btw_history(win, window, cx));
+    assert!(wb.read_with(cx, |t, _| t.live_ref().unwrap().model.btw_mode().is_some()));
+    cx.simulate_keystrokes("a");
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    wb.read_with(cx, |t, _| {
+        assert!(t.live_ref().unwrap().model.btw_mode().is_none());
+        assert!(t.live_ref().unwrap().model.views_open());
+    });
+    wb.update_in(cx, |t, window, cx| t.toggle_btw_history(win, window, cx));
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    assert!(!wb.read_with(cx, |t, _| t.live_ref().unwrap().model.views_open()));
+    assert!(wb.read_with(cx, |t, _| t.views.is_drawn()), "closing");
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(400));
+    cx.run_until_parked();
+    assert!(!wb.read_with(cx, |t, _| t.views.is_drawn()));
 }
 
 /// V010 §4: `a` opens the Views panel left of the chat; it lists closed Views too and a
@@ -310,6 +317,10 @@ fn the_views_panel_lists_a_closed_view_and_a_click_opens_it(cx: &mut TestAppCont
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
     let panel = cx.debug_bounds("views-panel").expect("the panel is drawn");
+    assert!(
+        cx.debug_bounds("views-tile").is_none(),
+        "Tidy tiles, not the list"
+    );
     let chat = wb.read_with(cx, |t, _| t.scene.selected.unwrap());
     let chat_x = cx
         .debug_bounds(Box::leak(format!("win-{chat}").into_boxed_str()))
@@ -317,8 +328,8 @@ fn the_views_panel_lists_a_closed_view_and_a_click_opens_it(cx: &mut TestAppCont
         .origin
         .x;
     assert!(
-        panel.origin.x + panel.size.width <= chat_x,
-        "left of the chat"
+        panel.origin.x + panel.size.width <= chat_x + px(4.),
+        "left of the chat, overlapping it by 4"
     );
     click_on(cx, "views-row-0");
     let calls = sent(&wb, cx);
@@ -335,7 +346,7 @@ fn the_views_panel_lists_a_closed_view_and_a_click_opens_it(cx: &mut TestAppCont
     );
     click_on(cx, "views-close");
     wb.read_with(cx, |t, _| {
-        assert!(!t.live_ref().unwrap().model.collection_open)
+        assert!(!t.live_ref().unwrap().model.views_open())
     });
 }
 
@@ -369,7 +380,7 @@ fn g_in_the_views_panel_tiles_the_chats_views_beside_it_and_tidy_leaves_them(
     assert_eq!(rect_of(&wb, cx, v), r, "Tidy does not move Views");
     cx.simulate_keystrokes("escape");
     wb.read_with(cx, |t, _| {
-        assert!(!t.live_ref().unwrap().model.collection_open)
+        assert!(!t.live_ref().unwrap().model.views_open())
     });
 }
 

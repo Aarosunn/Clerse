@@ -54,12 +54,6 @@ impl Workbench {
         self.cursor = d.cursor;
         self.cursor_shown = true;
         self.scene = scene;
-        // The btw panel goes with its window (a closed chat, a deleted branch).
-        if (self.btw.panel.as_ref())
-            .is_some_and(|p| !self.scene.windows.iter().any(|w| w.id == p.win))
-        {
-            self.btw.panel = None;
-        }
         self.add_link_preview();
         self.sync(cx);
         if moved && let Some((w, i)) = self.cursor {

@@ -353,6 +353,7 @@ pub const TYPE_SETTING_DESC: f32 = 12.6;
 pub const WEIGHT_REGULAR: FontWeight = FontWeight::NORMAL;
 pub const WEIGHT_MEDIUM: FontWeight = FontWeight::MEDIUM;
 pub const WEIGHT_SEMIBOLD: FontWeight = FontWeight::SEMIBOLD;
+pub const WEIGHT_BOLD: FontWeight = FontWeight::BOLD;
 
 /// Interface font family.
 pub fn ui_font() -> gpui::SharedString {
@@ -402,11 +403,8 @@ pub const RADIAL_TIP_ROOM: f32 = 170.;
 /// Hover before a ring opens; its clip-reveal.
 pub const RADIAL_DELAY_MS: u64 = 200;
 pub const RADIAL_REVEAL_MS: u64 = 280;
-/// btw panel: width, outer corner radius, concave join radius, its text box (rest / focused),
-/// a plain button, the "Pin to View" button (brick on cream), the answer text, the small note.
-pub const BTW_W: f32 = 300.;
-pub const BTW_RADIUS: f32 = 18.;
-pub const BTW_FILLET: f32 = 20.;
+/// btw panel (a left popup): its text box (rest / focused), a plain button, the "Pin to View"
+/// button (brick on cream), the answer text, the small note.
 pub const BTW_INPUT: u32 = 0x292827;
 pub const BTW_INPUT_FOCUS: u32 = 0x2D2C2B;
 pub const BTW_BUTTON: u32 = 0x3A3836;
@@ -414,18 +412,18 @@ pub const BTW_PIN: u32 = 0xB4473A;
 pub const BTW_PIN_TEXT: u32 = 0xF1E3C8;
 pub const BTW_ANSWER: u32 = 0xDAD9D5;
 pub const BTW_NOTE: u32 = 0x8D8A85;
-/// Where the panel's bottom sits above the chat window's bottom (it grows upward).
+/// Where the panel's bottom sits above the chat window's bottom (`posSide`: it grows upward).
 pub const BTW_LIFT: f32 = 130.;
-/// btw history View: width, max height, gap from the chat's left ring, header strip, row
-/// hover, the one-line answer, the sage "→ branch" tag and its ink, Delete's text.
-pub const HISTORY_W: f32 = 320.;
-pub const HISTORY_MAX_H: f32 = 380.;
-pub const HISTORY_GAP: f32 = 24.;
-pub const HISTORY_STRIP: u32 = 0x2B2A29;
+/// btw history list (`.hl-*`): row hover, the open row, the one-line answer, the sage
+/// "→ branch" tag (fill, ink, size), an action's hover and size (`.hl-a button`), Delete's text.
 pub const HISTORY_ROW_HOVER: u32 = 0x2B2A29;
+pub const HISTORY_ROW_OPEN: u32 = 0x1C1A19;
 pub const HISTORY_ANSWER: u32 = 0xA5A29D;
 pub const HISTORY_TAG: u32 = 0x7F8F72;
 pub const HISTORY_TAG_TEXT: u32 = 0x141A12;
+pub const HISTORY_TAG_FONT: f32 = 11.5;
+pub const HISTORY_ACTION_HOVER: u32 = 0x353331;
+pub const TYPE_BTW_ACTION: f32 = 12.5;
 pub const HISTORY_DELETE: u32 = 0xE0A08C;
 
 // run7 G2
@@ -447,12 +445,14 @@ pub const VIEW_LINK_PREVIEW: u32 = 0xB9B2A8;
 /// Dash and gap of the unlinked (dotted) and preview (dashed) View lines, design px.
 pub const VIEW_DOT: (f32, f32) = (2., 6.);
 pub const VIEW_DASH: (f32, f32) = (5., 5.);
-/// The Views (collection) panel: width, gap to the chat's left edge, and its row dots (an open
-/// View's lit, the rest dim).
-pub const VIEWS_PANEL_W: f32 = 300.;
-pub const VIEWS_PANEL_GAP: f32 = 12.;
+/// The Views list (`.vl-r`): a row's dots (an open View's lit, the rest dim), its name's size.
 pub const VIEWS_DOT_OPEN: u32 = 0xA9A7A2;
 pub const VIEWS_DOT_IDLE: u32 = 0x57554F;
+pub const VIEWS_ROW_TEXT: f32 = 13.5;
+/// A left popup's close button on hover (`.cside-x:hover`).
+pub const LEFT_POPUP_X_HOVER: u32 = 0x2B2A29;
+/// A left popup's head tag (`.cside-tag`: 700 15px).
+pub const TYPE_LEFT_POPUP_TAG: f32 = 15.;
 /// Narrower than this (canvas px) a View's diff stacks its rows instead of side by side.
 pub const VIEW_DIFF_STACK_W: f32 = 520.;
 

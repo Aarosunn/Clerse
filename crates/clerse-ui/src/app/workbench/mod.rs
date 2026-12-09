@@ -95,6 +95,12 @@ pub struct Workbench {
     pub input: Entity<TextInput>,
     /// The rail's Add drawer is open (rail `+`).
     pub(crate) add_open: bool,
+    /// The `canvas-keys` dev fixture: the keys sheet is up with no model behind it.
+    keys_fixture: bool,
+    /// The Hub showed on the last frame, and how many times it has closed: the rail's logo turns
+    /// into place each time (index.html `logoTurn`).
+    menu_was_shown: bool,
+    pub(crate) logo_turn: u64,
     /// The rename field of a branch or Viewer tab, while one is open.
     pub(crate) renaming: Option<RenameField>,
     /// The add-project field (ctrl-n).
@@ -175,6 +181,8 @@ pub struct Workbench {
     pub(crate) focus_note: Option<WinId>,
     /// run7 G3: the btw panel and history window (`btw`), the hover radials (`radial`).
     pub(crate) btw: crate::btw::Btw,
+    /// The Views list's drawing state (its model flag is `Model::left_popup`).
+    pub(crate) views: crate::popups::ViewsPopup,
     pub(crate) radial: crate::popups::radial::Radial,
     /// The folder picker `pick_project` runs off the UI thread (yazi in `$TERMINAL`); tests put
     /// a stub here so no terminal or portal opens.
@@ -237,6 +245,11 @@ impl Workbench {
             .iter()
             .find(|w| matches!(w.body, Body::Note { .. }))
             .map(|w| w.id);
+    }
+
+    /// Open the canvas's `?` keys sheet (the `canvas-keys` dev fixture).
+    pub fn show_keys_sheet(&mut self) {
+        self.keys_fixture = true;
     }
 
     /// Open the rail's Add menu (the `canvas-add-menu` dev fixture).
@@ -328,6 +341,9 @@ impl Workbench {
             source,
             controls: Controls::default(),
             add_open: false,
+            keys_fixture: false,
+            menu_was_shown: false,
+            logo_turn: 0,
             refocus_input: false,
             map_drag: false,
             glide: None,
@@ -341,6 +357,7 @@ impl Workbench {
             note_timer: None,
             focus_note: None,
             btw: Default::default(),
+            views: Default::default(),
             radial: Default::default(),
             folder_picker: crate::hub::picker::pick_with_yazi,
         }
@@ -413,6 +430,8 @@ impl Render for Workbench {
             .map(|_| std::time::Instant::now());
         self.measure_new_chat(window);
         self.refresh(cx);
+        self.sync_views_popup(cx);
+        self.sync_btw_panel();
         // Painted fields rewrite their bounds below; one not drawn this frame keeps no dead
         // rectangle for the shift-pan test.
         for i in [&self.input, &self.path_input] {
@@ -420,8 +439,13 @@ impl Render for Workbench {
         }
         let (adding, help) = match self.live_ref() {
             Some(l) => (l.model.mode == Mode::AddProject, l.model.help),
-            None => (false, false),
+            None => (false, self.keys_fixture),
         };
+        let menu_shown = self.view() == View::Menu;
+        if self.menu_was_shown && !menu_shown {
+            self.logo_turn += 1;
+        }
+        self.menu_was_shown = menu_shown;
         let content = self.canvas_frame(window, cx);
         let menu = (self.view() == View::Menu).then(|| self.menu(window, cx));
         if menu.is_none()
@@ -602,7 +626,7 @@ impl Render for Workbench {
             .child(content)
             .children(menu)
             .children(adding.then(|| self.add_project_overlay(win_h)))
-            .children(help.then(|| Self::help_overlay(win_h)))
+            .children(help.then(|| self.help_overlay(cx)))
             .children(splash)
             .children(fade)
             .children(hold_cursor);

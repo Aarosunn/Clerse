@@ -545,22 +545,32 @@ pub(super) fn tween_eased(
 /// 531 `e.target === el`): the panel's hitbox blocks the mouse, so the dim's below it is not
 /// hovered and its mouse-down does not fire.
 fn keys_sheet_over(k: &KeysSheet, tx: &Tx) -> AnyElement {
+    let close = tx.clone();
+    keys_sheet_element(k, KeysGrid::HUB, move |w, cx| {
+        close.send(Click::SheetKeys, w, cx)
+    })
+}
+
+/// The sheet itself, for any host: `on_close` runs on a press on the dim (the canvas's `?` uses
+/// this with its own close).
+pub(crate) fn keys_sheet_element(
+    k: &KeysSheet,
+    grid: KeysGrid,
+    on_close: impl Fn(&mut Window, &mut App) + 'static,
+) -> AnyElement {
     let groups: Vec<(&str, Vec<(String, String)>)> = k
         .groups
         .iter()
         .map(|g| (g.title.as_str(), g.rows.clone()))
         .collect();
-    let close = tx.clone();
-    let panel = keys_panel(&k.title, "? or esc closes", &groups)
+    let panel = keys_panel_in(grid, &k.title, "? or esc closes", &groups)
         .occlude()
         .debug_selector(|| "keys-panel".into());
     let wrap = keys_sheet(panel)
         .id("keys-sheet")
         .debug_selector(|| "keys-sheet".into())
         .occlude()
-        .on_mouse_down(MouseButton::Left, move |_, w, cx| {
-            close.send(Click::SheetKeys, w, cx)
-        });
+        .on_mouse_down(MouseButton::Left, move |_, w, cx| on_close(w, cx));
     motion::animate(wrap, "keys-sheet", motion::base(), |w, t| {
         w.pb(u(20. - 16. * (1. - t))).opacity(t)
     })
@@ -624,18 +634,18 @@ impl Render for MenuView {
                 menu_scrim().into_any_element()
             }
         });
-        div()
-            .size_full()
-            .relative()
-            .bg(color(MENU_APP))
-            .on_mouse_move(
-                cx.listener(|v, e: &MouseMoveEvent, _, cx| v.pointer_moved(e.position, cx)),
-            )
-            .children(back)
-            .children(scrim)
-            .children(overlay.map(|o| overlay_at(o, size, &tx, &local, &wait)))
-            .children(self.scene.keys.as_ref().map(|k| keys_sheet_over(k, &tx)))
-            .children(toast)
+        // A sheet alone over the canvas (no list behind it) leaves the canvas showing.
+        let bare = self.scene.screen.is_none() && self.scene.backdrop == Backdrop::Live;
+        let root = div().size_full().relative();
+        let root = if bare { root } else { root.bg(color(MENU_APP)) };
+        root.on_mouse_move(
+            cx.listener(|v, e: &MouseMoveEvent, _, cx| v.pointer_moved(e.position, cx)),
+        )
+        .children(back)
+        .children(scrim)
+        .children(overlay.map(|o| overlay_at(o, size, &tx, &local, &wait)))
+        .children(self.scene.keys.as_ref().map(|k| keys_sheet_over(k, &tx)))
+        .children(toast)
     }
 }
 

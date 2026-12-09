@@ -4,7 +4,7 @@ use super::*;
 
 impl Workbench {
     /// Rail buttons. Add opens the drawer, `?` the keys sheet, the logo and Clerse the Hub;
-    /// Waiting and Settings open the menu (`tab`) with their sheet up.
+    /// Waiting and Settings open their sheet alone over the canvas.
     pub(crate) fn rail(&mut self, a: ui::RailAction, window: &mut Window, cx: &mut Context<Self>) {
         use ui::RailAction as R;
         match a {
@@ -50,6 +50,8 @@ impl Workbench {
                 R::Settings => crate::hub::live::open_settings(&mut l.model.menu, None),
                 _ => {}
             }
+            // Alone over the canvas: closing the sheet closes the Hub (menu.js `S.only`).
+            l.model.menu.alone = true;
             cx.notify();
         }
     }

@@ -599,12 +599,57 @@ fn u_and_ctrl_r_undo_and_redo_and_a_toggles_the_collection() {
         vec![Call::NodeDelete { node_id: 3 }]
     );
     press(&mut m, &["a"]);
-    assert!(m.collection_open);
+    assert!(m.views_open());
     press(&mut m, &["a"]);
-    assert!(!m.collection_open);
+    assert!(!m.views_open());
     // The old keys do nothing now.
     for k in ["f", "D", "B"] {
         assert!(m.key(k).is_empty(), "{k}");
     }
     assert!(!m.btw_armed && m.mode == Mode::Normal);
+}
+
+#[test]
+fn the_btw_panel_and_the_views_list_take_turns_and_the_panel_has_two_modes() {
+    let mut m = model();
+    assert_eq!(m.btw_mode(), None);
+    // The clock does nothing while the panel is shut.
+    m.toggle_btw_history();
+    assert_eq!(m.left_popup, None);
+
+    m.open_btw(BtwMode::Ask);
+    assert_eq!(m.btw_mode(), Some(BtwMode::Ask));
+    m.toggle_btw_history();
+    assert_eq!(m.btw_mode(), Some(BtwMode::History { open: None }));
+    m.toggle_btw_history();
+    assert_eq!(
+        m.btw_mode(),
+        Some(BtwMode::Ask),
+        "the clock again: back to the box"
+    );
+
+    // One left popup at a time, both ways.
+    m.toggle_collection();
+    assert!(m.views_open() && m.btw_mode().is_none());
+    m.open_btw(BtwMode::Ask);
+    assert!(!m.views_open() && m.btw_mode().is_some());
+    m.close_left_popup();
+    assert_eq!(m.left_popup, None);
+}
+
+#[test]
+fn one_btw_row_is_open_at_a_time_and_a_click_on_it_again_closes_it() {
+    let mut m = model();
+    // Rows only open in the history list.
+    m.open_btw(BtwMode::Ask);
+    m.expand_btw(7);
+    assert_eq!(m.btw_mode(), Some(BtwMode::Ask));
+
+    m.open_btw(BtwMode::History { open: None });
+    m.expand_btw(7);
+    assert_eq!(m.btw_mode(), Some(BtwMode::History { open: Some(7) }));
+    m.expand_btw(8);
+    assert_eq!(m.btw_mode(), Some(BtwMode::History { open: Some(8) }));
+    m.expand_btw(8);
+    assert_eq!(m.btw_mode(), Some(BtwMode::History { open: None }));
 }
