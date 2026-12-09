@@ -95,6 +95,9 @@ pub fn mode_pill(
         .bg(color(look.bg))
         .cursor_pointer()
         .hover(move |st| st.bg(color(look.hover_bg)))
+        // Keeps its press: an unselected chat under it would select on it and move its
+        // controls before the release (as the window's tab controls do).
+        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(move |_: &ClickEvent, w, cx| {
             cx.stop_propagation();
             on_click(w, cx)

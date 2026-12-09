@@ -241,7 +241,25 @@ impl ThreadWindow {
         } else {
             self.with_tab_strip(body)
         };
-        outer.child(scaled(frame.child(body).into_any_element()))
+        // Resize handles over the frame (their strips reach 5 px past the edges), below the head.
+        let handles = crate::canvas::resize::resizable(w).then(|| {
+            let on = self.on_event.clone();
+            ui::resize_handles(
+                &ui::HandleSpec::CHAT,
+                w.rect.w,
+                w.rect.h,
+                Some(tab_h * w.scale),
+                move |zone, e, w, cx| {
+                    on(WinEvent::Select(id), w, cx);
+                    on(WinEvent::Resize(id, zone, e.position), w, cx)
+                },
+            )
+            .into_iter()
+            .map(move |(z, h)| h.debug_selector(move || format!("resize-{id}-{z:?}")))
+        });
+        outer
+            .child(scaled(frame.child(body).into_any_element()))
+            .children(handles.into_iter().flatten())
     }
 
     /// A tabbed Viewer's body under its strip of tabs; the strip scrolls sideways when long.

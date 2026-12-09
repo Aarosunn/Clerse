@@ -389,6 +389,7 @@ impl Workbench {
             WinEvent::Edit(id, i) => self.edit_message(id, i, window, cx),
             WinEvent::Tool(id, i, c) => self.tool_click(id, i, c, cx),
             WinEvent::Grab(id, at) => self.win_drag = Some((id, at)),
+            WinEvent::Resize(id, zone, at) => self.start_resize(id, zone, at),
             WinEvent::Minimise(id) => self.minimise(id, cx),
             WinEvent::ViewerTab(tab) => self.show_tab(tab, cx),
             WinEvent::TabGrab(tab, at) => self.tab_drag = Some((tab, at)),

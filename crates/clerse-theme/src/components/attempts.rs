@@ -24,6 +24,16 @@ pub enum AttemptsHit {
     Next,
 }
 
+impl AttemptsHit {
+    /// The arrow's tooltip, the artifact's `title`.
+    pub fn tip(self) -> &'static str {
+        match self {
+            AttemptsHit::Prev => "Previous attempt",
+            AttemptsHit::Next => "Next attempt",
+        }
+    }
+}
+
 /// The attempts of one message: which is shown (0-based) of how many, and whether the shown one
 /// ran tools.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -149,6 +159,9 @@ pub fn attempts_pill(
             .when(enabled, |d| {
                 d.cursor_pointer()
                     .hover(|st| st.bg(color(ATTEMPTS_HOVER)))
+                    .tooltip(text_tip(hit.tip()))
+                    // Keeps its press: the chat or canvas under it would select or pan on it.
+                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(move |_: &ClickEvent, w, cx| {
                         cx.stop_propagation();
                         on_step(hit, w, cx)
@@ -191,6 +204,12 @@ pub fn attempts_pill(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_arrows_name_their_step() {
+        assert_eq!(AttemptsHit::Prev.tip(), "Previous attempt");
+        assert_eq!(AttemptsHit::Next.tip(), "Next attempt");
+    }
 
     fn att(index: usize, count: usize) -> Attempts {
         Attempts {

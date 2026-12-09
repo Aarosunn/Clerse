@@ -32,7 +32,7 @@ line n. "new in C0" pieces are on gallery page 3 (`clerse --fixture gallery-part
 | Chat window `.play .cwin` IX 399, body `.cwin-body` IX 368 | `c/window.rs` `window_frame`, `WindowFrame`, `window_shadow` | C5 default size is app state |
 | Folder tab / head `.cwin-head` IX 360, 400 (`cursor: grab`) | `c/tab.rs` `folder_tab`, `TabLead`, `Pill`; `s/tab.rs` | drag zone + cursor: `c/hit_zones.rs` `HitZone::Head` (new in C0), wired in C8 |
 | Window controls `.cwin-ctl` IX 366 (min, Expand, close) | `c/window.rs` `WindowFrame::controls`, `on_minimize`, `on_maximize`, `on_close` | C12 wires Expand |
-| Resize handles `.rs-r` / `.rs-b` / `.rs-c` IX 1081-1084 | `c/hit_zones.rs` `HandleSpec::CHAT`, `zone_at`, `HitZone::cursor` (new in C0) | C6 (resize), C7 (double-click reset) |
+| Resize handles `.rs-r` / `.rs-b` / `.rs-c` IX 1081-1084 | `c/hit_zones.rs` `HandleSpec::CHAT`, `zone_at`, `handle_host`, `HitZone::cursor` (new in C0) | C6 (resize), C7 (double-click reset). The handles hang off `.cwin-body` (below the head): pass the head height to `zone_at` |
 | Folded chat `.cwin.min` IX 408-412 | `c/stack.rs` `folded`, `folded_pill`, `minimised_view` | done |
 | Full screen `.cwin.maxed` IX 416-420 | `c/window.rs` (frame); layout is app state | new in C12: column 1000 px, zoom 80 %, hides Views / minimap / radials / left popups |
 | Description line `.cdesc` IX 5156 | none yet | new in C19u |
@@ -58,7 +58,7 @@ line n. "new in C0" pieces are on gallery page 3 (`clerse --fixture gallery-part
 | Context meter + pop `.cmeter`, `.ctxpop` IX 807 | `c/basic.rs` `context_meter`; `Composer` context rows | done |
 | Mode pill `.cwin-ctl button.pmode` IX 993-1000 | `c/mode_pill.rs` `mode_pill`, `PillTone` (new in C0) | C23u maps the four modes to tones |
 | Approvals-off cue (Bypass) IX 999-1000 | `c/mode_pill.rs` `PillTone::ApprovalsOff` (new in C0) | the artifact's only Bypass cue is the pill's brick look (IX 2208, 3902, 3975 are behaviour, not visuals) |
-| `/` and `@` suggestion list `.cpop.csug` IX 1047-1060 | `c/suggest.rs` `suggest_list`, `SuggestGeom`; `s/bumps.rs` `top_bulge` (new in C0) | C20b (slash), C22u (`@file`) |
+| `/` and `@` suggestion list `.cpop.csug` IX 1047-1060 | `c/suggest.rs` `suggest_list`, `SuggestGeom`, `suggest_scroll`, `SuggestRow { dimmed }` (`.na` terminal-only rows); `s/bumps.rs` `top_bulge` (new in C0) | C20b (slash), C22u (`@file`) |
 
 ## Branches, Views, side popups, radials
 
@@ -67,14 +67,16 @@ line n. "new in C0" pieces are on gallery page 3 (`clerse --fixture gallery-part
 | Branch window `.bwin` IX 70-154 | `c/window.rs` `window_frame` (same as chats) | C13 placement; resize / drag share `c/hit_zones.rs` |
 | Branch / View lines `.blinks` IX 68-69, `path.vlink` IX 890 | `c/frame.rs` `connector`, `LineKind`; `s/lines.rs` `boxy_line`, `paint_boxy_line`, `paint_dashed_line` | done |
 | View window `.tfloat` IX 652, `.tview` IX 691, head `.dv-head` IX 854 | `c/window.rs` `WindowFrame::viewer`; `c/stack.rs` `tab_stack`, `StackTab` | done |
-| View tabs / chips `.tf-t` IX 278 | `c/stack.rs` `tab_stack`; `tokens` `VIEW_CHIP_*` | done |
-| View resize handles `.tview .rs-*` IX 717-719 | `c/hit_zones.rs` `HandleSpec::VIEW` (new in C0) | Views already resize in Rust; adopt the spec when C6 touches it |
+| View tabs / chips `.tf-t` IX 659-669, in a floating View IX 707-709 (IX 278 is the tiled `.sptile` variant) | `c/stack.rs` `tab_stack`; `tokens` `VIEW_CHIP_*` | done |
+| View resize handles `.tview .rs-*` IX 717-719 | `c/hit_zones.rs` `HandleSpec::VIEW`, `zone_at` (new in C0) | new in C6: Views only move today (`win_drag`); nothing writes `win_size` from a pointer, so View resize is built there |
 | View diff / file bodies | `c/diff.rs` `diff_split`, `diff_stacked`, `diff_block`; `c/markdown.rs` | done |
+| View image tab `.tv-img` IX 748-749 (checkerboard, image fitted), bar `.tv-bar` IX 750-753 (name, Replace) | none yet | new in C2a: an image tab draws the image, not text; checker colours go in `tokens` |
+| View Working Note `.tv-note` IX 754-755 (textarea, placeholder "Write a note"), body IX 747 | none yet | new in C2b: the note editor; its body has no padding, the textarea pads 14 / 16 |
 | Section frames (per chat) | `c/stack.rs` `section`, `section_fill`, `section_with_detail` | C9 (drag carries it), C11 (toggle) |
-| Left popup shell `.vlib` IX 185-197, `.cside` IX 473-480, `.tpanel` IX 629-640 | `c/left_popup.rs` `left_popup`, `left_popup_rect`, `left_popup_place`, `left_popup_origin`, `left_popup_outline` (new in C0; outline built on `s/frame.rs` `side_popout`) | one open at a time = app state (C15 / C16). `.inside` variant (border all round) not built: no batch needs it yet |
+| Left popup shell `.vlib` IX 189-197, `.cside` IX 473-480, `.tpanel` IX 629-640 | `c/left_popup.rs` `left_popup`, `left_popup_rect`, `left_popup_place`, `left_popup_origin`, `left_popup_outline`, `left_popup_seam` (new in C0; outline built on `s/frame.rs` `side_popout`) | one open at a time = app state (C15 / C16). `.inside` variant (border all round) not built: no batch needs it yet |
 | btw panel `.cside` IX 473 | today `c/radial.rs` `popout_clay` + `BTW_*` tokens | C16 moves it onto `left_popup` (fill `#221E1D`, not `POPOUT_BG`) and retires `popout_clay` |
-| Views list `.vlib` IX 185, `libPos` IX 3109 | today `c/views_panel.rs` `views_panel` (with Tile) | new in C15: rows inside `left_popup`; Tile button goes |
+| Views list `.vlib` IX 189, `libPos` IX 3109 | today `c/views_panel.rs` `views_panel` (with Tile) | new in C15: rows inside `left_popup`; Tile button goes |
 | btw history list | today a View-like window (`clerse-ui` `btw/`) | new in C16: rows inside the btw `left_popup` |
 | Hover radials `.radial` IX 163-185, `mkRing` IX 3199-3240 (90 ms open, 200 ms linger: `FAN_OPEN_DELAY_MS`, `FAN_LINGER_MS`) | `c/radial.rs` `arc_fan`, `fan_item_centres`, `fan_hit`, `fan_item_at`, `fan_progress`; `s/bumps.rs` `arc_bump` (new in C0) | C17 wires them and then deletes the old `half_ring` / `RingButton` / `RADIAL_DISC` set |
-| Radial round button `.rbtn` IX 175-181 (badge `.rn`) | `c/radial.rs` `round_button`, `RoundButton` (new in C0) | |
+| Radial round button `.rbtn` IX 174-180 (badge `.rn`) | `c/radial.rs` `round_button`, `RoundButton` (new in C0) | |
 | Tooltips | `c/views_panel.rs` `text_tip` | done |

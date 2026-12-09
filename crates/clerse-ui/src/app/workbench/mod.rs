@@ -124,6 +124,8 @@ pub struct Workbench {
     pub(crate) drag: Option<Point<Pixels>>,
     /// A Viewer grabbed by its tab: its id and the last pointer position.
     pub(crate) win_drag: Option<(WinId, Point<Pixels>)>,
+    /// A chat or branch held by a resize handle (`canvas::resize`).
+    pub(crate) win_resize: Option<crate::canvas::resize::Resize>,
     /// The camera waiting to be saved to the workspace's layout (`canvas::save`).
     pub(crate) cam_pending: Option<(f32, f32, f32)>,
     /// The crumb's chat switcher is open, its cursor on this row (`canvas::chats`).
@@ -290,6 +292,7 @@ impl Workbench {
             cursor_shown: false,
             drag: None,
             win_drag: None,
+            win_resize: None,
             cam_pending: None,
             switcher: None,
             switcher_at: 0.,
@@ -523,9 +526,13 @@ impl Render for Workbench {
                 }
             }))
             // Windows stop the bubbling release, so a shift-drag over one would leave `drag` set.
-            .capture_any_mouse_up(cx.listener(|t, e: &MouseUpEvent, _, _| {
+            .capture_any_mouse_up(cx.listener(|t, e: &MouseUpEvent, _, cx| {
                 if e.button == MouseButton::Left {
                     t.drag = None;
+                    // Capture phase: a resize ends wherever the button comes up.
+                    if t.end_resize() {
+                        cx.notify();
+                    }
                 }
             }))
             // Middle-drag pans from anywhere, windows included: they stop only the left button.
@@ -545,6 +552,9 @@ impl Render for Workbench {
                 }
                 if t.win_drag.is_some() && e.pressed_button == Some(MouseButton::Left) {
                     return t.drag_window(e.position, cx);
+                }
+                if t.win_resize.is_some() && e.pressed_button == Some(MouseButton::Left) {
+                    return t.resize_window(e.position, cx);
                 }
                 // Each drag follows its own button, so a release gpui never saw (outside the
                 // window) cannot turn a later drag with the other button into a pan.

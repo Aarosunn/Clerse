@@ -416,9 +416,16 @@ pub fn fan_progress(ms: f32, n: usize, closing: bool) -> (f32, Vec<f32>) {
     }
 }
 
+/// Whether a fan button at progress `p` is drawn, and if so whether it takes clicks: a button
+/// faded all the way out is dropped (an invisible one would still catch the pointer), and a
+/// closing fan's buttons are past acting on.
+pub fn fan_button_live(p: f32, closing: bool) -> Option<bool> {
+    (p > 0.).then_some(!closing)
+}
+
 /// A round fan button, `scale` of its full size (the fly-out starts at .3), centred in a box of
-/// its full size.
-pub fn round_button(b: RoundButton, scale: f32) -> gpui::Stateful<Div> {
+/// its full size. `live`: it takes clicks (a closing fan's buttons don't).
+pub fn round_button(b: RoundButton, scale: f32, live: bool) -> gpui::Stateful<Div> {
     let s = FAN_BUTTON * scale;
     let badge = b.badge.map(|(count, hot)| {
         mono(9.5, if hot { CREAM } else { RADIAL_BADGE_TEXT })
@@ -462,11 +469,15 @@ pub fn round_button(b: RoundButton, scale: f32) -> gpui::Stateful<Div> {
         .flex()
         .items_center()
         .justify_center()
-        .cursor_pointer()
-        .when(!b.lit, |d| d.hover(|st| st.bg(color(FAN_BUTTON_HOVER))))
-        .on_click(move |_: &ClickEvent, w, cx| {
-            cx.stop_propagation();
-            on_click(w, cx)
+        .when(live, |d| {
+            d.cursor_pointer()
+                .when(!b.lit, |d| d.hover(|st| st.bg(color(FAN_BUTTON_HOVER))))
+                // Keeps its press: the window or canvas under it would select or pan on it.
+                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(move |_: &ClickEvent, w, cx| {
+                    cx.stop_propagation();
+                    on_click(w, cx)
+                })
         })
         .child(icon(b.icon, u(FAN_GLYPH * scale), color(TEXT)))
         .children(badge)
@@ -496,15 +507,24 @@ pub fn arc_fan(
             let (hub, items) = fan_progress(t * total as f32, n, closing);
             let d = d.child(fan_hub(side, edge_line, hub));
             let centres = fan_item_centres(side, point(0., 0.), n);
-            d.children(buttons.iter().zip(centres).zip(items).map(|((b, c), p)| {
-                let scale = 0.3 + 0.7 * p;
-                let half = FAN_BUTTON * scale / 2.;
-                round_button(b.clone(), scale)
-                    .absolute()
-                    .left(u(c.x * p - half))
-                    .top(u(c.y * p - half))
-                    .opacity(p)
-            }))
+            d.children(
+                buttons
+                    .iter()
+                    .zip(centres)
+                    .zip(items)
+                    .filter_map(|((b, c), p)| {
+                        let live = fan_button_live(p, closing)?;
+                        let scale = 0.3 + 0.7 * p;
+                        let half = FAN_BUTTON * scale / 2.;
+                        Some(
+                            round_button(b.clone(), scale, live)
+                                .absolute()
+                                .left(u(c.x * p - half))
+                                .top(u(c.y * p - half))
+                                .opacity(p),
+                        )
+                    }),
+            )
         },
     )
 }
@@ -570,6 +590,17 @@ mod tests {
 
     fn near(p: Point<f32>, x: f32, y: f32) -> bool {
         (p.x - x).abs() < 0.05 && (p.y - y).abs() < 0.05
+    }
+
+    #[test]
+    fn a_faded_out_button_is_dropped_and_a_closing_one_takes_no_clicks() {
+        assert_eq!(fan_button_live(0., false), None, "not flown out yet");
+        assert_eq!(fan_button_live(0., true), None, "faded out on close");
+        assert_eq!(fan_button_live(0.4, false), Some(true));
+        assert_eq!(fan_button_live(1., true), Some(false));
+        // At the end of a close every button is gone.
+        let (_, items) = fan_progress(fan_duration_ms(2, true) as f32, 2, true);
+        assert!(items.iter().all(|&p| fan_button_live(p, true).is_none()));
     }
 
     #[test]
