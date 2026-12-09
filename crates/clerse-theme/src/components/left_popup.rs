@@ -130,11 +130,16 @@ pub fn left_popup(
     .top(u(-LEFT_POPUP_JOIN))
     .bottom(u(-LEFT_POPUP_JOIN));
     let (pt, pr, pb, pl) = LEFT_POPUP_PAD;
+    // Shrinks to the panel's max height and clips what is past it, so a long list never runs
+    // over the bottom hairline and join (the panel itself stays unclipped: the shape's joins
+    // reach 20 px above and below it).
     let content = div()
         .relative()
         .flex()
         .flex_col()
+        .flex_shrink()
         .min_h_0()
+        .overflow_hidden()
         .gap(u(LEFT_POPUP_GAP))
         .pt(u(pt))
         .pr(u(pr))
