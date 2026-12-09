@@ -35,7 +35,13 @@ inline. The owner chose to port the switcher (port-run-2 "Owner decisions carrie
   share), as do the lines of Views made inside a hidden attempt. Other threads inside a hidden attempt (an
   implicit second continuation, ADR 0008) are drawn again when their attempt is shown.
 - **Window ids stay.** A window whose first message has attempts keeps the first attempt's id (its head), so
-  its title, description, mode, size and placement survive a retry of that message.
+  its title, description, size and placement survive a retry of that message.
+- **Mode and `/clear` follow the shown attempt (ADR 0013, 0015; F1a).** The daemon makes every retry or edit
+  a window of its own, starting in Ask. The canvas window shows the daemon window of the chain on screen:
+  its nearest shown retry / edit attempt, else its head (`derive` `daemon_head`). The mode pill reads that
+  window's mode; the pill, `/plan` and `/clear` name it in `chat.set_mode` / `chat.get_mode` /
+  `chat.clear`; the "cleared" divider follows its epoch. So after a retry the pill reads Ask, and flipping
+  back to an older attempt shows that attempt's window's mode again.
 
 ## Consequences
 - The canvas no longer grows a branch window per retry; retrying a message deep in a chat swaps the whole
@@ -44,5 +50,5 @@ inline. The owner chose to port the switcher (port-run-2 "Owner decisions carrie
   window of the shown attempt); a flip selects the tip of the newly shown chain, so the next prompt continues
   the attempt on screen.
 - A resend of a root message is still a root node in the DAG. The Hub counts threads with the same
-  `derive::threads` (newest attempt shown), so such a chat counts once; its Hub row still reads a stored
-  title from the chain's first node (the newest attempt), which is not changed here.
+  `derive::threads` (newest attempt shown), so such a chat counts once; its Hub row and the crumb read the
+  stored title from the first attempt (`Thread::head`, C28 b21b81d), as the canvas window does.

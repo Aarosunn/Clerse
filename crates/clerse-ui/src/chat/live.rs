@@ -43,6 +43,9 @@ pub struct Live {
     pub request_of_item: std::collections::HashMap<(crate::canvas::scene::WinId, usize), String>,
     /// Which windows can be renamed, and the key their title is kept under (from the last derive).
     pub title_key: std::collections::HashMap<crate::canvas::scene::WinId, crate::derive::TitleKey>,
+    /// The daemon window each thread window shows (`Derived::daemon_head`, from the last derive):
+    /// what `chat.get_mode`, `chat.set_mode` and `chat.clear` name.
+    pub daemon_head: std::collections::HashMap<crate::canvas::scene::WinId, NodeId>,
     /// Scene derives so far (one per frame at most, however many events arrived).
     pub derives: u64,
     /// Time of the derive in the frame being built, for the frame stats.
@@ -77,6 +80,7 @@ impl Live {
             win_of_node: Default::default(),
             request_of_item: Default::default(),
             title_key: Default::default(),
+            daemon_head: Default::default(),
             derives: 0,
             derive_ms: None,
             follow: Default::default(),

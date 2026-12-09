@@ -235,12 +235,13 @@ impl Workbench {
         match n {
             // Nothing changes here: the divider shows when the daemon's `chat_cleared` arrives, a
             // refusal (a turn is running) when its answer does (`say_clear_refused`).
+            // It clears the daemon window of the chain on screen (a shown retry is its own).
             Native::Clear => {
                 if let Some((win, _)) = self.composer_now() {
                     self.with_live(window, cx, |l| {
-                        l.send_all(vec![Call::ChatClear {
-                            node_id: win as NodeId,
-                        }]);
+                        if let Some(&node_id) = l.daemon_head.get(&win) {
+                            l.send_all(vec![Call::ChatClear { node_id }]);
+                        }
                     });
                 }
             }
@@ -267,7 +268,8 @@ impl Workbench {
         }
     }
 
-    /// Ask the daemon (`chat.set_mode`) for the mode `step` makes of window `win`'s stored one.
+    /// Ask the daemon (`chat.set_mode`) for the mode `step` makes of the stored one of window
+    /// `win`'s daemon window (the shown attempt's: a retry is a window of its own, ADR 0013).
     /// Nothing changes here: the pill shows the new mode when the daemon's answer and its
     /// `chat_mode_updated` event arrive (ADR 0013: Auto and Bypass come only from this pick).
     pub(crate) fn step_mode(
@@ -278,9 +280,10 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         self.with_live(window, cx, |l| {
-            let node_id = win as NodeId;
-            let mode = step(l.model.permission_mode(node_id));
-            l.send_all(vec![Call::ChatSetMode { node_id, mode }]);
+            if let Some(&node_id) = l.daemon_head.get(&win) {
+                let mode = step(l.model.permission_mode(node_id));
+                l.send_all(vec![Call::ChatSetMode { node_id, mode }]);
+            }
         });
     }
 

@@ -150,6 +150,10 @@ pub struct Derived {
     pub request_of_item: HashMap<(WinId, usize), String>,
     /// Renamable windows (chats, branches, pinned files) and the key their title is stored by.
     pub title_key: HashMap<WinId, TitleKey>,
+    /// Each thread window's daemon window (ADR 0013 / 0015): the head the daemon keeps the shown
+    /// chain's permission mode and `/clear` epoch under. The window id stays its first attempt
+    /// (ADR 0016); a retry or edit on the shown chain is a window of its own in the daemon.
+    pub daemon_head: HashMap<WinId, NodeId>,
     /// The size the layout gave each chat and branch window (not the empty project's "New chat", which
     /// follows the canvas until its first message makes the chat).
     pub sizes: Vec<(WinId, (f32, f32))>,
@@ -193,6 +197,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         cursor: None,
         request_of_item: HashMap::new(),
         title_key: HashMap::new(),
+        daemon_head: HashMap::new(),
         sizes: vec![],
     };
     let Some(project) = model.current_project() else {

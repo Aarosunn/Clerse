@@ -1765,6 +1765,95 @@ fn a_retried_first_message_keeps_its_chat_window_and_title() {
     assert_eq!(pill(&d, 1, 3).map(|p| p.label()), Some("2/2".into()));
 }
 
+/// The daemon's answer naming window `head`'s mode.
+fn mode_of(m: &mut Model, head: NodeId, mode: clerse_protocol::PermissionMode) {
+    m.apply(Event::ChatModeUpdated {
+        node_id: head,
+        mode,
+    });
+}
+
+#[test]
+fn the_mode_pill_is_the_shown_attempts_daemon_window() {
+    use clerse_protocol::PermissionMode as P;
+    use clerse_ui::derive::AttemptPick;
+    // `retried()`: message 3 has attempts 3, 5 and 7; the chat (window 1) was set to Bypass.
+    let mut m = model(retried());
+    mode_of(&mut m, 1, P::Bypass);
+    // Each retry is a window of its own in the daemon, in Ask until set (ADR 0013).
+    let mut ui = UiState::default();
+    let d = run(&m, &ui);
+    assert_eq!(d.daemon_head.get(&1), Some(&7));
+    assert_eq!(win(&d, 1).mode, Some(P::Ask));
+    mode_of(&mut m, 7, P::Plan);
+    assert_eq!(win(&run(&m, &ui), 1).mode, Some(P::Plan));
+    // Flipped to the first attempt: the chat's own window again.
+    ui.attempt_pick.insert(
+        3,
+        AttemptPick {
+            shown: 3,
+            newest: 7,
+        },
+    );
+    let d = run(&m, &ui);
+    assert_eq!(d.daemon_head.get(&1), Some(&1));
+    assert_eq!(win(&d, 1).mode, Some(P::Bypass));
+}
+
+#[test]
+fn a_retried_first_message_keeps_the_chats_window_but_shows_the_retrys_mode() {
+    use clerse_protocol::PermissionMode as P;
+    let mut nodes = vec![u(1, None), a(2, 1)];
+    let mut retry = u(3, None);
+    retry.content.resend_of = Some(1);
+    nodes.extend([retry, a(4, 3)]);
+    let mut m = model(nodes);
+    mode_of(&mut m, 1, P::Auto);
+    let d = run(&m, &UiState::default());
+    assert_eq!(threads(&d), [1]);
+    assert_eq!(d.daemon_head.get(&1), Some(&3));
+    assert_eq!(win(&d, 1).mode, Some(P::Ask));
+}
+
+#[test]
+fn a_clear_of_the_shown_attempt_divides_only_its_chain() {
+    use clerse_ui::derive::AttemptPick;
+    let fresh = |d: &Derived| items(d, 1).last() == Some(&Item::Cleared { fresh: true });
+    // 1 -> 2 -> 3 -> 4, and 5 -> 6 a retry of 3 (shown).
+    let mut nodes = chain();
+    let mut retry = u(5, Some(2));
+    retry.content.resend_of = Some(3);
+    nodes.extend([retry, a(6, 5)]);
+    let cleared = |head: NodeId| {
+        let mut m = model(nodes.clone());
+        m.apply(Event::ChatCleared {
+            node_id: head,
+            session_epoch: 1,
+        });
+        m
+    };
+    let first = UiState {
+        attempt_pick: [(
+            3,
+            AttemptPick {
+                shown: 3,
+                newest: 5,
+            },
+        )]
+        .into(),
+        ..Default::default()
+    };
+    // The retry's window cleared: the chain on screen ends in the divider, the first attempt's
+    // does not.
+    let m = cleared(5);
+    assert!(fresh(&run(&m, &UiState::default())));
+    assert!(!fresh(&run(&m, &first)));
+    // The chat's own window (1 -> 2 -> 3 -> 4) cleared: the retry's next message still resumes.
+    let m = cleared(1);
+    assert!(!fresh(&run(&m, &UiState::default())));
+    assert!(fresh(&run(&m, &first)));
+}
+
 #[test]
 fn the_context_meter_and_panel_follow_the_daemons_snapshot() {
     use clerse_protocol::{ContextCategory, ContextKind, ContextUsage};

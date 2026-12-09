@@ -64,10 +64,13 @@ impl Workbench {
         l.win_of_node = d.win_of_node;
         l.request_of_item = d.request_of_item;
         l.title_key = d.title_key;
-        // A window's stored mode (its pill) is the daemon's: read it when first shown.
+        l.daemon_head = d.daemon_head;
+        // A window's stored mode (its pill) is the daemon's: read it when its daemon window
+        // first shows (a retry shown is another daemon window).
         let asks: Vec<clerse_protocol::Call> = (scene.windows.iter())
             .filter(|w| w.mode.is_some())
-            .filter_map(|w| l.model.mode_request(w.id as NodeId))
+            .filter_map(|w| l.daemon_head.get(&w.id))
+            .filter_map(|&head| l.model.mode_request(head))
             .collect();
         // So are a chat's subagents (its windows share the one read).
         let asks: Vec<clerse_protocol::Call> = asks

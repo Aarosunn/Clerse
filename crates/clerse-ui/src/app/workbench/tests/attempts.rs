@@ -226,6 +226,57 @@ fn flipping_away_from_an_edited_attempt_closes_its_editor(cx: &mut TestAppContex
     assert!(sent(&wb, cx).is_empty());
 }
 
+/// F1a (ADR 0013 / 0015): a retry is a window of its own in the daemon. The mode read, the pill's
+/// pick and `/clear` name the shown attempt's daemon window; flipped back, the first attempt's.
+#[gpui::test]
+fn mode_and_clear_name_the_shown_attempts_daemon_window(cx: &mut TestAppContext) {
+    use clerse_protocol::PermissionMode as P;
+    let (wb, cx) = open_said(cx);
+    let window_calls = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
+        let mut calls = sent_all(wb, cx);
+        calls.retain(|c| {
+            matches!(
+                c,
+                Call::ChatGetMode { .. } | Call::ChatSetMode { .. } | Call::ChatClear { .. }
+            )
+        });
+        calls
+    };
+    retried(&wb, cx, clerse_protocol::NodeStatus::Done);
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    // The retry's window is read once it shows.
+    assert_eq!(
+        window_calls(&wb, cx),
+        vec![Call::ChatGetMode { node_id: 3 }]
+    );
+    click_on(cx, "win-mode-frame-1");
+    assert_eq!(
+        window_calls(&wb, cx),
+        vec![Call::ChatSetMode {
+            node_id: 3,
+            mode: P::Auto
+        }]
+    );
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("/clear");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(window_calls(&wb, cx), vec![Call::ChatClear { node_id: 3 }]);
+    // Flipped to 1/2: the chat's own window (read when the window first showed).
+    cx.simulate_keystrokes("escape");
+    let (w, i) = at(&wb, cx, 3);
+    click_on(cx, sel(format!("att-{w}-{i}-prev")));
+    assert_eq!(pill(&wb, cx).as_deref(), Some("1/2"));
+    click_on(cx, "win-mode-frame-1");
+    assert_eq!(
+        window_calls(&wb, cx),
+        vec![Call::ChatSetMode {
+            node_id: 1,
+            mode: P::Auto
+        }]
+    );
+}
+
 /// C28 (ADR 0016): after an edit of a chat's first message, its title still comes from the
 /// window's first attempt (where a rename is stored): on its window, in the crumb's switcher, and
 /// in the crumb of a branch made inside the new attempt.
