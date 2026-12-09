@@ -16,7 +16,9 @@
 #   to full screen and its arrows again put it back -> in chat 2 a message, /clear (the window epoch moves, the
 #   divider shows), another message starts a fresh session without --resume -> `@` + letters of a
 #   project file lists it, Enter picks it, the message is stored with its @path -> the composer's `+`
-#   menu makes a note View -> Tidy tiles it beside chat 2, u puts it back (the final state).
+#   menu makes a note View -> Tidy tiles it beside chat 2, u puts it back -> the pointer on chat 2's
+#   last message retries it (a new attempt, the pill 2/2, no new window), the pill's ‹ shows the
+#   first attempt again (the final state).
 # The pointer is a virtual device on the headless seat (scripts/lib/drive.sh, as in shot.sh);
 # its coordinates are the View's spot in the `view` shot. Two other mouse-only actions (a chat's
 # x, the btw's "Turn into branch") still make their daemon calls over the socket and the shots
@@ -703,5 +705,32 @@ until_ok 5 layout_is "$tidy_from" ||
   fail "tidy undo: u did not put the layout back; was $tidy_from, layout: $(layout_now)"
 # No zoomed-out overview after it: under headless sway a camera glide (the zoom keys) lands
 # seconds late and unevenly (seen: 89% or 80% two seconds after two steps from 90%).
+# Retry / edit attempts (C18, ADR 0016): the note View (back over chat 2's last message after the
+# undo) is minimised first with its `-`, so the message shows. The pointer on that message ("agents") shows
+# retry / edit / copy under it (shot); retry asks it again: the daemon stores one sibling user node
+# with `resend_of` = that message and answers it. The window shows the new attempt in the old one's
+# place with the pill "2/2" under the message and no window opens for the old attempt (shot); the
+# pill's ‹ shows the first attempt and its answer again (shot), and sends nothing. (Pointer spots
+# are the message, its retry button and the pill's ‹ in the tidied shot's camera.)
+agents_id=$(q node.list '{"project_id":1}' | jq '[.[] | select(.role == "user" and .content.text == "agents")][0].id')
+resent_once() { q node.list '{"project_id":1}' | jq -e --argjson a "$agents_id" '[.[] | select(.content.resend_of == $a)] | length == 1' >/dev/null; }
+pointer_click 719 307                             # the note View's `-` (its head, over chat 2)
+note_minimised() { q view.list '{"project_id":1}' | jq -e --argjson v "$note_id" '[.[] | select(.id == $v)][0].state == "minimised"' >/dev/null; }
+until_ok 5 note_minimised || fail "attempts: the note View's - (719,307) did not minimise it; views: $(q view.list '{"project_id":1}')"
+pointer_move 731 646                              # the "agents" message
+sleep 0.8
+shot retry-hover                                  # retry / edit / copy under the message
+pointer_click 709 671                             # retry, the first of the three
+until_ok 15 resent_once || fail "attempts: retry did not resend \"agents\" (retry at 709,671?); nodes: $(nodes)"
+until_ok 30 last_reply_done || fail "attempts: the new attempt's answer did not finish; nodes: $(nodes)"
+sleep 2
+shot retried                                      # the same window, the pill "2/2" under "agents", no new window
+count=$(q node.list '{"project_id":1}' | jq length)
+pointer_click 643 671                             # the pill's ‹
+sleep 1
+park
+sleep 0.5
+shot first-attempt                                # "1/2": the first attempt's answer again
+[ "$(q node.list '{"project_id":1}' | jq length)" = "$count" ] || fail "attempts: flipping sent something; nodes: $(nodes)"
 q node.list '{"project_id":1}' | jq -c '.[] | {id, parent_id, role, status, text: .content.text[0:60], tools: [.content.tools[]? | .name], off: .content.off_canvas}' > "$out/nodes.ndjson"
 echo "e2e-fake.sh: all checks passed" >&2
