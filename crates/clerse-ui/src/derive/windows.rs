@@ -225,9 +225,10 @@ pub(super) fn thread_win(
             d.node_of_item.insert((id, items.len()), n.id);
             items.push(it);
         };
-        // A `/clear` happened between the previous message and this one.
+        // A `/clear` happened between the previous message and this one. The divider is not
+        // the message's: unmapped, so the cursor and links on this node land on its bubble.
         if i > 0 && n.content.session_epoch > nodes[i - 1].content.session_epoch {
-            push(&mut items, Item::Cleared { fresh: false });
+            items.push(Item::Cleared { fresh: false });
         }
         match n.role {
             Role::User => {

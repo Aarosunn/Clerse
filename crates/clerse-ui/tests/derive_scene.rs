@@ -2073,8 +2073,13 @@ fn a_clear_between_two_messages_is_one_divider_between_them() {
     assert_eq!(it[2], Item::Cleared { fresh: false });
     assert!(matches!(&it[1], Item::Assistant { .. }));
     assert!(matches!(&it[3], Item::User { .. }));
-    // The divider belongs to the first message after it: the cursor can sit there.
-    assert_eq!(d.node_of_item.get(&(1, 2)), Some(&3));
+    // The divider is not a message (R-B4): selecting the message after it puts the cursor on
+    // that message's bubble, not on the hairline above it.
+    assert_eq!(d.node_of_item.get(&(1, 2)), None);
+    let mut m = model(cleared_chain(1));
+    m.selected = Some(3);
+    let d = run(&m, &UiState::default());
+    assert_eq!(d.cursor, Some((1, 3)));
 }
 
 #[test]

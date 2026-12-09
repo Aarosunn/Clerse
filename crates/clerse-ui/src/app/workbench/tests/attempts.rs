@@ -334,7 +334,8 @@ fn edit_opens_on_the_first_message_after_a_clear(cx: &mut TestAppContext) {
     );
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
-    // The divider and the message: two items of node 3.
+    // The divider, then the message: only the message is node 3's (R-B4: the divider is no
+    // node's item, so the cursor never sits on it).
     let i = wb.read_with(cx, |t, _| {
         let w = t.scene.windows.iter().find(|w| w.id == 1).unwrap();
         let Body::Thread { items, .. } = &w.body else {
@@ -343,7 +344,9 @@ fn edit_opens_on_the_first_message_after_a_clear(cx: &mut TestAppContext) {
         let cleared = (items.iter())
             .position(|it| matches!(it, Item::Cleared { fresh: false }))
             .expect("the divider");
-        assert_eq!(t.live_ref().unwrap().node_of_item[&(1, cleared)], 3);
+        let of_item = &t.live_ref().unwrap().node_of_item;
+        assert_eq!(of_item.get(&(1, cleared)), None);
+        assert_eq!(of_item.get(&(1, cleared + 1)), Some(&3));
         cleared + 1
     });
     let b = cx
