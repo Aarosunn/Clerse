@@ -18,35 +18,33 @@ pub(crate) fn is_continuation_candidate(is_resend: bool, is_marked_head: bool) -
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Child {
     pub id: NodeId,
-    /// Unix ms.
-    pub created_at: i64,
-    /// Unix ms when it was soft-deleted; `None` while visible.
-    pub deleted_at: Option<i64>,
+    /// `nodes.deleted_seq`: the highest node id when it was soft-deleted (every node with an id
+    /// up to it was made before the deletion); `None` while visible.
+    pub deleted_seq: Option<NodeId>,
     /// [`is_continuation_candidate`].
     pub candidate: bool,
     /// A user message (rule 4 applies to those only).
     pub user: bool,
 }
 
-/// Rule 4 (see [`is_window_boundary`]): the candidate child `id`, made at `created_at`, forked off
-/// its parent's window because an older candidate sibling existed when it was made (visible, or
-/// deleted no earlier than that). Deleted siblings count so that a fork made before C23d (which
-/// has no `window:<id>` mark) stays a window of its own after the continuation it forked beside
-/// is deleted, while a message sent after that deletion continues the window. A tie in time
-/// counts as existing: the doubt falls on a window of its own, in Ask.
-pub(crate) fn forked_off(siblings: &[Child], id: NodeId, created_at: i64) -> bool {
-    siblings.iter().any(|s| {
-        s.candidate && s.id < id && s.deleted_at.is_none_or(|deleted| deleted >= created_at)
-    })
+/// Rule 4 (see [`is_window_boundary`]): the candidate child `id` forked off its parent's window
+/// because an older candidate sibling existed when it was made (visible, or deleted after `id`
+/// was made). Deleted siblings count so that a fork made before C23d (which has no `window:<id>`
+/// mark) stays a window of its own after the continuation it forked beside is deleted, while a
+/// message sent after that deletion continues the window. Creation and deletion are ordered by
+/// node id (`deleted_seq`), never by the wall clock, so a clock step or a shared millisecond
+/// cannot reorder them.
+pub(crate) fn forked_off(siblings: &[Child], id: NodeId) -> bool {
+    (siblings.iter()).any(|s| s.candidate && s.id < id && s.deleted_seq.is_none_or(|seq| seq >= id))
 }
 
 /// The child that continues its parent's window: the lowest-id visible candidate, unless it is a
 /// user message that forked off itself (rule 4), in which case the window ends at the parent.
 pub(crate) fn continuation(children: &[Child]) -> Option<NodeId> {
     let first = (children.iter())
-        .filter(|c| c.candidate && c.deleted_at.is_none())
+        .filter(|c| c.candidate && c.deleted_seq.is_none())
         .min_by_key(|c| c.id)?;
-    let forked = first.user && forked_off(children, first.id, first.created_at);
+    let forked = first.user && forked_off(children, first.id);
     (!forked).then_some(first.id)
 }
 
@@ -92,24 +90,23 @@ impl Store {
     /// Every child of `parent_id`, deleted ones included, ordered by id, as the window rule
     /// sees them.
     fn window_children(&self, parent_id: NodeId) -> DbResult<Vec<Child>> {
-        let rows: Vec<(NodeId, i64, Option<i64>, bool, bool)> = {
+        let rows: Vec<(NodeId, Option<NodeId>, bool, bool)> = {
             let db = self.db();
             let mut stmt = db.prepare(
-                "SELECT id, created_at, deleted_at,
+                "SELECT id, deleted_seq,
                         json_extract(content_json, '$.resend_of') IS NOT NULL, role = 'user'
                  FROM nodes WHERE parent_id = ?1 ORDER BY id",
             )?;
             stmt.query_map([parent_id], |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
             })?
             .collect::<DbResult<_>>()?
         };
         rows.into_iter()
-            .map(|(id, created_at, deleted_at, is_resend, user)| {
+            .map(|(id, deleted_seq, is_resend, user)| {
                 Ok(Child {
                     id,
-                    created_at,
-                    deleted_at,
+                    deleted_seq,
                     candidate: is_continuation_candidate(
                         is_resend,
                         self.is_marked_window_head(id)?,
@@ -132,10 +129,8 @@ impl Store {
     /// continuing it: a visible candidate child already continues it, or forked off beside a
     /// continuation since deleted (`turn.send` then marks the new child a window head).
     pub fn child_left(&self, parent_id: NodeId) -> DbResult<bool> {
-        Ok(
-            (self.window_children(parent_id)?.iter())
-                .any(|c| c.candidate && c.deleted_at.is_none()),
-        )
+        Ok((self.window_children(parent_id)?.iter())
+            .any(|c| c.candidate && c.deleted_seq.is_none()))
     }
 
     /// Head node of the chat or branch window `node_id` belongs to, or `None` if `node_id` does
@@ -156,7 +151,7 @@ impl Store {
                 Some(p)
                     if is_continuation_candidate(is_resend, is_marked) && n.role == Role::User =>
                 {
-                    forked_off(&self.window_children(p)?, n.id, n.created_at)
+                    forked_off(&self.window_children(p)?, n.id)
                 }
                 _ => false,
             };
@@ -308,7 +303,6 @@ impl Store {
             session_id: Option<String>,
             session_epoch: u32,
             is_resend: bool,
-            created_at: i64,
         }
 
         let db = self.db();
@@ -319,7 +313,7 @@ impl Store {
                  UNION SELECT n.id FROM nodes n JOIN gone g ON n.parent_id = g.id
              )
              SELECT id, parent_id, role, status, claude_session_id, session_epoch,
-                    json_extract(content_json, '$.resend_of') IS NOT NULL, created_at
+                    json_extract(content_json, '$.resend_of') IS NOT NULL
              FROM nodes
              WHERE id NOT IN gone
              ORDER BY id ASC",
@@ -351,26 +345,18 @@ impl Store {
                     session_id: r.get(4)?,
                     session_epoch: r.get::<_, i64>(5)? as u32,
                     is_resend: r.get(6)?,
-                    created_at: r.get(7)?,
                 })
             })?
             .collect::<DbResult<_>>()?;
         // Directly deleted nodes, for the window rule's view of their (visible) parents' children.
-        let deleted: Vec<(NodeId, NodeId, i64, i64, bool, bool)> = {
+        let deleted: Vec<(NodeId, NodeId, NodeId, bool, bool)> = {
             let mut stmt = db.prepare(
-                "SELECT id, parent_id, created_at, deleted_at,
+                "SELECT id, parent_id, deleted_seq,
                         json_extract(content_json, '$.resend_of') IS NOT NULL, role = 'user'
                  FROM nodes WHERE deleted_at IS NOT NULL AND parent_id IS NOT NULL",
             )?;
             stmt.query_map([], |r| {
-                Ok((
-                    r.get(0)?,
-                    r.get(1)?,
-                    r.get(2)?,
-                    r.get(3)?,
-                    r.get(4)?,
-                    r.get(5)?,
-                ))
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
             })?
             .collect::<DbResult<_>>()?
         };
@@ -407,18 +393,16 @@ impl Store {
             if let Some(pid) = n.parent_id {
                 children.entry(pid).or_default().push(Child {
                     id: n.id,
-                    created_at: n.created_at,
-                    deleted_at: None,
+                    deleted_seq: None,
                     candidate: is_continuation_candidate(n.is_resend, marked_heads.contains(&n.id)),
                     user: n.role == Role::User,
                 });
             }
         }
-        for &(id, pid, created_at, deleted_at, is_resend, user) in &deleted {
+        for &(id, pid, deleted_seq, is_resend, user) in &deleted {
             children.entry(pid).or_default().push(Child {
                 id,
-                created_at,
-                deleted_at: Some(deleted_at),
+                deleted_seq: Some(deleted_seq),
                 candidate: is_continuation_candidate(is_resend, marked_heads.contains(&id)),
                 user,
             });
@@ -440,7 +424,7 @@ impl Store {
                     if is_continuation_candidate(n.is_resend, is_marked)
                         && n.role == Role::User =>
                 {
-                    forked_off(kids_of(p), n.id, n.created_at)
+                    forked_off(kids_of(p), n.id)
                 }
                 _ => false,
             };
@@ -518,18 +502,10 @@ mod tests {
             .id
     }
 
-    /// Stamp `id` deleted `ms` after `after` was created (soft_delete's clock is too coarse to
-    /// order two steps of one test).
-    fn delete_after(store: &Store, id: NodeId, after: NodeId, ms: i64) {
-        assert!(store.soft_delete_node(id).unwrap());
-        store
-            .db()
-            .execute(
-                "UPDATE nodes SET deleted_at = (SELECT created_at FROM nodes WHERE id = ?2) + ?3
-                 WHERE id = ?1",
-                params![id, after, ms],
-            )
-            .unwrap();
+    /// Set a node's `created_at` or `deleted_at` to `ms`: the clock the window rule must ignore.
+    fn set_clock(store: &Store, id: NodeId, column: &str, ms: i64) {
+        let sql = format!("UPDATE nodes SET {column} = ?2 WHERE id = ?1");
+        assert_eq!(store.db().execute(&sql, params![id, ms]).unwrap(), 1);
     }
 
     /// F1a: a fork made before C23d has no `window:<id>` mark; it is a window because its parent
@@ -551,7 +527,7 @@ mod tests {
             .unwrap();
         assert_eq!(store.window_head(fork).unwrap(), Some(fork));
 
-        delete_after(&store, u2, fork, 1000);
+        assert!(store.soft_delete_node(u2).unwrap());
         assert_eq!(store.window_head(fork).unwrap(), Some(fork));
         assert_eq!(store.window_head(fork_reply).unwrap(), Some(fork));
         let line: Vec<NodeId> = store.window_line(r).unwrap().iter().map(|n| n.id).collect();
@@ -570,20 +546,93 @@ mod tests {
         let r = user_or_reply(&store, proj, None, Role::User);
         let a1 = user_or_reply(&store, proj, Some(r), Role::Assistant);
         let u2 = user_or_reply(&store, proj, Some(a1), Role::User);
-        delete_after(&store, u2, u2, 1000);
+        assert!(store.soft_delete_node(u2).unwrap());
         assert!(!store.child_left(a1).unwrap());
         let u3 = user_or_reply(&store, proj, Some(a1), Role::User);
-        store
-            .db()
-            .execute(
-                "UPDATE nodes SET created_at = (SELECT deleted_at FROM nodes WHERE id = ?2) + 1
-                 WHERE id = ?1",
-                params![u3, u2],
-            )
-            .unwrap();
         assert_eq!(store.window_head(u3).unwrap(), Some(r));
         let line: Vec<NodeId> = store.window_line(r).unwrap().iter().map(|n| n.id).collect();
         assert_eq!(line, [r, a1, u3]);
+    }
+
+    /// The clock stepped back between an old fork's creation and its sibling's deletion: the
+    /// deletion still comes after the fork, so the fork stays a window of its own (R-C6).
+    #[test]
+    fn a_clock_step_back_does_not_make_an_old_fork_the_continuation() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("clerse.db")).unwrap();
+        let proj = store.add_project("/tmp/clock-step", "demo").unwrap().id;
+        let r = user_or_reply(&store, proj, None, Role::User);
+        let a1 = user_or_reply(&store, proj, Some(r), Role::Assistant);
+        let u2 = user_or_reply(&store, proj, Some(a1), Role::User);
+        let fork = user_or_reply(&store, proj, Some(a1), Role::User);
+        set_clock(&store, fork, "created_at", 5_000);
+        assert!(store.soft_delete_node(u2).unwrap());
+        set_clock(&store, u2, "deleted_at", 1_000);
+        assert_eq!(store.window_head(fork).unwrap(), Some(fork));
+        let line: Vec<NodeId> = store.window_line(r).unwrap().iter().map(|n| n.id).collect();
+        assert_eq!(line, [r, a1]);
+    }
+
+    /// A message sent in the same millisecond as the deletion before it continues the window,
+    /// like any message sent after the deletion (R-C6).
+    #[test]
+    fn a_message_sent_in_the_deletions_millisecond_continues_the_window() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("clerse.db")).unwrap();
+        let proj = store.add_project("/tmp/same-ms", "demo").unwrap().id;
+        let r = user_or_reply(&store, proj, None, Role::User);
+        let a1 = user_or_reply(&store, proj, Some(r), Role::Assistant);
+        let u2 = user_or_reply(&store, proj, Some(a1), Role::User);
+        assert!(store.soft_delete_node(u2).unwrap());
+        set_clock(&store, u2, "deleted_at", 7_000);
+        let u3 = user_or_reply(&store, proj, Some(a1), Role::User);
+        set_clock(&store, u3, "created_at", 7_000);
+        assert_eq!(store.window_head(u3).unwrap(), Some(r));
+        let line: Vec<NodeId> = store.window_line(r).unwrap().iter().map(|n| n.id).collect();
+        assert_eq!(line, [r, a1, u3]);
+        assert!(store.current_window_sessions().unwrap().is_empty());
+    }
+
+    /// The upgrade orders rows deleted before migration 0024 by their clock, a tie counting as
+    /// made before the deletion; with no node made by then (a clock step), every node does.
+    #[test]
+    fn migration_24_orders_old_deletions_by_their_clock() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v23.db");
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        crate::data::store::migrate(&conn, &crate::data::store::MIGRATIONS[..23]).unwrap();
+        conn.execute_batch(
+            "INSERT INTO projects (id, path, name, created_at) VALUES (1, '/a', 'a', 0);
+             INSERT INTO nodes (id, project_id, parent_id, role, status, content_json, created_at, updated_at, deleted_at) VALUES
+                 (1, 1, NULL, 'user', 'done', '{}', 100, 100, NULL),
+                 (2, 1, 1, 'assistant', 'done', '{}', 200, 200, NULL),
+                 (3, 1, 2, 'user', 'done', '{}', 300, 300, 500),
+                 (4, 1, 2, 'user', 'done', '{}', 500, 500, NULL),
+                 (5, 1, 2, 'user', 'done', '{}', 600, 600, 50),
+                 (6, 1, 2, 'user', 'done', '{}', 700, 700, NULL);",
+        )
+        .unwrap();
+        drop(conn);
+        let store = Store::open(&path).unwrap();
+        let seq = |id: NodeId| -> Option<NodeId> {
+            store
+                .db()
+                .query_row("SELECT deleted_seq FROM nodes WHERE id = ?1", [id], |r| {
+                    r.get(0)
+                })
+                .unwrap()
+        };
+        assert_eq!(
+            seq(3),
+            Some(4),
+            "node 4 was made in the deletion's millisecond"
+        );
+        assert_eq!(
+            seq(5),
+            Some(6),
+            "no node is that old: all count as made before"
+        );
+        assert_eq!(seq(4), None);
     }
 
     #[test]

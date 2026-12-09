@@ -44,6 +44,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/0021_session_clear.sql"),
     include_str!("../../migrations/0022_aside_deny_note.sql"),
     include_str!("../../migrations/0023_old_window_heads.sql"),
+    include_str!("../../migrations/0024_deleted_seq.sql"),
 ];
 
 pub type DbResult<T> = rusqlite::Result<T>;
@@ -499,18 +500,21 @@ impl Store {
         is_hidden_db(&self.db(), id)
     }
 
-    /// Stamps `deleted_at`; false when it already was.
+    /// Stamps `deleted_at`, and `deleted_seq` with the highest node id so far (the window rule
+    /// orders a deletion against node creation by it, migration 0024); false when it already was.
     pub fn soft_delete_node(&self, id: NodeId) -> DbResult<bool> {
         Ok(self.db().execute(
-            "UPDATE nodes SET deleted_at = ?2 WHERE id = ?1 AND deleted_at IS NULL",
+            "UPDATE nodes SET deleted_at = ?2, deleted_seq = (SELECT MAX(id) FROM nodes)
+             WHERE id = ?1 AND deleted_at IS NULL",
             params![id, now_ms()],
         )? > 0)
     }
 
-    /// Clears `deleted_at`; false when it was not set.
+    /// Clears `deleted_at` and `deleted_seq`; false when it was not set.
     pub fn restore_node(&self, id: NodeId) -> DbResult<bool> {
         Ok(self.db().execute(
-            "UPDATE nodes SET deleted_at = NULL WHERE id = ?1 AND deleted_at IS NOT NULL",
+            "UPDATE nodes SET deleted_at = NULL, deleted_seq = NULL
+             WHERE id = ?1 AND deleted_at IS NOT NULL",
             [id],
         )? > 0)
     }
