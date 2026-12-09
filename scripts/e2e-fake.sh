@@ -576,6 +576,29 @@ q node.list '{"project_id":1}' | jq -e --argjson c "$chat2_id" --argjson v "$(q 
   fail "plus: the note View is not linked to a node of chat 2; views: $(q view.list '{"project_id":1}')"
 sleep 1
 shot plus-note                                    # the new note View beside chat 2, its editor holding the keys
+# The chat description (C19u, ADR 0014): a click on chat 2's one-line row ("Add a description" under
+# the head) opens its field, the typed word + Enter stores it as the owner's (`chat.update`, by
+# owner: `described_by` "owner"); the row again, then "Let Claude write it", asks `chat.describe`:
+# the fake answers the one-shot aside with the btw fixture's text and the root node reads
+# `described_by` "agent" with a new text. (Pointer positions are chat 2's row and the field's button
+# in the plus-note shot's layout.)
+desc_of() { q node.list '{"project_id":1}' | jq -r --argjson c "$chat2_id" '[.[] | select(.id == $c)][0].content | "\(.description // "")|\(.described_by // "")"'; }
+desc_is() { [ "$(desc_of)" = "$1" ]; }
+described_by_claude() { case "$(desc_of)" in *"|agent") return 0 ;; *) return 1 ;; esac; }
+pointer_click 430 187                             # the row: "Add a description"
+sleep 0.8
+shot description-field                            # the field with its bar, "Let Claude write it" at the right
+keys Timeouts -k Return
+until_ok 5 desc_is "Timeouts|owner" || fail "description: typing + Enter did not store the owner's text; chat 2 reads $(desc_of)"
+sleep 0.8
+shot description                                  # the row now reads "Timeouts"
+pointer_click 430 187
+sleep 0.8
+pointer_click 1085 241                            # "Let Claude write it", right end of the field's bar
+until_ok 20 described_by_claude || fail "description: Let Claude write it did not store Claude's text (button at 1085,241?); chat 2 reads $(desc_of)"
+[ "$(desc_of)" != "Timeouts|agent" ] || fail "description: Claude's text is the owner's old one"
+sleep 0.8
+shot description-claude                           # the row reads Claude's sentence, "by Claude" after it
 # No zoomed-out overview after it: under headless sway a camera glide (the zoom keys) lands
 # seconds late and unevenly (seen: 89% or 80% two seconds after two steps from 90%).
 q node.list '{"project_id":1}' | jq -c '.[] | {id, parent_id, role, status, text: .content.text[0:60], tools: [.content.tools[]? | .name], off: .content.off_canvas}' > "$out/nodes.ndjson"

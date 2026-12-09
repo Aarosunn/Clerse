@@ -18,7 +18,7 @@ pub fn all_names() -> Vec<&'static str> {
 
 /// Dev-only canvas fixtures (not mockups): `canvas-md` shows Markdown through the real parser;
 /// `splash` is the empty canvas with the launch splash over it (main.rs turns the splash on).
-pub const DEV: [&str; 26] = [
+pub const DEV: [&str; 27] = [
     "canvas-md",
     "splash",
     "canvas-turns",
@@ -60,6 +60,9 @@ pub const DEV: [&str; 26] = [
     "canvas-mention",
     // C3: canvas-1 with the composer's `+` menu open (main.rs opens it).
     "canvas-plus",
+    // C19u: canvas-1 whose chats show the description row: the main chat's empty and being
+    // written (main.rs opens its field), one chat has the owner's text, one Claude's.
+    "canvas-description",
 ];
 
 /// Menu and overlay fixtures: loaded by `menu::load` (a `MenuScene`, not a [`Scene`]).
@@ -234,6 +237,7 @@ pub fn load(name: &str) -> Option<Scene> {
         "canvas-mention" => canvas_1(),
         // main.rs opens the composer's `+` menu; the scene is the plain canvas.
         "canvas-plus" => canvas_1(),
+        "canvas-description" => canvas_description(),
         "canvas-diff-failed" => canvas_diff(Some("Edit did not apply \u{b7} Nothing changed")),
         "canvas-resized" => canvas_resized(),
         "canvas-moved" => canvas_moved(),
@@ -250,6 +254,39 @@ pub fn load(name: &str) -> Option<Scene> {
     };
     name_branches(&mut scene.windows);
     Some(scene)
+}
+
+/// `canvas-1` with the description row on its three chats.
+fn canvas_description() -> Scene {
+    use crate::canvas::scene::About;
+    let mut scene = canvas_1();
+    let about = |text: &str, by_agent| About {
+        text: text.into(),
+        by_agent,
+        rewriting: false,
+    };
+    for (id, row) in [
+        (1, About::default()),
+        (
+            2,
+            about(
+                "Whether a request that times out should be denied or retried",
+                false,
+            ),
+        ),
+        (
+            3,
+            about(
+                "Per-tool deadlines for permission requests, kept in PermissionSettings",
+                true,
+            ),
+        ),
+    ] {
+        if let Some(w) = scene.windows.iter_mut().find(|w| w.id == id) {
+            w.about = Some(row);
+        }
+    }
+    scene
 }
 
 /// What live mode shows before the daemon answers: no project, no windows.
@@ -895,6 +932,7 @@ fn folded(
 ) -> Win {
     let (meta, status) = tab(kind, Some(meta), dot);
     Win {
+        about: None,
         id,
         section: Some(section),
         kind,
@@ -1021,6 +1059,7 @@ fn win(
 ) -> Win {
     let (meta, status) = tab(kind, meta, dot);
     Win {
+        about: None,
         id,
         section: Some(section),
         kind,

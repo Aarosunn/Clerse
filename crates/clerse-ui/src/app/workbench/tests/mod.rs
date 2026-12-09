@@ -13,6 +13,7 @@ use serde_json::json;
 
 mod canvas_input;
 mod composer;
+mod description;
 mod drawer;
 mod expand;
 mod held;

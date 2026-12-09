@@ -43,6 +43,7 @@ actions!(
         OpenContextPanel,
         TogglePlanMode,
         PasteAttach,
+        EditAbout,
     ]
 );
 
@@ -114,5 +115,11 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-z", note::Undo, note),
         KeyBinding::new("ctrl-shift-z", note::Redo, note),
         KeyBinding::new("ctrl-y", note::Redo, note),
+        // A field (a chat's description): Shift+Enter is its newline, Esc drops the edit (the
+        // deeper context beats the canvas's Esc).
+        KeyBinding::new("shift-enter", note::NewLine, note),
+        KeyBinding::new("escape", note::Cancel, Some(note::FIELD_CONTEXT)),
+        // Enter on the focused description row edits it (the deeper context beats the canvas's).
+        KeyBinding::new("enter", EditAbout, Some(crate::chat::window::ABOUT_CONTEXT)),
     ]);
 }

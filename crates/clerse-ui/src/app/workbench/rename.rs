@@ -113,7 +113,13 @@ impl Workbench {
             }
             l.dirty = true;
         }
-        // Focus goes where the mode says (the composer in Insert), not always the canvas.
+        self.restore_focus(window, cx);
+        self.sync(cx);
+    }
+
+    /// Focus goes where the mode says (the composer in Insert), not always the canvas: after a
+    /// field (a rename, a description) closes.
+    pub(crate) fn restore_focus(&self, window: &mut Window, cx: &App) {
         let insert = self
             .live_ref()
             .is_some_and(|l| l.model.mode == Mode::Insert);
@@ -122,6 +128,5 @@ impl Workbench {
         } else {
             self.focus.clone()
         });
-        self.sync(cx);
     }
 }

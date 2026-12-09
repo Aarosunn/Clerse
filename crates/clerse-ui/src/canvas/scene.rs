@@ -140,9 +140,46 @@ pub struct Win {
     pub branch: Option<String>,
     pub rect: Rect,
     pub body: Body,
+    /// A chat's one-line description row above its messages (`None`: no row; an empty chat and
+    /// every window that is not a chat's own).
+    pub about: Option<About>,
     /// A Viewer showing several of a chat's attachments as one window: one entry per tab (the
     /// title and body above are the active one's). Empty: a plain window.
     pub tabs: Vec<WinTab>,
+}
+
+/// What a chat's description row says (artifact `.cdesc`, V010 tour decisions: only the owner
+/// writes it, unless the owner asks Claude to).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct About {
+    /// The stored description; empty: "Add a description".
+    pub text: String,
+    /// Claude wrote it (the owner pressed "Let Claude write it").
+    pub by_agent: bool,
+    /// A `chat.describe` is out: nothing shown changes until it answers.
+    pub rewriting: bool,
+}
+
+impl About {
+    /// The row's text: the description, or the invitation to write one.
+    pub fn label(&self) -> &str {
+        if self.text.is_empty() {
+            "Add a description"
+        } else {
+            &self.text
+        }
+    }
+
+    /// The small note after the text.
+    pub fn note(&self) -> Option<&'static str> {
+        if self.rewriting {
+            Some("Claude will rewrite")
+        } else if self.by_agent && !self.text.is_empty() {
+            Some("by Claude")
+        } else {
+            None
+        }
+    }
 }
 
 /// One tab of a View: its chip id (`viewer::tab_id`).
@@ -357,9 +394,6 @@ pub enum Item {
     Failed(String),
     /// An inline approval card.
     Permission(PermissionCard),
-    /// The chat's description (the root node's `content.description`), first line of a chat's
-    /// thread. `by_agent`: the daemon wrote it, not the owner (`E` edits it).
-    Description { text: String, by_agent: bool },
     /// A `/clear` boundary (ADR 0015): the messages above it are older and stay visible; the
     /// next one starts a fresh session. `fresh`: nothing was sent since the clear, so this is
     /// the window's last row.
@@ -608,7 +642,34 @@ impl Scene {
 
 #[cfg(test)]
 mod tests {
+    use super::About;
     use crate::fixtures;
+
+    #[test]
+    fn the_description_row_says_what_it_holds_and_who_wrote_it() {
+        let about = |text: &str, by_agent, rewriting| About {
+            text: text.into(),
+            by_agent,
+            rewriting,
+        };
+        // Nothing written: the invitation, no note.
+        let empty = about("", false, false);
+        assert_eq!((empty.label(), empty.note()), ("Add a description", None));
+        // The owner's own text has no note; Claude's says so.
+        let mine = about("Why the replay drops lines", false, false);
+        assert_eq!(
+            (mine.label(), mine.note()),
+            ("Why the replay drops lines", None)
+        );
+        assert_eq!(about("x", true, false).note(), Some("by Claude"));
+        // Asked and not answered: the old text stays, the note says what is coming.
+        let asked = about("x", true, true);
+        assert_eq!(
+            (asked.label(), asked.note()),
+            ("x", Some("Claude will rewrite"))
+        );
+        assert_eq!(about("", false, true).note(), Some("Claude will rewrite"));
+    }
 
     #[test]
     fn rejects_link_to_missing_window() {

@@ -504,6 +504,7 @@ pub fn derive(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
             picked: false,
             linked: false,
             tabs: vec![],
+            about: None,
             scale: 1.0,
             branch: None,
             rect: *rect,

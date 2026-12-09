@@ -2,7 +2,9 @@
 //! mouse and shift-arrow selection, clipboard, undo. The editing rules are `NoteBuffer`; this
 //! draws it, maps keys and the platform's IME calls onto it, and tells its owner when the text
 //! changed (`NoteEvent`). Enter is a newline here (the composer's `Submit` action, reused so
-//! both editors share the `TextInput` key context that keeps canvas letter keys out).
+//! both editors share the `TextInput` key context that keeps canvas letter keys out). As a
+//! [`Field`] (a chat's description) it is a short, capped text where Enter saves, Shift+Enter is
+//! the newline and Esc cancels.
 
 use std::ops::Range;
 
@@ -37,7 +39,9 @@ actions!(
         Cut,
         Paste,
         Undo,
-        Redo
+        Redo,
+        NewLine,
+        Cancel
     ]
 );
 
@@ -46,18 +50,38 @@ actions!(
 /// does not have it, so ctrl-v still attaches there.
 pub const NOTE_CONTEXT: &str = "NoteEditor";
 
+/// Key context a [`Field`] adds, for the keys only a field has (Esc cancels it).
+pub const FIELD_CONTEXT: &str = "NoteField";
+
 /// What the owner of a note editor hears.
 pub enum NoteEvent {
     /// The text changed (typed, pasted, undone): save it, debounced.
     Edited,
     /// The editor lost focus: save now.
     Blurred,
+    /// A [`Field`]'s Enter: the text is done.
+    Submitted,
+    /// A [`Field`]'s Esc: drop what was typed.
+    Cancelled,
 }
 
 impl gpui::EventEmitter<NoteEvent> for NoteEditor {}
 
 /// Min height of the text area (artifact `min-height: 120px`), design px.
 const MIN_H: f32 = 120.;
+
+/// What turns the page-sized note editor into a short field (a chat's description, artifact
+/// `.cdesc textarea`): a cap on the characters, its own type and height, Enter / Esc keys.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Field {
+    pub max_chars: usize,
+    /// Shown while it is empty.
+    pub hint: &'static str,
+    /// Type size, line height (a multiple of it) and least height, design px.
+    pub size: f32,
+    pub line: f32,
+    pub min_h: f32,
+}
 
 pub struct NoteEditor {
     pub focus: FocusHandle,
@@ -71,6 +95,8 @@ pub struct NoteEditor {
     scroll: Option<gpui::ScrollHandle>,
     scroll_to_caret: bool,
     layout: Option<Layout>,
+    /// A short field rather than a page ([`NoteEditor::field`]).
+    field: Option<Field>,
     _focus_watch: [Subscription; 2],
 }
 
@@ -157,8 +183,17 @@ impl NoteEditor {
             scroll,
             scroll_to_caret: false,
             layout: None,
+            field: None,
             _focus_watch,
         }
+    }
+
+    /// A [`Field`] holding `text` (cut to its cap), the caret at the end.
+    pub fn field(text: &str, field: Field, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let mut e = Self::new("", None, window, cx);
+        e.buf = NoteBuffer::limited(text, field.max_chars);
+        e.field = Some(field);
+        e
     }
 
     pub fn text(&self) -> &str {
@@ -237,8 +272,19 @@ impl NoteEditor {
             self.changed(cx);
         }
     }
-    fn newline(&mut self, _: &Submit, _: &mut Window, cx: &mut Context<Self>) {
+    /// Enter: a newline in a note, the end of a field.
+    fn enter(&mut self, _: &Submit, _: &mut Window, cx: &mut Context<Self>) {
+        if self.field.is_some() {
+            cx.emit(NoteEvent::Submitted);
+        } else {
+            self.edited(cx, |b| b.replace(None, "\n"));
+        }
+    }
+    fn newline(&mut self, _: &NewLine, _: &mut Window, cx: &mut Context<Self>) {
         self.edited(cx, |b| b.replace(None, "\n"));
+    }
+    fn cancel(&mut self, _: &Cancel, _: &mut Window, cx: &mut Context<Self>) {
+        cx.emit(NoteEvent::Cancelled);
     }
     fn left(&mut self, _: &Left, _: &mut Window, cx: &mut Context<Self>) {
         self.moved(cx, |b| b.left(false));
@@ -648,7 +694,7 @@ fn selection_rows(a: Point<Pixels>, b: Point<Pixels>, lh: Pixels) -> usize {
 /// The text to draw (the hint while empty) and whether it is the hint.
 fn shown(e: &NoteEditor) -> (SharedString, bool) {
     if e.buf.text().is_empty() {
-        ("Write a note".into(), true)
+        (e.field.map_or("Write a note", |f| f.hint).into(), true)
     } else {
         (e.buf.text().to_string().into(), false)
     }
@@ -656,14 +702,24 @@ fn shown(e: &NoteEditor) -> (SharedString, bool) {
 
 impl Render for NoteEditor {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        ui::text(TYPE_BODY, TEXT)
-            .line_height(relative(1.6))
+        let (size, line, min_h) = self
+            .field
+            .map_or((TYPE_BODY, 1.6, MIN_H), |f| (f.size, f.line, f.min_h));
+        let context = if self.field.is_some() {
+            "TextInput NoteEditor NoteField"
+        } else {
+            "TextInput NoteEditor"
+        };
+        ui::text(size, TEXT)
+            .line_height(relative(line))
             .debug_selector(|| "note-editor".into())
-            .key_context("TextInput NoteEditor")
+            .key_context(context)
             .track_focus(&self.focus)
             .on_action(cx.listener(Self::backspace))
             .on_action(cx.listener(Self::delete))
+            .on_action(cx.listener(Self::enter))
             .on_action(cx.listener(Self::newline))
+            .on_action(cx.listener(Self::cancel))
             .on_action(cx.listener(Self::left))
             .on_action(cx.listener(Self::right))
             .on_action(cx.listener(Self::home))
@@ -686,7 +742,7 @@ impl Render for NoteEditor {
             .on_mouse_move(cx.listener(Self::mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
             .w_full()
-            .min_h(u(MIN_H))
+            .min_h(u(min_h))
             .whitespace_normal()
             .cursor_text()
             .child(NoteText(cx.entity()))

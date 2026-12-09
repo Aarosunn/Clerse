@@ -193,6 +193,14 @@ impl Workbench {
     pub(crate) fn sync(&mut self, cx: &mut Context<Self>) {
         self.settle_expanded(cx);
         let ids: HashSet<WinId> = self.scene.windows.iter().map(|w| w.id).collect();
+        // A field whose chat went away (closed, another project) has nowhere to be drawn.
+        if self
+            .about_edit
+            .as_ref()
+            .is_some_and(|e| !ids.contains(&e.win()))
+        {
+            self.about_edit = None;
+        }
         self.windows.retain(|id, _| ids.contains(id));
         self.hidden.retain(|id| ids.contains(id));
         self.last.borrow_mut().retain(|a, _| match a {
@@ -245,6 +253,11 @@ impl Workbench {
                 .as_ref()
                 .filter(|f| f.r.win == id)
                 .map(|f| f.input.clone());
+            let about_edit = self
+                .about_edit
+                .as_ref()
+                .filter(|e| e.win() == id)
+                .map(|e| e.editor.clone());
             let status = if full && status_win.is_none_or(|w| w == Some(id)) {
                 status.clone()
             } else {
@@ -303,6 +316,7 @@ impl Workbench {
                     t.rename = rename;
                     changed = true;
                 }
+                changed |= t.set_about_edit(about_edit);
                 if t.status != status {
                     t.status = status;
                     changed = true;

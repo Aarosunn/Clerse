@@ -204,6 +204,7 @@ fn undoing_a_tab_move_keeps_what_changed_since() {
 fn the_chain_links_to_the_closest_chat_and_unlinks() {
     use crate::canvas::scene::{TabStatus, Win};
     let win = |id, x: f32| Win {
+        about: None,
         id,
         section: None,
         kind: WinKind::Thread,

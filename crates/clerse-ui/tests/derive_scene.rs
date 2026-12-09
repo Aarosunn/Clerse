@@ -151,25 +151,29 @@ fn a_chat_shows_the_root_nodes_title_and_description_and_is_renamable() {
     let d = run(&m, &UiState::default());
     assert_eq!(win(&d, 1).title, "Fix the parser");
     assert_eq!(d.title_key[&1], clerse_ui::derive::TitleKey::Chat(1));
+    // The description is the row above the messages, not one of them: the items are the
+    // messages and map to their nodes from index 0.
     assert_eq!(
-        items(&d, 1)[0],
-        Item::Description {
+        win(&d, 1).about,
+        Some(About {
             text: "Why the tape replay drops lines".into(),
-            by_agent: true
-        }
+            by_agent: true,
+            rewriting: false,
+        })
     );
-    // The description is the first line; the messages follow and still map to their nodes.
-    assert_eq!(items(&d, 1).len(), 5);
-    assert_eq!(d.node_of_item[&(1, 1)], 1);
+    assert_eq!(items(&d, 1).len(), 4);
+    assert_eq!(d.node_of_item[&(1, 0)], 1);
+    assert_eq!(win(&d, 5).about, None, "a branch has no description row");
     assert_eq!(win(&d, 5).title, "prompt 5");
     assert!(matches!(
         d.title_key[&5],
         clerse_ui::derive::TitleKey::Branch(5)
     ));
-    // Without stored text the title comes from the first message and there is no extra line.
+    // Without stored text the title comes from the first message; the row invites one.
     let d = run(&model(chain()), &UiState::default());
     assert_eq!(win(&d, 1).title, "prompt 1");
     assert_eq!(items(&d, 1).len(), 4);
+    assert_eq!(win(&d, 1).about, Some(About::default()));
 }
 
 #[test]

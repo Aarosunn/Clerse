@@ -310,6 +310,8 @@ pub struct Model {
     files_answer: Option<(String, Vec<String>)>,
     /// `E`: the next Enter saves the composer text as this chat's description (its root node id).
     pub desc_armed: Option<NodeId>,
+    /// Chats (root ids) with a `chat.describe` out: their row says "Claude will rewrite".
+    pub(crate) describing: BTreeSet<NodeId>,
     /// Chips above the text box: what the next turn carries (`attach`).
     pub attachments: Vec<AttachmentInput>,
     queued_attachments: Vec<AttachmentInput>,
@@ -428,6 +430,7 @@ impl Model {
             clear_busy: false,
             files_answer: None,
             desc_armed: None,
+            describing: BTreeSet::new(),
             attachments: vec![],
             queued_attachments: vec![],
             turn_options: Default::default(),
@@ -695,6 +698,8 @@ fn method_name(call: &Call) -> String {
         .unwrap_or_else(|| "request".into())
 }
 
+mod about;
+pub use about::{DESCRIPTION_MAX, edited};
 mod chats;
 mod daemon;
 mod keys;

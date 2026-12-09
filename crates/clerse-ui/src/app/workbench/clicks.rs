@@ -459,6 +459,8 @@ impl Workbench {
                     self.start_rename(id, window, cx);
                 }
             }
+            WinEvent::AboutEdit(id) => self.start_about_edit(id, window, cx),
+            WinEvent::AboutHand(_) => self.finish_about_edit(AboutEnd::Hand, window, cx),
             WinEvent::Link(id) => self.toggle_link(id, cx),
             WinEvent::ProgressItem(id, i) => self.toggle_item(id, i, cx),
             WinEvent::ProgressAdd(id) => {

@@ -44,6 +44,8 @@ impl Model {
         // Requests in flight died with the socket; the daemon re-sends pending
         // permissions on the next events.subscribe.
         self.permissions.clear();
+        // A description Claude was writing is not coming (the daemon's answer died with the socket).
+        self.describing.clear();
         // What ran may have died with the daemon; the snapshots tell until the next change.
         self.activity.clear();
         self.leave_modal();
@@ -214,6 +216,12 @@ impl Model {
             {
                 return vec![];
             }
+            Err(e) if matches!(call, Call::ChatDescribe { .. }) => {
+                if let Call::ChatDescribe { node_id } = call {
+                    self.describe_refused(*node_id, &e);
+                }
+                return vec![];
+            }
             // A clear while a turn runs: nothing changed; the composer says why.
             Err(e) if matches!(call, Call::ChatClear { .. }) && e.code == ErrorCode::Busy => {
                 self.clear_busy = true;
@@ -318,6 +326,11 @@ impl Model {
                     // Keep the list it had: an empty one would show every workspace as "—".
                     None => self.notice("collection.list: the answer did not read".into()),
                 }
+                vec![]
+            }
+            // The description arrives as `node_updated`; the answer only ends the wait.
+            Call::ChatDescribe { node_id } => {
+                self.describing.remove(node_id);
                 vec![]
             }
             // The updated chat root: shown at once (current project) or in the menu's snapshot.

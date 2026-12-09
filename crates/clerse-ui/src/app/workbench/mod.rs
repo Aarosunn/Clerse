@@ -38,6 +38,7 @@ use crate::chat::stream::Stream;
 use crate::chat::window::{Anchor, Anchors, EventHandler, ThreadWindow, WinEvent};
 use crate::derive::{EMPTY_WIN, derive};
 use crate::state::{Mode, Model, View};
+pub(crate) use about::{AboutEdit, AboutEnd};
 
 /// Screen px a tab chip must travel before its release counts as a drag (else it is a click).
 const TAB_DRAG_SLOP: f32 = 6.;
@@ -104,6 +105,8 @@ pub struct Workbench {
     pub(crate) logo_turn: u64,
     /// The rename field of a branch or Viewer tab, while one is open.
     pub(crate) renaming: Option<RenameField>,
+    /// The description field of a chat's row, while one is open.
+    pub(crate) about_edit: Option<AboutEdit>,
     /// The add-project field (ctrl-n).
     pub path_input: Entity<TextInput>,
     pub(crate) anchors: Anchors,
@@ -337,6 +340,7 @@ impl Workbench {
             windows: HashMap::new(),
             input,
             renaming: None,
+            about_edit: None,
             path_input,
             anchors: Rc::default(),
             last: Rc::new(RefCell::new(HashMap::new())),
@@ -439,6 +443,7 @@ pub(crate) enum Toggle {
 
 use crate::canvas::scene::Win;
 
+mod about;
 mod clicks;
 mod held;
 mod overlays;

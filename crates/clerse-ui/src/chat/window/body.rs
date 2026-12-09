@@ -117,7 +117,6 @@ impl ThreadWindow {
             | Item::ToolsFolded(_)
             | Item::Plan(_)
             | Item::PlanNote { .. }
-            | Item::Description { .. }
             | Item::Cleared { .. }
             | Item::Stopped(_)
             | Item::Failed(_) => {
@@ -340,6 +339,8 @@ impl ThreadWindow {
                 .collect();
             (content, recheck)
         };
+        // The description row stands above the messages (not at low zoom, where the body is bars).
+        let about = if lod { None } else { self.about() };
         match composer {
             Composer::Full {
                 branch,
@@ -397,6 +398,7 @@ impl ThreadWindow {
                     .flex()
                     .flex_col()
                     .pb(u(15.))
+                    .children(about)
                     .child((self.scroll_area(content, true).flex_1().min_h_0()).children(recheck))
                     .child(match self.expanded {
                         // Full screen: centred, at most 1032 px wide.
@@ -417,17 +419,26 @@ impl ThreadWindow {
                 if big {
                     c = c.large();
                 }
+                // The row, then the messages, in the space above the box.
                 div()
                     .size_full()
                     .relative()
                     .child(
-                        self.scroll_area(content, big)
+                        div()
                             .absolute()
                             .top_0()
                             .left_0()
                             .right_0()
                             .bottom(u(reserve))
-                            .children(recheck),
+                            .flex()
+                            .flex_col()
+                            .children(about)
+                            .child(
+                                self.scroll_area(content, big)
+                                    .flex_1()
+                                    .min_h_0()
+                                    .children(recheck),
+                            ),
                     )
                     .child(
                         div()
