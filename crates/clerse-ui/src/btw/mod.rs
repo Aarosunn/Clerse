@@ -76,12 +76,10 @@ pub(crate) struct Btw {
 
 // ---------------------------------------------------------------- pure
 
-/// The chat (root node) `id` belongs to.
-pub(crate) fn root_of(nodes: &[Node], mut id: NodeId) -> NodeId {
-    while let Some(p) = nodes.iter().find(|n| n.id == id).and_then(|n| n.parent_id) {
-        id = p;
-    }
-    id
+/// The chat (root node) `id` belongs to: its first message's first attempt
+/// ([`crate::state::chat_root`]); `id` itself when it is not loaded.
+pub(crate) fn root_of(nodes: &[Node], id: NodeId) -> NodeId {
+    crate::state::chat_root(nodes, id).unwrap_or(id)
 }
 
 /// The btws window `win` lists, newest first (artifact `btwFor`, owner 2026-12-07: inherit +
