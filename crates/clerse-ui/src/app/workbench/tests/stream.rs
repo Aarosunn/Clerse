@@ -1,5 +1,5 @@
 use super::*;
-use crate::canvas::camera::ZOOM_HOME;
+use crate::canvas::camera::{ZOOM_HOME, home_size};
 
 #[gpui::test]
 fn a_replayed_turn_keeps_the_full_composer_on_its_window(cx: &mut TestAppContext) {

@@ -5,6 +5,13 @@ fn a_viewers_minus_shrinks_it_to_its_tab_and_its_tab_or_plus_restores_it(cx: &mu
     let (wb, cx) = open_with_viewer(cx);
     let id = crate::derive::pinned_win(0);
     let before = rect_of(&wb, cx, id);
+    // The Pinned column sits right of the chat row: pan it fully into the window first.
+    wb.update(cx, |t, _| {
+        t.glide = None;
+        t.camera.pan.x = 400. - before.x * t.camera.zoom;
+    });
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
     let zoom = wb.read_with(cx, |t, _| t.camera.zoom);
     let b = cx
         .debug_bounds(Box::leak(format!("win-{id}").into_boxed_str()))

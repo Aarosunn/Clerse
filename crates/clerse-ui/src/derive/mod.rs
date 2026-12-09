@@ -61,6 +61,28 @@ pub struct UiState {
     /// Names the user gave renamable windows, by a key that outlives window ids (`TitleKey`).
     /// In memory only: the DAG holds no titles. Applied in `derive`, so every view shows them.
     pub titles: HashMap<TitleKey, String>,
+    /// A new chat's size (`layout::default_chat_size` of the canvas at the home zoom), kept
+    /// current by the workbench; `None` until the canvas is measured (the 860 x 900 caps).
+    pub new_chat_size: Option<(f32, f32)>,
+    /// Each chat window's size, fixed the first time it was laid out (the preview measures a
+    /// chat when it is made), so resizing the app does not resize it. By window id; a stored
+    /// size (`canvas.set` w/h) still wins over it. In memory: the next launch measures again.
+    pub chat_size: HashMap<WinId, (f32, f32)>,
+}
+
+impl UiState {
+    /// The size a chat made now gets.
+    pub fn new_chat_size(&self) -> (f32, f32) {
+        self.new_chat_size
+            .unwrap_or((layout::CHAT_MAX_W, layout::CHAT_MAX_H))
+    }
+
+    /// Fix the size of each chat window `d` laid out for the first time (`Derived::sizes`).
+    pub fn keep_chat_sizes(&mut self, d: &Derived) {
+        for &(id, size) in &d.sizes {
+            self.chat_size.entry(id).or_insert(size);
+        }
+    }
 }
 
 /// What a renamed title belongs to: a branch (its head's window id) or a pinned file (its path).
@@ -120,6 +142,9 @@ pub struct Derived {
     pub request_of_item: HashMap<(WinId, usize), String>,
     /// Renamable windows (chats, branches, pinned files) and the key their title is stored by.
     pub title_key: HashMap<WinId, TitleKey>,
+    /// The size the layout gave each chat window (not the empty project's "New chat", which
+    /// follows the canvas until its first message makes the chat).
+    pub sizes: Vec<(WinId, (f32, f32))>,
 }
 
 /// Window of an empty project: a "New chat" whose composer sends the first prompt (the model
@@ -148,6 +173,7 @@ pub fn derive(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         cursor: None,
         request_of_item: HashMap::new(),
         title_key: HashMap::new(),
+        sizes: vec![],
     };
     let Some(project) = model.current_project() else {
         return d;
@@ -290,6 +316,10 @@ pub fn derive(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         .zip(&chat_w)
         .zip(&slots)
         .map(|(((_, _, branches), (m, bw)), vs)| layout::ChatIn {
+            size: m
+                .as_ref()
+                .and_then(|w| ui.chat_size.get(&w.id).copied())
+                .unwrap_or(ui.new_chat_size()),
             label: m
                 .as_ref()
                 .map_or_else(|| "Chat".into(), |w| w.title.clone()),
@@ -320,6 +350,7 @@ pub fn derive(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
             label: "New chat".into(),
             branches: vec![],
             viewers: vec![],
+            size: ui.new_chat_size(),
         });
     }
     let l = layout::workbench(parked.len(), &ins, ui.pinned_files.len());
@@ -345,6 +376,9 @@ pub fn derive(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
             .map(|(w, r)| placed(w, *r)),
     );
     for ((m, bw), out) in chat_w.into_iter().zip(&l.chats) {
+        if let Some(w) = &m {
+            d.sizes.push((w.id, (out.main.w, out.main.h)));
+        }
         d.scene.windows.extend(m.map(|w| placed(w, out.main)));
         d.scene.windows.extend(
             bw.into_iter()
