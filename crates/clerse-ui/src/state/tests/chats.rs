@@ -198,10 +198,12 @@ fn equal_calls_from_two_surfaces_settle_by_request_id() {
         off_canvas: true,
     };
     assert_eq!(m.close_chat(1), std::slice::from_ref(&close));
-    m.on_sent(1, &close);
+    let t = m.batch_tokens(std::slice::from_ref(&close));
+    m.on_sent(1, t[0]);
     m.view = View::Menu;
     assert_eq!(m.close_chat(1), std::slice::from_ref(&close));
-    m.on_sent(2, &close);
+    let t = m.batch_tokens(std::slice::from_ref(&close));
+    m.on_sent(2, t[0]);
     m.on_answer(2, &close, Err(rpc(ErrorCode::Internal)));
     m.on_answer(1, &close, Ok(json!(null)));
     assert!(m.undo().is_empty(), "the Hub's close was refused");

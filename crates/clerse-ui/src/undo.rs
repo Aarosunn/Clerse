@@ -10,8 +10,11 @@
 //! Answers are paired with their entry by request id, never by comparing calls: two equal calls
 //! can be in flight at once (two `canvas.set` of the same layout, one `chat.archive` from the Hub
 //! and one from the canvas), and the daemon may answer them in any order. A call that carries an
-//! entry waits in `unsent` from the moment it is handed out until the connection writes it
-//! ([`Undo::wrote`], in send order), then in `in_flight` under its request id until answered.
+//! entry gets a [`Token`] when it is handed out and waits in `unsent` until the connection writes
+//! it ([`Undo::wrote`] with that token), then in `in_flight` under its request id until answered.
+//! The connection takes the handed-out tokens when it sends the batch they belong to
+//! ([`Undo::tokens_for`]): an equal call that carries no entry (a camera or resize save) has no
+//! token, so it can never take an entry's place.
 
 use clerse_protocol::{Call, CanvasLayout, ProjectId, WindowKind, WindowPlacement};
 use std::collections::{HashMap, VecDeque};
@@ -201,6 +204,11 @@ pub enum Kind {
     Step,
 }
 
+/// One handed-out call that carries an entry: what the connection gives back when it writes the
+/// call ([`Undo::wrote`]) or fails to ([`Undo::unwritten`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Token(u64);
+
 /// The entry a call belongs to, and what the call does for it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Carried {
@@ -221,7 +229,9 @@ pub struct Undo {
     ids: u64,
     /// Calls handed out that carry an entry, oldest first, until the connection writes them
     /// ([`Undo::wrote`]) or fails to ([`Undo::unwritten`]).
-    unsent: VecDeque<(Call, Carried)>,
+    unsent: VecDeque<(Token, Call, Carried)>,
+    /// The last token given.
+    tokens: u64,
     /// Written calls that carry an entry, by request id, until the daemon answers them
     /// ([`Undo::answered`]) or the socket closes under them ([`Undo::lost`]).
     in_flight: HashMap<u64, Carried>,
@@ -257,20 +267,41 @@ impl Undo {
 
     fn hand_out(&mut self, entry: u64, kind: Kind, calls: &[Call]) {
         let carried = Carried { entry, kind };
-        self.unsent
-            .extend(calls.iter().map(|c| (c.clone(), carried)));
+        for c in calls {
+            self.tokens += 1;
+            self.unsent
+                .push_back((Token(self.tokens), c.clone(), carried));
+        }
     }
 
-    /// The oldest handed-out call equal to `call`, taken from `unsent`. Calls are written in the
-    /// order they were handed out, so the oldest equal one is the one being written.
-    fn take_unsent(&mut self, call: &Call) -> Option<Carried> {
-        let i = self.unsent.iter().position(|(c, _)| c == call)?;
-        self.unsent.remove(i).map(|(_, k)| k)
+    /// The tokens of batch `calls`, about to be written in this order: each handed-out call, oldest
+    /// first, pairs with the next equal call of the batch. Returns the token of each call (`None`:
+    /// it carries no entry), and the handed-out tokens the batch does not hold. A handed-out call
+    /// goes out with the batch of the handler that made it, so those were never sent.
+    pub fn tokens_for(&self, calls: &[Call]) -> (Vec<Option<Token>>, Vec<Token>) {
+        let mut out = vec![None; calls.len()];
+        let mut left = vec![];
+        let mut from = 0;
+        for (t, c, _) in &self.unsent {
+            match (from..calls.len()).find(|&i| &calls[i] == c) {
+                Some(i) => {
+                    out[i] = Some(*t);
+                    from = i + 1;
+                }
+                None => left.push(*t),
+            }
+        }
+        (out, left)
     }
 
-    /// The connection wrote `call` as request `req`: its answer is paired by that id.
-    pub fn wrote(&mut self, req: u64, call: &Call) {
-        if let Some(k) = self.take_unsent(call) {
+    fn take_unsent(&mut self, token: Token) -> Option<Carried> {
+        let i = self.unsent.iter().position(|(t, _, _)| *t == token)?;
+        self.unsent.remove(i).map(|(_, _, k)| k)
+    }
+
+    /// The connection wrote the call of `token` as request `req`: its answer is paired by that id.
+    pub fn wrote(&mut self, req: u64, token: Token) {
+        if let Some(k) = self.take_unsent(token) {
             self.in_flight.insert(req, k);
         }
     }
@@ -288,8 +319,8 @@ impl Undo {
     /// right after it hands a call out, and may leave earlier calls unanswered):
     /// [`Undo::answered`] for the newest handed-out call equal to `call`.
     pub fn answered_unsent(&mut self, call: &Call, refused: bool) -> Option<Carried> {
-        let i = self.unsent.iter().rposition(|(c, _)| c == call)?;
-        let (_, k) = self.unsent.remove(i)?;
+        let i = self.unsent.iter().rposition(|(_, c, _)| c == call)?;
+        let (_, _, k) = self.unsent.remove(i)?;
         Some(self.settle(k, refused))
     }
 
@@ -307,9 +338,9 @@ impl Undo {
         }
     }
 
-    /// Writing `call` failed: it never reached the daemon.
-    pub fn unwritten(&mut self, call: &Call) {
-        if let Some(k) = self.take_unsent(call) {
+    /// The call of `token` never reached the daemon (its write failed, or it was never sent).
+    pub fn unwritten(&mut self, token: Token) {
+        if let Some(k) = self.take_unsent(token) {
             self.give_up(k);
         }
     }
@@ -329,7 +360,7 @@ impl Undo {
             .in_flight
             .drain()
             .map(|(_, k)| k)
-            .chain(self.unsent.drain(..).map(|(_, k)| k))
+            .chain(self.unsent.drain(..).map(|(_, _, k)| k))
             .collect();
         for k in waiting {
             self.give_up(k);
@@ -388,6 +419,20 @@ impl Undo {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The connection writes `call` alone as request `req` (`Live::send_all`).
+    fn write(u: &mut Undo, req: u64, call: &Call) {
+        if let [Some(t)] = u.tokens_for(std::slice::from_ref(call)).0[..] {
+            u.wrote(req, t);
+        }
+    }
+
+    /// Writing `call` alone failed.
+    fn fail(u: &mut Undo, call: &Call) {
+        if let [Some(t)] = u.tokens_for(std::slice::from_ref(call)).0[..] {
+            u.unwritten(t);
+        }
+    }
 
     fn del(id: i64) -> Entry {
         Entry::new(
@@ -452,8 +497,8 @@ mod tests {
         let c = Surface::Canvas(1);
         u.push(c, del(1));
         u.push(c, del(2));
-        u.wrote(1, &Call::NodeDelete { node_id: 1 });
-        u.wrote(2, &Call::NodeDelete { node_id: 2 });
+        write(&mut u, 1, &Call::NodeDelete { node_id: 1 });
+        write(&mut u, 2, &Call::NodeDelete { node_id: 2 });
         assert_eq!(u.answered(1, true).map(|k| k.kind), Some(Kind::Action));
         assert_eq!(u.answered(2, false).map(|k| k.kind), Some(Kind::Action));
         assert_eq!(u.undo(c).unwrap().redo, [Call::NodeDelete { node_id: 2 }]);
@@ -517,7 +562,7 @@ mod tests {
         u.push(h, del(2));
         let id = u.undo(h).unwrap().id();
         u.sent(id, &[Call::NodeRestore { node_id: 2 }]);
-        u.wrote(10, &Call::NodeRestore { node_id: 2 });
+        write(&mut u, 10, &Call::NodeRestore { node_id: 2 });
         assert!(u.answered(11, true).is_none());
         assert_eq!(
             u.answered(10, true),
@@ -531,7 +576,7 @@ mod tests {
         // A redo answered: the entry stays, and its request is no longer in flight.
         let id = u.redo(h).unwrap().id();
         u.sent(id, &[Call::NodeDelete { node_id: 1 }]);
-        u.wrote(12, &Call::NodeDelete { node_id: 1 });
+        write(&mut u, 12, &Call::NodeDelete { node_id: 1 });
         assert!(u.answered(12, false).is_some());
         assert!(u.answered(12, true).is_none());
         assert!(u.can_undo(h));
@@ -550,10 +595,10 @@ mod tests {
         u.push(c, e(2));
         let e2 = u.undo(c).unwrap().id();
         u.sent(e2, std::slice::from_ref(&restore));
-        u.wrote(7, &restore);
+        write(&mut u, 7, &restore);
         let e1 = u.undo(c).unwrap().id();
         u.sent(e1, std::slice::from_ref(&restore));
-        u.wrote(8, &restore);
+        write(&mut u, 8, &restore);
         assert_eq!(u.answered(8, true).map(|k| k.entry), Some(e1));
         assert_eq!(u.answered(7, false).map(|k| k.entry), Some(e2));
         assert_eq!(u.redo(c).unwrap().label, "e2", "e1's refused undo is gone");
@@ -567,9 +612,9 @@ mod tests {
         let mut u = Undo::default();
         let (h, c) = (Surface::Hub, Surface::Canvas(1));
         u.push(h, del(1));
-        u.wrote(3, &Call::NodeDelete { node_id: 1 });
+        write(&mut u, 3, &Call::NodeDelete { node_id: 1 });
         u.push(c, del(1));
-        u.wrote(4, &Call::NodeDelete { node_id: 1 });
+        write(&mut u, 4, &Call::NodeDelete { node_id: 1 });
         u.answered(4, true);
         u.answered(3, false);
         assert!(u.can_undo(h), "the Hub's archive went through");
@@ -584,17 +629,17 @@ mod tests {
         let c = Surface::Canvas(1);
         u.push(c, del(1));
         u.push(c, del(2));
-        u.wrote(1, &Call::NodeDelete { node_id: 1 });
-        u.unwritten(&Call::NodeDelete { node_id: 2 });
+        write(&mut u, 1, &Call::NodeDelete { node_id: 1 });
+        fail(&mut u, &Call::NodeDelete { node_id: 2 });
         u.lost(1);
         assert!(u.answered(1, true).is_none(), "nothing left in flight");
         let id = u.undo(c).unwrap().id();
         u.sent(id, &[Call::NodeRestore { node_id: 2 }]);
-        u.unwritten(&Call::NodeRestore { node_id: 2 });
+        fail(&mut u, &Call::NodeRestore { node_id: 2 });
         assert!(!u.can_redo(c), "the unwritten undo is dropped");
         let id = u.undo(c).unwrap().id();
         u.sent(id, &[Call::NodeRestore { node_id: 1 }]);
-        u.wrote(2, &Call::NodeRestore { node_id: 1 });
+        write(&mut u, 2, &Call::NodeRestore { node_id: 1 });
         u.lost(2);
         assert!(!u.can_redo(c) && !u.can_undo(c), "the lost undo is dropped");
         // A step handed out and never written, then the socket closes: dropped too.
@@ -624,7 +669,7 @@ mod tests {
             h,
             Entry::new("delete", vec![restore(vec![1])], vec![delete.clone()]),
         );
-        u.wrote(1, &delete);
+        write(&mut u, 1, &delete);
         u.push(h, del(9));
         let deleted = u.answered(1, false).unwrap().entry;
         u.amend(deleted, vec![restore(vec![1, 4])]);
@@ -637,5 +682,57 @@ mod tests {
         // An id no entry has changes nothing.
         u.amend(99, vec![]);
         assert_eq!(u.redo(h).unwrap().undo, [restore(vec![4])]);
+    }
+
+    /// F1b (Fable review): a label-less `canvas.set` (a camera or resize save) equal to an undo
+    /// step's goes out beside it. It carries no token, so its refusal leaves the step's entry
+    /// alone; the step's own refusal drops it. (Pairing by call gave the first one written the
+    /// step's slot.)
+    #[test]
+    fn an_equal_call_without_a_token_never_takes_an_entrys_place() {
+        let mut u = Undo::default();
+        let c = Surface::Canvas(1);
+        let set = Call::CanvasSet {
+            project_id: 1,
+            layout: CanvasLayout::default(),
+        };
+        u.push(c, Entry::new("move", vec![set.clone()], vec![]));
+        let id = u.undo(c).unwrap().id();
+        u.sent(id, std::slice::from_ref(&set));
+        let (tokens, left) = u.tokens_for(std::slice::from_ref(&set));
+        assert!(left.is_empty());
+        let step = tokens[0].unwrap();
+        // The camera save is written first, as request 5, without a token; the step as 6.
+        u.wrote(6, step);
+        assert!(u.answered(5, true).is_none(), "the save carries nothing");
+        assert!(u.can_redo(c), "its refusal leaves the step");
+        assert_eq!(u.answered(6, true).map(|k| k.entry), Some(id));
+        assert!(!u.can_redo(c), "the step's own refusal drops it");
+    }
+
+    /// F1b: a batch pairs each handed-out call with its own place in the batch, in order; a
+    /// handed-out call the batch does not hold is left over (never sent).
+    #[test]
+    fn a_batch_pairs_handed_out_calls_in_order_and_leaves_the_rest() {
+        let mut u = Undo::default();
+        let c = Surface::Canvas(1);
+        u.push(c, del(1));
+        u.push(c, del(2));
+        let other = Call::NodeDelete { node_id: 9 };
+        let batch = [
+            other.clone(),
+            Call::NodeDelete { node_id: 2 },
+            other.clone(),
+        ];
+        let (tokens, left) = u.tokens_for(&batch);
+        assert_eq!(tokens.iter().filter(|t| t.is_some()).count(), 1);
+        assert!(tokens[1].is_some(), "the delete of 2 is the handed-out one");
+        assert_eq!(left.len(), 1, "the delete of 1 is not in the batch");
+        u.unwritten(left[0]);
+        u.wrote(1, tokens[1].unwrap());
+        assert!(u.answered(1, true).is_some());
+        // 2's refused action left; 1's unsent action keeps its entry (`give_up`).
+        assert_eq!(u.undo(c).unwrap().redo, [Call::NodeDelete { node_id: 1 }]);
+        assert!(u.undo(c).is_none());
     }
 }

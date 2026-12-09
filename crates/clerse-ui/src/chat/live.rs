@@ -99,7 +99,14 @@ impl Live {
     }
 
     pub fn send_all(&mut self, calls: Vec<Call>) {
-        for call in calls {
+        // Undo tokens, given back as each call is written or fails. A test's outbox is answered
+        // by call (`Model::on_response`), so its handed-out calls stay unsent.
+        let tokens = if cfg!(test) && self.conn.is_none() {
+            vec![None; calls.len()]
+        } else {
+            self.model.batch_tokens(&calls)
+        };
+        for (call, token) in calls.into_iter().zip(tokens) {
             if matches!(call, Call::ViewCreate { .. }) && self.view_wanted.is_none() {
                 self.view_wanted = Some(self.model.views.iter().map(|v| v.id).max().unwrap_or(0));
             }
@@ -115,9 +122,9 @@ impl Live {
                 None => Err("not connected".to_string()),
             };
             match res {
-                Ok(req) => self.model.on_sent(req, &call),
+                Ok(req) => self.model.on_sent(req, token),
                 Err(msg) => {
-                    self.model.on_unwritten(&call); // prompts come back
+                    self.model.on_unwritten(&call, token); // prompts come back
                     self.model.set_error(msg);
                 }
             }

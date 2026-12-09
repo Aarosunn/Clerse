@@ -67,10 +67,26 @@ impl Model {
         }
     }
 
-    /// The connection wrote `call` as request `req`: an undo entry it carries is answered by
-    /// that id ([`Model::on_answer`]), whatever other call equals it.
-    pub fn on_sent(&mut self, req: u64, call: &Call) {
-        self.undo.wrote(req, call);
+    /// The connection is about to write batch `calls`, in this order: the undo token of each
+    /// (`None`: it carries no entry), to give back with [`Model::on_sent`] or
+    /// [`Model::on_unwritten`]. Calls an action or step handed out that the batch does not hold
+    /// were never sent, and are given up ([`Undo::tokens_for`]).
+    ///
+    /// [`Undo::tokens_for`]: crate::undo::Undo::tokens_for
+    pub fn batch_tokens(&mut self, calls: &[Call]) -> Vec<Option<Token>> {
+        let (tokens, left) = self.undo.tokens_for(calls);
+        for t in left {
+            self.undo.unwritten(t);
+        }
+        tokens
+    }
+
+    /// The connection wrote a call as request `req`: the undo entry its `token` carries is
+    /// answered by that id ([`Model::on_answer`]), whatever other call equals it.
+    pub fn on_sent(&mut self, req: u64, token: Option<Token>) {
+        if let Some(t) = token {
+            self.undo.wrote(req, t);
+        }
     }
 
     /// Request `req` (`call`) got no answer and never will: the socket closed with it in flight.
@@ -84,9 +100,12 @@ impl Model {
         self.on_send_failed(call);
     }
 
-    /// Writing `call` failed: as [`Model::on_lost`], for a call that never got a request id.
-    pub fn on_unwritten(&mut self, call: &Call) {
-        self.undo.unwritten(call);
+    /// Writing `call` (undo `token`) failed: as [`Model::on_lost`], for a call that never got a
+    /// request id.
+    pub fn on_unwritten(&mut self, call: &Call, token: Option<Token>) {
+        if let Some(t) = token {
+            self.undo.unwritten(t);
+        }
         self.on_send_failed(call);
     }
 
