@@ -621,15 +621,15 @@ shot mention-sent                                 # the message in chat 2 with t
 # The composer's `+` menu (C3): ctrl-u opens it (the same menu as the `+` button; its place in
 # chat 2's composer is not fixed here), the shot shows Upload a file / Add an image / New note /
 # btw, and New note (two rows down, Enter) makes a note View linked to chat 2: `view.list` has a
-# note tab whose node is chat 2's (the linked_id is the node the View was made at). The file and
-# image rows open portal dialogs, so they are not driven here.
+# note tab made at chat 2's last turn and linked to chat 2's window (its head, as a View's chain
+# links). The file and image rows open portal dialogs, so they are not driven here.
 views_before=$(q view.list '{"project_id":1}' | jq length)
 keys -M ctrl u -m ctrl
 sleep 1
 shot plus                                         # the + menu over chat 2's composer, four rows with their notes
 keys -k j -k j -k Return
 note_view_linked() { q view.list '{"project_id":1}' | jq -e --argjson c "$chat2_id" --argjson b "$views_before" \
-  'length == $b + 1 and (map(select(.tabs[0].kind == "note" and .linked_id != null and .linked_id == .node_id)) | length == 1)' >/dev/null; }
+  'length == $b + 1 and (map(select(.tabs[0].kind == "note" and .linked_id == $c)) | length == 1)' >/dev/null; }
 until_ok 10 note_view_linked || fail "plus: New note did not make one linked note View; views: $(q view.list '{"project_id":1}')"
 q node.list '{"project_id":1}' | jq -e --argjson c "$chat2_id" --argjson v "$(q view.list '{"project_id":1}' | jq '[.[] | select(.linked_id != null)][0].linked_id')" \
   '(map({(.id | tostring): .parent_id}) | add) as $p | [$v | recurse(if $p[tostring] != null then $p[tostring] else empty end)] | index($c) != null' >/dev/null ||

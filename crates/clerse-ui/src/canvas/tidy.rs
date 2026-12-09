@@ -89,12 +89,21 @@ pub fn chat_of_selection(scene: &Scene) -> Option<WinId> {
         .map(|w| w.id)
 }
 
-/// The box round every window of section `s`, those in `moved` at their new rects.
+/// The box round every window of section `s` and what stands on it (`Win::footprint`: a chat's
+/// subagent strip), those in `moved` at their new rects.
 pub fn section_box(windows: &[Win], s: SectionId, moved: &[(WinId, Rect)]) -> Option<Rect> {
     let at: HashMap<WinId, Rect> = moved.iter().copied().collect();
     (windows.iter())
         .filter(|w| w.section == Some(s))
-        .map(|w| at.get(&w.id).copied().unwrap_or(w.rect))
+        .map(|w| {
+            let r = at.get(&w.id).copied().unwrap_or(w.rect);
+            let up = w.strip_h();
+            Rect {
+                y: r.y - up,
+                h: r.h + up,
+                ..r
+            }
+        })
         .reduce(crate::canvas::select::union)
 }
 
@@ -499,5 +508,29 @@ mod tests {
         }
         s.selected = None;
         assert_eq!(chat_of_selection(&s), None);
+    }
+
+    /// F1b (Fable review): the section box (what Tidy's camera fit frames) takes in a chat's
+    /// subagent strip, so the fit cannot put the strip under the crumb; moved or not.
+    #[test]
+    fn the_section_box_takes_in_a_subagent_strip() {
+        let mut c = win(1, WinKind::Thread, MAIN, rect(100., 50., 860., 600.));
+        c.agents = Some(crate::chat::agents::Agents {
+            summary: "1 agent".into(),
+            running: true,
+            marks: vec![],
+            panel: None,
+        });
+        let up = crate::chat::agents::STRIP_H;
+        let ws = [c];
+        assert_eq!(
+            section_box(&ws, MAIN, &[]),
+            Some(rect(100., 50. - up, 860., 600. + up))
+        );
+        let moved = [(1, rect(0., 0., 860., 600.))];
+        assert_eq!(
+            section_box(&ws, MAIN, &moved),
+            Some(rect(0., -up, 860., 600. + up))
+        );
     }
 }
