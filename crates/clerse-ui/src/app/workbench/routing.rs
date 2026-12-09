@@ -109,6 +109,10 @@ impl Workbench {
     /// The view follows the model: focus goes where the mode says, a refused prompt goes back
     /// into the input, and the scene is re-derived on the next frame.
     pub(crate) fn after_model(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // A window held when the canvas went away (Tab to the Hub mid-drag) is let go unsaved.
+        if !self.on_canvas() {
+            self.cancel_hold();
+        }
         let (input, path_input, canvas) = (
             self.input.clone(),
             self.path_input.clone(),

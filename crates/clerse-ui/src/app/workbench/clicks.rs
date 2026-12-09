@@ -436,7 +436,7 @@ impl Workbench {
             WinEvent::Message(id, i) => self.click_window(id, Some(i), cx),
             WinEvent::Park(id) => self.toggle(Toggle::Park(Some(id)), cx),
             WinEvent::Focus(_) => {
-                if !self.suppress_head_click {
+                if !std::mem::take(&mut self.suppress_head_click) {
                     self.toggle(Toggle::Focus, cx);
                 }
             }
@@ -460,7 +460,7 @@ impl Workbench {
             WinEvent::TabClose(tab) => self.close_tab(tab, cx),
             WinEvent::TabGrab(tab, at) => self.tab_drag = Some((tab, at)),
             WinEvent::Rename(id) => {
-                if !self.suppress_head_click {
+                if !std::mem::take(&mut self.suppress_head_click) {
                     self.start_rename(id, window, cx);
                 }
             }

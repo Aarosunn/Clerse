@@ -139,8 +139,9 @@ pub struct Workbench {
     /// A chat, branch or View held by a resize handle, or a chat or branch by its head
     /// (`canvas::drag::Hold`).
     pub(crate) win_hold: Option<crate::canvas::drag::Hold>,
-    /// True during the bubble phase of a left mouse-up that ended a moved head drag, so child
-    /// `on_title_double_click` / `on_tab_click` handlers do not also fire on drop.
+    /// Set by a left mouse-up that ended a moved head drag (or by cancelling one mid-way), so the
+    /// head's click handlers (rename, Focus) do not also fire on that release. The first of
+    /// them to see it takes it; else the release's bubbling mouse-up or the next press clears it.
     pub(crate) suppress_head_click: bool,
     /// The camera waiting to be saved to the workspace's layout (`canvas::save`).
     pub(crate) cam_pending: Option<(f32, f32, f32)>,
@@ -499,9 +500,6 @@ impl Render for Workbench {
             .and_then(|l| l.stats.as_ref())
             .map(|_| std::time::Instant::now());
         self.measure_new_chat(window);
-        if !self.on_canvas() && self.win_hold.is_some() {
-            self.cancel_hold();
-        }
         self.refresh(cx);
         self.sync_views_popup(cx);
         self.sync_btw_panel();
@@ -651,6 +649,11 @@ impl Render for Workbench {
             // A press outside the rename field's box saves it (the press itself goes on). First,
             // so a shift-press below cannot stop the event before it.
             .capture_any_mouse_down(cx.listener(|t, e: &MouseDownEvent, w, cx| {
+                // A hold the canvas left (the Hub opened mid-drag) ends unsaved.
+                if !t.on_canvas() {
+                    t.cancel_hold();
+                }
+                // A new press: no release before it is still to come.
                 t.suppress_head_click = false;
                 // A missed left release outside the window followed directly by a new left press.
                 if e.button == MouseButton::Left && t.end_hold() != HoldEnd::None {
@@ -689,9 +692,14 @@ impl Render for Workbench {
             .capture_any_mouse_up(cx.listener(|t, e: &MouseUpEvent, _, cx| {
                 if e.button == MouseButton::Left {
                     t.drag = None;
+                    // A hold the canvas left (the Hub opened mid-drag) ends unsaved.
+                    if !t.on_canvas() {
+                        t.cancel_hold();
+                    }
                     // Capture phase: a resize or a head drag ends wherever the button comes up.
+                    // A drag cancelled mid-way (Esc) has already set the suppression.
                     let ended = t.end_hold();
-                    t.suppress_head_click = ended == HoldEnd::Moved;
+                    t.suppress_head_click |= ended == HoldEnd::Moved;
                     if ended != HoldEnd::None {
                         cx.notify();
                     }

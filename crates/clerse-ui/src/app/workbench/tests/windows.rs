@@ -951,7 +951,29 @@ fn esc_rename_and_leaving_canvas_cancel_active_hold_without_saving(cx: &mut Test
         "rename-cancelled drag must not save"
     );
 
-    // 3. Leaving the canvas (Tab to Hub) cancels the hold without saving; dragging on Hub does not move windows.
+    // 3. Leaving the canvas (Tab to Hub) cancels the hold without saving, before any frame is
+    // drawn (R-A5): a release right after Tab saves nothing.
+    let head = head_of(cx, 1).center();
+    cx.simulate_mouse_move(head, None, m);
+    cx.simulate_mouse_down(head, MouseButton::Left, m);
+    cx.simulate_mouse_move(head + point(px(40.), px(30.)), Some(MouseButton::Left), m);
+    cx.run_until_parked();
+    wb.read_with(cx, |t, _| assert!(t.win_hold.is_some()));
+    // Tab lets the held window go at once, before any frame is drawn: a release then saves
+    // nothing.
+    cx.update(|w, cx| {
+        w.dispatch_keystroke(gpui::Keystroke::parse("tab").unwrap(), cx);
+        assert!(wb.read(cx).win_hold.is_none(), "Tab let the held window go");
+    });
+    cx.simulate_mouse_up(head + point(px(40.), px(30.)), MouseButton::Left, m);
+    cx.run_until_parked();
+    assert!(
+        placements(&sent(&wb, cx)).is_empty(),
+        "a release after Tab must not save"
+    );
+    cx.simulate_keystrokes("tab");
+    cx.run_until_parked();
+    // Dragging on the Hub does not move windows.
     let head = head_of(cx, 1).center();
     cx.simulate_mouse_move(head, None, m);
     cx.simulate_mouse_down(head, MouseButton::Left, m);
@@ -959,7 +981,6 @@ fn esc_rename_and_leaving_canvas_cancel_active_hold_without_saving(cx: &mut Test
     cx.run_until_parked();
     wb.read_with(cx, |t, _| assert!(t.win_hold.is_some()));
     cx.simulate_keystrokes("tab");
-    cx.update(|w, _| w.refresh());
     cx.run_until_parked();
     cx.simulate_mouse_move(head + point(px(90.), px(70.)), Some(MouseButton::Left), m);
     cx.run_until_parked();
@@ -1054,6 +1075,10 @@ fn drag_by_title_or_tab_does_not_fire_double_click_and_jitter_is_not_a_move(
     wb.read_with(cx, |t, _| {
         assert!(t.renaming.is_none(), "title drag must not open rename");
         assert!(
+            !t.suppress_head_click,
+            "the release's click took the suppression"
+        );
+        assert!(
             !t.live_ref().unwrap().ui.focus,
             "title drag must not toggle Focus"
         );
@@ -1100,6 +1125,53 @@ fn drag_by_title_or_tab_does_not_fire_double_click_and_jitter_is_not_a_move(
         placements(&sent(&wb, cx)).is_empty(),
         "double-click with 2x1 px jitter must not save a spurious move"
     );
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+
+    // (b2) Double-click on win-tab with 2x1 px jitter: toggles Focus, saves NO move.
+    let tb = cx.debug_bounds("win-title").unwrap();
+    let tab = point(tb.right() + px(12.), tb.center().y);
+    cx.simulate_mouse_move(tab, None, m);
+    down(cx, tab, 1);
+    up(cx, tab, 1);
+    down(cx, tab, 2);
+    let jitter = tab + point(px(2.), px(1.));
+    cx.simulate_mouse_move(jitter, Some(MouseButton::Left), m);
+    cx.run_until_parked();
+    up(cx, jitter, 2);
+    cx.run_until_parked();
+    wb.read_with(cx, |t, _| {
+        assert!(
+            t.live_ref().unwrap().ui.focus,
+            "tab double-click toggles Focus"
+        );
+    });
+    assert!(placements(&sent(&wb, cx)).is_empty());
+    wb.update(cx, |t, _| t.live_mut().unwrap().ui.focus = false);
+    cx.run_until_parked();
+
+    // (c) R-A5: click, press again and drag 10 px on win-title, Esc (the window snaps back),
+    // release still on the title: the cancelled drag's release opens no rename.
+    let title = cx.debug_bounds("win-title").unwrap().center();
+    cx.simulate_mouse_move(title, None, m);
+    down(cx, title, 1);
+    up(cx, title, 1);
+    down(cx, title, 2);
+    let moved = title + point(px(10.), px(0.));
+    cx.simulate_mouse_move(moved, Some(MouseButton::Left), m);
+    cx.run_until_parked();
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    up(cx, moved, 2);
+    cx.run_until_parked();
+    wb.read_with(cx, |t, _| {
+        assert!(t.win_hold.is_none());
+        assert!(
+            t.renaming.is_none(),
+            "a cancelled drag's release must not rename"
+        );
+    });
+    assert!(placements(&sent(&wb, cx)).is_empty());
 }
 
 /// R-A3 #5: grabbing a head mid-glide stops the glide (like a pan or a minimap drag), so the

@@ -513,8 +513,11 @@ impl Workbench {
         let Some(hold) = self.win_hold.take() else {
             return;
         };
-        if let Hold::Resize(r) = &hold {
-            self.cancel_expanded_resize(*r);
+        match &hold {
+            Hold::Resize(r) => self.cancel_expanded_resize(*r),
+            // The button is still down on the head: its release must not click it.
+            Hold::Move(m) if m.moved => self.suppress_head_click = true,
+            Hold::Move(_) => {}
         }
         if let Some(l) = self.live_mut() {
             match hold {
