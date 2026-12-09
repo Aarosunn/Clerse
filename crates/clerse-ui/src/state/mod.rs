@@ -272,6 +272,11 @@ pub struct Model {
     /// Windows whose mode this connection has read or been told (asked once; forgotten on a lost
     /// socket so every shown window is read again).
     modes_asked: BTreeSet<NodeId>,
+    /// The slash commands Claude's CLI reported, by chat root (`chat.commands`, then
+    /// `chat_commands_updated`): the composer's `/` list. Absent = not read yet.
+    commands: HashMap<NodeId, Vec<clerse_protocol::SlashCommand>>,
+    /// Chat roots whose commands this connection has asked for (once; forgotten on a lost socket).
+    commands_asked: BTreeSet<NodeId>,
     /// Side questions of the open project, newest first (`aside.list`, then events). The daemon
     /// keeps them across restarts; they are not nodes.
     pub asides: Vec<Aside>,
@@ -403,6 +408,8 @@ impl Model {
             context: Default::default(),
             modes: HashMap::new(),
             modes_asked: BTreeSet::new(),
+            commands: HashMap::new(),
+            commands_asked: BTreeSet::new(),
             asides: vec![],
             views: vec![],
             plans: HashMap::new(),
@@ -519,6 +526,31 @@ impl Model {
             return None;
         }
         Some(Call::ChatGetMode { node_id: head })
+    }
+
+    /// The slash commands of the chat window `win` belongs to (empty until its CLI ran once and
+    /// the daemon told this client).
+    pub fn slash_commands(&self, win: NodeId) -> &[clerse_protocol::SlashCommand] {
+        (self.root_of(win))
+            .and_then(|root| self.commands.get(&root))
+            .map_or(&[], Vec::as_slice)
+    }
+
+    /// The read of window `win`'s chat's slash commands, once per chat and connection (when the
+    /// composer first needs them); `chat_commands_updated` keeps them fresh after that. Those
+    /// stored show meanwhile, and after a lost socket until the new read answers.
+    pub fn commands_request(&mut self, win: NodeId) -> Option<Call> {
+        let root = self.root_of(win)?;
+        if !self.connected || !self.commands_asked.insert(root) {
+            return None;
+        }
+        Some(Call::ChatCommands { node_id: root })
+    }
+
+    /// Chat `root`'s commands, as the daemon answered or announced them.
+    fn remember_commands(&mut self, root: NodeId, commands: Vec<clerse_protocol::SlashCommand>) {
+        self.commands.insert(root, commands);
+        self.commands_asked.insert(root);
     }
 
     /// Request id of the permission on screen: the oldest one whose card is drawn, i.e. in the

@@ -8,6 +8,7 @@ pub mod mode;
 pub mod note_buffer;
 pub mod note_editor;
 pub mod queue;
+pub mod slash;
 pub mod stream;
 mod text_pos;
 pub mod window;

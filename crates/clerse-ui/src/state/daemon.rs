@@ -50,6 +50,8 @@ impl Model {
         self.menu_list_pending = false;
         // Modes may have changed while away: read them again (the stored ones show meanwhile).
         self.modes_asked.clear();
+        // So may the chats' slash commands: read again when a composer next needs them.
+        self.commands_asked.clear();
         // The Hub's adds in flight died with the socket too, and so did any undo or redo step
         // no connection drained (`on_lost` settles the drained ones first).
         self.menu.adding.clear();
@@ -544,6 +546,12 @@ impl Model {
                 }
                 vec![]
             }
+            Call::ChatCommands { node_id } => {
+                if let Some(c) = parse::<Vec<clerse_protocol::SlashCommand>>(value) {
+                    self.remember_commands(*node_id, c);
+                }
+                vec![]
+            }
             Call::ContextUsage { .. } => {
                 if let Some(u) = parse::<clerse_protocol::ContextUsage>(value) {
                     self.context.insert(u.node_id, u);
@@ -808,7 +816,9 @@ impl Model {
             Event::NodeDeleted { node_id } => self.drop_subtree(node_id),
             Event::ViewUpdated { view } => self.upsert_view(view),
             Event::ViewDeleted { view_id } => self.views.retain(|v| v.id != view_id),
-            Event::ChatCommandsUpdated { .. } => {}
+            Event::ChatCommandsUpdated { node_id, commands } => {
+                self.remember_commands(node_id, commands);
+            }
             Event::ChatModeUpdated { node_id, mode } => {
                 self.remember_mode(node_id, mode);
             }
