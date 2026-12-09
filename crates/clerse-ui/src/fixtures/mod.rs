@@ -18,7 +18,7 @@ pub fn all_names() -> Vec<&'static str> {
 
 /// Dev-only canvas fixtures (not mockups): `canvas-md` shows Markdown through the real parser;
 /// `splash` is the empty canvas with the launch splash over it (main.rs turns the splash on).
-pub const DEV: [&str; 28] = [
+pub const DEV: [&str; 29] = [
     "canvas-md",
     "splash",
     "canvas-turns",
@@ -65,6 +65,8 @@ pub const DEV: [&str; 28] = [
     // C19u: canvas-1 whose chats show the description row: the main chat's empty and being
     // written (main.rs opens its field), one chat has the owner's text, one Claude's.
     "canvas-description",
+    // C24b: canvas-1's chat with three subagents (running, done, failed), the running one's tab open.
+    "canvas-agents",
 ];
 
 /// Menu and overlay fixtures: loaded by `menu::load` (a `MenuScene`, not a [`Scene`]).
@@ -240,6 +242,7 @@ pub fn load(name: &str) -> Option<Scene> {
         // main.rs opens the composer's `+` menu; the scene is the plain canvas.
         "canvas-plus" => canvas_1(),
         "canvas-description" => canvas_description(),
+        "canvas-agents" => canvas_agents(),
         "canvas-diff-failed" => canvas_diff(Some("Edit did not apply \u{b7} Nothing changed")),
         "canvas-resized" => canvas_resized(),
         "canvas-moved" => canvas_moved(),
@@ -257,6 +260,83 @@ pub fn load(name: &str) -> Option<Scene> {
     };
     name_branches(&mut scene.windows);
     Some(scene)
+}
+
+/// `canvas-1` with three subagents on its selected chat, made the way the live app makes them
+/// (`chat::agents::Book`): a done, a failed and a running one (oldest first), the running one's tab open.
+fn canvas_agents() -> Scene {
+    use crate::chat::agents::{AgentHit, Book};
+    use clerse_protocol::{PlanTask, Subagent, SubagentStatus, TaskStatus};
+    let now = 1_000_000;
+    let task = |subject: &str, status| PlanTask {
+        id: subject.into(),
+        subject: subject.into(),
+        description: String::new(),
+        active_form: None,
+        status,
+    };
+    let agent = |id: &str, label: &str, status, calls, started_ago: i64| Subagent {
+        tool_use_id: id.into(),
+        task_id: None,
+        node_id: None,
+        description: label.into(),
+        subagent_type: None,
+        model: Some("claude-sonnet-5-5".into()),
+        status,
+        tool_call_count: calls,
+        recent_tools: vec![],
+        steps: vec![],
+        started_at: now - started_ago,
+        ended_at: (status != SubagentStatus::Running).then_some(now - started_ago + 40_000),
+    };
+    let mut done = agent(
+        "a",
+        "Survey permission call sites",
+        SubagentStatus::Done,
+        11,
+        90_000,
+    );
+    done.steps = ["List call sites", "Group by tool", "Write summary"]
+        .map(|t| task(t, TaskStatus::Completed))
+        .to_vec();
+    let mut running = agent(
+        "b",
+        "Draft timeout tests",
+        SubagentStatus::Running,
+        4,
+        12_000,
+    );
+    running.recent_tools = vec![
+        "Edit crates/clerse-daemon/src/permissions.rs".into(),
+        "Grep \"timeout\" in crates/clerse-daemon".into(),
+        "Read docs/spec/PROTOCOL.md".into(),
+    ];
+    running.steps = vec![
+        task("Read existing tests", TaskStatus::Completed),
+        task("Add a fake clock", TaskStatus::InProgress),
+        task("Write the timeout case", TaskStatus::Pending),
+        task("Run the suite", TaskStatus::Pending),
+    ];
+    let failed = agent(
+        "c",
+        "Trace the restart path",
+        SubagentStatus::Failed,
+        2,
+        60_000,
+    );
+    let mut book = Book::default();
+    book.replace(1, vec![done, running, failed]);
+    book.hit(1, AgentHit::Bar);
+    book.hit(1, AgentHit::Tab(2));
+    let mut scene = canvas_1();
+    if let Some(w) = scene
+        .windows
+        .iter_mut()
+        .find(|w| Some(w.id) == scene.selected)
+    {
+        w.agents = book.strip(1, now);
+    }
+    scene
 }
 
 /// `canvas-1` with the description row on its three chats.

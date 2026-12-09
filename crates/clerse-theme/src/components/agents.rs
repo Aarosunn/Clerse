@@ -47,7 +47,8 @@ pub fn agent_bar(summary: &str, running: bool, open: bool, marks: &[PlanMark]) -
                 PlanMark::Todo => AGENT_SEG,
             }))
     });
-    let chevron = icon(Icon::ChevronDown, u(10.), color(TEXT_PLACEHOLDER)).when(open, |c| {
+    // Shut it points up (the panel grows upward), open it points down (artifact `.ag-chev`).
+    let chevron = icon(Icon::ChevronDown, u(10.), color(TEXT_PLACEHOLDER)).when(!open, |c| {
         c.with_transformation(gpui::Transformation::rotate(gpui::percentage(0.5)))
     });
     div()
@@ -63,7 +64,6 @@ pub fn agent_bar(summary: &str, running: bool, open: bool, marks: &[PlanMark]) -
         .border_1()
         .border_b_0()
         .border_color(color(AGENT_LINE))
-        .when(open, |d| d)
         .rounded_t(u(if open { 0. } else { 12. }))
         .hover(|s| s.bg(color(AGENT_HOVER)))
         .child(eye)

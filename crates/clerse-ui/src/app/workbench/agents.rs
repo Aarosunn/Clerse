@@ -41,20 +41,38 @@ impl Workbench {
             .and_then(|a| a.panel)
             .map(|p| p.height_hint());
         if let (AgentHit::Bar, Some(rect), false) = (hit, rect, down) {
+            let (w, vh) = size_f(window.viewport_size());
             match hint {
-                Some(h) => self.agents_show(rect, h, window),
+                Some(h) => self.agents_show(rect, h, chrome::canvas_rect(w, vh)),
                 None => self.agents_hide(),
             }
         }
         cx.notify();
     }
 
-    /// The panel of height `h` just opened over the window at `rect`: glide the camera down by
+    /// `--fixture canvas-agents`: the selected chat's panel is open from the start, so the camera
+    /// glides on the first canvas frame as a click would have made it.
+    pub fn show_agents(&mut self) {
+        self.agents_on_open = true;
+    }
+
+    /// The first canvas frame of `--fixture canvas-agents`, on canvas `c`.
+    pub(crate) fn agents_opened(&mut self, c: Rect) {
+        if !std::mem::take(&mut self.agents_on_open) {
+            return;
+        }
+        let open = (self.scene.windows.iter())
+            .find(|w| Some(w.id) == self.scene.selected)
+            .and_then(|w| Some((w.rect, w.agents.as_ref()?.panel.as_ref()?.height_hint())));
+        if let Some((rect, h)) = open {
+            self.agents_show(rect, h, c);
+        }
+    }
+
+    /// The panel of height `h` just opened over the window at `rect` on canvas `canvas`: glide the camera down by
     /// what leaves the view (and remember how far, to go back).
-    fn agents_show(&mut self, rect: Rect, h: f32, window: &Window) {
+    fn agents_show(&mut self, rect: Rect, h: f32, canvas: Rect) {
         let cam = self.target_camera();
-        let (w, vh) = size_f(window.viewport_size());
-        let canvas = chrome::canvas_rect(w, vh);
         let top = cam.pan.y + (rect.y - STRIP_H - h) * cam.zoom;
         let d = canvas.y + PANEL_TOP - top;
         if d > 0. {

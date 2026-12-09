@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::canvas::scene::PlanState;
-use crate::chat::agents::{AgentHit, AgentState};
+use crate::chat::agents::{AgentHit, AgentState, tab_label};
 
 fn mark(s: PlanState) -> ui::PlanMark {
     match s {
@@ -36,11 +36,12 @@ impl ThreadWindow {
             let on = self.on_event.clone();
             let on_tab: ui::ItemHandler =
                 Rc::new(move |i, w, cx| on(WinEvent::Agents(id, AgentHit::Tab(i)), w, cx));
+            let (n, w) = (p.tabs.len(), self.rect().w);
             let tabs = p
                 .tabs
                 .iter()
                 .map(|t| ui::AgentTabView {
-                    label: t.label.clone().into(),
+                    label: tab_label(&t.label, &t.count, n, w, p.can_clear).into(),
                     dot: dot(t.state),
                     count: t.count.clone().into(),
                 })

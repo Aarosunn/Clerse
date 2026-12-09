@@ -62,6 +62,11 @@ fn main() {
         .iter()
         .position(|a| a == "--fixture")
         .is_some_and(|i| args.get(i + 1).is_some_and(|n| n == "canvas-expanded"));
+    // `--fixture canvas-agents`: the subagent panel open, the camera glided to show it.
+    let agents = args
+        .iter()
+        .position(|a| a == "--fixture")
+        .is_some_and(|i| args.get(i + 1).is_some_and(|n| n == "canvas-agents"));
     // `--fixture canvas-slash`: `/` typed in the composer, its list open.
     let slash = args
         .iter()
@@ -186,6 +191,9 @@ fn main() {
                             }
                             if expanded {
                                 wb.show_expanded();
+                            }
+                            if agents {
+                                wb.show_agents();
                             }
                             if slash {
                                 wb.show_slash(window, cx);

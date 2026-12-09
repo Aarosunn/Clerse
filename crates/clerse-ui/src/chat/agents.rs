@@ -145,6 +145,32 @@ pub struct Book {
     asked: BTreeSet<NodeId>,
 }
 
+/// A tab's label for a panel `panel_w` wide with `n` tabs (and "clear finished" after them when
+/// `clear`): whole when it fits, else cut to end in "…". Gpui keeps a no-wrap text's first
+/// measurement, so an ellipsis is cut in code, from `fit::est_text` estimates that err wide.
+pub fn tab_label(label: &str, count: &str, n: usize, panel_w: f32, clear: bool) -> String {
+    use crate::canvas::fit::est_text;
+    use clerse_theme::tokens::AGENT_TAB_MAX_W;
+    // Tab padding 12 + 12, the dot 7 and its gap 7, the gap before the count 7, "clear finished" 106.
+    const CHROME: f32 = 45.;
+    const CLEAR_W: f32 = 106.;
+    const SIZE: f32 = 12.;
+    let share = (panel_w - if clear { CLEAR_W } else { 0. }) / n.max(1) as f32;
+    let room = (AGENT_TAB_MAX_W.min(share) - CHROME - est_text(count, 11.)).max(SIZE);
+    if est_text(label, SIZE) <= room {
+        return label.to_string();
+    }
+    let keep = ((room / (SIZE * 0.5)) as usize).saturating_sub(1).max(1);
+    let mut s: String = label
+        .chars()
+        .take(keep)
+        .collect::<String>()
+        .trim_end()
+        .into();
+    s.push('…');
+    s
+}
+
 fn tool_calls(n: u32) -> String {
     format!("{n} tool call{}", if n == 1 { "" } else { "s" })
 }
@@ -549,6 +575,25 @@ mod tests {
         b.update(1, a);
         let huge = b.strip(1, 0).unwrap().panel.unwrap().height_hint();
         assert_eq!(huge, clerse_theme::tokens::AGENT_PANEL_MAX_H);
+    }
+
+    #[test]
+    fn a_tab_label_is_cut_to_the_room_its_tab_has() {
+        let long = "Survey permission call sites";
+        let wide = tab_label(long, "done · 11", 1, 800., false);
+        assert!(
+            wide.ends_with('…'),
+            "a tab is never wider than 190 px: {wide}"
+        );
+        assert_eq!(tab_label("Draft tests", "4", 1, 800., false), "Draft tests");
+        let narrow = tab_label(long, "done · 11", 3, 510., true);
+        assert!(
+            narrow.ends_with('…') && narrow.len() < long.len(),
+            "{narrow}"
+        );
+        assert!(long.starts_with(narrow.trim_end_matches('…')));
+        assert_eq!(tab_label("Hi", "4", 3, 510., true), "Hi");
+        assert_eq!(tab_label(long, "4", 50, 100., true), "S…", "never empty");
     }
 
     #[test]

@@ -46,7 +46,7 @@ line n. "new in C0" pieces are on gallery page 3 (`clerse --fixture gallery-part
 | Plan card / Progress items | `c/content.rs` `plan_card`, `plan_card_with`, `progress_list`, `progress_items`, `plan_note`, `PlanMark` | done (C25u): one Progress tab per chat (`progress_list`, `progress done/total` title, inline `Add a step` input); `plan_card_with` adds `Pin to View` / `Dismiss` footer; card hides to `plan_note` while pinned |
 | Countdown bar (permission wait) | `c/content.rs` `countdown_bar` | done |
 | Drop zone `.cdrop` IX 468 | none (app draws) | unchanged |
-| Subagent strip `.cagents` IX 5255, panel `.ag-panel` IX 5271 | none yet | new in C24b (strip), C24c (directory, full-screen tabs drop-down) |
+| Subagent strip `.cagents` IX 5255, panel `.ag-panel` IX 5271 | `c/agents.rs` `agent_bar`, `agent_panel`, `agent_detail`, `agent_strip`, `AgentTabView`, `AgentDot`; tokens `AGENT_*`; gallery parts page | done (C24b): `clerse-ui` `chat/agents.rs` (Book: list per chat root, open / pick / clear finished, strip data), `chat/window/strip.rs` draws it above the head (`Win::agents`), `app/workbench/agents.rs` (clicks, camera glide, quiet in full screen). The panel drops down over the chat in full screen. Not ported: the eye's turning (gpui cannot rotate a div), the tabs' sideways scroll (labels are cut to fit instead). Effort is not shown: the daemon never reports a subagent's effort. |
 
 ## Composer
 
