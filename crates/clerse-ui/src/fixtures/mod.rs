@@ -18,7 +18,7 @@ pub fn all_names() -> Vec<&'static str> {
 
 /// Dev-only canvas fixtures (not mockups): `canvas-md` shows Markdown through the real parser;
 /// `splash` is the empty canvas with the launch splash over it (main.rs turns the splash on).
-pub const DEV: [&str; 25] = [
+pub const DEV: [&str; 26] = [
     "canvas-md",
     "splash",
     "canvas-turns",
@@ -58,6 +58,8 @@ pub const DEV: [&str; 25] = [
     "canvas-cleared",
     // C22u: canvas-1 with `@` typed in its composer (main.rs types it): the `@` file list open.
     "canvas-mention",
+    // C3: canvas-1 with the composer's `+` menu open (main.rs opens it).
+    "canvas-plus",
 ];
 
 /// Menu and overlay fixtures: loaded by `menu::load` (a `MenuScene`, not a [`Scene`]).
@@ -230,6 +232,8 @@ pub fn load(name: &str) -> Option<Scene> {
         "canvas-slash" => canvas_1(),
         // main.rs types `@` and hands the list the files of `mention_files`.
         "canvas-mention" => canvas_1(),
+        // main.rs opens the composer's `+` menu; the scene is the plain canvas.
+        "canvas-plus" => canvas_1(),
         "canvas-diff-failed" => canvas_diff(Some("Edit did not apply \u{b7} Nothing changed")),
         "canvas-resized" => canvas_resized(),
         "canvas-moved" => canvas_moved(),

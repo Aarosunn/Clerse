@@ -117,6 +117,12 @@ impl Workbench {
         });
     }
 
+    /// `--fixture canvas-plus`: the composer's `+` menu open.
+    pub fn show_plus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus_composer(window, cx);
+        self.open_menu(Menu::Attach, window, cx);
+    }
+
     /// `--fixture canvas-mention`: the composer has the keys and `@` typed, and the daemon's
     /// answer (`files`) is in, so its list is open.
     pub fn show_mention(
