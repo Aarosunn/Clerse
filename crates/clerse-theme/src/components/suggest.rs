@@ -39,6 +39,8 @@ pub struct SuggestGeom {
     pub list_h: f32,
     /// How many rows the viewport shows whole.
     pub visible: usize,
+    /// How many rows there are in all (scrolled through when more than `visible`).
+    pub rows: usize,
     /// A row's height.
     pub row_h: f32,
 }
@@ -69,6 +71,7 @@ pub fn suggest_geom(
         body: Bounds::new(point(right - w, composer.origin.y - h), size(w, h)),
         list_h,
         visible,
+        rows,
         row_h,
     }
 }
@@ -78,6 +81,12 @@ impl SuggestGeom {
     pub fn origin(&self) -> Point<f32> {
         point(self.body.origin.x - SUGGEST_JOIN, self.body.origin.y)
     }
+
+    /// The furthest the rows scroll: all rows' height less the viewport's (0 when they fit).
+    pub fn max_scroll(&self) -> f32 {
+        let all = self.rows as f32 * (self.row_h + SUGGEST_ROW_GAP) - SUGGEST_ROW_GAP;
+        (all - self.list_h).max(0.)
+    }
 }
 
 /// The list's outline (screen px, `k` px per design px) for a body at `body`.
@@ -86,8 +95,11 @@ pub fn suggest_outline(body: Bounds<f32>, k: f32) -> Outline {
 }
 
 /// The scroll offset that shows row `cursor` whole, moving as little as possible from `scroll`
-/// (like `scrollIntoView({ block: "nearest" })`).
+/// (like `scrollIntoView({ block: "nearest" })`). A `scroll` left over from a longer list (the
+/// filter dropped rows) is first clamped to this list's range, so no blank space shows below
+/// its last row.
 pub fn suggest_scroll(cursor: usize, scroll: f32, g: &SuggestGeom) -> f32 {
+    let scroll = scroll.clamp(0., g.max_scroll());
     let top = cursor as f32 * (g.row_h + SUGGEST_ROW_GAP);
     let bottom = top + g.row_h;
     if top < scroll {
@@ -313,5 +325,16 @@ mod tests {
             100.,
             "a row in view leaves it alone"
         );
+    }
+
+    #[test]
+    fn a_scroll_left_from_a_longer_list_clamps_to_the_shorter_one() {
+        // Scrolled one row down in a long list, then the filter leaves 3 rows: they all fit.
+        assert_eq!(suggest_scroll(2, 28., &g(3)), 0.);
+        // 8 rows: 8 * 28 - 1 = 223 tall in a 167 viewport, so at most 56 down.
+        assert_eq!(g(8).max_scroll(), 56.);
+        assert_eq!(suggest_scroll(7, 300., &g(8)), 56.);
+        assert_eq!(suggest_scroll(0, -5., &g(8)), 0.);
+        assert_eq!(g(0).max_scroll(), 0.);
     }
 }
