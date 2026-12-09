@@ -79,23 +79,36 @@ pub fn tab_window(model: &Model, tab: &ViewTab) -> (WinKind, Option<String>, Bod
                 ),
             }
         }
+        ViewKind::Note if tab.text.as_deref().is_none_or(str::is_empty) => (
+            WinKind::Note,
+            None,
+            Body::Placeholder("Write a note".into()),
+        ),
         ViewKind::Note => text(WinKind::Note, None),
         ViewKind::File => text(WinKind::File, tab.path.clone()),
-        // ponytail: an image tab shows its type, not the picture; draw it once users add images.
-        ViewKind::Image => (
-            WinKind::File,
-            None,
-            Body::Terminal {
-                lines: vec![format!(
-                    "image ({})",
-                    tab.media_type.as_deref().unwrap_or("unknown type")
-                )],
-                footer: tab.path.clone(),
-            },
-        ),
+        ViewKind::Image => match image_bytes(tab) {
+            Some((media_type, bytes)) => (WinKind::File, None, Body::Image { media_type, bytes }),
+            None => (
+                WinKind::File,
+                None,
+                Body::Terminal {
+                    lines: vec!["image could not be read".into()],
+                    footer: tab.path.clone(),
+                },
+            ),
+        },
         ViewKind::Progress => (WinKind::Note, None, Body::Empty),
         _ => text(WinKind::File, None),
     }
+}
+
+/// An image tab's type and decoded bytes; `None` when it holds none or they are not base64.
+fn image_bytes(tab: &ViewTab) -> Option<(String, std::sync::Arc<[u8]>)> {
+    use base64::Engine;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(tab.data.as_deref()?)
+        .ok()?;
+    Some((tab.media_type.clone()?, bytes.into()))
 }
 
 const ZERO: Rect = Rect {
@@ -601,6 +614,29 @@ pub fn user_file_view(
         linked_id: None,
         state: ViewState::Open,
         tabs: vec![tab],
+    }])
+}
+
+/// The Add menu's Note row: an empty note in a View of its own at `node` (the live selection;
+/// a View with no chat is never drawn). Unlinked, like every View made from the menu.
+pub fn note_view(model: &Model, node: Option<NodeId>) -> Result<Vec<Call>, String> {
+    let project_id = model.project.ok_or("add a project first")?;
+    let node = node.ok_or("open a chat first: a View belongs to a chat")?;
+    Ok(vec![Call::ViewCreate {
+        project_id,
+        node_id: Some(node),
+        linked_id: None,
+        state: ViewState::Open,
+        tabs: vec![ViewTab {
+            kind: ViewKind::Note,
+            title: "note".into(),
+            node_id: None,
+            tool_use_id: None,
+            path: None,
+            text: Some(String::new()),
+            media_type: None,
+            data: None,
+        }],
     }])
 }
 

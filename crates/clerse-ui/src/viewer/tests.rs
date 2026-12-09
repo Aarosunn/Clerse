@@ -387,3 +387,65 @@ fn closing_is_undoable_and_minimise_toggles() {
     );
     assert_eq!(m.undo(), vec![with(ViewState::Open, Some(2), false)]);
 }
+
+fn tab_of_kind(kind: ViewKind, text: Option<&str>, data: Option<&str>) -> ViewTab {
+    ViewTab {
+        kind,
+        title: "t".into(),
+        node_id: None,
+        tool_use_id: None,
+        path: None,
+        text: text.map(Into::into),
+        media_type: data.map(|_| "image/png".into()),
+        data: data.map(Into::into),
+    }
+}
+
+#[test]
+fn an_image_tab_draws_its_picture_from_the_bytes_it_holds() {
+    use base64::Engine;
+    let bytes = [0x89u8, b'P', b'N', b'G', 1, 2, 3];
+    let data = base64::engine::general_purpose::STANDARD.encode(bytes);
+    let (_, _, body) = tab_window(&model(), &tab_of_kind(ViewKind::Image, None, Some(&data)));
+    assert_eq!(
+        body,
+        Body::Image {
+            media_type: "image/png".into(),
+            bytes: bytes.to_vec().into()
+        }
+    );
+    // Bytes that are not base64 say so instead of drawing nothing.
+    let (_, _, body) = tab_window(&model(), &tab_of_kind(ViewKind::Image, None, Some("%%%")));
+    assert!(matches!(body, Body::Terminal { .. }), "{body:?}");
+}
+
+#[test]
+fn an_empty_note_shows_the_write_a_note_hint() {
+    let (kind, _, body) = tab_window(&model(), &tab_of_kind(ViewKind::Note, Some(""), None));
+    assert_eq!(kind, WinKind::Note);
+    assert_eq!(body, Body::Placeholder("Write a note".into()));
+    let (_, _, body) = tab_window(&model(), &tab_of_kind(ViewKind::Note, Some("hi"), None));
+    assert!(matches!(body, Body::Terminal { .. }));
+}
+
+#[test]
+fn the_add_menus_note_is_an_empty_unlinked_view_at_the_selected_chat() {
+    let m = model();
+    let calls = note_view(&m, Some(2)).unwrap();
+    let [
+        Call::ViewCreate {
+            project_id: 1,
+            node_id: Some(2),
+            linked_id: None,
+            tabs,
+            ..
+        },
+    ] = &calls[..]
+    else {
+        panic!("{calls:?}")
+    };
+    assert_eq!(tabs.len(), 1);
+    assert_eq!(tabs[0].kind, ViewKind::Note);
+    assert_eq!(tabs[0].text.as_deref(), Some(""));
+    assert!(note_view(&m, None).is_err(), "a View belongs to a chat");
+}

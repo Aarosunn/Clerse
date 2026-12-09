@@ -111,6 +111,9 @@ pub enum WinEvent {
     ProgressItem(WinId, usize),
 }
 
+/// An image tab's bytes and the gpui image made from them.
+type Picture = (std::sync::Arc<[u8]>, std::sync::Arc<gpui::Image>);
+
 pub struct ThreadWindow {
     /// Shared, replaced only when the scene's window actually changed (no clone per frame).
     pub win: Rc<Win>,
@@ -150,6 +153,9 @@ pub struct ThreadWindow {
     /// Dropped by a draw that builds every item anyway or follows the tail; until then, one item
     /// more than culling needs is built if the user scrolls away from it.
     scroll_target: Option<usize>,
+    /// The decoded picture of an image tab, kept while its bytes are the same `Arc`: gpui keys
+    /// its image cache by a hash of the bytes, which a rebuild per frame would recompute.
+    image: RefCell<Option<Picture>>,
     /// Node id of each thread item (live; empty in fixtures), set by the workbench.
     pub nodes: Vec<Option<clerse_protocol::NodeId>>,
     /// Identity of each item as of the last draw ([`item_keys`]): bump animations and spacer
@@ -287,6 +293,7 @@ impl ThreadWindow {
             laid_out_zoom: 0.,
             measure_all: true,
             scroll_target: None,
+            image: Default::default(),
         }
     }
 }

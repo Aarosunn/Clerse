@@ -102,6 +102,52 @@ pub fn camera_moved(saved: Option<&clerse_protocol::Camera>, pan: (f32, f32), zo
     })
 }
 
+/// Where the Add menu puts a new View: its top-left in canvas units, centred on the screen
+/// (`c` = the canvas area in window px, `pan` / `zoom` the camera). When windows (`taken`, canvas
+/// units) are in the way, the nearest clear spot on a ring of half-View steps around the centre
+/// that is fully on screen wins (the artifact's `addView`); none clear = the centre.
+pub fn centre_spot(
+    pan: (f32, f32),
+    zoom: f32,
+    c: Rect,
+    size: (f32, f32),
+    taken: &[Rect],
+) -> (f32, f32) {
+    const GAP: f32 = 32.;
+    let (w, h) = size;
+    let x = (c.x + c.w / 2. - pan.0) / zoom - w / 2.;
+    let y = (c.y + c.h / 2. - pan.1) / zoom - h / 2.;
+    let blocked = |x: f32, y: f32| {
+        taken.iter().any(|r| {
+            x < r.x + r.w + GAP && x + w + GAP > r.x && y < r.y + r.h + GAP && y + h + GAP > r.y
+        })
+    };
+    let on_screen = |x: f32, y: f32| {
+        let (sx, sy) = (pan.0 + x * zoom, pan.1 + y * zoom);
+        sx >= c.x && sx + w * zoom <= c.x + c.w && sy >= c.y && sy + h * zoom <= c.y + c.h
+    };
+    // The centre, then rings of steps outward: the nearest clear spot wins.
+    let mut steps = vec![(0., 0.)];
+    for d in 1..=8 {
+        let d = d as f32;
+        steps.extend([
+            (d, 0.),
+            (-d, 0.),
+            (0., d),
+            (0., -d),
+            (d, d),
+            (-d, d),
+            (d, -d),
+            (-d, -d),
+        ]);
+    }
+    steps
+        .into_iter()
+        .map(|(i, j)| (x + i * w / 2., y + j * h / 2.))
+        .find(|&(x, y)| !blocked(x, y) && on_screen(x, y))
+        .unwrap_or((x, y))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -189,5 +235,45 @@ mod tests {
         assert!(!camera_moved(Some(&c), (-120.2, 48.), 0.8));
         assert!(camera_moved(Some(&c), (-130., 48.), 0.8));
         assert!(camera_moved(None, (0., 0.), 1.));
+    }
+    const C: Rect = Rect {
+        x: 72.,
+        y: 0.,
+        w: 1000.,
+        h: 800.,
+    };
+
+    #[test]
+    fn a_new_view_is_centred_on_the_screen() {
+        // Camera at the origin, zoom 1: the canvas centre is (72 + 500, 400).
+        let (x, y) = centre_spot((0., 0.), 1., C, (460., 460.), &[]);
+        assert_eq!((x, y), (572. - 230., 400. - 230.));
+        // Panned and zoomed: the same screen point, in canvas units.
+        let (x, y) = centre_spot((-100., 50.), 2., C, (200., 100.), &[]);
+        assert_eq!((x, y), ((572. + 100.) / 2. - 100., (400. - 50.) / 2. - 50.));
+    }
+
+    #[test]
+    fn a_new_view_steps_off_a_window_in_the_way_and_stays_on_screen() {
+        let size = (200., 200.);
+        let (cx, cy) = centre_spot((0., 0.), 1., C, size, &[]);
+        let in_the_way = Rect {
+            x: cx,
+            y: cy,
+            w: size.0,
+            h: size.1,
+        };
+        let (x, y) = centre_spot((0., 0.), 1., C, size, &[in_the_way]);
+        assert_ne!((x, y), (cx, cy), "moved off the occupied centre");
+        let (sx, sy) = (x, y);
+        assert!(sx >= C.x && sx + size.0 <= C.x + C.w && sy >= C.y && sy + size.1 <= C.y + C.h);
+        // Nothing clear on screen (a window covering everything): the centre.
+        let all = Rect {
+            x: -1e4,
+            y: -1e4,
+            w: 2e4,
+            h: 2e4,
+        };
+        assert_eq!(centre_spot((0., 0.), 1., C, size, &[all]), (cx, cy));
     }
 }

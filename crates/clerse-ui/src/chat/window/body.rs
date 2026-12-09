@@ -1,6 +1,7 @@
 //! A window's body: items, their arrival, the scroll area and the thread body.
 
 use super::*;
+use std::sync::Arc;
 
 /// Size of the first-prompt question.
 const FIRST_PROMPT_TYPE: f32 = 24.;
@@ -41,6 +42,18 @@ fn redraw_after_jump(scroll: gpui::ScrollHandle, culled_at: Pixels, margin: Pixe
     .absolute()
     .size_0()
     .into_any_element()
+}
+
+/// gpui's format for a View image's `image/*` type (the four the attachment rules allow).
+fn image_format(media_type: &str) -> Option<gpui::ImageFormat> {
+    use gpui::ImageFormat as F;
+    match media_type {
+        "image/png" => Some(F::Png),
+        "image/jpeg" => Some(F::Jpeg),
+        "image/gif" => Some(F::Gif),
+        "image/webp" => Some(F::Webp),
+        _ => None,
+    }
 }
 
 impl ThreadWindow {
@@ -404,6 +417,22 @@ impl ThreadWindow {
         }
     }
 
+    /// The picture of an image tab, decoded once per `bytes`; `None` for a type gpui cannot draw.
+    fn picture(&self, media_type: &str, bytes: &Arc<[u8]>) -> Option<Arc<gpui::Image>> {
+        let mut cached = self.image.borrow_mut();
+        if let Some((b, img)) = cached.as_ref()
+            && Arc::ptr_eq(b, bytes)
+        {
+            return Some(img.clone());
+        }
+        let img = Arc::new(gpui::Image::from_bytes(
+            image_format(media_type)?,
+            bytes.to_vec(),
+        ));
+        *cached = Some((bytes.clone(), img.clone()));
+        Some(img)
+    }
+
     pub(super) fn body(&self, lod: bool) -> AnyElement {
         match &self.win.body {
             Body::Thread { items, composer } => self.thread_body(items, composer, lod),
@@ -527,7 +556,37 @@ impl ThreadWindow {
                     .p(u(10.))
                     .into_any_element()
             }
+            Body::Image { media_type, bytes } => match self.picture(media_type, bytes) {
+                // Contain (gpui's default): the whole picture, aspect kept, inside the tab.
+                Some(p) => div()
+                    .size_full()
+                    .p(u(10.))
+                    .child(gpui::img(p).size_full())
+                    .into_any_element(),
+                None => ui::text(TYPE_BODY, TEXT_HINT)
+                    .p(u(16.))
+                    .child(format!("image ({media_type}) cannot be drawn"))
+                    .into_any_element(),
+            },
+            Body::Placeholder(hint) => ui::text(TYPE_BODY, TEXT_HINT)
+                .px(u(16.))
+                .py(u(8.))
+                .child(SharedString::from(hint.clone()))
+                .into_any_element(),
             Body::Empty => div().into_any_element(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_four_attachment_image_types_have_a_format() {
+        for t in ["image/png", "image/jpeg", "image/gif", "image/webp"] {
+            assert!(image_format(t).is_some(), "{t}");
+        }
+        assert!(image_format("image/tiff").is_none());
     }
 }

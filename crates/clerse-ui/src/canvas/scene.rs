@@ -229,6 +229,14 @@ pub enum Body {
         plan: Vec<PlanStep>,
         mine: Vec<(String, bool)>,
     },
+    /// A View's image tab: the picture's bytes, drawn to fit the tab with its aspect kept.
+    /// `media_type` is `image/png|jpeg|gif|webp`.
+    Image {
+        media_type: String,
+        bytes: std::sync::Arc<[u8]>,
+    },
+    /// A hint where there is nothing yet (an empty note: "Write a note").
+    Placeholder(String),
     /// Nothing to draw (folded windows).
     Empty,
 }
