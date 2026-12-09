@@ -575,18 +575,39 @@ impl ThreadWindow {
                     .child(list)
                     .into_any_element()
             }
-            Body::Image { media_type, bytes } => match self.picture(media_type, &bytes.0) {
-                // Contain (gpui's default): the whole picture, aspect kept, inside the tab.
-                Some(p) => div()
-                    .size_full()
-                    .p(u(10.))
-                    .child(gpui::img(p).size_full())
-                    .into_any_element(),
-                None => ui::text(TYPE_BODY, TEXT_HINT)
-                    .p(u(16.))
-                    .child(format!("image ({media_type}) cannot be drawn"))
-                    .into_any_element(),
-            },
+            Body::Image {
+                name,
+                media_type,
+                bytes,
+            } => {
+                let tab = self
+                    .win
+                    .tabs
+                    .iter()
+                    .find(|t| t.active)
+                    .map_or(self.win.id, |t| t.id);
+                let on = self.on_event.clone();
+                let label = crate::viewer::image_bar_label(name, &bytes.0);
+                let content = match self.picture(media_type, &bytes.0) {
+                    // Contain (gpui's default): the whole picture, aspect kept, inside the tab.
+                    Some(p) => gpui::img(p)
+                        .size_full()
+                        .rounded(u(4.))
+                        .overflow_hidden()
+                        .into_any_element(),
+                    None => ui::text(TYPE_BODY, TEXT_HINT)
+                        .p(u(16.))
+                        .child(format!("image ({media_type}) cannot be drawn"))
+                        .into_any_element(),
+                };
+                ui::image_view(
+                    tab as usize,
+                    content,
+                    label.into(),
+                    Rc::new(move |w, cx| on(WinEvent::ReplaceImage(tab), w, cx)),
+                )
+                .into_any_element()
+            }
             Body::Note { .. } => self.note_body(),
             Body::Empty => div().into_any_element(),
         }

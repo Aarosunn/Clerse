@@ -126,6 +126,8 @@ pub enum WinEvent {
     NoteMade(WinId),
     /// The note editor of tab (id) lost focus.
     NoteBlurred(WinId),
+    /// An image tab's Replace button was clicked (active tab id).
+    ReplaceImage(WinId),
 }
 
 /// An image tab's bytes and the gpui image made from them.

@@ -298,9 +298,18 @@ fn canvas_diff(banner: Option<&str>) -> Scene {
 fn canvas_image() -> Scene {
     let mut scene = canvas_1();
     for w in scene.windows.iter_mut().filter(|w| w.kind == WinKind::Diff) {
-        w.title = "ref-t3code.png".into();
-        w.meta = None;
+        w.title = "View".into();
+        w.meta = Some("1".into());
+        w.kind = WinKind::File;
+        w.status = TabStatus::None;
+        w.rect.h = 300.;
+        w.tabs = vec![crate::canvas::scene::WinTab {
+            id: 1,
+            title: "ref-t3code.png".into(),
+            active: true,
+        }];
         w.body = Body::Image {
+            name: "ref-t3code.png".into(),
             media_type: "image/png".into(),
             bytes: include_bytes!("../../../../artifact/ref-t3code.png")
                 .as_slice()

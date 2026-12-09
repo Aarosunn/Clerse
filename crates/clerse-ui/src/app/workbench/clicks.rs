@@ -121,6 +121,50 @@ impl Workbench {
         .detach();
     }
 
+    /// An image tab's Replace button: pick an image file and replace that tab's picture.
+    pub(crate) fn replace_image_tab(
+        &mut self,
+        tab: WinId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((view, idx)) = crate::viewer::tab_of(tab) else {
+            return;
+        };
+        let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: None,
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Some(path) = (match rx.await {
+                Ok(Ok(Some(mut paths))) => paths.pop(),
+                Ok(Err(e)) => {
+                    let msg = format!("no file picker: {e}");
+                    this.update_in(cx, |t, w, cx| {
+                        t.with_live(w, cx, |l| l.model.set_error(msg))
+                    })
+                    .ok();
+                    return;
+                }
+                _ => return,
+            }) else {
+                return;
+            };
+            this.update_in(cx, |t, w, cx| {
+                t.with_live(w, cx, |l| {
+                    match crate::viewer::replace_image_tab(&l.model, view, idx, &path) {
+                        Ok(calls) => l.send_all(calls),
+                        Err(e) => l.model.set_error(e),
+                    }
+                });
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// Crumb workspace name: the menu's home (`tab`).
     pub(crate) fn crumb_home(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.leave_composer(window, cx);
@@ -417,6 +461,7 @@ impl Workbench {
             WinEvent::NoteEdited(tab) => self.note_edited(tab, window, cx),
             WinEvent::NoteMade(win) => self.note_made(win, window, cx),
             WinEvent::NoteBlurred(tab) => self.note_blurred(tab, cx),
+            WinEvent::ReplaceImage(tab) => self.replace_image_tab(tab, window, cx),
             WinEvent::LinkHover(id, on) => self.link_hover(id, on, cx),
             WinEvent::Close(id) if crate::viewer::view_of_win(id).is_some() => {
                 self.close_view(id, cx)

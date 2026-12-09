@@ -453,6 +453,7 @@ fn an_image_tab_draws_its_picture_from_the_bytes_it_holds() {
     assert_eq!(
         body,
         Body::Image {
+            name: "t".into(),
             media_type: "image/png".into(),
             bytes: bytes.to_vec().into()
         }
@@ -460,6 +461,34 @@ fn an_image_tab_draws_its_picture_from_the_bytes_it_holds() {
     // Bytes that are not base64 say so instead of drawing nothing.
     let (_, _, body) = tab_window(&model(), &tab_of_kind(ViewKind::Image, None, Some("%%%")));
     assert!(matches!(body, Body::Terminal { .. }), "{body:?}");
+}
+
+#[test]
+fn image_bar_label_formats_dimensions_and_canvas_image_fixture_has_no_diff_badge() {
+    let png = include_bytes!("../../../../artifact/ref-t3code.png");
+    let dims = image_dimensions(png).expect("PNG dimensions");
+    assert!(dims.0 > 0 && dims.1 > 0);
+    assert_eq!(
+        image_bar_label("ref-t3code.png", png),
+        format!("ref-t3code.png · {}×{}", dims.0, dims.1)
+    );
+    assert_eq!(image_bar_label("broken.png", b"not-an-image"), "broken.png");
+
+    // GIF header (320x240)
+    let mut gif = *b"GIF89a\x40\x01\xF0\x00";
+    assert_eq!(image_dimensions(&gif), Some((320, 240)));
+    gif[0] = b'X';
+    assert_eq!(image_dimensions(&gif), None);
+
+    // canvas-image fixture must not inherit WinKind::Diff's status badge.
+    let scene = crate::fixtures::load("canvas-image").expect("canvas-image fixture");
+    let img_win = scene
+        .windows
+        .iter()
+        .find(|w| matches!(w.body, Body::Image { .. }))
+        .expect("image window");
+    assert_eq!(img_win.kind, WinKind::File);
+    assert_eq!(img_win.status, crate::canvas::scene::TabStatus::None);
 }
 
 #[test]

@@ -282,4 +282,23 @@ pub(super) fn parts_page() -> impl IntoElement {
             &HandleSpec::CHAT,
             34.,
         ))
+        .child(at((1100., 730., 440., 16.)).child(caption("image view (.tv-img checkerboard + .tv-bar)")))
+        .child(
+            at((1100., 756., 320., 180.))
+                .rounded(u(10.))
+                .overflow_hidden()
+                .border_1()
+                .border_color(color(WINDOW_HAIRLINE))
+                .child(image_view(
+                    0,
+                    div()
+                        .w(u(120.))
+                        .h(u(72.))
+                        .rounded(u(4.))
+                        .bg(color(WINDOW_RAISED))
+                        .into_any_element(),
+                    s("ref-t3code.png · 1280×720"),
+                    std::rc::Rc::new(|_, _| {}),
+                )),
+        )
 }

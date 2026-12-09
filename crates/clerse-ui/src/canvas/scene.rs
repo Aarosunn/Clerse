@@ -232,6 +232,7 @@ pub enum Body {
     /// A View's image tab: the picture's bytes, drawn to fit the tab with its aspect kept.
     /// `media_type` is `image/png|jpeg|gif|webp`.
     Image {
+        name: String,
         media_type: String,
         bytes: ImageBytes,
     },
