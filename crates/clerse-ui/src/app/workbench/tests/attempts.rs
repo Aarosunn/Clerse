@@ -226,6 +226,92 @@ fn flipping_away_from_an_edited_attempt_closes_its_editor(cx: &mut TestAppContex
     assert!(sent(&wb, cx).is_empty());
 }
 
+/// The open bubble editor's text.
+fn edit_text(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Option<String> {
+    wb.read_with(cx, |t, cx| {
+        (t.msg_edit.as_ref()).map(|e| e.editor.read(cx).text().to_string())
+    })
+}
+
+/// R-A7 minor: the bubble editor owns the keys (pressed, not only typed: canvas keys like `b`
+/// branch and `e` edit stay out), keeps open when it loses focus, and a Save of unchanged or
+/// emptied text sends nothing.
+#[gpui::test]
+fn the_bubble_editor_keeps_its_keys_survives_a_blur_and_saves_only_a_change(
+    cx: &mut TestAppContext,
+) {
+    let (wb, cx) = open_said(cx);
+    let (w, i) = hover(&wb, cx, 1);
+    click_on(cx, sel(format!("edit-{w}-{i}")));
+    cx.simulate_keystrokes("space b e");
+    assert_eq!(
+        edit_text(&wb, cx).as_deref(),
+        Some("Make the timeout configurable be")
+    );
+    assert!(sent(&wb, cx).is_empty(), "no canvas key ran");
+    // Another field (the composer) takes the focus; the bubble stays open (the artifact's).
+    cx.update(|w, cx| {
+        let input = wb.read(cx).input.clone();
+        w.focus(&input.read(cx).focus);
+    });
+    // (gpui tells of the lost focus when the next frame draws.)
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    let focused = cx.update(|w, cx| wb.read(cx).msg_edit_focused(w, cx));
+    assert!(!focused, "the editor lost the focus");
+    assert!(editing(&wb, cx));
+    // Back to what was sent, then Save: nothing goes out.
+    cx.update(|w, cx| {
+        let e = wb.read(cx).msg_edit.as_ref().unwrap().editor.clone();
+        w.focus(&e.read(cx).focus);
+    });
+    cx.simulate_keystrokes("backspace backspace backspace");
+    click_on(cx, "edit-save");
+    assert!(!editing(&wb, cx));
+    assert!(sent(&wb, cx).is_empty());
+    let status = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone())
+    };
+    assert_eq!(status(&wb, cx), "edit cancelled");
+    // Emptied, then Save: nothing either.
+    hover(&wb, cx, 1);
+    click_on(cx, sel(format!("edit-{w}-{i}")));
+    let backspaces = vec!["backspace"; 40].join(" ");
+    cx.simulate_keystrokes(&backspaces);
+    assert_eq!(edit_text(&wb, cx).as_deref(), Some(""));
+    click_on(cx, "edit-save");
+    assert!(sent(&wb, cx).is_empty());
+    assert!(!editing(&wb, cx));
+}
+
+/// R-A7 minor: flipping the selected window's attempt moves the selection to the shown chain's
+/// tip, so the next prompt continues the attempt on screen.
+#[gpui::test]
+fn a_flip_moves_the_selection_and_the_next_prompt_to_the_shown_attempt(cx: &mut TestAppContext) {
+    let (wb, cx) = open_said(cx);
+    retried(&wb, cx, clerse_protocol::NodeStatus::Done);
+    let selected = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, _| t.live_ref().unwrap().model.selected)
+    };
+    assert_eq!(selected(&wb, cx), Some(4));
+    let (w, i) = at(&wb, cx, 3);
+    click_on(cx, sel(format!("att-{w}-{i}-prev")));
+    assert_eq!(pill(&wb, cx).as_deref(), Some("1/2"));
+    assert_eq!(selected(&wb, cx), Some(2));
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("go on");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(
+        sent(&wb, cx),
+        vec![Call::TurnSend {
+            node_id: 2,
+            prompt: "go on".into(),
+            options: Default::default(),
+            attachments: vec![],
+        }]
+    );
+}
+
 /// R-A7: a message right after a `/clear` divider shares its node with the divider; Edit opens
 /// the message's own editor, not one for the divider (which draws none and trapped the keys).
 #[gpui::test]
