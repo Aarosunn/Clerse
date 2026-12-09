@@ -22,12 +22,33 @@ use std::rc::Rc;
 pub type PickHandler = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
 /// One suggestion: its text (mono), the byte range of it that matches what was typed (drawn in
-/// the accent, the artifact's `<b>`), and an optional note on the right (`<small>`).
+/// the accent, the artifact's `<b>`), and an optional note on the right (`<small>`). `dimmed`:
+/// a row that can't run here (the `/` menu's terminal-only commands, `.na`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct SuggestRow {
     pub label: SharedString,
     pub matched: Range<usize>,
     pub note: Option<SharedString>,
+    pub dimmed: bool,
+}
+
+/// The colour of a row's text outside its match: dimmed (`.na`) wins, then the cursor row's
+/// cream (`.on`), else the list's text colour. The match itself is always the accent.
+pub fn suggest_text_color(on: bool, dimmed: bool) -> u32 {
+    if dimmed {
+        TEXT_HINT
+    } else if on {
+        CREAM
+    } else {
+        SUGGEST_TEXT
+    }
+}
+
+/// The match range inside a `len`-byte label: clamped to it, and never reversed (a reversed
+/// range would draw text twice).
+fn match_in(matched: &Range<usize>, len: usize) -> Range<usize> {
+    let start = matched.start.min(len);
+    start..matched.end.clamp(start, len)
 }
 
 /// Where the list goes for a composer at `composer`.
@@ -201,20 +222,21 @@ pub fn suggest_list(
 
 fn suggest_row(i: usize, r: SuggestRow, on: bool, row_h: f32, on_pick: PickHandler) -> AnyElement {
     let label = r.label.to_string();
-    let m = r.matched.start.min(label.len())..r.matched.end.min(label.len());
+    let m = match_in(&r.matched, label.len());
     let part = |range: Range<usize>, c: u32| {
         label
             .get(range)
             .filter(|t| !t.is_empty())
             .map(|t| mono(12.5, c).child(SharedString::from(t.to_string())))
     };
+    let rest = suggest_text_color(on, r.dimmed);
     let text_run = div()
         .flex()
         .min_w_0()
         .overflow_hidden()
-        .children(part(0..m.start, SUGGEST_TEXT))
-        .children(part(m.clone(), ACCENT_TEXT))
-        .children(part(m.end..label.len(), SUGGEST_TEXT));
+        .children(part(0..m.start, rest))
+        .children(part(m.clone(), ACCENT_TEXT).map(|d| d.font_weight(WEIGHT_MEDIUM)))
+        .children(part(m.end..label.len(), rest));
     let (py, px_) = SUGGEST_ROW_PAD;
     div()
         .id(ElementId::NamedInteger("suggest-row".into(), i as u64))
@@ -235,7 +257,7 @@ fn suggest_row(i: usize, r: SuggestRow, on: bool, row_h: f32, on_pick: PickHandl
         })
         .child(text_run)
         .child(div().flex_1())
-        .children(r.note.map(|n| mono(11., TEXT_HINT).child(n)))
+        .children(r.note.map(|n| mono(11., TEXT_HINT).flex_none().child(n)))
         .into_any_element()
 }
 
@@ -325,6 +347,24 @@ mod tests {
             100.,
             "a row in view leaves it alone"
         );
+    }
+
+    #[test]
+    fn the_cursor_row_is_cream_a_terminal_only_row_dim_whatever_the_cursor() {
+        assert_eq!(suggest_text_color(false, false), SUGGEST_TEXT);
+        assert_eq!(suggest_text_color(true, false), CREAM);
+        assert_eq!(suggest_text_color(false, true), TEXT_HINT);
+        assert_eq!(suggest_text_color(true, true), TEXT_HINT);
+    }
+
+    #[test]
+    fn the_match_range_is_clamped_to_the_label_and_never_reversed() {
+        assert_eq!(match_in(&(1..3), 6), 1..3);
+        assert_eq!(match_in(&(4..9), 6), 4..6);
+        assert_eq!(match_in(&(8..9), 6), 6..6);
+        // Reversed: empty at its start, so the label is drawn once.
+        let reversed = Range { start: 4, end: 2 };
+        assert_eq!(match_in(&reversed, 6), 4..4);
     }
 
     #[test]

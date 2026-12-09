@@ -118,8 +118,8 @@ fn fan_demo(chat: R) -> Div {
         ))
 }
 
-/// A `/` menu bulging out of a composer at `comp` (design px): 8 commands, the cursor on the
-/// 7th, so the list has scrolled one row.
+/// A `/` menu bulging out of a composer at `comp` (design px): 8 commands (the last one
+/// terminal-only, dimmed), the cursor on the 7th, so the list has scrolled one row.
 fn suggest_demo(comp: R) -> Div {
     let c = Bounds::new(point(comp.0, comp.1), size(comp.2, comp.3));
     let names = [
@@ -130,7 +130,7 @@ fn suggest_demo(comp: R) -> Div {
         ("/effort", "medium"),
         ("/model", "sonnet"),
         ("/plan", "plan mode"),
-        ("/usage", ""),
+        ("/vim", "not supported in Clerse"),
     ];
     let rows: Vec<SuggestRow> = names
         .iter()
@@ -138,6 +138,7 @@ fn suggest_demo(comp: R) -> Div {
             label: s(n),
             matched: 0..1,
             note: (!note.is_empty()).then(|| s(note)),
+            dimmed: *n == "/vim",
         })
         .collect();
     let g = suggest_geom(c, 320., rows.len(), SUGGEST_ROW_H, SUGGEST_MAX_ROWS);
