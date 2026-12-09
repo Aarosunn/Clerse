@@ -78,8 +78,9 @@ impl ThreadWindow {
             let (on, win) = (on.clone(), self.win.id);
             window.defer(cx, move |w, cx| on(WinEvent::NoteMade(win), w, cx));
         }
+        let scroll = self.scroll.clone();
         let slot = self.notes.entry(tab).or_insert_with(|| {
-            let editor = cx.new(|cx| NoteEditor::new(&text, window, cx));
+            let editor = cx.new(|cx| NoteEditor::new(&text, Some(scroll), window, cx));
             let _sub = cx.subscribe_in(&editor, window, move |t, _, ev, w, cx| {
                 let event = match ev {
                     NoteEvent::Edited => {
