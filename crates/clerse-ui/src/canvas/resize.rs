@@ -358,4 +358,58 @@ mod tests {
         assert!(Sizable::View.reset_note().is_some());
         assert_eq!(Sizable::Branch.reset_note(), None);
     }
+
+    fn win(id: WinId, kind: WinKind, folded: bool) -> Win {
+        Win {
+            id,
+            section: None,
+            kind,
+            title: "w".into(),
+            meta: None,
+            status: crate::canvas::scene::TabStatus::None,
+            turn_time: None,
+            folded,
+            stack: None,
+            dimmed: false,
+            scroll_end: false,
+            picked: false,
+            linked: false,
+            tabs: vec![],
+            scale: 1.,
+            branch: None,
+            rect: Rect {
+                x: 0.,
+                y: 0.,
+                w: 600.,
+                h: 500.,
+            },
+            body: crate::canvas::scene::Body::Empty,
+        }
+    }
+
+    #[test]
+    fn only_open_real_threads_and_views_are_resizable() {
+        let view = crate::viewer::view_win(1);
+        assert!(resizable(&win(1, WinKind::Thread, false)), "open chat");
+        assert!(resizable(&win(5, WinKind::Thread, false)), "open branch");
+        assert!(resizable(&win(view, WinKind::Diff, false)), "open View");
+        assert!(!resizable(&win(1, WinKind::Thread, true)), "folded chat");
+        assert!(!resizable(&win(view, WinKind::Diff, true)), "folded View");
+        assert!(
+            !resizable(&win(crate::derive::EMPTY_WIN, WinKind::Thread, false)),
+            "EMPTY_WIN"
+        );
+        assert!(
+            !resizable(&win(crate::derive::pinned_win(0), WinKind::File, false)),
+            "pinned file"
+        );
+    }
+
+    #[test]
+    fn views_use_view_handles_without_head_offset_and_chats_use_chat_handles() {
+        let view = win(crate::viewer::view_win(1), WinKind::Diff, false);
+        let chat = win(1, WinKind::Thread, false);
+        assert_eq!(handle_spec(&view), (&HandleSpec::VIEW, false));
+        assert_eq!(handle_spec(&chat), (&HandleSpec::CHAT, true));
+    }
 }
