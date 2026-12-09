@@ -616,11 +616,28 @@ sleep 0.8
 shot description                                  # the row now reads "Timeouts"
 pointer_click 430 187
 sleep 0.8
-pointer_click 1085 241                            # "Let Claude write it", right end of the field's bar
-until_ok 20 described_by_claude || fail "description: Let Claude write it did not store Claude's text (button at 1085,241?); chat 2 reads $(desc_of)"
+pointer_click 1000 238                            # "Let Claude write it", right end of the field's bar
+until_ok 20 described_by_claude || fail "description: Let Claude write it did not store Claude's text (button at 1000,238?); chat 2 reads $(desc_of)"
 [ "$(desc_of)" != "Timeouts|agent" ] || fail "description: Claude's text is the owner's old one"
 sleep 0.8
 shot description-claude                           # the row reads Claude's sentence, "by Claude" after it
+# The subagent strip (C24b): restart the daemon on the real subagent capture (an `Agent` spawn whose
+# own lines carry `parent_tool_use_id`), send a message in chat 2, and the daemon's list for chat 2
+# has one finished agent (`subagent.list`, daemon memory, so a restart empties it first). The strip
+# stands above chat 2's head (shot); the UI only ever reads this list, so nothing else is sent.
+export FAKE_CLAUDE_FIXTURE=$root/fixtures/claude/subagent.ndjson
+export FAKE_CLAUDE_RESUMED_FIXTURE=$root/fixtures/claude/subagent.ndjson
+kill "$daemon_pid"; wait "$daemon_pid" 2>/dev/null || true
+start_daemon
+agents_of() { q subagent.list "{\"node_id\":$chat2_id}"; }
+none_listed() { [ "$(agents_of | jq length)" = 0 ]; }
+until_ok 10 none_listed || fail "agents: the restarted daemon already lists subagents: $(agents_of)"
+sleep 3
+keys -k Return -s 400 agents -k Return
+agent_done() { agents_of | jq -e 'length == 1 and .[0].status == "done" and .[0].tool_call_count > 0' >/dev/null; }
+until_ok 30 agent_done || fail "agents: no finished subagent for chat 2 after the message; list: $(agents_of); nodes: $(nodes)"
+sleep 2
+shot agents                                       # chat 2 with its subagent strip above the head
 # No zoomed-out overview after it: under headless sway a camera glide (the zoom keys) lands
 # seconds late and unevenly (seen: 89% or 80% two seconds after two steps from 90%).
 q node.list '{"project_id":1}' | jq -c '.[] | {id, parent_id, role, status, text: .content.text[0:60], tools: [.content.tools[]? | .name], off: .content.off_canvas}' > "$out/nodes.ndjson"
