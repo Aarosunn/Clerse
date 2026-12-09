@@ -28,10 +28,12 @@ use gpui::{Context, CursorStyle, IntoElement, Pixels, Point, Styled, Window, can
 
 use crate::app::chrome;
 use crate::app::workbench::{Source, Workbench};
+use crate::canvas::layout;
 use crate::canvas::paint::size_f;
 use crate::canvas::placement;
+use crate::canvas::relax::{self, Heading, Mover};
 use crate::canvas::resize::Resize;
-use crate::canvas::scene::{Rect, Win, WinId, WinKind};
+use crate::canvas::scene::{Rect, SectionId, Win, WinId, WinKind};
 use crate::state::Model;
 
 /// How much of a moved window stays on screen across (canvas px): its left part may leave
@@ -73,6 +75,10 @@ pub struct Move {
     /// Every window the move carries ([`carried`]), with its top-left when pressed (canvas px);
     /// the pressed window first.
     pub start: Vec<(WinId, (f32, f32))>,
+    /// The dragged window's chat section (when `>= layout::MAIN`), the mover for [`relax::relax`].
+    pub section: Option<SectionId>,
+    /// The drag's last heading (for near-ties in [`relax::relax`]).
+    pub heading: Heading,
     /// The undo step's name.
     pub label: String,
 }
@@ -156,6 +162,35 @@ pub fn landed(
         .iter()
         .filter_map(|&(id, from)| pos.remove(&id).filter(|&to| to != from).map(|to| (id, to)))
         .collect()
+}
+
+/// Combine the dropped windows `to` with the windows of every other chat section that
+/// [`relax::relax`] pushes out of the way (artifact `relax` after a chat / branch drop,
+/// index.html 2290, 3007, 4762). Every pushed section moves whole (its chat, branches, Views) by
+/// its delta. Nothing is pushed when `to` is empty.
+pub fn with_pushes(
+    windows: &[Win],
+    to: Vec<(WinId, (f32, f32))>,
+    mover: Option<Mover>,
+) -> Vec<(WinId, (f32, f32))> {
+    if to.is_empty() {
+        return to;
+    }
+    let sections = relax::sections_from_windows(windows, &to);
+    let deltas = relax::relax(&sections, mover);
+    if deltas.is_empty() {
+        return to;
+    }
+    let mut out = to;
+    for w in windows {
+        let Some(s) = w.section else {
+            continue;
+        };
+        if let Some(&(dx, dy)) = deltas.get(&s) {
+            out.push((w.id, (w.rect.x + dx, w.rect.y + dy)));
+        }
+    }
+    out
 }
 
 /// Save windows `to` (their new top-lefts) as placements in one undo step named `label`; each
@@ -256,11 +291,14 @@ impl Workbench {
             .filter_map(|c| windows.iter().find(|w| w.id == c))
             .map(|c| (c.id, (c.rect.x, c.rect.y)))
             .collect();
+        let section = w.section.filter(|&s| s >= layout::MAIN);
         self.win_hold = Some(Hold::Move(Move {
             id,
             from: at,
             size: (w.rect.w, w.rect.h),
             start,
+            section,
+            heading: Heading::default(),
             label: label(w, is_chat),
         }));
     }
@@ -268,20 +306,22 @@ impl Workbench {
     /// The held head moved to `to`: the pressed window follows the pointer, kept reachable on
     /// screen, and every carried window moves by the same amount (session overrides).
     fn move_window(&mut self, to: Point<Pixels>, window: &Window, cx: &mut Context<Self>) {
-        let Some(Hold::Move(m)) = &self.win_hold else {
+        let (w, h) = size_f(window.viewport_size());
+        let view = self.camera.visible(chrome::canvas_rect(w, h));
+        let zoom = self.camera.zoom;
+        let Some(Hold::Move(m)) = &mut self.win_hold else {
             return;
         };
         let Some(&(_, start)) = m.start.first() else {
             return;
         };
         let d = to - m.from;
-        let (w, h) = size_f(window.viewport_size());
-        let view = self.camera.visible(chrome::canvas_rect(w, h));
         let at = keep_reachable(
-            moved(start, (f32::from(d.x), f32::from(d.y)), self.camera.zoom),
+            moved(start, (f32::from(d.x), f32::from(d.y)), zoom),
             m.size.0,
             view,
         );
+        m.heading.feed(at.0 - start.0, at.1 - start.1);
         let spots = shifted(&m.start, at);
         if let Some(l) = self.live_mut() {
             l.ui.win_pos.extend(spots);
@@ -290,13 +330,30 @@ impl Workbench {
         }
     }
 
-    /// The head came up: the windows the drag left elsewhere are saved once, one undo step; a
+    /// The head came up: the windows the drag left elsewhere — plus any other chat sections
+    /// [`relax::relax`] pushes clear of the dropped section — are saved once in one undo step; a
     /// press without a move saves nothing.
     fn end_move(&mut self, m: Move) {
         let Source::Live(l) = &mut self.source else {
             return;
         };
         let to = landed(&m.start, &mut l.ui.win_pos);
+        let mover = m.section.zip(m.start.first()).zip(to.first()).map(
+            |((section, &(_, from)), &(_, at))| {
+                let dir = m
+                    .heading
+                    .dir()
+                    .unwrap_or_else(|| relax::dir_of(at.0 - from.0, at.1 - from.1));
+                Mover {
+                    section,
+                    dir: Some(dir),
+                }
+            },
+        );
+        let to = with_pushes(&self.scene.windows, to, mover);
+        for &(id, _) in &to {
+            l.ui.win_pos.remove(&id);
+        }
         let calls = save_move(&mut l.model, &self.scene.windows, &to, &m.label);
         l.send_all(calls);
         l.dirty = true;
@@ -602,5 +659,61 @@ mod tests {
         assert_eq!(save_move(&mut m, &wins, &[], "move chat"), vec![]);
         assert_eq!(m.undo(), vec![], "nothing to undo");
         assert_eq!(spot(&m, WindowKind::Chat, 1), Some((10., 20., 700., 400.)));
+    }
+
+    /// C10: dropping chat 1 onto chat 2 pushes chat 2 and its whole section (its View too) clear
+    /// of chat 1 in one `canvas.set` and one undo step; undo restores both chats.
+    #[test]
+    fn dropping_a_chat_onto_another_pushes_its_whole_section_in_one_undo_step() {
+        use crate::canvas::layout::chat_section;
+        use crate::canvas::relax::Dir;
+        let mut m = model();
+        let nodes = vec![node(1, None, Role::User), node(20, None, Role::User)];
+        m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
+        let view = crate::viewer::view_win(9);
+        let at = |id, kind, s, x, y| Win {
+            rect: Rect {
+                x,
+                y,
+                w: 400.,
+                h: 300.,
+            },
+            ..in_section(id, kind, s)
+        };
+        let wins = [
+            at(1, WinKind::Thread, chat_section(0), 0., 0.),
+            at(20, WinKind::Thread, chat_section(1), 0., 420.),
+            at(view, WinKind::Diff, chat_section(1), 460., 420.),
+        ];
+        // Drop chat 1 at (0, 260) — overlapping chat 2 at (0, 420) by 140 px + GAP 80 = 220 px down.
+        let to = with_pushes(
+            &wins,
+            vec![(1, (0., 260.))],
+            Some(Mover {
+                section: chat_section(0),
+                dir: Some(Dir::Down),
+            }),
+        );
+        let calls = save_move(&mut m, &wins, &to, "move chat");
+        assert!(
+            matches!(&calls[..], [Call::CanvasSet { project_id: 1, .. }]),
+            "one save for drop + push: {calls:?}"
+        );
+        assert_eq!(spot(&m, WindowKind::Chat, 1), Some((0., 260., 700., 400.)));
+        assert_eq!(
+            spot(&m, WindowKind::Chat, 20),
+            Some((0., 640., 0., 0.)),
+            "chat 2 pushed down 220 px, derived size kept"
+        );
+        assert_eq!(
+            spot(&m, WindowKind::View, 9),
+            Some((460., 640., 0., 0.)),
+            "chat 2's View pushed by the same delta"
+        );
+        m.undo();
+        assert_eq!(m.status, "undid move chat");
+        assert_eq!(spot(&m, WindowKind::Chat, 1), Some((10., 20., 700., 400.)));
+        assert_eq!(spot(&m, WindowKind::Chat, 20), None, "derived again");
+        assert_eq!(spot(&m, WindowKind::View, 9), None, "derived again");
     }
 }

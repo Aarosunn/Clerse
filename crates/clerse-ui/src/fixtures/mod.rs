@@ -18,7 +18,7 @@ pub fn all_names() -> Vec<&'static str> {
 
 /// Dev-only canvas fixtures (not mockups): `canvas-md` shows Markdown through the real parser;
 /// `splash` is the empty canvas with the launch splash over it (main.rs turns the splash on).
-pub const DEV: [&str; 17] = [
+pub const DEV: [&str; 19] = [
     "canvas-md",
     "splash",
     "canvas-turns",
@@ -41,6 +41,9 @@ pub const DEV: [&str; 17] = [
     // C9: a derived chat with a branch and a View, then after a head drag of the chat.
     "canvas-section",
     "canvas-section-moved",
+    // C10: two derived chats, before and after dropping the top chat onto the bottom one.
+    "canvas-push",
+    "canvas-push-after",
     // C16: canvas-1 with its chat's btw history open, one row expanded.
     "canvas-btw",
 ];
@@ -190,6 +193,8 @@ pub fn load(name: &str) -> Option<Scene> {
         "canvas-moved" => canvas_moved(),
         "canvas-section" => canvas_section(None),
         "canvas-section-moved" => canvas_section(Some((100., 80.))),
+        "canvas-push" => canvas_push(None),
+        "canvas-push-after" => canvas_push(Some((40., 220.))),
         "splash" => splash(),
         _ => return None,
     };
@@ -477,6 +482,106 @@ fn canvas_section(drag: Option<(f32, f32)>) -> Scene {
         let (x, y) = start[0].1;
         ui.win_pos
             .extend(crate::canvas::drag::shifted(&start, (x + dx, y + dy)));
+    }
+    crate::derive::derive(&m, &ui, NOW).scene
+}
+
+/// C10: two derived chats (each with a note View, sized 440 x 260 so both rows fit a shot at
+/// zoom 1), before and after dropping chat 1 onto chat 2 through the real drop + `relax` path
+/// (`canvas::drag::{carried, shifted, with_pushes, save_move}`).
+fn canvas_push(drop_delta: Option<(f32, f32)>) -> Scene {
+    use clerse_protocol::{
+        Call, Event, Node, NodeContent, NodeStatus, Project, Role, View, ViewKind, ViewState,
+        ViewTab,
+    };
+    const NOW: i64 = 1_764_200_000_000;
+    let node = |id, parent_id, role, text: &str| Node {
+        id,
+        project_id: 1,
+        parent_id,
+        role,
+        status: NodeStatus::Done,
+        content: NodeContent {
+            text: text.into(),
+            ..Default::default()
+        },
+        claude_session_id: None,
+        x: 0.,
+        y: 0.,
+        created_at: NOW - 4 * 60_000,
+    };
+    let nodes = vec![
+        node(1, None, Role::User, "Fix the retry timeout."),
+        node(2, Some(1), Role::Assistant, "Timeout clamped to 60 s."),
+        node(3, None, Role::User, "Add section push-down."),
+        node(
+            4,
+            Some(3),
+            Role::Assistant,
+            "Overlapping chats now yield 80 px clear.",
+        ),
+    ];
+    let mut m = crate::state::Model::new("/w");
+    m.on_connected();
+    let project = Project {
+        id: 1,
+        path: "/w".into(),
+        name: "clerse".into(),
+        created_at: 0,
+        ..Default::default()
+    };
+    m.on_response(&Call::ProjectList {}, Ok(serde_json::json!([project])));
+    m.on_response(
+        &Call::NodeList { project_id: 1 },
+        Ok(serde_json::json!(nodes)),
+    );
+    for (id, node_id, title, text) in [
+        (1, 2, "Retry notes", "Back off 200 ms, cap at 5 s."),
+        (2, 4, "Push notes", "Keep GAP = 80 px between sections."),
+    ] {
+        m.apply(Event::ViewUpdated {
+            view: View {
+                id,
+                project_id: 1,
+                node_id: Some(node_id),
+                linked_id: None,
+                state: ViewState::Open,
+                tabs: vec![ViewTab {
+                    kind: ViewKind::Note,
+                    title: title.into(),
+                    node_id: None,
+                    tool_use_id: None,
+                    path: None,
+                    text: Some(text.into()),
+                    media_type: None,
+                    data: None,
+                }],
+                created_at: 0,
+                updated_at: 0,
+            },
+        });
+    }
+    let ui = crate::derive::UiState {
+        new_chat_size: Some((440., 260.)),
+        zoom_percent: 100,
+        ..Default::default()
+    };
+    if let Some((dx, dy)) = drop_delta {
+        let d = crate::derive::derive(&m, &ui, NOW);
+        let windows = &d.scene.windows;
+        let start: Vec<_> = crate::canvas::drag::carried(windows, 1, true)
+            .into_iter()
+            .filter_map(|id| windows.iter().find(|w| w.id == id))
+            .map(|w| (w.id, (w.rect.x, w.rect.y)))
+            .collect();
+        let (x, y) = start[0].1;
+        let to = crate::canvas::drag::shifted(&start, (x + dx, y + dy));
+        let mover = Some(crate::canvas::relax::Mover {
+            section: crate::canvas::layout::chat_section(0),
+            dir: Some(crate::canvas::relax::dir_of(dx, dy)),
+        });
+        let to = crate::canvas::drag::with_pushes(windows, to, mover);
+        let _ = crate::canvas::drag::save_move(&mut m, windows, &to, "move chat");
     }
     crate::derive::derive(&m, &ui, NOW).scene
 }

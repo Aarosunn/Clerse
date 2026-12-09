@@ -8,6 +8,7 @@ pub mod fit;
 pub mod layout;
 pub mod paint;
 pub mod placement;
+pub mod relax;
 pub mod resize;
 pub mod scene;
 pub mod select;
