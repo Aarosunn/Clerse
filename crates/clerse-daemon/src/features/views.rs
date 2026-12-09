@@ -223,14 +223,14 @@ pub fn linked_context(
             sent.entry(k).or_insert(atts);
         }
     }
-    let recv_root = chain
-        .first()
+    let recv_window = chain
+        .last()
         .map(|n| n.id)
-        .or_else(|| windows.first().copied())
-        .and_then(|id| crate::drivers::claude::root_of(app, id).ok());
+        .or_else(|| windows.last().copied())
+        .and_then(|id| app.store.window_head(id).ok().flatten());
     let mut out = vec![];
     for v in views {
-        for a in render(app, &v, chain, recv_root) {
+        for a in render(app, &v, chain, recv_window) {
             if !sent
                 .get(&(v.id, a.name.clone()))
                 .is_some_and(|s| s.contains(&a))
@@ -244,11 +244,16 @@ pub fn linked_context(
 
 /// A View as attachments, one per tab. Tabs made by a reply already in `chain` (`t.node_id` in
 /// `chain`, matching the artifact's `t.from === T`) are skipped because this chat's session
-/// already has them; Progress tabs whose originating chat (`root_of(t.node_id.or(v.node_id))`) is
-/// the receiving chat are also skipped; blank notes, empty tabs, and tabs whose tool call is gone
-/// are left out. Progress tabs include the originating chat's current plan items plus the user's
-/// own items.
-fn render(app: &App, v: &View, chain: &[Node], recv_root: Option<NodeId>) -> Vec<AttachmentInput> {
+/// already has them; Progress tabs whose originating window (`window_head(t.node_id.or(v.node_id))`)
+/// is the receiving window are also skipped (so a branch window's plan linked to the main window
+/// is still sent to main); blank notes, empty tabs, and tabs whose tool call is gone are left out.
+/// Progress tabs include the originating chat's current plan items plus the user's own items.
+fn render(
+    app: &App,
+    v: &View,
+    chain: &[Node],
+    recv_window: Option<NodeId>,
+) -> Vec<AttachmentInput> {
     let mut out = vec![];
     for t in &v.tabs {
         if t.node_id.is_some_and(|n| chain.iter().any(|c| c.id == n)) {
@@ -258,8 +263,8 @@ fn render(app: &App, v: &View, chain: &[Node], recv_root: Option<NodeId>) -> Vec
             let origin = t.node_id.or(v.node_id);
             if origin.is_some_and(|n| {
                 chain.iter().any(|c| c.id == n)
-                    || recv_root
-                        .is_some_and(|r| crate::drivers::claude::root_of(app, n).ok() == Some(r))
+                    || recv_window
+                        .is_some_and(|w| app.store.window_head(n).ok().flatten() == Some(w))
             }) {
                 continue;
             }
@@ -921,5 +926,90 @@ mod tests {
 
         let (sent6, _, _) = f.send_turn(&chain, &chain);
         assert!(sent6.is_empty());
+    }
+
+    #[test]
+    fn branch_window_progress_tab_linked_to_main_window_is_sent_to_main() {
+        let f = Fixture::new();
+        let root = f.node(None, Role::User, NodeContent::default());
+        let a1 = f.node(Some(root.id), Role::Assistant, NodeContent::default());
+        let main_u = f.node(Some(a1.id), Role::User, NodeContent::default());
+        let main_a = f.node(Some(main_u.id), Role::Assistant, NodeContent::default());
+        let br_b_u = f.node(Some(a1.id), Role::User, NodeContent::default());
+        let br_b_a = f.node(Some(br_b_u.id), Role::Assistant, NodeContent::default());
+
+        f.app
+            .store
+            .update_plan(br_b_a.id, |tasks, _| {
+                tasks.push(PlanTask {
+                    id: "1".into(),
+                    subject: "Branch B plan item".into(),
+                    description: String::new(),
+                    active_form: None,
+                    status: TaskStatus::InProgress,
+                });
+                true
+            })
+            .unwrap();
+
+        let progress_tab = ViewTab {
+            kind: ViewKind::Progress,
+            title: "branch-progress".into(),
+            node_id: None,
+            tool_use_id: None,
+            path: None,
+            text: None,
+            media_type: None,
+            data: None,
+        };
+
+        // Branch B's Progress View linked to the main window (`root.id`).
+        create(
+            &f.app,
+            f.pid,
+            Some(br_b_a.id),
+            Some(root.id),
+            ViewState::Open,
+            vec![progress_tab],
+        )
+        .unwrap();
+
+        let main_chain = vec![root.clone(), a1.clone(), main_u, main_a];
+        let main_wins: Vec<_> = main_chain.iter().map(|n| n.id).collect();
+        let out_main = linked_context(&f.app, f.pid, &main_wins, &main_chain).unwrap();
+        assert_eq!(out_main.len(), 1);
+        assert!(
+            out_main[0].1.data.contains("Branch B plan item"),
+            "main window must receive branch B's linked Progress tab: {:?}",
+            out_main[0].1.data
+        );
+
+        // Branch B itself must still self-skip its own Progress tab if linked to branch B.
+        let (br_b_u_id, br_b_a_id) = (br_b_u.id, br_b_a.id);
+        let br_b_chain = vec![root, a1, br_b_u, br_b_a];
+        let br_b_wins: Vec<_> = br_b_chain.iter().map(|n| n.id).collect();
+        create(
+            &f.app,
+            f.pid,
+            Some(br_b_a_id),
+            Some(br_b_u_id),
+            ViewState::Open,
+            vec![ViewTab {
+                kind: ViewKind::Progress,
+                title: "self-branch-progress".into(),
+                node_id: None,
+                tool_use_id: None,
+                path: None,
+                text: None,
+                media_type: None,
+                data: None,
+            }],
+        )
+        .unwrap();
+        let out_b = linked_context(&f.app, f.pid, &br_b_wins, &br_b_chain).unwrap();
+        assert!(
+            out_b.is_empty(),
+            "branch B must still skip its own Progress tab: {out_b:?}"
+        );
     }
 }
