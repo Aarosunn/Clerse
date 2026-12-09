@@ -5,9 +5,21 @@
 //! Each handle is a strip straddling the window's edge: it starts `out` px outside the edge and
 //! reaches as far inside. A chat's handles hang off its body (`.cwin-body`, below the head), so
 //! their offsets count from the head's bottom; a View's hang off the whole View. Pure geometry in design px (canvas space at zoom 1: callers scale both
-//! the rect and the point alike); no element here, the window that owns the handles wires them.
+//! the rect and the point alike). [`resize_handles`] (C6) turns the rects into invisible
+//! elements with their cursors; the window that owns them wires what a press does.
 
-use gpui::{Bounds, CursorStyle, Point, point, size};
+use std::rc::Rc;
+
+use gpui::{
+    App, Bounds, CursorStyle, Div, InteractiveElement, MouseButton, MouseDownEvent, Point,
+    Stateful, StatefulInteractiveElement, Styled, Window, div, point, size,
+};
+
+use super::text_tip;
+use crate::tokens::u;
+
+/// The handles' tooltip, the artifact's `title` (index.html 2296, 3008).
+pub const RESIZE_TIP: &str = "Drag to resize, double-click for the default size";
 
 /// What a pointer press at a spot of a window would start.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -155,6 +167,48 @@ pub fn zone_at(
     }
     let head = Bounds::new(rect.origin, size(rect.size.width, head_h?));
     inside(head, p).then_some(HitZone::Head)
+}
+
+/// The invisible handle elements of a window `w` x `h` design px (spec `spec`, a head `head_h`
+/// tall: see [`zone_at`]), to lay over the window's own element (same origin): each is placed at
+/// its rect from [`HandleSpec::rects`], shows its zone's cursor and the artifact's tooltip, and
+/// calls `on_down` with its zone on a left press (the press stops there). Returned with their
+/// zones, in [`HandleSpec::rects`] order; corner last, so it is
+/// on top where it overlaps an edge strip: the same precedence as [`zone_at`].
+pub fn resize_handles(
+    spec: &HandleSpec,
+    w: f32,
+    h: f32,
+    head_h: Option<f32>,
+    on_down: impl Fn(HitZone, &MouseDownEvent, &mut Window, &mut App) + 'static,
+) -> Vec<(HitZone, Stateful<Div>)> {
+    let on_down = Rc::new(on_down);
+    let host = handle_host(Bounds::new(point(0., 0.), size(w, h)), head_h);
+    spec.rects(host)
+        .into_iter()
+        .map(|(zone, r)| {
+            let on = on_down.clone();
+            let el = div()
+                .id(match zone {
+                    HitZone::Right => "rs-r",
+                    HitZone::Bottom => "rs-b",
+                    HitZone::Corner => "rs-c",
+                    HitZone::Head => "rs-head",
+                })
+                .absolute()
+                .left(u(r.origin.x))
+                .top(u(r.origin.y))
+                .w(u(r.size.width))
+                .h(u(r.size.height))
+                .cursor(zone.cursor())
+                .tooltip(text_tip(RESIZE_TIP))
+                .on_mouse_down(MouseButton::Left, move |e, w, cx| {
+                    cx.stop_propagation();
+                    on(zone, e, w, cx)
+                });
+            (zone, el)
+        })
+        .collect()
 }
 
 #[cfg(test)]
