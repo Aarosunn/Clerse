@@ -146,6 +146,11 @@ impl Workbench {
             return;
         }
         let (pan, zoom) = ((self.camera.pan.x, self.camera.pan.y), self.camera.zoom);
+        // An open subagent panel moved the camera for itself: the one worth keeping is before it.
+        if self.agents_pans.holding((pan.0, pan.1, zoom)) {
+            self.cam_pending = None;
+            return;
+        }
         let Some(saved) = self.live_ref().and_then(|l| l.model.layout.as_ref()) else {
             return;
         };

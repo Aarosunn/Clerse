@@ -209,8 +209,8 @@ pub struct Workbench {
     pub(crate) expand_on_open: bool,
     /// The chat that was in full screen when the subagent strips last settled (`agents`).
     pub(crate) agents_expanded: Option<WinId>,
-    /// How far (screen px) opening a subagent panel moved the camera down; closing goes back.
-    pub(crate) agents_pan: f32,
+    /// How far (screen px) opening subagent panels moved the camera down; closing goes back.
+    pub(crate) agents_pans: agents::AgentsPans,
     /// `--fixture canvas-agents`: glide for the open panel on the first canvas frame.
     pub(crate) agents_on_open: bool,
 }
@@ -421,7 +421,7 @@ impl Workbench {
             folder_picker: crate::hub::picker::pick_with_yazi,
             expanded: None,
             agents_expanded: None,
-            agents_pan: 0.,
+            agents_pans: Default::default(),
             agents_on_open: false,
             expand_on_open: false,
         }

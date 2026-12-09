@@ -252,3 +252,25 @@ fn the_glide_estimate_matches_the_panel_layout_gives(cx: &mut TestAppContext) {
         "estimate {hint} vs laid out {h:?} at zoom {zoom}"
     );
 }
+
+/// F1b (Fable review): a zoom reset with the directory open moves the camera itself; closing the
+/// directory then leaves the camera there instead of gliding up from the new place.
+#[gpui::test]
+fn closing_the_directory_after_a_zoom_reset_leaves_the_camera_put(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with_agents(cx);
+    click_on(cx, "agents-bar-1");
+    assert!(open_directory(&wb, cx));
+    cx.simulate_keystrokes("0");
+    let reset = camera(&wb, cx);
+    assert!(
+        open_directory(&wb, cx),
+        "the reset leaves the directory open"
+    );
+    cx.simulate_keystrokes("escape");
+    assert!(!open_directory(&wb, cx));
+    assert_eq!(
+        camera(&wb, cx),
+        reset,
+        "no glide back from the reset camera"
+    );
+}
