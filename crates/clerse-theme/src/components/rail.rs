@@ -6,21 +6,30 @@ use crate::mark::mark;
 use crate::shapes;
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, InteractiveElement, IntoElement, ParentElement,
-    RenderOnce, StatefulInteractiveElement, Styled, Window, anchored, canvas, deferred, div, point,
-    px, size, svg,
+    RenderOnce, Stateful, StatefulInteractiveElement, Styled, Svg, Window, anchored, canvas,
+    deferred, div, point, px, size, svg,
 };
 use std::rc::Rc;
 
-/// What a rail button does.
+/// The rail's buttons, top to bottom (index.html `.rail`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RailAction {
+    /// The logo and the wordmark under it.
     Home,
-    Canvas,
+    /// Add: opens the drawer.
     New,
+    /// `?`: the keys sheet.
+    Keys,
+    /// Waiting on you.
     Inbox,
-    Daemon,
+    /// The Hub.
+    Clerse,
     Settings,
 }
+
+/// The logo's mark, and what is left of it while pressed.
+const LOGO_SIZE: f32 = 24.;
+const LOGO_PRESSED: f32 = 0.84;
 
 type RailHandler = Rc<dyn Fn(RailAction, &mut Window, &mut App)>;
 
@@ -44,7 +53,7 @@ pub fn rail(inbox: Option<u32>) -> Rail {
 }
 
 impl Rail {
-    /// Daemon socket down: the daemon button dims and says "offline" under it.
+    /// Daemon socket down: the rail says "offline" above its bottom buttons.
     pub fn disconnected(mut self, off: bool) -> Self {
         self.disconnected = off;
         self
@@ -209,18 +218,26 @@ fn drawer_element(d: AddDrawer, window: &Window) -> AnyElement {
         .into_any_element()
 }
 
-fn rail_button(a: RailAction, i: Icon, selected: bool, on: &Option<RailHandler>) -> AnyElement {
-    rail_button_in(a, i, selected, TEXT_SECONDARY, on)
-}
-
-fn rail_button_in(
+/// A 40 px rail button around `face`. `open` (the Add button while its drawer is out) keeps it
+/// filled.
+fn rail_button(
     a: RailAction,
-    i: Icon,
-    selected: bool,
-    idle: u32,
+    face: impl IntoElement,
+    open: bool,
     on: &Option<RailHandler>,
 ) -> AnyElement {
-    let b = div()
+    let b = rail_cell(a).flex_none().child(face);
+    let b = if open {
+        b.bg(color(RAIL_BUTTON))
+    } else {
+        b.hover(|s| s.bg(color(hover_fill(RAIL_GROUP))))
+    };
+    clickable(b, a, on)
+}
+
+/// The 40 px square every rail button sits in, named `rail-<action>`.
+fn rail_cell(a: RailAction) -> Stateful<Div> {
+    div()
         .id(gpui::ElementId::Name(format!("rail-{a:?}").into()))
         .debug_selector(move || format!("rail-{a:?}"))
         .size(u(40.))
@@ -228,27 +245,13 @@ fn rail_button_in(
         .items_center()
         .justify_center()
         .rounded(u(10.))
-        .flex_none()
-        .child(icon(
-            i,
-            u(RAIL_GLYPH),
-            color(if selected { TEXT } else { idle }),
-        ));
-    let b = if selected {
-        b.bg(color(RAIL_SELECTED))
-    } else {
-        b
-    };
+}
+
+/// `b` doing `a` on click, if the rail is live.
+fn clickable(b: Stateful<Div>, a: RailAction, on: &Option<RailHandler>) -> AnyElement {
     match on {
-        // The daemon button does nothing: it only names the connection on hover (below).
-        Some(_) if a == RailAction::Daemon => b.into_any_element(),
         Some(h) => {
             let h = h.clone();
-            let b = if selected {
-                b
-            } else {
-                b.hover(|s| s.bg(color(hover_fill(RAIL_GROUP))))
-            };
             b.cursor_pointer()
                 .on_click(move |_: &ClickEvent, w, cx| h(a, w, cx))
                 .into_any_element()
@@ -257,32 +260,41 @@ fn rail_button_in(
     }
 }
 
-/// The daemon button, with a small "Daemon running" / "offline" label beside it on hover (live
-/// mode only: `hover`). Invisible at rest, so it never changes a resting screen.
-fn daemon_button(b: AnyElement, offline: bool, hover: bool) -> AnyElement {
-    if !hover {
-        return b;
-    }
-    let label = if offline { "offline" } else { "Daemon running" };
-    div()
-        .id("rail-daemon-hover")
+fn glyph(i: Icon, c: u32) -> Svg {
+    icon(i, u(RAIL_GLYPH), color(c))
+}
+
+/// The mark on top: no fill, grey, brighter under the pointer and smaller while pressed
+/// (index.html `.rl-logo`). One layer per look: the mark paints its own colour.
+fn logo(on: &Option<RailHandler>) -> AnyElement {
+    const GROUP: &str = "rail-logo";
+    // An id per layer: gpui styles on a group's press only stateful elements.
+    let layer = |id: &'static str, size: f32, c: u32| {
+        div()
+            .id(id)
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(mark(u(size)).mono(color(c)))
+    };
+    let b = rail_cell(RailAction::Home)
         .relative()
-        .group("rail-daemon")
-        .child(b)
+        .group(GROUP)
+        .child(layer("logo-rest", LOGO_SIZE, TEXT_SECONDARY).group_hover(GROUP, |s| s.invisible()))
         .child(
-            div()
-                .absolute()
-                .left(u(48.))
-                .top(u(9.))
+            layer("logo-hover", LOGO_SIZE, TEXT_PROSE)
                 .invisible()
-                .group_hover("rail-daemon", |s| s.visible())
-                .px(u(7.))
-                .py(u(3.))
-                .rounded(u(6.))
-                .bg(color(RAISED_CARD))
-                .child(text(TYPE_TAB_META, TEXT_SECONDARY).child(label)),
+                .group_hover(GROUP, |s| s.visible())
+                .group_active(GROUP, |s| s.invisible()),
         )
-        .into_any_element()
+        .child(
+            layer("logo-press", LOGO_SIZE * LOGO_PRESSED, TEXT_PROSE)
+                .invisible()
+                .group_active(GROUP, |s| s.visible()),
+        );
+    clickable(b, RailAction::Home, on)
 }
 
 fn rail_group(buttons: Vec<AnyElement>) -> Div {
@@ -300,56 +312,30 @@ impl RenderOnce for Rail {
     fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
         let on = self.on_action;
         let open = self.drawer.is_some();
+        let plus = glyph(Icon::Plus, if open { TEXT } else { TEXT_SECONDARY });
         let new = div()
             .relative()
-            .child(rail_button(RailAction::New, Icon::Plus, open, &on))
+            .child(rail_button(RailAction::New, plus, open, &on))
             .children(self.drawer.map(|d| drawer_element(d, window)));
-        let logo = div()
-            .id("rail-Home")
-            .debug_selector(|| "rail-Home".into())
-            .size(u(40.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(u(10.))
-            .bg(color(RAIL_BUTTON))
-            // Grey in the rail (brand board).
-            .child(mark(u(24.)).mono(color(TEXT_SECONDARY)));
-        let logo = match &on {
-            Some(h) => {
-                let h = h.clone();
-                logo.cursor_pointer()
-                    .on_click(move |_: &ClickEvent, w, cx| h(RailAction::Home, w, cx))
-                    .into_any_element()
-            }
-            None => logo.into_any_element(),
-        };
-        let label = svg()
+        let word = svg()
             .path(WORDMARK_PATH)
             .w(u(14.))
             .h(u(42.3))
             .flex_none()
             .text_color(color(TEXT_SECONDARY));
         // The wordmark is the logo's caption: a click on it does what the logo does.
-        let label = div()
+        let word = div()
             .id("rail-wordmark")
             .debug_selector(|| "rail-wordmark".into())
-            .child(label);
-        let label = match &on {
-            Some(h) => {
-                let h = h.clone();
-                label
-                    .cursor_pointer()
-                    .on_click(move |_: &ClickEvent, w, cx| h(RailAction::Home, w, cx))
-                    .into_any_element()
-            }
-            None => label.into_any_element(),
-        };
+            .child(word);
+        let keys = mono(15., TEXT_SECONDARY)
+            .font_weight(WEIGHT_MEDIUM)
+            .child("?");
         let inbox = div()
             .relative()
             .child(rail_button(
                 RailAction::Inbox,
-                Icon::CircleAlert,
+                glyph(Icon::CircleAlert, TEXT_SECONDARY),
                 false,
                 &on,
             ))
@@ -357,6 +343,7 @@ impl RenderOnce for Rail {
                 self.inbox
                     .map(|n| badge(n).absolute().top(u(2.)).left(u(21.))),
             );
+        let button = |a, i| rail_button(a, glyph(i, TEXT_SECONDARY), false, &on);
         div()
             .absolute()
             .left_0()
@@ -368,42 +355,33 @@ impl RenderOnce for Rail {
             .items_center()
             .pt(u(20.))
             .pb(u(18.))
-            .child(logo)
-            .child(div().mt(u(18.)).child(label))
-            .child(div().mt(u(24.)).child(rail_group(vec![rail_button(
-                RailAction::Canvas,
-                Icon::Flow,
-                true,
-                &on,
-            )])))
+            .child(logo(&on))
+            .child(
+                div()
+                    .mt(u(18.))
+                    .child(clickable(word, RailAction::Home, &on)),
+            )
             .child(
                 div()
                     .mt(u(16.))
                     .child(rail_group(vec![new.into_any_element()])),
             )
             .child(div().flex_1())
-            .child(div().mb(u(11.)).child(inbox))
+            // Not drawn by the artifact (it has no daemon to lose): the canvas must still say so.
             .children(
                 self.disconnected
-                    .then(|| text(TYPE_TAB_META, TEXT_FAINT).mb(u(4.)).child("offline")),
+                    .then(|| text(TYPE_TAB_META, TEXT_FAINT).mb(u(8.)).child("offline")),
             )
+            .child(div().mb(u(22.)).child(rail_group(vec![rail_button(
+                RailAction::Keys,
+                keys,
+                false,
+                &on,
+            )])))
+            .child(div().mb(u(11.)).child(inbox))
             .child(rail_group(vec![
-                daemon_button(
-                    rail_button_in(
-                        RailAction::Daemon,
-                        Icon::Server,
-                        false,
-                        if self.disconnected {
-                            TEXT_FAINT
-                        } else {
-                            TEXT_SECONDARY
-                        },
-                        &on,
-                    ),
-                    self.disconnected,
-                    on.is_some(),
-                ),
-                rail_button(RailAction::Settings, Icon::Settings, false, &on),
+                button(RailAction::Clerse, Icon::ClerseOutline),
+                button(RailAction::Settings, Icon::Settings),
             ]))
     }
 }

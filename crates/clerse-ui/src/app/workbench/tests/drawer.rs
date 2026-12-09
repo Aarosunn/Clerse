@@ -61,27 +61,66 @@ fn opening_the_drawer_while_typing_leaves_insert(cx: &mut TestAppContext) {
     );
 }
 
-#[gpui::test]
-fn the_drawers_disabled_rows_do_nothing(cx: &mut TestAppContext) {
-    let (wb, cx) = open_live(cx);
-    open_drawer(cx);
-    sent(&wb, cx);
-    // Image and File (rows 2, 3) open the file picker since P3-fix; only Note is left.
-    click_on(cx, "add-row-1");
-    assert!(sent(&wb, cx).is_empty(), "Note sends nothing");
-    assert!(wb.read_with(cx, |t, _| t.add_open), "Note keeps it open");
+#[test]
+fn the_add_menu_rows_are_the_artifacts_chat_note_image_file() {
+    let labels: Vec<_> = ADD_ROWS.iter().map(|r| (r.label, r.disabled)).collect();
+    assert_eq!(
+        labels,
+        [
+            ("Chat", false),
+            ("Note", false),
+            ("Image", false),
+            ("File", false)
+        ]
+    );
 }
 
-/// V010 §4: the drawer's Progress row (live since G2; it was disabled, rewritten out of
-/// `the_drawers_disabled_rows_do_nothing`) makes the chat's one progress tab; its own items
-/// tick by click.
+/// The Note row (artifact `addView("note")`): an empty note in a View that is not linked, at
+/// the screen centre (saved as a placement once the daemon made it), and the drawer closes.
 #[gpui::test]
-fn the_progress_row_makes_the_chats_progress_tab_and_items_tick(cx: &mut TestAppContext) {
+fn the_note_row_makes_an_unlinked_empty_note_view_on_screen(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
     wb.update(cx, |t, _| t.live_mut().unwrap().model.select(Some(2)));
     open_drawer(cx);
     sent(&wb, cx);
-    click_on(cx, "add-row-4");
+    click_on(cx, "add-row-1");
+    let calls = sent(&wb, cx);
+    let Some(Call::ViewCreate {
+        linked_id: None,
+        tabs,
+        ..
+    }) = calls.first()
+    else {
+        panic!("{calls:?}")
+    };
+    assert_eq!(tabs[0].kind, clerse_protocol::ViewKind::Note);
+    assert!(!wb.read_with(cx, |t, _| t.add_open), "picking closes it");
+    view_answer(&wb, cx, a_view(3, tabs.clone()));
+    let calls = sent(&wb, cx);
+    assert!(matches!(&calls[..], [Call::CanvasSet { .. }]), "{calls:?}");
+    let (r, cam) = (
+        rect_of(&wb, cx, crate::viewer::view_win(3)),
+        wb.read_with(cx, |t, _| t.camera),
+    );
+    let c = chrome::canvas_rect(1600., 1000.);
+    let (sx, sy) = (cam.pan.x + r.x * cam.zoom, cam.pan.y + r.y * cam.zoom);
+    assert!(
+        sx >= c.x
+            && sy >= c.y
+            && sx + r.w * cam.zoom <= c.x + c.w
+            && sy + r.h * cam.zoom <= c.y + c.h,
+        "on screen: {r:?}"
+    );
+}
+
+/// V010 §4: a chat's progress tab (its drawer row went in C2a; C25u reaches it from the chat)
+/// makes the chat's one progress tab; its own items tick by click.
+#[gpui::test]
+fn the_progress_tab_is_made_for_the_chat_and_its_items_tick_by_click(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    wb.update(cx, |t, _| t.live_mut().unwrap().model.select(Some(2)));
+    sent(&wb, cx);
+    wb.update(cx, |t, cx| t.add_progress(cx));
     let calls = sent(&wb, cx);
     let Some(Call::ViewCreate { tabs, .. }) = calls.first() else {
         panic!("{calls:?}")

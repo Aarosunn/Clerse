@@ -163,10 +163,9 @@ Things the overnight agent could not do or decide alone. Nothing needed sudo.
       before any older Hub action (it is always the newest). Alternatives: send at once and make `u` a no-op with
       a status line; or a shorter hold. Canvas-card answers (y / a / n on the card) are not held.
 
-- [ ] **Run 7 P3-fix, left out (not small).** Add drawer "Note" stays disabled: a note View needs a text
-      editor inside a View tab (none exists; btw "Pin to viewer" notes are read-only). Image and File rows work
-      (`viewer::user_file_view`); an image tab still draws "image (type)", not the picture. Decide whether the
-      Note editor ships in v0.1.0 (V010-SPEC §4). (Hub Organize: decided, a v0.1.0 P1 item, V010-SPEC §9.)
+- [ ] **Run 7 P3-fix, left out (partly done in port run 2, C2a).** Done: an image tab draws its picture; Add
+      "Note" opens an empty, unlinked note View showing "Write a note". Left: the note editor itself (C2b); btw
+      "Pin to viewer" notes are still read-only. (Hub Organize: decided, a v0.1.0 P1 item, V010-SPEC §9.)
 
 ## Known gaps (v0.5 candidates, not bugs)
 - No IME composition; multi-select AskUserQuestion takes one answer.

@@ -26,6 +26,7 @@ impl ThreadWindow {
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         // Rendered inside the canvas zoom scope; the window's own scale applies below.
+        self.ensure_note(window, cx);
         let zoom = scale_of(window);
         let lod = self.lod(zoom);
         let id = self.win.id;
@@ -241,17 +242,23 @@ impl ThreadWindow {
         } else {
             self.with_tab_strip(body)
         };
-        // Resize handles over the frame (their strips reach 5 px past the edges), below the head.
+        // Resize handles over the frame (their strips reach 5 px past the edges): a chat's below
+        // the head, a View's over all of it. A press starts a resize, a double-click resets.
         let handles = crate::canvas::resize::resizable(w).then(|| {
             let on = self.on_event.clone();
+            let (spec, below_head) = crate::canvas::resize::handle_spec(w);
             ui::resize_handles(
-                &ui::HandleSpec::CHAT,
+                spec,
                 w.rect.w,
                 w.rect.h,
-                Some(tab_h * w.scale),
+                below_head.then_some(tab_h * w.scale),
                 move |zone, e, w, cx| {
                     on(WinEvent::Select(id), w, cx);
-                    on(WinEvent::Resize(id, zone, e.position), w, cx)
+                    if e.click_count == 2 {
+                        on(WinEvent::ResetSize(id), w, cx)
+                    } else {
+                        on(WinEvent::Resize(id, zone, e.position), w, cx)
+                    }
                 },
             )
             .into_iter()

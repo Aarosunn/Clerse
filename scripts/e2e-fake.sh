@@ -4,7 +4,9 @@
 #   -> kill and restart the daemon -> the tree comes back -> o opens a View of the reply's
 #   tool row -> the pointer drags the View by its head (its spot is saved), then nudges it (the
 #   spot moves by the pointer's move) -> a prompt whose turn builds a plan from the task tools
-#   (plan card) -> B asks a btw -> btw -> branch -> chat close / reopen (the final state).
+#   (plan card) -> B asks a btw -> btw -> branch -> chat close / reopen -> the pointer resizes
+#   the branch by its corner handle (its size is saved), nudges it, then double-clicks the handle
+#   (the default size comes back where it stands: the final state).
 # The pointer is a virtual device on the headless seat (scripts/lib/drive.sh, as in shot.sh);
 # its coordinates are the View's spot in the `view` shot. Two other mouse-only actions (a chat's
 # x, the btw's "Turn into branch") still make their daemon calls over the socket and the shots
@@ -224,7 +226,60 @@ shot closed                                       # the chat left the canvas
 q chat.canvas "{\"node_id\":$chat,\"off_canvas\":false}" >/dev/null
 nodes_ok "[.[] | select(.id == $chat)][0].content.off_canvas | not" || fail "chat did not reopen"
 sleep 2
-shot reopened                                     # the final state: back in its row with its branches
+shot reopened                                     # back in its row with its branches
+
+# Resize the branch "second" (a branch is a chat: the same handles) by its bottom-right corner
+# handle, as the View drag above: a drag at fixed px from the reopened shot saves the branch's
+# placement with its new size (canvas.set w / h), then a measured nudge of the corner from
+# where it was dropped must change the saved size by exactly the pointer's move over the zoom.
+# The minimap covers the corner in that shot, so `m` hides it first.
+branches_saved() { q canvas.get '{"project_id":1}' | jq '[.windows[] | select(.kind == "branch")] | length'; }
+[ "$(branches_saved)" = 0 ] || fail "resize: a branch was placed before its resize; layout: $(q canvas.get '{"project_id":1}')"
+branch_size() { q canvas.get '{"project_id":1}' | jq -c '[.windows[] | select(.kind == "branch") | {w, h}][0]'; }
+# branch_sized_by DX DY: the saved size is $branch_from grown by DX DY screen px (1 px slack),
+# at the camera's zoom.
+branch_sized_by() {
+  q canvas.get '{"project_id":1}' | jq -e --argjson from "$branch_from" --argjson dx "$1" --argjson dy "$2" \
+    '.camera.zoom as $z | [.windows[] | select(.kind == "branch")][0]
+      | ((.w - $from.w) * $z - $dx | fabs) <= 1 and ((.h - $from.h) * $z - $dy | fabs) <= 1' >/dev/null
+}
+keys -k Escape -s 300 m
+sleep 1
+pointer_hover 1562 864                            # the branch's corner handle (its edges: x 1564, y 866)
+pointer_down
+pointer_glide 1512 834
+sleep 0.5
+shot resize-held                                  # half-way: the branch follows the held corner
+pointer_glide 1462 804
+pointer_up
+park
+branch_sized() { q canvas.get '{"project_id":1}' | jq -e '[.windows[] | select(.kind == "branch" and .w > 0 and .h > 0)] | length == 1' >/dev/null; }
+until_ok 5 branch_sized ||
+  fail "resize: the branch's size was not saved (corner no longer at 1562,864?); layout: $(q canvas.get '{"project_id":1}')"
+branch_from=$(branch_size)
+pointer_drag 1462 804 1522 844                    # the nudge: +60, +40 px
+park
+until_ok 5 branch_sized_by 60 40 ||
+  fail "resize nudge: the saved size did not grow by (+60, +40) px at the zoom; was $branch_from, layout: $(q canvas.get '{"project_id":1}')"
+sleep 1
+shot resized                                      # the branch 40 / 20 screen px narrower / shorter
+
+# Double-click the same corner handle (where the nudge left it): the branch takes a new chat's
+# size again where it stands, saved once. The default for this 1600 x 1000 output
+# (layout::default_chat_size of the canvas less the rail 72 and frames 18, at the home zoom
+# 0.9): w = min(860, 1510 / 0.9 - 140) = 860, h = min(900, 964 / 0.9 - 200) = 871.11.
+branch_at() { q canvas.get '{"project_id":1}' | jq -c '[.windows[] | select(.kind == "branch") | {x, y}][0]'; }
+branch_spot=$(branch_at)
+branch_reset() {
+  q canvas.get '{"project_id":1}' | jq -e --argjson at "$branch_spot" '[.windows[] | select(.kind == "branch")][0]
+    | {x, y} == $at and .w == 860 and ((.h - (964 / 0.9 - 200)) | fabs) < 0.001' >/dev/null
+}
+pointer_dblclick 1522 844
+park
+until_ok 5 branch_reset ||
+  fail "reset: the branch did not take the default size 860 x 871.11 at $branch_spot; layout: $(q canvas.get '{"project_id":1}')"
+sleep 1
+shot size-reset                                   # the final state: the branch at a new chat's size
 # No zoomed-out overview after it: under headless sway a camera glide (the zoom keys) lands
 # seconds late and unevenly (seen: 89% or 80% two seconds after two steps from 90%).
 q node.list '{"project_id":1}' | jq -c '.[] | {id, parent_id, role, status, text: .content.text[0:60], tools: [.content.tools[]? | .name], off: .content.off_canvas}' > "$out/nodes.ndjson"

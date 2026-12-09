@@ -229,6 +229,15 @@ pub enum Body {
         plan: Vec<PlanStep>,
         mine: Vec<(String, bool)>,
     },
+    /// A View's image tab: the picture's bytes, drawn to fit the tab with its aspect kept.
+    /// `media_type` is `image/png|jpeg|gif|webp`.
+    Image {
+        media_type: String,
+        bytes: std::sync::Arc<[u8]>,
+    },
+    /// A View's note tab: an editor (`chat::note_editor`) holding `text`. The window draws the
+    /// editor entity the workbench keeps for the tab; `text` is what the daemon last stored.
+    Note { text: String },
     /// Nothing to draw (folded windows).
     Empty,
 }

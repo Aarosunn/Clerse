@@ -238,7 +238,7 @@ pub fn linked_context(
 }
 
 /// A View as attachments, one per tab. Progress tabs send nothing (the plan is Claude's own);
-/// a tab whose tool call is gone is left out.
+/// a tab whose tool call is gone and a blank note are left out.
 fn render(app: &App, v: &View) -> Vec<AttachmentInput> {
     let mut out = vec![];
     for t in &v.tabs {
@@ -249,6 +249,8 @@ fn render(app: &App, v: &View) -> Vec<AttachmentInput> {
         };
         let a = match t.kind {
             ViewKind::Progress | ViewKind::Unknown => None,
+            // A note nobody has written in yet (the Add menu makes it empty) has nothing to send.
+            ViewKind::Note if t.text.as_deref().is_none_or(|x| x.trim().is_empty()) => None,
             ViewKind::Image => t.data.clone().map(|data| AttachmentInput {
                 kind: AttachmentKind::Image,
                 name,
