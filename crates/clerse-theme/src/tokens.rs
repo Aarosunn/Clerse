@@ -711,6 +711,29 @@ pub const ATTEMPTS_COUNT_W: f32 = 26.;
 pub const ATTEMPTS_RIGHT: f32 = 86.;
 pub const ATTEMPTS_DISABLED_OPACITY: f32 = 0.35;
 
+/// Retry / edit / copy under a message of yours (`.mact`, index.html 565-571): icon colour
+/// (`#8D8A85`), a button under the pointer (`#2B2A29`, icon [`TEXT`]); 26 px buttons 2 px apart,
+/// 14 px icons; hidden 260 ms after the pointer leaves the message (`hideMa`), 2 px under it.
+pub const MSG_ACTION_TEXT: u32 = 0x8D8A85;
+pub const MSG_ACTION_HOVER: u32 = 0x2B2A29;
+pub const MSG_ACTION: f32 = 26.;
+pub const MSG_ACTION_GAP: f32 = 2.;
+pub const MSG_ACTION_ICON: f32 = 14.;
+pub const MSG_ACTIONS_DROP: f32 = 2.;
+pub const MSG_ACTIONS_HIDE_MS: u64 = 260;
+/// The copy button's tick after a copy (the artifact's `setTimeout(…, 1200)`).
+pub const MSG_COPIED_MS: u64 = 1200;
+/// The bubble's edit form (`.bubble.editing`, `.bedit-acts` 571-578): at most 560 px wide; the
+/// note in 12 px; Cancel / Save in 13 px ([`TEXT_SECONDARY`], under the pointer `#3A3836`); Save
+/// on [`CREAM`] (`#F1E3C8`, under the pointer `#FFF3DC`) in `#1E1D1C`.
+pub const MSG_EDIT_MAX_W: f32 = 560.;
+pub const MSG_EDIT_NOTE_SIZE: f32 = 12.;
+pub const MSG_EDIT_BUTTON_SIZE: f32 = 13.;
+pub const MSG_EDIT_BUTTON_HOVER: u32 = 0x3A3836;
+pub const MSG_EDIT_SAVE: u32 = CREAM;
+pub const MSG_EDIT_SAVE_HOVER: u32 = 0xFFF3DC;
+pub const MSG_EDIT_SAVE_TEXT: u32 = 0x1E1D1C;
+
 /// Permission mode pill (`.cwin-ctl button.pmode`): the quiet look (`#262524` / `#A9A7A2`,
 /// hover `#302E2D` / [`TEXT`]), plan (`#1F3036` / `#9CCBD8`, hover `#263B42`), and approvals
 /// off (Bypass: [`BRICK`] / [`CREAM`], hover `#C6523F`).

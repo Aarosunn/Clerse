@@ -1,0 +1,204 @@
+//! C18: what hangs under a message of yours. Retry, edit and copy (artifact `.mact`, index.html
+//! 565-571, `showMa` 2405): three 26 px buttons 2 px apart, 14 px icons in `MSG_ACTION_TEXT`, a
+//! button under the pointer `MSG_ACTION_HOVER` with [`TEXT`]. They sit at the bubble's right end,
+//! 2 px under it, while the pointer is on the message (and `MSG_ACTIONS_HIDE_MS` after it leaves);
+//! the caller places and shows them. And the bubble's edit form (`editBubble` 2440, CSS
+//! `.bedit-acts` 573-578): the editor, then a line with the note on the left and Cancel / Save.
+
+use super::*;
+use crate::icons::{Icon, icon};
+use gpui::prelude::FluentBuilder;
+use gpui::{
+    AnyElement, App, ClickEvent, ElementId, InteractiveElement, MouseButton, ParentElement,
+    SharedString, StatefulInteractiveElement, Styled, Window, div,
+};
+use std::rc::Rc;
+
+/// One button of the row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MsgAction {
+    Retry,
+    Edit,
+    Copy,
+}
+
+impl MsgAction {
+    /// Left to right, as the artifact lays them out.
+    pub const ALL: [MsgAction; 3] = [MsgAction::Retry, MsgAction::Edit, MsgAction::Copy];
+
+    /// The button's tooltip and name (the artifact's `title`).
+    pub fn tip(self) -> &'static str {
+        match self {
+            MsgAction::Retry => "Retry",
+            MsgAction::Edit => "Edit",
+            MsgAction::Copy => "Copy",
+        }
+    }
+
+    /// Its `debug_selector` stem: `<stem>-<id>`.
+    pub fn stem(self) -> &'static str {
+        match self {
+            MsgAction::Retry => "retry",
+            MsgAction::Edit => "edit",
+            MsgAction::Copy => "copy",
+        }
+    }
+
+    fn glyph(self, copied: bool) -> Icon {
+        match self {
+            MsgAction::Retry => Icon::MsgRetry,
+            MsgAction::Edit => Icon::MsgEdit,
+            MsgAction::Copy if copied => Icon::Check,
+            MsgAction::Copy => Icon::MsgCopy,
+        }
+    }
+}
+
+/// Hears a button click.
+pub type MsgActionHandler = Rc<dyn Fn(MsgAction, &mut Window, &mut App)>;
+
+/// The row's width: three buttons and two gaps (the artifact's `- 82` from the bubble's right).
+pub fn message_actions_w() -> f32 {
+    3. * MSG_ACTION + 2. * MSG_ACTION_GAP
+}
+
+/// Retry, edit, copy. `id` makes the buttons' ids and selectors unique (one row per message);
+/// `copied`: the copy button shows the tick (the artifact's 1.2 s `done`).
+pub fn message_actions(id: impl Into<SharedString>, copied: bool, on: MsgActionHandler) -> Div {
+    let id: SharedString = id.into();
+    let button = |a: MsgAction| {
+        let on = on.clone();
+        let el = format!("{}-{id}", a.stem());
+        let sel = el.clone();
+        let group: SharedString = el.clone().into();
+        div()
+            .id(ElementId::Name(el.into()))
+            .debug_selector(move || sel.clone())
+            .group(group.clone())
+            .size(u(MSG_ACTION))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(u(6.))
+            .cursor_pointer()
+            .hover(|s| s.bg(color(MSG_ACTION_HOVER)))
+            .tooltip(text_tip(a.tip()))
+            .child(
+                icon(a.glyph(copied), u(MSG_ACTION_ICON), color(MSG_ACTION_TEXT))
+                    .group_hover(group, |s| s.text_color(color(TEXT))),
+            )
+            // Keeps its press: the message under it would move the cursor or select on it.
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(move |_: &ClickEvent, w, cx| {
+                cx.stop_propagation();
+                on(a, w, cx)
+            })
+    };
+    div()
+        .flex()
+        .gap(u(MSG_ACTION_GAP))
+        .children(MsgAction::ALL.map(button))
+}
+
+/// How the edit form was left by a button.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EditEnd {
+    Cancel,
+    Save,
+}
+
+/// Hears Cancel or Save.
+pub type EditEndHandler = Rc<dyn Fn(EditEnd, &mut Window, &mut App)>;
+
+/// The note left of the buttons when the edit makes a new attempt (the artifact's `isLastAsk`
+/// wording; here every edit is a new attempt of its message, ADR 0016).
+pub const EDIT_NOTE: &str = "a new attempt; the old one is kept";
+
+/// The bubble while it is edited: `editor` (the caller's text field), then the note and Cancel /
+/// Save. As wide as `min(column, MSG_EDIT_MAX_W)`; the caller right-aligns it like the bubble.
+pub fn message_edit_form(editor: AnyElement, size: f32, on_end: EditEndHandler) -> Div {
+    let button = |end: EditEnd| {
+        let on_end = on_end.clone();
+        let (label, go) = match end {
+            EditEnd::Cancel => ("Cancel", false),
+            EditEnd::Save => ("Save", true),
+        };
+        let sel = format!("edit-{}", label.to_lowercase());
+        div()
+            .id(ElementId::Name(sel.clone().into()))
+            .debug_selector(move || sel.clone())
+            .px(u(11.))
+            .py(u(5.))
+            .rounded(u(7.))
+            .cursor_pointer()
+            .child(
+                text_w(
+                    MSG_EDIT_BUTTON_SIZE,
+                    if go {
+                        MSG_EDIT_SAVE_TEXT
+                    } else {
+                        TEXT_SECONDARY
+                    },
+                    if go {
+                        FontWeight::MEDIUM
+                    } else {
+                        FontWeight::NORMAL
+                    },
+                )
+                .child(label),
+            )
+            .when(go, |d| {
+                d.bg(color(MSG_EDIT_SAVE))
+                    .hover(|s| s.bg(color(MSG_EDIT_SAVE_HOVER)))
+            })
+            .when(!go, |d| d.hover(|s| s.bg(color(MSG_EDIT_BUTTON_HOVER))))
+            // Mouse down, not click: the field loses focus on the press, before a click lands.
+            .on_mouse_down(MouseButton::Left, move |_, w, cx| {
+                cx.stop_propagation();
+                on_end(end, w, cx)
+            })
+    };
+    let acts = div()
+        .flex()
+        .items_center()
+        .gap(u(8.))
+        .mt(u(8.))
+        .child(
+            text(MSG_EDIT_NOTE_SIZE, MSG_ACTION_TEXT)
+                .flex_1()
+                .child(EDIT_NOTE),
+        )
+        .child(button(EditEnd::Cancel))
+        .child(button(EditEnd::Save));
+    div().w_full().flex().justify_end().child(
+        div()
+            .debug_selector(|| "edit-form".to_string())
+            .w_full()
+            .max_w(u(MSG_EDIT_MAX_W))
+            .px(u(12.))
+            .py(u(10.))
+            .rounded(u(size * 1.2))
+            .bg(color(WINDOW_RAISED))
+            .child(editor)
+            .child(acts),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_row_is_retry_edit_copy_82_px_wide() {
+        let tips: Vec<_> = MsgAction::ALL.iter().map(|a| a.tip()).collect();
+        assert_eq!(tips, ["Retry", "Edit", "Copy"]);
+        assert_eq!(message_actions_w(), 82.);
+    }
+
+    #[test]
+    fn copied_swaps_only_the_copy_glyph_for_the_tick() {
+        assert_eq!(MsgAction::Copy.glyph(true), Icon::Check);
+        assert_eq!(MsgAction::Copy.glyph(false), Icon::MsgCopy);
+        assert_eq!(MsgAction::Retry.glyph(true), Icon::MsgRetry);
+    }
+}

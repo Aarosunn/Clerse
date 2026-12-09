@@ -126,6 +126,12 @@ icons! {
     // book-open, ISC): Edit and Write, WebFetch.
     FileDiff => "file-diff",
     BookOpen => "book-open",
+
+    // Retry, edit and copy under a message of yours (index.html `ICON`, 2391: the preview's own
+    // strokes, 2.2 wide; Lucide rotate-ccw, pen-line and copy shapes, ISC).
+    MsgRetry => "msg-retry",
+    MsgEdit => "msg-edit",
+    MsgCopy => "msg-copy",
 }
 
 impl Icon {

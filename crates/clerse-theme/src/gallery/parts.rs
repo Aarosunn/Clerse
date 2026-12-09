@@ -249,6 +249,30 @@ fn attempts_demo() -> Div {
         .child(pill("att-c", 2, 3, false))
 }
 
+/// Retry / edit / copy under a stand-in bubble (copy just used: its tick), and the bubble's edit
+/// form around a stand-in editor.
+fn message_actions_demo() -> Div {
+    let bubble = bubble_with(text(14., TEXT).child("Add retries to the client"), 14.);
+    let editor = text(14., TEXT)
+        .child("Add retries with backoff to the client")
+        .into_any_element();
+    div()
+        .flex()
+        .flex_col()
+        .gap(u(6.))
+        .child(bubble)
+        .child(div().flex().justify_end().child(message_actions(
+            s("gallery"),
+            true,
+            std::rc::Rc::new(|_, _, _| {}),
+        )))
+        .child(message_edit_form(
+            editor,
+            14.,
+            std::rc::Rc::new(|_, _, _| {}),
+        ))
+}
+
 /// The mode pill in each tone: ask and auto quiet, plan tinted, bypass = approvals off.
 fn mode_pills_demo() -> Div {
     let pill = |m: &'static str, tone| {
@@ -385,6 +409,10 @@ pub(super) fn parts_page() -> impl IntoElement {
         .child(at((640., 466., 400., 160.)).child(about_demo()))
         .child(at((640., 640., 400., 16.)).child(caption("attempts pill: 1/2, 2/3 ran tools, 3/3")))
         .child(at((640., 670., 300., 120.)).child(attempts_demo()))
+        .child(at((40., 290., 340., 16.)).child(caption(
+            "under your message: retry / edit / copy, and the edit form",
+        )))
+        .child(at((40., 316., 340., 190.)).child(message_actions_demo()))
         .child(at((640., 800., 400., 16.)).child(caption(
             "expanded window: no fold, canvas behind the head, deep shadow",
         )))
