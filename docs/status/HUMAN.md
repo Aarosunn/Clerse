@@ -58,6 +58,22 @@ Things the overnight agent could not do or decide alone. Nothing needed sudo.
       keys-only. Tests: `a_decision_click_*` in `crates/clerse-ui/src/app/workbench/tests/`.
 
 ## To do yourself
+- [ ] **Port run night 1 (2026-12-08), calls for you:**
+      (1) a plan-turn flag on `PermissionRequest` (protocol change; Waiting cannot tell a plan turn's request today);
+      (2) held Waiting answers (the 5 s undo window) are lost if the app quits inside it;
+      (3) the daemon's `note_activity` runs its query under the store mutex;
+      (4) Hub undo matches a daemon answer to its in-flight step by call equality: a new action sending the same call as
+      an in-flight undo/redo is taken for it (Hfix builder's doubt);
+      (5) Waiting's held-answer toasts are lowercase (`undid allowed once: …`) while the Hub stack says `Undid: …`;
+      (6) Waiting's always-allow names the exact tool (`always allow Edit here`), departing from menu.js "edits";
+      (7) Settings > Permissions keeps a Model row the artifact lacks (where the default model lives is undecided).
+- [ ] **Port run night 1, cleanup (all git-ignored scratch, safe to delete once you have looked):**
+      `target-port-run/tmp/*`, `target-port-run/laneB`, `target-port-run/laneC`, `target-port-run/wt-H2b-t1*`; the
+      worktrees `git worktree remove target-port-run/wt-B` and `…/wt-C` (branches `lane-b`/`lane-c` are merged into main);
+      the target dirs `target-port-run/target-B`, `target-C`, `target-t1`; lane C's dev databases under its
+      `CLERSE_DATA_DIR`; misnamed H8a preview shots in `target-port-run/shots/`. Stop the run's helpers:
+      `systemctl --user stop port-watchdog.timer port-artifact-http` and the agent watcher (`kill $(cat target-port-run/logs/watcher.pid)`).
+      External-account scripts live in `target-port-run/bin/` (`run-c2`, `run-agy`, `run-retry`, `watch-agents.py`).
 - [ ] **Persistent processes (ADR 0009), run 6 / review-7:** (1) background shells now die with their parked process
       (killed, evicted, idle timeout, daemon stop): wanted? Recorded trigger: `fixtures/claude/bg_idle.ndjson`, a finished
       shell wakes the CLI into a paid, unseen turn; the daemon kills such a process at once and logs it. (2) The default
