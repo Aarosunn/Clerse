@@ -106,6 +106,11 @@ fn the_strip_stands_above_the_head_and_its_tabs_open_pick_clear_and_quiet(cx: &m
     assert!(win(&wb, cx).agents.is_some());
     click_on(cx, "win-max-frame-1");
     assert!(win(&wb, cx).agents.is_some(), "put back: the strip stands");
+    assert_eq!(
+        wb.read_with(cx, |t, _| t.camera),
+        before,
+        "put back: the camera is where it was"
+    );
 
     click_on(cx, "agents-bar-1");
     click_on(cx, "agent-clear-1");
@@ -114,7 +119,10 @@ fn the_strip_stands_above_the_head_and_its_tabs_open_pick_clear_and_quiet(cx: &m
         !win(&wb, cx).agents.unwrap().panel.unwrap().can_clear,
         "nothing finished is left"
     );
-    assert!(sent(&wb, cx).is_empty(), "the strip sends nothing");
+    assert!(
+        sent_all(&wb, cx).is_empty(),
+        "the strip sends nothing, not even another subagent.list"
+    );
 }
 
 /// The live chat (window 1) with one running and one done subagent, on a 1600 x 1000 window.
@@ -160,7 +168,7 @@ fn esc_closes_the_open_directory_and_the_camera_goes_back(cx: &mut TestAppContex
     assert!(win(&wb, cx).agents.is_some(), "the strip stays");
     cx.simulate_keystrokes("escape");
     assert_eq!(camera(&wb, cx), before, "shut already: Esc does nothing");
-    assert!(sent(&wb, cx).is_empty());
+    assert!(sent_all(&wb, cx).is_empty());
 }
 
 #[gpui::test]
