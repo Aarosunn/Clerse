@@ -61,6 +61,8 @@ pub(crate) struct App {
     pub(crate) asides: Mutex<std::collections::HashMap<clerse_protocol::AsideId, Arc<Notify>>>,
     /// Idle persistent `claude` processes (P1, ADR 0009); running turns hold theirs themselves.
     pub(crate) live: execution::pool::Pool,
+    /// Per-chat subagents tracked during this daemon's lifetime (`subagent.list`, `subagent_updated`).
+    pub(crate) subagents: features::subagents::Subagents,
     pub claude_bin: PathBuf,
     /// Connections, turns and timers, so shutdown can stop them all (and kill `claude`).
     tasks: Mutex<JoinSet<()>>,
@@ -219,6 +221,7 @@ impl App {
             turns: Mutex::new(Default::default()),
             asides: Mutex::new(Default::default()),
             live: Default::default(),
+            subagents: Default::default(),
             claude_bin: PathBuf::new(),
             tasks: Mutex::new(JoinSet::new()),
         })
@@ -269,6 +272,7 @@ pub async fn start(config: Config) -> io::Result<Handle> {
                 turns: Mutex::new(Default::default()),
                 asides: Mutex::new(Default::default()),
                 live: Default::default(),
+                subagents: Default::default(),
                 claude_bin: config.claude_bin,
                 tasks: Mutex::new(JoinSet::new()),
             });

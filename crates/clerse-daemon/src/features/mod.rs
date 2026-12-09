@@ -7,5 +7,6 @@ pub mod collections;
 pub mod commands;
 pub mod context;
 pub mod plan;
+pub mod subagents;
 pub mod usage;
 pub mod views;

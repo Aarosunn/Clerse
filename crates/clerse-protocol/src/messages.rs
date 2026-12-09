@@ -309,6 +309,10 @@ pub enum Call {
     /// has run for that chat. `not_found` for an unknown node.
     #[serde(rename = "chat.commands")]
     ChatCommands { node_id: NodeId },
+    /// → `Subagent[]`: subagents spawned in `node_id`'s chat during this daemon's lifetime,
+    /// oldest first. Empty when none have run. `not_found` for an unknown node.
+    #[serde(rename = "subagent.list")]
+    SubagentList { node_id: NodeId },
 }
 
 fn default_cost_days() -> u32 {

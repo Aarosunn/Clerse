@@ -542,6 +542,13 @@ impl Run {
                             CliEvent::AssistantText(_)
                             | CliEvent::MessageUuid(_)
                             | CliEvent::CommandsChanged(_)
+                            | CliEvent::SubagentToolUse(_)
+                            | CliEvent::SubagentToolResult(_)
+                            | CliEvent::TaskStarted(_)
+                            | CliEvent::TaskProgress(_)
+                            | CliEvent::TaskUpdated { .. }
+                            | CliEvent::TaskNotification(_)
+                            | CliEvent::SubagentResult(_)
                             | CliEvent::ControlResponse { .. } => {}
                             CliEvent::Result {
                                 text,

@@ -2,7 +2,7 @@
 
 use crate::control::permissions;
 use crate::drivers::claude::{self, bad_request, internal, not_found};
-use crate::features::{chat, collections, commands, context};
+use crate::features::{chat, collections, commands, context, subagents};
 use crate::{App, NO_PROJECT, execution};
 use clerse_protocol::{
     Call, CanvasLayout, Event, Node, NodeContent, NodeStatus, Outcome, ProjectId, Request,
@@ -652,6 +652,7 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
             to_value(report)
         }
         Call::ChatCommands { node_id } => to_value(commands::list(app, node_id)?),
+        Call::SubagentList { node_id } => to_value(subagents::list(app, node_id)?),
     }
 }
 

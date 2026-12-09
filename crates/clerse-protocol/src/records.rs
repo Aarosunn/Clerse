@@ -865,6 +865,57 @@ pub struct SlashCommand {
     pub terminal_only: bool,
 }
 
+/// Lifecycle state of a subagent spawned by an `Agent` tool call.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SubagentStatus {
+    Running,
+    Done,
+    Failed,
+    /// A value this build does not know (a newer daemon).
+    #[serde(other)]
+    Unknown,
+}
+
+/// One subagent spawned during a chat turn (`subagent.list`, `subagent_updated`).
+/// Claude reports the subagent's model (`message.model` / `tool_use_result.resolvedModel`),
+/// never its effort level (verified on CLI 2.1.339, `fixtures/claude/subagent.ndjson`).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct Subagent {
+    /// The parent turn's `Agent` `tool_use_id` (unique per spawn).
+    pub tool_use_id: String,
+    /// The CLI's `task_id` / `agent_id` when reported (`task_started` / `tool_use_result.agentId`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<String>,
+    /// The assistant node whose turn spawned this subagent, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_id: Option<NodeId>,
+    /// Short task label from the spawn input (`description`) or `task_started`.
+    pub description: String,
+    /// Agent type (e.g. `"general-purpose"`, `"Explore"`, `"Plan"`), when reported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subagent_type: Option<String>,
+    /// Resolved model reported by the CLI (falling back to the requested `input.model` until the
+    /// first subagent message arrives). Effort is never reported by the CLI and is omitted here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    pub status: SubagentStatus,
+    /// Total tool calls made by this subagent.
+    #[serde(default)]
+    pub tool_call_count: u32,
+    /// Up to the last 3 tool calls, newest first, each a short one-line label (e.g. `"Read a.txt"`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recent_tools: Vec<String>,
+    /// The subagent's own `TaskCreate` / `TaskUpdate` steps, if any (never mixed into `plan.get`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<PlanTask>,
+    /// Unix ms (daemon clock) when the subagent was spawned.
+    pub started_at: i64,
+    /// Unix ms (daemon clock) when the subagent finished or failed. `None` while running.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_at: Option<i64>,
+}
+
 /// Tree preorder of `nodes`: `(index into nodes, depth)`. Siblings and roots sort by id
 /// (creation order). A node whose parent is missing is treated as a root.
 /// Daemon uses it to order `node.list`; clients use it to keep order after events.

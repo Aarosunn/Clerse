@@ -52,6 +52,27 @@ pub enum CliEvent {
     },
     /// Plan rate-limit windows from a `rate_limit_event` line (`unifiedWindows`).
     RateLimit(Vec<(String, UsageWindow)>),
+    /// A subagent's own tool call (`assistant` line with a non-null `parent_tool_use_id`).
+    /// Never turned into a top-level chat `ToolCall`.
+    SubagentToolUse(Box<SubagentToolUseLine>),
+    /// A subagent's own tool result (`user` line with a non-null `parent_tool_use_id`).
+    /// Used only to track the subagent's own `TaskCreate` / `TaskUpdate` steps.
+    SubagentToolResult(SubagentToolResultLine),
+    /// Top-level `system:task_started` line (subagents and background tasks).
+    TaskStarted(TaskStartedLine),
+    /// Top-level `system:task_progress` line.
+    TaskProgress(TaskProgressLine),
+    /// Top-level `system:task_updated` line (carries `task_id`, no `tool_use_id`).
+    TaskUpdated {
+        task_id: String,
+        status: Option<String>,
+        end_time: Option<i64>,
+    },
+    /// Top-level `system:task_notification` line.
+    TaskNotification(TaskNotificationLine),
+    /// Subagent summary metadata carried on the spawn's top-level `tool_result` line
+    /// (`tool_use_result`: `agentId`, `agentType`, `resolvedModel`, `totalToolUseCount`, ...).
+    SubagentResult(SubagentResultLine),
     Result {
         text: String,
         is_error: bool,
@@ -68,6 +89,63 @@ pub struct CommandMeta {
     pub name: String,
     pub description: Option<String>,
     pub argument_hint: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SubagentToolUseLine {
+    pub parent_tool_use_id: String,
+    pub tool_use_id: String,
+    pub name: String,
+    pub input: Value,
+    pub model: Option<String>,
+    pub agent_id: Option<String>,
+    pub subagent_type: Option<String>,
+    pub task_description: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SubagentToolResultLine {
+    pub parent_tool_use_id: String,
+    pub tool_use_id: String,
+    pub content: String,
+    pub is_error: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskStartedLine {
+    pub task_id: Option<String>,
+    pub tool_use_id: Option<String>,
+    pub description: Option<String>,
+    pub subagent_type: Option<String>,
+    pub task_type: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskProgressLine {
+    pub task_id: Option<String>,
+    pub tool_use_id: Option<String>,
+    pub description: Option<String>,
+    pub subagent_type: Option<String>,
+    pub tool_uses: Option<u32>,
+    pub last_tool_name: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskNotificationLine {
+    pub task_id: Option<String>,
+    pub tool_use_id: Option<String>,
+    pub status: Option<String>,
+    pub tool_uses: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SubagentResultLine {
+    pub tool_use_id: String,
+    pub agent_id: Option<String>,
+    pub agent_type: Option<String>,
+    pub status: Option<String>,
+    pub resolved_model: Option<String>,
+    pub total_tool_use_count: Option<u32>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -95,8 +173,48 @@ pub fn parse_line(line: &str) -> Vec<CliEvent> {
     let s = |v: &Value| v.as_str().map(str::to_owned);
     let mut out = Vec::new();
     let ty = v["type"].as_str().unwrap_or("");
-    // Subagent internals (Task tool) carry the parent's tool_use id; they are not this turn's text.
+    // Subagent internals carry the parent `Agent` call's tool_use id: never emit them as
+    // top-level turn text, tool calls, or resume UUIDs. Only subagent tool calls/results are
+    // extracted into dedicated `Subagent*` events; subagent text and stream events stay ignored.
     if matches!(ty, "assistant" | "user" | "stream_event") && !v["parent_tool_use_id"].is_null() {
+        let Some(parent) = s(&v["parent_tool_use_id"]).filter(|p| !p.is_empty()) else {
+            return out;
+        };
+        match ty {
+            "assistant" => {
+                let model = s(&v["message"]["model"]);
+                let agent_id = s(&v["agent_id"]);
+                let subagent_type = s(&v["subagent_type"]);
+                let task_description = s(&v["task_description"]);
+                for block in v["message"]["content"].as_array().into_iter().flatten() {
+                    if block["type"] == "tool_use" {
+                        out.push(CliEvent::SubagentToolUse(Box::new(SubagentToolUseLine {
+                            parent_tool_use_id: parent.clone(),
+                            tool_use_id: s(&block["id"]).unwrap_or_default(),
+                            name: s(&block["name"]).unwrap_or_default(),
+                            input: block["input"].clone(),
+                            model: model.clone(),
+                            agent_id: agent_id.clone(),
+                            subagent_type: subagent_type.clone(),
+                            task_description: task_description.clone(),
+                        })));
+                    }
+                }
+            }
+            "user" => {
+                for block in v["message"]["content"].as_array().into_iter().flatten() {
+                    if block["type"] == "tool_result" {
+                        out.push(CliEvent::SubagentToolResult(SubagentToolResultLine {
+                            parent_tool_use_id: parent.clone(),
+                            tool_use_id: s(&block["tool_use_id"]).unwrap_or_default(),
+                            content: tool_result_text(&block["content"]),
+                            is_error: block["is_error"].as_bool().unwrap_or(false),
+                        }));
+                    }
+                }
+            }
+            _ => {}
+        }
         return out;
     }
     // On an API error the CLI writes a synthetic assistant line holding the error text, then the
@@ -129,6 +247,59 @@ pub fn parse_line(line: &str) -> Vec<CliEvent> {
             let cmds = parse_commands_changed(&v["commands"]);
             if !cmds.is_empty() {
                 out.push(CliEvent::CommandsChanged(cmds));
+            }
+        }
+        "system" if v["subtype"] == "task_started" => {
+            let task_id = s(&v["task_id"]).filter(|x| !x.is_empty());
+            let tool_use_id = s(&v["tool_use_id"]).filter(|x| !x.is_empty());
+            if task_id.is_some() || tool_use_id.is_some() {
+                out.push(CliEvent::TaskStarted(TaskStartedLine {
+                    task_id,
+                    tool_use_id,
+                    description: s(&v["description"]),
+                    subagent_type: s(&v["subagent_type"]),
+                    task_type: s(&v["task_type"]),
+                }));
+            }
+        }
+        "system" if v["subtype"] == "task_progress" => {
+            let task_id = s(&v["task_id"]).filter(|x| !x.is_empty());
+            let tool_use_id = s(&v["tool_use_id"]).filter(|x| !x.is_empty());
+            if task_id.is_some() || tool_use_id.is_some() {
+                out.push(CliEvent::TaskProgress(TaskProgressLine {
+                    task_id,
+                    tool_use_id,
+                    description: s(&v["description"]),
+                    subagent_type: s(&v["subagent_type"]),
+                    tool_uses: v["usage"]["tool_uses"]
+                        .as_u64()
+                        .and_then(|n| u32::try_from(n).ok()),
+                    last_tool_name: s(&v["last_tool_name"]),
+                }));
+            }
+        }
+        "system" if v["subtype"] == "task_updated" => {
+            if let Some(task_id) = s(&v["task_id"]).filter(|x| !x.is_empty()) {
+                let patch = &v["patch"];
+                out.push(CliEvent::TaskUpdated {
+                    task_id,
+                    status: s(&patch["status"]).or_else(|| s(&v["status"])),
+                    end_time: patch["end_time"].as_i64(),
+                });
+            }
+        }
+        "system" if v["subtype"] == "task_notification" => {
+            let task_id = s(&v["task_id"]).filter(|x| !x.is_empty());
+            let tool_use_id = s(&v["tool_use_id"]).filter(|x| !x.is_empty());
+            if task_id.is_some() || tool_use_id.is_some() {
+                out.push(CliEvent::TaskNotification(TaskNotificationLine {
+                    task_id,
+                    tool_use_id,
+                    status: s(&v["status"]),
+                    tool_uses: v["usage"]["tool_uses"]
+                        .as_u64()
+                        .and_then(|n| u32::try_from(n).ok()),
+                }));
             }
         }
         "stream_event" => {
@@ -166,14 +337,22 @@ pub fn parse_line(line: &str) -> Vec<CliEvent> {
             }
         }
         "user" => {
+            let mut first_tool_use_id = None;
             for block in v["message"]["content"].as_array().into_iter().flatten() {
                 if block["type"] == "tool_result" {
+                    let tool_use_id = s(&block["tool_use_id"]).unwrap_or_default();
+                    if first_tool_use_id.is_none() && !tool_use_id.is_empty() {
+                        first_tool_use_id = Some(tool_use_id.clone());
+                    }
                     out.push(CliEvent::ToolResult {
-                        tool_use_id: s(&block["tool_use_id"]).unwrap_or_default(),
+                        tool_use_id,
                         content: tool_result_text(&block["content"]),
                         is_error: block["is_error"].as_bool().unwrap_or(false),
                     });
                 }
+            }
+            if let Some(meta) = parse_subagent_result(&v["tool_use_result"], first_tool_use_id) {
+                out.push(CliEvent::SubagentResult(meta));
             }
         }
         "control_request" => {
@@ -230,6 +409,32 @@ pub fn parse_line(line: &str) -> Vec<CliEvent> {
         _ => {}
     }
     out
+}
+
+/// Extract subagent metadata from a top-level `user` line's `tool_use_result` object.
+/// Only matches when subagent-identifying keys (`agentId`, `agentType`, or `resolvedModel`) are
+/// present, so ordinary tool results never emit a `SubagentResult`.
+fn parse_subagent_result(v: &Value, tool_use_id: Option<String>) -> Option<SubagentResultLine> {
+    let obj = v.as_object()?;
+    let tool_use_id = tool_use_id.filter(|id| !id.is_empty())?;
+    let s = |k: &str| obj.get(k).and_then(Value::as_str).map(str::to_owned);
+    let agent_id = s("agentId");
+    let agent_type = s("agentType");
+    let resolved_model = s("resolvedModel");
+    if agent_id.is_none() && agent_type.is_none() && resolved_model.is_none() {
+        return None;
+    }
+    Some(SubagentResultLine {
+        tool_use_id,
+        agent_id,
+        agent_type,
+        status: s("status"),
+        resolved_model,
+        total_tool_use_count: obj
+            .get("totalToolUseCount")
+            .and_then(Value::as_u64)
+            .and_then(|n| u32::try_from(n).ok()),
+    })
 }
 
 /// Parse `system:commands_changed`'s `commands` array defensively. Prefers `menuDescription`
@@ -425,32 +630,139 @@ mod tests {
     }
 
     #[test]
-    fn subagent_lines_are_ignored() {
+    fn subagent_text_and_stream_events_are_ignored_while_subagent_tool_results_stay_scoped() {
         let sub = |t: &str, body: &str| {
             format!(r#"{{"type":"{t}","parent_tool_use_id":"toolu_1",{body}}}"#)
         };
-        let lines = [
-            sub(
-                "assistant",
-                r#""message":{"content":[{"type":"text","text":"inner"}]}"#,
-            ),
-            sub(
-                "stream_event",
-                r#""event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"inner"}}"#,
-            ),
-            sub(
-                "user",
-                r#""message":{"content":[{"type":"tool_result","tool_use_id":"t","content":"x"}]}"#,
-            ),
-        ];
-        for l in &lines {
-            assert_eq!(parse_line(l), vec![], "{l}");
-        }
-        // The same line with a null parent is the main agent's and is kept.
-        let main = lines[0].replace(r#""toolu_1""#, "null");
+        let text_line = sub(
+            "assistant",
+            r#""message":{"content":[{"type":"text","text":"inner"}]}"#,
+        );
+        let delta_line = sub(
+            "stream_event",
+            r#""event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"inner"}}"#,
+        );
+        assert_eq!(parse_line(&text_line), vec![], "{text_line}");
+        assert_eq!(parse_line(&delta_line), vec![], "{delta_line}");
+
+        // Subagent tool_result produces a scoped SubagentToolResult, never a top-level ToolResult.
+        let res_line = sub(
+            "user",
+            r#""message":{"content":[{"type":"tool_result","tool_use_id":"t","content":"x"}]}"#,
+        );
+        assert_eq!(
+            parse_line(&res_line),
+            vec![CliEvent::SubagentToolResult(SubagentToolResultLine {
+                parent_tool_use_id: "toolu_1".into(),
+                tool_use_id: "t".into(),
+                content: "x".into(),
+                is_error: false,
+            })]
+        );
+
+        // The same assistant text line with a null parent is the main agent's and is kept.
+        let main = text_line.replace(r#""toolu_1""#, "null");
         assert_eq!(
             parse_line(&main),
             vec![CliEvent::AssistantText("inner".into())]
+        );
+    }
+
+    #[test]
+    fn subagent_lifecycle_and_tool_use_lines_parse_defensively() {
+        let started = r#"{"type":"system","subtype":"task_started","task_id":"a9c","tool_use_id":"toolu_1","description":"Read files","subagent_type":"general-purpose","task_type":"local_agent","unknown":1}"#;
+        assert_eq!(
+            parse_line(started),
+            vec![CliEvent::TaskStarted(TaskStartedLine {
+                task_id: Some("a9c".into()),
+                tool_use_id: Some("toolu_1".into()),
+                description: Some("Read files".into()),
+                subagent_type: Some("general-purpose".into()),
+                task_type: Some("local_agent".into()),
+            })]
+        );
+
+        let progress = r#"{"type":"system","subtype":"task_progress","task_id":"a9c","tool_use_id":"toolu_1","description":"Reading a.txt","subagent_type":"general-purpose","usage":{"tool_uses":3,"total_tokens":100},"last_tool_name":"Read"}"#;
+        assert_eq!(
+            parse_line(progress),
+            vec![CliEvent::TaskProgress(TaskProgressLine {
+                task_id: Some("a9c".into()),
+                tool_use_id: Some("toolu_1".into()),
+                description: Some("Reading a.txt".into()),
+                subagent_type: Some("general-purpose".into()),
+                tool_uses: Some(3),
+                last_tool_name: Some("Read".into()),
+            })]
+        );
+
+        let sub_tool = r#"{"type":"assistant","parent_tool_use_id":"toolu_1","agent_id":"a9c","subagent_type":"general-purpose","task_description":"Read files","message":{"model":"claude-haiku-5-5","content":[{"type":"tool_use","id":"toolu_sub","name":"Read","input":{"file_path":"/p/a.txt"}}]}}"#;
+        assert_eq!(
+            parse_line(sub_tool),
+            vec![CliEvent::SubagentToolUse(Box::new(SubagentToolUseLine {
+                parent_tool_use_id: "toolu_1".into(),
+                tool_use_id: "toolu_sub".into(),
+                name: "Read".into(),
+                input: json!({"file_path": "/p/a.txt"}),
+                model: Some("claude-haiku-5-5".into()),
+                agent_id: Some("a9c".into()),
+                subagent_type: Some("general-purpose".into()),
+                task_description: Some("Read files".into()),
+            }))]
+        );
+
+        let updated = r#"{"type":"system","subtype":"task_updated","task_id":"a9c","patch":{"status":"completed","end_time":1796725333966}}"#;
+        assert_eq!(
+            parse_line(updated),
+            vec![CliEvent::TaskUpdated {
+                task_id: "a9c".into(),
+                status: Some("completed".into()),
+                end_time: Some(1_796_725_333_966),
+            }]
+        );
+
+        let notif = r#"{"type":"system","subtype":"task_notification","task_id":"a9c","tool_use_id":"toolu_1","status":"completed","usage":{"tool_uses":6}}"#;
+        assert_eq!(
+            parse_line(notif),
+            vec![CliEvent::TaskNotification(TaskNotificationLine {
+                task_id: Some("a9c".into()),
+                tool_use_id: Some("toolu_1".into()),
+                status: Some("completed".into()),
+                tool_uses: Some(6),
+            })]
+        );
+
+        let res = r#"{"type":"user","parent_tool_use_id":null,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"done"}]},"tool_use_result":{"status":"completed","agentId":"a9c","agentType":"general-purpose","resolvedModel":"claude-haiku-5-5","totalToolUseCount":6}}"#;
+        assert_eq!(
+            parse_line(res),
+            vec![
+                CliEvent::ToolResult {
+                    tool_use_id: "toolu_1".into(),
+                    content: "done".into(),
+                    is_error: false,
+                },
+                CliEvent::SubagentResult(SubagentResultLine {
+                    tool_use_id: "toolu_1".into(),
+                    agent_id: Some("a9c".into()),
+                    agent_type: Some("general-purpose".into()),
+                    status: Some("completed".into()),
+                    resolved_model: Some("claude-haiku-5-5".into()),
+                    total_tool_use_count: Some(6),
+                }),
+            ]
+        );
+
+        // Missing ids or unknown subtypes are ignored, never fatal.
+        assert_eq!(
+            parse_line(r#"{"type":"system","subtype":"task_started"}"#),
+            vec![]
+        );
+        assert_eq!(
+            parse_line(r#"{"type":"system","subtype":"task_updated"}"#),
+            vec![]
+        );
+        assert_eq!(
+            parse_line(r#"{"type":"system","subtype":"task_future","x":1}"#),
+            vec![]
         );
     }
 

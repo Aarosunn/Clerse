@@ -5612,3 +5612,104 @@ async fn chat_commands_are_captured_from_init_and_survive_reconnect_and_restart(
         serde_json::from_value(c3.call("chat.commands", json!({"node_id": root})).await).unwrap();
     assert_eq!(restarted, cmds);
 }
+
+/// C24a: replaying `fixtures/claude/subagent.ndjson` emits `subagent_updated` events, exposes
+/// the tracked agent via `subagent.list` (reconnect-safe), keeps all 6 subagent tool calls out
+/// of top-level `node.content.tools`, and keeps the subagent's own TaskCreate/TaskUpdate steps
+/// on the subagent without polluting the main chat's `plan.get`.
+#[tokio::test]
+async fn subagent_fixture_emits_updates_lists_agent_and_isolates_subagent_tools() {
+    let env = Env::new("subagent").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+
+    let missing = c.try_call("subagent.list", json!({"node_id": 99999})).await;
+    assert_eq!(missing.unwrap_err().0, wire_code(ErrorCode::NotFound));
+
+    let empty: Vec<clerse_protocol::Subagent> =
+        serde_json::from_value(c.call("subagent.list", json!({"node_id": root})).await).unwrap();
+    assert!(empty.is_empty());
+
+    let started = c
+        .call(
+            "turn.send",
+            json!({"node_id": root, "prompt": "run subagent"}),
+        )
+        .await;
+    let asst_id = started["assistant_node"]["id"].as_i64().unwrap();
+
+    let mut subagent_events = Vec::new();
+    let mut top_tool_events = Vec::new();
+    loop {
+        let ev = c
+            .wait_event(|e| {
+                matches!(
+                    e,
+                    Event::SubagentUpdated { .. } | Event::ToolUse { .. } | Event::Result { .. }
+                )
+            })
+            .await;
+        match ev {
+            Event::SubagentUpdated {
+                chat_root,
+                node_id,
+                agent,
+            } => {
+                assert_eq!(chat_root, root);
+                assert_eq!(node_id, Some(asst_id));
+                subagent_events.push(agent);
+            }
+            Event::ToolUse { name, .. } => top_tool_events.push(name),
+            Event::Result { .. } => break,
+            _ => unreachable!(),
+        }
+    }
+
+    // Only the top-level Agent spawn appeared as a chat tool event or on the node.
+    assert_eq!(top_tool_events, ["Agent"]);
+    let nodes = c.nodes(pid).await;
+    let asst = nodes.iter().find(|n| n.id == asst_id).unwrap();
+    let node_tools: Vec<&str> = asst.content.tools.iter().map(|t| t.name.as_str()).collect();
+    assert_eq!(node_tools, ["Agent"]);
+
+    // Main chat's plan was NOT polluted by the subagent's TaskCreate / TaskUpdate.
+    let main_plan: Vec<clerse_protocol::PlanTask> =
+        serde_json::from_value(c.call("plan.get", json!({"node_id": asst_id})).await).unwrap();
+    assert!(main_plan.is_empty());
+
+    // Live updates transitioned from Running to Done.
+    assert!(
+        subagent_events
+            .iter()
+            .any(|a| a.status == clerse_protocol::SubagentStatus::Running)
+    );
+    assert_eq!(
+        subagent_events.last().unwrap().status,
+        clerse_protocol::SubagentStatus::Done
+    );
+
+    // Reconnecting client sees the tracked subagent via `subagent.list`.
+    drop(c);
+    let mut c2 = env.client().await;
+    let listed: Vec<clerse_protocol::Subagent> =
+        serde_json::from_value(c2.call("subagent.list", json!({"node_id": asst_id})).await)
+            .unwrap();
+    assert_eq!(listed.len(), 1);
+    let ag = &listed[0];
+    assert_eq!(ag.tool_use_id, "toolu_01NrppcXuouNDqJL7sAVrEyr");
+    assert_eq!(ag.task_id.as_deref(), Some("a9c28c11786a505ab"));
+    assert_eq!(ag.node_id, Some(asst_id));
+    assert_eq!(ag.description, "Read files and report first lines");
+    assert_eq!(ag.subagent_type.as_deref(), Some("general-purpose"));
+    assert_eq!(ag.model.as_deref(), Some("claude-haiku-5-5"));
+    assert_eq!(ag.status, clerse_protocol::SubagentStatus::Done);
+    assert_eq!(ag.tool_call_count, 6);
+    assert_eq!(ag.recent_tools.len(), 3);
+    assert_eq!(ag.recent_tools[0], "TaskUpdate #1 completed");
+    assert_eq!(ag.recent_tools[1], "TaskCreate read files");
+    assert!(ag.recent_tools[2].starts_with("Read ") && ag.recent_tools[2].ends_with("b.txt"));
+    assert_eq!(ag.steps.len(), 1);
+    assert_eq!(ag.steps[0].subject, "read files");
+    assert_eq!(ag.steps[0].status, clerse_protocol::TaskStatus::Completed);
+    assert!(ag.ended_at.is_some_and(|e| e >= ag.started_at));
+}

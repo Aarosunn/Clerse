@@ -2,7 +2,7 @@
 
 use crate::records::{
     AllowRule, Aside, AsideId, ClaudeUsage, Collection, EndReason, Node, NodeId, PermissionOutcome,
-    PermissionRequest, PlanTask, Project, ProjectId, SlashCommand, View, ViewId,
+    PermissionRequest, PlanTask, Project, ProjectId, SlashCommand, Subagent, View, ViewId,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -138,6 +138,14 @@ pub enum Event {
     ChatCommandsUpdated {
         node_id: NodeId,
         commands: Vec<SlashCommand>,
+    },
+    /// A subagent in the chat rooted at `chat_root` (spawned during `node_id`'s turn) started,
+    /// made progress, or finished.
+    SubagentUpdated {
+        chat_root: NodeId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        node_id: Option<NodeId>,
+        agent: Subagent,
     },
     Error {
         node_id: Option<NodeId>,

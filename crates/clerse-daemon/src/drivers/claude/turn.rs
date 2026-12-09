@@ -654,7 +654,7 @@ fn begin_turn(
         cancel,
     };
     let run = AbortOnDrop(tokio::spawn(turn.run(cmd, bin, content)));
-    app.spawn(supervise(app.clone(), project.id, assistant.id, run));
+    app.spawn(supervise(app.clone(), project.id, root, assistant.id, run));
     Ok(TurnStarted {
         user_node: user,
         assistant_node: assistant,
@@ -663,10 +663,17 @@ fn begin_turn(
 
 /// Waits for the turn task. If it panicked, the node must not stay `streaming` forever
 /// (`Turn`'s drop already released `busy` and killed the process group while unwinding).
-async fn supervise(app: Arc<App>, project_id: ProjectId, node_id: NodeId, mut run: AbortOnDrop) {
+async fn supervise(
+    app: Arc<App>,
+    project_id: ProjectId,
+    chat_root: NodeId,
+    node_id: NodeId,
+    mut run: AbortOnDrop,
+) {
     let Err(e) = (&mut run.0).await else { return };
     eprintln!("clerse-daemon: turn task for node {node_id} died: {e}");
     permissions::cancel_node(&app, node_id, "turn ended");
+    crate::features::subagents::settle_turn(&app, project_id, chat_root, node_id, true);
     let Ok(Some(mut n)) = app.store.get_node(node_id) else {
         return;
     };
@@ -1003,6 +1010,7 @@ impl Turn {
                             requested_at,
                             resolved_at: answer.map(|u| u.resolved_at.max(requested_at)),
                         });
+                let is_spawn = matches!(name.as_str(), "Agent" | "Task");
                 self.node.content.tools.push(ToolCall {
                     id: tid.clone(),
                     name: name.clone(),
@@ -1014,11 +1022,21 @@ impl Turn {
                 self.save();
                 self.emit(Event::ToolUse {
                     node_id: id,
-                    id: tid,
+                    id: tid.clone(),
                     name,
-                    input,
+                    input: input.clone(),
                     started_at,
                 });
+                if is_spawn {
+                    crate::features::subagents::on_spawn(
+                        &self.app,
+                        self.project_id,
+                        self.chat_root,
+                        id,
+                        &tid,
+                        &input,
+                    );
+                }
             }
             CliEvent::ToolResult {
                 tool_use_id,
@@ -1046,11 +1064,18 @@ impl Turn {
                 self.save();
                 self.emit(Event::ToolResult {
                     node_id: id,
-                    tool_use_id,
+                    tool_use_id: tool_use_id.clone(),
                     content,
                     is_error,
                     finished_at,
                 });
+                crate::features::subagents::on_spawn_tool_result(
+                    &self.app,
+                    self.project_id,
+                    self.chat_root,
+                    &tool_use_id,
+                    is_error,
+                );
                 if let Some(t) = task_tool {
                     crate::features::plan::on_result(&self.app, self.project_id, id, &t);
                 }
@@ -1108,6 +1133,68 @@ impl Turn {
             CliEvent::RateLimit(windows) => {
                 crate::features::usage::record(&self.app, windows);
             }
+            CliEvent::SubagentToolUse(line) => {
+                crate::features::subagents::on_subagent_tool_use(
+                    &self.app,
+                    self.project_id,
+                    self.chat_root,
+                    id,
+                    &self.key.cwd,
+                    &line,
+                );
+            }
+            CliEvent::SubagentToolResult(line) => {
+                crate::features::subagents::on_subagent_tool_result(
+                    &self.app,
+                    self.project_id,
+                    self.chat_root,
+                    &line,
+                );
+            }
+            CliEvent::TaskStarted(line) => {
+                crate::features::subagents::on_task_started(
+                    &self.app,
+                    self.project_id,
+                    self.chat_root,
+                    id,
+                    &line,
+                );
+            }
+            CliEvent::TaskProgress(line) => {
+                crate::features::subagents::on_task_progress(
+                    &self.app,
+                    self.project_id,
+                    self.chat_root,
+                    &line,
+                );
+            }
+            CliEvent::TaskUpdated {
+                task_id, status, ..
+            } => {
+                crate::features::subagents::on_task_updated(
+                    &self.app,
+                    self.project_id,
+                    self.chat_root,
+                    &task_id,
+                    status.as_deref(),
+                );
+            }
+            CliEvent::TaskNotification(line) => {
+                crate::features::subagents::on_task_notification(
+                    &self.app,
+                    self.project_id,
+                    self.chat_root,
+                    &line,
+                );
+            }
+            CliEvent::SubagentResult(line) => {
+                crate::features::subagents::on_subagent_result(
+                    &self.app,
+                    self.project_id,
+                    self.chat_root,
+                    &line,
+                );
+            }
             CliEvent::Result {
                 text,
                 is_error,
@@ -1156,6 +1243,13 @@ impl Turn {
                 };
                 self.stamp_finished();
                 self.save();
+                crate::features::subagents::settle_turn(
+                    &self.app,
+                    self.project_id,
+                    self.chat_root,
+                    id,
+                    is_error,
+                );
                 // Before `busy` is released: the next turn from this node reads it.
                 if !is_error
                     && let Some(u) = &self.last_uuid
@@ -1244,6 +1338,13 @@ impl Turn {
         self.node.content.end = Some(reason);
         self.stamp_finished();
         self.save();
+        crate::features::subagents::settle_turn(
+            &self.app,
+            self.project_id,
+            self.chat_root,
+            self.node.id,
+            true,
+        );
         // Before the events: a client reacting to `error` must not be told `busy`.
         self.busy = None;
         self.emit(Event::Error {

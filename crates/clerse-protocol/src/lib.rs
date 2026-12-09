@@ -1271,4 +1271,62 @@ mod tests {
         assert_eq!(v["commands"][2]["terminal_only"], true);
         assert_eq!(serde_json::from_value::<Event>(v).unwrap(), ev);
     }
+
+    #[test]
+    fn subagent_call_event_and_record_round_trip() {
+        let req = parse(json!({"id": 1, "method": "subagent.list", "params": {"node_id": 10}}));
+        assert_eq!(req.call, Call::SubagentList { node_id: 10 });
+        assert_eq!(serde_json::from_str::<Request>(&encode(&req)).unwrap(), req);
+
+        let running = Subagent {
+            tool_use_id: "toolu_1".into(),
+            task_id: None,
+            node_id: Some(11),
+            description: "Read files".into(),
+            subagent_type: Some("general-purpose".into()),
+            model: Some("claude-haiku-5-5".into()),
+            status: SubagentStatus::Running,
+            tool_call_count: 2,
+            recent_tools: vec!["Read a.txt".into(), "Glob *".into()],
+            steps: vec![],
+            started_at: 1000,
+            ended_at: None,
+        };
+        let rv = serde_json::to_value(&running).unwrap();
+        assert!(rv.get("task_id").is_none());
+        assert!(rv.get("steps").is_none());
+        assert!(rv.get("ended_at").is_none());
+        assert!(rv.get("effort").is_none());
+        assert_eq!(rv["status"], "running");
+        assert_eq!(serde_json::from_value::<Subagent>(rv).unwrap(), running);
+
+        // Unknown status reads without failing deserialisation.
+        let future: SubagentStatus = serde_json::from_value(json!("paused")).unwrap();
+        assert_eq!(future, SubagentStatus::Unknown);
+
+        let done = Subagent {
+            task_id: Some("a9c28".into()),
+            status: SubagentStatus::Done,
+            steps: vec![PlanTask {
+                id: "1".into(),
+                subject: "read files".into(),
+                description: String::new(),
+                active_form: None,
+                status: TaskStatus::Completed,
+            }],
+            ended_at: Some(9000),
+            ..running
+        };
+        let ev = Event::SubagentUpdated {
+            chat_root: 10,
+            node_id: Some(11),
+            agent: done,
+        };
+        let v: Value = serde_json::from_str(&encode(&ev)).unwrap();
+        assert_eq!(v["event"], "subagent_updated");
+        assert_eq!(v["chat_root"], 10);
+        assert_eq!(v["node_id"], 11);
+        assert_eq!(v["agent"]["status"], "done");
+        assert_eq!(serde_json::from_value::<Event>(v).unwrap(), ev);
+    }
 }
