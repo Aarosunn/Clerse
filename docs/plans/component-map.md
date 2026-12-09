@@ -36,6 +36,7 @@ line n. "new in C0" pieces are on gallery page 3 (`clerse --fixture gallery-part
 | Folded chat `.cwin.min` IX 408-412 | `c/stack.rs` `folded`, `folded_pill`, `minimised_view` | done |
 | Full screen `.cwin.maxed` IX 416-420 | `c/window.rs` `WindowFrame::expanded`, `expanded_shadow` (token `EXPANDED_SHADOW_A`; gallery parts); layout is app state: `canvas::expand` (`full_screen`, `Expand`, `Scene::expanded`, `select::drawn_rects`), column `chat/window/mod.rs` `expanded_column` / `expanded_composer` | done (C12): no fold control, canvas fill + deep shadow, column 1000 px, composer 1032 px, zoom 80 % (320 ms cubic glide), Views / View links / pinned files / minimap not drawn, left popups shut. Radials hide is C17's (`Scene::is_expanded`); the artifact's left popup "inside" variant is not ported (port-gap-map row 41) |
 | Description line `.cdesc` IX 5156 | none yet | new in C19u |
+| `/clear` divider (no artifact piece: `clearSoft` empties the window; owner ruling keeps the messages above a divider, ADR 0015) | `c/content.rs` `divider_row` (gallery parts); `Item::Cleared` | C21u (done) |
 | Your message `.cwin .bubble` IX 370, 564 | `c/content.rs` `bubble`, `bubble_with` | done |
 | Reply prose `.cwin .prose` IX 371 + Markdown | `c/content.rs` `prose`; `c/markdown.rs` `markdown` | done |
 | Hover message actions `.mact` IX 565 (retry, edit, copy) | none yet | new in C18, beside the attempts pill |
