@@ -530,6 +530,11 @@ impl Store {
         tx.execute_batch(
             "DELETE FROM plans WHERE node_id IN purge;
              DELETE FROM window_epochs WHERE window_head IN purge;
+             DELETE FROM settings WHERE scope IN (
+                 SELECT 'window:' || id FROM purge
+                 UNION ALL
+                 SELECT 'chat:' || id FROM purge
+             );
              UPDATE asides SET branch_node_id = NULL WHERE branch_node_id IN purge;
              UPDATE views SET node_id = NULL WHERE node_id IN purge;
              UPDATE views SET linked_id = NULL WHERE linked_id IN purge;",
@@ -1872,5 +1877,70 @@ mod tests {
             .unwrap();
         assert_eq!(s.list_replaced_sessions().unwrap()[0].replaced_at, 5_000);
         assert!(s.remove_replaced_session(rid).unwrap());
+    }
+
+    #[test]
+    fn purge_deleted_cleans_window_and_chat_settings_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Store::open(&dir.path().join("clerse.db")).unwrap();
+        let p = s.add_project("/tmp/purge-settings", "demo").unwrap();
+        let root = s
+            .insert_node(p.id, None, Role::User, NodeStatus::Done, Default::default())
+            .unwrap();
+        let branch = s
+            .insert_node(
+                p.id,
+                Some(root.id),
+                Role::User,
+                NodeStatus::Done,
+                Default::default(),
+            )
+            .unwrap();
+
+        let root_win = format!("window:{}", root.id);
+        let branch_win = format!("window:{}", branch.id);
+        let branch_chat = format!("chat:{}", branch.id);
+        s.set_setting(&root_win, "permission_mode", &serde_json::json!("plan"))
+            .unwrap();
+        s.set_setting(&branch_win, "permission_mode", &serde_json::json!("bypass"))
+            .unwrap();
+        s.set_setting(&branch_chat, "slash_commands", &serde_json::json!([]))
+            .unwrap();
+
+        s.soft_delete_node(branch.id).unwrap();
+        s.purge_deleted(now_ms() + 10_000).unwrap();
+
+        // Purged node's settings rows are gone so a reused max node id cannot inherit Bypass.
+        assert!(
+            s.get_setting(&branch_win, "permission_mode")
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            s.get_setting(&branch_chat, "slash_commands")
+                .unwrap()
+                .is_none()
+        );
+        // Surviving node's settings stay intact.
+        assert_eq!(
+            s.get_setting(&root_win, "permission_mode").unwrap(),
+            Some(serde_json::json!("plan"))
+        );
+
+        let reused = s
+            .insert_node(
+                p.id,
+                Some(root.id),
+                Role::User,
+                NodeStatus::Done,
+                Default::default(),
+            )
+            .unwrap();
+        assert_eq!(reused.id, branch.id, "SQLite reuses purged max node id");
+        assert!(
+            s.get_setting(&format!("window:{}", reused.id), "permission_mode")
+                .unwrap()
+                .is_none()
+        );
     }
 }
