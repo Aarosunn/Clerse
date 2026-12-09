@@ -18,7 +18,7 @@ pub fn all_names() -> Vec<&'static str> {
 
 /// Dev-only canvas fixtures (not mockups): `canvas-md` shows Markdown through the real parser;
 /// `splash` is the empty canvas with the launch splash over it (main.rs turns the splash on).
-pub const DEV: [&str; 11] = [
+pub const DEV: [&str; 13] = [
     "canvas-md",
     "splash",
     "canvas-turns",
@@ -32,6 +32,9 @@ pub const DEV: [&str; 11] = [
     "canvas-add-menu",
     // C8: canvas-1 after its chat was dragged by its head.
     "canvas-moved",
+    // C9: a derived chat with a branch and a View, then after a head drag of the chat.
+    "canvas-section",
+    "canvas-section-moved",
 ];
 
 /// Menu and overlay fixtures: loaded by `menu::load` (a `MenuScene`, not a [`Scene`]).
@@ -117,6 +120,8 @@ pub fn load(name: &str) -> Option<Scene> {
         "canvas-diff-failed" => canvas_diff(Some("Edit did not apply \u{b7} Nothing changed")),
         "canvas-resized" => canvas_resized(),
         "canvas-moved" => canvas_moved(),
+        "canvas-section" => canvas_section(None),
+        "canvas-section-moved" => canvas_section(Some((100., 80.))),
         "splash" => splash(),
         _ => return None,
     };
@@ -297,6 +302,115 @@ fn canvas_moved() -> Scene {
         w.rect.y += 80.;
     }
     scene
+}
+
+/// C9: a chat drawn by `derive` as the app draws it: two turns, a branch from its first reply
+/// and a note View made at its last reply, all in the chat's section; chats made 440 x 300 so
+/// the row fits a 1900 px wide shot at zoom 1. `drag` = the chat dragged by its head that far
+/// (canvas px): the carried windows (`canvas::drag::carried`) moved by `shifted` as session
+/// overrides, which derive draws and fits the frame round, as while the drag is held.
+fn canvas_section(drag: Option<(f32, f32)>) -> Scene {
+    use clerse_protocol::{
+        Call, Event, Node, NodeContent, NodeStatus, Project, Role, View, ViewKind, ViewState,
+        ViewTab,
+    };
+    const NOW: i64 = 1_764_200_000_000;
+    let node = |id, parent_id, role, text: &str| Node {
+        id,
+        project_id: 1,
+        parent_id,
+        role,
+        status: NodeStatus::Done,
+        content: NodeContent {
+            text: text.into(),
+            ..Default::default()
+        },
+        claude_session_id: None,
+        x: 0.,
+        y: 0.,
+        created_at: NOW - 4 * 60_000,
+    };
+    let nodes = vec![
+        node(
+            1,
+            None,
+            Role::User,
+            "Show permission requests on the canvas.",
+        ),
+        node(
+            2,
+            Some(1),
+            Role::Assistant,
+            "Requests now appear as an inline card.",
+        ),
+        node(3, Some(2), Role::User, "Time them out after 60 seconds."),
+        node(
+            4,
+            Some(3),
+            Role::Assistant,
+            "Done: a timeout field, clamped.",
+        ),
+        node(5, Some(2), Role::User, "Try a table keyed by tool instead."),
+        node(
+            6,
+            Some(5),
+            Role::Assistant,
+            "Bash 30 s, Edit 120 s, the rest the default.",
+        ),
+    ];
+    let mut m = crate::state::Model::new("/w");
+    m.on_connected();
+    let project = Project {
+        id: 1,
+        path: "/w".into(),
+        name: "clerse".into(),
+        created_at: 0,
+        ..Default::default()
+    };
+    m.on_response(&Call::ProjectList {}, Ok(serde_json::json!([project])));
+    m.on_response(
+        &Call::NodeList { project_id: 1 },
+        Ok(serde_json::json!(nodes)),
+    );
+    m.apply(Event::ViewUpdated {
+        view: View {
+            id: 1,
+            project_id: 1,
+            node_id: Some(4),
+            linked_id: None,
+            state: ViewState::Open,
+            tabs: vec![ViewTab {
+                kind: ViewKind::Note,
+                title: "Retry idea".into(),
+                node_id: None,
+                tool_use_id: None,
+                path: None,
+                text: Some("Deny on restart rather than replay.".into()),
+                media_type: None,
+                data: None,
+            }],
+            created_at: 0,
+            updated_at: 0,
+        },
+    });
+    let mut ui = crate::derive::UiState {
+        new_chat_size: Some((440., 300.)),
+        zoom_percent: 100,
+        ..Default::default()
+    };
+    if let Some((dx, dy)) = drag {
+        let d = crate::derive::derive(&m, &ui, NOW);
+        let windows = &d.scene.windows;
+        let start: Vec<_> = crate::canvas::drag::carried(windows, 1, true)
+            .into_iter()
+            .filter_map(|id| windows.iter().find(|w| w.id == id))
+            .map(|w| (w.id, (w.rect.x, w.rect.y)))
+            .collect();
+        let (x, y) = start[0].1;
+        ui.win_pos
+            .extend(crate::canvas::drag::shifted(&start, (x + dx, y + dy)));
+    }
+    crate::derive::derive(&m, &ui, NOW).scene
 }
 
 fn canvas_viewer_min() -> Scene {
