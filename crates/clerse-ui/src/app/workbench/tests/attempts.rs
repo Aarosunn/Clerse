@@ -225,3 +225,48 @@ fn flipping_away_from_an_edited_attempt_closes_its_editor(cx: &mut TestAppContex
     );
     assert!(sent(&wb, cx).is_empty());
 }
+
+/// C28 (ADR 0016): after an edit of a chat's first message, its title still comes from the
+/// window's first attempt (where a rename is stored): on its window, in the crumb's switcher, and
+/// in the crumb of a branch made inside the new attempt.
+#[gpui::test]
+fn an_edited_first_message_keeps_the_chats_title_in_the_switcher_and_crumb(
+    cx: &mut TestAppContext,
+) {
+    let (wb, cx) = open_said(cx);
+    wb.update(cx, |t, _| {
+        t.live_mut().unwrap().model.nodes[0].content.title = Some("Named".into());
+    });
+    retried(&wb, cx, clerse_protocol::NodeStatus::Done);
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            let made = Call::BranchCreate {
+                project_id: 1,
+                parent_id: Some(4),
+            };
+            l.model
+                .on_response(&made, Ok(json!(node(5, Some(4), Role::User))));
+            l.model.select(Some(5));
+            l.dirty = true;
+        })
+    });
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    let (title, rows, crumb) = wb.read_with(cx, |t, _| {
+        let title = t
+            .scene
+            .windows
+            .iter()
+            .find(|w| w.id == 1)
+            .map(|w| w.title.clone());
+        let rows: Vec<String> = crate::app::switcher::rows(&t.scene)
+            .into_iter()
+            .map(|r| r.title)
+            .collect();
+        let crumb: Vec<String> = t.scene.crumb.iter().map(|c| c.text.clone()).collect();
+        (title, rows, crumb)
+    });
+    assert_eq!(title.as_deref(), Some("Named"));
+    assert_eq!(rows, ["Named"]);
+    assert_eq!(crumb.get(1).map(String::as_str), Some("Named"), "{crumb:?}");
+}

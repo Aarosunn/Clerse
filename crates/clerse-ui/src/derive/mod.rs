@@ -657,8 +657,9 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
     }
     if let Some(w) = d.scene.windows.iter().find(|w| Some(w.id) == selected_win) {
         // workspace / chat / branch: a branch's middle segment is its chat's (root window's)
-        // title, not its own. A thread's WinId is its head node.
-        let root = viewer::root(model, w.id as NodeId) as WinId;
+        // title, not its own. A thread's WinId is its head node: a root reached through a newer
+        // attempt of the chat's first message goes by that message's first attempt (ADR 0016).
+        let root = map.groups.origin(viewer::root(model, w.id as NodeId)) as WinId;
         let chat = (d.scene.windows.iter())
             .find(|c| w.kind == WinKind::Thread && c.kind == WinKind::Thread && c.id == root)
             .unwrap_or(w);

@@ -48,8 +48,13 @@ pub(super) fn ws_of<'a>(live: &'a Live, p: &'a Project) -> Ws<'a> {
     let mut out: Vec<Th> = vec![];
     for t in threads(nodes, forks) {
         let chain: Vec<&Node> = t.nodes.iter().map(|&i| &nodes[i]).collect();
-        // A chat's stored title (on its root node) beats the first message.
-        let root = chain.first().copied().filter(|n| n.parent_id.is_none());
+        // A chat's stored title beats the first message. It is on the window's head (the first
+        // attempt of its first message, ADR 0016), as the canvas reads it, not on the shown
+        // attempt's root (a resend of a root message is a root of its own).
+        let root = nodes
+            .iter()
+            .find(|n| n.id == t.head)
+            .filter(|n| n.parent_id.is_none());
         let title = root
             .and_then(|n| n.content.title.clone())
             .or_else(|| {

@@ -360,3 +360,24 @@ fn many_threads_count_in_the_chats_column() {
     let r = h.table.rows().next().unwrap();
     assert_eq!((r.threads, r.last_active.as_str()), (40, "just now"));
 }
+
+/// C28 (ADR 0016): a chat whose first message was edited keeps its stored title in the Hub. The
+/// title is on the window's first attempt (its head), not on the newest attempt's root.
+#[test]
+fn a_chat_whose_first_message_was_retried_keeps_its_title() {
+    let mut first = user(1, None, "first words", NOW - 5 * MIN);
+    first.content.title = Some("Named".into());
+    let mut again = user(3, None, "other words", NOW - MIN);
+    again.content.resend_of = Some(1);
+    let nodes = vec![
+        first,
+        reply(2, 1, "a", NOW - 4 * MIN),
+        again,
+        reply(4, 3, "b", NOW - MIN),
+    ];
+    let l = live(vec![(project(1, "w", NOW - 9 * MIN), nodes)]);
+    let ws = super::super::ctx::ws_of(&l, &l.projects[0]);
+    let titles: Vec<&str> = ws.threads.iter().map(|t| t.title.as_str()).collect();
+    assert_eq!(titles, ["Named"]);
+    assert_eq!(ws.chat_count(), 1);
+}
