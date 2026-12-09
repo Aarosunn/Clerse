@@ -277,6 +277,8 @@ pub struct Model {
     commands: HashMap<NodeId, Vec<clerse_protocol::SlashCommand>>,
     /// Chat roots whose commands this connection has asked for (once; forgotten on a lost socket).
     commands_asked: BTreeSet<NodeId>,
+    /// Each chat's subagents (`subagent.list`, then `subagent_updated`) and its strip's state.
+    agents: crate::chat::agents::Book,
     /// Side questions of the open project, newest first (`aside.list`, then events). The daemon
     /// keeps them across restarts; they are not nodes.
     pub asides: Vec<Aside>,
@@ -420,6 +422,7 @@ impl Model {
             modes_asked: BTreeSet::new(),
             commands: HashMap::new(),
             commands_asked: BTreeSet::new(),
+            agents: Default::default(),
             asides: vec![],
             views: vec![],
             plans: HashMap::new(),
@@ -703,6 +706,7 @@ fn method_name(call: &Call) -> String {
 }
 
 mod about;
+mod agents;
 pub use about::{DESCRIPTION_MAX, edited};
 mod chats;
 mod daemon;

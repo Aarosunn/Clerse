@@ -124,7 +124,7 @@ impl Model {
     }
 
     /// Whether the view's 1 s tick redraws at `now_ms`, the last redraw it asked for having been
-    /// at `drawn_ms`: every second while something counts (a running turn or a request's
+    /// at `drawn_ms`: every second while something counts (a running turn, a running subagent or a request's
     /// countdown on the canvas, a status pill on the Hub's list), and on the Hub when the minute
     /// turns (its "n min ago" texts and day groups read the clock).
     pub fn ticks(&self, now_ms: i64, drawn_ms: i64) -> bool {
@@ -136,6 +136,7 @@ impl Model {
         let hub = self.view == View::Menu;
         streaming(&self.nodes)
             || !self.permissions.is_empty()
+            || self.agents.any_running()
             || hub && hub_pill
             || hub && now_ms.div_euclid(60_000) != drawn_ms.div_euclid(60_000)
     }

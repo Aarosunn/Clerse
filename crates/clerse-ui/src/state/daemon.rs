@@ -54,6 +54,8 @@ impl Model {
         self.modes_asked.clear();
         // So may the chats' slash commands: read again when a composer next needs them.
         self.commands_asked.clear();
+        // And their subagents (the daemon may have restarted: its lists start empty).
+        self.agents.forget_asked();
         // The Hub's adds in flight died with the socket too, and so did any undo or redo step
         // no connection drained (`on_lost` settles the drained ones first).
         self.menu.adding.clear();
@@ -586,6 +588,12 @@ impl Model {
                 }
                 vec![]
             }
+            Call::SubagentList { node_id } => {
+                if let Some(list) = parse::<Vec<clerse_protocol::Subagent>>(value) {
+                    self.agents.replace(*node_id, list);
+                }
+                vec![]
+            }
             Call::ContextUsage { .. } => {
                 if let Some(u) = parse::<clerse_protocol::ContextUsage>(value) {
                     self.context.insert(u.node_id, u);
@@ -853,6 +861,9 @@ impl Model {
             Event::ChatCommandsUpdated { node_id, commands } => {
                 self.remember_commands(node_id, commands);
             }
+            Event::SubagentUpdated {
+                chat_root, agent, ..
+            } => self.agents.update(chat_root, agent),
             Event::ChatModeUpdated { node_id, mode } => {
                 self.remember_mode(node_id, mode);
             }
@@ -866,7 +877,6 @@ impl Model {
                     self.scope_status(node_id);
                 }
             }
-            Event::SubagentUpdated { .. } => {}
             Event::AsideDelta { aside_id, text } => {
                 if let Some(a) = self.asides.iter_mut().find(|a| a.id == aside_id) {
                     a.content.text.push_str(&text);
