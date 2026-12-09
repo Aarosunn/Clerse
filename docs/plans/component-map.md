@@ -55,7 +55,7 @@ line n. "new in C0" pieces are on gallery page 3 (`clerse --fixture gallery-part
 | Composer `.ccomposer` IX 372, 989 | `c/composer.rs` `Composer::full`, `Composer::compact`, `ComposerHit` | done |
 | Attachment chips `.cchips` IX 452, `.bfiles` IX 466 | `c/composer.rs` `Composer::chips`; `c/content.rs` `attach_button`, `attach_icon` | done |
 | Queue `.cqueued` IX 47 | `c/composer.rs` `Composer::queue` | done |
-| `+` menu / model picker `.cpop`, `.mpick` IX 1031, 1068 | `c/popover.rs` `popover`, `PopoverRow`, `Popover::columns`; `Composer::menu` | C3: `+` rows Upload a file / Add an image / New note / btw |
+| `+` menu / model picker `.cpop`, `.mpick` IX 1031, 1068 | `c/popover.rs` `popover`, `PopoverRow`, `Popover::columns`; `Composer::menu` | C3 (done): `+` rows Upload a file / Add an image / New note / btw, notes as `PopoverRow::right`; fixture `canvas-plus` |
 | Context meter + pop `.cmeter`, `.ctxpop` IX 807 | `c/basic.rs` `context_meter`; `Composer` context rows | done |
 | Mode pill `.cwin-ctl button.pmode` IX 993-1000 | `c/mode_pill.rs` `mode_pill`, `PillTone`, `ModePill`, `mode_pill_width`; `WindowFrame::mode_pill` draws it first in the head controls | C23u (done): `chat/mode.rs` maps ask / auto to `Quiet`, plan to `Plan`, bypass to `ApprovalsOff`; the pill sits in every chat and branch window's head (not in the composer), shows the daemon's stored mode (`Win::mode`), click = next mode via `chat.set_mode`, ctrl-l = plan on / off |
 | Approvals-off cue (Bypass) IX 999-1000 | `c/mode_pill.rs` `PillTone::ApprovalsOff` (new in C0) | the artifact's only Bypass cue is the pill's brick look (IX 2208, 3902, 3975 are behaviour, not visuals) |

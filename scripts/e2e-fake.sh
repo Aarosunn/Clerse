@@ -558,6 +558,24 @@ q node.list '{"project_id":1}' | jq -e '[.[] | select(.role == "user" and (.cont
 last_reply_done() { [ "$(q node.list '{"project_id":1}' | jq -r '[.[] | select(.role == "assistant")] | last | .status')" = done ]; }
 until_ok 15 last_reply_done || fail "mention: the reply did not finish; nodes: $(nodes)"
 shot mention-sent                                 # the message in chat 2 with the @path as typed
+# The composer's `+` menu (C3): ctrl-u opens it (the same menu as the `+` button; its place in
+# chat 2's composer is not fixed here), the shot shows Upload a file / Add an image / New note /
+# btw, and New note (two rows down, Enter) makes a note View linked to chat 2: `view.list` has a
+# note tab whose node is chat 2's (the linked_id is the node the View was made at). The file and
+# image rows open portal dialogs, so they are not driven here.
+views_before=$(q view.list '{"project_id":1}' | jq length)
+keys -M ctrl u -m ctrl
+sleep 1
+shot plus                                         # the + menu over chat 2's composer, four rows with their notes
+keys -k j -k j -k Return
+note_view_linked() { q view.list '{"project_id":1}' | jq -e --argjson c "$chat2_id" --argjson b "$views_before" \
+  'length == $b + 1 and (map(select(.tabs[0].kind == "note" and .linked_id != null and .linked_id == .node_id)) | length == 1)' >/dev/null; }
+until_ok 10 note_view_linked || fail "plus: New note did not make one linked note View; views: $(q view.list '{"project_id":1}')"
+q node.list '{"project_id":1}' | jq -e --argjson c "$chat2_id" --argjson v "$(q view.list '{"project_id":1}' | jq '[.[] | select(.linked_id != null)][0].linked_id')" \
+  '(map({(.id | tostring): .parent_id}) | add) as $p | [$v | recurse(if $p[tostring] != null then $p[tostring] else empty end)] | index($c) != null' >/dev/null ||
+  fail "plus: the note View is not linked to a node of chat 2; views: $(q view.list '{"project_id":1}')"
+sleep 1
+shot plus-note                                    # the new note View beside chat 2, its editor holding the keys
 # No zoomed-out overview after it: under headless sway a camera glide (the zoom keys) lands
 # seconds late and unevenly (seen: 89% or 80% two seconds after two steps from 90%).
 q node.list '{"project_id":1}' | jq -c '.[] | {id, parent_id, role, status, text: .content.text[0:60], tools: [.content.tools[]? | .name], off: .content.off_canvas}' > "$out/nodes.ndjson"
