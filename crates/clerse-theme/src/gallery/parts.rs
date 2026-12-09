@@ -20,7 +20,7 @@ fn hit_zones_demo(r: R, spec: &HandleSpec, head_h: f32) -> Div {
     let rect = Bounds::new(point(r.0, r.1), size(r.2, r.3));
     let mut d = div().absolute().size_full().child(mock_window(r));
     let mut zones: Vec<(HitZone, (f32, f32, f32, f32))> = spec
-        .rects(rect)
+        .rects(handle_host(rect, Some(head_h)))
         .iter()
         .map(|(z, b)| (*z, (b.origin.x, b.origin.y, b.size.width, b.size.height)))
         .collect();
