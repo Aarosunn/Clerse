@@ -370,7 +370,7 @@ fn a_double_click_on_a_handle_puts_a_new_chats_size_back(cx: &mut TestAppContext
             t.live_ref().unwrap().model.status,
             "back to a new chat's size (it stays where it is)"
         );
-        assert!(t.win_resize.is_none(), "the second press starts no resize");
+        assert!(t.win_hold.is_none(), "the second press starts no resize");
     });
 }
 
@@ -426,4 +426,249 @@ fn a_views_corner_resizes_it_and_a_double_click_resets_it(cx: &mut TestAppContex
             "View back to a new View's size"
         )
     });
+}
+
+/// A left-button drag from `at` by `by` screen px: press, one held move, release.
+fn drag_by(cx: &mut VisualTestContext, at: Point<Pixels>, by: Point<Pixels>) {
+    let m = Modifiers::default();
+    cx.simulate_mouse_move(at, None, m);
+    cx.simulate_mouse_down(at, MouseButton::Left, m);
+    cx.simulate_mouse_move(at + by, Some(MouseButton::Left), m);
+    cx.simulate_mouse_up(at + by, MouseButton::Left, m);
+    cx.run_until_parked();
+}
+
+/// The bounds of window `id`'s head drag zone (`WindowFrame::on_head_down`).
+fn head_of(cx: &mut VisualTestContext, id: WinId) -> gpui::Bounds<Pixels> {
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    let sel = Box::leak(format!("win-head-frame-{id}").into_boxed_str());
+    cx.debug_bounds(sel)
+        .unwrap_or_else(|| panic!("window {id} has a head drag zone"))
+}
+
+/// C8: the whole free head row drags a View, not only its tab: a press just left of the
+/// controls moves it like a press on the tab (artifact `.cwin-head`, a row the window's width).
+#[gpui::test]
+fn a_view_drags_from_the_free_end_of_its_head(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with_tabs(cx);
+    let id = crate::viewer::view_win(1);
+    let before = rect_of(&wb, cx, id);
+    let zoom = wb.read_with(cx, |t, _| t.camera.zoom);
+    let head = head_of(cx, id);
+    let win = cx
+        .debug_bounds(Box::leak(format!("win-{id}").into_boxed_str()))
+        .unwrap();
+    // The zone reaches past the tab, to the controls: its right end is near the window's.
+    assert!(
+        head.right() > win.origin.x + win.size.width * 0.7,
+        "{head:?} in {win:?}"
+    );
+    drag_by(
+        cx,
+        point(head.right() - px(4.), head.center().y),
+        point(px(60.), px(30.)),
+    );
+    let after = rect_of(&wb, cx, id);
+    assert!(
+        (after.x - (before.x + 60. / zoom)).abs() < 0.01,
+        "{before:?} {after:?}"
+    );
+    assert!(
+        (after.y - (before.y + 30. / zoom)).abs() < 0.01,
+        "{before:?} {after:?}"
+    );
+}
+
+/// C8: a press on a chat's head selects it, a held move drags it (the pointer's move over the
+/// zoom; nothing saved yet) and the release saves its new spot once (`canvas.set`, kind Chat)
+/// in the undo step "move chat". The arithmetic and the undo step are `canvas::drag`'s.
+#[gpui::test]
+fn a_head_drag_moves_the_chat_and_saves_once(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    let id: WinId = 1;
+    let before = rect_of(&wb, cx, id);
+    let zoom = wb.read_with(cx, |t, _| t.camera.zoom);
+    sent(&wb, cx);
+    let grab = head_of(cx, id).center();
+    let m = Modifiers::default();
+    cx.simulate_mouse_move(grab, None, m);
+    cx.simulate_mouse_down(grab, MouseButton::Left, m);
+    cx.simulate_mouse_move(grab + point(px(60.), px(40.)), Some(MouseButton::Left), m);
+    cx.run_until_parked();
+    let held = rect_of(&wb, cx, id);
+    assert!(
+        (held.x - (before.x + 60. / zoom)).abs() < 0.01,
+        "{before:?} {held:?}"
+    );
+    assert!(
+        (held.y - (before.y + 40. / zoom)).abs() < 0.01,
+        "{before:?} {held:?}"
+    );
+    assert_eq!((held.w, held.h), (before.w, before.h));
+    assert!(
+        placements(&sent(&wb, cx)).is_empty(),
+        "nothing is saved while held"
+    );
+    wb.read_with(cx, |t, _| {
+        assert_eq!(t.scene.selected, Some(id), "the press selects")
+    });
+    cx.simulate_mouse_up(grab + point(px(60.), px(40.)), MouseButton::Left, m);
+    cx.run_until_parked();
+    let calls = sent(&wb, cx);
+    let p = placements(&calls);
+    assert_eq!(p.len(), 1, "saved once: {calls:?}");
+    assert_eq!(p[0].kind, clerse_protocol::WindowKind::Chat);
+    assert_eq!((p[0].x as f32, p[0].y as f32), (held.x, held.y));
+    assert_eq!(rect_of(&wb, cx, id), held, "the saved spot stays");
+    wb.read_with(cx, |t, _| {
+        let l = t.live_ref().unwrap();
+        assert!(l.ui.win_pos.is_empty(), "now a saved placement");
+        assert!(t.win_hold.is_none());
+    });
+    cx.simulate_keystrokes("escape u");
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    assert_eq!(rect_of(&wb, cx, id), before, "u puts it back");
+    wb.read_with(cx, |t, _| {
+        assert_eq!(t.live_ref().unwrap().model.status, "undid move chat")
+    });
+}
+
+/// C9 wiring: a chat's head drag carries its section (`canvas::drag::carried`): its View rides
+/// along by the same delta while held, and the release saves both in one `canvas.set`.
+#[gpui::test]
+fn a_head_drag_carries_the_chats_view_and_saves_both_once(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with_tabs(cx);
+    let (chat, view) = (1, crate::viewer::view_win(1));
+    let (c0, v0) = (rect_of(&wb, cx, chat), rect_of(&wb, cx, view));
+    sent(&wb, cx);
+    let grab = head_of(cx, chat).center();
+    let to = grab + point(px(60.), px(40.));
+    let m = Modifiers::default();
+    cx.simulate_mouse_move(grab, None, m);
+    cx.simulate_mouse_down(grab, MouseButton::Left, m);
+    cx.simulate_mouse_move(to, Some(MouseButton::Left), m);
+    cx.run_until_parked();
+    let (c1, v1) = (rect_of(&wb, cx, chat), rect_of(&wb, cx, view));
+    assert!(c1.x != c0.x && c1.y != c0.y, "{c0:?} {c1:?}");
+    assert_eq!(
+        (v1.x - v0.x, v1.y - v0.y),
+        (c1.x - c0.x, c1.y - c0.y),
+        "the View moves by the chat's delta"
+    );
+    cx.simulate_mouse_up(to, MouseButton::Left, m);
+    cx.run_until_parked();
+    let calls = sent(&wb, cx);
+    let sets = calls
+        .iter()
+        .filter(|c| matches!(c, Call::CanvasSet { .. }))
+        .count();
+    assert_eq!(sets, 1, "saved once: {calls:?}");
+    let spot = |kind, id| {
+        placements(&calls)
+            .iter()
+            .find(|p| p.kind == kind && p.id == id)
+            .map(|p| (p.x as f32, p.y as f32))
+    };
+    use clerse_protocol::WindowKind;
+    assert_eq!(spot(WindowKind::Chat, 1), Some((c1.x, c1.y)));
+    assert_eq!(spot(WindowKind::View, 1), Some((v1.x, v1.y)));
+}
+
+/// C8: a press on a control in the head (here the chat's x) does not start a drag: the held
+/// move leaves the chat where it is and the release saves nothing.
+#[gpui::test]
+fn a_press_on_a_head_button_does_not_drag(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    let id: WinId = 1;
+    let before = rect_of(&wb, cx, id);
+    sent(&wb, cx);
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    let x = cx
+        .debug_bounds("win-close-frame-1")
+        .expect("the chat has its x")
+        .center();
+    let m = Modifiers::default();
+    cx.simulate_mouse_move(x, None, m);
+    cx.simulate_mouse_down(x, MouseButton::Left, m);
+    wb.read_with(cx, |t, _| assert!(t.win_hold.is_none(), "no drag starts"));
+    cx.simulate_mouse_move(x + point(px(80.), px(60.)), Some(MouseButton::Left), m);
+    cx.simulate_mouse_up(x + point(px(80.), px(60.)), MouseButton::Left, m);
+    cx.run_until_parked();
+    assert_eq!(rect_of(&wb, cx, id), before);
+    assert!(placements(&sent(&wb, cx)).is_empty());
+}
+
+/// C10 wiring: dropping a chat onto another pushes the other chat clear on release (never
+/// mid-drag), saves both in one `canvas.set`, and one `u` puts both back.
+#[gpui::test]
+fn a_chat_dropped_onto_another_pushes_it_and_one_undo_puts_both_back(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    // Add a second chat (root node 3 + reply 4) and zoom out so both chats sit comfortably on
+    // screen for a head drag from chat 1 onto chat 2.
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.ui.new_chat_size = Some((400., 300.));
+        for n in [node(3, None, Role::User), node(4, Some(3), Role::Assistant)] {
+            l.model.apply(Event::NodeCreated { node: n });
+        }
+        l.model.select(Some(2));
+        l.dirty = true;
+        t.glide = None;
+        t.camera_auto = false;
+        t.camera.zoom = 0.5;
+        t.camera.pan = point(0., 0.);
+    });
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+
+    let (c1_0, c2_0) = (rect_of(&wb, cx, 1), rect_of(&wb, cx, 3));
+    let zoom = wb.read_with(cx, |t, _| t.camera.zoom);
+    // Drag chat 1 down by (c2_0.y - c1_0.y - 100) canvas px so it overlaps chat 2's top 100 px
+    // (chat 1's bottom lands at c2_0.y + 200 -> chat 2 must push down by 200 + GAP 80 = 280 px).
+    let dy_canvas = c2_0.y - c1_0.y - 100.;
+    let dy_screen = dy_canvas * zoom;
+    sent(&wb, cx);
+
+    let grab = head_of(cx, 1).center();
+    let to = grab + point(px(0.), px(dy_screen));
+    let m = Modifiers::default();
+    cx.simulate_mouse_move(grab, None, m);
+    cx.simulate_mouse_down(grab, MouseButton::Left, m);
+    cx.simulate_mouse_move(to, Some(MouseButton::Left), m);
+    cx.run_until_parked();
+    assert_eq!(
+        rect_of(&wb, cx, 3),
+        c2_0,
+        "the other chat never moves mid-drag"
+    );
+
+    cx.simulate_mouse_up(to, MouseButton::Left, m);
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+
+    let calls = sent(&wb, cx);
+    let sets = calls
+        .iter()
+        .filter(|c| matches!(c, Call::CanvasSet { .. }))
+        .count();
+    assert_eq!(sets, 1, "drop and push saved once: {calls:?}");
+    let (c1_1, c2_1) = (rect_of(&wb, cx, 1), rect_of(&wb, cx, 3));
+    assert!(
+        (c1_1.y - (c1_0.y + dy_canvas)).abs() < 1.,
+        "{c1_0:?} {c1_1:?}"
+    );
+    let expected_c2_y = c1_1.y + c1_1.h + crate::canvas::relax::GAP;
+    assert!(
+        (c2_1.y - expected_c2_y).abs() < 1. && (c2_1.x - c2_0.x).abs() < 1.,
+        "chat 2 pushed down clear of chat 1: {c2_0:?} -> {c2_1:?} (expected y {expected_c2_y})"
+    );
+
+    cx.simulate_keystrokes("escape u");
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    assert_eq!(rect_of(&wb, cx, 1), c1_0, "u puts chat 1 back");
+    assert_eq!(rect_of(&wb, cx, 3), c2_0, "u puts pushed chat 2 back too");
 }

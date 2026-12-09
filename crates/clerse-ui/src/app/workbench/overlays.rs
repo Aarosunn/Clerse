@@ -61,7 +61,8 @@ impl Workbench {
             .on_canvas(self.side_layer(c, &rects, window, cx))
             .overlay({
                 let rail = ui::rail((self.scene.inbox > 0).then_some(self.scene.inbox))
-                    .disconnected(offline);
+                    .disconnected(offline)
+                    .logo_turn(self.logo_turn);
                 let rail = if self.add_open {
                     let (a, b) = (cx.entity().downgrade(), cx.entity().downgrade());
                     rail.add_drawer(
@@ -191,66 +192,22 @@ impl Workbench {
         )
     }
 
-    /// ?: the keys (SPEC §7.3) on a plain sheet.
-    pub(crate) fn help_overlay(h: f32) -> AnyElement {
-        let rows: &[(&str, &[(&str, &str)])] = &[
-            (
-                "Thread",
-                &[
-                    ("j k", "next / previous message"),
-                    ("g g", "first message"),
-                    ("G", "last message"),
-                    ("↵ i", "write in the composer"),
-                    ("↑ ↓", "sent messages, while writing"),
-                    ("esc", "back to the canvas"),
-                    ("b", "branch from the selected message"),
-                    ("[ ]", "previous / next chat"),
-                    ("u", "undo (ctrl r redo)"),
-                    ("a", "collection panel"),
-                    ("B", "btw: ask on the side"),
-                    ("ctrl b", "btw history"),
-                    ("X", "hide / show all children"),
-                    ("ctrl c", "cancel the running turn"),
-                ],
-            ),
-            (
-                "Request card",
-                &[
-                    ("y", "allow once"),
-                    ("a", "always allow this tool"),
-                    ("n", "deny"),
-                    ("d", "defer"),
-                ],
-            ),
-            (
-                "Canvas",
-                &[
-                    ("h l", "pan (arrows too)"),
-                    ("+ - 0", "zoom in / out / reset"),
-                    ("o", "open / close attachments"),
-                    ("p", "park the window"),
-                    ("m", "minimap"),
-                    ("z", "focus stage"),
-                ],
-            ),
-            (
-                "Workspaces",
-                &[
-                    ("ctrl n", "add a workspace"),
-                    ("?", "this sheet (any key closes)"),
-                ],
-            ),
-        ];
-        let mut panel = ui::palette_panel(460.).pb(u(12.));
-        for (label, keys) in rows {
-            panel = panel.child(ui::sheet_label(label));
-            for (k, what) in keys.iter() {
-                panel = panel.child(ui::help_row(k, what));
-            }
+    /// `?`: the canvas's keys on the Hub's keys sheet (menu.js `canvasKeys`). A press on the dim
+    /// closes it, as `?` and Esc do.
+    pub(crate) fn help_overlay(&self, cx: &mut Context<Self>) -> AnyElement {
+        let me = cx.entity().downgrade();
+        crate::hub::view::keys_sheet_element(&canvas_keys(), ui::KeysGrid::CANVAS, move |_, cx| {
+            me.update(cx, |t, cx| t.close_help(cx)).ok();
+        })
+    }
+
+    /// Hide the keys sheet.
+    pub(crate) fn close_help(&mut self, cx: &mut Context<Self>) {
+        self.keys_fixture = false;
+        if let Some(l) = self.live_mut() {
+            l.model.help = false;
+            cx.notify();
         }
-        // The composer's mode tag is one letter; the app has no tooltips, so the words are here.
-        panel = panel.child(ui::sheet_label("Mode tag: N normal · I insert · R request"));
-        centred(h, panel, 90.)
     }
 
     /// The launch screen: the brick mark centred on the canvas colour over the whole window,
@@ -322,4 +279,52 @@ pub(crate) fn centred(h: f32, panel: gpui::Div, top: f32) -> AnyElement {
         .pt(u(top))
         .child(panel.id("modal-sheet").max_h(u(max_h)).overflow_y_scroll())
         .into_any_element()
+}
+
+/// The canvas's keys, in the artifact's order (index.html `CANVAS_KEYS`; a test compares them).
+pub(crate) fn canvas_keys() -> crate::hub::model::KeysSheet {
+    use crate::hub::model::{KeyGroup, KeysSheet};
+    let group = |title: &str, rows: &[(&str, &str)]| KeyGroup {
+        title: title.to_string(),
+        rows: rows
+            .iter()
+            .map(|(k, d)| (k.to_string(), d.to_string()))
+            .collect(),
+    };
+    KeysSheet {
+        title: "Keys: canvas".to_string(),
+        groups: vec![
+            group(
+                "Claude asks",
+                &[
+                    ("y a n d", "Answer a permission card"),
+                    ("r", "Reply to a permission card"),
+                    ("1-9", "Answer Claude's question"),
+                    ("ctrl c", "Stop the running turn"),
+                    ("ctrl m", "Model and effort"),
+                ],
+            ),
+            group(
+                "Text box",
+                &[
+                    ("\u{21b5}", "Send"),
+                    ("shift \u{21b5}", "New line"),
+                    ("/", "Commands"),
+                    (
+                        "\u{2191} \u{2193}",
+                        "Earlier messages, or edit the queued one",
+                    ),
+                ],
+            ),
+            group(
+                "Everywhere",
+                &[
+                    ("u", "Undo"),
+                    ("ctrl r", "Redo"),
+                    ("esc", "Close"),
+                    ("?", "Show or hide these keys"),
+                ],
+            ),
+        ],
+    }
 }

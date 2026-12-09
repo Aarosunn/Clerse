@@ -885,6 +885,74 @@ fn a_chat_keeps_the_size_it_was_made_with_and_a_stored_size_wins() {
     assert_eq!(size(&run(&m, &ui), 1), (610., 480.));
 }
 
+/// C9: a chat's frame is fitted round its windows where they are drawn (artifact
+/// `C.fitSection`), so a section moved by one delta takes its frame along; other rows stay.
+#[test]
+fn a_chats_frame_follows_its_windows_where_they_are_drawn() {
+    use clerse_ui::canvas::layout::{MAIN, chat_section};
+    let mut nodes = chain();
+    nodes.extend([u(5, Some(2)), a(6, 5), u(10, None), a(11, 10)]);
+    let mut m = model(nodes);
+    m.apply(Event::ViewUpdated {
+        view: clerse_protocol::View {
+            id: 1,
+            project_id: 1,
+            node_id: Some(4),
+            linked_id: None,
+            state: clerse_protocol::ViewState::Open,
+            tabs: vec![clerse_protocol::ViewTab {
+                kind: clerse_protocol::ViewKind::Note,
+                title: "note".into(),
+                node_id: None,
+                tool_use_id: None,
+                path: None,
+                text: Some("n".into()),
+                media_type: None,
+                data: None,
+            }],
+            created_at: 0,
+            updated_at: 0,
+        },
+    });
+    let frame = |d: &Derived, id| {
+        d.scene
+            .sections
+            .iter()
+            .find(|s| s.id == id)
+            .map(|s| s.rect)
+            .unwrap()
+    };
+    let mut ui = UiState::default();
+    let before = run(&m, &ui);
+    let section: Vec<WinId> = before
+        .scene
+        .windows
+        .iter()
+        .filter(|w| w.section == Some(MAIN))
+        .map(|w| w.id)
+        .collect();
+    assert_eq!(section, [1, 5, view1()], "the chat, its branch, its View");
+    for &id in &section {
+        let r = win(&before, id).rect;
+        ui.win_pos.insert(id, (r.x + 200., r.y - 60.));
+    }
+    let after = run(&m, &ui);
+    let f = frame(&before, MAIN);
+    assert_eq!(
+        frame(&after, MAIN),
+        Rect {
+            x: f.x + 200.,
+            y: f.y - 60.,
+            ..f
+        }
+    );
+    assert_eq!(
+        frame(&after, chat_section(1)),
+        frame(&before, chat_section(1)),
+        "the next chat's frame stays"
+    );
+}
+
 #[test]
 fn parked_threads_fold_and_drop_their_lines() {
     let mut nodes = chain();

@@ -250,6 +250,26 @@ pub fn dwindle(area: Rect, n: usize, gap: f32) -> Vec<Rect> {
     out
 }
 
+/// A chat row's fill round its windows `rects` (canvas px): their union padded by the row's
+/// insets, at least [`ROW_W`] wide; `None` without a window. [`workbench`] gives each row this
+/// fill, and derive fits it again round where the windows are drawn (a drag, a resize, a fold),
+/// so the frame follows its section (artifact `C.fitSection`, index.html 4553).
+pub fn row_fill(rects: impl IntoIterator<Item = Rect>) -> Option<Rect> {
+    let mut rects = rects.into_iter();
+    let first = rects.next()?;
+    let (l, t, r, b) = rects.fold(
+        (first.x, first.y, right(&first), bottom(&first)),
+        |(l, t, r, b), w| (l.min(w.x), t.min(w.y), r.max(right(&w)), b.max(bottom(&w))),
+    );
+    let (x, y) = (l - ROW_INSET, t - ROW_PAD_TOP);
+    Some(Rect {
+        x,
+        y,
+        w: (r + ROW_INSET - x).max(ROW_W),
+        h: b + ROW_PAD_BOTTOM - y,
+    })
+}
+
 /// `parked` folded windows in the Parked column, one row per chat (oldest first), and `pinned`
 /// pinned files in a column right of the widest row.
 pub fn workbench(parked: usize, chats: &[ChatIn], pinned: usize) -> Layout {
@@ -279,19 +299,12 @@ pub fn workbench(parked: usize, chats: &[ChatIn], pinned: usize) -> Layout {
     let mut widest = ROW_X + ROW_W;
     for (i, c) in chats.iter().enumerate() {
         let r = row(c, top);
-        let wins = || {
-            std::iter::once(&r.main)
-                .chain(&r.branches)
-                .chain(&r.viewers)
-        };
-        let r_edge = wins().map(right).fold(f32::MIN, f32::max) + ROW_INSET;
-        let b_edge = wins().map(bottom).fold(f32::MIN, f32::max) + ROW_PAD_BOTTOM;
-        let fill = Rect {
-            x: ROW_X,
-            y: top,
-            w: (r_edge - ROW_X).max(ROW_W),
-            h: b_edge - top,
-        };
+        let wins = std::iter::once(r.main)
+            .chain(r.branches.iter().copied())
+            .chain(r.viewers.iter().copied());
+        // The chat window is the row's top-left one (branches sit under it, Views right of the
+        // tree), so the fill starts at ROW_X, `top`.
+        let fill = row_fill(wins).expect("a row has its chat window");
         widest = widest.max(right(&fill));
         out.sections
             .push(section(chat_section(i), &c.label, None, fill));
@@ -534,5 +547,53 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_rows_fill_is_its_windows_union_padded_and_follows_them() {
+        let l = workbench(0, &[chat(&[(None, 300.)], 1)], 0);
+        let c = &l.chats[0];
+        let wins = || {
+            std::iter::once(c.main)
+                .chain(c.branches.iter().copied())
+                .chain(c.viewers.iter().copied())
+        };
+        let fill = l.sections[0].rect;
+        assert_eq!(
+            row_fill(wins()),
+            Some(fill),
+            "an untouched row keeps its fill"
+        );
+        // Every window moved by one delta (a section drag): the fill moves by it.
+        let moved = wins().map(|r| Rect {
+            x: r.x - 120.,
+            y: r.y + 75.,
+            ..r
+        });
+        assert_eq!(
+            row_fill(moved),
+            Some(Rect {
+                x: fill.x - 120.,
+                y: fill.y + 75.,
+                ..fill
+            })
+        );
+        // A lone narrow window keeps the row's least width; no window, no fill.
+        let one = Rect {
+            x: 0.,
+            y: 0.,
+            w: 100.,
+            h: 50.,
+        };
+        assert_eq!(
+            row_fill([one]),
+            Some(Rect {
+                x: -ROW_INSET,
+                y: -ROW_PAD_TOP,
+                w: ROW_W,
+                h: ROW_PAD_TOP + 50. + ROW_PAD_BOTTOM,
+            })
+        );
+        assert_eq!(row_fill([]), None);
     }
 }

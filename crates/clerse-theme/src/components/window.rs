@@ -88,7 +88,7 @@ pub struct WindowFrame {
     /// A View's chain (V010 §4): lit when linked; click toggles, hover previews.
     on_link: Option<(bool, ClickHandler, HoverHandler)>,
     on_tab: Option<ClickHandler>,
-    on_tab_down: Option<DownHandler>,
+    on_head_down: Option<DownHandler>,
     on_title_dbl: Option<ClickHandler>,
     title_field: Option<AnyElement>,
     scroll: Option<(f32, f32)>,
@@ -112,7 +112,7 @@ pub fn window_frame(selected: bool, title: impl Into<SharedString>) -> WindowFra
         on_close: None,
         on_link: None,
         on_tab: None,
-        on_tab_down: None,
+        on_head_down: None,
         on_title_dbl: None,
         title_field: None,
         scroll: None,
@@ -233,12 +233,15 @@ impl WindowFrame {
         );
         self
     }
-    /// Mouse down on the tab (a window drag starts here). Needs `id`.
-    pub fn on_tab_down(
+    /// A left press on the head (a window drag starts here): the row along the window's top,
+    /// the tab and the free space after it up to the controls (artifact `.cwin-head`, a flex
+    /// row the width of the window). It shows the grab cursor (`HitZone::Head`). The controls
+    /// and the title field keep their own presses, so they never start a drag. Needs `id`.
+    pub fn on_head_down(
         mut self,
         f: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
-        self.on_tab_down = Some(Rc::new(f));
+        self.on_head_down = Some(Rc::new(f));
         self
     }
     /// Show a scrollbar thumb: `top` and `height` as fractions (0..1) of the body.
@@ -409,6 +412,39 @@ impl RenderOnce for WindowFrame {
             }
             (c, _) => c,
         };
+        let drags = self.id.is_some() && self.on_head_down.is_some();
+        let head = tab_slot(
+            clickable_tab(div().child(tab), &self.id, &self.on_tab, drags),
+            // The two control glyphs and their gap, plus a little air.
+            if !self.show_controls {
+                0.
+            } else if self.selected {
+                58.
+            } else {
+                44.
+            } + if close.is_some() && self.show_controls {
+                WIN_CLOSE_SLOT
+            } else {
+                0.
+            } + if link.is_some() && self.show_controls {
+                WIN_CLOSE_SLOT
+            } else {
+                0.
+            },
+        );
+        // The slot spans from the left edge to the controls: the whole free head is the drag zone.
+        let head = match self.on_head_down.clone().filter(|_| drags) {
+            Some(down) => head
+                .id("win-head")
+                .debug_selector({
+                    let sel = format!("win-head-{}", self.id.clone().unwrap_or("frame".into()));
+                    move || sel.clone()
+                })
+                .cursor(HitZone::Head.cursor())
+                .on_mouse_down(MouseButton::Left, move |e, w, cx| down(e, w, cx))
+                .into_any_element(),
+            None => head.into_any_element(),
+        };
         let content = div()
             .relative()
             .size_full()
@@ -416,25 +452,7 @@ impl RenderOnce for WindowFrame {
             .flex_col()
             .child(body)
             // Tab last: its fill covers the body's top border under it.
-            .child(tab_slot(
-                clickable_tab(div().child(tab), &self.id, &self.on_tab, &self.on_tab_down),
-                // The two control glyphs and their gap, plus a little air.
-                if !self.show_controls {
-                    0.
-                } else if self.selected {
-                    58.
-                } else {
-                    44.
-                } + if close.is_some() && self.show_controls {
-                    WIN_CLOSE_SLOT
-                } else {
-                    0.
-                } + if link.is_some() && self.show_controls {
-                    WIN_CLOSE_SLOT
-                } else {
-                    0.
-                },
-            ))
+            .child(head)
             .children(ctl);
         match self.id {
             Some(id) => div().id(id).size_full().child(content).into_any_element(),

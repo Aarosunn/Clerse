@@ -219,6 +219,10 @@ pub struct MenuState {
     /// Where Home is: the sidebar's Recent / Archive row or a collection.
     pub home_view: HomeView,
     pub layer: Layer,
+    /// The sheet (`layer`) was opened from the canvas's rail and shows alone over the canvas, with
+    /// no Hub list behind it; closing it closes the Hub (menu.js `S.only`). Cleared by
+    /// [`MenuState::opened`].
+    pub alone: bool,
     pub editing: Editing,
     pub ws: Option<ProjectId>,
     /// Waiting's selected request. Decisions answer only this one ([`pin`]).
@@ -347,6 +351,7 @@ impl MenuState {
     pub fn opened(&mut self) {
         self.drop_open_controls();
         self.layer = Layer::None;
+        self.alone = false;
         self.sheet.keys = false;
         self.editing = Editing::None;
         self.filter = None;
@@ -460,7 +465,8 @@ pub fn scene(live: &Live, s: &MenuState) -> MenuScene {
         Layer::Waiting => s.keys.then(waiting_keys),
         Layer::Settings => s.sheet.keys.then(settings_keys),
     };
-    let screen = Some(screen(&cx, overlay.is_none()));
+    // Alone, the sheet has the canvas behind it, not the list.
+    let screen = (!s.alone).then(|| screen(&cx, overlay.is_none()));
     MenuScene {
         backdrop: if overlay.is_some() {
             Backdrop::Live

@@ -42,6 +42,21 @@ fn main() {
         .iter()
         .position(|a| a == "--fixture")
         .is_some_and(|i| args.get(i + 1).is_some_and(|n| n == "canvas-add-menu"));
+    // `--fixture canvas-keys`: the canvas with the `?` keys sheet open.
+    let keys_sheet = args
+        .iter()
+        .position(|a| a == "--fixture")
+        .is_some_and(|i| args.get(i + 1).is_some_and(|n| n == "canvas-keys"));
+    // `--fixture canvas-views`: the canvas with its chat's Views list open.
+    let views_list = args
+        .iter()
+        .position(|a| a == "--fixture")
+        .is_some_and(|i| args.get(i + 1).is_some_and(|n| n == "canvas-views"));
+    // `--fixture canvas-btw`: the canvas with its chat's btw history open.
+    let btw_history = args
+        .iter()
+        .position(|a| a == "--fixture")
+        .is_some_and(|i| args.get(i + 1).is_some_and(|n| n == "canvas-btw"));
     // `--fixture canvas-note`: the caret in the note.
     let note = args
         .iter()
@@ -131,6 +146,15 @@ fn main() {
                             }
                             if add_menu {
                                 wb.show_add_menu();
+                            }
+                            if views_list {
+                                wb.show_views_list(clerse_ui::fixtures::views_rows());
+                            }
+                            if btw_history {
+                                wb.show_btw_history(clerse_ui::fixtures::btw_rows());
+                            }
+                            if keys_sheet {
+                                wb.show_keys_sheet();
                             }
                             if note {
                                 wb.focus_first_note();

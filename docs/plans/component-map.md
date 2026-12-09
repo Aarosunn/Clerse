@@ -30,7 +30,7 @@ line n. "new in C0" pieces are on gallery page 3 (`clerse --fixture gallery-part
 | Artifact element | Rust (theme) | Notes |
 |---|---|---|
 | Chat window `.play .cwin` IX 399, body `.cwin-body` IX 368 | `c/window.rs` `window_frame`, `WindowFrame`, `window_shadow` | C5 default size is app state |
-| Folder tab / head `.cwin-head` IX 360, 400 (`cursor: grab`) | `c/tab.rs` `folder_tab`, `TabLead`, `Pill`; `s/tab.rs` | drag zone + cursor: `c/hit_zones.rs` `HitZone::Head` (new in C0), wired in C8 |
+| Folder tab / head `.cwin-head` IX 360, 400 (`cursor: grab`) | `c/tab.rs` `folder_tab`, `TabLead`, `Pill`; `s/tab.rs` | drag zone + cursor: `c/hit_zones.rs` `HitZone::Head` (new in C0); built in C8: `WindowFrame::on_head_down` makes the free head row (tab to controls) the zone with the grab cursor; `canvas::drag` (`Hold::Move`, `movable`, `keep_reachable`, one undo step "move chat") |
 | Window controls `.cwin-ctl` IX 366 (min, Expand, close) | `c/window.rs` `WindowFrame::controls`, `on_minimize`, `on_maximize`, `on_close` | C12 wires Expand |
 | Resize handles `.rs-r` / `.rs-b` / `.rs-c` IX 1081-1084 | `c/hit_zones.rs` `HandleSpec::CHAT`, `zone_at`, `handle_host`, `HitZone::cursor` (new in C0) | C6 (resize), C7 (double-click reset: built, `canvas::resize::reset`). The handles hang off `.cwin-body` (below the head): pass the head height to `zone_at` |
 | Folded chat `.cwin.min` IX 408-412 | `c/stack.rs` `folded`, `folded_pill`, `minimised_view` | done |
@@ -64,7 +64,7 @@ line n. "new in C0" pieces are on gallery page 3 (`clerse --fixture gallery-part
 
 | Artifact element | Rust (theme) | Notes |
 |---|---|---|
-| Branch window `.bwin` IX 70-154 | `c/window.rs` `window_frame` (same as chats) | C13 placement; resize / drag share `c/hit_zones.rs` |
+| Branch window `.bwin` IX 70-154 | `c/window.rs` `window_frame` (same as chats) | C13 placement; resize / drag share `c/hit_zones.rs` (head drag built in C8: "move <name>") |
 | Branch / View lines `.blinks` IX 68-69, `path.vlink` IX 890 | `c/frame.rs` `connector`, `LineKind`; `s/lines.rs` `boxy_line`, `paint_boxy_line`, `paint_dashed_line` | done |
 | View window `.tfloat` IX 652, `.tview` IX 691, head `.dv-head` IX 854 | `c/window.rs` `WindowFrame::viewer`; `c/stack.rs` `tab_stack`, `StackTab` | done |
 | Note tab `.tv-note` IX 754, `vwNewNote` IX 3749 | none in theme (it is a text editor, not a drawn shape): `clerse-ui` `chat/note_editor.rs` (gpui element) over `chat/note_buffer.rs` (pure); token `NOTE_PLACEHOLDER` | C2b: wrap, caret, selection, clipboard, undo; saved by `view.update`, debounced 500 ms and on blur; a new empty note takes focus |
@@ -73,11 +73,11 @@ line n. "new in C0" pieces are on gallery page 3 (`clerse --fixture gallery-part
 | View diff / file bodies | `c/diff.rs` `diff_split`, `diff_stacked`, `diff_block`; `c/markdown.rs` | done |
 | View image tab `.tv-img` IX 748-749 (checkerboard, image fitted), bar `.tv-bar` IX 750-753 (name, Replace) | none yet | new in C2a: an image tab draws the image, not text; checker colours go in `tokens` |
 | View Working Note `.tv-note` IX 754-755 (textarea, placeholder "Write a note"), body IX 747 | none yet | new in C2b: the note editor; its body has no padding, the textarea pads 14 / 16 |
-| Section frames (per chat) | `c/stack.rs` `section`, `section_fill`, `section_with_detail` | C9 (drag carries it), C11 (toggle) |
+| Section frames (per chat) | `c/stack.rs` `section`, `section_fill`, `section_with_detail` | C9 built: the frame fits its windows where drawn (`canvas::layout::row_fill`, refit in derive; IX `C.fitSection`); a chat's head drag carries its section (`canvas::drag::carried`: its branches and Views; IX `moveOwned`), one undo step "move chat". C11 (toggle) |
 | Left popup shell `.vlib` IX 189-197, `.cside` IX 473-480, `.tpanel` IX 629-640 | `c/left_popup.rs` `left_popup`, `left_popup_rect`, `left_popup_place`, `left_popup_origin`, `left_popup_outline`, `left_popup_seam` (new in C0; outline built on `s/frame.rs` `side_popout`) | one open at a time = app state (C15 / C16). `.inside` variant (border all round) not built: no batch needs it yet |
-| btw panel `.cside` IX 473 | today `c/radial.rs` `popout_clay` + `BTW_*` tokens | C16 moves it onto `left_popup` (fill `#221E1D`, not `POPOUT_BG`) and retires `popout_clay` |
-| Views list `.vlib` IX 189, `libPos` IX 3109 | today `c/views_panel.rs` `views_panel` (with Tile) | new in C15: rows inside `left_popup`; Tile button goes |
-| btw history list | today a View-like window (`clerse-ui` `btw/`) | new in C16: rows inside the btw `left_popup` |
+| btw panel `.cside` IX 473 | `clerse-ui` `btw/` draws it inside `c/left_popup.rs` `left_popup` (`left_popup_bottom_place` = `posSide`); `c/radial.rs` `popout_glyph` (clock, x) | built in C16: fill is the shell's `#221E1D`; `popout_clay` retired |
+| Views list `.vlib` IX 189, `libPos` IX 3109 | `c/views_panel.rs` `views_list` (body) inside `left_popup`; `clerse-ui` `popups/views_list.rs` places it (`left_popup_place`), animates the close, slides the canvas (`panSide`) | built in C15: Tile button gone; one left popup = `Model::left_popup` (C16 added `LeftPopup::Btw(BtwMode)`) |
+| btw history list | `c/btw_list.rs` `btw_history_list`, `BtwRow`, `BtwAction`; `clerse-ui` `btw/` (`window_asides`: inherit rule) | built in C16: rows inside the btw `left_popup`; the old history window is gone |
 | Hover radials `.radial` IX 163-185, `mkRing` IX 3199-3240 (90 ms open, 200 ms linger: `FAN_OPEN_DELAY_MS`, `FAN_LINGER_MS`) | `c/radial.rs` `arc_fan`, `fan_item_centres`, `fan_hit`, `fan_item_at`, `fan_progress`; `s/bumps.rs` `arc_bump` (new in C0) | C17 wires them and then deletes the old `half_ring` / `RingButton` / `RADIAL_DISC` set |
 | Radial round button `.rbtn` IX 174-180 (badge `.rn`) | `c/radial.rs` `round_button`, `RoundButton` (new in C0) | |
 | Tooltips | `c/views_panel.rs` `text_tip` | done |

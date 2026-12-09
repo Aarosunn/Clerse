@@ -95,6 +95,12 @@ pub struct Workbench {
     pub input: Entity<TextInput>,
     /// The rail's Add drawer is open (rail `+`).
     pub(crate) add_open: bool,
+    /// The `canvas-keys` dev fixture: the keys sheet is up with no model behind it.
+    keys_fixture: bool,
+    /// The Hub showed on the last frame, and how many times it has closed: the rail's logo turns
+    /// into place each time (index.html `logoTurn`).
+    menu_was_shown: bool,
+    pub(crate) logo_turn: u64,
     /// The rename field of a branch or Viewer tab, while one is open.
     pub(crate) renaming: Option<RenameField>,
     /// The add-project field (ctrl-n).
@@ -124,8 +130,9 @@ pub struct Workbench {
     pub(crate) drag: Option<Point<Pixels>>,
     /// A Viewer grabbed by its tab: its id and the last pointer position.
     pub(crate) win_drag: Option<(WinId, Point<Pixels>)>,
-    /// A chat or branch held by a resize handle (`canvas::resize`).
-    pub(crate) win_resize: Option<crate::canvas::resize::Resize>,
+    /// A chat, branch or View held by a resize handle, or a chat or branch by its head
+    /// (`canvas::drag::Hold`).
+    pub(crate) win_hold: Option<crate::canvas::drag::Hold>,
     /// The camera waiting to be saved to the workspace's layout (`canvas::save`).
     pub(crate) cam_pending: Option<(f32, f32, f32)>,
     /// The crumb's chat switcher is open, its cursor on this row (`canvas::chats`).
@@ -174,6 +181,8 @@ pub struct Workbench {
     pub(crate) focus_note: Option<WinId>,
     /// run7 G3: the btw panel and history window (`btw`), the hover radials (`radial`).
     pub(crate) btw: crate::btw::Btw,
+    /// The Views list's drawing state (its model flag is `Model::left_popup`).
+    pub(crate) views: crate::popups::ViewsPopup,
     pub(crate) radial: crate::popups::radial::Radial,
     /// The folder picker `pick_project` runs off the UI thread (yazi in `$TERMINAL`); tests put
     /// a stub here so no terminal or portal opens.
@@ -236,6 +245,11 @@ impl Workbench {
             .iter()
             .find(|w| matches!(w.body, Body::Note { .. }))
             .map(|w| w.id);
+    }
+
+    /// Open the canvas's `?` keys sheet (the `canvas-keys` dev fixture).
+    pub fn show_keys_sheet(&mut self) {
+        self.keys_fixture = true;
     }
 
     /// Open the rail's Add menu (the `canvas-add-menu` dev fixture).
@@ -313,7 +327,7 @@ impl Workbench {
             cursor_shown: false,
             drag: None,
             win_drag: None,
-            win_resize: None,
+            win_hold: None,
             cam_pending: None,
             switcher: None,
             switcher_at: 0.,
@@ -327,6 +341,9 @@ impl Workbench {
             source,
             controls: Controls::default(),
             add_open: false,
+            keys_fixture: false,
+            menu_was_shown: false,
+            logo_turn: 0,
             refocus_input: false,
             map_drag: false,
             glide: None,
@@ -340,6 +357,7 @@ impl Workbench {
             note_timer: None,
             focus_note: None,
             btw: Default::default(),
+            views: Default::default(),
             radial: Default::default(),
             folder_picker: crate::hub::picker::pick_with_yazi,
         }
@@ -412,6 +430,8 @@ impl Render for Workbench {
             .map(|_| std::time::Instant::now());
         self.measure_new_chat(window);
         self.refresh(cx);
+        self.sync_views_popup(cx);
+        self.sync_btw_panel();
         // Painted fields rewrite their bounds below; one not drawn this frame keeps no dead
         // rectangle for the shift-pan test.
         for i in [&self.input, &self.path_input] {
@@ -419,8 +439,13 @@ impl Render for Workbench {
         }
         let (adding, help) = match self.live_ref() {
             Some(l) => (l.model.mode == Mode::AddProject, l.model.help),
-            None => (false, false),
+            None => (false, self.keys_fixture),
         };
+        let menu_shown = self.view() == View::Menu;
+        if self.menu_was_shown && !menu_shown {
+            self.logo_turn += 1;
+        }
+        self.menu_was_shown = menu_shown;
         let content = self.canvas_frame(window, cx);
         let menu = (self.view() == View::Menu).then(|| self.menu(window, cx));
         if menu.is_none()
@@ -430,6 +455,11 @@ impl Render for Workbench {
         }
         let win_h = size_f(window.viewport_size()).1;
         let splash = self.splash_overlay(window);
+        // A held head or handle keeps its cursor wherever the pointer goes.
+        let hold_cursor = self
+            .win_hold
+            .as_ref()
+            .map(|h| crate::canvas::drag::hold_cursor(h.cursor()));
 
         // A short fade-in from the canvas colour when the view changes (Canvas, Menu).
         // An overlay, not the content's opacity: cached window views would keep a faded paint.
@@ -553,8 +583,8 @@ impl Render for Workbench {
             .capture_any_mouse_up(cx.listener(|t, e: &MouseUpEvent, _, cx| {
                 if e.button == MouseButton::Left {
                     t.drag = None;
-                    // Capture phase: a resize ends wherever the button comes up.
-                    if t.end_resize() {
+                    // Capture phase: a resize or a head drag ends wherever the button comes up.
+                    if t.end_hold() {
                         cx.notify();
                     }
                 }
@@ -577,8 +607,8 @@ impl Render for Workbench {
                 if t.win_drag.is_some() && e.pressed_button == Some(MouseButton::Left) {
                     return t.drag_window(e.position, cx);
                 }
-                if t.win_resize.is_some() && e.pressed_button == Some(MouseButton::Left) {
-                    return t.resize_window(e.position, cx);
+                if t.win_hold.is_some() && e.pressed_button == Some(MouseButton::Left) {
+                    return t.hold_moved(e.position, w, cx);
                 }
                 // Each drag follows its own button, so a release gpui never saw (outside the
                 // window) cannot turn a later drag with the other button into a pan.
@@ -596,9 +626,10 @@ impl Render for Workbench {
             .child(content)
             .children(menu)
             .children(adding.then(|| self.add_project_overlay(win_h)))
-            .children(help.then(|| Self::help_overlay(win_h)))
+            .children(help.then(|| self.help_overlay(cx)))
             .children(splash)
-            .children(fade);
+            .children(fade)
+            .children(hold_cursor);
         if let (Some(t), Some(l)) = (started, self.live_mut()) {
             let derive_ms = l.derive_ms.take();
             if let Some(s) = &mut l.stats {

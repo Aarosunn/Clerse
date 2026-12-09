@@ -54,12 +54,6 @@ impl Workbench {
         self.cursor = d.cursor;
         self.cursor_shown = true;
         self.scene = scene;
-        // The btw panel goes with its window (a closed chat, a deleted branch).
-        if (self.btw.panel.as_ref())
-            .is_some_and(|p| !self.scene.windows.iter().any(|w| w.id == p.win))
-        {
-            self.btw.panel = None;
-        }
         self.add_link_preview();
         self.sync(cx);
         if moved && let Some((w, i)) = self.cursor {
@@ -96,6 +90,11 @@ impl Workbench {
             rect: r,
             requests: l.model.permissions.len(),
         };
+        // A window held by the pointer: the camera does not chase it (`Follow::track`).
+        if self.win_hold.is_some() {
+            l.follow.track(t);
+            return;
+        }
         // Follow acts on where the camera is going, not where a glide has got to.
         let cam = self.glide.map_or(self.camera, |g| Camera {
             pan: point(g.to.0.0, g.to.0.1),

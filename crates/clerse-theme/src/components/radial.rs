@@ -218,42 +218,8 @@ fn ring_button(b: RingButton, side: Side, cx: f32, cy: f32, rw: f32) -> AnyEleme
     .into_any_element()
 }
 
-/// The clay of a panel growing out of a window edge on `side` (the btw panel grows Left out of
-/// the chat's left edge): fill plus hairline, with concave joins `BTW_FILLET` above and below
-/// along the edge. A child of the panel; it fills it and reaches the joins' height past it.
-pub fn popout_clay(side: Side, focused: bool) -> impl IntoElement {
-    canvas(
-        |_, _, _| {},
-        move |bounds, _, window, _| {
-            let k = f32::from(window.rem_size()) / 16.;
-            let fl = px(BTW_FILLET * k);
-            let panel = Bounds::new(
-                bounds.origin + point(px(0.), fl),
-                size(bounds.size.width, bounds.size.height - fl * 2.),
-            );
-            let o = shapes::side_popout(panel, px(BTW_RADIUS * k), fl, side);
-            let line = if focused {
-                POPOUT_LINE_FOCUS
-            } else {
-                POPOUT_LINE
-            };
-            shapes::paint_popout(
-                window,
-                o,
-                color(POPOUT_BG),
-                color(line),
-                px(POPOUT_LINE_W * k),
-            );
-        },
-    )
-    .absolute()
-    .top(u(-BTW_FILLET))
-    .bottom(u(-BTW_FILLET))
-    .left_0()
-    .right_0()
-}
-
-/// A small square glyph button (the btw panel's clock and x): grey, raised on hover.
+/// A small square glyph button (the btw panel's clock and x, `.cside-x`): grey, raised on hover
+/// and while `lit` (the clock with the history list open).
 pub fn popout_glyph(
     id: impl Into<SharedString>,
     i: Icon,
@@ -272,8 +238,8 @@ pub fn popout_glyph(
         .items_center()
         .justify_center()
         .cursor_pointer()
-        .when(lit, |d| d.bg(color(RADIAL_ON)))
-        .hover(|st| st.bg(color(RADIAL_ON)))
+        .when(lit, |d| d.bg(color(LEFT_POPUP_X_HOVER)))
+        .hover(|st| st.bg(color(LEFT_POPUP_X_HOVER)))
         .on_click(move |_: &ClickEvent, w, cx| {
             cx.stop_propagation();
             on_click(w, cx)

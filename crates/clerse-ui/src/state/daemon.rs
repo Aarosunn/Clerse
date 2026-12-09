@@ -138,7 +138,7 @@ impl Model {
             self.views.clear();
             self.plans.clear();
             self.layout = None;
-            self.collection_open = false;
+            self.left_popup = None;
             self.depth.clear();
             self.selected = None;
             self.followed = None;
