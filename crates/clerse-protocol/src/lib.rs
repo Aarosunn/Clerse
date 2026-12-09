@@ -1353,18 +1353,18 @@ mod tests {
         let req = parse(json!({
             "id": 42,
             "method": "chat.describe",
-            "params": {"chat_id": 7}
+            "params": {"node_id": 7}
         }));
         assert_eq!(
             req,
             Request {
                 id: 42,
-                call: Call::ChatDescribe { chat_id: 7 },
+                call: Call::ChatDescribe { node_id: 7 },
             }
         );
         assert_eq!(
             serde_json::to_value(&req).unwrap(),
-            json!({"id": 42, "method": "chat.describe", "params": {"chat_id": 7}})
+            json!({"id": 42, "method": "chat.describe", "params": {"node_id": 7}})
         );
 
         let out = ChatDescribed {

@@ -232,12 +232,12 @@ fn handle_line(
     match serde_json::from_str::<Request>(line) {
         Ok(Request {
             id,
-            call: Call::ChatDescribe { chat_id },
+            call: Call::ChatDescribe { node_id },
         }) => {
             let app_c = app.clone();
             let tx = resp_tx.clone();
             app.spawn(async move {
-                let res = chat::describe(&app_c, chat_id).await.and_then(to_value);
+                let res = chat::describe(&app_c, node_id).await.and_then(to_value);
                 let resp = Response {
                     id,
                     outcome: match res {

@@ -6012,10 +6012,10 @@ async fn chat_describe_runs_no_tools_aside_stores_agent_description_and_records_
         .call("events.subscribe", json!({"project_id": pid}))
         .await;
 
-    // Unknown chat and a chat with no turns/session yet return typed errors.
-    let unknown = c.try_call("chat.describe", json!({"chat_id": 999})).await;
+    // Unknown node and a chat with no turns/session yet return typed errors.
+    let unknown = c.try_call("chat.describe", json!({"node_id": 999})).await;
     assert_eq!(unknown.unwrap_err().0, wire_code(ErrorCode::NotFound));
-    let no_session = c.try_call("chat.describe", json!({"chat_id": root})).await;
+    let no_session = c.try_call("chat.describe", json!({"node_id": root})).await;
     let (code, msg) = no_session.unwrap_err();
     assert_eq!(code, wire_code(ErrorCode::BadRequest));
     assert!(msg.contains("nothing to describe yet"), "{msg}");
@@ -6031,15 +6031,12 @@ async fn chat_describe_runs_no_tools_aside_stores_agent_description_and_records_
     c.wait_event(|e| matches!(e, Event::Result { node_id, .. } if *node_id == a1))
         .await;
 
-    // Non-root node is refused.
-    let not_root = c.try_call("chat.describe", json!({"chat_id": a1})).await;
-    assert_eq!(not_root.unwrap_err().0, wire_code(ErrorCode::BadRequest));
-
     // `aside_A.ndjson` returns this 163-char sentence (within MAX = 200).
     let expected = "Your first message was: \"Use your task list tool to write a 3-step plan \
 for adding a README, then mark step 1 done and update the list. Do not run anything else.\"";
 
-    let resp = c.call("chat.describe", json!({"chat_id": root})).await;
+    // Any node in the chat (here the assistant reply `a1`) resolves to the chat's root.
+    let resp = c.call("chat.describe", json!({"node_id": a1})).await;
     assert_eq!(resp, json!({"description": expected}));
 
     // Other subscribed clients receive the existing `node_updated` event with `described_by: agent`.
@@ -6122,7 +6119,7 @@ for adding a README, then mark step 1 done and update the list. Do not run anyth
         json!({"node_id": root, "by": "owner", "description": "Owner text"}),
     )
     .await;
-    let resp2 = c.call("chat.describe", json!({"chat_id": root})).await;
+    let resp2 = c.call("chat.describe", json!({"node_id": root})).await;
     assert_eq!(resp2, json!({"description": expected}));
     let nodes = c.nodes(pid).await;
     assert_eq!(nodes[0].content.description.as_deref(), Some(expected));
@@ -6144,7 +6141,7 @@ async fn chat_describe_failed_answer_leaves_description_unchanged() {
     )
     .await;
 
-    let err = c.try_call("chat.describe", json!({"chat_id": root})).await;
+    let err = c.try_call("chat.describe", json!({"node_id": root})).await;
     assert_eq!(err.unwrap_err().0, wire_code(ErrorCode::Internal));
 
     let nodes = c.nodes(pid).await;

@@ -314,16 +314,16 @@ pub enum Call {
     /// oldest first. Empty when none have run. `not_found` for an unknown node.
     #[serde(rename = "subagent.list")]
     SubagentList { node_id: NodeId },
-    /// → [`ChatDescribed`]. Runs a one-shot no-tools aside turn over `chat_id`'s session to write
-    /// a one-sentence description (at most 200 characters), stores it on the chat's root node
-    /// with `described_by = agent` and emits `node_updated` when changed (ADR 0014). Hidden from
-    /// `aside.list`; costs are recorded like an aside's. `not_found` for an unknown chat,
-    /// `bad_request` when `chat_id` is not a root or has no finished session yet ("nothing to
-    /// describe yet"), `busy` when already describing this chat or too many describes run,
-    /// `internal` when the aside fails or returns an empty answer (leaving any existing
-    /// description unchanged).
+    /// → [`ChatDescribed`]. Runs a one-shot no-tools aside turn over `node_id`'s chat session to
+    /// write a one-sentence description (at most 200 characters), stores it on the chat's root
+    /// node with `described_by = agent` and emits `node_updated` when changed (ADR 0014).
+    /// `node_id` may be any node in the chat (resolved to its root, including resends). Hidden
+    /// from `aside.list`; costs are recorded like an aside's. `not_found` for an unknown node,
+    /// `bad_request` when the chat has no finished session yet ("nothing to describe yet"),
+    /// `busy` when already describing this chat or too many describes run, `internal` when the
+    /// aside fails or returns an empty answer (leaving any existing description unchanged).
     #[serde(rename = "chat.describe")]
-    ChatDescribe { chat_id: NodeId },
+    ChatDescribe { node_id: NodeId },
     /// → [`ChatMode`]. Sets the permission mode for the chat or branch window `node_id` belongs
     /// to (ADR 0013). This is the ONLY way `auto` or `bypass` can reach the CLI; every new chat,
     /// branch, fork, retry, edit, and btw-branch starts in `ask`. Changing the mode evicts any

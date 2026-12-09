@@ -228,19 +228,18 @@ impl Drop for DescribeSlot {
     }
 }
 
-/// `chat.describe` (ADR 0014): run a one-shot no-tools aside turn over `chat_id`'s session to
+/// `chat.describe` (ADR 0014): run a one-shot no-tools aside turn over `node_id`'s chat session to
 /// write a one-sentence description (at most [`DESCRIBE_MAX`] characters), store it on the chat's
 /// root node with `described_by = agent` (emitting `node_updated` when changed), and return it.
-/// Not recorded in btw history (`aside.list`); costs are recorded like an aside's.
-pub async fn describe(app: &Arc<App>, chat_id: NodeId) -> Result<ChatDescribed, RpcError> {
+/// `node_id` may be any node in the chat (resolved to its root, including resends). Not recorded
+/// in btw history (`aside.list`); costs are recorded like an aside's.
+pub async fn describe(app: &Arc<App>, node_id: NodeId) -> Result<ChatDescribed, RpcError> {
+    let chat_id = crate::drivers::claude::root_of(app, node_id)?;
     let root = app
         .store
         .get_node(chat_id)
         .map_err(internal)?
         .ok_or_else(|| not_found("chat", chat_id))?;
-    if root.parent_id.is_some() {
-        return Err(bad_request("chat.describe takes the chat's root node"));
-    }
     let project = app
         .store
         .get_project(root.project_id)
