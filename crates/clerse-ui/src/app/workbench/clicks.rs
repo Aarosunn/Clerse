@@ -447,7 +447,10 @@ impl Workbench {
             WinEvent::Mode(id) => self.step_mode(id, crate::chat::mode::next, window, cx),
             WinEvent::Decide(id, i, key) => self.click_decision(id, i, key, window, cx),
             WinEvent::Copy(id, i) => self.copy_message(id, i, cx),
-            WinEvent::Edit(id, i) => self.edit_message(id, i, window, cx),
+            WinEvent::Edit(id, i) => self.start_msg_edit(id, i, window, cx),
+            WinEvent::Retry(id, i) => self.retry_message(id, i, cx),
+            WinEvent::EditEnd(_, end) => self.finish_msg_edit(end, window, cx),
+            WinEvent::Attempt(id, i, hit) => self.step_attempt(id, i, hit, cx),
             WinEvent::Tool(id, i, c) => self.tool_click(id, i, c, cx),
             WinEvent::Grab(id, at) => self.win_drag = Some((id, at)),
             WinEvent::Hold(id, zone, at) => self.start_hold(id, zone, at),
@@ -595,34 +598,6 @@ impl Workbench {
         l.model.status = "message copied".into();
         l.dirty = true;
         cx.notify();
-    }
-
-    /// The edit button under the user's message `item` of thread `win`: its text goes into the
-    /// box, and the next send is `turn.resend` of that message with the edited text (a new
-    /// sibling turn; the original stays). Live threads only.
-    pub(crate) fn edit_message(
-        &mut self,
-        win: WinId,
-        item: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let input = self.input.clone();
-        let Source::Live(l) = &mut self.source else {
-            return;
-        };
-        let Some(id) = l.node_of_item.get(&(win, item)).copied() else {
-            return;
-        };
-        let Some(text) = l.model.edit_resend(id) else {
-            return cx.notify();
-        };
-        l.dirty = true;
-        input.update(cx, |i, cx| {
-            i.set_text(text);
-            cx.notify();
-        });
-        self.after_model(window, cx);
     }
 
     /// A click on a decision of the canvas request card at (`win`, `item`): the same as pressing

@@ -1,0 +1,207 @@
+//! Under a message of yours (C18): retry / edit / copy while the pointer is on it (artifact
+//! `showMa` / `hideMa`, `.mact`), the `‹ n/N ›` pill of a retried message (`attDraw`, `.batt`),
+//! and the bubble's edit form while it is edited (`editBubble`). The workbench acts on them
+//! (`app::workbench::attempts`); this window only keeps which message shows its actions.
+
+use super::*;
+use crate::chat::note_editor::{Field, NoteEditor};
+use clerse_theme::components::{
+    Attempts, AttemptsHit, EditEnd, MsgAction, attempts_pill, message_actions, message_edit_form,
+};
+use std::time::Duration;
+
+/// Which message shows retry / edit / copy: the one under the pointer, kept for
+/// `MSG_ACTIONS_HIDE_MS` after the pointer leaves it (long enough to reach the buttons, which hang
+/// under the bubble). Pure: the window feeds it hovers and runs the timer.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct HoverHold {
+    shown: Option<usize>,
+    /// Bumped by every hover change: a hide timer only acts if nothing happened since it started.
+    seq: u64,
+}
+
+impl HoverHold {
+    pub fn shown(&self) -> Option<usize> {
+        self.shown
+    }
+
+    /// The pointer is on message `i` (or its buttons): it shows now, any pending hide is off.
+    /// True when what shows changed.
+    pub fn enter(&mut self, i: usize) -> bool {
+        self.seq += 1;
+        let changed = self.shown != Some(i);
+        self.shown = Some(i);
+        changed
+    }
+
+    /// The pointer left: the ticket a hide timer hands back to `expire`.
+    pub fn leave(&mut self) -> u64 {
+        self.seq += 1;
+        self.seq
+    }
+
+    /// The hide timer of `ticket` ran out: hide, unless the pointer came back since. True when
+    /// that hid the buttons.
+    pub fn expire(&mut self, ticket: u64) -> bool {
+        if ticket != self.seq || self.shown.is_none() {
+            return false;
+        }
+        self.shown = None;
+        true
+    }
+
+    /// Hide at once (the message became an editor, or its edit was asked for).
+    pub fn clear(&mut self) {
+        self.seq += 1;
+        self.shown = None;
+    }
+}
+
+/// The bubble's editor: no cap worth meeting, the bubble's type, two rows (`.bedit
+/// { min-height: 44px; line-height: 1.45 }`).
+pub fn message_field() -> Field {
+    Field {
+        max_chars: 100_000,
+        hint: "",
+        size: TYPE_BODY,
+        line: 1.45,
+        min_h: 44.,
+    }
+}
+
+impl ThreadWindow {
+    /// The editor of the message the workbench opened for editing (or closed): (item, editor).
+    pub fn set_msg_edit(&mut self, edit: Option<(usize, Entity<NoteEditor>)>) -> bool {
+        let id =
+            |e: &Option<(usize, Entity<NoteEditor>)>| e.as_ref().map(|(i, e)| (*i, e.entity_id()));
+        if id(&self.msg_edit) == id(&edit) {
+            return false;
+        }
+        if edit.is_some() {
+            self.hover.clear();
+        }
+        self.msg_edit = edit;
+        true
+    }
+
+    /// The edit form standing in for user message `i`'s bubble, if it is being edited.
+    pub(super) fn msg_editor(&self, i: usize, size: f32) -> Option<AnyElement> {
+        let (at, editor) = self.msg_edit.as_ref()?;
+        if *at != i {
+            return None;
+        }
+        let on = self.on_event.clone();
+        let id = self.win.id;
+        Some(
+            message_edit_form(
+                editor.clone().into_any_element(),
+                size,
+                Rc::new(move |end: EditEnd, w, cx| on(WinEvent::EditEnd(id, end), w, cx)),
+            )
+            .into_any_element(),
+        )
+    }
+
+    /// What hangs under user message `i` (no layout height: the row's bottom margin is its
+    /// room): the attempts pill, then retry / edit / copy while the message is hovered.
+    pub(super) fn under_message(&self, i: usize, attempts: Option<Attempts>) -> Vec<AnyElement> {
+        let id = self.win.id;
+        let mut out = vec![];
+        let under = |right: f32| {
+            div()
+                .absolute()
+                .top(gpui::relative(1.))
+                .pt(u(MSG_ACTIONS_DROP))
+                .right(u(right))
+        };
+        if let Some(a) = attempts.filter(Attempts::shown) {
+            let on = self.on_event.clone();
+            let pill = attempts_pill(
+                format!("att-{id}-{i}"),
+                a,
+                Rc::new(move |hit: AttemptsHit, w, cx| on(WinEvent::Attempt(id, i, hit), w, cx)),
+            );
+            out.push(under(ATTEMPTS_RIGHT).child(pill).into_any_element());
+        }
+        let editing = self.msg_edit.as_ref().is_some_and(|(at, _)| *at == i);
+        if self.hover.shown() == Some(i) && !editing {
+            let on = self.on_event.clone();
+            let me = self.me.clone();
+            let row = message_actions(
+                format!("{id}-{i}"),
+                self.copied == Some(i),
+                Rc::new(move |a: MsgAction, w, cx| {
+                    let ev = match a {
+                        MsgAction::Retry => WinEvent::Retry(id, i),
+                        MsgAction::Edit => WinEvent::Edit(id, i),
+                        MsgAction::Copy => WinEvent::Copy(id, i),
+                    };
+                    if a == MsgAction::Copy
+                        && let Some(me) = me.as_ref().and_then(|m| m.upgrade())
+                    {
+                        me.update(cx, |t, cx| t.flash_copied(i, cx));
+                    }
+                    on(ev, w, cx)
+                }),
+            )
+            .id(("msg-actions", i))
+            .on_hover(self.hover_listener(i));
+            out.push(under(0.).child(row).into_any_element());
+        }
+        out
+    }
+
+    /// Hover in / out of user message `i` or its buttons.
+    pub(super) fn hover_listener(
+        &self,
+        i: usize,
+    ) -> impl Fn(&bool, &mut Window, &mut App) + 'static {
+        let me = self.me.clone();
+        move |hovered, _, cx| {
+            if let Some(me) = me.as_ref().and_then(|m| m.upgrade()) {
+                me.update(cx, |t, cx| t.msg_hover(i, *hovered, cx));
+            }
+        }
+    }
+
+    fn msg_hover(&mut self, i: usize, hovered: bool, cx: &mut Context<Self>) {
+        if hovered {
+            if self.hover.enter(i) {
+                cx.notify();
+            }
+            return;
+        }
+        let ticket = self.hover.leave();
+        cx.spawn(async move |this, cx| {
+            let wait = Duration::from_millis(MSG_ACTIONS_HIDE_MS);
+            cx.background_executor().timer(wait).await;
+            this.update(cx, |t, cx| {
+                if t.hover.expire(ticket) {
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The copy button shows its tick for `MSG_COPIED_MS`.
+    fn flash_copied(&mut self, i: usize, cx: &mut Context<Self>) {
+        self.copied = Some(i);
+        self.copied_seq += 1;
+        let ticket = self.copied_seq;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let wait = Duration::from_millis(MSG_COPIED_MS);
+            cx.background_executor().timer(wait).await;
+            this.update(cx, |t, cx| {
+                if t.copied_seq == ticket {
+                    t.copied = None;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+}

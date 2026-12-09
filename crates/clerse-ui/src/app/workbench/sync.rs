@@ -212,6 +212,13 @@ impl Workbench {
         {
             self.about_edit = None;
         }
+        if self
+            .msg_edit
+            .as_ref()
+            .is_some_and(|e| !ids.contains(&e.win()))
+        {
+            self.msg_edit = None;
+        }
         self.windows.retain(|id, _| ids.contains(id));
         self.hidden.retain(|id| ids.contains(id));
         self.last.borrow_mut().retain(|a, _| match a {
@@ -264,6 +271,11 @@ impl Workbench {
                 .as_ref()
                 .filter(|f| f.r.win == id)
                 .map(|f| f.input.clone());
+            let msg_edit = self
+                .msg_edit
+                .as_ref()
+                .filter(|e| e.win() == id)
+                .map(|e| (e.item(), e.editor.clone()));
             let about_edit = self
                 .about_edit
                 .as_ref()
@@ -328,6 +340,7 @@ impl Workbench {
                     changed = true;
                 }
                 changed |= t.set_about_edit(about_edit);
+                changed |= t.set_msg_edit(msg_edit);
                 if t.status != status {
                     t.status = status;
                     changed = true;

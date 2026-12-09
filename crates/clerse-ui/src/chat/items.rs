@@ -1,5 +1,5 @@
 //! Item drawing shared by the canvas windows and the menu: tool lines, permission
-//! previews, the full composer, copy / edit buttons, turn times and dots.
+//! previews, the full composer, turn times and dots.
 
 use std::rc::Rc;
 
@@ -8,9 +8,7 @@ use clerse_theme::{
     components::{self as ui, ComposerHit, DotState, FullComposer},
     tokens::*,
 };
-use gpui::{
-    AnyElement, App, ClickEvent, IntoElement, MouseButton, SharedString, Window, div, prelude::*,
-};
+use gpui::{AnyElement, App, IntoElement, MouseButton, SharedString, Window, div, prelude::*};
 
 use super::live::TurnTime;
 use super::slash::{SuggestBody, SuggestView};
@@ -421,59 +419,4 @@ pub fn turn_time(t: &TurnTime, big: bool) -> AnyElement {
     } else {
         label.into_any_element()
     }
-}
-
-/// Copy button of a message of the user's: at the right end of the gap under its bubble. It
-/// has no layout height and is as tall as that gap (`h`), so it never reaches the next row
-/// (whose mouse-down would take the click). Hidden until the pointer is over the message row
-/// (`TURN_GROUP`) or over the button.
-pub fn copy_button(
-    h: f32,
-    selector: String,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> AnyElement {
-    message_button(Icon::Copy, "copy", 0., h, selector, on_click)
-}
-
-/// Edit button, left of the copy button (same hover rules): the sent message goes back into the
-/// box to be sent again as a new sibling turn.
-pub fn edit_button(
-    h: f32,
-    selector: String,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> AnyElement {
-    message_button(Icon::Pencil, "edit", h + 6., h, selector, on_click)
-}
-
-fn message_button(
-    glyph: Icon,
-    id: &'static str,
-    right: f32,
-    h: f32,
-    selector: String,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> AnyElement {
-    div()
-        .id(id)
-        .debug_selector(move || selector)
-        .absolute()
-        .right(u(right))
-        .top(gpui::relative(1.))
-        .h(u(h))
-        .w(u(h + 6.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(u(5.))
-        .cursor_pointer()
-        .opacity(0.)
-        .group_hover(TURN_GROUP, |s| s.opacity(1.))
-        .hover(|s| s.opacity(1.).bg(color(WINDOW_RAISED)))
-        .child(clerse_theme::icons::icon(
-            glyph,
-            u(h - 4.),
-            color(TEXT_HINT),
-        ))
-        .on_click(on_click)
-        .into_any_element()
 }

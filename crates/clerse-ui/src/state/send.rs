@@ -172,6 +172,28 @@ impl Model {
         }]
     }
 
+    /// Edit-and-resend from the bubble's own editor (C18): `text` goes as a new attempt of the
+    /// sent user message `id` (ADR 0005, 0016). Nothing for a node that is not a sent user message.
+    /// Refused by the daemon (`busy`), the text comes back in the box as an armed edit (`resend`).
+    pub fn resend_edited(&mut self, id: NodeId, text: &str) -> Vec<Call> {
+        if !self.connected {
+            self.status = "not connected".into();
+            return vec![];
+        }
+        let sent = self
+            .nodes
+            .iter()
+            .any(|n| n.id == id && n.role == Role::User && n.status != NodeStatus::Draft);
+        if !sent {
+            return vec![];
+        }
+        self.status = "sending the edit as a new attempt…".into();
+        vec![Call::TurnResend {
+            node_id: id,
+            prompt: Some(text.into()),
+        }]
+    }
+
     /// Edit-and-resend: returns the sent message's text for the box and arms `resend`, so the
     /// next Enter sends the edited text as a new sibling turn (the original stays). Esc drops it.
     /// None (and nothing armed) unless `id` is a sent user message.

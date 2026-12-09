@@ -1,0 +1,211 @@
+//! Under a message of yours (C18, ADR 0016): hover shows retry / edit / copy; retry and a saved
+//! edit reach the daemon as `turn.resend`; the `‹ n/N ›` pill flips the attempt drawn.
+
+use super::*;
+use crate::derive::FLIP_REFUSED;
+
+/// A live canvas whose message 1 says something (an empty message draws no bubble), in a
+/// 1600 x 1000 active window.
+fn open_said(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
+    cx.update(crate::app::bind_keys);
+    let mut m = live_model();
+    m.nodes[0].content.text = "Make the timeout configurable".into();
+    let (wb, cx) = cx.add_window_view(|w, cx| Workbench::with_model(m, w, cx));
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    cx.update(|w, _| w.activate_window());
+    cx.run_until_parked();
+    sent(&wb, cx);
+    (wb, cx)
+}
+
+/// Where node `n` is drawn: (window, item).
+fn at(wb: &Entity<Workbench>, cx: &mut VisualTestContext, n: NodeId) -> (WinId, usize) {
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    wb.read_with(cx, |t, _| {
+        let l = t.live_ref().unwrap();
+        *l.node_of_item.iter().find(|(_, v)| **v == n).unwrap().0
+    })
+}
+
+/// A message editor is open. (Not `debug_bounds`: gpui never clears that map, so an element
+/// drawn once keeps its entry after it is gone.)
+fn editing(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> bool {
+    wb.read_with(cx, |t, _| t.msg_edit.is_some())
+}
+
+fn sel(s: String) -> &'static str {
+    Box::leak(s.into_boxed_str())
+}
+
+/// Move the pointer onto user message `n`.
+fn hover(wb: &Entity<Workbench>, cx: &mut VisualTestContext, n: NodeId) -> (WinId, usize) {
+    let (w, i) = at(wb, cx, n);
+    let b = cx
+        .debug_bounds(sel(format!("msg-{w}-{i}")))
+        .expect("the message is drawn");
+    cx.simulate_mouse_move(b.center(), None, Modifiers::default());
+    cx.run_until_parked();
+    (w, i)
+}
+
+/// The pill on window 1's first message: `n/N`, or None without one.
+fn pill(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Option<String> {
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    wb.read_with(cx, |t, _| {
+        let w = t.scene.windows.iter().find(|w| w.id == 1)?;
+        match &w.body {
+            Body::Thread { items, .. } => match items.first() {
+                Some(Item::User { attempts, .. }) => attempts.map(|a| a.label()),
+                _ => None,
+            },
+            _ => None,
+        }
+    })
+}
+
+fn drawn(wb: &Entity<Workbench>, cx: &mut VisualTestContext, n: NodeId) -> bool {
+    wb.read_with(cx, |t, _| {
+        t.live_ref()
+            .unwrap()
+            .node_of_item
+            .iter()
+            .any(|(k, v)| k.0 == 1 && *v == n)
+    })
+}
+
+/// The daemon's answer to the retry of node 1: attempt 3 (a root, `resend_of` 1) and its reply 4.
+fn retried(wb: &Entity<Workbench>, cx: &mut VisualTestContext, reply: clerse_protocol::NodeStatus) {
+    let mut user = node(3, None, Role::User);
+    user.content.text = "Make the timeout configurable".into();
+    user.content.resend_of = Some(1);
+    let mut answer = node(4, Some(3), Role::Assistant);
+    answer.status = reply;
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            l.model.on_response(
+                &Call::TurnResend {
+                    node_id: 1,
+                    prompt: None,
+                },
+                Ok(json!({"user_node": user, "assistant_node": answer})),
+            );
+            l.dirty = true;
+        })
+    });
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn hover_shows_retry_and_the_new_attempt_flips_back_with_its_pill(cx: &mut TestAppContext) {
+    let (wb, cx) = open_said(cx);
+    let (w, i) = at(&wb, cx, 1);
+    assert!(
+        cx.debug_bounds(sel(format!("retry-{w}-{i}"))).is_none(),
+        "hidden until the pointer is on the message"
+    );
+    assert_eq!(pill(&wb, cx), None, "one attempt: no pill");
+    hover(&wb, cx, 1);
+    for b in ["retry", "edit", "copy"] {
+        assert!(
+            cx.debug_bounds(sel(format!("{b}-{w}-{i}"))).is_some(),
+            "{b}"
+        );
+    }
+    click_on(cx, sel(format!("retry-{w}-{i}")));
+    assert_eq!(
+        sent(&wb, cx),
+        vec![Call::TurnResend {
+            node_id: 1,
+            prompt: None
+        }]
+    );
+    // The new attempt is shown in the old one's place, in the same window: 2/2.
+    retried(&wb, cx, clerse_protocol::NodeStatus::Done);
+    assert_eq!(pill(&wb, cx).as_deref(), Some("2/2"));
+    assert!(drawn(&wb, cx, 4) && !drawn(&wb, cx, 2));
+    let threads = wb.read_with(cx, |t, _| {
+        (t.scene.windows.iter())
+            .filter(|w| w.kind == crate::canvas::scene::WinKind::Thread)
+            .count()
+    });
+    assert_eq!(threads, 1, "no extra window for the old attempt");
+    // ‹ shows the first attempt and its answer.
+    let (w, i) = at(&wb, cx, 3);
+    click_on(cx, sel(format!("att-{w}-{i}-prev")));
+    assert_eq!(pill(&wb, cx).as_deref(), Some("1/2"));
+    assert!(drawn(&wb, cx, 2) && !drawn(&wb, cx, 4));
+    assert_eq!(
+        wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone()),
+        "attempt 1 of 2"
+    );
+    assert!(sent(&wb, cx).is_empty(), "flipping is the UI's own");
+}
+
+#[gpui::test]
+fn a_flip_waits_for_the_running_answer(cx: &mut TestAppContext) {
+    let (wb, cx) = open_said(cx);
+    retried(&wb, cx, clerse_protocol::NodeStatus::Streaming);
+    let (w, i) = at(&wb, cx, 3);
+    click_on(cx, sel(format!("att-{w}-{i}-prev")));
+    assert_eq!(
+        pill(&wb, cx).as_deref(),
+        Some("2/2"),
+        "still the running one"
+    );
+    assert_eq!(
+        wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone()),
+        FLIP_REFUSED
+    );
+}
+
+#[gpui::test]
+fn edit_opens_the_bubble_and_enter_sends_the_new_text_as_an_attempt(cx: &mut TestAppContext) {
+    let (wb, cx) = open_said(cx);
+    let (w, i) = hover(&wb, cx, 1);
+    click_on(cx, sel(format!("edit-{w}-{i}")));
+    assert!(
+        cx.debug_bounds("edit-form").is_some(),
+        "the bubble is an editor"
+    );
+    // Esc cancels: nothing is sent.
+    cx.simulate_keystrokes("escape");
+    assert!(cx.debug_bounds("edit-form").is_none());
+    assert!(sent(&wb, cx).is_empty());
+    // Typed letters are text (the canvas keys stay out), Enter saves.
+    hover(&wb, cx, 1);
+    click_on(cx, sel(format!("edit-{w}-{i}")));
+    cx.simulate_input(" per tool");
+    cx.simulate_keystrokes("enter");
+    assert!(!editing(&wb, cx));
+    assert_eq!(
+        sent(&wb, cx),
+        vec![Call::TurnResend {
+            node_id: 1,
+            prompt: Some("Make the timeout configurable per tool".into())
+        }]
+    );
+}
+
+#[gpui::test]
+fn the_edit_forms_buttons_cancel_and_save(cx: &mut TestAppContext) {
+    let (wb, cx) = open_said(cx);
+    let (w, i) = hover(&wb, cx, 1);
+    click_on(cx, sel(format!("edit-{w}-{i}")));
+    cx.simulate_input(" now");
+    click_on(cx, "edit-cancel");
+    assert!(!editing(&wb, cx));
+    assert!(sent(&wb, cx).is_empty());
+    hover(&wb, cx, 1);
+    click_on(cx, sel(format!("edit-{w}-{i}")));
+    cx.simulate_input(" now");
+    click_on(cx, "edit-save");
+    assert_eq!(
+        sent(&wb, cx),
+        vec![Call::TurnResend {
+            node_id: 1,
+            prompt: Some("Make the timeout configurable now".into())
+        }]
+    );
+}

@@ -31,6 +31,33 @@ fn modal_guard_blocks_only_briefly_after_the_front_changes() {
 }
 
 #[test]
+fn an_edit_saved_in_the_bubble_is_a_resend_with_the_new_text() {
+    let mut m = model();
+    assert_eq!(
+        m.resend_edited(1, "edited"),
+        vec![Call::TurnResend {
+            node_id: 1,
+            prompt: Some("edited".into())
+        }]
+    );
+    // Only a sent user message: not a reply, not an unknown node.
+    assert_eq!(m.resend_edited(2, "x"), vec![]);
+    assert_eq!(m.resend_edited(999, "x"), vec![]);
+    // Refused by the daemon, the text comes back in the box as an armed edit (no lost words).
+    m.on_response(
+        &Call::TurnResend {
+            node_id: 1,
+            prompt: Some("edited".into()),
+        },
+        Err(clerse_protocol::RpcError::new(
+            clerse_protocol::ErrorCode::Busy,
+            "a turn is already running",
+        )),
+    );
+    assert_eq!((m.prompt.text.as_str(), m.resend), ("edited", Some(1)));
+}
+
+#[test]
 fn retry_and_edit_resend_go_to_the_daemon_as_turn_resend() {
     let mut m = model();
     // Retry: the same message again, no text of ours.

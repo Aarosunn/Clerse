@@ -721,6 +721,9 @@ pub const MSG_ACTION_GAP: f32 = 2.;
 pub const MSG_ACTION_ICON: f32 = 14.;
 pub const MSG_ACTIONS_DROP: f32 = 2.;
 pub const MSG_ACTIONS_HIDE_MS: u64 = 260;
+/// Room under a message of yours for those buttons and the attempts pill (`.cwin .bubble
+/// { margin-bottom: 12px }`), on top of the gap between messages.
+pub const MSG_BUBBLE_MB: f32 = 12.;
 /// The copy button's tick after a copy (the artifact's `setTimeout(…, 1200)`).
 pub const MSG_COPIED_MS: u64 = 1200;
 /// The bubble's edit form (`.bubble.editing`, `.bedit-acts` 571-578): at most 560 px wide; the

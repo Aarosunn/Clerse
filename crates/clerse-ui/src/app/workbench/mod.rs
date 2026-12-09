@@ -107,6 +107,8 @@ pub struct Workbench {
     pub(crate) renaming: Option<RenameField>,
     /// The description field of a chat's row, while one is open.
     pub(crate) about_edit: Option<AboutEdit>,
+    /// A message of yours being edited in place (C18), while one is.
+    pub(crate) msg_edit: Option<attempts::MsgEdit>,
     /// The add-project field (ctrl-n).
     pub path_input: Entity<TextInput>,
     pub(crate) anchors: Anchors,
@@ -347,6 +349,7 @@ impl Workbench {
             input,
             renaming: None,
             about_edit: None,
+            msg_edit: None,
             path_input,
             anchors: Rc::default(),
             last: Rc::new(RefCell::new(HashMap::new())),
@@ -454,6 +457,7 @@ use crate::canvas::scene::Win;
 
 mod about;
 mod agents;
+mod attempts;
 mod clicks;
 mod held;
 mod overlays;

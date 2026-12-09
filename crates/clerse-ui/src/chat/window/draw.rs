@@ -28,6 +28,9 @@ impl ThreadWindow {
         // Rendered inside the canvas zoom scope; the window's own scale applies below.
         self.ensure_note(window, cx);
         self.ensure_about(cx);
+        if self.me.is_none() {
+            self.me = Some(cx.entity().downgrade());
+        }
         self.ensure_step_input(window, cx);
         let zoom = scale_of(window);
         let lod = self.lod(zoom);

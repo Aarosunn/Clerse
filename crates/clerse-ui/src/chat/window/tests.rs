@@ -167,3 +167,25 @@ fn a_new_permission_card_refollows() {
     apply(&mut t, vec![card.clone(), Item::Stopped(None)]);
     assert!(!t.follow_tail, "no new card");
 }
+
+#[test]
+fn the_message_buttons_outlast_the_pointer_until_their_timer_runs_out() {
+    let mut h = HoverHold::default();
+    assert!(h.enter(3), "the pointer on message 3 shows its buttons");
+    let t = h.leave();
+    // Back on the message (or onto its buttons) before the timer: the old timer does nothing.
+    assert!(!h.enter(3));
+    assert!(!h.expire(t));
+    assert_eq!(h.shown(), Some(3));
+    // Left for good: the timer hides them.
+    let t = h.leave();
+    assert!(h.expire(t));
+    assert_eq!(h.shown(), None);
+    // Another message takes over at once; clearing (an edit opened) hides at once.
+    h.enter(3);
+    assert!(h.enter(5));
+    assert_eq!(h.shown(), Some(5));
+    let t = h.leave();
+    h.clear();
+    assert!(!h.expire(t) && h.shown().is_none());
+}

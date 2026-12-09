@@ -18,39 +18,15 @@ fn the_copy_button_under_a_message_of_yours_copies_its_text(cx: &mut TestAppCont
         cx.debug_bounds("copy-1-1").is_none(),
         "only your own messages"
     );
+    // The buttons show while the pointer is on the message (C18).
+    cx.update(|w, _| w.refresh());
+    let msg = cx
+        .debug_bounds(Box::leak(format!("msg-{win}-{item}").into_boxed_str()))
+        .expect("the message is drawn");
+    cx.simulate_mouse_move(msg.center(), None, Modifiers::default());
+    cx.run_until_parked();
     click_on(cx, Box::leak(format!("copy-{win}-{item}").into_boxed_str()));
     assert_eq!(copied(cx).as_deref(), Some(TEXT), "the text as it was sent");
-}
-
-#[gpui::test]
-fn edit_puts_the_message_back_in_the_box_and_enter_resends_it(cx: &mut TestAppContext) {
-    cx.update(crate::app::bind_keys);
-    let mut m = live_model();
-    m.nodes[0].content.text = "Make the timeout configurable".into();
-    let (wb, cx) = cx.add_window_view(|w, cx| Workbench::with_model(m, w, cx));
-    cx.run_until_parked();
-    let original = wb.read_with(cx, |t, _| {
-        t.live_ref().unwrap().model.nodes[0].content.text.clone()
-    });
-    let (win, item) = wb.read_with(cx, |t, _| {
-        *t.live_ref()
-            .unwrap()
-            .node_of_item
-            .iter()
-            .find(|(_, n)| **n == 1)
-            .unwrap()
-            .0
-    });
-    click_on(cx, Box::leak(format!("edit-{win}-{item}").into_boxed_str()));
-    assert_eq!(box_text(&wb, cx), original);
-    cx.simulate_keystrokes("enter");
-    assert_eq!(
-        sent(&wb, cx),
-        vec![Call::TurnResend {
-            node_id: 1,
-            prompt: Some(original)
-        }]
-    );
 }
 
 #[gpui::test]

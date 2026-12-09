@@ -97,10 +97,13 @@ impl ThreadWindow {
         let size = if big { TYPE_BODY } else { TYPE_SMALL_WINDOW };
         let mut attachments: &[crate::canvas::scene::Attachment] = &[];
         let content: AnyElement = match it {
-            Item::User { blocks, .. } => {
+            Item::User { .. } => self.msg_editor(i, size).unwrap_or_else(|| {
+                let Item::User { blocks, .. } = it else {
+                    unreachable!()
+                };
                 ui::bubble_with(ui::markdown(blocks, size).color(TEXT).id(("md", i)), size)
                     .into_any_element()
-            }
+            }),
             Item::Assistant {
                 blocks,
                 attachments: a,
@@ -188,17 +191,8 @@ impl ThreadWindow {
         if let Some(t) = self.turn_times.iter().find(|t| t.item == i) {
             main = main.child(turn_time(t, big));
         }
-        if matches!(it, Item::User { .. }) {
-            main = main.child(copy_button(
-                item_gap(big),
-                format!("copy-{id}-{i}"),
-                self.emit_click(WinEvent::Copy(id, i)),
-            ));
-            main = main.child(edit_button(
-                item_gap(big),
-                format!("edit-{id}-{i}"),
-                self.emit_click(WinEvent::Edit(id, i)),
-            ));
+        if let Item::User { attempts, .. } = it {
+            main = main.children(self.under_message(i, *attempts));
         }
         if self.cursor == Some(i) {
             main = main.child(
@@ -215,7 +209,7 @@ impl ThreadWindow {
             );
         }
         // Mouse down on a message puts the cursor there (it selects the window too).
-        let row = div()
+        let mut row = div()
             .id(("msg", i))
             .group(TURN_GROUP)
             .relative()
@@ -225,6 +219,14 @@ impl ThreadWindow {
             .items_start()
             .on_mouse_down(MouseButton::Left, self.emit_down(WinEvent::Message(id, i)))
             .child(main);
+        // A message of yours keeps room under it for its buttons and pill (`.bubble
+        // { margin-bottom: 12px }`), and shows the buttons while the pointer is on it.
+        if matches!(it, Item::User { .. }) {
+            row = row
+                .debug_selector(move || format!("msg-{id}-{i}"))
+                .mb(u(MSG_BUBBLE_MB))
+                .on_hover(self.hover_listener(i));
+        }
         if attachments.is_empty() {
             return row.into_any_element();
         }

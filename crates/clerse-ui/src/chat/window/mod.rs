@@ -135,9 +135,15 @@ pub enum WinEvent {
     Decide(WinId, usize, &'static str),
     /// The copy button under the user's message `item`.
     Copy(WinId, usize),
-    /// The edit button under the user's message `item`: its text goes back to the box and the
-    /// next send is a `turn.resend` (a new sibling turn).
+    /// The edit button under the user's message `item`: the bubble becomes an editor whose
+    /// Save sends a `turn.resend` with the new text (a new attempt, ADR 0016).
     Edit(WinId, usize),
+    /// The retry button under the user's message `item`: `turn.resend` of it, unchanged.
+    Retry(WinId, usize),
+    /// Cancel or Save of the message editor open in this window.
+    EditEnd(WinId, clerse_theme::components::EditEnd),
+    /// An arrow of the `‹ n/N ›` pill under the user's message `item`: flip its attempt.
+    Attempt(WinId, usize, clerse_theme::components::AttemptsHit),
     /// A click on a tool line of message `item`.
     Tool(WinId, usize, ToolClick),
     /// Mouse down on a Viewer's tab at this screen point: a drag of the window starts.
@@ -206,6 +212,15 @@ pub struct ThreadWindow {
     about_edit: Option<Entity<crate::chat::note_editor::NoteEditor>>,
     /// The description row's focus (Enter on it edits), made when the window first has a row.
     about_focus: Option<gpui::FocusHandle>,
+    /// The message being edited in place, only on its window: (item, editor) (`actions`).
+    msg_edit: Option<(usize, Entity<crate::chat::note_editor::NoteEditor>)>,
+    /// Which message of yours shows retry / edit / copy.
+    hover: actions::HoverHold,
+    /// The message whose copy button shows its tick, and the tick's ticket.
+    copied: Option<usize>,
+    copied_seq: u64,
+    /// This window's own entity, for the hover and copy timers its buttons start.
+    me: Option<gpui::WeakEntity<ThreadWindow>>,
     /// Items a line leaves from without a margin icon (they get a probe).
     pub anchored: Vec<usize>,
     /// Other members of this window's stack, back to front (only their tabs show).
@@ -413,6 +428,11 @@ impl ThreadWindow {
             rename: None,
             about_edit: None,
             about_focus: None,
+            msg_edit: None,
+            hover: Default::default(),
+            copied: None,
+            copied_seq: 0,
+            me: None,
             anchored: vec![],
             stack_back: vec![],
             closed: vec![],
@@ -598,11 +618,13 @@ fn item_gap(big: bool) -> f32 {
 }
 
 mod about;
+mod actions;
 mod body;
 mod draw;
 mod note;
 mod strip;
 pub use about::{ABOUT_CONTEXT, about_field};
+pub use actions::{HoverHold, message_field};
 
 #[cfg(test)]
 mod tests;
