@@ -729,6 +729,19 @@ fn a_windows_mode_is_what_the_daemon_stored_not_what_was_asked() {
 }
 
 #[test]
+fn another_project_makes_every_window_read_its_mode_again_on_return() {
+    // Mode events only come for the subscribed project: one set meanwhile is only seen by a read.
+    let mut m = model();
+    m.projects.push(project(7, "b"));
+    let nodes = m.nodes.clone();
+    assert!(m.mode_request(2).is_some());
+    m.open_project(7);
+    m.open_project(1);
+    m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
+    assert!(m.mode_request(2).is_some(), "read again on return");
+}
+
+#[test]
 fn a_lost_socket_makes_every_window_read_its_mode_again() {
     let mut m = model();
     assert!(m.mode_request(2).is_some());

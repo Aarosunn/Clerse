@@ -118,7 +118,10 @@ pub fn agent_panel(
         div()
             .id(("agent-tab", key * 64 + i))
             .debug_selector(move || format!("agent-tab-{key}-{i}"))
-            .flex_none()
+            // The artifact's tabs scroll sideways when they do not fit (`overflow-x: auto`); here
+            // they shrink instead, the label first, so a tab's count is never cut off the row.
+            .flex_shrink()
+            .min_w_0()
             .max_w(u(AGENT_TAB_MAX_W))
             .flex()
             .items_center()
@@ -137,12 +140,18 @@ pub fn agent_panel(
             .child(dot)
             .child(
                 text_w(12., ink, FontWeight::MEDIUM)
+                    .flex_shrink()
                     .min_w_0()
                     .overflow_hidden()
                     .text_ellipsis()
                     .child(t.label),
             )
-            .child(mono(11., TEXT_PLACEHOLDER).flex_none().child(t.count))
+            .child(
+                mono(11., TEXT_PLACEHOLDER)
+                    .debug_selector(move || format!("agent-tab-count-{key}-{i}"))
+                    .flex_none()
+                    .child(t.count),
+            )
     });
     let clear = clear.map(|on| {
         let button = text_w(11., TEXT_PLACEHOLDER, FontWeight::MEDIUM)

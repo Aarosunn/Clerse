@@ -71,3 +71,30 @@ fn a_running_agent_keeps_the_clock_ticking_and_a_click_sends_nothing() {
     });
     assert!(!m.ticks(t, t));
 }
+
+#[test]
+fn another_project_forgets_the_strips_and_reads_them_again_on_return() {
+    let mut m = model();
+    m.projects.push(project(7, "b"));
+    let ask = Call::SubagentList { node_id: 1 };
+    assert_eq!(m.agents_request(2), Some(ask.clone()));
+    m.on_response(&ask, Ok(json!([agent("a", SubagentStatus::Running)])));
+    let t = 1_000_000;
+    assert!(m.ticks(t, t));
+    let nodes = m.nodes.clone();
+    m.open_project(7);
+    assert!(
+        !m.ticks(t, t),
+        "the left project's running agent no longer ticks"
+    );
+    // A late event of the project left behind is not kept.
+    m.apply(Event::SubagentUpdated {
+        chat_root: 1,
+        node_id: None,
+        agent: agent("a", SubagentStatus::Running),
+    });
+    assert!(!m.ticks(t, t));
+    m.open_project(1);
+    m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
+    assert_eq!(m.agents_request(2), Some(ask), "read again on return");
+}

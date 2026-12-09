@@ -180,3 +180,99 @@ fn a_busy_answer_keeps_the_owners_text(cx: &mut TestAppContext) {
     let status = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone());
     assert!(status.contains("kept"), "{status}");
 }
+
+#[gpui::test]
+fn a_daemon_event_in_insert_mode_leaves_the_field_open_and_focused(cx: &mut TestAppContext) {
+    let (wb, cx) = open_about(cx);
+    // Enter: the composer has the keys (insert mode), then the row is clicked.
+    cx.simulate_keystrokes("enter");
+    sent(&wb, cx);
+    click_on(cx, "about-text");
+    cx.simulate_input("half");
+    // Any event re-runs the model's focus rule; the open field keeps the keys.
+    turn_ends(&wb, cx, described("", Author::Owner));
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    assert!(editing(&wb, cx), "the field stays open");
+    assert!(sent(&wb, cx).is_empty(), "nothing is saved half-typed");
+    cx.simulate_input(" typed");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(sent(&wb, cx), vec![update("half typed")]);
+}
+
+#[gpui::test]
+fn a_press_inside_a_window_but_outside_the_field_saves_it(cx: &mut TestAppContext) {
+    let (wb, cx) = open_about(cx);
+    sent(&wb, cx);
+    click_on(cx, "about-text");
+    cx.simulate_input("mine");
+    // The chat's messages: the window takes the press, the field still loses it.
+    let field = wb.read_with(cx, |t, cx| {
+        t.about_edit.as_ref().unwrap().editor.read(cx).bounds
+    });
+    let body = wb.read_with(cx, |t, _| {
+        t.anchors.borrow()[&crate::chat::window::Anchor::Body(1)]
+    });
+    let at = point(body.center().x, body.bottom() - px(30.));
+    assert!(!field.contains(&at) && body.contains(&at));
+    click(cx, at);
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    assert!(!editing(&wb, cx));
+    assert_eq!(sent(&wb, cx), vec![update("mine")]);
+}
+
+#[gpui::test]
+fn shift_press_in_the_field_selects_and_does_not_pan(cx: &mut TestAppContext) {
+    let (wb, cx) = open_about(cx);
+    click_on(cx, "about-text");
+    cx.simulate_input("some words");
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    let field = wb.read_with(cx, |t, cx| {
+        t.about_edit.as_ref().unwrap().editor.read(cx).bounds
+    });
+    assert!(field.size.width > px(0.), "the field was painted");
+    let pan0 = wb.read_with(cx, |t, _| t.camera.pan);
+    let shift = Modifiers::shift();
+    let from = field.center();
+    let to = from + point(px(30.), px(0.));
+    cx.simulate_mouse_down(from, MouseButton::Left, shift);
+    cx.simulate_mouse_move(to, MouseButton::Left, shift);
+    cx.simulate_mouse_up(to, MouseButton::Left, shift);
+    assert_eq!(wb.read_with(cx, |t, _| t.camera.pan), pan0);
+    assert!(editing(&wb, cx), "a press in the field keeps it open");
+}
+
+#[gpui::test]
+fn a_description_with_newlines_shows_on_one_line(cx: &mut TestAppContext) {
+    let (wb, cx) = open_about(cx);
+    let one_line = |cx: &mut VisualTestContext| {
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+        cx.debug_bounds("about-text").expect("the row").size.height
+    };
+    let empty = one_line(cx);
+    turn_ends(&wb, cx, described("one\ntwo\nthree", Author::Owner));
+    assert_eq!(row(&wb, cx).0, "one\ntwo\nthree", "the stored text is kept");
+    assert_eq!(one_line(cx), empty, "drawn on one line");
+}
+
+#[gpui::test]
+fn a_tall_field_stops_growing_and_scrolls(cx: &mut TestAppContext) {
+    let (wb, cx) = open_about(cx);
+    click_on(cx, "about-text");
+    let lines = |cx: &mut VisualTestContext, n: usize| {
+        for _ in 0..n {
+            cx.simulate_input("line");
+            cx.simulate_keystrokes("shift-enter");
+        }
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+        cx.debug_bounds("about-form").expect("the form").size.height
+    };
+    let tall = lines(cx, 12);
+    let taller = lines(cx, 12);
+    assert!(editing(&wb, cx));
+    assert_eq!(taller, tall, "capped: more lines scroll inside the field");
+}

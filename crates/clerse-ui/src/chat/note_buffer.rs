@@ -134,17 +134,18 @@ impl NoteBuffer {
     }
 
     /// Replace `range` (the selection when `None`) with `text`; the caret goes after it.
-    /// One undo step, except that typed characters in a row share one.
+    /// One undo step, except that typed characters in a row share one. Mid-composition, the
+    /// preedit is kept as typed text and the step goes back to the text before it.
     pub fn replace(&mut self, range: Option<Range<usize>>, text: &str) {
-        self.settle();
+        let composed = self.composing.take().map(|c| c.before);
         let range = range.unwrap_or_else(|| self.selection());
         let text = self.fit(&range, text);
         let typed = text.chars().count() == 1 && text != "\n" && range.is_empty();
         let joins = typed && self.typing_end == Some(range.start);
-        if !joins {
-            self.push_undo(self.snapshot());
-        } else {
-            self.redo.clear();
+        match composed {
+            Some(before) => self.push_undo(before),
+            None if !joins => self.push_undo(self.snapshot()),
+            None => self.redo.clear(),
         }
         self.text.replace_range(range.clone(), text);
         self.cursor = range.start + text.len();
@@ -189,19 +190,27 @@ impl NoteBuffer {
     }
 
     /// The IME commits `text` in `range` (the preedit, else the selection, when `None`): one undo
-    /// step back to the text before the composition.
-    pub fn commit(&mut self, range: Option<Range<usize>>, text: &str) {
+    /// step back to the text before the composition. Returns whether the text changed (a
+    /// cancelled composition commits nothing, and is no step).
+    pub fn commit(&mut self, range: Option<Range<usize>>, text: &str) -> bool {
         let range = range
             .or_else(|| self.marked())
             .unwrap_or_else(|| self.selection());
         let Some(c) = self.composing.take() else {
-            return self.replace(Some(range), text);
+            let was = self.text.clone();
+            self.replace(Some(range), text);
+            return self.text != was;
         };
-        self.push_undo(c.before);
+        let text = self.fit(&range, text);
         self.text.replace_range(range.clone(), text);
         self.cursor = range.start + text.len();
         self.anchor = self.cursor;
         self.typing_end = None;
+        if self.text == c.before.text {
+            return false;
+        }
+        self.push_undo(c.before);
+        true
     }
 
     /// End a composition, keeping the preedit as typed text (one undo step back to the text
@@ -220,7 +229,6 @@ impl NoteBuffer {
 
     /// Backspace: the selection, or the char before the caret. Returns whether anything changed.
     pub fn backspace(&mut self) -> bool {
-        let settled = self.settle();
         let r = self.selection();
         let r = if r.is_empty() {
             prev_boundary(&self.text, r.start)..r.start
@@ -228,14 +236,13 @@ impl NoteBuffer {
             r
         };
         if r.is_empty() {
-            return settled;
+            return self.settle();
         }
         self.replace(Some(r), "");
         true
     }
     /// Delete: the selection, or the char after the caret. Returns whether anything changed.
     pub fn delete(&mut self) -> bool {
-        let settled = self.settle();
         let r = self.selection();
         let r = if r.is_empty() {
             r.start..next_boundary(&self.text, r.start)
@@ -243,7 +250,7 @@ impl NoteBuffer {
             r
         };
         if r.is_empty() {
-            return settled;
+            return self.settle();
         }
         self.replace(Some(r), "");
         true
@@ -502,5 +509,55 @@ mod tests {
         b.replace_preedit(None, "ka", None);
         assert!(!b.undo());
         assert_eq!(b.text(), "hi");
+    }
+
+    #[test]
+    fn an_ime_commit_is_cut_to_the_limit() {
+        let mut b = NoteBuffer::limited("abc", 4);
+        b.replace_preedit(None, "x", None);
+        b.commit(None, "xyz");
+        assert_eq!(b.text(), "abcx");
+        // Without a composition too.
+        let mut b = NoteBuffer::limited("abc", 4);
+        b.commit(None, "xyz");
+        assert_eq!(b.text(), "abcx");
+    }
+
+    #[test]
+    fn a_cancelled_composition_is_no_edit_and_keeps_the_redo_line() {
+        let mut b = NoteBuffer::new("hi");
+        typed(&mut b, "!");
+        assert!(b.undo());
+        b.replace_preedit(None, "ka", None);
+        assert!(!b.commit(None, ""), "the IME cancelled: nothing changed");
+        assert_eq!(b.text(), "hi");
+        assert!(b.redo(), "no step was pushed, so redo is still there");
+        assert_eq!(b.text(), "hi!");
+        assert!(
+            b.commit(None, "?"),
+            "a commit without a composition is an edit"
+        );
+    }
+
+    #[test]
+    fn an_edit_mid_composition_is_one_undo_step_back_to_before_it() {
+        for edit in [
+            NoteBuffer::backspace as fn(&mut NoteBuffer) -> bool,
+            NoteBuffer::delete,
+            |b: &mut NoteBuffer| {
+                b.replace(None, "\n");
+                true
+            },
+        ] {
+            let mut b = NoteBuffer::new("hi");
+            // The preedit goes in the middle, so Delete has a char after it.
+            b.move_to(1, false);
+            b.replace_preedit(None, "ka", None);
+            let before = b.text().to_owned();
+            assert!(edit(&mut b), "after {before}");
+            assert!(b.undo());
+            assert_eq!(b.text(), "hi", "not the raw preedit");
+            assert!(!b.undo());
+        }
     }
 }

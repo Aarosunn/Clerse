@@ -81,6 +81,8 @@ pub struct Field {
     pub size: f32,
     pub line: f32,
     pub min_h: f32,
+    /// The most height, design px: past it the field scrolls (to the caret) instead of growing.
+    pub max_h: Option<f32>,
 }
 
 pub struct NoteEditor {
@@ -167,7 +169,11 @@ impl NoteEditor {
         // or takes them out, of a cached canvas frame.
         let _focus_watch = [
             cx.on_focus(&focus, window, |_, _, cx| cx.notify()),
-            cx.on_blur(&focus, window, |_, _, cx| {
+            cx.on_blur(&focus, window, |this, _, cx| {
+                // A composition in progress is kept as typed text, and saved before the blur.
+                if this.buf.settle() {
+                    cx.emit(NoteEvent::Edited);
+                }
                 cx.emit(NoteEvent::Blurred);
                 cx.notify();
             }),
@@ -188,7 +194,8 @@ impl NoteEditor {
 
     /// A [`Field`] holding `text` (cut to its cap), the caret at the end.
     pub fn field(text: &str, field: Field, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let mut e = Self::new("", None, window, cx);
+        let scroll = field.max_h.map(|_| gpui::ScrollHandle::new());
+        let mut e = Self::new("", scroll, window, cx);
         e.buf = NoteBuffer::limited(text, field.max_chars);
         e.field = Some(field);
         e
@@ -428,7 +435,11 @@ impl EntityInputHandler for NoteEditor {
         cx: &mut Context<Self>,
     ) {
         let range = r.map(|r| range8(self.buf.text(), &r));
-        self.edited(cx, |b| b.commit(range, text));
+        if self.buf.commit(range, text) {
+            self.changed(cx);
+        } else {
+            cx.notify();
+        }
     }
     fn replace_and_mark_text_in_range(
         &mut self,
@@ -674,7 +685,14 @@ impl Element for NoteText {
             },
         );
         self.0.update(cx, |e, _| {
-            e.bounds = bounds;
+            // A field that scrolls itself is only where its box shows (a press below the box, on
+            // its bar, is not in the field).
+            e.bounds = match (&e.scroll, e.field.and_then(|f| f.max_h)) {
+                (Some(s), Some(_)) if s.bounds().size.height > px(0.) => {
+                    bounds.intersect(&s.bounds())
+                }
+                _ => bounds,
+            };
             e.scroll_to_caret = false;
             e.layout = Some(drawn);
         });
@@ -714,7 +732,7 @@ impl Render for NoteEditor {
         } else {
             "TextInput NoteEditor"
         };
-        ui::text(size, TEXT)
+        let editor = ui::text(size, TEXT)
             .line_height(relative(line))
             .debug_selector(|| "note-editor".into())
             .key_context(context)
@@ -749,7 +767,19 @@ impl Render for NoteEditor {
             .min_h(u(min_h))
             .whitespace_normal()
             .cursor_text()
-            .child(NoteText(cx.entity()))
+            .child(NoteText(cx.entity()));
+        // A field with a most height scrolls itself; a page scrolls in its window's body.
+        match (self.field.and_then(|f| f.max_h), &self.scroll) {
+            (Some(max_h), Some(scroll)) => gpui::div()
+                .id("note-field")
+                .w_full()
+                .max_h(u(max_h))
+                .overflow_y_scroll()
+                .track_scroll(scroll)
+                .child(editor)
+                .into_any_element(),
+            _ => editor.into_any_element(),
+        }
     }
 }
 
@@ -917,6 +947,37 @@ mod tests {
         e.update_in(cx, |e, w, cx| {
             e.undo(&Undo, w, cx);
             assert_eq!(e.text(), "hi");
+        });
+    }
+
+    /// Leaving the editor mid-composition keeps the preedit as typed text and saves it before
+    /// the blur (the owner saves on `Edited`, then closes on `Blurred`).
+    #[gpui::test]
+    fn a_blur_mid_composition_keeps_and_saves_the_preedit(cx: &mut TestAppContext) {
+        let (e, cx) = drawn("hi", cx);
+        cx.update(|w, _| w.activate_window());
+        e.update_in(cx, |e, w, _| e.focus.focus(w));
+        cx.run_until_parked();
+        let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let seen = events.clone();
+        let _sub = cx.update(|_, app| {
+            app.subscribe(&e, move |_, ev, _| {
+                seen.borrow_mut().push(match ev {
+                    NoteEvent::Edited => "edited",
+                    NoteEvent::Blurred => "blurred",
+                    NoteEvent::Submitted => "submitted",
+                    NoteEvent::Cancelled => "cancelled",
+                })
+            })
+        });
+        e.update_in(cx, |e, w, cx| {
+            e.replace_and_mark_text_in_range(None, "ka", None, w, cx)
+        });
+        cx.update(|w, _| w.blur());
+        cx.run_until_parked();
+        assert_eq!(*events.borrow(), ["edited", "blurred"]);
+        e.read_with(cx, |e, _| {
+            assert_eq!((e.text(), e.buf.marked()), ("hika", None));
         });
     }
 

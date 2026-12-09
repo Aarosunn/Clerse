@@ -106,6 +106,11 @@ fn the_strip_stands_above_the_head_and_its_tabs_open_pick_clear_and_quiet(cx: &m
     assert!(win(&wb, cx).agents.is_some());
     click_on(cx, "win-max-frame-1");
     assert!(win(&wb, cx).agents.is_some(), "put back: the strip stands");
+    assert_eq!(
+        wb.read_with(cx, |t, _| t.camera),
+        before,
+        "put back: the camera is where it was"
+    );
 
     click_on(cx, "agents-bar-1");
     click_on(cx, "agent-clear-1");
@@ -114,7 +119,10 @@ fn the_strip_stands_above_the_head_and_its_tabs_open_pick_clear_and_quiet(cx: &m
         !win(&wb, cx).agents.unwrap().panel.unwrap().can_clear,
         "nothing finished is left"
     );
-    assert!(sent(&wb, cx).is_empty(), "the strip sends nothing");
+    assert!(
+        sent_all(&wb, cx).is_empty(),
+        "the strip sends nothing, not even another subagent.list"
+    );
 }
 
 /// The live chat (window 1) with one running and one done subagent, on a 1600 x 1000 window.
@@ -160,7 +168,7 @@ fn esc_closes_the_open_directory_and_the_camera_goes_back(cx: &mut TestAppContex
     assert!(win(&wb, cx).agents.is_some(), "the strip stays");
     cx.simulate_keystrokes("escape");
     assert_eq!(camera(&wb, cx), before, "shut already: Esc does nothing");
-    assert!(sent(&wb, cx).is_empty());
+    assert!(sent_all(&wb, cx).is_empty());
 }
 
 #[gpui::test]
@@ -333,4 +341,33 @@ fn esc_on_a_selected_branch_takes_back_its_chats_pan(cx: &mut TestAppContext) {
         Default::default(),
         "no pan is left behind"
     );
+}
+
+/// Three tabs with long labels and wide counts in the chat's strip (`canvas-agents`, whose tabs
+/// are open): every count shows whole, left of "clear finished" (C24b review: the running tab's
+/// count was clipped off the row).
+#[gpui::test]
+fn every_tabs_count_shows_whole_left_of_clear_finished(cx: &mut TestAppContext) {
+    let scene = fixtures::load("canvas-agents").unwrap();
+    let key = scene.selected.expect("a selected chat");
+    let (_wb, cx) = open(scene, cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    let sel = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
+    let clear = cx
+        .debug_bounds(sel(format!("agent-clear-{key}")))
+        .expect("clear finished is drawn");
+    for i in 0..3 {
+        let tab = cx
+            .debug_bounds(sel(format!("agent-tab-{key}-{i}")))
+            .expect("the tab is drawn");
+        let count = cx
+            .debug_bounds(sel(format!("agent-tab-count-{key}-{i}")))
+            .expect("its count is drawn");
+        assert!(
+            count.right() <= tab.right() && tab.right() <= clear.left(),
+            "tab {i}: count {count:?} in tab {tab:?}, before clear {clear:?}"
+        );
+    }
 }

@@ -189,20 +189,15 @@ impl Workbench {
     }
 
     /// Whether `p` is on a note editor that shows there (exempt from canvas Shift-pan): the
-    /// window on top at `p` must be an unfolded note. The editors' own bounds are from their
-    /// last paint, so a folded note or one under another window still has them.
+    /// window drawn on top at `p` must be an unfolded note. The editors' own bounds are from
+    /// their last paint, so a folded, hidden or covered note still has them.
     pub(crate) fn in_note_editor(&self, p: gpui::Point<gpui::Pixels>, cx: &gpui::App) -> bool {
         let cam = self.camera;
         let (x, y) = (
             (f32::from(p.x) - cam.pan.x) / cam.zoom,
             (f32::from(p.y) - cam.pan.y) / cam.zoom,
         );
-        let shown = topmost_unfolded(
-            self.scene.windows.iter().map(|w| (w.id, w.rect, w.folded)),
-            x,
-            y,
-        );
-        shown
+        shown_at(&self.scene, &self.hidden, x, y)
             .and_then(|id| self.windows.get(&id))
             .is_some_and(|w| w.read(cx).in_note_editor(p, cx))
     }
@@ -478,6 +473,19 @@ impl Workbench {
 
 /// The window on top at canvas point `(x, y)` (`windows` in paint order, last on top), unless it
 /// is folded: a folded window draws nothing but its tab.
+/// The unfolded window drawn on top at canvas point (`x`, `y`): a hidden window, or one a full
+/// screen chat hides, is not drawn (`select::drawn_rects`, back to front).
+fn shown_at(
+    scene: &crate::canvas::scene::Scene,
+    hidden: &std::collections::HashSet<WinId>,
+    x: f32,
+    y: f32,
+) -> Option<WinId> {
+    let folded = |id: WinId| scene.windows.iter().any(|w| w.id == id && w.folded);
+    let drawn = crate::canvas::select::drawn_rects(scene, hidden);
+    topmost_unfolded(drawn.into_iter().map(|(id, r)| (id, r, folded(id))), x, y)
+}
+
 fn topmost_unfolded(
     windows: impl DoubleEndedIterator<Item = (WinId, Rect, bool)>,
     x: f32,
@@ -517,5 +525,45 @@ mod tests {
         );
         assert_eq!(topmost_unfolded(wins.into_iter(), 210., 10.), None);
         assert_eq!(topmost_unfolded(wins.into_iter(), 400., 10.), None);
+    }
+
+    /// R-C3: a hidden window, or every View while a chat is full screen, is not drawn, so it
+    /// owns no point (it used to block Shift-select in a note under it, or count as a note over
+    /// the full screen chat).
+    #[test]
+    fn a_window_that_is_not_drawn_owns_no_point() {
+        use crate::canvas::scene::{Expanded, WinKind};
+        let mut scene = crate::fixtures::load("canvas-1").unwrap();
+        let none = std::collections::HashSet::new();
+        let center = |r: Rect| (r.x + r.w / 2., r.y + r.h / 2.);
+        let view = (scene.windows.iter())
+            .filter(|w| w.kind != WinKind::Thread)
+            .find(|w| {
+                let (x, y) = center(w.rect);
+                shown_at(&scene, &none, x, y) == Some(w.id)
+            })
+            .expect("a View on top at its centre")
+            .clone();
+        let (x, y) = center(view.rect);
+        let hidden = std::collections::HashSet::from([view.id]);
+        assert_ne!(shown_at(&scene, &hidden, x, y), Some(view.id), "hidden");
+        let thread = (scene.windows.iter())
+            .find(|w| w.kind == WinKind::Thread)
+            .unwrap()
+            .id;
+        scene.expanded = Some(Expanded {
+            win: thread,
+            rect: Rect {
+                x: -10_000.,
+                y: -10_000.,
+                w: 1.,
+                h: 1.,
+            },
+        });
+        assert_ne!(
+            shown_at(&scene, &none, x, y),
+            Some(view.id),
+            "a chat is full screen"
+        );
     }
 }

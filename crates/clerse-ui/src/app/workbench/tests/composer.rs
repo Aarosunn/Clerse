@@ -476,13 +476,7 @@ fn each_chat_steps_through_its_own_sent_messages(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("enter");
     cx.simulate_input("first chat");
     cx.simulate_keystrokes("enter enter");
-    let turns = |calls: Vec<Call>| {
-        calls
-            .iter()
-            .filter(|c| matches!(c, Call::TurnSend { .. }))
-            .count()
-    };
-    assert_eq!(turns(sent(&wb, cx)), 1);
+    assert_eq!(sent(&wb, cx).len(), 1);
     // The other chat: nothing to step back to.
     cx.simulate_keystrokes("escape ]");
     cx.update(|w, _| w.refresh());

@@ -11,12 +11,21 @@ use crate::tokens::*;
 /// What the form's button does when pressed.
 pub type OnHand = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// The read-only row: `label` clamped to one line (an ellipsis cuts it), then the small `note`
-/// ("by Claude"). `empty`: the label is the invitation, dim and underlined (the artifact's
-/// dotted underline; gpui draws a solid one). The caller makes it clickable.
+/// The read-only row: `label` clamped to one line (its newlines read as spaces, an ellipsis cuts
+/// it), then the small `note` ("by Claude"). `empty`: the label is the invitation, dim and
+/// underlined (the artifact's dotted underline; gpui draws a solid one). The caller makes it
+/// clickable.
 pub fn about_row(label: impl Into<SharedString>, empty: bool, note: Option<&str>) -> Div {
+    let label: SharedString = label.into();
+    let label = if label.contains('\n') {
+        SharedString::from(label.replace('\n', " "))
+    } else {
+        label
+    };
     let label = text(ABOUT_SIZE, if empty { TEXT_HINT } else { TEXT_PLACEHOLDER })
         .line_height(gpui::relative(ABOUT_LINE))
+        .whitespace_nowrap()
+        .line_clamp(1)
         .debug_selector(|| "about-text".to_string())
         .min_w_0()
         .flex_1()
@@ -25,7 +34,7 @@ pub fn about_row(label: impl Into<SharedString>, empty: bool, note: Option<&str>
         .cursor_pointer()
         .hover(|s| s.text_color(color(TEXT_SECONDARY)))
         .when(empty, |d| d.underline())
-        .child(label.into());
+        .child(label);
     let row = div()
         .flex_none()
         .flex()
@@ -94,4 +103,9 @@ pub fn about_form(editor: AnyElement, keys: &str, hand: &str, on_hand: OnHand) -
 /// The editor's least height: two rows of the row's type.
 pub fn about_field_min_h() -> f32 {
     ABOUT_FIELD_ROWS * ABOUT_SIZE * ABOUT_LINE
+}
+
+/// The editor's most height, past which it scrolls: a few rows of the row's type.
+pub fn about_field_max_h() -> f32 {
+    ABOUT_FIELD_MAX_ROWS * ABOUT_SIZE * ABOUT_LINE
 }

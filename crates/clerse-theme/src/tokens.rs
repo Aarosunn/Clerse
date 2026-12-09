@@ -778,6 +778,9 @@ pub const ABOUT_PAD_TOP: f32 = 9.;
 pub const ABOUT_PAD_X: f32 = 20.;
 pub const ABOUT_FIELD_BG: u32 = 0x2A2927;
 pub const ABOUT_FIELD_ROWS: f32 = 2.;
+/// The description field's most rows before it scrolls (the artifact's textarea grows with
+/// `field-sizing: content`; a cap keeps the messages from being pushed off the window).
+pub const ABOUT_FIELD_MAX_ROWS: f32 = 6.;
 
 /// A chat's subagent strip (`.cagents`, `artifact/index.html:5253-5299`): the bar 26 px high
 /// fused to the window's top edge, the panel that grows out of it (at most 280 px) and its tabs.

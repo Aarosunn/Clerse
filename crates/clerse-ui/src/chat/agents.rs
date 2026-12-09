@@ -135,6 +135,23 @@ impl Chat {
             .filter(|a| !self.hidden.contains(&a.tool_use_id))
             .collect()
     }
+
+    /// With nothing left to show, the tabs are shut: the next spawn shows only the bar.
+    fn shut_if_empty(&mut self) {
+        if self.shown().is_empty() {
+            self.open = false;
+            self.sel = None;
+        }
+    }
+}
+
+/// How far a subagent has got: it only moves forward (over after running, more tool calls), so
+/// of two copies of one agent the further one is the newer.
+fn progress(a: &Subagent) -> (bool, u32) {
+    (
+        AgentState::of(a.status) != AgentState::Running,
+        a.tool_call_count,
+    )
 }
 
 /// Every chat's subagents, by chat root.
@@ -145,22 +162,54 @@ pub struct Book {
     asked: BTreeSet<NodeId>,
 }
 
-/// A tab's label for a panel `panel_w` wide with `n` tabs (and "clear finished" after them when
-/// `clear`): whole when it fits, else cut to end in "…". Gpui keeps a no-wrap text's first
-/// measurement, so an ellipsis is cut in code, from `fit::est_text` estimates that err wide.
-pub fn tab_label(label: &str, count: &str, n: usize, panel_w: f32, clear: bool) -> String {
-    use crate::canvas::fit::est_text;
+/// The tab labels for a panel `panel_w` wide holding `tabs` (label, count) and "clear finished"
+/// after them when `clear`: each whole when it fits, else cut to end in "…". What is left of the
+/// row once every tab's padding, dot and count are counted is shared among the labels, a short
+/// label giving what it does not need to the longer ones; no tab passes the theme's cap. Gpui
+/// keeps a no-wrap text's first measurement, so an ellipsis is cut in code, from per-character
+/// estimates that err wide (Geist Medium 12 px runs about 0.5 of its size a character, the mono
+/// count 0.6). Should a tab still not fit, it shrinks and clips its label, never its count
+/// (`clerse_theme::components::agent_panel`).
+pub fn tab_labels(tabs: &[(&str, &str)], panel_w: f32, clear: bool) -> Vec<String> {
     use clerse_theme::tokens::AGENT_TAB_MAX_W;
-    // Tab padding 12 + 12, the dot 7 and its gap 7, the gap before the count 7, "clear finished" 106.
+    // Tab padding 12 + 12, the dot 7 and its gap 7, the gap before the count 7; "clear finished"
+    // 109 and its 10 px margins.
     const CHROME: f32 = 45.;
-    const CLEAR_W: f32 = 106.;
-    const SIZE: f32 = 12.;
-    let share = (panel_w - if clear { CLEAR_W } else { 0. }) / n.max(1) as f32;
-    let room = (AGENT_TAB_MAX_W.min(share) - CHROME - est_text(count, 11.)).max(SIZE);
-    if est_text(label, SIZE) <= room {
+    const CLEAR_W: f32 = 129.;
+    const COUNT_CHAR: f32 = 11. * 0.62;
+    let fixed = |count: &str| CHROME + chars(count) * COUNT_CHAR;
+    // What each label would take, up to what a tab at its cap leaves it.
+    let want: Vec<f32> = (tabs.iter())
+        .map(|(l, c)| (chars(l) * LABEL_CHAR).min(AGENT_TAB_MAX_W - fixed(c)))
+        .collect();
+    let mut left = panel_w
+        - if clear { CLEAR_W } else { 0. }
+        - tabs.iter().map(|(_, c)| fixed(c)).sum::<f32>();
+    let mut order: Vec<usize> = (0..tabs.len()).collect();
+    order.sort_by(|&a, &b| want[a].total_cmp(&want[b]));
+    let mut room = vec![0.; tabs.len()];
+    for (k, &i) in order.iter().enumerate() {
+        room[i] = want[i].min(left / (tabs.len() - k) as f32).max(0.);
+        left -= room[i];
+    }
+    (tabs.iter().zip(room))
+        .map(|((label, _), room)| cut_label(label, room))
+        .collect()
+}
+
+/// Width of one character of a tab's label, canvas px (12 px, erring wide).
+const LABEL_CHAR: f32 = 12. * 0.55;
+
+fn chars(s: &str) -> f32 {
+    s.chars().count() as f32
+}
+
+/// `label` whole when it fits in `room`, else cut to end in "…"; never less than one character.
+fn cut_label(label: &str, room: f32) -> String {
+    if chars(label) * LABEL_CHAR <= room {
         return label.to_string();
     }
-    let keep = ((room / (SIZE * 0.5)) as usize).saturating_sub(1).max(1);
+    let keep = ((room / LABEL_CHAR) as usize).saturating_sub(1).max(1);
     let mut s: String = label
         .chars()
         .take(keep)
@@ -190,12 +239,28 @@ impl Book {
         self.asked.clear();
     }
 
-    /// `root`'s whole list, as the daemon answered it.
+    /// Another project opened: its chats are not these, and these are read again on return.
+    pub fn clear(&mut self) {
+        *self = Self::default();
+    }
+
+    /// `root`'s whole list, as the daemon answered it. An agent an event already took further
+    /// than the answer (the answer was read before the event) keeps the event's copy.
     pub fn replace(&mut self, root: NodeId, list: Vec<Subagent>) {
         self.asked.insert(root);
         let chat = self.chats.entry(root).or_default();
-        chat.list = list;
+        let mut known: HashMap<String, Subagent> = std::mem::take(&mut chat.list)
+            .into_iter()
+            .map(|a| (a.tool_use_id.clone(), a))
+            .collect();
+        chat.list = (list.into_iter())
+            .map(|a| match known.remove(&a.tool_use_id) {
+                Some(k) if progress(&k) > progress(&a) => k,
+                _ => a,
+            })
+            .collect();
         chat.list.sort_by_key(|a| a.started_at);
+        chat.shut_if_empty();
     }
 
     /// A subagent of `root` started, progressed or ended: it replaces the one with its
@@ -234,6 +299,7 @@ impl Book {
                     .collect();
                 chat.hidden.extend(over);
                 chat.sel = None;
+                chat.shut_if_empty();
             }
         }
     }
@@ -310,15 +376,20 @@ fn tab(a: &Subagent) -> AgentTab {
 
 fn detail(a: &Subagent, now_ms: i64) -> AgentDetail {
     let state = AgentState::of(a.status);
-    let took = format_duration(a.ended_at.unwrap_or(now_ms) - a.started_at);
+    // An agent that is over without an end time has no clock (it must not count on).
+    let end = match (a.ended_at, state) {
+        (Some(end), _) => Some(end),
+        (None, AgentState::Running) => Some(now_ms),
+        (None, _) => None,
+    };
+    let mut status = format!("{} · {}", state.word(), tool_calls(a.tool_call_count));
+    if let Some(end) = end {
+        status += &format!(" · {}", format_duration(end - a.started_at));
+    }
     AgentDetail {
         label: a.description.clone(),
         model: a.model.clone(),
-        status: format!(
-            "{} · {} · {took}",
-            state.word(),
-            tool_calls(a.tool_call_count)
-        ),
+        status,
         steps: plan_steps(&a.steps),
         calls: a.recent_tools.iter().take(3).cloned().collect(),
     }
@@ -587,20 +658,45 @@ mod tests {
     #[test]
     fn a_tab_label_is_cut_to_the_room_its_tab_has() {
         let long = "Survey permission call sites";
-        let wide = tab_label(long, "done · 11", 1, 800., false);
+        let one = |label, count, w, clear| tab_labels(&[(label, count)], w, clear).remove(0);
+        let wide = one(long, "done · 11", 800., false);
         assert!(
             wide.ends_with('…'),
             "a tab is never wider than 190 px: {wide}"
         );
-        assert_eq!(tab_label("Draft tests", "4", 1, 800., false), "Draft tests");
-        let narrow = tab_label(long, "done · 11", 3, 510., true);
+        assert_eq!(one("Draft tests", "4", 800., false), "Draft tests");
+        let narrow = tab_labels(&[(long, "done · 11"); 3], 510., true).remove(0);
         assert!(
             narrow.ends_with('…') && narrow.len() < long.len(),
             "{narrow}"
         );
         assert!(long.starts_with(narrow.trim_end_matches('…')));
-        assert_eq!(tab_label("Hi", "4", 3, 510., true), "Hi");
-        assert_eq!(tab_label(long, "4", 50, 100., true), "S…", "never empty");
+        let with_hi = tab_labels(
+            &[("Hi", "4"), (long, "done · 11"), (long, "done · 11")],
+            510.,
+            true,
+        );
+        assert_eq!(with_hi[0], "Hi");
+        assert_eq!(
+            tab_labels(&[(long, "4"); 50], 100., true)[0],
+            "S…",
+            "never empty"
+        );
+    }
+
+    #[test]
+    fn a_short_label_gives_its_room_to_the_long_ones() {
+        let long = "Survey permission call sites";
+        let even = tab_labels(&[(long, "done · 11"); 3], 510., true);
+        let with_hi = tab_labels(
+            &[("Hi", "4"), (long, "done · 11"), (long, "done · 11")],
+            510.,
+            true,
+        );
+        assert!(
+            with_hi[1].chars().count() > even[1].chars().count(),
+            "{with_hi:?} / {even:?}"
+        );
     }
 
     #[test]
@@ -630,5 +726,83 @@ mod tests {
         assert_eq!(b.strip(1, 0).unwrap().panel, None);
         assert_eq!(b.strip(2, 0).unwrap().panel, None);
         assert!(b.any_running());
+    }
+
+    #[test]
+    fn a_stale_list_answer_never_takes_an_agent_back() {
+        let mut b = Book::default();
+        assert!(b.request(1, true).is_some());
+        // An event overtakes the read's answer.
+        let mut ended = agent("a", SubagentStatus::Done, 20);
+        ended.tool_call_count = 6;
+        ended.ended_at = Some(90);
+        b.update(1, ended.clone());
+        let mut stale = agent("a", SubagentStatus::Running, 20);
+        stale.tool_call_count = 4;
+        let mut fresh = agent("b", SubagentStatus::Running, 30);
+        fresh.tool_call_count = 2;
+        b.replace(1, vec![stale, fresh]);
+        b.hit(1, AgentHit::Bar);
+        let tabs = b.strip(1, 0).unwrap().panel.unwrap().tabs;
+        let counts: Vec<_> = tabs.iter().map(|t| t.count.as_str()).collect();
+        assert_eq!(
+            counts,
+            ["done · 6", "2"],
+            "a kept its end; b came from the list"
+        );
+        // A list that moved on wins.
+        let mut on = agent("b", SubagentStatus::Running, 30);
+        on.tool_call_count = 3;
+        b.replace(1, vec![ended, on]);
+        assert_eq!(b.strip(1, 0).unwrap().panel.unwrap().tabs[1].count, "3");
+    }
+
+    #[test]
+    fn the_tabs_close_when_nothing_is_left_to_show() {
+        // An empty answer (a restarted daemon) closes them.
+        let mut b = book();
+        b.hit(1, AgentHit::Bar);
+        b.replace(1, vec![]);
+        assert_eq!(b.strip(1, 0), None);
+        b.update(1, agent("n", SubagentStatus::Running, 40));
+        assert_eq!(
+            b.strip(1, 0).unwrap().panel,
+            None,
+            "the next spawn stays shut"
+        );
+        // So does clearing the last finished agent.
+        let mut b = Book::default();
+        b.replace(1, vec![agent("d", SubagentStatus::Done, 1)]);
+        b.hit(1, AgentHit::Bar);
+        b.hit(1, AgentHit::Clear);
+        assert_eq!(b.strip(1, 0), None);
+        b.update(1, agent("n", SubagentStatus::Running, 40));
+        assert_eq!(
+            b.strip(1, 0).unwrap().panel,
+            None,
+            "the next spawn stays shut"
+        );
+    }
+
+    #[test]
+    fn clear_forgets_every_chat_and_every_read() {
+        let mut b = book();
+        assert!(b.any_running());
+        b.clear();
+        assert!(!b.any_running(), "the clock stops");
+        assert_eq!(b.strip(1, 0), None);
+        assert_eq!(b.request(1, true), Some(Call::SubagentList { node_id: 1 }));
+    }
+
+    #[test]
+    fn an_agent_that_is_over_without_an_end_time_shows_no_clock() {
+        let mut b = Book::default();
+        let mut a = agent("a", SubagentStatus::Done, 1_000);
+        a.tool_call_count = 2;
+        b.replace(1, vec![a]);
+        b.hit(1, AgentHit::Bar);
+        let at = |b: &Book, now| b.strip(1, now).unwrap().panel.unwrap().detail.status;
+        assert_eq!(at(&b, 5_000), "done · 2 tool calls");
+        assert_eq!(at(&b, 9_000), at(&b, 5_000), "it does not tick");
     }
 }

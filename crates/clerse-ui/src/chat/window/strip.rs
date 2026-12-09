@@ -2,7 +2,7 @@
 //! only. Its clicks go to the workbench as [`WinEvent::Agents`]; nothing here asks the daemon.
 
 use super::*;
-use crate::chat::agents::{AgentHit, AgentState, tab_label};
+use crate::chat::agents::{AgentHit, AgentState, tab_labels};
 
 fn dot(s: AgentState) -> ui::AgentDot {
     match s {
@@ -27,12 +27,13 @@ impl ThreadWindow {
             let on = self.on_event.clone();
             let on_tab: ui::ItemHandler =
                 Rc::new(move |i, w, cx| on(WinEvent::Agents(id, AgentHit::Tab(i)), w, cx));
-            let (n, w) = (p.tabs.len(), self.rect().w);
-            let tabs = p
-                .tabs
-                .iter()
-                .map(|t| ui::AgentTabView {
-                    label: tab_label(&t.label, &t.count, n, w, p.can_clear).into(),
+            let texts: Vec<(&str, &str)> = (p.tabs.iter())
+                .map(|t| (t.label.as_str(), t.count.as_str()))
+                .collect();
+            let labels = tab_labels(&texts, self.rect().w, p.can_clear);
+            let tabs = (p.tabs.iter().zip(labels))
+                .map(|(t, label)| ui::AgentTabView {
+                    label: label.into(),
                     dot: dot(t.state),
                     count: t.count.clone().into(),
                 })
