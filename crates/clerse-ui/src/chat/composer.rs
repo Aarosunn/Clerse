@@ -117,6 +117,28 @@ impl Workbench {
         });
     }
 
+    /// `--fixture canvas-mention`: the composer has the keys and `@` typed, and the daemon's
+    /// answer (`files`) is in, so its list is open.
+    pub fn show_mention(
+        &mut self,
+        files: Vec<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.focus_composer(window, cx);
+        self.input.update(cx, |i, cx| {
+            i.set_text("@".into());
+            cx.notify();
+        });
+        // After the input's own change has been looked at (it needs the keys, which the focus
+        // gives at the next turn of the loop).
+        cx.defer_in(window, move |t, w, cx| {
+            t.slash_update(w, cx);
+            t.slash.offer_files("", files);
+            t.sync(cx);
+        });
+    }
+
     /// The chat's commands may have changed: an open `/` list re-filters with them. The daemon's
     /// files for an `@word` may have come: the list takes them if they are still for what is typed.
     pub(crate) fn slash_refresh(&mut self) {

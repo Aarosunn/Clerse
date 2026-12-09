@@ -18,7 +18,7 @@ pub fn all_names() -> Vec<&'static str> {
 
 /// Dev-only canvas fixtures (not mockups): `canvas-md` shows Markdown through the real parser;
 /// `splash` is the empty canvas with the launch splash over it (main.rs turns the splash on).
-pub const DEV: [&str; 24] = [
+pub const DEV: [&str; 25] = [
     "canvas-md",
     "splash",
     "canvas-turns",
@@ -56,6 +56,8 @@ pub const DEV: [&str; 24] = [
     "canvas-slash",
     // C21u: canvas-1's chat with messages, a `/clear` divider, then one more message.
     "canvas-cleared",
+    // C22u: canvas-1 with `@` typed in its composer (main.rs types it): the `@` file list open.
+    "canvas-mention",
 ];
 
 /// Menu and overlay fixtures: loaded by `menu::load` (a `MenuScene`, not a [`Scene`]).
@@ -139,6 +141,24 @@ pub fn views_rows() -> Vec<crate::viewer::CollectionRow> {
     .collect()
 }
 
+/// What the daemon would answer `project.files` for the `canvas-mention` fixture's `@`: the
+/// artifact's stand-in list (`SUG_FILES`).
+pub fn mention_files() -> Vec<String> {
+    [
+        "crates/clerse-ui/src/views/input.rs",
+        "crates/clerse-ui/src/queue.rs",
+        "crates/clerse-ui/src/views/settings.rs",
+        "crates/clerse-ui/tests/composer.rs",
+        "crates/clerse-daemon/src/store.rs",
+        "crates/clerse-daemon/src/permissions.rs",
+        "crates/clerse-daemon/tests/timeouts.rs",
+        "crates/clerse-protocol/src/lib.rs",
+        "docs/spec/SPEC.md",
+    ]
+    .map(String::from)
+    .into()
+}
+
 /// The rows of the `canvas-btw` fixture's history: three btws, the middle one has a branch.
 pub fn btw_rows() -> Vec<crate::btw::HistoryRow> {
     let row = |id, question: &str, answer: &str, age: &str, has_branch| crate::btw::HistoryRow {
@@ -208,6 +228,8 @@ pub fn load(name: &str) -> Option<Scene> {
         },
         // main.rs types `/` into the composer; the scene is the plain canvas.
         "canvas-slash" => canvas_1(),
+        // main.rs types `@` and hands the list the files of `mention_files`.
+        "canvas-mention" => canvas_1(),
         "canvas-diff-failed" => canvas_diff(Some("Edit did not apply \u{b7} Nothing changed")),
         "canvas-resized" => canvas_resized(),
         "canvas-moved" => canvas_moved(),

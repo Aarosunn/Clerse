@@ -67,6 +67,11 @@ fn main() {
         .iter()
         .position(|a| a == "--fixture")
         .is_some_and(|i| args.get(i + 1).is_some_and(|n| n == "canvas-slash"));
+    // `--fixture canvas-mention`: `@` typed in the composer, the daemon's files listed.
+    let mention = args
+        .iter()
+        .position(|a| a == "--fixture")
+        .is_some_and(|i| args.get(i + 1).is_some_and(|n| n == "canvas-mention"));
     // `--fixture canvas-note`: the caret in the note.
     let note = args
         .iter()
@@ -174,6 +179,9 @@ fn main() {
                             }
                             if slash {
                                 wb.show_slash(window, cx);
+                            }
+                            if mention {
+                                wb.show_mention(clerse_ui::fixtures::mention_files(), window, cx);
                             }
                             wb
                         })
