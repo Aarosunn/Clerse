@@ -163,7 +163,20 @@ until_ok 5 mode_is "$chat0" ask || fail "slash: /plan + Enter did not come back 
 keys -k Escape -s 300
 nodes_ok '[.[] | select(.role == "user")] | length == 1' ||
   fail "slash: a / command went out as a turn; nodes: $(nodes)"
-keys b -s 600 second -k Return                    # branch from the reply, prompt in the new window
+# C17: the right hover radial. The pointer rests 90 ms in the zone beside the chat's right edge (x 1214, mid-height 520 in
+# the slash shot; the zone is 6..34 px out at 90 %), the arc fan opens (shot), and its upper round button
+# (New branch, 74 px out at -42 degrees: 50 px right, 45 px up) opens the branch draft on the reply, as `b` does;
+# the node exists once its prompt is sent, which the fork check below reads from node.list.
+# This replaces the `b` key here; the key is covered by the model's key tests.
+pointer_hover 422 520                             # the left zone first: btw history + Views (no btws or Views yet, so no counts)
+sleep 1
+shot fan-left                                     # the bump and the two round buttons left of the chat
+pointer_hover 1232 520
+sleep 1
+shot fan-right                                    # the bump and the two round buttons right of the chat
+pointer_click 1264 475
+sleep 0.8                                         # the new branch is a draft window until its prompt is sent
+keys second -k Return                             # the prompt goes in the new window; the fork check below reads node.list
 until_ok 10 nodes_ok '. as $n | any($n[]; .role == "user" and .content.text == "second" and
      (.parent_id as $p | any($n[]; .id == $p and .role == "assistant")))' ||
   fail "fork: no user node \"second\" under the assistant reply; nodes: $(nodes)"

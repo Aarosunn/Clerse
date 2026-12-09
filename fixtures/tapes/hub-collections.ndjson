@@ -1,0 +1,45 @@
+{"t":0,"dir":"c2d","msg":{"id":1,"method":"project.add","params":{"path":"/home/user/code/demo"}}}
+{"t":1,"dir":"d2c","msg":{"id":1,"result":{"created_at":1796811569271,"id":1,"name":"proj","path":"/home/user/code/demo"}}}
+{"t":1,"dir":"c2d","msg":{"id":2,"method":"events.subscribe","params":{"project_id":1}}}
+{"t":2,"dir":"d2c","msg":{"id":2,"result":[]}}
+{"t":3,"dir":"c2d","msg":{"id":3,"method":"node.list","params":{"project_id":1}}}
+{"t":4,"dir":"d2c","msg":{"id":3,"result":[]}}
+{"t":5,"dir":"c2d","msg":{"id":4,"method":"branch.create","params":{"project_id":1}}}
+{"t":7,"dir":"d2c","msg":{"id":4,"result":{"claude_session_id":null,"content":{"text":""},"created_at":1796811569276,"id":1,"parent_id":null,"project_id":1,"role":"user","status":"draft","x":0.0,"y":0.0}}}
+{"t":7,"dir":"d2c","msg":{"event":"node_created","node":{"claude_session_id":null,"content":{"text":""},"created_at":1796811569276,"id":1,"parent_id":null,"project_id":1,"role":"user","status":"draft","x":0.0,"y":0.0}}}
+{"t":7,"dir":"c2d","msg":{"id":5,"method":"turn.send","params":{"node_id":1,"prompt":"say hi"}}}
+{"t":13,"dir":"d2c","msg":{"id":5,"result":{"assistant_node":{"claude_session_id":null,"content":{"text":""},"created_at":1796811569282,"id":2,"parent_id":1,"project_id":1,"role":"assistant","status":"streaming","x":0.0,"y":0.0},"user_node":{"claude_session_id":null,"content":{"text":"say hi"},"created_at":1796811569276,"id":1,"parent_id":null,"project_id":1,"role":"user","status":"done","x":0.0,"y":0.0}}}}
+{"t":13,"dir":"d2c","msg":{"event":"node_updated","node":{"claude_session_id":null,"content":{"text":"say hi"},"created_at":1796811569276,"id":1,"parent_id":null,"project_id":1,"role":"user","status":"done","x":0.0,"y":0.0}}}
+{"t":13,"dir":"d2c","msg":{"event":"node_created","node":{"claude_session_id":null,"content":{"text":""},"created_at":1796811569282,"id":2,"parent_id":1,"project_id":1,"role":"assistant","status":"streaming","x":0.0,"y":0.0}}}
+{"t":13,"dir":"d2c","msg":{"event":"project_activity","project_id":1,"running_since":1796811569282}}
+{"t":458,"dir":"d2c","msg":{"event":"tool_use","id":"toolu_01R6hdGjNYLtChAs3kVsz1ur","input":{"command":"echo clerse-ok","description":"Echo clerse-ok"},"name":"Bash","node_id":2,"started_at":1796811569729}}
+{"t":619,"dir":"d2c","msg":{"content":"clerse-ok","event":"tool_result","finished_at":1796811569890,"is_error":false,"node_id":2,"tool_use_id":"toolu_01R6hdGjNYLtChAs3kVsz1ur"}}
+{"t":982,"dir":"d2c","msg":{"event":"assistant_delta","node_id":2,"text":"cler"}}
+{"t":1022,"dir":"d2c","msg":{"event":"assistant_delta","node_id":2,"text":"se-ok"}}
+{"t":1225,"dir":"d2c","msg":{"cost_usd":0.00637419,"event":"result","is_error":false,"node_id":2,"reason":"completed","session_id":"fake-924736-1796811569285581643","text":"clerse-ok","usage":{"cache_creation":{"ephemeral_1h_input_tokens":28759,"ephemeral_5m_input_tokens":0},"cache_creation_input_tokens":28759,"cache_read_input_tokens":52299,"fallback_credit":null,"inference_geo":"global","input_tokens":4,"iterations":[{"cache_creation":{"ephemeral_1h_input_tokens":3234,"ephemeral_5m_input_tokens":0},"cache_creation_input_tokens":3234,"cache_read_input_tokens":38912,"input_tokens":2,"output_tokens":115,"type":"message"}],"output_tokens":198,"output_tokens_details":{"thinking_tokens":107},"server_tool_use":{"web_fetch_requests":0,"web_search_requests":0},"service_tier":"standard","speed":"standard"}}}
+{"t":1225,"dir":"d2c","msg":{"event":"node_updated","node":{"claude_session_id":"fake-924736-1796811569285581643","content":{"cost_usd":0.00637419,"end":"completed","finished_at":1796811570494,"model":"claude-haiku-5-5","session_cost_usd":0.00637419,"text":"clerse-ok","tools":[{"finished_at":1796811569890,"id":"toolu_01R6hdGjNYLtChAs3kVsz1ur","input":{"command":"echo clerse-ok","description":"Echo clerse-ok"},"is_error":false,"name":"Bash","result":"clerse-ok","started_at":1796811569729}],"usage":{"cache_creation_input_tokens":28759,"cache_read_input_tokens":52299,"input_tokens":4,"output_tokens":198}},"created_at":1796811569282,"id":2,"parent_id":1,"project_id":1,"role":"assistant","status":"done","x":0.0,"y":0.0}}}
+{"t":1225,"dir":"d2c","msg":{"event":"project_activity","project_id":1,"running_since":null}}
+{"t":1225,"dir":"c2d","msg":{"id":6,"method":"collection.list","params":{}}}
+{"t":1226,"dir":"d2c","msg":{"id":6,"result":[{"id":1,"name":"Inbox","position":0}]}}
+{"t":1226,"dir":"c2d","msg":{"id":7,"method":"collection.add","params":{"name":"Work"}}}
+{"t":1227,"dir":"d2c","msg":{"id":7,"result":{"id":2,"name":"Work","position":1}}}
+{"t":1227,"dir":"d2c","msg":{"collections":[{"id":1,"name":"Inbox","position":0},{"id":2,"name":"Work","position":1}],"event":"collections_updated"}}
+{"t":1227,"dir":"c2d","msg":{"id":8,"method":"collection.add","params":{"name":"Play"}}}
+{"t":1228,"dir":"d2c","msg":{"id":8,"result":{"id":3,"name":"Play","position":2}}}
+{"t":1228,"dir":"d2c","msg":{"collections":[{"id":1,"name":"Inbox","position":0},{"id":2,"name":"Work","position":1},{"id":3,"name":"Play","position":2}],"event":"collections_updated"}}
+{"t":1228,"dir":"c2d","msg":{"id":9,"method":"project.update","params":{"collection_id":2,"project_id":1}}}
+{"t":1229,"dir":"d2c","msg":{"id":9,"result":{"collection_id":2,"created_at":1796811569271,"id":1,"name":"proj","path":"/home/user/code/demo"}}}
+{"t":1229,"dir":"d2c","msg":{"event":"project_updated","project":{"collection_id":2,"created_at":1796811569271,"id":1,"name":"proj","path":"/home/user/code/demo"}}}
+{"t":1229,"dir":"c2d","msg":{"id":10,"method":"collection.move","params":{"collection_id":3,"to":1}}}
+{"t":1231,"dir":"d2c","msg":{"id":10,"result":{"id":3,"name":"Play","position":1}}}
+{"t":1231,"dir":"d2c","msg":{"collections":[{"id":1,"name":"Inbox","position":0},{"id":3,"name":"Play","position":1},{"id":2,"name":"Work","position":2}],"event":"collections_updated"}}
+{"t":1231,"dir":"c2d","msg":{"id":11,"method":"collection.delete","params":{"collection_id":2}}}
+{"t":1232,"dir":"d2c","msg":{"id":11,"result":[1]}}
+{"t":1232,"dir":"d2c","msg":{"event":"project_updated","project":{"created_at":1796811569271,"id":1,"name":"proj","path":"/home/user/code/demo"}}}
+{"t":1232,"dir":"d2c","msg":{"collections":[{"id":1,"name":"Inbox","position":0},{"id":3,"name":"Play","position":1}],"event":"collections_updated"}}
+{"t":1232,"dir":"c2d","msg":{"id":12,"method":"collection.restore","params":{"collection_id":2,"project_ids":[1]}}}
+{"t":1233,"dir":"d2c","msg":{"id":12,"result":{"id":2,"name":"Work","position":2}}}
+{"t":1234,"dir":"d2c","msg":{"event":"project_updated","project":{"collection_id":2,"created_at":1796811569271,"id":1,"name":"proj","path":"/home/user/code/demo"}}}
+{"t":1234,"dir":"d2c","msg":{"collections":[{"id":1,"name":"Inbox","position":0},{"id":3,"name":"Play","position":1},{"id":2,"name":"Work","position":2}],"event":"collections_updated"}}
+{"t":1234,"dir":"c2d","msg":{"id":13,"method":"node.list","params":{"project_id":1}}}
+{"t":1235,"dir":"d2c","msg":{"id":13,"result":[{"claude_session_id":null,"content":{"text":"say hi"},"created_at":1796811569276,"id":1,"parent_id":null,"project_id":1,"role":"user","status":"done","x":0.0,"y":0.0},{"claude_session_id":"fake-924736-1796811569285581643","content":{"cost_usd":0.00637419,"end":"completed","finished_at":1796811570494,"model":"claude-haiku-5-5","session_cost_usd":0.00637419,"text":"clerse-ok","tools":[{"finished_at":1796811569890,"id":"toolu_01R6hdGjNYLtChAs3kVsz1ur","input":{"command":"echo clerse-ok","description":"Echo clerse-ok"},"is_error":false,"name":"Bash","result":"clerse-ok","started_at":1796811569729}],"usage":{"cache_creation_input_tokens":28759,"cache_read_input_tokens":52299,"input_tokens":4,"output_tokens":198}},"created_at":1796811569282,"id":2,"parent_id":1,"project_id":1,"role":"assistant","status":"done","x":0.0,"y":0.0}]}}

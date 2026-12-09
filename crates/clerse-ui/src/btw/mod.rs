@@ -223,7 +223,7 @@ impl Workbench {
     }
 
     /// The open panel's mode (the model's).
-    fn btw_mode(&self) -> Option<BtwMode> {
+    pub(crate) fn btw_mode(&self) -> Option<BtwMode> {
         self.live_ref().and_then(|l| l.model.btw_mode())
     }
 
@@ -295,7 +295,6 @@ impl Workbench {
             _sub: sub,
         });
         self.focus_btw_mode(mode, window, cx);
-        self.radial.shown = None;
         if let Some(l) = self.live_mut() {
             l.model.open_btw(mode);
         }

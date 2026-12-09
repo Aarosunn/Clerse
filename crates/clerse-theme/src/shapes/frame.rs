@@ -293,67 +293,6 @@ pub fn side_popout(panel: Bounds<Pixels>, radius: Pixels, fillet: Pixels, side: 
     }
 }
 
-/// The hover half-ring in `b` (JOIN + DISC wide, twice that tall): concave `join` arcs leave the
-/// edge at the top and bottom, a half disc between them. Grows out of `b`'s left edge for
-/// `Side::Right`, its right edge for `Side::Left`. Closed; the last segment runs along the edge.
-pub fn half_ring(b: Bounds<Pixels>, join: Pixels, side: Side) -> Outline {
-    let b = bf(b);
-    let (x0, y0, h, j) = (b.origin.x, b.origin.y, b.size.height, f(join));
-    let r = (h - 2. * j) / 2.;
-    // The half disc as two quarter arcs: one arc of exactly half a turn has no unique centre.
-    let right = Outline {
-        start: point(x0, y0),
-        segs: vec![
-            Seg::Arc {
-                to: point(x0 + j, y0 + j),
-                radius: j,
-                sweep: false,
-            },
-            Seg::Arc {
-                to: point(x0 + j + r, y0 + h / 2.),
-                radius: r,
-                sweep: true,
-            },
-            Seg::Arc {
-                to: point(x0 + j, y0 + h - j),
-                radius: r,
-                sweep: true,
-            },
-            Seg::Arc {
-                to: point(x0, y0 + h),
-                radius: j,
-                sweep: false,
-            },
-            Seg::Line(point(x0, y0)),
-        ],
-        closed: true,
-    };
-    match side {
-        Side::Right => right,
-        Side::Left => {
-            // Built growing right from the box's right edge, then mirrored onto the box.
-            let edge = x0 + b.size.width;
-            let moved = Outline {
-                start: point(right.start.x + b.size.width, right.start.y),
-                segs: right
-                    .segs
-                    .iter()
-                    .map(|s| match *s {
-                        Seg::Line(p) => Seg::Line(point(p.x + b.size.width, p.y)),
-                        Seg::Arc { to, radius, sweep } => Seg::Arc {
-                            to: point(to.x + b.size.width, to.y),
-                            radius,
-                            sweep,
-                        },
-                    })
-                    .collect(),
-                closed: true,
-            };
-            mirror_x(&moved, edge)
-        }
-    }
-}
-
 /// Fill `o` with `fill`, then stroke its [`rim`] with `line` (`width`, 1 px floor).
 pub fn paint_popout(window: &mut Window, o: Outline, fill: Hsla, line: Hsla, width: Pixels) {
     let edge = rim(&o);

@@ -1,6 +1,10 @@
 //! Scripted client for recording tapes (run it through `clerse-tape record`).
 //! Scenarios: `allow`, `deny`, `ask` (one turn, every permission answered that way) and
 //! `fork` (a finished turn, then a second turn from a new draft under its assistant reply).
+//! The Hub's flows each get one: `archive` (a chat, then its canvas, archived and brought back),
+//! `collections` (add, move, delete and restore a collection with a canvas in it), `allow-rule`
+//! (a permission answered `allow_always`, then the rule listed, removed and restored) and `cost`
+//! (a turn, then the spend read).
 
 use serde_json::{Value, json};
 use std::{
@@ -65,6 +69,9 @@ fn decision(scenario: &str, req: &Value) -> Value {
     if scenario == "deny" {
         return json!({"request_id": id, "decision": "deny", "message": "denied by the demo script"});
     }
+    if scenario == "allow-rule" {
+        return json!({"request_id": id, "decision": "allow_always"});
+    }
     if req["tool_name"] == "AskUserQuestion" {
         // PROTOCOL.md: updated_input = input + answers {question text: chosen option label}.
         let mut input = req["input"].clone();
@@ -117,13 +124,73 @@ pub fn drive(socket: &Path, scenario: &str, project_path: &Path) -> io::Result<(
     c.call("node.list", json!({"project_id": pid}))?;
     let draft = c.call("branch.create", json!({"project_id": pid}))?;
     let assistant = run_turn(&mut c, scenario, &draft["id"], "say hi")?;
-    if scenario == "fork" {
-        let draft = c.call(
-            "branch.create",
-            json!({"project_id": pid, "parent_id": assistant}),
-        )?;
-        run_turn(&mut c, scenario, &draft["id"], "say hi, differently")?;
+    match scenario {
+        "fork" => {
+            let draft = c.call(
+                "branch.create",
+                json!({"project_id": pid, "parent_id": assistant}),
+            )?;
+            run_turn(&mut c, scenario, &draft["id"], "say hi, differently")?;
+        }
+        "archive" => archive(&mut c, &pid, &draft["id"])?,
+        "collections" => collections(&mut c, &pid)?,
+        "allow-rule" => allow_rules(&mut c)?,
+        "cost" => {
+            c.call("usage.cost", json!({"days": 30, "tz_offset_min": 0}))?;
+        }
+        _ => {}
     }
     c.call("node.list", json!({"project_id": pid}))?;
+    Ok(())
+}
+
+/// The Hub's collection list, then the chat (`root`), then the whole canvas, archived and put
+/// back, as the Hub does it.
+fn archive(c: &mut Client, pid: &Value, root: &Value) -> io::Result<()> {
+    c.call("collection.list", json!({}))?;
+    for state in ["archived", "active"] {
+        c.call(
+            "chat.update",
+            json!({"node_id": root, "by": "owner", "state": state}),
+        )?;
+    }
+    c.call(
+        "project.update_many",
+        json!({"updates": [{"project_id": pid, "state": "archived"}]}),
+    )?;
+    c.call(
+        "project.update",
+        json!({"project_id": pid, "state": "active"}),
+    )?;
+    Ok(())
+}
+
+/// Two collections, the canvas filed in the first, the second moved up, the first deleted and
+/// undone with the canvases the delete answered.
+fn collections(c: &mut Client, pid: &Value) -> io::Result<()> {
+    c.call("collection.list", json!({}))?;
+    let work = c.call("collection.add", json!({"name": "Work"}))?["id"].clone();
+    let play = c.call("collection.add", json!({"name": "Play"}))?["id"].clone();
+    c.call(
+        "project.update",
+        json!({"project_id": pid, "collection_id": work}),
+    )?;
+    c.call("collection.move", json!({"collection_id": play, "to": 1}))?;
+    let moved = c.call("collection.delete", json!({"collection_id": work}))?;
+    c.call(
+        "collection.restore",
+        json!({"collection_id": work, "project_ids": moved}),
+    )?;
+    Ok(())
+}
+
+/// The rule the `allow_always` answer made, listed, removed and restored.
+fn allow_rules(c: &mut Client) -> io::Result<()> {
+    let rules = c.call("allow_rule.list", json!({}))?;
+    let rule = rules[0]["id"].clone();
+    c.call("allow_rule.delete", json!({"rule_id": rule}))?;
+    c.call("allow_rule.list", json!({}))?;
+    c.call("allow_rule.restore", json!({"rule_id": rule}))?;
+    c.call("allow_rule.list", json!({}))?;
     Ok(())
 }

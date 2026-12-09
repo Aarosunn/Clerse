@@ -384,27 +384,12 @@ pub const POPOUT_LINE: u32 = 0x393736;
 pub const POPOUT_LINE_FOCUS: u32 = 0x5C5652;
 /// Popout hairline width (design px).
 pub const POPOUT_LINE_W: f32 = 2.;
-/// Ring buttons: grey icon, raised hover, lit while what it toggles is open.
-pub const RADIAL_ICON: u32 = 0x8D8A85;
-pub const RADIAL_HOVER: u32 = 0x292827;
-pub const RADIAL_ON: u32 = 0x2B2A29;
 /// Muted count badge and its text (brick + cream only when something needs you).
 pub const RADIAL_BADGE: u32 = 0x3A3533;
 pub const RADIAL_BADGE_TEXT: u32 = 0xC9C7C2;
-/// Ring geometry (design px): concave join radius, disc radius, button and icon size, the
-/// trigger zone's width and its gap from the window edge. The ring is JOIN + DISC wide and
-/// twice that tall.
-pub const RADIAL_JOIN: f32 = 14.;
-pub const RADIAL_DISC: f32 = 52.;
-pub const RADIAL_BUTTON: f32 = 34.;
-pub const RADIAL_GLYPH: f32 = 17.;
+/// Hover radial trigger zone (design px): its width and its gap from the window edge.
 pub const RADIAL_ZONE: f32 = 28.;
 pub const RADIAL_ZONE_GAP: f32 = 6.;
-/// Room beside a ring for its hover labels.
-pub const RADIAL_TIP_ROOM: f32 = 170.;
-/// Hover before a ring opens; its clip-reveal.
-pub const RADIAL_DELAY_MS: u64 = 200;
-pub const RADIAL_REVEAL_MS: u64 = 280;
 /// btw panel (a left popup): its text box (rest / focused), a plain button, the "Pin to View"
 /// button (brick on cream), the answer text, the small note.
 pub const BTW_INPUT: u32 = 0x292827;
@@ -677,6 +662,9 @@ pub const FAN_ITEM_DELAY_MS: u64 = 50;
 pub const FAN_ITEM_STAGGER_MS: u64 = 40;
 pub const FAN_CLOSE_MS: u64 = 140;
 pub const FAN_HUB_CLOSE_DELAY_MS: u64 = 70;
+/// How long a closing fan stays drawn before it is dropped (`hide`'s 230 ms timeout; the
+/// close animation itself ends at 210).
+pub const FAN_REMOVE_MS: u64 = 230;
 
 /// Suggestion list bulging out of the composer (`.cpop.csug`): fill (`--raised`), a row under
 /// the pointer or the cursor (`#3A3836`), a row's text (`#C9C7C2`; the typed match is

@@ -577,28 +577,6 @@ mod g3_tests {
     }
 
     #[test]
-    fn the_half_ring_grows_out_of_its_edge_and_back() {
-        // 66 x 132: 14 px joins, a 52 px disc (the preview's ring).
-        let r = half_ring(bx(100., 0., 66., 132.), px(14.), Side::Right);
-        let (lo, hi) = r.extent();
-        assert!(
-            (lo.x - 100.).abs() < 0.5 && (hi.x - 166.).abs() < 0.5,
-            "{lo:?} {hi:?}"
-        );
-        assert!(lo.y.abs() < 0.5 && (hi.y - 132.).abs() < 0.5);
-        // Both ends sit on the edge, so the rim (no last segment) leaves the edge open.
-        assert_eq!(rim(&r).end(), point(100., 132.));
-        // The left ring covers the box too, growing out of its right edge.
-        let l = half_ring(bx(34., 0., 66., 132.), px(14.), Side::Left);
-        let (lo, hi) = l.extent();
-        assert!(
-            (lo.x - 34.).abs() < 0.5 && (hi.x - 100.).abs() < 0.5,
-            "{lo:?} {hi:?}"
-        );
-        assert_eq!(l.start, point(100., 0.));
-    }
-
-    #[test]
     fn a_left_popout_is_the_rail_drawer_mirrored_onto_its_rect() {
         let o = side_popout(bx(0., 20., 300., 100.), px(18.), px(20.), Side::Left);
         let (lo, hi) = o.extent();
