@@ -9,7 +9,9 @@
 #   (the default size comes back where it stands) -> the pointer drags the branch by its head
 #   (its new spot is saved as one undo step) -> u puts it back -> the pointer pans the canvas and
 #   drags the chat by its head (its branches and View move with it, all saved in one undo step),
-#   nudges it -> u, u put the whole section back (the final state).
+#   nudges it -> u, u put the whole section back -> a second chat dropped onto the first pushes
+#   it, u undoes -> the Section button hides and shows the frames -> chat 2's arrows expand it
+#   to full screen and its arrows again put it back (the final state).
 # The pointer is a virtual device on the headless seat (scripts/lib/drive.sh, as in shot.sh);
 # its coordinates are the View's spot in the `view` shot. Two other mouse-only actions (a chat's
 # x, the btw's "Turn into branch") still make their daemon calls over the socket and the shots
@@ -466,6 +468,31 @@ capture "$work/sec-back.png"
   fail "section toggle: the second click did not restore the frames exactly"
 until_ok 5 layout_is "$push_from" ||
   fail "section toggle: the layout changed (a click sent canvas.set?); was $push_from, layout: $(layout_now)"
+# Full screen (C12): chat 2's arrows fill the canvas with it at 80% (between the crumb and the bar,
+# 8 px sides) and the expanded window's arrows put it back. UI-only: no `canvas.set`, so the layout
+# stays push-undone's, and once the camera's glide back has landed the canvas equals the capture
+# before the first click (the pointer rests on chat 2's arrows for both captures). The expanded
+# window's arrows sit 32 px left of the canvas's right edge less 8, in the middle of its head.
+pointer_hover 1110 347                            # chat 2's arrows (head right, after the mode pill)
+sleep 0.5
+capture "$work/exp-before.png"
+pointer_click 1110 347
+sleep 2                                           # the 320 ms glide lands late under headless sway
+shot expanded                                     # chat 2 full screen; no View, no other window
+capture "$work/exp-on.png"
+[ "$(sha256sum <"$work/exp-on.png")" != "$(sha256sum <"$work/exp-before.png")" ] ||
+  fail "expand: the click on chat 2's arrows did not change the canvas (arrows not at 1110,347?)"
+pointer_click 1543 94                             # the expanded window's arrows
+sleep 0.5
+pointer_hover 1110 347
+back_as_before() {
+  capture "$work/exp-back.png"
+  [ "$(sha256sum <"$work/exp-back.png")" = "$(sha256sum <"$work/exp-before.png")" ]
+}
+until_ok 10 back_as_before ||
+  fail "expand: the second click (1543,94) did not put chat 2 and the camera back exactly"
+until_ok 5 layout_is "$push_from" ||
+  fail "expand: the layout changed (a click sent canvas.set?); was $push_from, layout: $(layout_now)"
 # No zoomed-out overview after it: under headless sway a camera glide (the zoom keys) lands
 # seconds late and unevenly (seen: 89% or 80% two seconds after two steps from 90%).
 q node.list '{"project_id":1}' | jq -c '.[] | {id, parent_id, role, status, text: .content.text[0:60], tools: [.content.tools[]? | .name], off: .content.off_canvas}' > "$out/nodes.ndjson"
