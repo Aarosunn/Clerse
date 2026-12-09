@@ -597,6 +597,7 @@ impl Element for NoteText {
                 ));
             }
         }
+        let mut moved_scroll = false;
         if focus.is_focused(window) {
             let k = f32::from(window.rem_size()) / 16.;
             let p = layout.point_of(cursor);
@@ -608,9 +609,11 @@ impl Element for NoteText {
                     if p.y < vp.top() {
                         off.y = (off.y + (vp.top() - p.y)).min(px(0.));
                         scroll.set_offset(off);
+                        moved_scroll = true;
                     } else if p.y + lh > vp.bottom() {
                         off.y -= (p.y + lh) - vp.bottom();
                         scroll.set_offset(off);
+                        moved_scroll = true;
                     }
                 }
             }
@@ -629,6 +632,11 @@ impl Element for NoteText {
             e.scroll_to_caret = false;
             e.layout = Some(drawn);
         });
+        if moved_scroll {
+            // The scroll container read its offset before this paint: the new one shows on the
+            // next frame. A refresh asked for mid-paint is ignored, so ask once the frame is done.
+            window.defer(cx, |window, _| window.refresh());
+        }
     }
 }
 
@@ -854,5 +862,54 @@ mod tests {
             e.undo(&Undo, w, cx);
             assert_eq!(e.text(), "hi");
         });
+    }
+
+    /// The editor in a short scrolling box, as a note window holds it.
+    struct Page {
+        scroll: gpui::ScrollHandle,
+        editor: Entity<NoteEditor>,
+    }
+
+    impl Render for Page {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            gpui::div()
+                .id("page")
+                .w(px(300.))
+                .h(px(60.))
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll)
+                .child(self.editor.clone())
+        }
+    }
+
+    /// Typing past the box scrolls the caret into view by itself: the offset the paint sets
+    /// shows on the next frame without another key or event.
+    #[gpui::test]
+    fn typing_past_the_bottom_scrolls_the_caret_into_view(cx: &mut TestAppContext) {
+        let scroll = gpui::ScrollHandle::new();
+        let handle = scroll.clone();
+        let (page, cx) = cx.add_window_view(|w, cx| Page {
+            editor: cx.new(|cx| NoteEditor::new("", Some(handle), w, cx)),
+            scroll,
+        });
+        cx.update(|w, _| w.activate_window());
+        let e = page.read_with(cx, |p, _| p.editor.clone());
+        e.update_in(cx, |e, w, _| e.focus.focus(w));
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+        e.update_in(cx, |e, w, cx| {
+            e.replace_text_in_range(None, &"line\n".repeat(12), w, cx)
+        });
+        cx.run_until_parked();
+        let (caret, lh) = e.read_with(cx, |e, _| {
+            let l = e.layout.as_ref().unwrap();
+            (l.point_of(e.buf.cursor()), l.line_height)
+        });
+        let view = page.read_with(cx, |p, _| p.scroll.bounds());
+        assert!(
+            caret.y >= view.top() && caret.y + lh <= view.bottom(),
+            "caret at {:?} is outside the box {view:?}",
+            caret.y
+        );
     }
 }
