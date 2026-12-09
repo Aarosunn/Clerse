@@ -638,7 +638,7 @@ impl Model {
             }
             Call::ProjectFiles {
                 project_id, query, ..
-            } if Some(*project_id) == self.project => {
+            } if Some(*project_id) == self.project && self.files_asked.as_ref() == Some(query) => {
                 if let Some(f) = parse::<clerse_protocol::ProjectFiles>(value) {
                     self.files_answer = Some((query.clone(), f.files));
                 }

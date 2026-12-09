@@ -809,6 +809,21 @@ fn project_files_are_asked_for_the_current_project_and_the_answer_is_taken_once_
     assert_eq!(Model::new("/w").files_request("a"), None, "no project yet");
 }
 
+#[test]
+fn a_stale_project_files_answer_never_replaces_the_latest_querys() {
+    // R-B4: `project.files` answers run in parallel; "c" may answer after "cr" in the same
+    // batch. Only the latest letters asked for keep an answer.
+    let mut m = model();
+    let c = m.files_request("c").unwrap();
+    let cr = m.files_request("cr").unwrap();
+    m.on_response(&cr, Ok(json!({"files": ["crates/a.rs"]})));
+    m.on_response(&c, Ok(json!({"files": ["Cargo.toml"]})));
+    assert_eq!(
+        m.take_files_answer(),
+        Some(("cr".into(), vec!["crates/a.rs".into()]))
+    );
+}
+
 // ---------- undo edges (F2a) ----------
 
 /// R-A8: hiding children is a step the UI alone does: offline it is undone and redone like

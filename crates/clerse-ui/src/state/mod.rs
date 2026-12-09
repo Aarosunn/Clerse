@@ -312,6 +312,9 @@ pub struct Model {
     /// The files of the last `project.files` answer, with the letters it was asked for, until
     /// the composer's `@` list takes it.
     files_answer: Option<(String, Vec<String>)>,
+    /// The letters of the newest `project.files` asked: answers run in parallel in the daemon,
+    /// so an older query's answer can come last and must not replace this one's.
+    files_asked: Option<String>,
     /// `E`: the next Enter saves the composer text as this chat's description (its root node id).
     pub desc_armed: Option<NodeId>,
     /// Chats (root ids) with a `chat.describe` out: their row says "Claude will rewrite".
@@ -438,6 +441,7 @@ impl Model {
             refused_ask: None,
             clear_busy: false,
             files_answer: None,
+            files_asked: None,
             desc_armed: None,
             describing: BTreeSet::new(),
             attachments: vec![],
@@ -558,12 +562,15 @@ impl Model {
     }
 
     /// The read of the current workspace's files matching `query` (the composer's `@word`).
-    pub fn files_request(&self, query: &str) -> Option<Call> {
-        Some(Call::ProjectFiles {
+    /// Remembers `query` as the newest asked: only its answer is kept (`take_files_answer`).
+    pub fn files_request(&mut self, query: &str) -> Option<Call> {
+        let call = Call::ProjectFiles {
             project_id: self.project?,
             query: query.into(),
             limit: Some(crate::chat::mention::LIMIT),
-        })
+        };
+        self.files_asked = Some(query.into());
+        Some(call)
     }
 
     /// The newest `project.files` answer, once: the letters it was asked for and the paths, in
