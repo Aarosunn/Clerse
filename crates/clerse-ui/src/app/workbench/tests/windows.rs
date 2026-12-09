@@ -745,3 +745,34 @@ fn pointer_move_without_left_button_ends_stuck_resize_and_move_holds(cx: &mut Te
     });
     assert_eq!(placements(&sent(&wb, cx)).len(), 1, "move committed once");
 }
+
+/// R-A2 #3 (already guarded by `sync.rs:94-97`): camera `follow` must not pan or glide while
+/// a window hold (`Hold::Resize` / `Hold::Move`) is active, even when resizing past the
+/// viewport edge.
+#[gpui::test]
+fn camera_does_not_follow_while_a_window_hold_is_active(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    wb.update(cx, |t, _| t.glide = None);
+    let cam_before = wb.read_with(cx, |t, _| t.camera);
+    let corner = cx.debug_bounds("resize-1-Corner").unwrap().center();
+    let m = Modifiers::default();
+    cx.simulate_mouse_move(corner, None, m);
+    cx.simulate_mouse_down(corner, MouseButton::Left, m);
+    // Drag far past the bottom-right viewport edge so `Follow::step` would pan if unguarded.
+    let far = corner + point(px(500.), px(500.));
+    cx.simulate_mouse_move(far, Some(MouseButton::Left), m);
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    wb.read_with(cx, |t, _| {
+        assert!(t.win_hold.is_some(), "hold is active");
+        assert!(t.glide.is_none(), "follow must not start a glide mid-hold");
+        assert_eq!(
+            t.camera, cam_before,
+            "camera must not pan while a hold is active"
+        );
+    });
+    cx.simulate_mouse_up(far, MouseButton::Left, m);
+    cx.run_until_parked();
+}
