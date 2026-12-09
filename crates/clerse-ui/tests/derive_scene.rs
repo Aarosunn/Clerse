@@ -1733,6 +1733,68 @@ fn deliberate_forks_stay_windows_and_one_in_a_hidden_attempt_leaves_from_the_mes
 }
 
 #[test]
+fn a_retried_branch_inside_a_hidden_attempt_stays_its_own_window() {
+    // R-A7: branch 9 was made from reply 4 (attempt 3, hidden behind 7); its first message was
+    // retried as 11. Branch 9's older attempt and its reply belong to branch 9, not the chat.
+    let mut nodes = retried();
+    let mut retry = u(11, Some(4));
+    retry.content.resend_of = Some(9);
+    nodes.extend([u(9, Some(4)), a(10, 9), retry, a(12, 11)]);
+    let ui = UiState {
+        fork_heads: [9].into(),
+        ..Default::default()
+    };
+    let d = run(&model(nodes), &ui);
+    assert_eq!(threads(&d), [1, 9]);
+    assert_eq!(drawn(&d, 9), [11, 12]);
+    for hidden in [9, 10] {
+        assert_eq!(d.win_of_node[&hidden], 9, "node {hidden}");
+    }
+}
+
+#[test]
+fn views_made_inside_a_hidden_attempt_leave_from_the_message_it_shares() {
+    // R-A7 minor (ADR 0016): Views made at reply 4 (attempt 3, hidden behind 7). Linked one
+    // (view 1, feeding chat 1) and a note (view 2): both lines leave from message 7, the
+    // shown attempt of the message, not from the window's last item or nowhere.
+    let mut m = model(retried());
+    let note = |id, linked_id| clerse_protocol::View {
+        id,
+        project_id: 1,
+        node_id: Some(4),
+        linked_id,
+        state: clerse_protocol::ViewState::Open,
+        tabs: vec![clerse_protocol::ViewTab {
+            kind: clerse_protocol::ViewKind::Note,
+            title: "note".into(),
+            node_id: None,
+            tool_use_id: None,
+            path: None,
+            text: Some("n".into()),
+            media_type: None,
+            data: None,
+        }],
+        created_at: 0,
+        updated_at: 0,
+    };
+    for view in [note(1, Some(1)), note(2, None)] {
+        m.apply(Event::ViewUpdated { view });
+    }
+    let d = run(&m, &UiState::default());
+    let from = |to: WinId| {
+        let l = d.scene.links.iter().find(|l| l.to_win == to).unwrap();
+        (
+            l.kind,
+            l.from_win,
+            d.node_of_item[&(l.from_win, l.from_item)],
+        )
+    };
+    assert_eq!(from(view1()), (LinkKind::ViewLinked, 1, 7));
+    let view2 = clerse_ui::viewer::view_win(2);
+    assert_eq!(from(view2), (LinkKind::Attachment, 1, 7));
+}
+
+#[test]
 fn retrying_a_branchs_first_message_stays_in_that_branch() {
     // Branch 5 (from reply 2) and a retry of its first message, 7.
     let mut nodes = chain();
@@ -1763,6 +1825,95 @@ fn a_retried_first_message_keeps_its_chat_window_and_title() {
     assert_eq!(drawn(&d, 1), [3, 4]);
     assert_eq!(win(&d, 1).title, "Stored title");
     assert_eq!(pill(&d, 1, 3).map(|p| p.label()), Some("2/2".into()));
+}
+
+/// The daemon's answer naming window `head`'s mode.
+fn mode_of(m: &mut Model, head: NodeId, mode: clerse_protocol::PermissionMode) {
+    m.apply(Event::ChatModeUpdated {
+        node_id: head,
+        mode,
+    });
+}
+
+#[test]
+fn the_mode_pill_is_the_shown_attempts_daemon_window() {
+    use clerse_protocol::PermissionMode as P;
+    use clerse_ui::derive::AttemptPick;
+    // `retried()`: message 3 has attempts 3, 5 and 7; the chat (window 1) was set to Bypass.
+    let mut m = model(retried());
+    mode_of(&mut m, 1, P::Bypass);
+    // Each retry is a window of its own in the daemon, in Ask until set (ADR 0013).
+    let mut ui = UiState::default();
+    let d = run(&m, &ui);
+    assert_eq!(d.daemon_head.get(&1), Some(&7));
+    assert_eq!(win(&d, 1).mode, Some(P::Ask));
+    mode_of(&mut m, 7, P::Plan);
+    assert_eq!(win(&run(&m, &ui), 1).mode, Some(P::Plan));
+    // Flipped to the first attempt: the chat's own window again.
+    ui.attempt_pick.insert(
+        3,
+        AttemptPick {
+            shown: 3,
+            newest: 7,
+        },
+    );
+    let d = run(&m, &ui);
+    assert_eq!(d.daemon_head.get(&1), Some(&1));
+    assert_eq!(win(&d, 1).mode, Some(P::Bypass));
+}
+
+#[test]
+fn a_retried_first_message_keeps_the_chats_window_but_shows_the_retrys_mode() {
+    use clerse_protocol::PermissionMode as P;
+    let mut nodes = vec![u(1, None), a(2, 1)];
+    let mut retry = u(3, None);
+    retry.content.resend_of = Some(1);
+    nodes.extend([retry, a(4, 3)]);
+    let mut m = model(nodes);
+    mode_of(&mut m, 1, P::Auto);
+    let d = run(&m, &UiState::default());
+    assert_eq!(threads(&d), [1]);
+    assert_eq!(d.daemon_head.get(&1), Some(&3));
+    assert_eq!(win(&d, 1).mode, Some(P::Ask));
+}
+
+#[test]
+fn a_clear_of_the_shown_attempt_divides_only_its_chain() {
+    use clerse_ui::derive::AttemptPick;
+    let fresh = |d: &Derived| items(d, 1).last() == Some(&Item::Cleared { fresh: true });
+    // 1 -> 2 -> 3 -> 4, and 5 -> 6 a retry of 3 (shown).
+    let mut nodes = chain();
+    let mut retry = u(5, Some(2));
+    retry.content.resend_of = Some(3);
+    nodes.extend([retry, a(6, 5)]);
+    let cleared = |head: NodeId| {
+        let mut m = model(nodes.clone());
+        m.apply(Event::ChatCleared {
+            node_id: head,
+            session_epoch: 1,
+        });
+        m
+    };
+    let first = UiState {
+        attempt_pick: [(
+            3,
+            AttemptPick {
+                shown: 3,
+                newest: 5,
+            },
+        )]
+        .into(),
+        ..Default::default()
+    };
+    // The retry's window cleared: the chain on screen ends in the divider, the first attempt's
+    // does not.
+    let m = cleared(5);
+    assert!(fresh(&run(&m, &UiState::default())));
+    assert!(!fresh(&run(&m, &first)));
+    // The chat's own window (1 -> 2 -> 3 -> 4) cleared: the retry's next message still resumes.
+    let m = cleared(1);
+    assert!(!fresh(&run(&m, &UiState::default())));
+    assert!(fresh(&run(&m, &first)));
 }
 
 #[test]

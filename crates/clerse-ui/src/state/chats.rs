@@ -286,11 +286,13 @@ impl Model {
         self.left_popup = None;
     }
 
-    /// The chats on the canvas: roots without `off_canvas`, oldest first.
+    /// The chats on the canvas: roots without `off_canvas`, oldest first. A retried first message
+    /// is a root of the same chat, not another one ([`chat_root`]).
     pub fn chat_roots(&self) -> Vec<&Node> {
         self.nodes
             .iter()
             .filter(|n| n.parent_id.is_none() && !n.content.off_canvas)
+            .filter(|n| chat_root(&self.nodes, n.id) == Some(n.id))
             .collect()
     }
 
@@ -320,16 +322,21 @@ impl Model {
         self.select(self.chat_newest(roots[at as usize]));
     }
 
-    /// The newest node of chat `root`, branches included. One pass over the chat's nodes:
-    /// preorder puts them right after the root, until the next depth-0 node.
+    /// The newest node of chat `root`, branches and the retries of its first message included.
+    /// Per root of the chat, one pass over its nodes: preorder puts them right after that root,
+    /// until the next depth-0 node.
     pub fn chat_newest(&self, root: NodeId) -> Option<NodeId> {
-        let start = self.index_of(root)?;
-        self.nodes[start..]
-            .iter()
-            .zip(&self.depth[start..])
-            .enumerate()
-            .take_while(|(i, (_, d))| *i == 0 || **d > 0)
-            .map(|(_, (node, _))| node.id)
+        let roots = (self.nodes.iter().enumerate())
+            .filter(|(_, n)| n.parent_id.is_none() && chat_root(&self.nodes, n.id) == Some(root));
+        roots
+            .flat_map(|(start, _)| {
+                self.nodes[start..]
+                    .iter()
+                    .zip(&self.depth[start..])
+                    .enumerate()
+                    .take_while(|(i, (_, d))| *i == 0 || **d > 0)
+                    .map(|(_, (node, _))| node.id)
+            })
             .max()
     }
 
@@ -426,15 +433,9 @@ impl Model {
         }
     }
 
-    /// The root of the chat `id` belongs to.
-    pub(super) fn root_of(&self, mut id: NodeId) -> Option<NodeId> {
-        loop {
-            let n = self.nodes.iter().find(|n| n.id == id)?;
-            match n.parent_id {
-                Some(p) => id = p,
-                None => return Some(id),
-            }
-        }
+    /// The root of the chat `id` belongs to (see [`chat_root`]).
+    pub(super) fn root_of(&self, id: NodeId) -> Option<NodeId> {
+        chat_root(&self.nodes, id)
     }
 
     /// `E`: edit the selected chat's description in the composer (one line; Enter saves, Esc
@@ -476,4 +477,24 @@ impl Model {
         v.sort_by_key(|a| a.id);
         v
     }
+}
+
+/// The chat (root node) `id` belongs to: up its parents to a root, then, when that root is a
+/// retry or edit of a chat's first message (a root of its own, ADR 0005), back along `resend_of`
+/// to the first attempt. That is the chat's window id in `derive` (ADR 0016) and the root the
+/// daemon keys a chat's turns, commands and subagents by. A link is followed only to an older
+/// root, so a malformed cycle ends. `None` when `id` (or a parent) is not loaded.
+pub(crate) fn chat_root(nodes: &[Node], id: NodeId) -> Option<NodeId> {
+    let find = |id: NodeId| nodes.iter().find(|n| n.id == id);
+    let mut n = find(id)?;
+    while let Some(p) = n.parent_id {
+        n = find(p)?;
+    }
+    while let Some(first) = (n.content.resend_of)
+        .and_then(find)
+        .filter(|o| o.parent_id.is_none() && o.id < n.id)
+    {
+        n = first;
+    }
+    Some(n.id)
 }

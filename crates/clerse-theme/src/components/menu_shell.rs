@@ -8,9 +8,6 @@ use gpui::{
     SharedString, Styled, canvas, div, point, px,
 };
 
-/// Text on the cursor row (menu-1: #F7EEEA, a warm near-white).
-pub const CURSOR_TEXT: u32 = 0xF7EEEA;
-
 /// Like [`table_header`] without the icon spacer: the first column is widened by the icon box and
 /// gap (16 + 12 px) so every later column still lines up with [`table_row`].
 const LEAD_W: f32 = 16.;

@@ -226,6 +226,240 @@ fn flipping_away_from_an_edited_attempt_closes_its_editor(cx: &mut TestAppContex
     assert!(sent(&wb, cx).is_empty());
 }
 
+/// The open bubble editor's text.
+fn edit_text(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Option<String> {
+    wb.read_with(cx, |t, cx| {
+        (t.msg_edit.as_ref()).map(|e| e.editor.read(cx).text().to_string())
+    })
+}
+
+/// R-A7 minor: the bubble editor owns the keys (pressed, not only typed: canvas keys like `b`
+/// branch and `e` edit stay out), keeps open when it loses focus, and a Save of unchanged or
+/// emptied text sends nothing.
+#[gpui::test]
+fn the_bubble_editor_keeps_its_keys_survives_a_blur_and_saves_only_a_change(
+    cx: &mut TestAppContext,
+) {
+    let (wb, cx) = open_said(cx);
+    let (w, i) = hover(&wb, cx, 1);
+    click_on(cx, sel(format!("edit-{w}-{i}")));
+    cx.simulate_keystrokes("space b e");
+    assert_eq!(
+        edit_text(&wb, cx).as_deref(),
+        Some("Make the timeout configurable be")
+    );
+    assert!(sent(&wb, cx).is_empty(), "no canvas key ran");
+    // Another field (the composer) takes the focus; the bubble stays open (the artifact's).
+    cx.update(|w, cx| {
+        let input = wb.read(cx).input.clone();
+        w.focus(&input.read(cx).focus);
+    });
+    // (gpui tells of the lost focus when the next frame draws.)
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    let focused = cx.update(|w, cx| wb.read(cx).msg_edit_focused(w, cx));
+    assert!(!focused, "the editor lost the focus");
+    assert!(editing(&wb, cx));
+    // Back to what was sent, then Save: nothing goes out.
+    cx.update(|w, cx| {
+        let e = wb.read(cx).msg_edit.as_ref().unwrap().editor.clone();
+        w.focus(&e.read(cx).focus);
+    });
+    cx.simulate_keystrokes("backspace backspace backspace");
+    click_on(cx, "edit-save");
+    assert!(!editing(&wb, cx));
+    assert!(sent(&wb, cx).is_empty());
+    let status = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone())
+    };
+    assert_eq!(status(&wb, cx), "edit cancelled");
+    // Emptied, then Save: nothing either.
+    hover(&wb, cx, 1);
+    click_on(cx, sel(format!("edit-{w}-{i}")));
+    let backspaces = vec!["backspace"; 40].join(" ");
+    cx.simulate_keystrokes(&backspaces);
+    assert_eq!(edit_text(&wb, cx).as_deref(), Some(""));
+    click_on(cx, "edit-save");
+    assert!(sent(&wb, cx).is_empty());
+    assert!(!editing(&wb, cx));
+}
+
+/// R-A7 minor: flipping the selected window's attempt moves the selection to the shown chain's
+/// tip, so the next prompt continues the attempt on screen.
+#[gpui::test]
+fn a_flip_moves_the_selection_and_the_next_prompt_to_the_shown_attempt(cx: &mut TestAppContext) {
+    let (wb, cx) = open_said(cx);
+    retried(&wb, cx, clerse_protocol::NodeStatus::Done);
+    let selected = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, _| t.live_ref().unwrap().model.selected)
+    };
+    assert_eq!(selected(&wb, cx), Some(4));
+    let (w, i) = at(&wb, cx, 3);
+    click_on(cx, sel(format!("att-{w}-{i}-prev")));
+    assert_eq!(pill(&wb, cx).as_deref(), Some("1/2"));
+    assert_eq!(selected(&wb, cx), Some(2));
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("go on");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(
+        sent(&wb, cx),
+        vec![Call::TurnSend {
+            node_id: 2,
+            prompt: "go on".into(),
+            options: Default::default(),
+            attachments: vec![],
+        }]
+    );
+}
+
+/// R-A7: a message right after a `/clear` divider shares its node with the divider; Edit opens
+/// the message's own editor, not one for the divider (which draws none and trapped the keys).
+#[gpui::test]
+fn edit_opens_on_the_first_message_after_a_clear(cx: &mut TestAppContext) {
+    let (wb, cx) = open_said(cx);
+    let mut user = node(3, Some(2), Role::User);
+    user.content.text = "After the clear".into();
+    user.content.session_epoch = 1;
+    let mut reply = node(4, Some(3), Role::Assistant);
+    reply.content.session_epoch = 1;
+    incoming(
+        &wb,
+        cx,
+        Incoming::msg(ServerMsg::event(Event::NodeCreated { node: user })),
+    );
+    incoming(
+        &wb,
+        cx,
+        Incoming::msg(ServerMsg::event(Event::NodeCreated { node: reply })),
+    );
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    // The divider and the message: two items of node 3.
+    let i = wb.read_with(cx, |t, _| {
+        let w = t.scene.windows.iter().find(|w| w.id == 1).unwrap();
+        let Body::Thread { items, .. } = &w.body else {
+            panic!("a thread")
+        };
+        let cleared = (items.iter())
+            .position(|it| matches!(it, Item::Cleared { fresh: false }))
+            .expect("the divider");
+        assert_eq!(t.live_ref().unwrap().node_of_item[&(1, cleared)], 3);
+        cleared + 1
+    });
+    let b = cx
+        .debug_bounds(sel(format!("msg-1-{i}")))
+        .expect("the message is drawn");
+    cx.simulate_mouse_move(b.center(), None, Modifiers::default());
+    cx.run_until_parked();
+    click_on(cx, sel(format!("edit-1-{i}")));
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("edit-form").is_some(),
+        "the bubble is an editor"
+    );
+    cx.simulate_input(" again");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(
+        sent(&wb, cx),
+        vec![Call::TurnResend {
+            node_id: 3,
+            prompt: Some("After the clear again".into())
+        }]
+    );
+}
+
+/// R-A7: a retry made elsewhere (another client, the socket) while reply 2 is selected: the
+/// selection would stay in the attempt no longer shown, and the next prompt would go there. It
+/// moves to the shown chain, so Enter continues the attempt on screen.
+#[gpui::test]
+fn a_selection_left_in_a_hidden_attempt_moves_to_the_shown_chain(cx: &mut TestAppContext) {
+    cx.update(crate::app::bind_keys);
+    let mut m = live_model();
+    m.nodes[0].content.text = "Make the timeout configurable".into();
+    m.select(Some(2));
+    let mut user = node(3, None, Role::User);
+    user.content.text = "Make the timeout configurable".into();
+    user.content.resend_of = Some(1);
+    for node in [user, node(4, Some(3), Role::Assistant)] {
+        m.apply(Event::NodeCreated { node });
+    }
+    assert_eq!(m.selected, Some(2));
+    let (wb, cx) = cx.add_window_view(|w, cx| Workbench::with_model(m, w, cx));
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    cx.update(|w, _| w.activate_window());
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    sent(&wb, cx);
+    assert_eq!(
+        wb.read_with(cx, |t, _| t.live_ref().unwrap().model.selected),
+        Some(4)
+    );
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("next");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(
+        sent(&wb, cx),
+        vec![Call::TurnSend {
+            node_id: 4,
+            prompt: "next".into(),
+            options: Default::default(),
+            attachments: vec![],
+        }]
+    );
+}
+
+/// F1a (ADR 0013 / 0015): a retry is a window of its own in the daemon. The mode read, the pill's
+/// pick and `/clear` name the shown attempt's daemon window; flipped back, the first attempt's.
+#[gpui::test]
+fn mode_and_clear_name_the_shown_attempts_daemon_window(cx: &mut TestAppContext) {
+    use clerse_protocol::PermissionMode as P;
+    let (wb, cx) = open_said(cx);
+    let window_calls = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
+        let mut calls = sent_all(wb, cx);
+        calls.retain(|c| {
+            matches!(
+                c,
+                Call::ChatGetMode { .. } | Call::ChatSetMode { .. } | Call::ChatClear { .. }
+            )
+        });
+        calls
+    };
+    retried(&wb, cx, clerse_protocol::NodeStatus::Done);
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    // The retry's window is read once it shows.
+    assert_eq!(
+        window_calls(&wb, cx),
+        vec![Call::ChatGetMode { node_id: 3 }]
+    );
+    click_on(cx, "win-mode-frame-1");
+    assert_eq!(
+        window_calls(&wb, cx),
+        vec![Call::ChatSetMode {
+            node_id: 3,
+            mode: P::Auto
+        }]
+    );
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("/clear");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(window_calls(&wb, cx), vec![Call::ChatClear { node_id: 3 }]);
+    // Flipped to 1/2: the chat's own window (read when the window first showed).
+    cx.simulate_keystrokes("escape");
+    let (w, i) = at(&wb, cx, 3);
+    click_on(cx, sel(format!("att-{w}-{i}-prev")));
+    assert_eq!(pill(&wb, cx).as_deref(), Some("1/2"));
+    click_on(cx, "win-mode-frame-1");
+    assert_eq!(
+        window_calls(&wb, cx),
+        vec![Call::ChatSetMode {
+            node_id: 1,
+            mode: P::Auto
+        }]
+    );
+}
+
 /// C28 (ADR 0016): after an edit of a chat's first message, its title still comes from the
 /// window's first attempt (where a rename is stored): on its window, in the crumb's switcher, and
 /// in the crumb of a branch made inside the new attempt.

@@ -32,7 +32,9 @@ pub(crate) struct AttemptGroups {
 impl AttemptGroups {
     /// Group `nodes` (`index`: id to position). A `resend_of` link is followed only to a sibling
     /// (same parent), and never past a fork head: a fork head is the first attempt of its own
-    /// message, so retrying a branch's first message stays in that branch.
+    /// message, so retrying a branch's first message stays in that branch. It is followed only to
+    /// an older node (a resend is always newer than what it re-asks), so the walk ends and a
+    /// malformed cycle of links is one message led by its oldest node, whatever the map order.
     pub(crate) fn new(
         nodes: &[Node],
         index: &HashMap<NodeId, usize>,
@@ -44,13 +46,11 @@ impl AttemptGroups {
                 continue;
             }
             let mut cur = n;
-            // Bounded: a malformed cycle of links stops after one pass over the nodes.
-            for _ in 0..nodes.len() {
-                if fork_heads.contains(&cur.id) {
-                    break;
-                }
+            while !fork_heads.contains(&cur.id) {
                 match cur.content.resend_of.and_then(|r| index.get(&r)) {
-                    Some(&j) if nodes[j].parent_id == cur.parent_id && j != i => cur = &nodes[j],
+                    Some(&j) if nodes[j].parent_id == cur.parent_id && nodes[j].id < cur.id => {
+                        cur = &nodes[j]
+                    }
                     _ => break,
                 }
             }
@@ -223,6 +223,21 @@ mod tests {
         assert_eq!(ids, [3, 5, 7]);
         // Messages with one attempt are not grouped.
         assert_eq!((g.origin(1), g.members(1).len()), (1, 0));
+    }
+
+    #[test]
+    fn a_malformed_cycle_of_links_is_one_message_led_by_its_oldest_attempt() {
+        // R-A7 minor: 5 says it re-asks 7 and 7 says it re-asks 5 (never made by the daemon: a
+        // resend is always newer than what it re-asks). One message, first attempt 5, whatever
+        // the map order.
+        let mut nodes = three_attempts();
+        nodes[4].content.resend_of = Some(7);
+        nodes[6].content.resend_of = Some(5);
+        let g = groups(&nodes, &[]);
+        assert_eq!([g.origin(5), g.origin(7)], [5, 5]);
+        let ids: Vec<NodeId> = g.members(5).iter().map(|&i| nodes[i].id).collect();
+        assert_eq!(ids, [5, 7]);
+        assert!(g.members(7).is_empty());
     }
 
     #[test]

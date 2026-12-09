@@ -602,8 +602,10 @@ impl Model {
                     && Some(t.user_node.project_id) == self.project
                 {
                     let id = t.assistant_node.id;
-                    // Where the turn continues from (a resend's is the re-asked message's parent).
-                    let from = t.user_node.parent_id.unwrap_or(t.user_node.id);
+                    // Where the turn continues from: a resend's is the re-asked message's parent,
+                    // or that message itself when it is a chat's first (a root has no parent).
+                    let u = &t.user_node;
+                    let from = u.parent_id.or(u.content.resend_of).unwrap_or(u.id);
                     self.upsert(t.user_node);
                     self.upsert(t.assistant_node);
                     // Follow the reply only from the window it was sent from: a held message the

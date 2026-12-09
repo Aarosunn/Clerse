@@ -14,26 +14,59 @@ pub(crate) fn is_continuation_candidate(is_resend: bool, is_marked_head: bool) -
     !is_resend && !is_marked_head
 }
 
+/// One child of a node as the window rule sees it, deleted children included.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Child {
+    pub id: NodeId,
+    /// Unix ms.
+    pub created_at: i64,
+    /// Unix ms when it was soft-deleted; `None` while visible.
+    pub deleted_at: Option<i64>,
+    /// [`is_continuation_candidate`].
+    pub candidate: bool,
+    /// A user message (rule 4 applies to those only).
+    pub user: bool,
+}
+
+/// Rule 4 (see [`is_window_boundary`]): the candidate child `id`, made at `created_at`, forked off
+/// its parent's window because an older candidate sibling existed when it was made (visible, or
+/// deleted no earlier than that). Deleted siblings count so that a fork made before C23d (which
+/// has no `window:<id>` mark) stays a window of its own after the continuation it forked beside
+/// is deleted, while a message sent after that deletion continues the window. A tie in time
+/// counts as existing: the doubt falls on a window of its own, in Ask.
+pub(crate) fn forked_off(siblings: &[Child], id: NodeId, created_at: i64) -> bool {
+    siblings.iter().any(|s| {
+        s.candidate && s.id < id && s.deleted_at.is_none_or(|deleted| deleted >= created_at)
+    })
+}
+
+/// The child that continues its parent's window: the lowest-id visible candidate, unless it is a
+/// user message that forked off itself (rule 4), in which case the window ends at the parent.
+pub(crate) fn continuation(children: &[Child]) -> Option<NodeId> {
+    let first = (children.iter())
+        .filter(|c| c.candidate && c.deleted_at.is_none())
+        .min_by_key(|c| c.id)?;
+    let forked = first.user && forked_off(children, first.id, first.created_at);
+    (!forked).then_some(first.id)
+}
+
 /// Single source of truth for whether a node starts a new window (boundary):
 /// 1. a root node (`parent_id.is_none()`),
 /// 2. a retry / edit sibling (`is_resend`),
 /// 3. a node explicitly marked as a branch/fork head (`is_marked_head`), or
-/// 4. a user node whose parent already has an earlier visible continuation (`first_continuation < id`).
+/// 4. a user node that forked off its parent's window ([`forked_off`]: `forked`).
 #[inline]
 pub(crate) fn is_window_boundary(
-    id: NodeId,
     parent_id: Option<NodeId>,
     role: Role,
     is_resend: bool,
     is_marked_head: bool,
-    first_continuation: Option<NodeId>,
+    forked: bool,
 ) -> bool {
     parent_id.is_none()
         || is_resend
         || is_marked_head
-        || (role == Role::User
-            && parent_id.is_some()
-            && first_continuation.is_some_and(|first| first < id))
+        || (role == Role::User && parent_id.is_some() && forked)
 }
 
 /// A CLI session replaced by `chat.clear` and scheduled for transcript deletion after the 7-day
@@ -56,18 +89,53 @@ impl Store {
             .is_some())
     }
 
-    /// Lowest-id visible child of `parent_id` that continues `parent_id`'s own window (neither a
-    /// `resend_of` sibling nor an explicitly marked branch/fork head).
+    /// Every child of `parent_id`, deleted ones included, ordered by id, as the window rule
+    /// sees them.
+    fn window_children(&self, parent_id: NodeId) -> DbResult<Vec<Child>> {
+        let rows: Vec<(NodeId, i64, Option<i64>, bool, bool)> = {
+            let db = self.db();
+            let mut stmt = db.prepare(
+                "SELECT id, created_at, deleted_at,
+                        json_extract(content_json, '$.resend_of') IS NOT NULL, role = 'user'
+                 FROM nodes WHERE parent_id = ?1 ORDER BY id",
+            )?;
+            stmt.query_map([parent_id], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+            })?
+            .collect::<DbResult<_>>()?
+        };
+        rows.into_iter()
+            .map(|(id, created_at, deleted_at, is_resend, user)| {
+                Ok(Child {
+                    id,
+                    created_at,
+                    deleted_at,
+                    candidate: is_continuation_candidate(
+                        is_resend,
+                        self.is_marked_window_head(id)?,
+                    ),
+                    user,
+                })
+            })
+            .collect()
+    }
+
+    /// The visible child of `parent_id` that continues `parent_id`'s own window ([`continuation`]).
     pub fn window_continuation_child(&self, parent_id: NodeId) -> DbResult<Option<Node>> {
-        for child in self.visible_children(parent_id)? {
-            if is_continuation_candidate(
-                child.content.resend_of.is_some(),
-                self.is_marked_window_head(child.id)?,
-            ) {
-                return Ok(Some(child));
-            }
+        match continuation(&self.window_children(parent_id)?) {
+            Some(id) => self.get_node(id),
+            None => Ok(None),
         }
-        Ok(None)
+    }
+
+    /// True when a new unmarked child of `parent_id` would fork off its window instead of
+    /// continuing it: a visible candidate child already continues it, or forked off beside a
+    /// continuation since deleted (`turn.send` then marks the new child a window head).
+    pub fn child_left(&self, parent_id: NodeId) -> DbResult<bool> {
+        Ok(
+            (self.window_children(parent_id)?.iter())
+                .any(|c| c.candidate && c.deleted_at.is_none()),
+        )
     }
 
     /// Head node of the chat or branch window `node_id` belongs to, or `None` if `node_id` does
@@ -84,15 +152,15 @@ impl Store {
         for n in chain.iter().rev() {
             let is_resend = n.content.resend_of.is_some();
             let is_marked = self.is_marked_window_head(n.id)?;
-            let first_cont = if !is_resend && !is_marked && n.role == Role::User {
-                match n.parent_id {
-                    Some(p) => self.window_continuation_child(p)?.map(|c| c.id),
-                    None => None,
+            let forked = match n.parent_id {
+                Some(p)
+                    if is_continuation_candidate(is_resend, is_marked) && n.role == Role::User =>
+                {
+                    forked_off(&self.window_children(p)?, n.id, n.created_at)
                 }
-            } else {
-                None
+                _ => false,
             };
-            if is_window_boundary(n.id, n.parent_id, n.role, is_resend, is_marked, first_cont) {
+            if is_window_boundary(n.parent_id, n.role, is_resend, is_marked, forked) {
                 return Ok(Some(n.id));
             }
         }
@@ -240,6 +308,7 @@ impl Store {
             session_id: Option<String>,
             session_epoch: u32,
             is_resend: bool,
+            created_at: i64,
         }
 
         let db = self.db();
@@ -250,7 +319,7 @@ impl Store {
                  UNION SELECT n.id FROM nodes n JOIN gone g ON n.parent_id = g.id
              )
              SELECT id, parent_id, role, status, claude_session_id, session_epoch,
-                    json_extract(content_json, '$.resend_of') IS NOT NULL
+                    json_extract(content_json, '$.resend_of') IS NOT NULL, created_at
              FROM nodes
              WHERE id NOT IN gone
              ORDER BY id ASC",
@@ -282,9 +351,29 @@ impl Store {
                     session_id: r.get(4)?,
                     session_epoch: r.get::<_, i64>(5)? as u32,
                     is_resend: r.get(6)?,
+                    created_at: r.get(7)?,
                 })
             })?
             .collect::<DbResult<_>>()?;
+        // Directly deleted nodes, for the window rule's view of their (visible) parents' children.
+        let deleted: Vec<(NodeId, NodeId, i64, i64, bool, bool)> = {
+            let mut stmt = db.prepare(
+                "SELECT id, parent_id, created_at, deleted_at,
+                        json_extract(content_json, '$.resend_of') IS NOT NULL, role = 'user'
+                 FROM nodes WHERE deleted_at IS NOT NULL AND parent_id IS NOT NULL",
+            )?;
+            stmt.query_map([], |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
+            })?
+            .collect::<DbResult<_>>()?
+        };
 
         // Explicitly marked window heads (`window:<id>/permission_mode`, ADR 0013).
         let mut marked_heads: HashSet<NodeId> = HashSet::new();
@@ -310,36 +399,52 @@ impl Store {
             }
         }
 
-        // Index nodes by id and build ordered visible children lists.
+        // Index nodes by id and build each node's children as the window rule sees them (visible
+        // and directly deleted, by id).
         let by_id: HashMap<NodeId, &MiniNode> = rows.iter().map(|n| (n.id, n)).collect();
-        let mut children: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
+        let mut children: HashMap<NodeId, Vec<Child>> = HashMap::new();
         for n in &rows {
             if let Some(pid) = n.parent_id {
-                children.entry(pid).or_default().push(n.id);
+                children.entry(pid).or_default().push(Child {
+                    id: n.id,
+                    created_at: n.created_at,
+                    deleted_at: None,
+                    candidate: is_continuation_candidate(n.is_resend, marked_heads.contains(&n.id)),
+                    user: n.role == Role::User,
+                });
             }
         }
+        for &(id, pid, created_at, deleted_at, is_resend, user) in &deleted {
+            children.entry(pid).or_default().push(Child {
+                id,
+                created_at,
+                deleted_at: Some(deleted_at),
+                candidate: is_continuation_candidate(is_resend, marked_heads.contains(&id)),
+                user,
+            });
+        }
+        for kids in children.values_mut() {
+            kids.sort_by_key(|c| c.id);
+        }
+        let kids_of = |id: NodeId| children.get(&id).map_or(&[][..], Vec::as_slice);
 
-        // First continuation child of each node (uses the single shared window-boundary rule):
-        // the lowest-id visible child that is neither a resend nor an explicitly marked head.
-        let continuation_of = |id: NodeId| -> Option<NodeId> {
-            children.get(&id)?.iter().copied().find(|&cid| {
-                let c = by_id[&cid];
-                is_continuation_candidate(c.is_resend, marked_heads.contains(&cid))
-            })
-        };
+        // The child continuing each node's window (the single shared `continuation` rule).
+        let continuation_of = |id: NodeId| continuation(kids_of(id));
 
         // Every window head via the single shared `is_window_boundary` rule.
         let mut heads = Vec::new();
         for n in &rows {
-            let first_cont = n.parent_id.and_then(continuation_of);
-            if is_window_boundary(
-                n.id,
-                n.parent_id,
-                n.role,
-                n.is_resend,
-                marked_heads.contains(&n.id),
-                first_cont,
-            ) {
+            let is_marked = marked_heads.contains(&n.id);
+            let forked = match n.parent_id {
+                Some(p)
+                    if is_continuation_candidate(n.is_resend, is_marked)
+                        && n.role == Role::User =>
+                {
+                    forked_off(kids_of(p), n.id, n.created_at)
+                }
+                _ => false,
+            };
+            if is_window_boundary(n.parent_id, n.role, n.is_resend, is_marked, forked) {
                 heads.push(n.id);
             }
         }
@@ -404,6 +509,81 @@ mod tests {
         fn chance(&mut self, num: u64, den: u64) -> bool {
             (self.next() % den) < num
         }
+    }
+
+    fn user_or_reply(store: &Store, proj: i64, parent: Option<NodeId>, role: Role) -> NodeId {
+        store
+            .insert_node(proj, parent, role, NodeStatus::Done, NodeContent::default())
+            .unwrap()
+            .id
+    }
+
+    /// Stamp `id` deleted `ms` after `after` was created (soft_delete's clock is too coarse to
+    /// order two steps of one test).
+    fn delete_after(store: &Store, id: NodeId, after: NodeId, ms: i64) {
+        assert!(store.soft_delete_node(id).unwrap());
+        store
+            .db()
+            .execute(
+                "UPDATE nodes SET deleted_at = (SELECT created_at FROM nodes WHERE id = ?2) + ?3
+                 WHERE id = ?1",
+                params![id, after, ms],
+            )
+            .unwrap();
+    }
+
+    /// F1a: a fork made before C23d has no `window:<id>` mark; it is a window because its parent
+    /// already had a continuation. Deleting that continuation later must not make the fork the
+    /// continuation of the parent's window (inheriting its Auto / Bypass and epoch).
+    #[test]
+    fn an_old_fork_stays_its_own_window_after_its_parents_continuation_is_deleted() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("clerse.db")).unwrap();
+        let proj = store.add_project("/tmp/old-fork", "demo").unwrap().id;
+        let r = user_or_reply(&store, proj, None, Role::User);
+        let a1 = user_or_reply(&store, proj, Some(r), Role::Assistant);
+        let u2 = user_or_reply(&store, proj, Some(a1), Role::User);
+        user_or_reply(&store, proj, Some(u2), Role::Assistant);
+        let fork = user_or_reply(&store, proj, Some(a1), Role::User);
+        let fork_reply = user_or_reply(&store, proj, Some(fork), Role::Assistant);
+        store
+            .set_setting(&format!("window:{r}"), "permission_mode", &json!("bypass"))
+            .unwrap();
+        assert_eq!(store.window_head(fork).unwrap(), Some(fork));
+
+        delete_after(&store, u2, fork, 1000);
+        assert_eq!(store.window_head(fork).unwrap(), Some(fork));
+        assert_eq!(store.window_head(fork_reply).unwrap(), Some(fork));
+        let line: Vec<NodeId> = store.window_line(r).unwrap().iter().map(|n| n.id).collect();
+        assert_eq!(line, [r, a1]);
+        // A visible child already left `a1`: a new message from it forks too.
+        assert!(store.child_left(a1).unwrap());
+    }
+
+    /// The other order: the last message deleted, then a new one sent from the same reply. Nothing
+    /// forked off while the deleted one lived, so the new message continues the window.
+    #[test]
+    fn a_message_sent_after_the_continuation_was_deleted_continues_the_window() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("clerse.db")).unwrap();
+        let proj = store.add_project("/tmp/resent", "demo").unwrap().id;
+        let r = user_or_reply(&store, proj, None, Role::User);
+        let a1 = user_or_reply(&store, proj, Some(r), Role::Assistant);
+        let u2 = user_or_reply(&store, proj, Some(a1), Role::User);
+        delete_after(&store, u2, u2, 1000);
+        assert!(!store.child_left(a1).unwrap());
+        let u3 = user_or_reply(&store, proj, Some(a1), Role::User);
+        store
+            .db()
+            .execute(
+                "UPDATE nodes SET created_at = (SELECT deleted_at FROM nodes WHERE id = ?2) + 1
+                 WHERE id = ?1",
+                params![u3, u2],
+            )
+            .unwrap();
+        assert_eq!(store.window_head(u3).unwrap(), Some(r));
+        let line: Vec<NodeId> = store.window_line(r).unwrap().iter().map(|n| n.id).collect();
+        assert_eq!(line, [r, a1, u3]);
     }
 
     #[test]

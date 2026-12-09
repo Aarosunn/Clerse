@@ -712,6 +712,7 @@ mod about;
 mod agents;
 pub use about::{DESCRIPTION_MAX, edited};
 mod chats;
+pub(crate) use chats::chat_root;
 mod daemon;
 mod keys;
 mod nav;

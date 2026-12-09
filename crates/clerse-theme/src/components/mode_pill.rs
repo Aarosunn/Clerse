@@ -134,10 +134,10 @@ mod tests {
         assert_eq!(
             pill_look(PillTone::ApprovalsOff),
             PillLook {
-                bg: 0xB4473A,
-                text: 0xF1E3C8,
-                hover_bg: 0xC6523F,
-                hover_text: 0xF1E3C8,
+                bg: BRICK,
+                text: CREAM,
+                hover_bg: MODE_PILL_OFF_HOVER,
+                hover_text: CREAM,
             }
         );
     }
@@ -152,14 +152,17 @@ mod tests {
     #[test]
     fn the_quiet_pill_brightens_its_text_on_hover() {
         let q = pill_look(PillTone::Quiet);
-        assert_eq!((q.bg, q.text), (0x262524, 0xA9A7A2));
-        assert_eq!((q.hover_bg, q.hover_text), (0x302E2D, TEXT));
+        assert_eq!((q.bg, q.text), (MODE_PILL_BG, MODE_PILL_TEXT));
+        assert_eq!((q.hover_bg, q.hover_text), (MODE_PILL_HOVER, TEXT));
     }
 
     #[test]
     fn plan_is_tinted_and_keeps_its_text_on_hover() {
         let p = pill_look(PillTone::Plan);
-        assert_eq!((p.bg, p.text), (0x1F3036, 0x9CCBD8));
-        assert_eq!((p.hover_bg, p.hover_text), (0x263B42, 0x9CCBD8));
+        assert_eq!((p.bg, p.text), (MODE_PILL_PLAN_BG, MODE_PILL_PLAN_TEXT));
+        assert_eq!(
+            (p.hover_bg, p.hover_text),
+            (MODE_PILL_PLAN_HOVER, MODE_PILL_PLAN_TEXT)
+        );
     }
 }

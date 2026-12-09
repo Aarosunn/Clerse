@@ -6888,6 +6888,67 @@ async fn chat_clear_refused_with_busy_while_turn_runs() {
     assert_eq!(ok, json!({"node_id": root, "session_epoch": 1}));
 }
 
+/// F1a (ADR 0013 / 0015 / 0016): a retry is a window of its own in the daemon. A client that shows
+/// the retry clears it through the shown chain's tip: refused while the retry's turn runs, then
+/// its next turn starts fresh while the first attempt's window keeps its epoch.
+#[tokio::test]
+async fn chat_clear_through_a_retrys_tip_clears_the_retrys_window() {
+    // `deny` raises a `control_request` and waits for the answer, keeping each turn running.
+    let env = Env::new("deny").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    // Every turn spawns, so each one's argv is in the log.
+    setting(&mut c, "max_live_processes", json!(0)).await;
+    /// Answer the running turn's request and wait for its reply `aid` to end.
+    async fn finish(c: &mut Client, aid: i64) {
+        let req = c.control_request().await;
+        c.call(
+            "permission.respond",
+            json!({"request_id": req.request_id, "decision": "deny"}),
+        )
+        .await;
+        c.wait_event(|e| matches!(e, Event::Result { node_id, .. } if *node_id == aid))
+            .await;
+    }
+
+    let started = c
+        .call("turn.send", json!({"node_id": root, "prompt": "run"}))
+        .await;
+    finish(&mut c, started["assistant_node"]["id"].as_i64().unwrap()).await;
+
+    // Retry the first message: a new root (`resend_of` = root), its own window.
+    let resent = c.call("turn.resend", json!({"node_id": root})).await;
+    let retry = resent["user_node"]["id"].as_i64().unwrap();
+    let tip = resent["assistant_node"]["id"].as_i64().unwrap();
+    // While the retry's turn runs, a clear through its tip is refused.
+    let err = c.try_call("chat.clear", json!({"node_id": tip})).await;
+    assert_eq!(err.unwrap_err().0, "busy");
+    finish(&mut c, tip).await;
+
+    // The clear names the retry's window, not the first attempt's.
+    let cleared = c.call("chat.clear", json!({"node_id": tip})).await;
+    assert_eq!(cleared, json!({"node_id": retry, "session_epoch": 1}));
+    let nodes = c.nodes(pid).await;
+    let epoch_of = |id| {
+        (nodes.iter().find(|n| n.id == id))
+            .unwrap()
+            .content
+            .window_session_epoch
+    };
+    assert_eq!((epoch_of(retry), epoch_of(root)), (Some(1), None));
+
+    // The retry's next turn starts a fresh session.
+    let next = c
+        .call("turn.send", json!({"node_id": tip, "prompt": "again"}))
+        .await;
+    finish(&mut c, next["assistant_node"]["id"].as_i64().unwrap()).await;
+    assert!(
+        !env.argv(2).contains("--resume"),
+        "the cleared retry must not resume: {}",
+        env.argv(2)
+    );
+}
+
 #[tokio::test]
 async fn chat_clear_idempotent_on_empty_or_already_cleared_and_not_found_on_unknown() {
     let env = Env::new("allow").await;

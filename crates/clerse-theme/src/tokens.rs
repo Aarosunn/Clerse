@@ -804,6 +804,20 @@ pub const AGENT_SHADOW_UP_A: u32 = 0x00000059;
 pub const AGENT_SHADOW_DOWN_A: u32 = 0x00000073;
 pub const AGENT_MODEL_LINE_A: u32 = 0xFFFFFF17;
 
+// Menu and settings sheet colours that lived in `components::{menu, menu_shell}` (F1a).
+/// Text on the cursor row (menu-1: #F7EEEA, a warm near-white).
+pub const CURSOR_TEXT: u32 = 0xF7EEEA;
+/// Count / sub-line on the accent cursor row (menu-4 School count, misc-6 cursor sub-line).
+pub const ON_ACCENT_SOFT: u32 = 0xDEC9C1;
+/// Soft shadow of the settings sheet: 50% black.
+pub const SHEET_SHADOW_A: u32 = 0x00000080;
+/// Left column of the settings sheet, a step darker than the sheet. Sampled from
+/// design/misc/misc-7-settings-sheet.png at (800,1200); not in the handoff table.
+pub const SHEET_SIDE: u32 = 0x181716;
+/// Sheet outline and card borders sampled from misc-7.
+pub const SHEET_BORDER: u32 = 0x2E2D2B;
+pub const SHEET_CARD_BORDER: u32 = 0x2C2B2A;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -834,6 +848,66 @@ mod tests {
             ("LINE_ATTACHMENT", LINE_ATTACHMENT, 0x8C8985),
             ("LINE_BRANCH", LINE_BRANCH, 0x86503F),
             ("WINDOW_HAIRLINE", WINDOW_HAIRLINE, 0x393736),
+        ];
+        for (name, got, want) in table {
+            assert_eq!(got, want, "{name}");
+        }
+    }
+
+    /// Every colour of the theme is a token: no `0xRRGGBB` / `0xRRGGBBAA` literal in any other
+    /// file of this crate (`clerse-ui`'s `no_colour_literals` guards the app the same way).
+    #[test]
+    fn no_colour_literals_outside_tokens() {
+        let hex_run = |line: &str| {
+            let b = line.as_bytes();
+            (0..b.len().saturating_sub(1)).any(|i| {
+                let starts = b[i] == b'0'
+                    && b[i + 1] == b'x'
+                    && (i == 0 || !b[i - 1].is_ascii_alphanumeric());
+                let digits = b[i + 2..]
+                    .iter()
+                    .take_while(|c| c.is_ascii_hexdigit())
+                    .count();
+                starts && (digits == 6 || digits == 8)
+            })
+        };
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut dirs = vec![src];
+        let mut bad = vec![];
+        while let Some(d) = dirs.pop() {
+            for entry in std::fs::read_dir(&d).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    dirs.push(path);
+                } else if path.extension().is_some_and(|e| e == "rs")
+                    && path.file_name().is_some_and(|n| n != "tokens.rs")
+                {
+                    let text = std::fs::read_to_string(&path).unwrap();
+                    for (i, line) in text.lines().enumerate() {
+                        if !line.trim_start().starts_with("//") && hex_run(line) {
+                            bad.push(format!("{}:{}: {}", path.display(), i + 1, line.trim()));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(bad.is_empty(), "colour literals:\n{}", bad.join("\n"));
+    }
+
+    /// The window mode pill's looks (artifact `.mode-pill`; pinned here so the pill's own tests
+    /// can name tokens instead of colour literals).
+    #[test]
+    fn mode_pill_colours_match_the_artifact() {
+        let table = [
+            ("MODE_PILL_BG", MODE_PILL_BG, 0x262524),
+            ("MODE_PILL_TEXT", MODE_PILL_TEXT, 0xA9A7A2),
+            ("MODE_PILL_HOVER", MODE_PILL_HOVER, 0x302E2D),
+            ("MODE_PILL_PLAN_BG", MODE_PILL_PLAN_BG, 0x1F3036),
+            ("MODE_PILL_PLAN_TEXT", MODE_PILL_PLAN_TEXT, 0x9CCBD8),
+            ("MODE_PILL_PLAN_HOVER", MODE_PILL_PLAN_HOVER, 0x263B42),
+            ("BRICK", BRICK, 0xB4473A),
+            ("CREAM", CREAM, 0xF1E3C8),
+            ("MODE_PILL_OFF_HOVER", MODE_PILL_OFF_HOVER, 0xC6523F),
         ];
         for (name, got, want) in table {
             assert_eq!(got, want, "{name}");

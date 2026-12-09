@@ -107,6 +107,24 @@ fn retry_and_an_armed_edit_go_to_the_daemon_as_turn_resend() {
 }
 
 #[test]
+fn a_retried_first_message_is_followed_from_its_chat() {
+    // R-A7: the retry of root 1 is a new root (5, `resend_of` 1), so its parent cannot say where
+    // it was sent from; the message it re-asks does. Selected on reply 2, the reply is followed
+    // even when the answer comes before `node_created`.
+    let mut m = model();
+    m.select(Some(2));
+    let mut user = node(5, None, Role::User);
+    user.content.resend_of = Some(1);
+    let started = json!({"user_node": user, "assistant_node": node(6, Some(5), Role::Assistant)});
+    let retry = Call::TurnResend {
+        node_id: 1,
+        prompt: None,
+    };
+    m.on_response(&retry, Ok(started));
+    assert_eq!(m.selected, Some(6));
+}
+
+#[test]
 fn send_when_disconnected_keeps_the_prompt() {
     let mut m = model();
     press(&mut m, &["enter"]);

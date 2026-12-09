@@ -281,6 +281,14 @@ mod tests {
                 size(r.size.width * k, r.size.height * k),
             );
             let seam = left_popup_seam(r, k);
+            // Never above or below where the outline (the joins' rim) ends: the chat's border
+            // there stays.
+            let (lo, hi) = left_popup_outline(r, k).extent();
+            assert!(seam.origin.y >= lo.y - 0.01, "k {k}: {seam:?} vs {lo:?}");
+            assert!(
+                seam.origin.y + seam.size.height <= hi.y + 0.01,
+                "k {k}: {seam:?} vs {hi:?}"
+            );
             // The joins' rim ends 18 px (join 20 less the 2 px hairline) above the popup's top
             // and below its bottom: the seam runs exactly that far, no further (the chat's
             // border beyond stays whole).

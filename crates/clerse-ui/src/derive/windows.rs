@@ -121,14 +121,17 @@ pub(crate) fn thread_map(
         .map(|(p, o)| (p, groups.shown(nodes, index[&o], picks)))
         .collect();
     // Attempts that are not shown, and everything under them except deliberate forks, are not
-    // drawn; each gets the shown attempt it hides behind (preorder: parents first).
+    // drawn; each gets the shown attempt it hides behind (preorder: parents first). A fork (or an
+    // attempt of one) under a hidden node is not hidden with it: its own shown attempt stands in.
     let mut stand_in: HashMap<NodeId, NodeId> = HashMap::new();
     for (i, n) in nodes.iter().enumerate() {
-        let hidden_parent = parent_of(n).and_then(|p| stand_in.get(&p).copied());
+        let hidden_parent = (!is_fork(n))
+            .then(|| parent_of(n).and_then(|p| stand_in.get(&p).copied()))
+            .flatten();
         let shown = groups.shown(nodes, i, picks);
         if shown != i {
             stand_in.insert(n.id, hidden_parent.unwrap_or(nodes[shown].id));
-        } else if let Some(s) = hidden_parent.filter(|_| !is_fork(n)) {
+        } else if let Some(s) = hidden_parent {
             stand_in.insert(n.id, s);
         }
     }
@@ -197,6 +200,14 @@ pub(super) fn thread_win(
         .map(|&i| &model.nodes[i]);
     // A chat (a thread that starts at a root node) carries its metadata on that root.
     let chat_root = head_node.filter(|n| n.parent_id.is_none());
+    // The daemon's window the chain on screen continues: its mode and `/clear` epoch.
+    let session_head = head.and(daemon_head(&nodes));
+    if let Some(h) = session_head {
+        d.daemon_head.insert(id, h);
+    }
+    let session_node = session_head
+        .and_then(|h| ctx.index.get(&h))
+        .map(|&i| &model.nodes[i]);
     // The plan card (V010-SPEC 10) stands where the thread last used a Task tool and shows the
     // daemon's plan at the thread's tip (`Model::plan_at`); Task tool lines are not drawn.
     let plan_anchor = nodes
@@ -287,9 +298,9 @@ pub(super) fn thread_win(
             push(&mut items, it);
         }
     }
-    // Cleared with nothing sent since: the divider closes the window. The head node carries the
-    // window's epoch (`window_session_epoch`), also after a reconnect.
-    if let (Some(head), Some(last)) = (head_node, nodes.last())
+    // Cleared with nothing sent since: the divider closes the window. The daemon window's head
+    // node carries its epoch (`window_session_epoch`), also after a reconnect.
+    if let (Some(head), Some(last)) = (session_node, nodes.last())
         && head.content.window_session_epoch > Some(last.content.session_epoch)
     {
         d.node_of_item.insert((id, items.len()), last.id);
@@ -385,7 +396,7 @@ pub(super) fn thread_win(
             .find(|n| n.status == NodeStatus::Streaming)
             .map(|n| format_duration(ctx.now_ms - n.created_at)),
         // The empty project's placeholder has no daemon window to hold a mode.
-        mode: head.map(|h| model.permission_mode(h)),
+        mode: session_head.map(|h| model.permission_mode(h)),
         folded: false,
         stack: None,
         dimmed: false,
@@ -405,6 +416,19 @@ pub(super) fn thread_win(
         agents: chat_root.and_then(|root| model.agents_strip(root.id, ctx.now_ms)),
         body: Body::Thread { items, composer },
     }
+}
+
+/// Head of the daemon's window that a thread's shown chain (head first) continues: its nearest
+/// retry / edit attempt, else its first node. The daemon makes every retry or edit a window of
+/// its own (ADR 0013: it starts in Ask) and keeps a window's mode and `/clear` epoch on its head
+/// (`clear.rs` `window_head`), while the canvas keeps one window per message's first attempt (ADR
+/// 0016). Inside one thread there is no other daemon boundary: forks (branch heads, a second
+/// continuation) start threads of their own.
+fn daemon_head(chain: &[&Node]) -> Option<NodeId> {
+    (chain.iter().rev())
+        .find(|n| n.content.resend_of.is_some())
+        .or(chain.first())
+        .map(|n| n.id)
 }
 
 /// What a chat's tab says. A pending request wins; a streaming node is one of the four live
