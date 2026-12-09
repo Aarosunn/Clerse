@@ -18,13 +18,15 @@ pub fn all_names() -> Vec<&'static str> {
 
 /// Dev-only canvas fixtures (not mockups): `canvas-md` shows Markdown through the real parser;
 /// `splash` is the empty canvas with the launch splash over it (main.rs turns the splash on).
-pub const DEV: [&str; 6] = [
+pub const DEV: [&str; 8] = [
     "canvas-md",
     "splash",
     "canvas-turns",
     "canvas-plan",
     "canvas-diff",
     "canvas-diff-failed",
+    "canvas-image",
+    "canvas-add-menu",
 ];
 
 /// Menu and overlay fixtures: loaded by `menu::load` (a `MenuScene`, not a [`Scene`]).
@@ -103,6 +105,9 @@ pub fn load(name: &str) -> Option<Scene> {
         "canvas-viewer-tabs" => canvas_viewer_tabs(),
         "canvas-viewer-min" => canvas_viewer_min(),
         "canvas-diff" => canvas_diff(None),
+        "canvas-image" => canvas_image(),
+        // The Add menu is opened by main.rs; the scene is the plain canvas.
+        "canvas-add-menu" => canvas_1(),
         "canvas-diff-failed" => canvas_diff(Some("Edit did not apply \u{b7} Nothing changed")),
         "splash" => splash(),
         _ => return None,
@@ -198,6 +203,22 @@ fn canvas_diff(banner: Option<&str>) -> Scene {
                 "pub struct PermissionSettings {\n    pub enabled: bool,\n    /// Seconds before denying.\n    pub timeout: u64,\n}",
             ),
             banner: banner.map(Into::into),
+        };
+    }
+    scene
+}
+
+/// Dev fixture: an image View (a PNG from `artifact/`) where the changes window is.
+fn canvas_image() -> Scene {
+    let mut scene = canvas_1();
+    for w in scene.windows.iter_mut().filter(|w| w.kind == WinKind::Diff) {
+        w.title = "ref-t3code.png".into();
+        w.meta = None;
+        w.body = Body::Image {
+            media_type: "image/png".into(),
+            bytes: include_bytes!("../../../../artifact/ref-t3code.png")
+                .as_slice()
+                .into(),
         };
     }
     scene

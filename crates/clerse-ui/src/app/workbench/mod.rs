@@ -221,6 +221,11 @@ impl Workbench {
         self.splash = Some(Splash::new());
     }
 
+    /// Open the rail's Add menu (the `canvas-add-menu` dev fixture).
+    pub fn show_add_menu(&mut self) {
+        self.add_open = true;
+    }
+
     /// Live mode without a connection (tests drive the model directly).
     pub fn with_model(model: Model, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut l = Live::new("");
