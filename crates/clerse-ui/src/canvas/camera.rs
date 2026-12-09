@@ -100,6 +100,9 @@ pub fn chat_fit_box(section: Rect) -> Rect {
     }
 }
 
+/// How long the camera glides to a [`cam_fit`] (artifact `camFit`: 320 ms).
+pub const CAM_FIT_MS: u64 = 320;
+
 /// Camera (pan, zoom) that shows world rect `r` whole in canvas `c` (artifact `camFit`): centred
 /// between the crumb notch (50 px) and the bottom bar (74 px), at least 32 px clear at the sides
 /// and 24 at the ends, never zoomed in past 100 % nor out past 40 % (a fit stops there; only the

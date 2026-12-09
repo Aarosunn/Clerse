@@ -2,7 +2,8 @@
 //! its sibling nudges it in the drop's one `canvas.set` and undo step (`canvas::branches`).
 use super::windows::{head_of, placements};
 use super::*;
-use clerse_protocol::{CanvasLayout, WindowKind};
+use crate::canvas::scene::WinKind;
+use clerse_protocol::{CanvasLayout, NodeId, WindowKind};
 
 fn spot(calls: &[Call], id: i64) -> Option<(f32, f32)> {
     placements(calls)
@@ -123,5 +124,82 @@ fn a_branch_dropped_on_its_sibling_nudges_it_in_one_save_and_undo_step(cx: &mut 
         (spot(&undo, 3), spot(&undo, 5)),
         (None, None),
         "both back to their derived spots"
+    );
+}
+
+/// R-A6: Tidy moves the selected (dragged) branch back to its chat's corner and fits the
+/// section; the follow must not then chase the branch's new rect and undo that fit (a small
+/// window, so the fit is at its least zoom and leaves part of the section out of view).
+#[gpui::test]
+fn tidy_with_a_dragged_branch_selected_keeps_its_section_fit(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(900.), px(560.)));
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let nodes = vec![
+            node(1, None, Role::User),
+            node(2, Some(1), Role::Assistant),
+            node(3, Some(2), Role::User),
+            node(4, Some(2), Role::User),
+        ];
+        l.model
+            .on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
+        l.ui.new_chat_size = Some((860., 871.));
+        l.dirty = true;
+    });
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    let branch = wb.read_with(cx, |t, _| {
+        (t.scene.windows.iter())
+            .find(|w| w.id != 1 && w.kind == WinKind::Thread)
+            .map(|w| w.id)
+            .expect("a branch window")
+    });
+    // The branch was dragged off its corner to where the fitted view still shows it, then
+    // selected; its corner spot is partly out of that view.
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let mut layout = CanvasLayout::default();
+        layout.windows.push(clerse_protocol::WindowPlacement {
+            kind: WindowKind::Branch,
+            id: branch as i64,
+            x: 600.,
+            y: 600.,
+            w: 0.,
+            h: 0.,
+        });
+        l.model.layout = Some(layout);
+        l.model.select(Some(branch as NodeId));
+        l.dirty = true;
+    });
+    cx.update(|w, _| w.refresh());
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(1000));
+    cx.run_until_parked();
+    wb.update_in(cx, |t, w, cx| t.tidy(w, cx));
+    for _ in 0..4 {
+        cx.update(|w, _| w.refresh());
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(400));
+        cx.run_until_parked();
+    }
+    let (got, want) = wb.read_with(cx, |t, _| {
+        use crate::canvas::{camera, tidy};
+        let s = (t.scene.windows.iter().find(|w| w.id == 1))
+            .and_then(|w| w.section)
+            .unwrap();
+        let b = tidy::section_box(&t.scene.windows, s, &[]).unwrap();
+        let vp = t.last_canvas.unwrap();
+        (
+            t.target_camera(),
+            camera::cam_fit(camera::chat_fit_box(b), vp),
+        )
+    });
+    let ((x, y), zoom) = want;
+    assert!(
+        (got.pan.x - x).abs() < 0.01
+            && (got.pan.y - y).abs() < 0.01
+            && (got.zoom - zoom).abs() < 1e-4,
+        "the camera keeps Tidy's fit: {got:?} vs {want:?}"
     );
 }

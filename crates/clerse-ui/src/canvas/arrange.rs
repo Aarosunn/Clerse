@@ -1,12 +1,11 @@
 //! Arranging windows: minimise, drag, tidy.
 
-use clerse_theme::motion;
 use gpui::{Context, Pixels, Point, Window};
 
 use crate::app::chrome;
-use crate::app::workbench::{Source, Workbench};
+use crate::app::workbench::{Source, Workbench, follow_target};
 use crate::canvas::paint::size_f;
-use crate::canvas::scene::WinId;
+use crate::canvas::scene::{Rect, WinId};
 use crate::canvas::{camera, drag, tidy};
 
 impl Workbench {
@@ -103,6 +102,23 @@ impl Workbench {
                 let calls = tidy::save(&mut l.model, &self.scene.windows, &t);
                 l.send_all(calls);
                 l.dirty = true;
+                // The selected window's new rect is Tidy's doing, not one to chase: the camera
+                // fits the section below (a tile takes its tile size, the rest keep theirs).
+                if let Some(sel) = self.scene.selected
+                    && let Some(&(_, to)) = t.moved.iter().find(|(id, _)| *id == sel)
+                    && let Some(w) = self.scene.windows.iter().find(|w| w.id == sel)
+                {
+                    let r = if t.tiled.contains(&sel) {
+                        to
+                    } else {
+                        Rect {
+                            w: w.rect.w,
+                            h: w.rect.h,
+                            ..to
+                        }
+                    };
+                    l.follow.track(follow_target(l, sel, r));
+                }
                 Some(t.section)
             }
             // A mockup's sections are its own, not chat rows: the selected window's.
@@ -119,7 +135,7 @@ impl Workbench {
             let c = chrome::canvas_rect(w, h);
             let (pan, zoom) = camera::cam_fit(camera::chat_fit_box(b), c);
             let ratio = zoom / self.camera.zoom;
-            self.glide_to(pan, zoom, motion::SLOW_MS);
+            self.glide_to(pan, zoom, camera::CAM_FIT_MS);
             if self.glide.is_none() {
                 self.rescale_scrolls(ratio, cx);
             }
