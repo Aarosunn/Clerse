@@ -566,6 +566,65 @@ fn the_head_pill_shows_the_stored_mode_and_a_click_asks_for_the_next(cx: &mut Te
 }
 
 #[gpui::test]
+fn ctrl_l_does_nothing_under_the_key_sheet_or_on_an_empty_projects_new_chat(
+    cx: &mut TestAppContext,
+) {
+    // R-B3: behind a modal overlay the chat's mode must not change unseen.
+    let (wb, vcx) = open_live(cx);
+    sent(&wb, vcx);
+    wb.update_in(vcx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            l.model.help = true;
+            l.dirty = true;
+        })
+    });
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("ctrl-l");
+    assert_eq!(sent(&wb, vcx), vec![], "nothing set behind the key sheet");
+    wb.update_in(vcx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            l.model.help = false;
+            l.dirty = true;
+        })
+    });
+    // A permission card has the keys.
+    incoming(&wb, vcx, request("r1", 1));
+    sent(&wb, vcx);
+    vcx.simulate_keystrokes("ctrl-l");
+    assert_eq!(
+        sent(&wb, vcx),
+        vec![],
+        "nothing set while a request card has the keys"
+    );
+
+    // An empty project's "New chat" placeholder has no daemon window: nothing to set.
+    let mut m = Model::new("/w");
+    m.on_connected();
+    let p = Project {
+        id: 1,
+        path: "/w".into(),
+        name: "w".into(),
+        created_at: 0,
+        ..Default::default()
+    };
+    m.on_response(&Call::ProjectList {}, Ok(json!([p])));
+    m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!([])));
+    m.on_response(
+        &Call::CanvasGet { project_id: 1 },
+        Ok(json!(clerse_protocol::CanvasLayout::default())),
+    );
+    let (wb, vcx) = cx.add_window_view(|w, cx| Workbench::with_model(m, w, cx));
+    vcx.run_until_parked();
+    assert_eq!(
+        wb.read_with(vcx, |t, _| t.composer_win),
+        Some(crate::derive::EMPTY_WIN)
+    );
+    sent(&wb, vcx);
+    vcx.simulate_keystrokes("ctrl-l");
+    assert_eq!(sent(&wb, vcx), vec![], "nothing set on the placeholder");
+}
+
+#[gpui::test]
 fn the_slash_list_owns_the_composer_keys_runs_plan_and_sends_unknown_commands_as_typed(
     cx: &mut TestAppContext,
 ) {

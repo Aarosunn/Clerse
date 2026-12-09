@@ -66,9 +66,16 @@ impl Workbench {
         self.ui_action(a, window, cx);
     }
 
-    /// ctrl-l: Plan on / off for the chat or branch whose composer is showing.
+    /// ctrl-l: Plan on / off for the chat or branch whose composer is showing. Not on an empty
+    /// project's "New chat" placeholder (no daemon window yet), nor under a modal overlay (the
+    /// key sheet, a request card): the mode would change where the user can't see it.
     pub(crate) fn toggle_plan(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some((win, _)) = self.composer_now() {
+        if !self.can_open_popover() {
+            return;
+        }
+        if let Some((win, _)) = self.composer_now()
+            && win != crate::derive::EMPTY_WIN
+        {
             self.step_mode(win, super::mode::toggle_plan, window, cx);
         }
     }
