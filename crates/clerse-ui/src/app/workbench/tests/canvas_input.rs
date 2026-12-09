@@ -414,6 +414,17 @@ fn bottom_bar_and_minimap_clicks(cx: &mut TestAppContext) {
     assert!(!wb.read_with(cx, |t, _| t.scene.minimap));
     click_on(cx, "minimap-open");
     assert!(wb.read_with(cx, |t, _| t.scene.minimap), "the tab opens it");
+    // R-A8: the whole 88 x 44 tab is the button (artifact `.pmap.mini` onclick), its corner too.
+    click_on(cx, "minimap-hide");
+    let c = wb.read_with(cx, |t, _| t.last_canvas.unwrap());
+    let corner = point(px(c.x + c.w - 4.), px(c.y + c.h - 4.));
+    cx.simulate_mouse_down(corner, MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_up(corner, MouseButton::Left, Modifiers::default());
+    cx.run_until_parked();
+    assert!(
+        wb.read_with(cx, |t, _| t.scene.minimap),
+        "the tab's corner opens it"
+    );
 }
 
 #[gpui::test]

@@ -190,16 +190,18 @@ pub fn minimap(
     let w = match p.minimap {
         MapFit::Open { w } => w,
         MapFit::Tab => {
-            // Artifact `.pmap.mini .pmap-hd`: 16 in, 11 down, 30 narrower than the tab.
-            let header = (
-                right - MAP_TAB_W + 16.,
-                bottom - MAP_TAB_H + 11.,
-                MAP_TAB_W - 30.,
-                22.,
-            );
+            // The whole tab is the button (artifact `.pmap.mini` onclick); its header sits 16 in,
+            // 11 down, 30 narrower than the tab (`.pmap.mini .pmap-hd`).
+            let tab = (right - MAP_TAB_W, bottom - MAP_TAB_H, MAP_TAB_W, MAP_TAB_H);
             return vec![
-                ui::popout(header)
-                    .child(ui::minimap_header_on(true, toggle).w_full())
+                ui::popout(tab)
+                    .child(
+                        ui::minimap_header_on(true, toggle)
+                            .size_full()
+                            .pl(u(16.))
+                            .pr(u(14.))
+                            .py(u(11.)),
+                    )
                     .into_any_element(),
             ];
         }
