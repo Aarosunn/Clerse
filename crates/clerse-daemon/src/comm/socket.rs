@@ -220,7 +220,11 @@ async fn next_event(sub: &mut Sub) -> Option<Event> {
 }
 
 /// Run an asynchronous RPC handler off the socket reader loop and deliver its response (or an
-/// `internal` error if the spawned task panics or aborts) so every request `id` is answered.
+/// `internal` error if the handler panics) so every request `id` is answered.
+///
+/// The handler runs directly in the daemon's task set (one task, no inner spawn), so
+/// `Handle::shutdown` waits until it is cancelled: a synchronous store write it was doing
+/// finishes first and nothing outlives the shutdown's final flush.
 fn spawn_async_response<F>(
     app: &Arc<App>,
     id: u64,
@@ -229,23 +233,47 @@ fn spawn_async_response<F>(
 ) where
     F: std::future::Future<Output = Result<Value, RpcError>> + Send + 'static,
 {
-    let mut handle = claude::AbortOnDrop(tokio::spawn(fut));
-    let tx = resp_tx.clone();
+    let mut answer = Answer {
+        id,
+        tx: Some(resp_tx.clone()),
+    };
     app.spawn(async move {
-        let res = match (&mut handle.0).await {
-            Ok(r) => r,
-            Err(e) if e.is_panic() => Err(claude::internal("request task panicked")),
-            Err(e) => Err(claude::internal(format!("request task aborted: {e}"))),
-        };
+        let res = fut.await;
+        answer.send(res);
+    });
+}
+
+/// Answers one async request exactly once: with the handler's result, or, when the handler
+/// unwinds or is cancelled without one, with an `internal` error.
+struct Answer {
+    id: u64,
+    tx: Option<tokio::sync::mpsc::UnboundedSender<String>>,
+}
+
+impl Answer {
+    fn send(&mut self, res: Result<Value, RpcError>) {
+        let Some(tx) = self.tx.take() else { return };
         let resp = Response {
-            id,
+            id: self.id,
             outcome: match res {
                 Ok(v) => Outcome::Result(v),
                 Err(e) => Outcome::Error(e),
             },
         };
+        // Err only means the connection is gone.
         let _ = tx.send(encode(&resp));
-    });
+    }
+}
+
+impl Drop for Answer {
+    fn drop(&mut self) {
+        let e = if std::thread::panicking() {
+            claude::internal("request task panicked")
+        } else {
+            claude::internal("request task aborted")
+        };
+        self.send(Err(e));
+    }
 }
 
 fn handle_line(
@@ -820,5 +848,34 @@ mod tests {
             .await
             .expect("in-flight async handler must be aborted when App.tasks shuts down")
             .expect("drop guard must signal");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn shutdown_returns_only_after_an_in_flight_async_handler_is_gone() {
+        // R-B3: `Handle::shutdown` flushes the store right after `tasks.shutdown()`. A handler in
+        // a synchronous store write when shutdown starts must have finished it (and been
+        // dropped) by then, not still be writing SQLite beside that flush.
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::data::store::Store::open(&dir.path().join("clerse.db")).unwrap();
+        let app = App::for_test(store);
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let wrote = Arc::new(AtomicBool::new(false));
+        let flag = wrote.clone();
+        spawn_async_response(&app, 101, &tx, async move {
+            let _ = started_tx.send(());
+            // Stands in for a synchronous store write (no await point: abort can't cut it).
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            flag.store(true, Ordering::SeqCst);
+            std::future::pending::<Result<Value, RpcError>>().await
+        });
+        started_rx.await.expect("handler must start");
+        let mut tasks = std::mem::take(&mut *app.tasks.lock().unwrap());
+        tasks.shutdown().await;
+        assert!(
+            wrote.load(Ordering::SeqCst),
+            "shutdown returned while the handler was still writing"
+        );
     }
 }
