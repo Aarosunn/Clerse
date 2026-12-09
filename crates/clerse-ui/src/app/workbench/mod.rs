@@ -95,6 +95,10 @@ pub struct Workbench {
     pub input: Entity<TextInput>,
     /// The rail's Add drawer is open (rail `+`).
     pub(crate) add_open: bool,
+    /// The Hub showed on the last frame, and how many times it has closed: the rail's logo turns
+    /// into place each time (index.html `logoTurn`).
+    menu_was_shown: bool,
+    pub(crate) logo_turn: u64,
     /// The rename field of a branch or Viewer tab, while one is open.
     pub(crate) renaming: Option<RenameField>,
     /// The add-project field (ctrl-n).
@@ -327,6 +331,8 @@ impl Workbench {
             source,
             controls: Controls::default(),
             add_open: false,
+            menu_was_shown: false,
+            logo_turn: 0,
             refocus_input: false,
             map_drag: false,
             glide: None,
@@ -421,6 +427,11 @@ impl Render for Workbench {
             Some(l) => (l.model.mode == Mode::AddProject, l.model.help),
             None => (false, false),
         };
+        let menu_shown = self.view() == View::Menu;
+        if self.menu_was_shown && !menu_shown {
+            self.logo_turn += 1;
+        }
+        self.menu_was_shown = menu_shown;
         let content = self.canvas_frame(window, cx);
         let menu = (self.view() == View::Menu).then(|| self.menu(window, cx));
         if menu.is_none()
@@ -596,7 +607,7 @@ impl Render for Workbench {
             .child(content)
             .children(menu)
             .children(adding.then(|| self.add_project_overlay(win_h)))
-            .children(help.then(|| Self::help_overlay(win_h)))
+            .children(help.then(|| self.help_overlay(cx)))
             .children(splash)
             .children(fade);
         if let (Some(t), Some(l)) = (started, self.live_mut()) {

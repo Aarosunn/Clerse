@@ -5,8 +5,11 @@ use super::*;
 impl Model {
     /// Handle one key press; returns the calls to send to the daemon.
     pub fn key(&mut self, key: &str) -> Vec<Call> {
+        // The keys sheet is modal: `?` and Esc close it, every other key is spent on it.
         if self.help {
-            self.help = false; // any key closes help
+            if matches!(key, "?" | "escape") {
+                self.help = false;
+            }
             return vec![];
         }
         // The menu owns every key while it shows; request keys act only through the inbox's own
@@ -144,7 +147,18 @@ impl Model {
             None => vec![],
         };
         self.save_prefs();
+        self.close_alone_sheet();
         calls
+    }
+
+    /// A sheet that was opened alone over the canvas ([`menu_live::MenuState::alone`]) took its
+    /// last key or click: it is shut, so the Hub goes too, back to where it was opened from.
+    fn close_alone_sheet(&mut self) {
+        if self.view == View::Menu && self.menu.alone && self.menu.layer == menu_live::Layer::None {
+            self.menu.alone = false;
+            self.view = self.view_before_menu;
+            self.show_front();
+        }
     }
 
     /// The real app's start: restore the UI prefs from `path` (missing or broken = defaults) and
@@ -175,6 +189,7 @@ impl Model {
             None => vec![],
         };
         self.save_prefs();
+        self.close_alone_sheet();
         calls
     }
 

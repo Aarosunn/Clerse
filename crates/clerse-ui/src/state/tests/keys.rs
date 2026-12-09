@@ -522,3 +522,43 @@ fn colon_and_ctrl_k_do_nothing_on_the_canvas() {
         assert_eq!((m.mode, m.selected), (mode, sel), "{k}");
     }
 }
+
+/// The canvas keys sheet is modal: only `?` and Esc close it; other keys are spent on it.
+#[test]
+fn the_canvas_keys_sheet_closes_on_question_mark_and_escape_only() {
+    let mut m = model();
+    let at = m.selected;
+    for close in ["?", "escape"] {
+        press(&mut m, &["?"]);
+        assert!(m.help);
+        press(&mut m, &["k", "j", "x"]);
+        assert!(m.help, "a plain key leaves it open");
+        assert_eq!(m.selected, at, "and does not move the canvas");
+        press(&mut m, &[close]);
+        assert!(!m.help, "{close}");
+    }
+}
+
+/// A sheet opened alone over the canvas (the rail's Waiting and Settings) takes the Hub with it
+/// when it closes, and the Hub's own sheets still close onto the list.
+#[test]
+fn closing_a_sheet_opened_alone_closes_the_hub() {
+    use crate::hub::live::{Layer, open_settings};
+    let mut m = model();
+    press(&mut m, &["tab"]);
+    assert_eq!(m.view, View::Menu);
+    open_settings(&mut m.menu, None);
+    press(&mut m, &["escape"]);
+    assert_eq!(
+        (m.view, m.menu.layer),
+        (View::Menu, Layer::None),
+        "over the list"
+    );
+
+    m.menu.opened();
+    open_settings(&mut m.menu, None);
+    m.menu.alone = true;
+    press(&mut m, &["escape"]);
+    assert_eq!(m.view, View::Canvas, "alone: back to where it was opened");
+    assert!(!m.menu.alone);
+}
