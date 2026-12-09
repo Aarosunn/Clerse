@@ -307,6 +307,7 @@ pub(super) fn parts_page() -> impl IntoElement {
                         .rounded(u(4.))
                         .bg(color(WINDOW_RAISED))
                         .into_any_element(),
+                    Some((120, 72)),
                     s("ref-t3code.png · 1280×720"),
                     std::rc::Rc::new(|_, _| {}),
                 )),

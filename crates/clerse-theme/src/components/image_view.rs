@@ -4,8 +4,9 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Bounds, Div, FontWeight, MouseButton, ParentElement, Pixels, SharedString,
-    Styled, Window, canvas, div, fill, point, prelude::*, px, size,
+    AnyElement, App, Bounds, BoxShadow, Corners, DevicePixels, Div, FontWeight, MouseButton,
+    ObjectFit, ParentElement, Pixels, SharedString, Styled, Window, canvas, div, fill, point,
+    prelude::*, px, size,
 };
 
 use super::{mono, text_w};
@@ -14,11 +15,26 @@ use crate::tokens::*;
 /// Callback for the image tab's Replace button.
 pub type OnReplace = Rc<dyn Fn(&mut Window, &mut App)>;
 
+/// Whether the checker cell at (`row`, `col`) is the lighter colour `A`. The CSS conic gradient
+/// `repeating-conic-gradient(A 0 25%, B 0 50%)` over a 16 px tile paints B in the top-left
+/// quarter, so the cell at the origin is B.
+fn checker_is_a(row: usize, col: usize) -> bool {
+    (row + col) % 2 == 1
+}
+
+/// Where the picture of `natural` size (`W`, `H`) lands in `area`: aspect kept, whole picture.
+fn picture_bounds(area: Bounds<Pixels>, natural: (u32, u32)) -> Bounds<Pixels> {
+    let dim = |n: u32| DevicePixels(i32::try_from(n).unwrap_or(i32::MAX));
+    ObjectFit::Contain.get_bounds(area, size(dim(natural.0), dim(natural.1)))
+}
+
 /// Image View body: `.tv-img` checkerboard backdrop around `content` (with 14 px padding) and
-/// `.tv-bar` footer showing `label` (`name · W×H`) and a `Replace` button.
+/// `.tv-bar` footer showing `label` (`name · W×H`) and a `Replace` button. `natural` is the
+/// picture's pixel size: the picture's drop shadow (`.tv-img img`) follows its fitted edges.
 pub fn image_view(
     id: usize,
     content: AnyElement,
+    natural: Option<(u32, u32)>,
     label: SharedString,
     on_replace: OnReplace,
 ) -> Div {
@@ -39,7 +55,7 @@ pub fn image_view(
                 if ch <= 0. {
                     break;
                 }
-                for c in (r % 2..cols).step_by(2) {
+                for c in (0..cols).filter(|&c| checker_is_a(r, c)) {
                     let x = ox + c as f32 * cell;
                     let cw = (ox + w - x).min(cell);
                     if cw <= 0. {
@@ -57,12 +73,32 @@ pub fn image_view(
     .inset_0()
     .size_full();
 
+    // Behind the picture, on the area it is fitted into (the picture rounds its own corners).
+    let shadow = canvas(
+        |_, _, _| (),
+        move |area: Bounds<Pixels>, (), window: &mut Window, _| {
+            let Some(natural) = natural else { return };
+            window.paint_shadows(
+                picture_bounds(area, natural),
+                Corners::all(u(4.).to_pixels(window.rem_size())),
+                &[BoxShadow {
+                    color: color_a(IMAGE_SHADOW_A),
+                    offset: point(px(0.), px(4.)),
+                    blur_radius: px(14.),
+                    spread_radius: px(0.),
+                }],
+            );
+        },
+    )
+    .size_full();
+
     let stage = div()
         .flex_1()
         .min_h_0()
         .relative()
         .overflow_hidden()
         .child(checker)
+        .child(div().absolute().inset_0().p(u(14.)).child(shadow))
         .child(
             div()
                 .absolute()
@@ -112,4 +148,25 @@ pub fn image_view(
         .child(replace);
 
     div().size_full().flex().flex_col().child(stage).child(bar)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_checker_starts_with_the_darker_cell_like_the_css_gradient() {
+        assert!(!checker_is_a(0, 0), "top-left quarter is B");
+        assert!(checker_is_a(0, 1));
+        assert!(checker_is_a(1, 0));
+        assert!(!checker_is_a(1, 1));
+    }
+
+    #[test]
+    fn the_shadow_follows_the_fitted_picture_not_the_area() {
+        let area = Bounds::new(point(px(0.), px(0.)), size(px(200.), px(100.)));
+        let fitted = picture_bounds(area, (50, 100));
+        assert_eq!(fitted.size, size(px(50.), px(100.)));
+        assert_eq!(fitted.origin, point(px(75.), px(0.)));
+    }
 }
