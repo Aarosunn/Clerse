@@ -1127,6 +1127,7 @@ fn open_waiting(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut gpui::Visua
         requested_at: Some(now - 30_000),
         deadline_ms: now + left,
         tool_use_id: None,
+        mode: Default::default(),
     };
     wb.update(cx, |t, cx| {
         let m = &mut t.live_mut().unwrap().model;

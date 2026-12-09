@@ -308,6 +308,14 @@ pub fn start_turn(
     if let Some(m) = &options.model {
         check_model(m)?;
     }
+    if matches!(
+        options.permission_mode,
+        Some(PermissionMode::Auto | PermissionMode::Bypass)
+    ) {
+        return Err(bad_request(
+            "auto and bypass permission modes must be set on the window with chat.set_mode",
+        ));
+    }
     let sizes = check_attachments(&attachments)?;
     begin_turn(
         app,
@@ -642,7 +650,6 @@ fn begin_turn(
         ctx_deadline: None,
         retry,
         resume_miss: false,
-        plan_mode: options.permission_mode == Some(PermissionMode::Plan),
         tools_checked: false,
         early: HashMap::new(),
         app: app.clone(),
@@ -797,8 +804,6 @@ struct Turn {
     /// text), run once if the CLI says that session is gone.
     retry: Option<(Command, Value)>,
     resume_miss: bool,
-    /// This turn runs with `--permission-mode plan`.
-    plan_mode: bool,
     /// The init's tool list was checked against [`TOOLS`] (once per process: set for a reused one).
     tools_checked: bool,
     /// Requests whose `tool_use` has not arrived yet, by `tool_use_id`: (requested_at, answer).
@@ -1089,7 +1094,7 @@ impl Turn {
                     description: a.description,
                     decision_reason: a.decision_reason,
                     requires_user_interaction: a.requires_user_interaction,
-                    plan_mode: self.plan_mode,
+                    mode: self.key.mode,
                 };
                 // Mark the tool pending before the bridge can answer, so updates arrive in order.
                 if let Some(t) = a

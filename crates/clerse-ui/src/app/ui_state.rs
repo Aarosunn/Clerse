@@ -170,7 +170,9 @@ impl Controls {
             UiAction::ToggleMode(w) => {
                 let next = match self.permission(w) {
                     PermissionMode::Ask => PermissionMode::Plan,
-                    PermissionMode::Plan => PermissionMode::Ask,
+                    PermissionMode::Plan | PermissionMode::Auto | PermissionMode::Bypass => {
+                        PermissionMode::Ask
+                    }
                 };
                 self.mode.insert(w, next);
             }
@@ -291,7 +293,9 @@ impl Controls {
             model: self.model_label(win, default_model),
             permission: match self.permission(win) {
                 PermissionMode::Ask => "ask",
+                PermissionMode::Auto => "auto",
                 PermissionMode::Plan => "plan",
+                PermissionMode::Bypass => "bypass",
             }
             .into(),
             menu: self.menu(win, default_model),

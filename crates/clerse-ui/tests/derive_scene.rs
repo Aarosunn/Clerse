@@ -538,6 +538,7 @@ fn request(id: &str, project: i64, node: NodeId, tool: &str, input: Value) -> Pe
         requested_at: None,
         deadline_ms: NOW + 41_000,
         tool_use_id: None,
+        mode: Default::default(),
     }
 }
 

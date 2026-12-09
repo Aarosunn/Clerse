@@ -66,11 +66,20 @@ pub fn command(
         "--tools",
         TOOLS,
     ]);
-    // The user's own settings may set a default mode that approves tools without asking
-    // (`auto`, `acceptEdits`, `bypassPermissions`); then the request never reaches our bridge.
-    // `manual` makes claude ask for every tool its allow rules do not cover. `plan` runs no
-    // project tools, but (recorded, `plan.ndjson`) the CLI writes its own plan file under
-    // `~/.claude/plans/` with no permission request: that write never reaches the bridge. `PermissionMode` has no other value, so nothing here can skip the bridge.
+    // Always pass `--permission-mode` explicitly so the user's own Claude settings (e.g.
+    // `defaultMode: auto` or `acceptEdits`) can never silently override Clerse's window mode.
+    // - `Ask` (`manual`): asks through our permission bridge for every tool not covered by the
+    //   user's own allow rules. Default for every new chat, branch, fork, retry, edit, and btw-branch.
+    // - `Plan` (`plan`): read-only planning; no project tools run, though (recorded, `plan.ndjson`)
+    //   the CLI writes its own plan file under `~/.claude/plans/` with no permission request.
+    // - `Auto` (`auto`): the CLI's own classifier approves safe actions without hitting the bridge;
+    //   unsafe actions still ask through our bridge. Reaches here ONLY from an explicit user pick
+    //   for that window (`chat.set_mode`, ADR 0013).
+    // - `Bypass` (`bypassPermissions`): the CLI skips permission prompts; any `control_request` it
+    //   still sends goes through our bridge normally. Reaches here ONLY from an explicit user pick
+    //   for that window (`chat.set_mode`, ADR 0013).
+    // Never passed: `--dangerously-skip-permissions`, `--allow-dangerously-skip-permissions`,
+    // `acceptEdits`, or `dontAsk`.
     cmd.args(["--permission-mode", mode.cli_flag()]);
     if let Some(m) = model {
         cmd.args(["--model", m]);
@@ -267,7 +276,6 @@ mod tests {
                 .any(|w| w == ["--permission-mode", "manual"]),
             "the user's default permission mode must not bypass the bridge"
         );
-        assert_modes_never_skip_the_bridge();
         assert!(args.windows(2).any(|w| w == ["--model", "haiku"]));
         assert!(
             !args.iter().any(|a| a == "--effort"),
@@ -327,69 +335,156 @@ mod tests {
         assert!(!a.iter().any(|x| x == "--model" || x == "--effort"));
     }
 
-    /// An allow-list, not a deny-list: for every mode the flag value is `manual` or `plan`, and
-    /// the argv holds none of the flags or modes that would skip the permission bridge.
-    fn assert_modes_never_skip_the_bridge() {
-        for mode in [PermissionMode::Ask, PermissionMode::Plan] {
-            let cmd = command(
-                Path::new("claude"),
-                Path::new("/"),
-                None,
-                None,
-                mode,
-                Some("S"),
-                None,
-            );
-            let args: Vec<String> = cmd
-                .as_std()
+    /// C23d Invariant 1: `aside_command` (btw) and `describe_command` keep their exact fixed
+    /// permission flags (`--permission-mode manual --permission-prompts none`, never a bridge tool
+    /// flag, never auto/plan/bypass).
+    #[test]
+    fn aside_and_describe_commands_pin_fixed_manual_no_prompt_flags() {
+        let argv = |cmd: Command| -> Vec<String> {
+            cmd.as_std()
                 .get_args()
                 .map(|a| a.to_string_lossy().into_owned())
-                .collect();
-            let i = args.iter().position(|a| a == "--permission-mode").unwrap();
+                .collect()
+        };
+        let aside = argv(aside_command(
+            Path::new("claude"),
+            Path::new("/"),
+            Some("haiku"),
+            Some(Effort::Low),
+            Some("S"),
+            Some("U"),
+        ));
+        let describe = argv(describe_command(
+            Path::new("claude"),
+            Path::new("/"),
+            Some("haiku"),
+            Some("S"),
+            Some("U"),
+        ));
+        for (label, args) in [("aside", &aside), ("describe", &describe)] {
             assert!(
-                ["manual", "plan"].contains(&args[i + 1].as_str()),
-                "{args:?}"
+                args.windows(2)
+                    .any(|w| w == ["--permission-mode", "manual"]),
+                "{label}: {args:?}"
             );
-            for banned in [
+            assert!(
+                args.windows(2)
+                    .any(|w| w == ["--permission-prompts", "none"]),
+                "{label}: {args:?}"
+            );
+            assert!(
+                !args.iter().any(|a| a == "--permission-prompt-tool"),
+                "{label} must never attach the permission bridge: {args:?}"
+            );
+            for forbidden in [
                 "--dangerously-skip-permissions",
                 "--allow-dangerously-skip-permissions",
                 "bypassPermissions",
                 "auto",
+                "plan",
                 "acceptEdits",
                 "dontAsk",
             ] {
-                assert!(!args.iter().any(|a| a == banned), "{banned} in {args:?}");
+                assert!(
+                    !args.iter().any(|a| a == forbidden),
+                    "{label}: {forbidden} in {args:?}"
+                );
             }
         }
+        assert!(
+            !aside.iter().any(|a| a == "--no-session-persistence"),
+            "aside keeps its transcript for aside.branch: {aside:?}"
+        );
+        assert!(
+            describe.iter().any(|a| a == "--no-session-persistence"),
+            "describe never leaves a throwaway transcript: {describe:?}"
+        );
+        assert!(aside.windows(2).any(|w| w == ["--tools", TOOLS]));
+        assert!(describe.windows(2).any(|w| w == ["--tools", ""]));
     }
 
+    /// C23d Invariant 2: `--dangerously-skip-permissions`, `--allow-dangerously-skip-permissions`,
+    /// `acceptEdits`, and `dontAsk` never appear in ANY command the daemon builds; every builder's
+    /// `--permission-mode` matches the exact allow-list.
     #[test]
-    fn plan_mode_is_the_only_other_flag_value() {
-        let flag = |m| {
-            command(
+    fn no_command_builder_ever_emits_banned_permission_flags() {
+        let all_modes = [
+            (PermissionMode::Ask, "manual"),
+            (PermissionMode::Auto, "auto"),
+            (PermissionMode::Plan, "plan"),
+            (PermissionMode::Bypass, "bypassPermissions"),
+        ];
+        let mut built: Vec<(&'static str, &'static str, Vec<String>)> = Vec::new();
+        for (mode, expected) in all_modes {
+            let args = command(
                 Path::new("claude"),
                 Path::new("/"),
-                None,
-                None,
-                m,
-                None,
-                None,
+                Some("haiku"),
+                Some(Effort::High),
+                mode,
+                Some("S"),
+                Some("U"),
             )
             .as_std()
             .get_args()
             .map(|a| a.to_string_lossy().into_owned())
-            .collect::<Vec<_>>()
-        };
-        assert!(
-            flag(PermissionMode::Plan)
-                .windows(2)
-                .any(|w| w == ["--permission-mode", "plan"])
-        );
-        assert!(
-            flag(PermissionMode::Ask)
-                .windows(2)
-                .any(|w| w == ["--permission-mode", "manual"])
-        );
+            .collect();
+            built.push(("command", expected, args));
+        }
+        built.push((
+            "aside_command",
+            "manual",
+            aside_command(
+                Path::new("claude"),
+                Path::new("/"),
+                Some("haiku"),
+                Some(Effort::High),
+                Some("S"),
+                Some("U"),
+            )
+            .as_std()
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect(),
+        ));
+        built.push((
+            "describe_command",
+            "manual",
+            describe_command(
+                Path::new("claude"),
+                Path::new("/"),
+                Some("haiku"),
+                Some("S"),
+                Some("U"),
+            )
+            .as_std()
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect(),
+        ));
+
+        for (builder, expected_mode, args) in &built {
+            let i = args
+                .iter()
+                .position(|a| a == "--permission-mode")
+                .unwrap_or_else(|| panic!("{builder}: missing --permission-mode in {args:?}"));
+            assert_eq!(
+                args[i + 1],
+                *expected_mode,
+                "{builder}: wrong --permission-mode in {args:?}"
+            );
+            for banned in [
+                "--dangerously-skip-permissions",
+                "--allow-dangerously-skip-permissions",
+                "acceptEdits",
+                "dontAsk",
+            ] {
+                assert!(
+                    !args.iter().any(|a| a == banned),
+                    "{builder}: banned token {banned} in {args:?}"
+                );
+            }
+        }
     }
 
     #[test]

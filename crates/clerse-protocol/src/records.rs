@@ -188,7 +188,8 @@ pub struct NodeContent {
     /// assistant node the model the CLI reported.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<Effort>,
-    /// User node only: the permission mode the turn ran in; absent when the client sent none (`ask`).
+    /// User node only: the permission mode the turn ran in; absent when the turn ran in the
+    /// default `ask` mode without an explicit per-turn override.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission_mode: Option<PermissionMode>,
     /// Assistant node: the CLI could not resume the parent's session ("No conversation found"), so
@@ -417,20 +418,29 @@ impl Effort {
     }
 }
 
-/// How tool approvals work for one turn. A closed list on purpose: no client string ever reaches
-/// `--permission-mode`, and the CLI's own `auto`, `acceptEdits`, `dontAsk` and `bypassPermissions`
-/// (which skip the permission bridge) are not representable (ADR 0006).
+/// How tool approvals work for a chat or branch window (ADR 0013). A closed list on purpose:
+/// no client string ever reaches `--permission-mode`, and `acceptEdits`, `dontAsk`, and
+/// `--dangerously-skip-permissions` are never representable.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum PermissionMode {
-    /// Every tool the user's own allow rules do not cover asks (CLI `manual`). The default.
+    /// Every tool the user's own allow rules do not cover asks through the bridge (CLI `manual`).
+    /// The default for every new chat, branch, fork, retry, edit, and btw-branch.
     #[default]
     Ask,
-    /// The CLI plans (CLI `plan`). Recorded (`fixtures/claude/plan.ndjson`): it runs no project tools, but
-    /// writes its own plan file under `~/.claude/plans/` without any permission request (no card, no
-    /// `permission` on that tool row), and the plan comes back as reply text, not as an
-    /// `ExitPlanMode` request.
+    /// The CLI's own classifier approves safe actions without asking the bridge; unsafe actions
+    /// still ask through the bridge (CLI `auto`). Only reaches the CLI from an explicit user pick
+    /// for that window (`chat.set_mode`).
+    Auto,
+    /// The CLI plans (CLI `plan`). Recorded (`fixtures/claude/plan.ndjson`): it runs no project
+    /// tools, but writes its own plan file under `~/.claude/plans/` without any permission
+    /// request (no card, no `permission` on that tool row), and the plan comes back as reply
+    /// text, not as an `ExitPlanMode` request.
     Plan,
+    /// The CLI skips permission prompts (CLI `bypassPermissions`). Any `control_request` the CLI
+    /// still sends goes through the permission bridge normally. Only reaches the CLI from an
+    /// explicit user pick for that window (`chat.set_mode`).
+    Bypass,
 }
 
 impl PermissionMode {
@@ -438,8 +448,14 @@ impl PermissionMode {
     pub fn cli_flag(self) -> &'static str {
         match self {
             PermissionMode::Ask => "manual",
+            PermissionMode::Auto => "auto",
             PermissionMode::Plan => "plan",
+            PermissionMode::Bypass => "bypassPermissions",
         }
+    }
+
+    pub fn is_ask(&self) -> bool {
+        *self == PermissionMode::Ask
     }
 }
 
@@ -453,7 +469,9 @@ pub struct TurnOptions {
     /// Passed as `--effort`; absent = the CLI and the user's own settings decide.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<Effort>,
-    /// `ask` (default) or `plan`; any other value (`bypass`, `auto`, ...) fails to parse.
+    /// Legacy per-turn override (ADR 0006 -> ADR 0013): only `ask` or `plan` is accepted on
+    /// `turn.send`. `auto` and `bypass` are rejected (`bad_request`); they may only be selected
+    /// for a window via `chat.set_mode`. When absent, the turn uses its window's stored mode.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission_mode: Option<PermissionMode>,
 }
@@ -564,6 +582,10 @@ pub struct PermissionRequest {
     pub requested_at: Option<i64>,
     /// Unix milliseconds; the daemon denies automatically after this.
     pub deadline_ms: i64,
+    /// The permission mode of the turn that raised this request (ADR 0013). Omitted when `ask`;
+    /// defaults to `ask` for rows stored before this field existed.
+    #[serde(default, skip_serializing_if = "PermissionMode::is_ask")]
+    pub mode: PermissionMode,
 }
 
 /// `inbox.list` result: the Hub's "Waiting on you" across every chat, and what was decided.
