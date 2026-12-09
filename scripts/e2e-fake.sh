@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # End-to-end run of the UI against the real daemon driving clerse-fake-claude (no quota):
-#   add project -> prompt -> permission card -> y -> b -> second prompt in a new window (saved
+#   add project -> prompt -> permission card -> y -> the mode pill cycles -> `/` opens the
+#   composer's list, /plan runs and runs again -> b -> second prompt in a new window (saved
 #   at the chat's bottom-right corner)
 #   -> kill and restart the daemon -> the tree comes back -> o opens a View of the reply's
 #   tool row -> the pointer drags the View by its head (its spot is saved), then nudges it (the
@@ -12,7 +13,9 @@
 #   drags the chat by its head (its branches and View move with it, all saved in one undo step),
 #   nudges it -> u, u put the whole section back -> a second chat dropped onto the first pushes
 #   it, u undoes -> the Section button hides and shows the frames -> chat 2's arrows expand it
-#   to full screen and its arrows again put it back (the final state).
+#   to full screen and its arrows again put it back -> in chat 2 a message, /clear (the window epoch moves, the
+#   divider shows), another message starts a fresh session without --resume -> `@` + letters of a
+#   project file lists it, Enter picks it, the message is stored with its @path (the final state).
 # The pointer is a virtual device on the headless seat (scripts/lib/drive.sh, as in shot.sh);
 # its coordinates are the View's spot in the `view` shot. Two other mouse-only actions (a chat's
 # x, the btw's "Turn into branch") still make their daemon calls over the socket and the shots
@@ -147,6 +150,18 @@ shot mode-bypass                                  # the brick pill: approvals of
 pointer_click 1125 148                            # bypass -> ask: the later steps run in ask again
 until_ok 5 mode_is "$chat0" ask || fail "mode pill: a fourth click did not come back to ask: $(mode_of "$chat0")"
 pointer_hover 4 500
+# The composer's `/` list (C20b): `/` opens it over the chat's composer; `/pl` + Enter runs the
+# lit /plan (chat.set_mode, nothing sent as a turn); typing /plan again puts the chat back in ask.
+keys -k Return -s 400 /
+sleep 1
+shot slash                                        # the / list over the chat's composer, /clear first
+keys pl -s 300 -k Return
+until_ok 5 mode_is "$chat0" plan || fail "slash: /pl + Enter did not store plan: $(mode_of "$chat0")"
+keys / -s 300 plan -s 300 -k Return
+until_ok 5 mode_is "$chat0" ask || fail "slash: /plan + Enter did not come back to ask: $(mode_of "$chat0")"
+keys -k Escape -s 300
+nodes_ok '[.[] | select(.role == "user")] | length == 1' ||
+  fail "slash: a / command went out as a turn; nodes: $(nodes)"
 keys b -s 600 second -k Return                    # branch from the reply, prompt in the new window
 until_ok 10 nodes_ok '. as $n | any($n[]; .role == "user" and .content.text == "second" and
      (.parent_id as $p | any($n[]; .id == $p and .role == "assistant")))' ||
@@ -515,6 +530,74 @@ until_ok 10 back_as_before ||
   fail "expand: the second click (1543,94) did not put chat 2 and the camera back exactly"
 until_ok 5 layout_is "$push_from" ||
   fail "expand: the layout changed (a click sent canvas.set?); was $push_from, layout: $(layout_now)"
+# `/clear` (C21u, ADR 0015): in chat 2 (selected, back from full screen) a message, then `/clear` +
+# Enter. The daemon's window epoch moves (the head's `window_session_epoch`), the divider shows
+# (shot), and the next message starts a fresh session: its argv has no `--resume` and its node is
+# in epoch 1. (The two sends are the only turns after the pushes: the fake log's last argv is theirs.)
+chat2_epoch_is() { q node.list '{"project_id":1}' | jq -e --argjson c "$chat2_id" "[.[] | select(.id == \$c)][0].content.window_session_epoch == $1" >/dev/null; }
+turn_done() { q node.list '{"project_id":1}' | jq -e --arg t "$1" '[.[] | select(.role == "user" and .content.text == $t)] | length == 1' >/dev/null &&
+  [ "$(q node.list '{"project_id":1}' | jq '[.[] | select(.role == "assistant")] | last | .status' | tr -d '"')" = done ]; }
+spawns() { grep -c '^argv ' "$FAKE_CLAUDE_LOG"; }
+keys -k Return -s 400 third -k Return
+until_ok 15 turn_done third || fail "clear: the message before /clear did not finish; nodes: $(nodes)"
+users=$(q node.list '{"project_id":1}' | jq '[.[] | select(.role == "user" and .content.text != "")] | length')
+sleep 1
+keys -k Return -s 400 /clear -s 400 -k Return
+until_ok 5 chat2_epoch_is 1 || fail "clear: /clear + Enter did not move chat 2's window epoch to 1; nodes: $(nodes)"
+[ "$(q node.list '{"project_id":1}' | jq '[.[] | select(.role == "user" and .content.text != "")] | length')" = "$users" ] ||
+  fail "clear: /clear went out as a turn; nodes: $(nodes)"
+sleep 1
+shot cleared                                      # chat 2: its message, then the divider "next message starts a fresh session"
+spawned=$(spawns)
+keys fourth -k Return
+until_ok 15 turn_done fourth || fail "clear: the message after /clear did not finish; nodes: $(nodes)"
+[ "$(spawns)" -gt "$spawned" ] || fail "clear: the next message did not start a new claude process (the cleared one was kept)"
+grep '^argv ' "$FAKE_CLAUDE_LOG" | tail -1 | grep -qv -- '--resume' ||
+  fail "clear: the first message after /clear resumed the old session: $(grep '^argv ' "$FAKE_CLAUDE_LOG" | tail -1)"
+q node.list '{"project_id":1}' | jq -e '[.[] | select(.content.text == "fourth")][0].content.session_epoch == 1' >/dev/null ||
+  fail "clear: the message after /clear is not in epoch 1; nodes: $(nodes)"
+sleep 1
+shot cleared-next                                 # the divider now reads just "cleared", the new message below it
+# `@file` completion (C22u): a file in the project folder; in chat 2 `see @mention-t` lists it
+# (shot, the daemon's `project.files` answered), Enter picks it (the composer reads `see
+# @mention-target.txt `, nothing is sent as a turn), Enter again sends it as typed: the stored user
+# message holds `@mention-target.txt` and no file was attached.
+echo mention > "$work/project/mention-target.txt"
+users=$(q node.list '{"project_id":1}' | jq '[.[] | select(.role == "user" and .content.text != "")] | length')
+keys -k Return -s 400 see -k space @mention-t
+sleep 1.5
+shot mention                                      # the file list over chat 2's composer, mention-target.txt in it
+keys -k Return
+sleep 1
+[ "$(q node.list '{"project_id":1}' | jq '[.[] | select(.role == "user" and .content.text != "")] | length')" = "$users" ] ||
+  fail "mention: picking the file sent a turn; nodes: $(nodes)"
+shot mention-picked                               # the composer reads "see @mention-target.txt "
+keys -k Return
+sent_with_mention() { q node.list '{"project_id":1}' | jq -e '[.[] | select(.role == "user" and (.content.text | contains("see @mention-target.txt")))] | length == 1' >/dev/null; }
+until_ok 15 sent_with_mention || fail "mention: no user message holding @mention-target.txt; nodes: $(nodes)"
+q node.list '{"project_id":1}' | jq -e '[.[] | select(.role == "user" and (.content.text | contains("@mention-target.txt"))) | (.content.attachments // []) | length] == [0]' >/dev/null ||
+  fail "mention: the file was attached to the message; nodes: $(nodes)"
+last_reply_done() { [ "$(q node.list '{"project_id":1}' | jq -r '[.[] | select(.role == "assistant")] | last | .status')" = done ]; }
+until_ok 15 last_reply_done || fail "mention: the reply did not finish; nodes: $(nodes)"
+shot mention-sent                                 # the message in chat 2 with the @path as typed
+# The composer's `+` menu (C3): ctrl-u opens it (the same menu as the `+` button; its place in
+# chat 2's composer is not fixed here), the shot shows Upload a file / Add an image / New note /
+# btw, and New note (two rows down, Enter) makes a note View linked to chat 2: `view.list` has a
+# note tab whose node is chat 2's (the linked_id is the node the View was made at). The file and
+# image rows open portal dialogs, so they are not driven here.
+views_before=$(q view.list '{"project_id":1}' | jq length)
+keys -M ctrl u -m ctrl
+sleep 1
+shot plus                                         # the + menu over chat 2's composer, four rows with their notes
+keys -k j -k j -k Return
+note_view_linked() { q view.list '{"project_id":1}' | jq -e --argjson c "$chat2_id" --argjson b "$views_before" \
+  'length == $b + 1 and (map(select(.tabs[0].kind == "note" and .linked_id != null and .linked_id == .node_id)) | length == 1)' >/dev/null; }
+until_ok 10 note_view_linked || fail "plus: New note did not make one linked note View; views: $(q view.list '{"project_id":1}')"
+q node.list '{"project_id":1}' | jq -e --argjson c "$chat2_id" --argjson v "$(q view.list '{"project_id":1}' | jq '[.[] | select(.linked_id != null)][0].linked_id')" \
+  '(map({(.id | tostring): .parent_id}) | add) as $p | [$v | recurse(if $p[tostring] != null then $p[tostring] else empty end)] | index($c) != null' >/dev/null ||
+  fail "plus: the note View is not linked to a node of chat 2; views: $(q view.list '{"project_id":1}')"
+sleep 1
+shot plus-note                                    # the new note View beside chat 2, its editor holding the keys
 # No zoomed-out overview after it: under headless sway a camera glide (the zoom keys) lands
 # seconds late and unevenly (seen: 89% or 80% two seconds after two steps from 90%).
 q node.list '{"project_id":1}' | jq -c '.[] | {id, parent_id, role, status, text: .content.text[0:60], tools: [.content.tools[]? | .name], off: .content.off_canvas}' > "$out/nodes.ndjson"

@@ -18,7 +18,7 @@ pub fn all_names() -> Vec<&'static str> {
 
 /// Dev-only canvas fixtures (not mockups): `canvas-md` shows Markdown through the real parser;
 /// `splash` is the empty canvas with the launch splash over it (main.rs turns the splash on).
-pub const DEV: [&str; 23] = [
+pub const DEV: [&str; 27] = [
     "canvas-md",
     "splash",
     "canvas-turns",
@@ -54,6 +54,14 @@ pub const DEV: [&str; 23] = [
     "canvas-expanded",
     // C13: a derived chat with two sibling branches and a sub-branch, each at its corner.
     "canvas-branches",
+    // C20b: canvas-1 with `/` typed in its composer (main.rs types it): the `/` list open.
+    "canvas-slash",
+    // C21u: canvas-1's chat with messages, a `/clear` divider, then one more message.
+    "canvas-cleared",
+    // C22u: canvas-1 with `@` typed in its composer (main.rs types it): the `@` file list open.
+    "canvas-mention",
+    // C3: canvas-1 with the composer's `+` menu open (main.rs opens it).
+    "canvas-plus",
 ];
 
 /// Menu and overlay fixtures: loaded by `menu::load` (a `MenuScene`, not a [`Scene`]).
@@ -137,6 +145,24 @@ pub fn views_rows() -> Vec<crate::viewer::CollectionRow> {
     .collect()
 }
 
+/// What the daemon would answer `project.files` for the `canvas-mention` fixture's `@`: the
+/// artifact's stand-in list (`SUG_FILES`).
+pub fn mention_files() -> Vec<String> {
+    [
+        "crates/clerse-ui/src/views/input.rs",
+        "crates/clerse-ui/src/queue.rs",
+        "crates/clerse-ui/src/views/settings.rs",
+        "crates/clerse-ui/tests/composer.rs",
+        "crates/clerse-daemon/src/store.rs",
+        "crates/clerse-daemon/src/permissions.rs",
+        "crates/clerse-daemon/tests/timeouts.rs",
+        "crates/clerse-protocol/src/lib.rs",
+        "docs/spec/SPEC.md",
+    ]
+    .map(String::from)
+    .into()
+}
+
 /// The rows of the `canvas-btw` fixture's history: three btws, the middle one has a branch.
 pub fn btw_rows() -> Vec<crate::btw::HistoryRow> {
     let row = |id, question: &str, answer: &str, age: &str, has_branch| crate::btw::HistoryRow {
@@ -181,6 +207,7 @@ pub fn load(name: &str) -> Option<Scene> {
         "canvas-5" => canvas_5(),
         "canvas-md" => canvas_md(),
         "canvas-turns" => canvas_turns(),
+        "canvas-cleared" => canvas_cleared(),
         "canvas-plan" => canvas_plan(),
         "canvas-progress" => canvas_progress(),
         "canvas-viewer-tabs" => canvas_viewer_tabs(),
@@ -203,6 +230,12 @@ pub fn load(name: &str) -> Option<Scene> {
             zoom_percent: 100,
             ..canvas_1()
         },
+        // main.rs types `/` into the composer; the scene is the plain canvas.
+        "canvas-slash" => canvas_1(),
+        // main.rs types `@` and hands the list the files of `mention_files`.
+        "canvas-mention" => canvas_1(),
+        // main.rs opens the composer's `+` menu; the scene is the plain canvas.
+        "canvas-plus" => canvas_1(),
         "canvas-diff-failed" => canvas_diff(Some("Edit did not apply \u{b7} Nothing changed")),
         "canvas-resized" => canvas_resized(),
         "canvas-moved" => canvas_moved(),
@@ -260,6 +293,29 @@ fn canvas_md() -> Scene {
                     attachments: vec![],
                     streaming: false,
                 },
+            ];
+        }
+    }
+    scene
+}
+
+/// C21u: the main chat of canvas-1 with two messages, a `/clear` divider, then one more message.
+fn canvas_cleared() -> Scene {
+    let mut scene = canvas_1();
+    scene.links.clear();
+    let main = scene.selected;
+    for w in scene.windows.iter_mut().filter(|w| Some(w.id) == main) {
+        w.scroll_end = true;
+        if let Body::Thread { items, .. } = &mut w.body {
+            *items = vec![
+                user("Rewrite the retry loop"),
+                asst(
+                    vec![s("Done: the loop backs off twice, then gives up")],
+                    vec![],
+                ),
+                Item::Cleared { fresh: false },
+                user("Now the settings"),
+                asst(vec![s("Fresh session: I read the settings file")], vec![]),
             ];
         }
     }

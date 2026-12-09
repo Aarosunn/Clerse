@@ -713,3 +713,74 @@ fn a_lost_socket_makes_every_window_read_its_mode_again() {
     m.on_connected();
     assert!(m.mode_request(2).is_some(), "read again on the new socket");
 }
+
+// ---------- slash commands (C20b) ----------
+
+#[test]
+fn a_chats_slash_commands_are_read_once_by_its_root_and_kept_fresh_by_events() {
+    let cmd = |name: &str| clerse_protocol::SlashCommand {
+        name: name.into(),
+        description: None,
+        argument_hint: None,
+        is_skill: false,
+        terminal_only: false,
+    };
+    let mut m = model();
+    assert!(
+        m.slash_commands(3).is_empty(),
+        "nothing before the daemon says"
+    );
+    // Asked by the chat's root, from any window in it, once.
+    let ask = Call::ChatCommands { node_id: 1 };
+    assert_eq!(m.commands_request(3), Some(ask.clone()));
+    assert_eq!(m.commands_request(2), None);
+    m.on_response(&ask, Ok(json!([cmd("simplify")])));
+    assert_eq!(m.slash_commands(4), &[cmd("simplify")]);
+    m.apply(Event::ChatCommandsUpdated {
+        node_id: 1,
+        commands: vec![cmd("verify")],
+    });
+    assert_eq!(m.slash_commands(1), &[cmd("verify")]);
+    // A lost socket: the stored list shows until the new socket's read answers.
+    m.on_disconnected("gone");
+    assert_eq!(m.commands_request(3), None, "not while disconnected");
+    m.on_connected();
+    assert_eq!(m.slash_commands(2), &[cmd("verify")]);
+    assert_eq!(m.commands_request(3), Some(ask));
+    assert_eq!(m.commands_request(99), None, "an unknown node has no chat");
+}
+
+// ---------- @file completion (C22u) ----------
+
+#[test]
+fn project_files_are_asked_for_the_current_project_and_the_answer_is_taken_once_with_its_letters() {
+    let mut m = model();
+    let ask = m.files_request("cr").expect("a project is open");
+    assert_eq!(
+        ask,
+        Call::ProjectFiles {
+            project_id: 1,
+            query: "cr".into(),
+            limit: Some(50)
+        }
+    );
+    assert_eq!(m.take_files_answer(), None);
+    m.on_response(
+        &ask,
+        Ok(json!({"files": ["crates/a.rs", "docs/cr.md"], "truncated": true})),
+    );
+    assert_eq!(
+        m.take_files_answer(),
+        Some(("cr".into(), vec!["crates/a.rs".into(), "docs/cr.md".into()]))
+    );
+    assert_eq!(m.take_files_answer(), None, "once");
+    // An answer for another project (the canvas moved on meanwhile) is ignored.
+    let other = Call::ProjectFiles {
+        project_id: 9,
+        query: "x".into(),
+        limit: None,
+    };
+    m.on_response(&other, Ok(json!({"files": ["x"]})));
+    assert_eq!(m.take_files_answer(), None);
+    assert_eq!(Model::new("/w").files_request("a"), None, "no project yet");
+}

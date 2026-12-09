@@ -688,6 +688,29 @@ fn the_add_menus_note_is_an_empty_unlinked_view_at_the_selected_chat() {
     assert!(note_view(&m, None).is_err(), "a View belongs to a chat");
 }
 
+/// The composer `+` menu's New note: the same empty note, linked to the chat it was made from.
+#[test]
+fn the_plus_menus_note_is_an_empty_view_linked_to_its_chat() {
+    let m = model();
+    let calls = linked_note_view(&m, Some(2)).unwrap();
+    let [
+        Call::ViewCreate {
+            node_id: Some(2),
+            linked_id: Some(2),
+            tabs,
+            ..
+        },
+    ] = &calls[..]
+    else {
+        panic!("{calls:?}")
+    };
+    assert_eq!(
+        (tabs[0].kind, tabs[0].text.as_deref()),
+        (ViewKind::Note, Some(""))
+    );
+    assert!(linked_note_view(&m, None).is_err());
+}
+
 #[test]
 fn progress_tab_merges_plan_and_own_items_and_names_itself_done_of_total() {
     use clerse_protocol::{PlanTask, TaskStatus};

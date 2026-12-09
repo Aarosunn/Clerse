@@ -546,6 +546,7 @@ fn bar_rows(items: &[Item], chars_per_line: usize) -> Vec<(usize, bool)> {
             | Item::ToolsFolded(_)
             | Item::PlanNote { .. }
             | Item::Description { .. }
+            | Item::Cleared { .. }
             | Item::Stopped(_)
             | Item::Failed(_) => (1, false),
             Item::Plan(p) => (p.len() + 2, false),

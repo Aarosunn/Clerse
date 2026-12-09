@@ -360,6 +360,10 @@ pub enum Item {
     /// The chat's description (the root node's `content.description`), first line of a chat's
     /// thread. `by_agent`: the daemon wrote it, not the owner (`E` edits it).
     Description { text: String, by_agent: bool },
+    /// A `/clear` boundary (ADR 0015): the messages above it are older and stay visible; the
+    /// next one starts a fresh session. `fresh`: nothing was sent since the clear, so this is
+    /// the window's last row.
+    Cleared { fresh: bool },
 }
 
 /// One line of Claude's task list.

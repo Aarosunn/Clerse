@@ -36,6 +36,7 @@ line n. "new in C0" pieces are on gallery page 3 (`clerse --fixture gallery-part
 | Folded chat `.cwin.min` IX 408-412 | `c/stack.rs` `folded`, `folded_pill`, `minimised_view` | done |
 | Full screen `.cwin.maxed` IX 416-420 | `c/window.rs` `WindowFrame::expanded`, `expanded_shadow` (token `EXPANDED_SHADOW_A`; gallery parts); layout is app state: `canvas::expand` (`full_screen`, `Expand`, `Scene::expanded`, `select::drawn_rects`), column `chat/window/mod.rs` `expanded_column` / `expanded_composer` | done (C12): no fold control, canvas fill + deep shadow, column 1000 px, composer 1032 px, zoom 80 % (320 ms cubic glide), Views / View links / pinned files / minimap not drawn, left popups shut. Radials hide is C17's (`Scene::is_expanded`); the artifact's left popup "inside" variant is not ported (port-gap-map row 41) |
 | Description line `.cdesc` IX 5156 | none yet | new in C19u |
+| `/clear` divider (no artifact piece: `clearSoft` empties the window; owner ruling keeps the messages above a divider, ADR 0015) | `c/content.rs` `divider_row` (gallery parts); `Item::Cleared` | C21u (done) |
 | Your message `.cwin .bubble` IX 370, 564 | `c/content.rs` `bubble`, `bubble_with` | done |
 | Reply prose `.cwin .prose` IX 371 + Markdown | `c/content.rs` `prose`; `c/markdown.rs` `markdown` | done |
 | Hover message actions `.mact` IX 565 (retry, edit, copy) | none yet | new in C18, beside the attempts pill |
@@ -54,11 +55,11 @@ line n. "new in C0" pieces are on gallery page 3 (`clerse --fixture gallery-part
 | Composer `.ccomposer` IX 372, 989 | `c/composer.rs` `Composer::full`, `Composer::compact`, `ComposerHit` | done |
 | Attachment chips `.cchips` IX 452, `.bfiles` IX 466 | `c/composer.rs` `Composer::chips`; `c/content.rs` `attach_button`, `attach_icon` | done |
 | Queue `.cqueued` IX 47 | `c/composer.rs` `Composer::queue` | done |
-| `+` menu / model picker `.cpop`, `.mpick` IX 1031, 1068 | `c/popover.rs` `popover`, `PopoverRow`, `Popover::columns`; `Composer::menu` | C3: `+` rows Upload a file / Add an image / New note / btw |
+| `+` menu / model picker `.cpop`, `.mpick` IX 1031, 1068 | `c/popover.rs` `popover`, `PopoverRow`, `Popover::columns`; `Composer::menu` | C3 (done): `+` rows Upload a file / Add an image / New note / btw, notes as `PopoverRow::right`; fixture `canvas-plus` |
 | Context meter + pop `.cmeter`, `.ctxpop` IX 807 | `c/basic.rs` `context_meter`; `Composer` context rows | done |
 | Mode pill `.cwin-ctl button.pmode` IX 993-1000 | `c/mode_pill.rs` `mode_pill`, `PillTone`, `ModePill`, `mode_pill_width`; `WindowFrame::mode_pill` draws it first in the head controls | C23u (done): `chat/mode.rs` maps ask / auto to `Quiet`, plan to `Plan`, bypass to `ApprovalsOff`; the pill sits in every chat and branch window's head (not in the composer), shows the daemon's stored mode (`Win::mode`), click = next mode via `chat.set_mode`, ctrl-l = plan on / off |
 | Approvals-off cue (Bypass) IX 999-1000 | `c/mode_pill.rs` `PillTone::ApprovalsOff` (new in C0) | the artifact's only Bypass cue is the pill's brick look (IX 2208, 3902, 3975 are behaviour, not visuals) |
-| `/` and `@` suggestion list `.cpop.csug` IX 1047-1060 | `c/suggest.rs` `suggest_list`, `SuggestGeom`, `suggest_scroll`, `SuggestRow { dimmed }` (`.na` terminal-only rows); `s/bumps.rs` `top_bulge` (new in C0) | C20b (slash), C22u (`@file`) |
+| `/` and `@` suggestion list `.cpop.csug` IX 1047-1060 | `c/suggest.rs` `suggest_list`, `SuggestGeom`, `suggest_scroll`, `suggest_content_w`, `SuggestRow { dimmed }` (`.na` terminal-only rows), `suggest_message` + `suggest_message_geom` (`.csug-msg`, C20b); `s/bumps.rs` `top_bulge` (new in C0); placed on the box by `Composer::suggest`, rows report `ComposerHit::Suggest(i)` (C20b) | C20b (slash), C22u (`@file`: same list; `Kind::File` in `chat/slash.rs`, the pure `@word` query in `chat/mention.rs`, no new piece) |
 
 ## Branches, Views, side popups, radials
 

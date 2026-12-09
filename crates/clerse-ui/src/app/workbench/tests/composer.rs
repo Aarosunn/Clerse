@@ -1,4 +1,5 @@
 use super::*;
+use crate::chat::slash::SuggestBody;
 
 #[gpui::test]
 fn clicking_a_margin_icon_moves_the_cursor_and_toggles_its_attachment(cx: &mut TestAppContext) {
@@ -92,7 +93,7 @@ fn composer_clicks_send_like_enter_and_ui_only_ones_send_nothing(cx: &mut TestAp
     click_on(cx, "composer-model");
     click_on(cx, "popover-row-0");
     click_on(cx, "composer-attach");
-    click_on(cx, "popover-row-1");
+    click_on(cx, "popover-row-3");
     cx.simulate_keystrokes("escape");
     assert!(sent(&wb, cx).is_empty(), "the popovers sent nothing");
     let win = wb.read_with(cx, |t, _| t.composer_win.unwrap());
@@ -178,7 +179,7 @@ fn picked_files_show_as_chips_that_can_be_removed_and_ride_the_send(cx: &mut Tes
     let (a, b) = (dir.join("a.txt"), dir.join("b.txt"));
     std::fs::write(&a, "one").unwrap();
     std::fs::write(&b, "two").unwrap();
-    wb.update_in(cx, |t, w, cx| t.attach_paths(&[a, b], w, cx));
+    wb.update_in(cx, |t, w, cx| t.attach_paths(&[a, b], false, w, cx));
     cx.run_until_parked();
     cx.simulate_resize(gpui::size(px(1601.), px(1000.)));
     assert!(cx.debug_bounds("composer-chip-x-1").is_some(), "two chips");
@@ -214,7 +215,7 @@ fn the_attach_menu_arms_a_side_question_that_goes_out_as_aside_ask(cx: &mut Test
     cx.run_until_parked();
     sent(&wb, cx);
     click_on(cx, "composer-attach");
-    click_on(cx, "popover-row-2");
+    click_on(cx, "popover-row-3");
     cx.simulate_input("why?");
     cx.simulate_keystrokes("enter");
     assert_eq!(
@@ -224,6 +225,83 @@ fn the_attach_menu_arms_a_side_question_that_goes_out_as_aside_ask(cx: &mut Test
             prompt: "why?".into()
         }]
     );
+}
+
+/// C3: `+` shows the artifact's four rows with their notes; New note asks the daemon for an
+/// empty note View linked to this chat; btw opens the btw panel.
+#[gpui::test]
+fn the_plus_menu_has_four_rows_new_note_is_linked_and_btw_opens_the_panel(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    cx.run_until_parked();
+    sent(&wb, cx);
+    click_on(cx, "composer-attach");
+    for row in [
+        "popover-row-0",
+        "popover-row-1",
+        "popover-row-2",
+        "popover-row-3",
+    ] {
+        assert!(cx.debug_bounds(row).is_some(), "{row}");
+    }
+    assert!(cx.debug_bounds("popover-row-4").is_none());
+    click_on(cx, "popover-row-2");
+    let calls = sent(&wb, cx);
+    let [
+        Call::ViewCreate {
+            node_id: Some(2),
+            linked_id: Some(2),
+            tabs,
+            ..
+        },
+    ] = &calls[..]
+    else {
+        panic!("{calls:?}")
+    };
+    assert_eq!(tabs[0].kind, clerse_protocol::ViewKind::Note);
+    assert_eq!(
+        wb.read_with(cx, |t, _| t.controls.open),
+        None,
+        "picking closes it"
+    );
+    assert!(wb.read_with(cx, |t, _| t.btw.panel.is_none()));
+    click_on(cx, "composer-attach");
+    click_on(cx, "popover-row-3");
+    assert!(wb.read_with(cx, |t, _| t.btw.panel.as_ref().is_some_and(|p| p.win == 1)));
+}
+
+/// C3: the same file twice is one chip (same name and size); Add an image refuses a text file.
+#[gpui::test]
+fn an_attached_file_twice_is_one_chip_and_add_an_image_takes_only_images(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    cx.run_until_parked();
+    let dir = std::env::temp_dir().join(format!("clerse-dedupe-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (a, png) = (dir.join("a.txt"), dir.join("p.png"));
+    std::fs::write(&a, "one").unwrap();
+    std::fs::write(&png, [0x89, b'P', b'N', b'G']).unwrap();
+    let chips = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        wb.read_with(cx, |t, cx| {
+            let win = t.composer_win.unwrap();
+            t.windows[&win].read(cx).composer_ui.clone().unwrap().chips
+        })
+    };
+    wb.update_in(cx, |t, w, cx| {
+        t.attach_paths(std::slice::from_ref(&a), false, w, cx)
+    });
+    wb.update_in(cx, |t, w, cx| {
+        t.attach_paths(std::slice::from_ref(&a), false, w, cx)
+    });
+    assert_eq!(chips(&wb, cx), ["a.txt"], "no second chip");
+    wb.update_in(cx, |t, w, cx| t.attach_paths(&[a, png], true, w, cx));
+    assert_eq!(
+        chips(&wb, cx),
+        ["a.txt", "p.png"],
+        "the text file was refused"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[gpui::test]
@@ -485,4 +563,259 @@ fn the_head_pill_shows_the_stored_mode_and_a_click_asks_for_the_next(cx: &mut Te
             mode: P::Ask
         }]
     );
+}
+
+#[gpui::test]
+fn the_slash_list_owns_the_composer_keys_runs_plan_and_sends_unknown_commands_as_typed(
+    cx: &mut TestAppContext,
+) {
+    use clerse_protocol::PermissionMode as P;
+    let (wb, cx) = open_live(cx);
+    // Focus listeners (the input's blur) only run in an active window.
+    cx.update(|w, _| w.activate_window());
+    sent(&wb, cx);
+    let input = wb.read_with(cx, |t, _| t.input.clone());
+    let text = |cx: &mut VisualTestContext| input.read_with(cx, |i, _| i.content.to_string());
+    let lit = |cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, cx| {
+            // What the chat's composer draws, as it draws it.
+            let w = t.windows.get(&1).expect("the chat's window").read(cx);
+            let s = w.composer_ui.as_ref().and_then(|c| c.suggest.clone());
+            match s.map(|s| s.body) {
+                Some(SuggestBody::Rows { rows, cursor, .. }) => {
+                    let r = &rows[cursor];
+                    Some((r.label.to_string(), r.matched.clone(), rows.len()))
+                }
+                Some(SuggestBody::Message(m)) => Some((m.to_string(), 0..0, 0)),
+                None => None,
+            }
+        })
+    };
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("/");
+    let (first, _, all) = lit(cx).expect("the list opens on /");
+    assert_eq!(first, "/clear");
+    // The chat's commands are asked for once, by its root.
+    assert_eq!(sent(&wb, cx), vec![Call::ChatCommands { node_id: 1 }]);
+    cx.simulate_input("pl");
+    assert_eq!(lit(cx), Some(("/plan".into(), 1..3, 1)));
+    assert!(all > 1);
+    // Enter runs /plan: the mode is asked of the daemon, nothing goes out as a turn.
+    cx.simulate_keystrokes("enter");
+    assert_eq!(
+        sent(&wb, cx),
+        vec![Call::ChatSetMode {
+            node_id: 1,
+            mode: P::Plan
+        }]
+    );
+    assert_eq!((text(cx), lit(cx)), (String::new(), None));
+    // Tab fills a pass-through command; Esc shuts the list and keeps the composer.
+    cx.simulate_input("/comp");
+    cx.simulate_keystrokes("tab");
+    assert_eq!((text(cx), lit(cx)), ("/compact ".into(), None));
+    cx.simulate_keystrokes("backspace backspace");
+    assert!(lit(cx).is_some());
+    cx.simulate_keystrokes("escape");
+    assert_eq!(lit(cx), None);
+    assert!(cx.update(|w, cx| input.read(cx).focus.is_focused(w)));
+    // An unknown command is sent as typed.
+    cx.simulate_keystrokes("backspace backspace backspace backspace backspace backspace backspace");
+    assert_eq!(text(cx), "");
+    cx.simulate_input("/foo");
+    assert_eq!(lit(cx), None, "nothing matches: no list");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(
+        sent(&wb, cx),
+        vec![Call::TurnSend {
+            node_id: 2,
+            prompt: "/foo".into(),
+            options: Default::default(),
+            attachments: vec![],
+        }]
+    );
+    // A terminal-only command explains itself in the list box; nothing is sent. (A send left
+    // the composer: Enter is back in it.)
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("/vim");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(sent(&wb, cx), vec![]);
+    assert_eq!(text(cx), "/vim");
+    let msg = "/vim is not supported in Clerse (it only works in the terminal)";
+    assert_eq!(lit(cx), Some((msg.into(), 0..0, 0)));
+    // Leaving the composer takes it away (gpui tells of the lost focus when the next frame
+    // draws).
+    cx.simulate_keystrokes("escape");
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    assert_eq!(lit(cx), None);
+}
+
+#[gpui::test]
+fn slash_clear_asks_the_daemon_and_the_divider_waits_for_its_event(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.update(|w, _| w.activate_window());
+    sent(&wb, cx);
+    let divider = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, _| {
+            let w = t.scene.windows.iter().find(|w| w.id == 1).unwrap();
+            let Body::Thread { items, .. } = &w.body else {
+                panic!("a thread")
+            };
+            items
+                .iter()
+                .any(|i| matches!(i, Item::Cleared { fresh: true }))
+        })
+    };
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("/clear");
+    cx.simulate_keystrokes("enter");
+    // Asked for the window, nothing sent as a turn, nothing changed yet.
+    let clear = Call::ChatClear { node_id: 1 };
+    assert_eq!(
+        sent(&wb, cx),
+        vec![Call::ChatCommands { node_id: 1 }, clear.clone()]
+    );
+    assert!(!divider(&wb, cx));
+    incoming(
+        &wb,
+        cx,
+        Incoming::msg(ServerMsg::event(Event::ChatCleared {
+            node_id: 1,
+            session_epoch: 1,
+        })),
+    );
+    assert!(divider(&wb, cx));
+    assert_eq!(
+        wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone()),
+        "chat cleared: your next message starts a fresh session"
+    );
+}
+
+#[gpui::test]
+fn a_busy_refusal_of_slash_clear_says_why_and_changes_nothing(cx: &mut TestAppContext) {
+    use clerse_protocol::{ErrorCode, RpcError};
+    let (wb, cx) = open_live(cx);
+    cx.update(|w, _| w.activate_window());
+    sent(&wb, cx);
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("/clear");
+    cx.simulate_keystrokes("enter");
+    let clear = Call::ChatClear { node_id: 1 };
+    assert_eq!(
+        sent(&wb, cx),
+        vec![Call::ChatCommands { node_id: 1 }, clear.clone()]
+    );
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            l.model
+                .on_response(&clear, Err(RpcError::new(ErrorCode::Busy, "busy")));
+            l.dirty = true;
+        })
+    });
+    cx.run_until_parked();
+    wb.read_with(cx, |t, cx| {
+        let w = t.windows.get(&1).expect("the chat's window").read(cx);
+        let shown = w.composer_ui.as_ref().and_then(|c| c.suggest.clone());
+        let Some(SuggestBody::Message(m)) = shown.map(|s| s.body) else {
+            panic!("the list box says why")
+        };
+        assert_eq!(m.as_ref(), "a turn is running: stop it first, then /clear");
+        let scene = t.scene.windows.iter().find(|w| w.id == 1).unwrap();
+        let Body::Thread { items, .. } = &scene.body else {
+            panic!("a thread")
+        };
+        assert!(!items.iter().any(|i| matches!(i, Item::Cleared { .. })));
+    });
+}
+
+#[gpui::test]
+fn an_at_word_asks_for_files_after_a_pause_lists_them_in_order_and_a_pick_writes_the_path(
+    cx: &mut TestAppContext,
+) {
+    use std::time::Duration;
+    let (wb, cx) = open_live(cx);
+    cx.update(|w, _| w.activate_window());
+    sent(&wb, cx);
+    let input = wb.read_with(cx, |t, _| t.input.clone());
+    let text = |cx: &mut VisualTestContext| input.read_with(cx, |i, _| i.content.to_string());
+    // The rows the chat's composer draws: (label, lit part), and the lit row.
+    let list = |cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, cx| {
+            let w = t.windows.get(&1).expect("the chat's window").read(cx);
+            let s = w.composer_ui.as_ref().and_then(|c| c.suggest.clone());
+            s.and_then(|s| match s.body {
+                SuggestBody::Rows { rows, cursor, .. } => Some((
+                    rows.iter()
+                        .map(|r| (r.label.to_string(), r.matched.clone()))
+                        .collect::<Vec<_>>(),
+                    cursor,
+                )),
+                SuggestBody::Message(_) => None,
+            })
+        })
+    };
+    let answer = |cx: &mut VisualTestContext, q: &str, files: &[&str]| {
+        let ask = Call::ProjectFiles {
+            project_id: 1,
+            query: q.into(),
+            limit: Some(50),
+        };
+        wb.update_in(cx, |t, w, cx| {
+            t.with_live(w, cx, |l| {
+                l.model.on_response(&ask, Ok(json!({"files": files})));
+                l.dirty = true;
+            })
+        });
+        cx.run_until_parked();
+    };
+    cx.simulate_keystrokes("enter");
+    // Typing is paused for: nothing is asked while the letters still come.
+    cx.simulate_input("see @c");
+    cx.executor().advance_clock(Duration::from_millis(40));
+    cx.simulate_input("r");
+    cx.executor().advance_clock(Duration::from_millis(40));
+    cx.run_until_parked();
+    assert_eq!(sent(&wb, cx), vec![]);
+    cx.executor().advance_clock(Duration::from_millis(60));
+    cx.run_until_parked();
+    let ask = |q: &str| Call::ProjectFiles {
+        project_id: 1,
+        query: q.into(),
+        limit: Some(50),
+    };
+    assert_eq!(
+        sent(&wb, cx),
+        vec![ask("cr")],
+        "once, for the letters typed"
+    );
+    // A slower answer for `c` never replaces the list; the one for `cr` opens it, in order.
+    assert_eq!(list(cx), None);
+    answer(cx, "cr", &["src/zcr.rs", "crates/a.rs", "docs/cr.md"]);
+    answer(cx, "c", &["old.c"]);
+    let (rows, cursor) = list(cx).expect("the files are listed");
+    assert_eq!(
+        rows,
+        [
+            ("src/zcr.rs".to_string(), 5..7),
+            ("crates/a.rs".to_string(), 0..2),
+            ("docs/cr.md".to_string(), 5..7),
+        ]
+    );
+    assert_eq!(cursor, 0);
+    // Down then Enter picks the second: the text is `@<path> `, nothing is sent.
+    cx.simulate_keystrokes("down enter");
+    assert_eq!(text(cx), "see @crates/a.rs ");
+    assert_eq!(list(cx), None);
+    assert_eq!(sent(&wb, cx), vec![]);
+    // Another `@word`: Esc shuts the list and keeps the text.
+    cx.simulate_input("@d");
+    cx.executor().advance_clock(Duration::from_millis(100));
+    cx.run_until_parked();
+    assert_eq!(sent(&wb, cx), vec![ask("d")]);
+    answer(cx, "d", &["docs/x.md"]);
+    assert!(list(cx).is_some());
+    cx.simulate_keystrokes("escape");
+    assert_eq!((list(cx), text(cx)), (None, "see @crates/a.rs @d".into()));
+    assert!(cx.update(|w, cx| input.read(cx).focus.is_focused(w)));
 }

@@ -145,6 +145,79 @@ pub fn suggest_list(
     key: impl Into<ElementId>,
     on_pick: PickHandler,
 ) -> AnyElement {
+    let list = div()
+        .absolute()
+        .left_0()
+        .top(u(-scroll))
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(u(SUGGEST_ROW_GAP))
+        .children(
+            rows.into_iter()
+                .enumerate()
+                .map(|(i, r)| suggest_row(i, r, i == cursor, g.row_h, on_pick.clone())),
+        );
+    bulge(g, list.into_any_element(), closing, key)
+}
+
+/// The width the rows of a list want (design px), for [`suggest_geom`]'s `content_w`: the
+/// widest row's label, the gap and its note (Geist Mono advances 0.6 em), its padding, and the
+/// list's own padding.
+pub fn suggest_content_w(rows: &[SuggestRow]) -> f32 {
+    let mono_w = |t: &str, size: f32| t.chars().count() as f32 * size * 0.6;
+    let (_, pr, _, pl) = SUGGEST_PAD;
+    let row = |r: &SuggestRow| {
+        let note = r.note.as_ref().map_or(0., |n| 14. + mono_w(n, 11.));
+        mono_w(&r.label, 12.5) + note + 2. * SUGGEST_ROW_PAD.1
+    };
+    rows.iter().map(row).fold(0., f32::max) + pl + pr
+}
+
+/// Geometry of the list box showing `text` instead of rows (the artifact's `.csug-msg`, e.g.
+/// why a terminal-only command does not run): as wide as the text wants within the list's
+/// bounds, as many lines tall as it then wraps to.
+pub fn suggest_message_geom(composer: Bounds<f32>, text: &str) -> SuggestGeom {
+    let (_, pr, _, pl) = SUGGEST_PAD;
+    let (py, px_) = SUGGEST_MSG_PAD;
+    // The UI font's average advance is about 0.55 em.
+    let text_w = text.chars().count() as f32 * SUGGEST_MSG_SIZE * 0.55;
+    let one = suggest_geom(composer, text_w + 2. * px_ + pl + pr, 1, 0., 1);
+    let room = (one.body.size.width - pl - pr - 2. * px_).max(1.);
+    let lines = (text_w / room).ceil().max(1.);
+    let h = 2. * py + lines * SUGGEST_MSG_LINE;
+    suggest_geom(composer, one.body.size.width, 1, h, 1)
+}
+
+/// The list box with `text` in it, for [`suggest_message_geom`]'s `g`; rises and sinks like
+/// [`suggest_list`].
+pub fn suggest_message(
+    g: SuggestGeom,
+    text: impl Into<SharedString>,
+    closing: bool,
+    key: impl Into<ElementId>,
+) -> AnyElement {
+    let (py, px_) = SUGGEST_MSG_PAD;
+    let msg = div()
+        .size_full()
+        .py(u(py))
+        .px(u(px_))
+        .font_family(ui_font())
+        .text_size(u(SUGGEST_MSG_SIZE))
+        .line_height(u(SUGGEST_MSG_LINE))
+        .text_color(color(TEXT_SECONDARY))
+        .child(text.into());
+    bulge(g, msg.into_any_element(), closing, key)
+}
+
+/// The bulge for `g` around `inner` (laid out in the body's padded viewport), rising out of
+/// the composer's edge on open and sinking back with `closing`.
+fn bulge(
+    g: SuggestGeom,
+    inner: AnyElement,
+    closing: bool,
+    key: impl Into<ElementId>,
+) -> AnyElement {
     let (w, h) = (g.body.size.width, g.body.size.height);
     let shape = canvas(
         |_, _, _| {},
@@ -163,19 +236,6 @@ pub fn suggest_list(
     .absolute()
     .size_full();
     let (pt, pr, _, pl) = SUGGEST_PAD;
-    let list = div()
-        .absolute()
-        .left_0()
-        .top(u(-scroll))
-        .w_full()
-        .flex()
-        .flex_col()
-        .gap(u(SUGGEST_ROW_GAP))
-        .children(
-            rows.into_iter()
-                .enumerate()
-                .map(|(i, r)| suggest_row(i, r, i == cursor, g.row_h, on_pick.clone())),
-        );
     let body = div()
         .absolute()
         .left(u(SUGGEST_JOIN + pl))
@@ -183,7 +243,7 @@ pub fn suggest_list(
         .w(u(w - pl - pr))
         .h(u(g.list_h))
         .overflow_hidden()
-        .child(list);
+        .child(inner);
     let content = div()
         .absolute()
         .left_0()
@@ -380,5 +440,35 @@ mod tests {
         assert_eq!(suggest_scroll(7, 300., &g(8)), 56.);
         assert_eq!(suggest_scroll(0, -5., &g(8)), 0.);
         assert_eq!(g(0).max_scroll(), 0.);
+    }
+
+    #[test]
+    fn the_content_width_is_the_widest_row_with_its_note_and_padding() {
+        let row = |label: &str, note: Option<&str>| SuggestRow {
+            label: label.to_string().into(),
+            matched: 0..0,
+            note: note.map(|n| n.to_string().into()),
+            dimmed: false,
+        };
+        // "/plan": 5 x 7.5; "switches Plan mode": 14 + 18 x 6.6; row padding 18; list 12.
+        let rows = [row("/plan", Some("switches Plan mode")), row("/x", None)];
+        let w = suggest_content_w(&rows);
+        assert!((w - (37.5 + 14. + 118.8 + 18. + 12.)).abs() < 0.01, "{w}");
+        assert_eq!(suggest_content_w(&[]), 12.);
+    }
+
+    #[test]
+    fn a_message_box_is_one_line_when_it_fits_and_wraps_taller_when_not() {
+        let text = "/vim is not supported in Clerse (it only works in the terminal)";
+        let wide = suggest_message_geom(composer(), text);
+        assert_eq!(wide.body.origin.y + wide.body.size.height, 600.);
+        assert_eq!(wide.list_h, 2. * SUGGEST_MSG_PAD.0 + SUGGEST_MSG_LINE);
+        let narrow_c = Bounds::new(point(0., 600.), size(380., 100.));
+        let narrow = suggest_message_geom(narrow_c, text);
+        assert_eq!(narrow.body.size.width, SUGGEST_MIN_W);
+        assert_eq!(
+            narrow.list_h,
+            2. * SUGGEST_MSG_PAD.0 + 2. * SUGGEST_MSG_LINE
+        );
     }
 }

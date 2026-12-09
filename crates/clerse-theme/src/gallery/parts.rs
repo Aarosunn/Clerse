@@ -214,6 +214,19 @@ fn suggest_demo(comp: R) -> Div {
         )))
 }
 
+/// The list box with a message instead of rows (`.csug-msg`), over a composer at `comp`.
+fn suggest_message_demo(comp: R) -> Div {
+    let c = Bounds::new(point(comp.0, comp.1), size(comp.2, comp.3));
+    let text = "/vim is not supported in Clerse (it only works in the terminal)";
+    let g = suggest_message_geom(c, text);
+    let o = g.origin();
+    div()
+        .absolute()
+        .size_full()
+        .child(at(comp).bg(color(SUGGEST_BG)).rounded(u(12.)))
+        .child(at((o.x, o.y, 0., 0.)).child(suggest_message(g, text, false, "gallery-suggest-msg")))
+}
+
 /// Attempts pills: first of two (prev disabled), the middle of three that ran tools, the last.
 fn attempts_demo() -> Div {
     let pill = |id: &str, index, count, ran_tools| {
@@ -272,6 +285,8 @@ pub(super) fn parts_page() -> impl IntoElement {
         .child(at((1100., 60., 440., 16.)).child(caption("suggestion list out of the composer (/ menu)")))
         .child(mock_window((1080., 90., 480., 420.)))
         .child(suggest_demo((1092., 360., 456., 92.)))
+        .child(at((220., 520., 400., 16.)).child(caption("suggestion list: a message (/vim)")))
+        .child(suggest_message_demo((220., 600., 400., 40.)))
         .child(at((640., 640., 400., 16.)).child(caption("attempts pill: 1/2, 2/3 ran tools, 3/3")))
         .child(at((640., 670., 300., 120.)).child(attempts_demo()))
         .child(at((640., 800., 400., 16.)).child(caption(
@@ -286,6 +301,14 @@ pub(super) fn parts_page() -> impl IntoElement {
         )
         .child(at((1100., 640., 440., 16.)).child(caption("mode pill; bypass = the approvals-off cue")))
         .child(at((1100., 670., 440., 30.)).child(mode_pills_demo()))
+        .child(at((40., 896., 400., 16.)).child(caption("/clear divider (fresh, then later)")))
+        .child(
+            at((40., 914., 560., 60.))
+                .flex()
+                .flex_col()
+                .child(divider_row(12., "cleared \u{b7} next message starts a fresh session"))
+                .child(divider_row(12., "cleared")),
+        )
         .child(at((40., 640., 400., 16.)).child(caption("hit zones: chat (head 34)")))
         .child(hit_zones_demo(
             (40., 670., 300., 220.),

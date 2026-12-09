@@ -477,6 +477,25 @@ pub fn quiet_row(size: f32, mark: Option<Icon>, lead: &str, rest: &str) -> Div {
         }))
 }
 
+/// A hairline across the window with a small hint label in the middle: where a `/clear` cut the
+/// session. The messages above stay; the next one starts fresh.
+pub fn divider_row(size: f32, label: &str) -> Div {
+    let line = || div().flex_1().h(u(1.)).bg(color(WINDOW_HAIRLINE));
+    div()
+        .w_full()
+        .py(u(size * 0.5))
+        .flex()
+        .items_center()
+        .gap(u(size * 0.8))
+        .child(line())
+        .child(
+            mono(size, TEXT_HINT)
+                .flex_none()
+                .child(SharedString::from(label.to_string())),
+        )
+        .child(line())
+}
+
 /// How a step of Claude's task list stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PlanMark {

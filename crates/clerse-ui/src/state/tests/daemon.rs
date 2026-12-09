@@ -614,3 +614,57 @@ fn launch_opens_the_first_unarchived_workspace_and_falls_back_to_an_archived_one
     m.on_response(&Call::ProjectList {}, Ok(list));
     assert_eq!(m.project, Some(1));
 }
+
+#[test]
+fn a_clear_moves_the_window_epoch_once_and_a_busy_refusal_changes_nothing() {
+    use clerse_protocol::{ChatCleared, ErrorCode, RpcError};
+    let mut m = model();
+    let clear = Call::ChatClear { node_id: 1 };
+    let epoch = |m: &Model| {
+        m.nodes
+            .iter()
+            .find(|n| n.id == 1)
+            .unwrap()
+            .content
+            .window_session_epoch
+    };
+    assert_eq!(epoch(&m), None);
+    // The event comes first and says so; the answer repeating it moves nothing and says nothing.
+    m.apply(Event::ChatCleared {
+        node_id: 1,
+        session_epoch: 1,
+    });
+    assert_eq!(epoch(&m), Some(1));
+    assert!(m.status.starts_with("chat cleared"));
+    m.status = String::new();
+    m.on_response(
+        &clear,
+        Ok(json!(ChatCleared {
+            node_id: 1,
+            session_epoch: 1
+        })),
+    );
+    assert_eq!((epoch(&m), m.status.as_str()), (Some(1), ""));
+    // A clear of a window with nothing to clear answers with the epoch it already had.
+    m.on_response(
+        &Call::ChatClear { node_id: 3 },
+        Ok(json!(ChatCleared {
+            node_id: 3,
+            session_epoch: 0
+        })),
+    );
+    assert_eq!(
+        m.nodes
+            .iter()
+            .find(|n| n.id == 3)
+            .unwrap()
+            .content
+            .window_session_epoch,
+        None
+    );
+    // A turn is running: the refusal is kept for the composer, no toast, nothing moves.
+    m.on_response(&clear, Err(RpcError::new(ErrorCode::Busy, "busy")));
+    assert!(m.take_clear_busy());
+    assert!(!m.take_clear_busy(), "told once");
+    assert_eq!((epoch(&m), m.status.as_str()), (Some(1), ""));
+}

@@ -1,18 +1,20 @@
-//! Turning files and Viewer windows into `turn.send` attachments
+//! Turning picked or pasted files into `turn.send` attachments
 //! (docs/archive/plans/backend-attach-btw.md).
 //! Pure apart from `read_file`: the daemon never opens a user path, so the client reads the bytes.
 
 use base64::Engine;
-use clerse_protocol::{AttachmentInput, AttachmentKind, ToolCall};
+use clerse_protocol::{AttachmentInput, AttachmentKind};
 use std::path::Path;
-
-use crate::canvas::scene::WinKind;
-use crate::derive::{attach_kind, edit_strings, file_name, str_of, target};
 
 /// The daemon's limits (`PROTOCOL.md`); checked here too so the chip can say why at once.
 pub const MAX_ATTACHMENTS: usize = 20;
 pub const MAX_IMAGE_BYTES: u64 = 5 * 1024 * 1024;
 pub const MAX_TEXT_BYTES: u64 = 256 * 1024;
+
+/// Whether `path` names an image the daemon takes (by its extension).
+pub fn is_image(path: &Path) -> bool {
+    image_type(path).is_some()
+}
 
 fn image_type(path: &Path) -> Option<&'static str> {
     match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
@@ -68,60 +70,25 @@ pub fn read_file(path: &Path) -> Result<AttachmentInput, String> {
     }
 }
 
-/// What an open Viewer window shows, as an attachment: a read file (the text Claude was shown), or
-/// the old and new text of an edit. Other windows (terminals) have none. Diffs come from the tool
-/// call's strings, not the file on disk (port-map-2 row 5).
-pub fn viewer_input(t: &ToolCall) -> Option<AttachmentInput> {
-    let path = str_of(&t.input, "file_path");
-    match attach_kind(&t.name)? {
-        WinKind::File => Some(AttachmentInput {
-            kind: AttachmentKind::File,
-            name: if path.is_empty() {
-                target(&t.input)
-            } else {
-                path
-            },
-            media_type: None,
-            data: t.result.clone().filter(|r| !r.is_empty())?,
-        }),
-        WinKind::Diff => {
-            let (old, new) = edit_strings(t);
-            Some(AttachmentInput {
-                kind: AttachmentKind::Diff,
-                name: format!("diff of {}", file_name(&path)),
-                media_type: None,
-                data: format!("--- before\n{old}\n+++ after\n{new}"),
-            })
-        }
-        _ => None,
+/// Add `a` to `list`: `Ok(false)` when it is a copy (artifact `addFiles`: same name and size),
+/// an error (for the status line) when the list is full.
+pub fn push(list: &mut Vec<AttachmentInput>, a: AttachmentInput) -> Result<bool, String> {
+    if list
+        .iter()
+        .any(|b| (&b.name, b.data.len()) == (&a.name, a.data.len()))
+    {
+        return Ok(false);
     }
-}
-
-/// Add `a` to `list` unless it is a copy or the list is full; the error is for the status line.
-pub fn push(list: &mut Vec<AttachmentInput>, a: AttachmentInput) -> Result<(), String> {
     if list.len() >= MAX_ATTACHMENTS {
         return Err(format!("at most {MAX_ATTACHMENTS} attachments"));
     }
-    if !list.contains(&a) {
-        list.push(a);
-    }
-    Ok(())
+    list.push(a);
+    Ok(true)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
-
-    fn tool(name: &str, input: serde_json::Value, result: Option<&str>) -> ToolCall {
-        ToolCall {
-            id: "t".into(),
-            name: name.into(),
-            input,
-            result: result.map(Into::into),
-            ..Default::default()
-        }
-    }
 
     #[test]
     fn files_become_text_or_images_and_limits_say_why() {
@@ -152,30 +119,25 @@ mod tests {
     }
 
     #[test]
-    fn viewers_become_file_and_diff_attachments_and_terminals_do_not() {
-        let r = tool(
-            "Read",
-            json!({"file_path": "/p/src/store.rs"}),
-            Some("1\tfn x"),
-        );
-        let a = viewer_input(&r).unwrap();
-        assert_eq!(
-            (a.kind, a.name.as_str(), a.data.as_str()),
-            (AttachmentKind::File, "/p/src/store.rs", "1\tfn x")
-        );
-        assert!(viewer_input(&tool("Read", json!({"file_path": "/p/x"}), None)).is_none());
-        let e = tool(
-            "Edit",
-            json!({"file_path": "/p/ipc.rs", "old_string": "a", "new_string": "b"}),
-            Some("ok"),
-        );
-        let d = viewer_input(&e).unwrap();
-        assert_eq!(
-            (d.kind, d.name.as_str()),
-            (AttachmentKind::Diff, "diff of ipc.rs")
-        );
-        assert!(d.data.contains("--- before\na\n+++ after\nb"));
-        assert!(viewer_input(&tool("Bash", json!({"command": "ls"}), Some("x"))).is_none());
+    fn a_copy_is_the_same_name_and_size_whatever_the_text() {
+        let file = |n: &str, d: &str| AttachmentInput {
+            kind: AttachmentKind::File,
+            name: n.into(),
+            media_type: None,
+            data: d.into(),
+        };
+        let mut l = vec![];
+        assert_eq!(push(&mut l, file("a.txt", "one")), Ok(true));
+        assert_eq!(push(&mut l, file("a.txt", "two")), Ok(false), "same size");
+        assert_eq!(push(&mut l, file("a.txt", "three")), Ok(true), "other size");
+        assert_eq!(push(&mut l, file("b.txt", "one")), Ok(true), "other name");
+        assert_eq!(l.len(), 3);
+    }
+
+    #[test]
+    fn images_are_known_by_extension() {
+        assert!(is_image(Path::new("/x/p.PNG")) && is_image(Path::new("a.jpeg")));
+        assert!(!is_image(Path::new("notes.txt")) && !is_image(Path::new("png")));
     }
 
     #[test]

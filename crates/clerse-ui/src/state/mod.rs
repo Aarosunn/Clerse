@@ -272,6 +272,11 @@ pub struct Model {
     /// Windows whose mode this connection has read or been told (asked once; forgotten on a lost
     /// socket so every shown window is read again).
     modes_asked: BTreeSet<NodeId>,
+    /// The slash commands Claude's CLI reported, by chat root (`chat.commands`, then
+    /// `chat_commands_updated`): the composer's `/` list. Absent = not read yet.
+    commands: HashMap<NodeId, Vec<clerse_protocol::SlashCommand>>,
+    /// Chat roots whose commands this connection has asked for (once; forgotten on a lost socket).
+    commands_asked: BTreeSet<NodeId>,
     /// Side questions of the open project, newest first (`aside.list`, then events). The daemon
     /// keeps them across restarts; they are not nodes.
     pub asides: Vec<Aside>,
@@ -298,6 +303,11 @@ pub struct Model {
     pub btw_armed: bool,
     /// A refused or unsent `aside.ask` (node, question), until the UI puts it back.
     pub refused_ask: Option<(NodeId, String)>,
+    /// The daemon refused a `chat.clear` because a turn is running, until the UI says so.
+    pub clear_busy: bool,
+    /// The files of the last `project.files` answer, with the letters it was asked for, until
+    /// the composer's `@` list takes it.
+    files_answer: Option<(String, Vec<String>)>,
     /// `E`: the next Enter saves the composer text as this chat's description (its root node id).
     pub desc_armed: Option<NodeId>,
     /// Chips above the text box: what the next turn carries (`attach`).
@@ -403,6 +413,8 @@ impl Model {
             context: Default::default(),
             modes: HashMap::new(),
             modes_asked: BTreeSet::new(),
+            commands: HashMap::new(),
+            commands_asked: BTreeSet::new(),
             asides: vec![],
             views: vec![],
             plans: HashMap::new(),
@@ -413,6 +425,8 @@ impl Model {
             undo: Undo::default(),
             btw_armed: false,
             refused_ask: None,
+            clear_busy: false,
+            files_answer: None,
             desc_armed: None,
             attachments: vec![],
             queued_attachments: vec![],
@@ -506,6 +520,41 @@ impl Model {
         self.modes.get(&head).copied().unwrap_or_default()
     }
 
+    /// Window `head` is now in `epoch` (`chat.clear` answer or `chat_cleared`): its head node
+    /// carries it, as `node.list` does after a reconnect, so the divider is derived from nodes
+    /// alone. True when this moved the window on (an answer repeating an event does not).
+    fn remember_epoch(&mut self, head: NodeId, epoch: u32) -> bool {
+        let Some(i) = self.index_of(head) else {
+            return false;
+        };
+        let content = &mut self.nodes[i].content;
+        let moved = epoch > content.window_session_epoch.unwrap_or(0);
+        if moved {
+            content.window_session_epoch = Some(epoch);
+        }
+        moved
+    }
+
+    /// The read of the current workspace's files matching `query` (the composer's `@word`).
+    pub fn files_request(&self, query: &str) -> Option<Call> {
+        Some(Call::ProjectFiles {
+            project_id: self.project?,
+            query: query.into(),
+            limit: Some(crate::chat::mention::LIMIT),
+        })
+    }
+
+    /// The newest `project.files` answer, once: the letters it was asked for and the paths, in
+    /// the daemon's order.
+    pub fn take_files_answer(&mut self) -> Option<(String, Vec<String>)> {
+        self.files_answer.take()
+    }
+
+    /// The refusal of a `chat.clear` (a turn is running), once, for the composer to show.
+    pub fn take_clear_busy(&mut self) -> bool {
+        std::mem::take(&mut self.clear_busy)
+    }
+
     fn remember_mode(&mut self, head: NodeId, mode: clerse_protocol::PermissionMode) {
         self.modes.insert(head, mode);
         self.modes_asked.insert(head);
@@ -519,6 +568,31 @@ impl Model {
             return None;
         }
         Some(Call::ChatGetMode { node_id: head })
+    }
+
+    /// The slash commands of the chat window `win` belongs to (empty until its CLI ran once and
+    /// the daemon told this client).
+    pub fn slash_commands(&self, win: NodeId) -> &[clerse_protocol::SlashCommand] {
+        (self.root_of(win))
+            .and_then(|root| self.commands.get(&root))
+            .map_or(&[], Vec::as_slice)
+    }
+
+    /// The read of window `win`'s chat's slash commands, once per chat and connection (when the
+    /// composer first needs them); `chat_commands_updated` keeps them fresh after that. Those
+    /// stored show meanwhile, and after a lost socket until the new read answers.
+    pub fn commands_request(&mut self, win: NodeId) -> Option<Call> {
+        let root = self.root_of(win)?;
+        if !self.connected || !self.commands_asked.insert(root) {
+            return None;
+        }
+        Some(Call::ChatCommands { node_id: root })
+    }
+
+    /// Chat `root`'s commands, as the daemon answered or announced them.
+    fn remember_commands(&mut self, root: NodeId, commands: Vec<clerse_protocol::SlashCommand>) {
+        self.commands.insert(root, commands);
+        self.commands_asked.insert(root);
     }
 
     /// Request id of the permission on screen: the oldest one whose card is drawn, i.e. in the

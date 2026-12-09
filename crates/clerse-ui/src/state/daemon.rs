@@ -50,6 +50,8 @@ impl Model {
         self.menu_list_pending = false;
         // Modes may have changed while away: read them again (the stored ones show meanwhile).
         self.modes_asked.clear();
+        // So may the chats' slash commands: read again when a composer next needs them.
+        self.commands_asked.clear();
         // The Hub's adds in flight died with the socket too, and so did any undo or redo step
         // no connection drained (`on_lost` settles the drained ones first).
         self.menu.adding.clear();
@@ -210,6 +212,11 @@ impl Model {
                 if matches!(call, Call::CollectionAdd { .. })
                     && matches!(e.code, ErrorCode::AlreadyExists | ErrorCode::BadRequest) =>
             {
+                return vec![];
+            }
+            // A clear while a turn runs: nothing changed; the composer says why.
+            Err(e) if matches!(call, Call::ChatClear { .. }) && e.code == ErrorCode::Busy => {
+                self.clear_busy = true;
                 return vec![];
             }
             Err(e) => {
@@ -544,6 +551,26 @@ impl Model {
                 }
                 vec![]
             }
+            Call::ChatClear { .. } => {
+                if let Some(c) = parse::<clerse_protocol::ChatCleared>(value) {
+                    self.remember_epoch(c.node_id, c.session_epoch);
+                }
+                vec![]
+            }
+            Call::ProjectFiles {
+                project_id, query, ..
+            } if Some(*project_id) == self.project => {
+                if let Some(f) = parse::<clerse_protocol::ProjectFiles>(value) {
+                    self.files_answer = Some((query.clone(), f.files));
+                }
+                vec![]
+            }
+            Call::ChatCommands { node_id } => {
+                if let Some(c) = parse::<Vec<clerse_protocol::SlashCommand>>(value) {
+                    self.remember_commands(*node_id, c);
+                }
+                vec![]
+            }
             Call::ContextUsage { .. } => {
                 if let Some(u) = parse::<clerse_protocol::ContextUsage>(value) {
                     self.context.insert(u.node_id, u);
@@ -808,11 +835,22 @@ impl Model {
             Event::NodeDeleted { node_id } => self.drop_subtree(node_id),
             Event::ViewUpdated { view } => self.upsert_view(view),
             Event::ViewDeleted { view_id } => self.views.retain(|v| v.id != view_id),
-            Event::ChatCommandsUpdated { .. } => {}
+            Event::ChatCommandsUpdated { node_id, commands } => {
+                self.remember_commands(node_id, commands);
+            }
             Event::ChatModeUpdated { node_id, mode } => {
                 self.remember_mode(node_id, mode);
             }
-            Event::ChatCleared { .. } => {}
+            Event::ChatCleared {
+                node_id,
+                session_epoch,
+            } => {
+                // The event comes once per real clear, before the answer: it says so here.
+                if self.remember_epoch(node_id, session_epoch) {
+                    self.status = "chat cleared: your next message starts a fresh session".into();
+                    self.scope_status(node_id);
+                }
+            }
             Event::SubagentUpdated { .. } => {}
             Event::AsideDelta { aside_id, text } => {
                 if let Some(a) = self.asides.iter_mut().find(|a| a.id == aside_id) {

@@ -187,11 +187,15 @@ pub(super) fn thread_win(
         .and_then(|tip| model.plan_at(tip.id))
         .map(plan_steps)
         .filter(|s| !s.is_empty());
-    for n in &nodes {
+    for (i, n) in nodes.iter().enumerate() {
         let mut push = |items: &mut Vec<Item>, it: Item| {
             d.node_of_item.insert((id, items.len()), n.id);
             items.push(it);
         };
+        // A `/clear` happened between the previous message and this one.
+        if i > 0 && n.content.session_epoch > nodes[i - 1].content.session_epoch {
+            push(&mut items, Item::Cleared { fresh: false });
+        }
         match n.role {
             Role::User => {
                 if !n.content.text.is_empty() {
@@ -252,6 +256,14 @@ pub(super) fn thread_win(
             };
             push(&mut items, it);
         }
+    }
+    // Cleared with nothing sent since: the divider closes the window. The head node carries the
+    // window's epoch (`window_session_epoch`), also after a reconnect.
+    if let (Some(head), Some(last)) = (nodes.first(), nodes.last())
+        && head.content.window_session_epoch > Some(last.content.session_epoch)
+    {
+        d.node_of_item.insert((id, items.len()), last.id);
+        items.push(Item::Cleared { fresh: true });
     }
     // Pending requests for this thread's nodes (current project only).
     let mut waiting = false;
