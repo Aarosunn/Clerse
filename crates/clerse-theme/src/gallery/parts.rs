@@ -37,6 +37,42 @@ fn hit_zones_demo(r: R, spec: &HandleSpec, head_h: f32) -> Div {
     d
 }
 
+/// A Views list in the left popup shell on a chat at `chat` (design px).
+fn left_popup_demo(chat: R) -> Div {
+    let c = Bounds::new(point(chat.0, chat.1), size(chat.2, chat.3));
+    let (top, max_h) = left_popup_place(c);
+    let rect = left_popup_rect(c, top, 0.);
+    let o = left_popup_origin(rect);
+    let row = |name: &str, state: &str, lit: bool| {
+        div()
+            .flex()
+            .items_center()
+            .gap(u(10.))
+            .px(u(8.))
+            .py(u(6.))
+            .child(dot(if lit { DotState::Idle } else { DotState::None }))
+            .child(text(13., TEXT).flex_1().child(s(name)))
+            .child(text(12., TEXT_HINT).child(s(state)))
+    };
+    let body = div()
+        .flex()
+        .flex_col()
+        .gap(u(2.))
+        .child(text_w(15., TEXT, WEIGHT_MEDIUM).px(u(8.)).child("Views"))
+        .child(row("design-v0.pdf", "open", true))
+        .child(row("Files", "3 changed", false))
+        .child(row("Plan", "2 of 5", false));
+    div().absolute().size_full().child(mock_window(chat)).child(
+        div().absolute().left(u(o.x)).top(u(o.y)).child(left_popup(
+            "gallery-left-popup",
+            false,
+            false,
+            Some(max_h),
+            body,
+        )),
+    )
+}
+
 pub(super) fn parts_page() -> impl IntoElement {
     div()
         .relative()
@@ -44,6 +80,8 @@ pub(super) fn parts_page() -> impl IntoElement {
         .child(at((40., 24., 600., 16.)).child(caption(
             "C0 shared pieces: hit zones, left popup, arc fan, suggestion list, attempts, mode pill",
         )))
+        .child(at((40., 60., 400., 16.)).child(caption("left popup shell (Views list rows)")))
+        .child(left_popup_demo((400., 90., 160., 400.)))
         .child(at((40., 640., 400., 16.)).child(caption("hit zones: chat (head 34)")))
         .child(hit_zones_demo(
             (40., 670., 300., 220.),

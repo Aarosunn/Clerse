@@ -1,0 +1,243 @@
+//! C0: the left popup shell, the popup that grows out of a chat's left edge (artifact `.vlib`,
+//! index.html 185-197; the btw panel `.cside` 473-480 and tool panel `.tpanel` 629-640 share
+//! its look). 300 px wide, it overlaps the chat by 4 px; 2 px hairline on every side but the
+//! chat's, outer corners 18, and concave 20 px joins above and below where it meets the chat
+//! (`::before` / `::after`); a drop shadow kept off the chat; it opens with a clip that grows
+//! leftward from the chat's edge (`libIn` .28 s) and closes the same way back (`libOut` .19 s).
+//!
+//! The shell only draws: which popup is open (one at a time, C15 / C16) is app state. Geometry
+//! is pure, in design px, scaled by `k` (canvas zoom) where it is painted.
+//!
+//! Deliberate deviations: the joins are filled with the popup's own fill (the CSS fades them
+//! into `--pbg`, 2 levels darker), and they meet the popup's top and bottom hairline without the
+//! CSS's 2 px step (its 21 px tall corner boxes).
+
+use super::*;
+use crate::motion;
+use crate::shapes::{self, Outline, Side};
+use gpui::{
+    AnyElement, Bounds, BoxShadow, ElementId, IntoElement, ParentElement, Pixels, Point, Styled,
+    canvas, div, fill, point, px, size,
+};
+
+/// Room the element keeps around the popup for its joins and shadow, inside the open clip
+/// (`--lp-open: polygon(-60px -22px, ..., -60px calc(100% + 60px))`): left, top, bottom.
+pub const LEFT_POPUP_ROOM: (f32, f32, f32) = (60., 22., 60.);
+
+/// The popup's rect for a chat at `chat`: its right edge `LEFT_POPUP_OVERLAP` inside the chat's
+/// left edge, `top` and `height` as the caller wants them.
+pub fn left_popup_rect(chat: Bounds<f32>, top: f32, height: f32) -> Bounds<f32> {
+    Bounds::new(
+        point(chat.origin.x - LEFT_POPUP_W + LEFT_POPUP_OVERLAP, top),
+        size(LEFT_POPUP_W, height),
+    )
+}
+
+/// Where the Views list puts its top and how tall it may grow (`libPos`, index.html 3109): 10 %
+/// of the chat's height below its top, at most 80 % of it tall.
+pub fn left_popup_place(chat: Bounds<f32>) -> (f32, f32) {
+    let h = chat.size.height;
+    (chat.origin.y + (h * 0.1).round(), (h * 0.8).round())
+}
+
+/// Where the element [`left_popup`] returns goes for a popup at `rect`: the rect's origin less
+/// the room for joins and shadow ([`LEFT_POPUP_ROOM`]).
+pub fn left_popup_origin(rect: Bounds<f32>) -> Point<f32> {
+    point(
+        rect.origin.x - LEFT_POPUP_ROOM.0,
+        rect.origin.y - LEFT_POPUP_ROOM.1,
+    )
+}
+
+/// The shell's outline for a popup at `popup` (screen px, `k` px per design px), along the
+/// hairline's centre: convex outer corners, concave joins above and below ending on the chat's
+/// 2 px border, closed by a last segment along that border (so [`shapes::rim`] leaves it out).
+pub fn left_popup_outline(popup: Bounds<f32>, k: f32) -> Outline {
+    let half = POPOUT_LINE_W * k / 2.;
+    let right = popup.origin.x + popup.size.width;
+    // The chat's border centre: the popup overlaps the chat by LEFT_POPUP_OVERLAP.
+    let edge = right - LEFT_POPUP_OVERLAP * k + half;
+    let left = popup.origin.x + half;
+    let panel = Bounds::new(
+        point(px(left), px(popup.origin.y + half)),
+        size(px(edge - left), px(popup.size.height - 2. * half)),
+    );
+    shapes::side_popout(
+        panel,
+        px(LEFT_POPUP_RADIUS * k - half),
+        px(LEFT_POPUP_JOIN * k - half),
+        Side::Left,
+    )
+}
+
+/// The left popup: `body` laid out in a 300 px column (padding and row gap from the artifact),
+/// at most `max_h` design px tall. `lit` = the lighter hairline (btw, tool panel). `reveal`
+/// keys the open (or, with `closing`, the close) animation; a closing popup stays drawn until
+/// the caller drops it after `LEFT_POPUP_CLOSE_MS`. Place it at [`left_popup_origin`].
+pub fn left_popup(
+    reveal: impl Into<ElementId>,
+    closing: bool,
+    lit: bool,
+    max_h: Option<f32>,
+    body: impl IntoElement,
+) -> AnyElement {
+    let (room_l, room_t, room_b) = LEFT_POPUP_ROOM;
+    let full = LEFT_POPUP_W + room_l;
+    let line = if lit { POPOUT_LINE_FOCUS } else { POPOUT_LINE };
+    let shape = canvas(
+        |_, _, _| {},
+        move |b: Bounds<Pixels>, _, window, _| {
+            let k = f32::from(window.rem_size()) / 16.;
+            let j = LEFT_POPUP_JOIN * k;
+            let popup = Bounds::new(
+                point(f32::from(b.origin.x), f32::from(b.origin.y) + j),
+                size(f32::from(b.size.width), f32::from(b.size.height) - 2. * j),
+            );
+            // The strip over the chat's border, joins included: fill, no hairline (the seam
+            // is open). Painted first, so the joins' hairline ends stay on top of it.
+            let seam_x = popup.origin.x + popup.size.width - LEFT_POPUP_OVERLAP * k;
+            window.paint_quad(fill(
+                Bounds::new(
+                    point(px(seam_x), px(popup.origin.y - j)),
+                    size(px(LEFT_POPUP_OVERLAP * k), px(popup.size.height + 2. * j)),
+                ),
+                color(LEFT_POPUP_BG),
+            ));
+            shapes::paint_popout(
+                window,
+                left_popup_outline(popup, k),
+                color(LEFT_POPUP_BG),
+                color(line),
+                px(POPOUT_LINE_W * k),
+            );
+        },
+    )
+    .absolute()
+    .left_0()
+    .right_0()
+    .top(u(-LEFT_POPUP_JOIN))
+    .bottom(u(-LEFT_POPUP_JOIN));
+    let (pt, pr, pb, pl) = LEFT_POPUP_PAD;
+    let content = div()
+        .relative()
+        .flex()
+        .flex_col()
+        .min_h_0()
+        .gap(u(LEFT_POPUP_GAP))
+        .pt(u(pt))
+        .pr(u(pr))
+        .pb(u(pb))
+        .pl(u(pl))
+        .child(body);
+    let mut panel = div()
+        .relative()
+        .flex_none()
+        .w(u(LEFT_POPUP_W))
+        .flex()
+        .flex_col()
+        .rounded_tl(u(LEFT_POPUP_RADIUS))
+        .rounded_bl(u(LEFT_POPUP_RADIUS))
+        .shadow(vec![BoxShadow {
+            color: color_a(LEFT_POPUP_SHADOW_A),
+            offset: point(px(-10.), px(12.)),
+            blur_radius: px(18.),
+            spread_radius: px(0.),
+        }])
+        .child(shape)
+        .child(content);
+    if let Some(h) = max_h {
+        panel = panel.max_h(u(h));
+    }
+    let inner = div()
+        .flex_none()
+        .w(u(full))
+        .pl(u(room_l))
+        .pt(u(room_t))
+        .pb(u(room_b))
+        .child(panel);
+    // The clip grows from the chat's edge (its right side) leftward; the content stays put.
+    let clip = div()
+        .flex_none()
+        .overflow_hidden()
+        .flex()
+        .justify_end()
+        .child(inner);
+    let clip = if closing {
+        motion::animate_eased(
+            clip,
+            reveal,
+            motion::dur(LEFT_POPUP_CLOSE_MS),
+            |t| t * t * t,
+            move |d, t| d.w(u(full * (1. - t))),
+        )
+    } else {
+        motion::animate(
+            clip,
+            reveal,
+            motion::dur(LEFT_POPUP_OPEN_MS),
+            move |d, t| d.w(u(full * t)),
+        )
+    };
+    div()
+        .flex()
+        .justify_end()
+        .w(u(full))
+        .child(clip)
+        .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn chat() -> Bounds<f32> {
+        Bounds::new(point(500., 100.), size(800., 600.))
+    }
+
+    #[test]
+    fn the_popup_is_300_wide_and_overlaps_the_chat_by_4() {
+        let r = left_popup_rect(chat(), 160., 300.);
+        assert_eq!(r.origin, point(204., 160.));
+        assert_eq!(r.size, size(300., 300.));
+        assert_eq!(r.origin.x + r.size.width, 504.);
+    }
+
+    #[test]
+    fn the_views_list_sits_a_tenth_down_and_grows_to_four_fifths() {
+        assert_eq!(left_popup_place(chat()), (160., 480.));
+        // libPos rounds both.
+        let odd = Bounds::new(point(0., 0.), size(10., 333.));
+        assert_eq!(left_popup_place(odd), (33., 266.));
+    }
+
+    #[test]
+    fn the_element_keeps_room_for_joins_and_shadow() {
+        let r = left_popup_rect(chat(), 160., 300.);
+        assert_eq!(left_popup_origin(r), point(144., 138.));
+    }
+
+    #[test]
+    fn the_outline_runs_on_the_hairline_centre_with_joins_onto_the_chat_border() {
+        let r = left_popup_rect(chat(), 160., 300.);
+        let o = left_popup_outline(r, 1.);
+        let (lo, hi) = o.extent();
+        // Left hairline centre 1 px in; the joins end on the chat's border centre (x 501),
+        // 19 px (join radius at the hairline centre) beyond the popup's top and bottom.
+        assert!((lo.x - 205.).abs() < 0.01, "{lo:?}");
+        assert!((hi.x - 501.).abs() < 0.01, "{hi:?}");
+        assert!((lo.y - (161. - 19.)).abs() < 0.01, "{lo:?}");
+        assert!((hi.y - (459. + 19.)).abs() < 0.01, "{hi:?}");
+        // Closed along the chat's border: start and end both on it.
+        assert!((o.start.x - 501.).abs() < 0.01 && (o.end().x - 501.).abs() < 0.01);
+    }
+
+    #[test]
+    fn the_outline_scales_with_zoom() {
+        let r = Bounds::new(point(0., 0.), size(150., 100.));
+        let o = left_popup_outline(r, 0.5);
+        let (lo, hi) = o.extent();
+        // Hairline 1 px at half zoom: centre .5 in; overlap 2, joins 9.5.
+        assert!((lo.x - 0.5).abs() < 0.01 && (hi.x - 148.5).abs() < 0.01);
+        assert!((lo.y - (0.5 - 9.5)).abs() < 0.01, "{lo:?}");
+    }
+}
