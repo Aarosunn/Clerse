@@ -18,13 +18,15 @@ pub fn all_names() -> Vec<&'static str> {
 
 /// Dev-only canvas fixtures (not mockups): `canvas-md` shows Markdown through the real parser;
 /// `splash` is the empty canvas with the launch splash over it (main.rs turns the splash on).
-pub const DEV: [&str; 6] = [
+pub const DEV: [&str; 7] = [
     "canvas-md",
     "splash",
     "canvas-turns",
     "canvas-plan",
     "canvas-diff",
     "canvas-diff-failed",
+    // C6: canvas-1 after its chat was resized by the corner handle.
+    "canvas-resized",
 ];
 
 /// Menu and overlay fixtures: loaded by `menu::load` (a `MenuScene`, not a [`Scene`]).
@@ -104,6 +106,7 @@ pub fn load(name: &str) -> Option<Scene> {
         "canvas-viewer-min" => canvas_viewer_min(),
         "canvas-diff" => canvas_diff(None),
         "canvas-diff-failed" => canvas_diff(Some("Edit did not apply \u{b7} Nothing changed")),
+        "canvas-resized" => canvas_resized(),
         "splash" => splash(),
         _ => return None,
     };
@@ -226,6 +229,18 @@ fn canvas_viewer_tabs() -> Scene {
 }
 
 /// Dev fixture: the changes window minimised to its tab.
+/// C6: `canvas-1` with its chat 100 px narrower and 150 px shorter, the size a corner drag of
+/// (-100, -150) canvas px saves (`canvas::resize`); the scene draws a stored w / h as its rect.
+fn canvas_resized() -> Scene {
+    let mut scene = canvas_1();
+    let main = scene.selected;
+    for w in scene.windows.iter_mut().filter(|w| Some(w.id) == main) {
+        w.rect.w -= 100.;
+        w.rect.h -= 150.;
+    }
+    scene
+}
+
 fn canvas_viewer_min() -> Scene {
     let mut scene = canvas_diff(None);
     for w in scene.windows.iter_mut().filter(|w| w.kind == WinKind::Diff) {
