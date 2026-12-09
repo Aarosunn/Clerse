@@ -9,7 +9,9 @@ use std::collections::HashMap;
 use clerse_protocol::{Call, Node, NodeId, View, ViewId, ViewKind, ViewState, ViewTab};
 
 mod note;
-pub use note::{NOTE_NAME_MAX, NoteSaves, SAVE_AFTER_MS, note_name, note_text_call};
+pub use note::{
+    NOTE_NAME_MAX, NoteSaves, SAVE_AFTER_MS, apply_note_edits, note_name, note_text_call,
+};
 
 use crate::canvas::scene::{Body, Rect, WinId, WinKind};
 use crate::derive::{attach_kind, attachment_window, file_name, str_of};

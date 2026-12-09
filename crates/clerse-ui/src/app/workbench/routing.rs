@@ -48,6 +48,12 @@ impl Workbench {
             self.close_views_list(cx);
             return true;
         }
+        if !self.note_saves.is_empty() && (menu || key == "tab") {
+            self.flush_note_saves(cx);
+        }
+        let Some(l) = self.live_mut() else {
+            return true;
+        };
         let calls = l.model.key(key);
         l.send_all(calls);
         if !menu && l.model.view == View::Menu {
@@ -81,6 +87,12 @@ impl Workbench {
             return;
         }
         l.model.menu.narrow = menu_narrow(window);
+        if !self.note_saves.is_empty() {
+            self.flush_note_saves(cx);
+        }
+        let Some(l) = self.live_mut() else {
+            return;
+        };
         let calls = l.model.menu_click(click);
         l.send_all(calls);
         l.sync_guard();

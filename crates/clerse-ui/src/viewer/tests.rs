@@ -520,6 +520,56 @@ fn note_saves_wait_for_a_quiet_moment_after_the_last_edit() {
     assert_eq!(s.take((5, 0)).as_deref(), Some("ab"));
     assert_eq!(s.take((5, 0)), None);
     assert!(s.due(9999).is_empty());
+    assert_eq!(s.next_wait_ms(9999), None);
+}
+
+#[test]
+fn note_saves_next_wait_and_merged_view_update() {
+    let mut s = NoteSaves::default();
+    s.edit((5, 0), "first".into(), 1000);
+    s.edit((5, 1), "second".into(), 1200);
+    assert_eq!(s.next_wait_ms(1499), Some(1));
+    assert_eq!(s.take_due(1500), vec![((5, 0), "first".into())]);
+    assert_eq!(s.next_wait_ms(1500), Some(200));
+
+    let mut m = model();
+    let tab = |t: &str| ViewTab {
+        kind: ViewKind::Note,
+        title: "note".into(),
+        node_id: None,
+        tool_use_id: None,
+        path: None,
+        text: Some(t.into()),
+        media_type: None,
+        data: None,
+    };
+    m.views.push(View {
+        id: 5,
+        project_id: 1,
+        node_id: Some(2),
+        linked_id: Some(2),
+        state: ViewState::Open,
+        tabs: vec![tab("old0"), tab("old1")],
+        created_at: 0,
+        updated_at: 0,
+    });
+    let calls = apply_note_edits(
+        &mut m,
+        vec![((5, 0), "new0".into()), ((5, 1), "new1".into())],
+    );
+    assert_eq!(calls.len(), 1, "merged into one ViewUpdate per View");
+    let Call::ViewUpdate {
+        view_id: 5,
+        tabs: Some(tabs),
+        ..
+    } = &calls[0]
+    else {
+        panic!("{calls:?}")
+    };
+    assert_eq!(tabs[0].text.as_deref(), Some("new0"));
+    assert_eq!(tabs[1].text.as_deref(), Some("new1"));
+    assert_eq!(m.views[0].tabs[0].text.as_deref(), Some("new0"));
+    assert_eq!(m.views[0].tabs[1].text.as_deref(), Some("new1"));
 }
 
 #[test]
