@@ -234,12 +234,16 @@ impl Drop for DescribeSlot {
 /// `node_id` may be any node in the chat (resolved to its root, including resends). Not recorded
 /// in btw history (`aside.list`); costs are recorded like an aside's.
 pub async fn describe(app: &Arc<App>, node_id: NodeId) -> Result<ChatDescribed, RpcError> {
+    crate::drivers::claude::not_hidden(app, node_id)?;
     let chat_id = crate::drivers::claude::root_of(app, node_id)?;
+    crate::drivers::claude::not_hidden(app, chat_id)?;
     let root = app
         .store
         .get_node(chat_id)
         .map_err(internal)?
         .ok_or_else(|| not_found("chat", chat_id))?;
+    let started_desc = root.content.description.clone();
+    let started_by = root.content.described_by;
     let project = app
         .store
         .get_project(root.project_id)
@@ -318,7 +322,13 @@ pub async fn describe(app: &Arc<App>, node_id: NodeId) -> Result<ChatDescribed, 
         ));
     };
 
-    store_agent_description(app, chat_id, &description)?;
+    store_agent_description(
+        app,
+        chat_id,
+        &description,
+        started_desc.as_deref(),
+        started_by,
+    )?;
     Ok(ChatDescribed { description })
 }
 
@@ -356,17 +366,32 @@ fn describe_chain(app: &Arc<App>, chat_id: NodeId) -> Result<Option<Vec<Node>>, 
 
 /// Write an explicitly requested Claude description (`chat.describe`) on the chat's root node with
 /// `described_by = agent` and emit `node_updated` if anything changed. Unlike passive `chat.update`
-/// with `by: agent`, this replaces an owner-written description because the owner asked Claude to
-/// write it.
+/// with `by: agent`, this replaces a prior owner-written description because the owner asked Claude
+/// to write it — UNLESS the owner edited the description while `chat.describe` was running (in
+/// which case `described_by` is `Owner` and differs from `(started_desc, started_by)`), returning
+/// `busy` without overwriting.
 fn store_agent_description(
     app: &Arc<App>,
     chat_id: NodeId,
     description: &str,
+    started_desc: Option<&str>,
+    started_by: Option<Author>,
 ) -> Result<Node, RpcError> {
     let mut changed = false;
     let node = app
         .store
         .patch_node(chat_id, |node| {
+            if node.content.described_by == Some(Author::Owner)
+                && (
+                    node.content.description.as_deref(),
+                    node.content.described_by,
+                ) != (started_desc, started_by)
+            {
+                return Err(RpcError::new(
+                    ErrorCode::Busy,
+                    "owner edited the description while chat.describe was running",
+                ));
+            }
             let before = node.content.clone();
             node.content.description = Some(description.to_owned());
             node.content.described_by = Some(Author::Agent);
@@ -422,6 +447,7 @@ pub(crate) fn shorten(s: &str, max: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use clerse_protocol::NodeContent;
 
     #[test]
     fn shorten_cuts_at_a_word() {
@@ -497,5 +523,99 @@ mod tests {
         assert!(DESCRIBE_PROMPT.contains("one"));
         assert!(DESCRIBE_PROMPT.contains("sentence"));
         assert!(DESCRIBE_PROMPT.contains(&DESCRIBE_MAX.to_string()));
+    }
+
+    #[tokio::test]
+    async fn describe_refuses_soft_deleted_node_before_running() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::data::store::Store::open(&dir.path().join("clerse.db")).unwrap();
+        let proj = store.add_project("/tmp/describe-hidden", "demo").unwrap();
+        let app = App::for_test(store);
+        let root = app
+            .store
+            .insert_node(
+                proj.id,
+                None,
+                Role::User,
+                NodeStatus::Done,
+                NodeContent::default(),
+            )
+            .unwrap();
+        let a1 = app
+            .store
+            .insert_node(
+                proj.id,
+                Some(root.id),
+                Role::Assistant,
+                NodeStatus::Done,
+                NodeContent::default(),
+            )
+            .unwrap();
+        app.store.soft_delete_node(a1.id).unwrap();
+
+        let err = describe(&app, a1.id).await.unwrap_err();
+        assert_eq!(err.code, ErrorCode::NotFound, "{err:?}");
+
+        app.store.soft_delete_node(root.id).unwrap();
+        let err_root = describe(&app, root.id).await.unwrap_err();
+        assert_eq!(err_root.code, ErrorCode::NotFound, "{err_root:?}");
+    }
+
+    #[test]
+    fn store_agent_description_refuses_to_overwrite_concurrent_owner_edit() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::data::store::Store::open(&dir.path().join("clerse.db")).unwrap();
+        let proj = store.add_project("/tmp/describe-race", "demo").unwrap();
+        let app = App::for_test(store);
+        let root = app
+            .store
+            .insert_node(
+                proj.id,
+                None,
+                Role::User,
+                NodeStatus::Done,
+                NodeContent::default(),
+            )
+            .unwrap();
+
+        // Owner types a description while `chat.describe` is in flight (started with None/None).
+        update_chat(
+            &app,
+            root.id,
+            ChatPatch {
+                title: None,
+                description: Some("Typed by owner".into()),
+                by: Author::Owner,
+                collection: None,
+                state: None,
+                off_canvas: None,
+            },
+        )
+        .unwrap();
+
+        let err = store_agent_description(&app, root.id, "Claude summary", None, None).unwrap_err();
+        assert_eq!(err.code, ErrorCode::Busy, "{err:?}");
+        let stored = app.store.get_node(root.id).unwrap().unwrap();
+        assert_eq!(
+            stored.content.description.as_deref(),
+            Some("Typed by owner")
+        );
+        assert_eq!(stored.content.described_by, Some(Author::Owner));
+
+        // If the owner had already written that text BEFORE `chat.describe` started and did not
+        // change it while running, the explicit describe replaces it.
+        let updated = store_agent_description(
+            &app,
+            root.id,
+            "Claude summary",
+            Some("Typed by owner"),
+            Some(Author::Owner),
+        )
+        .unwrap();
+        assert_eq!(
+            updated.content.description.as_deref(),
+            Some("Claude summary")
+        );
+        assert_eq!(updated.content.described_by, Some(Author::Agent));
     }
 }
