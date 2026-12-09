@@ -574,7 +574,10 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         }
     }
     // A branch with no spot of its own (saved or dragged) follows its parent window: its row
-    // spot moved by as much as the parent is drawn away from the parent's row spot. Parents come
+    // spot moved by as much as the parent's bottom-right corner (where `branches::place` opens a
+    // first branch) is drawn away from where the row layout put it, so a moved or resized parent
+    // takes its branches along. A later sibling keeps its offset from the corner, so it does not
+    // re-stack when the one above it was moved (the artifact places a branch once). Parents come
     // first (tree order), so a branch of a branch follows its parent's final rect.
     let own_spot = |id: WinId| {
         ui.win_pos.contains_key(&id)
@@ -587,10 +590,11 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
             .find(|w| Some(w.id) == chat_win)
             .map_or(out.main, |w| w.rect);
         let mut drawn: Vec<Rect> = Vec::with_capacity(branches.len());
+        let corner = |r: &Rect| (r.x + r.w, r.y + r.h);
         for (k, &(ti, parent)) in branches.iter().enumerate() {
             let (laid, now) = match parent {
-                Some(p) => (out.branches[p], drawn[p]),
-                None => (out.main, chat_rect),
+                Some(p) => (corner(&out.branches[p]), corner(&drawn[p])),
+                None => (corner(&out.main), corner(&chat_rect)),
             };
             let id = threads[ti].head as WinId;
             let Some(w) = d.scene.windows.iter_mut().find(|w| w.id == id) else {
@@ -598,8 +602,8 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
                 continue;
             };
             if !own_spot(id) {
-                w.rect.x = out.branches[k].x + now.x - laid.x;
-                w.rect.y = out.branches[k].y + now.y - laid.y;
+                w.rect.x = out.branches[k].x + now.0 - laid.0;
+                w.rect.y = out.branches[k].y + now.1 - laid.1;
             }
             drawn.push(w.rect);
         }

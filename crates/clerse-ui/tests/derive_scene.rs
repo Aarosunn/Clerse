@@ -367,6 +367,32 @@ fn a_branch_with_no_saved_spot_follows_its_parent_and_a_saved_spot_wins() {
     assert_eq!(r(&d, 8), r(&before, 8), "the sibling does not re-stack");
 }
 
+/// R-A6: a resized chat (bigger or smaller) takes its unsaved branches to its drawn corner; the
+/// next sibling stays stacked under the first.
+#[test]
+fn unsaved_branches_open_off_a_resized_chats_drawn_corner() {
+    // 5 forks reply 2, 8 forks reply 4 (5's sibling).
+    let mut nodes = chain();
+    nodes.extend([u(5, Some(2)), a(6, 5), u(8, Some(4))]);
+    let m = model(nodes);
+    let mut ui = UiState {
+        fork_heads: [8].into(),
+        ..Default::default()
+    };
+    for size in [(1200., 1000.), (500., 400.)] {
+        ui.win_size.insert(1, size);
+        let d = run(&m, &ui);
+        let (c, b5, b8) = (win(&d, 1).rect, win(&d, 5).rect, win(&d, 8).rect);
+        assert_eq!((c.w, c.h), size);
+        assert_eq!(
+            (b5.x, b5.y),
+            (c.x + c.w + 24., c.y + c.h + 24.),
+            "first branch at the drawn corner of a {size:?} chat"
+        );
+        assert_eq!((b8.x, b8.y), (b5.x, b5.y + b5.h + 24.));
+    }
+}
+
 fn tool(name: &str, input: Value, result: Option<&str>, is_error: bool) -> ToolCall {
     ToolCall {
         id: format!("t-{name}"),

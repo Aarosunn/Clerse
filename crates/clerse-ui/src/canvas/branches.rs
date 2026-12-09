@@ -10,9 +10,9 @@
 //!
 //! The artifact places a branch once, when it opens, and keeps that spot (`b.pos`); a saved spot
 //! always wins. Here a branch with no saved spot is derived every frame: its row-layout spot,
-//! moved by as much as its parent window is drawn away from the parent's own row-layout spot
-//! (derive). So it follows its parent, and a sibling never re-stacks because another one was
-//! dragged. It becomes fixed when first saved: a branch this client makes is saved as soon as its
+//! moved by as much as its parent window's bottom-right corner is drawn away from where the row
+//! layout put that corner (derive). So it follows a moved or resized parent, and a sibling never
+//! re-stacks because another one was dragged. It becomes fixed when first saved: a branch this client makes is saved as soon as its
 //! window shows (`Workbench::place_new_branch`, nudging what was there), and a drop saves the
 //! dropped chat's unsaved branches where they are (`drag::with_pushes`).
 //!
