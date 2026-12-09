@@ -575,7 +575,7 @@ impl ThreadWindow {
                     .child(list)
                     .into_any_element()
             }
-            Body::Image { media_type, bytes } => match self.picture(media_type, bytes) {
+            Body::Image { media_type, bytes } => match self.picture(media_type, &bytes.0) {
                 // Contain (gpui's default): the whole picture, aspect kept, inside the tab.
                 Some(p) => div()
                     .size_full()

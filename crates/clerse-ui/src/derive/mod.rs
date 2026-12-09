@@ -68,6 +68,8 @@ pub struct UiState {
     /// chat when it is made), so resizing the app does not resize it. By window id; a stored
     /// size (`canvas.set` w/h) still wins over it. In memory: the next launch measures again.
     pub chat_size: HashMap<WinId, (f32, f32)>,
+    /// Decoded image tabs cached by `(ViewId, tab)` and content fingerprint across `derive()`s.
+    pub image_cache: viewer::ImageCache,
 }
 
 impl UiState {

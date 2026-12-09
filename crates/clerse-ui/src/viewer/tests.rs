@@ -463,6 +463,70 @@ fn an_image_tab_draws_its_picture_from_the_bytes_it_holds() {
 }
 
 #[test]
+fn image_tab_reuses_cached_decoded_bytes_across_derives() {
+    use base64::Engine;
+    let b1 = [0x89u8, b'P', b'N', b'G', 1, 2, 3];
+    let b2 = [0x89u8, b'P', b'N', b'G', 9, 8, 7];
+    let d1 = base64::engine::general_purpose::STANDARD.encode(b1);
+    let d2 = base64::engine::general_purpose::STANDARD.encode(b2);
+
+    let mut m = model();
+    m.projects.push(clerse_protocol::Project {
+        id: 1,
+        name: "p".into(),
+        path: "/w".into(),
+        state: clerse_protocol::ItemState::Active,
+        collection_id: 0,
+        created_at: 0,
+        restored_at: None,
+    });
+    m.apply(Event::ViewUpdated {
+        view: view(
+            7,
+            ViewState::Open,
+            vec![tab_of_kind(ViewKind::Image, None, Some(&d1))],
+        ),
+    });
+    let mut ui = crate::derive::UiState::default();
+    let img_bytes = |s: &crate::canvas::scene::Scene| -> std::sync::Arc<[u8]> {
+        let w = s
+            .windows
+            .iter()
+            .find(|w| w.id == view_win(7))
+            .unwrap_or_else(|| {
+                let ids: Vec<_> = s.windows.iter().map(|w| (w.id, &w.title)).collect();
+                panic!("image view window not found in {ids:?}")
+            });
+        let Body::Image { bytes, .. } = &w.body else {
+            panic!("expected Body::Image, got {:?}", w.body);
+        };
+        bytes.0.clone()
+    };
+
+    let s1 = crate::derive::derive(&m, &ui, 0).scene;
+    let a1 = img_bytes(&s1);
+    assert_eq!(ui.image_cache.decodes(), 1);
+    ui.view_sel = Some(7);
+    let s2 = crate::derive::derive(&m, &ui, 1000).scene;
+    let a2 = img_bytes(&s2);
+    assert_eq!(ui.image_cache.decodes(), 1, "must not re-decode on derive");
+    assert!(
+        std::sync::Arc::ptr_eq(&a1, &a2),
+        "re-deriving an unchanged image tab must reuse the same Arc<[u8]>"
+    );
+
+    m.views[0].tabs[0].data = Some(d2);
+    let s3 = crate::derive::derive(&m, &ui, 2000).scene;
+    let a3 = img_bytes(&s3);
+    assert_eq!(ui.image_cache.decodes(), 2, "new content must decode once");
+    assert!(
+        !std::sync::Arc::ptr_eq(&a1, &a3),
+        "changing image content must decode fresh bytes"
+    );
+    assert_eq!(&*a3, &b2);
+}
+
+#[test]
 fn a_note_tab_is_an_editor_holding_its_text() {
     for text in ["", "hi"] {
         let tab = tab_of_kind(ViewKind::Note, Some(text), None);

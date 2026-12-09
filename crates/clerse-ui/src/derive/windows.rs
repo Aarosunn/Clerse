@@ -11,7 +11,8 @@ pub(super) fn view_window(
     rect: Rect,
 ) -> Win {
     let shown = shown_tab(ui, v);
-    let (kind, _, mut body) = viewer::tab_window(model, &v.tabs[shown]);
+    let (kind, _, mut body) =
+        viewer::tab_window_cached(model, (v.id, shown), &v.tabs[shown], &ui.image_cache);
     if v.tabs[shown].kind == clerse_protocol::ViewKind::Progress {
         body = viewer::progress_body(model, v, &v.tabs[shown]);
     }
