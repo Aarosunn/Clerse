@@ -18,7 +18,7 @@ pub fn all_names() -> Vec<&'static str> {
 
 /// Dev-only canvas fixtures (not mockups): `canvas-md` shows Markdown through the real parser;
 /// `splash` is the empty canvas with the launch splash over it (main.rs turns the splash on).
-pub const DEV: [&str; 30] = [
+pub const DEV: [&str; 31] = [
     "canvas-md",
     "splash",
     "canvas-turns",
@@ -69,6 +69,8 @@ pub const DEV: [&str; 30] = [
     "canvas-description",
     // C24b: canvas-1's chat with three subagents (running, done, failed), the running one's tab open.
     "canvas-agents",
+    // C18: canvas-1's chat whose last message has 3 attempts, the 2nd shown (it ran tools).
+    "canvas-attempts",
 ];
 
 /// Menu and overlay fixtures: loaded by `menu::load` (a `MenuScene`, not a [`Scene`]).
@@ -245,6 +247,7 @@ pub fn load(name: &str) -> Option<Scene> {
         "canvas-plus" => canvas_1(),
         "canvas-description" => canvas_description(),
         "canvas-agents" => canvas_agents(),
+        "canvas-attempts" => canvas_attempts(),
         "canvas-diff-failed" => canvas_diff(Some("Edit did not apply \u{b7} Nothing changed")),
         "canvas-resized" => canvas_resized(),
         "canvas-moved" => canvas_moved(),
@@ -436,6 +439,46 @@ fn canvas_cleared() -> Scene {
                 Item::Cleared { fresh: false },
                 user("Now the settings"),
                 asst(vec![s("Fresh session: I read the settings file")], vec![]),
+            ];
+        }
+    }
+    scene
+}
+
+/// C18: the main chat of canvas-1 whose last message was retried twice; the 2nd of its 3 attempts
+/// is shown, and its answer ran tools (the pill carries "ran tools").
+fn canvas_attempts() -> Scene {
+    let mut scene = canvas_1();
+    scene.links.clear();
+    let main = scene.selected;
+    for w in scene.windows.iter_mut().filter(|w| Some(w.id) == main) {
+        w.scroll_end = true;
+        if let Body::Thread { items, .. } = &mut w.body {
+            *items = vec![
+                user("Make the permission timeout a setting"),
+                asst(
+                    vec![s("Done: a clamped timeout field in PermissionSettings")],
+                    vec![],
+                ),
+                Item::User {
+                    blocks: paragraph(vec![s("Should Bash get a different timeout from Edit?")]),
+                    attempts: Some(clerse_theme::components::Attempts {
+                        index: 1,
+                        count: 3,
+                        ran_tools: true,
+                    }),
+                },
+                asst(
+                    vec![s("Probably: I checked how long each tool usually takes")],
+                    vec![],
+                ),
+                edit_group(false, false),
+                asst(
+                    vec![s(
+                        "Bash gets 30 s, Edit 120 s; anything unlisted keeps the default",
+                    )],
+                    vec![],
+                ),
             ];
         }
     }
