@@ -5690,3 +5690,162 @@ async fn subagent_fixture_emits_updates_lists_agent_and_isolates_subagent_tools(
     assert_eq!(ag.steps[0].status, clerse_protocol::TaskStatus::Completed);
     assert!(ag.ended_at.is_some_and(|e| e >= ag.started_at));
 }
+
+#[tokio::test]
+async fn chat_describe_runs_no_tools_aside_stores_agent_description_and_records_cost() {
+    // Replays recorded `model_haiku` (cost 0) for the turn and recorded `aside_A` (cost 0.0031064)
+    // for the one-shot describe aside turn.
+    let env = Env::with_aside("model_haiku", "aside_A", "").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let mut other = env.client().await;
+    other
+        .call("events.subscribe", json!({"project_id": pid}))
+        .await;
+
+    // Unknown chat and a chat with no turns/session yet return typed errors.
+    let unknown = c.try_call("chat.describe", json!({"chat_id": 999})).await;
+    assert_eq!(unknown.unwrap_err().0, wire_code(ErrorCode::NotFound));
+    let no_session = c.try_call("chat.describe", json!({"chat_id": root})).await;
+    let (code, msg) = no_session.unwrap_err();
+    assert_eq!(code, wire_code(ErrorCode::BadRequest));
+    assert!(msg.contains("nothing to describe yet"), "{msg}");
+
+    // Run one turn with an explicit model so we verify the chat's model reaches the aside command.
+    let started = c
+        .call(
+            "turn.send",
+            json!({"node_id": root, "prompt": "hi", "model": "haiku"}),
+        )
+        .await;
+    let a1 = started["assistant_node"]["id"].as_i64().unwrap();
+    c.wait_event(|e| matches!(e, Event::Result { node_id, .. } if *node_id == a1))
+        .await;
+
+    // Non-root node is refused.
+    let not_root = c.try_call("chat.describe", json!({"chat_id": a1})).await;
+    assert_eq!(not_root.unwrap_err().0, wire_code(ErrorCode::BadRequest));
+
+    // `aside_A.ndjson` returns this 163-char sentence (within MAX = 200).
+    let expected = "Your first message was: \"Use your task list tool to write a 3-step plan \
+for adding a README, then mark step 1 done and update the list. Do not run anything else.\"";
+
+    let resp = c.call("chat.describe", json!({"chat_id": root})).await;
+    assert_eq!(resp, json!({"description": expected}));
+
+    // Other subscribed clients receive the existing `node_updated` event with `described_by: agent`.
+    other
+        .wait_event(|e| {
+            matches!(
+                e,
+                Event::NodeUpdated { node }
+                    if node.id == root
+                        && node.content.description.as_deref() == Some(expected)
+                        && node.content.described_by == Some(clerse_protocol::Author::Agent)
+            )
+        })
+        .await;
+
+    // Stored on the root node, NOT shown in btw history (`aside.list`).
+    let nodes = c.nodes(pid).await;
+    assert_eq!(nodes[0].content.description.as_deref(), Some(expected));
+    assert_eq!(
+        nodes[0].content.described_by,
+        Some(clerse_protocol::Author::Agent)
+    );
+    let asides = c.call("aside.list", json!({"project_id": pid})).await;
+    assert_eq!(asides, json!([]));
+
+    // Inspect fake-claude's log: second spawn is the describe aside (no tools, chat's model,
+    // no permission bridge, no session persistence, forked resume, fixed prompt on stdin).
+    let log = env.log();
+    let argvs: Vec<&str> = log
+        .lines()
+        .filter_map(|l| l.strip_prefix("argv "))
+        .collect();
+    assert_eq!(argvs.len(), 2, "{log}");
+    let desc_argv = argvs[1];
+    assert!(desc_argv.contains("--tools  "), "{desc_argv}");
+    assert!(desc_argv.contains("--model haiku"), "{desc_argv}");
+    assert!(
+        desc_argv.contains("--permission-mode manual"),
+        "{desc_argv}"
+    );
+    assert!(
+        desc_argv.contains("--permission-prompts none"),
+        "{desc_argv}"
+    );
+    assert!(
+        desc_argv.contains("--no-session-persistence"),
+        "{desc_argv}"
+    );
+    assert!(desc_argv.contains("--resume "), "{desc_argv}");
+    assert!(desc_argv.contains("--fork-session"), "{desc_argv}");
+    assert!(
+        !desc_argv.contains("--permission-prompt-tool"),
+        "{desc_argv}"
+    );
+    let stdins: Vec<&str> = log
+        .lines()
+        .filter_map(|l| l.strip_prefix("stdin "))
+        .collect();
+    let desc_stdin = stdins
+        .iter()
+        .rev()
+        .find(|l| l.contains("describing what this chat is about"))
+        .unwrap_or_else(|| panic!("describe prompt missing from stdin log:\n{log}"));
+    assert!(desc_stdin.contains("200 characters"), "{desc_stdin}");
+
+    // Costs are recorded like an aside's and rolled up into `usage.cost`.
+    let cost: clerse_protocol::CostReport = serde_json::from_value(
+        c.call("usage.cost", json!({"days": 7, "tz_offset_min": 0}))
+            .await,
+    )
+    .unwrap();
+    assert!((cost.total_usd - 0.0031064).abs() < 1e-9, "{cost:?}");
+    assert_eq!(cost.by_chat.len(), 1);
+    assert_eq!(cost.by_chat[0].root_node, root);
+    assert!((cost.by_chat[0].usd - 0.0031064).abs() < 1e-9);
+
+    // Explicit `chat.describe` ("Let Claude write it") replaces a prior owner description.
+    c.call(
+        "chat.update",
+        json!({"node_id": root, "by": "owner", "description": "Owner text"}),
+    )
+    .await;
+    let resp2 = c.call("chat.describe", json!({"chat_id": root})).await;
+    assert_eq!(resp2, json!({"description": expected}));
+    let nodes = c.nodes(pid).await;
+    assert_eq!(nodes[0].content.description.as_deref(), Some(expected));
+    assert_eq!(
+        nodes[0].content.described_by,
+        Some(clerse_protocol::Author::Agent)
+    );
+}
+
+#[tokio::test]
+async fn chat_describe_failed_answer_leaves_description_unchanged() {
+    let env = Env::with_aside("model_haiku", "api_error", "").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    c.turn(root, "hi").await;
+    c.call(
+        "chat.update",
+        json!({"node_id": root, "by": "owner", "description": "Keep me"}),
+    )
+    .await;
+
+    let err = c.try_call("chat.describe", json!({"chat_id": root})).await;
+    assert_eq!(err.unwrap_err().0, wire_code(ErrorCode::Internal));
+
+    let nodes = c.nodes(pid).await;
+    assert_eq!(nodes[0].content.description.as_deref(), Some("Keep me"));
+    assert_eq!(
+        nodes[0].content.described_by,
+        Some(clerse_protocol::Author::Owner)
+    );
+    assert_eq!(
+        c.call("aside.list", json!({"project_id": pid})).await,
+        json!([])
+    );
+}

@@ -85,7 +85,9 @@ pub async fn accept_loop(app: Arc<App>, listener: UnixListener) {
 
 /// One task per connection; one loop writes both responses and events. `biased` drains queued
 /// events before reading the next request, so a client sees each response followed by the
-/// events it caused, before anything about its next request.
+/// events it caused, before anything about its next request. Long-running async RPCs
+/// (`chat.describe`) run on spawned tasks and deliver their responses through `resp_tx` so
+/// events and other RPCs on the same connection never block.
 async fn serve(app: Arc<App>, stream: UnixStream) {
     let (rd, mut wr) = stream.into_split();
     let mut rd = BufReader::new(rd);
@@ -94,6 +96,7 @@ async fn serve(app: Arc<App>, stream: UnixStream) {
         project: None,
         rx: Some(app.events.subscribe()),
     };
+    let (resp_tx, mut resp_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
     loop {
         let out = tokio::select! {
             biased;
@@ -101,9 +104,13 @@ async fn serve(app: Arc<App>, stream: UnixStream) {
                 Some(ev) => encode(&ev),
                 None => { sub.rx = None; continue } // channel closed; don't spin on it
             },
+            Some(resp) = resp_rx.recv() => resp,
             line = read_line(&mut rd, &mut buf) => match line {
                 Line::Got(line) if line.trim().is_empty() => continue,
-                Line::Got(line) => encode(&handle_line(&app, &line, &mut sub)),
+                Line::Got(line) => match handle_line(&app, &line, &mut sub, &resp_tx) {
+                    Some(resp) => encode(&resp),
+                    None => continue,
+                },
                 Line::TooLong => {
                     // Answer, then drop the connection: the rest of the line cannot be trusted.
                     let r = Response {
@@ -212,26 +219,50 @@ async fn next_event(sub: &mut Sub) -> Option<Event> {
     }
 }
 
-fn handle_line(app: &Arc<App>, line: &str, sub: &mut Sub) -> Response {
+fn handle_line(
+    app: &Arc<App>,
+    line: &str,
+    sub: &mut Sub,
+    resp_tx: &tokio::sync::mpsc::UnboundedSender<String>,
+) -> Option<Response> {
     let outcome = |r: Result<Value, RpcError>| match r {
         Ok(v) => Outcome::Result(v),
         Err(e) => Outcome::Error(e),
     };
     match serde_json::from_str::<Request>(line) {
-        Ok(req) => Response {
+        Ok(Request {
+            id,
+            call: Call::ChatDescribe { chat_id },
+        }) => {
+            let app_c = app.clone();
+            let tx = resp_tx.clone();
+            app.spawn(async move {
+                let res = chat::describe(&app_c, chat_id).await.and_then(to_value);
+                let resp = Response {
+                    id,
+                    outcome: match res {
+                        Ok(v) => Outcome::Result(v),
+                        Err(e) => Outcome::Error(e),
+                    },
+                };
+                let _ = tx.send(encode(&resp));
+            });
+            None
+        }
+        Ok(req) => Some(Response {
             id: req.id,
             outcome: outcome(dispatch(app, req.call, sub)),
-        },
+        }),
         Err(e) => {
             // Echo the id back if the line got that far, so the client can match the error.
             let id = serde_json::from_str::<Value>(line)
                 .ok()
                 .and_then(|v| v["id"].as_u64())
                 .unwrap_or(0);
-            Response {
+            Some(Response {
                 id,
                 outcome: Outcome::Error(bad_request(format!("invalid request: {e}"))),
-            }
+            })
         }
     }
 }
@@ -653,6 +684,7 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
         }
         Call::ChatCommands { node_id } => to_value(commands::list(app, node_id)?),
         Call::SubagentList { node_id } => to_value(subagents::list(app, node_id)?),
+        Call::ChatDescribe { .. } => unreachable!("handled asynchronously in handle_line"),
     }
 }
 

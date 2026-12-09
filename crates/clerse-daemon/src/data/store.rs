@@ -650,6 +650,26 @@ impl Store {
 
     // ---------- asides ----------
 
+    /// Record cost and token usage of an internal one-shot aside (e.g. `chat.describe`, ADR 0014).
+    /// Stored in `asides` with `status = 'internal'` so `usage.cost` counts it alongside btws
+    /// while `list_asides` / `get_aside` / `aside.*` never expose it in btw history.
+    pub fn record_internal_aside_cost(
+        &self,
+        project_id: ProjectId,
+        node_id: NodeId,
+        fork_node_id: Option<NodeId>,
+        content: &NodeContent,
+    ) -> DbResult<AsideId> {
+        let now = now_ms();
+        let db = self.db();
+        db.execute(
+            "INSERT INTO asides (project_id, node_id, fork_node_id, status, question, content_json, created_at, updated_at)
+             VALUES (?1, ?2, ?3, 'internal', '', ?4, ?5, ?5)",
+            params![project_id, node_id, fork_node_id, to_json(content), now],
+        )?;
+        Ok(db.last_insert_rowid())
+    }
+
     pub fn insert_aside(
         &self,
         project_id: ProjectId,
@@ -742,18 +762,18 @@ impl Store {
     pub fn get_aside(&self, id: AsideId) -> DbResult<Option<Aside>> {
         self.db()
             .query_row(
-                &format!("{ASIDE_SELECT} WHERE id = ?1"),
+                &format!("{ASIDE_SELECT} WHERE id = ?1 AND status != 'internal'"),
                 [id],
                 aside_from_row,
             )
             .optional()
     }
 
-    /// Newest first, deleted ones left out.
+    /// Newest first, deleted and internal ones left out.
     pub fn list_asides(&self, project_id: ProjectId) -> DbResult<Vec<Aside>> {
         let db = self.db();
         let mut stmt = db.prepare(&format!(
-            "{ASIDE_SELECT} WHERE project_id = ?1 AND deleted_at IS NULL ORDER BY id DESC"
+            "{ASIDE_SELECT} WHERE project_id = ?1 AND deleted_at IS NULL AND status != 'internal' ORDER BY id DESC"
         ))?;
         stmt.query_map([project_id], aside_from_row)?.collect()
     }
@@ -761,14 +781,14 @@ impl Store {
     /// Stamps `deleted_at`; false when it already was.
     pub fn soft_delete_aside(&self, id: AsideId) -> DbResult<bool> {
         Ok(self.db().execute(
-            "UPDATE asides SET deleted_at = ?2 WHERE id = ?1 AND deleted_at IS NULL",
+            "UPDATE asides SET deleted_at = ?2 WHERE id = ?1 AND deleted_at IS NULL AND status != 'internal'",
             params![id, now_ms()],
         )? > 0)
     }
 
     pub fn restore_aside(&self, id: AsideId) -> DbResult<bool> {
         Ok(self.db().execute(
-            "UPDATE asides SET deleted_at = NULL WHERE id = ?1 AND deleted_at IS NOT NULL",
+            "UPDATE asides SET deleted_at = NULL WHERE id = ?1 AND deleted_at IS NOT NULL AND status != 'internal'",
             [id],
         )? > 0)
     }

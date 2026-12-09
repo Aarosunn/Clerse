@@ -313,6 +313,16 @@ pub enum Call {
     /// oldest first. Empty when none have run. `not_found` for an unknown node.
     #[serde(rename = "subagent.list")]
     SubagentList { node_id: NodeId },
+    /// → [`ChatDescribed`]. Runs a one-shot no-tools aside turn over `chat_id`'s session to write
+    /// a one-sentence description (at most 200 characters), stores it on the chat's root node
+    /// with `described_by = agent` and emits `node_updated` when changed (ADR 0014). Hidden from
+    /// `aside.list`; costs are recorded like an aside's. `not_found` for an unknown chat,
+    /// `bad_request` when `chat_id` is not a root or has no finished session yet ("nothing to
+    /// describe yet"), `busy` when already describing this chat or too many describes run,
+    /// `internal` when the aside fails or returns an empty answer (leaving any existing
+    /// description unchanged).
+    #[serde(rename = "chat.describe")]
+    ChatDescribe { chat_id: NodeId },
 }
 
 fn default_cost_days() -> u32 {
@@ -334,6 +344,11 @@ pub struct ProjectPatch {
 pub struct TurnStarted {
     pub user_node: Node,
     pub assistant_node: Node,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct ChatDescribed {
+    pub description: String,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

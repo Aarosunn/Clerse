@@ -932,4 +932,70 @@ mod tests {
         assert_eq!(r.by_canvas[0].chats, 1);
         assert!((r.by_canvas[0].usd - 3.75).abs() < 1e-9);
     }
+
+    #[test]
+    fn internal_aside_cost_is_counted_and_hidden_from_aside_history() {
+        let (_dir, store) = open_store();
+        let p = store.add_project("/tmp/desc-cost", "desc-cost").unwrap();
+        let u = store
+            .insert_node(
+                p.id,
+                None,
+                Role::User,
+                NodeStatus::Done,
+                NodeContent {
+                    text: "hello".into(),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let a = store
+            .insert_node(
+                p.id,
+                Some(u.id),
+                Role::Assistant,
+                NodeStatus::Done,
+                NodeContent {
+                    text: "world".into(),
+                    cost_usd: Some(0.50),
+                    model: Some("claude-haiku-5-5".into()),
+                    usage: Some(TurnUsage {
+                        input_tokens: 100,
+                        output_tokens: 50,
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let describe_content = NodeContent {
+            cost_usd: Some(0.15),
+            model: Some("claude-haiku-5-5".into()),
+            usage: Some(TurnUsage {
+                input_tokens: 20,
+                cache_read_input_tokens: 500,
+                output_tokens: 15,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let internal_id = store
+            .record_internal_aside_cost(p.id, u.id, Some(a.id), &describe_content)
+            .unwrap();
+
+        // Hidden from btw history and direct aside lookups.
+        assert!(store.list_asides(p.id).unwrap().is_empty());
+        assert!(store.get_aside(internal_id).unwrap().is_none());
+        assert!(!store.soft_delete_aside(internal_id).unwrap());
+
+        // Included in every cost breakdown for the chat and canvas.
+        let r = store.cost_report(7, 0, super::super::now_ms()).unwrap();
+        assert!((r.total_usd - 0.65).abs() < 1e-9, "{r:?}");
+        assert_eq!(r.by_chat.len(), 1);
+        assert_eq!(r.by_chat[0].root_node, u.id);
+        assert!((r.by_chat[0].usd - 0.65).abs() < 1e-9);
+        assert_eq!(r.by_chat[0].tokens, Some(685));
+        assert_eq!(r.by_canvas.len(), 1);
+        assert!((r.by_canvas[0].usd - 0.65).abs() < 1e-9);
+    }
 }

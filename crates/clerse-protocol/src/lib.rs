@@ -1329,4 +1329,34 @@ mod tests {
         assert_eq!(v["agent"]["status"], "done");
         assert_eq!(serde_json::from_value::<Event>(v).unwrap(), ev);
     }
+
+    #[test]
+    fn chat_describe_request_and_response_round_trip() {
+        let req = parse(json!({
+            "id": 42,
+            "method": "chat.describe",
+            "params": {"chat_id": 7}
+        }));
+        assert_eq!(
+            req,
+            Request {
+                id: 42,
+                call: Call::ChatDescribe { chat_id: 7 },
+            }
+        );
+        assert_eq!(
+            serde_json::to_value(&req).unwrap(),
+            json!({"id": 42, "method": "chat.describe", "params": {"chat_id": 7}})
+        );
+
+        let out = ChatDescribed {
+            description: "Debugging the Unix socket reconnect loop.".into(),
+        };
+        let v = serde_json::to_value(&out).unwrap();
+        assert_eq!(
+            v,
+            json!({"description": "Debugging the Unix socket reconnect loop."})
+        );
+        assert_eq!(serde_json::from_value::<ChatDescribed>(v).unwrap(), out);
+    }
 }

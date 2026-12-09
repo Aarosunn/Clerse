@@ -110,6 +110,34 @@ pub(crate) fn aside_command(
     resume: Option<&str>,
     resume_at: Option<&str>,
 ) -> Command {
+    build_aside_command(bin, cwd, TOOLS, true, model, effort, resume, resume_at)
+}
+
+/// One-shot description aside process (`chat.describe`, ADR 0014): shares the aside command path
+/// (`--permission-mode manual --permission-prompts none`, no permission bridge), passes NO tools
+/// (`--tools ""`), does not persist a throwaway transcript (`--no-session-persistence`), and uses
+/// the chat's model over a forked resume of its session.
+pub(crate) fn describe_command(
+    bin: &Path,
+    cwd: &Path,
+    model: Option<&str>,
+    resume: Option<&str>,
+    resume_at: Option<&str>,
+) -> Command {
+    build_aside_command(bin, cwd, "", false, model, None, resume, resume_at)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_aside_command(
+    bin: &Path,
+    cwd: &Path,
+    tools: &str,
+    persist_session: bool,
+    model: Option<&str>,
+    effort: Option<Effort>,
+    resume: Option<&str>,
+    resume_at: Option<&str>,
+) -> Command {
     let mut cmd = Command::new(bin);
     cmd.args([
         "-p",
@@ -120,12 +148,15 @@ pub(crate) fn aside_command(
         "--verbose",
         "--include-partial-messages",
         "--tools",
-        TOOLS,
+        tools,
         "--permission-mode",
         "manual",
         "--permission-prompts",
         "none",
     ]);
+    if !persist_session {
+        cmd.arg("--no-session-persistence");
+    }
     if let Some(m) = model {
         cmd.args(["--model", m]);
     }
@@ -359,5 +390,108 @@ mod tests {
                 .windows(2)
                 .any(|w| w == ["--permission-mode", "manual"])
         );
+    }
+
+    #[test]
+    fn chat_command_tools_allowlist_stays_unchanged() {
+        // ADR 0010 & ADR 0014: no describe tool is added to the chat or btw `--tools` allowlist,
+        // keeping the prompt-cache prefix byte-for-byte unchanged.
+        const EXPECTED_TOOLS: &str = "Task,Bash,Read,Edit,Write,Glob,Grep,NotebookEdit,WebSearch,\
+WebFetch,Skill,ToolSearch,Monitor,TaskStop,TaskCreate,TaskUpdate,TaskList,AskUserQuestion,\
+ExitPlanMode";
+        for cmd in [
+            command(
+                Path::new("claude"),
+                Path::new("/"),
+                None,
+                None,
+                PermissionMode::Ask,
+                None,
+                None,
+            ),
+            aside_command(Path::new("claude"), Path::new("/"), None, None, None, None),
+        ] {
+            let args: Vec<String> = cmd
+                .as_std()
+                .get_args()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect();
+            let i = args.iter().position(|a| a == "--tools").expect("--tools");
+            assert_eq!(args[i + 1], EXPECTED_TOOLS);
+        }
+    }
+
+    #[test]
+    fn describe_command_has_no_tools_uses_chat_model_and_never_prompts() {
+        let cmd = describe_command(
+            Path::new("claude"),
+            Path::new("/"),
+            Some("sonnet"),
+            Some("S"),
+            Some("U"),
+        );
+        let std = cmd.as_std();
+        let args: Vec<String> = std
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert!(args.windows(2).any(|w| w == ["--tools", ""]), "{args:?}");
+        assert!(
+            args.windows(2).any(|w| w == ["--model", "sonnet"]),
+            "{args:?}"
+        );
+        assert!(
+            args.windows(2)
+                .any(|w| w == ["--permission-mode", "manual"]),
+            "{args:?}"
+        );
+        assert!(
+            args.windows(2)
+                .any(|w| w == ["--permission-prompts", "none"]),
+            "{args:?}"
+        );
+        assert!(
+            args.iter().any(|a| a == "--no-session-persistence"),
+            "{args:?}"
+        );
+        assert!(
+            args.windows(5).any(|w| w
+                == [
+                    "--resume",
+                    "S",
+                    "--resume-session-at",
+                    "U",
+                    "--fork-session"
+                ]),
+            "{args:?}"
+        );
+        assert!(!args.iter().any(|a| a == "--permission-prompt-tool"));
+        assert!(!args.iter().any(|a| a == "--effort"));
+        for banned in [
+            "--dangerously-skip-permissions",
+            "--allow-dangerously-skip-permissions",
+            "bypassPermissions",
+            "auto",
+            "acceptEdits",
+            "dontAsk",
+        ] {
+            assert!(!args.iter().any(|a| a == banned), "{banned} in {args:?}");
+        }
+        let removed: Vec<_> = std
+            .get_envs()
+            .filter(|(_, v)| v.is_none())
+            .map(|(k, _)| k.to_string_lossy().into_owned())
+            .collect();
+        for k in SCRUBBED_ENV {
+            assert!(removed.contains(&k.to_string()), "{k} not scrubbed");
+        }
+
+        let no_model: Vec<String> =
+            describe_command(Path::new("claude"), Path::new("/"), None, None, None)
+                .as_std()
+                .get_args()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect();
+        assert!(!no_model.iter().any(|a| a == "--model"));
     }
 }

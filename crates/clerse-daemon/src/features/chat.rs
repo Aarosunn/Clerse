@@ -6,16 +6,26 @@
 //! soft: nothing here deletes a row.
 
 use crate::App;
-use crate::drivers::claude::{bad_request, internal};
-use crate::features::collections;
+use crate::drivers::claude::{bad_request, describe_command, internal, setting_str};
+use crate::features::{btw, collections};
 use clerse_protocol::{
-    Author, CollectionId, Event, ItemState, Node, Project, ProjectId, ProjectPatch, RpcError,
+    Author, ChatDescribed, CollectionId, EndReason, ErrorCode, Event, ItemState, Node, NodeId,
+    NodeStatus, Project, ProjectId, ProjectPatch, Role, RpcError,
 };
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 const MAX_TITLE: usize = 120;
 const MAX_DESCRIPTION: usize = 400;
 const MAX_COLLECTION: usize = 60;
+/// Maximum length of a Claude-generated chat description (matches `const MAX = 200` in
+/// `artifact/index.html`).
+pub(crate) const DESCRIBE_MAX: usize = 200;
+/// Maximum number of concurrent `chat.describe` aside turns across all chats.
+const MAX_DESCRIBING: usize = 2;
+/// Fixed prompt for `chat.describe` (ADR 0014): one plain sentence describing the chat.
+pub(crate) const DESCRIBE_PROMPT: &str = "Write one plain sentence (at most 200 characters) \
+describing what this chat is about. Reply with only that sentence — no quotes, markdown, or preamble.";
 
 pub struct ChatPatch {
     pub title: Option<String>,
@@ -206,18 +216,205 @@ pub fn update_projects(app: &Arc<App>, patches: &[ProjectPatch]) -> Result<Vec<P
     Ok(done.into_iter().map(|(p, _)| p).collect())
 }
 
-/// At most `max` characters, cut at a word and ended with "…".
-pub(crate) fn shorten(s: &str, max: usize) -> String {
-    let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
+/// Frees the per-chat `chat.describe` slot however the call ends.
+struct DescribeSlot(Arc<App>, NodeId);
+impl Drop for DescribeSlot {
+    fn drop(&mut self) {
+        self.0
+            .describing
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.1);
+    }
+}
+
+/// `chat.describe` (ADR 0014): run a one-shot no-tools aside turn over `chat_id`'s session to
+/// write a one-sentence description (at most [`DESCRIBE_MAX`] characters), store it on the chat's
+/// root node with `described_by = agent` (emitting `node_updated` when changed), and return it.
+/// Not recorded in btw history (`aside.list`); costs are recorded like an aside's.
+pub async fn describe(app: &Arc<App>, chat_id: NodeId) -> Result<ChatDescribed, RpcError> {
+    let root = app
+        .store
+        .get_node(chat_id)
+        .map_err(internal)?
+        .ok_or_else(|| not_found("chat", chat_id))?;
+    if root.parent_id.is_some() {
+        return Err(bad_request("chat.describe takes the chat's root node"));
+    }
+    let project = app
+        .store
+        .get_project(root.project_id)
+        .map_err(internal)?
+        .ok_or_else(|| internal("chat's project is missing"))?;
+
+    let chain =
+        describe_chain(app, chat_id)?.ok_or_else(|| bad_request("nothing to describe yet"))?;
+    let fork = btw::resolve_fork(app, &chain)?;
+    if fork.resume.is_none() {
+        return Err(bad_request("nothing to describe yet"));
+    }
+
+    // One describe per chat at a time, capped across chats so repeated clicks cannot flood CLI spawns.
+    {
+        let mut active = app.describing.lock().unwrap_or_else(|e| e.into_inner());
+        if active.contains(&chat_id) {
+            return Err(RpcError::new(
+                ErrorCode::Busy,
+                "this chat is already being described",
+            ));
+        }
+        if active.len() >= MAX_DESCRIBING {
+            return Err(RpcError::new(
+                ErrorCode::Busy,
+                format!("{MAX_DESCRIBING} descriptions are already running"),
+            ));
+        }
+        active.insert(chat_id);
+    }
+    let _slot = DescribeSlot(app.clone(), chat_id);
+
+    let (text, fallback) = btw::compose_prompt(&chain, fork.fork_idx, DESCRIBE_PROMPT);
+    let bin = setting_str(app, "claude_bin")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| app.claude_bin.clone());
+    let cmd_for = |resume: Option<&str>, at: Option<&str>| {
+        describe_command(
+            &bin,
+            Path::new(&project.path),
+            fork.model.as_deref(),
+            resume,
+            at,
+        )
+    };
+    let cmd = cmd_for(fork.resume.as_deref(), fork.resume_at.as_deref());
+    let retry = Some((cmd_for(None, None), fallback));
+
+    let out = btw::run_one_shot(app, &bin, cmd, text, retry, fork.cost_base).await;
+
+    // Record spend like an aside's (even if the answer was empty or errored after billing),
+    // invisible to btw history (`status = 'internal'`).
+    if (out.content.cost_usd.is_some() || out.content.usage.is_some())
+        && let Err(e) = app.store.record_internal_aside_cost(
+            project.id,
+            chat_id,
+            fork.resume_node,
+            &out.content,
+        )
+    {
+        eprintln!("clerse-daemon: could not record chat.describe cost for {chat_id}: {e}");
+    }
+
+    if out.end != EndReason::Completed {
+        return Err(RpcError::new(
+            ErrorCode::Internal,
+            out.error
+                .unwrap_or_else(|| "claude failed to describe the chat".into()),
+        ));
+    }
+
+    let Some(description) = clean_description(&out.text, DESCRIBE_MAX) else {
+        return Err(RpcError::new(
+            ErrorCode::Internal,
+            "claude returned an empty description",
+        ));
+    };
+
+    store_agent_description(app, chat_id, &description)?;
+    Ok(ChatDescribed { description })
+}
+
+/// Find the chain of `chat_id` ending at a node that reaches a finished assistant session:
+/// prefers the chat's main line (`line_tip`), falling back to the newest live finished reply in
+/// its subtree (e.g. when the first branch errored and a retry branch succeeded).
+fn describe_chain(app: &Arc<App>, chat_id: NodeId) -> Result<Option<Vec<Node>>, RpcError> {
+    if let Some(tip_id) = app.store.line_tip(chat_id).map_err(internal)?
+        && let Some(tip) = app.store.get_node(tip_id).map_err(internal)?
+    {
+        let mut chain = app.store.ancestors(tip.id).map_err(internal)?;
+        chain.push(tip);
+        if btw::fork_point(&chain).is_some() {
+            return Ok(Some(chain));
+        }
+    }
+    let mut sub = app.store.subtree(chat_id).map_err(internal)?;
+    sub.sort_by_key(|a| std::cmp::Reverse(a.id));
+    for n in sub {
+        if n.role == Role::Assistant
+            && n.status == NodeStatus::Done
+            && n.claude_session_id.is_some()
+            && !app.store.is_hidden(n.id).map_err(internal)?
+        {
+            let mut chain = app.store.ancestors(n.id).map_err(internal)?;
+            chain.push(n);
+            return Ok(Some(chain));
+        }
+    }
+    Ok(None)
+}
+
+/// Write an explicitly requested Claude description (`chat.describe`) on the chat's root node with
+/// `described_by = agent` and emit `node_updated` if anything changed. Unlike passive `chat.update`
+/// with `by: agent`, this replaces an owner-written description because the owner asked Claude to
+/// write it.
+fn store_agent_description(
+    app: &Arc<App>,
+    chat_id: NodeId,
+    description: &str,
+) -> Result<Node, RpcError> {
+    let mut changed = false;
+    let node = app
+        .store
+        .patch_node(chat_id, |node| {
+            let before = node.content.clone();
+            node.content.description = Some(description.to_owned());
+            node.content.described_by = Some(Author::Agent);
+            changed = node.content != before;
+            Ok::<(), RpcError>(())
+        })
+        .map_err(internal)?
+        .ok_or_else(|| not_found("chat", chat_id))??;
+    if changed {
+        app.emit(node.project_id, Event::NodeUpdated { node: node.clone() });
+    }
+    Ok(node)
+}
+
+/// Trim, collapse whitespace, and cut to at most `max` characters at a word boundary (ending with
+/// `…`). Returns `None` when empty after cleaning.
+pub(crate) fn clean_description(raw: &str, max: usize) -> Option<String> {
+    if max == 0 {
+        return None;
+    }
+    let s = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    if s.is_empty() {
+        return None;
+    }
     if s.chars().count() <= max {
-        return s;
+        return Some(s);
+    }
+    if max == 1 {
+        return Some("…".into());
     }
     let cut: String = s.chars().take(max - 1).collect();
-    let cut = match cut.rfind(' ') {
-        Some(i) if cut[..i].chars().count() > max * 6 / 10 => &cut[..i],
-        _ => &cut,
+    let at_word_end = s.chars().nth(max - 1) == Some(' ');
+    let slice = if at_word_end {
+        cut.as_str()
+    } else {
+        match cut.rfind(' ') {
+            Some(i) if cut[..i].chars().count() > max * 6 / 10 => &cut[..i],
+            _ => cut.as_str(),
+        }
     };
-    format!("{}…", cut.trim_end_matches([',', ';', ':', '.', ' ']))
+    let trimmed = slice.trim_end_matches([',', ';', ':', '.', ' ']);
+    if trimmed.is_empty() {
+        return None;
+    }
+    Some(format!("{trimmed}…"))
+}
+
+/// At most `max` characters, cut at a word and ended with "…".
+pub(crate) fn shorten(s: &str, max: usize) -> String {
+    clean_description(s, max).unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -230,5 +427,73 @@ mod tests {
         let s = shorten("alpha beta gamma delta epsilon", 20);
         assert!(s.ends_with('…') && s.chars().count() <= 20, "{s}");
         assert_eq!(s, "alpha beta gamma…");
+    }
+
+    #[test]
+    fn clean_description_trims_collapses_and_rejects_empty() {
+        assert_eq!(clean_description("", DESCRIBE_MAX), None);
+        assert_eq!(clean_description("   \n\t  \r\n ", DESCRIBE_MAX), None);
+        assert_eq!(
+            clean_description(
+                "  Debugging\n\tthe   Unix   socket reconnect loop.  ",
+                DESCRIBE_MAX
+            )
+            .as_deref(),
+            Some("Debugging the Unix socket reconnect loop.")
+        );
+    }
+
+    #[test]
+    fn clean_description_cuts_to_max_at_word_boundary() {
+        // Exact boundary stays untouched without ellipsis.
+        let exact = "a".repeat(DESCRIBE_MAX);
+        assert_eq!(
+            clean_description(&exact, DESCRIBE_MAX).as_deref(),
+            Some(exact.as_str())
+        );
+
+        // Over MAX cuts at a word boundary, strips trailing punctuation, and fits within MAX.
+        let long = "Investigating why the daemon socket reconnects twice after waking from suspend \
+                    when multiple chats are streaming concurrently and a linked View has pending \
+                    changes waiting to be flushed to disk right now.";
+        assert!(long.chars().count() > DESCRIBE_MAX);
+        let out = clean_description(long, DESCRIBE_MAX).unwrap();
+        assert!(out.ends_with('…'), "{out}");
+        assert!(out.chars().count() <= DESCRIBE_MAX, "{out}");
+        // Must not end mid-word: the text before '…' is a prefix ending on a word boundary.
+        let body = out.trim_end_matches('…');
+        assert!(long.starts_with(body), "{out}");
+        assert!(
+            matches!(
+                long[body.len()..].chars().next(),
+                Some(' ' | ',' | ';' | ':' | '.')
+            ),
+            "cut mid-word: {out}"
+        );
+
+        // Exact word boundary right before the ellipsis keeps the complete word.
+        assert_eq!(
+            clean_description("one two three four five", 19).as_deref(),
+            Some("one two three four…")
+        );
+
+        // Single overlong token with no spaces hard-cuts cleanly.
+        let token = "x".repeat(30);
+        let cut = clean_description(&token, 10).unwrap();
+        assert_eq!(cut.chars().count(), 10);
+        assert!(cut.ends_with('…'));
+
+        // Multi-byte UTF-8 characters are counted by char, never panicking.
+        let utf8 = "Café résumé naïve — debugging Unicode handling across multiple workspaces";
+        let cut = clean_description(utf8, 25).unwrap();
+        assert!(cut.chars().count() <= 25, "{cut}");
+        assert!(cut.ends_with('…'));
+    }
+
+    #[test]
+    fn describe_prompt_asks_for_one_sentence_within_max() {
+        assert!(DESCRIBE_PROMPT.contains("one"));
+        assert!(DESCRIBE_PROMPT.contains("sentence"));
+        assert!(DESCRIBE_PROMPT.contains(&DESCRIBE_MAX.to_string()));
     }
 }

@@ -10,7 +10,9 @@ mod parser;
 mod tests;
 mod turn;
 
-pub(crate) use command::{KillGroup, aside_command, scrub_inherited_env, warn_unlisted};
+pub(crate) use command::{
+    KillGroup, aside_command, describe_command, scrub_inherited_env, warn_unlisted,
+};
 pub(crate) use parser::{
     CliEvent, CommandMeta, SubagentResultLine, SubagentToolResultLine, SubagentToolUseLine,
     TaskNotificationLine, TaskProgressLine, TaskStartedLine, is_resume_miss, parse_line, truncate,
