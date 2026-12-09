@@ -34,6 +34,22 @@ impl MarkPose {
             body_alpha: 1.,
         }
     }
+
+    /// The finished mark turned `deg` clockwise and scaled `k` about its centre (the rail logo's
+    /// turn when the menu closes, index.html `logoTurn`: from -90 degrees at 0.8 to rest).
+    pub fn turned(deg: f32, k: f32) -> Self {
+        let at = |outline: &[Pt]| {
+            outline
+                .iter()
+                .map(|&p| place(p, [0., 0.], deg, k, [0., 0.]))
+                .collect()
+        };
+        MarkPose {
+            body: at(&BODY),
+            pane: at(&PANE),
+            body_alpha: 1.,
+        }
+    }
 }
 
 // ---- the launch animation (ported from the approved preview `waiting.html`; in git history) ----
@@ -430,6 +446,18 @@ mod tests {
             .zip(b)
             .map(|(p, q)| (p[0] - q[0]).hypot(p[1] - q[1]))
             .fold(0., f32::max)
+    }
+
+    #[test]
+    fn a_turned_mark_is_the_resting_one_at_no_turn_and_a_quarter_round_at_minus_ninety() {
+        assert_eq!(MarkPose::turned(0., 1.), MarkPose::rest());
+        let quarter = MarkPose::turned(-90., 1.);
+        // Anticlockwise quarter turn (x, y) -> (y, -x), the points' order kept.
+        for (p, q) in BODY.iter().zip(&quarter.body) {
+            assert!((q[0] - p[1]).abs() < 1e-5 && (q[1] + p[0]).abs() < 1e-5);
+        }
+        let small = MarkPose::turned(0., 0.8);
+        assert!((small.body[0][0] - BODY[0][0] * 0.8).abs() < 1e-5);
     }
 
     #[test]

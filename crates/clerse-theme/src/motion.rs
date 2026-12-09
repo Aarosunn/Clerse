@@ -134,7 +134,17 @@ pub fn sidebar() -> Duration {
 
 /// CSS `cubic-bezier(.4, 0, .2, 1)` (the standard in-out curve): eased progress for time `t`.
 pub fn ease_in_out(t: f32) -> f32 {
-    let (x1, y1, x2, y2) = (0.4_f32, 0., 0.2_f32, 1.);
+    cubic_bezier((0.4, 0., 0.2, 1.), t)
+}
+
+/// CSS `cubic-bezier(.3, 1.5, .5, 1)`: runs past 1 and settles back (the rail logo's turn, index.html
+/// `logoTurn`).
+pub fn ease_overshoot(t: f32) -> f32 {
+    cubic_bezier((0.3, 1.5, 0.5, 1.), t)
+}
+
+/// The CSS `cubic-bezier(x1, y1, x2, y2)` curve at time `t` (0..1).
+fn cubic_bezier((x1, y1, x2, y2): (f32, f32, f32, f32), t: f32) -> f32 {
     let b = |a: f32, b: f32, s: f32| {
         3. * a * (1. - s).powi(2) * s + 3. * b * (1. - s) * s * s + s.powi(3)
     };
@@ -237,6 +247,15 @@ mod tests {
             assert!(y >= last - 1e-4);
             last = y;
         }
+    }
+
+    #[test]
+    fn the_logo_turn_curve_overshoots_and_lands_on_one() {
+        assert!(ease_overshoot(0.).abs() < 1e-3 && (ease_overshoot(1.) - 1.).abs() < 1e-3);
+        let top = (0..=100)
+            .map(|i| ease_overshoot(i as f32 / 100.))
+            .fold(0., f32::max);
+        assert!(top > 1.05, "{top}");
     }
 
     #[test]
