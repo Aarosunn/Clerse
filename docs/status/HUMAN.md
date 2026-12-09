@@ -72,13 +72,10 @@ Things the overnight agent could not do or decide alone. Nothing needed sudo.
       (8) R-Hfix minor: the collapsed sidebar's hover bulge can pop back after `?` / Waiting / Settings closes
       (`MenuView::set_scene` keeps `side_on` while covered; clear it there); nit: `hub/live/settings.rs:165`
       `st.sheet.when = None` is redundant after `cover_list()`.
-- [ ] **Port run night 1, cleanup (all git-ignored scratch, safe to delete once you have looked):**
-      `target-port-run/tmp/*`, `target-port-run/laneB`, `target-port-run/laneC`, `target-port-run/wt-H2b-t1*`; the
-      worktrees `target-port-run/wt-B` and `…/wt-C` with their target dirs `target-B` / `target-C` are kept for run 2
-      (`docs/plans/port-run-2.md`; remove them with `git worktree remove` if run 2 is dropped); `target-t1`; lane C's dev databases under its
-      `CLERSE_DATA_DIR`; misnamed H8a preview shots in `target-port-run/shots/`. The run's helpers (watcher,
-      watchdog timer, preview server, inhibitor) were stopped by the run at its end.
-      External-account scripts live in `target-port-run/bin/` (`run-c2`, `run-agy`, `run-retry`, `watch-agents.py`).
+- [x] **Port run night 1, cleanup:** done 2026-12-08 (scratch, lane dev databases, stale trees, `target-t1`,
+      misnamed H8a shots deleted; night 1 logs, page and shots moved to `target-port-run/night1/`; helpers stopped).
+      Kept for run 2: worktrees `target-port-run/wt-B` / `wt-C` and their target dirs `target-B` / `target-C`
+      (`git worktree remove` them if run 2 is dropped). External-account scripts: `target-port-run/bin/`.
 - [ ] **Persistent processes (ADR 0009), run 6 / review-7:** (1) background shells now die with their parked process
       (killed, evicted, idle timeout, daemon stop): wanted? Recorded trigger: `fixtures/claude/bg_idle.ndjson`, a finished
       shell wakes the CLI into a paid, unseen turn; the daemon kills such a process at once and logs it. (2) The default

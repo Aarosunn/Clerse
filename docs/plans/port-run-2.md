@@ -105,7 +105,8 @@ says which theme component draws each artifact element.
   column), a redirect line in `docs/status/port-run-state.md` ("part C continues in port-run-2-state.md"), and the
   HUMAN.md cleanup line (keep wt-B / wt-C / target-B / target-C for run 2).
 - Repo scripts (one commit, gate + e2e): `scripts/shot.sh` and `scripts/e2e-fake.sh` use
-  `${CARGO_TARGET_DIR:-$root/target}` for binaries and `${E2E_JOBS:-8}` / `${SHOT_JOBS:-8}` for `-j`, so a worktree
+  `${CARGO_TARGET_DIR:-$root/target}` for binaries and e2e's build uses `${E2E_JOBS:-8}` for `-j` (shot.sh does not
+  build), so a worktree
   lane runs them with its own target dir and `-j 4`.
 - Helpers in `target-port-run/bin/` (git-ignored, tested with throwaway prompts like night 1):
   - `run-c2`, `run-agy`: `CARGO_TARGET_DIR` for wt-C as for wt-B; `git add` / `git commit` allowed for builders,

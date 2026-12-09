@@ -1,5 +1,8 @@
 # Port run state
 
+> Night 1 ended after part H (2026-12-08). Part C continues in `docs/status/port-run-2-state.md`
+> (plan `docs/plans/port-run-2.md`); the C rows below are kept as night 1 left them.
+
 The one source of truth for `docs/plans/port-run.md`. Status: todo / doing / done / stuck / blocked by <id>.
 Re-read the plan's Rules and Watchdogs at every batch start. Calls = judgement calls made (one line, for the owner).
 
