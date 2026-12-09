@@ -545,7 +545,12 @@ impl Model {
             return false;
         };
         let content = &mut self.nodes[i].content;
-        let moved = epoch > content.window_session_epoch.unwrap_or(0);
+        // A window with no clear yet is in the epoch its head was made in (a branch made after
+        // a clear starts above 0).
+        let moved = epoch
+            > content
+                .window_session_epoch
+                .unwrap_or(content.session_epoch);
         if moved {
             content.window_session_epoch = Some(epoch);
         }
