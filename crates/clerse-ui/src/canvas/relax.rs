@@ -110,22 +110,15 @@ pub struct ChatSection {
 }
 
 /// Group the open chat sections' windows (`section >= layout::MAIN`) from `windows`, applying
-/// `overrides` (newly dropped top-lefts) on top. Deterministic order by `SectionId`.
-pub fn sections_from_windows(
-    windows: &[Win],
-    overrides: &[(WinId, (f32, f32))],
-) -> Vec<ChatSection> {
-    let over: HashMap<WinId, (f32, f32)> = overrides.iter().copied().collect();
+/// `overrides` (newly dropped or tiled rects) on top. Deterministic order by `SectionId`.
+pub fn sections_from_windows(windows: &[Win], overrides: &[(WinId, Rect)]) -> Vec<ChatSection> {
+    let over: HashMap<WinId, Rect> = overrides.iter().copied().collect();
     let mut by_section: BTreeMap<SectionId, Vec<Rect>> = BTreeMap::new();
     for w in windows {
         let Some(s) = w.section.filter(|&s| s >= layout::MAIN) else {
             continue;
         };
-        let mut r = w.rect;
-        if let Some(&(x, y)) = over.get(&w.id) {
-            r.x = x;
-            r.y = y;
-        }
+        let r = over.get(&w.id).copied().unwrap_or(w.rect);
         by_section.entry(s).or_default().push(r);
     }
     by_section

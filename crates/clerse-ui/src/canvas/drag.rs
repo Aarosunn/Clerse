@@ -222,18 +222,41 @@ pub fn with_pushes(
     is_branch: impl Fn(WinId) -> bool,
     has_spot: impl Fn(WinId) -> bool,
 ) -> Vec<(WinId, (f32, f32))> {
+    let size = |id: WinId| {
+        (windows.iter().find(|w| w.id == id)).map_or((0., 0.), |w| (w.rect.w, w.rect.h))
+    };
+    let to = to
+        .into_iter()
+        .map(|(id, (x, y))| {
+            let (w, h) = size(id);
+            (id, Rect { x, y, w, h })
+        })
+        .collect();
+    push_rects(windows, to, mover, pinned, is_branch, has_spot)
+        .into_iter()
+        .map(|(id, r)| (id, (r.x, r.y)))
+        .collect()
+}
+
+/// [`with_pushes`] for windows that also change size (Tidy's tiles): `to` holds their whole new
+/// rects, and so does the result.
+pub fn push_rects(
+    windows: &[Win],
+    to: Vec<(WinId, Rect)>,
+    mover: Option<Mover>,
+    pinned: &[WinId],
+    is_branch: impl Fn(WinId) -> bool,
+    has_spot: impl Fn(WinId) -> bool,
+) -> Vec<(WinId, Rect)> {
     if to.is_empty() || mover.is_none() {
         return to;
     }
     let mut order: Vec<WinId> = to.iter().map(|&(id, _)| id).collect();
-    let mut at: HashMap<WinId, (f32, f32)> = to.into_iter().collect();
-    let rect_of = |w: &Win, at: &HashMap<WinId, (f32, f32)>| {
-        at.get(&w.id)
-            .map_or(w.rect, |&(x, y)| Rect { x, y, ..w.rect })
-    };
-    // A new top-left for `id`; the first one for it adds it to the output, in order.
-    fn set(order: &mut Vec<WinId>, at: &mut HashMap<WinId, (f32, f32)>, id: WinId, xy: (f32, f32)) {
-        if at.insert(id, xy).is_none() {
+    let mut at: HashMap<WinId, Rect> = to.into_iter().collect();
+    let rect_of = |w: &Win, at: &HashMap<WinId, Rect>| at.get(&w.id).copied().unwrap_or(w.rect);
+    // A new rect for `id`; the first one for it adds it to the output, in order.
+    fn set(order: &mut Vec<WinId>, at: &mut HashMap<WinId, Rect>, id: WinId, r: Rect) {
+        if at.insert(id, r).is_none() {
             order.push(id);
         }
     }
@@ -269,19 +292,35 @@ pub fn with_pushes(
         for (w, n) in bs.iter().zip(&nudged) {
             let keep = settle && !has_spot(w.id) && !at.contains_key(&w.id);
             if n.rect != rect_of(w, &at) || keep {
-                set(&mut order, &mut at, w.id, (n.rect.x, n.rect.y));
+                set(&mut order, &mut at, w.id, n.rect);
             }
         }
     }
-    let dropped: Vec<(WinId, (f32, f32))> = order.iter().map(|id| (*id, at[id])).collect();
+    let dropped: Vec<(WinId, Rect)> = order.iter().map(|id| (*id, at[id])).collect();
     let deltas = relax::relax(&relax::sections_from_windows(windows, &dropped), mover);
     for w in windows {
         if let Some(&(dx, dy)) = w.section.and_then(|s| deltas.get(&s)) {
             let r = rect_of(w, &at);
-            set(&mut order, &mut at, w.id, (r.x + dx, r.y + dy));
+            let moved = Rect {
+                x: r.x + dx,
+                y: r.y + dy,
+                ..r
+            };
+            set(&mut order, &mut at, w.id, moved);
         }
     }
     order.iter().map(|id| (*id, at[id])).collect()
+}
+
+/// The window that window `w` belongs to in `model`: a branch's parent window (the chat or a branch),
+/// a View's window (where it was made); `None` for a chat or a window `model` does not know.
+/// `win_of_node`: the window showing each node (`Derived::win_of_node`).
+pub fn owner_in(model: &Model, win_of_node: &HashMap<NodeId, WinId>, w: WinId) -> Option<WinId> {
+    let node = match crate::viewer::view_of_win(w) {
+        Some(v) => model.views.iter().find(|x| x.id == v)?.node_id,
+        None => model.nodes[model.index_of(w as NodeId)?].parent_id,
+    };
+    win_of_node.get(&node?).copied()
 }
 
 /// [`with_pushes`] for `model`'s windows: a branch is a thread whose head node has a parent; a
@@ -293,12 +332,24 @@ pub fn with_pushes_in(
     mover: Option<Mover>,
     pinned: &[WinId],
 ) -> Vec<(WinId, (f32, f32))> {
-    let is_branch = |id: WinId| {
-        (model.index_of(id as NodeId)).is_some_and(|i| model.nodes[i].parent_id.is_some())
-    };
-    let has_spot =
-        |id: WinId| (model.layout.as_ref()).is_some_and(|l| placement::find(l, id).is_some());
-    with_pushes(windows, to, mover, pinned, is_branch, has_spot)
+    with_pushes(
+        windows,
+        to,
+        mover,
+        pinned,
+        |id| is_branch_in(model, id),
+        |id| has_spot_in(model, id),
+    )
+}
+
+/// A thread window of `model` that is a branch: its head node has a parent.
+pub fn is_branch_in(model: &Model, id: WinId) -> bool {
+    (model.index_of(id as NodeId)).is_some_and(|i| model.nodes[i].parent_id.is_some())
+}
+
+/// Window `id` has a placement in `model`'s saved layout.
+pub fn has_spot_in(model: &Model, id: WinId) -> bool {
+    (model.layout.as_ref()).is_some_and(|l| placement::find(l, id).is_some())
 }
 
 /// Save windows `to` (their new top-lefts) as placements in one undo step named `label` (none
@@ -310,9 +361,6 @@ pub fn save_move(
     to: &[(WinId, (f32, f32))],
     label: Option<&str>,
 ) -> Vec<Call> {
-    if to.is_empty() {
-        return vec![];
-    }
     let saved: CanvasLayout = model.layout.clone().unwrap_or_default();
     let rects: HashMap<WinId, Rect> = to
         .iter()
@@ -321,13 +369,28 @@ pub fn save_move(
             (id, Rect { x, y, w, h })
         })
         .collect();
+    save_rects(model, windows, &rects, label)
+}
+
+/// Save windows as placements at `rects` (a size of 0 keeps the derived one) in one undo step
+/// named `label` (none with `None`). Nothing (no call, no step) when no placement changed.
+pub fn save_rects(
+    model: &mut Model,
+    windows: &[Win],
+    rects: &HashMap<WinId, Rect>,
+    label: Option<&str>,
+) -> Vec<Call> {
+    if rects.is_empty() {
+        return vec![];
+    }
+    let saved: CanvasLayout = model.layout.clone().unwrap_or_default();
     let nodes = &model.nodes;
     let is_root = |w: WinId| {
         nodes
             .iter()
             .any(|n| n.id as WinId == w && n.parent_id.is_none())
     };
-    let layout = placement::place(&saved, windows, &rects, is_root);
+    let layout = placement::place(&saved, windows, rects, is_root);
     // A window gone before the release (deleted by a daemon event) has no placement to change.
     if layout.windows == saved.windows {
         return vec![];
@@ -442,11 +505,7 @@ impl Workbench {
             .iter()
             .any(|n| n.id as WinId == id && n.parent_id.is_none());
         let windows = &self.scene.windows;
-        let node_win = |n: Option<NodeId>| n.and_then(|n| l.win_of_node.get(&n).copied());
-        let owner = |w: WinId| match crate::viewer::view_of_win(w) {
-            Some(v) => node_win(l.model.views.iter().find(|x| x.id == v)?.node_id),
-            None => node_win(l.model.nodes[l.model.index_of(w as NodeId)?].parent_id),
-        };
+        let owner = |w: WinId| owner_in(&l.model, &l.win_of_node, w);
         let start = carried(windows, id, is_chat, owner)
             .into_iter()
             .filter_map(|c| windows.iter().find(|w| w.id == c))
