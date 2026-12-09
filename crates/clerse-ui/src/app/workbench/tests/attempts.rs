@@ -226,6 +226,46 @@ fn flipping_away_from_an_edited_attempt_closes_its_editor(cx: &mut TestAppContex
     assert!(sent(&wb, cx).is_empty());
 }
 
+/// R-A7: a retry made elsewhere (another client, the socket) while reply 2 is selected: the
+/// selection would stay in the attempt no longer shown, and the next prompt would go there. It
+/// moves to the shown chain, so Enter continues the attempt on screen.
+#[gpui::test]
+fn a_selection_left_in_a_hidden_attempt_moves_to_the_shown_chain(cx: &mut TestAppContext) {
+    cx.update(crate::app::bind_keys);
+    let mut m = live_model();
+    m.nodes[0].content.text = "Make the timeout configurable".into();
+    m.select(Some(2));
+    let mut user = node(3, None, Role::User);
+    user.content.text = "Make the timeout configurable".into();
+    user.content.resend_of = Some(1);
+    for node in [user, node(4, Some(3), Role::Assistant)] {
+        m.apply(Event::NodeCreated { node });
+    }
+    assert_eq!(m.selected, Some(2));
+    let (wb, cx) = cx.add_window_view(|w, cx| Workbench::with_model(m, w, cx));
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    cx.update(|w, _| w.activate_window());
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    sent(&wb, cx);
+    assert_eq!(
+        wb.read_with(cx, |t, _| t.live_ref().unwrap().model.selected),
+        Some(4)
+    );
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("next");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(
+        sent(&wb, cx),
+        vec![Call::TurnSend {
+            node_id: 4,
+            prompt: "next".into(),
+            options: Default::default(),
+            attachments: vec![],
+        }]
+    );
+}
+
 /// F1a (ADR 0013 / 0015): a retry is a window of its own in the daemon. The mode read, the pill's
 /// pick and `/clear` name the shown attempt's daemon window; flipped back, the first attempt's.
 #[gpui::test]

@@ -65,6 +65,12 @@ impl Workbench {
         l.request_of_item = d.request_of_item;
         l.title_key = d.title_key;
         l.daemon_head = d.daemon_head;
+        // A selection inside an attempt that is not shown (a retry made elsewhere, a reload)
+        // would send the next prompt into that attempt: it moves to the window's shown chain,
+        // as a flip moves it (below, once the scene is in place).
+        let hidden_sel = (l.model.selected)
+            .filter(|s| d.hidden.contains(s))
+            .and_then(|s| l.win_of_node.get(&s).copied());
         // A window's stored mode (its pill) is the daemon's: read it when its daemon window
         // first shows (a retry shown is another daemon window).
         let asks: Vec<clerse_protocol::Call> = (scene.windows.iter())
@@ -105,6 +111,9 @@ impl Workbench {
             .cursor
             .is_some_and(|(w, _)| !self.windows.contains_key(&w));
         self.scene = scene;
+        if let Some(win) = hidden_sel {
+            self.click_window(win, None, cx);
+        }
         self.place_new_branch();
         self.add_link_preview();
         self.sync(cx);

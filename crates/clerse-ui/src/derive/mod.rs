@@ -154,6 +154,9 @@ pub struct Derived {
     /// chain's permission mode and `/clear` epoch under. The window id stays its first attempt
     /// (ADR 0016); a retry or edit on the shown chain is a window of its own in the daemon.
     pub daemon_head: HashMap<WinId, NodeId>,
+    /// Nodes inside an attempt that is not shown, and under it (ADR 0016): drawn nowhere, though
+    /// `win_of_node` still names the window that shows their message.
+    pub hidden: std::collections::HashSet<NodeId>,
     /// The size the layout gave each chat and branch window (not the empty project's "New chat", which
     /// follows the canvas until its first message makes the chat).
     pub sizes: Vec<(WinId, (f32, f32))>,
@@ -198,6 +201,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         request_of_item: HashMap::new(),
         title_key: HashMap::new(),
         daemon_head: HashMap::new(),
+        hidden: Default::default(),
         sizes: vec![],
     };
     let Some(project) = model.current_project() else {
@@ -206,6 +210,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
     d.scene.crumb = vec![crumb(&project.name, false, false)];
 
     let map = thread_map(&model.nodes, &ui.fork_heads, &ui.attempt_pick);
+    d.hidden = map.stand_in.keys().copied().collect();
     let mut threads = map.list;
     let shown_as = |id: NodeId| map.stand_in.get(&id).copied().unwrap_or(id);
     let index: HashMap<NodeId, usize> = model
