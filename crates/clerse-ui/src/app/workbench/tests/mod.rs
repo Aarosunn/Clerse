@@ -16,6 +16,7 @@ mod composer;
 mod drawer;
 mod expand;
 mod held;
+mod hub_tapes;
 mod items;
 mod new_canvas;
 mod notes;
@@ -218,10 +219,29 @@ fn play_tape(wb: &Entity<Workbench>, cx: &mut VisualTestContext, name: &str) {
 
 /// The first `lines` lines of a tape.
 fn play_tape_to(wb: &Entity<Workbench>, cx: &mut VisualTestContext, name: &str, lines: usize) {
+    play_tape_lines(wb, cx, name, 0..lines);
+}
+
+/// Lines `range` of a tape (a later range carries on from an earlier one on the same window; a
+/// response needs only its request to be somewhere before it on the tape).
+fn play_tape_lines(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    name: &str,
+    range: std::ops::Range<usize>,
+) {
     let path = format!("{}/../../fixtures/tapes/{name}", env!("CARGO_MANIFEST_DIR"));
+    let text = std::fs::read_to_string(path).unwrap();
+    let tape: Vec<serde_json::Value> = text
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
     let mut calls = HashMap::new();
-    for line in std::fs::read_to_string(path).unwrap().lines().take(lines) {
-        let v: serde_json::Value = serde_json::from_str(line).unwrap();
+    for v in tape.iter().filter(|v| v["dir"] == "c2d") {
+        let r: clerse_protocol::Request = serde_json::from_value(v["msg"].clone()).unwrap();
+        calls.insert(r.id, r.call);
+    }
+    for v in tape.iter().skip(range.start).take(range.len()) {
         if v["dir"] == "c2d" {
             let r: clerse_protocol::Request = serde_json::from_value(v["msg"].clone()).unwrap();
             // The recording client sent its prompt from its selection: be there too.
@@ -231,7 +251,6 @@ fn play_tape_to(wb: &Entity<Workbench>, cx: &mut VisualTestContext, name: &str, 
                     t.with_live(w, cx, |l| l.model.select(Some(id)))
                 });
             }
-            calls.insert(r.id, r.call);
             continue;
         }
         let msg: ServerMsg = serde_json::from_value(v["msg"].clone()).unwrap();

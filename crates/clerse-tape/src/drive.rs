@@ -144,8 +144,10 @@ pub fn drive(socket: &Path, scenario: &str, project_path: &Path) -> io::Result<(
     Ok(())
 }
 
-/// The chat (`root`), then the whole canvas, archived and put back, as the Hub does it.
+/// The Hub's collection list, then the chat (`root`), then the whole canvas, archived and put
+/// back, as the Hub does it.
 fn archive(c: &mut Client, pid: &Value, root: &Value) -> io::Result<()> {
+    c.call("collection.list", json!({}))?;
     for state in ["archived", "active"] {
         c.call(
             "chat.update",
