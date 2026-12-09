@@ -174,6 +174,11 @@ nodes_ok '[.[] | select(.role == "user")] | length == 1' ||
 # (New branch, 74 px out at -42 degrees: 50 px right, 45 px up) opens the branch draft on the reply, as `b` does;
 # the node exists once its prompt is sent, which the fork check below reads from node.list.
 # This replaces the `b` key here; the key is covered by the model's key tests.
+# Fork isolation (ADR 0013, R-B3): the branch below is made from a Bypass parent and must still start in
+# ask and prompt. The pill clicks above already cover the UI path; the socket sets it here.
+q chat.set_mode "{\"node_id\":$chat0,\"mode\":\"bypass\"}" >/dev/null
+until_ok 5 mode_is "$chat0" bypass || fail "fork isolation: could not put the chat in bypass: $(mode_of "$chat0")"
+sleep 0.6                                         # let the mode event reach the UI before branching
 pointer_hover 422 520                             # the left zone first: btw history + Views (no btws or Views yet, so no counts)
 sleep 1
 shot fan-left                                     # the bump and the two round buttons left of the chat
@@ -190,7 +195,10 @@ nodes_ok '[.[] | select(.role == "user")] | length == 2' ||
   fail "expected exactly two prompts (command keys typed as text?); nodes: $(nodes)"
 until_ok 15 pending_is 1 || fail "no permission request for the second prompt"
 branch0=$(q node.list '{"project_id":1}' | jq '[.[] | select(.role == "user" and .content.text == "second")][0].id')
-[ "$(mode_of "$branch0")" = ask ] || fail "mode pill: the new branch did not start in ask: $(mode_of "$branch0")"
+[ "$(mode_of "$branch0")" = ask ] || fail "fork isolation: a branch of a bypass chat did not start in ask: $(mode_of "$branch0")"
+mode_is "$chat0" bypass || fail "fork isolation: branching changed the parent's mode: $(mode_of "$chat0")"
+q chat.set_mode "{\"node_id\":$chat0,\"mode\":\"ask\"}" >/dev/null   # the later steps run in ask again
+until_ok 5 mode_is "$chat0" ask || fail "fork isolation: the chat did not come back to ask: $(mode_of "$chat0")"
 # C13: the new branch opens at its parent's bottom-right corner, 24 px clear, and that spot is
 # saved as soon as it shows (canvas.set, size 0 = derived). The chat is the first row's, at
 # layout (382, 124), a new chat's size on this output: 860 x 871.11 (see the size reset below).
