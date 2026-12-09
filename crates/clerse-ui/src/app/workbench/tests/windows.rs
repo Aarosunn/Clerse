@@ -672,3 +672,223 @@ fn a_chat_dropped_onto_another_pushes_it_and_one_undo_puts_both_back(cx: &mut Te
     assert_eq!(rect_of(&wb, cx, 1), c1_0, "u puts chat 1 back");
     assert_eq!(rect_of(&wb, cx, 3), c2_0, "u puts pushed chat 2 back too");
 }
+
+/// R-A2 #1: `Workbench::with_model` measures the viewport before its first refresh so a loaded
+/// chat gets the viewport's default size (not the 860x900 fallback), and a transient 0x0
+/// viewport does not crush `new_chat_size` to the 390x250 minimum.
+#[gpui::test]
+fn first_refresh_measures_viewport_and_ignores_zero_viewport(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    let (w, h) = cx.update(|w, _| size_f(w.viewport_size()));
+    assert!(w > 0. && h > 0., "test window has a non-zero viewport");
+    let expected = crate::canvas::camera::home_size(chrome::canvas_rect(w, h));
+    let r = rect_of(&wb, cx, 1);
+    assert_eq!(
+        (r.w, r.h),
+        expected,
+        "first refresh sizes the loaded chat to the viewport, not the fallback"
+    );
+    // A transient 0x0 viewport leaves `new_chat_size` untouched.
+    cx.simulate_resize(gpui::size(px(0.), px(0.)));
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    wb.read_with(cx, |t, _| {
+        assert_eq!(
+            t.live_ref().unwrap().ui.new_chat_size,
+            Some(expected),
+            "0x0 viewport must not overwrite new_chat_size"
+        );
+    });
+}
+
+/// R-A2 #2: releasing the left button outside the OS window delivers no `MouseUpEvent`; the
+/// next pointer move with no left button pressed must end an active `Hold::Resize` or
+/// `Hold::Move` so it does not stay stuck.
+#[gpui::test]
+fn pointer_move_without_left_button_ends_stuck_resize_and_move_holds(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    let id: WinId = 1;
+    let m = Modifiers::default();
+    sent(&wb, cx);
+
+    // 1. Stuck Hold::Resize: press corner, move while held, then move with no button pressed.
+    let corner = cx.debug_bounds("resize-1-Corner").unwrap().center();
+    cx.simulate_mouse_move(corner, None, m);
+    cx.simulate_mouse_down(corner, MouseButton::Left, m);
+    cx.simulate_mouse_move(corner + point(px(40.), px(30.)), Some(MouseButton::Left), m);
+    cx.run_until_parked();
+    wb.read_with(cx, |t, _| assert!(t.win_hold.is_some()));
+    // No mouse_up: simulate re-entering with no button pressed.
+    cx.simulate_mouse_move(corner + point(px(10.), px(10.)), None, m);
+    cx.run_until_parked();
+    wb.read_with(cx, |t, _| {
+        assert!(
+            t.win_hold.is_none(),
+            "resize hold ended on move without Left"
+        );
+        assert!(t.live_ref().unwrap().ui.win_size.is_empty());
+    });
+    assert_eq!(placements(&sent(&wb, cx)).len(), 1, "resize committed once");
+
+    // 2. Stuck Hold::Move: press head, move while held, then move with no button pressed.
+    let head = head_of(cx, id).center();
+    cx.simulate_mouse_move(head, None, m);
+    cx.simulate_mouse_down(head, MouseButton::Left, m);
+    cx.simulate_mouse_move(head + point(px(40.), px(30.)), Some(MouseButton::Left), m);
+    cx.run_until_parked();
+    wb.read_with(cx, |t, _| assert!(t.win_hold.is_some()));
+    cx.simulate_mouse_move(head + point(px(10.), px(10.)), None, m);
+    cx.run_until_parked();
+    wb.read_with(cx, |t, _| {
+        assert!(t.win_hold.is_none(), "move hold ended on move without Left");
+        assert!(t.live_ref().unwrap().ui.win_pos.is_empty());
+    });
+    assert_eq!(placements(&sent(&wb, cx)).len(), 1, "move committed once");
+}
+
+/// R-A2 #3 (already guarded by `sync.rs:94-97`): camera `follow` must not pan or glide while
+/// a window hold (`Hold::Resize` / `Hold::Move`) is active, even when resizing past the
+/// viewport edge.
+#[gpui::test]
+fn camera_does_not_follow_while_a_window_hold_is_active(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    wb.update(cx, |t, _| t.glide = None);
+    let cam_before = wb.read_with(cx, |t, _| t.camera);
+    let corner = cx.debug_bounds("resize-1-Corner").unwrap().center();
+    let m = Modifiers::default();
+    cx.simulate_mouse_move(corner, None, m);
+    cx.simulate_mouse_down(corner, MouseButton::Left, m);
+    // Drag far past the bottom-right viewport edge so `Follow::step` would pan if unguarded.
+    let far = corner + point(px(500.), px(500.));
+    cx.simulate_mouse_move(far, Some(MouseButton::Left), m);
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    wb.read_with(cx, |t, _| {
+        assert!(t.win_hold.is_some(), "hold is active");
+        assert!(t.glide.is_none(), "follow must not start a glide mid-hold");
+        assert_eq!(
+            t.camera, cam_before,
+            "camera must not pan while a hold is active"
+        );
+    });
+    cx.simulate_mouse_up(far, MouseButton::Left, m);
+    cx.run_until_parked();
+}
+
+/// R-A2 #4: double-clicking a resize handle on an unplaced window that is already at its
+/// default size must not write a `WindowPlacement` (which would pin its derived `(x, y)` and
+/// detach it from row reflow).
+#[gpui::test]
+fn resetting_an_unplaced_default_size_window_does_not_save_a_placement(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with_tabs(cx);
+    let view = crate::viewer::view_win(1);
+    sent(&wb, cx);
+
+    // 1. Unplaced chat already at default size.
+    let right = cx.debug_bounds("resize-1-Right").unwrap().center();
+    double_click(cx, right);
+    assert!(
+        placements(&sent(&wb, cx)).is_empty(),
+        "resetting an unplaced default-size chat must not send canvas.set"
+    );
+
+    // 2. Unplaced View already at derived size: pan it into view, then double-click its corner.
+    let vr = rect_of(&wb, cx, view);
+    wb.update(cx, |t, _| {
+        t.glide = None;
+        t.camera.pan.x = 400. - vr.x * t.camera.zoom;
+    });
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    let corner = cx
+        .debug_bounds(Box::leak(format!("resize-{view}-Corner").into_boxed_str()))
+        .unwrap()
+        .center();
+    double_click(cx, corner);
+    assert!(
+        placements(&sent(&wb, cx)).is_empty(),
+        "resetting an unplaced View must not send canvas.set"
+    );
+    wb.read_with(cx, |t, _| {
+        let lay = t.live_ref().unwrap().model.layout.as_ref();
+        assert!(
+            lay.is_none_or(|l| l.windows.is_empty()),
+            "no placements pinned: {lay:?}"
+        );
+    });
+}
+
+/// R-A2 #6: triggering `0` (`zoom_step(0.)` / `clear_positions`) or Tidy while holding a resize
+/// handle or moving a head must cancel `win_hold` and drop its in-flight overrides so a subsequent
+/// pointer move does not re-insert `ui.win_size` / `ui.win_pos`.
+#[gpui::test]
+fn reset_and_tidy_clear_an_active_window_hold(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    let m = Modifiers::default();
+
+    // 1. Active resize hold + `0` (reset layout): clears hold and ignores further held moves.
+    let corner = cx.debug_bounds("resize-1-Corner").unwrap().center();
+    cx.simulate_mouse_move(corner, None, m);
+    cx.simulate_mouse_down(corner, MouseButton::Left, m);
+    cx.simulate_mouse_move(corner + point(px(30.), px(20.)), Some(MouseButton::Left), m);
+    cx.run_until_parked();
+    wb.read_with(cx, |t, _| assert!(t.win_hold.is_some()));
+
+    wb.update_in(cx, |t, w, cx| t.zoom_step(0., w, cx));
+    cx.simulate_mouse_move(corner + point(px(60.), px(40.)), Some(MouseButton::Left), m);
+    cx.run_until_parked();
+    wb.read_with(cx, |t, _| {
+        assert!(t.win_hold.is_none(), "0 must clear an active resize hold");
+        assert!(
+            t.live_ref().unwrap().ui.win_size.is_empty(),
+            "held move after 0 must not re-insert ui.win_size"
+        );
+    });
+    cx.simulate_mouse_up(corner + point(px(60.), px(40.)), MouseButton::Left, m);
+    cx.run_until_parked();
+
+    // 2. Active resize hold + Tidy: clears hold and drops its in-flight win_size override.
+    let corner = cx.debug_bounds("resize-1-Corner").unwrap().center();
+    cx.simulate_mouse_move(corner, None, m);
+    cx.simulate_mouse_down(corner, MouseButton::Left, m);
+    cx.simulate_mouse_move(corner + point(px(30.), px(20.)), Some(MouseButton::Left), m);
+    cx.run_until_parked();
+    wb.read_with(cx, |t, _| assert!(t.win_hold.is_some()));
+
+    wb.update_in(cx, |t, w, cx| t.tidy(w, cx));
+    cx.simulate_mouse_move(corner + point(px(60.), px(40.)), Some(MouseButton::Left), m);
+    cx.run_until_parked();
+    wb.read_with(cx, |t, _| {
+        assert!(
+            t.win_hold.is_none(),
+            "Tidy must clear an active resize hold"
+        );
+        assert!(
+            t.live_ref().unwrap().ui.win_size.is_empty(),
+            "Tidy must clear in-flight win_size and ignore further held moves"
+        );
+    });
+    cx.simulate_mouse_up(corner + point(px(60.), px(40.)), MouseButton::Left, m);
+    cx.run_until_parked();
+
+    // 3. Active move hold + Tidy: clears hold and drops its in-flight win_pos override.
+    let head = head_of(cx, 1).center();
+    cx.simulate_mouse_move(head, None, m);
+    cx.simulate_mouse_down(head, MouseButton::Left, m);
+    cx.simulate_mouse_move(head + point(px(30.), px(20.)), Some(MouseButton::Left), m);
+    cx.run_until_parked();
+    wb.read_with(cx, |t, _| assert!(t.win_hold.is_some()));
+
+    wb.update_in(cx, |t, w, cx| t.tidy(w, cx));
+    cx.simulate_mouse_move(head + point(px(60.), px(40.)), Some(MouseButton::Left), m);
+    cx.run_until_parked();
+    wb.read_with(cx, |t, _| {
+        assert!(t.win_hold.is_none(), "Tidy must clear an active move hold");
+        assert!(
+            t.live_ref().unwrap().ui.win_pos.is_empty(),
+            "Tidy must clear in-flight win_pos and ignore further held moves"
+        );
+    });
+}

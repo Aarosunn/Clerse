@@ -371,6 +371,61 @@ until_ok 5 layout_is "$section_from" ||
   fail "section undo: a second u did not put the section back where it was; layout: $(layout_now)"
 sleep 1
 shot section-undone                               # the final state: the section back where it was
+
+# Drop a second chat onto the first (C10): overlap push-down with mover precedence (`canvas::relax`).
+# Create a second root chat via the rail's Add menu (`+` -> Chat): it derives 107 canvas px below
+# chat 1's bottommost branch (`ROW_PAD_BOTTOM 35 + SECTION_GAP 52 + ROW_PAD_TOP 20`) and `Follow`
+# centres the camera on it. Pan down +200 screen px so chat 2's head sits clear of the top edge
+# (no keep_reachable clamp), then drag chat 2's head (+100, -120) screen px onto chat 1's bottom
+# branch:
+# - chat 2 (the mover) stays where dropped;
+# - chat 1's whole section (chat 1, both branches, and its View) is pushed UP clear of chat 2 by
+#   exactly `120 / z - 107 + 80 = 120 / z - 27` canvas px (1 px slack), saved in the same
+#   `canvas.set` and one undo step "move chat";
+# - one `u` puts both chats back (chat 2 derived again, chat 1's saved windows back at push_from).
+root_count_is() { [ "$(q node.list '{"project_id":1}' | jq '[.[] | select(.parent_id == null)] | length')" = "$1" ]; }
+push_from=$(layout_now)
+chat2_id=$(q branch.create '{"project_id":1}' | jq '.id')
+until_ok 5 root_count_is 2 ||
+  fail "push: branch.create did not create a second root chat; nodes: $(nodes)"
+sleep 0.5
+pointer_click 820 42                              # crumb chat title opens chat switcher
+sleep 0.3
+keys -k Down -s 150 -k Return                     # select chat 2; Follow centres the camera on it
+sleep 1.5                                         # camera glide settles on chat 2
+pointer_drag 200 200 200 400                      # pan down 200 px so chat 2's head is at ~850,322
+park
+sleep 1.2                                         # let camera save settle
+shot push-before                                  # chat 2 below chat 1's bottom branch
+# pushed_ok FROM CHAT2 DY: chat 2 is placed, and every window in FROM (chat 1's previously
+# saved branch "second" and View) moved up by (-DY/z - 135 + 80) = (-DY/z - 55) canvas px
+# (1 px slack; chat 2 derives 107 px below the btw branch, which sits 28 px below "second"),
+# sizes unchanged.
+pushed_ok() {
+  q canvas.get '{"project_id":1}' | jq -e --argjson from "$1" --argjson c2 "$2" --argjson dy "$3" \
+    '.camera.zoom as $z | .windows as $now | ((-$dy / $z) - 55) as $push
+      | ([$now[] | select(.kind == "chat" and .id == $c2)] | length == 1)
+      and ([$now[] | select(.kind == "chat")] | length == 2)
+      and ($from | length > 0 and all(. as $b
+          | [$now[] | select(.kind == $b.kind and .id == $b.id)][0]
+          | . != null and .w == $b.w and .h == $b.h
+            and ((.x - $b.x) | fabs) <= 1
+            and ((.y - ($b.y - $push)) | fabs) <= 1))' >/dev/null
+}
+pointer_hover 750 348                             # chat 2's free head row
+pointer_down
+pointer_glide 850 168                             # +100, -180 screen px onto chat 1's branch "second"
+pointer_up
+park
+until_ok 5 pushed_ok "$push_from" "$chat2_id" -180 ||
+  fail "push: dropping chat 2 onto chat 1 did not push chat 1's section by -(180/z - 55) px; was $push_from, layout: $(layout_now)"
+sleep 1
+shot push-after                                   # chat 2 stayed put, chat 1's section pushed up clear
+keys -k Escape -s 300 u
+until_ok 5 layout_is "$push_from" ||
+  fail "push undo: u did not restore both chats to $push_from; layout: $(layout_now)"
+sleep 1
+shot push-undone                                  # both chats back where they were
 # No zoomed-out overview after it: under headless sway a camera glide (the zoom keys) lands
 # seconds late and unevenly (seen: 89% or 80% two seconds after two steps from 90%).
 q node.list '{"project_id":1}' | jq -c '.[] | {id, parent_id, role, status, text: .content.text[0:60], tools: [.content.tools[]? | .name], off: .content.off_canvas}' > "$out/nodes.ndjson"

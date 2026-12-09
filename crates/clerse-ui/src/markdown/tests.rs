@@ -50,21 +50,7 @@ fn excerpt_is_inline_only_and_cut() {
 }
 
 #[test]
-fn estimate_lines_counts_structure() {
-    let plain = parse(&"word ".repeat(30), false); // 149 chars at 70 per line
-    assert_eq!(estimate_lines(&plain, 70), 3.);
-    let rich = parse(
-        "# Head\n\ntext\n\n- a\n- b\n- c\n\n```\n1\n2\n3\n```",
-        false,
-    );
-    let one_line_each = 1. + 1. + 3. + 3.; // heading, paragraph, 3 items, 3 code lines
-    assert!(
-        estimate_lines(&rich, 70) > one_line_each,
-        "blocks add gaps and padding"
-    );
-    // A long code line does not wrap; a long paragraph does.
-    let code = parse(&format!("```\n{}\n```", "x".repeat(500)), false);
-    assert!(estimate_lines(&code, 70) < 4.);
+fn text_len_counts_visible_text() {
     assert_eq!(text_len(&parse("**ab** cd\n\n- e", false)), "ab cd e".len());
 }
 

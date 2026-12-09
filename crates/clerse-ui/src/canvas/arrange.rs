@@ -59,6 +59,7 @@ impl Workbench {
     /// Forget every dragged Viewer position (Tidy, zoom reset): the derived layout again.
     pub(crate) fn clear_positions(&mut self) {
         self.win_drag = None;
+        self.cancel_hold();
         if let Some(l) = self.live_mut()
             && !(l.ui.win_pos.is_empty() && l.ui.win_size.is_empty())
         {
@@ -77,6 +78,7 @@ impl Workbench {
             return;
         }
         self.win_drag = None;
+        self.cancel_hold();
         let scope = self.tidy_scope();
         if let Source::Live(l) = &mut self.source {
             for id in &scope {

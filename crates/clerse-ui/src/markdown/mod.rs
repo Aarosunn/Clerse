@@ -99,43 +99,6 @@ pub fn text_len(blocks: &[Block]) -> usize {
     runs.iter().map(|r| r.text.len()).sum()
 }
 
-/// Text lines `blocks` take when drawn `cpl` characters wide (a character-count estimate, not a
-/// measurement): wrapped paragraphs, taller headings, narrower list and quote columns, code
-/// lines that do not wrap, plus the gap between blocks. A lone paragraph is exactly its wrapped
-/// line count.
-pub fn estimate_lines(blocks: &[Block], cpl: usize) -> f32 {
-    const GAP: f32 = 0.4; // block gap in lines (0.6 em of a 1.62 line)
-    fn wrap(text: &str, cpl: usize) -> usize {
-        text.lines()
-            .map(|l| l.chars().count().div_ceil(cpl.max(1)).max(1))
-            .sum::<usize>()
-            .max(1)
-    }
-    fn plain(v: &[Inline]) -> String {
-        v.iter().map(|i| i.text.as_str()).collect()
-    }
-    let est = |b: &Block| -> f32 {
-        match b {
-            Block::Paragraph(v) => wrap(&plain(v), cpl) as f32,
-            // Bigger type: fewer characters per line, taller lines.
-            Block::Heading { inlines, .. } => wrap(&plain(inlines), cpl * 3 / 4) as f32 * 1.3 + GAP,
-            Block::List { items, .. } => items
-                .iter()
-                .map(|i| estimate_lines(&i.blocks, cpl.saturating_sub(4)) + 0.2)
-                .sum(),
-            // Label line and padding, then one line per source line (long ones scroll).
-            Block::CodeBlock { text, .. } => {
-                text.trim_end_matches('\n').lines().count().max(1) as f32 * 0.95 + 1.2
-            }
-            Block::Quote(inner) => estimate_lines(inner, cpl.saturating_sub(3)),
-            Block::Rule => GAP,
-            Block::Table { rows, .. } => (rows.len() + 1) as f32 * 1.7,
-        }
-    };
-    let total: f32 = blocks.iter().map(est).sum();
-    (total + GAP * blocks.len().saturating_sub(1) as f32).max(1.)
-}
-
 #[derive(Default)]
 struct Builder {
     /// Open block containers, innermost last: the root, quotes, list items.
