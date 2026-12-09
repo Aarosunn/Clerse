@@ -18,7 +18,7 @@ pub fn all_names() -> Vec<&'static str> {
 
 /// Dev-only canvas fixtures (not mockups): `canvas-md` shows Markdown through the real parser;
 /// `splash` is the empty canvas with the launch splash over it (main.rs turns the splash on).
-pub const DEV: [&str; 20] = [
+pub const DEV: [&str; 21] = [
     "canvas-md",
     "splash",
     "canvas-turns",
@@ -41,6 +41,8 @@ pub const DEV: [&str; 20] = [
     // C9: a derived chat with a branch and a View, then after a head drag of the chat.
     "canvas-section",
     "canvas-section-moved",
+    // C11: canvas-section after the Section button hid the frames.
+    "canvas-nosec",
     // C10: two derived chats, before and after dropping the top chat onto the bottom one.
     "canvas-push",
     "canvas-push-after",
@@ -196,6 +198,10 @@ pub fn load(name: &str) -> Option<Scene> {
         "canvas-moved" => canvas_moved(),
         "canvas-section" => canvas_section(None),
         "canvas-section-moved" => canvas_section(Some((100., 80.))),
+        "canvas-nosec" => Scene {
+            sections_hidden: true,
+            ..canvas_section(None)
+        },
         "canvas-push" => canvas_push(None),
         "canvas-push-after" => canvas_push(Some((40., 220.))),
         "splash" => splash(),
@@ -218,6 +224,7 @@ fn splash() -> Scene {
         minimap: true,
         sample_data: false,
         focus: false,
+        sections_hidden: false,
     }
 }
 
@@ -1136,6 +1143,7 @@ fn scene(crumb: Vec<Crumb>, sections: Vec<Section>, windows: Vec<Win>, links: Ve
         minimap: true,
         sample_data: true,
         focus: false,
+        sections_hidden: false,
     }
 }
 

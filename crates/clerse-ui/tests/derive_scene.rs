@@ -1659,3 +1659,62 @@ fn the_context_meter_and_panel_follow_the_daemons_snapshot() {
     );
     assert_eq!(rows(&d)[0].1, "42.3k of 1M · 4%");
 }
+
+#[test]
+fn hidden_frames_are_not_drawn_and_showing_them_again_changes_nothing() {
+    let m = model(chain());
+    let shown = run(&m, &UiState::default());
+    assert!(!shown.scene.sections_hidden);
+    assert!(!shown.scene.drawn_sections().is_empty());
+    let hidden = run(
+        &m,
+        &UiState {
+            sections_hidden: true,
+            ..Default::default()
+        },
+    );
+    assert!(hidden.scene.sections_hidden);
+    assert!(
+        hidden.scene.drawn_sections().is_empty(),
+        "no frame to draw, so none to hit"
+    );
+    // The flag is the only difference: windows, lines and the frames' data are the same.
+    let mut flipped = hidden.scene.clone();
+    flipped.sections_hidden = false;
+    assert_eq!(flipped, shown.scene);
+    // Hiding and showing again derives the first scene.
+    assert_eq!(run(&m, &UiState::default()).scene, shown.scene);
+}
+
+#[test]
+fn a_chat_dragged_while_its_frame_is_hidden_has_a_fitting_frame_when_shown() {
+    use clerse_ui::canvas::layout::{MAIN, row_fill};
+    let m = model(chain());
+    let mut ui = UiState {
+        sections_hidden: true,
+        ..Default::default()
+    };
+    let before = run(&m, &ui);
+    let moved: Vec<WinId> = before
+        .scene
+        .windows
+        .iter()
+        .filter(|w| w.section == Some(MAIN))
+        .map(|w| w.id)
+        .collect();
+    for &id in &moved {
+        let r = win(&before, id).rect;
+        ui.win_pos.insert(id, (r.x + 200., r.y - 60.));
+    }
+    ui.sections_hidden = false;
+    let d = run(&m, &ui);
+    let fit = row_fill(
+        d.scene
+            .windows
+            .iter()
+            .filter(|w| w.section == Some(MAIN))
+            .map(|w| w.rect),
+    );
+    let frame = d.scene.drawn_sections().iter().find(|s| s.id == MAIN);
+    assert_eq!(frame.map(|s| s.rect), fit);
+}

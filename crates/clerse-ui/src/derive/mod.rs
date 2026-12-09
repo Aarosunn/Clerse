@@ -37,6 +37,8 @@ pub struct UiState {
     pub pinned_files: Vec<PinnedFile>,
     pub minimap: bool,
     pub focus: bool,
+    /// The Section button hid the chat frames (the artifact's `nosec`).
+    pub sections_hidden: bool,
     pub zoom_percent: u32,
     /// Last known usage per thread head, from live `result` events.
     pub context_tokens: HashMap<NodeId, u64>,
@@ -169,6 +171,7 @@ pub fn derive(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
             minimap: ui.minimap,
             sample_data: false,
             focus: false,
+            sections_hidden: ui.sections_hidden,
         },
         node_of_item: HashMap::new(),
         win_of_node: HashMap::new(),

@@ -31,6 +31,20 @@ pub struct Scene {
     pub sample_data: bool,
     /// Focus stage: the bottom bar shows "Focus z" lit; windows marked `dimmed` recede.
     pub focus: bool,
+    /// The bottom bar's Section button switched the chat frames off: they are neither drawn nor
+    /// hit. Windows, lines and every gesture on them are unchanged.
+    pub sections_hidden: bool,
+}
+
+impl Scene {
+    /// The frames to draw and to hit: none while the Section button has them hidden.
+    pub fn drawn_sections(&self) -> &[Section] {
+        if self.sections_hidden {
+            &[]
+        } else {
+            &self.sections
+        }
+    }
 }
 
 /// One crumb segment.

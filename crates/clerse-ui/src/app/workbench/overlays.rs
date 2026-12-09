@@ -47,8 +47,7 @@ impl Workbench {
                 BarAction::ZoomReset => t.zoom_step(0., window, cx),
                 BarAction::Focus => t.toggle(Toggle::Focus, cx),
                 BarAction::Tidy => t.tidy(window, cx),
-                // Section has no behaviour (SPEC §7.7): hover only.
-                BarAction::Section => {}
+                BarAction::Section => t.toggle(Toggle::Sections, cx),
             })
             .ok();
         };

@@ -382,6 +382,22 @@ fn bottom_bar_and_minimap_clicks(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_section_button_hides_and_shows_the_frames_and_sends_nothing(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    cx.run_until_parked();
+    sent(&wb, cx);
+    let shown =
+        |cx: &mut VisualTestContext| wb.read_with(cx, |t, _| !t.scene.drawn_sections().is_empty());
+    assert!(shown(cx), "frames are on by default");
+    click_on(cx, "bar-Section");
+    assert!(!shown(cx), "the first click hides every frame");
+    click_on(cx, "bar-Section");
+    assert!(shown(cx), "the second shows them again");
+    assert!(sent(&wb, cx).is_empty(), "UI-only: nothing for the daemon");
+}
+
+#[gpui::test]
 fn nothing_folds_while_a_window_is_expanded(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
     let parked = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {

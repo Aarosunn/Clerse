@@ -297,6 +297,7 @@ pub(super) fn canvas_1() -> Scene {
         minimap: true,
         sample_data: true,
         focus: false,
+        sections_hidden: false,
     }
 }
 

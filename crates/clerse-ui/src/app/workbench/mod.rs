@@ -276,6 +276,7 @@ impl Workbench {
             minimap: true,
             sample_data: false,
             focus: false,
+            sections_hidden: false,
         };
         let mut this = Self::build(empty, Source::Live(Box::new(l)), window, cx);
         this.measure_new_chat(window);
@@ -409,6 +410,8 @@ impl Workbench {
 pub(crate) enum Toggle {
     Minimap,
     Focus,
+    /// The bottom bar's Section button: the chat frames off and on.
+    Sections,
     /// The given window, else the selected one.
     Park(Option<WinId>),
 }

@@ -396,6 +396,7 @@ impl Workbench {
                 match what {
                     Toggle::Minimap => l.ui.minimap = !l.ui.minimap,
                     Toggle::Focus => l.ui.focus = !l.ui.focus,
+                    Toggle::Sections => l.ui.sections_hidden = !l.ui.sections_hidden,
                     // No folding while a window is expanded (owner's preview): leave focus first.
                     Toggle::Park(_) if l.ui.focus => return,
                     Toggle::Park(win) => {
@@ -412,6 +413,7 @@ impl Workbench {
             Source::Fixture { .. } => match what {
                 Toggle::Minimap => self.scene.minimap = !self.scene.minimap,
                 Toggle::Focus => self.scene.focus = !self.scene.focus,
+                Toggle::Sections => self.scene.sections_hidden = !self.scene.sections_hidden,
                 // ponytail: fixtures have no park state; their folded windows are data.
                 Toggle::Park(_) => {}
             },

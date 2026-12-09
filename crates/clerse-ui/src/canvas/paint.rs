@@ -341,7 +341,7 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
     } = world;
     let visible = camera.visible(screen);
 
-    let sections = scene.sections.iter().map(|s| {
+    let sections = scene.drawn_sections().iter().map(|s| {
         // The rect is the fill; the label sits above it (17 px head + 9 px gap).
         let r = Rect {
             y: s.rect.y - SECTION_HEAD,

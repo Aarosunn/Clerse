@@ -445,6 +445,27 @@ until_ok 5 layout_is "$push_from" ||
   fail "push undo: u did not restore both chats to $push_from; layout: $(layout_now)"
 sleep 1
 shot push-undone                                  # both chats back where they were
+# The bottom bar's Section button (C11) hides the chats' section frames and a second click shows them
+# again. UI-only: neither click may send a `canvas.set`, so the saved layout stays what push-undone
+# left. The frames are pixels only, so the shots are compared: the click changes the canvas, the second
+# click restores it exactly (the pointer rests on the button for all three captures, so its hover is
+# the same in each).
+pointer_hover 705 954                             # the Section button, inside the bottom bar
+sleep 0.5
+capture "$work/sec-shown.png"
+pointer_click 705 954
+sleep 0.8
+shot sections-hidden                              # the frames gone, windows and lines as they were
+capture "$work/sec-hidden.png"
+[ "$(sha256sum <"$work/sec-hidden.png")" != "$(sha256sum <"$work/sec-shown.png")" ] ||
+  fail "section toggle: the click on the Section button did not change the canvas (button not at 705,954?)"
+pointer_click 705 954
+sleep 0.8
+capture "$work/sec-back.png"
+[ "$(sha256sum <"$work/sec-back.png")" = "$(sha256sum <"$work/sec-shown.png")" ] ||
+  fail "section toggle: the second click did not restore the frames exactly"
+until_ok 5 layout_is "$push_from" ||
+  fail "section toggle: the layout changed (a click sent canvas.set?); was $push_from, layout: $(layout_now)"
 # No zoomed-out overview after it: under headless sway a camera glide (the zoom keys) lands
 # seconds late and unevenly (seen: 89% or 80% two seconds after two steps from 90%).
 q node.list '{"project_id":1}' | jq -c '.[] | {id, parent_id, role, status, text: .content.text[0:60], tools: [.content.tools[]? | .name], off: .content.off_canvas}' > "$out/nodes.ndjson"
