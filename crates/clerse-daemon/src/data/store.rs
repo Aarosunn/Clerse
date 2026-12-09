@@ -749,20 +749,31 @@ impl Store {
         Ok(())
     }
 
-    /// Sets or clears the btw's pending denial note (migration 0022).
-    pub fn set_aside_deny_note(&self, id: AsideId, on: bool) -> DbResult<()> {
+    /// Records whether the btw had tool calls denied (migration 0022's `deny_note`:
+    /// 0 = no denials, 1 = its current branch owes the note, 2 = that branch's first turn took it).
+    pub fn set_aside_deny_note(&self, id: AsideId, denied: bool) -> DbResult<()> {
         self.db().execute(
             "UPDATE asides SET deny_note = ?2 WHERE id = ?1",
-            params![id, on],
+            params![id, i64::from(denied)],
+        )?;
+        Ok(())
+    }
+
+    /// A new branch resumed from a btw whose note was already taken owes it again: the same
+    /// transcript, denials included, is resumed afresh.
+    pub fn rearm_deny_note(&self, id: AsideId) -> DbResult<()> {
+        self.db().execute(
+            "UPDATE asides SET deny_note = 1 WHERE id = ?1 AND deny_note = 2",
+            [id],
         )?;
         Ok(())
     }
 
     /// True once: when `reply` is the reply of a btw branch whose btw had tool calls denied.
-    /// Clears the flag as it is read.
+    /// Marks the note taken as it is read.
     pub fn take_deny_note(&self, reply: NodeId) -> DbResult<bool> {
         let n = self.db().execute(
-            "UPDATE asides SET deny_note = 0 WHERE deny_note = 1
+            "UPDATE asides SET deny_note = 2 WHERE deny_note = 1
                AND branch_node_id = (SELECT parent_id FROM nodes WHERE id = ?1)",
             [reply],
         )?;

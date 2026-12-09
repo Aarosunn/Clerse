@@ -3734,6 +3734,37 @@ async fn a_plain_branch_or_retry_off_the_btw_reply_leaves_the_deny_note_to_the_b
 }
 
 #[tokio::test]
+async fn a_new_branch_from_the_btw_after_the_first_was_deleted_owes_the_deny_note_again() {
+    // R-C5 minor: branch 2 resumes the same btw transcript, denials included.
+    let env = Env::with_aside("allow", "aside_deny", "").await;
+    let mut c = env.client().await;
+    let (pid, id, user, reply) = denied_btw_branch(&mut c, &env).await;
+    c.turn(reply, "go on").await;
+    assert!(
+        last_stdin(&env).contains(DENY_NOTE_TEXT),
+        "{}",
+        last_stdin(&env)
+    );
+    c.call("node.delete", json!({"node_id": user})).await;
+    let user2 = c.call("aside.branch", json!({"aside_id": id})).await["branch_node_id"]
+        .as_i64()
+        .unwrap();
+    assert_ne!(user2, user);
+    let reply2 = c
+        .nodes(pid)
+        .await
+        .into_iter()
+        .find(|n| n.parent_id == Some(user2))
+        .unwrap();
+    c.turn(reply2.id, "go on again").await;
+    assert!(
+        last_stdin(&env).contains(DENY_NOTE_TEXT),
+        "{}",
+        last_stdin(&env)
+    );
+}
+
+#[tokio::test]
 async fn aside_cancel_restart_and_the_running_limit() {
     let mut env = Env::with_aside("allow", "aside_A", "FAKE_CLAUDE_DELAY_MS='2000'").await;
     let mut c = env.client().await;

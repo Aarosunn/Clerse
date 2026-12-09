@@ -269,6 +269,7 @@ pub fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
                 .map_err(internal)?;
             reply.claude_session_id = Some(sid);
             app.store.save_node(&reply).map_err(internal)?;
+            app.store.rearm_deny_note(id).map_err(internal)?;
             // Linked before any client hears of the reply: a `turn.send` on it as soon as it
             // appears must find its btw (`take_deny_note` looks the branch up).
             app.store.set_aside_branch(id, user.id).map_err(internal)?;
