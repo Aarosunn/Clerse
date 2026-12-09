@@ -33,6 +33,10 @@ const MAX_TEXT_TOTAL: u64 = 1024 * 1024;
 const MAX_ATTACHMENT_TOTAL: u64 = 20 * 1024 * 1024;
 pub(crate) const IMAGE_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 pub(crate) const STDERR_TAIL_BYTES: usize = 2048;
+/// The note the first turn on a btw branch gets when the btw had tool calls denied (one-time, like
+/// the plan note: `Store::take_deny_note`).
+const DENY_NOTE: &str =
+    "Earlier tool denials came from side-question mode; tools now go through normal approval.";
 
 /// The CLI keeps a task list per session id, and every spawn forks a new session (empty list).
 /// We name the list instead (recorded: `btw_tasks.ndjson` vs `btw_fork_notasks.ndjson`), so a
@@ -577,15 +581,23 @@ fn begin_turn(
         }
         (atts, refs)
     };
-    // A btw changed this branch's plan since Claude last spoke: tell it once, as a note the user
-    // sees on the bubble too (V010-SPEC 10). Never pull pre-clear notes across a `/clear` boundary.
-    if let Some(note) = epoch_chain
-        .last()
-        .and_then(|p| crate::features::plan::take_note(app, p.id))
-    {
+    // One-time notes, shown on the bubble too: a btw changed this branch's plan since Claude last
+    // spoke (V010-SPEC 10), or this is the first turn on a branch made from a btw whose tools the
+    // CLI denied (its resumed transcript shows the denials). Never pull pre-clear notes across a
+    // `/clear` boundary.
+    let mut notes = vec![];
+    if let Some(p) = epoch_chain.last() {
+        if let Some(note) = crate::features::plan::take_note(app, p.id) {
+            notes.push(("Plan changes from a side question", note));
+        }
+        if app.store.take_deny_note(p.id).map_err(internal)? {
+            notes.push(("Side-question denials", DENY_NOTE.to_owned()));
+        }
+    }
+    for (name, note) in notes {
         let a = AttachmentInput {
             kind: AttachmentKind::Note,
-            name: "Plan changes from a side question".into(),
+            name: name.into(),
             media_type: None,
             data: note,
         };
@@ -1333,6 +1345,8 @@ impl Turn {
                 usage,
                 api_status,
                 model,
+                // A turn's denials are the bridge's own, already on its tool rows.
+                denials: _,
             } => {
                 // `--resume` of a session the CLI no longer has fails before any output: not the
                 // turn's end. `run` runs it again once without `--resume`.

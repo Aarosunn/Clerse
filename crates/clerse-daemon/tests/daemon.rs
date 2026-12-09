@@ -3617,6 +3617,56 @@ async fn a_recorded_btw_that_tries_to_write_is_denied_by_the_cli_and_shows_it() 
 }
 
 #[tokio::test]
+async fn a_branch_from_a_btw_with_denials_tells_its_first_turn_once() {
+    // Recorded `aside_deny`: the CLI denied the btw's Write and Bash. Its branch resumes that
+    // transcript, so the branch's first turn is told once that tools now go through approval.
+    let env = Env::with_aside("allow", "aside_deny", "").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "hi").await;
+    let a = c
+        .call(
+            "aside.ask",
+            json!({"node_id": a1, "prompt": "write a file"}),
+        )
+        .await;
+    let id = a["id"].as_i64().unwrap();
+    c.aside_done(id).await;
+    let user = c.call("aside.branch", json!({"aside_id": id})).await["branch_node_id"]
+        .as_i64()
+        .unwrap();
+    let reply = c
+        .nodes(pid)
+        .await
+        .into_iter()
+        .find(|n| n.parent_id == Some(user))
+        .unwrap();
+    let (u3, a3) = c.turn_with(reply.id, "go on", json!({})).await;
+    let stdin = last_stdin(&env);
+    assert!(
+        stdin.contains("Earlier tool denials came from side-question mode"),
+        "{stdin}"
+    );
+    let u3 = c.nodes(pid).await.into_iter().find(|n| n.id == u3).unwrap();
+    let names: Vec<_> = u3.content.attachments.iter().map(|r| &r.name).collect();
+    assert_eq!(names, ["Side-question denials"]);
+    // Only once.
+    c.turn(a3, "and again").await;
+    assert!(
+        !last_stdin(&env).contains("side-question mode"),
+        "{}",
+        last_stdin(&env)
+    );
+    // A fork from the chat's own reply is a plain turn: no note.
+    c.turn(a1, "a fork").await;
+    assert!(
+        !last_stdin(&env).contains("side-question mode"),
+        "{}",
+        last_stdin(&env)
+    );
+}
+
+#[tokio::test]
 async fn aside_cancel_restart_and_the_running_limit() {
     let mut env = Env::with_aside("allow", "aside_A", "FAKE_CLAUDE_DELAY_MS='2000'").await;
     let mut c = env.client().await;
@@ -4637,6 +4687,12 @@ async fn the_first_turn_on_a_btw_branch_costs_its_own_total() {
     let a3 = c.turn(reply.id, "go on").await;
     let n = c.nodes(pid).await.into_iter().find(|n| n.id == a3).unwrap();
     assert_eq!(n.content.cost_usd, Some(0.00637419));
+    // No denials in this btw: its branch's first turn carries no denial note.
+    assert!(
+        !last_stdin(&env).contains("side-question mode"),
+        "{}",
+        last_stdin(&env)
+    );
 }
 
 #[tokio::test]

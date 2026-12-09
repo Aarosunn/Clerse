@@ -273,6 +273,8 @@ pub fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
             user
         }
         None => {
+            // A plain turn under normal approval: the btw's denials are not in its context.
+            app.store.set_aside_deny_note(id, false).map_err(internal)?;
             crate::drivers::claude::start_branch_turn(
                 app,
                 chain[fork].id,
@@ -486,6 +488,8 @@ trait AsideSink: Send {
     fn on_tool_use(&mut self, id: String, name: String, input: serde_json::Value);
     fn on_tool_result(&mut self, tool_use_id: &str, content: String, is_error: bool);
     fn has_tools(&self) -> bool;
+    /// How many tool calls the CLI denied in the finished run.
+    fn on_denials(&mut self, count: usize);
 }
 
 #[derive(Default)]
@@ -506,6 +510,7 @@ impl AsideSink for OneShotSink {
     fn has_tools(&self) -> bool {
         false
     }
+    fn on_denials(&mut self, _count: usize) {}
 }
 
 struct AttemptData {
@@ -678,6 +683,7 @@ async fn run_aside_attempt(
                             usage,
                             api_status,
                             model,
+                            denials,
                             ..
                         } => {
                             if !reply_model_seen
@@ -703,6 +709,7 @@ async fn run_aside_attempt(
                             } else {
                                 text.clone()
                             };
+                            sink.on_denials(denials);
                             result_session_cost_usd = cost_usd;
                             result_cost_usd = per_turn_cost(cost_usd, cost_base);
                             result_usage = clerse_protocol::TurnUsage::from_cli_usage(&usage);
@@ -800,6 +807,17 @@ impl AsideSink for BtwSink<'_> {
 
     fn on_model(&mut self, model: String) {
         self.aside.content.model = Some(model);
+    }
+
+    /// A branch made from this btw tells its first turn once (`deny_note`). Set either way, so a
+    /// restarted btw's earlier denials do not linger.
+    fn on_denials(&mut self, count: usize) {
+        if let Err(e) = self.app.store.set_aside_deny_note(self.aside.id, count > 0) {
+            eprintln!(
+                "clerse-daemon: could not save aside {} denials: {e}",
+                self.aside.id
+            );
+        }
     }
 
     fn on_delta(&mut self, text: String) {

@@ -87,6 +87,9 @@ pub enum CliEvent {
         api_status: Option<u16>,
         /// Model reported in `result.model_usage_since_last_result` / `result.modelUsage`, if any.
         model: Option<String>,
+        /// How many tool calls the CLI itself denied (`permission_denials`; recorded:
+        /// `aside_deny.ndjson`, a btw under `--permission-prompts none`).
+        denials: usize,
     },
 }
 
@@ -420,6 +423,7 @@ pub fn parse_line(line: &str) -> Vec<CliEvent> {
                 .as_u64()
                 .and_then(|n| u16::try_from(n).ok()),
             model: result_model(&v),
+            denials: v["permission_denials"].as_array().map_or(0, Vec::len),
         }),
         _ => {}
     }
@@ -616,6 +620,24 @@ mod tests {
         assert_eq!(status(r#","api_error_status":"overloaded""#), None);
         assert_eq!(status(r#","api_error_status":null"#), None);
         assert_eq!(status(""), None);
+    }
+
+    #[test]
+    fn a_result_counts_the_denials_the_cli_made() {
+        let denials = |extra: &str| {
+            let l = format!(r#"{{"type":"result","is_error":false,"result":"x"{extra}}}"#);
+            match parse_line(&l).pop() {
+                Some(CliEvent::Result { denials, .. }) => denials,
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(denials(""), 0);
+        assert_eq!(denials(r#","permission_denials":[]"#), 0);
+        assert_eq!(
+            denials(r#","permission_denials":[{"tool_name":"Write"},{}]"#),
+            2
+        );
+        assert_eq!(denials(r#","permission_denials":"none""#), 0);
     }
 
     #[test]
