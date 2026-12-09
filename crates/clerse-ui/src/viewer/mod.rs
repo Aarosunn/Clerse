@@ -162,6 +162,8 @@ struct CachedImage {
 #[derive(Debug, Default)]
 pub struct ImageCache {
     entries: std::cell::RefCell<HashMap<(ViewId, usize), CachedImage>>,
+    /// The keys looked up since the last [`sweep`](Self::sweep).
+    visited: std::cell::RefCell<std::collections::HashSet<(ViewId, usize)>>,
     #[cfg(test)]
     decodes: std::cell::Cell<usize>,
     #[cfg(test)]
@@ -172,6 +174,7 @@ impl Clone for ImageCache {
     fn clone(&self) -> Self {
         Self {
             entries: std::cell::RefCell::new(self.entries.borrow().clone()),
+            visited: std::cell::RefCell::new(self.visited.borrow().clone()),
             #[cfg(test)]
             decodes: std::cell::Cell::new(self.decodes.get()),
             #[cfg(test)]
@@ -192,6 +195,7 @@ impl ImageCache {
         key: (ViewId, usize),
         tab: &ViewTab,
     ) -> Option<(String, std::sync::Arc<[u8]>)> {
+        self.visited.borrow_mut().insert(key);
         let media_type = tab.media_type.as_deref()?;
         let data = tab.data.as_deref()?;
         let data_addr = data.as_ptr() as usize;
@@ -223,10 +227,23 @@ impl ImageCache {
         Some((mt, bytes))
     }
 
+    /// Drop the entries nothing looked up since the last sweep (deleted Views, tabs that moved or
+    /// were closed, another project's Views): a derive calls this once it has looked up every
+    /// shown image.
+    pub fn sweep(&self) {
+        let visited = std::mem::take(&mut *self.visited.borrow_mut());
+        self.entries.borrow_mut().retain(|k, _| visited.contains(k));
+    }
+
     fn hash(&self, data: &str) -> u64 {
         #[cfg(test)]
         self.hashes.set(self.hashes.get() + 1);
         hash_str(data)
+    }
+
+    #[cfg(test)]
+    pub fn cached(&self) -> usize {
+        self.entries.borrow().len()
     }
 
     #[cfg(test)]

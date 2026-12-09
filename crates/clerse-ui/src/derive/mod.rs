@@ -158,7 +158,15 @@ pub const EMPTY_WIN: WinId = 0;
 /// Context meter scale.
 const CONTEXT_MAX: f64 = 200_000.;
 
+/// The scene and lookups for `model`. Image bytes of Views no longer shown are dropped from the
+/// image cache afterwards.
 pub fn derive(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
+    let d = derive_scene(model, ui, now_ms);
+    ui.image_cache.sweep();
+    d
+}
+
+fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
     let mut d = Derived {
         scene: Scene {
             crumb: vec![crumb("clerse", false, true)],

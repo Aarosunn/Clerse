@@ -566,6 +566,12 @@ fn image_tab_reuses_cached_decoded_bytes_across_derives() {
     let a4 = img_bytes(&crate::derive::derive(&m, &ui, 3000).scene);
     assert_eq!(ui.image_cache.decodes(), 2, "moved content must not decode");
     assert!(std::sync::Arc::ptr_eq(&a3, &a4));
+
+    // A View that is gone leaves nothing behind.
+    assert_eq!(ui.image_cache.cached(), 1);
+    m.views.clear();
+    crate::derive::derive(&m, &ui, 4000);
+    assert_eq!(ui.image_cache.cached(), 0, "an unshown image is evicted");
 }
 
 #[test]
