@@ -6677,64 +6677,37 @@ async fn result_model_usage_fallback_and_synthetic_model_ignored() {
 
 // ---------- C21d: /clear (ADR 0015) ----------
 
-/// Guard for `/clear` and sweep integration tests: sets `CLERSE_TRANSCRIPTS_DIR` to a private
-/// temporary directory and refuses to proceed unless the env var resolves inside `temp_dir()` and
-/// outside `.claude`.
+/// Guard for `/clear` and sweep integration tests: creates a private temporary directory for
+/// transcripts and asserts the explicit path resolves inside `temp_dir()` and outside `.claude`
+/// (passed via `Config::transcripts_dir` without mutating process env).
 struct ClearTranscriptsGuard {
-    _lock: std::sync::MutexGuard<'static, ()>,
-    prev: Option<std::ffi::OsString>,
     _dir: tempfile::TempDir,
     root: PathBuf,
 }
 
 impl ClearTranscriptsGuard {
     fn new() -> Self {
-        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let lock = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let prev = std::env::var_os(clerse_daemon::TRANSCRIPTS_DIR_ENV);
         let dir = tempfile::tempdir().unwrap();
-        // SAFETY: serialized by `LOCK` for the guard's lifetime.
-        unsafe { std::env::set_var(clerse_daemon::TRANSCRIPTS_DIR_ENV, dir.path()) };
-        let root = Self::require_temp_env();
-        Self {
-            _lock: lock,
-            prev,
-            _dir: dir,
-            root,
-        }
+        let root = Self::require_temp_dir(dir.path());
+        Self { _dir: dir, root }
     }
 
-    fn require_temp_env() -> PathBuf {
-        let raw = std::env::var_os(clerse_daemon::TRANSCRIPTS_DIR_ENV)
-            .filter(|v| !v.is_empty())
-            .expect("refusing to run /clear test: CLERSE_TRANSCRIPTS_DIR is not set");
+    fn require_temp_dir(path: &std::path::Path) -> PathBuf {
         let tmp = std::fs::canonicalize(std::env::temp_dir()).unwrap();
-        let got = std::fs::canonicalize(&raw).unwrap();
+        let got = std::fs::canonicalize(path).unwrap();
         assert!(
             got.starts_with(&tmp),
-            "refusing to run /clear test: CLERSE_TRANSCRIPTS_DIR ({}) outside temp dir ({})",
+            "refusing to run /clear test: transcripts_dir ({}) outside temp dir ({})",
             got.display(),
             tmp.display()
         );
         assert!(
             !got.components()
                 .any(|c| c == std::path::Component::Normal(std::ffi::OsStr::new(".claude"))),
-            "refusing to run /clear test: CLERSE_TRANSCRIPTS_DIR ({}) points into .claude",
+            "refusing to run /clear test: transcripts_dir ({}) points into .claude",
             got.display()
         );
         got
-    }
-}
-
-impl Drop for ClearTranscriptsGuard {
-    fn drop(&mut self) {
-        // SAFETY: serialized by `LOCK`.
-        unsafe {
-            match &self.prev {
-                Some(v) => std::env::set_var(clerse_daemon::TRANSCRIPTS_DIR_ENV, v),
-                None => std::env::remove_var(clerse_daemon::TRANSCRIPTS_DIR_ENV),
-            }
-        }
     }
 }
 
@@ -7141,7 +7114,7 @@ async fn daemon_startup_sweep_deletes_expired_replaced_transcript() {
         socket: dir.path().join("run/clerse.sock"),
         db_path: dir.path().join("data/clerse.db"),
         claude_bin: "x".into(),
-        transcripts_dir: clerse_daemon::transcripts_dir(),
+        transcripts_dir: root.clone(),
     };
     let h1 = start(cfg()).await.unwrap();
     h1.shutdown().await;
