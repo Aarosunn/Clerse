@@ -285,6 +285,10 @@ pub struct Model {
     /// Daemon Views of the open project, oldest first (`view.list`, then `view_updated` /
     /// `view_deleted` and the answers to this client's own `view.*` calls).
     pub views: Vec<clerse_protocol::View>,
+    /// Bumped each time View content comes into `views` (a list, an update, an answer): every
+    /// image string there arrived that way, so while it is unchanged each is still the string
+    /// the image cache decoded (`viewer::ImageCache`).
+    pub views_rev: u64,
     /// Plans by the node they are stored at: `plan.get` of each thread tip that used a Task tool
     /// (on load), then `plan_updated`. Read them with `plan_at` (nearest ancestor, as the daemon).
     pub plans: HashMap<NodeId, Vec<PlanTask>>,
@@ -427,6 +431,7 @@ impl Model {
             agents: Default::default(),
             asides: vec![],
             views: vec![],
+            views_rev: 0,
             plans: HashMap::new(),
             layout: None,
             answered: vec![],

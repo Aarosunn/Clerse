@@ -69,7 +69,7 @@ pub fn tab_window_cached(
     tab: &ViewTab,
     cache: &ImageCache,
 ) -> (WinKind, Option<String>, Body) {
-    tab_window_with(model, tab, |t| cache.decode(key, t))
+    tab_window_with(model, tab, |t| cache.decode(key, t, model.views_rev))
 }
 
 fn tab_window_with(
@@ -149,9 +149,12 @@ fn image_bytes(tab: &ViewTab) -> Option<(String, std::sync::Arc<[u8]>)> {
 #[derive(Debug, Clone)]
 struct CachedImage {
     media_type: String,
-    /// Where the base64 string lives in the model, and its length: while both are unchanged the
-    /// string is the one decoded (a changed image is a new `String`), so a derive reads none of it.
+    /// Where the base64 string lives in the model, its length, and the model's `views_rev` when
+    /// it was last checked: while all three are unchanged the string is the one decoded, so a
+    /// derive reads none of it. The address alone is not enough: a freed string's place can go
+    /// to the next one (same length, other content).
     data_addr: usize,
+    views_rev: u64,
     data_len: usize,
     data_hash: u64,
     bytes: std::sync::Arc<[u8]>,
@@ -194,6 +197,7 @@ impl ImageCache {
         &self,
         key: (ViewId, usize),
         tab: &ViewTab,
+        views_rev: u64,
     ) -> Option<(String, std::sync::Arc<[u8]>)> {
         self.visited.borrow_mut().insert(key);
         let media_type = tab.media_type.as_deref()?;
@@ -203,10 +207,13 @@ impl ImageCache {
             && hit.media_type == media_type
             && hit.data_len == data.len()
         {
-            // Same string in place: no need to read it. A string that moved (the model was
-            // rebuilt) is compared by content once, then remembered at its new place.
-            if hit.data_addr == data_addr || hit.data_hash == self.hash(data) {
+            // Same string in place, and no View content came in since: no need to read it.
+            // Otherwise (moved, or maybe replaced) it is compared by content once, then
+            // remembered at its place.
+            let same = hit.data_addr == data_addr && hit.views_rev == views_rev;
+            if same || hit.data_hash == self.hash(data) {
                 hit.data_addr = data_addr;
+                hit.views_rev = views_rev;
                 return Some((hit.media_type.clone(), std::sync::Arc::clone(&hit.bytes)));
             }
         }
@@ -219,6 +226,7 @@ impl ImageCache {
             CachedImage {
                 media_type: mt.clone(),
                 data_addr,
+                views_rev,
                 data_len: data.len(),
                 data_hash,
                 bytes: std::sync::Arc::clone(&bytes),
@@ -855,7 +863,7 @@ pub fn move_tab(model: &mut Model, from: ViewId, i: usize, to: ViewId) -> Vec<Ca
 /// An undo / redo step's `view.update {tabs}` calls hold whole tab lists from when the step was
 /// made; tab changes that are not steps (own progress items, a tool tab joining a View) happen in
 /// between. Each tab in such a list takes its current content (matched by kind, node, tool call,
-/// path and title, in the Views the step touches), and tabs that joined the View since and are in
+/// path and title, in the Views the step touches; an image tab keeps the step's), and tabs that joined the View since and are in
 /// none of the lists stay, so undoing a tab move puts the tab back without losing what was typed
 /// into it. `other_way` is the step's calls the other way round: tabs only they hold (the image
 /// a replace put in) belong to the step too, so they are swapped out, not kept as joined.
@@ -910,7 +918,9 @@ pub fn rebase_tabs(model: &Model, mut calls: Vec<Call>, other_way: &[Call]) -> V
         else {
             continue;
         };
-        for t in tabs.iter_mut() {
+        // An image tab changes only by a replace, itself a step: the list's picture is the
+        // step's own (a replace with the same file has the same key, other bytes).
+        for t in tabs.iter_mut().filter(|t| t.kind != ViewKind::Image) {
             if let Some(n) = now(t) {
                 *t = n;
             }

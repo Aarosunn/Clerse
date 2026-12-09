@@ -413,6 +413,7 @@ impl Model {
         if Some(v.project_id) != self.project {
             return;
         }
+        self.views_rev += 1;
         match self.views.iter_mut().find(|x| x.id == v.id) {
             Some(x) => *x = v,
             None => {

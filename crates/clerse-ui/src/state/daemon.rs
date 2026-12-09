@@ -510,6 +510,7 @@ impl Model {
             }
             Call::ViewList { project_id } if Some(*project_id) == self.project => {
                 self.views = parse(value).unwrap_or_default();
+                self.views_rev += 1;
                 vec![]
             }
             Call::ViewCreate { .. } | Call::ViewUpdate { .. } | Call::ViewRestore { .. } => {

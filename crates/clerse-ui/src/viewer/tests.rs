@@ -609,6 +609,26 @@ fn image_tab_reuses_cached_decoded_bytes_across_derives() {
     assert_eq!(ui.image_cache.decodes(), 2, "moved content must not decode");
     assert!(std::sync::Arc::ptr_eq(&a3, &a4));
 
+    // R-C3: a View update can free the image's string and hand its address to the next one:
+    // same place, same length, other content. (Here: changed in place, then any update.)
+    let b3 = [0x89u8, b'P', b'N', b'G', 4, 5, 6];
+    let d3 = base64::engine::general_purpose::STANDARD.encode(b3);
+    let data = m.views[0].tabs[0].data.as_mut().unwrap();
+    let at = data.as_ptr();
+    data.clear();
+    data.push_str(&d3);
+    assert_eq!(m.views[0].tabs[0].data.as_ref().unwrap().as_ptr(), at);
+    m.apply(Event::ViewUpdated {
+        view: view(
+            8,
+            ViewState::Open,
+            vec![tab_of_kind(ViewKind::Note, Some("x"), None)],
+        ),
+    });
+    let a5 = img_bytes(&crate::derive::derive(&m, &ui, 3500).scene);
+    assert_eq!(&*a5, &b3, "the new content shows, not the cached bytes");
+    m.apply(Event::ViewDeleted { view_id: 8 });
+
     // A View that is gone leaves nothing behind.
     assert_eq!(ui.image_cache.cached(), 1);
     m.views.clear();
@@ -980,6 +1000,42 @@ fn plan_card_hides_to_note_while_progress_tab_is_pinned_and_returns_when_closed(
     });
     assert!(!plan_pinned(&m, 2));
     assert!(has_card(&m));
+}
+
+/// R-C3: the same file picked again after it changed on disk: the new tab has the old one's
+/// kind, path and title. Undo still puts the old bytes back, and redo the new ones.
+#[test]
+fn undoing_a_replace_with_the_same_file_puts_the_old_picture_back() {
+    let dir = std::env::temp_dir().join(format!("clerse-same-image-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("mockup.png");
+    std::fs::write(&file, [0x89u8, b'P', b'N', b'G', 9, 9]).unwrap();
+    let mut m = model();
+    let mut old = tab_of_kind(ViewKind::Image, None, Some("b2xk"));
+    old.title = "mockup.png".into();
+    old.path = Some(file.display().to_string());
+    m.apply(Event::ViewUpdated {
+        view: view_of(7, vec![old.clone()]),
+    });
+    let Ok(calls) = replace_image_tab(&mut m, 7, 0, &file) else {
+        panic!("an image tab is replaced")
+    };
+    let Some(Call::ViewUpdate {
+        tabs: Some(new), ..
+    }) = calls.first().cloned()
+    else {
+        panic!("a tab-list update")
+    };
+    assert_ne!(new[0].data, old.data);
+    m.apply(Event::ViewUpdated {
+        view: view_of(7, new.clone()),
+    });
+    assert_eq!(m.undo(), vec![tabs_call(7, vec![old.clone()])]);
+    m.apply(Event::ViewUpdated {
+        view: view_of(7, vec![old]),
+    });
+    assert_eq!(m.redo(), vec![tabs_call(7, new)]);
+    std::fs::remove_dir_all(&dir).ok();
 }
 
 #[test]
