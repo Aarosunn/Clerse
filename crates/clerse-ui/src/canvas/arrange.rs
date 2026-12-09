@@ -80,6 +80,11 @@ impl Workbench {
         self.cancel_hold();
         let section = match &mut self.source {
             Source::Live(l) => {
+                // Nothing to save into before the saved canvas loads (`tidy::save` would send
+                // nothing): no window moves and the camera stays.
+                if l.model.layout.is_none() {
+                    return;
+                }
                 let Some(chat) = tidy::chat_of_selection(&self.scene) else {
                     return;
                 };

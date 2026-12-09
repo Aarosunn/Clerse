@@ -462,3 +462,31 @@ fn tidy_tiles_the_chats_view_in_one_step_and_u_puts_it_back(cx: &mut TestAppCont
     assert_eq!(status, "undid tidy");
     assert_eq!(rect_of(&wb, cx, v), before, "u puts the View back");
 }
+
+/// R-A9: Tidy before the saved canvas loaded does nothing: no save, no window moved, no glide.
+#[gpui::test]
+fn tidy_waits_for_the_saved_canvas(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with_tabs(cx);
+    let v = crate::viewer::view_win(1);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.model.layout = None;
+        l.ui.win_pos.insert(v, (-3000., -3000.));
+        l.dirty = true;
+    });
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    sent(&wb, cx);
+    let (before, cam) = (
+        rect_of(&wb, cx, v),
+        wb.read_with(cx, |t, _| t.target_camera()),
+    );
+    click_on(cx, "bar-Tidy");
+    assert_eq!(sent(&wb, cx), vec![], "nothing saved");
+    assert_eq!(
+        rect_of(&wb, cx, v),
+        before,
+        "the View stays where it was dragged"
+    );
+    assert_eq!(wb.read_with(cx, |t, _| t.target_camera()), cam, "no glide");
+}
