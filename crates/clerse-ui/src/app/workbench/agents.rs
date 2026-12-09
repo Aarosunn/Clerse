@@ -118,8 +118,8 @@ impl Workbench {
         cx.notify();
     }
 
-    /// Esc in normal mode (artifact `docOn("keydown")`): the selected chat's open directory
-    /// closes, and the camera goes back by what opening it moved it. `false`: nothing was open
+    /// Esc in normal mode (artifact `docOn("keydown")`): the open directory of the selected
+    /// window's chat closes, and the camera goes back by what opening it moved it. `false`: nothing was open
     /// there (no agents, not open, folded, or not normal mode), so the key is not this one's. The
     /// caller has already ruled out a focused field.
     pub(crate) fn agents_escape(&mut self, cx: &mut Context<Self>) -> bool {
@@ -134,12 +134,16 @@ impl Workbench {
         let Some(l) = self.live_mut() else {
             return false;
         };
-        if l.model.mode != Mode::Normal || !l.model.agents_close(win as NodeId) {
+        if l.model.mode != Mode::Normal {
             return false;
         }
+        // The directory is the chat's (its root window's), whichever of its windows is selected.
+        let Some(root) = l.model.agents_close(win as NodeId) else {
+            return false;
+        };
         l.dirty = true;
         if !down {
-            self.agents_hide(win);
+            self.agents_hide(root as WinId);
         }
         cx.notify();
         true

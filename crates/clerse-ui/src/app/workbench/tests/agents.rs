@@ -1,7 +1,7 @@
 //! A chat's subagent strip (C24b): shown above its head, its tabs and detail, clear finished,
 //! quiet in full screen. Read only: the only call it makes is the first `subagent.list`.
 use super::*;
-use crate::canvas::scene::Win;
+use crate::canvas::scene::{Win, WinKind};
 use clerse_protocol::{Subagent, SubagentStatus};
 
 fn agent(id: &str, status: SubagentStatus, started_at: i64) -> Subagent {
@@ -272,5 +272,65 @@ fn closing_the_directory_after_a_zoom_reset_leaves_the_camera_put(cx: &mut TestA
         camera(&wb, cx),
         reset,
         "no glide back from the reset camera"
+    );
+}
+
+/// R-A9: Esc with a branch of the chat selected closes the chat's directory and takes back the
+/// chat's own pan (it is the root's, not the selected window's).
+#[gpui::test]
+fn esc_on_a_selected_branch_takes_back_its_chats_pan(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with_agents(cx);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let nodes = vec![
+            node(1, None, Role::User),
+            node(2, Some(1), Role::Assistant),
+            node(3, Some(2), Role::User),
+            node(4, Some(2), Role::User),
+        ];
+        l.model
+            .on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
+        l.dirty = true;
+    });
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    let branch = wb.read_with(cx, |t, _| {
+        (t.scene.windows.iter())
+            .find(|w| w.id != 1 && w.kind == WinKind::Thread)
+            .map(|w| w.id)
+            .expect("a branch window")
+    });
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.model.select(Some(branch as NodeId));
+        l.dirty = true;
+    });
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    let before = camera(&wb, cx);
+    // The chat's bar may be off screen now: its click, as the window sends it.
+    wb.update_in(cx, |t, w, cx| {
+        t.agents_hit(1, crate::chat::agents::AgentHit::Bar, w, cx)
+    });
+    cx.run_until_parked();
+    assert!(open_directory(&wb, cx));
+    assert_eq!(
+        wb.read_with(cx, |t, _| t.scene.selected),
+        Some(branch),
+        "the branch stays selected"
+    );
+    let opened = camera(&wb, cx);
+    assert_ne!(opened, before, "opening moved the camera");
+    cx.simulate_keystrokes("escape");
+    assert!(!open_directory(&wb, cx), "Esc closed the chat's directory");
+    let back = camera(&wb, cx);
+    assert!(
+        back.pan.y < opened.pan.y,
+        "and the camera went back up: {opened:?} -> {back:?}"
+    );
+    assert_eq!(
+        wb.read_with(cx, |t, _| t.agents_pans.clone()),
+        Default::default(),
+        "no pan is left behind"
     );
 }
