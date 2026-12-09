@@ -74,7 +74,7 @@ impl Workbench {
 
     /// The window the open Views list hangs from: the selected thread window, while the list is
     /// open (the model's, or the fixture's) on the canvas.
-    fn views_owner(&self) -> Option<WinId> {
+    pub(crate) fn views_owner(&self) -> Option<WinId> {
         let open = match self.live_ref() {
             Some(l) => l.model.views_open(),
             None => self.views.fixture.is_some(),

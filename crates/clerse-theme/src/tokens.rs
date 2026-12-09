@@ -677,6 +677,9 @@ pub const FAN_ITEM_DELAY_MS: u64 = 50;
 pub const FAN_ITEM_STAGGER_MS: u64 = 40;
 pub const FAN_CLOSE_MS: u64 = 140;
 pub const FAN_HUB_CLOSE_DELAY_MS: u64 = 70;
+/// How long a closing fan stays drawn before it is dropped (`hide`'s 230 ms timeout; the
+/// close animation itself ends at 210).
+pub const FAN_REMOVE_MS: u64 = 230;
 
 /// Suggestion list bulging out of the composer (`.cpop.csug`): fill (`--raised`), a row under
 /// the pointer or the cursor (`#3A3836`), a row's text (`#C9C7C2`; the typed match is
