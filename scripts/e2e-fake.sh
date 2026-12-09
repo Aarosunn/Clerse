@@ -13,7 +13,8 @@
 #   nudges it -> u, u put the whole section back -> a second chat dropped onto the first pushes
 #   it, u undoes -> the Section button hides and shows the frames -> chat 2's arrows expand it
 #   to full screen and its arrows again put it back -> in chat 2 a message, /clear (the window epoch moves, the
-#   divider shows), another message starts a fresh session without --resume (the final state).
+#   divider shows), another message starts a fresh session without --resume -> `@` + letters of a
+#   project file lists it, Enter picks it, the message is stored with its @path (the final state).
 # The pointer is a virtual device on the headless seat (scripts/lib/drive.sh, as in shot.sh);
 # its coordinates are the View's spot in the `view` shot. Two other mouse-only actions (a chat's
 # x, the btw's "Turn into branch") still make their daemon calls over the socket and the shots
@@ -535,6 +536,28 @@ q node.list '{"project_id":1}' | jq -e '[.[] | select(.content.text == "fourth")
   fail "clear: the message after /clear is not in epoch 1; nodes: $(nodes)"
 sleep 1
 shot cleared-next                                 # the divider now reads just "cleared", the new message below it
+# `@file` completion (C22u): a file in the project folder; in chat 2 `see @mention-t` lists it
+# (shot, the daemon's `project.files` answered), Enter picks it (the composer reads `see
+# @mention-target.txt `, nothing is sent as a turn), Enter again sends it as typed: the stored user
+# message holds `@mention-target.txt` and no file was attached.
+echo mention > "$work/project/mention-target.txt"
+users=$(q node.list '{"project_id":1}' | jq '[.[] | select(.role == "user" and .content.text != "")] | length')
+keys -k Return -s 400 see -k space @mention-t
+sleep 1.5
+shot mention                                      # the file list over chat 2's composer, mention-target.txt in it
+keys -k Return
+sleep 1
+[ "$(q node.list '{"project_id":1}' | jq '[.[] | select(.role == "user" and .content.text != "")] | length')" = "$users" ] ||
+  fail "mention: picking the file sent a turn; nodes: $(nodes)"
+shot mention-picked                               # the composer reads "see @mention-target.txt "
+keys -k Return
+sent_with_mention() { q node.list '{"project_id":1}' | jq -e '[.[] | select(.role == "user" and (.content.text | contains("see @mention-target.txt")))] | length == 1' >/dev/null; }
+until_ok 15 sent_with_mention || fail "mention: no user message holding @mention-target.txt; nodes: $(nodes)"
+q node.list '{"project_id":1}' | jq -e '[.[] | select(.role == "user" and (.content.text | contains("@mention-target.txt"))) | (.content.attachments // []) | length] == [0]' >/dev/null ||
+  fail "mention: the file was attached to the message; nodes: $(nodes)"
+last_reply_done() { [ "$(q node.list '{"project_id":1}' | jq -r '[.[] | select(.role == "assistant")] | last | .status')" = done ]; }
+until_ok 15 last_reply_done || fail "mention: the reply did not finish; nodes: $(nodes)"
+shot mention-sent                                 # the message in chat 2 with the @path as typed
 # No zoomed-out overview after it: under headless sway a camera glide (the zoom keys) lands
 # seconds late and unevenly (seen: 89% or 80% two seconds after two steps from 90%).
 q node.list '{"project_id":1}' | jq -c '.[] | {id, parent_id, role, status, text: .content.text[0:60], tools: [.content.tools[]? | .name], off: .content.off_canvas}' > "$out/nodes.ndjson"
