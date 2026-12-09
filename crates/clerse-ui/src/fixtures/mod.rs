@@ -36,11 +36,11 @@ pub const DEV: [&str; 16] = [
     "canvas-views",
     // C8: canvas-1 after its chat was dragged by its head.
     "canvas-moved",
-    // C16: canvas-1 with its chat's btw history open, one row expanded.
-    "canvas-btw",
     // C9: a derived chat with a branch and a View, then after a head drag of the chat.
     "canvas-section",
     "canvas-section-moved",
+    // C16: canvas-1 with its chat's btw history open, one row expanded.
+    "canvas-btw",
 ];
 
 /// Menu and overlay fixtures: loaded by `menu::load` (a `MenuScene`, not a [`Scene`]).

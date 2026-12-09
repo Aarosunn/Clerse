@@ -7,7 +7,9 @@
 #   (plan card) -> B asks a btw -> btw -> branch -> chat close / reopen -> the pointer resizes
 #   the branch by its corner handle (its size is saved), nudges it, then double-clicks the handle
 #   (the default size comes back where it stands) -> the pointer drags the branch by its head
-#   (its new spot is saved as one undo step) -> u puts it back (the final state).
+#   (its new spot is saved as one undo step) -> u puts it back -> the pointer pans the canvas and
+#   drags the chat by its head (its branches and View move with it, all saved in one undo step),
+#   nudges it -> u, u put the whole section back (the final state).
 # The pointer is a virtual device on the headless seat (scripts/lib/drive.sh, as in shot.sh);
 # its coordinates are the View's spot in the `view` shot. Two other mouse-only actions (a chat's
 # x, the btw's "Turn into branch") still make their daemon calls over the socket and the shots
@@ -314,7 +316,61 @@ keys -k Escape -s 300 u
 until_ok 5 branch_back ||
   fail "head drag undo: u did not put the branch back at $branch_from; layout: $(q canvas.get '{"project_id":1}')"
 sleep 1
-shot head-undone                                  # the final state: the branch back where it was
+shot head-undone                                  # the branch back where it was
+
+# Drag the chat by its head (C9): its whole section rides along (artifact `moveOwned`): both
+# branches and the View move by the chat's delta and the release saves them all in one
+# canvas.set, one undo step "move chat". The chat's head is above the screen here, so a left
+# drag on the empty canvas first pans it into view (+300, +850 px). The first drag gives the chat
+# and the btw's branch (derived spots until now) placements and must move the saved spots of the
+# branch "second" and the View by the pointer's move over the zoom; then a measured nudge of the
+# chat's head from where it was dropped must move every saved window of the section (the chat,
+# both branches, the View) by exactly the nudge (1 px slack), sizes unchanged. `u` takes the
+# nudge back whole, a second `u` the first drag (the chat and the btw's branch derived again).
+layout_now() { q canvas.get '{"project_id":1}' | jq -c '.windows | sort_by(.kind, .id)'; }
+# moved_by FROM DX DY: every window placed in FROM (a layout_now) is placed DX DY screen px from
+# there now (1 px slack, at the camera's zoom), with its size.
+moved_by() {
+  q canvas.get '{"project_id":1}' | jq -e --argjson from "$1" --argjson dx "$2" --argjson dy "$3" \
+    '.camera.zoom as $z | .windows as $now | $from | length > 0 and all(. as $b
+      | [$now[] | select(.kind == $b.kind and .id == $b.id)][0]
+      | . != null and .w == $b.w and .h == $b.h
+        and ((.x - $b.x) * $z - $dx | fabs) <= 1 and ((.y - $b.y) * $z - $dy | fabs) <= 1)' >/dev/null
+}
+section_placed() { [ "$(layout_now | jq '[.[] | select(.kind == "chat" or .kind == "branch")] | length')" = 3 ]; }
+layout_is() { [ "$(layout_now)" = "$1" ]; }
+section_from=$(layout_now)
+pointer_drag 300 100 600 950                      # pan: the chat comes down into view
+park
+sleep 1
+shot section-panned                               # the chat's head on screen
+pointer_hover 500 140                             # the chat's head (its tab row)
+pointer_down
+pointer_glide 550 200
+sleep 0.5
+shot section-held                                 # half-way: the chat, its branches and View move as one
+pointer_glide 600 260
+pointer_up
+park
+until_ok 5 section_placed ||
+  fail "section drag: the chat and its branches were not all saved (head no longer at 500,140?); layout: $(layout_now)"
+moved_by "$section_from" 100 120 ||
+  fail "section drag: the branch and View did not move by the chat's (+100, +120) px; was $section_from, layout: $(layout_now)"
+sleep 1
+shot section-dropped                              # the section 100 px right, 120 px down
+section_moved=$(layout_now)
+pointer_drag 600 260 540 310                      # the nudge: -60, +50 px
+park
+until_ok 5 moved_by "$section_moved" -60 50 ||
+  fail "section nudge: the chat, its branches and View did not all move by (-60, +50) px; was $section_moved, layout: $(layout_now)"
+keys -k Escape -s 300 u
+until_ok 5 layout_is "$section_moved" ||
+  fail "section undo: u did not put the whole section back before the nudge; layout: $(layout_now)"
+keys -s 300 u
+until_ok 5 layout_is "$section_from" ||
+  fail "section undo: a second u did not put the section back where it was; layout: $(layout_now)"
+sleep 1
+shot section-undone                               # the final state: the section back where it was
 # No zoomed-out overview after it: under headless sway a camera glide (the zoom keys) lands
 # seconds late and unevenly (seen: 89% or 80% two seconds after two steps from 90%).
 q node.list '{"project_id":1}' | jq -c '.[] | {id, parent_id, role, status, text: .content.text[0:60], tools: [.content.tools[]? | .name], off: .content.off_canvas}' > "$out/nodes.ndjson"
