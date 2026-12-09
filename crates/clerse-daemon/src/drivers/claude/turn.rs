@@ -747,6 +747,7 @@ fn begin_turn(
         reply_model_seen: false,
         tools_checked: false,
         early: HashMap::new(),
+        subagent_tools: std::collections::HashSet::new(),
         app: app.clone(),
         project_id: project.id,
         chat_root: root,
@@ -911,6 +912,9 @@ struct Turn {
     /// Requests whose `tool_use` has not arrived yet, by `tool_use_id`: (requested_at, answer).
     /// Attached to the tool when it does (the CLI may ask first; parallel calls are unrecorded).
     early: HashMap<String, (i64, Option<PermUpdate>)>,
+    /// `tool_use_id`s seen on `SubagentToolUse` in this turn: their `can_use_tool` never attaches
+    /// to a top-level tool on `self.node`, so they must not stay parked in `early`.
+    subagent_tools: std::collections::HashSet<String>,
 }
 
 impl Turn {
@@ -1225,7 +1229,9 @@ impl Turn {
                         resolved_at: None,
                     });
                     self.save();
-                } else if let Some(tid) = a.tool_use_id.clone() {
+                } else if let Some(tid) = a.tool_use_id.clone()
+                    && !self.subagent_tools.contains(&tid)
+                {
                     self.early.insert(tid, (now_ms(), None));
                 }
                 let perm_tx = self.perm_tx.clone();
@@ -1256,6 +1262,8 @@ impl Turn {
                 crate::features::usage::record(&self.app, windows);
             }
             CliEvent::SubagentToolUse(line) => {
+                self.subagent_tools.insert(line.tool_use_id.clone());
+                self.early.remove(&line.tool_use_id);
                 crate::features::subagents::on_subagent_tool_use(
                     &self.app,
                     self.project_id,
@@ -1507,6 +1515,7 @@ impl Turn {
         while let Ok(u) = self.perm_rx.try_recv() {
             self.apply_permission(u);
         }
+        self.early.clear();
         cancel_pending(&mut self.node.content);
     }
 
@@ -1576,5 +1585,136 @@ mod tests {
                 "{bad:?}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn subagent_can_use_tool_is_not_parked_in_early_and_settle_clears_early() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::data::store::Store::open(&dir.path().join("clerse.db")).unwrap();
+        let proj = store.add_project("/tmp/subagent-early", "demo").unwrap();
+        let app = App::for_test(store);
+        let root = app
+            .store
+            .insert_node(
+                proj.id,
+                None,
+                Role::User,
+                NodeStatus::Done,
+                NodeContent::default(),
+            )
+            .unwrap();
+        let asst = app
+            .store
+            .insert_node(
+                proj.id,
+                Some(root.id),
+                Role::Assistant,
+                NodeStatus::Streaming,
+                NodeContent::default(),
+            )
+            .unwrap();
+        let (perm_tx, perm_rx) = mpsc::unbounded_channel();
+        let (stdin_tx, _stdin_rx) = mpsc::unbounded_channel();
+        let mut turn = Turn {
+            cost_base: 0.0,
+            key: Key {
+                cwd: PathBuf::from(&proj.path),
+                bin: PathBuf::from("claude"),
+                model: None,
+                effort: None,
+                mode: PermissionMode::Ask,
+            },
+            reuse_tip: None,
+            settling: None,
+            last_uuid: None,
+            perm_tx,
+            perm_rx,
+            ctx_req: None,
+            ctx_deadline: None,
+            retry: None,
+            resume_miss: false,
+            reply_model_seen: false,
+            tools_checked: false,
+            early: HashMap::new(),
+            subagent_tools: std::collections::HashSet::new(),
+            app: app.clone(),
+            project_id: proj.id,
+            chat_root: root.id,
+            window_head: root.id,
+            node: asst,
+            streamed: String::new(),
+            busy: None,
+            cancel: Arc::new(Notify::new()),
+        };
+
+        // Case 1: SubagentToolUse arrives before CanUseTool -> must not park in `early`, while
+        // the permission bridge still receives the request normally.
+        turn.handle(
+            CliEvent::SubagentToolUse(Box::new(super::super::SubagentToolUseLine {
+                parent_tool_use_id: "toolu_agent_1".into(),
+                tool_use_id: "toolu_sub_1".into(),
+                name: "Bash".into(),
+                input: serde_json::json!({"command": "ls"}),
+                model: None,
+                agent_id: None,
+                subagent_type: None,
+                task_description: None,
+            })),
+            &stdin_tx,
+        );
+        turn.handle(
+            CliEvent::CanUseTool(super::super::parser::AskLine {
+                request_id: "req_sub_1".into(),
+                tool_use_id: Some("toolu_sub_1".into()),
+                tool_name: "Bash".into(),
+                input: serde_json::json!({"command": "ls"}),
+                description: None,
+                decision_reason: None,
+                requires_user_interaction: false,
+            }),
+            &stdin_tx,
+        );
+        assert!(
+            !turn.early.contains_key("toolu_sub_1"),
+            "subagent tool must not be parked in early: {:?}",
+            turn.early
+        );
+
+        // Case 2: CanUseTool arrives before SubagentToolUse -> SubagentToolUse evicts it.
+        turn.handle(
+            CliEvent::CanUseTool(super::super::parser::AskLine {
+                request_id: "req_sub_2".into(),
+                tool_use_id: Some("toolu_sub_2".into()),
+                tool_name: "Bash".into(),
+                input: serde_json::json!({"command": "pwd"}),
+                description: None,
+                decision_reason: None,
+                requires_user_interaction: false,
+            }),
+            &stdin_tx,
+        );
+        turn.handle(
+            CliEvent::SubagentToolUse(Box::new(super::super::SubagentToolUseLine {
+                parent_tool_use_id: "toolu_agent_1".into(),
+                tool_use_id: "toolu_sub_2".into(),
+                name: "Bash".into(),
+                input: serde_json::json!({"command": "pwd"}),
+                model: None,
+                agent_id: None,
+                subagent_type: None,
+                task_description: None,
+            })),
+            &stdin_tx,
+        );
+        assert!(
+            !turn.early.contains_key("toolu_sub_2"),
+            "subagent tool should be evicted from early: {:?}",
+            turn.early
+        );
+
+        // Case 3: Any unmatched early entry is dropped at turn end by `settle_permissions`.
+        turn.early.insert("toolu_orphan".into(), (100, None));
+        turn.settle_permissions();
+        assert!(turn.early.is_empty());
     }
 }
