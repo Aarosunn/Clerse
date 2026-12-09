@@ -2,6 +2,10 @@
 //! daemon (`viewer` builds the calls; answers and `view_updated` redraw). Impls on the
 //! workbench.
 
+mod pending;
+
+pub(crate) use pending::PendingViews;
+
 use clerse_protocol::{Call, NodeId, ViewId, ViewState, WindowKind, WindowPlacement};
 use gpui::{Context, Pixels, Point, Window};
 
@@ -285,7 +289,7 @@ impl Workbench {
                 let calls = viewer::tear_off(&l.model, from, i);
                 if !calls.is_empty() {
                     let newest = l.model.views.iter().map(|v| v.id).max().unwrap_or(0);
-                    self.new_view_at = Some((newest, x - 20., y - 8.));
+                    self.new_view_at.push(newest, x - 20., y - 8.);
                 }
                 calls
             }
@@ -372,7 +376,19 @@ impl Workbench {
         make: impl FnOnce(&Model, Option<NodeId>) -> Result<Vec<Call>, String>,
     ) {
         let (w, h) = size_f(window.viewport_size());
-        let taken: Vec<Rect> = self.scene.windows.iter().map(|w| w.rect).collect();
+        // Spots still waiting for their View (earlier files of one pick) count as taken.
+        let taken: Vec<Rect> = self
+            .scene
+            .windows
+            .iter()
+            .map(|w| w.rect)
+            .chain(self.new_view_at.spots().map(|(x, y)| Rect {
+                x,
+                y,
+                w: layout::VIEW_W,
+                h: layout::VIEW_H,
+            }))
+            .collect();
         let (x, y) = placement::centre_spot(
             (self.camera.pan.x, self.camera.pan.y),
             self.camera.zoom,
@@ -386,7 +402,7 @@ impl Workbench {
         match make(&l.model, l.model.live_selected()) {
             Ok(calls) => {
                 let newest = l.model.views.iter().map(|v| v.id).max().unwrap_or(0);
-                self.new_view_at = Some((newest, x, y));
+                self.new_view_at.push(newest, x, y);
                 l.send_all(calls);
             }
             Err(e) => l.model.set_error(e),
@@ -398,33 +414,32 @@ impl Workbench {
     /// Before a derive: a View made by a tear-off or the Add menu has arrived, so save it where
     /// it was dropped or put.
     pub(crate) fn place_new_view(&mut self) {
-        let Some((newest, x, y)) = self.new_view_at else {
-            return;
-        };
         let Source::Live(l) = &mut self.source else {
             return;
         };
-        let Some(id) = l.model.views.iter().map(|v| v.id).find(|&v| v > newest) else {
+        let arrived = self.new_view_at.arrived(l.model.views.iter().map(|v| v.id));
+        if arrived.is_empty() {
             return;
-        };
-        self.new_view_at = None;
-        // A new empty note takes the keyboard (artifact `vwNewNote`: focus when empty).
-        if l.model.views.iter().any(|v| {
-            v.id == id
-                && matches!(&v.tabs[..], [t] if t.kind == clerse_protocol::ViewKind::Note
-                    && t.text.as_deref().is_none_or(str::is_empty))
-        }) {
-            self.focus_note = Some(viewer::view_win(id));
         }
         let mut layout = l.model.layout.clone().unwrap_or_default();
-        layout.windows.push(WindowPlacement {
-            kind: WindowKind::View,
-            id,
-            x: x as f64,
-            y: y as f64,
-            w: 0.,
-            h: 0.,
-        });
+        for (id, x, y) in arrived {
+            // A new empty note takes the keyboard (artifact `vwNewNote`: focus when empty).
+            if l.model.views.iter().any(|v| {
+                v.id == id
+                    && matches!(&v.tabs[..], [t] if t.kind == clerse_protocol::ViewKind::Note
+                        && t.text.as_deref().is_none_or(str::is_empty))
+            }) {
+                self.focus_note = Some(viewer::view_win(id));
+            }
+            layout.windows.push(WindowPlacement {
+                kind: WindowKind::View,
+                id,
+                x: x as f64,
+                y: y as f64,
+                w: 0.,
+                h: 0.,
+            });
+        }
         let calls = l.model.set_layout(layout, None);
         l.send_all(calls);
     }

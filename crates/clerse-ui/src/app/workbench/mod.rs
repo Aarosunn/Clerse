@@ -142,9 +142,9 @@ pub struct Workbench {
     /// A Viewer's tab chip (attachment id) grabbed at this screen point: released elsewhere, it
     /// moves or tears off (`drop_tab`).
     pub(crate) tab_drag: Option<(WinId, Point<Pixels>)>,
-    /// A new View waits for its place (a torn-off tab's drop point, the Add menu's screen
-    /// centre): (newest View id before it, top-left in canvas px).
-    pub(crate) new_view_at: Option<(clerse_protocol::ViewId, f32, f32)>,
+    /// New Views waiting for their place (a torn-off tab's drop point, the Add menu's screen
+    /// centre, one spot per file of a multi-file pick).
+    pub(crate) new_view_at: crate::views::PendingViews,
     /// The View window whose chain the pointer is on (its link preview is drawn).
     pub(crate) link_hover: Option<WinId>,
     /// Last pointer position of a middle-button pan (it starts anywhere, also over a window).
@@ -332,7 +332,7 @@ impl Workbench {
             switcher: None,
             switcher_at: 0.,
             tab_drag: None,
-            new_view_at: None,
+            new_view_at: Default::default(),
             link_hover: None,
             mid_drag: None,
             last_canvas: None,
