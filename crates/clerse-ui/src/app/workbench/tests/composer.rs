@@ -566,6 +566,52 @@ fn the_head_pill_shows_the_stored_mode_and_a_click_asks_for_the_next(cx: &mut Te
 }
 
 #[gpui::test]
+fn the_send_button_runs_a_typed_slash_command_as_enter_does(cx: &mut TestAppContext) {
+    // R-B4: the click called `submit_now` directly, so `/clear` and friends went to Claude.
+    use clerse_protocol::PermissionMode as P;
+    use clerse_theme::components::ComposerHit;
+    let (wb, cx) = open_live(cx);
+    let click_send = |text: &str, cx: &mut VisualTestContext| {
+        sent(&wb, cx);
+        wb.update_in(cx, |t, w, cx| {
+            t.input.update(cx, |i, _| i.set_text(text.into()));
+            t.composer_hit(ComposerHit::Send, w, cx);
+        });
+        cx.run_until_parked();
+        sent(&wb, cx)
+    };
+    assert_eq!(
+        click_send("/clear", cx),
+        vec![Call::ChatClear { node_id: 1 }]
+    );
+    assert_eq!(
+        click_send("/plan", cx),
+        vec![Call::ChatSetMode {
+            node_id: 1,
+            mode: P::Plan
+        }]
+    );
+    assert_eq!(click_send("/model", cx), vec![], "/model opens the picker");
+    assert_eq!(
+        wb.read_with(cx, |t, _| t.controls.open.map(|(m, _)| m)),
+        Some(Menu::Model)
+    );
+    wb.update_in(cx, |t, w, cx| {
+        t.ui_action(crate::app::ui_state::UiAction::Close, w, cx)
+    });
+    assert_eq!(
+        click_send("/vim", cx),
+        vec![],
+        "/vim is terminal-only: explained, not sent"
+    );
+    // Plain text still sends.
+    assert!(matches!(
+        &click_send("hello", cx)[..],
+        [Call::TurnSend { .. }]
+    ));
+}
+
+#[gpui::test]
 fn ctrl_l_does_nothing_under_the_key_sheet_or_on_an_empty_projects_new_chat(
     cx: &mut TestAppContext,
 ) {

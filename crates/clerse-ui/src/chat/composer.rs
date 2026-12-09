@@ -42,7 +42,13 @@ impl Workbench {
             return;
         }
         let Some(h) = super::items::hit(h) else {
-            self.input.update(cx, |i, cx| i.submit_now(cx));
+            // The send button is Enter: a typed `/command` (or the lit `/` row) runs here too.
+            let text = self.input.read(cx).content.to_string();
+            let rows = self.slash_rows();
+            match self.slash.key("enter", &text, &rows) {
+                Some(o) => self.slash_outcome(o, window, cx),
+                None => self.input.update(cx, |i, cx| i.submit_now(cx)),
+            }
             return;
         };
         if let Some((win, model)) = self.composer_now() {
