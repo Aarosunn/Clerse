@@ -357,82 +357,52 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         match row {
-            AttachRow::File => {
-                let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
-                    files: true,
-                    directories: false,
-                    multiple: true,
-                    prompt: None,
-                });
-                cx.spawn_in(window, async move |this, cx| {
-                    let picked = rx.await;
-                    this.update_in(cx, |t, w, cx| match picked {
-                        Ok(Ok(Some(paths))) => t.attach_paths(&paths, w, cx),
-                        Ok(Err(e)) => t.attach_note(format!("file picker: {e}"), w, cx),
-                        _ => {} // cancelled
-                    })
-                    .ok();
-                })
-                .detach();
-            }
-            AttachRow::Viewers => {
-                let win = self.composer_win;
-                let found = match self.live_ref() {
-                    Some(l) => {
-                        let mut v = vec![];
-                        let open = l
-                            .model
-                            .views
-                            .iter()
-                            .filter(|x| x.state == clerse_protocol::ViewState::Open);
-                        for tab in open.flat_map(|x| &x.tabs) {
-                            let Some((n, t)) = crate::viewer::tool_of(&l.model, tab) else {
-                                continue;
-                            };
-                            if l.win_of_node.get(&n.id).copied() == win
-                                && let Some(a) =
-                                    crate::chat::attach::viewer_input(&n.content.tools[t])
-                            {
-                                v.push(a);
-                            }
-                        }
-                        v
-                    }
-                    None => vec![],
-                };
-                let msg = if found.is_empty() {
-                    Some("no open View to link: open one with o".to_string())
-                } else {
-                    None
-                };
-                self.with_live(window, cx, |l| {
-                    for a in found {
-                        l.model.attach(a);
-                    }
-                    if let Some(m) = msg {
-                        l.model.status = m;
-                    }
-                });
-            }
+            AttachRow::File => self.pick_attachments(false, window, cx),
+            AttachRow::Image => self.pick_attachments(true, window, cx),
+            // artifact `plus-note`: a new empty note View linked to this chat.
+            AttachRow::Note => self.add_view(window, cx, crate::viewer::linked_note_view),
             // V010-SPEC 5: the btw panel out of the chat's left edge.
             AttachRow::SideQuestion => self.open_btw(window, cx),
         }
+    }
+
+    /// Upload a file / Add an image: the system file picker (it has no type filter, so
+    /// `images_only` refuses other files after the pick), then a chip for each file.
+    fn pick_attachments(&mut self, images_only: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: images_only.then(|| "Add an image".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let picked = rx.await;
+            this.update_in(cx, |t, w, cx| match picked {
+                Ok(Ok(Some(paths))) => t.attach_paths(&paths, images_only, w, cx),
+                Ok(Err(e)) => t.attach_note(format!("file picker: {e}"), w, cx),
+                _ => {} // cancelled
+            })
+            .ok();
+        })
+        .detach();
     }
 
     pub(crate) fn attach_note(&mut self, msg: String, window: &mut Window, cx: &mut Context<Self>) {
         self.with_live(window, cx, |l| l.model.set_error(msg));
     }
 
-    /// Files picked or dropped: each becomes a chip (or an error on the status line).
+    /// Files picked or dropped: each becomes a chip (or an error on the status line). With
+    /// `images_only`, anything that is not an image is refused.
     pub fn attach_paths(
         &mut self,
         paths: &[std::path::PathBuf],
+        images_only: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.with_live(window, cx, |l| {
             for p in paths {
-                l.model.attach_path(p);
+                l.model.attach_path(p, images_only);
             }
         });
     }

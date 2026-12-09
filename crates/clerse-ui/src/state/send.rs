@@ -23,16 +23,24 @@ impl Model {
         out
     }
 
-    /// Put one more chip above the text box; the next turn carries it.
+    /// Put one more chip above the text box; the next turn carries it. A copy of one already
+    /// there (same name and size) is not added.
     pub fn attach(&mut self, a: AttachmentInput) {
         let name = a.name.clone();
         match crate::chat::attach::push(&mut self.attachments, a) {
-            Ok(()) => self.status = format!("attached {name}"),
+            Ok(true) => self.status = format!("attached {name}"),
+            Ok(false) => self.status = format!("{name} is already attached"),
             Err(e) => self.set_error(e),
         }
     }
 
-    pub fn attach_path(&mut self, path: &std::path::Path) {
+    /// A picked or dropped file as a chip; with `images_only`, a file that is not an image is
+    /// refused.
+    pub fn attach_path(&mut self, path: &std::path::Path, images_only: bool) {
+        if images_only && !crate::chat::attach::is_image(path) {
+            let name = path.file_name().unwrap_or(path.as_os_str());
+            return self.set_error(format!("{}: not an image", name.to_string_lossy()));
+        }
         match crate::chat::attach::read_file(path) {
             Ok(a) => self.attach(a),
             Err(e) => self.set_error(e),

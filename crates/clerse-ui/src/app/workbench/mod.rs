@@ -573,9 +573,9 @@ impl Render for Workbench {
             )
             .on_action(cx.listener(|t, _: &TogglePlanMode, w, cx| t.toggle_plan(w, cx)))
             .on_action(cx.listener(|t, _: &PasteAttach, w, cx| t.paste_attach(w, cx)))
-            .on_drop(
-                cx.listener(|t, p: &gpui::ExternalPaths, w, cx| t.attach_paths(p.paths(), w, cx)),
-            )
+            .on_drop(cx.listener(|t, p: &gpui::ExternalPaths, w, cx| {
+                t.attach_paths(p.paths(), false, w, cx)
+            }))
             .on_action(cx.listener(|t, _: &ToggleAttachment, _, cx| t.toggle_attachment(cx)))
             .on_action(cx.listener(|t, _: &PinFile, _, cx| t.pin_file(cx)))
             .on_key_down(cx.listener(Self::on_key))

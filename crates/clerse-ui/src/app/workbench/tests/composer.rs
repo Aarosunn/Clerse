@@ -93,7 +93,7 @@ fn composer_clicks_send_like_enter_and_ui_only_ones_send_nothing(cx: &mut TestAp
     click_on(cx, "composer-model");
     click_on(cx, "popover-row-0");
     click_on(cx, "composer-attach");
-    click_on(cx, "popover-row-1");
+    click_on(cx, "popover-row-3");
     cx.simulate_keystrokes("escape");
     assert!(sent(&wb, cx).is_empty(), "the popovers sent nothing");
     let win = wb.read_with(cx, |t, _| t.composer_win.unwrap());
@@ -179,7 +179,7 @@ fn picked_files_show_as_chips_that_can_be_removed_and_ride_the_send(cx: &mut Tes
     let (a, b) = (dir.join("a.txt"), dir.join("b.txt"));
     std::fs::write(&a, "one").unwrap();
     std::fs::write(&b, "two").unwrap();
-    wb.update_in(cx, |t, w, cx| t.attach_paths(&[a, b], w, cx));
+    wb.update_in(cx, |t, w, cx| t.attach_paths(&[a, b], false, w, cx));
     cx.run_until_parked();
     cx.simulate_resize(gpui::size(px(1601.), px(1000.)));
     assert!(cx.debug_bounds("composer-chip-x-1").is_some(), "two chips");
@@ -215,7 +215,7 @@ fn the_attach_menu_arms_a_side_question_that_goes_out_as_aside_ask(cx: &mut Test
     cx.run_until_parked();
     sent(&wb, cx);
     click_on(cx, "composer-attach");
-    click_on(cx, "popover-row-2");
+    click_on(cx, "popover-row-3");
     cx.simulate_input("why?");
     cx.simulate_keystrokes("enter");
     assert_eq!(
@@ -225,6 +225,83 @@ fn the_attach_menu_arms_a_side_question_that_goes_out_as_aside_ask(cx: &mut Test
             prompt: "why?".into()
         }]
     );
+}
+
+/// C3: `+` shows the artifact's four rows with their notes; New note asks the daemon for an
+/// empty note View linked to this chat; btw opens the btw panel.
+#[gpui::test]
+fn the_plus_menu_has_four_rows_new_note_is_linked_and_btw_opens_the_panel(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    cx.run_until_parked();
+    sent(&wb, cx);
+    click_on(cx, "composer-attach");
+    for row in [
+        "popover-row-0",
+        "popover-row-1",
+        "popover-row-2",
+        "popover-row-3",
+    ] {
+        assert!(cx.debug_bounds(row).is_some(), "{row}");
+    }
+    assert!(cx.debug_bounds("popover-row-4").is_none());
+    click_on(cx, "popover-row-2");
+    let calls = sent(&wb, cx);
+    let [
+        Call::ViewCreate {
+            node_id: Some(2),
+            linked_id: Some(2),
+            tabs,
+            ..
+        },
+    ] = &calls[..]
+    else {
+        panic!("{calls:?}")
+    };
+    assert_eq!(tabs[0].kind, clerse_protocol::ViewKind::Note);
+    assert_eq!(
+        wb.read_with(cx, |t, _| t.controls.open),
+        None,
+        "picking closes it"
+    );
+    assert!(wb.read_with(cx, |t, _| t.btw.panel.is_none()));
+    click_on(cx, "composer-attach");
+    click_on(cx, "popover-row-3");
+    assert!(wb.read_with(cx, |t, _| t.btw.panel.as_ref().is_some_and(|p| p.win == 1)));
+}
+
+/// C3: the same file twice is one chip (same name and size); Add an image refuses a text file.
+#[gpui::test]
+fn an_attached_file_twice_is_one_chip_and_add_an_image_takes_only_images(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    cx.run_until_parked();
+    let dir = std::env::temp_dir().join(format!("clerse-dedupe-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (a, png) = (dir.join("a.txt"), dir.join("p.png"));
+    std::fs::write(&a, "one").unwrap();
+    std::fs::write(&png, [0x89, b'P', b'N', b'G']).unwrap();
+    let chips = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        wb.read_with(cx, |t, cx| {
+            let win = t.composer_win.unwrap();
+            t.windows[&win].read(cx).composer_ui.clone().unwrap().chips
+        })
+    };
+    wb.update_in(cx, |t, w, cx| {
+        t.attach_paths(std::slice::from_ref(&a), false, w, cx)
+    });
+    wb.update_in(cx, |t, w, cx| {
+        t.attach_paths(std::slice::from_ref(&a), false, w, cx)
+    });
+    assert_eq!(chips(&wb, cx), ["a.txt"], "no second chip");
+    wb.update_in(cx, |t, w, cx| t.attach_paths(&[a, png], true, w, cx));
+    assert_eq!(
+        chips(&wb, cx),
+        ["a.txt", "p.png"],
+        "the text file was refused"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[gpui::test]

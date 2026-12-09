@@ -32,19 +32,32 @@ const DEFAULT_EFFORT: usize = 2;
 /// index that flat list.
 pub const LEFT: usize = MODELS.len() + 1;
 const EFFORT_ROW: usize = MODELS.len();
-/// The attach menu's rows, in order: `AttachRow` is what the workbench does for each.
-pub const ATTACH: [&str; 3] = ["Attach a file", "Link open Views", "Side question"];
-/// What picking an attach row does (the workbench runs it: it needs the model and the window).
+/// The `+` menu's rows (artifact `#pop-plus`), in order: the label and its small note.
+/// `AttachRow` is what the workbench does for each.
+pub const ATTACH: [(&str, &str); 4] = [
+    ("Upload a file", "any folder"),
+    ("Add an image", "or paste one"),
+    ("New note", "in a View"),
+    ("btw", "a side question"),
+];
+/// What picking a `+` row does (the workbench runs it: it needs the model and the window).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AttachRow {
     /// A file picker; images and text files become chips.
     File,
-    /// The chat's open Viewer windows (read files, diffs) become chips.
-    Viewers,
-    /// The next Enter asks a side question (btw) instead of sending a turn.
+    /// The same picker; only images become chips.
+    Image,
+    /// A new empty note View linked to this chat.
+    Note,
+    /// The btw panel for this chat (a side question).
     SideQuestion,
 }
-const ATTACH_ROWS: [AttachRow; 3] = [AttachRow::File, AttachRow::Viewers, AttachRow::SideQuestion];
+const ATTACH_ROWS: [AttachRow; 4] = [
+    AttachRow::File,
+    AttachRow::Image,
+    AttachRow::Note,
+    AttachRow::SideQuestion,
+];
 
 /// Which popover.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -311,9 +324,9 @@ impl Controls {
             Menu::Context => vec![],
             Menu::Attach => ATTACH
                 .iter()
-                .map(|&label| Row {
+                .map(|&(label, note)| Row {
                     label,
-                    hint: None,
+                    hint: Some(note),
                     selected: false,
                     disabled: false,
                 })
@@ -500,15 +513,26 @@ mod tests {
     }
 
     #[test]
-    fn attach_rows_are_enabled_and_picking_one_names_its_action() {
+    fn plus_rows_are_the_artifacts_four_with_their_notes_and_picking_one_names_its_action() {
         let mut c = Controls::default();
         c.apply(UiAction::Toggle(Menu::Attach, 1, 0));
         let (m, rows, _) = c.menu(1, "").unwrap();
         assert_eq!(m, Menu::Attach);
-        assert!(rows.iter().all(|r| !r.disabled && r.hint.is_none()));
-        assert_eq!(c.attach_pick(UiAction::Pick(1)), Some(AttachRow::Viewers));
+        let shown: Vec<_> = rows.iter().map(|r| (r.label, r.hint.unwrap())).collect();
+        assert_eq!(
+            shown,
+            [
+                ("Upload a file", "any folder"),
+                ("Add an image", "or paste one"),
+                ("New note", "in a View"),
+                ("btw", "a side question"),
+            ]
+        );
+        assert!(rows.iter().all(|r| !r.disabled));
+        assert_eq!(c.attach_pick(UiAction::Pick(1)), Some(AttachRow::Image));
+        assert_eq!(c.attach_pick(UiAction::Pick(2)), Some(AttachRow::Note));
         assert_eq!(c.attach_pick(UiAction::Pick(9)), None);
-        c.apply(UiAction::Move(2));
+        c.apply(UiAction::Move(3));
         assert_eq!(
             c.attach_pick(UiAction::Choose),
             Some(AttachRow::SideQuestion)
