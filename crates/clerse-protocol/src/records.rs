@@ -844,6 +844,27 @@ pub struct ContextItem {
     pub tokens: u64,
 }
 
+/// One slash command or skill reported by Claude's CLI (`system:init` / `system:commands_changed`)
+/// for a chat (`chat.commands`, `chat_commands_updated`).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct SlashCommand {
+    /// Command name without the leading `/` (e.g. `"compact"`, `"simplify"`).
+    pub name: String,
+    /// Short one-line description from `commands_changed` (`menuDescription`, or first line of
+    /// `description`), when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// Argument hint from `commands_changed` (`argumentHint`), when non-empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub argument_hint: Option<String>,
+    /// True when the CLI listed this name in `init.skills`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_skill: bool,
+    /// True when the CLI listed this name in `init.terminal_slash_commands` (terminal-only).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub terminal_only: bool,
+}
+
 /// Tree preorder of `nodes`: `(index into nodes, depth)`. Siblings and roots sort by id
 /// (creation order). A node whose parent is missing is treated as a root.
 /// Daemon uses it to order `node.list`; clients use it to keep order after events.

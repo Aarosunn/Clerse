@@ -49,6 +49,8 @@ pub(crate) struct App {
     workspace_changes: Mutex<()>,
     /// See [`App::usage_changes`].
     usage_changes: Mutex<()>,
+    /// See [`App::commands_changes`].
+    commands_changes: Mutex<()>,
     /// The last `project_activity` value sent per workspace (absent: none sent, reads as
     /// `None`). Held while one is worked out and sent, so a workspace's go out in order.
     activity: Mutex<std::collections::HashMap<ProjectId, Option<i64>>>,
@@ -145,6 +147,14 @@ impl App {
         self.usage_changes.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// Hold while updating and emitting a chat's CLI slash commands so updates stay ordered.
+    /// Taken before the store lock, never inside it.
+    pub(crate) fn commands_changes(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.commands_changes
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+    }
+
     /// Claim the turn slot of chat `root`: `busy` if that chat already runs a turn, or if `max`
     /// turns run. The slot is released by [`Self::release_turn`] (the `Busy` guard).
     pub(crate) fn claim_turn(
@@ -204,6 +214,7 @@ impl App {
             events: broadcast::channel(64).0,
             workspace_changes: Mutex::new(()),
             usage_changes: Mutex::new(()),
+            commands_changes: Mutex::new(()),
             activity: Mutex::new(Default::default()),
             turns: Mutex::new(Default::default()),
             asides: Mutex::new(Default::default()),
@@ -253,6 +264,7 @@ pub async fn start(config: Config) -> io::Result<Handle> {
                 events: broadcast::channel(4096).0,
                 workspace_changes: Mutex::new(()),
                 usage_changes: Mutex::new(()),
+                commands_changes: Mutex::new(()),
                 activity: Mutex::new(Default::default()),
                 turns: Mutex::new(Default::default()),
                 asides: Mutex::new(Default::default()),

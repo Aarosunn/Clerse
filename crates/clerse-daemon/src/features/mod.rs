@@ -4,6 +4,7 @@
 pub mod btw;
 pub mod chat;
 pub mod collections;
+pub mod commands;
 pub mod context;
 pub mod plan;
 pub mod usage;

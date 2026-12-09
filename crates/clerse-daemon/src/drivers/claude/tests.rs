@@ -491,3 +491,34 @@ fn recorded_rate_limit_events_parse_every_unified_window() {
         ["five_hour", "seven_day", "seven_day_overage_included"]
     );
 }
+
+#[test]
+fn recorded_init_and_commands_changed_keep_slash_commands_and_skills() {
+    let evs = fixture("subagent");
+    let Some(CliEvent::Init {
+        slash_commands,
+        skills,
+        terminal_slash_commands,
+        ..
+    }) = evs.first()
+    else {
+        panic!("init first");
+    };
+    assert!(slash_commands.iter().any(|c| c == "compact"));
+    assert!(slash_commands.iter().any(|c| c == "simplify"));
+    assert!(skills.iter().any(|s| s == "verify"));
+    assert!(terminal_slash_commands.iter().any(|t| t == "doctor"));
+
+    let changed = evs.iter().find_map(|e| match e {
+        CliEvent::CommandsChanged(c) => Some(c),
+        _ => None,
+    });
+    let changed = changed.expect("commands_changed parsed");
+    let verify = changed.iter().find(|c| c.name == "verify").unwrap();
+    assert_eq!(
+        verify.description.as_deref(),
+        Some("Try your change and report if it works")
+    );
+    let compact = changed.iter().find(|c| c.name == "compact").unwrap();
+    assert!(compact.argument_hint.is_some());
+}

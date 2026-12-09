@@ -11,7 +11,7 @@ mod tests;
 mod turn;
 
 pub(crate) use command::{KillGroup, aside_command, scrub_inherited_env, warn_unlisted};
-pub(crate) use parser::{CliEvent, is_resume_miss, parse_line, truncate};
+pub(crate) use parser::{CliEvent, CommandMeta, is_resume_miss, parse_line, truncate};
 pub(crate) use turn::{
     AbortOnDrop, IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_TEXT_BYTES, STDERR_TAIL_BYTES, TASK_LIST_ENV,
     bad_request, base64_len, check_model, check_prompt, classify, internal, not_found, not_hidden,

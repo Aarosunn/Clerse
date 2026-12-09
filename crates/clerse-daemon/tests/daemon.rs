@@ -5536,3 +5536,79 @@ async fn usage_cost_reports_persisted_turn_cost_and_tokens() {
     assert_eq!(report.by_model.len(), 1);
     assert_eq!(report.by_model[0].model, "claude-haiku-5-5");
 }
+
+/// C20a: `chat.commands` returns `[]` before a process runs, populates from `init` and
+/// `commands_changed` with `chat_commands_updated` events, resolves any node in the chat to its
+/// root, and survives client reconnect and daemon restart.
+#[tokio::test]
+async fn chat_commands_are_captured_from_init_and_survive_reconnect_and_restart() {
+    let mut env = Env::new("subagent").await;
+    let mut c = env.client().await;
+    let (_pid, root) = c.setup(&env.proj()).await;
+
+    // Unknown node is not_found.
+    let missing = c.try_call("chat.commands", json!({"node_id": 99999})).await;
+    assert_eq!(missing.unwrap_err().0, wire_code(ErrorCode::NotFound));
+
+    // Before any process has run for this chat, return an empty list.
+    let before: Vec<clerse_protocol::SlashCommand> =
+        serde_json::from_value(c.call("chat.commands", json!({"node_id": root})).await).unwrap();
+    assert!(before.is_empty());
+
+    let started = c
+        .call("turn.send", json!({"node_id": root, "prompt": "hi"}))
+        .await;
+    let asst_id = started["assistant_node"]["id"].as_i64().unwrap();
+
+    // `init` emits `chat_commands_updated` for the chat root, then `commands_changed` enriches it.
+    let mut saw_updated = Vec::new();
+    loop {
+        let ev = c
+            .wait_event(|e| matches!(e, Event::ChatCommandsUpdated { .. } | Event::Result { .. }))
+            .await;
+        match ev {
+            Event::ChatCommandsUpdated { node_id, commands } => {
+                assert_eq!(node_id, root);
+                saw_updated.push(commands);
+            }
+            Event::Result { .. } => break,
+            _ => unreachable!(),
+        }
+    }
+    assert!(
+        !saw_updated.is_empty(),
+        "expected at least one chat_commands_updated event"
+    );
+
+    // Querying by either the chat root or the assistant node returns the enriched list.
+    let cmds: Vec<clerse_protocol::SlashCommand> =
+        serde_json::from_value(c.call("chat.commands", json!({"node_id": asst_id})).await).unwrap();
+    assert_eq!(cmds, *saw_updated.last().unwrap());
+    let compact = cmds.iter().find(|c| c.name == "compact").expect("compact");
+    assert!(!compact.is_skill);
+    assert!(!compact.terminal_only);
+    assert!(compact.description.is_some());
+    assert!(compact.argument_hint.is_some());
+    let verify = cmds.iter().find(|c| c.name == "verify").expect("verify");
+    assert!(verify.is_skill);
+    assert_eq!(
+        verify.description.as_deref(),
+        Some("Try your change and report if it works")
+    );
+    let doctor = cmds.iter().find(|c| c.name == "doctor").expect("doctor");
+    assert!(doctor.terminal_only);
+
+    // Survives client reconnect and daemon restart.
+    drop(c);
+    let mut c2 = env.client().await;
+    let reconnected: Vec<clerse_protocol::SlashCommand> =
+        serde_json::from_value(c2.call("chat.commands", json!({"node_id": root})).await).unwrap();
+    assert_eq!(reconnected, cmds);
+    drop(c2);
+
+    env.restart().await;
+    let mut c3 = env.client().await;
+    let restarted: Vec<clerse_protocol::SlashCommand> =
+        serde_json::from_value(c3.call("chat.commands", json!({"node_id": root})).await).unwrap();
+    assert_eq!(restarted, cmds);
+}

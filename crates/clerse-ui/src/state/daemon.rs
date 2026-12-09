@@ -800,6 +800,7 @@ impl Model {
             Event::NodeDeleted { node_id } => self.drop_subtree(node_id),
             Event::ViewUpdated { view } => self.upsert_view(view),
             Event::ViewDeleted { view_id } => self.views.retain(|v| v.id != view_id),
+            Event::ChatCommandsUpdated { .. } => {}
             Event::AsideDelta { aside_id, text } => {
                 if let Some(a) = self.asides.iter_mut().find(|a| a.id == aside_id) {
                     a.content.text.push_str(&text);

@@ -488,7 +488,12 @@ impl Run {
                     let Ok(Some(line)) = line else { break };
                     for ev in parse_line(&line) {
                         match ev {
-                            CliEvent::Init { session_id, model, tools } => {
+                            CliEvent::Init {
+                                session_id,
+                                model,
+                                tools,
+                                ..
+                            } => {
                                 crate::drivers::claude::warn_unlisted(&tools, &format!("aside {}", self.aside.id));
                                 if let Err(e) = self.app.store.set_aside_session(self.aside.id, &session_id) {
                                     eprintln!("clerse-daemon: could not save aside {} session: {e}", self.aside.id);
@@ -536,6 +541,7 @@ impl Run {
                             }
                             CliEvent::AssistantText(_)
                             | CliEvent::MessageUuid(_)
+                            | CliEvent::CommandsChanged(_)
                             | CliEvent::ControlResponse { .. } => {}
                             CliEvent::Result {
                                 text,

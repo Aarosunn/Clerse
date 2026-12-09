@@ -2,7 +2,7 @@
 
 use crate::records::{
     AllowRule, Aside, AsideId, ClaudeUsage, Collection, EndReason, Node, NodeId, PermissionOutcome,
-    PermissionRequest, PlanTask, Project, ProjectId, View, ViewId,
+    PermissionRequest, PlanTask, Project, ProjectId, SlashCommand, View, ViewId,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -132,6 +132,12 @@ pub enum Event {
     /// `view.delete` hid this View; clients drop it.
     ViewDeleted {
         view_id: ViewId,
+    },
+    /// The slash commands reported by Claude's CLI for the chat rooted at `node_id` changed.
+    /// `commands` is the whole list, as `chat.commands` returns it for that chat.
+    ChatCommandsUpdated {
+        node_id: NodeId,
+        commands: Vec<SlashCommand>,
     },
     Error {
         node_id: Option<NodeId>,

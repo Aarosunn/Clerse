@@ -647,6 +647,7 @@ fn begin_turn(
         early: HashMap::new(),
         app: app.clone(),
         project_id: project.id,
+        chat_root: root,
         node: assistant.clone(),
         streamed: String::new(),
         busy: Some(busy),
@@ -766,6 +767,8 @@ struct Turn {
     last_uuid: Option<String>,
     app: Arc<App>,
     project_id: ProjectId,
+    /// Root node of the chat this turn belongs to (for per-chat slash commands).
+    chat_root: NodeId,
     /// The assistant node being filled.
     node: Node,
     /// Text received as deltas and not yet matched by a full `assistant` text block.
@@ -931,6 +934,9 @@ impl Turn {
                 session_id,
                 model,
                 tools,
+                slash_commands,
+                skills,
+                terminal_slash_commands,
             } => {
                 if !self.tools_checked {
                     self.tools_checked = true;
@@ -938,6 +944,22 @@ impl Turn {
                 }
                 self.node.claude_session_id = Some(session_id);
                 self.node.content.model = model;
+                crate::features::commands::record_init(
+                    &self.app,
+                    self.project_id,
+                    self.chat_root,
+                    &slash_commands,
+                    &skills,
+                    &terminal_slash_commands,
+                );
+            }
+            CliEvent::CommandsChanged(meta) => {
+                crate::features::commands::record_changed(
+                    &self.app,
+                    self.project_id,
+                    self.chat_root,
+                    &meta,
+                );
             }
             CliEvent::MessageUuid(u) => self.last_uuid = Some(u),
             CliEvent::TextStart => {

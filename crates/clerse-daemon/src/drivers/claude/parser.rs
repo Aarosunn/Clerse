@@ -12,7 +12,15 @@ pub enum CliEvent {
         model: Option<String>,
         /// The `tools` array: what this process actually exposes.
         tools: Vec<String>,
+        /// The `slash_commands` array: CLI slash commands and skills.
+        slash_commands: Vec<String>,
+        /// The `skills` array: skill names exposed to the session.
+        skills: Vec<String>,
+        /// The `terminal_slash_commands` array: commands that only work in a terminal.
+        terminal_slash_commands: Vec<String>,
     },
+    /// Detailed command metadata from a `system` / `commands_changed` line.
+    CommandsChanged(Vec<CommandMeta>),
     /// A new text content block starts (used to separate text blocks).
     TextStart,
     TextDelta(String),
@@ -55,6 +63,13 @@ pub enum CliEvent {
     },
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandMeta {
+    pub name: String,
+    pub description: Option<String>,
+    pub argument_hint: Option<String>,
+}
+
 #[derive(Debug, PartialEq)]
 pub struct AskLine {
     pub request_id: String,
@@ -92,16 +107,28 @@ pub fn parse_line(line: &str) -> Vec<CliEvent> {
     match ty {
         "system" if v["subtype"] == "init" => {
             if let Some(session_id) = s(&v["session_id"]) {
-                out.push(CliEvent::Init {
-                    session_id,
-                    model: s(&v["model"]),
-                    tools: v["tools"]
+                let strings = |field: &str| -> Vec<String> {
+                    v[field]
                         .as_array()
                         .into_iter()
                         .flatten()
                         .filter_map(s)
-                        .collect(),
+                        .collect()
+                };
+                out.push(CliEvent::Init {
+                    session_id,
+                    model: s(&v["model"]),
+                    tools: strings("tools"),
+                    slash_commands: strings("slash_commands"),
+                    skills: strings("skills"),
+                    terminal_slash_commands: strings("terminal_slash_commands"),
                 });
+            }
+        }
+        "system" if v["subtype"] == "commands_changed" => {
+            let cmds = parse_commands_changed(&v["commands"]);
+            if !cmds.is_empty() {
+                out.push(CliEvent::CommandsChanged(cmds));
             }
         }
         "stream_event" => {
@@ -203,6 +230,56 @@ pub fn parse_line(line: &str) -> Vec<CliEvent> {
         _ => {}
     }
     out
+}
+
+/// Parse `system:commands_changed`'s `commands` array defensively. Prefers `menuDescription`
+/// over `description` (full skill descriptions can be multi-paragraph prompt triggers).
+fn parse_commands_changed(v: &Value) -> Vec<CommandMeta> {
+    const MAX_DESC_CHARS: usize = 160;
+    let non_empty = |val: &Value| {
+        val.as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+    };
+    let short_desc = |entry: &Value| -> Option<String> {
+        if let Some(m) = non_empty(&entry["menuDescription"]) {
+            return Some(shorten_chars(&m, MAX_DESC_CHARS));
+        }
+        let first = entry["description"]
+            .as_str()?
+            .lines()
+            .map(str::trim)
+            .find(|l| !l.is_empty())?;
+        Some(shorten_chars(first, MAX_DESC_CHARS))
+    };
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| {
+            let raw = entry["name"].as_str()?.trim();
+            let name = raw.strip_prefix('/').unwrap_or(raw).trim();
+            if name.is_empty() {
+                return None;
+            }
+            Some(CommandMeta {
+                name: name.to_owned(),
+                description: short_desc(entry),
+                argument_hint: non_empty(&entry["argumentHint"]),
+            })
+        })
+        .collect()
+}
+
+fn shorten_chars(s: &str, max_chars: usize) -> String {
+    let mut chars = s.chars();
+    let prefix: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        let trimmed: String = prefix.chars().take(max_chars.saturating_sub(1)).collect();
+        format!("{}…", trimmed.trim_end())
+    } else {
+        prefix
+    }
 }
 
 /// Parse every valid window in `rate_limit_info.unifiedWindows` (falling back to top-level
@@ -432,6 +509,64 @@ mod tests {
         assert_eq!(parse_line(r#"{"type":"rate_limit_event"}"#), vec![]);
         assert_eq!(
             parse_line(r#"{"type":"rate_limit_event","rate_limit_info":{"unifiedWindows":{}}}"#),
+            vec![]
+        );
+    }
+
+    #[test]
+    fn init_keeps_slash_commands_skills_and_terminal_commands_defensively() {
+        let line = r#"{"type":"system","subtype":"init","session_id":"s1","model":"claude-haiku-5-5","tools":["Read"],"slash_commands":["compact","verify",42,null],"skills":["verify"],"terminal_slash_commands":["doctor"],"unknown_future":true}"#;
+        assert_eq!(
+            parse_line(line),
+            vec![CliEvent::Init {
+                session_id: "s1".into(),
+                model: Some("claude-haiku-5-5".into()),
+                tools: vec!["Read".into()],
+                slash_commands: vec!["compact".into(), "verify".into()],
+                skills: vec!["verify".into()],
+                terminal_slash_commands: vec!["doctor".into()],
+            }]
+        );
+        // Missing or wrong-typed command arrays default to empty, never fatal.
+        let minimal =
+            r#"{"type":"system","subtype":"init","session_id":"s2","slash_commands":"bad"}"#;
+        assert_eq!(
+            parse_line(minimal),
+            vec![CliEvent::Init {
+                session_id: "s2".into(),
+                model: None,
+                tools: vec![],
+                slash_commands: vec![],
+                skills: vec![],
+                terminal_slash_commands: vec![],
+            }]
+        );
+    }
+
+    #[test]
+    fn commands_changed_prefers_menu_description_and_ignores_bad_entries() {
+        let line = r#"{"type":"system","subtype":"commands_changed","commands":[{"name":"compact","description":"Free up context\nsecond line","argumentHint":"<instructions>"},{"name":"/verify","description":"Very long prompt trigger","menuDescription":"Try your change","argumentHint":""},{"name":""},{"not_a_name":1}]}"#;
+        assert_eq!(
+            parse_line(line),
+            vec![CliEvent::CommandsChanged(vec![
+                CommandMeta {
+                    name: "compact".into(),
+                    description: Some("Free up context".into()),
+                    argument_hint: Some("<instructions>".into()),
+                },
+                CommandMeta {
+                    name: "verify".into(),
+                    description: Some("Try your change".into()),
+                    argument_hint: None,
+                },
+            ])]
+        );
+        assert_eq!(
+            parse_line(r#"{"type":"system","subtype":"commands_changed","commands":[]}"#),
+            vec![]
+        );
+        assert_eq!(
+            parse_line(r#"{"type":"system","subtype":"commands_changed"}"#),
             vec![]
         );
     }

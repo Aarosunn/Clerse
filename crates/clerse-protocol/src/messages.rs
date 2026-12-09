@@ -304,6 +304,11 @@ pub enum Call {
         #[serde(default)]
         tz_offset_min: i32,
     },
+    /// → `SlashCommand[]`: the slash commands and skills reported by the latest `system:init`
+    /// (enriched by `commands_changed` when seen) of `node_id`'s chat. Empty before any process
+    /// has run for that chat. `not_found` for an unknown node.
+    #[serde(rename = "chat.commands")]
+    ChatCommands { node_id: NodeId },
 }
 
 fn default_cost_days() -> u32 {

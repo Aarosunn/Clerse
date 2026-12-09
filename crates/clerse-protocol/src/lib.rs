@@ -1228,4 +1228,47 @@ mod tests {
         assert!(rv["by_chat"][0].get("tokens").is_none());
         assert_eq!(serde_json::from_value::<CostReport>(rv).unwrap(), report);
     }
+
+    #[test]
+    fn chat_commands_call_event_and_record_round_trip() {
+        let req = parse(json!({"id": 1, "method": "chat.commands", "params": {"node_id": 10}}));
+        assert_eq!(req.call, Call::ChatCommands { node_id: 10 });
+        assert_eq!(serde_json::from_str::<Request>(&encode(&req)).unwrap(), req);
+
+        let bare = SlashCommand {
+            name: "compact".into(),
+            description: None,
+            argument_hint: None,
+            is_skill: false,
+            terminal_only: false,
+        };
+        let bv = serde_json::to_value(&bare).unwrap();
+        assert_eq!(bv, json!({"name": "compact"}));
+        assert_eq!(serde_json::from_value::<SlashCommand>(bv).unwrap(), bare);
+
+        let full = SlashCommand {
+            name: "verify".into(),
+            description: Some("Try your change and report if it works".into()),
+            argument_hint: Some("[<target>]".into()),
+            is_skill: true,
+            terminal_only: false,
+        };
+        let term = SlashCommand {
+            name: "doctor".into(),
+            description: None,
+            argument_hint: None,
+            is_skill: false,
+            terminal_only: true,
+        };
+        let ev = Event::ChatCommandsUpdated {
+            node_id: 10,
+            commands: vec![bare, full, term],
+        };
+        let v: Value = serde_json::from_str(&encode(&ev)).unwrap();
+        assert_eq!(v["event"], "chat_commands_updated");
+        assert_eq!(v["node_id"], 10);
+        assert_eq!(v["commands"][1]["is_skill"], true);
+        assert_eq!(v["commands"][2]["terminal_only"], true);
+        assert_eq!(serde_json::from_value::<Event>(v).unwrap(), ev);
+    }
 }
