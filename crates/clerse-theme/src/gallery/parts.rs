@@ -2,6 +2,7 @@
 //! `docs/plans/component-map.md`). Open with `clerse --fixture gallery-parts`.
 
 use super::*;
+use crate::shapes::Side;
 use gpui::{Bounds, point, size};
 
 /// A stand-in window body: the chat's fill and hairline, so pieces that attach to a window edge
@@ -73,6 +74,50 @@ fn left_popup_demo(chat: R) -> Div {
     )
 }
 
+/// Both arc fans open on a chat at `chat` (design px): right = New branch + children (with a
+/// count), left = btw history (hot count) + Views (lit).
+fn fan_demo(chat: R) -> Div {
+    let b = |id: &str, i: Icon, lit: bool, badge: Option<(usize, bool)>| RoundButton {
+        id: s(id),
+        icon: i,
+        lit,
+        badge,
+        on_click: std::rc::Rc::new(|_, _| {}),
+    };
+    let mid = chat.1 + chat.3 / 2.;
+    let fan = |x: f32, side: Side, buttons: Vec<RoundButton>, key: &'static str| {
+        div().absolute().left(u(x)).top(u(mid)).child(arc_fan(
+            side,
+            buttons,
+            WINDOW_HAIRLINE,
+            false,
+            key,
+        ))
+    };
+    div()
+        .absolute()
+        .size_full()
+        .child(mock_window(chat))
+        .child(fan(
+            chat.0 + chat.2,
+            Side::Right,
+            vec![
+                b("fan-r-0", Icon::GitBranchPlus, false, None),
+                b("fan-r-1", Icon::Eye, false, Some((3, false))),
+            ],
+            "gallery-fan-r",
+        ))
+        .child(fan(
+            chat.0,
+            Side::Left,
+            vec![
+                b("fan-l-0", Icon::History, false, Some((2, true))),
+                b("fan-l-1", Icon::ViewsPanel, true, None),
+            ],
+            "gallery-fan-l",
+        ))
+}
+
 pub(super) fn parts_page() -> impl IntoElement {
     div()
         .relative()
@@ -82,6 +127,8 @@ pub(super) fn parts_page() -> impl IntoElement {
         )))
         .child(at((40., 60., 400., 16.)).child(caption("left popup shell (Views list rows)")))
         .child(left_popup_demo((400., 90., 160., 400.)))
+        .child(at((640., 60., 400., 16.)).child(caption("arc fan radials (left lit + hot badge)")))
+        .child(fan_demo((760., 120., 200., 300.)))
         .child(at((40., 640., 400., 16.)).child(caption("hit zones: chat (head 34)")))
         .child(hit_zones_demo(
             (40., 670., 300., 220.),

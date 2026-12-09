@@ -295,10 +295,12 @@ fn paint_outline(window: &mut Window, o: Option<Outline>, stroke: Option<Pixels>
     }
 }
 
+mod bumps;
 mod cost;
 mod frame;
 mod lines;
 mod tab;
+pub use bumps::*;
 pub use cost::*;
 pub use frame::*;
 pub use lines::*;
