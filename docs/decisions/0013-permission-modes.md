@@ -34,6 +34,8 @@ Every newly created window starts in **`ask`** regardless of its parent window's
 - a btw-branch (`aside.branch`, both its session-carrying fast path and its re-ask fallback path),
 - a sub-branch of a `Bypass` branch.
 
+Branches made before these marks existed (before 123fb26) are marked by migration 0023: every id in a project's `ui.fork_heads` setting, every btw branch head and every unsent non-root draft gets `window:<id>/permission_mode = "ask"` unless it already has a mark (R-C6). Without it, such a branch made from its parent's newest reply was taken for the continuation of the parent's window and inherited its Auto / Bypass and `/clear` epoch.
+
 ### 4. Safety invariants (each pinned by its own test)
 1. **Aside & describe commands unchanged:** `drivers/claude/command.rs::aside_command` and `describe_command` keep their fixed `--permission-mode manual --permission-prompts none` flags and never attach `--permission-prompt-tool` or adopt the window's mode.
 2. **Banned flags never emitted:** `--dangerously-skip-permissions`, `--allow-dangerously-skip-permissions`, `acceptEdits`, and `dontAsk` never appear in any command built by the daemon (`command`, `aside_command`, `describe_command`).

@@ -43,6 +43,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/0020_project_restored_at.sql"),
     include_str!("../../migrations/0021_session_clear.sql"),
     include_str!("../../migrations/0022_aside_deny_note.sql"),
+    include_str!("../../migrations/0023_old_window_heads.sql"),
 ];
 
 pub type DbResult<T> = rusqlite::Result<T>;
@@ -1714,6 +1715,64 @@ mod tests {
             !s.take_deny_note(branch_reply).unwrap(),
             "cleared: nothing owed"
         );
+    }
+
+    #[test]
+    fn migration_23_marks_old_branches_window_heads_in_ask() {
+        // A database from before window marks (migrations 0001-0022): two projects, each a chat
+        // root 1/10 with a reply 2/11 and old branches under it.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v22.db");
+        let conn = Connection::open(&path).unwrap();
+        migrate(&conn, &MIGRATIONS[..22]).unwrap();
+        conn.execute_batch(
+            "INSERT INTO projects (id, path, name, created_at) VALUES (1, '/a', 'a', 0), (2, '/b', 'b', 0);
+             INSERT INTO nodes (id, project_id, parent_id, role, status, content_json, created_at, updated_at) VALUES
+                 (1, 1, NULL, 'user', 'done', '{}', 1, 1),
+                 (2, 1, 1, 'assistant', 'done', '{}', 2, 2),
+                 (3, 1, 2, 'user', 'done', '{}', 3, 3),      -- sent branch in ui.fork_heads
+                 (4, 1, 2, 'user', 'draft', '{}', 4, 4),     -- unsent branch
+                 (5, 1, 2, 'user', 'done', '{}', 5, 5),      -- btw branch
+                 (6, 1, 2, 'user', 'done', '{}', 6, 6),      -- branch the user set to Bypass
+                 (7, 1, NULL, 'user', 'draft', '{}', 7, 7),  -- new chat: a root, no mark
+                 (8, 1, 1, 'assistant', 'done', '{}', 8, 8), -- named by the other project only
+                 (10, 2, NULL, 'user', 'done', '{}', 10, 10),
+                 (11, 2, 10, 'assistant', 'done', '{}', 11, 11),
+                 (12, 2, 11, 'user', 'done', '{}', 12, 12);  -- a continuation: no mark
+             INSERT INTO asides (id, project_id, status, question, content_json, created_at, updated_at, branch_node_id)
+                 VALUES (1, 1, 'done', 'q', '{}', 1, 1, 5);
+             INSERT INTO settings (scope, key, value_json) VALUES
+                 ('project:1', 'ui.fork_heads', '[3, 6]'),
+                 ('project:2', 'ui.fork_heads', '[8, \"x\"]'),
+                 ('project:3', 'ui.fork_heads', 'not json'),
+                 ('window:1', 'permission_mode', '\"bypass\"'),
+                 ('window:6', 'permission_mode', '\"bypass\"');",
+        )
+        .unwrap();
+        drop(conn);
+        let s = Store::open(&path).unwrap();
+        let mode = |id: NodeId| {
+            s.get_setting(&format!("window:{id}"), "permission_mode")
+                .unwrap()
+        };
+        for id in [3, 4, 5] {
+            assert_eq!(mode(id), Some(serde_json::json!("ask")), "node {id}");
+        }
+        assert_eq!(
+            mode(6),
+            Some(serde_json::json!("bypass")),
+            "a picked mode is kept"
+        );
+        assert_eq!(
+            mode(1),
+            Some(serde_json::json!("bypass")),
+            "the root keeps its own"
+        );
+        for id in [7, 8, 12] {
+            assert_eq!(mode(id), None, "node {id} is not an old branch head");
+        }
+        assert_eq!(s.window_head(3).unwrap(), Some(3));
+        assert_eq!(s.window_head(12).unwrap(), Some(10));
     }
 
     #[test]

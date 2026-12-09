@@ -83,6 +83,19 @@ impl Env {
         Env::build(dir, path.to_str().unwrap(), "").await
     }
 
+    /// Same, on a database `seed` writes first (before the daemon opens it). `seed` gets the
+    /// env's directory: the database is `data/clerse.db` in it and the project dir `proj`.
+    async fn with_db(fixture: &str, seed: impl FnOnce(&Path)) -> Env {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("data")).unwrap();
+        seed(dir.path());
+        let path = format!(
+            "{}/../../fixtures/claude/{fixture}.ndjson",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        Env::build(dir, &path, "").await
+    }
+
     async fn build(dir: tempfile::TempDir, fixture: &str, extra_env: &str) -> Env {
         let script = dir.path().join("claude.sh");
         std::fs::write(
@@ -6468,6 +6481,83 @@ async fn bypass_and_auto_reach_cli_only_via_chat_set_mode_for_that_window() {
         env.argv(3).contains("--permission-mode manual"),
         "{}",
         env.argv(3)
+    );
+}
+
+/// R-C6: a branch made before window marks existed (listed only in the UI's `ui.fork_heads`, or
+/// still an unsent draft) is its parent reply's only child. After the upgrade its turns run in
+/// Ask while the parent chat runs in Bypass.
+#[tokio::test]
+async fn branches_made_before_window_marks_run_in_ask_under_a_bypass_parent() {
+    let env = Env::with_db("allow", |dir| {
+        let conn = rusqlite::Connection::open(dir.join("data/clerse.db")).unwrap();
+        // The schema before migration 0023, from the migration files themselves.
+        let mut files: Vec<_> =
+            std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/migrations"))
+                .unwrap()
+                .map(|e| e.unwrap().path())
+                .collect();
+        files.sort();
+        for f in &files[..22] {
+            conn.execute_batch(&std::fs::read_to_string(f).unwrap())
+                .unwrap();
+        }
+        conn.pragma_update(None, "user_version", 22).unwrap();
+        conn.execute(
+            "INSERT INTO projects (id, path, name, created_at) VALUES (1, ?1, 'demo', 0)",
+            [dir.join("proj").to_str().unwrap()],
+        )
+        .unwrap();
+        conn.execute_batch(
+            "INSERT INTO nodes (id, project_id, parent_id, role, status, content_json,
+                                claude_session_id, created_at, updated_at) VALUES
+                 (1, 1, NULL, 'user', 'done', '{\"text\":\"a\"}', NULL, 1, 1),
+                 (2, 1, 1, 'assistant', 'done', '{}', 'sa', 2, 2),
+                 (3, 1, 2, 'user', 'done', '{\"text\":\"old branch\"}', NULL, 3, 3),
+                 (4, 1, 3, 'assistant', 'done', '{}', 'sb', 4, 4),
+                 (5, 1, NULL, 'user', 'done', '{\"text\":\"b\"}', NULL, 5, 5),
+                 (6, 1, 5, 'assistant', 'done', '{}', 'sc', 6, 6),
+                 (7, 1, 6, 'user', 'draft', '{}', NULL, 7, 7);
+             INSERT INTO settings (scope, key, value_json) VALUES
+                 ('project:1', 'ui.fork_heads', '[3]'),
+                 ('window:1', 'permission_mode', '\"bypass\"'),
+                 ('window:5', 'permission_mode', '\"bypass\"');",
+        )
+        .unwrap();
+    })
+    .await;
+    let mut c = env.client().await;
+    c.call("events.subscribe", json!({"project_id": 1})).await;
+
+    // The old sent branch is its own window, in Ask.
+    assert_eq!(
+        c.call("chat.get_mode", json!({"node_id": 4})).await,
+        json!({"node_id": 3, "mode": "ask"})
+    );
+    c.turn(4, "old branch, next message").await;
+    assert!(
+        env.argv(0).contains("--permission-mode manual"),
+        "{}",
+        env.argv(0)
+    );
+    // The old unsent draft's first turn runs in Ask too.
+    let started = c
+        .call("turn.send", json!({"node_id": 7, "prompt": "old draft"}))
+        .await;
+    let aid = started["assistant_node"]["id"].as_i64().unwrap();
+    c.wait_event(|e| matches!(e, Event::Result { node_id, .. } if *node_id == aid))
+        .await;
+    assert!(
+        env.argv(1).contains("--permission-mode manual"),
+        "{}",
+        env.argv(1)
+    );
+    // The parent chat itself stays in Bypass.
+    c.turn(2, "parent chat").await;
+    assert!(
+        env.argv(2).contains("--permission-mode bypassPermissions"),
+        "{}",
+        env.argv(2)
     );
 }
 
