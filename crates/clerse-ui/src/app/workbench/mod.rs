@@ -662,6 +662,16 @@ impl Render for Workbench {
                 {
                     t.save_rename(w, cx);
                 }
+                // The description field saves on its blur: a press outside it (even inside a
+                // window, which stops the press before the canvas takes the focus) moves the
+                // focus off it. Its "Let Claude write it" button acts on the same press, before
+                // the blur arrives, so it still drops what was typed.
+                if t.about_edit
+                    .as_ref()
+                    .is_some_and(|f| !f.editor.read(cx).bounds.contains(&e.position))
+                {
+                    w.focus(&t.focus);
+                }
             }))
             // Shift + left-drag pans from anywhere on the canvas (not its chrome, or popouts),
             // unless it starts in a text field. Capture phase, so windows never see the
@@ -680,6 +690,10 @@ impl Render for Workbench {
                         .as_ref()
                         .is_some_and(|f| t.in_rename_box(&f.input, e.position, cx))
                     && !t.in_note_editor(e.position, cx)
+                    && !t
+                        .about_edit
+                        .as_ref()
+                        .is_some_and(|f| f.editor.read(cx).bounds.contains(&e.position))
                 {
                     t.drag = Some(e.position);
                     cx.stop_propagation();

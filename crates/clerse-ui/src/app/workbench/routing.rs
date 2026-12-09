@@ -114,8 +114,9 @@ impl Workbench {
             self.path_input.clone(),
             self.focus.clone(),
         );
-        // An open popover keeps the keys (Enter there must not send the composer's text).
-        let popover = self.controls.open.is_some() || self.renaming.is_some();
+        // An open popover or field keeps the keys (Enter there must not send the composer's text).
+        let popover =
+            self.controls.open.is_some() || self.renaming.is_some() || self.about_edit.is_some();
         let Some(l) = self.live_mut() else { return };
         l.dirty = true;
         // Waiting's `c` (a view action, like the folder picker).
