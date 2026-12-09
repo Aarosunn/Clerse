@@ -135,6 +135,9 @@ pub(crate) fn parse_canonical_uuid(s: &str) -> Option<String> {
 pub(crate) enum DeleteOutcome {
     Deleted,
     AlreadyGone,
+    /// `<root>/<key>` directory does not exist (either never created/already cleaned, or newer
+    /// CLI shortened a long cwd key with a hash suffix). Logged distinctly; row is still dropped.
+    ParentMissing,
     Refused(&'static str),
 }
 
@@ -187,7 +190,16 @@ pub(crate) fn delete_transcript_in(root: &Path, key: &str, session_id: &str) -> 
     let parent = root.join(key);
     let parent_meta = match std::fs::symlink_metadata(&parent) {
         Ok(m) => m,
-        Err(e) if e.kind() == ErrorKind::NotFound => return DeleteOutcome::AlreadyGone,
+        Err(e) if e.kind() == ErrorKind::NotFound => {
+            // Newer CLIs shorten long cwd keys with a hash suffix; log distinctly so a cwd_key
+            // mismatch is visible in logs rather than silently identical to a missing `.jsonl`.
+            eprintln!(
+                "clerse-daemon: transcript sweep parent dir missing for {canonical_uuid}: {} \
+                 (already gone or cwd_key mismatch/shortened hash suffix); dropping row",
+                parent.display()
+            );
+            return DeleteOutcome::ParentMissing;
+        }
         Err(e) => {
             eprintln!(
                 "clerse-daemon: transcript sweep could not stat parent {}: {e}; kept",
@@ -347,7 +359,7 @@ pub(crate) fn sweep_replaced_sessions(store: &Store, root: &Path, now: i64) -> S
                 }
                 report.deleted += 1;
             }
-            DeleteOutcome::AlreadyGone => {
+            DeleteOutcome::AlreadyGone | DeleteOutcome::ParentMissing => {
                 if let Err(e) = store.remove_replaced_session(row.id) {
                     eprintln!(
                         "clerse-daemon: transcript sweep could not remove gone row {}: {e}",
@@ -909,6 +921,25 @@ mod tests {
         assert!(
             store.list_replaced_sessions().unwrap().is_empty(),
             "already-gone rows must be cleaned up with no error"
+        );
+    }
+
+    #[test]
+    fn delete_transcript_distinguishes_missing_parent_dir_from_missing_file() {
+        let guard = TranscriptsEnvGuard::new();
+        let root = guard.root();
+
+        // Parent dir missing (e.g. shortened hash-suffix cwd_key mismatch) -> ParentMissing.
+        assert_eq!(
+            delete_transcript_in(&root, "-tmp-shortened-hash-mismatch", UUID_A),
+            DeleteOutcome::ParentMissing
+        );
+
+        // Parent dir exists, transcript file missing -> AlreadyGone.
+        std::fs::create_dir_all(root.join("-tmp-existing-dir")).unwrap();
+        assert_eq!(
+            delete_transcript_in(&root, "-tmp-existing-dir", UUID_A),
+            DeleteOutcome::AlreadyGone
         );
     }
 
