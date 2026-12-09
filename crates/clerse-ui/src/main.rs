@@ -58,15 +58,15 @@ fn main() {
         .position(|a| a == "--fixture")
         .is_some_and(|i| args.get(i + 1).is_some_and(|n| n == "canvas-btw"));
     // `--fixture canvas-expanded`: the canvas with its chat in full screen.
-    let expanded = args
-        .iter()
-        .position(|a| a == "--fixture")
-        .is_some_and(|i| args.get(i + 1).is_some_and(|n| n == "canvas-expanded"));
+    let expanded = args.iter().position(|a| a == "--fixture").is_some_and(|i| {
+        args.get(i + 1)
+            .is_some_and(|n| n == "canvas-expanded" || n == "canvas-agents-full")
+    });
     // `--fixture canvas-agents`: the subagent panel open, the camera glided to show it.
-    let agents = args
-        .iter()
-        .position(|a| a == "--fixture")
-        .is_some_and(|i| args.get(i + 1).is_some_and(|n| n == "canvas-agents"));
+    let agents = args.iter().position(|a| a == "--fixture").is_some_and(|i| {
+        args.get(i + 1)
+            .is_some_and(|n| n == "canvas-agents" || n == "canvas-agents-full")
+    });
     // `--fixture canvas-slash`: `/` typed in the composer, its list open.
     let slash = args
         .iter()

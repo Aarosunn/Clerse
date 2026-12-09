@@ -132,7 +132,10 @@ impl Workbench {
         };
         self.win_drag = None;
         self.cancel_hold();
-        let to = self.target_camera();
+        let mut to = self.target_camera();
+        // An open subagent directory moved the camera to show itself: undo that first (artifact
+        // `agQuiet(true)`), so putting back returns to the view from before it opened.
+        to.pan.y -= self.take_agents_pan();
         let (rect, pan) = full_screen(own, c);
         self.expanded = Some(Expand {
             win: id,

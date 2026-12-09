@@ -44,6 +44,10 @@ impl Workbench {
             self.close_views_list(cx);
             return true;
         }
+        // A subagent directory is open: Esc closes it.
+        if key == "escape" && !menu && self.on_canvas() && self.agents_escape(cx) {
+            return true;
+        }
         // Any key can change the model (undo of a merge, a project change): pending note edits
         // are keyed by tab index, so they go to the daemon before it does.
         if !self.note_saves.is_empty() {

@@ -116,3 +116,139 @@ fn the_strip_stands_above_the_head_and_its_tabs_open_pick_clear_and_quiet(cx: &m
     );
     assert!(sent(&wb, cx).is_empty(), "the strip sends nothing");
 }
+
+/// The live chat (window 1) with one running and one done subagent, on a 1600 x 1000 window.
+fn open_with_agents(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    cx.run_until_parked();
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.model.on_response(
+            &Call::SubagentList { node_id: 1 },
+            Ok(json!([
+                agent("a", SubagentStatus::Running, 1),
+                agent("b", SubagentStatus::Done, 2)
+            ])),
+        );
+        l.dirty = true;
+    });
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    sent(&wb, cx);
+    (wb, cx)
+}
+
+fn camera(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Camera {
+    wb.read_with(cx, |t, _| t.camera)
+}
+
+fn open_directory(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> bool {
+    win(wb, cx).agents.is_some_and(|a| a.panel.is_some())
+}
+
+#[gpui::test]
+fn esc_closes_the_open_directory_and_the_camera_goes_back(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with_agents(cx);
+    let before = camera(&wb, cx);
+    click_on(cx, "agents-bar-1");
+    assert!(open_directory(&wb, cx));
+    assert_ne!(camera(&wb, cx), before, "opening moved the camera");
+    cx.simulate_keystrokes("escape");
+    assert!(!open_directory(&wb, cx), "Esc closed the directory");
+    assert_eq!(camera(&wb, cx), before, "and the camera came back");
+    assert!(win(&wb, cx).agents.is_some(), "the strip stays");
+    cx.simulate_keystrokes("escape");
+    assert_eq!(camera(&wb, cx), before, "shut already: Esc does nothing");
+    assert!(sent(&wb, cx).is_empty());
+}
+
+#[gpui::test]
+fn esc_in_the_composer_leaves_it_first_and_the_directory_stays_open(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with_agents(cx);
+    click_on(cx, "agents-bar-1");
+    cx.simulate_keystrokes("enter");
+    cx.simulate_keystrokes("escape");
+    assert!(open_directory(&wb, cx), "that Esc was the composer's");
+    cx.simulate_keystrokes("escape");
+    assert!(!open_directory(&wb, cx), "the next closes the directory");
+}
+
+#[gpui::test]
+fn esc_with_no_agents_does_nothing(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    cx.run_until_parked();
+    let before = camera(&wb, cx);
+    cx.simulate_keystrokes("escape");
+    assert_eq!(camera(&wb, cx), before);
+    assert!(win(&wb, cx).agents.is_none());
+}
+
+#[gpui::test]
+fn expanding_with_the_directory_open_undoes_its_pan_so_putting_back_returns_to_before(
+    cx: &mut TestAppContext,
+) {
+    let (wb, cx) = open_with_agents(cx);
+    let before = camera(&wb, cx);
+    click_on(cx, "agents-bar-1");
+    assert_ne!(camera(&wb, cx), before, "opening moved the camera");
+
+    click_on(cx, "win-max-frame-1");
+    assert!(!open_directory(&wb, cx), "the tabs closed on expand");
+    let saved = wb.read_with(cx, |t, _| t.expanded.unwrap().camera);
+    assert_eq!(
+        saved,
+        ((before.pan.x, before.pan.y), before.zoom),
+        "put back goes to the view from before the directory opened"
+    );
+    click_on(cx, "win-max-frame-1");
+    assert_eq!(camera(&wb, cx), before, "put back: exactly as before");
+}
+
+#[gpui::test]
+fn in_full_screen_the_directory_drops_over_the_chat_and_nothing_moves(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with_agents(cx);
+    click_on(cx, "win-max-frame-1");
+    let full = camera(&wb, cx);
+    // The crumb's pop-out covers the bar's middle in full screen: press its right end.
+    let bar = cx.debug_bounds("agents-bar-1").expect("the bar");
+    click(cx, point(bar.right() - px(14.), bar.center().y));
+    assert!(open_directory(&wb, cx));
+    assert_eq!(camera(&wb, cx), full, "the camera stays");
+    let (panel, frame, bar) = (
+        cx.debug_bounds("agents-panel-1").expect("the panel"),
+        cx.debug_bounds("win-1").expect("the window"),
+        cx.debug_bounds("agents-bar-1").expect("the bar"),
+    );
+    assert!(
+        (panel.top() - frame.top()).abs() < px(1.),
+        "it hangs from the window's top edge: {panel:?} / {frame:?}"
+    );
+    assert!(bar.bottom() <= panel.top() + px(1.), "the bar stays above");
+    assert!(
+        (panel.left() - frame.left()).abs() < px(1.)
+            && (panel.right() - frame.right()).abs() < px(1.),
+        "as wide as the chat"
+    );
+    cx.simulate_keystrokes("escape");
+    assert!(!open_directory(&wb, cx), "Esc closes it");
+    assert_eq!(camera(&wb, cx), full);
+}
+
+#[gpui::test]
+fn the_glide_estimate_matches_the_panel_layout_gives(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with_agents(cx);
+    click_on(cx, "agents-bar-1");
+    let hint = win(&wb, cx).agents.unwrap().panel.unwrap().height_hint();
+    let zoom = camera(&wb, cx).zoom;
+    let h = cx
+        .debug_bounds("agents-panel-1")
+        .expect("the panel")
+        .size
+        .height;
+    assert!(
+        (f32::from(h) / zoom - hint).abs() < 6.,
+        "estimate {hint} vs laid out {h:?} at zoom {zoom}"
+    );
+}

@@ -2,16 +2,7 @@
 //! only. Its clicks go to the workbench as [`WinEvent::Agents`]; nothing here asks the daemon.
 
 use super::*;
-use crate::canvas::scene::PlanState;
 use crate::chat::agents::{AgentHit, AgentState, tab_label};
-
-fn mark(s: PlanState) -> ui::PlanMark {
-    match s {
-        PlanState::Todo => ui::PlanMark::Todo,
-        PlanState::Doing => ui::PlanMark::Doing,
-        PlanState::Done => ui::PlanMark::Done,
-    }
-}
 
 fn dot(s: AgentState) -> ui::AgentDot {
     match s {
@@ -28,7 +19,7 @@ impl ThreadWindow {
         let a = self.win.agents.as_ref()?;
         let id = self.win.id;
         let key = id as usize;
-        let marks: Vec<ui::PlanMark> = a.marks.iter().copied().map(mark).collect();
+        let marks: Vec<ui::PlanMark> = a.marks.iter().copied().map(Into::into).collect();
         let bar = ui::agent_bar(&a.summary, a.running, a.panel.is_some(), &marks)
             .debug_selector(move || format!("agents-bar-{id}"))
             .on_click(self.emit_click(WinEvent::Agents(id, AgentHit::Bar)));
@@ -48,7 +39,7 @@ impl ThreadWindow {
                 .collect();
             let d = &p.detail;
             let steps = (d.steps.iter())
-                .map(|s| (s.text.clone(), mark(s.state)))
+                .map(|s| (s.text.clone(), s.state.into()))
                 .collect();
             let clear = p.can_clear.then(|| {
                 let h: ui::ClickHandler =
@@ -72,6 +63,7 @@ impl ThreadWindow {
                 .into_any_element(),
                 self.expanded.is_some(),
             )
+            .debug_selector(move || format!("agents-panel-{id}"))
         });
         Some(
             div()

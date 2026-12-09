@@ -560,19 +560,11 @@ impl ThreadWindow {
                     .into_any_element()
             }
             Body::Progress { plan, mine } => {
-                use crate::canvas::scene::PlanState as P;
                 let size = TYPE_BODY;
                 let id = self.win.id;
                 let plan_rows = plan
                     .iter()
-                    .map(|s| {
-                        let m = match s.state {
-                            P::Todo => ui::PlanMark::Todo,
-                            P::Doing => ui::PlanMark::Doing,
-                            P::Done => ui::PlanMark::Done,
-                        };
-                        (s.text.clone(), m)
-                    })
+                    .map(|s| (s.text.clone(), s.state.into()))
                     .collect();
                 let on = self.on_event.clone();
                 let input_el: AnyElement = match &self.step_input {
