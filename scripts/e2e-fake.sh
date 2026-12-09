@@ -139,6 +139,7 @@ pointer_start
 for m in auto plan bypass; do
   pointer_click 1125 148                          # the pill, left of the head's controls in the allowed shot
   until_ok 5 mode_is "$chat0" "$m" || fail "mode pill: the click did not store $m (pill at 1125,148?): $(mode_of "$chat0")"
+  sleep 0.6                                       # the pill cycles from the mode the UI holds: let the answer/event reach it
 done
 pointer_hover 4 500
 sleep 1
@@ -490,7 +491,15 @@ pointer_hover 1038 347                            # chat 2's arrows (head right,
 sleep 0.5
 capture "$work/exp-before.png"
 pointer_click 1038 347
-sleep 2                                           # the 320 ms glide lands late under headless sway
+sleep 0.5
+# The 320 ms glide lands late and unevenly under headless sway (a fixed sleep 2 was not always
+# enough, so the next click hit where the arrows were still moving): wait until two captures
+# 0.4 s apart are the same, i.e. the camera has landed, before using the expanded window.
+canvas_still() {
+  capture "$work/exp-a.png"; sleep 0.4; capture "$work/exp-b.png"
+  [ "$(sha256sum <"$work/exp-a.png")" = "$(sha256sum <"$work/exp-b.png")" ]
+}
+until_ok 10 canvas_still || fail "expand: the canvas never settled after the click on chat 2's arrows"
 shot expanded                                     # chat 2 full screen; no View, no other window
 capture "$work/exp-on.png"
 [ "$(sha256sum <"$work/exp-on.png")" != "$(sha256sum <"$work/exp-before.png")" ] ||
