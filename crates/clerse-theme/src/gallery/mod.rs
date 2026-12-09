@@ -1,6 +1,7 @@
 //! Component gallery: every component in every state, on the real frame (page 0, "canvas family")
 //! and on the menu surfaces (page 1, "menu family"). 1600 x 1000 design px, like the mockups.
-//! Sample words are the mockups' own. Open with `clerse --fixture gallery` / `gallery-menu`.
+//! Sample words are the mockups' own. Open with `clerse --fixture gallery` / `gallery-menu` /
+//! `gallery-md` / `gallery-parts`.
 //! The gallery only arranges components; nothing here is a component of its own.
 
 use crate::Icon;
@@ -10,7 +11,8 @@ use gpui::{
     AnyElement, Context, Div, IntoElement, ParentElement, Render, SharedString, Styled, Window, div,
 };
 
-/// The gallery view: `page` 0 is the canvas family, 1 the menu family, 2 the markdown samples.
+/// The gallery view: `page` 0 is the canvas family, 1 the menu family, 2 the markdown samples,
+/// 3 the shared canvas pieces (port run 2, C0).
 pub struct Gallery {
     pub page: usize,
 }
@@ -468,7 +470,9 @@ fn canvas_page() -> impl IntoElement {
 }
 
 mod menu;
+mod parts;
 use menu::menu_page;
+use parts::parts_page;
 
 impl Render for Gallery {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
@@ -479,6 +483,7 @@ impl Render for Gallery {
             .child(match self.page {
                 0 => canvas_page().into_any_element(),
                 1 => menu_page().into_any_element(),
+                3 => parts_page().into_any_element(),
                 _ => markdown_page().into_any_element(),
             })
     }

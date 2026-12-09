@@ -83,7 +83,7 @@ pub const MENU: [&str; 39] = [
     "hub-settings-cost-empty",
 ];
 
-const GALLERY: [&str; 3] = ["gallery", "gallery-menu", "gallery-md"];
+const GALLERY: [&str; 4] = ["gallery", "gallery-menu", "gallery-md", "gallery-parts"];
 
 /// Theme gallery fixtures (drawn by `clerse_theme::gallery`, not a [`Scene`]): their page number.
 pub fn gallery_page(name: &str) -> Option<usize> {
