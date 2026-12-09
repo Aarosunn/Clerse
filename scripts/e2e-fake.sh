@@ -94,8 +94,11 @@ swaymsg -q exec "cd $work/project && env CLERSE_SOCKET=$CLERSE_SOCKET CLERSE_DAT
 for _ in $(seq 100); do swaymsg -t get_tree | grep -q '"app_id": "clerse"' && break; sleep 0.1; done
 swaymsg -t get_tree | grep -q '"app_id": "clerse"' || { echo "e2e-fake.sh: no clerse window" >&2; cat "$work/ui.log" >&2; exit 1; }
 # The launch splash plays (5.6 s), holds 0.5 s and fades (0.47 s); a key while it shows only skips
-# it (artifact `wsplash`), so the first keys wait for it to go.
-sleep 7
+# it (artifact `wsplash`). Skip it once it takes keys (after its first 50 ms), then wait out the
+# fade, rather than sleeping past it (a slow frame there turned the first real key into the skip).
+sleep 0.5
+keys -k space
+sleep 1
 
 n=0
 shot() {
