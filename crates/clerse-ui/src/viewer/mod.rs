@@ -312,25 +312,19 @@ pub struct CollectionRow {
 }
 
 /// The Views list of window `owner` (a chat or a branch; artifact `libFill`), oldest first: the
-/// Views linked to it, and its closed ones. A branch's Views are not its chat's, and a loose
-/// (unlinked) View is no one's. Closing unlinks a View (the daemon would go on sending it as
-/// context), so a closed View belongs to the window of the node it was made at.
+/// Views made at one of its turns, in whatever state (open, minimised, hidden, closed). A list
+/// follows where a View was MADE (`node_id`), not what it is linked to now: a View made from a
+/// tool click is unlinked from the start, and closing unlinks the rest. A branch's Views are not
+/// its chat's, and a View made from the Add menu (`node_id: None`) is no window's.
 pub fn collection(
     model: &Model,
     win_of_node: &HashMap<NodeId, WinId>,
     owner: WinId,
 ) -> Vec<CollectionRow> {
-    let in_owner = |n: Option<NodeId>| n.and_then(|n| win_of_node.get(&n)) == Some(&owner);
     model
         .views
         .iter()
-        .filter(|v| {
-            if v.state == ViewState::Closed {
-                in_owner(v.node_id)
-            } else {
-                in_owner(v.linked_id)
-            }
-        })
+        .filter(|v| v.node_id.and_then(|n| win_of_node.get(&n)) == Some(&owner))
         .map(|v| CollectionRow {
             view: v.id,
             name: match v.tabs.split_first() {

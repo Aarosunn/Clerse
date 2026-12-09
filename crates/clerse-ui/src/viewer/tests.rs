@@ -273,7 +273,7 @@ fn windows() -> std::collections::HashMap<NodeId, WinId> {
 }
 
 #[test]
-fn the_views_list_shows_the_linked_views_of_the_window_in_any_open_state() {
+fn the_views_list_shows_the_views_made_in_the_window_in_any_state() {
     let mut m = model();
     let t = |n| tab_for_tool(&m.nodes[1], n).unwrap();
     let (a, b) = (t(0), t(1));
@@ -283,7 +283,7 @@ fn the_views_list_shows_the_linked_views_of_the_window_in_any_open_state() {
         (7, ViewState::Hidden, vec![a]),
     ] {
         let mut v = view(id, state, tabs);
-        v.linked_id = Some(1);
+        v.node_id = Some(1);
         m.apply(Event::ViewUpdated { view: v });
     }
     let rows = collection(&m, &windows(), 1);
@@ -303,7 +303,7 @@ fn the_views_list_shows_the_linked_views_of_the_window_in_any_open_state() {
 }
 
 #[test]
-fn the_views_list_leaves_out_branch_and_loose_views_but_keeps_the_closed() {
+fn the_views_list_follows_where_a_view_was_made_not_its_link() {
     let mut m = model();
     let a = tab_for_tool(&m.nodes[1], 0).unwrap();
     let mut put = |id, state, node, linked| {
@@ -311,21 +311,23 @@ fn the_views_list_leaves_out_branch_and_loose_views_but_keeps_the_closed() {
         (v.node_id, v.linked_id) = (node, linked);
         m.apply(Event::ViewUpdated { view: v });
     };
-    // Linked to the chat; linked to the branch; made at the chat but unlinked (loose).
+    // Made at the chat, linked; made at the chat by a tool click (unlinked from the start).
     put(1, ViewState::Open, Some(2), Some(2));
-    put(2, ViewState::Open, Some(2), Some(3));
-    put(3, ViewState::Open, Some(2), None);
-    // A closed View is unlinked by closing: it is the window of the node it was made at.
-    put(4, ViewState::Closed, Some(2), None);
+    put(2, ViewState::Open, Some(2), None);
+    // Closed: unlinked by closing, still the window of the node it was made at.
+    put(3, ViewState::Closed, Some(2), None);
+    // Made in the branch; made from the Add menu (no node: no window's).
+    put(4, ViewState::Open, Some(3), Some(3));
     put(5, ViewState::Closed, Some(3), None);
+    put(6, ViewState::Open, None, None);
     let ids = |owner| -> Vec<_> {
         collection(&m, &windows(), owner)
             .iter()
             .map(|r| r.view)
             .collect()
     };
-    assert_eq!(ids(1), [1, 4]);
-    assert_eq!(ids(3), [2, 5]);
+    assert_eq!(ids(1), [1, 2, 3]);
+    assert_eq!(ids(3), [4, 5]);
 }
 
 #[test]
