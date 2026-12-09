@@ -12,8 +12,9 @@ use crate::motion;
 use crate::shapes::{self, Outline};
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, App, Bounds, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
-    Point, SharedString, StatefulInteractiveElement, Styled, Window, canvas, div, point, size,
+    AnyElement, App, Bounds, ElementId, InteractiveElement, IntoElement, MouseButton,
+    ParentElement, Pixels, Point, SharedString, StatefulInteractiveElement, Styled, Window, canvas,
+    div, point, size,
 };
 use std::ops::Range;
 use std::rc::Rc;
@@ -189,6 +190,9 @@ pub fn suggest_list(
         .bottom_0()
         .w(u(w + 2. * SUGGEST_JOIN))
         .h(u(h))
+        // A press on the list keeps the composer's focus (the artifact's `mousedown`
+        // preventDefault) and never reaches the chat or canvas behind it; the row's click picks.
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(shape)
         .child(body);
     // The clip rises from the composer's edge: anchored at the bottom, its height grows.

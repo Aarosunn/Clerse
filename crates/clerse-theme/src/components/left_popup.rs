@@ -16,8 +16,8 @@ use super::*;
 use crate::motion;
 use crate::shapes::{self, Outline, Side};
 use gpui::{
-    AnyElement, Bounds, BoxShadow, ElementId, IntoElement, ParentElement, Pixels, Point, Styled,
-    canvas, div, fill, point, px, size,
+    AnyElement, Bounds, BoxShadow, ElementId, InteractiveElement, IntoElement, MouseButton,
+    ParentElement, Pixels, Point, Styled, canvas, div, fill, point, px, size,
 };
 
 /// Room the element keeps around the popup for its joins and shadow, inside the open clip
@@ -160,6 +160,10 @@ pub fn left_popup(
             blur_radius: px(18.),
             spread_radius: px(0.),
         }])
+        // A press inside never reaches the canvas or the chat behind it (the room around the
+        // panel, kept for joins and shadow, lets presses through).
+        .occlude()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(shape)
         .child(content);
     if let Some(h) = max_h {

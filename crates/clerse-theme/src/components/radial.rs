@@ -464,6 +464,8 @@ pub fn round_button(b: RoundButton, scale: f32) -> gpui::Stateful<Div> {
         .justify_center()
         .cursor_pointer()
         .when(!b.lit, |d| d.hover(|st| st.bg(color(FAN_BUTTON_HOVER))))
+        // Keeps its press: the window or canvas under it would select or pan on it.
+        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(move |_: &ClickEvent, w, cx| {
             cx.stop_propagation();
             on_click(w, cx)
