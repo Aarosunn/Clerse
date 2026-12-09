@@ -243,3 +243,36 @@ fn shift_press_in_the_field_selects_and_does_not_pan(cx: &mut TestAppContext) {
     assert_eq!(wb.read_with(cx, |t, _| t.camera.pan), pan0);
     assert!(editing(&wb, cx), "a press in the field keeps it open");
 }
+
+#[gpui::test]
+fn a_description_with_newlines_shows_on_one_line(cx: &mut TestAppContext) {
+    let (wb, cx) = open_about(cx);
+    let one_line = |cx: &mut VisualTestContext| {
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+        cx.debug_bounds("about-text").expect("the row").size.height
+    };
+    let empty = one_line(cx);
+    turn_ends(&wb, cx, described("one\ntwo\nthree", Author::Owner));
+    assert_eq!(row(&wb, cx).0, "one\ntwo\nthree", "the stored text is kept");
+    assert_eq!(one_line(cx), empty, "drawn on one line");
+}
+
+#[gpui::test]
+fn a_tall_field_stops_growing_and_scrolls(cx: &mut TestAppContext) {
+    let (wb, cx) = open_about(cx);
+    click_on(cx, "about-text");
+    let lines = |cx: &mut VisualTestContext, n: usize| {
+        for _ in 0..n {
+            cx.simulate_input("line");
+            cx.simulate_keystrokes("shift-enter");
+        }
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+        cx.debug_bounds("about-form").expect("the form").size.height
+    };
+    let tall = lines(cx, 12);
+    let taller = lines(cx, 12);
+    assert!(editing(&wb, cx));
+    assert_eq!(taller, tall, "capped: more lines scroll inside the field");
+}

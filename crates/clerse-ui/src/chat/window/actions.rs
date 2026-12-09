@@ -66,6 +66,7 @@ pub fn message_field() -> Field {
         size: TYPE_BODY,
         line: 1.45,
         min_h: 44.,
+        max_h: None,
     }
 }
 

@@ -81,6 +81,8 @@ pub struct Field {
     pub size: f32,
     pub line: f32,
     pub min_h: f32,
+    /// The most height, design px: past it the field scrolls (to the caret) instead of growing.
+    pub max_h: Option<f32>,
 }
 
 pub struct NoteEditor {
@@ -192,7 +194,8 @@ impl NoteEditor {
 
     /// A [`Field`] holding `text` (cut to its cap), the caret at the end.
     pub fn field(text: &str, field: Field, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let mut e = Self::new("", None, window, cx);
+        let scroll = field.max_h.map(|_| gpui::ScrollHandle::new());
+        let mut e = Self::new("", scroll, window, cx);
         e.buf = NoteBuffer::limited(text, field.max_chars);
         e.field = Some(field);
         e
@@ -682,7 +685,14 @@ impl Element for NoteText {
             },
         );
         self.0.update(cx, |e, _| {
-            e.bounds = bounds;
+            // A field that scrolls itself is only where its box shows (a press below the box, on
+            // its bar, is not in the field).
+            e.bounds = match (&e.scroll, e.field.and_then(|f| f.max_h)) {
+                (Some(s), Some(_)) if s.bounds().size.height > px(0.) => {
+                    bounds.intersect(&s.bounds())
+                }
+                _ => bounds,
+            };
             e.scroll_to_caret = false;
             e.layout = Some(drawn);
         });
@@ -722,7 +732,7 @@ impl Render for NoteEditor {
         } else {
             "TextInput NoteEditor"
         };
-        ui::text(size, TEXT)
+        let editor = ui::text(size, TEXT)
             .line_height(relative(line))
             .debug_selector(|| "note-editor".into())
             .key_context(context)
@@ -757,7 +767,19 @@ impl Render for NoteEditor {
             .min_h(u(min_h))
             .whitespace_normal()
             .cursor_text()
-            .child(NoteText(cx.entity()))
+            .child(NoteText(cx.entity()));
+        // A field with a most height scrolls itself; a page scrolls in its window's body.
+        match (self.field.and_then(|f| f.max_h), &self.scroll) {
+            (Some(max_h), Some(scroll)) => gpui::div()
+                .id("note-field")
+                .w_full()
+                .max_h(u(max_h))
+                .overflow_y_scroll()
+                .track_scroll(scroll)
+                .child(editor)
+                .into_any_element(),
+            _ => editor.into_any_element(),
+        }
     }
 }
 

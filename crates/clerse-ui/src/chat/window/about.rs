@@ -17,6 +17,7 @@ pub fn about_field() -> Field {
         size: ABOUT_SIZE,
         line: ABOUT_LINE,
         min_h: ui::about_field_min_h(),
+        max_h: Some(ui::about_field_max_h()),
     }
 }
 
