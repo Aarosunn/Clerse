@@ -6677,43 +6677,8 @@ async fn result_model_usage_fallback_and_synthetic_model_ignored() {
 
 // ---------- C21d: /clear (ADR 0015) ----------
 
-/// Guard for `/clear` and sweep integration tests: creates a private temporary directory for
-/// transcripts and asserts the explicit path resolves inside `temp_dir()` and outside `.claude`
-/// (passed via `Config::transcripts_dir` without mutating process env).
-struct ClearTranscriptsGuard {
-    _dir: tempfile::TempDir,
-    root: PathBuf,
-}
-
-impl ClearTranscriptsGuard {
-    fn new() -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        let root = Self::require_temp_dir(dir.path());
-        Self { _dir: dir, root }
-    }
-
-    fn require_temp_dir(path: &std::path::Path) -> PathBuf {
-        let tmp = std::fs::canonicalize(std::env::temp_dir()).unwrap();
-        let got = std::fs::canonicalize(path).unwrap();
-        assert!(
-            got.starts_with(&tmp),
-            "refusing to run /clear test: transcripts_dir ({}) outside temp dir ({})",
-            got.display(),
-            tmp.display()
-        );
-        assert!(
-            !got.components()
-                .any(|c| c == std::path::Component::Normal(std::ffi::OsStr::new(".claude"))),
-            "refusing to run /clear test: transcripts_dir ({}) points into .claude",
-            got.display()
-        );
-        got
-    }
-}
-
 #[tokio::test]
 async fn chat_clear_evicts_live_process_starts_fresh_session_without_resume_and_records_new_id() {
-    let _guard = ClearTranscriptsGuard::new();
     // Replay `session_fresh.ndjson`: a fresh CLI session answering "NONE" with no history.
     let env = Env::new("session_fresh").await;
     let mut c = env.client().await;
@@ -6829,7 +6794,6 @@ async fn chat_clear_evicts_live_process_starts_fresh_session_without_resume_and_
 
 #[tokio::test]
 async fn chat_clear_refused_with_busy_while_turn_runs() {
-    let _guard = ClearTranscriptsGuard::new();
     // `deny` fixture raises a `control_request` and waits until answered, keeping the turn running.
     let env = Env::new("deny").await;
     let mut c = env.client().await;
@@ -6870,7 +6834,6 @@ async fn chat_clear_refused_with_busy_while_turn_runs() {
 
 #[tokio::test]
 async fn chat_clear_idempotent_on_empty_or_already_cleared_and_not_found_on_unknown() {
-    let _guard = ClearTranscriptsGuard::new();
     let env = Env::new("allow").await;
     let mut c = env.client().await;
     let (_pid, root) = c.setup(&env.proj()).await;
@@ -6916,7 +6879,6 @@ async fn chat_clear_idempotent_on_empty_or_already_cleared_and_not_found_on_unkn
 
 #[tokio::test]
 async fn chat_clear_btw_branch_and_resend_follow_epoch_boundary() {
-    let _guard = ClearTranscriptsGuard::new();
     let env = Env::with_aside("allow", "aside_A", "").await;
     let mut c = env.client().await;
     let (pid, root) = c.setup(&env.proj()).await;
@@ -7039,7 +7001,6 @@ async fn chat_clear_btw_branch_and_resend_follow_epoch_boundary() {
 
 #[tokio::test]
 async fn chat_clear_fork_from_pre_clear_node_after_deletion_uses_resume_miss_fallback() {
-    let _guard = ClearTranscriptsGuard::new();
     for miss_fixture in ["gone", "gone_uuid"] {
         let env = Env::with_resumed("allow", miss_fixture).await;
         let mut c = env.client().await;
@@ -7090,8 +7051,8 @@ async fn chat_clear_fork_from_pre_clear_node_after_deletion_uses_resume_miss_fal
 
 #[tokio::test]
 async fn daemon_startup_sweep_deletes_expired_replaced_transcript() {
-    let guard = ClearTranscriptsGuard::new();
-    let root = guard.root.clone();
+    let transcripts = tempfile::tempdir().unwrap();
+    let root = transcripts.path().to_path_buf();
     let dir = tempfile::tempdir().unwrap();
     let proj = dir.path().join("proj");
     std::fs::create_dir(&proj).unwrap();

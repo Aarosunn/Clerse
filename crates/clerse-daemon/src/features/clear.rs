@@ -926,19 +926,19 @@ mod tests {
 
     #[test]
     fn delete_transcript_distinguishes_missing_parent_dir_from_missing_file() {
-        let guard = TranscriptsEnvGuard::new();
-        let root = guard.root();
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
 
         // Parent dir missing (e.g. shortened hash-suffix cwd_key mismatch) -> ParentMissing.
         assert_eq!(
-            delete_transcript_in(&root, "-tmp-shortened-hash-mismatch", UUID_A),
+            delete_transcript_in(root, "-tmp-shortened-hash-mismatch", UUID_A),
             DeleteOutcome::ParentMissing
         );
 
         // Parent dir exists, transcript file missing -> AlreadyGone.
         std::fs::create_dir_all(root.join("-tmp-existing-dir")).unwrap();
         assert_eq!(
-            delete_transcript_in(&root, "-tmp-existing-dir", UUID_A),
+            delete_transcript_in(root, "-tmp-existing-dir", UUID_A),
             DeleteOutcome::AlreadyGone
         );
     }

@@ -1679,6 +1679,13 @@ mod tests {
             "subagent tool must not be parked in early: {:?}",
             turn.early
         );
+        assert!(
+            app.perms
+                .pending()
+                .iter()
+                .any(|r| r.tool_use_id.as_deref() == Some("toolu_sub_1")),
+            "permission bridge must still receive the subagent request"
+        );
 
         // Case 2: CanUseTool arrives before SubagentToolUse -> SubagentToolUse evicts it.
         turn.handle(
@@ -1710,6 +1717,13 @@ mod tests {
             !turn.early.contains_key("toolu_sub_2"),
             "subagent tool should be evicted from early: {:?}",
             turn.early
+        );
+        assert!(
+            app.perms
+                .pending()
+                .iter()
+                .any(|r| r.tool_use_id.as_deref() == Some("toolu_sub_2")),
+            "permission bridge must still hold the subagent request after eviction from early"
         );
 
         // Case 3: Any unmatched early entry is dropped at turn end by `settle_permissions`.
