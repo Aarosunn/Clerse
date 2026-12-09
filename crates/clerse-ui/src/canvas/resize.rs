@@ -2,8 +2,10 @@
 //! `.rs-c`, chat index.html 2292-2297, branch 3010-3017, View 3690-3694): the right edge
 //! changes the width, the bottom edge the height, the corner both, by the pointer's move over
 //! the zoom. While the button is held the new size is a session override (`UiState::win_size`);
-//! the release saves it once as the window's placement (`canvas.set` w / h). A double-click on a
-//! handle puts the default size back where the window stands ([`reset`]), saved the same way.
+//! the release saves it once as the window's placement (`canvas.set` w / h). The press, the held
+//! move and the release reach it through `canvas::drag::Hold`, the pointer path a head drag
+//! shares. A double-click on a handle puts the default size back where the window stands
+//! ([`reset`]), saved the same way.
 //! Not undoable: the artifact has no undo for a resize. Impls on the workbench, plus the pure
 //! size arithmetic.
 
@@ -13,6 +15,7 @@ use clerse_theme::components::{HandleSpec, HitZone};
 use gpui::{Context, Pixels, Point};
 
 use crate::app::workbench::{Source, Workbench};
+use crate::canvas::drag::Hold;
 use crate::canvas::layout::{CHAT_MIN_H, CHAT_MIN_W};
 use crate::canvas::placement;
 use crate::canvas::scene::{Rect, Win, WinId, WinKind};
@@ -160,27 +163,25 @@ impl Workbench {
         Some((kind, w.rect))
     }
 
-    /// A press on a handle of window `id`: the resize starts from its drawn size.
+    /// A press on handle `zone` (an edge or the corner) of window `id`: the resize starts from
+    /// its drawn size.
     pub(crate) fn start_resize(&mut self, id: WinId, zone: HitZone, at: Point<Pixels>) {
-        if zone == HitZone::Head {
-            return;
-        }
         let Some((kind, rect)) = self.sizable(id) else {
             return;
         };
-        self.win_resize = Some(Resize {
+        self.win_hold = Some(Hold::Resize(Resize {
             id,
             zone,
             from: at,
             start: (rect.w, rect.h),
             min: kind.min(),
-        });
+        }));
     }
 
     /// A double-click on a handle of window `id`: the default size where it stands, saved once
     /// (artifact index.html 2297, 3016, 3694). It snaps: Rust has no window glide yet.
     pub(crate) fn reset_size(&mut self, id: WinId, cx: &mut Context<Self>) {
-        self.win_resize = None;
+        self.win_hold = None;
         let Some((kind, rect)) = self.sizable(id) else {
             return;
         };
@@ -197,11 +198,9 @@ impl Workbench {
         cx.notify();
     }
 
-    /// The held pointer moved to `to`: the window takes its new size now (a session override).
-    pub(crate) fn resize_window(&mut self, to: Point<Pixels>, cx: &mut Context<Self>) {
-        let Some(r) = self.win_resize else {
-            return;
-        };
+    /// The held handle of resize `r` moved to `to`: the window takes its new size now (a
+    /// session override).
+    pub(crate) fn resize_window(&mut self, r: Resize, to: Point<Pixels>, cx: &mut Context<Self>) {
         let d = to - r.from;
         let size = resized(
             r.start,
@@ -217,25 +216,21 @@ impl Workbench {
         }
     }
 
-    /// The button came up: a resize that changed the size is saved once as the window's
-    /// placement (where it is drawn, at its new size); the override goes. True when one ended.
-    pub(crate) fn end_resize(&mut self) -> bool {
-        let Some(r) = self.win_resize.take() else {
-            return false;
-        };
+    /// The button came up on resize `r`: if it changed the size, that is saved once as the
+    /// window's placement (where it is drawn, at its new size); the override goes.
+    pub(crate) fn end_resize(&mut self, r: Resize) {
         let Source::Live(l) = &mut self.source else {
-            return true;
+            return;
         };
         let Some((w, h)) = l.ui.win_size.remove(&r.id) else {
-            return true; // a press without a move
+            return; // a press without a move
         };
         l.dirty = true;
         let Some(at) = self.scene.windows.iter().find(|w| w.id == r.id) else {
-            return true;
+            return;
         };
         let rect = Rect { w, h, ..at.rect };
         save_rect(l, &self.scene.windows, r.id, rect);
-        true
     }
 }
 

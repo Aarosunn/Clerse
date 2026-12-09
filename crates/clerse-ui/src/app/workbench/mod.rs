@@ -124,8 +124,9 @@ pub struct Workbench {
     pub(crate) drag: Option<Point<Pixels>>,
     /// A Viewer grabbed by its tab: its id and the last pointer position.
     pub(crate) win_drag: Option<(WinId, Point<Pixels>)>,
-    /// A chat or branch held by a resize handle (`canvas::resize`).
-    pub(crate) win_resize: Option<crate::canvas::resize::Resize>,
+    /// A chat, branch or View held by a resize handle, or a chat or branch by its head
+    /// (`canvas::drag::Hold`).
+    pub(crate) win_hold: Option<crate::canvas::drag::Hold>,
     /// The camera waiting to be saved to the workspace's layout (`canvas::save`).
     pub(crate) cam_pending: Option<(f32, f32, f32)>,
     /// The crumb's chat switcher is open, its cursor on this row (`canvas::chats`).
@@ -313,7 +314,7 @@ impl Workbench {
             cursor_shown: false,
             drag: None,
             win_drag: None,
-            win_resize: None,
+            win_hold: None,
             cam_pending: None,
             switcher: None,
             switcher_at: 0.,
@@ -430,6 +431,11 @@ impl Render for Workbench {
         }
         let win_h = size_f(window.viewport_size()).1;
         let splash = self.splash_overlay(window);
+        // A held head or handle keeps its cursor wherever the pointer goes.
+        let hold_cursor = self
+            .win_hold
+            .as_ref()
+            .map(|h| crate::canvas::drag::hold_cursor(h.cursor()));
 
         // A short fade-in from the canvas colour when the view changes (Canvas, Menu).
         // An overlay, not the content's opacity: cached window views would keep a faded paint.
@@ -553,8 +559,8 @@ impl Render for Workbench {
             .capture_any_mouse_up(cx.listener(|t, e: &MouseUpEvent, _, cx| {
                 if e.button == MouseButton::Left {
                     t.drag = None;
-                    // Capture phase: a resize ends wherever the button comes up.
-                    if t.end_resize() {
+                    // Capture phase: a resize or a head drag ends wherever the button comes up.
+                    if t.end_hold() {
                         cx.notify();
                     }
                 }
@@ -577,8 +583,8 @@ impl Render for Workbench {
                 if t.win_drag.is_some() && e.pressed_button == Some(MouseButton::Left) {
                     return t.drag_window(e.position, cx);
                 }
-                if t.win_resize.is_some() && e.pressed_button == Some(MouseButton::Left) {
-                    return t.resize_window(e.position, cx);
+                if t.win_hold.is_some() && e.pressed_button == Some(MouseButton::Left) {
+                    return t.hold_moved(e.position, w, cx);
                 }
                 // Each drag follows its own button, so a release gpui never saw (outside the
                 // window) cannot turn a later drag with the other button into a pan.
@@ -598,7 +604,8 @@ impl Render for Workbench {
             .children(adding.then(|| self.add_project_overlay(win_h)))
             .children(help.then(|| Self::help_overlay(win_h)))
             .children(splash)
-            .children(fade);
+            .children(fade)
+            .children(hold_cursor);
         if let (Some(t), Some(l)) = (started, self.live_mut()) {
             let derive_ms = l.derive_ms.take();
             if let Some(s) = &mut l.stats {

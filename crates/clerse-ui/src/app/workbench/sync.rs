@@ -96,6 +96,11 @@ impl Workbench {
             rect: r,
             requests: l.model.permissions.len(),
         };
+        // A window held by the pointer: the camera does not chase it (`Follow::track`).
+        if self.win_hold.is_some() {
+            l.follow.track(t);
+            return;
+        }
         // Follow acts on where the camera is going, not where a glide has got to.
         let cam = self.glide.map_or(self.camera, |g| Camera {
             pan: point(g.to.0.0, g.to.0.1),
