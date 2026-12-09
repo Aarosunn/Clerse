@@ -191,7 +191,7 @@ fn fork_in_the_middle_is_a_second_window_with_a_branch_link() {
 }
 
 #[test]
-fn a_branch_window_fits_its_composer_and_a_long_slug_is_capped() {
+fn a_branch_window_has_a_chats_size_and_a_long_slug_is_capped() {
     // 1 → 2 → 3 → 4, and 5 → 6 forked from reply 2 with a long-worded prompt.
     let mut nodes = chain();
     nodes.extend([
@@ -209,15 +209,22 @@ fn a_branch_window_fits_its_composer_and_a_long_slug_is_capped() {
     let branch = win(&d, 5).branch.clone().unwrap();
     assert!(branch.chars().count() <= 24, "{branch}");
     assert!(branch.starts_with("internationalisation-"), "{branch}");
-    let unselected = win(&d, 5).rect.h;
-    // Selected: the full composer joins, so the window grows instead of hiding its messages.
+    // A branch is a chat: a new chat's size (unmeasured canvas: the caps), like its chat's,
+    // selected or not (the full composer fits inside; longer threads scroll).
+    let size = |d: &Derived, id| (win(d, id).rect.w, win(d, id).rect.h);
+    assert_eq!(size(&d, 5), (860., 900.));
+    assert_eq!(size(&d, 1), (860., 900.));
     m.select(Some(6));
     let d = run(&m, &UiState::default());
-    let selected = win(&d, 5).rect.h;
-    assert!(selected > unselected, "{unselected} -> {selected}");
-    assert!((220. ..=420.).contains(&selected));
-    // The main thread stays the tall column: a new chat's height (unmeasured canvas: the cap).
-    assert_eq!(win(&d, 1).rect.h, 900.);
+    assert_eq!(size(&d, 5), (860., 900.));
+    // Measured, it keeps the size it was made with, like a chat.
+    let mut ui = UiState {
+        new_chat_size: Some((700., 600.)),
+        ..Default::default()
+    };
+    ui.keep_chat_sizes(&run(&m, &ui));
+    ui.new_chat_size = Some((500., 400.));
+    assert_eq!(size(&run(&m, &ui), 5), (700., 600.));
 }
 
 #[test]

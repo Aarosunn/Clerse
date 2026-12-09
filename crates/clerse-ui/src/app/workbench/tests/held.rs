@@ -132,7 +132,8 @@ fn pan_away(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
 #[gpui::test]
 fn a_new_branch_is_shown_with_the_window_it_forks_from(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
-    cx.simulate_resize(gpui::size(px(1600.), px(2400.)));
+    // Tall and wide enough for the chat and the branch under it, shifted right (both 860 wide).
+    cx.simulate_resize(gpui::size(px(2400.), px(2400.)));
     pan_away(&wb, cx);
     wb.update(cx, |t, _| {
         let l = t.live_mut().unwrap();

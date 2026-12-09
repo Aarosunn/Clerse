@@ -141,12 +141,12 @@ fn the_first_click_on_an_unselected_branch_bin_deletes_it(cx: &mut TestAppContex
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
     assert_eq!(wb.read_with(cx, |t, _| t.scene.selected), Some(1));
-    // The branch mid-screen, clear of the minimap.
+    // The whole branch (a chat's width) on screen, clear of the minimap.
     let r = rect_of(&wb, cx, 3);
     wb.update(cx, |t, _| {
         t.glide = None;
         let z = t.camera.zoom;
-        t.camera.pan = point(800. - r.x * z, 300. - r.y * z);
+        t.camera.pan = point(300. - r.x * z, 300. - r.y * z);
     });
     sent(&wb, cx);
     cx.update(|w, _| w.refresh());

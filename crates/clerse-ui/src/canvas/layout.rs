@@ -67,10 +67,10 @@ pub fn default_chat_size(view_w: f32, view_h: f32, zoom_home: f32) -> (f32, f32)
     )
 }
 
-/// Branch windows (preview polish D1): width; a branch of the chat starts `BRANCH_IN_X` in from
-/// the chat's right edge and `BRANCH_BELOW` under it; a branch of a branch `SUB_RIGHT` right of
-/// its parent and `SUB_DOWN` below its top; stacked siblings are `BRANCH_STACK` apart.
-pub const BRANCH_W: f32 = 588.;
+/// Branch windows (preview polish D1; a branch is a chat, so it has a chat's size): a branch of
+/// the chat starts `BRANCH_IN_X` in from the chat's right edge and `BRANCH_BELOW` under it; a
+/// branch of a branch `SUB_RIGHT` right of its parent and `SUB_DOWN` below its top; stacked
+/// siblings are `BRANCH_STACK` apart.
 const BRANCH_IN_X: f32 = 56.;
 const BRANCH_BELOW: f32 = 26.;
 const SUB_RIGHT: f32 = 28.;
@@ -109,11 +109,11 @@ pub struct ChatIn {
 }
 
 /// A branch window: its parent window (`None` = the chat window, `Some(i)` = branch `i` of the
-/// same chat, which comes earlier) and its height.
+/// same chat, which comes earlier) and its size (w, h), like a chat's ([`ChatIn::size`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BranchIn {
     pub parent: Option<usize>,
-    pub h: f32,
+    pub size: (f32, f32),
 }
 
 /// One chat row's rects, in the order given.
@@ -193,8 +193,8 @@ fn row(c: &ChatIn, top: f32) -> ChatOut {
         let r = Rect {
             x,
             y: y.max(cols[d]),
-            w: BRANCH_W,
-            h: b.h,
+            w: b.size.0,
+            h: b.size.1,
         };
         cols[d] = bottom(&r) + BRANCH_STACK;
         branches.push(r);
@@ -370,7 +370,10 @@ mod tests {
             label: "c".into(),
             branches: branches
                 .iter()
-                .map(|&(parent, h)| BranchIn { parent, h })
+                .map(|&(parent, h)| BranchIn {
+                    parent,
+                    size: (CHAT_MAX_W, h),
+                })
                 .collect(),
             viewers: vec![VIEW_W; viewers],
             size: (CHAT_MAX_W, CHAT_MAX_H),

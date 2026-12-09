@@ -64,7 +64,7 @@ pub struct UiState {
     /// A new chat's size (`layout::default_chat_size` of the canvas at the home zoom), kept
     /// current by the workbench; `None` until the canvas is measured (the 860 x 900 caps).
     pub new_chat_size: Option<(f32, f32)>,
-    /// Each chat window's size, fixed the first time it was laid out (the preview measures a
+    /// Each chat and branch window's size, fixed the first time it was laid out (the preview measures a
     /// chat when it is made), so resizing the app does not resize it. By window id; a stored
     /// size (`canvas.set` w/h) still wins over it. In memory: the next launch measures again.
     pub chat_size: HashMap<WinId, (f32, f32)>,
@@ -142,7 +142,7 @@ pub struct Derived {
     pub request_of_item: HashMap<(WinId, usize), String>,
     /// Renamable windows (chats, branches, pinned files) and the key their title is stored by.
     pub title_key: HashMap<WinId, TitleKey>,
-    /// The size the layout gave each chat window (not the empty project's "New chat", which
+    /// The size the layout gave each chat and branch window (not the empty project's "New chat", which
     /// follows the canvas until its first message makes the chat).
     pub sizes: Vec<(WinId, (f32, f32))>,
 }
@@ -328,7 +328,11 @@ pub fn derive(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
                 .zip(bw)
                 .map(|(&(_, parent), w)| layout::BranchIn {
                     parent,
-                    h: branch_height(w),
+                    size: ui
+                        .chat_size
+                        .get(&w.id)
+                        .copied()
+                        .unwrap_or(ui.new_chat_size()),
                 })
                 .collect(),
             // A View shows a side-by-side diff only when it is wide enough (V010 §4).
@@ -380,6 +384,11 @@ pub fn derive(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
             d.sizes.push((w.id, (out.main.w, out.main.h)));
         }
         d.scene.windows.extend(m.map(|w| placed(w, out.main)));
+        d.sizes.extend(
+            bw.iter()
+                .zip(&out.branches)
+                .map(|(w, r)| (w.id, (r.w, r.h))),
+        );
         d.scene.windows.extend(
             bw.into_iter()
                 .zip(&out.branches)
