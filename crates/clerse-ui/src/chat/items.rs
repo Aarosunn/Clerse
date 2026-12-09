@@ -275,7 +275,8 @@ pub fn hit(h: ComposerHit) -> Option<Hit> {
         | ComposerHit::Stop
         | ComposerHit::QueueEdit
         | ComposerHit::QueueClear
-        | ComposerHit::Chip(_) => return None,
+        | ComposerHit::Chip(_)
+        | ComposerHit::Suggest(_) => return None,
         ComposerHit::Attach => Hit::Attach,
         ComposerHit::Model => Hit::Model,
         ComposerHit::Context => Hit::Context,

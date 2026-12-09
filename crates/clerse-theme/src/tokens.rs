@@ -700,6 +700,11 @@ pub const SUGGEST_ROW_GAP: f32 = 1.;
 pub const SUGGEST_MAX_ROWS: usize = 6;
 pub const SUGGEST_ROW_RADIUS: f32 = 6.;
 pub const SUGGEST_ROW_PAD: (f32, f32) = (5., 9.);
+/// The list box showing a message instead of rows (`.csug-msg`: `padding: 7px 10px`, 13 px,
+/// [`TEXT_SECONDARY`]): padding (vertical, horizontal), text size, line height.
+pub const SUGGEST_MSG_PAD: (f32, f32) = (7., 10.);
+pub const SUGGEST_MSG_SIZE: f32 = 13.;
+pub const SUGGEST_MSG_LINE: f32 = 17.;
 /// Opens in .26 s (`sugUp`), closes in .16 s (`sugDown`).
 pub const SUGGEST_OPEN_MS: u64 = 260;
 pub const SUGGEST_CLOSE_MS: u64 = 160;

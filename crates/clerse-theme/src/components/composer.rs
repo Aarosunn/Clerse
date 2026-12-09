@@ -3,8 +3,8 @@
 use super::*;
 use crate::icons::{Icon, icon};
 use gpui::{
-    AnyElement, App, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString,
-    StatefulInteractiveElement, Styled, Window, div,
+    AnyElement, App, InteractiveElement, IntoElement, ParentElement, Point, RenderOnce,
+    SharedString, StatefulInteractiveElement, Styled, Window, div,
 };
 use std::rc::Rc;
 
@@ -30,6 +30,8 @@ pub enum ComposerHit {
     Pick(usize),
     /// A click outside the open popover.
     Dismiss,
+    /// Row `i` of the suggestion list (the `/` menu).
+    Suggest(usize),
 }
 
 /// Which control the open popover hangs from.
@@ -73,6 +75,7 @@ pub struct Composer {
     menu: Option<(ComposerMenu, Vec<PopoverRow>, usize)>,
     queue: Vec<SharedString>,
     chips: Vec<SharedString>,
+    suggest: Option<(AnyElement, Point<f32>)>,
 }
 
 impl Composer {
@@ -86,6 +89,7 @@ impl Composer {
             menu: None,
             queue: vec![],
             chips: vec![],
+            suggest: None,
         }
     }
     /// One reply box with a send button.
@@ -98,6 +102,7 @@ impl Composer {
             menu: None,
             queue: vec![],
             chips: vec![],
+            suggest: None,
         }
     }
     /// Compact reply box at main-thread size: 50 px tall, body type, 32 px send (front window of
@@ -125,6 +130,13 @@ impl Composer {
     /// An open popover under `at` (full only): its rows and cursor row.
     pub fn menu(mut self, at: ComposerMenu, rows: Vec<PopoverRow>, cursor: usize) -> Self {
         self.menu = Some((at, rows, cursor));
+        self
+    }
+    /// The suggestion list ([`super::suggest_list`] or [`super::suggest_message`]) bulging out
+    /// of the box's top edge (full only): `at` is its origin in design px from the box's top
+    /// left, i.e. [`super::SuggestGeom::origin`] of a geometry made for a box at (0, 0).
+    pub fn suggest(mut self, list: AnyElement, at: Point<f32>) -> Self {
+        self.suggest = Some((list, at));
         self
     }
 }
@@ -508,6 +520,7 @@ impl RenderOnce for Composer {
                     .rounded_br(u(14.))
                     .rounded_bl(u(14.))
                     .bg(color(if typing { PILL_FOCUS } else { PILL }))
+                    .relative()
                     .children((!self.queue.is_empty()).then(|| queue_tray(self.queue, &on)))
                     .children((!self.chips.is_empty()).then(|| chip_row(self.chips, &on)))
                     .child(
@@ -518,7 +531,13 @@ impl RenderOnce for Composer {
                             .text_color(color(TEXT_HINT))
                             .child(self.text_area),
                     )
-                    .child(controls),
+                    .child(controls)
+                    // Last, so it draws over what is under the box's top edge.
+                    .children(
+                        self.suggest.map(|(list, at)| {
+                            div().absolute().left(u(at.x)).top(u(at.y)).child(list)
+                        }),
+                    ),
             )
             .into_any_element()
     }

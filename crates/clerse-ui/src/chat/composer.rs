@@ -22,6 +22,10 @@ impl Workbench {
             self.model_key("ctrl-c", false, window, cx);
             return;
         }
+        // The suggestion list's rows: nothing draws it yet.
+        if let ComposerHit::Suggest(_) = h {
+            return;
+        }
         if let ComposerHit::Chip(i) = h {
             self.with_live(window, cx, |l| l.model.remove_attachment(i));
             return;
