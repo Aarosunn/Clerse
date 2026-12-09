@@ -940,6 +940,23 @@ mod tests {
         assert_eq!(shown(&wb, cx), None);
     }
 
+    /// R-A6: full screen shuts the open btw panel and hands the keys back to the canvas.
+    #[gpui::test]
+    fn expanding_shuts_the_btw_panel_and_the_canvas_takes_the_keys(cx: &mut TestAppContext) {
+        let (wb, cx) = open(cx);
+        cx.simulate_keystrokes("B");
+        redraw(cx);
+        assert!(cx.debug_bounds("btw-panel").is_some());
+        let canvas_keys = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
+            cx.update(|w, cx| wb.read(cx).focus.is_focused(w))
+        };
+        assert!(!canvas_keys(&wb, cx), "the btw box has the keys");
+        wb.update_in(cx, |t, w, cx| t.toggle_expand(1, w, cx));
+        redraw(cx);
+        assert!(wb.read_with(cx, |t, _| t.btw.panel.is_none()));
+        assert!(canvas_keys(&wb, cx), "the canvas has the keys back");
+    }
+
     #[gpui::test]
     fn no_fan_opens_while_a_chat_is_expanded(cx: &mut TestAppContext) {
         let (wb, cx) = open(cx);
@@ -965,6 +982,8 @@ mod tests {
         cx.simulate_keystrokes("B");
         redraw(cx);
         assert!(cx.debug_bounds("btw-panel").is_none(), "no btw panel");
+        let status = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone());
+        assert!(!status.starts_with("btw"), "no btw status: {status}");
         cx.simulate_keystrokes("escape a");
         redraw(cx);
         assert!(cx.debug_bounds("views-panel").is_none(), "no Views list");

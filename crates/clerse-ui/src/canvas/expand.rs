@@ -102,7 +102,7 @@ impl Workbench {
     pub(crate) fn toggle_expand(
         &mut self,
         id: WinId,
-        window: &gpui::Window,
+        window: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) {
         if !self.on_canvas() {
@@ -113,7 +113,12 @@ impl Workbench {
             return;
         }
         let (w, h) = size_f(window.viewport_size());
+        let btw_open = self.btw.panel.is_some();
         self.expand(id, chrome::canvas_rect(w, h), cx);
+        // The btw panel shut with its box focused: the canvas takes the keys back (`close_btw`).
+        if btw_open && self.btw.panel.is_none() {
+            window.focus(&self.focus);
+        }
     }
 
     /// Chat `id` goes full screen on canvas `c`. Its arrows act without selecting it (the

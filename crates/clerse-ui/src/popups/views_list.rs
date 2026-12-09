@@ -58,6 +58,7 @@ impl Workbench {
     /// went full screen: they hide there, owner plan C12).
     pub(crate) fn shut_left_popups(&mut self) {
         self.views.fixture = None;
+        self.views.shown = None;
         self.btw.panel = None;
         if let Some(l) = self.live_mut()
             && l.model.left_popup.is_some()

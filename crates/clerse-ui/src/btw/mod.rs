@@ -238,6 +238,9 @@ impl Workbench {
 
     pub(crate) fn open_btw_on(&mut self, win: WinId, window: &mut Window, cx: &mut Context<Self>) {
         self.open_panel(win, BtwMode::Ask, window, cx);
+        if self.btw.panel.is_none() {
+            return;
+        }
         if let Some(l) = self.live_mut() {
             l.model.status = "btw: answered now, not added to the chat".into();
         }
