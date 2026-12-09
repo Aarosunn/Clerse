@@ -3666,6 +3666,73 @@ async fn a_branch_from_a_btw_with_denials_tells_its_first_turn_once() {
     );
 }
 
+/// Asks the recorded `aside_deny` btw on a first reply, branches it, and returns
+/// `(project, btw id, the branch's user node, the branch's reply)`.
+async fn denied_btw_branch(c: &mut Client, env: &Env) -> (i64, i64, i64, i64) {
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "hi").await;
+    let a = c
+        .call(
+            "aside.ask",
+            json!({"node_id": a1, "prompt": "write a file"}),
+        )
+        .await;
+    let id = a["id"].as_i64().unwrap();
+    c.aside_done(id).await;
+    let user = c.call("aside.branch", json!({"aside_id": id})).await["branch_node_id"]
+        .as_i64()
+        .unwrap();
+    let reply = c
+        .nodes(pid)
+        .await
+        .into_iter()
+        .find(|n| n.parent_id == Some(user))
+        .unwrap();
+    (pid, id, user, reply.id)
+}
+
+const DENY_NOTE_TEXT: &str = "Earlier tool denials came from side-question mode";
+
+#[tokio::test]
+async fn a_plain_branch_or_retry_off_the_btw_reply_leaves_the_deny_note_to_the_btw_branch() {
+    // R-C5 major: the note belongs to the btw branch's own window. A plain branch made off its
+    // reply (draft + send) and a retry of that branch both continue from the btw's reply, but
+    // start windows of their own: they must not take (and so lose) the note.
+    let env = Env::with_aside("allow", "aside_deny", "").await;
+    let mut c = env.client().await;
+    let (pid, _, _, reply) = denied_btw_branch(&mut c, &env).await;
+    let draft = c
+        .call(
+            "branch.create",
+            json!({"project_id": pid, "parent_id": reply}),
+        )
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    c.turn(draft, "a plain branch").await;
+    assert!(
+        !last_stdin(&env).contains(DENY_NOTE_TEXT),
+        "{}",
+        last_stdin(&env)
+    );
+    let started = c.call("turn.resend", json!({"node_id": draft})).await;
+    let aid = started["assistant_node"]["id"].as_i64().unwrap();
+    c.wait_event(|e| matches!(e, Event::Result { node_id, .. } if *node_id == aid))
+        .await;
+    assert!(
+        !last_stdin(&env).contains(DENY_NOTE_TEXT),
+        "{}",
+        last_stdin(&env)
+    );
+    // The btw branch's own first turn still gets it.
+    c.turn(reply, "go on").await;
+    assert!(
+        last_stdin(&env).contains(DENY_NOTE_TEXT),
+        "{}",
+        last_stdin(&env)
+    );
+}
+
 #[tokio::test]
 async fn aside_cancel_restart_and_the_running_limit() {
     let mut env = Env::with_aside("allow", "aside_A", "FAKE_CLAUDE_DELAY_MS='2000'").await;

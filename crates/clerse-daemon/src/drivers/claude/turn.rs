@@ -584,13 +584,15 @@ fn begin_turn(
     // One-time notes, shown on the bubble too: a btw changed this branch's plan since Claude last
     // spoke (V010-SPEC 10), or this is the first turn on a branch made from a btw whose tools the
     // CLI denied (its resumed transcript shows the denials). Never pull pre-clear notes across a
-    // `/clear` boundary.
+    // `/clear` boundary. The deny note belongs to the btw branch's own window: a plain branch,
+    // fork, retry or edit off the btw's reply (all of which start a new window) leaves it pending.
     let mut notes = vec![];
     if let Some(p) = epoch_chain.last() {
         if let Some(note) = crate::features::plan::take_note(app, p.id) {
             notes.push(("Plan changes from a side question", note));
         }
-        if app.store.take_deny_note(p.id).map_err(internal)? {
+        let continues_window = !resend && !is_draft && !creates_new_window;
+        if continues_window && app.store.take_deny_note(p.id).map_err(internal)? {
             notes.push(("Side-question denials", DENY_NOTE.to_owned()));
         }
     }
