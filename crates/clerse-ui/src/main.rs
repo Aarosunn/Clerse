@@ -42,6 +42,11 @@ fn main() {
         .iter()
         .position(|a| a == "--fixture")
         .is_some_and(|i| args.get(i + 1).is_some_and(|n| n == "canvas-add-menu"));
+    // `--fixture canvas-note`: the caret in the note.
+    let note = args
+        .iter()
+        .position(|a| a == "--fixture")
+        .is_some_and(|i| args.get(i + 1).is_some_and(|n| n == "canvas-note"));
     let fixture = args.iter().position(|a| a == "--fixture").and_then(|i| {
         let name = args.get(i + 1).cloned().unwrap_or_default();
         if let Some(p) = clerse_ui::fixtures::gallery_page(&name) {
@@ -126,6 +131,9 @@ fn main() {
                             }
                             if add_menu {
                                 wb.show_add_menu();
+                            }
+                            if note {
+                                wb.focus_first_note();
                             }
                             wb
                         })

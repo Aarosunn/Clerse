@@ -111,6 +111,8 @@ pub enum WinEvent {
     ProgressItem(WinId, usize),
     /// The note editor of tab (id) changed its text (`ThreadWindow::note_text` has it).
     NoteEdited(WinId),
+    /// The window (id) made the editor of a note tab it had not shown before.
+    NoteMade(WinId),
     /// The note editor of tab (id) lost focus.
     NoteBlurred(WinId),
 }

@@ -67,6 +67,7 @@ line n. "new in C0" pieces are on gallery page 3 (`clerse --fixture gallery-part
 | Branch window `.bwin` IX 70-154 | `c/window.rs` `window_frame` (same as chats) | C13 placement; resize / drag share `c/hit_zones.rs` |
 | Branch / View lines `.blinks` IX 68-69, `path.vlink` IX 890 | `c/frame.rs` `connector`, `LineKind`; `s/lines.rs` `boxy_line`, `paint_boxy_line`, `paint_dashed_line` | done |
 | View window `.tfloat` IX 652, `.tview` IX 691, head `.dv-head` IX 854 | `c/window.rs` `WindowFrame::viewer`; `c/stack.rs` `tab_stack`, `StackTab` | done |
+| Note tab `.tv-note` IX 754, `vwNewNote` IX 3749 | none in theme (it is a text editor, not a drawn shape): `clerse-ui` `chat/note_editor.rs` (gpui element) over `chat/note_buffer.rs` (pure); token `NOTE_PLACEHOLDER` | C2b: wrap, caret, selection, clipboard, undo; saved by `view.update`, debounced 500 ms and on blur; a new empty note takes focus |
 | View tabs / chips `.tf-t` IX 278 | `c/stack.rs` `tab_stack`; `tokens` `VIEW_CHIP_*` | done |
 | View resize handles `.tview .rs-*` IX 717-719 | `c/hit_zones.rs` `HandleSpec::VIEW` (new in C0) | Views already resize in Rust; adopt the spec when C6 touches it |
 | View diff / file bodies | `c/diff.rs` `diff_split`, `diff_stacked`, `diff_block`; `c/markdown.rs` | done |

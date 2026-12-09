@@ -85,3 +85,21 @@ fn leaving_a_note_saves_it_at_once(cx: &mut TestAppContext) {
         vec![(Some("hi".into()), "hi".into())]
     );
 }
+
+/// Artifact `vwNewNote`: a note made empty from the Add menu takes the keyboard at once.
+#[gpui::test]
+fn a_new_empty_note_from_the_add_menu_takes_the_keyboard(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    wb.update(cx, |t, _| t.live_mut().unwrap().model.select(Some(2)));
+    click_on(cx, "rail-New");
+    click_on(cx, "add-row-1");
+    let calls = sent(&wb, cx);
+    let Some(Call::ViewCreate { tabs, .. }) = calls.first() else {
+        panic!("{calls:?}")
+    };
+    view_answer(&wb, cx, a_view(3, tabs.clone()));
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    assert!(cx.update(|w, app| wb.read(app).note_focused(w, app)));
+}

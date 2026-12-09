@@ -168,6 +168,8 @@ pub struct Workbench {
     /// Edited note text on its way to the daemon (`views`), and the timer that sends it.
     pub(crate) note_saves: crate::viewer::NoteSaves,
     pub(crate) note_timer: Option<Task<()>>,
+    /// The window of a new empty note: its editor takes the keyboard when it appears.
+    pub(crate) focus_note: Option<WinId>,
     /// run7 G3: the btw panel and history window (`btw`), the hover radials (`radial`).
     pub(crate) btw: crate::btw::Btw,
     pub(crate) radial: crate::popups::radial::Radial,
@@ -222,6 +224,16 @@ impl Workbench {
     /// Show the launch splash (the `splash` dev fixture; live mode starts with it).
     pub fn show_splash(&mut self) {
         self.splash = Some(Splash::new());
+    }
+
+    /// Put the keyboard in the first note tab on the canvas (the `canvas-note` dev fixture).
+    pub fn focus_first_note(&mut self) {
+        self.focus_note = self
+            .scene
+            .windows
+            .iter()
+            .find(|w| matches!(w.body, Body::Note { .. }))
+            .map(|w| w.id);
     }
 
     /// Open the rail's Add menu (the `canvas-add-menu` dev fixture).
@@ -323,6 +335,7 @@ impl Workbench {
             _tasks: vec![],
             note_saves: Default::default(),
             note_timer: None,
+            focus_note: None,
             btw: Default::default(),
             radial: Default::default(),
             folder_picker: crate::hub::picker::pick_with_yazi,

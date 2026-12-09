@@ -145,8 +145,23 @@ impl Workbench {
         }
     }
 
+    /// A window made its first note editor: if it is the new empty note, the keyboard goes there.
+    pub(crate) fn note_made(&mut self, win: WinId, window: &mut Window, cx: &mut Context<Self>) {
+        if self.focus_note != Some(win) {
+            return;
+        }
+        if let Some(focus) = self
+            .windows
+            .get(&win)
+            .and_then(|w| w.read(cx).note_focus(cx))
+        {
+            self.focus_note = None;
+            window.focus(&focus);
+        }
+    }
+
     /// A note editor has the keyboard: the canvas keys stay out of its way.
-    pub(crate) fn note_focused(&self, window: &Window, cx: &Context<Self>) -> bool {
+    pub(crate) fn note_focused(&self, window: &Window, cx: &gpui::App) -> bool {
         self.windows
             .values()
             .any(|w| w.read(cx).note_focused(window, cx))
@@ -367,6 +382,14 @@ impl Workbench {
             return;
         };
         self.new_view_at = None;
+        // A new empty note takes the keyboard (artifact `vwNewNote`: focus when empty).
+        if l.model.views.iter().any(|v| {
+            v.id == id
+                && matches!(&v.tabs[..], [t] if t.kind == clerse_protocol::ViewKind::Note
+                    && t.text.as_deref().is_none_or(str::is_empty))
+        }) {
+            self.focus_note = Some(viewer::view_win(id));
+        }
         let mut layout = l.model.layout.clone().unwrap_or_default();
         layout.windows.push(WindowPlacement {
             kind: WindowKind::View,

@@ -18,7 +18,7 @@ pub fn all_names() -> Vec<&'static str> {
 
 /// Dev-only canvas fixtures (not mockups): `canvas-md` shows Markdown through the real parser;
 /// `splash` is the empty canvas with the launch splash over it (main.rs turns the splash on).
-pub const DEV: [&str; 8] = [
+pub const DEV: [&str; 9] = [
     "canvas-md",
     "splash",
     "canvas-turns",
@@ -26,6 +26,7 @@ pub const DEV: [&str; 8] = [
     "canvas-diff",
     "canvas-diff-failed",
     "canvas-image",
+    "canvas-note",
     "canvas-add-menu",
 ];
 
@@ -106,6 +107,7 @@ pub fn load(name: &str) -> Option<Scene> {
         "canvas-viewer-min" => canvas_viewer_min(),
         "canvas-diff" => canvas_diff(None),
         "canvas-image" => canvas_image(),
+        "canvas-note" => canvas_note(),
         // The Add menu is opened by main.rs; the scene is the plain canvas.
         "canvas-add-menu" => canvas_1(),
         "canvas-diff-failed" => canvas_diff(Some("Edit did not apply \u{b7} Nothing changed")),
@@ -219,6 +221,25 @@ fn canvas_image() -> Scene {
             bytes: include_bytes!("../../../../artifact/ref-t3code.png")
                 .as_slice()
                 .into(),
+        };
+    }
+    scene
+}
+
+/// Dev fixture: a note View (text, the caret in it: main.rs focuses it) where the changes window is.
+fn canvas_note() -> Scene {
+    let mut scene = canvas_1();
+    for w in scene.windows.iter_mut().filter(|w| w.kind == WinKind::Diff) {
+        w.title = "View".into();
+        w.meta = Some("1".into());
+        w.kind = WinKind::Note;
+        w.tabs = vec![crate::canvas::scene::WinTab {
+            id: w.id,
+            title: "Retry idea".into(),
+            active: true,
+        }];
+        w.body = Body::Note {
+            text: "Retry idea\nBack off 200 ms, then double it up to 5 s.\nCheck the permission bridge first. Then wrap a long line to see it wrap".into(),
         };
     }
     scene

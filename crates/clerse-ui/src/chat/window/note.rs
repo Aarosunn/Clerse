@@ -32,6 +32,18 @@ impl ThreadWindow {
         Some(self.notes.get(&tab)?.editor.read(cx).text().to_string())
     }
 
+    /// The focus handle of the shown note tab's editor.
+    pub fn note_focus(&self, cx: &gpui::App) -> Option<gpui::FocusHandle> {
+        Some(
+            self.notes
+                .get(&self.note_tab())?
+                .editor
+                .read(cx)
+                .focus
+                .clone(),
+        )
+    }
+
     /// Whether one of this window's note editors has the keyboard.
     pub fn note_focused(&self, window: &Window, cx: &gpui::App) -> bool {
         self.notes
@@ -48,6 +60,11 @@ impl ThreadWindow {
         let text = text.clone();
         let tab = self.note_tab();
         let on = self.on_event.clone();
+        if !self.notes.contains_key(&tab) {
+            // Tell the workbench (after this update) so it can hand the keyboard to a new note.
+            let (on, win) = (on.clone(), self.win.id);
+            window.defer(cx, move |w, cx| on(WinEvent::NoteMade(win), w, cx));
+        }
         let slot = self.notes.entry(tab).or_insert_with(|| {
             let editor = cx.new(|cx| NoteEditor::new(&text, window, cx));
             let _sub = cx.subscribe_in(&editor, window, move |t, _, ev, w, cx| {
