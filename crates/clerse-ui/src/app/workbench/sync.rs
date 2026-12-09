@@ -212,11 +212,16 @@ impl Workbench {
         {
             self.about_edit = None;
         }
-        if self
-            .msg_edit
-            .as_ref()
-            .is_some_and(|e| !ids.contains(&e.win()))
-        {
+        // The edited message's item in its window; the editor closes when the message is no longer
+        // drawn there (its chat went away, or the pill flipped to another attempt).
+        let edit_at = match (&self.msg_edit, &self.source) {
+            (Some(e), Source::Live(l)) => (l.node_of_item.iter())
+                .filter(|(k, n)| k.0 == e.win() && **n == e.node())
+                .map(|(k, _)| k.1)
+                .min(),
+            _ => None,
+        };
+        if edit_at.is_none() {
             self.msg_edit = None;
         }
         self.windows.retain(|id, _| ids.contains(id));
@@ -271,11 +276,10 @@ impl Workbench {
                 .as_ref()
                 .filter(|f| f.r.win == id)
                 .map(|f| f.input.clone());
-            let msg_edit = self
-                .msg_edit
-                .as_ref()
+            let msg_edit = (self.msg_edit.as_ref())
                 .filter(|e| e.win() == id)
-                .map(|e| (e.item(), e.editor.clone()));
+                .zip(edit_at)
+                .map(|(e, at)| (at, e.editor.clone()));
             let about_edit = self
                 .about_edit
                 .as_ref()

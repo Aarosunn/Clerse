@@ -209,3 +209,19 @@ fn the_edit_forms_buttons_cancel_and_save(cx: &mut TestAppContext) {
         }]
     );
 }
+
+#[gpui::test]
+fn flipping_away_from_an_edited_attempt_closes_its_editor(cx: &mut TestAppContext) {
+    let (wb, cx) = open_said(cx);
+    retried(&wb, cx, clerse_protocol::NodeStatus::Done);
+    let (w, i) = hover(&wb, cx, 3);
+    click_on(cx, sel(format!("edit-{w}-{i}")));
+    assert!(editing(&wb, cx));
+    click_on(cx, sel(format!("att-{w}-{i}-prev")));
+    assert_eq!(pill(&wb, cx).as_deref(), Some("1/2"));
+    assert!(
+        !editing(&wb, cx),
+        "attempt 3 is no longer drawn: nothing to edit"
+    );
+    assert!(sent(&wb, cx).is_empty());
+}

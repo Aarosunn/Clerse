@@ -7,10 +7,10 @@ use crate::chat::note_editor::{NoteEditor, NoteEvent};
 use crate::chat::window::message_field;
 use clerse_theme::components::{AttemptsHit, EditEnd};
 
-/// A message being edited in place: where it is, what it said, and its editor.
+/// A message being edited in place: its window and node, what it said, and its editor. The item
+/// it stands at is looked up per sync (items before it may fold or arrive meanwhile).
 pub(crate) struct MsgEdit {
     win: WinId,
-    item: usize,
     node: NodeId,
     old: String,
     pub(crate) editor: Entity<NoteEditor>,
@@ -22,8 +22,8 @@ impl MsgEdit {
         self.win
     }
 
-    pub(crate) fn item(&self) -> usize {
-        self.item
+    pub(crate) fn node(&self) -> NodeId {
+        self.node
     }
 }
 
@@ -77,7 +77,6 @@ impl Workbench {
         window.focus(&editor.read(cx).focus);
         self.msg_edit = Some(MsgEdit {
             win,
-            item,
             node,
             old,
             editor,
