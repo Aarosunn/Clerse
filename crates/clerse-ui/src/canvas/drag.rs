@@ -271,6 +271,26 @@ impl Workbench {
         true
     }
 
+    /// Abandon an active hold without saving, dropping any in-flight size or position overrides.
+    pub(crate) fn cancel_hold(&mut self) {
+        let Some(hold) = self.win_hold.take() else {
+            return;
+        };
+        if let Some(l) = self.live_mut() {
+            match hold {
+                Hold::Resize(r) => {
+                    l.ui.win_size.remove(&r.id);
+                }
+                Hold::Move(m) => {
+                    for (id, _) in &m.start {
+                        l.ui.win_pos.remove(id);
+                    }
+                }
+            }
+            l.dirty = true;
+        }
+    }
+
     /// A press on the head of window `id` (live mode, [`movable`]): the move starts from where it
     /// is drawn.
     fn start_move(&mut self, id: WinId, at: Point<Pixels>) {

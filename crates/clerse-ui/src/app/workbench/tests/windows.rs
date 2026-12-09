@@ -819,3 +819,76 @@ fn resetting_an_unplaced_default_size_window_does_not_save_a_placement(cx: &mut 
         );
     });
 }
+
+/// R-A2 #6: triggering `0` (`zoom_step(0.)` / `clear_positions`) or Tidy while holding a resize
+/// handle or moving a head must cancel `win_hold` and drop its in-flight overrides so a subsequent
+/// pointer move does not re-insert `ui.win_size` / `ui.win_pos`.
+#[gpui::test]
+fn reset_and_tidy_clear_an_active_window_hold(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    let m = Modifiers::default();
+
+    // 1. Active resize hold + `0` (reset layout): clears hold and ignores further held moves.
+    let corner = cx.debug_bounds("resize-1-Corner").unwrap().center();
+    cx.simulate_mouse_move(corner, None, m);
+    cx.simulate_mouse_down(corner, MouseButton::Left, m);
+    cx.simulate_mouse_move(corner + point(px(30.), px(20.)), Some(MouseButton::Left), m);
+    cx.run_until_parked();
+    wb.read_with(cx, |t, _| assert!(t.win_hold.is_some()));
+
+    wb.update_in(cx, |t, w, cx| t.zoom_step(0., w, cx));
+    cx.simulate_mouse_move(corner + point(px(60.), px(40.)), Some(MouseButton::Left), m);
+    cx.run_until_parked();
+    wb.read_with(cx, |t, _| {
+        assert!(t.win_hold.is_none(), "0 must clear an active resize hold");
+        assert!(
+            t.live_ref().unwrap().ui.win_size.is_empty(),
+            "held move after 0 must not re-insert ui.win_size"
+        );
+    });
+    cx.simulate_mouse_up(corner + point(px(60.), px(40.)), MouseButton::Left, m);
+    cx.run_until_parked();
+
+    // 2. Active resize hold + Tidy: clears hold and drops its in-flight win_size override.
+    let corner = cx.debug_bounds("resize-1-Corner").unwrap().center();
+    cx.simulate_mouse_move(corner, None, m);
+    cx.simulate_mouse_down(corner, MouseButton::Left, m);
+    cx.simulate_mouse_move(corner + point(px(30.), px(20.)), Some(MouseButton::Left), m);
+    cx.run_until_parked();
+    wb.read_with(cx, |t, _| assert!(t.win_hold.is_some()));
+
+    wb.update_in(cx, |t, w, cx| t.tidy(w, cx));
+    cx.simulate_mouse_move(corner + point(px(60.), px(40.)), Some(MouseButton::Left), m);
+    cx.run_until_parked();
+    wb.read_with(cx, |t, _| {
+        assert!(
+            t.win_hold.is_none(),
+            "Tidy must clear an active resize hold"
+        );
+        assert!(
+            t.live_ref().unwrap().ui.win_size.is_empty(),
+            "Tidy must clear in-flight win_size and ignore further held moves"
+        );
+    });
+    cx.simulate_mouse_up(corner + point(px(60.), px(40.)), MouseButton::Left, m);
+    cx.run_until_parked();
+
+    // 3. Active move hold + Tidy: clears hold and drops its in-flight win_pos override.
+    let head = head_of(cx, 1).center();
+    cx.simulate_mouse_move(head, None, m);
+    cx.simulate_mouse_down(head, MouseButton::Left, m);
+    cx.simulate_mouse_move(head + point(px(30.), px(20.)), Some(MouseButton::Left), m);
+    cx.run_until_parked();
+    wb.read_with(cx, |t, _| assert!(t.win_hold.is_some()));
+
+    wb.update_in(cx, |t, w, cx| t.tidy(w, cx));
+    cx.simulate_mouse_move(head + point(px(60.), px(40.)), Some(MouseButton::Left), m);
+    cx.run_until_parked();
+    wb.read_with(cx, |t, _| {
+        assert!(t.win_hold.is_none(), "Tidy must clear an active move hold");
+        assert!(
+            t.live_ref().unwrap().ui.win_pos.is_empty(),
+            "Tidy must clear in-flight win_pos and ignore further held moves"
+        );
+    });
+}
