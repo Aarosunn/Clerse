@@ -14,6 +14,7 @@ pub mod relax;
 pub mod resize;
 pub mod scene;
 pub mod select;
+pub mod tidy;
 
 mod arrange;
 mod chats;
