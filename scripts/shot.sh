@@ -70,7 +70,9 @@ drive_init "$work"
 
 # Private socket and data dir so a shot never talks to (or starts) the user's daemon.
 stats=${CLERSE_FRAME_STATS:+CLERSE_FRAME_STATS=$CLERSE_FRAME_STATS}
-swaymsg -q exec "env CLERSE_NO_MOTION=1 CLERSE_SOCKET=$work/clerse.sock CLERSE_DATA_DIR=$work/data $stats $bin $args >$work/ui.log 2>&1"
+# A daemon the UI starts sweeps transcripts under a private root, never the owner's Claude projects.
+mkdir -p "$work/transcripts"
+swaymsg -q exec "env CLERSE_NO_MOTION=1 CLERSE_SOCKET=$work/clerse.sock CLERSE_DATA_DIR=$work/data CLERSE_TRANSCRIPTS_DIR=$work/transcripts $stats $bin $args >$work/ui.log 2>&1"
 for _ in $(seq 100); do
   swaymsg -t get_tree | grep -q '"app_id": "clerse"' && break
   sleep 0.1

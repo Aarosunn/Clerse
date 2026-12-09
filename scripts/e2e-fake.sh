@@ -49,8 +49,10 @@ done
 mkdir -p "$out"
 
 work=$(mktemp -d)
-mkdir -p "$work/project" "$work/data"
+mkdir -p "$work/project" "$work/data" "$work/transcripts"
 export CLERSE_SOCKET=$work/clerse.sock CLERSE_DATA_DIR=$work/data
+# `/clear` and the transcript sweep act under this root, never the owner's Claude projects.
+export CLERSE_TRANSCRIPTS_DIR=$work/transcripts
 export CLERSE_CLAUDE_BIN=$bin_dir/clerse-fake-claude
 export FAKE_CLAUDE_DELAY_MS=${FAKE_CLAUDE_DELAY_MS:-40}
 export FAKE_CLAUDE_LOG=$work/fake.log
@@ -88,7 +90,7 @@ source "$root/scripts/lib/drive.sh" # capture, keys, the pointer verbs (shared w
 drive_init "$work"
 
 start_daemon
-swaymsg -q exec "cd $work/project && env CLERSE_SOCKET=$CLERSE_SOCKET CLERSE_DATA_DIR=$CLERSE_DATA_DIR $bin_dir/clerse >$work/ui.log 2>&1"
+swaymsg -q exec "cd $work/project && env CLERSE_SOCKET=$CLERSE_SOCKET CLERSE_DATA_DIR=$CLERSE_DATA_DIR CLERSE_TRANSCRIPTS_DIR=$CLERSE_TRANSCRIPTS_DIR $bin_dir/clerse >$work/ui.log 2>&1"
 for _ in $(seq 100); do swaymsg -t get_tree | grep -q '"app_id": "clerse"' && break; sleep 0.1; done
 swaymsg -t get_tree | grep -q '"app_id": "clerse"' || { echo "e2e-fake.sh: no clerse window" >&2; cat "$work/ui.log" >&2; exit 1; }
 # The launch splash plays (5.6 s), holds 0.5 s and fades (0.47 s); a key while it shows only skips
