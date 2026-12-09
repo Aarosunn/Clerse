@@ -5156,6 +5156,52 @@ async fn linked_views_go_into_the_context_when_missing_or_changed_and_unlinked_o
 }
 
 #[tokio::test]
+async fn a_linked_note_with_no_text_is_not_sent_until_it_has_some() {
+    // Artifact `vwLinkedTo`: a note is skipped while blank; once written it goes, named by its
+    // first line (the editor saves with `view.update`).
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "hi").await;
+    let note = c
+        .call(
+            "view.create",
+            json!({"project_id": pid, "linked_id": root,
+                "tabs": [{"kind": "note", "title": "note", "text": "  \n"}]}),
+        )
+        .await;
+    let a2 = c.turn(a1, "empty").await;
+    let nodes = c.nodes(pid).await;
+    let user = |id| {
+        let parent = nodes
+            .iter()
+            .find(|n| n.id == id)
+            .unwrap()
+            .parent_id
+            .unwrap();
+        nodes
+            .iter()
+            .find(|n| n.id == parent)
+            .unwrap()
+            .content
+            .attachments
+            .len()
+    };
+    assert_eq!(user(a2), 0, "a blank note sends nothing");
+    c.call(
+        "view.update",
+        json!({"view_id": note["id"], "tabs": [{"kind": "note", "title": "retry idea", "text": "retry idea\nmore"}]}),
+    )
+    .await;
+    c.turn(a2, "written").await;
+    let line = last_stdin(&env);
+    assert!(
+        line.contains("retry idea") && line.contains("more"),
+        "{line}"
+    );
+}
+
+#[tokio::test]
 async fn a_linked_view_sends_only_its_changed_tabs_and_keeps_the_message_limits() {
     // review-p2: editing a note tab must not re-send the View's image tab; linked Views count
     // toward the message limits (refused up front, like a client's own attachments).
