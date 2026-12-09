@@ -1679,7 +1679,10 @@ mod tests {
                 .unwrap()
         };
         assert_eq!(flag(1), 0, "an old btw owes no note");
-        // On a fresh database too: a btw branch owes the note once, to its first turn only.
+        drop(s);
+        // On a fresh database (every migration from 0001): a btw branch owes the note once, to
+        // its first turn only.
+        let s = Store::open(&dir.path().join("fresh.db")).unwrap();
         let p = s.add_project("/p", "p").unwrap();
         let node = |parent, role| {
             s.insert_node(p.id, parent, role, NodeStatus::Done, NodeContent::default())
@@ -1703,6 +1706,14 @@ mod tests {
         );
         assert!(s.take_deny_note(branch_reply).unwrap());
         assert!(!s.take_deny_note(branch_reply).unwrap(), "sent once");
+        // A restarted btw with no denials, or `aside.branch` re-asking instead of resuming,
+        // clears a pending note.
+        s.set_aside_deny_note(aside.id, true).unwrap();
+        s.set_aside_deny_note(aside.id, false).unwrap();
+        assert!(
+            !s.take_deny_note(branch_reply).unwrap(),
+            "cleared: nothing owed"
+        );
     }
 
     #[test]
