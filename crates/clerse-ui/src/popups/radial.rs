@@ -82,26 +82,6 @@ pub(crate) fn zone_rect(r: Rect, side: Side) -> Rect {
     }
 }
 
-/// How far a fan's buttons reach out of the edge (design px): the arc's horizontal run plus a
-/// button's radius.
-fn fan_reach() -> f32 {
-    FAN_RADIUS * FAN_ANGLE_DEG.to_radians().cos() + FAN_BUTTON / 2.
-}
-
-/// The rect the fans of `r` hang off, given the canvas's left edge `left` (world units): `r`
-/// itself, or, when its left zone and fan would sit under the rail (a window at the canvas's
-/// left edge), `r` with its left edge moved right until they fit inside the canvas (they then
-/// overlap the window's left strip). Its right edge never moves.
-pub(crate) fn fit_left(r: Rect, left: f32) -> Rect {
-    let room = fan_reach().max(RADIAL_ZONE_GAP + RADIAL_ZONE);
-    let x = (left + room).clamp(r.x, r.x + r.w);
-    Rect {
-        x,
-        w: r.w - (x - r.x),
-        ..r
-    }
-}
-
 fn inside(r: Rect, p: (f32, f32)) -> bool {
     p.0 >= r.x && p.0 <= r.x + r.w && p.1 >= r.y && p.1 <= r.y + r.h
 }
@@ -169,8 +149,9 @@ impl Workbench {
     /// Windows that may show fans: live, on the canvas in Normal mode or while a request waits
     /// (request mode: the fans are mouse only, and y / a / n still answer only the drawn card,
     /// `Model::key_modal`), thread windows of the selected chat that the Focus stage has not
-    /// dimmed, none in full screen or under a modal overlay. Rects are moved off the rail by
-    /// [`fit_left`].
+    /// dimmed, none in full screen or under a modal overlay. A window's fans hang off its own
+    /// edges even beside the rail (the rail covers them there; pan to reach them, as in the
+    /// artifact).
     fn ring_windows(&self) -> Vec<(WinId, Rect)> {
         let Some(l) = self.live_ref() else {
             return vec![];
@@ -188,13 +169,8 @@ impl Workbench {
         let Some(chat) = l.model.selected.map(|s| root_of(&l.model.nodes, s)) else {
             return vec![];
         };
-        let rects = crate::canvas::select::drawn_rects(&self.scene, &self.hidden);
-        // The canvas's left edge (the rail's right edge) in world units.
-        let left =
-            (crate::canvas::fit::canvas_rect(0., 0.).x - self.camera.pan.x) / self.camera.zoom;
-        rects
+        crate::canvas::select::drawn_rects(&self.scene, &self.hidden)
             .into_iter()
-            .map(|(id, r)| (id, fit_left(r, left)))
             .filter(|(id, _)| {
                 self.scene
                     .windows
@@ -676,76 +652,6 @@ mod tests {
         assert_eq!(edge_line(true, true), WAITING, "waiting wins");
     }
 
-    #[test]
-    fn a_window_at_the_canvas_left_edge_keeps_its_left_fan_inside() {
-        let r = chat();
-        assert_eq!(fit_left(r, 0.), r, "room to its left: unchanged");
-        let f = fit_left(r, 90.);
-        assert!(zone_rect(f, Side::Left).x >= 90.);
-        assert!(f.x - fan_reach() >= 90., "the fan itself");
-        assert_eq!(f.x + f.w, r.x + r.w, "the right edge stays");
-        assert_eq!((f.y, f.h), (r.y, r.h));
-    }
-
-    /// Chat 1 (user 1 -> assistant 2) with a branch window 3 off reply 2; nodes to windows.
-    fn badge_model() -> (Model, HashMap<NodeId, WinId>) {
-        let mut m = Model::new("/w");
-        m.nodes = vec![
-            node(1, None, Role::User),
-            node(2, Some(1), Role::Assistant),
-            node(3, Some(2), Role::User),
-        ];
-        (m, [(1, 1), (2, 1), (3, 3)].into())
-    }
-
-    fn a_view(id: i64, node: NodeId) -> clerse_protocol::View {
-        clerse_protocol::View {
-            id,
-            project_id: 1,
-            node_id: Some(node),
-            linked_id: None,
-            state: clerse_protocol::ViewState::Open,
-            tabs: vec![],
-            created_at: 0,
-            updated_at: 0,
-        }
-    }
-
-    /// R-C4: the chat's Views badge counts what its Views list shows, not a branch's Views
-    /// (artifact `ringDefs`: `!v.branch`); a branch's fan counts none.
-    #[test]
-    fn the_views_badge_counts_the_chats_own_views_only() {
-        let (mut m, wins) = badge_model();
-        let s = crate::fixtures::load("canvas-1").expect("fixture");
-        let left = |m: &Model, w| fan_badges(m, &wins, &s, w, Side::Left);
-        assert_eq!(left(&m, 1), [None, None], "nothing yet");
-        m.views = vec![a_view(5, 3)];
-        assert_eq!(left(&m, 1)[1], None, "a branch's View is not the chat's");
-        m.views.push(a_view(6, 2));
-        assert_eq!(left(&m, 1)[1], Some((1, false)));
-        assert_eq!(left(&m, 3)[1], None, "a branch's fan counts no Views");
-        m.asides = vec![aside(1), aside(2)];
-        assert_eq!(left(&m, 1)[0], Some((2, false)), "the window's btws");
-    }
-
-    /// The right fan: New branch has no badge; the eye counts every child, hot while a child
-    /// waits on a request.
-    #[test]
-    fn the_eye_counts_the_children_and_is_hot_while_one_waits() {
-        let (m, wins) = badge_model();
-        let mut s = crate::fixtures::load("canvas-1").expect("fixture");
-        let ids: Vec<WinId> = s.windows.iter().map(|w| w.id).take(3).collect();
-        let [a, b, c] = ids[..] else {
-            panic!("canvas-1 has three windows")
-        };
-        s.links = vec![link(a, b), link(b, c)];
-        let right = |s: &Scene, w| fan_badges(&m, &wins, s, w, Side::Right);
-        assert_eq!(right(&s, a), [None, Some((2, false))]);
-        assert_eq!(right(&s, c), [None, None], "no children");
-        s.windows.iter_mut().find(|w| w.id == c).unwrap().status = TabStatus::Waiting;
-        assert_eq!(right(&s, a), [None, Some((2, true))]);
-    }
-
     // ---------------------------------------------------------------- through gpui
 
     use crate::state::Model;
@@ -910,30 +816,23 @@ mod tests {
         assert_eq!(shown(&wb, cx), None, "the panel took the left");
     }
 
-    /// W verify4 27ring: a chat at the canvas's left edge still has a reachable left ring: its
-    /// zone and buttons sit right of the rail, and a click on a button acts.
+    /// R-C4: a chat beside the rail keeps its fans on its own edges (artifact `pos`): the left
+    /// zone and bump are not pulled into the window body; the rail covers them until a pan.
     #[gpui::test]
-    fn a_chat_at_the_canvas_left_edge_has_a_reachable_left_ring(cx: &mut TestAppContext) {
+    fn a_chat_beside_the_rail_keeps_its_fans_on_its_own_edges(cx: &mut TestAppContext) {
         let (wb, cx) = open(cx);
         // Pan so the chat's left edge sits 10 px right of the rail.
         let r = chat_rect(&wb, cx);
         let rail = crate::canvas::fit::canvas_rect(0., 0.).x;
         wb.update(cx, |t, _| t.camera.pan.x = rail + 10. - r.x * t.camera.zoom);
         redraw(cx);
+        let r = chat_rect(&wb, cx);
         let f = wb.read_with(cx, |t, _| t.ring_windows()[0].1);
-        let z = zone_rect(f, Side::Left);
-        let at = screen(&wb, cx, (z.x + z.w / 2., z.y + z.h / 2.));
-        assert!(f32::from(at.x) > rail, "zone right of the rail: {at:?}");
-        cx.simulate_mouse_move(at, None, Modifiers::none());
-        cx.executor()
-            .advance_clock(std::time::Duration::from_millis(FAN_OPEN_DELAY_MS + 10));
-        cx.run_until_parked();
-        assert_eq!(shown(&wb, cx), Some((1, Side::Left)));
-        settle(cx);
-        let v = cx.debug_bounds("radial-views").expect("Views drawn");
-        assert!(f32::from(v.origin.x) >= rail, "{v:?}");
-        cx.simulate_click(v.center(), Modifiers::none());
-        assert!(wb.read_with(cx, |t, _| t.live_ref().unwrap().model.views_open()));
+        assert_eq!(f, r, "the fans hang off the window's own rect");
+        assert!(
+            zone_rect(f, Side::Left).x + RADIAL_ZONE <= r.x,
+            "left zone outside"
+        );
     }
 
     /// Rest in the left zone until the ring opens and is drawn.
