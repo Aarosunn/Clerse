@@ -95,15 +95,7 @@ pub fn section_box(windows: &[Win], s: SectionId, moved: &[(WinId, Rect)]) -> Op
     let at: HashMap<WinId, Rect> = moved.iter().copied().collect();
     (windows.iter())
         .filter(|w| w.section == Some(s))
-        .map(|w| {
-            let r = at.get(&w.id).copied().unwrap_or(w.rect);
-            let up = w.strip_h();
-            Rect {
-                y: r.y - up,
-                h: r.h + up,
-                ..r
-            }
-        })
+        .map(|w| w.footprint_at(at.get(&w.id).copied().unwrap_or(w.rect)))
         .reduce(crate::canvas::select::union)
 }
 

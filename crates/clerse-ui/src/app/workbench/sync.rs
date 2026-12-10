@@ -3,7 +3,8 @@
 use super::*;
 use crate::app::ui_state::ComposerView;
 
-/// What the camera follows (`camera::Follow`): the selected window `win` of `l` at `rect`.
+/// What the camera follows (`camera::Follow`): the selected window `win` of `l` at `rect`, its
+/// footprint (`Win::footprint`: a chat's subagent strip with it), so a reveal shows the strip.
 pub(crate) fn follow_target(l: &Live, win: WinId, rect: Rect) -> Target {
     Target {
         project: l.model.project,
@@ -142,7 +143,7 @@ impl Workbench {
             .windows
             .iter()
             .find(|w| w.id == sel)
-            .map(|w| w.rect)
+            .map(Win::footprint)
         else {
             return;
         };

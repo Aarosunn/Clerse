@@ -287,7 +287,9 @@ impl Workbench {
         self.end_expand();
         if let Source::Live(l) = &mut self.source {
             save_rect(l, &self.scene.windows, r.id, e.rect);
-            let t = crate::app::workbench::follow_target(l, r.id, e.rect);
+            let at = (self.scene.windows.iter().find(|w| w.id == r.id))
+                .map_or(e.rect, |w| w.footprint_at(e.rect));
+            let t = crate::app::workbench::follow_target(l, r.id, at);
             l.follow.track(t);
         }
     }

@@ -722,22 +722,23 @@ until_ok 5 layout_is "$tidy_from" ||
 # with `resend_of` = that message and answers it. The window shows the new attempt in the old one's
 # place with the pill "2/2" under the message and no window opens for the old attempt (shot); the
 # pill's ‹ shows the first attempt and its answer again (shot), and sends nothing. (Pointer spots
-# are the message, its retry button and the pill's ‹ in the tidied shot's camera.)
+# are the message, its retry button and the pill's ‹ in the tidied shot's camera, whose fit takes in
+# chat 2's subagent strip: 13 px x 0.806 = 10.5 px lower than a fit without it.)
 agents_id=$(q node.list '{"project_id":1}' | jq '[.[] | select(.role == "user" and .content.text == "agents")][0].id')
 resent_once() { q node.list '{"project_id":1}' | jq -e --argjson a "$agents_id" '[.[] | select(.content.resend_of == $a)] | length == 1' >/dev/null; }
-pointer_click 719 307                             # the note View's `-` (its head, over chat 2)
+pointer_click 719 317                             # the note View's `-` (its head, over chat 2)
 note_minimised() { q view.list '{"project_id":1}' | jq -e --argjson v "$note_id" '[.[] | select(.id == $v)][0].state == "minimised"' >/dev/null; }
-until_ok 5 note_minimised || fail "attempts: the note View's - (719,307) did not minimise it; views: $(q view.list '{"project_id":1}')"
-pointer_move 731 646                              # the "agents" message
+until_ok 5 note_minimised || fail "attempts: the note View's - (719,317) did not minimise it; views: $(q view.list '{"project_id":1}')"
+pointer_move 731 656                              # the "agents" message
 sleep 0.8
 shot retry-hover                                  # retry / edit / copy under the message
-pointer_click 709 671                             # retry, the first of the three
-until_ok 15 resent_once || fail "attempts: retry did not resend \"agents\" (retry at 709,671?); nodes: $(nodes)"
+pointer_click 709 681                             # retry, the first of the three
+until_ok 15 resent_once || fail "attempts: retry did not resend \"agents\" (retry at 709,681?); nodes: $(nodes)"
 until_ok 30 last_reply_done || fail "attempts: the new attempt's answer did not finish; nodes: $(nodes)"
 sleep 2
 shot retried                                      # the same window, the pill "2/2" under "agents", no new window
 count=$(q node.list '{"project_id":1}' | jq length)
-pointer_click 643 671                             # the pill's ‹
+pointer_click 643 681                             # the pill's ‹
 sleep 1
 park
 sleep 0.5

@@ -122,7 +122,7 @@ impl Workbench {
                             ..to
                         }
                     };
-                    l.follow.track(follow_target(l, sel, r));
+                    l.follow.track(follow_target(l, sel, w.footprint_at(r)));
                 }
                 Some(t.section)
             }

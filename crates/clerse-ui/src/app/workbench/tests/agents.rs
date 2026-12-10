@@ -33,6 +33,31 @@ fn panel_labels(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Option<Ve
         .map(|p| p.tabs.into_iter().map(|t| t.label).collect())
 }
 
+/// F1b: the camera follows the selected chat with its strip on it (`Win::footprint`), so a
+/// reveal never leaves the strip under the crumb.
+#[gpui::test]
+fn the_camera_follows_a_chat_with_its_strip(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    cx.run_until_parked();
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.model.on_response(
+            &Call::SubagentList { node_id: 1 },
+            Ok(json!([agent("a", SubagentStatus::Running, 1)])),
+        );
+        l.dirty = true;
+    });
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    let (w, followed) = wb.read_with(cx, |t, _| {
+        let w = t.scene.windows.iter().find(|w| w.id == 1).unwrap().clone();
+        (w, t.live_ref().unwrap().follow.followed())
+    });
+    assert!(w.strip_h() > 0., "the strip shows");
+    assert_eq!(followed, Some(w.footprint()));
+}
+
 #[gpui::test]
 fn the_strip_stands_above_the_head_and_its_tabs_open_pick_clear_and_quiet(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);

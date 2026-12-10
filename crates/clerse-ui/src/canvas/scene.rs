@@ -173,11 +173,16 @@ impl Win {
     /// The rect the window and what stands on it take: the section frame is fitted round this, and
     /// a window pushing another counts it, so the strip never lies over what is above.
     pub fn footprint(&self) -> Rect {
+        self.footprint_at(self.rect)
+    }
+
+    /// [`Self::footprint`] with the window at `r` instead.
+    pub fn footprint_at(&self, r: Rect) -> Rect {
         let up = self.strip_h();
         Rect {
-            y: self.rect.y - up,
-            h: self.rect.h + up,
-            ..self.rect
+            y: r.y - up,
+            h: r.h + up,
+            ..r
         }
     }
 }

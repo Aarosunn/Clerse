@@ -173,6 +173,12 @@ pub struct Follow {
 }
 
 impl Follow {
+    /// The rect it follows now (tests).
+    #[cfg(test)]
+    pub(crate) fn followed(&self) -> Option<Rect> {
+        self.rect
+    }
+
     /// The camera (pan, zoom) for this frame, or None to leave it alone.
     /// - A project just opened: the composition fitted to the canvas (`fit::initial_camera`).
     /// - A fresh project: zoom `ZOOM_HOME`, its "New chat" window placed by `home_pan` (once).
