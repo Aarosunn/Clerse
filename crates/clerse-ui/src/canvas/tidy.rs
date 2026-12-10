@@ -140,6 +140,10 @@ pub fn tidy(
         .map(|w| w.id)
         .collect();
     views.sort_unstable();
+    // Views and branches go off the window's rect, not its footprint (R-F2e): the artifact tiles
+    // Views "each as tall as the chat" from its box and relaxes `C.rects` (the strip is not in
+    // them); only the section box (`C.fitSection`'s `agTop`) counts the strip. Branches hang off
+    // the bottom corner, which the strip above the head does not move.
     let rs = tiles(c.rect, views.len());
     // The chat stays: it is in `to` so the chats round it relax even when it has no View or
     // branch to move (artifact `C.tidy` relaxes every time); the unchanged rect is filtered out.
