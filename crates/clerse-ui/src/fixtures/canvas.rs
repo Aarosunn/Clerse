@@ -326,6 +326,7 @@ pub(super) fn canvas_2() -> Scene {
         r(114.0, 124.0, 503.0, 774.0),
         thread(main_items(closed_icons(), true), main_composer()),
     );
+    let main = Win { chat: true, ..main };
     // Back to front. Animate and Force are covered by Tidy tree in the mockup; their bodies
     // are plausible filler (only the tabs show), Tidy tree's text is read from the PNG.
     let stack = |w: Win| Win {
@@ -484,16 +485,19 @@ fn card(
 /// Board by state: Waiting on you / Running / Exploring / Done.
 pub(super) fn canvas_3() -> Scene {
     let mut windows = vec![
-        win(
-            1,
-            1,
-            WinKind::Thread,
-            "Permission timeouts",
-            Some("4 min ago"),
-            Dot::Waiting,
-            r(110.0, 124.0, 475.0, 774.0),
-            thread(main_items(closed_icons(), true), main_composer()),
-        ),
+        Win {
+            chat: true,
+            ..win(
+                1,
+                1,
+                WinKind::Thread,
+                "Permission timeouts",
+                Some("4 min ago"),
+                Dot::Waiting,
+                r(110.0, 124.0, 475.0, 774.0),
+                thread(main_items(closed_icons(), true), main_composer()),
+            )
+        },
         card(
             2,
             2,
@@ -625,6 +629,7 @@ pub(super) fn canvas_4() -> Scene {
         tabs: vec![],
         about: None,
         agents: None,
+        chat: true,
         ..main
     };
     let ipc = win(
@@ -749,16 +754,19 @@ pub(super) fn canvas_4() -> Scene {
 /// Focus stage: the main thread centred at full size, everything else dimmed.
 pub(super) fn canvas_5() -> Scene {
     let dim = |w: Win| Win { dimmed: true, ..w };
-    let mut windows = vec![win(
-        1,
-        3,
-        WinKind::Thread,
-        "Permission timeouts",
-        Some("4 min ago"),
-        Dot::Waiting,
-        r(418.0, 128.0, 751.0, 768.0),
-        thread(main_items(closed_icons(), true), main_composer()),
-    )];
+    let mut windows = vec![Win {
+        chat: true,
+        ..win(
+            1,
+            3,
+            WinKind::Thread,
+            "Permission timeouts",
+            Some("4 min ago"),
+            Dot::Waiting,
+            r(418.0, 128.0, 751.0, 768.0),
+            thread(main_items(closed_icons(), true), main_composer()),
+        )
+    }];
     windows.push(dim(win(
         2,
         4,

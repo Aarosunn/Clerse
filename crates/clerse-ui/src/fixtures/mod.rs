@@ -1642,6 +1642,19 @@ mod tests {
         assert_eq!(names().len(), 5);
     }
 
+    /// R-F2e: each canvas's main thread is a chat (`Win::chat`), so it goes full screen as
+    /// canvas-1's do.
+    #[test]
+    fn each_canvas_main_thread_is_a_chat() {
+        for n in ["canvas-1", "canvas-2", "canvas-3", "canvas-4", "canvas-5"] {
+            let s = load(n).expect(n);
+            let main = (s.windows.iter())
+                .find(|w| w.id == 1 && w.kind == WinKind::Thread)
+                .expect(n);
+            assert!(main.chat, "{n}");
+        }
+    }
+
     #[test]
     fn stacks_and_focus_are_recorded() {
         let s = load("canvas-2").unwrap();
