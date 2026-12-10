@@ -78,6 +78,12 @@ pub struct ReplacedSession {
     pub replaced_at: i64,
 }
 
+/// [`Store::window_children`]'s query: every child of `?1`, deleted ones included, by id. Each
+/// window walk runs it once per node, so it must use the `nodes(parent_id)` index (migration 0027).
+pub(super) const WINDOW_CHILDREN: &str = "SELECT id, deleted_seq,
+        json_extract(content_json, '$.resend_of') IS NOT NULL, role = 'user'
+    FROM nodes WHERE parent_id = ?1 ORDER BY id";
+
 impl Store {
     /// True when `id` is explicitly marked as a branch/fork window head via
     /// `window:<id>/permission_mode` (ADR 0013).
@@ -92,11 +98,7 @@ impl Store {
     fn window_children(&self, parent_id: NodeId) -> DbResult<Vec<Child>> {
         let rows: Vec<(NodeId, Option<NodeId>, bool, bool)> = {
             let db = self.db();
-            let mut stmt = db.prepare(
-                "SELECT id, deleted_seq,
-                        json_extract(content_json, '$.resend_of') IS NOT NULL, role = 'user'
-                 FROM nodes WHERE parent_id = ?1 ORDER BY id",
-            )?;
+            let mut stmt = db.prepare(WINDOW_CHILDREN)?;
             stmt.query_map([parent_id], |r| {
                 Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
             })?

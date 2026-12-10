@@ -47,6 +47,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/0024_deleted_seq.sql"),
     MARK_FORKED_OFF_HEADS,
     include_str!("../../migrations/0026_deny_note_node.sql"),
+    include_str!("../../migrations/0027_tree_walk_indexes.sql"),
 ];
 
 /// Marks every user child that the window rule's rule 4 classifies as forked off (an older
@@ -61,6 +62,25 @@ const DENY_NOTE_OWED: &str = "a.branch_node_id = (SELECT parent_id FROM nodes WH
     AND (a.deny_note = 1
       OR (a.deny_note = 2 AND a.deny_note_node IS NOT NULL AND NOT EXISTS (
             SELECT 1 FROM nodes t WHERE t.id = a.deny_note_node AND t.deleted_at IS NULL)))";
+
+/// [`Store::session_cost_base`]'s query, run on every turn: uses the `nodes(claude_session_id)`
+/// index (migration 0027).
+const SESSION_COST_BASE: &str =
+    "SELECT MAX(COALESCE(json_extract(content_json, '$.session_cost_usd'),
+                         json_extract(content_json, '$.cost_usd')))
+     FROM nodes WHERE claude_session_id = ?1";
+
+/// [`Store::line_tip`]'s walk down `?1`'s first live non-btw children: one `nodes(parent_id)`
+/// index search per step (migration 0027).
+const LINE_TIP: &str = "WITH RECURSIVE line(id) AS (
+         SELECT ?1
+         UNION ALL
+         SELECT (SELECT MIN(c.id) FROM nodes c
+                 WHERE c.parent_id = line.id AND c.deleted_at IS NULL
+                   AND c.id NOT IN (SELECT branch_node_id FROM asides
+                                    WHERE branch_node_id IS NOT NULL))
+         FROM line WHERE line.id IS NOT NULL)
+     SELECT MAX(n.id) FROM nodes n JOIN line ON n.id = line.id WHERE n.role = 'assistant'";
 
 pub type DbResult<T> = rusqlite::Result<T>;
 
@@ -427,13 +447,7 @@ impl Store {
     pub fn session_cost_base(&self, sid: &str) -> DbResult<f64> {
         Ok(self
             .db()
-            .query_row(
-                "SELECT MAX(COALESCE(json_extract(content_json, '$.session_cost_usd'),
-                                     json_extract(content_json, '$.cost_usd')))
-                 FROM nodes WHERE claude_session_id = ?1",
-                [sid],
-                |r| r.get::<_, Option<f64>>(0),
-            )?
+            .query_row(SESSION_COST_BASE, [sid], |r| r.get::<_, Option<f64>>(0))?
             .unwrap_or(0.0))
     }
 
@@ -495,19 +509,7 @@ impl Store {
     /// or a `b` fork that happens to be the first child is followed like a continuation.
     /// Upgrade: mirror the UI's `threads` (resends, `ui.fork_heads`) if ticks land on them.
     pub fn line_tip(&self, id: NodeId) -> DbResult<Option<NodeId>> {
-        self.db().query_row(
-            "WITH RECURSIVE line(id) AS (
-                 SELECT ?1
-                 UNION ALL
-                 SELECT (SELECT MIN(c.id) FROM nodes c
-                         WHERE c.parent_id = line.id AND c.deleted_at IS NULL
-                           AND c.id NOT IN (SELECT branch_node_id FROM asides
-                                            WHERE branch_node_id IS NOT NULL))
-                 FROM line WHERE line.id IS NOT NULL)
-             SELECT MAX(n.id) FROM nodes n JOIN line ON n.id = line.id WHERE n.role = 'assistant'",
-            [id],
-            |r| r.get(0),
-        )
+        self.db().query_row(LINE_TIP, [id], |r| r.get(0))
     }
 
     /// True when `id` or one of its ancestors is deleted.
@@ -1460,6 +1462,87 @@ mod tests {
             .collect::<DbResult<_>>()
             .unwrap();
         assert!(!cols.iter().any(|c| c == "plan_base"), "{cols:?}");
+    }
+
+    /// The `EXPLAIN QUERY PLAN` detail lines of `sql`, with `arg` bound to `?1`.
+    fn query_plan(db: &Connection, sql: &str, arg: &dyn rusqlite::ToSql) -> Vec<String> {
+        db.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+            .unwrap()
+            .query_map([arg], |r| r.get(3))
+            .unwrap()
+            .collect::<DbResult<_>>()
+            .unwrap()
+    }
+
+    #[test]
+    fn migration_27_indexes_the_tree_walks_and_the_session_lookup() {
+        // A version-26 database with one chat: question, reply in session "s", next question.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v26.db");
+        let conn = Connection::open(&path).unwrap();
+        migrate(&conn, &MIGRATIONS[..26]).unwrap();
+        conn.execute_batch(
+            r#"INSERT INTO projects (id, path, name, created_at) VALUES (1, '/x', 'x', 0);
+               INSERT INTO nodes (id, project_id, parent_id, role, status, content_json,
+                                  claude_session_id, created_at, updated_at)
+               VALUES (1, 1, NULL, 'user', 'done', '{"text":"q"}', NULL, 1, 1),
+                      (2, 1, 1, 'assistant', 'done', '{"cost_usd":0.5}', 's', 2, 2),
+                      (3, 1, 2, 'user', 'done', '{"text":"u"}', NULL, 3, 3);"#,
+        )
+        .unwrap();
+        drop(conn);
+
+        // The migration keeps every row, and the walks read them as before.
+        let s = Store::open(&path).unwrap();
+        let rows: Vec<(NodeId, Option<NodeId>, Option<String>)> = s
+            .db()
+            .prepare("SELECT id, parent_id, claude_session_id FROM nodes ORDER BY id")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<DbResult<_>>()
+            .unwrap();
+        assert_eq!(
+            rows,
+            [
+                (1, None, None),
+                (2, Some(1), Some("s".into())),
+                (3, Some(2), None)
+            ]
+        );
+        let line: Vec<NodeId> = s.window_line(1).unwrap().iter().map(|n| n.id).collect();
+        assert_eq!(line, [1, 2, 3]);
+        assert_eq!(s.line_tip(1).unwrap(), Some(2));
+        assert_eq!(s.session_cost_base("s").unwrap(), 0.5);
+
+        // The SQL the store runs searches `nodes` by index; none of it scans the whole table.
+        // Without the index each step of a walk is a full scan (BR1: 19 s for `window_head` on
+        // a 2000-node chat in a 32k-node database).
+        let db = s.db();
+        for (sql, arg, index) in [
+            (
+                clear::WINDOW_CHILDREN,
+                &1 as &dyn rusqlite::ToSql,
+                "nodes_by_parent",
+            ),
+            (LINE_TIP, &1, "nodes_by_parent"),
+            (SESSION_COST_BASE, &"s", "nodes_by_session"),
+        ] {
+            let plan = query_plan(&db, sql, arg);
+            assert!(
+                plan.iter()
+                    .any(|l| l.contains(&format!("USING INDEX {index} "))),
+                "{index} unused: {plan:?}\n{sql}"
+            );
+            // Only the walk's own row, its CTE and `line_tip`'s once-per-query list of btw
+            // branches are scanned. (Unindexed, `line_tip` shows `SEARCH c`, a rowid walk, so
+            // the index check above is the one that catches it.)
+            let scans = ["SCAN CONSTANT ROW", "SCAN line", "SCAN asides"];
+            assert!(
+                (plan.iter()).all(|l| !l.starts_with("SCAN ") || scans.contains(&l.as_str())),
+                "unexpected scan: {plan:?}\n{sql}"
+            );
+        }
     }
 
     #[test]
