@@ -1871,7 +1871,7 @@ fn the_mode_pill_is_the_shown_attempts_daemon_window() {
     // Each retry is a window of its own in the daemon, in Ask until set (ADR 0013).
     let mut ui = UiState::default();
     let d = run(&m, &ui);
-    assert_eq!(d.daemon_head.get(&1), Some(&7));
+    assert_eq!(d.daemon_window.get(&1).map(|w| w.head), Some(7));
     assert_eq!(win(&d, 1).mode, Some(P::Ask));
     mode_of(&mut m, 7, P::Plan);
     assert_eq!(win(&run(&m, &ui), 1).mode, Some(P::Plan));
@@ -1884,7 +1884,7 @@ fn the_mode_pill_is_the_shown_attempts_daemon_window() {
         },
     );
     let d = run(&m, &ui);
-    assert_eq!(d.daemon_head.get(&1), Some(&1));
+    assert_eq!(d.daemon_window.get(&1).map(|w| w.head), Some(1));
     assert_eq!(win(&d, 1).mode, Some(P::Bypass));
 }
 
@@ -1899,7 +1899,7 @@ fn a_retried_first_message_keeps_the_chats_window_but_shows_the_retrys_mode() {
     mode_of(&mut m, 1, P::Auto);
     let d = run(&m, &UiState::default());
     assert_eq!(threads(&d), [1]);
-    assert_eq!(d.daemon_head.get(&1), Some(&3));
+    assert_eq!(d.daemon_window.get(&1).map(|w| w.head), Some(3));
     assert_eq!(win(&d, 1).mode, Some(P::Ask));
 }
 
@@ -2099,8 +2099,13 @@ fn a_clear_between_two_messages_is_one_divider_between_them() {
     assert_eq!(it[2], Item::Cleared { fresh: false });
     assert!(matches!(&it[1], Item::Assistant { .. }));
     assert!(matches!(&it[3], Item::User { .. }));
-    // The divider belongs to the first message after it: the cursor can sit there.
-    assert_eq!(d.node_of_item.get(&(1, 2)), Some(&3));
+    // The divider is not a message (R-B4): selecting the message after it puts the cursor on
+    // that message's bubble, not on the hairline above it.
+    assert_eq!(d.node_of_item.get(&(1, 2)), None);
+    let mut m = model(cleared_chain(1));
+    m.selected = Some(3);
+    let d = run(&m, &UiState::default());
+    assert_eq!(d.cursor, Some((1, 3)));
 }
 
 #[test]

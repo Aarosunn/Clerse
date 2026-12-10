@@ -257,6 +257,10 @@ pub const EXPANDED_SHADOW_A: u32 = 0x0000008C;
 pub const FOCUS_PILL: u32 = 0x453833;
 /// Scrim over the canvas behind a modal field or sheet (misc-5: canvas #1A1817 dims to #0F0E0D).
 pub const SCRIM_A: u32 = 0x00000070;
+/// Dim over the menu behind the settings sheet (misc-7: #131211 lands on #0D0C0B).
+pub const SCRIM_MENU_A: u32 = 0x0C0C_0BAD;
+/// A swatch's name over its colour in the type specimen example (white at 75%).
+pub const SWATCH_LABEL_A: u32 = 0xFFFFFFC0;
 /// Opacity of windows that recede in the focus stage: lands the mockup's titles on #8A8885.
 pub const DIM_OPACITY: f32 = 0.55;
 /// Branch lines that touch a receding window: lands #86503F on ~#472E26 over the canvas.
@@ -857,28 +861,73 @@ mod tests {
         }
     }
 
-    /// Every colour of the theme is a token: no `0xRRGGBB` / `0xRRGGBBAA` literal in any other
-    /// file of this crate (`clerse-ui`'s `no_colour_literals` guards the app the same way).
+    /// A colour written out on `line`: a `0x` / `0X` run of 6 or 8 hex digits (`_` separators
+    /// allowed), a `"#RRGGBB"` string, or an `rgb(` / `rgba(` / `hsla(` call on literal numbers.
+    fn colour_literal(line: &str) -> bool {
+        let b = line.as_bytes();
+        let word_start =
+            |i: usize| i == 0 || !(b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_');
+        let hex = (0..b.len().saturating_sub(1)).any(|i| {
+            let digits = (b[i + 2..].iter())
+                .take_while(|c| c.is_ascii_hexdigit() || **c == b'_')
+                .filter(|c| c.is_ascii_hexdigit())
+                .count();
+            b[i] == b'0'
+                && matches!(b[i + 1], b'x' | b'X')
+                && word_start(i)
+                && matches!(digits, 6 | 8)
+        });
+        let hash = (0..b.len()).any(|i| {
+            b[i] == b'#' && b.len() >= i + 7 && b[i + 1..i + 7].iter().all(u8::is_ascii_hexdigit)
+        });
+        let call = ["rgb(", "rgba(", "hsla("].iter().any(|f| {
+            line.match_indices(f).any(|(i, _)| {
+                word_start(i)
+                    && line[i + f.len()..]
+                        .trim_start()
+                        .starts_with(|c: char| c.is_ascii_digit() || c == '.' || c == '-')
+            })
+        });
+        hex || hash || call
+    }
+
+    #[test]
+    fn the_colour_scanner_catches_each_pattern() {
+        for bad in [
+            "let c = rgb(0xAABBCC);",
+            "let c = 0XAABBCC;",
+            "let c = color_a(0xFFFF_FFC0);",
+            "let c = rgba(0xAABBCC11);",
+            "let c = hsla(0., 0., 0., 1.);",
+            "let c = rgb(16777215);",
+            r##"let c = "#8A4A3B";"##,
+        ] {
+            assert!(colour_literal(bad), "{bad}");
+        }
+        for fine in [
+            "let n = 0x1F;",
+            "let c = rgb(tokens::APP);",
+            "let c = hsla(h, s, l, a);",
+            "#[derive(Debug)]",
+            "let id = word0x123456;",
+        ] {
+            assert!(!colour_literal(fine), "{fine}");
+        }
+    }
+
+    /// Every colour of the theme is a token: no colour literal ([`colour_literal`]) in any other
+    /// file of this crate, its examples included (`clerse-ui`'s `no_colour_literals` guards the
+    /// app the same way).
     #[test]
     fn no_colour_literals_outside_tokens() {
-        let hex_run = |line: &str| {
-            let b = line.as_bytes();
-            (0..b.len().saturating_sub(1)).any(|i| {
-                let starts = b[i] == b'0'
-                    && b[i + 1] == b'x'
-                    && (i == 0 || !b[i - 1].is_ascii_alphanumeric());
-                let digits = b[i + 2..]
-                    .iter()
-                    .take_while(|c| c.is_ascii_hexdigit())
-                    .count();
-                starts && (digits == 6 || digits == 8)
-            })
-        };
-        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        let mut dirs = vec![src];
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut dirs = vec![root.join("src"), root.join("examples")];
         let mut bad = vec![];
         while let Some(d) = dirs.pop() {
-            for entry in std::fs::read_dir(&d).unwrap() {
+            let Ok(entries) = std::fs::read_dir(&d) else {
+                continue;
+            };
+            for entry in entries {
                 let path = entry.unwrap().path();
                 if path.is_dir() {
                     dirs.push(path);
@@ -887,7 +936,7 @@ mod tests {
                 {
                     let text = std::fs::read_to_string(&path).unwrap();
                     for (i, line) in text.lines().enumerate() {
-                        if !line.trim_start().starts_with("//") && hex_run(line) {
+                        if !line.trim_start().starts_with("//") && colour_literal(line) {
                             bad.push(format!("{}:{}: {}", path.display(), i + 1, line.trim()));
                         }
                     }

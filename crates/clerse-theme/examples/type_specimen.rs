@@ -102,7 +102,7 @@ impl Render for Specimen {
                             .border_color(color(WINDOW_HAIRLINE))
                             .font_family(ui_font())
                             .text_size(u(TYPE_META))
-                            .text_color(color_a(0xFFFFFFC0))
+                            .text_color(color_a(SWATCH_LABEL_A))
                             .child(n)
                     })),
             )

@@ -137,6 +137,18 @@ pub fn pinned_win(i: usize) -> WinId {
     (1 << 61) | i as u64
 }
 
+/// The daemon window a thread window shows. The daemon resolves the window from any node in it,
+/// so `chat.get_mode`, `chat.set_mode` and `chat.clear` name the shown chain's `tip`; their
+/// answers name the window's head, which keys its stored mode and `/clear` epoch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DaemonWindow {
+    /// The shown chain's last node: what the calls name.
+    pub tip: NodeId,
+    /// The head the daemon's answer for `tip` named (`Model::daemon_window`); until one came, the
+    /// chain's nearest retry / edit attempt, else its first node.
+    pub head: NodeId,
+}
+
 /// A scene plus the maps the views need to turn input back into model terms.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Derived {
@@ -150,10 +162,10 @@ pub struct Derived {
     pub request_of_item: HashMap<(WinId, usize), String>,
     /// Renamable windows (chats, branches, pinned files) and the key their title is stored by.
     pub title_key: HashMap<WinId, TitleKey>,
-    /// Each thread window's daemon window (ADR 0013 / 0015): the head the daemon keeps the shown
-    /// chain's permission mode and `/clear` epoch under. The window id stays its first attempt
-    /// (ADR 0016); a retry or edit on the shown chain is a window of its own in the daemon.
-    pub daemon_head: HashMap<WinId, NodeId>,
+    /// Each thread window's daemon window (ADR 0013 / 0015, [`DaemonWindow`]). The window id stays
+    /// its first attempt (ADR 0016); a retry or edit on the shown chain is a window of its own in
+    /// the daemon, and so may be an older branch or fork inside the chain.
+    pub daemon_window: HashMap<WinId, DaemonWindow>,
     /// Nodes inside an attempt that is not shown, and under it (ADR 0016): drawn nowhere, though
     /// `win_of_node` still names the window that shows their message.
     pub hidden: std::collections::HashSet<NodeId>,
@@ -200,7 +212,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64) -> Derived {
         cursor: None,
         request_of_item: HashMap::new(),
         title_key: HashMap::new(),
-        daemon_head: HashMap::new(),
+        daemon_window: HashMap::new(),
         hidden: Default::default(),
         sizes: vec![],
     };
@@ -713,6 +725,22 @@ fn shown_tab(ui: &UiState, v: &clerse_protocol::View) -> usize {
         .copied()
         .filter(|&i| i < v.tabs.len())
         .unwrap_or(0)
+}
+
+/// Every attempt of the message whose first attempt is `first` (ADR 0016), oldest first: `first`
+/// and its retries / edits (`resend_of` siblings), grouped as the canvas draws them. Just
+/// `[first]` when it was never retried.
+pub(crate) fn attempts_of(
+    nodes: &[Node],
+    fork_heads: &BTreeSet<NodeId>,
+    first: NodeId,
+) -> Vec<NodeId> {
+    let index: HashMap<NodeId, usize> = nodes.iter().enumerate().map(|(i, n)| (n.id, i)).collect();
+    let groups = AttemptGroups::new(nodes, &index, fork_heads);
+    match groups.members(first) {
+        [] => vec![first],
+        m => m.iter().map(|&i| nodes[i].id).collect(),
+    }
 }
 
 mod attempts;

@@ -340,6 +340,7 @@ fn mode_tag(mode: &str) -> Div {
 
 impl RenderOnce for Composer {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let suggesting = self.suggest.is_some();
         let Some(st) = self.full else {
             let (h, pl, size, send) = if self.large {
                 (50., 16., TYPE_BODY, (32., 16., 8.))
@@ -485,9 +486,12 @@ impl RenderOnce for Composer {
                     .flex()
                     .items_center()
                     .child(tab)
-                    .children(st.status.map(|(s, err)| {
+                    // The open suggestion list bulges over this edge: its status would poke out
+                    // past the bulge's right join, so it hides until the list shuts.
+                    .children(st.status.filter(|_| !suggesting).map(|(s, err)| {
                         // Right of the branch tab: the controls row has no room in a 510 px window.
                         div()
+                            .debug_selector(|| "composer-status".into())
                             .flex_1()
                             .min_w_0()
                             .pl(u(12.))

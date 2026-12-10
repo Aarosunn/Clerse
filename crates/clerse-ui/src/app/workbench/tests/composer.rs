@@ -279,8 +279,9 @@ fn an_attached_file_twice_is_one_chip_and_add_an_image_takes_only_images(cx: &mu
     cx.run_until_parked();
     let dir = std::env::temp_dir().join(format!("clerse-dedupe-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let (a, png) = (dir.join("a.txt"), dir.join("p.png"));
+    let (a, b, png) = (dir.join("a.txt"), dir.join("b.txt"), dir.join("p.png"));
     std::fs::write(&a, "one").unwrap();
+    std::fs::write(&b, "two").unwrap();
     std::fs::write(&png, [0x89, b'P', b'N', b'G']).unwrap();
     let chips = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
         cx.run_until_parked();
@@ -296,12 +297,16 @@ fn an_attached_file_twice_is_one_chip_and_add_an_image_takes_only_images(cx: &mu
         t.attach_paths(std::slice::from_ref(&a), false, w, cx)
     });
     assert_eq!(chips(&wb, cx), ["a.txt"], "no second chip");
-    wb.update_in(cx, |t, w, cx| t.attach_paths(&[a, png], true, w, cx));
+    // Add an image: a text file not attached yet (so no copy check hides it) is refused; it
+    // comes last so the status line still says why.
+    wb.update_in(cx, |t, w, cx| t.attach_paths(&[png, b], true, w, cx));
     assert_eq!(
         chips(&wb, cx),
         ["a.txt", "p.png"],
         "the text file was refused"
     );
+    let status = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone());
+    assert!(status.contains("b.txt: not an image"), "{status}");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -499,8 +504,10 @@ fn the_head_pill_shows_the_stored_mode_and_a_click_asks_for_the_next(cx: &mut Te
     let (wb, cx) = open_live(cx);
     let win = wb.read_with(cx, |t, _| t.scene.selected.expect("a chat is selected"));
     let head = win as clerse_protocol::NodeId;
+    // Calls name the shown chain's tip, the root's reply (the daemon resolves its window).
+    let tip = 2;
     // First sight of the window reads its stored mode; until then the pill says ask.
-    assert!(sent_all(&wb, cx).contains(&Call::ChatGetMode { node_id: head }));
+    assert!(sent_all(&wb, cx).contains(&Call::ChatGetMode { node_id: tip }));
     let mode_of = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
         wb.read_with(cx, |t, _| {
             t.scene.windows.iter().find(|w| w.id == win).unwrap().mode
@@ -517,7 +524,7 @@ fn the_head_pill_shows_the_stored_mode_and_a_click_asks_for_the_next(cx: &mut Te
     assert_eq!(
         sent(&wb, cx),
         vec![Call::ChatSetMode {
-            node_id: head,
+            node_id: tip,
             mode: P::Auto
         }]
     );
@@ -533,7 +540,7 @@ fn the_head_pill_shows_the_stored_mode_and_a_click_asks_for_the_next(cx: &mut Te
     assert_eq!(mode_of(&wb, cx), Some(P::Auto));
     // The answer to a read or set of another client's choice shows too: plan, then ctrl-l leaves it.
     let set = Call::ChatSetMode {
-        node_id: head,
+        node_id: tip,
         mode: P::Plan,
     };
     wb.update_in(cx, |t, w, cx| {
@@ -554,10 +561,144 @@ fn the_head_pill_shows_the_stored_mode_and_a_click_asks_for_the_next(cx: &mut Te
     assert_eq!(
         sent(&wb, cx),
         vec![Call::ChatSetMode {
-            node_id: head,
+            node_id: tip,
             mode: P::Ask
         }]
     );
+}
+
+#[gpui::test]
+fn the_send_button_runs_a_typed_slash_command_as_enter_does(cx: &mut TestAppContext) {
+    // R-B4: the click called `submit_now` directly, so `/clear` and friends went to Claude.
+    use clerse_protocol::PermissionMode as P;
+    use clerse_theme::components::ComposerHit;
+    let (wb, cx) = open_live(cx);
+    let click_send = |text: &str, cx: &mut VisualTestContext| {
+        sent(&wb, cx);
+        wb.update_in(cx, |t, w, cx| {
+            t.input.update(cx, |i, _| i.set_text(text.into()));
+            t.composer_hit(ComposerHit::Send, w, cx);
+        });
+        cx.run_until_parked();
+        sent(&wb, cx)
+    };
+    assert_eq!(
+        click_send("/clear", cx),
+        vec![Call::ChatClear { node_id: 2 }]
+    );
+    assert_eq!(
+        click_send("/plan", cx),
+        vec![Call::ChatSetMode {
+            node_id: 2,
+            mode: P::Plan
+        }]
+    );
+    assert_eq!(click_send("/model", cx), vec![], "/model opens the picker");
+    assert_eq!(
+        wb.read_with(cx, |t, _| t.controls.open.map(|(m, _)| m)),
+        Some(Menu::Model)
+    );
+    wb.update_in(cx, |t, w, cx| {
+        t.ui_action(crate::app::ui_state::UiAction::Close, w, cx)
+    });
+    assert_eq!(
+        click_send("/vim", cx),
+        vec![],
+        "/vim is terminal-only: explained, not sent"
+    );
+    // Plain text still sends.
+    assert!(matches!(
+        &click_send("hello", cx)[..],
+        [Call::TurnSend { .. }]
+    ));
+}
+
+#[gpui::test]
+fn ctrl_l_does_nothing_under_the_key_sheet_or_on_an_empty_projects_new_chat(
+    cx: &mut TestAppContext,
+) {
+    // R-B3: behind a modal overlay the chat's mode must not change unseen.
+    let (wb, vcx) = open_live(cx);
+    sent(&wb, vcx);
+    wb.update_in(vcx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            l.model.help = true;
+            l.dirty = true;
+        })
+    });
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("ctrl-l");
+    assert_eq!(sent(&wb, vcx), vec![], "nothing set behind the key sheet");
+    wb.update_in(vcx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            l.model.help = false;
+            l.dirty = true;
+        })
+    });
+    // A permission card has the keys.
+    incoming(&wb, vcx, request("r1", 1));
+    sent(&wb, vcx);
+    vcx.simulate_keystrokes("ctrl-l");
+    assert_eq!(
+        sent(&wb, vcx),
+        vec![],
+        "nothing set while a request card has the keys"
+    );
+
+    // An empty project's "New chat" placeholder has no daemon window: nothing to set.
+    let mut m = Model::new("/w");
+    m.on_connected();
+    let p = Project {
+        id: 1,
+        path: "/w".into(),
+        name: "w".into(),
+        created_at: 0,
+        ..Default::default()
+    };
+    m.on_response(&Call::ProjectList {}, Ok(json!([p])));
+    m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!([])));
+    m.on_response(
+        &Call::CanvasGet { project_id: 1 },
+        Ok(json!(clerse_protocol::CanvasLayout::default())),
+    );
+    let (wb, vcx) = cx.add_window_view(|w, cx| Workbench::with_model(m, w, cx));
+    vcx.run_until_parked();
+    assert_eq!(
+        wb.read_with(vcx, |t, _| t.composer_win),
+        Some(crate::derive::EMPTY_WIN)
+    );
+    sent(&wb, vcx);
+    vcx.simulate_keystrokes("ctrl-l");
+    assert_eq!(sent(&wb, vcx), vec![], "nothing set on the placeholder");
+    // R-C6: in the composer it says why, and so do `/plan` and `/clear` typed there.
+    let said = |vcx: &mut VisualTestContext| {
+        let m = wb.read_with(vcx, |t, _| t.slash.message.clone());
+        assert_eq!(m.as_deref(), Some(crate::chat::slash::SEND_FIRST));
+    };
+    let text = |vcx: &mut VisualTestContext| {
+        wb.read_with(vcx, |t, cx| t.input.read(cx).content.to_string())
+    };
+    vcx.update(|w, _| w.activate_window());
+    vcx.simulate_keystrokes("enter ctrl-l");
+    assert_eq!(sent(&wb, vcx), vec![]);
+    said(vcx);
+    for command in ["/plan", "/clear"] {
+        wb.update(vcx, |t, cx| {
+            t.input.update(cx, |i, _| i.set_text(String::new()))
+        });
+        vcx.simulate_input(command);
+        vcx.simulate_keystrokes("enter");
+        let calls = sent(&wb, vcx);
+        assert!(
+            !calls.iter().any(|c| matches!(
+                c,
+                Call::ChatSetMode { .. } | Call::ChatClear { .. } | Call::TurnSend { .. }
+            )),
+            "{command}: {calls:?}"
+        );
+        said(vcx);
+        assert_eq!(text(vcx), command, "explained, not run: the text stays");
+    }
 }
 
 #[gpui::test]
@@ -600,7 +741,7 @@ fn the_slash_list_owns_the_composer_keys_runs_plan_and_sends_unknown_commands_as
     assert_eq!(
         sent(&wb, cx),
         vec![Call::ChatSetMode {
-            node_id: 1,
+            node_id: 2,
             mode: P::Plan
         }]
     );
@@ -646,6 +787,95 @@ fn the_slash_list_owns_the_composer_keys_runs_plan_and_sends_unknown_commands_as
     assert_eq!(lit(cx), None);
 }
 
+/// R-C6: the daemon, not the UI, knows where its windows start. A chat 1 -> 2 whose message 3 is
+/// an old branch the daemon runs as a window of its own: the UI's guess is the chat's root, the
+/// daemon's answer names 3. The pill, its pick, `/clear` and the divider follow the answer, and
+/// every call names the shown chain's tip.
+#[gpui::test]
+fn mode_and_clear_follow_the_head_the_daemons_answer_names(cx: &mut TestAppContext) {
+    use clerse_protocol::{ChatCleared, ChatMode, PermissionMode as P};
+    cx.update(crate::app::bind_keys);
+    let mut m = live_model();
+    let nodes = vec![
+        node(1, None, Role::User),
+        node(2, Some(1), Role::Assistant),
+        node(3, Some(2), Role::User),
+        node(4, Some(3), Role::Assistant),
+    ];
+    m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
+    let (wb, cx) = cx.add_window_view(|w, cx| Workbench::with_model(m, w, cx));
+    cx.run_until_parked();
+    cx.update(|w, _| w.activate_window());
+    let answer = |call: Call, value: serde_json::Value, cx: &mut VisualTestContext| {
+        wb.update_in(cx, |t, w, cx| {
+            t.with_live(w, cx, |l| {
+                l.model.on_response(&call, Ok(value));
+                l.dirty = true;
+            })
+        });
+        cx.run_until_parked();
+    };
+    let mode_of = |cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, _| {
+            t.scene.windows.iter().find(|w| w.id == 1).unwrap().mode
+        })
+    };
+    // The window is read by its tip; until the answer, the guess (the root, in Bypass) shows.
+    assert!(sent_all(&wb, cx).contains(&Call::ChatGetMode { node_id: 4 }));
+    incoming(
+        &wb,
+        cx,
+        Incoming::msg(ServerMsg::event(Event::ChatModeUpdated {
+            node_id: 1,
+            mode: P::Bypass,
+        })),
+    );
+    assert_eq!(mode_of(cx), Some(P::Bypass));
+    answer(
+        Call::ChatGetMode { node_id: 4 },
+        json!(ChatMode {
+            node_id: 3,
+            mode: P::Ask
+        }),
+        cx,
+    );
+    assert_eq!(
+        mode_of(cx),
+        Some(P::Ask),
+        "the daemon's window, not the root's"
+    );
+    // The pill steps from the answered window's mode and names the tip.
+    click_on(cx, "win-mode-frame-1");
+    assert_eq!(
+        sent(&wb, cx),
+        vec![Call::ChatSetMode {
+            node_id: 4,
+            mode: P::Auto
+        }]
+    );
+    // `/clear` names the tip; the answer's head carries the cleared divider.
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("/clear");
+    cx.simulate_keystrokes("enter");
+    assert!(sent(&wb, cx).contains(&Call::ChatClear { node_id: 4 }));
+    answer(
+        Call::ChatClear { node_id: 4 },
+        json!(ChatCleared {
+            node_id: 3,
+            session_epoch: 1
+        }),
+        cx,
+    );
+    let fresh = wb.read_with(cx, |t, _| {
+        let w = t.scene.windows.iter().find(|w| w.id == 1).unwrap();
+        let Body::Thread { items, .. } = &w.body else {
+            panic!("a thread")
+        };
+        (items.iter()).any(|i| matches!(i, Item::Cleared { fresh: true }))
+    });
+    assert!(fresh, "the divider reads the answered head's epoch");
+}
+
 #[gpui::test]
 fn slash_clear_asks_the_daemon_and_the_divider_waits_for_its_event(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -665,8 +895,8 @@ fn slash_clear_asks_the_daemon_and_the_divider_waits_for_its_event(cx: &mut Test
     cx.simulate_keystrokes("enter");
     cx.simulate_input("/clear");
     cx.simulate_keystrokes("enter");
-    // Asked for the window, nothing sent as a turn, nothing changed yet.
-    let clear = Call::ChatClear { node_id: 1 };
+    // Asked for the window (named by its tip), nothing sent as a turn, nothing changed yet.
+    let clear = Call::ChatClear { node_id: 2 };
     assert_eq!(
         sent(&wb, cx),
         vec![Call::ChatCommands { node_id: 1 }, clear.clone()]
@@ -696,7 +926,7 @@ fn a_busy_refusal_of_slash_clear_says_why_and_changes_nothing(cx: &mut TestAppCo
     cx.simulate_keystrokes("enter");
     cx.simulate_input("/clear");
     cx.simulate_keystrokes("enter");
-    let clear = Call::ChatClear { node_id: 1 };
+    let clear = Call::ChatClear { node_id: 2 };
     assert_eq!(
         sent(&wb, cx),
         vec![Call::ChatCommands { node_id: 1 }, clear.clone()]
@@ -722,6 +952,35 @@ fn a_busy_refusal_of_slash_clear_says_why_and_changes_nothing(cx: &mut TestAppCo
         };
         assert!(!items.iter().any(|i| matches!(i, Item::Cleared { .. })));
     });
+}
+
+#[gpui::test]
+fn only_the_last_keystrokes_pause_asks_for_files(cx: &mut TestAppContext) {
+    // R-B4: each keystroke detached its own timer; typing `@c`, `r`, then Backspace let the
+    // first timer fire 20 ms after the Backspace because `c` was wanted again.
+    use std::time::Duration;
+    let (wb, cx) = open_live(cx);
+    cx.update(|w, _| w.activate_window());
+    sent(&wb, cx);
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("@c");
+    cx.executor().advance_clock(Duration::from_millis(40));
+    cx.simulate_input("r");
+    cx.executor().advance_clock(Duration::from_millis(20));
+    cx.simulate_keystrokes("backspace");
+    cx.executor().advance_clock(Duration::from_millis(20));
+    cx.run_until_parked();
+    assert_eq!(sent(&wb, cx), vec![], "typing paused 20 ms, not 80");
+    cx.executor().advance_clock(Duration::from_millis(80));
+    cx.run_until_parked();
+    assert_eq!(
+        sent(&wb, cx),
+        vec![Call::ProjectFiles {
+            project_id: 1,
+            query: "c".into(),
+            limit: Some(50),
+        }]
+    );
 }
 
 #[gpui::test]

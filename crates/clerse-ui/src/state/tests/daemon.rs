@@ -672,6 +672,47 @@ fn launch_opens_the_first_unarchived_workspace_and_falls_back_to_an_archived_one
 }
 
 #[test]
+fn a_clear_answer_that_overtakes_its_event_still_says_so_once() {
+    // R-B4: the answer moved the epoch first, so the event found nothing to move and the
+    // "chat cleared" status never showed (seen live in the e2e /clear shot).
+    use clerse_protocol::ChatCleared;
+    let mut m = model();
+    m.on_response(
+        &Call::ChatClear { node_id: 1 },
+        Ok(json!(ChatCleared {
+            node_id: 1,
+            session_epoch: 1
+        })),
+    );
+    assert!(m.status.starts_with("chat cleared"), "{}", m.status);
+    m.status = String::new();
+    m.apply(Event::ChatCleared {
+        node_id: 1,
+        session_epoch: 1,
+    });
+    assert_eq!(m.status, "", "said once");
+}
+
+#[test]
+fn a_no_op_clear_of_a_window_made_after_a_clear_moves_nothing() {
+    // R-B4 nit: a branch made in epoch 1 carries `session_epoch = 1` and no window epoch; a
+    // clear with nothing to clear answers 1, which is not a move (and says nothing).
+    use clerse_protocol::ChatCleared;
+    let mut m = model();
+    let i = m.nodes.iter().position(|n| n.id == 3).unwrap();
+    m.nodes[i].content.session_epoch = 1;
+    m.on_response(
+        &Call::ChatClear { node_id: 3 },
+        Ok(json!(ChatCleared {
+            node_id: 3,
+            session_epoch: 1
+        })),
+    );
+    assert_eq!(m.nodes[i].content.window_session_epoch, None);
+    assert!(!m.status.starts_with("chat cleared"), "{}", m.status);
+}
+
+#[test]
 fn a_clear_moves_the_window_epoch_once_and_a_busy_refusal_changes_nothing() {
     use clerse_protocol::{ChatCleared, ErrorCode, RpcError};
     let mut m = model();

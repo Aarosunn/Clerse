@@ -42,7 +42,13 @@ impl Workbench {
             return;
         }
         let Some(h) = super::items::hit(h) else {
-            self.input.update(cx, |i, cx| i.submit_now(cx));
+            // The send button is Enter: a typed `/command` (or the lit `/` row) runs here too.
+            let text = self.input.read(cx).content.to_string();
+            let rows = self.slash_rows();
+            match self.slash.key("enter", &text, &rows) {
+                Some(o) => self.slash_outcome(o, window, cx),
+                None => self.input.update(cx, |i, cx| i.submit_now(cx)),
+            }
             return;
         };
         if let Some((win, model)) = self.composer_now() {
@@ -66,11 +72,26 @@ impl Workbench {
         self.ui_action(a, window, cx);
     }
 
-    /// ctrl-l: Plan on / off for the chat or branch whose composer is showing.
+    /// ctrl-l: Plan on / off for the chat or branch whose composer is showing. Not under a modal
+    /// overlay (the key sheet, a request card): the mode would change where the user can't see
+    /// it. On an empty project's "New chat" placeholder (no daemon window yet) the list box says
+    /// to send a message first.
     pub(crate) fn toggle_plan(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some((win, _)) = self.composer_now() {
-            self.step_mode(win, super::mode::toggle_plan, window, cx);
+        if !self.can_open_popover() {
+            return;
         }
+        match self.composer_now() {
+            Some((crate::derive::EMPTY_WIN, _)) => self.say_send_first(cx),
+            Some((win, _)) => self.step_mode(win, super::mode::toggle_plan, window, cx),
+            None => {}
+        }
+    }
+
+    /// `/clear`, `/plan` or ctrl-l on the empty project's "New chat": there is no window to clear
+    /// or set a mode on until its first message makes one.
+    fn say_send_first(&mut self, cx: &mut Context<Self>) {
+        self.slash.say(slash::SEND_FIRST.into());
+        self.sync(cx);
     }
 
     /// The `/` list's rows for the chat whose composer is showing (its CLI's commands, once the
@@ -158,18 +179,18 @@ impl Workbench {
     }
 
     /// A new `@word` is under the caret: once typing has paused, ask the daemon for its files
-    /// (`project.files`). Each keystroke starts a wait; only one finds its letters still wanted.
+    /// (`project.files`). One wait at a time: each change replaces (drops, so cancels) the last.
     fn ask_files_soon(&mut self, cx: &mut Context<Self>) {
         let Some(q) = self.slash.wants_files().map(str::to_string) else {
+            self.files_timer = None;
             return;
         };
-        cx.spawn(async move |this, cx| {
+        self.files_timer = Some(cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(Duration::from_millis(FILES_PAUSE_MS))
                 .await;
             this.update(cx, |t, _| t.ask_files(&q)).ok();
-        })
-        .detach();
+        }));
     }
 
     fn ask_files(&mut self, q: &str) {
@@ -210,6 +231,13 @@ impl Workbench {
                 i.set_text_at(text, caret);
                 cx.notify();
             }),
+            // `/clear` or `/plan` on an empty project's "New chat": explained, not run, and the
+            // text stays, as for a terminal-only command (clearing it would drop the message).
+            Outcome::Native(Native::Clear | Native::Plan)
+                if matches!(self.composer_now(), Some((crate::derive::EMPTY_WIN, _))) =>
+            {
+                self.say_send_first(cx)
+            }
             Outcome::Native(n) => {
                 self.input.update(cx, |i, cx| {
                     i.set_text(String::new());
@@ -235,12 +263,13 @@ impl Workbench {
         match n {
             // Nothing changes here: the divider shows when the daemon's `chat_cleared` arrives, a
             // refusal (a turn is running) when its answer does (`say_clear_refused`).
-            // It clears the daemon window of the chain on screen (a shown retry is its own).
+            // It clears the daemon window of the chain on screen, named by its tip: the daemon
+            // resolves the window (a shown retry or an old branch inside it is its own).
             Native::Clear => {
                 if let Some((win, _)) = self.composer_now() {
                     self.with_live(window, cx, |l| {
-                        if let Some(&node_id) = l.daemon_head.get(&win) {
-                            l.send_all(vec![Call::ChatClear { node_id }]);
+                        if let Some(dw) = l.daemon_window.get(&win) {
+                            l.send_all(vec![Call::ChatClear { node_id: dw.tip }]);
                         }
                     });
                 }
@@ -268,8 +297,9 @@ impl Workbench {
         }
     }
 
-    /// Ask the daemon (`chat.set_mode`) for the mode `step` makes of the stored one of window
-    /// `win`'s daemon window (the shown attempt's: a retry is a window of its own, ADR 0013).
+    /// Ask the daemon (`chat.set_mode`, named by the shown chain's tip: the daemon resolves the
+    /// window, ADR 0013) for the mode `step` makes of the stored one of window `win`'s daemon
+    /// window.
     /// Nothing changes here: the pill shows the new mode when the daemon's answer and its
     /// `chat_mode_updated` event arrive (ADR 0013: Auto and Bypass come only from this pick).
     pub(crate) fn step_mode(
@@ -280,9 +310,12 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         self.with_live(window, cx, |l| {
-            if let Some(&node_id) = l.daemon_head.get(&win) {
-                let mode = step(l.model.permission_mode(node_id));
-                l.send_all(vec![Call::ChatSetMode { node_id, mode }]);
+            if let Some(&dw) = l.daemon_window.get(&win) {
+                let mode = step(l.model.permission_mode(dw.head));
+                l.send_all(vec![Call::ChatSetMode {
+                    node_id: dw.tip,
+                    mode,
+                }]);
             }
         });
     }

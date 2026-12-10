@@ -223,10 +223,12 @@ pub fn linked_context(
             sent.entry(k).or_insert(atts);
         }
     }
-    let recv_window = chain
+    // The window the message lands in: `windows` ends at the node sent on (on a draft branch's
+    // first turn, the draft, which `chain` does not hold yet; after `/clear`, `chain` is empty).
+    let recv_window = windows
         .last()
-        .map(|n| n.id)
-        .or_else(|| windows.last().copied())
+        .copied()
+        .or_else(|| chain.last().map(|n| n.id))
         .and_then(|id| app.store.window_head(id).ok().flatten());
     let mut out = vec![];
     for v in views {
@@ -1011,6 +1013,56 @@ mod tests {
             out_b.is_empty(),
             "branch B must still skip its own Progress tab: {out_b:?}"
         );
+    }
+
+    #[test]
+    fn a_draft_branchs_first_turn_receives_the_main_windows_progress_linked_to_it() {
+        // R-B3: on a draft branch's first turn the chain ends at the parent reply (the draft is
+        // not in it) while `windows` ends at the draft: the receiving window is the draft's.
+        let f = Fixture::new();
+        let root = f.node(None, Role::User, NodeContent::default());
+        let a1 = f.node(Some(root.id), Role::Assistant, NodeContent::default());
+        let main_u = f.node(Some(a1.id), Role::User, NodeContent::default());
+        let main_a = f.node(Some(main_u.id), Role::Assistant, NodeContent::default());
+        let draft = f.node(Some(a1.id), Role::User, NodeContent::default());
+        crate::features::mode::mark_window_head(&f.app.store, draft.id).unwrap();
+        f.app
+            .store
+            .update_plan(main_a.id, |tasks, _| {
+                tasks.push(PlanTask {
+                    id: "1".into(),
+                    subject: "Main plan item".into(),
+                    description: String::new(),
+                    active_form: None,
+                    status: TaskStatus::InProgress,
+                });
+                true
+            })
+            .unwrap();
+        // Main's Progress View, linked to the new branch.
+        create(
+            &f.app,
+            f.pid,
+            Some(main_a.id),
+            Some(draft.id),
+            ViewState::Open,
+            vec![ViewTab {
+                kind: ViewKind::Progress,
+                title: "main-progress".into(),
+                node_id: None,
+                tool_use_id: None,
+                path: None,
+                text: None,
+                media_type: None,
+                data: None,
+            }],
+        )
+        .unwrap();
+        let chain = vec![root.clone(), a1.clone()];
+        let windows = [root.id, a1.id, draft.id];
+        let out = linked_context(&f.app, f.pid, &windows, &chain).unwrap();
+        assert_eq!(out.len(), 1, "{out:?}");
+        assert!(out[0].1.data.contains("Main plan item"), "{:?}", out[0].1);
     }
 
     /// C1fix: the Add menu makes an empty note; it must not be sent.

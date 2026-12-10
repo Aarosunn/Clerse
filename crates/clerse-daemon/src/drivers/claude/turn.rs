@@ -581,19 +581,10 @@ fn begin_turn(
         }
         (atts, refs)
     };
-    // One-time notes, shown on the bubble too: a btw changed this branch's plan since Claude last
-    // spoke (V010-SPEC 10), or this is the first turn on a branch made from a btw whose tools the
-    // CLI denied (its resumed transcript shows the denials). Never pull pre-clear notes across a
-    // `/clear` boundary.
-    let mut notes = vec![];
-    if let Some(p) = epoch_chain.last() {
-        if let Some(note) = crate::features::plan::take_note(app, p.id) {
-            notes.push(("Plan changes from a side question", note));
-        }
-        if app.store.take_deny_note(p.id).map_err(internal)? {
-            notes.push(("Side-question denials", DENY_NOTE.to_owned()));
-        }
-    }
+    let notes = match epoch_chain.last() {
+        Some(p) => one_time_notes(app, p.id, !resend && !is_draft && !creates_new_window)?,
+        None => vec![],
+    };
     for (name, note) in notes {
         let a = AttachmentInput {
             kind: AttachmentKind::Note,
@@ -1550,9 +1541,80 @@ impl Turn {
     }
 }
 
+/// One-time notes for a turn continuing from `parent` (never across a `/clear` boundary: the
+/// caller passes the last node of this epoch), shown on the bubble too: a btw changed this
+/// branch's plan since Claude last spoke (V010-SPEC 10), and/or this is the first turn on a
+/// branch made from a btw whose tools the CLI denied (its resumed transcript shows the denials).
+/// The deny note belongs to the btw branch's own window: only a turn that `continues_window`
+/// takes it; a plain branch, fork, retry or edit off the btw's reply leaves it pending.
+fn one_time_notes(
+    app: &App,
+    parent: NodeId,
+    continues_window: bool,
+) -> Result<Vec<(&'static str, String)>, RpcError> {
+    let mut notes = vec![];
+    if let Some(note) = crate::features::plan::take_note(app, parent) {
+        notes.push(("Plan changes from a side question", note));
+    }
+    if continues_window && app.store.take_deny_note(parent).map_err(internal)? {
+        notes.push(("Side-question denials", DENY_NOTE.to_owned()));
+    }
+    Ok(notes)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_btw_branch_turn_carries_both_one_time_notes_once_and_only_its_own_window_takes_the_deny_note()
+     {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::data::store::Store::open(&dir.path().join("clerse.db")).unwrap();
+        let p = store.add_project("/tmp/notes", "demo").unwrap();
+        let app = App::for_test(store);
+        let node = |parent, role| {
+            app.store
+                .insert_node(p.id, parent, role, NodeStatus::Done, NodeContent::default())
+                .unwrap()
+                .id
+        };
+        let root = node(None, Role::User);
+        let reply = node(Some(root), Role::Assistant);
+        let btw_user = node(Some(reply), Role::User);
+        let btw_reply = node(Some(btw_user), Role::Assistant);
+        let aside = app
+            .store
+            .insert_aside(p.id, Some(reply), None, "q")
+            .unwrap();
+        app.store.set_aside_branch(aside.id, btw_user).unwrap();
+        app.store.set_aside_deny_note(aside.id, true).unwrap();
+        let plan_note = |app: &App| {
+            app.store
+                .update_plan(btw_reply, |_, note| {
+                    *note = Some("Task #1 is now pending".into());
+                    true
+                })
+                .unwrap();
+        };
+        plan_note(&app);
+        let names = |notes: Vec<(&'static str, String)>| -> Vec<&'static str> {
+            notes.into_iter().map(|(n, _)| n).collect()
+        };
+        // A turn that starts a window of its own (branch, fork, retry) gets the plan note only.
+        assert_eq!(
+            names(one_time_notes(&app, btw_reply, false).unwrap()),
+            ["Plan changes from a side question"]
+        );
+        plan_note(&app);
+        // The btw branch's own first turn: both notes in one turn...
+        assert_eq!(
+            names(one_time_notes(&app, btw_reply, true).unwrap()),
+            ["Plan changes from a side question", "Side-question denials"]
+        );
+        // ...each sent once.
+        assert!(one_time_notes(&app, btw_reply, true).unwrap().is_empty());
+    }
 
     #[test]
     fn a_stop_that_lands_after_the_result_does_not_turn_a_done_turn_into_cancelled() {

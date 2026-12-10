@@ -70,12 +70,24 @@ pub fn read_file(path: &Path) -> Result<AttachmentInput, String> {
     }
 }
 
+/// The attachment's own size in bytes: an image's decoded bytes, not its base64 text (whose
+/// length rounds every size up to a multiple of 3).
+fn size(a: &AttachmentInput) -> usize {
+    match a.kind {
+        AttachmentKind::Image => {
+            let pad = a.data.bytes().rev().take_while(|&c| c == b'=').count();
+            (a.data.len() / 4 * 3).saturating_sub(pad)
+        }
+        _ => a.data.len(),
+    }
+}
+
 /// Add `a` to `list`: `Ok(false)` when it is a copy (artifact `addFiles`: same name and size),
 /// an error (for the status line) when the list is full.
 pub fn push(list: &mut Vec<AttachmentInput>, a: AttachmentInput) -> Result<bool, String> {
     if list
         .iter()
-        .any(|b| (&b.name, b.data.len()) == (&a.name, a.data.len()))
+        .any(|b| (&b.name, size(b)) == (&a.name, size(&a)))
     {
         return Ok(false);
     }
@@ -132,6 +144,18 @@ mod tests {
         assert_eq!(push(&mut l, file("a.txt", "three")), Ok(true), "other size");
         assert_eq!(push(&mut l, file("b.txt", "one")), Ok(true), "other name");
         assert_eq!(l.len(), 3);
+    }
+
+    #[test]
+    fn two_pasted_images_one_byte_apart_are_not_copies() {
+        // R-B4: 100 and 101 bytes both encode to 136 base64 characters; the copy check compares
+        // the image's own (decoded) size.
+        let png = |n: usize| image_input("pasted.png", "image/png", &vec![7u8; n]).unwrap();
+        assert_eq!(png(100).data.len(), png(101).data.len());
+        let mut l = vec![];
+        assert_eq!(push(&mut l, png(100)), Ok(true));
+        assert_eq!(push(&mut l, png(101)), Ok(true), "another image");
+        assert_eq!(push(&mut l, png(101)), Ok(false), "a copy");
     }
 
     #[test]

@@ -269,22 +269,27 @@ pub fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
                 .map_err(internal)?;
             reply.claude_session_id = Some(sid);
             app.store.save_node(&reply).map_err(internal)?;
+            app.store.rearm_deny_note(id).map_err(internal)?;
+            // Linked before any client hears of the reply: a `turn.send` on it as soon as it
+            // appears must find its btw (`take_deny_note` looks the branch up).
+            app.store.set_aside_branch(id, user.id).map_err(internal)?;
             app.emit(a.project_id, Event::NodeCreated { node: reply });
             user
         }
         None => {
             // A plain turn under normal approval: the btw's denials are not in its context.
             app.store.set_aside_deny_note(id, false).map_err(internal)?;
-            crate::drivers::claude::start_branch_turn(
+            let user = crate::drivers::claude::start_branch_turn(
                 app,
                 chain[fork].id,
                 a.question.clone(),
                 options,
             )?
-            .user_node
+            .user_node;
+            app.store.set_aside_branch(id, user.id).map_err(internal)?;
+            user
         }
     };
-    app.store.set_aside_branch(id, user.id).map_err(internal)?;
     let a = Aside {
         branch_node_id: Some(user.id),
         ..a

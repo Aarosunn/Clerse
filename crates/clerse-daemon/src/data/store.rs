@@ -43,6 +43,8 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/0020_project_restored_at.sql"),
     include_str!("../../migrations/0021_session_clear.sql"),
     include_str!("../../migrations/0022_aside_deny_note.sql"),
+    include_str!("../../migrations/0023_old_window_heads.sql"),
+    include_str!("../../migrations/0024_deleted_seq.sql"),
 ];
 
 pub type DbResult<T> = rusqlite::Result<T>;
@@ -498,18 +500,21 @@ impl Store {
         is_hidden_db(&self.db(), id)
     }
 
-    /// Stamps `deleted_at`; false when it already was.
+    /// Stamps `deleted_at`, and `deleted_seq` with the highest node id so far (the window rule
+    /// orders a deletion against node creation by it, migration 0024); false when it already was.
     pub fn soft_delete_node(&self, id: NodeId) -> DbResult<bool> {
         Ok(self.db().execute(
-            "UPDATE nodes SET deleted_at = ?2 WHERE id = ?1 AND deleted_at IS NULL",
+            "UPDATE nodes SET deleted_at = ?2, deleted_seq = (SELECT MAX(id) FROM nodes)
+             WHERE id = ?1 AND deleted_at IS NULL",
             params![id, now_ms()],
         )? > 0)
     }
 
-    /// Clears `deleted_at`; false when it was not set.
+    /// Clears `deleted_at` and `deleted_seq`; false when it was not set.
     pub fn restore_node(&self, id: NodeId) -> DbResult<bool> {
         Ok(self.db().execute(
-            "UPDATE nodes SET deleted_at = NULL WHERE id = ?1 AND deleted_at IS NOT NULL",
+            "UPDATE nodes SET deleted_at = NULL, deleted_seq = NULL
+             WHERE id = ?1 AND deleted_at IS NOT NULL",
             [id],
         )? > 0)
     }
@@ -749,20 +754,31 @@ impl Store {
         Ok(())
     }
 
-    /// Sets or clears the btw's pending denial note (migration 0022).
-    pub fn set_aside_deny_note(&self, id: AsideId, on: bool) -> DbResult<()> {
+    /// Records whether the btw had tool calls denied (migration 0022's `deny_note`:
+    /// 0 = no denials, 1 = its current branch owes the note, 2 = that branch's first turn took it).
+    pub fn set_aside_deny_note(&self, id: AsideId, denied: bool) -> DbResult<()> {
         self.db().execute(
             "UPDATE asides SET deny_note = ?2 WHERE id = ?1",
-            params![id, on],
+            params![id, i64::from(denied)],
+        )?;
+        Ok(())
+    }
+
+    /// A new branch resumed from a btw whose note was already taken owes it again: the same
+    /// transcript, denials included, is resumed afresh.
+    pub fn rearm_deny_note(&self, id: AsideId) -> DbResult<()> {
+        self.db().execute(
+            "UPDATE asides SET deny_note = 1 WHERE id = ?1 AND deny_note = 2",
+            [id],
         )?;
         Ok(())
     }
 
     /// True once: when `reply` is the reply of a btw branch whose btw had tool calls denied.
-    /// Clears the flag as it is read.
+    /// Marks the note taken as it is read.
     pub fn take_deny_note(&self, reply: NodeId) -> DbResult<bool> {
         let n = self.db().execute(
-            "UPDATE asides SET deny_note = 0 WHERE deny_note = 1
+            "UPDATE asides SET deny_note = 2 WHERE deny_note = 1
                AND branch_node_id = (SELECT parent_id FROM nodes WHERE id = ?1)",
             [reply],
         )?;
@@ -1668,7 +1684,10 @@ mod tests {
                 .unwrap()
         };
         assert_eq!(flag(1), 0, "an old btw owes no note");
-        // On a fresh database too: a btw branch owes the note once, to its first turn only.
+        drop(s);
+        // On a fresh database (every migration from 0001): a btw branch owes the note once, to
+        // its first turn only.
+        let s = Store::open(&dir.path().join("fresh.db")).unwrap();
         let p = s.add_project("/p", "p").unwrap();
         let node = |parent, role| {
             s.insert_node(p.id, parent, role, NodeStatus::Done, NodeContent::default())
@@ -1692,6 +1711,72 @@ mod tests {
         );
         assert!(s.take_deny_note(branch_reply).unwrap());
         assert!(!s.take_deny_note(branch_reply).unwrap(), "sent once");
+        // A restarted btw with no denials, or `aside.branch` re-asking instead of resuming,
+        // clears a pending note.
+        s.set_aside_deny_note(aside.id, true).unwrap();
+        s.set_aside_deny_note(aside.id, false).unwrap();
+        assert!(
+            !s.take_deny_note(branch_reply).unwrap(),
+            "cleared: nothing owed"
+        );
+    }
+
+    #[test]
+    fn migration_23_marks_old_branches_window_heads_in_ask() {
+        // A database from before window marks (migrations 0001-0022): two projects, each a chat
+        // root 1/10 with a reply 2/11 and old branches under it.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v22.db");
+        let conn = Connection::open(&path).unwrap();
+        migrate(&conn, &MIGRATIONS[..22]).unwrap();
+        conn.execute_batch(
+            "INSERT INTO projects (id, path, name, created_at) VALUES (1, '/a', 'a', 0), (2, '/b', 'b', 0);
+             INSERT INTO nodes (id, project_id, parent_id, role, status, content_json, created_at, updated_at) VALUES
+                 (1, 1, NULL, 'user', 'done', '{}', 1, 1),
+                 (2, 1, 1, 'assistant', 'done', '{}', 2, 2),
+                 (3, 1, 2, 'user', 'done', '{}', 3, 3),      -- sent branch in ui.fork_heads
+                 (4, 1, 2, 'user', 'draft', '{}', 4, 4),     -- unsent branch
+                 (5, 1, 2, 'user', 'done', '{}', 5, 5),      -- btw branch
+                 (6, 1, 2, 'user', 'done', '{}', 6, 6),      -- branch the user set to Bypass
+                 (7, 1, NULL, 'user', 'draft', '{}', 7, 7),  -- new chat: a root, no mark
+                 (8, 1, 1, 'assistant', 'done', '{}', 8, 8), -- named by the other project only
+                 (10, 2, NULL, 'user', 'done', '{}', 10, 10),
+                 (11, 2, 10, 'assistant', 'done', '{}', 11, 11),
+                 (12, 2, 11, 'user', 'done', '{}', 12, 12);  -- a continuation: no mark
+             INSERT INTO asides (id, project_id, status, question, content_json, created_at, updated_at, branch_node_id)
+                 VALUES (1, 1, 'done', 'q', '{}', 1, 1, 5);
+             INSERT INTO settings (scope, key, value_json) VALUES
+                 ('project:1', 'ui.fork_heads', '[3, 6]'),
+                 ('project:2', 'ui.fork_heads', '[8, \"x\"]'),
+                 ('project:3', 'ui.fork_heads', 'not json'),
+                 ('window:1', 'permission_mode', '\"bypass\"'),
+                 ('window:6', 'permission_mode', '\"bypass\"');",
+        )
+        .unwrap();
+        drop(conn);
+        let s = Store::open(&path).unwrap();
+        let mode = |id: NodeId| {
+            s.get_setting(&format!("window:{id}"), "permission_mode")
+                .unwrap()
+        };
+        for id in [3, 4, 5] {
+            assert_eq!(mode(id), Some(serde_json::json!("ask")), "node {id}");
+        }
+        assert_eq!(
+            mode(6),
+            Some(serde_json::json!("bypass")),
+            "a picked mode is kept"
+        );
+        assert_eq!(
+            mode(1),
+            Some(serde_json::json!("bypass")),
+            "the root keeps its own"
+        );
+        for id in [7, 8, 12] {
+            assert_eq!(mode(id), None, "node {id} is not an old branch head");
+        }
+        assert_eq!(s.window_head(3).unwrap(), Some(3));
+        assert_eq!(s.window_head(12).unwrap(), Some(10));
     }
 
     #[test]

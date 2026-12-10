@@ -269,9 +269,13 @@ pub struct Model {
     /// answers, then `chat_mode_updated`). Absent = not read yet, shown as the default `ask`.
     /// The pill shows this and nothing optimistic.
     modes: std::collections::HashMap<NodeId, clerse_protocol::PermissionMode>,
-    /// Windows whose mode this connection has read or been told (asked once; forgotten on a lost
-    /// socket so every shown window is read again).
+    /// Shown chains' tips whose window this connection has read (asked once per tip; forgotten on
+    /// a lost socket so every shown window is read again).
     modes_asked: BTreeSet<NodeId>,
+    /// The head of the daemon window each node belongs to, as the daemon named it in a
+    /// `chat.get_mode` / `chat.set_mode` / `chat.clear` answer for that node (ADR 0013). Kept
+    /// across a lost socket (shown meanwhile); the next read replaces it.
+    daemon_windows: std::collections::HashMap<NodeId, NodeId>,
     /// The slash commands Claude's CLI reported, by chat root (`chat.commands`, then
     /// `chat_commands_updated`): the composer's `/` list. Absent = not read yet.
     commands: HashMap<NodeId, Vec<clerse_protocol::SlashCommand>>,
@@ -320,6 +324,9 @@ pub struct Model {
     /// The files of the last `project.files` answer, with the letters it was asked for, until
     /// the composer's `@` list takes it.
     files_answer: Option<(String, Vec<String>)>,
+    /// The letters of the newest `project.files` asked: answers run in parallel in the daemon,
+    /// so an older query's answer can come last and must not replace this one's.
+    files_asked: Option<String>,
     /// `E`: the next Enter saves the composer text as this chat's description (its root node id).
     pub desc_armed: Option<NodeId>,
     /// Chats (root ids) with a `chat.describe` out: their row says "Claude will rewrite".
@@ -430,6 +437,7 @@ impl Model {
             context: Default::default(),
             modes: HashMap::new(),
             modes_asked: BTreeSet::new(),
+            daemon_windows: HashMap::new(),
             commands: HashMap::new(),
             commands_asked: BTreeSet::new(),
             agents: Default::default(),
@@ -448,6 +456,7 @@ impl Model {
             refused_ask: None,
             clear_busy: false,
             files_answer: None,
+            files_asked: None,
             desc_armed: None,
             describing: BTreeSet::new(),
             attachments: vec![],
@@ -551,20 +560,37 @@ impl Model {
             return false;
         };
         let content = &mut self.nodes[i].content;
-        let moved = epoch > content.window_session_epoch.unwrap_or(0);
+        // A window with no clear yet is in the epoch its head was made in (a branch made after
+        // a clear starts above 0).
+        let moved = epoch
+            > content
+                .window_session_epoch
+                .unwrap_or(content.session_epoch);
         if moved {
             content.window_session_epoch = Some(epoch);
         }
         moved
     }
 
+    /// A `chat.clear` answer or `chat_cleared` event: whichever arrives first moves the window's
+    /// epoch and says so; the other repeats it and says nothing (no-op clears say nothing).
+    fn on_cleared(&mut self, head: NodeId, epoch: u32) {
+        if self.remember_epoch(head, epoch) {
+            self.status = "chat cleared: your next message starts a fresh session".into();
+            self.scope_status(head);
+        }
+    }
+
     /// The read of the current workspace's files matching `query` (the composer's `@word`).
-    pub fn files_request(&self, query: &str) -> Option<Call> {
-        Some(Call::ProjectFiles {
+    /// Remembers `query` as the newest asked: only its answer is kept (`take_files_answer`).
+    pub fn files_request(&mut self, query: &str) -> Option<Call> {
+        let call = Call::ProjectFiles {
             project_id: self.project?,
             query: query.into(),
             limit: Some(crate::chat::mention::LIMIT),
-        })
+        };
+        self.files_asked = Some(query.into());
+        Some(call)
     }
 
     /// The newest `project.files` answer, once: the letters it was asked for and the paths, in
@@ -580,17 +606,26 @@ impl Model {
 
     fn remember_mode(&mut self, head: NodeId, mode: clerse_protocol::PermissionMode) {
         self.modes.insert(head, mode);
-        self.modes_asked.insert(head);
     }
 
-    /// The read that fetches window `head`'s stored mode, once per connection unless an answer or
-    /// event already told it. A mode set while this client was away (or before it started) only
-    /// reaches it this way.
-    pub fn mode_request(&mut self, head: NodeId) -> Option<Call> {
-        if !self.connected || !self.modes_asked.insert(head) {
+    /// An answer about `node`'s window named its head.
+    fn remember_window(&mut self, node: NodeId, head: NodeId) {
+        self.daemon_windows.insert(node, head);
+    }
+
+    /// The head of the daemon window `node` belongs to, once an answer about `node` named it.
+    pub fn daemon_window(&self, node: NodeId) -> Option<NodeId> {
+        self.daemon_windows.get(&node).copied()
+    }
+
+    /// The read of the window a shown chain's `tip` belongs to: its head ([`Model::daemon_window`])
+    /// and stored mode. Once per tip and connection: a mode set while this client was away (or
+    /// before it started) only reaches it this way.
+    pub fn mode_request(&mut self, tip: NodeId) -> Option<Call> {
+        if !self.connected || !self.modes_asked.insert(tip) {
             return None;
         }
-        Some(Call::ChatGetMode { node_id: head })
+        Some(Call::ChatGetMode { node_id: tip })
     }
 
     /// The slash commands of the chat window `win` belongs to (empty until its CLI ran once and

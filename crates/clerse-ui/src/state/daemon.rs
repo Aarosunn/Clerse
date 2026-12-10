@@ -631,21 +631,23 @@ impl Model {
                 }
                 vec![]
             }
-            Call::ChatGetMode { .. } | Call::ChatSetMode { .. } => {
+            Call::ChatGetMode { node_id } | Call::ChatSetMode { node_id, .. } => {
                 if let Some(m) = parse::<clerse_protocol::ChatMode>(value) {
+                    self.remember_window(*node_id, m.node_id);
                     self.remember_mode(m.node_id, m.mode);
                 }
                 vec![]
             }
-            Call::ChatClear { .. } => {
+            Call::ChatClear { node_id } => {
                 if let Some(c) = parse::<clerse_protocol::ChatCleared>(value) {
-                    self.remember_epoch(c.node_id, c.session_epoch);
+                    self.remember_window(*node_id, c.node_id);
+                    self.on_cleared(c.node_id, c.session_epoch);
                 }
                 vec![]
             }
             Call::ProjectFiles {
                 project_id, query, ..
-            } if Some(*project_id) == self.project => {
+            } if Some(*project_id) == self.project && self.files_asked.as_ref() == Some(query) => {
                 if let Some(f) = parse::<clerse_protocol::ProjectFiles>(value) {
                     self.files_answer = Some((query.clone(), f.files));
                 }
@@ -939,18 +941,17 @@ impl Model {
                     self.agents.update(chat_root, agent);
                 }
             }
+            // Both name a window head, which is its own window's head.
             Event::ChatModeUpdated { node_id, mode } => {
+                self.remember_window(node_id, node_id);
                 self.remember_mode(node_id, mode);
             }
             Event::ChatCleared {
                 node_id,
                 session_epoch,
             } => {
-                // The event comes once per real clear, before the answer: it says so here.
-                if self.remember_epoch(node_id, session_epoch) {
-                    self.status = "chat cleared: your next message starts a fresh session".into();
-                    self.scope_status(node_id);
-                }
+                self.remember_window(node_id, node_id);
+                self.on_cleared(node_id, session_epoch);
             }
             Event::AsideDelta { aside_id, text } => {
                 if let Some(a) = self.asides.iter_mut().find(|a| a.id == aside_id) {

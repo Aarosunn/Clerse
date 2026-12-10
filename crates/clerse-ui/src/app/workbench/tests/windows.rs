@@ -204,6 +204,51 @@ fn the_x_closes_a_chat_and_the_bin_deletes_a_branch_and_u_takes_them_back(cx: &m
     assert_eq!(sent(&wb, cx), [Call::NodeRestore { node_id: branch }]);
 }
 
+/// R-C6: a branch whose first message was retried is closed with every attempt of that message.
+/// Its window is the first attempt 3; the retry 5 shows. Deleting only 3 left 5 on the canvas,
+/// where it came back as a thread of its own. `u` restores both in one step.
+#[gpui::test]
+fn closing_a_branch_deletes_every_attempt_of_its_first_message(cx: &mut TestAppContext) {
+    cx.update(crate::app::bind_keys);
+    let mut m = live_model();
+    let mut retry = node(5, Some(2), Role::User);
+    retry.content.resend_of = Some(3);
+    let nodes = vec![
+        node(1, None, Role::User),
+        node(2, Some(1), Role::Assistant),
+        node(3, Some(2), Role::User),
+        node(4, Some(3), Role::Assistant),
+        retry,
+        node(6, Some(5), Role::Assistant),
+    ];
+    m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
+    m.fork_heads.insert(3);
+    let (wb, cx) = cx.add_window_view(|w, cx| Workbench::with_model(m, w, cx));
+    cx.run_until_parked();
+    assert!(
+        wb.read_with(cx, |t, _| t.scene.windows.iter().any(|w| w.id == 3)),
+        "the branch draws as window 3"
+    );
+    sent(&wb, cx);
+    wb.update_in(cx, |t, w, cx| t.win_event(WinEvent::Close(3), w, cx));
+    cx.run_until_parked();
+    assert_eq!(
+        sent(&wb, cx),
+        [
+            Call::NodeDelete { node_id: 3 },
+            Call::NodeDelete { node_id: 5 }
+        ]
+    );
+    cx.simulate_keystrokes("u");
+    assert_eq!(
+        sent(&wb, cx),
+        [
+            Call::NodeRestore { node_id: 3 },
+            Call::NodeRestore { node_id: 5 }
+        ]
+    );
+}
+
 /// V010 §1, §3: a drag is saved to the workspace's layout (`canvas.set`) and `u` / `ctrl-r`
 /// take the move back and do it again.
 #[gpui::test]
