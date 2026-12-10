@@ -1,0 +1,12 @@
+post_install() {
+  echo ">>> Clerse needs your own 'claude' CLI (Claude Code), logged in."
+  echo ">>> Start Clerse from the app menu or run: clerse"
+}
+
+post_upgrade() {
+  echo ">>> Clerse was updated. A daemon started by the old version keeps running the OLD code"
+  echo ">>> (it never stops by itself and has no version check). To switch to the new one:"
+  echo ">>>   1. close every Clerse window"
+  echo ">>>   2. run: pkill -x clerse-daemon   (it saves its state and exits)"
+  echo ">>>   3. start Clerse again; it starts the new daemon"
+}

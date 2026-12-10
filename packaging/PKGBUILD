@@ -1,0 +1,35 @@
+# Builds Clerse from this checkout (no download): `cd packaging && makepkg -f`.
+# The version comes from the workspace Cargo.toml, the only place it lives.
+
+_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+pkgname=clerse
+pkgver=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$_root/Cargo.toml" | head -n1)
+pkgrel=1
+pkgdesc="Keyboard-driven canvas for Claude Code: local daemon and GPUI app"
+arch=('x86_64')
+license=('MIT')
+# Linked (ldd on the built binaries): glibc, libgcc (libgcc_s), libxcb, libxkbcommon, libxkbcommon-x11.
+# Loaded at run time by the app itself (/proc/<pid>/maps of a running window): vulkan-icd-loader
+# (libvulkan.so.1), wayland (libwayland-client.so.0). Fonts are bundled and read without libfontconfig.
+# The daemon links only glibc and libgcc. The `claude` CLI is your own install, not a pacman package.
+depends=('glibc' 'libgcc' 'libxcb' 'libxkbcommon' 'libxkbcommon-x11' 'vulkan-icd-loader' 'wayland')
+optdepends=('vulkan-driver: Vulkan for your GPU (mesa or the vendor driver); the window needs one'
+            'yazi: the folder picker for new workspaces (with $TERMINAL set)'
+            'xdg-desktop-portal: the system file and folder dialogs (attachments, and folders when yazi cannot run)')
+makedepends=('cargo')
+options=('!lto' '!debug')
+install=clerse.install
+
+build() {
+  cd "$_root"
+  # Only the app and the daemon; never the fake CLI or the tape tool.
+  cargo build --release --locked --bin clerse --bin clerse-daemon
+}
+
+package() {
+  install -Dm755 "$_root/target/release/clerse" "$pkgdir/usr/bin/clerse"
+  install -Dm755 "$_root/target/release/clerse-daemon" "$pkgdir/usr/bin/clerse-daemon"
+  install -Dm644 "$_root/packaging/clerse.desktop" "$pkgdir/usr/share/applications/clerse.desktop"
+  install -Dm644 "$_root/packaging/clerse.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/clerse.svg"
+}

@@ -110,6 +110,44 @@ The environment variable only reaches a daemon that the UI starts. If a daemon i
 
 Checks: `cargo test --workspace` · `cargo clippy --workspace --all-targets -- -D warnings` · `cargo fmt --check` · `scripts/e2e-fake.sh`
 
+## Install on Arch
+
+`packaging/PKGBUILD` builds a pacman package from this checkout (no download). It installs `clerse` and `clerse-daemon` to `/usr/bin`, a menu entry and an icon. You still need your own `claude` CLI, installed and logged in.
+
+**Build** (about 15 minutes; the package file lands in `packaging/` and git ignores it):
+
+```sh
+cd packaging && makepkg -f
+```
+
+**Install or update:**
+
+```sh
+paru -U packaging/clerse-0.1.0-1-x86_64.pkg.tar.zst
+```
+
+**After an update**, the old daemon is still running the old code: it never stops by itself. Close every Clerse window, run `pkill -x clerse-daemon` (it saves and exits), then start Clerse again.
+
+**Copy your data before an update.** Everything lives in one SQLite database, `~/.local/share/clerse/clerse.db` (plus `clerse.db-wal` and `clerse.db-shm` beside it). A newer Clerse may upgrade that database the first time it starts. After that, an older Clerse may not read it correctly, so going back to an older version is **not safe** unless you put back a copy made before the update. To make one, stop the daemon first, then copy the whole folder:
+
+```sh
+pkill -x clerse-daemon
+cp -a ~/.local/share/clerse ~/clerse-data-before-0.2.0
+```
+
+**Go back to an older version:** keep the older package files in `packaging/` (each version has its own file name). Stop the daemon, install the older file, and put the copy back:
+
+```sh
+pkill -x clerse-daemon
+paru -U packaging/clerse-0.1.0-1-x86_64.pkg.tar.zst
+mv ~/.local/share/clerse ~/clerse-data-newer
+cp -a ~/clerse-data-before-0.2.0 ~/.local/share/clerse
+```
+
+Anything you did in the newer version is then only in `~/clerse-data-newer`.
+
+**Remove:** `paru -R clerse`. Your data in `~/.local/share/clerse` stays until you delete it yourself.
+
 ## Repository layout
 
 | Path | What it is |

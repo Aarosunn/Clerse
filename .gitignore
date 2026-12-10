@@ -8,3 +8,8 @@ target-*
 .playwright-mcp/
 docs/Harness2.pdf
 __pycache__/
+
+# Arch packages built by packaging/PKGBUILD, and makepkg work folders
+/packaging/*.pkg.tar.*
+/packaging/src
+/packaging/pkg
