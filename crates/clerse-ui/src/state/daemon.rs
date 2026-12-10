@@ -659,7 +659,9 @@ impl Model {
                 }
                 vec![]
             }
-            Call::SubagentList { node_id } => {
+            // Only for a chat of the open project, as `Event::SubagentUpdated`: an answer that
+            // arrives after a project switch would keep a running agent (and the clock) alive.
+            Call::SubagentList { node_id } if self.nodes.iter().any(|n| n.id == *node_id) => {
                 if let Some(list) = parse::<Vec<clerse_protocol::Subagent>>(value) {
                     self.agents.replace(*node_id, list);
                 }
