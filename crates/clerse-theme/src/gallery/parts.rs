@@ -157,7 +157,7 @@ fn fan_demo(chat: R) -> Div {
             chat.0 + chat.2,
             Side::Right,
             vec![
-                b("fan-r-0", Icon::GitBranchPlus, false, None),
+                b("fan-r-0", Icon::Split, false, None),
                 b("fan-r-1", Icon::Eye, false, Some((3, false))),
             ],
             "gallery-fan-r",

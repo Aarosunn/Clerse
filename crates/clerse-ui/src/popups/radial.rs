@@ -521,7 +521,7 @@ impl Workbench {
                     RoundButton {
                         id: "radial-branch".into(),
                         tip: "New branch".into(),
-                        icon: Icon::GitBranchPlus,
+                        icon: Icon::Split,
                         lit: false,
                         badge: None,
                         on_click: act(|t, w, win, cx| t.ring_branch(w, win, cx)),
