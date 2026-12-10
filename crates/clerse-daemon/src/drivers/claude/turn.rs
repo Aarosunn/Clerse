@@ -581,9 +581,15 @@ fn begin_turn(
         }
         (atts, refs)
     };
-    let notes = match epoch_chain.last() {
-        Some(p) => one_time_notes(app, p.id, !resend && !is_draft && !creates_new_window)?,
-        None => vec![],
+    // `deny_from`: the reply whose owed deny note this turn carries; taken once the user node
+    // exists, so a turn that fails before then leaves it owed.
+    let (notes, deny_from) = match epoch_chain.last() {
+        Some(p) => {
+            let (notes, deny) =
+                one_time_notes(app, p.id, !resend && !is_draft && !creates_new_window)?;
+            (notes, deny.then_some(p.id))
+        }
+        None => (vec![], None),
     };
     for (name, note) in notes {
         let a = AttachmentInput {
@@ -667,6 +673,9 @@ fn begin_turn(
         app.emit(project.id, Event::NodeCreated { node: n.clone() });
         n
     };
+    if let Some(reply) = deny_from {
+        app.store.take_deny_note(reply, user.id).map_err(internal)?;
+    }
     let window_head = existing_head.unwrap_or(user.id);
     let assistant = app
         .store
@@ -1541,25 +1550,31 @@ impl Turn {
     }
 }
 
+/// Named notes a turn carries as attachments: (name, text).
+type Notes = Vec<(&'static str, String)>;
+
 /// One-time notes for a turn continuing from `parent` (never across a `/clear` boundary: the
 /// caller passes the last node of this epoch), shown on the bubble too: a btw changed this
 /// branch's plan since Claude last spoke (V010-SPEC 10), and/or this is the first turn on a
 /// branch made from a btw whose tools the CLI denied (its resumed transcript shows the denials).
 /// The deny note belongs to the btw branch's own window: only a turn that `continues_window`
-/// takes it; a plain branch, fork, retry or edit off the btw's reply leaves it pending.
+/// carries it; a plain branch, fork, retry or edit off the btw's reply leaves it pending. It is
+/// only read here (true when carried): the caller takes it with the user node that carries it
+/// (`Store::take_deny_note`).
 fn one_time_notes(
     app: &App,
     parent: NodeId,
     continues_window: bool,
-) -> Result<Vec<(&'static str, String)>, RpcError> {
+) -> Result<(Notes, bool), RpcError> {
     let mut notes = vec![];
     if let Some(note) = crate::features::plan::take_note(app, parent) {
         notes.push(("Plan changes from a side question", note));
     }
-    if continues_window && app.store.take_deny_note(parent).map_err(internal)? {
+    let deny = continues_window && app.store.deny_note_owed(parent).map_err(internal)?;
+    if deny {
         notes.push(("Side-question denials", DENY_NOTE.to_owned()));
     }
-    Ok(notes)
+    Ok((notes, deny))
 }
 
 #[cfg(test)]
@@ -1598,7 +1613,7 @@ mod tests {
                 .unwrap();
         };
         plan_note(&app);
-        let names = |notes: Vec<(&'static str, String)>| -> Vec<&'static str> {
+        let names = |(notes, _): (Notes, bool)| -> Vec<&'static str> {
             notes.into_iter().map(|(n, _)| n).collect()
         };
         // A turn that starts a window of its own (branch, fork, retry) gets the plan note only.
@@ -1612,8 +1627,23 @@ mod tests {
             names(one_time_notes(&app, btw_reply, true).unwrap()),
             ["Plan changes from a side question", "Side-question denials"]
         );
-        // ...each sent once.
-        assert!(one_time_notes(&app, btw_reply, true).unwrap().is_empty());
+        // ...the plan note taken as it is read; the deny note only by the user node that
+        // carries it (R-F2d: a turn that fails before its node exists leaves it owed).
+        assert_eq!(
+            names(one_time_notes(&app, btw_reply, true).unwrap()),
+            ["Side-question denials"]
+        );
+        let first = node(Some(btw_reply), Role::User);
+        assert!(app.store.take_deny_note(btw_reply, first).unwrap());
+        // Each sent once.
+        assert!(one_time_notes(&app, btw_reply, true).unwrap().0.is_empty());
+        // R-F2d: the turn that took it is deleted: the next one on the reply resumes the same
+        // transcript, denials included, so it owes the note again.
+        app.store.soft_delete_node(first).unwrap();
+        assert_eq!(
+            names(one_time_notes(&app, btw_reply, true).unwrap()),
+            ["Side-question denials"]
+        );
     }
 
     #[test]

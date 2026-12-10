@@ -46,6 +46,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/0023_old_window_heads.sql"),
     include_str!("../../migrations/0024_deleted_seq.sql"),
     MARK_FORKED_OFF_HEADS,
+    include_str!("../../migrations/0026_deny_note_node.sql"),
 ];
 
 /// Marks every user child that the window rule's rule 4 classifies as forked off (an older
@@ -53,6 +54,13 @@ const MIGRATIONS: &[&str] = &[
 /// mode. Migration 0025 for old data; [`Store::purge_deleted`] runs it again before it removes
 /// the deleted siblings rule 4 reads.
 const MARK_FORKED_OFF_HEADS: &str = include_str!("../../migrations/0025_old_fork_heads.sql");
+
+/// Btw `a` owes the turn continuing from reply `?1` the deny note: `?1` hangs off `a`'s branch,
+/// and the note is pending, or was taken by a user node that is deleted or gone.
+const DENY_NOTE_OWED: &str = "a.branch_node_id = (SELECT parent_id FROM nodes WHERE id = ?1)
+    AND (a.deny_note = 1
+      OR (a.deny_note = 2 AND a.deny_note_node IS NOT NULL AND NOT EXISTS (
+            SELECT 1 FROM nodes t WHERE t.id = a.deny_note_node AND t.deleted_at IS NULL)))";
 
 pub type DbResult<T> = rusqlite::Result<T>;
 
@@ -784,13 +792,26 @@ impl Store {
         Ok(())
     }
 
-    /// True once: when `reply` is the reply of a btw branch whose btw had tool calls denied.
-    /// Marks the note taken as it is read.
-    pub fn take_deny_note(&self, reply: NodeId) -> DbResult<bool> {
-        let n = self.db().execute(
-            "UPDATE asides SET deny_note = 2 WHERE deny_note = 1
-               AND branch_node_id = (SELECT parent_id FROM nodes WHERE id = ?1)",
+    /// True when a turn continuing from `reply` owes the deny note: `reply` is the reply of a btw
+    /// branch whose btw had tool calls denied, and no live turn has taken the note (never, or the
+    /// user node that took it was deleted since: migration 0026). Reads only; the turn takes it
+    /// with [`Store::take_deny_note`] once its user node exists.
+    pub fn deny_note_owed(&self, reply: NodeId) -> DbResult<bool> {
+        self.db().query_row(
+            &format!("SELECT EXISTS (SELECT 1 FROM asides a WHERE {DENY_NOTE_OWED})"),
             [reply],
+            |r| r.get(0),
+        )
+    }
+
+    /// The turn of user node `user`, continuing from `reply`, carried the deny note
+    /// ([`Store::deny_note_owed`]): it is taken, by `user`. False when nothing was owed.
+    pub fn take_deny_note(&self, reply: NodeId, user: NodeId) -> DbResult<bool> {
+        let n = self.db().execute(
+            &format!(
+                "UPDATE asides AS a SET deny_note = 2, deny_note_node = ?2 WHERE {DENY_NOTE_OWED}"
+            ),
+            params![reply, user],
         )?;
         Ok(n > 0)
     }
@@ -1710,24 +1731,68 @@ mod tests {
         let branch_reply = node(Some(branch), Role::Assistant);
         let aside = s.insert_aside(p.id, Some(reply), None, "q").unwrap();
         s.set_aside_branch(aside.id, branch).unwrap();
+        let next = node(Some(branch_reply), Role::User);
         assert!(
-            !s.take_deny_note(branch_reply).unwrap(),
+            !s.take_deny_note(branch_reply, next).unwrap(),
             "no denials: no note"
         );
         s.set_aside_deny_note(aside.id, true).unwrap();
         assert!(
-            !s.take_deny_note(reply).unwrap(),
+            !s.take_deny_note(reply, next).unwrap(),
             "only the branch's own reply takes it"
         );
-        assert!(s.take_deny_note(branch_reply).unwrap());
-        assert!(!s.take_deny_note(branch_reply).unwrap(), "sent once");
+        assert!(s.deny_note_owed(branch_reply).unwrap());
+        assert!(
+            s.deny_note_owed(branch_reply).unwrap(),
+            "reading takes nothing"
+        );
+        assert!(s.take_deny_note(branch_reply, next).unwrap());
+        assert!(!s.take_deny_note(branch_reply, next).unwrap(), "sent once");
         // A restarted btw with no denials, or `aside.branch` re-asking instead of resuming,
         // clears a pending note.
         s.set_aside_deny_note(aside.id, true).unwrap();
         s.set_aside_deny_note(aside.id, false).unwrap();
         assert!(
-            !s.take_deny_note(branch_reply).unwrap(),
+            !s.take_deny_note(branch_reply, next).unwrap(),
             "cleared: nothing owed"
+        );
+    }
+
+    /// R-F2d (migration 0026): the note is owed again while the user node that took it is
+    /// deleted, and taken again by a restore; one taken before 0026 (no taker) stays taken.
+    #[test]
+    fn a_deny_note_whose_turn_is_deleted_is_owed_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Store::open(&dir.path().join("c.db")).unwrap();
+        let p = s.add_project("/p", "p").unwrap();
+        let node = |parent, role| {
+            s.insert_node(p.id, parent, role, NodeStatus::Done, NodeContent::default())
+                .unwrap()
+                .id
+        };
+        let root = node(None, Role::User);
+        let reply = node(Some(root), Role::Assistant);
+        let branch = node(Some(reply), Role::User);
+        let branch_reply = node(Some(branch), Role::Assistant);
+        let aside = s.insert_aside(p.id, Some(reply), None, "q").unwrap();
+        s.set_aside_branch(aside.id, branch).unwrap();
+        s.set_aside_deny_note(aside.id, true).unwrap();
+        let first = node(Some(branch_reply), Role::User);
+        assert!(s.take_deny_note(branch_reply, first).unwrap());
+        assert!(!s.deny_note_owed(branch_reply).unwrap());
+        s.soft_delete_node(first).unwrap();
+        assert!(
+            s.deny_note_owed(branch_reply).unwrap(),
+            "its turn was deleted"
+        );
+        s.restore_node(first).unwrap();
+        assert!(!s.deny_note_owed(branch_reply).unwrap(), "restored: taken");
+        s.db()
+            .execute("UPDATE asides SET deny_note_node = NULL", [])
+            .unwrap();
+        assert!(
+            !s.deny_note_owed(branch_reply).unwrap(),
+            "taken before 0026"
         );
     }
 
