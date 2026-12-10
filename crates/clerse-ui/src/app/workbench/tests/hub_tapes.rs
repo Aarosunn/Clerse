@@ -218,6 +218,9 @@ fn an_always_allow_answer_makes_a_rule_the_hub_lists_removes_and_restores(cx: &m
     // The daemon made the rule when the prompt was answered `allow_always`.
     let at = play_through(&wb, cx, tape, 0, "permission.respond", 0);
     assert_eq!(rules_of(&wb, cx), rule());
+    // The list read must fill the page by itself (R-C4: the push above already had).
+    wb.update(cx, |t, _| t.live_mut().unwrap().model.allow_rules.clear());
+    assert_eq!(rules_of(&wb, cx), []);
     let at = play_through(&wb, cx, tape, at, "allow_rule.list", 0);
     assert_eq!(rules_of(&wb, cx), rule());
 
