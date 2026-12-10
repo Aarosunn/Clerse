@@ -392,14 +392,17 @@ impl Workbench {
                     .into_any_element(),
             );
         }
-        if self.radial.fan.shown().is_some() {
+        // While a fan is open or about to open: a pointer that leaves onto chrome during the
+        // open delay must cancel the open too.
+        if self.radial.fan.shown().is_some() || self.radial.fan.is_pending() {
             out.push(self.follow_pointer(cx));
         }
         out
     }
 
     /// Reports every pointer move in the window, wherever it lands: occluding chrome hides
-    /// canvas moves from the canvas, and the fan must close once the pointer is off it.
+    /// canvas moves from the canvas, and the fan must close (or not open) once the pointer is
+    /// off it.
     fn follow_pointer(&self, cx: &mut Context<Self>) -> AnyElement {
         let this = cx.entity().downgrade();
         gpui::canvas(
@@ -911,6 +914,22 @@ mod tests {
         cx.run_until_parked();
         linger(cx);
         assert_eq!(shown(&wb, cx), None, "zone straight onto the crumb");
+    }
+
+    /// R-C4: a pointer that leaves the zone onto occluding chrome during the open delay
+    /// cancels the open (only the window-wide listener hears that move).
+    #[gpui::test]
+    fn leaving_onto_chrome_before_the_open_delay_ends_opens_nothing(cx: &mut TestAppContext) {
+        let (wb, cx) = open(cx);
+        rest_in_zone(&wb, cx, Side::Left);
+        redraw(cx);
+        assert!(wb.read_with(cx, |t, _| t.radial.fan.is_pending()));
+        // Onto the crumb, in one move.
+        cx.simulate_mouse_move(point(px(800.), px(40.)), None, Modifiers::none());
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(FAN_OPEN_DELAY_MS + 10));
+        cx.run_until_parked();
+        assert_eq!(shown(&wb, cx), None);
     }
 
     #[gpui::test]

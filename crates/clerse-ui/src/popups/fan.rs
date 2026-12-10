@@ -58,6 +58,11 @@ impl Fan {
         self.shown
     }
 
+    /// The pointer rests on a zone whose fan has not opened yet.
+    pub(crate) fn is_pending(&self) -> bool {
+        self.pending.is_some()
+    }
+
     pub(crate) fn closing(&self) -> Option<Target> {
         self.closing
     }
