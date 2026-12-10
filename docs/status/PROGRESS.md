@@ -214,3 +214,25 @@ BR5 first major, plan `target-port-run/briefs/FIX2.plan.md` option (c), owner-ap
     more than this rule (e.g. copying the clear row on restore).
   - The stale-pill nit (R-F4: the UI shows the split-off line's old mode until it reloads) is still open. The UI's
     "cleared" divider still shows on that line: it is drawn where node epochs rise (`derive/windows.rs`).
+
+## Arch package 0.1.0 (2026-12-10)
+Headless builder run, owner-approved. Commit `d8d9dd2` (packaging + README); plan `docs/plans/v0.2.0.md`. No product code changed.
+- **What changed:** `packaging/PKGBUILD` (version from the workspace `Cargo.toml`, `--bin clerse --bin clerse-daemon`,
+  `options=('!lto' '!debug')`), `clerse.desktop` (Exec/Icon/StartupWMClass `clerse`), `clerse.svg` (the outline logo,
+  ACCENT_TEXT on a CANVAS tile with a FRAME edge), `clerse.install` (post-upgrade: stop the old daemon). README
+  "Install on Arch"; `.gitignore` ignores `/packaging/*.pkg.tar.*`, `src`, `pkg`.
+- **Dependencies:** ldd: glibc, libgcc, libxcb, libxkbcommon, libxkbcommon-x11 (daemon: glibc, libgcc only).
+  `/proc/<pid>/maps` of the running window: libvulkan.so.1 (vulkan-icd-loader), libwayland-client.so.0 (wayland); the
+  rest of the maps are the GPU drivers' own libraries. No libfontconfig/freetype (fonts bundled, fonts.conf parsed in Rust).
+- **How verified:** `makepkg -f` (BUILDDIR in scratch); package listed and extracted; `.PKGINFO` checked;
+  `desktop-file-validate` clean (namcap not installed); `scripts/shot.sh` with the extracted `clerse` and the fake CLI:
+  window drawn, daemon `exe` = the extracted `clerse-daemon` on the shot's private socket, none left after.
+- **Open questions:**
+  - PATH: the daemon spawns a bare `claude` from its own PATH, inherited from whatever started it. Today Hyprland's
+    PATH has `~/.local/bin`, so a menu start through rofi/caelestia finds it; a launcher that goes through systemd
+    (uwsm/app2unit) or another session may not. Suggested fix (product code, not done): fall back to
+    `~/.local/bin/claude` when `claude` is not on PATH, and show the path used in the app.
+  - Old daemon after an update: no version check, stops only on SIGINT/SIGTERM. Packaging prints what to do;
+    real fix is item (d) in `docs/plans/v0.2.0.md`.
+  - The repo has no LICENSE file at its root (`license=('MIT')` comes from `Cargo.toml`).
+  - The package is built with this machine's `-C target-cpu=native` (makepkg.conf), so it is for this machine only.
