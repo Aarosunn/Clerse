@@ -713,6 +713,65 @@ mod tests {
         }
     }
 
+    /// Chat 1 (user 1 -> assistant 2) with a branch window 3 off reply 2; nodes to windows.
+    fn badge_model() -> (Model, HashMap<NodeId, WinId>) {
+        let mut m = Model::new("/w");
+        m.nodes = vec![
+            node(1, None, Role::User),
+            node(2, Some(1), Role::Assistant),
+            node(3, Some(2), Role::User),
+        ];
+        (m, [(1, 1), (2, 1), (3, 3)].into())
+    }
+
+    fn a_view(id: i64, node: NodeId) -> clerse_protocol::View {
+        clerse_protocol::View {
+            id,
+            project_id: 1,
+            node_id: Some(node),
+            linked_id: None,
+            state: clerse_protocol::ViewState::Open,
+            tabs: vec![],
+            created_at: 0,
+            updated_at: 0,
+        }
+    }
+
+    /// R-C4: the chat's Views badge counts what its Views list shows, not a branch's Views
+    /// (artifact `ringDefs`: `!v.branch`); a branch's fan counts none.
+    #[test]
+    fn the_views_badge_counts_the_chats_own_views_only() {
+        let (mut m, wins) = badge_model();
+        let s = crate::fixtures::load("canvas-1").expect("fixture");
+        let left = |m: &Model, w| fan_badges(m, &wins, &s, w, Side::Left);
+        assert_eq!(left(&m, 1), [None, None], "nothing yet");
+        m.views = vec![a_view(5, 3)];
+        assert_eq!(left(&m, 1)[1], None, "a branch's View is not the chat's");
+        m.views.push(a_view(6, 2));
+        assert_eq!(left(&m, 1)[1], Some((1, false)));
+        assert_eq!(left(&m, 3)[1], None, "a branch's fan counts no Views");
+        m.asides = vec![aside(1), aside(2)];
+        assert_eq!(left(&m, 1)[0], Some((2, false)), "the window's btws");
+    }
+
+    /// The right fan: New branch has no badge; the eye counts every child, hot while a child
+    /// waits on a request.
+    #[test]
+    fn the_eye_counts_the_children_and_is_hot_while_one_waits() {
+        let (m, wins) = badge_model();
+        let mut s = crate::fixtures::load("canvas-1").expect("fixture");
+        let ids: Vec<WinId> = s.windows.iter().map(|w| w.id).take(3).collect();
+        let [a, b, c] = ids[..] else {
+            panic!("canvas-1 has three windows")
+        };
+        s.links = vec![link(a, b), link(b, c)];
+        let right = |s: &Scene, w| fan_badges(&m, &wins, s, w, Side::Right);
+        assert_eq!(right(&s, a), [None, Some((2, false))]);
+        assert_eq!(right(&s, c), [None, None], "no children");
+        s.windows.iter_mut().find(|w| w.id == c).unwrap().status = TabStatus::Waiting;
+        assert_eq!(right(&s, a), [None, Some((2, true))]);
+    }
+
     /// Screen point of world point `p`.
     fn screen(wb: &Entity<Workbench>, cx: &mut VisualTestContext, p: (f32, f32)) -> Point<Pixels> {
         wb.read_with(cx, |t, _| {
