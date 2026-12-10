@@ -534,8 +534,10 @@ impl Workbench {
 // ---------------------------------------------------------------- the layer
 
 impl Workbench {
-    /// The btw panel, the btw history and the open ring as one canvas layer: world units under
+    /// The open ring and the btw panel (box or history) as one canvas layer: world units under
     /// the canvas zoom and pan (like the windows), clipped to the canvas, under the clay frame.
+    /// The fans paint first, so a panel covers them: a closing fan under the panel opening in
+    /// its place, or a neighbour's fan beside the panel (popups and panels sit over fans).
     pub(crate) fn side_layer(
         &self,
         c: Rect,
@@ -543,8 +545,8 @@ impl Workbench {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let mut items = self.btw_items(rects, window, cx);
-        items.extend(self.radial_items(cx));
+        let mut items = self.radial_items(cx);
+        items.extend(self.btw_items(rects, window, cx));
         if items.is_empty() {
             return gpui::div().into_any_element();
         }
