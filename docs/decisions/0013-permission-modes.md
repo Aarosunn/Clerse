@@ -29,7 +29,7 @@ Any other string (`bypassPermissions`, `acceptEdits`, `dontAsk`, `manual`, etc.)
 Every newly created window starts in **`ask`** regardless of its parent window's mode — a `Bypass` or `Auto` parent never leaks into a child window. Specifically, every creation path creates a fresh window boundary in `Ask`:
 - a new root chat (`branch.create {parent_id: None}`),
 - a branch (`branch.create {parent_id: Some(_)}`, whether from the tip or an older node),
-- a direct fork (`turn.send` on an assistant node that already has a visible continuation),
+- a direct fork (`turn.send` on an assistant node that already has a visible candidate child: one continuing its window or one forked off it, not a retry or branch head; `Store::child_left`),
 - a retry or edit-and-resend sibling (`turn.resend` on either a root or non-root user node; unlike `root_of`, window head resolution does **not** follow `resend_of`),
 - a btw-branch (`aside.branch`, both its session-carrying fast path and its re-ask fallback path),
 - a sub-branch of a `Bypass` branch.
