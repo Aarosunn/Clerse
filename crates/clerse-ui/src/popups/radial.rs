@@ -30,7 +30,7 @@ use super::fan::{Fan, Sched, Target};
 use crate::app::workbench::Workbench;
 use crate::btw::{pick_node, root_of};
 use crate::canvas::scene::{Rect, Scene, TabStatus, WinId, WinKind};
-use crate::state::Mode;
+use crate::state::{Mode, Model};
 
 #[derive(Default)]
 pub(crate) struct Radial {
@@ -115,6 +115,41 @@ pub(crate) fn over_fan(r: Rect, side: Side, p: (f32, f32)) -> bool {
 /// and not on the left while a left popup hangs from this window (it takes that spot).
 pub(crate) fn fan_allowed(side: Side, expanded: bool, folded: bool, popup_here: bool) -> bool {
     !expanded && !folded && !(side == Side::Left && popup_here)
+}
+
+/// The count badges of the two buttons of the fan on `side` of window `win` (artifact
+/// `ringDefs` `n` / `hot`), `(count, hot)` or none for zero. Left: the window's btws, and the
+/// Views its Views list shows (`viewer::collection`), on the chat only: a branch's fan counts
+/// none. Right: New branch has none; the eye counts the window's children, hot when a branch
+/// among them waits on a request.
+pub(crate) fn fan_badges(
+    model: &Model,
+    win_of_node: &HashMap<NodeId, WinId>,
+    scene: &Scene,
+    win: WinId,
+    side: Side,
+) -> [Option<(usize, bool)>; 2] {
+    let count = |n: usize, hot: bool| (n > 0).then_some((n, hot));
+    match side {
+        Side::Left => {
+            let btws =
+                crate::btw::window_asides(&model.nodes, win_of_node, &model.asides, win).len();
+            let chat = root_of(&model.nodes, win as NodeId) == win as NodeId;
+            let views = if chat {
+                crate::viewer::collection(model, win_of_node, win).len()
+            } else {
+                0
+            };
+            [count(btws, false), count(views, false)]
+        }
+        Side::Right => {
+            let kids = descendants(scene, win);
+            let waiting = kids.iter().any(|k| {
+                (scene.windows.iter()).any(|w| w.id == *k && w.status == TabStatus::Waiting)
+            });
+            [None, count(kids.len(), waiting)]
+        }
+    }
 }
 
 /// The edge of the bump: the window's own border colour (waiting, selected, or plain).
@@ -442,23 +477,9 @@ impl Workbench {
             });
             h
         };
-        let root = root_of(&l.model.nodes, id as NodeId);
+        let badges = fan_badges(&l.model, &l.win_of_node, &self.scene, id, side);
         match side {
             Side::Left => {
-                let btws =
-                    crate::btw::window_asides(&l.model.nodes, &l.win_of_node, &l.model.asides, id)
-                        .len();
-                // Views belong to the chat; a branch's fan shows none.
-                let views = if root == id as NodeId {
-                    (l.model.views.iter())
-                        .filter(|v| {
-                            v.node_id
-                                .is_some_and(|n| root_of(&l.model.nodes, n) == root)
-                        })
-                        .count()
-                } else {
-                    0
-                };
                 vec![
                     RoundButton {
                         id: "radial-history".into(),
@@ -468,25 +489,20 @@ impl Workbench {
                                 l.model.btw_mode(),
                                 Some(crate::state::BtwMode::History { .. })
                             ),
-                        badge: (btws > 0).then_some((btws, false)),
+                        badge: badges[0],
                         on_click: act(|t, w, win, cx| t.toggle_btw_history(w, win, cx)),
                     },
                     RoundButton {
                         id: "radial-views".into(),
                         icon: Icon::ViewsPanel,
                         lit: l.model.views_open(),
-                        badge: (views > 0).then_some((views, false)),
+                        badge: badges[1],
                         on_click: act(|t, w, win, cx| t.ring_collection(w, win, cx)),
                     },
                 ]
             }
             Side::Right => {
                 let hidden = self.radial.kids.contains_key(&id);
-                let kids = descendants(&self.scene, id);
-                let waiting = kids.iter().any(|k| {
-                    (self.scene.windows.iter())
-                        .any(|w| w.id == *k && w.status == TabStatus::Waiting)
-                });
                 vec![
                     RoundButton {
                         id: "radial-branch".into(),
@@ -499,7 +515,7 @@ impl Workbench {
                         id: "radial-kids".into(),
                         icon: if hidden { Icon::EyeOff } else { Icon::Eye },
                         lit: hidden,
-                        badge: (!kids.is_empty()).then_some((kids.len(), waiting)),
+                        badge: badges[1],
                         on_click: act(|t, w, _, cx| t.toggle_kids(w, cx)),
                     },
                 ]
@@ -646,6 +662,65 @@ mod tests {
         assert!(f.x - fan_reach() >= 90., "the fan itself");
         assert_eq!(f.x + f.w, r.x + r.w, "the right edge stays");
         assert_eq!((f.y, f.h), (r.y, r.h));
+    }
+
+    /// Chat 1 (user 1 -> assistant 2) with a branch window 3 off reply 2; nodes to windows.
+    fn badge_model() -> (Model, HashMap<NodeId, WinId>) {
+        let mut m = Model::new("/w");
+        m.nodes = vec![
+            node(1, None, Role::User),
+            node(2, Some(1), Role::Assistant),
+            node(3, Some(2), Role::User),
+        ];
+        (m, [(1, 1), (2, 1), (3, 3)].into())
+    }
+
+    fn a_view(id: i64, node: NodeId) -> clerse_protocol::View {
+        clerse_protocol::View {
+            id,
+            project_id: 1,
+            node_id: Some(node),
+            linked_id: None,
+            state: clerse_protocol::ViewState::Open,
+            tabs: vec![],
+            created_at: 0,
+            updated_at: 0,
+        }
+    }
+
+    /// R-C4: the chat's Views badge counts what its Views list shows, not a branch's Views
+    /// (artifact `ringDefs`: `!v.branch`); a branch's fan counts none.
+    #[test]
+    fn the_views_badge_counts_the_chats_own_views_only() {
+        let (mut m, wins) = badge_model();
+        let s = crate::fixtures::load("canvas-1").expect("fixture");
+        let left = |m: &Model, w| fan_badges(m, &wins, &s, w, Side::Left);
+        assert_eq!(left(&m, 1), [None, None], "nothing yet");
+        m.views = vec![a_view(5, 3)];
+        assert_eq!(left(&m, 1)[1], None, "a branch's View is not the chat's");
+        m.views.push(a_view(6, 2));
+        assert_eq!(left(&m, 1)[1], Some((1, false)));
+        assert_eq!(left(&m, 3)[1], None, "a branch's fan counts no Views");
+        m.asides = vec![aside(1), aside(2)];
+        assert_eq!(left(&m, 1)[0], Some((2, false)), "the window's btws");
+    }
+
+    /// The right fan: New branch has no badge; the eye counts every child, hot while a child
+    /// waits on a request.
+    #[test]
+    fn the_eye_counts_the_children_and_is_hot_while_one_waits() {
+        let (m, wins) = badge_model();
+        let mut s = crate::fixtures::load("canvas-1").expect("fixture");
+        let ids: Vec<WinId> = s.windows.iter().map(|w| w.id).take(3).collect();
+        let [a, b, c] = ids[..] else {
+            panic!("canvas-1 has three windows")
+        };
+        s.links = vec![link(a, b), link(b, c)];
+        let right = |s: &Scene, w| fan_badges(&m, &wins, s, w, Side::Right);
+        assert_eq!(right(&s, a), [None, Some((2, false))]);
+        assert_eq!(right(&s, c), [None, None], "no children");
+        s.windows.iter_mut().find(|w| w.id == c).unwrap().status = TabStatus::Waiting;
+        assert_eq!(right(&s, a), [None, Some((2, true))]);
     }
 
     // ---------------------------------------------------------------- through gpui
