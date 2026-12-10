@@ -83,12 +83,15 @@ pub fn popout_button(
 // The arc fan (artifact `.radial`, index.html 163-185, `mkRing` 3199-3240).
 // ---------------------------------------------------------------------------------------------
 
-/// One round button on a fan (`.rbtn`): no label, a lit state while what it toggles is open,
-/// an optional count badge (`true` = hot: brick, something needs you).
+/// One round button on a fan (`.rbtn`): no label (its title is the hover tooltip), a lit state
+/// while what it toggles is open, an optional count badge (`true` = hot: brick, something needs
+/// you).
 #[derive(Clone)]
 pub struct RoundButton {
     /// Element id (unique on screen).
     pub id: SharedString,
+    /// The title, shown as the tooltip (artifact `ringDefs` `t`).
+    pub tip: SharedString,
     pub icon: Icon,
     pub lit: bool,
     pub badge: Option<(usize, bool)>,
@@ -235,6 +238,7 @@ pub fn round_button(b: RoundButton, scale: f32, live: bool) -> gpui::Stateful<Di
         .justify_center()
         .when(live, |d| {
             d.cursor_pointer()
+                .tooltip(text_tip(b.tip.clone()))
                 .when(!b.lit, |d| d.hover(|st| st.bg(color(FAN_BUTTON_HOVER))))
                 // Keeps its press: the window or canvas under it would select or pan on it.
                 .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())

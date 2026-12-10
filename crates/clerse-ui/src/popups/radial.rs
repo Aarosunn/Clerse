@@ -495,6 +495,7 @@ impl Workbench {
                 vec![
                     RoundButton {
                         id: "radial-history".into(),
+                        tip: "btw history".into(),
                         icon: Icon::History,
                         lit: self.btw.panel.as_ref().is_some_and(|p| p.win == id)
                             && matches!(
@@ -506,6 +507,7 @@ impl Workbench {
                     },
                     RoundButton {
                         id: "radial-views".into(),
+                        tip: "Views".into(),
                         icon: Icon::ViewsPanel,
                         lit: self.views_owner() == Some(id),
                         badge: badges[1],
@@ -518,6 +520,7 @@ impl Workbench {
                 vec![
                     RoundButton {
                         id: "radial-branch".into(),
+                        tip: "New branch".into(),
                         icon: Icon::GitBranchPlus,
                         lit: false,
                         badge: None,
@@ -525,6 +528,12 @@ impl Workbench {
                     },
                     RoundButton {
                         id: "radial-kids".into(),
+                        tip: if hidden {
+                            "Show all children"
+                        } else {
+                            "Hide all children"
+                        }
+                        .into(),
                         icon: if hidden { Icon::EyeOff } else { Icon::Eye },
                         lit: hidden,
                         badge: badges[1],
@@ -1109,6 +1118,20 @@ mod tests {
             wb.update(cx, |t, _| set(t, false));
         }
         assert_eq!(fans(&wb, cx), [1, 5]);
+    }
+
+    /// R-C4: a fan button's title is its hover tooltip (the buttons have no labels).
+    #[gpui::test]
+    fn a_fan_buttons_title_shows_as_its_tooltip(cx: &mut TestAppContext) {
+        let (wb, cx) = open(cx);
+        open_left(&wb, cx);
+        let v = cx.debug_bounds("radial-views").expect("Views drawn");
+        cx.simulate_mouse_move(v.center(), None, Modifiers::none());
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(600));
+        cx.run_until_parked();
+        redraw(cx);
+        assert!(cx.debug_bounds("text-tip").is_some(), "the tooltip shows");
     }
 
     #[gpui::test]

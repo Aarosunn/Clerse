@@ -133,6 +133,7 @@ fn btw_list_demo(chat: R) -> Div {
 fn fan_demo(chat: R) -> Div {
     let b = |id: &str, i: Icon, lit: bool, badge: Option<(usize, bool)>| RoundButton {
         id: s(id),
+        tip: s(id),
         icon: i,
         lit,
         badge,
