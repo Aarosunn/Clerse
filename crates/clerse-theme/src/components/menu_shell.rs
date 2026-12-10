@@ -267,9 +267,6 @@ pub fn top_filter(typed: &str, typing: bool) -> Div {
     )
 }
 
-/// Dim over the menu behind the settings sheet (misc-7: #131211 lands on #0D0C0B).
-pub const SCRIM_MENU_A: u32 = 0x0C0C_0BAD;
-
 /// The menu dim: the whole window.
 pub fn menu_scrim() -> Div {
     div()
