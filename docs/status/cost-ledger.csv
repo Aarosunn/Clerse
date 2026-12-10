@@ -12,3 +12,4 @@ date,test,model,total_cost_usd
 2026-12-08T05:20:37,real_capture_fresh_session_and_clear (correction: the spend before its /clear; process_cost missed it until the conversation_reset fix),haiku,0.004390
 2026-12-08T05:22:17,real_capture_subagent,haiku,0.011148
 2026-12-08T05:57:37,real_capture_model_fable_turn,fable,0.505104
+2026-12-10T06:29:10,project settings under -p (trust check, 3 processes),haiku,0.012393
