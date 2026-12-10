@@ -212,5 +212,5 @@ BR5 first major, plan `target-port-run/briefs/FIX2.plan.md` option (c), owner-ap
     cleared session (pre-clear context returns), as before this fix. The sweep keeps that session while the line
     would resume it; once gone, the driver's resume-miss retry replays the epoch-0 chain as text. Fixing it needs
     more than this rule (e.g. copying the clear row on restore).
-  - The split-off line has no `window_epochs` row, so the UI's "cleared" divider (from `window_session_epoch`) does
-    not show on it; the stale-pill nit (R-F4) is still open.
+  - The stale-pill nit (R-F4: the UI shows the split-off line's old mode until it reloads) is still open. The UI's
+    "cleared" divider still shows on that line: it is drawn where node epochs rise (`derive/windows.rs`).
