@@ -374,18 +374,14 @@ impl Workbench {
 
     // ---------------------------------------------------------------- drawing
 
-    /// The open fan and the one closing, in world units (the caller zooms and pans them).
+    /// The open fan and those closing, in world units (the caller zooms and pans them).
     pub(crate) fn radial_items(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some(l) = self.live_ref() else {
             return vec![];
         };
         let rects = self.ring_windows();
         let mut out = vec![];
-        for (target, closing) in [
-            (self.radial.fan.shown(), false),
-            (self.radial.fan.closing(), true),
-        ] {
-            let Some((id, side)) = target else { continue };
+        for ((id, side), closing, key) in self.radial.fan.drawn() {
             let Some((_, r)) = rects.iter().find(|(w, _)| *w == id) else {
                 continue;
             };
@@ -410,7 +406,7 @@ impl Workbench {
                         buttons,
                         edge,
                         closing,
-                        ("radial", self.radial.fan.serial() as usize),
+                        ("radial", key as usize),
                     ))
                     .into_any_element(),
             );
@@ -742,7 +738,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_ring_opens_after_200_ms_in_the_zone_and_its_buttons_act(cx: &mut TestAppContext) {
+    fn a_ring_opens_after_90_ms_in_the_zone_and_its_buttons_act(cx: &mut TestAppContext) {
         let (wb, cx) = open(cx);
         rest_in_zone(&wb, cx, Side::Right);
         assert_eq!(
@@ -1044,14 +1040,14 @@ mod tests {
         assert_eq!(shown(&wb, cx), None, "the fan took itself away");
         assert_eq!(
             wb.read_with(cx, |t, _| t.radial.fan.closing()),
-            Some((1, Side::Left)),
+            [(1, Side::Left)],
             "and plays its close"
         );
         cx.executor()
             .advance_clock(std::time::Duration::from_millis(FAN_REMOVE_MS + 10));
         cx.run_until_parked();
         redraw(cx);
-        assert_eq!(wb.read_with(cx, |t, _| t.radial.fan.closing()), None);
+        assert_eq!(wb.read_with(cx, |t, _| t.radial.fan.closing()), []);
         // With the list open the left zone opens nothing.
         rest_in_zone(&wb, cx, Side::Left);
         cx.executor()
