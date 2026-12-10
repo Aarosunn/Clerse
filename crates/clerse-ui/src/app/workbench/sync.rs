@@ -188,7 +188,8 @@ impl Workbench {
 
     /// Two windows the camera shows together once (placement unchanged): a branch this client
     /// just made with the window it forks from, or a View it just asked for with the selected
-    /// window `sel` at `r`. (a, b, the one shown alone when both do not fit.)
+    /// window `sel` at `r`. (a, b, the one shown alone when both do not fit.) Each window is
+    /// framed with its footprint (`Win::footprint`: a chat's subagent strip with it).
     pub(crate) fn pair_to_show(&mut self, sel: WinId, r: Rect) -> Option<(Rect, Rect, Rect)> {
         let Source::Live(l) = &mut self.source else {
             return None;
@@ -198,7 +199,7 @@ impl Workbench {
                 .windows
                 .iter()
                 .find(|w| w.id == id)
-                .map(|w| w.rect)
+                .map(Win::footprint)
         };
         if let Some(b) = l.model.new_branch.take() {
             let parent = (l.model.selected == Some(b))

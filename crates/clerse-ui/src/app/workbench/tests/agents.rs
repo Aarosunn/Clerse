@@ -58,6 +58,41 @@ fn the_camera_follows_a_chat_with_its_strip(cx: &mut TestAppContext) {
     assert_eq!(followed, Some(w.footprint()));
 }
 
+/// R-F2e: a new branch is shown with the chat it forks from, strip included
+/// (`Win::footprint`), as the camera follows it.
+#[gpui::test]
+fn a_new_branch_is_shown_with_its_parent_chats_strip(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    cx.run_until_parked();
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.model.on_response(
+            &Call::SubagentList { node_id: 1 },
+            Ok(json!([agent("a", SubagentStatus::Running, 1)])),
+        );
+        let made = Call::BranchCreate {
+            project_id: 1,
+            parent_id: Some(2),
+        };
+        l.model
+            .on_response(&made, Ok(json!(node(3, Some(2), Role::User))));
+        l.dirty = true;
+    });
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    let pair = wb.update(cx, |t, _| {
+        let sel = t.scene.selected.unwrap();
+        let r = t.scene.windows.iter().find(|w| w.id == sel).unwrap().rect;
+        // Asked again, as on the frame `b` made the branch.
+        t.live_mut().unwrap().model.new_branch = Some(3);
+        t.pair_to_show(sel, r)
+    });
+    let chat = win(&wb, cx);
+    assert!(chat.strip_h() > 0., "the strip shows");
+    assert_eq!(pair.map(|p| p.0), Some(chat.footprint()));
+}
+
 #[gpui::test]
 fn the_strip_stands_above_the_head_and_its_tabs_open_pick_clear_and_quiet(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
