@@ -186,3 +186,31 @@ BR5 "suggested fix batch" 1 (BR1 index finding), commit `6d46fe2`. Headless buil
   (the transcript sweep), one pass, not per step. `window_head` is still ~0.1 ms per node on the line (point lookups
   plus JSON decode); fine at this size, worth a look only if chats reach many thousands of turns.
   `line_tip`'s btw-branch list scans `asides` once per query (small table).
+
+## Review fix 2: restore after /clear keeps context (2026-12-10)
+BR5 first major, plan `target-port-run/briefs/FIX2.plan.md` option (c), owner-approved 2026-12-10. Commit `a2b298f`.
+- **What changed:** root cause: a restore after `/clear` can split the newer line off into its own window, whose
+  epoch came from its head (made before the clear, epoch 0), so its next turn went out bare. `window_epoch` now takes
+  the largest of the `window_epochs` row, the head's epoch and the last node's epoch on `window_line(head)`
+  (`line_epoch`); `current_window_sessions` uses the same function. ADR 0015 amended. No protocol, UI or mode change.
+- **Epoch readers:** follow the rule via `window_epoch`: `turn.send` (and so its task list and linked-View context),
+  the turn-end park check, `chat.clear`, `chat.describe`; the sweep via `line_epoch`. Their own epoch: a fork,
+  branch or resend at send (`target.content.session_epoch`), `branch.create` (parent's), btw ask and branch (the
+  node's), `plan_at` (walks the chain while node epochs match), `NodeContent.window_session_epoch` (the row only, for
+  the UI's divider). `context.rs` reads no epoch.
+- **How verified:** seen red before the fix, green after: the BR1 store repro, nested restores, failed/streaming/
+  resent last message, and the BR5 end-to-end test (u3 spawned without `--resume`; now `--resume`, Ask, task list
+  `-e1`, and the restored line spawns fresh in the user's Bypass). Old-data and restore-before-message tests pass
+  both ways (they pin behaviour). Every third random sweep-vs-store trial now starts from the BR5 split (random steps
+  reached 0 splits in 400 trials; now 10 in 60). Gate: nextest 1504 passed / 13 skipped, doc tests clean, clippy
+  `-D warnings`, `cargo fmt --check`.
+- **Open questions:**
+  - The plan's undo/redo row is wrong: deleting `old` again does NOT put line c back in r. The new `deleted_seq` comes
+    after c was made, so rule 4 keeps c forked: line c stays its own window in Ask (epoch 1, context kept). Not
+    changed (window rule, out of scope); the test pins it.
+  - A restore after `/clear` but before any post-clear message leaves the split-off line at epoch 0: it resumes the
+    cleared session (pre-clear context returns), as before this fix. The sweep keeps that session while the line
+    would resume it; once gone, the driver's resume-miss retry replays the epoch-0 chain as text. Fixing it needs
+    more than this rule (e.g. copying the clear row on restore).
+  - The split-off line has no `window_epochs` row, so the UI's "cleared" divider (from `window_session_epoch`) does
+    not show on it; the stale-pill nit (R-F4) is still open.
