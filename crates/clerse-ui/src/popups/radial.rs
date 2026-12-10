@@ -168,14 +168,19 @@ pub(crate) fn edge_line(selected: bool, waiting: bool) -> u32 {
 impl Workbench {
     /// Windows that may show fans: live, on the canvas in Normal mode or while a request waits
     /// (request mode: the fans are mouse only, and y / a / n still answer only the drawn card,
-    /// `Model::key_modal`), thread windows of the selected chat, none in full screen. Rects are
-    /// moved off the rail by [`fit_left`].
+    /// `Model::key_modal`), thread windows of the selected chat that the Focus stage has not
+    /// dimmed, none in full screen or under a modal overlay. Rects are moved off the rail by
+    /// [`fit_left`].
     fn ring_windows(&self) -> Vec<(WinId, Rect)> {
         let Some(l) = self.live_ref() else {
             return vec![];
         };
+        // A modal overlay over the canvas (help, the Add drawer, the chat switcher) takes the
+        // pointer: no fan opens, and an open one closes.
+        let modal = l.model.help || self.add_open || self.switcher.is_some();
         if !self.on_canvas()
             || self.scene.is_expanded()
+            || modal
             || !matches!(l.model.mode, Mode::Normal | Mode::Modal)
         {
             return vec![];
@@ -194,7 +199,7 @@ impl Workbench {
                 self.scene
                     .windows
                     .iter()
-                    .any(|w| w.id == *id && w.kind == WinKind::Thread)
+                    .any(|w| w.id == *id && w.kind == WinKind::Thread && !w.dimmed)
                     && root_of(&l.model.nodes, *id as NodeId) == chat
             })
             .collect()
@@ -1052,6 +1057,58 @@ mod tests {
         wb.update_in(cx, |t, w, cx| t.ring_collection(5, w, cx));
         redraw(cx);
         assert_eq!(owner(&wb, cx), None, "and closes there");
+    }
+
+    /// R-C4: no fan on a window the Focus stage dimmed, nor under a modal overlay (help, the Add
+    /// drawer, the chat switcher); an open fan closes when one shows.
+    #[gpui::test]
+    fn no_fan_on_a_dimmed_window_or_under_a_modal_overlay(cx: &mut TestAppContext) {
+        let (wb, cx) = open(cx);
+        wb.update(cx, |t, _| {
+            let l = t.live_mut().unwrap();
+            l.model.nodes.extend([
+                node(3, Some(2), Role::User),
+                node(4, Some(3), Role::Assistant),
+                node(5, Some(2), Role::User),
+            ]);
+            l.dirty = true;
+        });
+        redraw(cx);
+        let fans = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
+            let mut w: Vec<WinId> = wb.read_with(cx, |t, _| {
+                t.allowed_fans().iter().map(|((w, _), _)| *w).collect()
+            });
+            w.dedup();
+            w
+        };
+        assert_eq!(fans(&wb, cx), [1, 5], "the chat and its branch");
+        wb.update(cx, |t, cx| {
+            t.toggle(crate::app::workbench::Toggle::Focus, cx)
+        });
+        redraw(cx);
+        assert_eq!(fans(&wb, cx), [1], "the dimmed branch has none");
+        wb.update(cx, |t, cx| {
+            t.toggle(crate::app::workbench::Toggle::Focus, cx)
+        });
+        redraw(cx);
+
+        open_left(&wb, cx);
+        wb.update(cx, |t, _| t.live_mut().unwrap().model.help = true);
+        redraw(cx);
+        assert_eq!(shown(&wb, cx), None, "help closed the open fan");
+        assert!(fans(&wb, cx).is_empty());
+        wb.update(cx, |t, _| t.live_mut().unwrap().model.help = false);
+        type Open = fn(&mut Workbench, bool);
+        let overlays: [(&str, Open); 2] = [
+            ("Add drawer", |t, on| t.add_open = on),
+            ("switcher", |t, on| t.switcher = on.then_some(0)),
+        ];
+        for (what, set) in overlays {
+            wb.update(cx, |t, _| set(t, true));
+            assert!(fans(&wb, cx).is_empty(), "{what}");
+            wb.update(cx, |t, _| set(t, false));
+        }
+        assert_eq!(fans(&wb, cx), [1, 5]);
     }
 
     #[gpui::test]
