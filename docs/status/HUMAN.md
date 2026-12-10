@@ -76,6 +76,31 @@ Things the overnight agent could not do or decide alone. Nothing needed sudo.
       misnamed H8a shots deleted; night 1 logs, page and shots moved to `target-port-run/night1/`; helpers stopped).
       Kept for run 2: worktrees `target-port-run/wt-B` / `wt-C` and their target dirs `target-B` / `target-C`
       (`git worktree remove` them if run 2 is dropped). External-account scripts: `target-port-run/bin/`.
+- [ ] **Port run 2 (part C, 2026-12-08/10), calls and checks for you:**
+      (1) **Fable review of all of part C's fixes owed** (you stopped the run before it): F1a-F5 since the F0 review,
+      plus **other-family (Gemini) reviews owed** for F1a, F2a-F2e, F3, F4, F5 (Gemini out until 2026-12-15; these
+      were reviewed by Claude Opus, same family).
+      (2) Taste calls: C21u keeps branch lines after /clear (the artifact detaches them); C19u shows an empty "Add a
+      description" row (artifact hides it); C12 keeps left popups shut in full screen (artifact opens them over the
+      window); C14 leaves minimised Views in place (artifact stacks them).
+      (3) F2c: a fan near the rail hangs off the window's own edge as in the artifact (reverses 62b81a1's inward
+      shift); a chat flush against the rail has no reachable left fan until you pan. Wanted?
+      (4) Not ported: the artifact's "working" mark at the end of a running thread (over 200 lines; C28). C3 chip
+      thumbnails not drawn. An archived chat has no UI state (C26h finding).
+      (5) e2e flakes (sleep-based waits; rerun passes, never loosened): mention Enter (most frequent; under load the
+      reply can come back empty), first prompt not landing within 10 s while builders compile, expand put-back, C18
+      attempts note-minimise, retry-hover (once, F2d). Splash skip timing in the script is also fragile (R-F2ab).
+      (6) Commit 30b2f08 says "test(e2e)" but also re-applies 25c44b7 (Tidy's section box): left as is on main.
+      (7) Old databases: branches made before the window marks (before 123fb26) could inherit their parent's Auto /
+      Bypass; migrations 0024/0025 start them in Ask (F3, F4). `purge_deleted` still has no caller, so the purge-side
+      fork marking only matters once a startup sweep calls it.
+      (8) Leftover review minors (last batch's review R-F5 said ship): `plan::take_note` is still taken before the user
+      node exists (a failed turn loses the plan-change note); a failed `take_deny_note` fails a turn whose user node is
+      already sent; undo `give_up` per unwritten call untested for Steps; `turns_out` unwritten / disconnect removals
+      untested; the fan rail check covers the left rail only. Earlier minors and nits: PROGRESS "batch F5".
+      (9) Cleanup when you are done with run 2: worktrees `target-port-run/wt-B` / `wt-C` (lanes merged; `git
+      worktree remove`), their target dirs `target-B` / `target-C`, branches `lane-b` / `lane-c`, the
+      `refs/port-safe/*` refs, `target-port-run/tmp/`. Logs, briefs and shots are in `target-port-run/`.
 - [ ] **Persistent processes (ADR 0009), run 6 / review-7:** (1) background shells now die with their parked process
       (killed, evicted, idle timeout, daemon stop): wanted? Recorded trigger: `fixtures/claude/bg_idle.ndjson`, a finished
       shell wakes the CLI into a paid, unseen turn; the daemon kills such a process at once and logs it. (2) The default

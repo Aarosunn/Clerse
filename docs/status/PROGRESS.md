@@ -2,10 +2,11 @@
 
 Current status plus the latest run records; every run must add a record here (CLAUDE.md). Older records: `docs/archive/PROGRESS-2026-11.md` (code and ADRs that cite PROGRESS "Next (v0.1)" P1, the persistent-sessions plan, mean that section there).
 
-## Status (2026-12-08)
-- The overnight port run (`docs/plans/port-run.md`) finished part H (2026-12-08 evening): its state table is
-  `docs/status/port-run-state.md`, its record is the "Port run, night 1" section below, and its morning page is the
-  private artifact "Clerse port run, night 1".
+## Status (2026-12-10)
+- Port run 2 (`docs/plans/port-run-2.md`, part C: the canvas) finished its build and fix batches on 2026-12-10; the
+  owner stopped it before the end-of-C Fable review. State table: `docs/status/port-run-2-state.md`; record: "Port run
+  2, part C" below; morning page: the private artifact "Clerse port run, night 2". Night 1 (part H):
+  `docs/status/port-run-state.md` and its record below.
 - v0 and run 7's v0.1 work are on `main`; the cleanup before the port is done.
 - Tests: see the latest port-run record below; clippy `-D warnings` and `cargo fmt --check` clean on every commit.
 - The commits after 947eb53 (`origin/main`) are not pushed.
@@ -108,6 +109,48 @@ part H as the owner decided (10:55); part C is a later run.
   answers lost on quit, `note_activity` under the mutex, undo matched by call equality, toast casing, always-allow
   wording, the Settings Model row). Older: a reopened chat shows its top (pre-existing); an aside's TaskUpdate changes
   the parent's plan (C27); the btw cost base; plan mode answered on Sonnet with `--model haiku` (C23).
+
+## Port run 2, part C: the canvas (2026-12-08 22:08 → 2026-12-10)
+
+Plan: `docs/plans/port-run-2.md` (owner-approved, hands-off). State: `docs/status/port-run-2-state.md` (batch table
+with port-safe refs, commits, shots and judgement calls). Morning page: private artifact "Clerse port run, night 2".
+Base `b5f9d69` → `main` 626c15b (+ this record): 331 commits (304 non-merge). Not pushed.
+
+- **What changed (part C, ported from the artifact's canvas):**
+  - Lane A (canvas geometry): C0 shared components + `docs/plans/component-map.md`; C5 chat default size; C6 resize
+    handles; C7 reset size (+ View resize); C8 drag; C9 drag carries its section; C10 overlap push-down; C11 Section
+    button; C12 full screen; C13 branch placement; C14 Tidy; C18 retry / edit attempts switcher (ADR 0016); C28
+    verify-and-fix pass.
+  - Lane B (daemon + composer): C20a/C24a slash commands and subagents in the parser and protocol; C19d descriptions
+    on request; C22d file-list RPC; C23d permission modes; C21d /clear; C25d link chain sends changed tabs; C23u mode
+    pill + approvals-off cue; C20b slash menu; C21u /clear in the window; C22u @file completion; C3 composer + menu;
+    C19u description edit; C24b subagent strip; C24c subagent directory.
+  - Lane C (rail and popups): C1 rail; C2a Add menu; C2b Working Note editor; C4 keys sheet; C15 Views list; C16 btw
+    history; C17 hover radials; C25u Progress tab; C26h Hub tapes; C27 part 1 deny note (part 2, per-branch CLI task
+    lists, blocked: HUMAN.md).
+  - Fix rounds: C0fix, A2fix, A3fix, B1fix, C1fix, C1fix2, then the Fable review F0 of all of part C and its fixes
+    F1a, F1b, F2a-F2e, F3, F4 (safety: old forks after a purge lost their window and could inherit Bypass; migrations
+    0024/0025), F5 (leftovers; migration 0026, the deny note is taken by the user node that carries it).
+- **How it was run:** three lanes (A on main, B and C in worktrees, merged into main as each finished). Builders: this
+  session (Opus/Sonnet) early, then a second Claude account (claude2, Opus, effort medium) for every builder and review
+  from 2026-12-09 on (owner); Gemini Neon reviewed by the other family until its quota ran out (to 2026-12-15), after
+  which reviews were Claude Opus, same family. codex and agy Gemini Hydrogen only as read-only helpers claude2 calls
+  (`target-port-run/bin/ask`); claude2 used them twice in the last batches. Every batch got a review or a coordinator
+  diff read; every fix-then-ship was fixed.
+- **How verified:** fmt, clippy `-D warnings` and the touched crates' tests on every commit under memory caps; full
+  nextest + doctests + `scripts/e2e-fake.sh` per batch and at each merge gate (957 passed / 13 skipped at the start →
+  1497 / 13 at the end-of-C gate M13 on 626c15b). UI batches compared Rust and artifact shots of the same state
+  (`target-port-run/shots/`). Real `claude` spend this run: $0 (ledger total still $0.69 of $50).
+- **Not done:** the end-of-C Fable review (owner stopped the run before it); other-family reviews of F1a-F5 (Gemini
+  out); review minors and nits listed in the F5 record below and in HUMAN.md; C27 part 2; the "working" mark at the
+  end of a running thread.
+- **Open questions:** in `docs/status/HUMAN.md` under "Port run 2" (taste calls, e2e flakes, fan near the rail,
+  mislabelled 30b2f08, purge_deleted with no caller, R-F5 minors).
+- **Last review (R-F5, F5):** ship. Minors left: the plan note (`plan::take_note`) is still taken before the user node
+  exists (same failure mode the deny note had); a failed `take_deny_note` fails a turn whose user node is already
+  sent; undo `give_up` runs once per unwritten call of a partly written entry (untested for Steps); `turns_out`'s
+  unwritten and disconnect removals are untested. Nits: the fan's rail check covers the left rail only; the
+  `subagent.list` guard scans all nodes.
 
 ## Port run 2, batch F5: review leftovers (2026-12-10)
 Fixes for R-F2c, R-F2ab, R-F2e, R-F4 and R-F2d findings on `main` (eacf953..1e1dbd1); the run's state file has the
