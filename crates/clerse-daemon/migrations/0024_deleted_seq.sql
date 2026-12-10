@@ -6,8 +6,11 @@
 ALTER TABLE nodes ADD COLUMN deleted_seq INTEGER NULL;
 
 -- Rows deleted before this migration: the newest node made no later than the deletion, which
--- keeps the old reading (a tie counts as made before). If none qualifies (the clock stepped
--- back), every node counts as made before it, so a doubtful fork stays a window of its own.
+-- keeps the old reading (a tie counts as made before). This trusts the clock the column replaces,
+-- so it is exactly as right as the old comparison and no safer: after a clock step back, a fork
+-- made before the deletion can get a `deleted_seq` below its id and count as made after it (the
+-- continuation). The second fallback (every node counts as made before) runs only when no node at
+-- all, not even the chat's root, has `created_at <= deleted_at`, which almost never happens.
 UPDATE nodes
 SET deleted_seq = COALESCE(
     (SELECT MAX(m.id) FROM nodes m WHERE m.created_at <= nodes.deleted_at),

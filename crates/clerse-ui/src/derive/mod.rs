@@ -145,7 +145,8 @@ pub struct DaemonWindow {
     /// The shown chain's last node: what the calls name.
     pub tip: NodeId,
     /// The head the daemon's answer for `tip` named (`Model::daemon_window`); until one came, the
-    /// chain's nearest retry / edit attempt, else its first node.
+    /// head named for the nearest node before it, else the chain's nearest retry / edit attempt,
+    /// else its first node (`known_or_guessed_head`).
     pub head: NodeId,
 }
 
@@ -741,6 +742,25 @@ pub(crate) fn attempts_of(
         [] => vec![first],
         m => m.iter().map(|&i| nodes[i].id).collect(),
     }
+}
+
+/// True when a node in the subtree of any of `tops` (themselves included) is streaming: a turn
+/// still runs there, perhaps waiting for an approval.
+pub(crate) fn streaming_under(nodes: &[Node], tops: &[NodeId]) -> bool {
+    let mut kids: HashMap<NodeId, Vec<&Node>> = HashMap::new();
+    for n in nodes {
+        if let Some(p) = n.parent_id {
+            kids.entry(p).or_default().push(n);
+        }
+    }
+    let mut stack: Vec<&Node> = nodes.iter().filter(|n| tops.contains(&n.id)).collect();
+    while let Some(n) = stack.pop() {
+        if n.status == NodeStatus::Streaming {
+            return true;
+        }
+        stack.extend(kids.get(&n.id).into_iter().flatten());
+    }
+    false
 }
 
 mod attempts;

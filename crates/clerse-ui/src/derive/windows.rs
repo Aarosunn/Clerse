@@ -204,7 +204,7 @@ pub(super) fn thread_win(
     // The daemon's window the chain on screen continues: its mode and `/clear` epoch.
     let daemon = head.and(nodes.last()).map(|tip| DaemonWindow {
         tip: tip.id,
-        head: (model.daemon_window(tip.id)).unwrap_or_else(|| guessed_head(&nodes, tip)),
+        head: known_or_guessed_head(model, &nodes, tip),
     });
     if let Some(w) = daemon {
         d.daemon_window.insert(id, w);
@@ -425,16 +425,24 @@ pub(super) fn thread_win(
     }
 }
 
-/// What the pill and the `/clear` divider read until the daemon names the head of the window a
-/// thread's shown chain (head first, `tip` last) continues ([`DaemonWindow`]): its nearest retry /
-/// edit attempt, else its first node. Usually right (the daemon makes every retry or edit a
-/// window of its own, and forks start threads of their own), but only the daemon knows its
-/// boundaries (an old branch or fork can sit inside a thread), so no call is ever named by it.
-fn guessed_head(chain: &[&Node], tip: &Node) -> NodeId {
-    (chain.iter().rev())
-        .find(|n| n.content.resend_of.is_some())
-        .or(chain.first())
-        .map_or(tip.id, |n| n.id)
+/// The head of the daemon window a thread's shown chain (head first, `tip` last) continues, as
+/// far as the daemon has named it ([`DaemonWindow`]). Walking back from `tip`: the head the
+/// daemon's answer named for the nearest node (a new tip waits for its own answer, and the chain
+/// before it still continues that window), unless a retry / edit attempt comes first (it starts a
+/// window of its own). With nothing named, the guess: that attempt, else the chain's first node.
+/// The guess is usually right (the daemon makes every retry or edit a window of its own, and forks
+/// start threads of their own), but only the daemon knows its boundaries (an old branch or fork
+/// can sit inside a thread), so no call is ever named by it.
+fn known_or_guessed_head(model: &Model, chain: &[&Node], tip: &Node) -> NodeId {
+    for n in chain.iter().rev() {
+        if let Some(head) = model.daemon_window(n.id) {
+            return head;
+        }
+        if n.content.resend_of.is_some() {
+            return n.id;
+        }
+    }
+    chain.first().map_or(tip.id, |n| n.id)
 }
 
 /// What a chat's tab says. A pending request wins; a streaming node is one of the four live

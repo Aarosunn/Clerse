@@ -1,8 +1,8 @@
 //! Per-window permission modes (`chat.set_mode`, `chat.get_mode`, `chat_mode_updated`; ADR 0013).
 //!
 //! Each chat or branch window owns its permission mode, stored in the `settings` table under
-//! `window:<head>/permission_mode` (migration 0023 only backfills marks for branches made before
-//! they existed). `settings.set` is blocked from touching
+//! `window:<head>/permission_mode` (migrations 0023 and 0025 only backfill marks for branches and
+//! forks made before they existed). `settings.set` is blocked from touching
 //! `window:*` or `permission_mode`, and the daemon never reads any global setting or environment
 //! variable for permission mode, so `Auto` and `Bypass` reach the CLI ONLY from a user's explicit
 //! `chat.set_mode` pick for that window.

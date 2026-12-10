@@ -635,6 +635,79 @@ mod tests {
         assert_eq!(seq(4), None);
     }
 
+    /// R-F3: an old fork (no mark) is a window only while the sibling it forked beside is in
+    /// `nodes`. Purging that deleted sibling must not make the fork the continuation of a Bypass
+    /// parent. `late` forked beside `fork` after the sibling's deletion: marking `fork` first must
+    /// not turn `late` into the continuation either.
+    #[test]
+    fn an_old_fork_stays_in_ask_after_its_deleted_sibling_is_purged() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("clerse.db")).unwrap();
+        let proj = store.add_project("/tmp/purged-sibling", "demo").unwrap().id;
+        let r = user_or_reply(&store, proj, None, Role::User);
+        let a1 = user_or_reply(&store, proj, Some(r), Role::Assistant);
+        let u2 = user_or_reply(&store, proj, Some(a1), Role::User);
+        user_or_reply(&store, proj, Some(u2), Role::Assistant);
+        let fork = user_or_reply(&store, proj, Some(a1), Role::User);
+        let fork_reply = user_or_reply(&store, proj, Some(fork), Role::Assistant);
+        store
+            .set_setting(&format!("window:{r}"), "permission_mode", &json!("bypass"))
+            .unwrap();
+        assert!(store.soft_delete_node(u2).unwrap());
+        let late = user_or_reply(&store, proj, Some(a1), Role::User);
+
+        assert!(store.purge_deleted(i64::MAX).unwrap() > 0);
+        assert!(store.get_node(u2).unwrap().is_none(), "u2 was purged");
+        for (node, head) in [(fork, fork), (fork_reply, fork), (late, late)] {
+            assert_eq!(store.window_head(node).unwrap(), Some(head), "node {node}");
+            let mode = crate::features::mode::get_for_head(&store, head).unwrap();
+            assert_eq!(mode, clerse_protocol::PermissionMode::Ask, "node {node}");
+        }
+        let line: Vec<NodeId> = store.window_line(r).unwrap().iter().map(|n| n.id).collect();
+        assert_eq!(line, [r, a1]);
+    }
+
+    /// Migration 0025 marks the user children rule 4 classifies as forked off today, all at once,
+    /// and nothing else; a mode already picked is kept.
+    #[test]
+    fn migration_25_marks_old_forks_window_heads_in_ask() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v24.db");
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        crate::data::store::migrate(&conn, &crate::data::store::MIGRATIONS[..24]).unwrap();
+        conn.execute_batch(
+            r#"INSERT INTO projects (id, path, name, created_at) VALUES (1, '/a', 'a', 0);
+             INSERT INTO nodes (id, project_id, parent_id, role, status, content_json, created_at, updated_at, deleted_at, deleted_seq) VALUES
+                 (1, 1, NULL, 'user', 'done', '{}', 1, 1, NULL, NULL),
+                 (2, 1, 1, 'assistant', 'done', '{}', 2, 2, NULL, NULL),
+                 (3, 1, 2, 'user', 'done', '{}', 3, 3, 9, 4),               -- deleted after 4 was made
+                 (4, 1, 2, 'user', 'done', '{}', 4, 4, NULL, NULL),         -- forked beside 3
+                 (5, 1, 2, 'user', 'done', '{}', 5, 5, NULL, NULL),         -- forked beside 4
+                 (6, 1, 2, 'user', 'done', '{"resend_of":3}', 6, 6, NULL, NULL),
+                 (7, 1, 2, 'user', 'done', '{}', 7, 7, NULL, NULL),         -- the user set Bypass
+                 (8, 1, 1, 'assistant', 'done', '{}', 8, 8, NULL, NULL),    -- not a user node
+                 (9, 1, 8, 'user', 'done', '{}', 9, 9, 10, 9),
+                 (11, 1, 8, 'user', 'done', '{}', 11, 11, NULL, NULL);      -- sent after 9's deletion
+             INSERT INTO settings (scope, key, value_json) VALUES
+                 ('window:1', 'permission_mode', '"bypass"'),
+                 ('window:7', 'permission_mode', '"bypass"');"#,
+        )
+        .unwrap();
+        drop(conn);
+        let store = Store::open(&path).unwrap();
+        let mode =
+            |id: NodeId| (store.get_setting(&format!("window:{id}"), "permission_mode")).unwrap();
+        for id in [4, 5] {
+            assert_eq!(mode(id), Some(json!("ask")), "node {id}");
+        }
+        assert_eq!(mode(7), Some(json!("bypass")), "a picked mode is kept");
+        assert_eq!(mode(1), Some(json!("bypass")), "the root keeps its own");
+        for id in [3, 6, 8, 9, 11] {
+            assert_eq!(mode(id), None, "node {id} did not fork off");
+        }
+        assert_eq!(store.window_head(11).unwrap(), Some(1));
+    }
+
     #[test]
     fn window_boundary_functions_agree_on_random_dags() {
         let mut rng = Rng(0x5EED_CAFE_B1F1_0001);

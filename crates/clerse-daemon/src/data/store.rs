@@ -45,7 +45,14 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/0022_aside_deny_note.sql"),
     include_str!("../../migrations/0023_old_window_heads.sql"),
     include_str!("../../migrations/0024_deleted_seq.sql"),
+    MARK_FORKED_OFF_HEADS,
 ];
+
+/// Marks every user child that the window rule's rule 4 classifies as forked off (an older
+/// candidate sibling existed when it was made) a window head in Ask; idempotent, never loosens a
+/// mode. Migration 0025 for old data; [`Store::purge_deleted`] runs it again before it removes
+/// the deleted siblings rule 4 reads.
+const MARK_FORKED_OFF_HEADS: &str = include_str!("../../migrations/0025_old_fork_heads.sql");
 
 pub type DbResult<T> = rusqlite::Result<T>;
 
@@ -527,6 +534,9 @@ impl Store {
     pub fn purge_deleted(&self, cutoff: i64) -> DbResult<usize> {
         let mut db = self.db();
         let tx = db.transaction()?;
+        // A fork made before window marks is a window only while the older sibling it forked
+        // beside is in `nodes`: mark it before that sibling's row goes (R-F3).
+        tx.execute_batch(MARK_FORKED_OFF_HEADS)?;
         tx.execute_batch(
             "CREATE TEMP TABLE IF NOT EXISTS purge(id INTEGER PRIMARY KEY); DELETE FROM purge;",
         )?;
