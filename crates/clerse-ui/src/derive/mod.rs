@@ -145,7 +145,8 @@ pub struct DaemonWindow {
     /// The shown chain's last node: what the calls name.
     pub tip: NodeId,
     /// The head the daemon's answer for `tip` named (`Model::daemon_window`); until one came, the
-    /// chain's nearest retry / edit attempt, else its first node.
+    /// head named for the nearest node before it, else the chain's nearest retry / edit attempt,
+    /// else its first node (`known_or_guessed_head`).
     pub head: NodeId,
 }
 

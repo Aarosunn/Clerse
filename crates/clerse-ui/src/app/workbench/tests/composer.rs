@@ -874,6 +874,26 @@ fn mode_and_clear_follow_the_head_the_daemons_answer_names(cx: &mut TestAppConte
         (items.iter()).any(|i| matches!(i, Item::Cleared { fresh: true }))
     });
     assert!(fresh, "the divider reads the answered head's epoch");
+    // A message sent here makes a new tip: until the daemon answers for it, the head already
+    // named for the chain before it stands, never the guess (the root, in Bypass).
+    let before = mode_of(cx);
+    assert_ne!(before, Some(P::Bypass));
+    for n in [
+        node(5, Some(4), Role::User),
+        node(6, Some(5), Role::Assistant),
+    ] {
+        incoming(
+            &wb,
+            cx,
+            Incoming::msg(ServerMsg::event(Event::NodeCreated { node: n })),
+        );
+    }
+    assert!(sent_all(&wb, cx).contains(&Call::ChatGetMode { node_id: 6 }));
+    assert_eq!(
+        mode_of(cx),
+        before,
+        "the answered head's mode, not the root's"
+    );
 }
 
 #[gpui::test]
