@@ -168,3 +168,21 @@ batch row.
   width estimate / scrolling row, `replace` dropping agents spawned after the read) and nits (`topmost_unfolded` doc,
   `about_row` CR, description field cap shot).
 - **How verified:** each fix's test seen red, per-commit gate; batch gate in the run's state file.
+
+## Review fix 1: tree-walk indexes (2026-12-10)
+BR5 "suggested fix batch" 1 (BR1 index finding), commit `6d46fe2`. Headless builder run, owner-approved.
+- **What changed:** migration 0027 adds `nodes_by_parent` on `nodes(parent_id)` and `nodes_by_session` on
+  `nodes(claude_session_id)`. Root cause: every step of a window walk (`window_children` → `window_head`,
+  `window_line`, `child_left`) and of `line_tip` read the whole `nodes` table under the store lock, and
+  `session_cost_base` scanned it once per turn. `WINDOW_CHILDREN`, `LINE_TIP` and `SESSION_COST_BASE` are now consts
+  so the test plans the exact SQL the store runs.
+- **How verified:** `migration_27_indexes_the_tree_walks_and_the_session_lookup` builds a version-26 DB with rows,
+  opens it (rows intact, walks read them), and checks with `EXPLAIN QUERY PLAN` that each query uses its index and
+  scans no `nodes`. Seen red before the migration (`SCAN nodes`). BR1's timing repro, run from a scratch copy (not
+  committed), debug build, 2000-node chat in a 32k-node DB: `window_head` 19.5 s → 0.22 s, `window_line` 40.9 s →
+  0.24 s, `line_tip` 0.78 s → 9 ms, `cost_report` 2.0 s → 0.25 s, `session_cost_base` 25 ms → 0.6 ms, `child_left`
+  22 ms → 0.1 ms. Gate: nextest 1498 passed / 13 skipped, doc tests clean, clippy `-D warnings`, `cargo fmt --check`.
+- **Open questions:** no other index added. `current_window_sessions` (0.25 s) reads every visible node by design
+  (the transcript sweep), one pass, not per step. `window_head` is still ~0.1 ms per node on the line (point lookups
+  plus JSON decode); fine at this size, worth a look only if chats reach many thousands of turns.
+  `line_tip`'s btw-branch list scans `asides` once per query (small table).
