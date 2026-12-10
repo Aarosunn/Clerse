@@ -861,9 +861,27 @@ mod tests {
         }
     }
 
-    /// A colour written out on `line`: a `0x` / `0X` run of 6 or 8 hex digits (`_` separators
-    /// allowed), a `"#RRGGBB"` string, or an `rgb(` / `rgba(` / `hsla(` call on literal numbers.
+    /// `line` without a trailing `//` comment (one inside a string literal is kept).
+    fn code_of(line: &str) -> &str {
+        let b = line.as_bytes();
+        let (mut in_str, mut i) = (false, 0);
+        while i < b.len() {
+            match b[i] {
+                b'\\' if in_str => i += 1,
+                b'"' => in_str = !in_str,
+                b'/' if !in_str && b.get(i + 1) == Some(&b'/') => return &line[..i],
+                _ => {}
+            }
+            i += 1;
+        }
+        line
+    }
+
+    /// A colour written out in `line`'s code (a trailing `//` comment is skipped): a `0x` / `0X`
+    /// run of 6 or 8 hex digits (`_` separators allowed), a `"#RRGGBB"` or `"#RGB"` string, an
+    /// `rgb(` / `rgba(` / `hsla(` call on literal numbers, or gpui's `white()` / `black()`.
     fn colour_literal(line: &str) -> bool {
+        let line = code_of(line);
         let b = line.as_bytes();
         let word_start =
             |i: usize| i == 0 || !(b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_');
@@ -878,8 +896,16 @@ mod tests {
                 && matches!(digits, 6 | 8)
         });
         let hash = (0..b.len()).any(|i| {
-            b[i] == b'#' && b.len() >= i + 7 && b[i + 1..i + 7].iter().all(u8::is_ascii_hexdigit)
+            let six = b.len() >= i + 7 && b[i + 1..i + 7].iter().all(u8::is_ascii_hexdigit);
+            let three = i > 0
+                && b[i - 1] == b'"'
+                && b.get(i + 4) == Some(&b'"')
+                && b[i + 1..i + 4].iter().all(u8::is_ascii_hexdigit);
+            b[i] == b'#' && (six || three)
         });
+        let named = ["white()", "black()"]
+            .iter()
+            .any(|f| line.match_indices(f).any(|(i, _)| word_start(i)));
         let call = ["rgb(", "rgba(", "hsla("].iter().any(|f| {
             line.match_indices(f).any(|(i, _)| {
                 word_start(i)
@@ -888,7 +914,7 @@ mod tests {
                         .starts_with(|c: char| c.is_ascii_digit() || c == '.' || c == '-')
             })
         });
-        hex || hash || call
+        hex || hash || call || named
     }
 
     #[test]
@@ -901,6 +927,10 @@ mod tests {
             "let c = hsla(0., 0., 0., 1.);",
             "let c = rgb(16777215);",
             r##"let c = "#8A4A3B";"##,
+            r##"let c = "#fff";"##,
+            "let c = gpui::white();",
+            "let c = black();",
+            "let c = rgb(0xAABBCC); // a note",
         ] {
             assert!(colour_literal(bad), "{bad}");
         }
@@ -910,6 +940,10 @@ mod tests {
             "let c = hsla(h, s, l, a);",
             "#[derive(Debug)]",
             "let id = word0x123456;",
+            "let c = rgb(tokens::APP); // was 0xAABBCC",
+            "let c = tokens::INK; // #8A4A3B, black()",
+            r##"let url = "http://x"; // "#fff""##,
+            "let off = off_white();",
         ] {
             assert!(!colour_literal(fine), "{fine}");
         }
