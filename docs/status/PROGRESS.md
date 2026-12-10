@@ -108,3 +108,20 @@ part H as the owner decided (10:55); part C is a later run.
   answers lost on quit, `note_activity` under the mutex, undo matched by call equality, toast casing, always-allow
   wording, the Settings Model row). Older: a reopened chat shows its top (pre-existing); an aside's TaskUpdate changes
   the parent's plan (C27); the btw cost base; plan mode answered on Sonnet with `--model haiku` (C23).
+
+## Port run 2, batch F5: review leftovers (2026-12-10)
+Fixes for R-F2c, R-F2ab, R-F2e, R-F4 and R-F2d findings on `main` (eacf953..1e1dbd1); the run's state file has the
+batch row.
+- **Notes the reviews asked to record:**
+  - `30b2f08` says "test(e2e)" but also re-applies `25c44b7` (Tidy's section box + its test); on its own it fails the
+    e2e spots after Tidy until `1749616`. Bisecting with `scripts/e2e-fake.sh` lands there (R-F2e 3; not rewritten).
+  - Tidy keeps tiling Views and placing branches from the chat's rect, not `Win::footprint` (R-F2e 2): the artifact's
+    `C.tidy` does the same; only the section box counts the subagent strip (comment in `canvas/tidy.rs`).
+  - A Viewer drag still passes no drawn origin, so R-A9's "undo of a first placement wipes a later resize" can still
+    happen on that path (R-F2ab, open).
+- **Left for a later batch:** R-F2c nits (fan ids keyed by fan, gallery tip titles), R-F4 nits (`code_of` char
+  literals, `known_or_guessed_head` cache), R-F2d nits (composer send button sharing `slash_key`'s body, status hidden
+  only while suggestion rows draw, e2e `sleep 0.6`), R-F2ab minors (e2e splash skip, splash 50 ms test clock, agent tab
+  width estimate / scrolling row, `replace` dropping agents spawned after the read) and nits (`topmost_unfolded` doc,
+  `about_row` CR, description field cap shot).
+- **How verified:** each fix's test seen red, per-commit gate; batch gate in the run's state file.
