@@ -728,6 +728,9 @@ pub fn is_task_tool(name: &str) -> bool {
 /// Settings key holding a project's fork heads (scope `project:<id>`).
 pub const FORK_HEADS_KEY: &str = "ui.fork_heads";
 
+/// Status when a branch is closed while a turn in it runs (`Model::delete_branch`).
+pub const BRANCH_STILL_RUNNING: &str = "Stop the branch's running turn first, then close it";
+
 /// `text` on one line, at most `max` characters, "…" when cut.
 fn one_line(text: &str, max: usize) -> String {
     let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");

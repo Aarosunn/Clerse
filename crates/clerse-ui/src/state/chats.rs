@@ -143,8 +143,16 @@ impl Model {
     /// Delete a branch (the node it starts at and everything under it), with every retry / edit
     /// of its first message: each is its own node beside the head, so deleting only the head
     /// would leave the shown attempt on the canvas. No confirm; `u` restores them all at once.
+    ///
+    /// Refused while a turn under any attempt runs (awaiting an approval included): the daemon
+    /// would refuse that one `node.delete`, the others would go, and the refusal drops the whole
+    /// undo entry, leaving the branch half-deleted with no way back.
     pub fn delete_branch(&mut self, node_id: NodeId) -> Vec<Call> {
         let attempts = crate::derive::attempts_of(&self.nodes, &self.window_heads(), node_id);
+        if crate::derive::streaming_under(&self.nodes, &attempts) {
+            self.status = BRANCH_STILL_RUNNING.into();
+            return Vec::new();
+        }
         self.act(
             "delete branch",
             (attempts.iter())

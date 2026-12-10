@@ -211,6 +211,42 @@ fn equal_calls_from_two_surfaces_settle_by_request_id() {
     assert_eq!(m.undo().len(), 1, "the canvas's close went through");
 }
 
+/// R-F3: the daemon refuses `node.delete` while a turn under the node runs, and one refused
+/// delete drops the branch's whole undo entry. So the close is refused here, before anything is
+/// sent, while a turn under any attempt of the branch's first message runs (an approval it waits
+/// for included: the turn is still streaming).
+#[test]
+fn a_branch_with_a_running_turn_under_any_attempt_is_not_closed() {
+    let mut m = model();
+    let mut retry = node(5, Some(2), Role::User);
+    retry.content.resend_of = Some(3);
+    let mut deep = node(8, Some(7), Role::Assistant);
+    deep.status = NodeStatus::Streaming;
+    let mut nodes = m.nodes.clone();
+    nodes.extend([
+        retry,
+        node(6, Some(5), Role::Assistant),
+        node(7, Some(6), Role::User),
+        deep,
+    ]);
+    m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
+    m.fork_heads.insert(3);
+    assert!(m.delete_branch(3).is_empty());
+    assert_eq!(m.status, BRANCH_STILL_RUNNING);
+    assert!(m.undo().is_empty(), "nothing to undo");
+    // Once the turn ends, the close goes through.
+    let mut done = m.nodes.clone();
+    done.iter_mut().for_each(|n| n.status = NodeStatus::Done);
+    m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(done)));
+    assert_eq!(
+        m.delete_branch(3),
+        vec![
+            Call::NodeDelete { node_id: 3 },
+            Call::NodeDelete { node_id: 5 }
+        ]
+    );
+}
+
 #[test]
 fn deletes_and_close_are_undone_and_redone_with_their_calls() {
     let mut m = model();

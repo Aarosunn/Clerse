@@ -743,6 +743,25 @@ pub(crate) fn attempts_of(
     }
 }
 
+/// True when a node in the subtree of any of `tops` (themselves included) is streaming: a turn
+/// still runs there, perhaps waiting for an approval.
+pub(crate) fn streaming_under(nodes: &[Node], tops: &[NodeId]) -> bool {
+    let mut kids: HashMap<NodeId, Vec<&Node>> = HashMap::new();
+    for n in nodes {
+        if let Some(p) = n.parent_id {
+            kids.entry(p).or_default().push(n);
+        }
+    }
+    let mut stack: Vec<&Node> = nodes.iter().filter(|n| tops.contains(&n.id)).collect();
+    while let Some(n) = stack.pop() {
+        if n.status == NodeStatus::Streaming {
+            return true;
+        }
+        stack.extend(kids.get(&n.id).into_iter().flatten());
+    }
+    false
+}
+
 mod attempts;
 mod format;
 mod items;

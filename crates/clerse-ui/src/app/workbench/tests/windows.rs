@@ -249,6 +249,36 @@ fn closing_a_branch_deletes_every_attempt_of_its_first_message(cx: &mut TestAppC
     );
 }
 
+/// R-F3: the x of a branch whose retry is still answering sends nothing and says to stop it
+/// first (the daemon would refuse that one delete and the undo entry would be lost).
+#[gpui::test]
+fn closing_a_branch_with_a_running_attempt_sends_nothing(cx: &mut TestAppContext) {
+    cx.update(crate::app::bind_keys);
+    let mut m = live_model();
+    let mut retry = node(5, Some(2), Role::User);
+    retry.content.resend_of = Some(3);
+    let mut running = node(6, Some(5), Role::Assistant);
+    running.status = clerse_protocol::NodeStatus::Streaming;
+    let nodes = vec![
+        node(1, None, Role::User),
+        node(2, Some(1), Role::Assistant),
+        node(3, Some(2), Role::User),
+        node(4, Some(3), Role::Assistant),
+        retry,
+        running,
+    ];
+    m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
+    m.fork_heads.insert(3);
+    let (wb, cx) = cx.add_window_view(|w, cx| Workbench::with_model(m, w, cx));
+    cx.run_until_parked();
+    sent(&wb, cx);
+    wb.update_in(cx, |t, w, cx| t.win_event(WinEvent::Close(3), w, cx));
+    cx.run_until_parked();
+    assert_eq!(sent(&wb, cx), []);
+    let status = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone());
+    assert_eq!(status, crate::state::BRANCH_STILL_RUNNING);
+}
+
 /// V010 §1, §3: a drag is saved to the workspace's layout (`canvas.set`) and `u` / `ctrl-r`
 /// take the move back and do it again.
 #[gpui::test]
