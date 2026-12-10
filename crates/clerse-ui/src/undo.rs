@@ -17,7 +17,7 @@
 //! token, so it can never take an entry's place.
 
 use clerse_protocol::{Call, CanvasLayout, ProjectId, WindowKind, WindowPlacement};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 /// Where an action happened. The canvas has one stack per workspace (each has its own canvas).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -220,7 +220,7 @@ fn cap(s: Surface) -> usize {
 }
 
 /// What a call that carries an entry does for it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Kind {
     /// The action itself, as recorded ([`Undo::push`]).
     Action,
@@ -234,7 +234,7 @@ pub enum Kind {
 pub struct Token(u64);
 
 /// The entry a call belongs to, and what the call does for it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Carried {
     pub entry: u64,
     pub kind: Kind,
@@ -259,6 +259,10 @@ pub struct Undo {
     /// Written calls that carry an entry, by request id, until the daemon answers them
     /// ([`Undo::answered`]) or the socket closes under them ([`Undo::lost`]).
     in_flight: HashMap<u64, Carried>,
+    /// Actions and steps of which some call was written while others still wait in `unsent`:
+    /// part of them reached the daemon, so a later call that fails to be written does not undo
+    /// the whole ([`Undo::unwritten`]).
+    partly_written: HashSet<Carried>,
 }
 
 impl Undo {
@@ -318,15 +322,36 @@ impl Undo {
         (out, left)
     }
 
-    fn take_unsent(&mut self, token: Token) -> Option<Carried> {
+    fn take_unsent(&mut self, token: Token) -> Option<(Carried, bool)> {
         let i = self.unsent.iter().position(|(t, _, _)| *t == token)?;
-        self.unsent.remove(i).map(|(_, _, k)| k)
+        self.remove_unsent(i)
+    }
+
+    /// Takes handed-out call `i` off `unsent`: what it carries, and whether another call of the
+    /// same action or step was already written ([`Undo::partly_written`], forgotten with its last
+    /// call).
+    fn remove_unsent(&mut self, i: usize) -> Option<(Carried, bool)> {
+        let (_, _, k) = self.unsent.remove(i)?;
+        let partly = if self.waits(k) {
+            self.partly_written.contains(&k)
+        } else {
+            self.partly_written.remove(&k)
+        };
+        Some((k, partly))
+    }
+
+    /// Some call of `k` still waits to be written.
+    fn waits(&self, k: Carried) -> bool {
+        self.unsent.iter().any(|(_, _, c)| *c == k)
     }
 
     /// The connection wrote the call of `token` as request `req`: its answer is paired by that id.
     pub fn wrote(&mut self, req: u64, token: Token) {
-        if let Some(k) = self.take_unsent(token) {
+        if let Some((k, _)) = self.take_unsent(token) {
             self.in_flight.insert(req, k);
+            if self.waits(k) {
+                self.partly_written.insert(k);
+            }
         }
     }
 
@@ -344,7 +369,7 @@ impl Undo {
     /// [`Undo::answered`] for the newest handed-out call equal to `call`.
     pub fn answered_unsent(&mut self, call: &Call, refused: bool) -> Option<Carried> {
         let i = self.unsent.iter().rposition(|(_, c, _)| c == call)?;
-        let (_, _, k) = self.unsent.remove(i)?;
+        let (k, _) = self.remove_unsent(i)?;
         Some(self.settle(k, refused))
     }
 
@@ -365,9 +390,18 @@ impl Undo {
     /// Writing the call of `token` failed: it never reached the daemon, so whatever it did for
     /// its entry did not happen. An action that did not happen must not be taken back, and an
     /// undo or redo that did not happen leaves the entry on the wrong side: either way the entry
-    /// leaves the stack.
+    /// leaves the stack. But when another call of the same action or step was written, part of
+    /// it did happen: it is given up instead ([`Undo::lost`]), so an action keeps its entry.
     pub fn unwritten(&mut self, token: Token) {
-        if let Some(k) = self.take_unsent(token) {
+        if let Some((k, partly)) = self.take_unsent(token) {
+            self.not_written(k, partly);
+        }
+    }
+
+    fn not_written(&mut self, k: Carried, partly: bool) {
+        if partly {
+            self.give_up(k);
+        } else {
             self.drop_entry(k.entry);
         }
     }
@@ -375,7 +409,7 @@ impl Undo {
     /// The call of `token` is not in the batch being written ([`Undo::tokens_for`]'s leftovers):
     /// it is given up ([`Undo::lost`]), not known to have failed.
     pub fn skipped(&mut self, token: Token) {
-        if let Some(k) = self.take_unsent(token) {
+        if let Some((k, _)) = self.take_unsent(token) {
             self.give_up(k);
         }
     }
@@ -395,9 +429,8 @@ impl Undo {
         for k in lost {
             self.give_up(k);
         }
-        let unwritten: Vec<Carried> = self.unsent.drain(..).map(|(_, _, k)| k).collect();
-        for k in unwritten {
-            self.drop_entry(k.entry);
+        while let Some((k, partly)) = self.remove_unsent(0) {
+            self.not_written(k, partly);
         }
     }
 
@@ -714,6 +747,44 @@ mod tests {
         u.drop_in_flight();
         assert_eq!(u.undo(c).unwrap().redo, [Call::NodeDelete { node_id: 4 }]);
         assert!(u.undo(c).is_none(), "the unwritten delete of 5 left");
+    }
+
+    /// R-F2ab: an action of two calls whose first was written and second failed to be: the
+    /// first changed the daemon, so `u` must still take it back. With none written it leaves.
+    #[test]
+    fn an_action_written_in_part_keeps_its_entry() {
+        let mut u = Undo::default();
+        let c = Surface::Canvas(1);
+        let two = |a, b| {
+            Entry::new(
+                "delete branches",
+                vec![
+                    Call::NodeRestore { node_id: a },
+                    Call::NodeRestore { node_id: b },
+                ],
+                vec![
+                    Call::NodeDelete { node_id: a },
+                    Call::NodeDelete { node_id: b },
+                ],
+            )
+        };
+        u.push(c, two(1, 2));
+        write(&mut u, 1, &Call::NodeDelete { node_id: 1 });
+        fail(&mut u, &Call::NodeDelete { node_id: 2 });
+        assert!(u.can_undo(c), "delete 1 happened: the entry stays");
+        u.push(c, two(3, 4));
+        fail(&mut u, &Call::NodeDelete { node_id: 3 });
+        fail(&mut u, &Call::NodeDelete { node_id: 4 });
+        assert_eq!(
+            u.undo(c).unwrap().redo[0],
+            Call::NodeDelete { node_id: 1 },
+            "nothing of 3 / 4 happened: that entry left"
+        );
+        // The same through a closed socket: one written, one still waiting.
+        u.push(c, two(5, 6));
+        write(&mut u, 2, &Call::NodeDelete { node_id: 5 });
+        u.drop_in_flight();
+        assert_eq!(u.undo(c).unwrap().redo[0], Call::NodeDelete { node_id: 5 });
     }
 
     /// H2b review: the daemon's answer can say what the undo must send (`collection.delete`
