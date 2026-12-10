@@ -156,9 +156,14 @@ impl Workbench {
         let Some(l) = self.live_ref() else {
             return vec![];
         };
-        // A modal overlay over the canvas (help, the Add drawer, the chat switcher) takes the
-        // pointer: no fan opens, and an open one closes.
-        let modal = l.model.help || self.add_open || self.switcher.is_some();
+        // A modal overlay over the canvas (help, the Add drawer, the chat switcher, a composer's
+        // controls popover, the launch splash) takes the pointer: no fan opens, and an open one
+        // closes.
+        let modal = l.model.help
+            || self.add_open
+            || self.switcher.is_some()
+            || self.controls.open.is_some()
+            || self.splash.is_some();
         if !self.on_canvas()
             || self.scene.is_expanded()
             || modal
@@ -1095,9 +1100,15 @@ mod tests {
         assert!(fans(&wb, cx).is_empty());
         wb.update(cx, |t, _| t.live_mut().unwrap().model.help = false);
         type Open = fn(&mut Workbench, bool);
-        let overlays: [(&str, Open); 2] = [
+        let overlays: [(&str, Open); 4] = [
             ("Add drawer", |t, on| t.add_open = on),
             ("switcher", |t, on| t.switcher = on.then_some(0)),
+            ("controls popover", |t, on| {
+                t.controls.open = on.then_some((crate::app::ui_state::Menu::Model, 1))
+            }),
+            ("splash", |t, on| {
+                t.splash = on.then(crate::chat::live::Splash::new)
+            }),
         ];
         for (what, set) in overlays {
             wb.update(cx, |t, _| set(t, true));
