@@ -247,6 +247,47 @@ fn a_branch_with_a_running_turn_under_any_attempt_is_not_closed() {
     );
 }
 
+/// R-F4: a retry or a message for the branch written but not answered yet has no node to see,
+/// and the daemon would refuse the delete under it the same way: the close is refused until the
+/// daemon answers (or the call fails), then it goes through.
+#[test]
+fn a_branch_is_not_closed_while_a_turn_for_it_is_on_its_way() {
+    let mut m = model();
+    let retry = Call::TurnResend {
+        node_id: 3,
+        prompt: None,
+    };
+    let t = m.batch_tokens(std::slice::from_ref(&retry));
+    m.on_sent(1, t[0]);
+    assert!(m.delete_branch(3).is_empty(), "the retry is on its way");
+    assert_eq!(m.status, BRANCH_STILL_RUNNING);
+    m.on_answer(1, &retry, Err(rpc(ErrorCode::Busy)));
+    assert_eq!(m.delete_branch(3), vec![Call::NodeDelete { node_id: 3 }]);
+    // A message under the branch's first one, lost with the socket: no longer on its way.
+    m.undo();
+    let send = Call::TurnSend {
+        node_id: 3,
+        prompt: "go on".into(),
+        options: Default::default(),
+        attachments: vec![],
+    };
+    m.batch_tokens(std::slice::from_ref(&send));
+    m.on_sent(2, None);
+    assert!(m.delete_branch(3).is_empty(), "the message is on its way");
+    m.on_lost(2, &send);
+    assert!(!m.delete_branch(3).is_empty());
+    // A message outside the branch (from the chat's first message) does not hold it.
+    m.undo();
+    let other = Call::TurnSend {
+        node_id: 1,
+        prompt: "elsewhere".into(),
+        options: Default::default(),
+        attachments: vec![],
+    };
+    m.batch_tokens(std::slice::from_ref(&other));
+    assert!(!m.delete_branch(3).is_empty());
+}
+
 #[test]
 fn deletes_and_close_are_undone_and_redone_with_their_calls() {
     let mut m = model();

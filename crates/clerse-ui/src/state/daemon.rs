@@ -60,6 +60,7 @@ impl Model {
         // no connection drained (`on_lost` gives up the drained ones first).
         self.menu.adding.clear();
         self.undo.drop_in_flight();
+        self.turns_out.clear();
         // A prompt waiting for its root node must not auto-send after reconnect.
         if let Some(p) = self.queued_prompt.take() {
             self.restore_prompt(&p);
@@ -74,11 +75,27 @@ impl Model {
     ///
     /// [`Undo::tokens_for`]: crate::undo::Undo::tokens_for
     pub fn batch_tokens(&mut self, calls: &[Call]) -> Vec<Option<Token>> {
+        // Turns on their way until answered or failed (`turn_answered`).
+        self.turns_out.extend(calls.iter().filter_map(turn_from));
         let (tokens, left) = self.undo.tokens_for(calls);
         for t in left {
             self.undo.skipped(t);
         }
         tokens
+    }
+
+    /// A turn call is answered, refused, or will never be: it is no longer on its way.
+    fn turn_answered(&mut self, call: &Call) {
+        if let Some(n) = turn_from(call)
+            && let Some(i) = self.turns_out.iter().position(|&o| o == n)
+        {
+            self.turns_out.remove(i);
+        }
+    }
+
+    /// A `turn.send` / `turn.resend` written and not answered yet goes from a node `hit` takes.
+    pub(crate) fn turn_out_from(&self, hit: impl Fn(NodeId) -> bool) -> bool {
+        self.turns_out.iter().any(|&n| hit(n))
     }
 
     /// The connection wrote a call as request `req`: the undo entry its `token` carries is
@@ -97,6 +114,7 @@ impl Model {
     /// [`Undo::lost`]: crate::undo::Undo::lost
     pub fn on_lost(&mut self, req: u64, call: &Call) {
         self.undo.lost(req);
+        self.turn_answered(call);
         self.on_send_failed(call);
     }
 
@@ -109,6 +127,7 @@ impl Model {
         if let Some(t) = token {
             self.undo.unwritten(t);
         }
+        self.turn_answered(call);
         self.on_send_failed(call);
     }
 
@@ -267,6 +286,7 @@ impl Model {
         result: Result<Value, RpcError>,
         carried: Option<crate::undo::Carried>,
     ) -> Vec<Call> {
+        self.turn_answered(call);
         // An undo or redo the daemon refused left the stack (no half state); one whose target
         // is already gone (`not_found`) does so quietly: there is nothing left to take back.
         // A refused action left it too: it did not happen, so `u` must not take it back.
@@ -977,5 +997,13 @@ impl Model {
                 }
             }
         }
+    }
+}
+
+/// The node a turn call goes from (`turn.send` continues it, `turn.resend` asks it again).
+fn turn_from(call: &Call) -> Option<NodeId> {
+    match call {
+        Call::TurnSend { node_id, .. } | Call::TurnResend { node_id, .. } => Some(*node_id),
+        _ => None,
     }
 }

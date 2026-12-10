@@ -744,9 +744,9 @@ pub(crate) fn attempts_of(
     }
 }
 
-/// True when a node in the subtree of any of `tops` (themselves included) is streaming: a turn
-/// still runs there, perhaps waiting for an approval.
-pub(crate) fn streaming_under(nodes: &[Node], tops: &[NodeId]) -> bool {
+/// True when `hit` takes a node in the subtree of any of `tops` (themselves included): e.g. a
+/// streaming one, a turn still runs there (perhaps waiting for an approval).
+pub(crate) fn any_under(nodes: &[Node], tops: &[NodeId], hit: impl Fn(&Node) -> bool) -> bool {
     let mut kids: HashMap<NodeId, Vec<&Node>> = HashMap::new();
     for n in nodes {
         if let Some(p) = n.parent_id {
@@ -755,7 +755,7 @@ pub(crate) fn streaming_under(nodes: &[Node], tops: &[NodeId]) -> bool {
     }
     let mut stack: Vec<&Node> = nodes.iter().filter(|n| tops.contains(&n.id)).collect();
     while let Some(n) = stack.pop() {
-        if n.status == NodeStatus::Streaming {
+        if hit(n) {
             return true;
         }
         stack.extend(kids.get(&n.id).into_iter().flatten());

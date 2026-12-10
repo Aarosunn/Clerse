@@ -144,12 +144,15 @@ impl Model {
     /// of its first message: each is its own node beside the head, so deleting only the head
     /// would leave the shown attempt on the canvas. No confirm; `u` restores them all at once.
     ///
-    /// Refused while a turn under any attempt runs (awaiting an approval included): the daemon
-    /// would refuse that one `node.delete`, the others would go, and the refusal drops the whole
-    /// undo entry, leaving the branch half-deleted with no way back.
+    /// Refused while a turn under any attempt runs (awaiting an approval included), or is on its
+    /// way there (a `turn.send` / `turn.resend` from a node under it, not answered yet: no node
+    /// shows it): the daemon would refuse that one `node.delete`, the others would go, and the
+    /// refusal drops the whole undo entry, leaving the branch half-deleted with no way back.
     pub fn delete_branch(&mut self, node_id: NodeId) -> Vec<Call> {
         let attempts = crate::derive::attempts_of(&self.nodes, &self.window_heads(), node_id);
-        if crate::derive::streaming_under(&self.nodes, &attempts) {
+        let busy =
+            |n: &Node| n.status == NodeStatus::Streaming || self.turn_out_from(|from| from == n.id);
+        if crate::derive::any_under(&self.nodes, &attempts, busy) {
             self.status = BRANCH_STILL_RUNNING.into();
             return Vec::new();
         }

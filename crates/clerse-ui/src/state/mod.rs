@@ -343,6 +343,9 @@ pub struct Model {
     /// Editing a sent user message: the next send is `turn.resend` of it, not a continuation.
     /// Dropped when the editor closes (back to Normal).
     pub resend: Option<NodeId>,
+    /// The node each `turn.send` / `turn.resend` written to the daemon and not answered yet goes
+    /// from (its `node_id`): the turn has no node of its own to see until the answer comes.
+    turns_out: Vec<NodeId>,
     cwd: String,
     /// For expanding `~` in the add-project path.
     pub home: Option<String>,
@@ -473,6 +476,7 @@ impl Model {
             error_status: None,
             status_node: None,
             fork_heads: BTreeSet::new(),
+            turns_out: Vec::new(),
             menu: MenuState::default(),
             prefs: None,
             menu_nodes: HashMap::new(),
