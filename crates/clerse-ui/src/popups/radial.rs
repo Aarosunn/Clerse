@@ -216,7 +216,10 @@ impl Workbench {
     /// and, while a fan is open, by every move in the window (occluding chrome hides canvas
     /// moves from the canvas).
     pub(crate) fn radial_move(&mut self, at: Point<Pixels>, pressed: bool, cx: &mut Context<Self>) {
-        let fans = self.allowed_fans();
+        // The rail covers the canvas under it (a fan hangs off a window's own edge, so a zone
+        // or fan can lie there): a pointer on the rail is over no zone and no fan.
+        let on_rail = f32::from(at.x) < crate::canvas::fit::canvas_rect(0., 0.).x;
+        let fans = if on_rail { vec![] } else { self.allowed_fans() };
         let p = self.world_point(at);
         let zone = if pressed {
             None
@@ -888,6 +891,36 @@ mod tests {
             zone_rect(f, Side::Left).x + RADIAL_ZONE <= r.x,
             "left zone outside"
         );
+    }
+
+    /// R-F2c: the rail covers whatever of the canvas lies under it, as it blocks `pointerenter`
+    /// in the artifact. With a fan open (every pointer move is followed then), resting on the
+    /// rail over a window's hidden left zone opens no fan there.
+    #[gpui::test]
+    fn a_zone_under_the_rail_opens_no_fan(cx: &mut TestAppContext) {
+        let (wb, cx) = open(cx);
+        let r = chat_rect(&wb, cx);
+        let rail = crate::canvas::fit::canvas_rect(0., 0.).x;
+        wb.update(cx, |t, _| t.camera.pan.x = rail + 10. - r.x * t.camera.zoom);
+        redraw(cx);
+        rest_in_zone(&wb, cx, Side::Right);
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(FAN_OPEN_DELAY_MS + 10));
+        cx.run_until_parked();
+        assert_eq!(shown(&wb, cx), Some((1, Side::Right)));
+        let z = zone_rect(chat_rect(&wb, cx), Side::Left);
+        let at = screen(&wb, cx, (z.x + z.w / 2., z.y + z.h / 2.));
+        assert!(
+            f32::from(at.x) < rail,
+            "the left zone's middle is under the rail"
+        );
+        cx.simulate_mouse_move(at, None, Modifiers::none());
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(FAN_OPEN_DELAY_MS + 10));
+        cx.run_until_parked();
+        linger(cx);
+        assert_eq!(shown(&wb, cx), None, "no fan opened under the rail");
     }
 
     /// Rest in the left zone until the ring opens and is drawn.
