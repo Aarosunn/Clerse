@@ -675,6 +675,35 @@ fn ctrl_l_does_nothing_under_the_key_sheet_or_on_an_empty_projects_new_chat(
     sent(&wb, vcx);
     vcx.simulate_keystrokes("ctrl-l");
     assert_eq!(sent(&wb, vcx), vec![], "nothing set on the placeholder");
+    // R-C6: in the composer it says why, and so do `/plan` and `/clear` typed there.
+    let said = |vcx: &mut VisualTestContext| {
+        let m = wb.read_with(vcx, |t, _| t.slash.message.clone());
+        assert_eq!(m.as_deref(), Some(crate::chat::slash::SEND_FIRST));
+    };
+    let text = |vcx: &mut VisualTestContext| {
+        wb.read_with(vcx, |t, cx| t.input.read(cx).content.to_string())
+    };
+    vcx.update(|w, _| w.activate_window());
+    vcx.simulate_keystrokes("enter ctrl-l");
+    assert_eq!(sent(&wb, vcx), vec![]);
+    said(vcx);
+    for command in ["/plan", "/clear"] {
+        wb.update(vcx, |t, cx| {
+            t.input.update(cx, |i, _| i.set_text(String::new()))
+        });
+        vcx.simulate_input(command);
+        vcx.simulate_keystrokes("enter");
+        let calls = sent(&wb, vcx);
+        assert!(
+            !calls.iter().any(|c| matches!(
+                c,
+                Call::ChatSetMode { .. } | Call::ChatClear { .. } | Call::TurnSend { .. }
+            )),
+            "{command}: {calls:?}"
+        );
+        said(vcx);
+        assert_eq!(text(vcx), command, "explained, not run: the text stays");
+    }
 }
 
 #[gpui::test]

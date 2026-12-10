@@ -252,6 +252,10 @@ pub fn not_supported(name: &str) -> String {
     format!("/{name} is not supported in Clerse (it only works in the terminal)")
 }
 
+/// What the list box says for `/clear`, `/plan` or ctrl-l on an empty project's "New chat": the
+/// chat (its window, mode and session) starts with its first message.
+pub const SEND_FIRST: &str = "send a message first: the chat starts with it";
+
 /// What the list box says when the daemon refused `/clear` because a turn is running.
 pub const CLEAR_BUSY: &str = "a turn is running: stop it first, then /clear";
 

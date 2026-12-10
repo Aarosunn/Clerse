@@ -72,18 +72,26 @@ impl Workbench {
         self.ui_action(a, window, cx);
     }
 
-    /// ctrl-l: Plan on / off for the chat or branch whose composer is showing. Not on an empty
-    /// project's "New chat" placeholder (no daemon window yet), nor under a modal overlay (the
-    /// key sheet, a request card): the mode would change where the user can't see it.
+    /// ctrl-l: Plan on / off for the chat or branch whose composer is showing. Not under a modal
+    /// overlay (the key sheet, a request card): the mode would change where the user can't see
+    /// it. On an empty project's "New chat" placeholder (no daemon window yet) the list box says
+    /// to send a message first.
     pub(crate) fn toggle_plan(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.can_open_popover() {
             return;
         }
-        if let Some((win, _)) = self.composer_now()
-            && win != crate::derive::EMPTY_WIN
-        {
-            self.step_mode(win, super::mode::toggle_plan, window, cx);
+        match self.composer_now() {
+            Some((crate::derive::EMPTY_WIN, _)) => self.say_send_first(cx),
+            Some((win, _)) => self.step_mode(win, super::mode::toggle_plan, window, cx),
+            None => {}
         }
+    }
+
+    /// `/clear`, `/plan` or ctrl-l on the empty project's "New chat": there is no window to clear
+    /// or set a mode on until its first message makes one.
+    fn say_send_first(&mut self, cx: &mut Context<Self>) {
+        self.slash.say(slash::SEND_FIRST.into());
+        self.sync(cx);
     }
 
     /// The `/` list's rows for the chat whose composer is showing (its CLI's commands, once the
@@ -223,6 +231,13 @@ impl Workbench {
                 i.set_text_at(text, caret);
                 cx.notify();
             }),
+            // `/clear` or `/plan` on an empty project's "New chat": explained, not run, and the
+            // text stays, as for a terminal-only command (clearing it would drop the message).
+            Outcome::Native(Native::Clear | Native::Plan)
+                if matches!(self.composer_now(), Some((crate::derive::EMPTY_WIN, _))) =>
+            {
+                self.say_send_first(cx)
+            }
             Outcome::Native(n) => {
                 self.input.update(cx, |i, cx| {
                     i.set_text(String::new());
