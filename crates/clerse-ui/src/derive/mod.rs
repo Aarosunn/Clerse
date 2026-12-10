@@ -722,6 +722,22 @@ fn shown_tab(ui: &UiState, v: &clerse_protocol::View) -> usize {
         .unwrap_or(0)
 }
 
+/// Every attempt of the message whose first attempt is `first` (ADR 0016), oldest first: `first`
+/// and its retries / edits (`resend_of` siblings), grouped as the canvas draws them. Just
+/// `[first]` when it was never retried.
+pub(crate) fn attempts_of(
+    nodes: &[Node],
+    fork_heads: &BTreeSet<NodeId>,
+    first: NodeId,
+) -> Vec<NodeId> {
+    let index: HashMap<NodeId, usize> = nodes.iter().enumerate().map(|(i, n)| (n.id, i)).collect();
+    let groups = AttemptGroups::new(nodes, &index, fork_heads);
+    match groups.members(first) {
+        [] => vec![first],
+        m => m.iter().map(|&i| nodes[i].id).collect(),
+    }
+}
+
 mod attempts;
 mod format;
 mod items;

@@ -140,12 +140,19 @@ impl Model {
         calls
     }
 
-    /// Delete a branch (the node it starts at and everything under it). No confirm; `u` restores.
+    /// Delete a branch (the node it starts at and everything under it), with every retry / edit
+    /// of its first message: each is its own node beside the head, so deleting only the head
+    /// would leave the shown attempt on the canvas. No confirm; `u` restores them all at once.
     pub fn delete_branch(&mut self, node_id: NodeId) -> Vec<Call> {
+        let attempts = crate::derive::attempts_of(&self.nodes, &self.window_heads(), node_id);
         self.act(
             "delete branch",
-            vec![Call::NodeRestore { node_id }],
-            vec![Call::NodeDelete { node_id }],
+            (attempts.iter())
+                .map(|&node_id| Call::NodeRestore { node_id })
+                .collect(),
+            (attempts.iter())
+                .map(|&node_id| Call::NodeDelete { node_id })
+                .collect(),
         )
     }
 
