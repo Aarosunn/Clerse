@@ -301,10 +301,17 @@ impl Workbench {
         });
     }
 
-    /// Left ring / `a`: the collection panel (`views_list` draws it from `Model::left_popup`).
+    /// Left ring: the Views list of `win` (`views_list` draws it from `Model::left_popup` beside
+    /// the selected window). The list showing `win`'s Views closes; otherwise it opens on `win`,
+    /// or moves there from another window (artifact `toggleLib(o)`).
     fn ring_collection(&mut self, win: WinId, window: &mut Window, cx: &mut Context<Self>) {
+        let here = self.views_owner() == Some(win);
         self.ring_select(win);
-        self.with_live(window, cx, |l| l.model.toggle_collection());
+        self.with_live(window, cx, |l| {
+            if here || !l.model.views_open() {
+                l.model.toggle_collection();
+            }
+        });
     }
 
     /// Right ring / `X`: hide every child of `win`, or show the ones it hid. One undo step
@@ -495,7 +502,7 @@ impl Workbench {
                     RoundButton {
                         id: "radial-views".into(),
                         icon: Icon::ViewsPanel,
-                        lit: l.model.views_open(),
+                        lit: self.views_owner() == Some(id),
                         badge: badges[1],
                         on_click: act(|t, w, win, cx| t.ring_collection(w, win, cx)),
                     },
@@ -1005,6 +1012,44 @@ mod tests {
             .advance_clock(std::time::Duration::from_millis(FAN_OPEN_DELAY_MS + 10));
         cx.run_until_parked();
         assert_eq!(shown(&wb, cx), None);
+    }
+
+    /// R-C4: with chat 1's Views list open, branch 5's Views button is not lit, and it moves the
+    /// list to branch 5 instead of closing it; on branch 5 it then closes it.
+    #[gpui::test]
+    fn the_views_button_is_lit_on_its_owner_only_and_moves_the_list_there(cx: &mut TestAppContext) {
+        let (wb, cx) = open(cx);
+        // Reply 2 goes on with 3 -> 4; user 5 off reply 2 is branch window 5.
+        wb.update(cx, |t, _| {
+            let l = t.live_mut().unwrap();
+            l.model.nodes.extend([
+                node(3, Some(2), Role::User),
+                node(4, Some(3), Role::Assistant),
+                node(5, Some(2), Role::User),
+            ]);
+            l.model.toggle_collection();
+            l.dirty = true;
+        });
+        redraw(cx);
+        let lit = |wb: &Entity<Workbench>, cx: &mut VisualTestContext, id: WinId| {
+            wb.update(cx, |t, cx| {
+                let l = t.live_ref().unwrap();
+                t.fan_buttons(l, id, Side::Left, cx)[1].lit
+            })
+        };
+        let owner = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
+            wb.read_with(cx, |t, _| t.views_owner())
+        };
+        assert_eq!(owner(&wb, cx), Some(1));
+        assert!(lit(&wb, cx, 1));
+        assert!(!lit(&wb, cx, 5), "another window's list");
+        wb.update_in(cx, |t, w, cx| t.ring_collection(5, w, cx));
+        redraw(cx);
+        assert_eq!(owner(&wb, cx), Some(5), "the list moved to the branch");
+        assert!(lit(&wb, cx, 5) && !lit(&wb, cx, 1));
+        wb.update_in(cx, |t, w, cx| t.ring_collection(5, w, cx));
+        redraw(cx);
+        assert_eq!(owner(&wb, cx), None, "and closes there");
     }
 
     #[gpui::test]
