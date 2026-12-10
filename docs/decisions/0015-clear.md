@@ -57,3 +57,24 @@ The daemon sweeps `replaced_sessions` once at startup (`start()`) and hourly the
 ## Costs and risks
 - The first turn after `/clear` pays a fresh CLI spawn (no idle process reuse, no prompt cache from before the clear — which is the intended effect of `/clear`).
 - If Claude Code ever changes its `~/.claude/projects/<cwd_key>/<uuid>.jsonl` layout, the safety gate refuses or treats missing files as already gone without deleting unrelated files; only stale JSONL cleanup degrades until the key rule is updated.
+
+## Amendment 2026-12-10 (FIX2): a window is in the epoch of its last message, unless cleared since
+A restore can split a line off into a window of its own (rule 4, `store/clear.rs`): restoring a
+deleted continuation after a newer one was sent, the window cleared, and a message sent at the new
+epoch. The split-off window's head was made before the clear, so its epoch fell back to 0 and its
+next turn went out with no context at all (review finding BR5).
+- **Rule** (`line_epoch` in `store/clear.rs`): a window's epoch is the largest of its
+  `window_epochs` row, its head's own `session_epoch`, and the `session_epoch` of the last node on
+  its line. Nodes are stored at their window's epoch, so for a window that was never split the
+  last node never beats the other two.
+- `Store::window_epoch` (send, turn end, `chat.clear`, `chat.describe`) and the sweep's
+  `current_window_sessions` both use it, so the sweep keeps exactly the session a line resumes.
+- Effects: the split-off line keeps its post-clear context and task list; a restored line that
+  rejoins a window cleared while it was hidden starts fresh (the clear covers the whole window,
+  owner 2026-12-10). Modes are unchanged (the split-off line is Ask, the restored line keeps the
+  window's mode). Data written by the bug (a message already sent at epoch 0 after the restore)
+  ends at epoch 0 and keeps resuming its own session.
+- Not covered: a restore after a clear but before any message at the new epoch leaves the
+  split-off line at epoch 0, so it resumes the cleared session again (the sweep keeps that session
+  while a visible line resumes it). Fixing that needs more than this rule.
+- No protocol change, no migration: computed when read.

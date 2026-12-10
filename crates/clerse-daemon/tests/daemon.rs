@@ -7409,3 +7409,110 @@ async fn daemon_startup_sweep_deletes_expired_replaced_transcript() {
     assert_eq!(remaining, 0, "startup sweep must remove handled row");
     h2.shutdown().await;
 }
+
+// ---------- FIX2: a restore after /clear (BR5, ADR 0015 amendment) ----------
+
+/// BR5 end to end. The user sets the chat to Bypass, sends "old" from a1, deletes it, sends "c"
+/// from a1 instead, clears, sends u2, then restores "old". Line c forks off into its own window
+/// (Ask); its next message must resume the post-clear session (`--resume`, task list `-e1`), not
+/// go out bare. The restored old line keeps the chat's Bypass and starts fresh (the clear covers
+/// it). No window gets Auto or Bypass at any step except the chat the user set.
+#[tokio::test]
+async fn a_restore_after_clear_resumes_the_newer_lines_post_clear_session() {
+    async fn mode(c: &mut Client, id: i64) -> String {
+        let got = c.call("chat.get_mode", json!({"node_id": id})).await;
+        got["mode"].as_str().unwrap().to_owned()
+    }
+    async fn check_modes(c: &mut Client, step: &str, want: &[(i64, &str)]) {
+        for &(id, m) in want {
+            assert_eq!(mode(c, id).await, m, "{step}: node {id}");
+        }
+    }
+    /// Restart (no parked process, so the send spawns), send, return (user, reply, its argv,
+    /// its task list).
+    async fn send_spawned(
+        env: &mut Env,
+        pid: i64,
+        from: i64,
+        prompt: &str,
+    ) -> (Client, i64, i64, String, String) {
+        env.restart().await;
+        let mut c = env.client().await;
+        c.call("events.subscribe", json!({"project_id": pid})).await;
+        let n = env.log().lines().filter(|l| l.starts_with("argv ")).count();
+        let (u, a) = c.turn_with(from, prompt, json!({})).await;
+        (c, u, a, env.argv(n), env.task_list(n))
+    }
+
+    let mut env = Env::new("session_fresh").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    c.call("chat.set_mode", json!({"node_id": root, "mode": "bypass"}))
+        .await;
+    let a1 = c.turn(root, "q1").await;
+    let (old, old_a) = c.turn_with(a1, "old", json!({})).await;
+    check_modes(&mut c, "old sent", &[(a1, "bypass"), (old_a, "bypass")]).await;
+    c.call("node.delete", json!({"node_id": old})).await;
+    let (cu, c_a) = c.turn_with(a1, "c", json!({})).await;
+    check_modes(&mut c, "c sent", &[(cu, "bypass"), (c_a, "bypass")]).await;
+    c.call("chat.clear", json!({"node_id": c_a})).await;
+    let (u2, a2) = c.turn_with(c_a, "u2", json!({})).await;
+    check_modes(&mut c, "u2 sent", &[(u2, "bypass"), (a2, "bypass")]).await;
+    let nodes = c.nodes(pid).await;
+    let epoch = |id: i64| {
+        nodes
+            .iter()
+            .find(|n| n.id == id)
+            .unwrap()
+            .content
+            .session_epoch
+    };
+    assert_eq!((epoch(c_a), epoch(u2), epoch(a2)), (0, 1, 1));
+    c.call("node.restore", json!({"node_id": old})).await;
+    check_modes(
+        &mut c,
+        "old restored",
+        &[(old_a, "bypass"), (cu, "ask"), (a2, "ask")],
+    )
+    .await;
+    drop(c);
+
+    // Line c: resumes the post-clear session in Ask, and u3 is stored at epoch 1.
+    let (mut c, u3, a3, argv, tasks) = send_spawned(&mut env, pid, a2, "u3").await;
+    assert!(argv.contains("--resume"), "line c lost its context: {argv}");
+    assert!(argv.contains("--permission-mode manual"), "{argv}");
+    assert!(
+        tasks.ends_with("-e1"),
+        "line c keeps its post-clear task list: {tasks}"
+    );
+    let nodes = c.nodes(pid).await;
+    let epoch = |id: i64| {
+        nodes
+            .iter()
+            .find(|n| n.id == id)
+            .unwrap()
+            .content
+            .session_epoch
+    };
+    assert_eq!((epoch(u3), epoch(a3)), (1, 1));
+    check_modes(&mut c, "u3 sent", &[(a3, "ask"), (old_a, "bypass")]).await;
+    drop(c);
+
+    // The old line: the chat's Bypass (set by the user), starting fresh after the clear.
+    let (mut c, _, old_b, argv, tasks) = send_spawned(&mut env, pid, old_a, "old again").await;
+    assert!(
+        !argv.contains("--resume"),
+        "the cleared old line starts fresh: {argv}"
+    );
+    assert!(
+        argv.contains("--permission-mode bypassPermissions"),
+        "{argv}"
+    );
+    assert!(tasks.ends_with("-e1"), "{tasks}");
+    check_modes(&mut c, "old line sent", &[(old_b, "bypass"), (a3, "ask")]).await;
+    assert!(
+        !env.log().contains("--permission-mode auto"),
+        "no window got Auto: {}",
+        env.log()
+    );
+}

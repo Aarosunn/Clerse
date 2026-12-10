@@ -67,6 +67,17 @@ pub(crate) fn is_window_boundary(
         || (role == Role::User && parent_id.is_some() && forked)
 }
 
+/// The epoch a window is in (ADR 0015, amended by FIX2): the epoch of its last message, unless
+/// cleared since. The largest of its `window_epochs` row (`cleared`, if it was ever cleared), its
+/// head's own epoch (`head`: a branch starts in its parent's epoch), and the epoch of the last
+/// node on its line (`last`). Nodes are stored at their window's epoch, so `last` only wins
+/// when a restore split a line off into a window of its own: that line stays in the epoch it
+/// was in instead of falling back to its head's (BR5). [`Store::window_epoch`] and
+/// [`Store::current_window_sessions`] both use it.
+pub(crate) fn line_epoch(cleared: Option<u32>, head: u32, last: u32) -> u32 {
+    cleared.unwrap_or(0).max(head).max(last)
+}
+
 /// A CLI session replaced by `chat.clear` and scheduled for transcript deletion after the 7-day
 /// retention window.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -182,28 +193,24 @@ impl Store {
         Ok(line)
     }
 
-    /// Current `session_epoch` for window `head`: the greater of `window_epochs.session_epoch`
-    /// (if cleared at least once) and `head`'s own `nodes.session_epoch` (a branch inherits its
-    /// parent's epoch until cleared).
+    /// Current `session_epoch` for window `head` ([`line_epoch`]): walks `head`'s
+    /// [`Store::window_line`] for its last node, so it costs one line walk.
     pub fn window_epoch(&self, head: NodeId) -> DbResult<u32> {
-        let db = self.db();
-        let node_epoch: u32 = db
-            .query_row(
-                "SELECT session_epoch FROM nodes WHERE id = ?1",
-                [head],
-                |r| r.get::<_, i64>(0),
-            )
-            .optional()?
-            .unwrap_or(0) as u32;
-        let cleared_epoch: u32 = db
+        let line = self.window_line(head)?;
+        let epoch_of = |n: Option<&Node>| n.map_or(0, |n| n.content.session_epoch);
+        let cleared: Option<u32> = (self.db())
             .query_row(
                 "SELECT session_epoch FROM window_epochs WHERE window_head = ?1",
                 [head],
                 |r| r.get::<_, i64>(0),
             )
             .optional()?
-            .unwrap_or(0) as u32;
-        Ok(node_epoch.max(cleared_epoch))
+            .map(|e| e as u32);
+        Ok(line_epoch(
+            cleared,
+            epoch_of(line.first()),
+            epoch_of(line.last()),
+        ))
     }
 
     /// Record a `/clear` on window `head`: bump its `window_epochs.session_epoch` to `new_epoch`
@@ -438,25 +445,23 @@ impl Store {
         let mut active = HashSet::new();
         for head in heads {
             let head_node = by_id[&head];
-            let cur_epoch = cleared_epochs
-                .get(&head)
-                .copied()
-                .unwrap_or(0)
-                .max(head_node.session_epoch);
-
-            // Walk down this window's own continuation line and find its latest session in
-            // `cur_epoch`.
-            let mut latest_sid: Option<&str> = None;
+            // Walk down this window's own continuation line first: its epoch depends on the
+            // last node ([`line_epoch`], the rule `window_epoch` uses).
+            let mut line: Vec<&MiniNode> = Vec::new();
             let mut cur = Some(head);
             while let Some(id) = cur {
-                let n = by_id[&id];
-                if n.session_epoch == cur_epoch
-                    && let Some(sid) = n.session_id.as_deref()
-                {
-                    latest_sid = Some(sid);
-                }
+                line.push(by_id[&id]);
                 cur = continuation_of(id);
             }
+            let last = line.last().map_or(0, |n| n.session_epoch);
+            let cleared = cleared_epochs.get(&head).copied();
+            let cur_epoch = line_epoch(cleared, head_node.session_epoch, last);
+
+            // The line's latest session in `cur_epoch`.
+            let latest_sid = (line.iter())
+                .filter(|n| n.session_epoch == cur_epoch)
+                .filter_map(|n| n.session_id.as_deref())
+                .next_back();
             if let Some(sid) = latest_sid {
                 active.insert(sid.to_owned());
             } else if head_node.status == NodeStatus::Draft
@@ -716,6 +721,8 @@ mod tests {
         // Rule 4 cases the trials reached: a deleted candidate sibling that was still there when a
         // later node was made, one deleted before it, and a restored node.
         let (mut deleted_after_made, mut deleted_before_made, mut restores) = (0, 0, 0);
+        // Lines whose epoch comes from their last node (FIX2): a restore split them off.
+        let mut split_lines = 0;
         for trial in 0..60u64 {
             let dir = tempfile::tempdir().unwrap();
             let store = Store::open(&dir.path().join("clerse.db")).unwrap();
@@ -729,6 +736,16 @@ mod tests {
             let mut user_has_asst: HashSet<NodeId> = HashSet::new();
             let mut sid_counter = 0u64;
             let mut deleted: Vec<NodeId> = Vec::new();
+            // Every third trial starts from the BR5 sequence and its restore (FIX2): a line split
+            // off after a clear, which the random steps alone almost never build.
+            if trial % 3 == 0 {
+                let b = br5_steps(&store, proj.id, true);
+                assert!(store.restore_node(b.old).unwrap());
+                restores += 1;
+                users.extend([b.r, b.old, b.c, b.u2]);
+                assistants.extend([b.a1, b.old_a, b.c_a, b.a2]);
+                user_has_asst.extend([b.r, b.old, b.c, b.u2]);
+            }
 
             let n_steps = 10 + rng.below(25);
             for _ in 0..n_steps {
@@ -936,6 +953,18 @@ mod tests {
                     );
                 }
                 let cur_epoch = store.window_epoch(h).unwrap();
+                let row: Option<u32> = (store.db())
+                    .query_row(
+                        "SELECT session_epoch FROM window_epochs WHERE window_head = ?1",
+                        [h],
+                        |r| r.get::<_, i64>(0),
+                    )
+                    .optional()
+                    .unwrap()
+                    .map(|e| e as u32);
+                if cur_epoch > row.unwrap_or(0).max(line[0].content.session_epoch) {
+                    split_lines += 1; // the last node's epoch won (a restore split the line off)
+                }
                 let latest_sid = line
                     .iter()
                     .filter(|x| x.content.session_epoch == cur_epoch)
@@ -968,5 +997,324 @@ mod tests {
             "the trials must reach every rule-4 case: {deleted_after_made} deleted after a \
              sibling was made, {deleted_before_made} before, {restores} restores"
         );
+        assert!(
+            split_lines > 0,
+            "no trial reached a line split off after a clear"
+        );
+    }
+
+    // ---------- FIX2: a restore after `/clear` (BR1 / BR5, ADR 0015 amendment) ----------
+
+    /// A node with `status` stored at `epoch`, with session `sid` if given.
+    fn at_status(
+        store: &Store,
+        proj: i64,
+        parent: Option<NodeId>,
+        role: Role,
+        status: NodeStatus,
+        epoch: u32,
+        sid: Option<&str>,
+    ) -> NodeId {
+        let content = NodeContent {
+            session_epoch: epoch,
+            ..Default::default()
+        };
+        let mut n = store
+            .insert_node(proj, parent, role, status, content)
+            .unwrap();
+        if let Some(sid) = sid {
+            n.claude_session_id = Some(sid.into());
+            store.save_node(&n).unwrap();
+        }
+        n.id
+    }
+
+    /// A finished node stored at `epoch`.
+    fn at(
+        store: &Store,
+        proj: i64,
+        parent: Option<NodeId>,
+        role: Role,
+        epoch: u32,
+        sid: Option<&str>,
+    ) -> NodeId {
+        at_status(store, proj, parent, role, NodeStatus::Done, epoch, sid)
+    }
+
+    /// What `turn.send` from `tip` would use: its window's epoch, and the ids of the chain's tail
+    /// in that epoch (the context it resumes; empty = a fresh session).
+    fn context_of(store: &Store, tip: NodeId) -> (u32, Vec<NodeId>) {
+        let head = store.window_head(tip).unwrap().unwrap();
+        let epoch = store.window_epoch(head).unwrap();
+        let mut chain = store.ancestors(tip).unwrap();
+        chain.push(store.get_node(tip).unwrap().unwrap());
+        let tail = crate::features::clear::epoch_suffix(&chain, epoch);
+        (epoch, tail.iter().map(|n| n.id).collect())
+    }
+
+    /// The window `id` is in and that window's stored mode (`None` = Ask).
+    fn mode_of(store: &Store, id: NodeId) -> (NodeId, Option<Value>) {
+        let head = store.window_head(id).unwrap().unwrap();
+        let mode = (store.get_setting(&format!("window:{head}"), "permission_mode")).unwrap();
+        (head, mode)
+    }
+
+    fn sessions(store: &Store) -> HashSet<String> {
+        store.current_window_sessions().unwrap()
+    }
+
+    fn set(ids: &[&str]) -> HashSet<String> {
+        ids.iter().map(|s| s.to_string()).collect()
+    }
+
+    struct Br5 {
+        r: NodeId,
+        a1: NodeId,
+        old: NodeId,
+        old_a: NodeId,
+        c: NodeId,
+        c_a: NodeId,
+        u2: NodeId,
+        a2: NodeId,
+    }
+
+    /// The plan's sequence up to the restore: `r` set to Bypass; send q1, send "old" from `a1`,
+    /// delete `old`, send `c` from `a1` (it continues `r`), clear `r` (s0 replaced), send `u2`
+    /// from `c_a` (epoch 1, session s1). Checks after every step that each node is in `r`'s
+    /// Bypass window. With `u2: false` it stops right after the clear.
+    fn br5_steps(store: &Store, proj: i64, u2: bool) -> Br5 {
+        let bypass = Some(json!("bypass"));
+        let r = at(store, proj, None, Role::User, 0, None);
+        (store.set_setting(&format!("window:{r}"), "permission_mode", &json!("bypass"))).unwrap();
+        let a1 = at(store, proj, Some(r), Role::Assistant, 0, Some("s0"));
+        let old = at(store, proj, Some(a1), Role::User, 0, None);
+        let old_a = at(store, proj, Some(old), Role::Assistant, 0, Some("s0"));
+        for id in [r, a1, old, old_a] {
+            assert_eq!(mode_of(store, id), (r, bypass.clone()), "step 2, node {id}");
+        }
+        assert!(store.soft_delete_node(old).unwrap());
+        assert!(!store.child_left(a1).unwrap(), "step 4's send continues r");
+        let c = at(store, proj, Some(a1), Role::User, 0, None);
+        let c_a = at(store, proj, Some(c), Role::Assistant, 0, Some("s0"));
+        for id in [r, a1, c, c_a] {
+            assert_eq!(mode_of(store, id), (r, bypass.clone()), "step 4, node {id}");
+        }
+        let epoch = store.window_epoch(r).unwrap() + 1;
+        (store.clear_window(r, epoch, "/tmp/fix2", &["s0".into()], 1_000)).unwrap();
+        assert_eq!(
+            context_of(store, c_a),
+            (1, vec![]),
+            "step 5: the clear starts fresh"
+        );
+        let (mut u2_id, mut a2_id) = (0, 0);
+        if u2 {
+            u2_id = at(store, proj, Some(c_a), Role::User, 1, None);
+            a2_id = at(store, proj, Some(u2_id), Role::Assistant, 1, Some("s1"));
+            assert_eq!(context_of(store, a2_id), (1, vec![u2_id, a2_id]), "step 6");
+            for id in [r, a1, c, c_a, u2_id, a2_id] {
+                assert_eq!(mode_of(store, id), (r, bypass.clone()), "step 6, node {id}");
+            }
+        }
+        Br5 {
+            r,
+            a1,
+            old,
+            old_a,
+            c,
+            c_a,
+            u2: u2_id,
+            a2: a2_id,
+        }
+    }
+
+    /// BR1 / BR5: the restore splits line `c` off into its own window (head `c`, made at epoch 0).
+    /// Its next turn must keep the epoch-1 context it had (resume s1), not start with none.
+    #[test]
+    fn a_restore_after_clear_keeps_the_newer_lines_context() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("clerse.db")).unwrap();
+        let proj = store.add_project("/tmp/fix2", "demo").unwrap().id;
+        let b = br5_steps(&store, proj, true);
+        let bypass = Some(json!("bypass"));
+
+        // Step 7: the old line continues r (Bypass; r was cleared, so it starts fresh); line c
+        // forks off in Ask and keeps its own epoch-1 context.
+        assert!(store.restore_node(b.old).unwrap());
+        for id in [b.r, b.a1, b.old, b.old_a] {
+            assert_eq!(
+                mode_of(&store, id),
+                (b.r, bypass.clone()),
+                "step 7, node {id}"
+            );
+        }
+        for id in [b.c, b.c_a, b.u2, b.a2] {
+            assert_eq!(mode_of(&store, id), (b.c, None), "step 7, node {id}");
+        }
+        assert_eq!(context_of(&store, b.old_a), (1, vec![]));
+        assert_eq!(
+            context_of(&store, b.a2),
+            (1, vec![b.u2, b.a2]),
+            "the next turn from a2 loses its context"
+        );
+        // The sweep keeps s1 (line c resumes it); no visible line resumes s0 any more.
+        assert_eq!(sessions(&store), set(&["s1"]));
+
+        // Step 8: u3 is stored at line c's epoch and resumes s1.
+        let u3 = at(&store, proj, Some(b.a2), Role::User, 1, None);
+        let a3 = at(&store, proj, Some(u3), Role::Assistant, 1, Some("s1"));
+        assert_eq!(mode_of(&store, a3), (b.c, None));
+        assert_eq!(context_of(&store, a3), (1, vec![b.u2, b.a2, u3, a3]));
+
+        // Delete old again. The plan expected line c back in r (step 6), but the new deletion's
+        // `deleted_seq` comes after c was made, so rule 4 keeps c forked off: line c stays its
+        // own window in Ask (the window rule, untouched here), still at epoch 1 with its context.
+        assert!(store.soft_delete_node(b.old).unwrap());
+        for id in [b.c, b.c_a, b.u2, b.a2, u3, a3] {
+            assert_eq!(mode_of(&store, id), (b.c, None), "undo, node {id}");
+        }
+        assert_eq!(context_of(&store, a3), (1, vec![b.u2, b.a2, u3, a3]));
+        assert_eq!(sessions(&store), set(&["s1"]));
+        // Redo: the same split as step 7.
+        assert!(store.restore_node(b.old).unwrap());
+        assert_eq!(mode_of(&store, a3), (b.c, None));
+        assert_eq!(mode_of(&store, b.old_a), (b.r, bypass));
+        assert_eq!(context_of(&store, a3), (1, vec![b.u2, b.a2, u3, a3]));
+        assert_eq!(context_of(&store, b.old_a), (1, vec![]));
+
+        // Clearing line c bumps c's own epoch from the one its line is in; r is untouched.
+        assert_eq!(store.window_epoch(b.c).unwrap(), 1);
+        (store.clear_window(b.c, 2, "/tmp/fix2", &["s1".into()], 2_000)).unwrap();
+        assert_eq!(context_of(&store, a3), (2, vec![]));
+        assert_eq!(store.window_epoch(b.r).unwrap(), 1);
+        assert_eq!(sessions(&store), HashSet::new());
+    }
+
+    /// Data written by the bug: after the restore, u3 went out bare and was stored at epoch 0 in
+    /// a fresh session s2. Its line now ends at epoch 0, so it keeps resuming s2 (no second
+    /// fresh start).
+    #[test]
+    fn a_line_that_already_started_fresh_after_the_restore_keeps_its_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("clerse.db")).unwrap();
+        let proj = store.add_project("/tmp/fix2", "demo").unwrap().id;
+        let b = br5_steps(&store, proj, true);
+        assert!(store.restore_node(b.old).unwrap());
+        let u3 = at(&store, proj, Some(b.a2), Role::User, 0, None);
+        let a3 = at(&store, proj, Some(u3), Role::Assistant, 0, Some("s2"));
+        assert_eq!(context_of(&store, a3), (0, vec![u3, a3]));
+        assert_eq!(sessions(&store), set(&["s2"]));
+    }
+
+    /// Restores nested in each other: delete old, send c, clear, send u2, delete c, send d,
+    /// restore old, restore c. Three windows, each resuming its own context.
+    #[test]
+    fn nested_restores_after_clear_keep_each_lines_context() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("clerse.db")).unwrap();
+        let proj = store.add_project("/tmp/fix2", "demo").unwrap().id;
+        let b = br5_steps(&store, proj, true);
+        let bypass = Some(json!("bypass"));
+        assert!(store.soft_delete_node(b.c).unwrap());
+        assert!(!store.child_left(b.a1).unwrap(), "d continues r");
+        let d = at(&store, proj, Some(b.a1), Role::User, 1, None);
+        let d_a = at(&store, proj, Some(d), Role::Assistant, 1, Some("s2"));
+        assert_eq!(mode_of(&store, d_a), (b.r, bypass.clone()));
+        assert_eq!(context_of(&store, d_a), (1, vec![d, d_a]));
+
+        assert!(store.restore_node(b.old).unwrap());
+        assert!(store.restore_node(b.c).unwrap());
+        assert_eq!(mode_of(&store, b.old_a), (b.r, bypass.clone()));
+        assert_eq!(mode_of(&store, b.a2), (b.c, None));
+        assert_eq!(mode_of(&store, d_a), (d, None));
+        assert_eq!(context_of(&store, b.old_a), (1, vec![]));
+        assert_eq!(context_of(&store, b.a2), (1, vec![b.u2, b.a2]));
+        assert_eq!(context_of(&store, d_a), (1, vec![d, d_a]));
+        assert_eq!(sessions(&store), set(&["s1", "s2"]));
+
+        // Send from each tip, at its window's epoch.
+        let mut tips = Vec::new();
+        for (tip, sid) in [(b.old_a, "s3"), (b.a2, "s1"), (d_a, "s2")] {
+            let head = store.window_head(tip).unwrap().unwrap();
+            let epoch = store.window_epoch(head).unwrap();
+            let u = at(&store, proj, Some(tip), Role::User, epoch, None);
+            let a = at(&store, proj, Some(u), Role::Assistant, epoch, Some(sid));
+            assert_eq!(store.window_head(a).unwrap(), Some(head));
+            tips.push((u, a));
+        }
+        let [(u4, a4), (u5, a5), (u6, a6)] = tips[..] else {
+            unreachable!()
+        };
+        assert_eq!(context_of(&store, a4), (1, vec![u4, a4]));
+        assert_eq!(context_of(&store, a5), (1, vec![b.u2, b.a2, u5, a5]));
+        assert_eq!(context_of(&store, a6), (1, vec![d, d_a, u6, a6]));
+        assert_eq!(mode_of(&store, a4), (b.r, bypass));
+        assert_eq!(mode_of(&store, a5), (b.c, None));
+        assert_eq!(mode_of(&store, a6), (d, None));
+        assert_eq!(sessions(&store), set(&["s1", "s2", "s3"]));
+    }
+
+    /// Not settled by the plan: the restore comes after the clear but before any message at the
+    /// new epoch. Line c then ends at epoch 0 and has no clear row of its own, so the epoch rule
+    /// gives 0 and its next turn resumes the cleared session s0 (as before FIX2). The sweep must
+    /// then keep s0 while that line would resume it.
+    #[test]
+    fn a_restore_before_any_message_after_clear_resumes_the_cleared_session_and_keeps_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("clerse.db")).unwrap();
+        let proj = store.add_project("/tmp/fix2", "demo").unwrap().id;
+        let b = br5_steps(&store, proj, false);
+        assert!(store.restore_node(b.old).unwrap());
+        assert_eq!(mode_of(&store, b.c_a), (b.c, None));
+        assert_eq!(mode_of(&store, b.old_a), (b.r, Some(json!("bypass"))));
+        assert_eq!(context_of(&store, b.old_a), (1, vec![]));
+        assert_eq!(context_of(&store, b.c_a), (0, vec![b.r, b.a1, b.c, b.c_a]));
+        assert_eq!(sessions(&store), set(&["s0"]));
+
+        let transcripts = dir.path().join("transcripts");
+        let late = 1_000 + crate::features::clear::RETENTION_MS + 1;
+        let report = crate::features::clear::sweep_replaced_sessions(&store, &transcripts, late);
+        assert_eq!((report.protected_current, report.deleted), (1, 0));
+        assert_eq!(
+            store.list_replaced_sessions().unwrap().len(),
+            1,
+            "s0 is kept"
+        );
+    }
+
+    /// Not settled by the plan: the last message of the split-off line failed, was cancelled, or
+    /// is still streaming; or it was re-sent (several attempts). Every node is stored at its
+    /// window's epoch when sent, so the status changes nothing, and a resend is its own window.
+    #[test]
+    fn a_failed_streaming_or_resent_last_message_keeps_the_lines_epoch() {
+        for status in [NodeStatus::Error, NodeStatus::Streaming] {
+            let dir = tempfile::tempdir().unwrap();
+            let store = Store::open(&dir.path().join("clerse.db")).unwrap();
+            let proj = store.add_project("/tmp/fix2", "demo").unwrap().id;
+            let b = br5_steps(&store, proj, true);
+            assert!(store.restore_node(b.old).unwrap());
+            let u3 = at(&store, proj, Some(b.a2), Role::User, 1, None);
+            let a3 = at_status(&store, proj, Some(u3), Role::Assistant, status, 1, None);
+            assert_eq!(mode_of(&store, a3), (b.c, None), "{status:?}");
+            assert_eq!(context_of(&store, a3), (1, vec![b.u2, b.a2, u3, a3]));
+            assert_eq!(sessions(&store), set(&["s1"]), "{status:?}");
+
+            // Two more attempts at u3 (resends start their own windows, in Ask).
+            for sid in ["s4", "s5"] {
+                let content = NodeContent {
+                    resend_of: Some(u3),
+                    session_epoch: 1,
+                    ..Default::default()
+                };
+                let (role, st) = (Role::User, NodeStatus::Done);
+                let r = store
+                    .insert_node(proj, Some(b.a2), role, st, content)
+                    .unwrap();
+                let ra = at(&store, proj, Some(r.id), Role::Assistant, 1, Some(sid));
+                assert_eq!(mode_of(&store, ra), (r.id, None));
+                assert_eq!(context_of(&store, ra), (1, vec![b.u2, b.a2, r.id, ra]));
+            }
+            assert_eq!(context_of(&store, a3), (1, vec![b.u2, b.a2, u3, a3]));
+            assert_eq!(sessions(&store), set(&["s1", "s4", "s5"]), "{status:?}");
+        }
     }
 }
