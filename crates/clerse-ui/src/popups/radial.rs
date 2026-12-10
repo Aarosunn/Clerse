@@ -1122,14 +1122,57 @@ mod tests {
     #[gpui::test]
     fn a_fan_buttons_title_shows_as_its_tooltip(cx: &mut TestAppContext) {
         let (wb, cx) = open(cx);
+        wb.update(cx, |t, _| {
+            let l = t.live_mut().unwrap();
+            // Reply 2 goes on in 3 and branches into window 5: the chat's one child.
+            l.model.nodes.extend([
+                node(3, Some(2), Role::User),
+                node(4, Some(3), Role::Assistant),
+                node(5, Some(2), Role::User),
+            ]);
+            l.dirty = true;
+        });
+        redraw(cx);
         open_left(&wb, cx);
-        let v = cx.debug_bounds("radial-views").expect("Views drawn");
-        cx.simulate_mouse_move(v.center(), None, Modifiers::none());
+        assert!(hover_shows(cx, "radial-views", "text-tip: Views"));
+        assert!(hover_shows(cx, "radial-history", "text-tip: btw history"));
+        rest_in_zone(&wb, cx, Side::Right);
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(FAN_OPEN_DELAY_MS + 10));
+        cx.run_until_parked();
+        settle(cx);
+        assert!(hover_shows(cx, "radial-branch", "text-tip: New branch"));
+        assert!(hover_shows(
+            cx,
+            "radial-kids",
+            "text-tip: Hide all children"
+        ));
+        wb.update(cx, |t, cx| t.toggle_kids(1, cx));
+        redraw(cx);
+        assert!(hover_shows(
+            cx,
+            "radial-kids",
+            "text-tip: Show all children"
+        ));
+    }
+
+    /// Rest the pointer on fan button `id` (after a step off the fan, which hides the last tip,
+    /// and straight back, before the fan's linger ends) until its tooltip shows; true when the
+    /// tooltip `tip` (`text_tip`'s selector: `text-tip: <text>`) has been drawn. gpui never
+    /// forgets a debug selector, so each `tip` is asked for when it is drawn the first time.
+    fn hover_shows(cx: &mut VisualTestContext, id: &'static str, tip: &'static str) -> bool {
+        let b = cx.debug_bounds(id).expect("button drawn");
+        assert!(cx.debug_bounds(tip).is_none(), "{tip}: not drawn yet");
+        cx.simulate_mouse_move(point(px(1500.), px(40.)), None, Modifiers::none());
+        // A shown tooltip finds itself unhovered in a frame's prepaint and hides in the next.
+        redraw(cx);
+        redraw(cx);
+        cx.simulate_mouse_move(b.center(), None, Modifiers::none());
         cx.executor()
             .advance_clock(std::time::Duration::from_millis(600));
         cx.run_until_parked();
         redraw(cx);
-        assert!(cx.debug_bounds("text-tip").is_some(), "the tooltip shows");
+        cx.debug_bounds(tip).is_some()
     }
 
     #[gpui::test]

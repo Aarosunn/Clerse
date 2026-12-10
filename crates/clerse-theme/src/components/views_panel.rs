@@ -147,6 +147,12 @@ impl gpui::Render for TextTip {
             .bg(color(WINDOW_RAISED))
             .border_1()
             .border_color(color(WINDOW_HAIRLINE))
-            .child(text(TYPE_LABEL, TEXT).child(self.0.clone()))
+            .child({
+                let t = self.0.clone();
+                // Tests find a tip by its text (`text-tip: <text>`).
+                text(TYPE_LABEL, TEXT)
+                    .debug_selector(move || format!("text-tip: {t}"))
+                    .child(self.0.clone())
+            })
     }
 }
