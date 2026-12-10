@@ -28,4 +28,4 @@ agent-claude.svg: Claude mark from simple-icons (https://simpleicons.org), CC0 1
 agent-codex.svg: OpenAI/Codex mark from lobehub icons (github.com/lobehub/lobe-icons), MIT License.
   Both are filled (fill="currentColor"), unlike the stroked Lucide icons above. Trademarks belong to their owners.
 chat-bubble.svg: drawn for Clerse (squarish bubble, curled tail); Clerse's own, not Lucide.
-history.svg, views-panel.svg, git-branch-plus.svg, eye.svg, eye-off.svg: the owner preview's hover-radial drawings on Lucide paths (clock, layout-panel-left, git-branch-plus, eye, eye-off; ISC).
+history.svg, views-panel.svg, split.svg, eye.svg, eye-off.svg: the owner preview's hover-radial drawings on Lucide paths (clock, layout-panel-left, split, eye, eye-off; ISC).

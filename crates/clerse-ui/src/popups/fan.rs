@@ -5,8 +5,9 @@
 //! does nothing, which is how a stay, a leave and a re-enter cancel each other.
 //!
 //! One fan is open at a time. Opening takes `FAN_OPEN_DELAY_MS` of hover on the zone; leaving the
-//! zone and the fan closes it `FAN_LINGER_MS` later; the closing fan stays drawn
-//! `FAN_REMOVE_MS` for its close animation.
+//! zone and the fan closes it `FAN_LINGER_MS` later; a closing fan stays drawn `FAN_REMOVE_MS`
+//! for its close animation. A fan that opens while another is still open closes that one, which
+//! plays its own close (artifact: each ring hides on its own), so several may be closing.
 
 use clerse_theme::shapes::Side;
 use clerse_theme::tokens::{FAN_LINGER_MS, FAN_OPEN_DELAY_MS, FAN_REMOVE_MS};
@@ -35,17 +36,27 @@ pub(crate) struct Sched {
     token: u64,
 }
 
+/// A fan in its close animation.
+struct Closing {
+    target: Target,
+    /// Its animation key.
+    key: u64,
+    /// Its `Timer::Removed`'s token.
+    token: u64,
+}
+
 #[derive(Default)]
 pub(crate) struct Fan {
     /// The zone the pointer rests in; it opens `FAN_OPEN_DELAY_MS` later if still there.
     pending: Option<Target>,
     /// The open fan.
     shown: Option<Target>,
-    /// A fan in its close animation.
-    closing: Option<Target>,
+    /// Fans in their close animation, oldest first.
+    closing: Vec<Closing>,
     /// The pointer is off `shown`'s zone and fan; it closes when the linger runs out.
     leaving: bool,
-    /// One counter per timer kind: a timer is current while its counter is unchanged.
+    /// One counter per timer kind: a timer is current while its counter is unchanged (a removal
+    /// is current while its closing fan is still there).
     open_gen: u64,
     linger_gen: u64,
     removed_gen: u64,
@@ -58,11 +69,28 @@ impl Fan {
         self.shown
     }
 
-    pub(crate) fn closing(&self) -> Option<Target> {
-        self.closing
+    /// The pointer rests on a zone whose fan has not opened yet.
+    pub(crate) fn is_pending(&self) -> bool {
+        self.pending.is_some()
     }
 
-    pub(crate) fn serial(&self) -> u64 {
+    /// The fans in their close animation, oldest first.
+    #[cfg(test)]
+    pub(crate) fn closing(&self) -> Vec<Target> {
+        self.closing.iter().map(|c| c.target).collect()
+    }
+
+    /// Every fan to draw, with whether it is closing and its animation key: the closing ones
+    /// first, then the open one.
+    pub(crate) fn drawn(&self) -> Vec<(Target, bool, u64)> {
+        let closing = self.closing.iter().map(|c| (c.target, true, c.key));
+        closing
+            .chain(self.shown.map(|t| (t, false, self.serial)))
+            .collect()
+    }
+
+    #[cfg(test)]
+    fn serial(&self) -> u64 {
         self.serial
     }
 
@@ -97,18 +125,26 @@ impl Fan {
     pub(crate) fn fire(&mut self, s: Sched) -> Vec<Sched> {
         match s.timer {
             Timer::Open if s.token == self.open_gen => {
-                if let Some(t) = self.pending.take() {
-                    self.shown = Some(t);
-                    self.closing = None;
-                    self.leaving = false;
-                    self.linger_gen += 1;
-                    self.serial += 1;
-                }
-                vec![]
+                let Some(t) = self.pending.take() else {
+                    return vec![];
+                };
+                // The fan open elsewhere closes with its animation; this one, if it was
+                // closing, comes straight back.
+                let out = if self.shown.is_some_and(|old| old != t) {
+                    self.close()
+                } else {
+                    vec![]
+                };
+                self.closing.retain(|c| c.target != t);
+                self.shown = Some(t);
+                self.leaving = false;
+                self.linger_gen += 1;
+                self.serial += 1;
+                out
             }
             Timer::Linger if s.token == self.linger_gen && self.leaving => self.close(),
-            Timer::Removed if s.token == self.removed_gen => {
-                self.closing = None;
+            Timer::Removed => {
+                self.closing.retain(|c| c.token != s.token);
                 vec![]
             }
             _ => vec![],
@@ -132,11 +168,16 @@ impl Fan {
         let Some(t) = self.shown.take() else {
             return vec![];
         };
-        self.closing = Some(t);
         self.leaving = false;
         self.linger_gen += 1;
         self.removed_gen += 1;
         self.serial += 1;
+        self.closing.retain(|c| c.target != t);
+        self.closing.push(Closing {
+            target: t,
+            key: self.serial,
+            token: self.removed_gen,
+        });
         vec![self.sched(Timer::Removed, FAN_REMOVE_MS)]
     }
 
@@ -198,10 +239,10 @@ mod tests {
         assert_eq!((s[0].timer, s[0].ms), (Timer::Linger, 200));
         assert_eq!(f.shown(), Some(R), "still open during the linger");
         let next = f.fire(s[0]);
-        assert_eq!((f.shown(), f.closing()), (None, Some(R)));
+        assert_eq!((f.shown(), f.closing()), (None, vec![R]));
         assert_eq!((next[0].timer, next[0].ms), (Timer::Removed, 230));
         f.fire(next[0]);
-        assert_eq!(f.closing(), None, "gone once the animation ran");
+        assert_eq!(f.closing(), [], "gone once the animation ran");
     }
 
     #[test]
@@ -228,15 +269,50 @@ mod tests {
     }
 
     #[test]
-    fn opening_another_zone_replaces_the_open_fan() {
+    fn opening_another_zone_replaces_the_open_fan_which_plays_its_close() {
         let mut f = Fan::default();
         open(&mut f, R);
         let s = f.pointer(Some(L), false);
         assert_eq!(s.len(), 2, "the old one lingers, the new one opens");
-        f.fire(s[1]);
+        let removed = f.fire(s[1]);
         assert_eq!(f.shown(), Some(L));
+        assert_eq!(f.closing(), [R], "the old one animates out (R-C4)");
+        assert_eq!(removed.len(), 1);
         f.fire(s[0]);
         assert_eq!(f.shown(), Some(L), "the old linger is stale");
+        let keys: Vec<_> = f.drawn().iter().map(|d| (d.0, d.1)).collect();
+        assert_eq!(keys, [(R, true), (L, false)]);
+        let (k0, k1) = (f.drawn()[0].2, f.drawn()[1].2);
+        assert_ne!(k0, k1, "each has its own animation");
+        f.fire(removed[0]);
+        assert_eq!(f.closing(), []);
+    }
+
+    #[test]
+    fn two_fans_closing_at_once_each_go_after_their_own_animation() {
+        let mut f = Fan::default();
+        open(&mut f, R);
+        let s = f.pointer(Some(L), false);
+        let first = f.fire(s[1]);
+        let leave = f.pointer(None, false);
+        let second = f.fire(leave[0]);
+        assert_eq!(f.closing(), [R, L]);
+        f.fire(first[0]);
+        assert_eq!(f.closing(), [L], "the first removal takes only its own fan");
+        f.fire(second[0]);
+        assert_eq!(f.closing(), []);
+    }
+
+    #[test]
+    fn reopening_a_closing_fan_brings_it_straight_back() {
+        let mut f = Fan::default();
+        open(&mut f, R);
+        let s = f.pointer(None, false);
+        let removed = f.fire(s[0]);
+        open(&mut f, R);
+        assert_eq!((f.shown(), f.closing()), (Some(R), vec![]));
+        f.fire(removed[0]);
+        assert_eq!(f.shown(), Some(R), "the old removal leaves the open fan");
     }
 
     #[test]
@@ -244,7 +320,7 @@ mod tests {
         let mut f = Fan::default();
         open(&mut f, L);
         let s = f.retain(|t| t != L);
-        assert_eq!((f.shown(), f.closing()), (None, Some(L)));
+        assert_eq!((f.shown(), f.closing()), (None, vec![L]));
         assert_eq!(s[0].timer, Timer::Removed);
         assert!(f.retain(|t| t != L).is_empty(), "nothing left to close");
 

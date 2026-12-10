@@ -108,7 +108,7 @@ icons! {
     // Views (collection) panel, New branch, hide / show all children.
     History => "history",
     ViewsPanel => "views-panel",
-    GitBranchPlus => "git-branch-plus",
+    Split => "split",
     Eye => "eye",
     EyeOff => "eye-off",
 
