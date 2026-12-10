@@ -15,7 +15,9 @@
 #      CLERSE_FRAME_STATS passed through to the UI when set (frame stats JSON path),
 #      CLERSE_CLAUDE_BIN for the daemon the UI starts (default: clerse-fake-claude beside SHOT_BIN, so a
 #        live shot whose SHOT_KEYS send a prompt never runs the real claude outside claude-capped.sh;
-#        the fake replays FAKE_CLAUDE_FIXTURE when that is set).
+#        FAKE_CLAUDE_FIXTURE, when set, is the fixture the fake replays (its built-in one otherwise).
+#      The UI runs from `swaymsg exec`, in sway's environment, not this script's: only the variables
+#      named on that line reach it and the daemon it starts.
 # SHOT_POINTER is a list of steps separated by `;` or new lines (scripts/lib/drive.sh, pointer_run),
 # in logical window px (the SHOT_W x SHOT_H space whatever SHOT_SCALE is; non-negative integers);
 # buttons left (default) / middle / right:
@@ -73,11 +75,12 @@ drive_init "$work"
 
 # Private socket and data dir so a shot never talks to (or starts) the user's daemon.
 stats=${CLERSE_FRAME_STATS:+CLERSE_FRAME_STATS=$CLERSE_FRAME_STATS}
+fixture=${FAKE_CLAUDE_FIXTURE:+FAKE_CLAUDE_FIXTURE=$FAKE_CLAUDE_FIXTURE}
 # A daemon the UI starts sweeps transcripts under a private root, never the owner's Claude projects.
 mkdir -p "$work/transcripts"
 # ... and runs the fake claude unless the caller names one.
 claude_bin=${CLERSE_CLAUDE_BIN:-$(dirname "$bin")/clerse-fake-claude}
-swaymsg -q exec "env CLERSE_NO_MOTION=1 CLERSE_SOCKET=$work/clerse.sock CLERSE_DATA_DIR=$work/data CLERSE_TRANSCRIPTS_DIR=$work/transcripts CLERSE_CLAUDE_BIN=$claude_bin $stats $bin $args >$work/ui.log 2>&1"
+swaymsg -q exec "env CLERSE_NO_MOTION=1 CLERSE_SOCKET=$work/clerse.sock CLERSE_DATA_DIR=$work/data CLERSE_TRANSCRIPTS_DIR=$work/transcripts CLERSE_CLAUDE_BIN=$claude_bin $fixture $stats $bin $args >$work/ui.log 2>&1"
 for _ in $(seq 100); do
   swaymsg -t get_tree | grep -q '"app_id": "clerse"' && break
   sleep 0.1
