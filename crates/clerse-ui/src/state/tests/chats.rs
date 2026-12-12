@@ -443,7 +443,10 @@ fn an_unsent_draft_does_not_take_the_main_chats_next_slot() {
     // Alone, the draft still ends the chat (nothing else to continue with).
     assert_eq!(chain(&nodes, 1), vec![1, 2, 3]);
     // The first message sent after it continues the main chat; the draft gets its own window.
-    nodes.extend([node(4, Some(2), Role::User), node(5, Some(4), Role::Assistant)]);
+    nodes.extend([
+        node(4, Some(2), Role::User),
+        node(5, Some(4), Role::Assistant),
+    ]);
     assert_eq!(chain(&nodes, 1), vec![1, 2, 4, 5]);
     assert_eq!(chain(&nodes, 3), vec![3]);
     // A later sibling of a sent message is still a branch, as before.
