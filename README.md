@@ -54,6 +54,7 @@ flowchart LR
 ### Safety rules (hard rules in the code and the review process)
 
 - Your own `claude` login is used. Clerse never reads, copies or logs auth tokens or credential files, and it strips API-key variables from the child process environment.
+- Each `claude` process is labelled `CLAUDE_CODE_ENTRYPOINT=clerse` (override: `CLERSE_CLAUDE_ENTRYPOINT`), our own name, never `cli`. Plain `claude -p` reports `sdk-cli`, which in our measurement used the 5-hour limit about 2.5x faster than the interactive CLI for the same work; Anthropic has published nothing on this, and how it meters `claude -p` may change at any time.
 - Every tool approval goes through the permission bridge. Clerse never passes `--dangerously-skip-permissions`, and nothing is auto-allowed that you did not approve.
 - Tests run against `clerse-fake-claude`, which replays recorded CLI output, so the test suite spends no quota.
 

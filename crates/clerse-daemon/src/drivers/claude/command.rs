@@ -14,6 +14,22 @@ const SCRUBBED_ENV: &[&str] = &[
 /// Also dropped by prefix. `CLERSE_*` keeps the agent (and its Bash) from finding our socket.
 const SCRUBBED_ENV_PREFIXES: &[&str] = &["CLAUDE_CODE_USE_", "CLERSE_"];
 
+/// The label `claude` reports to Anthropic as its entrypoint (v0.2.0 plan item (e)). Without it
+/// `claude -p` says `sdk-cli`, which the probe of 2026-12-11 measured using the 5-hour limit about
+/// 2.5x faster than the interactive CLI for the same work. Our own honest name: never `cli`.
+const ENTRYPOINT_ENV: &str = "CLAUDE_CODE_ENTRYPOINT";
+const ENTRYPOINT: &str = "clerse";
+/// The owner's override of [`ENTRYPOINT`], read from the daemon's environment. An inherited
+/// `CLAUDE_CODE_ENTRYPOINT` is replaced on purpose: a daemon started from a terminal inside
+/// Claude Code would otherwise pass on `cli` or `sdk-cli`. (`CLERSE_*` never reaches the child.)
+const ENTRYPOINT_OVERRIDE_ENV: &str = "CLERSE_CLAUDE_ENTRYPOINT";
+
+/// The entrypoint label for a child: a non-empty override, else [`ENTRYPOINT`].
+fn entrypoint_label(over: Option<std::ffi::OsString>) -> std::ffi::OsString {
+    over.filter(|v| !v.is_empty())
+        .unwrap_or_else(|| ENTRYPOINT.into())
+}
+
 /// `--tools` allowlist for every chat AND btw process (ADR 0010; recorded `plan_tasks.ndjson`):
 /// any built-in tool not named here does not exist for Claude. The btw passes the same list so
 /// its prompt prefix (and cache) matches the chat's. `ToolSearch` must stay: the Task tools are
@@ -178,6 +194,10 @@ fn build_aside_command(
 
 fn finish_command(mut cmd: Command, cwd: &Path) -> Command {
     scrub_inherited_env(&mut cmd);
+    cmd.env(
+        ENTRYPOINT_ENV,
+        entrypoint_label(std::env::var_os(ENTRYPOINT_OVERRIDE_ENV)),
+    );
     // Own process group, so a turn's whole process tree can be killed at once (`KillGroup`).
     #[cfg(unix)]
     cmd.process_group(0);
@@ -232,6 +252,64 @@ impl Drop for KillGroup {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The value `cmd` sets for `key` (`None`: not set by us, so inherited or absent).
+    fn env_of(cmd: &Command, key: &str) -> Option<String> {
+        (cmd.as_std().get_envs())
+            .find(|(k, _)| *k == key)
+            .and_then(|(_, v)| v.map(|v| v.to_string_lossy().into_owned()))
+    }
+
+    /// v0.2.0 (e): every claude process (turn, btw, describe) is labelled `clerse`.
+    #[test]
+    fn every_claude_process_is_labelled_clerse() {
+        let p = Path::new("/");
+        let cmds = [
+            command(
+                Path::new("claude"),
+                p,
+                None,
+                None,
+                PermissionMode::Ask,
+                None,
+                None,
+            ),
+            aside_command(Path::new("claude"), p, None, None, None, None),
+            describe_command(Path::new("claude"), p, None, None, None),
+        ];
+        for cmd in &cmds {
+            assert_eq!(
+                env_of(cmd, "CLAUDE_CODE_ENTRYPOINT").as_deref(),
+                Some("clerse")
+            );
+            for k in SCRUBBED_ENV {
+                assert!(
+                    cmd.as_std().get_envs().any(|(n, v)| n == *k && v.is_none()),
+                    "{k} not scrubbed"
+                );
+            }
+        }
+    }
+
+    /// The owner can pick another label with `CLERSE_CLAUDE_ENTRYPOINT`; empty means unset.
+    #[test]
+    fn the_entrypoint_override_is_honoured() {
+        assert_eq!(entrypoint_label(Some("sdk-ts".into())), "sdk-ts");
+        assert_eq!(entrypoint_label(Some("".into())), "clerse");
+        assert_eq!(entrypoint_label(None), "clerse");
+    }
+
+    /// A daemon started from a terminal inside Claude Code inherits `cli` or `sdk-cli`: the child
+    /// must still say `clerse` (run for real: `sh` prints what it got).
+    #[tokio::test]
+    async fn an_inherited_entrypoint_is_replaced() {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "printf %s \"$CLAUDE_CODE_ENTRYPOINT\""]);
+        // Stands for the daemon's own environment: set before the label, like inheritance.
+        cmd.env("CLAUDE_CODE_ENTRYPOINT", "sdk-cli");
+        let out = finish_command(cmd, Path::new("/")).output().await.unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "clerse");
+    }
 
     #[test]
     fn allowlist_keeps_the_tools_the_permission_bridge_answers() {
