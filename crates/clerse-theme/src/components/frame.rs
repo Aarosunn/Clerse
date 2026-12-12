@@ -9,7 +9,7 @@ use gpui::{
 };
 use std::rc::Rc;
 
-/// The workbench frame: canvas surface with dot grid, the clay frame painted over it with
+/// The workbench frame: canvas surface with dot grid, the see-through clay frame painted over it with
 /// notches for popouts, and children in two layers. Chrome does not zoom, so geometry is in
 /// design px scaled by the current rem size / 16.
 ///
@@ -149,7 +149,7 @@ impl RenderOnce for Frame {
                 let outline: Option<Outline> =
                     shapes::canvas_outline(rect, px(FRAME_RADIUS * k), &ns);
                 if let Some(o) = outline {
-                    shapes::paint_frame(window, bounds, &o, color(FRAME));
+                    shapes::paint_frame(window, bounds, &o, color_a(FRAME_A));
                 }
             },
         );

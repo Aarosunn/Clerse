@@ -32,6 +32,10 @@ pub fn u(design_px: f32) -> Rems {
 // ---- Surfaces ----
 /// Frame (clay): thick outer frame around the canvas, and the popouts that grow from it.
 pub const FRAME: u32 = 0x2F221E;
+/// The canvas frame as painted: FRAME at 50% alpha, so the canvas, its dots and the windows that
+/// slide under it show through (artifact `.clf .cclay path`, owner 2026-12-07 and 2026-12-11).
+/// Over CANVAS it reads #231A17.
+pub const FRAME_A: u32 = 0x2F221E80;
 /// Canvas surface.
 pub const CANVAS: u32 = 0x161211;
 /// Faint dots on the canvas (24 px grid).
@@ -838,8 +842,10 @@ mod tests {
 
     #[test]
     fn colours_match_handoff_table() {
-        let table: [(&str, u32, u32); 21] = [
+        let table: [(&str, u32, u32); 22] = [
             ("FRAME", FRAME, 0x2F221E),
+            // rgba(47, 34, 30, .5): alpha .5 * 255 = 127.5 -> 0x80
+            ("FRAME_A", FRAME_A, 0x2F221E80),
             ("CANVAS", CANVAS, 0x161211),
             ("CANVAS_DOT", CANVAS_DOT, 0x24201F),
             ("WINDOW", WINDOW, 0x221E1D),
@@ -865,6 +871,22 @@ mod tests {
         ];
         for (name, got, want) in table {
             assert_eq!(got, want, "{name}");
+        }
+    }
+
+    /// The see-through frame over the canvas lands on the artifact's measured pixel #231A17
+    /// (probe 2026-12-11, `P1/shots/artifact-http-canvas.png`), within 1 per channel.
+    #[test]
+    fn frame_over_canvas_matches_artifact_pixel() {
+        let a = (FRAME_A & 0xFF) as f32 / 255.;
+        let ch = |c: u32, sh: u32| ((c >> sh) & 0xFF) as f32;
+        let over = |sh: u32| ch(FRAME_A >> 8, sh) * a + ch(CANVAS, sh) * (1. - a);
+        for (sh, want) in [(16, 0x23), (8, 0x1A), (0, 0x17)] {
+            let got = over(sh);
+            assert!(
+                (got - want as f32).abs() <= 1.,
+                "channel {sh}: {got} vs {want}"
+            );
         }
     }
 
