@@ -291,7 +291,10 @@ pub const DOT_GRID: f32 = 24.0;
 pub const LINE_ATTACHMENT_WIDTH: f32 = 2.5;
 pub const LINE_BRANCH_WIDTH: f32 = 1.75;
 /// Tab heights: selected window, other windows, stacked folders (their step is `STACK_STEP`).
-pub const TAB_SELECTED: f32 = 46.0;
+/// The selected tab is the artifact's `.play .ctab { height: 50px }` (measured 50 world px in
+/// Chromium, 2026-12-11; canvas-1 had 46). The artifact draws every window's tab at 50; the
+/// smaller tab of the other windows is the canvas-1 hierarchy, kept for now (owner question).
+pub const TAB_SELECTED: f32 = 50.0;
 pub const TAB_WINDOW: f32 = 31.0;
 pub const TAB_STACK: f32 = 34.0;
 pub const STACK_STEP: f32 = 38.0;
@@ -875,6 +878,15 @@ mod tests {
         for (name, got, want) in table {
             assert_eq!(got, want, "{name}");
         }
+    }
+
+    /// Window geometry as the artifact draws it (`.ctab` 50 px, `.cwin-body` radius 12 and a
+    /// 2 px border, world px; measured in Chromium 2026-12-11).
+    #[test]
+    fn window_metrics_match_the_artifact() {
+        assert_eq!(TAB_SELECTED, 50.);
+        assert_eq!(WINDOW_RADIUS, 12.);
+        assert_eq!(WINDOW_BORDER, 2.);
     }
 
     /// The see-through frame over the canvas lands on the artifact's measured pixel #231A17
