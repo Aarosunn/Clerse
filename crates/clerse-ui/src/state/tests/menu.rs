@@ -201,15 +201,13 @@ fn the_live_app_starts_on_home_with_every_project_loaded_then_opens_one() {
 }
 
 #[test]
-fn with_no_projects_the_live_app_starts_on_the_canvas_to_add_one() {
+fn with_no_projects_the_live_app_starts_on_the_hub_to_add_one() {
     let mut m = Model::new("/w");
     m.start_in_menu();
     m.on_connected();
     m.on_response(&Call::ProjectList {}, Ok(json!([])));
-    assert_eq!(m.view, View::Canvas);
-    // The Hub opened from there (logo, rail Inbox, tab) stays open on the empty list: its
-    // New button is the mouse way to add the first workspace.
-    press(&mut m, &["tab"]);
+    // Launch stays on the Hub (owner, 2026-12-11): its New button adds the first workspace.
+    assert_eq!(m.view, View::Menu);
     m.menu_refresh();
     m.on_response(&Call::ProjectList {}, Ok(json!([])));
     assert_eq!(m.view, View::Menu);

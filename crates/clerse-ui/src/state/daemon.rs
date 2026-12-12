@@ -375,11 +375,8 @@ impl Model {
                     }
                     None => {
                         self.status = "no projects yet — ctrl-n to add one".into();
-                        // At launch an empty Home has nothing to open: start on the canvas. A Hub
-                        // the user opened stays: its New button is the mouse way to add the first.
-                        if self.view == View::Menu && !for_menu {
-                            self.view = View::Canvas;
-                        }
+                        // Launch always starts on the Hub (owner, 2026-12-11), empty or not: its
+                        // New button is the mouse way to add the first workspace.
                         vec![]
                     }
                 }
