@@ -273,3 +273,26 @@ Commits: `786a875` (+ `bcfc15e` rustfmt) draft slot · `b08822d` restored zoom �
     still disagree with the UI (owner's draft is marked, so not seen). Not changed (daemon window rule, scope).
   - Driving slip on the copy only: keys typed in normal mode renamed the copy's chat ("ply with the single word
     pong") and two stray `i`s went into prompts. The owner's own db was never touched.
+
+## FIX4: lag measured, window borders, see-through frame (2026-12-11)
+Taken over from claude2 (usage limit). Scratch: `target-port-run/tmp/FIX4/` (`perf.sh`, `serial.sh`, `shotapp.sh`,
+`art/geo2.cjs` + `art/shot.cjs` measure the artifact in Chromium). Item 4 (fresh chat on start) cancelled: launch
+stays on the Hub (7721f5d). Dev-profile `opt-level` experiment dropped by the owner (runs release); Cargo.toml unchanged.
+Commits: `e55905b` stats/wheel tooling · `32b2552` see-through frame · `eeeaa8d` zooming border/shadow/radius ·
+`27f864b` test token fix · `90f1f27` selected tab 50.
+- **Lag:** owner-db copy, headless 1600x1000, same actions. Debug: 77–105 ms between frames, 94–157 ms CPU/frame.
+  Release: ~16.7 ms (60 fps), 9–11 ms CPU/frame. Debug with deps at opt-level 2: ~17 ms pan, 34–48 ms scroll,
+  12–18 ms CPU/frame, but a clean build 5m26s → 8m21s (user CPU 321 s → 1998 s); incremental rebuilds equal (~5 s).
+  Verdict: the debug build is the cause; run release.
+- **Geometry vs artifact** (artifact world px, Chromium; app shots at 60%): body border 2 px fixed in the app vs
+  2 world px (1.2 at 60%) → now design px (measured 2.0 → 1 px run, artifact ~1.2 antialiased); radius 14 → 12;
+  shadow fixed 0/8/20/-2 → 0/10/28 scaled by zoom; selected tab 46 → 50; tab cover follows the zoomed border.
+- **Frame:** FRAME at 50% alpha (`FRAME_A`); shot pixel on the frame #2F221E → #231A17 = artifact.
+- **Gates:** nextest 1513 passed (13 skipped), doc tests ok, clippy `-D warnings` clean, fmt clean, `e2e-fake.sh`
+  all checks passed (with the Hub start; no script change needed). Shots: `FIX4/cmp/final-vs-artifact.png`,
+  `FIX4/cmp/tabs-final.png`, `FIX4/cmp/corners.png`.
+- **Open (owner):** the artifact draws every window's tab at 50 with an 18.5 px / 800 title, and stretches its tab
+  shape with the tab's width (viewBox 300x42, preserveAspectRatio none); the app keeps the canvas-1 hierarchy
+  (other windows 31 tall, 13 px titles; slant from the height). Messages padding (artifact 14/88/30, gap 20) and
+  composer margin (16) vs app (17/LIST_LEFT/4, 15) not changed. Empty branch windows are as tall as the artifact's
+  windows (860x833); the artifact never shows an empty branch.
