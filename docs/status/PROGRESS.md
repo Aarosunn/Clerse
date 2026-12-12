@@ -236,3 +236,40 @@ Headless builder run, owner-approved. Commit `d8d9dd2` (packaging + README); pla
     real fix is item (d) in `docs/plans/v0.2.0.md`.
   - The repo has no LICENSE file at its root (`license=('MIT')` comes from `Cargo.toml`).
   - The package is built with this machine's `-C target-cpu=native` (makepkg.conf), so it is for this machine only.
+
+## FIX3: the probe's three bugs + entrypoint label (2026-12-11)
+Headless builder run, owner-approved. Evidence: `docs/status/probe-2026-12-11.md`. Scratch: `target-port-run/tmp/FIX3/`.
+Commits: `786a875` (+ `bcfc15e` rustfmt) draft slot · `b08822d` restored zoom · `207c0d6` warm greys · `9efcc06` entrypoint label.
+- **Draft slot** (`derive/windows.rs` `thread_map`): root cause, the UI took a message's lowest-id non-fork child as
+  its continuation, so the owner's old draft 3 (its `ui.fork_heads` entry lost) became the main chat's next message
+  and every send drew as a new branch window. Drafts now rank after sent messages; a draft alone still ends its chat
+  and is drawn (as its own window when something was sent beside it). The daemon's window rule already skips it
+  (`window:3` is marked), so both sides agree. Test `an_unsent_draft_does_not_take_the_main_chats_next_slot`.
+- **Restored zoom** (`placement::camera_restored`, used by `restore_camera`): root cause, no lower limit on the
+  saved zoom (owner's 0.5 < `LOD_ZOOM` 0.6, so all sketch lines). Raised to `LOD_ZOOM` about the canvas centre.
+- **Warm greys** (`tokens.rs`): the artifact's own `warm()` ran once over the constants (118 change; tool
+  `FIX3/apply-warm.cjs`); plain constants, no runtime transform. `colours_match_handoff_table` (owner-approved) and
+  `mode_pill_colours_match_the_artifact` now pin the warm values. FRAME unchanged.
+- **Entrypoint** (`finish_command`): `CLAUDE_CODE_ENTRYPOINT=clerse` on every claude process; an inherited value is
+  replaced; owner override `CLERSE_CLAUDE_ENTRYPOINT`. README line, plan (e) text updated. PROTOCOL/SPEC do not
+  mention the child env (unchanged).
+- **How verified:** each fix's test failed before the fix (the override test did not compile before: new fn).
+  Gates: nextest 1509 passed (13 skipped), doc tests ok, clippy `-D warnings` clean, fmt clean, `e2e-fake.sh` all
+  checks passed. Shots `FIX3/shots/warm-canvas-1.png`, `warm-menu-1.png`: canvas #161211, chat #221E1D, hub
+  sidebar #151110, hub list #1D1918 = the probe's artifact column.
+- **Real check** (claude2, Haiku, $0.528, ledger row): dev daemon started by hand with `CLAUDE_CODE_ENTRYPOINT=cli`
+  in its env, dev UI, COPY of the owner's db (`FIX3/real/`). First canvas opened at 60% (saved 50%), readable;
+  main chat 1→2→4→5. Two sends from the main chat became nodes 12 (parent 5) and 14 (parent 13): main line, no
+  new window (`FIX3/real/shots/09-sent-20s.png`, `13-sent2-20s.png`). Label: the claude2 wrapper `c2-claude` drops
+  `CLAUDE_CODE_ENTRYPOINT` (probe design), so the second send went through `FIX3/label-pass` (`global/claude_bin`),
+  which logs what the daemon gave and forwards it as `PROBE_ENTRYPOINT`: log `clerse`; `/proc/<pid>/environ` of
+  the real claude process: `CLAUDE_CODE_ENTRYPOINT=clerse` (`FIX3/real/env-seen.txt`, `label-pass.log`).
+- **Open questions:**
+  - Canvas frame alpha (artifact paints FRAME at 50% over the canvas; app opaque): owner has not decided.
+  - $0.517 of the spend was Opus inside a Haiku turn (`PROBE1/real/claude-7.ndjson` modelUsage): resuming the main
+    account's session on claude2, as the probe warned. Clerse's turn footer showed $0.0091 (the Haiku part only?),
+    while the CLI's `total_cost_usd` was $0.527: worth a look at which number the daemon stores.
+  - The daemon's window rule treats an UNMARKED draft as a continuation candidate; data with such a draft would
+    still disagree with the UI (owner's draft is marked, so not seen). Not changed (daemon window rule, scope).
+  - Driving slip on the copy only: keys typed in normal mode renamed the copy's chat ("ply with the single word
+    pong") and two stray `i`s went into prompts. The owner's own db was never touched.

@@ -15,3 +15,4 @@ date,test,model,total_cost_usd
 2026-12-10T06:29:10,project settings under -p (trust check, 3 processes),haiku,0.012393
 2026-12-12T01:06:55,probe-2026-12-11 part 1: installed app repro (fresh + owner-db copy + hand daemon; claude2),haiku,0.294911
 2026-12-12T01:06:55,probe-2026-12-11 part 2: entrypoint meter test A/B/C/D (11 runs + 25 meter reads; claude2),haiku,5.482760
+2026-12-12T01:50:04,FIX3 real check: owner-db copy on dev build; 2 main-chat sends; label clerse seen (claude2; 0.517 of it Opus from resuming the main account's session),haiku,0.528193
