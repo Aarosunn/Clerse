@@ -1,6 +1,13 @@
 //! Design tokens (dark mode only) from the 2026-11-27 design handoff (removed 2026-12-08; in git
 //! history as `design/HANDOFF.md`) and the `design/` mockups, plus measured type scale.
 //!
+//! Warm greys (probe 2026-12-11, owner-approved): every near-neutral colour here went once through
+//! the artifact's own "Warm grays" transform (`artifact/index.html`, `warmGray`: OKLCH, same
+//! lightness, darks toward the brick, lights toward the cream), because the artifact repaints its
+//! stylesheets that way on load. The values are plain constants; nothing transforms at runtime.
+//! Prose that quotes artifact CSS (`--pbg: #201F1E`) shows the flat source value. Coloured tokens
+//! (accent, brick, frame) were left as they were.
+//!
 //! Colours are `u32`: `0xRRGGBB`, or `0xRRGGBBAA` for the `_A` ones. Use `color`/`color_a` to get an
 //! `Hsla` for `.bg()` / `.text_color()` / `.border_color()`.
 
@@ -26,9 +33,9 @@ pub fn u(design_px: f32) -> Rems {
 /// Frame (clay): thick outer frame around the canvas, and the popouts that grow from it.
 pub const FRAME: u32 = 0x2F221E;
 /// Canvas surface.
-pub const CANVAS: u32 = 0x141313;
+pub const CANVAS: u32 = 0x161211;
 /// Faint dots on the canvas (24 px grid).
-pub const CANVAS_DOT: u32 = 0x222120;
+pub const CANVAS_DOT: u32 = 0x24201F;
 /// Dot stream (the cursor effect on the canvas dots; owner's preview): a freshly lit dot. It
 /// ages to `ACCENT`, the tab's dark brick.
 pub const STREAM_FRESH: u32 = 0xD7754F;
@@ -39,15 +46,15 @@ pub const STREAM_ALPHA: f32 = 0.9;
 pub const STREAM_DOT_MIN: f32 = 2.6;
 pub const STREAM_DOT_MAX: f32 = 7.0;
 /// Window body.
-pub const WINDOW: u32 = 0x201F1E;
+pub const WINDOW: u32 = 0x221E1D;
 /// Raised parts of a window.
-pub const WINDOW_RAISED: u32 = 0x292827;
+pub const WINDOW_RAISED: u32 = 0x2C2725;
 /// Very subtle greyish-red fill behind grouped windows: rgba(168,128,116,.042).
 pub const SECTION_FILL_A: u32 = 0xA880740B;
 /// Menu top bar and sidebar.
-pub const MENU_APP: u32 = 0x131211;
+pub const MENU_APP: u32 = 0x151110;
 /// Menu main pane and side pane.
-pub const MENU_CARD: u32 = 0x1B1A19;
+pub const MENU_CARD: u32 = 0x1D1918;
 
 // ---- Brand (design/brand boards; the mark only) ----
 /// Brick: the mark's body on the splash (in the app the mark is grey).
@@ -57,17 +64,17 @@ pub const CREAM: u32 = 0xF1E3C8;
 
 // ---- Text ----
 /// Primary text.
-pub const TEXT: u32 = 0xECEBE7;
+pub const TEXT: u32 = 0xF0EAE1;
 /// Secondary text.
-pub const TEXT_SECONDARY: u32 = 0xA9A7A2;
+pub const TEXT_SECONDARY: u32 = 0xACA69F;
 /// Hint text.
-pub const TEXT_HINT: u32 = 0x78766F;
+pub const TEXT_HINT: u32 = 0x7B7570;
 /// Placeholder in the full composer's input (a step brighter than hint).
-pub const TEXT_PLACEHOLDER: u32 = 0x8D8A85;
+pub const TEXT_PLACEHOLDER: u32 = 0x908983;
 /// The note editor's "Write a note" hint (artifact `.tv-note::placeholder`), dimmer than [`TEXT_HINT`].
-pub const NOTE_PLACEHOLDER: u32 = 0x6E6B67;
+pub const NOTE_PLACEHOLDER: u32 = 0x706A66;
 /// Faint text.
-pub const TEXT_FAINT: u32 = 0x57554F;
+pub const TEXT_FAINT: u32 = 0x5A5450;
 
 // ---- Accent (solid orange appears once per screen, on the one selected thing) ----
 /// Selected window's tab; the cursor row in the menu.
@@ -79,7 +86,7 @@ pub const ACCENT_OUTLINE: u32 = 0xB0614C;
 /// Waiting state (countdowns, "waiting on you").
 pub const ACCENT_TEXT: u32 = 0xE0A08C;
 /// Agent mark on the cursor row's accent fill (preview `.cm-tr.cur .cm-ag`).
-pub const AGENT_MARK_ON_ACCENT: u32 = 0xF7EEEA;
+pub const AGENT_MARK_ON_ACCENT: u32 = 0xF5EFE6;
 
 // ---- Status (always with a word beside it) ----
 /// Diff additions, done.
@@ -89,7 +96,7 @@ pub const DANGER: u32 = 0xDA8A7E;
 
 // ---- Lines ----
 /// Heavy grey connection (message icon to attachment window).
-pub const LINE_ATTACHMENT: u32 = 0x8C8985;
+pub const LINE_ATTACHMENT: u32 = 0x8F8883;
 /// Viewer body fill (the frame's interior, behind its tab strip; the folded base).
 pub const VIEWER_BODY: u32 = VIEW_STRIP;
 /// Viewer content surface and its active inner tab: a step lighter than the page.
@@ -106,7 +113,7 @@ pub const LINE_BRANCH: u32 = 0x86503F;
 
 // ---- Sampled from mockups; not in the handoff table ----
 /// Window outline. Sampled from design/canvas/canvas-1-workbench.png at (1921,1400); not in the handoff table.
-pub const WINDOW_HAIRLINE: u32 = 0x393736;
+pub const WINDOW_HAIRLINE: u32 = 0x3B3634;
 /// Side-by-side diff (canvas): line-number column width, padding before the code, and the Changes
 /// window width that fits two such columns (preview v29-v31).
 pub const DIFF_NUM_W: f32 = 40.0;
@@ -118,7 +125,7 @@ pub const DIFF_NIL_STRIPE: u32 = 0xFFFFFF06;
 pub const DIFF_ADDED_BG: u32 = 0x1F2A21;
 
 /// Selected window's body border. Sampled from design/canvas/canvas-1-workbench.png at (764,700); not in the handoff table.
-pub const SELECTED_BODY_BORDER: u32 = 0x4E4C49;
+pub const SELECTED_BODY_BORDER: u32 = 0x514B48;
 /// Rail group background (also the logo button, one step lighter). Sampled from design/canvas/canvas-1-workbench.png at (30,300); not in the handoff table.
 pub const RAIL_GROUP: u32 = 0x3B2E29;
 /// Rail logo button fill. Sampled from design/canvas/canvas-1-workbench.png at (40,60); not in the handoff table.
@@ -131,7 +138,7 @@ pub const FRAME_DIVIDER: u32 = 0x443631;
 /// Sampled from design/canvas/canvas-1-workbench.png at (850,1460) and design/menu/menu-4-organize.png at (2102,574); not in the handoff table.
 pub const PRIMARY_WARM: u32 = 0x9C5040;
 /// Count on the sidebar badge (preview `.cm-badge`).
-pub const BADGE_TEXT: u32 = 0xECEBE7;
+pub const BADGE_TEXT: u32 = 0xF0EAE1;
 /// The sidebar's "New" button (preview `.cm-new`, later rule): the cursor row's colour (ACCENT, text
 /// CURSOR_TEXT) at rest, these on hover and press.
 pub const NEW_HOVER: u32 = 0x9A5545;
@@ -141,39 +148,39 @@ pub const PILL_ROW_WAITING_CURSOR: u32 = 0xC9553F;
 /// The check at the end of a finished tool line: a quiet green (owner's preview `.tst.ok`).
 pub const TOOL_OK: u32 = 0x9DB38C;
 /// Raised card (permission card, "New" button). Sampled from design/canvas/canvas-1-workbench.png at (820,1360); not in the handoff table.
-pub const RAISED_CARD: u32 = 0x272625;
+pub const RAISED_CARD: u32 = 0x2A2523;
 /// Composer body, compact reply box, current sidebar pill, selected chip. Sampled from design/canvas/canvas-1-workbench.png at (900,1640) and design/menu/menu-1-home.png; not in the handoff table.
-pub const PILL: u32 = 0x2A2928;
+pub const PILL: u32 = 0x2D2826;
 /// The full composer while you type in it: a step lighter than PILL instead of a focus border
 /// (owner's preview).
-pub const PILL_FOCUS: u32 = 0x2D2C2B;
+pub const PILL_FOCUS: u32 = 0x302B29;
 /// The full composer's send button on hover (its rest fill is BRICK; owner's preview).
 pub const SEND_HOVER: u32 = 0xC6523F;
 /// Secondary button, "Open" button, selected view switch. Sampled from design/menu/menu-1-home.png at (2500+150,1850+60); not in the handoff table.
-pub const CONTROL_FILL: u32 = 0x323130;
+pub const CONTROL_FILL: u32 = 0x35302E;
 /// Chip, input and view-switch outline. Sampled from design/menu/menu-1-home.png at (537,262); not in the handoff table.
-pub const CONTROL_BORDER: u32 = 0x33312F;
+pub const CONTROL_BORDER: u32 = 0x35302E;
 /// Keycap outline (also the toggle's off track). Sampled from design/menu/menu-1-home.png at (2523,1890); not in the handoff table.
-pub const KEYCAP_BORDER: u32 = 0x393736;
+pub const KEYCAP_BORDER: u32 = 0x3B3634;
 /// Segmented toggle track and mode tag fill. Sampled from design/canvas/canvas-1-workbench.png at (1260,1695); not in the handoff table.
-pub const SEGMENT_TRACK: u32 = 0x222120;
+pub const SEGMENT_TRACK: u32 = 0x24201F;
 /// Segmented toggle selected segment, send button. Sampled from design/canvas/canvas-1-workbench.png at (1020,1725); not in the handoff table.
-pub const SEGMENT_SELECTED: u32 = 0x383533;
+pub const SEGMENT_SELECTED: u32 = 0x393532;
 /// Mode tag "normal" and context meter empty bars. Sampled from design/canvas/canvas-1-workbench.png at (826,1700); not in the handoff table.
-pub const TAG_FILL: u32 = 0x393735;
+pub const TAG_FILL: u32 = 0x3B3634;
 /// Mode tag "I" letter on ACCENT (owner's preview `.cmode[data-mode="insert"]`).
-pub const MODE_INSERT_TEXT: u32 = 0xF7EEEA;
+pub const MODE_INSERT_TEXT: u32 = 0xF5EFE6;
 /// Mode tag "R" fill: a request waits (owner's preview `.cmode[data-mode="request"]`).
 pub const MODE_REQUEST: u32 = 0xD7754F;
 /// Mode tag "R" letter, dark on the orange.
-pub const MODE_REQUEST_TEXT: u32 = 0x1E1D1C;
+pub const MODE_REQUEST_TEXT: u32 = 0x201C1B;
 /// Tab status pill, live and stopped: black at 20% over the tab (owner's preview
 /// `#demo-meta[data-s]`; the pill colours are tuned for the brick tab).
 pub const PILL_DARK_A: u32 = 0x00000033;
 /// Live pill text and its breathing dot.
-pub const PILL_LIVE_TEXT: u32 = 0xF7EEEA;
+pub const PILL_LIVE_TEXT: u32 = 0xF5EFE6;
 /// Stopped pill text and its square.
-pub const PILL_STOPPED_TEXT: u32 = 0xD9CBC6;
+pub const PILL_STOPPED_TEXT: u32 = 0xD4CDC4;
 /// Waiting: the "waiting for you" pill and the solid frame of the window that waits (owner's
 /// preview, L2tcXA8W v10). Brighter than ACCENT on purpose: it is the one thing that needs the
 /// user. No glow. With motion off the frame is solid WAITING; otherwise only its border colour
@@ -207,48 +214,48 @@ pub const TITLE_FIELD_FILL_A: u32 = 0x00000038;
 /// Selected text in the title field (preview `.tt-in::selection`: rgba(241,227,200,.35)).
 pub const TITLE_SELECTION_A: u32 = 0xF1E3C859;
 /// The settings sheet's highlighted card (the only user since H1 cut Organize, whose selection bar it was). Sampled from design/menu/menu-4-organize.png at (1220,190); not in the handoff table.
-pub const SELECTION_BAR: u32 = 0x242322;
+pub const SELECTION_BAR: u32 = 0x262221;
 /// Marked row tint (`ws_table` rows with `marked`; Hub marks return in H4a). Sampled from design/menu/menu-4-organize.png at (1400,975); not in the handoff table.
-pub const MARKED_TINT: u32 = 0x251F1D;
+pub const MARKED_TINT: u32 = 0x241F1E;
 /// Filled checkbox (the `checkbox` atom, markdown task lists). Sampled from design/menu/menu-4-organize.png at (570,975); not in the handoff table.
-pub const CHECKBOX_FILL: u32 = 0xDEDCD7;
+pub const CHECKBOX_FILL: u32 = 0xE1DBD2;
 /// Empty checkbox outline (the `checkbox` atom, markdown task lists, a window's scrollbar). Sampled from design/menu/menu-4-organize.png at (564,415); not in the handoff table.
-pub const CHECKBOX_BORDER: u32 = 0x4A4846;
+pub const CHECKBOX_BORDER: u32 = 0x4D4744;
 /// Toggle on track. Sampled from design/misc/misc-7-settings-sheet.png at (2548,1228); not in the handoff table.
-pub const TOGGLE_ON: u32 = 0xD9D7D2;
+pub const TOGGLE_ON: u32 = 0xDCD6CD;
 /// Slider track. Sampled from design/misc/misc-7-settings-sheet.png at (2400,433); not in the handoff table.
-pub const SLIDER_TRACK: u32 = 0x33312F;
+pub const SLIDER_TRACK: u32 = 0x35302E;
 /// Minimap inactive tile. Sampled from design/canvas/canvas-1-workbench.png at (2990,1800); not in the handoff table.
-pub const MINIMAP_TILE: u32 = 0x33312F;
+pub const MINIMAP_TILE: u32 = 0x35302E;
 /// Minimap tile under the viewport. Sampled from design/canvas/canvas-1-workbench.png at (2830,1820); not in the handoff table.
-pub const MINIMAP_TILE_ACTIVE: u32 = 0x8E8B86;
+pub const MINIMAP_TILE_ACTIVE: u32 = 0x918A84;
 /// Minimap viewport outline. Sampled from design/canvas/canvas-1-workbench.png at (2780,1810); not in the handoff table.
-pub const MINIMAP_VIEWPORT: u32 = 0xA09D97;
+pub const MINIMAP_VIEWPORT: u32 = 0xA39C95;
 
 /// Table row divider. Sampled from design/menu/menu-1-home.png at (1300,1052); not in the handoff table.
-pub const ROW_DIVIDER: u32 = 0x222120;
+pub const ROW_DIVIDER: u32 = 0x24201F;
 /// Status line top rule. Sampled from design/menu/menu-1-home.png at (1200,1896); not in the handoff table.
-pub const STATUS_RULE: u32 = 0x2C2B2A;
+pub const STATUS_RULE: u32 = 0x2F2A28;
 
 /// Meta text on the selected (accent) tab. Sampled from design/canvas/canvas-1-workbench.png at (1190,290); not in the handoff table.
 pub const TAB_META_ON_ACCENT: u32 = 0xD1B4AB;
 
 /// Assistant message text, slightly dimmer than TEXT. Sampled from design/canvas/canvas-1-workbench.png (message body, "Requests now appear..."); not in the handoff table.
-pub const TEXT_PROSE: u32 = 0xDAD9D5;
+pub const TEXT_PROSE: u32 = 0xDED8CF;
 /// Diff removed-row tint. Sampled from design/canvas/canvas-4-lanes.png at (2100,466); not in the handoff table.
 pub const DIFF_REMOVED_BG: u32 = 0x2F2221;
 /// Countdown bar fill and meter accent (misc-6). Sampled from design/misc/misc-6-permission-inbox.png at the bar under "Allow Claude to run this command?"; not in the handoff table.
 pub const COUNTDOWN_FILL: u32 = 0xDCA197;
 
 /// Minimap tile inside the viewport. Sampled from design/canvas/canvas-1-workbench.png at (2900,1782); not in the handoff table.
-pub const MINIMAP_TILE_IN_VIEW: u32 = 0x4E4C49;
+pub const MINIMAP_TILE_IN_VIEW: u32 = 0x514B48;
 /// Raised button fill (`ButtonKind::Raised`, the composer's hover and pressed controls; first seen on Organize's "Move to", cut in H1). Sampled from design/menu/menu-4-organize.png at (600,190); not in the handoff table.
-pub const RAISED_BUTTON_FILL: u32 = 0x3A3836;
+pub const RAISED_BUTTON_FILL: u32 = 0x3C3735;
 /// Raised button outline (`ButtonKind::Raised`). Sampled from design/menu/menu-4-organize.png at (583,190); not in the handoff table.
-pub const RAISED_BUTTON_BORDER: u32 = 0x524F4B;
+pub const RAISED_BUTTON_BORDER: u32 = 0x544E4B;
 
 /// Open attachment chip (its window is showing). Sampled from design/canvas/canvas-1-workbench.png at (1720,1142); not in the handoff table.
-pub const ATTACH_OPEN: u32 = 0x3E3C3A;
+pub const ATTACH_OPEN: u32 = 0x403B39;
 /// Soft drop shadow under open windows (darkens the canvas to ~#0F0D0D). Sampled from design/canvas/canvas-2-folder-canvas.png below the main window; not in the handoff table.
 pub const WINDOW_SHADOW_A: u32 = 0x00000073;
 /// Deep shadow of a chat window in full screen (artifact `.cwin.maxed`: `rgba(0, 0, 0, .55)`).
@@ -383,37 +390,37 @@ pub const SWITCHER_W: f32 = 340.;
 /// Side popouts (btw panel, btw history, hover radials; V010-SPEC 5, 7): background (the
 /// preview's `--rad-bg`), the light grey hairline every popout has, the hairline while the
 /// panel's text box has the focus.
-pub const POPOUT_BG: u32 = 0x201F1E;
-pub const POPOUT_LINE: u32 = 0x393736;
+pub const POPOUT_BG: u32 = 0x221E1D;
+pub const POPOUT_LINE: u32 = 0x3B3634;
 pub const POPOUT_LINE_FOCUS: u32 = 0x5C5652;
 /// Popout hairline width (design px).
 pub const POPOUT_LINE_W: f32 = 2.;
 /// Muted count badge and its text (brick + cream only when something needs you).
 pub const RADIAL_BADGE: u32 = 0x3A3533;
-pub const RADIAL_BADGE_TEXT: u32 = 0xC9C7C2;
+pub const RADIAL_BADGE_TEXT: u32 = 0xCCC6BE;
 /// Hover radial trigger zone (design px): its width and its gap from the window edge.
 pub const RADIAL_ZONE: f32 = 28.;
 pub const RADIAL_ZONE_GAP: f32 = 6.;
 /// btw panel (a left popup): its text box (rest / focused), a plain button, the "Pin to View"
 /// button (brick on cream), the answer text, the small note.
-pub const BTW_INPUT: u32 = 0x292827;
-pub const BTW_INPUT_FOCUS: u32 = 0x2D2C2B;
-pub const BTW_BUTTON: u32 = 0x3A3836;
+pub const BTW_INPUT: u32 = 0x2C2725;
+pub const BTW_INPUT_FOCUS: u32 = 0x302B29;
+pub const BTW_BUTTON: u32 = 0x3C3735;
 pub const BTW_PIN: u32 = 0xB4473A;
 pub const BTW_PIN_TEXT: u32 = 0xF1E3C8;
-pub const BTW_ANSWER: u32 = 0xDAD9D5;
-pub const BTW_NOTE: u32 = 0x8D8A85;
+pub const BTW_ANSWER: u32 = 0xDED8CF;
+pub const BTW_NOTE: u32 = 0x908983;
 /// Where the panel's bottom sits above the chat window's bottom (`posSide`: it grows upward).
 pub const BTW_LIFT: f32 = 130.;
 /// btw history list (`.hl-*`): row hover, the open row, the one-line answer, the sage
 /// "→ branch" tag (fill, ink, size), an action's hover and size (`.hl-a button`), Delete's text.
-pub const HISTORY_ROW_HOVER: u32 = 0x2B2A29;
-pub const HISTORY_ROW_OPEN: u32 = 0x1C1A19;
-pub const HISTORY_ANSWER: u32 = 0xA5A29D;
+pub const HISTORY_ROW_HOVER: u32 = 0x2E2927;
+pub const HISTORY_ROW_OPEN: u32 = 0x1D1918;
+pub const HISTORY_ANSWER: u32 = 0xA8A19A;
 pub const HISTORY_TAG: u32 = 0x7F8F72;
-pub const HISTORY_TAG_TEXT: u32 = 0x141A12;
+pub const HISTORY_TAG_TEXT: u32 = 0x1B1716;
 pub const HISTORY_TAG_FONT: f32 = 11.5;
-pub const HISTORY_ACTION_HOVER: u32 = 0x353331;
+pub const HISTORY_ACTION_HOVER: u32 = 0x373230;
 pub const TYPE_BTW_ACTION: f32 = 12.5;
 pub const HISTORY_DELETE: u32 = 0xE0A08C;
 
@@ -422,28 +429,28 @@ pub const HISTORY_DELETE: u32 = 0xE0A08C;
 pub const VIEW_TAB: u32 = 0x3A3533;
 pub const VIEW_TAB_PICKED: u32 = 0x4A4542;
 /// A View's tab strip (the frame's fill) and its code body (and the shown tab's chip).
-pub const VIEW_STRIP: u32 = 0x2B2A29;
-pub const VIEW_CODE: u32 = 0x161514;
+pub const VIEW_STRIP: u32 = 0x2E2927;
+pub const VIEW_CODE: u32 = 0x181413;
 /// A chip in the strip that is not shown: its text, and its fill under the pointer.
-pub const VIEW_CHIP_TEXT: u32 = 0x9C978F;
-pub const VIEW_CHIP_HOVER: u32 = 0x34322F;
+pub const VIEW_CHIP_TEXT: u32 = 0x9D9690;
+pub const VIEW_CHIP_HOVER: u32 = 0x36312F;
 /// A chip's x under the pointer (artifact `.tf-tx:hover`).
 pub const VIEW_TAB_X_HOVER: u32 = 0x45403D;
 /// Widest a chip in a View's strip gets before its title ends in an ellipsis (design px).
 pub const VIEW_CHIP_MAX_W: f32 = 180.;
 /// View link lines: linked (solid), unlinked (dotted), and the chain's hover preview (dashed).
-pub const VIEW_LINK_ON: u32 = 0x8D8780;
+pub const VIEW_LINK_ON: u32 = 0x8D8781;
 pub const VIEW_LINK_OFF: u32 = 0x4A4542;
-pub const VIEW_LINK_PREVIEW: u32 = 0xB9B2A8;
+pub const VIEW_LINK_PREVIEW: u32 = 0xB8B2AA;
 /// Dash and gap of the unlinked (dotted) and preview (dashed) View lines, design px.
 pub const VIEW_DOT: (f32, f32) = (2., 6.);
 pub const VIEW_DASH: (f32, f32) = (5., 5.);
 /// The Views list (`.vl-r`): a row's dots (an open View's lit, the rest dim), its name's size.
-pub const VIEWS_DOT_OPEN: u32 = 0xA9A7A2;
-pub const VIEWS_DOT_IDLE: u32 = 0x57554F;
+pub const VIEWS_DOT_OPEN: u32 = 0xACA69F;
+pub const VIEWS_DOT_IDLE: u32 = 0x5A5450;
 pub const VIEWS_ROW_TEXT: f32 = 13.5;
 /// A left popup's close button on hover (`.cside-x:hover`).
-pub const LEFT_POPUP_X_HOVER: u32 = 0x2B2A29;
+pub const LEFT_POPUP_X_HOVER: u32 = 0x2E2927;
 /// A left popup's head tag (`.cside-tag`: 700 15px).
 pub const TYPE_LEFT_POPUP_TAG: f32 = 15.;
 /// Narrower than this (canvas px) a View's diff stacks its rows instead of side by side.
@@ -451,10 +458,10 @@ pub const VIEW_DIFF_STACK_W: f32 = 520.;
 
 // H2b: the Hub sidebar (artifact/menu.css; hub-spec 0, 2)
 /// The soft keycap: no outline, a raised fill (`.cm-status .h .cm-kbd`, the `? keys` hint).
-pub const KEYCAP_SOFT: u32 = 0x2E2C2A;
+pub const KEYCAP_SOFT: u32 = 0x302B29;
 /// Keyboard focus ring on the New button: a gap in the app's dark, then the text colour
 /// (`.cm-new.kfoc`: `0 0 0 2px #151413, 0 0 0 4px text`).
-pub const FOCUS_RING_GAP: u32 = 0x151413;
+pub const FOCUS_RING_GAP: u32 = 0x171312;
 /// The Canvas row's mark (`.cm-cmark`): the brick of the brand, a step lighter.
 pub const CANVAS_ROW_MARK: u32 = 0xC2553F;
 /// The Hub toast's drop shadow (`.cm-toast`: `0 10px 24px rgba(0,0,0,.4)`); its fill is
@@ -492,7 +499,7 @@ pub const MARK_DOT_LEFT: f32 = 4.;
 /// (`.cm-sl .sn.cur`: `color-mix(in srgb, accent 22%, transparent)`; .22 * 255 = 56 -> 0x38).
 pub const SHEET_NAV_CURRENT_A: u32 = 0x8A4A3B38;
 /// The dim under a keys sheet (`.cm-keys-wrap`: rgba(12,12,11,.35); .35 * 255 = 89 -> 0x59).
-pub const KEYS_SCRIM_A: u32 = 0x0C0C0B59;
+pub const KEYS_SCRIM_A: u32 = 0x0F0B0A59;
 /// The keys sheet's drop shadow (`0 16px 40px -8px rgba(0,0,0,.55)`; .55 * 255 = 140 -> 0x8C).
 pub const KEYS_SHADOW_A: u32 = 0x0000008C;
 /// The keycap label on a keys sheet (`.cm-keys .cm-kbd`, Geist Mono).
@@ -506,7 +513,7 @@ pub const PAGE_ROW_RADIUS: f32 = 10.;
 /// The open choice's menu (`.pm .ddm`): fill, its shadow (`0 14px 36px rgba(0,0,0,.45)`; .45 *
 /// 255 = 115 -> 0x73), and an option under the cursor or the pointer (rgba(255,255,255,.06);
 /// .06 * 255 = 15 -> 0x0F). Its outline is [`STATUS_RULE`] (`--rule`).
-pub const CHOICE_MENU: u32 = 0x252322;
+pub const CHOICE_MENU: u32 = 0x272221;
 pub const CHOICE_SHADOW_A: u32 = 0x00000073;
 pub const CHOICE_HOVER_A: u32 = 0xFFFFFF0F;
 /// The menu's width and its top below the button's top (design px).
@@ -537,8 +544,8 @@ pub const COST_CLAUDE_BLOCK: u32 = 0xB9826D;
 /// (`.cs-cols`: `rgba(255,255,255,.05)`; .05 * 255 = 12.75 -> 0x0D).
 pub const COST_GRIDLINE_A: u32 = 0xFFFFFF0D;
 /// Day hover tooltip surface, border, and two-layer shadow (`.cs-tip`, menu.css 473).
-pub const COST_TIP_BG: u32 = 0x252321;
-pub const COST_TIP_BORDER: u32 = 0x353331;
+pub const COST_TIP_BG: u32 = 0x272221;
+pub const COST_TIP_BORDER: u32 = 0x373230;
 pub const COST_TIP_SHADOW_A: u32 = 0x00000080;
 pub const COST_TIP_SHADOW_NEAR_A: u32 = 0x0000004D;
 /// Day-vs-average delta colours in the hover tooltip (`.cs-tip .ft .up` / `.dn`).
@@ -575,38 +582,38 @@ pub const COST_COL_NUM_W: f32 = 54.;
 /// The sheet's drop shadow (`0 24px 60px -12px rgba(0,0,0,.6)`; .6 * 255 = 153 -> 0x99).
 pub const WAIT_SHADOW_A: u32 = 0x00000099;
 /// A row under the pointer (`.wr:hover`).
-pub const WAIT_ROW_HOVER: u32 = 0x1F1E1D;
+pub const WAIT_ROW_HOVER: u32 = 0x211D1C;
 /// The selected row's body (`.wr.sel`); its header is [`ACCENT`].
-pub const WAIT_ROW_OPEN: u32 = 0x211B19;
+pub const WAIT_ROW_OPEN: u32 = 0x201C1A;
 /// The selected row's place text (`.wr.sel .wr-w`).
 pub const WAIT_PLACE_ON_ACCENT: u32 = 0xF3E1DA;
 /// The selected row's clock, and the lit part of an edit or fetch line (`.wr.sel .wr-t`,
 /// `.full .hi`).
 pub const WAIT_LIT: u32 = 0xF6D9CC;
 /// A row's clock and a button's label (`.wr-t`, `.wb`).
-pub const WAIT_MUTED: u32 = 0xB8ABA5;
+pub const WAIT_MUTED: u32 = 0xB3ADA5;
 /// The countdown: its bar, a clock under a minute, and the code box's operators (`.bar i`,
 /// `.wr-t.soon`, `.full .op`).
 pub const WAIT_COUNTDOWN: u32 = 0xE07A5F;
 /// The bar's track and a button under the pointer (rgba(0,0,0,.25); .25 * 255 = 64 -> 0x40).
 pub const WAIT_TRACK_A: u32 = 0x00000040;
 /// Why Claude asks, and a keycap's label (`.wr-q`, `.wb kbd`).
-pub const WAIT_REASON: u32 = 0xE9DDD8;
+pub const WAIT_REASON: u32 = 0xE5DFD6;
 /// A button's keycap (`.wb kbd`); the primary's is [`MODE_REQUEST`] with [`MODE_REQUEST_TEXT`].
 pub const WAIT_KBD: u32 = 0x45403D;
 /// The code box (`.full`); its outline is [`STATUS_RULE`].
-pub const WAIT_CODE: u32 = 0x171615;
+pub const WAIT_CODE: u32 = 0x191514;
 /// The code box's Copy button (`.full .cp`).
-pub const WAIT_COPY: u32 = 0x232120;
+pub const WAIT_COPY: u32 = 0x25201F;
 /// Shell colours in the code box (`.s-fl`, `.s-st`, `.s-va`, `.s-cm`); a command word is
 /// [`CREAM`], a keyword [`ACCENT_TEXT`].
 pub const WAIT_FLAG: u32 = 0xA9BA9B;
 pub const WAIT_STRING: u32 = 0xD9A97A;
 pub const WAIT_VAR: u32 = 0xC9A3C9;
-pub const WAIT_COMMENT: u32 = 0x6F6B64;
+pub const WAIT_COMMENT: u32 = 0x706A66;
 /// The reply box (rgba(0,0,0,.28); .28 * 255 = 71 -> 0x47) and its caption (`.rp-h`).
 pub const WAIT_REPLY_A: u32 = 0x00000047;
-pub const WAIT_CAPTION: u32 = 0x8A7F7A;
+pub const WAIT_CAPTION: u32 = 0x87807B;
 /// Geometry (design px): the sheet's width cap and top, a row's header, the code box's height
 /// before it caps (`capAll`: taller than 162 shows its first lines and "Show all").
 pub const WAIT_W: f32 = 800.;
@@ -638,13 +645,13 @@ pub const LEFT_POPUP_CLOSE_MS: u64 = 190;
 /// (`--hairline`), hover (`#353331`), lit fill and outline (`.rbtn.on`: `#3A3836`, `#5C5652`),
 /// its shadow (`0 8px 16px rgba(0,0,0,.35)`), and the badge's outline (`--canvas`). Badge fills
 /// are [`RADIAL_BADGE`] / [`RADIAL_BADGE_TEXT`], or [`BRICK`] / [`CREAM`] when hot.
-pub const FAN_BUTTON_FILL: u32 = 0x292827;
-pub const FAN_BUTTON_LINE: u32 = 0x393736;
-pub const FAN_BUTTON_HOVER: u32 = 0x353331;
-pub const FAN_BUTTON_ON: u32 = 0x3A3836;
+pub const FAN_BUTTON_FILL: u32 = 0x2C2725;
+pub const FAN_BUTTON_LINE: u32 = 0x3B3634;
+pub const FAN_BUTTON_HOVER: u32 = 0x373230;
+pub const FAN_BUTTON_ON: u32 = 0x3C3735;
 pub const FAN_BUTTON_ON_LINE: u32 = 0x5C5652;
 pub const FAN_BUTTON_SHADOW_A: u32 = 0x00000059;
-pub const FAN_BADGE_LINE: u32 = 0x141313;
+pub const FAN_BADGE_LINE: u32 = 0x161211;
 /// Fan geometry (design px): the bump is a cap of a `FAN_BUMP_DISC` radius disc centred
 /// `FAN_BUMP_INSET` inside the window edge, with `FAN_BUMP_JOIN` concave joins; buttons sit on an
 /// arc of `FAN_RADIUS` at +-`FAN_ANGLE_DEG`; button and glyph size; the hit half-disc's radius.
@@ -675,9 +682,9 @@ pub const FAN_REMOVE_MS: u64 = 230;
 /// Suggestion list bulging out of the composer (`.cpop.csug`): fill (`--raised`), a row under
 /// the pointer or the cursor (`#3A3836`), a row's text (`#C9C7C2`; the typed match is
 /// [`ACCENT_TEXT`], the right-hand note [`TEXT_HINT`]).
-pub const SUGGEST_BG: u32 = 0x292827;
-pub const SUGGEST_ROW_ON: u32 = 0x3A3836;
-pub const SUGGEST_TEXT: u32 = 0xC9C7C2;
+pub const SUGGEST_BG: u32 = 0x2C2725;
+pub const SUGGEST_ROW_ON: u32 = 0x3C3735;
+pub const SUGGEST_TEXT: u32 = 0xCCC6BE;
 /// Geometry (design px): inset from the composer's right edge, min width, room kept free on
 /// the composer's left (`max-width: calc(100% - 110px)`), top corner radius, the concave joins,
 /// padding (top, right, bottom, left), a row's height (derived: 6 rows and their 1 px gaps
@@ -705,10 +712,10 @@ pub const SUGGEST_CLOSE_MS: u64 = 160;
 
 /// Attempts pill `‹ n/N ›` (`.batt`): its text and arrows (`#8D8A85`), an arrow under the
 /// pointer (`#2B2A29`, text [`TEXT`]), the "ran tools" chip (`#262423`, text `#A9A7A2`).
-pub const ATTEMPTS_TEXT: u32 = 0x8D8A85;
-pub const ATTEMPTS_HOVER: u32 = 0x2B2A29;
-pub const ATTEMPTS_TOOLS_BG: u32 = 0x262423;
-pub const ATTEMPTS_TOOLS_TEXT: u32 = 0xA9A7A2;
+pub const ATTEMPTS_TEXT: u32 = 0x908983;
+pub const ATTEMPTS_HOVER: u32 = 0x2E2927;
+pub const ATTEMPTS_TOOLS_BG: u32 = 0x282322;
+pub const ATTEMPTS_TOOLS_TEXT: u32 = 0xACA69F;
 /// Geometry (design px): row height, arrow button, count width, gap from the message's right
 /// edge (where retry / edit / copy show on hover), and a disabled arrow's opacity.
 pub const ATTEMPTS_H: f32 = 26.;
@@ -720,8 +727,8 @@ pub const ATTEMPTS_DISABLED_OPACITY: f32 = 0.35;
 /// Retry / edit / copy under a message of yours (`.mact`, index.html 565-571): icon colour
 /// (`#8D8A85`), a button under the pointer (`#2B2A29`, icon [`TEXT`]); 26 px buttons 2 px apart,
 /// 14 px icons; hidden 260 ms after the pointer leaves the message (`hideMa`), 2 px under it.
-pub const MSG_ACTION_TEXT: u32 = 0x8D8A85;
-pub const MSG_ACTION_HOVER: u32 = 0x2B2A29;
+pub const MSG_ACTION_TEXT: u32 = 0x908983;
+pub const MSG_ACTION_HOVER: u32 = 0x2E2927;
 pub const MSG_ACTION: f32 = 26.;
 pub const MSG_ACTION_GAP: f32 = 2.;
 pub const MSG_ACTION_ICON: f32 = 14.;
@@ -738,17 +745,17 @@ pub const MSG_COPIED_MS: u64 = 1200;
 pub const MSG_EDIT_MAX_W: f32 = 560.;
 pub const MSG_EDIT_NOTE_SIZE: f32 = 12.;
 pub const MSG_EDIT_BUTTON_SIZE: f32 = 13.;
-pub const MSG_EDIT_BUTTON_HOVER: u32 = 0x3A3836;
+pub const MSG_EDIT_BUTTON_HOVER: u32 = 0x3C3735;
 pub const MSG_EDIT_SAVE: u32 = CREAM;
 pub const MSG_EDIT_SAVE_HOVER: u32 = 0xFFF3DC;
-pub const MSG_EDIT_SAVE_TEXT: u32 = 0x1E1D1C;
+pub const MSG_EDIT_SAVE_TEXT: u32 = 0x201C1B;
 
 /// Permission mode pill (`.cwin-ctl button.pmode`): the quiet look (`#262524` / `#A9A7A2`,
 /// hover `#302E2D` / [`TEXT`]), plan (`#1F3036` / `#9CCBD8`, hover `#263B42`), and approvals
 /// off (Bypass: [`BRICK`] / [`CREAM`], hover `#C6523F`).
-pub const MODE_PILL_BG: u32 = 0x262524;
-pub const MODE_PILL_TEXT: u32 = 0xA9A7A2;
-pub const MODE_PILL_HOVER: u32 = 0x302E2D;
+pub const MODE_PILL_BG: u32 = 0x292423;
+pub const MODE_PILL_TEXT: u32 = 0xACA69F;
+pub const MODE_PILL_HOVER: u32 = 0x322D2B;
 pub const MODE_PILL_PLAN_BG: u32 = 0x1F3036;
 pub const MODE_PILL_PLAN_TEXT: u32 = 0x9CCBD8;
 pub const MODE_PILL_PLAN_HOVER: u32 = 0x263B42;
@@ -763,14 +770,14 @@ pub const MODE_PILL_GAP: f32 = 6.;
 /// Image View tab (`.tv-img` checkerboard `#1D1C1B`/`#1A1918` 16 px period = 8 px squares,
 /// `.tv-bar` mono label `#8D8A85`, Replace button `#2B2A29` / hover `#363433`;
 /// `artifact/index.html:748-753`).
-pub const IMAGE_CHECK_A: u32 = 0x1D1C1B;
-pub const IMAGE_CHECK_B: u32 = 0x1A1918;
+pub const IMAGE_CHECK_A: u32 = 0x1F1B1A;
+pub const IMAGE_CHECK_B: u32 = 0x1C1817;
 pub const IMAGE_CHECK_CELL: f32 = 8.;
 /// `.tv-img img`'s `box-shadow: 0 4px 14px rgba(0,0,0,.4)` colour (RGBA).
 pub const IMAGE_SHADOW_A: u32 = 0x00000066;
-pub const IMAGE_BAR_TEXT: u32 = 0x8D8A85;
-pub const IMAGE_BAR_BTN: u32 = 0x2B2A29;
-pub const IMAGE_BAR_BTN_HOVER: u32 = 0x363433;
+pub const IMAGE_BAR_TEXT: u32 = 0x908983;
+pub const IMAGE_BAR_BTN: u32 = 0x2E2927;
+pub const IMAGE_BAR_BTN_HOVER: u32 = 0x383331;
 
 /// A chat's description row (`.cdesc`, `artifact/index.html:5156-5168`): 12.5 px type on a 1.45
 /// line, 9 px above and 20 px beside it; the note after the text and the form's bar are 11 px;
@@ -780,7 +787,7 @@ pub const ABOUT_LINE: f32 = 1.45;
 pub const ABOUT_NOTE_SIZE: f32 = 11.;
 pub const ABOUT_PAD_TOP: f32 = 9.;
 pub const ABOUT_PAD_X: f32 = 20.;
-pub const ABOUT_FIELD_BG: u32 = 0x2A2927;
+pub const ABOUT_FIELD_BG: u32 = 0x2D2826;
 pub const ABOUT_FIELD_ROWS: f32 = 2.;
 /// The description field's most rows before it scrolls (the artifact's textarea grows with
 /// `field-sizing: content`; a cap keeps the messages from being pushed off the window).
@@ -794,16 +801,16 @@ pub const ABOUT_FIELD_MAX_ROWS: f32 = 6.;
 pub const AGENT_BAR_H: f32 = 26.;
 pub const AGENT_PANEL_MAX_H: f32 = 280.;
 pub const AGENT_TAB_MAX_W: f32 = 190.;
-pub const AGENT_BG: u32 = 0x272120;
-pub const AGENT_LINE: u32 = 0x3B302B;
-pub const AGENT_HOVER: u32 = 0x2E2725;
-pub const AGENT_INK: u32 = 0xC9C7C2;
+pub const AGENT_BG: u32 = 0x262220;
+pub const AGENT_LINE: u32 = 0x36322F;
+pub const AGENT_HOVER: u32 = 0x2C2826;
+pub const AGENT_INK: u32 = 0xCCC6BE;
 pub const AGENT_MUTE_INK: u32 = 0x8F8076;
-pub const AGENT_SEG: u32 = 0x3E3B39;
+pub const AGENT_SEG: u32 = 0x403A38;
 pub const AGENT_SEG_DONE: u32 = 0x8FBF7F;
 pub const AGENT_SEG_DOING: u32 = 0xE0A08C;
-pub const AGENT_CLEAR: u32 = 0x2F2D2C;
-pub const AGENT_CLEAR_HOVER: u32 = 0x3A3836;
+pub const AGENT_CLEAR: u32 = 0x312C2A;
+pub const AGENT_CLEAR_HOVER: u32 = 0x3C3735;
 pub const AGENT_DOT_LIVE: u32 = 0xC4553F;
 /// The panel's shadow growing up (`0 -8px 22px rgba(0,0,0,.35)`) and hanging down in full screen
 /// (`0 10px 26px rgba(0,0,0,.45)`); the model chip's outline (`rgba(255,255,255,.09)`).
@@ -813,17 +820,17 @@ pub const AGENT_MODEL_LINE_A: u32 = 0xFFFFFF17;
 
 // Menu and settings sheet colours that lived in `components::{menu, menu_shell}` (F1a).
 /// Text on the cursor row (menu-1: #F7EEEA, a warm near-white).
-pub const CURSOR_TEXT: u32 = 0xF7EEEA;
+pub const CURSOR_TEXT: u32 = 0xF5EFE6;
 /// Count / sub-line on the accent cursor row (menu-4 School count, misc-6 cursor sub-line).
 pub const ON_ACCENT_SOFT: u32 = 0xDEC9C1;
 /// Soft shadow of the settings sheet: 50% black.
 pub const SHEET_SHADOW_A: u32 = 0x00000080;
 /// Left column of the settings sheet, a step darker than the sheet. Sampled from
 /// design/misc/misc-7-settings-sheet.png at (800,1200); not in the handoff table.
-pub const SHEET_SIDE: u32 = 0x181716;
+pub const SHEET_SIDE: u32 = 0x1A1615;
 /// Sheet outline and card borders sampled from misc-7.
-pub const SHEET_BORDER: u32 = 0x2E2D2B;
-pub const SHEET_CARD_BORDER: u32 = 0x2C2B2A;
+pub const SHEET_BORDER: u32 = 0x312C2A;
+pub const SHEET_CARD_BORDER: u32 = 0x2F2A28;
 
 #[cfg(test)]
 mod tests {
@@ -833,18 +840,18 @@ mod tests {
     fn colours_match_handoff_table() {
         let table: [(&str, u32, u32); 21] = [
             ("FRAME", FRAME, 0x2F221E),
-            ("CANVAS", CANVAS, 0x141313),
-            ("CANVAS_DOT", CANVAS_DOT, 0x222120),
-            ("WINDOW", WINDOW, 0x201F1E),
-            ("WINDOW_RAISED", WINDOW_RAISED, 0x292827),
+            ("CANVAS", CANVAS, 0x161211),
+            ("CANVAS_DOT", CANVAS_DOT, 0x24201F),
+            ("WINDOW", WINDOW, 0x221E1D),
+            ("WINDOW_RAISED", WINDOW_RAISED, 0x2C2725),
             // alpha .042 * 255 = 10.7 -> 0x0B
             ("SECTION_FILL_A", SECTION_FILL_A, 0xA880740B),
-            ("MENU_APP", MENU_APP, 0x131211),
-            ("MENU_CARD", MENU_CARD, 0x1B1A19),
-            ("TEXT", TEXT, 0xECEBE7),
-            ("TEXT_SECONDARY", TEXT_SECONDARY, 0xA9A7A2),
-            ("TEXT_HINT", TEXT_HINT, 0x78766F),
-            ("TEXT_FAINT", TEXT_FAINT, 0x57554F),
+            ("MENU_APP", MENU_APP, 0x151110),
+            ("MENU_CARD", MENU_CARD, 0x1D1918),
+            ("TEXT", TEXT, 0xF0EAE1),
+            ("TEXT_SECONDARY", TEXT_SECONDARY, 0xACA69F),
+            ("TEXT_HINT", TEXT_HINT, 0x7B7570),
+            ("TEXT_FAINT", TEXT_FAINT, 0x5A5450),
             ("ACCENT", ACCENT, 0x8A4A3B),
             // rgba(176,98,74,.34): alpha .34 * 255 = 86.7 -> 0x57
             ("ACCENT_OUTLINE_FAINT_A", ACCENT_OUTLINE_FAINT_A, 0xB0624A57),
@@ -852,9 +859,9 @@ mod tests {
             ("ACCENT_TEXT", ACCENT_TEXT, 0xE0A08C),
             ("SUCCESS", SUCCESS, 0x8DB592),
             ("DANGER", DANGER, 0xDA8A7E),
-            ("LINE_ATTACHMENT", LINE_ATTACHMENT, 0x8C8985),
+            ("LINE_ATTACHMENT", LINE_ATTACHMENT, 0x8F8883),
             ("LINE_BRANCH", LINE_BRANCH, 0x86503F),
-            ("WINDOW_HAIRLINE", WINDOW_HAIRLINE, 0x393736),
+            ("WINDOW_HAIRLINE", WINDOW_HAIRLINE, 0x3B3634),
         ];
         for (name, got, want) in table {
             assert_eq!(got, want, "{name}");
@@ -985,9 +992,9 @@ mod tests {
     #[test]
     fn mode_pill_colours_match_the_artifact() {
         let table = [
-            ("MODE_PILL_BG", MODE_PILL_BG, 0x262524),
-            ("MODE_PILL_TEXT", MODE_PILL_TEXT, 0xA9A7A2),
-            ("MODE_PILL_HOVER", MODE_PILL_HOVER, 0x302E2D),
+            ("MODE_PILL_BG", MODE_PILL_BG, 0x292423),
+            ("MODE_PILL_TEXT", MODE_PILL_TEXT, 0xACA69F),
+            ("MODE_PILL_HOVER", MODE_PILL_HOVER, 0x322D2B),
             ("MODE_PILL_PLAN_BG", MODE_PILL_PLAN_BG, 0x1F3036),
             ("MODE_PILL_PLAN_TEXT", MODE_PILL_PLAN_TEXT, 0x9CCBD8),
             ("MODE_PILL_PLAN_HOVER", MODE_PILL_PLAN_HOVER, 0x263B42),
