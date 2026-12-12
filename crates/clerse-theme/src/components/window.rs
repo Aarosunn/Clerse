@@ -584,6 +584,6 @@ mod tests {
         let s = &body_shadow(0.6)[0];
         let near = |a: gpui::Pixels, b: f32| (f32::from(a) - b).abs() < 1e-4;
         assert!(near(s.offset.y, 6.) && near(s.blur_radius, 16.8) && near(s.spread_radius, 0.));
-        assert_eq!(s.color, color_a(0x00000073));
+        assert_eq!(s.color, color_a(WINDOW_SHADOW_A));
     }
 }
