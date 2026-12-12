@@ -421,6 +421,37 @@ fn a_btw_branch_is_a_window_head_even_as_an_only_child() {
     assert!(has(main, 8) && !has(main, 6));
 }
 
+/// Probe 2026-12-11 (b): an unsent draft child (an old `branch.create` whose fork-head mark was
+/// lost) must not be the chat's next message. A message sent after it continues the main chat,
+/// and the draft still draws, as a window of its own.
+#[test]
+fn an_unsent_draft_does_not_take_the_main_chats_next_slot() {
+    let draft = |id, parent| Node {
+        status: NodeStatus::Draft,
+        ..node(id, Some(parent), Role::User)
+    };
+    let mut nodes = vec![
+        node(1, None, Role::User),
+        node(2, Some(1), Role::Assistant),
+        draft(3, 2),
+    ];
+    let chain = |nodes: &[Node], head: NodeId| -> Vec<NodeId> {
+        let threads = crate::derive::threads(nodes, &BTreeSet::new());
+        let t = threads.iter().find(|t| t.head == head).expect("thread");
+        t.nodes.iter().map(|&i| nodes[i].id).collect()
+    };
+    // Alone, the draft still ends the chat (nothing else to continue with).
+    assert_eq!(chain(&nodes, 1), vec![1, 2, 3]);
+    // The first message sent after it continues the main chat; the draft gets its own window.
+    nodes.extend([node(4, Some(2), Role::User), node(5, Some(4), Role::Assistant)]);
+    assert_eq!(chain(&nodes, 1), vec![1, 2, 4, 5]);
+    assert_eq!(chain(&nodes, 3), vec![3]);
+    // A later sibling of a sent message is still a branch, as before.
+    nodes.push(node(6, Some(2), Role::User));
+    assert_eq!(chain(&nodes, 1), vec![1, 2, 4, 5]);
+    assert_eq!(chain(&nodes, 6), vec![6]);
+}
+
 #[test]
 fn a_btw_turns_into_a_branch_once_then_jumps_to_it() {
     let mut m = model();

@@ -2,7 +2,8 @@
 //!
 //! A thread is a chain of nodes from a head to a leaf. Heads: every root, every fork head (made
 //! with `f`), and any child that is neither a fork head nor its parent's continuation.
-//! A chain continues through the lowest-id child that is not a fork head. The retries and
+//! A chain continues through the lowest-id child that is not a fork head (an unsent draft only
+//! when no sent message is there to continue with). The retries and
 //! edit-and-resends of a message (`content.resend_of`) are attempts of that one message (ADR 0016):
 //! the chain continues through the shown attempt (the newest unless flipped) and the others are
 //! not drawn. One window per thread, keyed by its head id (a message's first attempt), so window

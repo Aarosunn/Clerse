@@ -107,19 +107,21 @@ pub(crate) fn thread_map(
     let parent_of = |n: &Node| n.parent_id.filter(|p| index.contains_key(p));
     // A fork head, or a later attempt of one: it starts a thread of its own.
     let is_fork = |n: &Node| fork_heads.contains(&groups.origin(n.id));
-    // The continuation of each node: the shown attempt of its lowest-id message that is not a fork.
-    let mut first: HashMap<NodeId, NodeId> = HashMap::new();
+    // The continuation of each node: the shown attempt of its lowest-id message that is not a
+    // fork. An unsent draft ranks after every sent message (probe 2026-12-11): a draft whose
+    // fork-head mark was lost must not take the chat's next slot from what was sent after it.
+    let mut first: HashMap<NodeId, (bool, NodeId)> = HashMap::new();
     for n in nodes {
         let Some(p) = parent_of(n).filter(|_| !is_fork(n)) else {
             continue;
         };
-        let o = groups.origin(n.id);
-        let e = first.entry(p).or_insert(o);
-        *e = (*e).min(o);
+        let rank = (n.status == NodeStatus::Draft, groups.origin(n.id));
+        let e = first.entry(p).or_insert(rank);
+        *e = (*e).min(rank);
     }
     let next: HashMap<NodeId, usize> = first
         .into_iter()
-        .map(|(p, o)| (p, groups.shown(nodes, index[&o], picks)))
+        .map(|(p, (_, o))| (p, groups.shown(nodes, index[&o], picks)))
         .collect();
     // Attempts that are not shown, and everything under them except deliberate forks, are not
     // drawn; each gets the shown attempt it hides behind (preorder: parents first). A fork (or an
