@@ -204,7 +204,8 @@ impl ParentElement for TabStack {
 }
 
 impl RenderOnce for TabStack {
-    fn render(mut self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, _: &mut App) -> impl IntoElement {
+        let zoom = f32::from(window.rem_size()) / 16.;
         let (h, step, x_step, r) = (TAB_STACK, STACK_STEP, 140., 10.);
         let n = self.tabs.len();
         let front = n.saturating_sub(1);
@@ -247,7 +248,7 @@ impl RenderOnce for TabStack {
                 );
             } else {
                 root = root.child(
-                    window_body(false, false)
+                    window_body(false, false, zoom)
                         .absolute()
                         .top(u(top + h))
                         .left_0()

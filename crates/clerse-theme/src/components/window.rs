@@ -76,7 +76,7 @@ fn scrollbar(top: f32, height: f32) -> Div {
         .bg(color(CHECKBOX_BORDER))
 }
 
-/// Window: tab on the top-left, body below with radius 0 / 14 / 14 / 14, a 2 px border and a
+/// Window: tab on the top-left, body below with radius 0 / 12 / 12 / 12, a 2 px border and a
 /// 14 px scroll fade at both ends (messages fade out under the top one). Fill the parent; children are the body content.
 #[derive(IntoElement)]
 pub struct WindowFrame {
@@ -296,6 +296,18 @@ pub fn window_shadow() -> Vec<gpui::BoxShadow> {
     }]
 }
 
+/// The shadow under a window body on the canvas, scaled with the canvas zoom `k` (design px per
+/// px) like the rest of the window: artifact `.cwin-body`, `0 10px 28px rgba(0, 0, 0, .45)` in
+/// world px. `window_shadow` stays for chrome that does not zoom (sheet, popovers).
+pub fn body_shadow(k: f32) -> Vec<gpui::BoxShadow> {
+    vec![gpui::BoxShadow {
+        color: color_a(WINDOW_SHADOW_A),
+        offset: gpui::point(px(0.), px(10. * k)),
+        blur_radius: px(28. * k),
+        spread_radius: px(0.),
+    }]
+}
+
 /// The deep shadow of a window in full screen, over everything it covers (artifact `.cwin.maxed`:
 /// `0 18px 60px rgba(0, 0, 0, .55)`).
 pub fn expanded_shadow() -> Vec<gpui::BoxShadow> {
@@ -313,13 +325,21 @@ fn scroll_fade_base(viewer: bool) -> u32 {
     if viewer { VIEWER_SURFACE } else { WINDOW }
 }
 
-pub(super) fn window_body(selected: bool, viewer: bool) -> Div {
-    div()
-        .relative()
-        .shadow(window_shadow())
+/// A window body at canvas zoom `k` (design px per px, the rem size / 16). Its 2 px border is in
+/// design px, so it thins with the zoom like the artifact's (`.cwin-body { border: 2px }` inside
+/// the zoomed world): at 60% it is 1.2 px, not a fixed 2 px.
+pub(super) fn window_body(selected: bool, viewer: bool, k: f32) -> Div {
+    let mut d = div();
+    d.style().border_widths = gpui::EdgesRefinement {
+        top: Some(u(WINDOW_BORDER).into()),
+        right: Some(u(WINDOW_BORDER).into()),
+        bottom: Some(u(WINDOW_BORDER).into()),
+        left: Some(u(WINDOW_BORDER).into()),
+    };
+    d.relative()
+        .shadow(body_shadow(k))
         .flex_1()
         .bg(color(if viewer { VIEWER_BODY } else { WINDOW }))
-        .border_2()
         .border_color(color(if selected {
             SELECTED_BODY_BORDER
         } else {
@@ -332,7 +352,8 @@ pub(super) fn window_body(selected: bool, viewer: bool) -> Div {
 }
 
 impl RenderOnce for WindowFrame {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+        let k = f32::from(window.rem_size()) / 16.;
         let (th, pad) = if self.selected {
             (TAB_SELECTED, 15.)
         } else {
@@ -383,7 +404,7 @@ impl RenderOnce for WindowFrame {
             ))
             .children(self.time.as_ref().map(|t| tab_time(self.selected, t)));
         let fade = color(scroll_fade_base(self.viewer));
-        let body = window_body(self.selected, self.viewer)
+        let body = window_body(self.selected, self.viewer, k)
             .mt(u(th))
             .child(div().size_full().children(self.children))
             .child(shapes::scroll_fade(FadeEdge::Top, u(14.), fade).rounded_tr(u(WINDOW_RADIUS)))
@@ -541,5 +562,28 @@ mod tests {
     fn a_viewers_scroll_fades_blend_into_its_content_surface() {
         assert_eq!(scroll_fade_base(true), VIEWER_SURFACE);
         assert_eq!(scroll_fade_base(false), WINDOW);
+    }
+
+    /// Artifact `.cwin-body` (index.html 368, measured in Chromium 2026-12-11): border 2 px,
+    /// radius 0 12 12 12 and shadow 0 10 28 rgba(0,0,0,.45), all in world px, so they zoom with
+    /// the canvas. The app drew a fixed 2 px border and an 8/20 px shadow at every zoom, and a
+    /// 14 px radius: at 60% the border was 2 px against the artifact's 1.2.
+    #[test]
+    fn window_body_geometry_zooms_like_the_artifact() {
+        use gpui::{AbsoluteLength, Styled};
+        let mut body = window_body(false, false, 0.6);
+        let w = body.style().border_widths.clone();
+        for side in [w.top, w.right, w.bottom, w.left] {
+            assert_eq!(
+                side,
+                Some(AbsoluteLength::Rems(u(2.))),
+                "border in design px"
+            );
+        }
+        assert_eq!(WINDOW_RADIUS, 12.);
+        let s = &body_shadow(0.6)[0];
+        let near = |a: gpui::Pixels, b: f32| (f32::from(a) - b).abs() < 1e-4;
+        assert!(near(s.offset.y, 6.) && near(s.blur_radius, 16.8) && near(s.spread_radius, 0.));
+        assert_eq!(s.color, color_a(0x00000073));
     }
 }

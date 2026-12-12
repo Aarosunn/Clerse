@@ -283,7 +283,10 @@ pub const FRAME_RADIUS: f32 = 30.0;
 pub const RAIL_WIDTH: f32 = 72.0;
 /// Rail button glyph: 16 px boxes give the mockups' 13.5–15 px marks (search 27, gear 30 px at 2x in canvas-1 and the 2026-11-27 reading mockup, since removed).
 pub const RAIL_GLYPH: f32 = 16.0;
-pub const WINDOW_RADIUS: f32 = 14.0;
+/// Window body corners (artifact `.cwin-body { border-radius: 0 12px 12px 12px }`).
+pub const WINDOW_RADIUS: f32 = 12.0;
+/// Window body border, design px: it zooms with the canvas (artifact `.cwin-body`, 2px).
+pub const WINDOW_BORDER: f32 = 2.0;
 pub const DOT_GRID: f32 = 24.0;
 pub const LINE_ATTACHMENT_WIDTH: f32 = 2.5;
 pub const LINE_BRANCH_WIDTH: f32 = 1.75;

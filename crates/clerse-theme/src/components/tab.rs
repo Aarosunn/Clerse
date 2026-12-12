@@ -131,6 +131,9 @@ impl RenderOnce for FolderTab {
                         };
                     }
                     let mut g = TabGeom::for_height(bounds.size.height);
+                    // Cover the body's border under the tab: it zooms (WINDOW_BORDER design px);
+                    // at least 1 px for the 1 px strips of a stack.
+                    g.cover = px((WINDOW_BORDER * k).max(1.));
                     g.two_sided = two_sided;
                     if viewer {
                         style.fill = color(if picked { VIEW_TAB_PICKED } else { VIEW_TAB });
