@@ -3,7 +3,11 @@
 //! `CLERSE_FRAME_STATS=<path>`: the live workbench records, per frame, the time spent in its
 //! render path and in `derive`, and how many daemon events arrived since the previous frame.
 //! After the turn's `result` plus 2 s of quiet (or when the window goes away) it writes one JSON
-//! object to `<path>`. Unset: nothing is recorded.
+//! object to `<path>`. Until then it rewrites that file every second with the frames so far, so a
+//! session with no turn (pan, zoom, scroll, typing) is measured too: `gap_ms` is the time between
+//! frames that follow each other closely (< 250 ms, i.e. while something moves) and
+//! `cpu_ms_per_frame` the process CPU (all threads: layout, paint, GPU submit) per frame from the
+//! first frame to the last. Unset: nothing is recorded.
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -12,6 +16,8 @@ use serde_json::json;
 
 struct Frame {
     at: Instant,
+    /// Process CPU ns when the frame started.
+    cpu: u64,
     render_ms: f64,
     derive_ms: Option<f64>,
     events: u32,
@@ -72,6 +78,7 @@ impl FrameStats {
     pub fn frame(&mut self, start: Instant, derive_ms: Option<f64>) {
         self.frames.push(Frame {
             at: start,
+            cpu: cpu_ns(),
             render_ms: start.elapsed().as_secs_f64() * 1e3,
             derive_ms,
             events: std::mem::take(&mut self.events_since_frame),
@@ -85,11 +92,17 @@ impl FrameStats {
             .is_some_and(|t| t.elapsed() >= Duration::from_secs(2));
         if quiet && !self.written {
             self.write();
+        } else if !self.written {
+            self.snapshot();
         }
     }
 
     fn write(&mut self) {
         self.written = true;
+        self.snapshot();
+    }
+
+    fn snapshot(&self) {
         if let Err(e) = std::fs::write(&self.path, self.summary().to_string()) {
             eprintln!("clerse: frame stats to {}: {e}", self.path.display());
         }
@@ -98,6 +111,20 @@ impl FrameStats {
     fn summary(&self) -> serde_json::Value {
         let render: Vec<f64> = self.frames.iter().map(|f| f.render_ms).collect();
         let derive: Vec<f64> = self.frames.iter().filter_map(|f| f.derive_ms).collect();
+        let gaps: Vec<f64> = self
+            .frames
+            .windows(2)
+            .map(|w| (w[1].at - w[0].at).as_secs_f64() * 1e3)
+            .filter(|g| *g < 250.)
+            .collect();
+        // ms of CPU per frame over the whole session (all threads)
+        let cpu_per_frame = match (self.frames.first(), self.frames.last()) {
+            (Some(a), Some(b)) if self.frames.len() > 1 => {
+                // saturating: a thread that exited takes its CPU out of the sum
+                b.cpu.saturating_sub(a.cpu) as f64 / 1e6 / (self.frames.len() - 1) as f64
+            }
+            _ => 0.,
+        };
         // CPU per frame while the deltas streamed: all threads, divided by frames in that span.
         let stream = match (self.first_delta, self.last_delta) {
             (Some((t0, c0)), Some((t1, c1))) => {
@@ -130,6 +157,8 @@ impl FrameStats {
             "handle_ms_total": self.handle_ms,
             "render_ms": spread(render),
             "derive_ms": spread(derive),
+            "gap_ms": spread(gaps),
+            "cpu_ms_per_frame": cpu_per_frame,
             "stream": stream,
         })
     }
@@ -182,5 +211,42 @@ mod tests {
             x = x.wrapping_add(i * i);
         }
         assert!(x > 0 && cpu_ns() > a, "the CPU clock moves");
+    }
+
+    #[test]
+    fn gaps_skip_idle_pauses() {
+        let t0 = Instant::now();
+        let mut st = FrameStats {
+            path: PathBuf::new(),
+            frames: vec![],
+            events: 0,
+            events_since_frame: 0,
+            deltas: 0,
+            first_delta: None,
+            last_delta: None,
+            result_at: None,
+            handle_ms: 0.,
+            written: true,
+        };
+        // 16 ms, 16 ms, then a 1 s idle pause (not a frame gap), then 32 ms
+        for (ms, cpu) in [
+            (0, 0),
+            (16, 10_000_000),
+            (32, 20_000_000),
+            (1032, 30_000_000),
+            (1064, 40_000_000),
+        ] {
+            st.frames.push(Frame {
+                at: t0 + Duration::from_millis(ms),
+                cpu,
+                render_ms: 1.,
+                derive_ms: None,
+                events: 0,
+            });
+        }
+        let s = st.summary();
+        assert_eq!(s["gap_ms"]["max"], 32.);
+        assert_eq!(s["gap_ms"]["median"], 16.);
+        assert_eq!(s["cpu_ms_per_frame"], 10.);
     }
 }

@@ -8,6 +8,7 @@ Commands, one per line; each is answered on stdout with `ok` once the compositor
 drawn the result yet), or `error: ...`:
     move X Y      put the pointer at X Y (layout px, integers): one absolute motion
     down B / up B press / release button B: left, middle or right
+    wheel DY      one vertical wheel step of DY px (signed integer; positive scrolls down)
 
 Why a device of our own: a headless sway has no input devices, so its seat has no pointer and
 clients never bind a wl_pointer. `swaymsg seat seat0 cursor set|press|release` is not enough
@@ -32,7 +33,7 @@ import time
 DISPLAY = 1  # wl_display is always object 1; the ids this client makes count up from 2
 MANAGER = "zwlr_virtual_pointer_manager_v1"
 # zwlr_virtual_pointer_v1 request opcodes (wlr-virtual-pointer-unstable-v1.xml)
-MOTION_ABSOLUTE, BUTTON, FRAME = 1, 2, 4
+MOTION_ABSOLUTE, BUTTON, AXIS, FRAME, AXIS_SOURCE = 1, 2, 3, 4, 5
 # Linux input event codes (linux/input-event-codes.h)
 BUTTONS = {"left": 0x110, "right": 0x111, "middle": 0x112}
 
@@ -130,8 +131,12 @@ def run(c, pointer, width, height, line):
             c.send(pointer, MOTION_ABSOLUTE, now_ms(), int(x), int(y), width, height)
         case ["down" | "up" as verb, button] if button in BUTTONS:
             c.send(pointer, BUTTON, now_ms(), BUTTONS[button], 1 if verb == "down" else 0)
+        case ["wheel", dy] if dy.lstrip("-").isdigit():
+            c.send(pointer, AXIS_SOURCE, 0)  # wheel
+            # axis(time, vertical = 0, wl_fixed value): 24.8 fixed point, signed, sent as its u32 bits
+            c.send(pointer, AXIS, now_ms(), 0, (int(dy) * 256) & 0xFFFFFFFF)
         case _:
-            return f"bad command {line.strip()!r} (move X Y, down B, up B; B = left, middle, right)"
+            return f"bad command {line.strip()!r} (move X Y, down B, up B, wheel DY; B = left, middle, right)"
     c.send(pointer, FRAME)
     c.roundtrip()
     return None

@@ -164,6 +164,17 @@ pointer_dblclick() {
   pointer_up
 }
 
+# pointer_wheel DY [N]: N (default 1) vertical wheel steps of DY px where the pointer is, ~16 ms apart.
+pointer_wheel() {
+  [[ ${1-} =~ ^-?[0-9]+$ && ${2:-1} =~ ^[0-9]+$ ]] ||
+    { echo "drive: wheel needs DY (integer) [N], got '${1-}' '${2-}'" >&2; return 1; }
+  local i
+  for i in $(seq "${2:-1}"); do
+    pointer_send wheel "$1" || return
+    sleep 0.016
+  done
+}
+
 # pointer_drag X1 Y1 X2 Y2 [B]: press at X1 Y1, glide to X2 Y2, release there.
 pointer_drag() {
   pointer_xy "drag (to)" "${3-}" "${4-}" || return
@@ -176,7 +187,7 @@ pointer_drag() {
 # pointer_run "<steps>": run the steps, separated by `;` or new lines, each a verb and its
 # arguments:
 #   move X Y | hover X Y | down [B] | up [B] | glide X Y | click X Y [B] | dblclick X Y
-#   drag X1 Y1 X2 Y2 [B] | sleep S | keys <wtype args> | shot PATH
+#   drag X1 Y1 X2 Y2 [B] | wheel DY [N] | sleep S | keys <wtype args> | shot PATH
 # `shot PATH` captures right then (PATH is relative to the current directory), so one run can
 # shoot mid-drag with the button still down, then release:
 #   "hover 700 400; down; glide 900 500; shot mid.png; up"
@@ -189,7 +200,7 @@ pointer_run() {
     read -ra words <<<"$step"
     [ ${#words[@]} -gt 0 ] || continue
     case ${words[0]} in
-      move | hover | down | up | glide | click | dblclick | drag) "pointer_${words[0]}" "${words[@]:1}" ;;
+      move | hover | down | up | glide | click | dblclick | drag | wheel) "pointer_${words[0]}" "${words[@]:1}" ;;
       sleep) sleep "${words[1]-}" ;;
       keys) keys "${words[@]:1}" ;;
       shot) [ -n "${words[1]-}" ] && capture "${words[1]}" ;;
