@@ -86,6 +86,23 @@ pub fn camera_in(c: &clerse_protocol::Camera) -> ((f32, f32), f32) {
     ((-c.x as f32 * z, -c.y as f32 * z), z)
 }
 
+/// The stored camera as a workspace opens (`c`: the canvas area in window px): never below
+/// `LOD_ZOOM`, where windows turn into sketch lines (a fit never goes there either). A lower
+/// saved zoom is raised about the canvas centre, so the saved centre stays in the middle.
+pub fn camera_restored(cam: &clerse_protocol::Camera, c: Rect) -> ((f32, f32), f32) {
+    let lod = crate::chat::window::LOD_ZOOM;
+    let (pan, z) = camera_in(cam);
+    if z >= lod {
+        return (pan, z);
+    }
+    if !(z.is_finite() && z > 0.) {
+        return (pan, lod); // no centre to keep
+    }
+    let (sx, sy) = (c.x + c.w / 2., c.y + c.h / 2.);
+    let pan = (sx - (sx - pan.0) / z * lod, sy - (sy - pan.1) / z * lod);
+    (pan, lod)
+}
+
 /// (pan, zoom) as the stored camera.
 pub fn camera_out(pan: (f32, f32), zoom: f32) -> clerse_protocol::Camera {
     clerse_protocol::Camera {
@@ -231,6 +248,43 @@ mod tests {
             r(1., 2., 300., 220.),
             "no placement: untouched"
         );
+    }
+
+    /// Probe 2026-12-11 (c): a saved 50% camera opened every window as grey sketch lines.
+    #[test]
+    fn a_restored_camera_is_never_below_the_sketch_zoom_and_keeps_its_centre() {
+        let lod = crate::chat::window::LOD_ZOOM;
+        let c = Rect {
+            x: 72.,
+            y: 10.,
+            w: 1000.,
+            h: 800.,
+        };
+        let centre = |(pan, z): ((f32, f32), f32)| {
+            ((c.x + c.w / 2. - pan.0) / z, (c.y + c.h / 2. - pan.1) / z)
+        };
+        let low = clerse_protocol::Camera {
+            x: -987.,
+            y: 2812.,
+            zoom: 0.5,
+        };
+        let got = camera_restored(&low, c);
+        assert_eq!(got.1, lod);
+        let (a, b) = (centre(got), centre(camera_in(&low)));
+        assert!(
+            (a.0 - b.0).abs() < 0.01 && (a.1 - b.1).abs() < 0.01,
+            "{a:?} vs {b:?}"
+        );
+        // A readable saved camera comes back exactly as stored.
+        let fine = camera_out((-120., 48.), 0.8);
+        assert_eq!(camera_restored(&fine, c), camera_in(&fine));
+        // Garbage zoom (0, NaN) falls back to the sketch zoom instead of dividing by it.
+        for zoom in [0., f64::NAN] {
+            assert_eq!(
+                camera_restored(&clerse_protocol::Camera { zoom, ..low }, c).1,
+                lod
+            );
+        }
     }
 
     #[test]

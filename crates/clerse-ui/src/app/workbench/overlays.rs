@@ -17,7 +17,7 @@ impl Workbench {
         self.agents_opened(c);
         if self.on_canvas() {
             self.follow(c);
-            self.restore_camera();
+            self.restore_camera(c);
         }
         self.step_glide(window, cx);
         self.save_camera_later(cx);

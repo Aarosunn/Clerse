@@ -119,16 +119,17 @@ impl Workbench {
         }
     }
 
-    /// Opening a workspace: once its layout has loaded, glide to the camera it saved.
-    pub(crate) fn restore_camera(&mut self) {
+    /// Opening a workspace: once its layout has loaded, glide to the camera it saved (`c`: the
+    /// canvas area), raised to a readable zoom (`placement::camera_restored`).
+    pub(crate) fn restore_camera(&mut self, c: Rect) {
         let Source::Live(l) = &mut self.source else {
             return;
         };
-        let saved = l
-            .model
-            .layout
-            .as_ref()
-            .map(|s| s.camera.as_ref().map(placement::camera_in));
+        let saved = l.model.layout.as_ref().map(|s| {
+            s.camera
+                .as_ref()
+                .map(|cam| placement::camera_restored(cam, c))
+        });
         if let Some((pan, zoom)) = l.follow.restore(saved) {
             self.camera_auto = false;
             self.glide_to(pan, zoom, clerse_theme::motion::BASE_MS);
