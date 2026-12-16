@@ -25,6 +25,13 @@ const inPage = async (size) => {
   { const f = R(sec), outside = [...document.querySelectorAll(".cwin.insec, .tview.insec, .vpanel")].filter(e => e.offsetWidth && cs(e).visibility !== "hidden").filter(e => { const r = R(e); return r.left < f.left - 1 || r.right > f.right + 1 || r.bottom > f.bottom + 1 || r.top < f.top - 1; }).map(e => e.className.split(" ").slice(0, 2).join("."));
     add("tiles: all inside the section frame", outside.length === 0, outside); }
 
+  /* E6. no right-side branch ring, no branch handle beside a reply, no f key: branching is the action-row button only */
+  { const right = [...document.querySelectorAll('.rzone[data-side="r"], .radial[data-side="r"], .bhandle')].filter(e => cs(e).display !== "none").length, left = document.querySelectorAll('.rzone[data-side="l"]').length;
+    add("right-side branch ring and branch handle are gone; the left ring stays", right === 0 && left > 0, [right, left]);
+    const n0 = C.branches.length, p = C.msgs.querySelector(".prose"); p.dispatchEvent(new PointerEvent("pointerover", { bubbles: true })); await sleep(60);
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "f", bubbles: true })); await sleep(200);
+    add("the f key makes no branch", C.branches.length === n0, [n0, C.branches.length]); }
+
   /* 1. Views cards: one border colour, also after a card is clicked (no lit selected card) */
   const cols = () => [...new Set(cards().map(v => cs(v.querySelector(".tp-body")).borderTopColor))];
   add("cards: one border colour", cols().length === 1, cols());

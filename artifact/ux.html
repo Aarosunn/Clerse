@@ -5775,6 +5775,8 @@ seg.addEventListener('click',function(e){var b=e.target.closest('button');if(b)s
   .play .psection .vpanel .vpmin:hover { background: #2B2A29; color: #ECEBE7; } .play .psection .vpanel .vpmin svg { width: 12px; height: 12px; }
   .play .psection .smin { all: unset; box-sizing: border-box; position: absolute; top: -27px; right: 16px; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 6px; color: #A9A7A2; cursor: pointer; pointer-events: auto; z-index: 2; }
   .play .psection .smin:hover { background: #2B2A29; color: #ECEBE7; } .play .psection .smin svg { width: 12px; height: 12px; }
+  /* batch 2: branching is the action-row button only. The right-side hover ring (New branch / children) and the branch handle beside a reply are gone; the left ring (btw history, Views list) stays. */
+  .play .rzone[data-side="r"], .play .radial[data-side="r"], .play .bhandle { display: none !important; }
   /* rename in place: the title hides, a small field sits where it was */
   .play .sx-in { all: unset; box-sizing: border-box; position: absolute; left: 8px; top: 50%; transform: translateY(-50%); z-index: 12; height: 20px; padding: 0 6px; border-radius: 5px; background: #171514; box-shadow: 0 0 0 1px #6A625C; color: #ECEBE7; font: 500 12.5px var(--ui); letter-spacing: 0; pointer-events: auto; cursor: text; }
   .play .sx-in:focus { box-shadow: 0 0 0 1.5px #A9A7A2; }
