@@ -5618,10 +5618,12 @@ seg.addEventListener('click',function(e){var b=e.target.closest('button');if(b)s
   .play .tview.insec .tf-t.on { max-width: calc(100% - 72px); }   /* clear of the chain and minimise buttons */
   .play .tview.insec .vbody { background: none; border: 0; }
   .play .tview.insec .vbody .tf-head { background: none; padding: 0; margin-bottom: 0; position: relative; z-index: 2; }
-  .play .tview.insec .tf-t.on { height: 36px; box-shadow: none; }   /* the tab has no outline: the box's top border runs between it and the body */
+  .play .tview.insec .tf-t.on { height: 36px; box-shadow: none; top: -2px; }   /* the tab has no outline: the box's top border runs between it and the body */
   .play .tview.insec .tf-t.on .tf-cedge { stroke: none; }
   .play .tfloat.tview.insec .vbody .tp-body { border: 2px solid var(--hairline); border-radius: 0 12px 12px 12px; }   /* the box starts under the file header, like the chat and branch windows; beside the tab the panel shows through */
   .play .tview .tv-link .ul { display: none !important; }
+  .play .tview .tv-link[aria-pressed="true"]:is(:hover, .hov) svg:not(.ul) { display: block; }   /* no swap to the broken chain while linking is off: hover keeps the same chain */
+  .play .vctl .tv-link[aria-pressed="true"]:is(:hover, .hov) { color: #D9A592; }
   .pcrumb .tt { cursor: pointer; } .pcrumb .tt:hover { color: #fff; }
   .pcrumb .car { all: unset; cursor: pointer; display: inline-flex; width: 18px; height: 18px; align-items: center; justify-content: center; color: #78766F; border-radius: 6px; margin-left: -6px; flex: none; } .pcrumb .car:hover, .pcrumb .car[aria-expanded="true"] { color: #ECEBE7; background: #3D302B; } .pcrumb .car:focus-visible { outline: 2px solid var(--brick); }
   .pcrumb .car svg { width: 10px; height: 10px; transition: transform .15s; } .pcrumb .car[aria-expanded="true"] svg { transform: rotate(180deg); }
