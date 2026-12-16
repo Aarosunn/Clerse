@@ -965,7 +965,7 @@
   .play.focus-stage .pb-fbtn { display: none; }
   .play.focus-stage .pzoom .pb-focus { display: flex !important; background: #453833; color: var(--text); font: 14px var(--ui); }
   .play.focus-stage .pzoom .pb-focus:hover { background: #4F413B; }
-  .play.focus-stage .cwin:not(#win), .play.focus-stage .tview, .play.focus-stage .bwin, .play.focus-stage .blinks, .play.focus-stage .psection { filter: opacity(.18); pointer-events: none; }   /* filter, not opacity: the open animations' fill holds opacity at 1 */
+  .play.focus-stage .cwin:not(.fo), .play.focus-stage .tview, .play.focus-stage .blinks, .play.focus-stage .psection { filter: opacity(.18); pointer-events: none; }   /* filter, not opacity: the open animations' fill holds opacity at 1 */
   .play .bwin, .play .blinks, .play .psection { transition: filter .25s; }
   .play .psection { position: absolute; z-index: 0; border: 1.5px solid #443631; border-radius: 22px; background: rgba(47, 34, 30, .22); pointer-events: none; }
   .play .psection span { position: absolute; left: 18px; top: 10px; font: 500 12px var(--mono); color: #A9A7A2; letter-spacing: .02em; }
@@ -1804,7 +1804,7 @@
   const glide = p => { p = clamp01(p); return 0.5 - 0.5 * Math.cos(Math.PI * p); };          // slow start, slow stop
   const round = x => x >= CAP ? 1 : Math.sqrt(1 - (1 - x / CAP) ** 2);                        // a round tip's profile
   const HEAD0 = 44, HEAD1 = 350, TAIL0 = 10, TAIL1 = 336;   // where the growing head and the closing tail run, degrees from A0
-  const APPEAR = 1.4, HOLD = 0.75, VANISH = 1.15;           // seconds
+  const APPEAR = 1.4, HOLD = 1.4, VANISH = 1.15;            // seconds (the pause is long enough for one eye turn)
   const END = APPEAR + HOLD + VANISH + APPEAR + 0.9;
   const headAt = t => HEAD0 + (HEAD1 - HEAD0) * glide(t / 1.15);
   // Each bud pops when the growing head has just passed it.
@@ -1831,10 +1831,7 @@
   // Ambient wave: each bud swells and shrinks a touch, one after the other from tail to head.
   const WAVE = 0.04, WAVE_PERIOD = 2.6, WAVE_LAG = 0.17;   // +-4% of a bud's height; seconds; fraction of a cycle between neighbours
   const waved = (g, t, boost) => g.map((v, b) => v * (1 + WAVE * boost * Math.sin(2 * Math.PI * (t / WAVE_PERIOD - b * WAVE_LAG)) * Math.min(1, v) ** 2));
-  // The pause after the first appearance: for a moment the mark dips, turns a little to the right,
-  // and its buds move more. 0 outside the pause, 1 at its middle.
-  const lively = t => { const x = (t - APPEAR + 0.1) / (HOLD + 0.1); return x <= 0 || x >= 1 ? 0 : Math.sin(Math.PI * x) ** 2; };
-  const DIP = 9, TURN = 2.6, BUD_BOOST = 3;   // SVG units down, degrees to the right, and how many times stronger the buds' wave gets
+  // The pause after the first appearance is still: the eye takes one quarter turn in it (see draw), nothing else moves but the ambient wave.
 
   function bodyPath(k) {
     let d = "";
@@ -1955,7 +1952,7 @@
     return column(xA, wA, third, bulge) + (wB > 0.5 ? column(xB, wB, second, 0) : "");
   };
   let eyeStyle = "split";   // which eye the working animation shows: "plain", "swell" or "split"
-  const LAUNCH_EYE_PER = 1.5, SETTLED = END - 0.5;    // the launch: the eye only idles through both spins; once the mark has settled it starts turning, a quarter every 1.5 s
+  const LAUNCH_EYE_PER = 1.5, SETTLED = END - 0.5, EYE_FIRST = APPEAR + 0.05;    // the launch: one eye turn in the pause (it lands 0.1 s before the rotate-away); idle through both spins; once the mark has settled it keeps turning, a quarter every 1.5 s
 
   // ---- working, first part: still, a bigger hover back, the body spins out of view, the eye grows ----
   const REST = pose(END);
@@ -2015,12 +2012,12 @@
   };
   const drawWork = t => works.forEach(m => paintWork(m, workPose(t)));
   const draw = t => marks.forEach(m => {
-    const k = pose(Math.min(t, END)), e = lively(t);
-    k.g = waved(k.g, t, 1 + BUD_BOOST * e);
+    const k = pose(Math.min(t, END));
+    k.g = waved(k.g, t, 1);
     m.body.setAttribute("d", bodyPath(k)); lgTurn(m.body, k.rot); m.body.setAttribute("opacity", k.o);
-    m.body.setAttribute("transform", e ? `translate(0 ${(DIP * e).toFixed(2)}) rotate(${(TURN * e).toFixed(3)} ${C[0]} ${C[1]})` : "");
-    const [deg, size] = eyeSpin(t - SETTLED, LAUNCH_EYE_PER, Infinity, 1.25);
-    m.spin.style.transform = `rotate(${deg.toFixed(2)}deg) scale(${size.toFixed(4)})`;
+    /* the eye turns once in the pause (before the second spin), then idles through both spins, then turns a quarter every 1.5 s once the mark has settled */
+    const [d1, s1] = eyeSpin(t - EYE_FIRST, 1e9, 1, 1.25), [d2, s2] = eyeSpin(t - SETTLED, LAUNCH_EYE_PER, Infinity, 1.25);
+    m.spin.style.transform = `rotate(${(d1 + d2).toFixed(2)}deg) scale(${(s1 * s2).toFixed(4)})`;
   });
 
 
@@ -5124,7 +5121,10 @@
     const b = ev.target.closest("button[data-k]"); if (!b) return; addOpen(false);
     if (b.dataset.k === "chat") newChat(); else cur && cur.addView(b.dataset.k);
   });
-  const focusStage = on => { play.classList.toggle("focus-stage", on); try { window.__frame?.drawClay?.(); } catch (e) {} sayG(on ? "focus stage: only this chat" : "focus stage left"); };
+  const focusStage = on => {
+    play.querySelectorAll(".fo").forEach(e => e.classList.remove("fo"));
+    if (on) { const t = cur && cur.selB && play.dataset.sel === "branch" ? cur.selB.el : document.getElementById("win"); t && t.classList.add("fo"); }   /* Focus keeps the selected window (the chat or a branch) and dims the rest */
+    play.classList.toggle("focus-stage", on); try { window.__frame?.drawClay?.(); } catch (e) {} sayG(on ? "focus stage: only the selected window" : "focus stage left"); };
   zoomBar.querySelector(".pb-focus").addEventListener("click", () => focusStage(false)); zoomBar.querySelector(".pb-fbtn").addEventListener("click", () => { focusStage(true); });
   $("demo-restart").addEventListener("click", resetAll);
   $("demo-run").addEventListener("click", () => cur && cur.runDemo());
@@ -5504,7 +5504,7 @@
   .play .psection.dim span { color: var(--mute-ink); font-weight: 500; }
   .play.nosec .psection { display: none; }
   .play:not([data-multi]) .ccls { display: none; }
-  .play.focus-stage .cwin:not(#win) { filter: opacity(.18); pointer-events: none; }
+  .play.focus-stage .cwin:not(.fo) { filter: opacity(.18); pointer-events: none; }
   .play .cwin { transition: transform .16s cubic-bezier(.2, .8, .3, 1), filter .25s; }
 
   /* Subagent directory (fake data): a strip fused to the top edge of the chat window; click it (or s) and a panel grows upward from it. */
