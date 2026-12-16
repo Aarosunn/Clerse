@@ -5923,6 +5923,7 @@ seg.addEventListener('click',function(e){var b=e.target.closest('button');if(b)s
   .play .rfold::before { content: ""; position: absolute; left: 0; right: 0; top: 7px; height: 2px; border-radius: 2px; background: #3A3634; transition: background .15s; }
   .play .rfold:hover::before, .play .rfold:focus-visible::before { background: #8D8A85; }
   .play .cwin-msgs .prose + .tgroup, .play .cwin-msgs .prose + .rfold + .tgroup { margin-top: 14px; }   /* room for the reply's action row, so it does not sit on the tool row and read as the tool row's */
+  .play .cwin .rediting { align-self: stretch; }   /* the editor takes the full message width (the paragraph is only as wide as its text otherwise), so Save sits at the right edge */
   .play .redited { white-space: pre-wrap; }
   .play .rmark { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; margin-left: 6px; vertical-align: -4px; border-radius: 6px; color: #8D8A85; cursor: pointer; transition: background .15s, color .15s; }
   .play .rmark svg { width: 12px; height: 12px; }
