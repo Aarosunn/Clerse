@@ -1148,6 +1148,7 @@ echo "pushed"`;
   }
   function onKey(e) {
     if (!root || !root.parentNode || fadeOut) return;   /* fading out: keys belong to the canvas again */
+    if (e.key === "`" && !e.ctrlKey && !e.metaKey && !e.altKey) return;   /* the bottom bar's backtick toggle (switcher.js) takes this key */
     if (!S.kbd && !/^(Shift|Control|Alt|Meta)$/.test(e.key)) { S.kbd = true; if (!/^(INPUT|TEXTAREA)$/.test(e.target.tagName)) render(); }   /* back to the keyboard: the focus mark returns. Not while typing in a field: the redraw would replace it, and focusout cancels a new-collection name */
     var k = e.key, t = e.target;
     if (e.isComposing) return;
