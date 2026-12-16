@@ -352,6 +352,7 @@
   @media (prefers-reduced-motion: reduce) { .markbox .hover, .markbox .tilt, .markbox .eye { animation: none; } }
   .scrub { display: flex; align-items: center; gap: 12px; color: var(--hint); font: 12px var(--mono); }
   .scrub input { flex: 1; min-width: 0; accent-color: var(--brick); }
+  .launch-note { margin: 10px 0 0; color: var(--hint); font: 12px/1.6 var(--mono); }
   .steps { margin: 0; padding-left: 18px; color: var(--secondary); font-size: 14px; display: grid; gap: 4px; }
   .sizes { display: flex; flex-wrap: wrap; gap: 22px; align-items: flex-end; padding: 8px 4px; }
   .sizes figure { margin: 0; display: flex; flex-direction: column; align-items: center; gap: 6px; color: var(--hint); font: 12px var(--mono); }
@@ -1487,6 +1488,7 @@
       <h2>Launch</h2>
       <div class="stage dots"><div class="splash"><div class="markbox" data-anim="190" role="img" aria-label="Clerse mark, launch animation"></div><span>Connecting to the daemon</span></div></div>
       <div class="scrub"><label for="scrub">Scrub</label><input id="scrub" type="range" min="0" max="3.2" step="0.01" value="0"><span id="scrub-t">0.00 s</span></div>
+      <p class="launch-note" id="launch-note"></p>
     </section>
     <section class="panel">
       <h2>Small</h2>
@@ -1857,6 +1859,9 @@
     el.innerHTML = `<div class="hover"><div class="tilt">${layer("", `<path class="lg-b" fill="#B4473A" d="${BODY_D}"/>`)}</div></div>` + `<div class="eye"><div class="spin">${layer("", `<path class="lg-e" fill="#F1E3C8" d="${PANE_D}"/>`)}</div></div>`;
     return { body: el.querySelector(".hover path"), spin: el.querySelector(".spin") };
   });
+  // The launch timeline, written from the constants so it cannot drift from the motion.
+  { const f = x => +x.toFixed(2), a = APPEAR, b = a + HOLD, c = b + VANISH, d = c + APPEAR;
+    document.getElementById("launch-note").textContent = `${f(0)}–${f(a)} appear · ${f(a)}–${f(b)} pause, eye turns once · ${f(b)}–${f(c)} rotate away · ${f(c)}–${f(d)} appear · ${f(d)}–${f(END)} settle`; }
   // Working marks (the separate stage and the one in the chat). No ambient hover: they start still.
   const works = [...document.querySelectorAll("[data-work]")].map(el => {
     el.style.width = el.style.height = el.dataset.work + "px";
