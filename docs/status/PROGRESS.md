@@ -296,3 +296,46 @@ Commits: `e55905b` stats/wheel tooling · `32b2552` see-through frame · `eeeaa8
   (other windows 31 tall, 13 px titles; slant from the height). Messages padding (artifact 14/88/30, gap 20) and
   composer margin (16) vs app (17/LIST_LEFT/4, 15) not changed. Empty branch windows are as tall as the artifact's
   windows (860x833); the artifact never shows an empty branch.
+
+## UX run: the canvas preview (2026-12-16)
+Plan `docs/plans/ux-run.md` (approved autonomous run). Scope: `artifact/ux.html` and `scripts/ux-check.js` only;
+`before.*` untouched. Review page: private artifact "Clerse UX updates"
+(https://claude.ai/artifact/G6kqVm75L9bh6uf7uhBAsF), one card per change with before / after, clips and tick boxes.
+Preview: "Clerse Artifact" live version `1797419193-65ed`.
+
+| Step | What changed | Commit | Live version |
+|---|---|---|---|
+| A1 | Header tails end ~16px before the first button | d4a0443 | 1797398416-fb70 |
+| A3 | `scripts/ux-check.js`: headless regression check, 3 sizes | 8435c3b | (script) |
+| A1b | Branch tile stays inside the section on small windows (found by the check) | fc68843 | 1797398500-5f49 |
+| G | Card rows 8px apart (owner ask, "gaps in the verticals") | b9e9ac2 | 1797398706-6c5f |
+| A2 | Minimised View leaves a stub in the Views window; the radial kept | 2944977 | 1797398926-5924 |
+| A4 | Section size, ratios, folds survive reload; double-click gutter/edge = default | 670f504 | 1797400774-77fb |
+| A5 | Folds and reflow glide (260ms) | eefc2c0 | 1797402591-3212 |
+| B6-8 | View cards drag by their header: reorder, out = loose, back in | f603468 | 1797403649-2ed4 |
+| C10 + D11 | Rename in place; undo/redo for rename, fold, drag | 53e474b | 1797404396-46b9 |
+| E6 | Right-side branch ring and branch handle removed | 380380b | 1797404934-3135 |
+| E3-E5 | Message action rows; hide a reply; edit a reply (display only) | 86db6b9 | 1797406527-f9d1 |
+| E1, E2, E7, B9 | One `‹ n/N ›` switcher for retry, edit and branch; branches are chat tiles in the row; fold docks a branch; branch tiles reorder | ed80132 | 1797419193-65ed |
+
+- **How verified:** `node scripts/ux-check.js` after every step; last run 1600x1000 114/114, 1366x768 113/113,
+  1920x1080 113/113 (real mouse: folds, drags, rename, undo, five reloads, message actions, version switcher, tile
+  reorder; console clean). Close-up screenshots read for every visual change. `UX_TRACE=1` logs what moves the camera.
+- **Bugs the check found and that were fixed at the root:** branch tile 27px out of the frame at 1366 (nudge glide
+  added deltas to a tiled branch); hidden-reply line squeezed to 17px (flex shrink); tile header drag lost at low zoom
+  (no pointer capture on press); an older "slide the new View into view" camera pan fighting the launch fit, which
+  could leave the section ~700px off screen (now free Views only).
+- **Checks changed because the layout decision changed (not loosened):** "chat ~52% of the section" now measures the
+  chat against chat + Views column; the persist check drags the bottom edge instead of the gutter between stacked
+  tiles, which no longer exists. Waits now also require the camera at rest.
+- **Open questions (also on the review page):** "verticals" read as vertical gaps; the switcher counts folded versions
+  only; a folded branch shown in place is read-only (a send returns to the chat's line); three chat tiles drop the zoom
+  to 40% at 1366 wide (tabs below a minimum size not built); chat tiles share the row equally (no gutter between
+  them); branch tiles do not leave the section; folded branches, tile order, hidden replies and reply edits are not
+  saved across reload; nothing was bound to `f`; the second older camera pan (new branch) was switched off without
+  being caught misbehaving; the headless page sometimes froze ~0.5s mid camera fit, not checked on a GPU browser.
+- **Not done:** stretch items (tabs below min size, new window splitting the focused tile, drag a window into another
+  section, sections without a chat). No claude2 builders or reviews were used: every edit was made by the main
+  session, so the diff has had no second reader. Rename + undo went out as one commit, and E1/E2/E7/B9 as one.
+- **For the Rust port later:** the switcher extends ADR 0016 (attempts) to branches; no ADR was written, since this
+  run changed the preview only.
