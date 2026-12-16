@@ -677,11 +677,12 @@
       /* per harness: mark body (css background, cut to the mark's shape), eye, tab fill, accent (send, caret), window tint */
       const H = [
         { k: "claude", name: "Claude", model: "Opus 5.5", ctx: "109k", body: "#B4473A", eye: "#F1E3C8", tab: "#B4473A", ink: "#F1E3C8", acc: "#B4473A", caret: "#E0A08C", bg: "#221E1D", bd: "#3B3634", pill: "#2E2927", comp: "#2C2725", key: "#38322F" },
-        { k: "codex", name: "Codex", model: "GPT-5.6 Sol", ctx: "84k", body: `linear-gradient(${CODEX.map(([o, c]) => `${c} ${o * 100}%`).join(", ")})`, eye: "#F5F4FF", tab: `linear-gradient(${CODEX.map(([o, c]) => `${c} ${o * 100}%`).join(", ")})`, ink: "#F5F4FF", acc: "#5552E2", caret: "#8C9CF4", bg: "#1D1E2B", bd: "#35375A", pill: "#292B3F", comp: "#27293B", key: "#34365080" },
+        /* Codex: the window uses the Codex app's own dark colours (read from its bundle: background #212121, surface #2f2f2f, text #f2f2f2, secondary white 70%, border #3a3a3a, white primary button with #0d0d0d text); the tab is one flat violet from the mark, not its chrome bands (owner 2026-12-16) */
+        { k: "codex", name: "Codex", model: "GPT-5.6 Sol", ctx: "84k", body: `linear-gradient(${CODEX.map(([o, c]) => `${c} ${o * 100}%`).join(", ")})`, eye: "#F5F4FF", tab: "#5552E2", ink: "#F5F4FF", acc: "#F2F2F2", accInk: "#0D0D0D", caret: "#F2F2F2", bg: "#212121", bd: "#3A3A3A", pill: "#2F2F2F", comp: "#2F2F2F", key: "#3A3A3A", tx: "#F2F2F2", re: "#F2F2F2", mut: "rgb(255 255 255 / 58%)", sub: "rgb(255 255 255 / 70%)" },
         { k: "agy", name: "Antigravity", model: "Gemini 4 Hydrogen", ctx: "61k", body: agySweep, eye: "#EEF4FF", tab: "linear-gradient(90deg, #3F8DFE 0 58%, #7DC370 71%, #D5B135 80%, #F45D43 89%, #C760C8)", ink: "#EEF4FF", acc: "#3F8DFE", caret: "#8FBCFF", bg: "#16181F", bd: "#2C3146", pill: "#232733", comp: "#212530", key: "#2E334380" },
       ];
       const tabMask = `url("data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 26" preserveAspectRatio="none"><path d="M0 26V8Q0 0 8 0H268C279 0 282 6 286 13S293 26 300 26Z"/></svg>')}")`;
-      const win = h => `<div class="cw" style="--body:${h.body};--eye:${h.eye};--tab:${h.tab};--ink:${h.ink};--acc:${h.acc};--caret:${h.caret};--bg:${h.bg};--bd:${h.bd};--pill:${h.pill};--comp:${h.comp};--key:${h.key}">
+      const win = h => `<div class="cw" style="--body:${h.body};--eye:${h.eye};--tab:${h.tab};--ink:${h.ink};--acc:${h.acc};--caret:${h.caret};--bg:${h.bg};--bd:${h.bd};--pill:${h.pill};--comp:${h.comp};--key:${h.key};--tx:${h.tx || "#F0EAE1"};--re:${h.re || "#DED8CF"};--mut:${h.mut || "#7B7570"};--sub:${h.sub || "#A9A29A"};--accInk:${h.accInk || "#F6EDE8"}">
         <div class="cw-head"><div class="cw-tab"><i></i><b>${h.name}</b></div>
           <div class="cw-ctl"><span>auto</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M5 12h14"/></svg><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7"/></svg></div></div>
         <div class="cw-body">
@@ -700,30 +701,30 @@
         </div>
       </div>`;
       host.innerHTML = `<style>
-        .cw { width: 700px; height: min(780px, calc(100vh - 130px)); display: flex; flex-direction: column; font: 14px/1.5 "DM Sans", system-ui, sans-serif; color: #F0EAE1; }
+        .cw { width: 700px; height: min(780px, calc(100vh - 130px)); display: flex; flex-direction: column; font: 14px/1.5 "DM Sans", system-ui, sans-serif; color: var(--tx); }
         .cw-head { height: 26px; display: flex; align-items: flex-end; }
         .cw-tab { position: relative; height: 26px; width: 80%; display: flex; align-items: center; padding: 0 14px; box-sizing: border-box; color: var(--ink); font-size: 13px; font-weight: 700; }
         .cw-tab i { position: absolute; inset: 0; background: var(--tab); -webkit-mask: ${tabMask} 0 0 / 100% 100% no-repeat; mask: ${tabMask} 0 0 / 100% 100% no-repeat; } .cw-tab b { position: relative; font-weight: 700; }
-        .cw-ctl { margin-left: auto; display: flex; align-items: center; gap: 12px; padding: 0 8px 4px; color: #7B7570; }
+        .cw-ctl { margin-left: auto; display: flex; align-items: center; gap: 12px; padding: 0 8px 4px; color: var(--mut); }
         .cw-ctl span { display: flex; align-items: center; gap: 5px; font: 11px "Geist Mono", monospace; } .cw-ctl span::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
         .cw-ctl svg { width: 13px; height: 13px; }
         .cw-body { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--bg); border: 2px solid var(--bd); border-radius: 0 12px 12px 12px; }
-        .cw-sum { padding: 10px 20px 0; color: #8D8781; font-size: 11.5px; }
+        .cw-sum { padding: 10px 20px 0; color: var(--mut); font-size: 11.5px; }
         .cw-msgs { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: none; display: flex; flex-direction: column; gap: 26px; padding: 22px 46px 18px; }
         .cw-me { align-self: flex-end; max-width: 78%; background: var(--pill); border-radius: 12px; padding: 9px 15px; font-size: 14.5px; }
-        .cw-re { margin: 0; color: #DED8CF; font: 16.5px/1.6 "Source Serif 4", Georgia, serif; }
-        .cw-tool { display: flex; align-items: center; gap: 8px; margin-top: -8px; color: #7B7570; font: 12px "Geist Mono", monospace; } .cw-tool b { color: #F0EAE1; font-weight: 500; } .cw-tool i { font-style: normal; color: #8FB98A; } .cw-tool u { text-decoration: none; color: #D9806F; } .cw-tool span { margin-left: auto; }
+        .cw-re { margin: 0; color: var(--re); font: 16.5px/1.6 "Source Serif 4", Georgia, serif; }
+        .cw-tool { display: flex; align-items: center; gap: 8px; margin-top: -8px; color: var(--mut); font: 12px "Geist Mono", monospace; } .cw-tool b { color: var(--tx); font-weight: 500; } .cw-tool i { font-style: normal; color: #8FB98A; } .cw-tool u { text-decoration: none; color: #D9806F; } .cw-tool span { margin-left: auto; }
         /* the Clerse mark under the last reply, as in UX: the body is the harness's colour cut to the mark's shape, the eye sits on top */
         .cw-mark { position: relative; flex: none; width: 30px; height: 30px; margin-top: 6px; }
         .cw-mark i { position: absolute; inset: 0; background: var(--body); -webkit-mask: ${bodyMask} center / 100% 100% no-repeat; mask: ${bodyMask} center / 100% 100% no-repeat; }
         .cw-mark svg { position: absolute; inset: 0; width: 100%; height: 100%; fill: var(--eye); }
         .cw-comp { position: relative; margin: 24px 30px 16px; background: var(--comp); border-radius: 0 12px 12px 12px; padding: 14px 16px 12px; }
         .cw-lab { position: absolute; left: 0; top: -22px; height: 22px; padding: 0 10px; display: flex; align-items: center; background: var(--comp); border-radius: 8px 8px 0 0; font: 11.5px "Geist Mono", monospace; }
-        .cw-in { all: unset; display: block; width: 100%; height: 22px; resize: none; color: #F0EAE1; font: 14px/1.5 "DM Sans", system-ui, sans-serif; caret-color: var(--caret); } .cw-in::placeholder { color: #7B7570; }
-        .cw-row { display: flex; align-items: center; gap: 12px; margin-top: 12px; color: #A9A29A; font-size: 12.5px; white-space: nowrap; }
-        .cw-row kbd { width: 20px; height: 20px; display: grid; place-items: center; border-radius: 5px; background: var(--key); color: #C9C2B8; font: 500 11px "Geist Mono", monospace; }
-        .cw-row .sp { flex: 1; } .cw-row small { color: #7B7570; font: 11.5px "Geist Mono", monospace; } .cw-row em { font-style: normal; color: #8D8781; }
-        .cw-snd { flex: none; width: 28px; height: 28px; border-radius: 8px; background: var(--acc); color: #F6EDE8; display: grid; place-items: center; } .cw-snd svg { width: 14px; height: 14px; }
+        .cw-in { all: unset; display: block; width: 100%; height: 22px; resize: none; color: var(--tx); font: 14px/1.5 "DM Sans", system-ui, sans-serif; caret-color: var(--caret); } .cw-in::placeholder { color: var(--mut); }
+        .cw-row { display: flex; align-items: center; gap: 12px; margin-top: 12px; color: var(--sub); font-size: 12.5px; white-space: nowrap; }
+        .cw-row kbd { width: 20px; height: 20px; display: grid; place-items: center; border-radius: 5px; background: var(--key); color: var(--sub); font: 500 11px "Geist Mono", monospace; }
+        .cw-row .sp { flex: 1; } .cw-row small { color: var(--mut); font: 11.5px "Geist Mono", monospace; } .cw-row em { font-style: normal; color: var(--mut); }
+        .cw-snd { flex: none; width: 28px; height: 28px; border-radius: 8px; background: var(--acc); color: var(--accInk); display: grid; place-items: center; } .cw-snd svg { width: 14px; height: 14px; }
       </style>${win(H.find(h => h.k === k))}`;
       return { key: () => {}, stop: () => {} };
   };
