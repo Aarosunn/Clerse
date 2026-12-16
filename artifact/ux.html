@@ -3746,7 +3746,6 @@
     const me = () => vws.find(v => v.el === el);
     const markOn = () => { vw = me() || vw; vws.forEach(v => v.el.classList.toggle("on", v === vw)); };   /* the pressed card is the active one: its body lights up */
     el.addEventListener("pointerdown", markOn, true); el.addEventListener("focusin", markOn, true);
-    el.querySelector(".tv-link").disabled = true;   /* linking does nothing for now */
     el.querySelector(".tv-x").addEventListener("click", () => { vw = me() || vw; vwClose(); });
     const minB = el.querySelector(".tv-min");
     minB.addEventListener("click", () => {   /* fold to the tab on a strip like a chat: explicit px heights so it glides; vwLink leaves the height alone while .anim is on */
@@ -3759,9 +3758,10 @@
     const menuOpen = on => { menu.hidden = !on; addB.setAttribute("aria-expanded", String(on)); };
     addB.addEventListener("click", () => menuOpen(menu.hidden));
     const linkB = el.querySelector(".tv-link");
+    const LINKING_ON = false;   /* the chain still clicks and hovers but does nothing for now (owner 2026-12-15) */
     /* V010 \u00a74 Link (restored 2026-12-05): the chain is the only control. Click unlinks; on an unlinked View it links to the CLOSEST chat; hovering previews that target with a dashed line */
     const linkSync = v => { const T = v.linked && v.to; linkB.setAttribute("aria-pressed", String(!!v.linked)); linkB.setAttribute("aria-label", T ? `Unlink from ${chatName(T)}` : "Link to the closest chat"); linkB.title = T ? `Linked to ${chatName(T)}: sent before your next message there, then only tabs that are new or changed (click to unlink)` : "Not linked: click to link it to the closest chat (hover shows which)"; };
-    linkB.addEventListener("click", () => { const v = me(); if (!v) return; vw = v; const was = v.to; v.prev = null;
+    linkB.addEventListener("click", () => { if (!LINKING_ON) return; const v = me(); if (!v) return; vw = v; const was = v.to; v.prev = null;
       if (v.linked) { v.linked = false; v.to = null; v.fromChat = false; v.line.classList.remove("on");   /* fromChat drew the same line, so unlink must drop it too (b24) */
         v.loose = true; say("View unlinked: no chat gets anything from it"); }
       else { const T = closestChat(v);
@@ -3769,7 +3769,7 @@
         v.to = C; v.linked = true; v.loose = false; v.line.classList.add("on"); say(`View linked to ${chatName(C)} (the closest chat): ${newSay(vwNewFor(v), C)}`); }
       if (v.loose && v.slot) { v.slot = null; v.max = false; v.el.classList.remove("tiled", "vmax"); }   /* unlinked OR linked to another chat: out of this chat's section, Tidy columns and Views list; it floats where it is (owner 2026-12-06) */
       linkSync(v); vwLink(); libFill(); [was, v.to].forEach(T => T && T !== C && T.vwLink?.()); });
-    linkB.addEventListener("pointerenter", () => { const v = me(); if (!v || v.linked) return; v.prev = closestChat(v); vwLink(); });
+    linkB.addEventListener("pointerenter", () => { if (!LINKING_ON) return; const v = me(); if (!v || v.linked) return; v.prev = closestChat(v); vwLink(); });
     linkB.addEventListener("pointerleave", () => { const v = me(); if (!v || !v.prev) return; v.prev = null; vwLink(); });
     menu.addEventListener("click", ev => { const b = ev.target.closest("button"); if (!b) return; menuOpen(false);
       if (b.dataset.a === "note") vwNewNote(); else if (b.dataset.a === "image") { pImg.dataset.replace = ""; pImg.click(); } else if (b.dataset.a === "file") pFile.click(); else vwAdd(sampleImage()); });
@@ -5615,14 +5615,12 @@ seg.addEventListener('click',function(e){var b=e.target.closest('button');if(b)s
   .play .tview.insec .vhead { top: 8px; right: 8px; height: 30px; align-items: center; opacity: 1; pointer-events: auto; }
   .play .tview.insec .vctl { padding: 0; gap: 2px; }
   .play .tview.insec .tv-add, .play .tview.insec .tv-x, .play .bwin .bw-del { display: none; }
-  .play .tview.insec .tf-t.on { max-width: calc(100% - 44px); }
+  .play .tview.insec .tf-t.on { max-width: calc(100% - 72px); }   /* clear of the chain and minimise buttons */
   .play .tview.insec .vbody { background: none; border: 0; }
   .play .tview.insec .vbody .tf-head { background: none; padding: 0; margin-bottom: 0; position: relative; z-index: 2; }
   .play .tview.insec .tf-t.on { height: 36px; box-shadow: none; }   /* the tab has no outline: the box's top border runs between it and the body */
   .play .tview.insec .tf-t.on .tf-cedge { stroke: none; }
   .play .tfloat.tview.insec .vbody .tp-body { border: 2px solid var(--hairline); border-radius: 0 12px 12px 12px; }   /* the box starts under the file header, like the chat and branch windows; beside the tab the panel shows through */
-  .play .tview.insec.on .vbody .tp-body { border-color: #6B5E58; }
-  .play .tview .tv-link { pointer-events: none; }   /* linking is off for now: no click, no hover swap to the broken chain */
   .play .tview .tv-link .ul { display: none !important; }
   .pcrumb .tt { cursor: pointer; } .pcrumb .tt:hover { color: #fff; }
   .pcrumb .car { all: unset; cursor: pointer; display: inline-flex; width: 18px; height: 18px; align-items: center; justify-content: center; color: #78766F; border-radius: 6px; margin-left: -6px; flex: none; } .pcrumb .car:hover, .pcrumb .car[aria-expanded="true"] { color: #ECEBE7; background: #3D302B; } .pcrumb .car:focus-visible { outline: 2px solid var(--brick); }
