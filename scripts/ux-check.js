@@ -1,0 +1,105 @@
+#!/usr/bin/env node
+/* Regression check for artifact/ux.html (the UX preview). Asserts the bugs fixed so far stay fixed,
+   at three window sizes, with a clean console. Plan: docs/plans/ux-run.md.
+
+   Run:  (cd artifact && python3 -m http.server 8766 &)   then   node scripts/ux-check.js
+   Env:  UX_URL (default http://localhost:8766/ux.html), PLAYWRIGHT_CORE, CHROME (paths; defaults below).
+   Exit code 0 = all pass. Add a check here whenever a UX bug is fixed. */
+const HOME = process.env.HOME;
+const { chromium } = require(process.env.PLAYWRIGHT_CORE || HOME + "/.npm/_npx/e41f203b7505f1fb/node_modules/playwright-core");
+const EXE = process.env.CHROME || HOME + "/.cache/ms-playwright/chromium_headless_shell-1259/chrome-headless-shell-linux64/chrome-headless-shell";
+const URL = process.env.UX_URL || "http://localhost:8766/ux.html";
+const SIZES = [[1600, 1000], [1366, 768], [1920, 1080]];
+
+/* Runs in the page. Returns [{ name, ok, got }]. Lengths are world px (screen px / zoom). */
+const inPage = async (size) => {
+  const out = [], add = (name, ok, got) => out.push({ name, ok: !!ok, got: got === undefined ? "" : String(got) });
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const R = e => e.getBoundingClientRect(), cs = (e, p) => getComputedStyle(e, p);
+  const C = window.__chats.cur, S = C.sect, sec = document.querySelector(".psection");
+  const zoom = R(sec).width / sec.offsetWidth, near = (a, b, t = 1.5) => Math.abs(a - b) <= t;
+  const cards = () => [...document.querySelectorAll(".tview.insec")].filter(v => v.style.display !== "none" && !v.classList.contains("pfold") && !v.classList.contains("sfold"));
+  const vis = b => b.offsetWidth > 0 && cs(b).display !== "none";
+
+  /* 0. as loaded, before anything re-tiles: every tile sits inside the section frame (a branch tile once landed 27px low: a nudge glide kept adding to its tiled spot) */
+  { const f = R(sec), outside = [...document.querySelectorAll(".cwin.insec, .tview.insec, .vpanel")].filter(e => e.offsetWidth && cs(e).visibility !== "hidden").filter(e => { const r = R(e); return r.left < f.left - 1 || r.right > f.right + 1 || r.bottom > f.bottom + 1 || r.top < f.top - 1; }).map(e => e.className.split(" ").slice(0, 2).join("."));
+    add("tiles: all inside the section frame", outside.length === 0, outside); }
+
+  /* 1. Views cards: one border colour, also after a card is clicked (no lit selected card) */
+  const cols = () => [...new Set(cards().map(v => cs(v.querySelector(".tp-body")).borderTopColor))];
+  add("cards: one border colour", cols().length === 1, cols());
+  cards()[0].querySelector(".tp-body").dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })); await sleep(120);
+  add("cards: no lit selected card", cols().length === 1, cols());
+
+  /* 2. the box's top border runs under the file header */
+  for (const [i, v] of cards().entries()) {
+    const t = v.querySelector(".tf-t.on"), hd = v.querySelector(".tf-head"), body = v.querySelector(".tp-body"), af = cs(hd, "::after");
+    add(`card ${i}: header tab top -2px`, cs(t).top === "-2px", cs(t).top);
+    add(`card ${i}: seam line over the header edge`, af.height === "2px" && af.zIndex === "9" && af.right === "12px", [af.height, af.zIndex, af.right]);
+    add(`card ${i}: body starts at the header's bottom`, near(R(body).top, R(hd).bottom, 2.5 * zoom), (R(body).top - R(hd).bottom).toFixed(1));
+    /* 3. short grey header that ends before the first button */
+    add(`card ${i}: header 28px`, near(t.offsetHeight, 28, 0.6), t.offsetHeight);
+    add(`card ${i}: header grey #262422`, cs(t).backgroundColor === "rgb(38, 36, 34)", cs(t).backgroundColor);
+    const curve = t.querySelector(".tf-curve"), tail = Math.max(R(t).right, curve ? R(curve).right : 0);
+    const btns = [...v.querySelectorAll(".vctl button")].filter(vis), gap = (Math.min(...btns.map(b => R(b).left)) - tail) / zoom;
+    add(`card ${i}: tail ends ~16px before the first button`, gap >= 14 && gap <= 40, gap.toFixed(1));
+    add(`card ${i}: buttons are chain and minimise only`, btns.map(b => b.className).join() === "tv-link,tv-min", btns.map(b => b.className));
+    /* 5. scroll does not chain to the chat behind */
+    add(`card ${i}: overscroll contained`, cs(body).overscrollBehaviorY === "contain", cs(body).overscrollBehaviorY);
+    /* 4. chain button: clickable, does nothing, hover keeps the chain icon */
+    const link = v.querySelector(".tv-link"), before = link.getAttribute("aria-pressed"); link.click(); await sleep(60);
+    add(`card ${i}: chain click changes nothing`, link.getAttribute("aria-pressed") === before, link.getAttribute("aria-pressed"));
+    link.classList.add("hov"); const shown = [...link.querySelectorAll("svg")].filter(s => cs(s).display !== "none"); link.classList.remove("hov");
+    add(`card ${i}: chain hover keeps the chain icon`, shown.length === 1 && !shown[0].classList.contains("ul") && R(shown[0]).width > 6, shown.map(s => s.getAttribute("class") || "chain"));
+  }
+  /* scrolled text stays under the seam line: the body clips its own content */
+  { const body = cards().map(v => v.querySelector(".tp-body")).find(b => b.scrollHeight > b.clientHeight + 4);
+    if (body) { body.scrollTop = 60; await sleep(80); add("scrolled card: content clipped inside the box", /auto|scroll|hidden/.test(cs(body).overflowY) && body.scrollTop > 0, cs(body).overflowY + " " + body.scrollTop); body.scrollTop = 0; }
+    else add("scrolled card: content clipped inside the box", true, "no card overflows at this size"); }
+
+  /* 6. fold buttons */
+  const vpmin = document.querySelector(".vpanel .vpmin"), smin = document.querySelector(".psection .smin"), vptab = document.querySelector(".vpanel .vptab");
+  const minR = Math.max(...cards().map(v => R(v.querySelector(".tv-min")).right));
+  add("Views fold button over the cards' minimise", near(R(vpmin).right, minR, 2), (R(vpmin).right - minR).toFixed(1));
+  { const tailEnd = R(vptab.querySelector(".ctab-bg")).right - 10 * zoom, gap = (R(vpmin).left - tailEnd) / zoom;
+    add("Views tab tail ends ~16px before its fold button", gap >= 14 && gap <= 40, gap.toFixed(1)); }
+  add("section fold button above the frame, top right", R(smin).bottom <= R(sec).top + 2 && R(sec).right - R(smin).right < 40 * zoom && R(smin).right <= R(sec).right, [(R(sec).top - R(smin).bottom).toFixed(1), (R(sec).right - R(smin).right).toFixed(1)]);
+  const snap = () => JSON.stringify([...document.querySelectorAll(".psection, .cwin, .tview.insec, .vpanel")].map(e => [e.style.left, e.style.top, e.style.width, e.style.height]));
+  const settle = () => sleep(700);   /* folds glide: wait for the end state */
+  { const a = snap(); vpmin.click(); await settle(); const folded = !!S.vfold && cards().length === 0; vpmin.click(); await settle();
+    add("Views fold hides the cards", folded, folded); add("Views unfold restores the layout exactly", snap() === a, snap() === a ? "same" : "differs"); }
+  { const a = snap(); smin.click(); await settle(); const folded = !!S.sfold && sec.offsetHeight < 80; smin.click(); await settle();
+    add("section fold shrinks to its tab", folded, sec.offsetHeight); add("section unfold restores the layout exactly", snap() === a, snap() === a ? "same" : "differs"); }
+
+  /* 7. start size */
+  { const fx = C.el.offsetWidth / (sec.offsetWidth - 28);
+    add("start: chat ~52% of the section", fx > 0.46 && fx < 0.56, fx.toFixed(3)); }
+  if (size === "1600x1000") {
+    const cut = cards().map(v => v.querySelector(".tf-t.on > span")).filter(s => s.scrollWidth > s.clientWidth + 1).map(s => s.textContent.trim());
+    add("start: card titles not truncated", cut.length === 0, cut);
+  }
+  return out;
+};
+
+(async () => {
+  const browser = await chromium.launch({ executablePath: EXE });
+  let fails = 0; const matrix = [];
+  for (const [w, h] of SIZES) {
+    const ctx = await browser.newContext({ viewport: { width: w, height: h } }), page = await ctx.newPage(), errors = [];
+    page.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    page.on("pageerror", e => errors.push("pageerror: " + e.message));
+    await page.goto(URL); await page.waitForTimeout(6000);   /* launch splash */
+    await page.getByText("Canvas", { exact: true }).first().click(); await page.waitForTimeout(1500);
+    let res; try { res = await page.evaluate(inPage, `${w}x${h}`); } catch (e) { res = [{ name: "checks ran", ok: false, got: e.message.split("\n")[0] }]; }
+    res.push({ name: "console clean", ok: errors.length === 0, got: errors.slice(0, 3).join(" | ") });
+    const bad = res.filter(r => !r.ok); fails += bad.length; matrix.push({ size: `${w}x${h}`, pass: res.length - bad.length, total: res.length, bad });
+    console.log(`${bad.length ? "FAIL" : "ok  "} ${w}x${h}: ${res.length - bad.length}/${res.length}`);
+    bad.forEach(r => console.log(`     - ${r.name}  (got: ${r.got})`));
+    if (process.env.UX_VERBOSE) res.forEach(r => console.log(`     ${r.ok ? "+" : "-"} ${r.name}  ${r.got}`));
+    await ctx.close();
+  }
+  await browser.close();
+  if (process.env.UX_JSON) require("fs").writeFileSync(process.env.UX_JSON, JSON.stringify(matrix, null, 1));
+  console.log(fails ? `\n${fails} check(s) failed` : "\nall checks pass");
+  process.exit(fails ? 1 : 0);
+})();
