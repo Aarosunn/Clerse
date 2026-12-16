@@ -189,23 +189,28 @@ const actions = async page => {
     const b = await page.locator(sel).nth(Math.max(0, i)).boundingBox(); await page.mouse.move(b.x + Math.min(60, b.width / 2), b.y + Math.min(14, b.height / 2)); await wait(250); return i; };
   const st = () => page.evaluate(() => { const C = window.__chats.cur, shown = e => !!e && e.classList.contains("show"), R = e => e.getBoundingClientRect(), ra = document.querySelector(".ract"), ma = C.msgs.querySelector(".mact:not(.ract)"), f = document.querySelector(".rfold"), mk = document.querySelector(".rmark"), box = R(C.msgs), pl = R([...C.msgs.querySelectorAll(".prose")].find(p => R(p).width > 0)).left;   /* pl: where reply text starts (the canvas is zoomed, so compare positions, not pixel sizes) */
     return { ract: shown(ra), ractBtns: ra ? [...ra.querySelectorAll("button")].filter(b => !b.hidden).map(b => b.dataset.a).join() : "", mact: shown(ma), mactBtns: [...ma.querySelectorAll("button")].map(b => b.dataset.a).join(), mactIn: shown(ma) && R(ma).left >= box.left && R(ma).right <= box.right,
-      folds: document.querySelectorAll(".rfold").length, foldH: f ? f.offsetHeight : 0, foldLeft: f ? Math.round(R(f).left - pl) : -99, hidden: C.msgs.querySelectorAll(".prose.rhid").length,
-      mark: mk ? mk.textContent : "", markLeft: mk ? Math.round(R(mk).left - pl) : -99, edited: [...C.msgs.querySelectorAll(".prose.redited")].map(p => p.textContent).join(), branches: C.branches.length }; });
+      folds: document.querySelectorAll(".rfold").length, foldH: f ? f.offsetHeight : 0, foldLeft: f ? Math.round(R(f).left - pl) : -99, foldText: f ? f.textContent : "", foldSeen: f ? C.msgs.innerText.includes(window.__hidTxt || "\u0000") : false, hidden: C.msgs.querySelectorAll(".prose.rhid").length,
+      marks: document.querySelectorAll(".rmark").length, markOn: mk ? mk.getAttribute("aria-pressed") : "", markIn: !!mk && !!mk.closest(".prose"), markTag: mk ? mk.tagName : "", markText: mk ? mk.textContent : "x",
+      markGap: mk ? (() => { const rg = document.createRange(); let n = mk.previousSibling; while (n && n.nodeType !== 3) n = n.lastChild || n.previousSibling; if (!n) return -99; rg.setStart(n, Math.max(0, n.length - 1)); rg.setEnd(n, n.length); const q = rg.getBoundingClientRect(), m = R(mk); return { dx: Math.round((m.left - q.right) / (m.width / mk.offsetWidth)), sameLine: m.top < q.bottom && m.bottom > q.top }; })() : -99, edited: [...C.msgs.querySelectorAll(".prose.redited")].map(p => p.textContent).join(), branches: C.branches.length }; });
   const s0 = await st();
   await hover("#win .cwin-msgs .prose"); let s = await st();
   add("hovering a reply shows its row: copy, hide, edit, branch", s.ract && s.ractBtns === "copy,hide,edit,branch", s);
   await hover("#win .cwin-msgs .bubble"); s = await st();
   add("hovering your message shows its row: retry, edit, copy, branch, inside the chat", s.mact && s.mactBtns === "retry,edit,copy,branch" && s.mactIn, s);
-  await hover("#win .cwin-msgs .prose"); await page.click('.ract [data-a="hide"]'); await wait(300); s = await st();
-  add("hide folds the reply to one line on the left", s.folds === 1 && s.hidden === 1 && s.foldH === 28 && Math.abs(s.foldLeft) <= 2, s);
+  const hi = await hover("#win .cwin-msgs .prose"); await page.evaluate(i => { window.__hidTxt = document.querySelectorAll("#win .cwin-msgs .prose")[i].innerText.trim().slice(0, 30); }, Math.max(0, hi));
+  await page.click('.ract [data-a="hide"]'); await wait(300); s = await st();
+  add("hide folds the reply to one bare line: none of its text stays on screen", s.folds === 1 && s.hidden === 1 && s.foldH === 16 && Math.abs(s.foldLeft) <= 2 && s.foldText === "" && !s.foldSeen, s);
   await page.click(".rfold"); await wait(300); s = await st();
   add("clicking the line opens the reply again", s.folds === 0 && s.hidden === 0, s);
   await hover("#win .cwin-msgs .prose"); await page.click('.ract [data-a="edit"]'); await wait(200); await page.keyboard.press("Control+a"); await page.keyboard.type("Short version."); await page.keyboard.press("Enter"); await wait(300); s = await st();
-  add("editing a reply shows the edit with an edited mark on the left", s.edited === "Short version." && /^edited/.test(s.mark) && Math.abs(s.markLeft) <= 2, s);
-  await page.click(".rmark button"); await wait(200); s = await st();
-  add("the toggle shows the original again (it is kept)", s.edited === "" && /^original/.test(s.mark), s);
-  await page.click(".rmark button"); await wait(200); s = await st();
-  add("and back to the edit", s.edited === "Short version.", s);
+  const oneToggle = s => s.marks === 1 && s.markTag === "BUTTON" && s.markIn && s.markText === "" && s.markGap.sameLine && s.markGap.dx >= 2 && s.markGap.dx <= 12;   /* one icon button, on the last line, just right of the last character */
+  add("editing a reply shows the edit with one toggle right after the text", s.edited === "Short version." && s.markOn === "true" && oneToggle(s), s);
+  await page.click(".rmark"); await wait(200); s = await st();
+  add("the toggle shows the original again (it is kept), still one toggle at the text end", s.edited === "" && s.markOn === "false" && oneToggle(s), s);
+  { const over = await page.evaluate(() => { const ra = document.querySelector(".ract"), mk = document.querySelector(".rmark"); if (!ra.classList.contains("show")) return 0; const a = ra.getBoundingClientRect(), p = mk.closest(".prose").getBoundingClientRect(); return Math.round(p.bottom - a.top); });
+    add("the action row stays below the reply when the toggle changes its height", over <= 0, over); }
+  await page.click(".rmark"); await wait(200); s = await st();
+  add("and back to the edit", s.edited === "Short version." && s.markOn === "true" && oneToggle(s), s);
   await hover("#win .cwin-msgs .prose"); await page.click('.ract [data-a="edit"]'); await page.keyboard.type(" zzz"); await page.keyboard.press("Escape"); await wait(200); s = await st();
   add("Esc cancels a reply edit", s.edited === "Short version.", s);
   await hover("#win .cwin-msgs .prose"); await page.click('.ract [data-a="branch"]'); await wait(1500); s = await st();
