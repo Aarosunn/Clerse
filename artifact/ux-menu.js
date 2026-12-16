@@ -558,11 +558,11 @@ echo "pushed"`;
     ['Antigravity', '14 min ago', [['Current session', 'Resets in 1 h 40 min', 58], ['This week', 'Resets Tue 2:00', 12]]],
     ['Codex', '1 h ago', [['5 h limit', 'Resets in 4 h 05 min', 9], ['Weekly limit', 'Resets Sun 18:30', 63]]]];
   /* Cost (ported from the Preview tab, owner 2026-12-07): what the last 30 days would cost at API rates, from each turn's total_cost_usd.
-     Mock numbers, seeded so they stay put. Bottom block of each day first; blk = its day block (Antigravity: a soft wash of its logo colours) */
+     Mock numbers, seeded so they stay put. Blocks run bottom to top in CSTACK order (Codex, Antigravity, Claude); blk = a block's fill: the Usage colours at full strength, gradients running bottom to top */
   var CPROV = [
-    { name: 'Claude Code', k: 'claude', bar: 'var(--accent-out)', blk: '#B9826D' },
-    { name: 'Codex', k: 'codex', bar: 'linear-gradient(90deg,#5B8CFF,#A57BFF)', blk: '#6A70C4' },
-    { name: 'Antigravity', k: 'agy', bar: 'linear-gradient(90deg,#4285F4,#34A853 40%,#FBBC05 70%,#EA4335)', blk: 'linear-gradient(180deg,#F4B7AA 0%,#F2DCA0 16%,#A9DDBB 33%,#A9C6FF 56%,#8EB0FF 100%)' }];
+    { name: 'Claude Code', k: 'claude', bar: 'var(--accent-out)', blk: 'var(--accent-out)' },
+    { name: 'Codex', k: 'codex', bar: 'linear-gradient(90deg,#5B8CFF,#A57BFF)', blk: 'linear-gradient(0deg,#5A88F2 45%,#9479EC)' },
+    { name: 'Antigravity', k: 'agy', bar: 'linear-gradient(90deg,#4285F4,#34A853 40%,#FBBC05 70%,#EA4335)', blk: 'linear-gradient(0deg,#4A82E8 0,#4A82E8 38%,#3F92C2 51%,#3C9F8C 62%,#7DB85C 74%,#E4B53A 86%,#E4623F 100%)' }];
   var CDAYS = (function () {   /* $ per harness per day: each level drifts toward a random target, so the graph rolls instead of zig-zagging */
     var d = [[], [], []], s = 7, c = 4, x = 0, a = 0;
     function rnd() { s = (s * 9301 + 49297) % 233280; return s / 233280; }
@@ -591,11 +591,11 @@ echo "pushed"`;
     var daily = CDAYS[0].map(function (_, i) { return CDAYS[0][i] + CDAYS[1][i] + CDAYS[2][i]; }), max = Math.max.apply(null, daily);
     var h = '<div class="ss">' + cday(0) + ' – ' + cday(n - 1) + ', ' + new Date().getFullYear() + '</div>';
     if (blank()) return h + '<div class="cm-scard" style="margin-top:22px"><div class="cm-uempty">No cost yet. It appears after your first chat.</div></div>';
-    /* one column per day, Claude at the bottom, Antigravity on top. Heights in px: the column is the day's share of PLOT,
-       the 2px gaps come off first, each block gets its share of the rest, never under 4px so a small one stays a block */
-    var PLOT = 210, GAP = 2, MIN = 4;
+    /* one column per day, Codex at the bottom, then Antigravity, Claude on top. Heights in px: the column is the day's share of PLOT,
+       blocks touch, each gets its share, never under 4px so a small one stays a block */
+    var PLOT = 210, GAP = 0, MIN = 4, CSTACK = [1, 2, 0];   /* indexes into CPROV, bottom to top */
     var cols = daily.map(function (d, i) {
-      var segs = CPROV.map(function (p, j) { return [j, CDAYS[j][i]]; }).filter(function (s) { return s[1] > 0; }), room = d / max * PLOT - GAP * (segs.length - 1);
+      var segs = CSTACK.map(function (j) { return [j, CDAYS[j][i]]; }).filter(function (s) { return s[1] > 0; }), room = d / max * PLOT - GAP * (segs.length - 1);
       return '<div class="cs-col">' + segs.map(function (s) { return '<i style="height:' + Math.max(MIN, Math.round(s[1] / d * room)) + 'px;background:' + CPROV[s[0]].blk + '"></i>'; }).join('') + '</div>'; }).join('');
     var by = S.set.cby, rows;   /* canvas or chat (share of the total), or model (share of its harness), top 5 + the rest */
     if (by < 2) {
