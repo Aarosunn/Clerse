@@ -130,6 +130,42 @@ const persist = async page => {
   return out;
 };
 
+/* B. drag and drop with the real mouse: reorder cards, pull one out (loose), drop it back in; the chat is the section's anchor. */
+const dnd = async page => {
+  const out = [], add = (name, ok, got) => out.push({ name, ok: !!ok, got: JSON.stringify(got) });
+  const slow = async (x0, y0, x1, y1, n = 8) => { for (let k = 1; k <= n; k++) { await page.mouse.move(x0 + (x1 - x0) * k / n, y0 + (y1 - y0) * k / n); await page.waitForTimeout(25); } };
+  const still = async () => { await page.waitForTimeout(400); for (let i = 0, same = 0, last = ""; i < 40 && same < 3; i++) { const now = await page.evaluate(() => [...document.querySelectorAll(".tview, .cwin, .psection")].map(e => e.style.cssText).join()); same = now === last ? same + 1 : 0; last = now; await page.waitForTimeout(120); } };
+  const st = () => page.evaluate(() => { const R = e => e.getBoundingClientRect(), p = R(document.querySelector(".vpanel")), C = window.__chats.cur, sec = R(document.querySelector(".psection")), w = R(C.el);
+    const tiled = [...document.querySelectorAll(".tview.insec")].filter(v => getComputedStyle(v).visibility !== "hidden").map(v => ({ n: v.getAttribute("aria-label"), r: R(v) })).sort((a, b) => a.r.top - b.r.top || a.r.left - b.r.left);
+    return { order: tiled.map(t => t.n), inside: tiled.every(t => t.r.left >= p.left && t.r.right <= p.right + 1 && t.r.top >= p.top && t.r.bottom <= p.bottom + 1), loose: [...document.querySelectorAll(".tview:not(.insec)")].filter(v => v.offsetWidth).length,
+      mark: !document.querySelector(".vmark").hidden, tab: document.querySelector(".vptab span").textContent, chatDx: Math.round(w.left - sec.left), chatDy: Math.round(w.top - sec.top), secX: Math.round(sec.left), secY: Math.round(sec.top), dragging: document.querySelectorAll(".cdrag, .dragging").length }; });
+  const head = async i => { const b = await page.locator(".tview.insec .tf-head").nth(i).boundingBox(); return { x: b.x + 40, y: b.y + b.height / 2 }; };
+  const s0 = await st();
+  /* reorder: card 0 onto the right half of card 1 */
+  { const a = await head(0), b = await page.locator(".tview.insec").nth(1).boundingBox(); await page.mouse.move(a.x, a.y); await page.mouse.down(); await slow(a.x, a.y, b.x + b.width * 0.8, b.y + b.height * 0.4);
+    const mid = await st(); await page.mouse.up(); await still(); const s1 = await st();
+    add("card drag shows the insertion bar", mid.mark && mid.dragging > 0, mid);
+    add("card drop reorders: first two cards swapped, all tiled inside the window", s1.order[0] === s0.order[1] && s1.order[1] === s0.order[0] && s1.order.length === s0.order.length && s1.inside && !s1.mark && s1.dragging === 0, [s0.order, s1.order, s1.inside]); }
+  /* a press on the header that does not move is not a drag */
+  { const a = await head(0); await page.mouse.move(a.x, a.y); await page.mouse.down(); await page.mouse.up(); await still(); const s = await st(); add("a click on a card header moves nothing", s.inside && s.loose === 0 && s.dragging === 0, s.order); }
+  /* out: drop a card outside the section frame */
+  const s1 = await st();
+  { const a = await head(0), s = await page.locator(".psection").boundingBox(), vp = page.viewportSize(); await page.mouse.move(a.x, a.y); await page.mouse.down(); await slow(a.x, a.y, Math.min(vp.width - 20, s.x + s.width + 70), s.y + s.height * 0.55); await page.mouse.up(); await still();
+    const s2 = await st(); add("card dropped outside the section floats loose; the rest re-tile", s2.loose === 1 && s2.order.length === s1.order.length - 1 && s2.inside && s2.tab === "Views · " + (s1.order.length - 1), s2);
+    const pressed = await page.locator(".tview:not(.insec) .tv-link").first().getAttribute("aria-pressed"); add("the loose View is unlinked", pressed === "false", pressed); }
+  /* back in: drag the loose View's head onto the Views window */
+  { const b = await page.locator(".tview:not(.insec) .vhead").first().boundingBox(), p = await page.locator(".vpanel").boundingBox(), x0 = b.x + 30, y0 = b.y + b.height / 2; await page.mouse.move(x0, y0); await page.mouse.down(); await slow(x0, y0, p.x + 40, p.y + 40);
+    const mid = await st(); await page.mouse.up(); await still(); const s3 = await st();
+    add("loose View over the Views window shows the insertion bar", mid.mark, mid.mark);
+    add("loose View dropped on the Views window tiles again", s3.loose === 0 && s3.order.length === s1.order.length && s3.inside && !s3.mark && s3.tab === "Views · " + s1.order.length, s3); }
+  /* B7. the chat is the anchor: its tab does not drag it out; the section's tab moves the section and the chat together */
+  { const a = await st(), t = await page.locator("#win .cwin-head .ctab").boundingBox(); await page.mouse.move(t.x + 30, t.y + t.height / 2); await page.mouse.down(); await slow(t.x + 30, t.y + t.height / 2, t.x + 150, t.y + 90); await page.mouse.up(); await still();
+    const b = await st(); add("chat tab drag does not pull the chat out of its section", b.chatDx === a.chatDx && b.chatDy === a.chatDy, [a.chatDx, a.chatDy, b.chatDx, b.chatDy]);
+    const g = await page.locator(".psection > span").first().boundingBox(); await page.mouse.move(g.x + 20, g.y + g.height / 2); await page.mouse.down(); await slow(g.x + 20, g.y + g.height / 2, g.x + 60, g.y + g.height / 2 + 30); await page.mouse.up(); await still();
+    const c = await st(); add("section tab drag moves the section with its chat", (c.secX !== b.secX || c.secY !== b.secY) && c.chatDx === b.chatDx && c.chatDy === b.chatDy && c.inside, [b.secX, b.secY, c.secX, c.secY]); }
+  return out;
+};
+
 (async () => {
   const browser = await chromium.launch({ executablePath: EXE });
   let fails = 0; const matrix = [];
@@ -140,6 +176,8 @@ const persist = async page => {
     await page.goto(URL); await page.waitForTimeout(6000);   /* launch splash */
     await page.getByText("Canvas", { exact: true }).first().click(); await page.waitForTimeout(1500);
     let res; try { res = await page.evaluate(inPage, `${w}x${h}`); } catch (e) { res = [{ name: "checks ran", ok: false, got: e.message.split("\n")[0] }]; }
+    try { res.push(...await dnd(page)); } catch (e) { res.push({ name: "drag and drop checks ran", ok: false, got: e.message.split("\n")[0] }); }
+    await page.evaluate(() => localStorage.removeItem("ux-clerse-sect")); await page.reload(); await toCanvas(page);   /* a fresh layout for the reload checks */
     try { res.push(...await persist(page)); } catch (e) { res.push({ name: "persist checks ran", ok: false, got: e.message.split("\n")[0] }); }
     res.push({ name: "console clean", ok: errors.length === 0, got: errors.slice(0, 3).join(" | ") });
     const bad = res.filter(r => !r.ok); fails += bad.length; matrix.push({ size: `${w}x${h}`, pass: res.length - bad.length, total: res.length, bad });
