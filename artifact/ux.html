@@ -2563,16 +2563,23 @@
   dMsgs.addEventListener("click", ev => { const open = ev.target.closest(".ba-br, .brnote-open"); if (open) { const E = [...dMsgs.querySelectorAll(":scope > .bubble")].map(b => b._att && b._att[b._ai]).find(e => e && e.br && (open.matches(".ba-br") ? e === open.parentNode.previousElementSibling._att[open.parentNode.previousElementSibling._ai] : !!e.shown && e.shown.includes(open.parentNode))); if (E) undockB(E.br); return; }   /* the branch chip, or the note above a branch shown in place: open it as a tile */
     const btn = ev.target.closest(".batt button"); if (!btn) return; const b = btn.parentNode.previousElementSibling; if (b && b._att) attGo(b, b._ai + (btn.classList.contains("ba-p") ? -1 : 1)); });
   new MutationObserver(() => { const b = [...dMsgs.querySelectorAll(":scope > .bubble:not(.vclone)")].pop(); if (b && b._att) attDraw(b); }).observe(dMsgs, { childList: true });   /* the live attempt gets its ran tools mark as tool rows land */
-  const editBubble = b => {
+  /* blank = the branch button: no new window. The message gets its next version on the switcher right away (‹ N/N ›) and an empty box to type the new message in;
+     Send keeps the old version and everything under it one flip back. */
+  const editBubble = (b, blank) => {
+    if (blank && demo.phase !== "idle") { say("branch once this answer finishes"); return; }
+    if (blank) attLeave(b);   /* a folded branch shown in place goes back first, so the new version starts from the message's own line */
     const old = b.dataset.text || b.textContent, files = b.querySelector(".bfiles");
     b.classList.add("editing"); b.replaceChildren(...(files ? [files] : []));
-    const ta = document.createElement("textarea"); ta.className = "bedit"; ta.value = old; ta.rows = 2; ta.setAttribute("aria-label", "Edit message");
+    const ta = document.createElement("textarea"); ta.className = "bedit"; ta.value = blank ? "" : old; ta.rows = 2; ta.setAttribute("aria-label", blank ? "New version of this message" : "Edit message"); if (blank) ta.placeholder = "New message: the current one is kept";
     const acts = document.createElement("div"); acts.className = "bedit-acts";
-    acts.innerHTML = `<span>${isLastAsk(b) ? "a new attempt; the old one is kept" : "the app would branch from here"}</span><button type="button">Cancel</button><button type="button" class="go">Save</button>`;
+    acts.innerHTML = `<span>${blank ? "" : isLastAsk(b) ? "a new attempt; the old one is kept" : "the app would branch from here"}</span><button type="button">Cancel</button><button type="button" class="go">${blank ? "Send" : "Save"}</button>`;
     b.append(ta, acts); mact.classList.remove("show"); maFor = null;
+    let pend = null; if (blank) { pend = attEnd(b); if (pend === b) { pend = document.createElement("div"); pend.className = "batt"; b.after(pend); } const n = (b._att ? b._att.length : 1) + 1;
+      pend.innerHTML = `<button type="button" class="ba-p" disabled>&lsaquo;</button><span class="ba-n">${n}/${n}</span><button type="button" class="ba-x" disabled>&rsaquo;</button>`; b.classList.add("hasatt"); queueMicrotask(() => attPos(b)); }
     const fit = () => { ta.style.height = "auto"; ta.style.height = ta.scrollHeight + "px"; }; fit(); ta.addEventListener("input", fit);
     const finish = keep => {
-      const t = keep ? ta.value.trim() || old : old; b.classList.remove("editing"); b.replaceChildren(...(files ? [files] : []), document.createTextNode(t)); b.dataset.text = t;
+      const t = blank ? (keep ? ta.value.trim() : "") || old : keep ? ta.value.trim() || old : old; b.classList.remove("editing"); b.replaceChildren(...(files ? [files] : []), document.createTextNode(blank ? old : t)); b.dataset.text = blank ? old : t;
+      if (blank) { if (t === old && !(keep && ta.value.trim())) { if (b._att) attDraw(b); else { pend.remove(); b.classList.remove("hasatt"); } say("branch cancelled"); return; } attNew(b, old, t); return; }
       if (!keep || t === old) { say("edit cancelled"); return; }
       if (isLastAsk(b) && demo.phase === "idle") attNew(b, old, t);
       else say("edited: in the app this would branch from here, keeping the original");
@@ -4921,7 +4928,16 @@
      the original until a compact or a new session, so the original is kept, the reply is marked "edited" and a toggle shows either. ---- */
   const HIDE_I = SV('<path d="M9.9 4.2A10.6 10.6 0 0 1 12 4c7 0 10 8 10 8a13.2 13.2 0 0 1-1.7 2.7"/><path d="M6.6 6.6A13.5 13.5 0 0 0 2 12s3 8 10 8a9.7 9.7 0 0 0 5.4-1.6"/><path d="m2 2 20 20"/><path d="M14.1 14.1a3 3 0 0 1-4.2-4.2"/>');
   mact.insertAdjacentHTML("beforeend", `<button type="button" data-a="branch" title="Branch from this message" aria-label="Branch from this message">${BR_ICON}</button>`);
-  mact.addEventListener("click", ev => { const btn = ev.target.closest('[data-a="branch"]'); if (!btn) return; ev.stopPropagation(); const b = maFor; if (b) branchFrom(b); }, true);   /* capture: the row's own handler would read it as Retry */
+  mact.addEventListener("click", ev => { const btn = ev.target.closest('[data-a="branch"]'); if (!btn) return; ev.stopPropagation(); const b = maFor; if (b) editBubble(b, true); }, true);
+  /* Ctrl + drag a message. Yours: release = it opens as a branch in its own chat tile. A reply: release = it becomes a note View, and the reply folds to its line. */
+  { let dg = null; const ghost = document.createElement("div"); ghost.className = "vghost"; adopt(ghost);
+    dMsgs.addEventListener("pointerdown", ev => { if (ev.button !== 0 || !ev.ctrlKey || !ev.target.closest) return; const m = ev.target.closest(".bubble:not(.vclone):not(.editing), .prose:not(.vclone):not(.rediting)"); if (!m || m.parentNode !== dMsgs || ev.target.closest("button, textarea, a")) return;
+      ev.preventDefault(); ev.stopPropagation(); dMsgs.setPointerCapture(ev.pointerId); dg = { m, mine: m.matches(".bubble"), x: ev.clientX, y: ev.clientY, far: false }; }, true);
+    dMsgs.addEventListener("pointermove", ev => { if (!dg) return; dg.far = Math.hypot(ev.clientX - dg.x, ev.clientY - dg.y) > 24; if (ghost.parentNode !== document.body) document.body.appendChild(ghost); ghost.textContent = dg.mine ? "release: branch into its own chat" : "release: make a note View, hide the reply";
+      ghost.classList.toggle("show", dg.far); dg.m.classList.toggle("cdrag", dg.far); ghost.style.left = ev.clientX + 12 + "px"; ghost.style.top = ev.clientY + 12 + "px"; });
+    const end = ev => { if (!dg) return; const d = dg; dg = null; ghost.classList.remove("show"); ghost.remove(); d.m.classList.remove("cdrag"); if (!d.far || ev.type !== "pointerup") return;
+      if (d.mine) branchFrom(d.m); else { vwNewNote(replyText(d.m)); hideReply(d.m); say("reply moved into a note View; the line in the chat opens it again"); } };
+    dMsgs.addEventListener("pointerup", end); dMsgs.addEventListener("pointercancel", end); }   /* capture: the row's own handler would read it as Retry */
   const ract = document.createElement("div"); ract.className = "mact ract";
   ract.innerHTML = `<button type="button" data-a="copy" title="Copy" aria-label="Copy">${ICON.copy}</button><button type="button" data-a="hide" title="Hide this reply (one line; click it to open)" aria-label="Hide this reply">${HIDE_I}</button><button type="button" data-a="edit" title="Edit what is shown (Claude keeps the original)" aria-label="Edit this reply">${ICON.edit}</button><button type="button" data-a="branch" title="Branch from this message" aria-label="Branch from this message">${BR_ICON}</button>`;
   let raFor = null, raHide = 0;
@@ -5918,6 +5934,7 @@ seg.addEventListener('click',function(e){var b=e.target.closest('button');if(b)s
   .play .brnote { flex: none; align-self: flex-end; direction: ltr; display: flex; align-items: center; gap: 8px; padding: 5px 10px; border-radius: 8px; background: #23261F; color: #9DB08C; font: 12px var(--ui); }
   .play .brnote svg { width: 13px; height: 13px; flex: none; }
   .play .cwin .brnote button { color: #C9C7C2; text-decoration: underline dotted; text-underline-offset: 3px; font: inherit; } .play .cwin .brnote button:hover { color: #ECEBE7; }
+  .play .cdrag { opacity: .45; }
   .vghost { position: fixed; z-index: 99; display: none; padding: 5px 10px; border-radius: 8px; background: #2B2A29; color: #ECEBE7; font: 12px var(--ui, system-ui); pointer-events: none; box-shadow: 0 6px 20px rgba(0,0,0,.4); } .vghost.show { display: block; }
   .play .cwin-msgs > .mact:not(.ract) { transform: translateX(-28px); }   /* four buttons now: retry, edit, copy, branch */
   .play .mact [hidden] { display: none !important; }
