@@ -53,8 +53,12 @@
   /* stacked day columns: rounded blocks with a hairline gap, like the reference's "Evolution of use"; faint gridlines at quarters behind them */
   .cs-cols { position: absolute; left: 0; right: 0; bottom: 0; height: 210px; display: flex; align-items: flex-end; gap: 4px;
     background: linear-gradient(rgba(255,255,255,.05) 1px, transparent 1px) 0 0 / 100% 25%; }
-  .cs-col { flex: 1; min-width: 0; display: flex; flex-direction: column-reverse; gap: 2px; transition: opacity .12s; }
-  .cs-col i { display: block; flex: none; border-radius: 1.5px; }
+  .cs-col { flex: 1; min-width: 0; display: flex; flex-direction: column-reverse; gap: 0; transition: opacity .12s; }
+  .cs-col i { display: block; flex: none; }
+  .cs-col i { position: relative; border-radius: 999px; }   /* each block is a pill: its ends curve as semicircles (clamped to half the bar width) */
+  /* the pill above runs 12px down behind the one below (> the bar's half width), so the lower pill's curved top corners sit on the upper pill's colour, not on a dark notch. The lower pill paints on top; layout height is unchanged (the margin cancels the padding). */
+  .cs-col i:not(:first-child) { padding-bottom: 12px; margin-bottom: -12px; box-sizing: content-box; }
+  .cs-col i:nth-child(1) { z-index: 3; } .cs-col i:nth-child(2) { z-index: 2; } .cs-col i:nth-child(3) { z-index: 1; }
   .cs-plot:hover .cs-col { opacity: .55; }
   .cs-plot:hover .cs-col.on { opacity: 1; }
   .cs-ymax { position: absolute; left: 0; top: -2px; font-size: 10.5px; color: var(--faint); z-index: 1; }
@@ -545,14 +549,14 @@
   /* Settings > Cost (owner 2026-12-07): API-rate cost from each turn's total_cost_usd, summed by day, canvas and chat.
      Mock numbers, seeded so they stay put. Its reference (t3code's page) is the next preview. */
   /* the three harnesses, bottom block of each day first; icons are the owner's design/icons SVGs.
-     bar = the Settings > Usage bar fill (same colours); blk = the day block (Antigravity: a soft wash of its logo colours) */
+     bar = the Settings > Usage bar fill (same colours); blk = the day block (same colours, full saturation, gradients run bottom to top, blue at the bottom) */
   const PROV = [
     { name: "Claude Code", icon: '<img class="pic" src="icon-claude.svg" width="14" height="14" alt="">',
-      bar: "var(--accent-out)", blk: "#B9826D" },   /* faded so it sits with Antigravity's soft wash */
+      bar: "var(--accent-out)", blk: "var(--accent-out)" },
     { name: "Codex", icon: '<img class="pic" src="icon-codex.svg?v=3" width="14" height="14" alt="">',
-      bar: "linear-gradient(90deg,#5B8CFF,#A57BFF)", blk: "#6A70C4" },
+      bar: "linear-gradient(90deg,#5B8CFF,#A57BFF)", blk: "linear-gradient(0deg,#5A88F2 45%,#9479EC)" },
     { name: "Antigravity", icon: '<img class="pic" src="icon-antigravity.svg" width="14" height="14" alt="">',
-      bar: "linear-gradient(90deg,#4285F4,#34A853 40%,#FBBC05 70%,#EA4335)", blk: "linear-gradient(180deg,#F4B7AA 0%,#F2DCA0 16%,#A9DDBB 33%,#A9C6FF 56%,#8EB0FF 100%)" }];   /* the reference's soft per-block wash in the logo's colours: red-yellow peak, green, mostly blue */
+      bar: "linear-gradient(90deg,#4285F4,#34A853 40%,#FBBC05 70%,#EA4335)", blk: "linear-gradient(0deg,#4A82E8 0,#4A82E8 38%,#3F92C2 51%,#3C9F8C 62%,#7DB85C 74%,#E4B53A 86%,#E4623F 100%)" }];
   /* daily $ per harness, 90 days: Claude every day, Codex from day 20 with late spikes, Antigravity only lately */
   const COST_DAYS = (() => {
     const d = [[], [], []]; let s = 7, c = 4, x = 0, a = 0;
@@ -591,11 +595,11 @@
     const draw = () => {
       const n = R[ST.range], ser = COST_DAYS.map(d => d.slice(-n)), sum = a => a.reduce((x, v) => x + v, 0);
       const pt = ser.map(sum), tot = sum(pt), daily = ser[0].map((_, i) => ser[0][i] + ser[1][i] + ser[2][i]), max = Math.max(...daily);
-      /* one column per day: Claude at the bottom, then Codex, Antigravity on top. Heights in px: the column is the day's share of
-         PLOT, the 2px gaps come off first, each block gets its share of the rest, never under 4px so a small one stays a block */
-      const PLOT = 210, GAP = 2, MIN = 4;
+      /* one column per day: Codex at the bottom, then Antigravity, Claude on top. Heights in px: the column is the day's share of
+         PLOT, blocks touch, each gets its share, never under 4px so a small one stays a block */
+      const PLOT = 210, GAP = 0, MIN = 4, STACK = [1, 2, 0];   /* bottom to top: Codex, Antigravity, Claude (indexes into PROV) */
       const cols = daily.map((d, i) => {
-        const segs = PROV.map((p, j) => [j, ser[j][i]]).filter(s => s[1] > 0), room = d / max * PLOT - GAP * (segs.length - 1);
+        const segs = STACK.map(j => [j, ser[j][i]]).filter(s => s[1] > 0), room = d / max * PLOT - GAP * (segs.length - 1);
         return `<div class="cs-col" data-i="${i}">${segs.map(s => `<i class="k${s[0]}" style="height:${Math.max(MIN, Math.round(s[1] / d * room))}px"></i>`).join("")}</div>`;
       }).join("");
       /* rows: canvas or chat (share of the total), or model (share of its harness) */
