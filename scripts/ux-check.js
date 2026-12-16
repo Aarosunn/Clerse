@@ -9,7 +9,7 @@ const HOME = process.env.HOME;
 const { chromium } = require(process.env.PLAYWRIGHT_CORE || HOME + "/.npm/_npx/e41f203b7505f1fb/node_modules/playwright-core");
 const EXE = process.env.CHROME || HOME + "/.cache/ms-playwright/chromium_headless_shell-1259/chrome-headless-shell-linux64/chrome-headless-shell";
 const URL = process.env.UX_URL || "http://localhost:8766/ux.html";
-const SIZES = [[1600, 1000], [1366, 768], [1920, 1080]];
+const SIZES = (process.env.UX_SIZES || "1600x1000,1366x768,1920x1080").split(",").map(s => s.split("x").map(Number));   /* UX_SIZES=1920x1080 runs one size */
 
 /* Runs in the page. Returns [{ name, ok, got }]. Lengths are world px (screen px / zoom). */
 const inPage = async (size) => {
@@ -79,8 +79,8 @@ const inPage = async (size) => {
     if (s1[0]) { const sr = R(s1[0]), over = cards().filter(v => cs(v).visibility !== "hidden" && R(v).bottom > sr.top + 1).length, pr = R(panel);
       add("minimise: stub inside the window, under the cards", over === 0 && sr.bottom <= pr.bottom && sr.left >= pr.left && sr.right <= pr.right, over);
       add("minimise: stub names the View", s1[0].textContent.trim().length > 2, s1[0].textContent.trim()); }
-    all.slice(1).forEach(v => v.querySelector(".tv-min").click()); await settle();
-    add("minimise all: the window is its tab and a stub row", stubs().length === n && panel.offsetHeight < 70 && panel.offsetHeight > 30, [stubs().length, panel.offsetHeight]);
+    for (const v of all.slice(1)) { v.querySelector(".tv-min").click(); await sleep(450); } await settle();   /* one at a time, as a person would */
+    add("minimise all: the window is its tab and a stub row", stubs().length === n && panel.offsetHeight < 70 && panel.offsetHeight > 30, [stubs().length, panel.offsetHeight, all.map(v => v.className.replace("tfloat tview ", "") + ":" + v.offsetHeight).join(" / ")]);
     for (let k = 0; k < n; k++) { const s = stubs()[0]; if (!s) break; s.click(); await settle(); }
     add("stubs bring every View back", stubs().length === 0 && cards().filter(v => cs(v).visibility !== "hidden").length === n, cards().length);
     add("restore: every View open again in its tile", JSON.parse(snap()).length === JSON.parse(a).length && cards().every(v => v.offsetHeight > 100), cards().map(v => v.offsetHeight)); }
@@ -95,6 +95,30 @@ const inPage = async (size) => {
   return out;
 };
 
+/* A4. the section layout survives a reload: gutter ratio, section size, both folds. Runs in Node: it reloads the page. */
+const toCanvas = async page => { await page.waitForTimeout(6000); await page.getByText("Canvas", { exact: true }).first().click(); await page.waitForTimeout(1500); };
+const sect = page => page.evaluate(() => { const S = window.__chats.cur.sect; return { fx: +S.fx.toFixed(4), w: Math.round(S.w), h: Math.round(S.sfold ? S.h0 : S.h), vfold: !!S.vfold, sfold: !!S.sfold, hs: S.hs.map(Math.round).join() }; });
+const persist = async page => {
+  const out = [], add = (name, ok, got) => out.push({ name, ok: !!ok, got: JSON.stringify(got) });
+  const drag = async (sel, dx, dy) => { const b = await page.locator(sel).first().boundingBox(), x = b.x + Math.min(b.width / 2, 30), y = b.y + Math.min(b.height / 2, 30);   /* near the top/left end: the chat's scroll thumb floats over the gutter's middle */ await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x + dx / 2, y + dy / 2); await page.mouse.move(x + dx, y + dy); await page.mouse.up(); await page.waitForTimeout(300); };
+  const s0 = await sect(page);
+  await drag(".psection .sgut.v", 50, 0); await drag(".psection .sgut.h", 0, -30); await drag(".psection .shd.e", 40, 0);
+  const s1 = await sect(page); add("gutters and edge drag change the layout", s1.fx !== s0.fx && s1.w !== s0.w && s1.hs !== s0.hs, [s0, s1]);
+  await page.reload(); await toCanvas(page);
+  const s2 = await sect(page); add("reload keeps size and gutter ratios", s2.fx === s1.fx && s2.w === s1.w && s2.h === s1.h && s2.hs === s1.hs, [s1, s2]);
+  await page.click(".vpanel .vpmin"); await page.waitForTimeout(700); await page.reload(); await toCanvas(page);
+  const s3 = await sect(page); add("reload keeps the Views window folded", s3.vfold && await page.locator(".vpanel.folded").count() === 1, s3);
+  await page.click(".vpanel .vpmin"); await page.waitForTimeout(700); await page.click(".psection .smin"); await page.waitForTimeout(700); await page.reload(); await toCanvas(page);
+  const s4 = await sect(page); add("reload keeps the section folded", s4.sfold && !s4.vfold && await page.locator(".psection.sfolded").count() === 1, s4);
+  await page.click(".psection .smin"); await page.waitForTimeout(700);
+  const s5 = await sect(page); add("unfold after reload restores the saved layout", !s5.sfold && s5.h === s1.h && s5.hs === s1.hs, [s1, s5]);
+  { const b = await page.locator(".psection .sgut.h").first().boundingBox(); await page.mouse.dblclick(b.x + 30, b.y + b.height / 2); await page.waitForTimeout(700); }
+  const s6 = await sect(page); add("double-click on a gutter puts the default layout back", s6.fx === s0.fx && s6.w === s0.w && s6.h === s0.h && s6.hs === s0.hs, [s0, s6]);
+  await page.reload(); await toCanvas(page);
+  const s7 = await sect(page); add("the default layout is what a reload then shows", s7.fx === s0.fx && s7.w === s0.w && s7.hs === s0.hs, [s0, s7]);
+  return out;
+};
+
 (async () => {
   const browser = await chromium.launch({ executablePath: EXE });
   let fails = 0; const matrix = [];
@@ -105,6 +129,7 @@ const inPage = async (size) => {
     await page.goto(URL); await page.waitForTimeout(6000);   /* launch splash */
     await page.getByText("Canvas", { exact: true }).first().click(); await page.waitForTimeout(1500);
     let res; try { res = await page.evaluate(inPage, `${w}x${h}`); } catch (e) { res = [{ name: "checks ran", ok: false, got: e.message.split("\n")[0] }]; }
+    try { res.push(...await persist(page)); } catch (e) { res.push({ name: "persist checks ran", ok: false, got: e.message.split("\n")[0] }); }
     res.push({ name: "console clean", ok: errors.length === 0, got: errors.slice(0, 3).join(" | ") });
     const bad = res.filter(r => !r.ok); fails += bad.length; matrix.push({ size: `${w}x${h}`, pass: res.length - bad.length, total: res.length, bad });
     console.log(`${bad.length ? "FAIL" : "ok  "} ${w}x${h}: ${res.length - bad.length}/${res.length}`);
