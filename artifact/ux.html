@@ -1255,7 +1255,7 @@
   .play .psection .vpanel > .vptab { position: absolute; left: -2px; bottom: 100%; margin-bottom: 2px; width: calc(100% + 4px); height: 26px; display: flex; align-items: center; padding: 0 44px 0 12px; font: 700 13px var(--ui); letter-spacing: -.005em; color: var(--cream); }   /* the Views window's tab, stretched like the Chat tab */
   .play .psection .vpanel > .vptab { max-width: none; box-sizing: border-box; }
   .play .psection .vpanel > .vptab > span { top: 0; left: 0; height: auto; padding: 0; background: none; border-radius: 0; font: 700 13px var(--ui); color: var(--cream); letter-spacing: -.005em; } .play .psection .vpanel > .vptab > span::before { display: none; }
-  .play .psection .vpanel .vptab .ctab-bg path { fill: #3A3533; } .play .psection .vpanel .vptab > span { position: relative; font: inherit; color: inherit; }
+  .play .psection .vpanel .vptab .ctab-bg path { fill: #3A3533; transition: fill .2s; } .play .psection.csel .vpanel .vptab .ctab-bg path { fill: var(--brick); } .play .psection .vpanel .vptab > span { position: relative; font: inherit; color: inherit; }
   .play .psection .sgut, .play .psection .shd { position: absolute; pointer-events: auto; z-index: 1; touch-action: none; }
   .play .psection .sgut.v { cursor: col-resize; } .play .psection .sgut.h { cursor: row-resize; }
   .play .psection .sgut::after { content: ""; position: absolute; inset: 0; margin: auto; background: #7A655B; border-radius: 3px; opacity: 0; transition: opacity .12s; }
@@ -4789,7 +4789,8 @@
     const S = C.sect; if (!S) return fit0();
     if (!box.before && !win.classList.contains("min") && tSig() !== S.sig) C.tileSection();   /* a window opened, closed, folded or came back: tile again */
     const k = [S.x, S.y, S.w, S.h].join(); if (k !== sec._k) { sec._k = k; needRelax = true; Object.assign(sec.style, { left: S.x + "px", top: S.y + "px", width: S.w + "px", height: S.h + "px" }); }
-    sec.classList.add("spd"); if (sec.dataset.st !== C.state) sec.dataset.st = C.state; const t = dTitle.textContent.trim() || "New chat"; if (sec.firstChild.textContent !== t) sec.firstChild.textContent = t;
+    sec.classList.add("spd"); sec.classList.toggle("csel", C === cur && play.dataset.sel !== "branch");   /* the chat that owns the Views is the selected one: its header lights up like the Chat tab */
+    if (sec.dataset.st !== C.state) sec.dataset.st = C.state; const t = dTitle.textContent.trim() || "New chat"; if (sec.firstChild.textContent !== t) sec.firstChild.textContent = t;
     drawSect(S);
   };
   C.tidy = quiet => {   /* UX: Tidy tiles the chat's windows inside its section */
