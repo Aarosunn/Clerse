@@ -3740,7 +3740,8 @@
     // to the right of the chat, its tab level with the chat's tab, as tall as the chat
     const stp = (vws.filter(x => !x.branch).length % 6) * 28; el.style.left = (at ? at.x : box.x + box.w + 32 + stp) + "px"; el.style.top = (at ? at.y : box.y + stp) + "px"; el.style.width = vwSize().w + "px"; el.style.height = vwSize().h + "px";   /* new Views appear top right of the chat, each a step down and right */
     const me = () => vws.find(v => v.el === el);
-    el.addEventListener("pointerdown", () => { vw = me() || vw; }, true); el.addEventListener("focusin", () => { vw = me() || vw; }, true);
+    const markOn = () => { vw = me() || vw; vws.forEach(v => v.el.classList.toggle("on", v === vw)); };   /* the pressed card is the active one: its body lights up */
+    el.addEventListener("pointerdown", markOn, true); el.addEventListener("focusin", markOn, true);
     el.querySelector(".tv-x").addEventListener("click", () => { vw = me() || vw; vwClose(); });
     const minB = el.querySelector(".tv-min");
     minB.addEventListener("click", () => {   /* fold to the tab on a strip like a chat: explicit px heights so it glides; vwLink leaves the height alone while .anim is on */
@@ -5604,6 +5605,13 @@ seg.addEventListener('click',function(e){var b=e.target.closest('button');if(b)s
   .play .tview.drop .vbody { border-color: var(--brick); }
   .play .tfloat.tview .vbody .tp-body, .play .tview .dv-head, .play .tfloat.tview .tf-t.on { background: #1F1D1C; }
   .play .tfloat.tview .tf-t.on { --tb: #1F1D1C; }
+  /* Views window (UX): near-black panel; the cards' buttons always show on the card's own background, right of the file tab; no + and no x; the selected card is lit on its body */
+  .play .psection .vpanel { background: #131110; }
+  .play .tview.insec .vhead { top: 8px; right: 8px; height: 30px; align-items: center; opacity: 1; pointer-events: auto; }
+  .play .tview.insec .vctl { padding: 0; gap: 2px; }
+  .play .tview.insec .tv-add, .play .tview.insec .tv-x, .play .bwin .bw-del { display: none; }
+  .play .tview.insec .tf-t.on { max-width: calc(100% - 44px); }
+  .play .tview.insec.on .vbody { border-color: #6B5E58; }
   .pcrumb .tt { cursor: pointer; } .pcrumb .tt:hover { color: #fff; }
   .pcrumb .car { all: unset; cursor: pointer; display: inline-flex; width: 18px; height: 18px; align-items: center; justify-content: center; color: #78766F; border-radius: 6px; margin-left: -6px; flex: none; } .pcrumb .car:hover, .pcrumb .car[aria-expanded="true"] { color: #ECEBE7; background: #3D302B; } .pcrumb .car:focus-visible { outline: 2px solid var(--brick); }
   .pcrumb .car svg { width: 10px; height: 10px; transition: transform .15s; } .pcrumb .car[aria-expanded="true"] svg { transform: rotate(180deg); }
