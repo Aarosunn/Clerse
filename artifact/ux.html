@@ -2987,7 +2987,7 @@
     if (reduced || !mv.length) { posBranches(); return false; }
     nudging = true; const t0 = performance.now(); let e0 = 0;
     const step = now => { const k = Math.min(1, (now - t0) / 260), e = k < 1 ? 1 - (1 - k) ** 3 : 1;   /* by deltas, so a section push running at the same time adds to it */
-      mv.forEach(([b, , dx, dy]) => { if (b.pos && !b.el.classList.contains("dragging")) b.pos = { x: b.pos.x + dx * (e - e0), y: b.pos.y + dy * (e - e0) }; }); e0 = e; posBranches();
+      mv.forEach(([b, , dx, dy]) => { if (b.pos && !b.el.classList.contains("dragging") && !b.el.classList.contains("insec") /* a tile's spot belongs to its section: a nudge still in flight must not add to it */) b.pos = { x: b.pos.x + dx * (e - e0), y: b.pos.y + dy * (e - e0) }; }); e0 = e; posBranches();
       if (k < 1) requestAnimationFrame(step); else { nudging = false; needRelax = true; } };   /* re-check once it lands */
     mv.forEach(([b, p]) => { b.pos = p; }); requestAnimationFrame(step); return true; };
   C.nudge = nudge;
