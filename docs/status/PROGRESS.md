@@ -339,3 +339,24 @@ Preview: "Clerse Artifact" live version `1797419193-65ed`.
   session, so the diff has had no second reader. Rename + undo went out as one commit, and E1/E2/E7/B9 as one.
 - **For the Rust port later:** the switcher extends ADR 0016 (attempts) to branches; no ADR was written, since this
   run changed the preview only.
+
+## UX follow-ups after the owner's review (2026-12-16)
+Owner-directed changes to `artifact/ux.html`, each published and committed on its own (f99e094, 5514e81 and the
+commits around them); preview live version `1797442466-192b` and the one after it.
+- **Messages:** a hidden reply is a bare line; an edited reply has one toggle after its last word; the reply editor
+  spans the message and no longer picks up a folded tool line's time and tick.
+- **Branching (owner's model):** a branch is another version of one of YOUR messages, never of a reply. The branch
+  button opens no window: the switcher shows the next version and an empty box to type in. Flipping to a folded branch
+  swaps the message text too; the note line is gone. Ctrl-drag your message = that version opens as a chat tile;
+  Ctrl-drag a reply = a note View of its own, and the reply folds. Drags carry a window-shaped blob.
+- **Tiling:** tiles right of the main chat and the cards in the Views window each sit in a binary split tree (as
+  Hyprland's dwindle layout): drop on a tile's left / right / top / bottom half to split it there; a see-through box
+  previews the exact landing place; every split has a gutter; a tile that leaves for a while comes back to its place;
+  both trees are saved across reload and restored by undo. The main chat is always the left column.
+- **How verified:** a Playwright probe per change, then `node scripts/ux-check.js`: 1600x1000 120/120, 1366x768
+  119/119, 1920x1080 119/119. Checks for the reply branch button, the insertion bar, the note line and the row reorder
+  were replaced by checks of the new behaviour (owner changed the spec); none was dropped without a replacement.
+- **Open:** stacking two chat tiles leaves each at its minimum height (the section grows to fit); the main chat cannot
+  be stacked or moved; the left ring and the keyboard can still branch from a reply into a window; hidden replies,
+  reply edits and folded branches are still not saved across reload; the "Clerse UX updates" review page predates
+  these changes.

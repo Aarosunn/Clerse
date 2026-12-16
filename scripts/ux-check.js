@@ -109,7 +109,8 @@ const inPage = async (size) => {
     add("start: chat ~52% of chat + Views column", fx > 0.46 && fx < 0.56, fx.toFixed(3));
     const row = open.every(b => Math.abs(R(b.el).bottom - R(C.el).bottom) < 2 && R(b.el).left > R(C.el).right && R(b.el).right < R(document.querySelector(".vpanel")).left && Math.abs(b.el.offsetWidth - C.el.offsetWidth) <= 2);
     add("open branches are chat tiles in the row: between the chat and the Views window, same width and bottom", open.length > 0 && row, open.map(b => [b.el.offsetWidth, C.el.offsetWidth]));
-    add("the right column holds the Views window only (no gutter between stacked tiles)", document.querySelectorAll(".psection .sgut.h").length === 0 || [...document.querySelectorAll(".psection .sgut.h")].every(g => cs(g).display === "none"), document.querySelectorAll(".psection .sgut.h").length); }
+    { const n = document.querySelectorAll(".psection .sgut.st").length, want = C.sect.splits.length, leaves = n => !n ? 0 : n.k ? 1 : leaves(n.a) + leaves(n.b), tl = leaves(C.sect.tree), vl = leaves(C.sect.vtree);   /* 2026-12-16: tiles and cards sit in split trees; n leaves = n - 1 splits, each with one gutter to drag */
+      add("every split has its gutter: tiles right of the chat and the cards in the Views window", n === want && want === Math.max(0, tl - 1) + Math.max(0, vl - 1) && tl === open.length + 1 && vl === cards().length, [n, want, tl, vl]); } }
   if (size === "1600x1000") {
     const cut = cards().map(v => v.querySelector(".tf-t.on > span")).filter(s => s.scrollWidth > s.clientWidth + 1).map(s => s.textContent.trim());
     add("start: card titles not truncated", cut.length === 0, cut);
@@ -128,7 +129,7 @@ const persist = async page => {
   const tops = [];   /* what the pointer is over at each press (reported if a drag does nothing) */
   const drag = async (sel, dx, dy) => { await rest(sel); const b = await page.locator(sel).first().boundingBox(); tops.push(await page.evaluate(([x, y]) => document.elementsFromPoint(x, y).slice(0, 2).map(e => e.tagName + "." + (e.className.baseVal ?? e.className)).join(" < "), [b.x + Math.min(b.width / 2, 30), b.y + Math.min(b.height / 2, 30)]) + " @" + [b.x, b.y, b.width, b.height].map(Math.round).join() + " " + await page.evaluate(() => { const C = window.__chats.cur, S = C.sect, r = document.querySelector(".psection").getBoundingClientRect(); return ["scr", Math.round(r.left), "world", Math.round(S.x), Math.round(S.w), "nb", S.nb, "z", (C.el.getBoundingClientRect().width / C.el.offsetWidth).toFixed(3), "branches", C.branches.length, "scrolled", [...document.querySelectorAll("*")].filter(e => e.scrollLeft && !e.closest(".cwin, .tview")).map(e => (e.className || e.tagName) + ":" + e.scrollLeft).join("|")].join(" "); })); const x = b.x + Math.min(b.width / 2, 30), y = b.y + Math.min(b.height / 2, 30);   /* near the top/left end: the chat's scroll thumb floats over the gutter's middle */ await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x + dx / 2, y + dy / 2); await page.mouse.move(x + dx, y + dy); await page.mouse.up(); await page.waitForTimeout(300); };
   const s0 = await sect(page);
-  await drag(".psection .sgut.v", 50, 0); await drag(".psection .shd.s", 0, 30); await drag(".psection .shd.e", 40, 0);   /* batch 2: the column is one window, so the height changes by the bottom edge, not a gutter between tiles */
+  await drag(".psection .sgut.v:not(.st)", 50, 0); await drag(".psection .shd.s", 0, 30); await drag(".psection .shd.e", 40, 0);   /* batch 2: the column is one window, so the height changes by the bottom edge, not a gutter between tiles */
   const s1 = await sect(page); add("gutters and edge drag change the layout", s1.fx !== s0.fx && s1.w !== s0.w && s1.hs !== s0.hs, [s0, s1, tops, await page.evaluate(() => window.__camLog || "set UX_TRACE=1 for the camera log")]);
   await page.reload(); await toCanvas(page);
   const s2 = await sect(page); add("reload keeps size and gutter ratios", s2.fx === s1.fx && s2.w === s1.w && s2.h === s1.h && s2.hs === s1.hs, [s1, s2]);
@@ -138,7 +139,7 @@ const persist = async page => {
   const s4 = await sect(page); add("reload keeps the section folded", s4.sfold && !s4.vfold && await page.locator(".psection.sfolded").count() === 1, s4);
   await page.click(".psection .smin"); await page.waitForTimeout(1600);
   const s5 = await sect(page); add("unfold after reload restores the saved layout", !s5.sfold && s5.h === s1.h && s5.hs === s1.hs, [s1, s5]);
-  { const b = await page.locator(".psection .sgut.v").first().boundingBox(); await page.mouse.dblclick(b.x + b.width / 2, b.y + 30); await page.waitForTimeout(1600); }
+  { const b = await page.locator(".psection .sgut.v:not(.st)").first().boundingBox(); await page.mouse.dblclick(b.x + b.width / 2, b.y + 30); await page.waitForTimeout(1600); }
   const s6 = await sect(page); add("double-click on a gutter puts the default layout back", s6.fx === s0.fx && s6.w === s0.w && s6.h === s0.h && s6.hs === s0.hs, [s0, s6]);
   await page.reload(); await toCanvas(page);
   const s7 = await sect(page); add("the default layout is what a reload then shows", s7.fx === s0.fx && s7.w === s0.w && s7.hs === s0.hs, [s0, s7]);
@@ -153,13 +154,13 @@ const dnd = async page => {
   const st = () => page.evaluate(() => { const R = e => e.getBoundingClientRect(), p = R(document.querySelector(".vpanel")), C = window.__chats.cur, sec = R(document.querySelector(".psection")), w = R(C.el);
     const tiled = [...document.querySelectorAll(".tview.insec")].filter(v => getComputedStyle(v).visibility !== "hidden").map(v => ({ n: v.getAttribute("aria-label"), r: R(v) })).sort((a, b) => a.r.top - b.r.top || a.r.left - b.r.left);
     return { order: tiled.map(t => t.n), inside: tiled.every(t => t.r.left >= p.left && t.r.right <= p.right + 1 && t.r.top >= p.top && t.r.bottom <= p.bottom + 1), loose: [...document.querySelectorAll(".tview:not(.insec)")].filter(v => v.offsetWidth).length,
-      mark: !document.querySelector(".vmark").hidden, tab: document.querySelector(".vptab span").textContent, chatDx: Math.round(w.left - sec.left), chatDy: Math.round(w.top - sec.top), secX: Math.round(sec.left), secY: Math.round(sec.top), dragging: document.querySelectorAll(".cdrag, .dragging").length }; });
+      mark: (() => { const m = document.querySelector(".bmark"), r = R(m); return getComputedStyle(m).display !== "none" && r.width > 30 && r.height > 30 && r.left >= p.left - 1 && r.right <= p.right + 1; })(), bar: !document.querySelector(".vmark").hidden, tab: document.querySelector(".vptab span").textContent, chatDx: Math.round(w.left - sec.left), chatDy: Math.round(w.top - sec.top), secX: Math.round(sec.left), secY: Math.round(sec.top), dragging: document.querySelectorAll(".cdrag, .dragging").length }; });
   const head = async i => { const b = await page.locator(".tview.insec .tf-head").nth(i).boundingBox(); return { x: b.x + 40, y: b.y + b.height / 2 }; };
   const s0 = await st();
   /* reorder: card 0 onto the right half of card 1 */
   { const a = await head(0), b = await page.locator(".tview.insec").nth(1).boundingBox(); await page.mouse.move(a.x, a.y); await page.mouse.down(); await slow(a.x, a.y, b.x + b.width * 0.8, b.y + b.height * 0.4);
     const mid = await st(); await page.mouse.up(); await still(); const s1 = await st();
-    add("card drag shows the insertion bar", mid.mark && mid.dragging > 0, mid);
+    add("card drag shows the landing box inside the Views window (no bar)", mid.mark && !mid.bar && mid.dragging > 0, mid);
     add("card drop reorders: first two cards swapped, all tiled inside the window", s1.order[0] === s0.order[1] && s1.order[1] === s0.order[0] && s1.order.length === s0.order.length && s1.inside && !s1.mark && s1.dragging === 0, [s0.order, s1.order, s1.inside]); }
   /* a press on the header that does not move is not a drag */
   { const a = await head(0); await page.mouse.move(a.x, a.y); await page.mouse.down(); await page.mouse.up(); await still(); const s = await st(); add("a click on a card header moves nothing", s.inside && s.loose === 0 && s.dragging === 0, s.order); }
@@ -171,7 +172,7 @@ const dnd = async page => {
   /* back in: drag the loose View's head onto the Views window */
   { const b = await page.locator(".tview:not(.insec) .vhead").first().boundingBox(), p = await page.locator(".vpanel").boundingBox(), x0 = b.x + 30, y0 = b.y + b.height / 2; await page.mouse.move(x0, y0); await page.mouse.down(); await slow(x0, y0, p.x + 40, p.y + 40);
     const mid = await st(); await page.mouse.up(); await still(); const s3 = await st();
-    add("loose View over the Views window shows the insertion bar", mid.mark, mid.mark);
+    add("loose View over the Views window shows the landing box", mid.mark && !mid.bar, [mid.mark, mid.bar]);
     add("loose View dropped on the Views window tiles again", s3.loose === 0 && s3.order.length === s1.order.length && s3.inside && !s3.mark && s3.tab === "Views · " + s1.order.length, s3); }
   /* B7. the chat is the anchor: its tab does not drag it out; the section's tab moves the section and the chat together */
   { const a = await st(), t = await page.locator("#win .cwin-head .ctab").boundingBox(); await page.mouse.move(t.x + 30, t.y + t.height / 2); await page.mouse.down(); await slow(t.x + 30, t.y + t.height / 2, t.x + 150, t.y + 90); await page.mouse.up(); await still();
@@ -194,7 +195,7 @@ const actions = async page => {
       markGap: mk ? (() => { const rg = document.createRange(); let n = mk.previousSibling; while (n && n.nodeType !== 3) n = n.lastChild || n.previousSibling; if (!n) return -99; rg.setStart(n, Math.max(0, n.length - 1)); rg.setEnd(n, n.length); const q = rg.getBoundingClientRect(), m = R(mk); return { dx: Math.round((m.left - q.right) / (m.width / mk.offsetWidth)), sameLine: m.top < q.bottom && m.bottom > q.top }; })() : -99, edited: [...C.msgs.querySelectorAll(".prose.redited")].map(p => p.textContent).join(), branches: C.branches.length }; });
   const s0 = await st();
   await hover("#win .cwin-msgs .prose"); let s = await st();
-  add("hovering a reply shows its row: copy, hide, edit, branch", s.ract && s.ractBtns === "copy,hide,edit,branch", s);
+  add("hovering a reply shows its row: copy, hide, edit (no branch: a branch starts from one of your messages)", s.ract && s.ractBtns === "copy,hide,edit", s);
   await hover("#win .cwin-msgs .bubble"); s = await st();
   add("hovering your message shows its row: retry, edit, copy, branch, inside the chat", s.mact && s.mactBtns === "retry,edit,copy,branch" && s.mactIn, s);
   const hi = await hover("#win .cwin-msgs .prose"); await page.evaluate(i => { window.__hidTxt = document.querySelectorAll("#win .cwin-msgs .prose")[i].innerText.trim().slice(0, 30); }, Math.max(0, hi));
@@ -213,10 +214,22 @@ const actions = async page => {
   add("and back to the edit", s.edited === "Short version." && s.markOn === "true" && oneToggle(s), s);
   await hover("#win .cwin-msgs .prose"); await page.click('.ract [data-a="edit"]'); await page.keyboard.type(" zzz"); await page.keyboard.press("Escape"); await wait(200); s = await st();
   add("Esc cancels a reply edit", s.edited === "Short version.", s);
-  await hover("#win .cwin-msgs .prose"); await page.click('.ract [data-a="branch"]'); await wait(1500); s = await st();
-  add("the branch button on a reply opens a branch", s.branches === s0.branches + 1, [s0.branches, s.branches]);
-  await hover("#win .cwin-msgs .bubble"); await page.click('#win .cwin-msgs .mact:not(.ract) [data-a="branch"]'); await wait(1500); s = await st();
-  add("the branch button on your message opens a branch", s.branches === s0.branches + 2, [s0.branches, s.branches]);
+  /* 2026-12-16: the branch button on your message opens no window: the message gets its next version on the switcher at once and an empty box to type in */
+  const ver = () => page.evaluate(() => { const C = window.__chats.cur, ta = C.msgs.querySelector(".bubble.editing textarea"), tile = C.branches.at(-1); return { branches: C.branches.length, batt: [...C.msgs.querySelectorAll(".batt .ba-n")].map(n => n.textContent).join(), box: ta ? ta.value : null, folds: C.msgs.querySelectorAll(".rfold").length, cards: [...document.querySelectorAll(".tview.insec")].filter(v => v.offsetWidth).length, blob: !!document.querySelector(".vghost.show") && document.querySelector(".vghost.show").getBoundingClientRect().height > 40, blobText: (document.querySelector(".vghost.show span") || {}).textContent || "",
+    tileFirst: tile ? (tile.msgs.querySelector(".bb") || {}).textContent || "" : "", tileMsgs: tile ? tile.msgs.querySelectorAll(".bb, .bp").length : 0 }; });
+  const v0 = await ver();
+  await hover("#win .cwin-msgs .bubble"); await page.click('#win .cwin-msgs .mact:not(.ract) [data-a="branch"]'); await wait(400); let v = await ver();
+  add("the branch button on your message opens no window: the switcher reads 2/2 and an empty box waits", v.branches === v0.branches && v.batt === "2/2" && v.box === "", v);
+  await page.keyboard.press("Escape"); await wait(300); v = await ver();
+  add("Esc cancels the new version: no switcher, no box", v.batt === "" && v.box === null && v.branches === v0.branches, v);
+  /* Ctrl-drag: your message's version opens as a chat tile (with its messages, never empty); a reply becomes a note View and folds to its line. The pointer carries a window-shaped blob, not a line of text. */
+  const cdrag = async sel => { const i = await hover(sel), b = await page.locator(sel).nth(Math.max(0, i)).boundingBox(), x = b.x + Math.min(60, b.width / 2), y = b.y + Math.min(14, b.height / 2); await page.keyboard.down("Control"); await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x + 60, y + 50, { steps: 5 }); const mid = await ver(); await page.mouse.up(); await page.keyboard.up("Control"); await wait(1500); return mid; };
+  { const txt = await page.evaluate(i => document.querySelectorAll("#win .cwin-msgs .bubble")[i].textContent.trim(), Math.max(0, await hover("#win .cwin-msgs .bubble"))), mid = await cdrag("#win .cwin-msgs .bubble"); v = await ver();
+    add("Ctrl-drag on your message carries a blob with its words", mid.blob && txt.startsWith(mid.blobText.slice(0, 20)) && mid.blobText.length > 3, [mid.blob, mid.blobText]);
+    add("and opens that version as a chat tile: the message first, its replies after", v.branches === v0.branches + 1 && v.tileFirst === txt && v.tileMsgs >= 2, [v0.branches, v, txt]); }
+  { const mid = await cdrag("#win .cwin-msgs .prose:not(.redited)");   /* not the edited reply: its short text ends in the edit toggle, right where the press would land */ v = await ver();
+    add("Ctrl-drag on a reply makes a note View and folds the reply to its line", mid.blob && v.cards === v0.cards + 1 && v.folds === v0.folds + 1, [v0, v]);
+    await page.click(".rfold"); await wait(300); }
   return out;
 };
 
@@ -227,7 +240,7 @@ const versions = async page => {
   const still = async () => { await page.waitForTimeout(600); for (let i = 0, same = 0, last = ""; i < 60 && same < 6; i++) {   /* at rest = layout and camera unchanged for 6 samples (~0.75s): the headless page can freeze ~0.5s mid camera fit after a new tile */ const now = await page.evaluate(() => [...document.querySelectorAll(".tview, .cwin, .psection, .vpanel")].map(e => e.style.cssText + e.className).join() + JSON.stringify(document.querySelector(".psection").getBoundingClientRect()));   /* the rect: the camera (pan, zoom) must be at rest too */ same = now === last ? same + 1 : 0; last = now; await page.waitForTimeout(120); } };
   const idle = async () => { for (let i = 0; i < 120; i++) { if (await page.evaluate(() => !document.querySelector("#win .cwin-msgs .typing, #win .cwin-msgs .thinking") && window.__chats.cur.state !== "working")) break; await page.waitForTimeout(250); } await page.waitForTimeout(600); };
   const st = () => page.evaluate(() => { const C = window.__chats.cur, S = C.sect, R = e => e.getBoundingClientRect(), vis = e => getComputedStyle(e).display !== "none", sec = R(document.querySelector(".psection")), open = C.branches.filter(b => vis(b.el));
-    const batt = [...C.msgs.querySelectorAll(":scope > .batt")].map(s => { const r = R(s), b = R(s.previousElementSibling); return { t: s.querySelector(".ba-n").textContent, left: r.right <= b.left + 1, mid: r.top >= b.top - 2 && r.bottom <= b.bottom + 2, in: r.left >= R(C.msgs).left, br: !!s.querySelector(".ba-br") }; });
+    const batt = [...C.msgs.querySelectorAll(":scope > .batt")].map(s => { const r = R(s), b = R(s.previousElementSibling); return { t: s.querySelector(".ba-n").textContent, msg: s.previousElementSibling.textContent.trim().slice(0, 40), left: r.right <= b.left + 1, mid: r.top >= b.top - 2 && r.bottom <= b.bottom + 2, in: r.left >= R(C.msgs).left, br: !!s.querySelector(".ba-br") }; });
     return { tiles: open.length, inside: open.every(b => R(b.el).left >= sec.left && R(b.el).right <= sec.right + 1 && R(b.el).bottom <= sec.bottom + 1), docked: C.branches.filter(b => b.docked).length, n: C.branches.length, batt, clones: C.msgs.querySelectorAll(".vclone").length, note: !!C.msgs.querySelector(".brnote"), prose: C.msgs.querySelectorAll(":scope > .prose:not(.vclone)").length,
       chatW: C.el.offsetWidth, panelW: document.querySelector(".vpanel").offsetWidth, panelIn: R(document.querySelector(".vpanel")).right <= sec.right + 1, chips: document.querySelectorAll(".bwin.insec.min").length }; });
   const s0 = await st();
@@ -235,10 +248,11 @@ const versions = async page => {
   add("folding a branch docks it: no tile, no chip, the message's switcher reads 1/2", s.tiles === s0.tiles - 1 && s.docked === 1 && s.chips === 0 && s.batt.length === 1 && s.batt[0].t === "1/2", s);
   add("the switcher sits left of the message, level with it, inside the chat", s.batt[0] && s.batt[0].left && s.batt[0].mid && s.batt[0].in, s.batt);
   add("the chat and the Views window keep their widths when a tile leaves", Math.abs(s.chatW - s0.chatW) <= 2 && Math.abs(s.panelW - s0.panelW) <= 2 && s.panelIn, [s0.chatW, s.chatW, s0.panelW, s.panelW]);
+  const msg1 = s.batt[0] && s.batt[0].msg;
   await page.click(".batt .ba-x"); await still(); s = await st();
-  add("flipping to the branch shows it in place (2/2, its messages, a note)", s.batt[0].t === "2/2" && s.batt[0].br && s.clones > 1 && s.note && s.prose < s0.prose, s);
+  add("flipping to the branch swaps the message itself and what is under it (2/2, another message text, no note line)", s.batt[0].t === "2/2" && s.batt[0].br && s.batt[0].msg !== msg1 && s.batt[0].msg.length > 3 && s.clones >= 1 && !s.note && s.prose < s0.prose, [msg1, s]);
   await page.click(".batt .ba-p"); await still(); s = await st();
-  add("flipping back restores the chat's own messages", s.batt[0].t === "1/2" && s.clones === 0 && s.prose === s0.prose, s);
+  add("flipping back restores the message and the chat's own messages", s.batt[0].t === "1/2" && s.batt[0].msg === msg1 && s.clones === 0 && s.prose === s0.prose, s);
   await page.keyboard.press("u"); await still(); s = await st();
   add("u undoes the fold: the tile is back, the switcher is gone", s.tiles === s0.tiles && s.docked === 0 && s.batt.length === 0 && s.inside, s);
   await page.keyboard.press("Control+r"); await still(); s = await st();
@@ -246,7 +260,7 @@ const versions = async page => {
   await page.click(".batt .ba-x"); await still();
   { const b = await page.locator(".batt .ba-n").boundingBox(); await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2); await page.mouse.down(); await page.mouse.move(b.x + 120, b.y + 90, { steps: 6 });
     const ghost = await page.evaluate(() => { const g = document.querySelector(".vghost.show"); return !!g && g.getBoundingClientRect().width > 0; }); await page.mouse.up(); await still(); s = await st();
-    add("dragging the counter out shows a hint and opens the version as a chat tile", ghost && s.tiles === s0.tiles && s.docked === 0 && s.batt.length === 0 && s.clones === 0 && s.prose === s0.prose && s.inside, [ghost, s]); }
+    add("dragging the counter out carries a blob and opens the version as a chat tile", ghost && s.tiles === s0.tiles && s.docked === 0 && s.batt.length === 0 && s.clones === 0 && s.prose === s0.prose && s.inside, [ghost, s]); }
   /* retry makes attempt 2 on the same switcher; a docked branch joins it as 3/3 */
   await page.evaluate(() => { const C = window.__chats.cur, b = [...C.msgs.querySelectorAll(":scope > .bubble")].pop(); b.scrollIntoView({ block: "center" }); }); await page.waitForTimeout(300);
   { const b = await page.locator("#win .cwin-msgs > .bubble").last().boundingBox(); await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2); await page.waitForTimeout(300); await page.click('#win .cwin-msgs .mact:not(.ract) [data-a="retry"]'); }
@@ -254,14 +268,18 @@ const versions = async page => {
   add("retry adds an attempt to the same switcher (2/2)", s.batt.length === 1 && s.batt[0].t === "2/2" && !s.batt[0].br, s);
   { const b = await page.locator(".batt .ba-n").boundingBox(); await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2); await page.mouse.down(); await page.mouse.move(b.x + 140, b.y + 80, { steps: 6 }); await page.mouse.up(); await still(); s = await st();
     add("dragging an attempt out makes it a chat tile of its own; the message shows the other attempt", s.tiles === s0.tiles + 1 && s.n === s0.n + 1 && s.batt.length === 0 && s.inside && s.panelIn, s); }
-  /* B9: a branch tile's header reorders it among the chat tiles; the chat stays first */
-  { const order = () => page.evaluate(() => { const C = window.__chats.cur, R = e => e.getBoundingClientRect(); return { names: [...document.querySelectorAll(".bwin.insec")].filter(e => getComputedStyle(e).display !== "none").sort((a, b) => R(a).left - R(b).left).map(e => e.querySelector(".ctab").dataset.name || "Branch").join(), chatFirst: [...document.querySelectorAll(".bwin.insec")].every(e => getComputedStyle(e).display === "none" || R(e).left > R(C.el).right), gaps: [...document.querySelectorAll(".bwin.insec")].filter(e => getComputedStyle(e).display !== "none").map(e => Math.round(R(e).left)).sort((a, b) => a - b).join() }; });
-    const o0 = await order(), hs = page.locator(".bwin.insec > .bw-head"), a = await hs.nth(1).boundingBox(), b = await hs.nth(0).boundingBox();
-    await page.mouse.move(a.x + a.width / 4, a.y + a.height / 2); await page.mouse.down(); await page.mouse.move(a.x + a.width / 4 - 40, a.y + 20, { steps: 3 });   /* a quarter along: on the tab, clear of the header's buttons at any zoom */ await page.mouse.move(b.x + 40, b.y + 20, { steps: 8 });
-    const mark = await page.evaluate(() => getComputedStyle(document.querySelector(".bmark")).display !== "none"), dbg = await page.evaluate(([x, y]) => [document.querySelectorAll(".bdrag").length, document.elementsFromPoint(x, y).slice(0, 3).map(e => e.tagName + "." + (e.className.baseVal ?? e.className)).join(" < ")], [a.x + a.width / 4, a.y + a.height / 2]); await page.mouse.up(); await still(); const o1 = await order();
-    add("dragging a branch tile's header shows a marker and reorders the chat tiles; the chat stays first", mark && o1.names === o0.names.split(",").reverse().join() && o1.chatFirst && o1.gaps === o0.gaps, [mark, o0, o1, dbg, await page.evaluate(() => window.__camEv ? window.__camEv.slice(-14).concat("now t=" + Math.round(performance.now())) : "set UX_TRACE=1 for the camera log")]);
-    await page.keyboard.press("u"); await still(); const o2 = await order();
-    add("u puts the tile order back", o2.names === o0.names && o2.gaps === o0.gaps, [o0, o2]); }
+  /* B9, 2026-12-16: tiles split as a tiling window manager splits them. A branch tile's header dropped on the bottom half of another tile stacks it under that tile;
+     a see-through box shows the landing place first and the tile lands exactly there. The main chat stays the left column. u puts it back. */
+  { const geo = () => page.evaluate(() => { const C = window.__chats.cur, R = e => e.getBoundingClientRect(), q = e => { const r = R(e); return [r.left, r.top, r.width, r.height].map(Math.round); }, m = document.querySelector(".bmark");
+      return { tiles: [...document.querySelectorAll(".bwin.insec")].filter(e => getComputedStyle(e).display !== "none").map(q), chatRight: Math.round(R(C.el).right), mark: getComputedStyle(m).display !== "none" ? q(m) : null, tree: (function sig(n) { return !n ? "" : n.k ? (n.k === "panel" ? "P" : "B") : n.dir + "(" + sig(n.a) + "," + sig(n.b) + ")"; })(C.sect.tree) }; });
+    const g0 = await geo(), hs = page.locator(".bwin.insec > .bw-head"), a = await hs.nth(1).boundingBox(), t = g0.tiles[0];
+    await page.mouse.move(a.x + a.width / 4, a.y + a.height / 2); await page.mouse.down(); await page.mouse.move(a.x + a.width / 4 - 40, a.y + 20, { steps: 3 });   /* a quarter along: on the tab, clear of the header's buttons at any zoom */ await page.mouse.move(t[0] + t[2] / 2, t[1] + t[3] - 24, { steps: 8 }); await page.waitForTimeout(300);
+    const mid = await geo(); await page.mouse.up(); await still(); const g1 = await geo(), A = g1.tiles[1], B = g1.tiles[0], near = (p, q, d = 3) => !!p && !!q && p.every((v, i) => Math.abs(v - q[i]) <= d);
+    add("dragging a tile over another's bottom half shows the landing box under it", !!mid.mark && mid.mark[1] > t[1] + t[3] / 3 && mid.mark[2] > 40 && mid.mark[3] > 40, [t, mid.mark]);
+    add("the tile lands exactly where the box was: stacked under the other tile, same column", near(A, mid.mark) && Math.abs(A[0] - B[0]) <= 2 && Math.abs(A[2] - B[2]) <= 2 && A[1] >= B[1] + B[3] - 2 && /v\(B,B\)/.test(g1.tree), [mid.mark, g1]);
+    add("the main chat is still the left column", g1.tiles.every(q => q[0] > g1.chatRight), g1);
+    await page.keyboard.press("u"); await still(); const g2 = await geo();
+    add("u puts the tiles back as they were", g2.tree === g0.tree && g2.tiles.every((q, i) => near(q, g0.tiles[i])), [g0, g2]); }
   return out;
 };
 
@@ -307,7 +325,7 @@ const renameUndo = async page => {
     const hb = await page.locator(".tview:not(.insec) .vhead").first().boundingBox(), pb = await page.locator(".vpanel").boundingBox(); await page.mouse.move(hb.x + 30, hb.y + hb.height / 2); await page.mouse.down(); await slow(hb.x + 30, hb.y + hb.height / 2, pb.x + 40, pb.y + 40); await page.mouse.up(); await still();
     const o4 = await L(); await u(); const o5 = await L(); add("redo the pull-out, drop it back in, one u floats it again", o3.loose === 1 && o4.loose === 0 && o5.loose === 1 && o5.undo === o3.undo, [o3.loose, o4.loose, o5.loose, o3.undo, o5.undo]);
     await u(); const o6 = await L(); add("and one more u tiles it where it started", o6.loose === 0 && same(s0, o6, ["cards"]), o6.cards); }
-  { const gb = await page.locator(".psection .sgut.v").boundingBox(); await page.mouse.move(gb.x + gb.width / 2, gb.y + 30); await page.mouse.down(); await slow(gb.x + gb.width / 2, gb.y + 30, gb.x + gb.width / 2 + 60, gb.y + 30, 4); await page.mouse.up(); await still();
+  { const gb = await page.locator(".psection .sgut.v:not(.st)").boundingBox(); await page.mouse.move(gb.x + gb.width / 2, gb.y + 30); await page.mouse.down(); await slow(gb.x + gb.width / 2, gb.y + 30, gb.x + gb.width / 2 + 60, gb.y + 30, 4); await page.mouse.up(); await still();
     const d1 = await L(); await u(); const d2 = await L(); add("undo a gutter drag", d1.fx !== s0.fx && d2.fx === s0.fx, [s0.fx, d1.fx, d2.fx]); }
   return out;
 };
@@ -338,7 +356,7 @@ const renameUndo = async page => {
     await page.evaluate(() => localStorage.removeItem("ux-clerse-sect")); await page.reload(); await toCanvas(page);   /* a fresh layout */
     try { res.push(...await renameUndo(page)); } catch (e) { res.push({ name: "rename and undo checks ran", ok: false, got: e.message.split("\n")[0] }); }
     await page.evaluate(() => localStorage.removeItem("ux-clerse-sect")); await page.reload(); await toCanvas(page);
-    try { res.push(...await actions(page)); } catch (e) { res.push({ name: "message action checks ran", ok: false, got: e.message.split("\n")[0] }); }
+    try { res.push(...await actions(page)); } catch (e) { res.push({ name: "message action checks ran", ok: false, got: e.message.split("\n").slice(0, 4).join(" | ") }); }   /* the call log names what could not be clicked */
     await page.evaluate(() => localStorage.removeItem("ux-clerse-sect")); await page.reload(); await toCanvas(page);
     try { res.push(...await versions(page)); } catch (e) { res.push({ name: "version switcher checks ran", ok: false, got: e.message.split("\n")[0] }); }
     await page.evaluate(() => localStorage.removeItem("ux-clerse-sect")); await page.reload(); await toCanvas(page);   /* a fresh layout for the reload checks */
