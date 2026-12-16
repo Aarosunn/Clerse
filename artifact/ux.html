@@ -2499,14 +2499,14 @@
   dMsgs.appendChild(mact);
   let maFor = null, maHide = 0;
   const showMa = b => {
-    clearTimeout(maHide); if (b === maFor || b.classList.contains("editing")) return; maFor = b;
+    clearTimeout(maHide); if (b === maFor || b.classList.contains("editing") || b.classList.contains("vclone")) return; maFor = b;   /* vclone: a docked branch's message shown in place has no retry or edit */
     mact.querySelector('[data-a="copy"]').innerHTML = ICON.copy;
     mact.style.top = b.offsetTop + b.offsetHeight + 2 + "px"; mact.style.left = b.offsetLeft + b.offsetWidth - 82 + "px"; mact.classList.add("show");
   };
   const hideMa = () => { clearTimeout(maHide); maHide = setTimeout(() => { mact.classList.remove("show"); maFor = null; }, 260); };
   dMsgs.addEventListener("pointerover", ev => { if (ev.target.closest(".mact")) { clearTimeout(maHide); return; } const b = ev.target.closest(".bubble"); b ? showMa(b) : hideMa(); });
   dMsgs.addEventListener("pointerleave", hideMa);
-  const isLastAsk = b => ![...dMsgs.querySelectorAll(".bubble")].some(o => b.compareDocumentPosition(o) & Node.DOCUMENT_POSITION_FOLLOWING);
+  const isLastAsk = b => ![...dMsgs.querySelectorAll(".bubble:not(.vclone)")].some(o => b.compareDocumentPosition(o) & Node.DOCUMENT_POSITION_FOLLOWING);
   /* Retry and edit-and-resend keep both attempts (owner 2026-12-02): what came after your message is set aside as attempt n and the new one runs.
      A small "< n/N >" under the message flips between them (older ones are not shown inline). An attempt that ran tools says "ran tools":
      flipping shows another answer, it never undoes what those tools did. ponytail: a set-aside attempt is kept as detached DOM nodes; the app keeps it as a sibling node in the DAG. */
@@ -2516,14 +2516,34 @@
   const attTools = ns => ns.some(n => n.nodeType === 1 && (n.matches(".trow, .tgroup") || !!n.querySelector(".trow")));
   const attText = (b, t) => { const f = b.querySelector(".bfiles"); b.replaceChildren(...(f ? [f] : []), document.createTextNode(t)); b.dataset.text = t; };
   const ATT_TOOLS = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z"/></svg>';
+  /* Batch 2: ONE switcher for retry, edit AND branch, left of your message. An entry of b._att is an attempt ({ text, nodes, tools }) or a docked branch
+     ({ br, baseE, text }: the branch and the attempt it forks from). A docked branch shown in place = its attempt up to the forked message, then copies of
+     the branch's messages (E.shown); what the attempt had after that point waits in baseE.rest. Open tiles are not on the switcher: folding a branch docks it. */
+  const attTop = n => { while (n.parentNode && n.parentNode !== dMsgs) n = n.parentNode; return n; };
+  const brLabel = o => o.el.querySelector(":scope > .bw-head > .ctab").dataset.name || o.name();
+  const attLeave = b => { const A = b._att, E = A && A[b._ai]; if (!E || !E.br) return; (E.shown || []).forEach(n => n.remove()); E.shown = null; const T = E.baseE; (T.rest || []).forEach(n => dMsgs.insertBefore(n, dBox)); T.rest = null; b._ai = A.indexOf(T); };
+  const attEnter = (b, E) => { const T = E.baseE, chain = []; for (let o = E.br; o; o = o.parent) chain.unshift(o);
+    const p = chain[0].from, after = p && p !== b && p.isConnected && dMsgs.contains(p) ? attTop(p) : attEnd(b); T.rest = []; for (let n = after.nextSibling; n && n !== dBox; n = n.nextSibling) T.rest.push(n); T.rest.forEach(n => n.remove());
+    const note = document.createElement("div"); note.className = "brnote vclone"; note.innerHTML = `${BR_ICON}<span></span><button type="button" class="brnote-open">open as its own chat</button>`; note.children[1].textContent = `branch “${brLabel(E.br)}” shown here`;
+    E.shown = [note]; chain.forEach((o, k) => { const stop = chain[k + 1] ? chain[k + 1].from : null; let done = false;
+      [...o.msgs.children].forEach(n => { if (done || (n === o.msgs.lastElementChild && !n.matches(".bb, .bp"))) return; let c;
+        if (n.matches(".bb")) { c = document.createElement("div"); c.className = "bubble vclone"; c.textContent = n.textContent; } else if (n.matches(".bp")) { c = document.createElement("p"); c.className = "prose vclone"; c.innerHTML = n.innerHTML; } else { c = n.cloneNode(true); c.classList.add("vclone"); }
+        E.shown.push(c); if (n === stop) done = true; }); });
+    E.shown.forEach(n => dMsgs.insertBefore(n, dBox)); b._ai = b._att.indexOf(E); };
+  const attPos = b => { const s = attEnd(b); if (s === b) return; s.style.top = b.offsetTop + Math.round((Math.min(b.offsetHeight, 44) - 26) / 2) + "px"; s.style.left = Math.max(0, b.offsetLeft - s.offsetWidth - 6) + "px"; };
+  new ResizeObserver(() => dMsgs.querySelectorAll(":scope > .bubble").forEach(b => { if (b._att) attPos(b); })).observe(dMsgs);
   const attDraw = b => {
     let s = attEnd(b); if (s === b) { s = document.createElement("div"); s.className = "batt"; b.after(s); }
-    const A = b._att, i = b._ai, tools = A[i].nodes ? A[i].tools : attTools(attTail(b));
-    s.innerHTML = (tools ? `<span class="ba-tools" title="This attempt ran tools. Switching to another attempt shows its answer; it does not undo what these tools did.">${ATT_TOOLS}ran tools</span>` : "")
+    const A = b._att, i = b._ai, E = A[i], tools = E.br ? false : E.nodes ? E.tools : attTools(attTail(b));
+    queueMicrotask(() => attPos(b));
+    s.innerHTML = (E.br ? `<button type="button" class="ba-br" title="A branch, folded onto this message. Click (or drag the counter out) to open it as its own chat tile">${BR_ICON}<i></i></button>` : "") + (tools ? `<span class="ba-tools" title="This attempt ran tools. Switching to another attempt shows its answer; it does not undo what these tools did.">${ATT_TOOLS}ran tools</span>` : "")
       + `<button type="button" class="ba-p" aria-label="Previous attempt" title="Previous attempt"${i ? "" : " disabled"}>&lsaquo;</button><span class="ba-n" aria-live="polite">${i + 1}/${A.length}</span><button type="button" class="ba-x" aria-label="Next attempt" title="Next attempt"${i < A.length - 1 ? "" : " disabled"}>&rsaquo;</button>`;
+    if (E.br) s.querySelector(".ba-br").setAttribute("aria-label", `Open the folded branch ${brLabel(E.br)} as its own chat`);
+    b.classList.add("hasatt"); s.querySelector(".ba-n").title = (E.br ? "A folded branch" : "An attempt (retry or edit)") + ". Drag this out to open the version as its own chat tile";
   };
   const attNew = (b, oldText, text) => {
     if (!b._att) { b._att = [{ text: oldText, nodes: null }]; b._ai = 0; }
+    attLeave(b);   /* a retry or an edit starts from the attempt, not from a folded branch shown in its place */
     const A = b._att, cur = A[b._ai]; cur.nodes = attTake(b); cur.tools = attTools(cur.nodes);
     A.push({ text, nodes: null }); b._ai = A.length - 1; attText(b, text); attDraw(b); mact.classList.remove("show"); maFor = null;
     say(`attempt ${A.length}: the earlier one is kept (\u2039 ${A.length}/${A.length} \u203a on your message flips back)`); send(text, b);
@@ -2531,12 +2551,15 @@
   const attGo = (b, j) => {
     const A = b._att; if (!A || j < 0 || j >= A.length || j === b._ai) return;
     if (demo.phase !== "idle") { say("switch attempts once this answer finishes"); return; }
-    const cur = A[b._ai]; cur.nodes = attTake(b); cur.tools = attTools(cur.nodes);
-    A[j].nodes.forEach(n => dMsgs.insertBefore(n, dBox)); A[j].nodes = null; b._ai = j; attText(b, A[j].text); attDraw(b); posBranches();
-    say(`attempt ${j + 1} of ${A.length}` + (attTools(attTail(b)) ? ": it ran tools; switching away does not undo them" : ""));
+    const E = A[j], T = E.br ? E.baseE : E; attLeave(b);   /* T: the attempt to show (a folded branch shows the attempt it forks, then itself) */
+    if (A.indexOf(T) !== b._ai) { const cur = A[b._ai]; cur.nodes = attTake(b); cur.tools = attTools(cur.nodes); T.nodes.forEach(n => dMsgs.insertBefore(n, dBox)); T.nodes = null; b._ai = A.indexOf(T); attText(b, T.text); }
+    if (E.br) attEnter(b, E);
+    attDraw(b); posBranches();
+    say(E.br ? `version ${j + 1} of ${A.length}: the folded branch “${brLabel(E.br)}”, shown in place (drag the counter out to open it as its own chat)` : `attempt ${j + 1} of ${A.length}` + (attTools(attTail(b)) ? ": it ran tools; switching away does not undo them" : ""));
   };
-  dMsgs.addEventListener("click", ev => { const btn = ev.target.closest(".batt button"); if (!btn) return; const b = btn.parentNode.previousElementSibling; if (b && b._att) attGo(b, b._ai + (btn.classList.contains("ba-p") ? -1 : 1)); });
-  new MutationObserver(() => { const b = [...dMsgs.querySelectorAll(":scope > .bubble")].pop(); if (b && b._att) attDraw(b); }).observe(dMsgs, { childList: true });   /* the live attempt gets its ran tools mark as tool rows land */
+  dMsgs.addEventListener("click", ev => { const open = ev.target.closest(".ba-br, .brnote-open"); if (open) { const E = [...dMsgs.querySelectorAll(":scope > .bubble")].map(b => b._att && b._att[b._ai]).find(e => e && e.br && (open.matches(".ba-br") ? e === open.parentNode.previousElementSibling._att[open.parentNode.previousElementSibling._ai] : !!e.shown && e.shown.includes(open.parentNode))); if (E) undockB(E.br); return; }   /* the branch chip, or the note above a branch shown in place: open it as a tile */
+    const btn = ev.target.closest(".batt button"); if (!btn) return; const b = btn.parentNode.previousElementSibling; if (b && b._att) attGo(b, b._ai + (btn.classList.contains("ba-p") ? -1 : 1)); });
+  new MutationObserver(() => { const b = [...dMsgs.querySelectorAll(":scope > .bubble:not(.vclone)")].pop(); if (b && b._att) attDraw(b); }).observe(dMsgs, { childList: true });   /* the live attempt gets its ran tools mark as tool rows land */
   const editBubble = b => {
     const old = b.dataset.text || b.textContent, files = b.querySelector(".bfiles");
     b.classList.add("editing"); b.replaceChildren(...(files ? [files] : []));
@@ -2918,7 +2941,7 @@
     let right = -Infinity;
     if (tp) right = Math.max(right, parseFloat(tp.el.style.left) + PANEL_W);
     if (tf && !tf.moved) right = Math.max(right, parseFloat(tf.el.style.left) + tf.w);
-    if (vw && vw.slide) { right = Math.max(right, parseFloat(vw.el.style.left) + vw.el.offsetWidth); vw.slide = false; }   // a new viewer comes into view once
+    if (vw && vw.slide) { if (play.classList.contains("nosec") || vw.loose) right = Math.max(right, parseFloat(vw.el.style.left) + vw.el.offsetWidth); vw.slide = false; }   /* batch 2: a View tiled in a section does not pull the camera (the section fit does that). This pan read the View's spot before it was tiled and fought the launch fit: the section could end up ~700px off screen */   // a new viewer comes into view once
     const v = view(), over = right + 24 - (v.x + v.w);
     if (!(over > 0)) return;
     const from = panX, to = panX - over * zoom, t0 = performance.now();
@@ -2955,7 +2978,7 @@
      A dragged branch keeps its own spot (b.pos); Tidy clears that.
      Owner 2026-12-05: stacking happens ONCE, at spawn; then b.pos is fixed, so a drag never
      re-stacks the siblings. Overlap is fixed by nudge(): a covered branch slides down until clear (run by relax, never mid-drag). */
-  const BGAP = 72, BSTACK = 22, hidAll = b => !!b && (b.hidden || hidAll(b.parent));
+  const BGAP = 72, BSTACK = 22, hidAll = b => !!b && (b.hidden || !!b.docked || hidAll(b.parent));   /* docked (batch 2): folded onto its message's switcher, so no window */
   const lay = () => box.before || box;   /* expanded (owner 2026-12-07): the chat floats over the canvas, so layout (nudge, relax, Section) keeps using its own spot and nothing moves */
   const bRect = o => o.at ? { x: o.at.x, y: o.at.y, w: o.el.offsetWidth, h: o.el.offsetHeight } : { x: o.pos.x, y: o.pos.y, w: o.el.offsetWidth, h: o.el.offsetHeight };
   const rHit = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
@@ -3079,6 +3102,7 @@
     say(`deleted ${b.name()}${gone.length > 1 ? ` and ${gone.length - 1} under it` : ""}: u brings it back`);
   };
   const foldB = b => {   /* fold to the tab on a thin strip, like a chat; posBranches each frame keeps the lines on it while the height glides */
+    if (C.sect && !b.at && !b.loose && dockB(b)) return;   /* batch 2: in a section a fold docks the branch on its message's switcher instead */
     const el = b.el, m = el.classList.toggle("min"), btn = el.querySelector(".bw-fold"); el.classList.add("anim");
     el.style.height = (m ? el.querySelector(".bw-head").offsetHeight + FOLD_STRIP : b.h) + "px"; btn.title = m ? "Unfold" : "Fold"; btn.setAttribute("aria-label", m ? "Unfold the branch" : "Fold the branch to its tab");
     const t0 = performance.now(), f = now => { posBranches(); if (now - t0 < 340) requestAnimationFrame(f); else { el.classList.remove("anim"); needRelax = true; } }; requestAnimationFrame(f);
@@ -3146,7 +3170,8 @@
     posBranches(); if (!at) { mover = { c: C, b, g: "d" }; needRelax = true; }   /* a new branch takes its corner spot; whatever is there yields */ selWin(b); ta.focus({ preventScroll: true });
     if (at) { say(`chat-${n}: a new chat of its own, not connected to main`); return b; }
     const v = view(), over = parseFloat(el.style.left) + el.offsetWidth + 24 - (v.x + v.w), overY = parseFloat(el.style.top) + Math.min(el.offsetHeight, 260) + 24 - (v.y + v.h);   // bring the new branch into view (it is below-right)
-    if (over > 0 || overY > 0) { const fx = panX, fy = panY, tx = panX - Math.max(0, over) * zoom, ty = panY - Math.max(0, overY) * zoom, t0 = performance.now(); const step = now => { const k = reduced ? 1 : Math.min(1, (now - t0) / 280), e = 1 - Math.pow(1 - k, 3); panX = fx + (tx - fx) * e; panY = fy + (ty - fy) * e; applyCam(); if (k < 1) requestAnimationFrame(step); }; requestAnimationFrame(step); }
+    /* batch 2: a branch is a tile in the section row and the section fit moves the camera (tileNow). This older pan raced the launch fit: its last frames could put the camera back ~700px off. */
+    if (false && (over > 0 || overY > 0)) { const fx = panX, fy = panY, tx = panX - Math.max(0, over) * zoom, ty = panY - Math.max(0, overY) * zoom, t0 = performance.now(); const step = now => { const k = reduced ? 1 : Math.min(1, (now - t0) / 280), e = 1 - Math.pow(1 - k, 3); panX = fx + (tx - fx) * e; panY = fy + (ty - fy) * e; applyCam(); if (k < 1) requestAnimationFrame(step); }; requestAnimationFrame(step); }
     say(`branch-${n} from turn ${turn}: its own chat${parent ? ", right of " + parent.name() : ", under main"}, clear of it; main is untouched`);
     return b;
   };
@@ -4474,6 +4499,7 @@
     if (!text.trim()) { say("nothing to send"); return; }
     window.ClerseMenu?.noteSend?.();   /* sending restores an archived canvas to Recent */
     if (demo.phase !== "idle") { if (!again && nx("queue")) { queueAdd(text); return; } say("one turn at a time: your text is kept until this answer finishes"); return; }
+    if (!again) dMsgs.querySelectorAll(":scope > .bubble").forEach(o => { if (o._att && o._att[o._ai].br) { attLeave(o); attDraw(o); } });   /* a folded branch shown in place is a look, not where you type: a new message goes to the chat's own line */
     $("demo-cue").hidden = true;   /* the cache cue lasts until the next send */
     // The first message of a new chat: the composer and the mark leave the middle for their usual
     // places. Measure them before and after, then slide each from where it was to where it is.
@@ -4711,7 +4737,7 @@
   const tMinViews = () => vws.filter(v => !v.branch && !v.hid && v.min && !v.loose);
   const minOf = k => k === "panel" ? (C.sect && C.sect.pinH || T_TILE_MIN) : T_BR_MIN;   /* a branch is a whole chat (composer row and all): it needs room for its messages */
   const tOpenViews = () => vws.filter(v => !v.branch && !v.hid && !v.min && !v.loose);
-  const tOpenBranches = () => branches.filter(b => !b.at && !b.loose && !hidAll(b) && !b.el.classList.contains("min"));
+  const tOpenBranches = () => branches.filter(b => !b.at && !b.loose && !hidAll(b) && !b.el.classList.contains("min")).sort((a, b) => (a.ord ?? 1e6 + branches.indexOf(a)) - (b.ord ?? 1e6 + branches.indexOf(b)));   /* ord: where a header drag put the tile in the row; new tiles go last */
   const tSig = () => tOpenViews().map(v => vws.indexOf(v)).join(",") + "|" + tMinViews().map(v => vws.indexOf(v)).join(",") + "|" + tOpenBranches().map(b => branches.indexOf(b)).join(",");
   const vpanel = document.createElement("div"); vpanel.className = "vpanel"; vpanel.innerHTML = `<div class="ctab vptab"><svg class="ctab-bg" viewBox="0 0 300 42" preserveAspectRatio="none" aria-hidden="true"><path d="M0 42V11Q0 0 11 0H236C251 0 256 9 261 21S273 42 290 42H300Z"/></svg><span></span><button type="button" class="vpmin" title="Fold the Views window" aria-label="Fold the Views window"><svg viewBox="0 0 13 13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M2 6.5h9"/></svg></button></div>`; vpanel.hidden = true;
   const vstubs = document.createElement("div"); vstubs.className = "vstubs"; vstubs.hidden = true; vpanel.appendChild(vstubs);
@@ -4783,19 +4809,27 @@
   C.tileSection = () => { glStop(); tileNow(); };   /* direct: gutter and edge drags, Tidy, the first layout */
   const tileNow = () => {
     if (box.before || win.classList.contains("min") || (C.sect && C.sect.sfold)) return;
-    const vs = tOpenViews(), ms = tMinViews(), bs = tOpenBranches(), tiles = [...(vs.length || ms.length ? ["panel"] : []), ...bs], head = THEAD + (C.agTop || 0);
+    const vs = tOpenViews(), ms = tMinViews(), bs = tOpenBranches(), nb = bs.length, tiles = vs.length || ms.length ? ["panel"] : [], head = THEAD + (C.agTop || 0);   /* batch 2: open branches are chat tiles in the row beside the chat; the right column is the Views window only */
     let S = C.sect;
-    if (!S) { const cw = tiles.length ? TG + 620 : 0; S = C.sect = { x: box.x - TPAD, y: box.y - head, w: box.w + cw + 2 * TPAD, h: Math.max(box.h + head + TPAD, tiles.reduce((a, k) => a + (k === "panel" ? 300 : 480), 0) + (tiles.length - 1) * TG + head + TPAD), fx: tiles.length ? 0.52 : 1, wt: new Map() };   /* start with the column about as wide as the chat so the Views are not squeezed */
+    if (!S) { const cw = tiles.length ? TG + 620 : 0; S = C.sect = { x: box.x - TPAD, y: box.y - head, w: box.w + cw + 2 * TPAD, h: Math.max(box.h + head + TPAD, tiles.reduce((a, k) => a + (k === "panel" ? 300 : 480), 0) + (tiles.length - 1) * TG + head + TPAD), fx: tiles.length ? 0.52 : 1, wt: new Map(), nb: 0 };   /* nb: how many branch tiles the width was sized for (0: the chat alone) */   /* start with the column about as wide as the chat so the Views are not squeezed */
       S.def = { w: S.w, h: S.h, fx: S.fx };   /* what a double-click on a gutter or edge puts back */
       const sv = tiles.length ? sectLoad() : null;   /* a saved layout from before the reload */
-      if (sv && sv.w > 0 && sv.h > 0) { S.w = sv.w; S.h = sv.h; if (sv.fx > 0 && sv.fx <= 1) S.fx = sv.fx; S.vfold = !!sv.vfold; S.vname = typeof sv.vname === "string" ? sv.vname.slice(0, 80) : ""; if (Array.isArray(sv.wt) && sv.wt.length === tiles.length) sv.wt.forEach((h, i) => { if (h > 0) S.wt.set(tiles[i], h); }); if (sv.sfold) queueMicrotask(() => foldSect(true, true)); } }
+      if (sv && sv.w > 0 && sv.h > 0) { S.w = sv.w; S.h = sv.h; S.nb = Number.isInteger(sv.nb) ? sv.nb : nb; if (sv.fx > 0 && sv.fx <= 1) S.fx = sv.fx; S.vfold = !!sv.vfold; S.vname = typeof sv.vname === "string" ? sv.vname.slice(0, 80) : ""; if (Array.isArray(sv.wt) && sv.wt.length === tiles.length) sv.wt.forEach((h, i) => { if (h > 0) S.wt.set(tiles[i], h); }); if (sv.sfold) queueMicrotask(() => foldSect(true, true)); } }
     S.head = head; S.sig = tSig(); S.keys = tiles; S.hs = [];
-    const pf = !!S.vfold && vs.length + ms.length > 0;   /* the Views window is folded to its tab: the Views inside are hidden and the tile is only a strip */
+    const rowMin = (nb + 1) * T_CHAT_MIN + nb * TG;
+    if (nb !== (S.nb || 0)) {   /* a branch tile came or went: the section grows or shrinks by one chat tile, so the chat and the Views column keep their widths */
+      const n0 = S.nb || 0, iw0 = S.w - 2 * TPAD, row0 = tiles.length ? clampN(Math.round(iw0 * S.fx), (n0 + 1) * T_CHAT_MIN + n0 * TG, iw0 - TG - T_COL_MIN) : iw0, col0 = tiles.length ? iw0 - row0 - TG : 0;
+      const per = (row0 - n0 * TG) / (n0 + 1), row1 = Math.round(per * (nb + 1) + nb * TG), iw1 = row1 + (tiles.length ? col0 + TG : 0);
+      S.w = iw1 + 2 * TPAD; if (tiles.length) S.fx = row1 / iw1; S.nb = nb;
+      if (C === cur && S.rel) { clearTimeout(S.fitT); S.fitT = setTimeout(() => { if (C !== cur || !C.sect || box.before) return; const g = C.bbox(); camFit({ x: g.L - 16, y: g.T - 40, w: g.R - g.L + 32, h: g.B - g.T + 56 }); }, 40); } }   /* the camera follows, so the whole section stays on screen (as Tidy fits it) */
+    const pf =!!S.vfold && vs.length + ms.length > 0;   /* the Views window is folded to its tab: the Views inside are hidden and the tile is only a strip */
     const pinH = S.pinH = pf ? FOLD_P : !vs.length && ms.length ? STUB_P : 0, sh = ms.length ? STUB_H + 8 : 0;   /* pinH: the panel's fixed height (folded, or only stubs); sh: room the stub row takes under the cards */
     ms.forEach(v => { v.el.classList.add("insec"); v.line.classList.add("insec-line"); });
     const iw = S.w - 2 * TPAD, ih = S.h - head - TPAD, ix = S.x + TPAD, iy = S.y + head;
-    const cw = tiles.length ? clampN(Math.round(iw * S.fx), T_CHAT_MIN, iw - TG - T_COL_MIN) : iw;
-    win.classList.add("insec"); box.x = ix; box.y = iy + T_CTAB; box.w = cw; box.h = ih - T_CTAB; place();
+    const cw = tiles.length ? clampN(Math.round(iw * S.fx), rowMin, Math.max(rowMin, iw - TG - T_COL_MIN)) : iw, tw = (cw - nb * TG) / (nb + 1), tx = i => ix + Math.round(i * (tw + TG));   /* cw: the row of chat tiles; tw: one tile */
+    S.rw = cw; win.classList.add("insec"); box.x = ix; box.y = iy + T_CTAB; box.w = tx(1) - TG - ix; box.h = ih - T_CTAB; place();
+    S.bg = [];   /* the gaps between chat tiles */
+    bs.forEach((k, i) => { const x = tx(i + 1), w = (i === nb - 1 ? ix + cw : tx(i + 2) - TG) - x; k.el.classList.add("insec"); k.path.classList.add("insec-line"); k.pos = { x, y: iy }; k.el.style.width = w + "px"; k.el.style.height = ih + "px"; k.h = ih; fitTab(k.el.querySelector(":scope > .bw-head > .ctab")); S.bg.push(x - TG); });
     const rel = { gh: [], nv: vs.length + ms.length, stubs: pf ? [] : ms }, colX = ix + cw + TG, colW = Math.max(T_COL_MIN, iw - cw - TG);
     if (tiles.length) {
       const n = tiles.length, avail = Math.max(tiles.reduce((a, k) => a + minOf(k), 0), ih - (n - 1) * TG), wts = tiles.map(k => S.wt.get(k) ?? (k === "panel" ? 1.5 : 1.2)), sum = wts.reduce((a, b) => a + b, 0);
@@ -4819,8 +4853,8 @@
   vpanel.querySelector(".vpmin").addEventListener("pointerdown", ev => ev.stopPropagation());
   /* Undo (u) and redo (Ctrl+R) for what the section adds: folds, minimise, gutter and edge drags, card drags, section moves, renames. Each step is two closures on the shared UNDO stack. */
   const undoStep = (title, back, again) => UNDO.push(title, () => { if (!chatsHere().includes(C) || !C.sect) return false; return back(); }, () => { if (!chatsHere().includes(C) || !C.sect) return false; return again(); });
-  const layoutSnap = () => { const S = C.sect; return { w: S.w, h: S.sfold ? S.h0 || S.h : S.h, fx: S.fx, wt: [...S.wt] }; };
-  const layoutPut = L => { const S = C.sect; if (S.sfold) return false; glideTo(() => { S.w = L.w; S.h = L.h; S.fx = L.fx; S.wt = new Map(L.wt); tileNow(); }); needRelax = true; sectSave(); };
+  const layoutSnap = () => { const S = C.sect; return { w: S.w, h: S.sfold ? S.h0 || S.h : S.h, fx: S.fx, wt: [...S.wt], nb: S.nb || 0 }; };
+  const layoutPut = L => { const S = C.sect; if (S.sfold) return false; glideTo(() => { S.w = L.w; S.h = L.h; S.fx = L.fx; S.wt = new Map(L.wt); S.nb = L.nb || 0; tileNow(); });   /* nb: the width belongs to that many branch tiles; tileNow adds or removes tiles' worth if the count differs now */ needRelax = true; sectSave(); };
   const layoutSame = (a, b) => a.w === b.w && a.h === b.h && a.fx === b.fx && JSON.stringify(a.wt.map(e => e[1])) === JSON.stringify(b.wt.map(e => e[1]));
   const foldViews = (on, quiet) => { const S = C.sect; if (!S || !!S.vfold === on) return; if (win.classList.contains("min")) win.classList.remove("min"); glideTo(() => { S.vfold = on; tileNow(); }); sectSave(); if (!quiet) say(S.vfold ? "Views window folded to its tab: the dash unfolds it" : "Views window unfolded"); };
   vpanel.querySelector(".vpmin").addEventListener("click", () => { const S = C.sect; if (!S) return; const on = !S.vfold; foldViews(on); undoStep(on ? "fold the Views window" : "unfold the Views window", () => foldViews(!on, true), () => foldViews(on, true)); });
@@ -4837,7 +4871,7 @@
   const SKEY = "ux-clerse-sect", sectKey = () => ((document.querySelector(".clf") || {}).dataset?.ws || "demo") + ":" + chats.indexOf(C);
   const sectLoad = () => { try { return (JSON.parse(localStorage.getItem(SKEY)) || {})[sectKey()] || null; } catch (e) { return null; } };
   const sectSave = () => { const S = C.sect; if (!S || !S.keys || !S.keys.length) return;
-    try { const all = JSON.parse(localStorage.getItem(SKEY)) || {}; all[sectKey()] = { w: S.w, h: S.sfold ? S.h0 || S.h : S.h, fx: S.fx, wt: S.keys.map(k => S.wt.get(k) ?? null), vfold: !!S.vfold, sfold: !!S.sfold, vname: S.vname || "" }; localStorage.setItem(SKEY, JSON.stringify(all)); } catch (e) {} };
+    try { const all = JSON.parse(localStorage.getItem(SKEY)) || {}; all[sectKey()] = { w: S.w, h: S.sfold ? S.h0 || S.h : S.h, fx: S.fx, wt: S.keys.map(k => S.wt.get(k) ?? null), vfold: !!S.vfold, sfold: !!S.sfold, vname: S.vname || "", nb: S.nb || 0 }; localStorage.setItem(SKEY, JSON.stringify(all)); } catch (e) {} };
   /* ---- Drag and drop for View cards. The card's header strip is the handle. Inside the Views window a brick bar shows where it will land and the
      cards glide to the new order; dropped outside the section it floats as a loose, unlinked View; a loose View dragged back over the Views window tiles again. ---- */
   const vmark = document.createElement("i"); vmark.className = "vmark"; vmark.hidden = true; cam.appendChild(vmark); adopt(vmark);   /* adopted: it goes when the chat goes */
@@ -4917,6 +4951,44 @@
     else if (a === "hide") { hideReply(p); say("reply hidden to one line: click it to open"); }
     else if (a === "edit") editReply(p);
     else if (a === "branch") { ract.classList.remove("show"); raFor = null; branchFrom(p); } });
+  /* ---- Batch 2, versions. Folding a branch tile docks it on the message it forks from: the window goes, the message's switcher counts it.
+     Flipping to it shows it in place; its chip, the note above it, or dragging the counter out opens it as a chat tile again.
+     Dragging the counter out on a retry / edit attempt turns that attempt into a branch tile of its own. ---- */
+  const ownerBubble = o => { let r = o; while (r.parent) r = r.parent; const p = r.from; if (!p || !p.isConnected || !dMsgs.contains(p)) return null; let n = attTop(p); while (n && !(n.matches && n.matches(".bubble:not(.vclone)"))) n = n.previousElementSibling; return n; };
+  const dockB = (o, quiet) => {
+    if (o.docked) return true; const ub = ownerBubble(o); if (!ub) { say(`${o.name()}: the message it forks is not shown, so it cannot fold onto it`); return true; }
+    if (demo.phase !== "idle" && isLastAsk(ub)) { say("fold the branch once this answer finishes"); return true; }
+    if (!ub._att) { ub._att = [{ text: ub.dataset.text || ub.textContent, nodes: null }]; ub._ai = 0; }
+    attLeave(ub); const A = ub._att, E = { br: o, baseE: A[ub._ai], text: A[ub._ai].text }; A.push(E); o.docked = true; o.dockE = E; o.dockOn = ub; if (C.selB === o) selWin(null);
+    attDraw(ub); posBranches(); needRelax = true;
+    if (!quiet) { undoStep("fold a branch onto its message", () => undockB(o, true), () => dockB(o, true)); say(`${brLabel(o)} folded onto its message: ‹ ${A.length}/${A.length} › left of the message flips to it (u undoes)`); }
+    return true;
+  };
+  const attTidy = ub => { const A = ub._att; if (A.length < 2 && !A[0].nodes) { const s = attEnd(ub); if (s !== ub) s.remove(); ub._att = null; ub.classList.remove("hasatt"); } else attDraw(ub); };   /* one version left: no switcher */
+  const undockB = (o, quiet) => {
+    const ub = o.dockOn, E = o.dockE; if (!o.docked || !ub || !E) return false; const A = ub._att; if (A[ub._ai] === E) attLeave(ub);
+    const cur = A[ub._ai]; A.splice(A.indexOf(E), 1); ub._ai = A.indexOf(cur); o.docked = false; o.dockE = o.dockOn = null; attTidy(ub); posBranches(); needRelax = true; selWin(o);
+    if (!quiet) { undoStep("open a folded branch", () => dockB(o, true), () => undockB(o, true)); say(`${brLabel(o)} is its own chat tile again (u undoes)`); }
+  };
+  const attOut = ub => {   /* the shown version leaves the switcher and becomes a chat tile */
+    const A = ub._att, E = A && A[ub._ai]; if (!E) return;
+    if (E.br) { undockB(E.br); return; }
+    if (demo.phase !== "idle") { say("pull a version out once this answer finishes"); return; }
+    if (A.filter(e => !e.br).length < 2) { say("this is the message's only attempt: it stays in the chat"); return; }
+    if (A.some(e => e.br && e.baseE === E)) { say("folded branches fork from this attempt: open them first"); return; }
+    const i = ub._ai, nodes = attTake(ub), T = A.slice(0, i).reverse().find(e => !e.br) || A.slice(i + 1).find(e => !e.br);
+    A.splice(i, 1); T.nodes.forEach(n => dMsgs.insertBefore(n, dBox)); T.nodes = null; ub._ai = A.indexOf(T); attText(ub, T.text); attTidy(ub);
+    const o = makeBwin(ub), last = () => o.msgs.lastElementChild, put = n => o.msgs.insertBefore(n, last());
+    const q = document.createElement("div"); q.className = "bb"; q.textContent = E.text; put(q);
+    nodes.forEach(n => { if (n.nodeType !== 1) return; if (n.matches(".prose")) { const p = document.createElement("p"); p.className = "bp"; p.innerHTML = n.innerHTML; put(p); } else put(n); });
+    nameBranch(o, `attempt ${i + 1}`); syncCtx(o); posBranches(); say(`attempt ${i + 1} is now its own chat tile beside the chat; the message shows another attempt`);
+  };
+  { let dg = null;   /* drag the n/N counter out */
+    const ghost = document.createElement("div"); ghost.className = "vghost"; ghost.textContent = "release: open as its own chat"; adopt(ghost);
+    dMsgs.addEventListener("pointerdown", ev => { const n = ev.button === 0 && ev.target.closest && ev.target.closest(".batt .ba-n"); if (!n) return; const ub = n.parentNode.previousElementSibling; if (!ub || !ub._att) return; ev.preventDefault(); ev.stopPropagation(); n.setPointerCapture(ev.pointerId); dg = { n, ub, x: ev.clientX, y: ev.clientY, far: false }; });
+    dMsgs.addEventListener("pointermove", ev => { if (!dg) return; dg.far = Math.hypot(ev.clientX - dg.x, ev.clientY - dg.y) > 24; if (ghost.parentNode !== document.body) document.body.appendChild(ghost); ghost.classList.toggle("show", dg.far); ghost.style.left = ev.clientX + 12 + "px"; ghost.style.top = ev.clientY + 12 + "px"; });
+    const end = ev => { if (!dg) return; const d = dg; dg = null; ghost.classList.remove("show"); ghost.remove(); if (d.far && ev.type === "pointerup") attOut(d.ub); };
+    dMsgs.addEventListener("pointerup", end); dMsgs.addEventListener("pointercancel", end); }
   /* ---- Rename: double-click a title, edit it in place. Enter (or clicking away) saves, Esc cancels, an empty name changes nothing.
      The section and its chat share ONE name (the section's tab shows it; the Chat tab edits the same one). A branch, the Views window and each card have their own. ---- */
   const inlineEdit = (host, value, label, onSave) => { if (host.dataset.ed) return; host.dataset.ed = 1; const inp = document.createElement("input"); inp.className = "sx-in"; inp.value = value; inp.maxLength = 80; inp.setAttribute("aria-label", label); inp.spellcheck = false;
@@ -4942,7 +5014,21 @@
     if (bt) { inlineEdit(bt, bt.dataset.name || "Branch", "Branch name", (v, old) => { renamed("branch", v, old, n => { if (!branches.includes(b)) return false; nameBranch(b, n); }); say(`branch renamed to ${v} (u undoes)`); }); return; }
     const ve = ev.target.closest(".tview.insec"), w = ve && vws.find(o => o.el === ve), vt = w && ev.target.closest(".tf-head, .vhead") && ve.querySelector(".tf-t.on");
     if (vt) { const n = +vt.dataset.n, cur0 = (w.tabs[n] && w.tabs[n].name || "").trim(); inlineEdit(vt, cur0, "View name", (v, old) => { renamed("View", v, old, x => { if (!vws.includes(w)) return false; nameCard(w, n, x); }); say(`View renamed to ${v} (u undoes)`); }); } });
-  cam.addEventListener("pointerdown", ev => { if (ev.button === 0 && ev.target.closest && !ev.target.closest("button, input") && ev.target.closest(".bwin.insec > .bw-head") && branches.some(o => o.el.contains(ev.target))) ev.stopPropagation(); }, true);   /* a tiled branch does not drag by its head (the old free-window drag) */
+  const bmark = document.createElement("div"); bmark.className = "bmark"; cam.appendChild(bmark); adopt(bmark);
+  cam.addEventListener("pointerdown", ev => {   /* a tiled branch does not float by its head (the old free-window drag): the head reorders it among the chat tiles. The chat stays first: it is the section's anchor */
+    if (!(ev.button === 0 && ev.target.closest && !ev.target.closest("button, input, .sx-in") && ev.target.closest(".bwin.insec > .bw-head"))) return; const o = branches.find(b => b.el.contains(ev.target)); if (!o) return; ev.stopPropagation();
+    const row = tOpenBranches(); if (row.length < 2 || !C.sect) return; const h = ev.target.closest(".bw-head"), x0 = ev.clientX, y0 = ev.clientY, el = o.el, i0 = row.indexOf(o); let on = false, to = i0; h.setPointerCapture(ev.pointerId);   /* captured at once: zoomed out, the header is a few pixels tall and a quick move leaves it before the drag threshold */
+    const mv = e => { const dx = e.clientX - x0, dy = e.clientY - y0; if (!on && Math.hypot(dx, dy) < 6) return; if (!on) { on = true; el.classList.add("bdrag"); }
+      el.style.transform = `translate(${dx / zoom}px, ${dy / zoom}px)`; const rest = row.filter(b => b !== o); to = rest.filter(b => { const r = b.el.getBoundingClientRect(); return e.clientX > r.left + r.width / 2; }).length;
+      const S = C.sect, gx = to < rest.length ? parseFloat(rest[to].el.style.left) - TG : parseFloat(rest[to - 1].el.style.left) + rest[to - 1].el.offsetWidth;
+      Object.assign(bmark.style, { display: to === i0 ? "none" : "block", left: gx + TG / 2 - 2 + "px", top: S.y + S.head + T_CTAB + "px", height: S.h - S.head - TPAD - T_CTAB + "px" }); };
+    const up = () => { h.removeEventListener("pointermove", mv); h.removeEventListener("pointerup", up); h.removeEventListener("pointercancel", up); bmark.style.display = "none"; if (!on) return;
+      el.classList.remove("bdrag"); el.classList.add("bdrop"); el.style.transform = ""; setTimeout(() => el.classList.remove("bdrop"), 300);
+      if (to === i0) return; const before = row.slice(), after = row.filter(b => b !== o); after.splice(to, 0, o);
+      const put = list => { if (!list.every(b => branches.includes(b))) return false; list.forEach((b, k) => { b.ord = k; }); glideTo(tileNow); };
+      put(after); undoStep("move a chat tile", () => put(before), () => put(after)); say(`${brLabel(o)} moved in the row (u undoes)`); };
+    h.addEventListener("pointermove", mv); h.addEventListener("pointerup", up); h.addEventListener("pointercancel", up);
+  }, true);
   { const tab = sec.firstChild;   /* the section's tab is its handle: drag it to move the section with everything in it */
     tab.addEventListener("pointerdown", ev => { if (ev.button !== 0 || !C.sect) return; ev.preventDefault(); ev.stopPropagation(); tab.setPointerCapture(ev.pointerId); sec.classList.add("moving");
       let lx = ev.clientX, ly = ev.clientY, tx = 0, ty = 0;
@@ -4951,7 +5037,7 @@
       const up = () => { sec.classList.remove("moving"); tab.removeEventListener("pointermove", mv); tab.removeEventListener("pointerup", up); tab.removeEventListener("pointercancel", up); if (tx || ty) { mover = { c: C, g: dirOf(tx, ty) }; needRelax = true;
         const dx = tx, dy = ty; UNDO.pushL("move section", () => { if (!chatsHere().includes(C)) return false; C.shift(-dx, -dy); C.fitSection(); }, () => { if (!chatsHere().includes(C)) return false; C.shift(dx, dy); C.fitSection(); }, cs0, C); } };   /* like a chat move: the chats it pushed go back too */
       tab.addEventListener("pointermove", mv); tab.addEventListener("pointerup", up); tab.addEventListener("pointercancel", up); }); }
-  const tMin = () => { const S = C.sect, n = S && S.keys ? S.keys.length : 0; return { w: (n ? T_CHAT_MIN + TG + T_COL_MIN : T_CHAT_MIN) + 2 * TPAD, h: Math.max(250, n ? S.keys.reduce((a, k) => a + minOf(k), 0) + (n - 1) * TG : 0) + (S ? S.head : THEAD) + TPAD }; };
+  const tMin = () => { const S = C.sect, n = S && S.keys ? S.keys.length : 0, nb = S && S.nb || 0, rm = (nb + 1) * T_CHAT_MIN + nb * TG; return { w: (n ? rm + TG + T_COL_MIN : rm) + 2 * TPAD, h: Math.max(250, n ? S.keys.reduce((a, k) => a + minOf(k), 0) + (n - 1) * TG : 0) + (S ? S.head : THEAD) + TPAD }; };
   const gdrag = (ev, onMove) => {
     if (ev.button !== 0 || !C.sect) return; ev.preventDefault(); ev.stopPropagation();
     const g = ev.currentTarget || ev.target, x0 = ev.clientX, y0 = ev.clientY; g.setPointerCapture(ev.pointerId); g.classList.add("on");
@@ -4962,12 +5048,12 @@
   };
   edges.forEach(h => h.addEventListener("pointerdown", ev => { const S = C.sect; if (!S) return; const k = h.className.replace("shd ", ""), w0 = S.w, h0 = S.h;
     gdrag(ev, (dx, dy) => { const m = tMin(); if (k.includes("e")) S.w = Math.max(m.w, Math.round(w0 + dx)); if (k.includes("s")) S.h = Math.max(m.h, Math.round(h0 + dy)); C.tileSection(); }); }));
-  gutV.addEventListener("pointerdown", ev => { const S = C.sect; if (!S) return; const iw = S.w - 2 * TPAD, cw0 = box.w;
-    gdrag(ev, dx => { S.fx = clampN((cw0 + dx) / iw, T_CHAT_MIN / iw, (iw - TG - T_COL_MIN) / iw); C.tileSection(); }); });
+  gutV.addEventListener("pointerdown", ev => { const S = C.sect; if (!S) return; const iw = S.w - 2 * TPAD, cw0 = S.rw || box.w, n = S.nb || 0, rmin = (n + 1) * T_CHAT_MIN + n * TG;
+    gdrag(ev, dx => { S.fx = clampN((cw0 + dx) / iw, rmin / iw, Math.max(rmin, iw - TG - T_COL_MIN) / iw); C.tileSection(); }); });
   sec.addEventListener("pointerdown", ev => { const g = ev.target.closest && ev.target.closest(".sgut.h"); if (!g || !C.sect) return; const S = C.sect, i = +g.dataset.i, h0 = S.hs.slice();
     gdrag(ev, (dx, dy) => { const d = clampN(dy, minOf(S.keys[i]) - h0[i], h0[i + 1] - minOf(S.keys[i + 1])), hs = h0.slice(); hs[i] += d; hs[i + 1] -= d; S.keys.forEach((k, j) => S.wt.set(k, hs[j])); C.tileSection(); }); });
   sec.addEventListener("dblclick", ev => { const S = C.sect; if (!S || !S.def || S.sfold || !document.elementsFromPoint(ev.clientX, ev.clientY).some(e => sec.contains(e) && e.matches(".sgut, .shd"))) return;   /* like a window's resize handle: double-click = the default layout. Hit-test the point: a gutter drag captures the pointer on the section, so the target is not the gutter */
-    const L0 = layoutSnap(), L1 = { w: S.def.w, h: S.def.h, fx: S.def.fx, wt: [] }; if (layoutSame(L0, L1)) return;
+    const L0 = layoutSnap(), L1 = { w: S.def.w, h: S.def.h, fx: S.def.fx, wt: [], nb: 0 }; if (layoutSame(L0, L1)) return;
     layoutPut(L1); undoStep("default section layout", () => layoutPut(L0), () => layoutPut(L1)); say("section back to its default size and ratios (u undoes)"); });
   const rects0 = C.rects, bbox0 = C.bbox, nudge0 = C.nudge, fit0 = C.fitSection;
   C.rects = live => C.sect ? [[C.sect.x, C.sect.y, C.sect.w, C.sect.h]] : rects0(live);   /* sections collide as boxes (relax), as the owner wanted */
@@ -5120,7 +5206,7 @@
     mine.splice(0).forEach(f => f());
     vws.splice(0).forEach(v => { v.el.remove(); v.line.remove(); });
     branches.splice(0).forEach(b => { b.el.remove(); b.path.remove(); });
-    [tp && tp.el, tf && tf.el, sideQ, lib, sec, win, vmark].forEach(e => e && e.remove());   /* lib: the Views list, else an open one stays on the canvas after a rebuild */
+    [tp && tp.el, tf && tf.el, sideQ, lib, sec, win, vmark, bmark].forEach(e => e && e.remove());   /* lib: the Views list, else an open one stays on the canvas after a rebuild */
   };
   Object.assign(C, { box, place, refill, home, step: demoStep, reset: demoReset, prefill, prefill2, runDemo, closePops, vws, branches, msgs: dMsgs, status: dMeta, titleEl: dTitle, input: dInput,
     quiet: () => { closePops(); selMsg(null); ctxOpen(false); C.closeTools(); },   /* what a chat leaves behind when you move to another */
@@ -5815,6 +5901,18 @@ seg.addEventListener('click',function(e){var b=e.target.closest('button');if(b)s
   .play .psection .smin:hover { background: #2B2A29; color: #ECEBE7; } .play .psection .smin svg { width: 12px; height: 12px; }
   /* batch 2: branching is the action-row button only. The right-side hover ring (New branch / children) and the branch handle beside a reply are gone; the left ring (btw history, Views list) stays. */
   .play .rzone[data-side="r"], .play .radial[data-side="r"], .play .bhandle { display: none !important; }
+  .play .bwin.insec > .bw-head { cursor: grab; } .play .bwin.insec.bdrag { z-index: 30; opacity: .92; cursor: grabbing; } .play .bwin.insec.bdrop { transition: transform .26s cubic-bezier(.2,.8,.2,1); }
+  .play .bmark { position: absolute; display: none; z-index: 29; width: 4px; border-radius: 2px; background: #E0705A; pointer-events: none; }
+  /* batch 2: the version switcher sits left of your message (placed by attPos) */
+  .play .cwin .cwin-msgs > .batt { position: absolute; z-index: 2; margin: 0; align-self: auto; white-space: nowrap; }
+  .play .cwin .cwin-msgs > .bubble.hasatt { max-width: calc(100% - 118px); }
+  .play .cwin .cwin-msgs > .batt .ba-n { cursor: grab; border-radius: 6px; padding: 3px 0; touch-action: none; user-select: none; } .play .cwin .cwin-msgs > .batt .ba-n:hover { background: #2B2A29; color: var(--text); }
+  .play .cwin .cwin-msgs > .batt .ba-tools { font-size: 0; gap: 0; padding: 4px 5px; margin-right: 2px; }
+  .play .cwin .cwin-msgs > .batt .ba-br { color: #9DB08C; } .play .cwin .batt .ba-br svg { width: 13px; height: 13px; }
+  .play .brnote { flex: none; align-self: flex-end; direction: ltr; display: flex; align-items: center; gap: 8px; padding: 5px 10px; border-radius: 8px; background: #23261F; color: #9DB08C; font: 12px var(--ui); }
+  .play .brnote svg { width: 13px; height: 13px; flex: none; }
+  .play .cwin .brnote button { color: #C9C7C2; text-decoration: underline dotted; text-underline-offset: 3px; font: inherit; } .play .cwin .brnote button:hover { color: #ECEBE7; }
+  .vghost { position: fixed; z-index: 99; display: none; padding: 5px 10px; border-radius: 8px; background: #2B2A29; color: #ECEBE7; font: 12px var(--ui, system-ui); pointer-events: none; box-shadow: 0 6px 20px rgba(0,0,0,.4); } .vghost.show { display: block; }
   .play .cwin-msgs > .mact:not(.ract) { transform: translateX(-28px); }   /* four buttons now: retry, edit, copy, branch */
   .play .mact [hidden] { display: none !important; }
   .play .rhid { display: none !important; }
